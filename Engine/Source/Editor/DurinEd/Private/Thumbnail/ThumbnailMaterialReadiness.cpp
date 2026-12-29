@@ -1,5 +1,6 @@
 #include "Thumbnail/ThumbnailMaterialReadiness.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialShaderMap.h"
 #include "RenderResource.h"
 #include "Texture/Texture.h"
 
@@ -35,7 +36,7 @@ namespace Durin
 				: "The material has no current compiled program.");
 		}
 		FThumbnailMaterialSnapshot Snapshot{Resource->GetGameThreadShaderMap(),
-			Asset.GetMaterialRenderParameters(), Resource->GetEffectiveProperties()};
+			Asset.GetMaterialRenderParameters(), Asset.ResolveDrawPolicy(*Resource).Apply(Resource->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties)};
 		for (const auto& Definition : Asset.GetParameterDefinitions())
 		{
 			if (Definition.Type != EMaterialParameterType::Texture) continue;

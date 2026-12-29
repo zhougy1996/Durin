@@ -13,7 +13,7 @@
 
 namespace Durin
 {
-	class FMaterialRenderProxy;
+	class FMaterialRenderBinding;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	class FScene;
@@ -77,7 +77,7 @@ namespace Durin
 	namespace PostProcess
 	{
 		RENDERER_API auto PrepareMaterial(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
-			FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
+			FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderBinding* Proxy)
 			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		inline constexpr uint64 SceneTargetBytesPerPixel = 12;
 		inline constexpr auto CalculateSceneTargetBytes(

@@ -19,6 +19,7 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "ObjectTools.h"
 #include "NativeAssetRenameTestSupport.h"
 #include "Misc/UnifiedError.h"
@@ -44,7 +45,10 @@ TEST(FMaterialFunctionStorageTests, FunctionPersistsOnlyOwnedExpressionsAndAppli
 	Output->Id = {1, 2, 3, 2};
 	Output->Port = {.Id = {4, 5, 6, 7}, .Type = EMaterialProgramValueType::Float2, .Name = "Value"};
 	Output->Source = {Constant};
-	const std::array<DMaterialExpression*, 2> Expressions{Constant, Output};
+	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
+	Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = "Scale"};
+	Parameter->DefaultValue = .75f;
+	const std::array<DMaterialExpression*, 3> Expressions{Constant, Output, Parameter.Get()};
 	ASSERT_TRUE(Function->SetFunctionExpressions(Expressions));
 	Constant->Value.x = .9;
 	const auto* Owned = Cast<DMaterialExpressionVector2Constant>(Function->GetExpressionCollection().Expressions[0].Get());
@@ -58,7 +62,7 @@ TEST(FMaterialFunctionStorageTests, FunctionPersistsOnlyOwnedExpressionsAndAppli
 		Function = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
-	ASSERT_EQ(Function->GetExpressionCollection().Expressions.size(), 2u);
+	ASSERT_EQ(Function->GetExpressionCollection().Expressions.size(), 3u);
 	const auto Layout = Function->GetFunctionPresentation();
 	ASSERT_EQ(Layout.Nodes.size(), 1u);
 	EXPECT_EQ(Layout.Nodes.front().DisplayName, "Retained value");
@@ -72,7 +76,10 @@ TEST(FMaterialFunctionStorageTests, FunctionPersistsOnlyOwnedExpressionsAndAppli
 	EXPECT_EQ(Duplicate->GetFunctionPresentation().Nodes, Function->GetFunctionPresentation().Nodes);
 	const auto& OriginalExpressions = Function->GetExpressionCollection().Expressions;
 	const auto& DuplicateExpressions = Duplicate->GetExpressionCollection().Expressions;
-	const auto CheckOutput = [](const auto& Nodes) {
+	const auto CheckOutput = [&](const auto& Nodes) {
+		const auto* Scale = Cast<DMaterialExpressionScalarParameter>(Nodes[2].Get());
+		ASSERT_TRUE(Scale);
+		EXPECT_EQ(Scale->GetParameterDefinition(), Parameter->GetParameterDefinition());
 		const auto* OutputNode = Cast<DMaterialExpressionFunctionOutput>(Nodes[1].Get());
 		ASSERT_TRUE(OutputNode);
 		EXPECT_EQ(OutputNode->Source.Expression.Get(), Nodes[0].Get());

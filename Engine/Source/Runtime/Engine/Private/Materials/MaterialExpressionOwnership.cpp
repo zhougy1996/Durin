@@ -183,7 +183,7 @@ namespace Durin
 				Declarations.push_back(Parameter);
 			}
 		if (Declarations.empty())
-			return std::unexpected(std::format("The parameter has no authored expression owner. [parameter {}]", Definition.Id.ToString()));
+			return std::unexpected(std::format("Edit the declaring function or use a material instance override. [parameter {}]", Definition.Id.ToString()));
 		return Declarations;
 	}
 
@@ -215,15 +215,11 @@ namespace Durin
 			if (IsValid(E.Get()) && E->GetOuter() && E->GetOuter() != &Owner
 				&& (Cast<DMaterial>(E->GetOuter()) || Cast<DMaterialFunction>(E->GetOuter())))
 				return {.Diagnostics = {{.Message = "Expression children cannot be shared between graph owners."}}};
-		if (auto* Material = Cast<DMaterial>(&Owner))
-		{
-			if (GetMaterialDomainInputProperties(Material->Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
-			std::vector<FMaterialParameterDefinition> Schema;
-			return DMaterial::DeriveExpressionParameterSchema(Collection, Schema, SharedParameter);
-		}
-		std::vector<DMaterialExpression*> Nodes;
-		for (const auto& E : Expressions) Nodes.push_back(E.Get());
-		return Private::ValidateFunctionStorage(Nodes);
+		if (const auto* Material = Cast<DMaterial>(&Owner); Material && GetMaterialDomainInputProperties(Material->Domain).empty())
+			return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
+		const auto Schema = Private::CollectParameterDefinitions(Owner, Collection, {.SharedParameter = SharedParameter});
+		if (!Schema) return {.Diagnostics = {Schema.error()}};
+		return {.bSucceeded = true};
 	}
 
 	auto FMaterialExpressionEditing::AdoptNewExpressions(DObject& Owner) -> void

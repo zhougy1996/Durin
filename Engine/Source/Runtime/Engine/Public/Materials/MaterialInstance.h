@@ -72,9 +72,6 @@ namespace Durin
 
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
 		ENGINE_API auto GetStaticProperties() const -> const FMaterialStaticProperties& override;
-		using DMaterialInterface::GetGameThreadShaderMap;
-		ENGINE_API auto GetGameThreadShaderMap() const
-			-> std::shared_ptr<const FMaterialShaderMap> override;
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
 		ENGINE_API auto GetLocalParameterValueByInfo(const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool;
 		auto HasLocalParameterValueByInfo(const FMaterialParameterInfo& Info) const -> bool

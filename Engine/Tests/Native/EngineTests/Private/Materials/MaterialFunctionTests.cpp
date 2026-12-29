@@ -11,6 +11,7 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVector4Parameter.h"
 #include "MaterialFunctionTestSupport.h"
 #include <gtest/gtest.h>
 
@@ -48,7 +49,7 @@ TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 	EXPECT_FALSE(ValidateMaterialFunctionSignature(Signature));
 }
 
-TEST(FMaterialFunctionTests, FunctionStorageRejectsDuplicateNodesParametersAndInvalidPorts)
+TEST(FMaterialFunctionTests, FunctionParametersPreservePortsAndRejectInvalidStorage)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
@@ -66,10 +67,101 @@ TEST(FMaterialFunctionTests, FunctionStorageRejectsDuplicateNodesParametersAndIn
 	std::array<DMaterialExpression*, 3> Invalid{Input.Get(), Output.Get(), Output.Get()};
 	EXPECT_FALSE(Function->SetFunctionExpressions(Invalid));
 	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
-	Parameter->Metadata.Id = FGuid::NewGuid(); Parameter->Metadata.Name = "ForbiddenRootParameter";
+	Parameter->Metadata.Name = "Weight";
 	Invalid.back() = Parameter.Get();
 	EXPECT_FALSE(Function->SetFunctionExpressions(Invalid));
 	EXPECT_EQ(Function->GetStateId(), Accepted);
+	Parameter->Metadata.Id = FGuid::NewGuid();
+	const auto Signature = Function->GetFunctionSignature();
+	ASSERT_TRUE(Function->SetFunctionExpressions(Invalid));
+	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
+}
+
+TEST(FMaterialFunctionTests, DiamondCallsProjectOnceAndRejectConflictingReplacementsAtomically)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Left(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Right(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
+	auto Weight = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
+	Weight->Metadata = {.Id = FGuid::NewGuid(), .Name = "Weight"};
+	Weight->DefaultValue = .25f;
+	auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	Output->Port = Leaf->GetFunctionSignature().Outputs.front();
+	const std::array<DMaterialExpression*, 2> Body{Weight.Get(), Output.Get()};
+	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Left, Leaf.Get()));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Right, Leaf.Get()));
+	auto A = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	auto B = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	auto C = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(A->SetMaterialFunction(Left.Get()));
+	ASSERT_TRUE(B->SetMaterialFunction(Right.Get()));
+	ASSERT_TRUE(C->SetMaterialFunction(Left.Get()));
+	auto Local = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
+	Local->Metadata = {.Id = FGuid::NewGuid(), .Name = "Tint"};
+	std::array<DMaterialExpression*, 4> Nodes{A.Get(), B.Get(), C.Get(), Local.Get()};
+	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
+	const std::vector<FMaterialParameterDefinition> Schema(std::from_range, Root->GetParameterDefinitions());
+	ASSERT_EQ(Schema.size(), 2u);
+	EXPECT_TRUE(std::ranges::is_sorted(Schema, {}, &FMaterialParameterDefinition::Id));
+	EXPECT_TRUE(std::ranges::contains(Schema, Weight->GetParameterDefinition()));
+	std::ranges::reverse(Nodes);
+	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
+	EXPECT_TRUE(std::ranges::equal(Schema, Root->GetParameterDefinitions()));
+	const auto Revision = Root->GetMaterialContentRevision();
+	const auto* Original = Root->GetExpressionCollection().Expressions.front().Get();
+	Local->Metadata.Name = "wEIGHT";
+	const auto Conflict = Root->SetMaterialExpressions(Nodes);
+	ASSERT_FALSE(Conflict);
+	ASSERT_FALSE(Conflict.Diagnostics.empty());
+	for (const auto& Text : {Root->GetObjectPath(), Leaf->GetObjectPath(), Local->Id.ToString(), Weight->Id.ToString()})
+		EXPECT_NE(Conflict.Diagnostics.front().Message.find(Text), std::string::npos);
+	Local->Metadata = {.Id = Weight->Metadata.Id, .Name = "Tint"};
+	EXPECT_FALSE(Root->SetMaterialExpressions(Nodes));
+	EXPECT_EQ(Root->GetMaterialContentRevision(), Revision);
+	EXPECT_EQ(Root->GetExpressionCollection().Expressions.front().Get(), Original);
+	EXPECT_TRUE(std::ranges::equal(Schema, Root->GetParameterDefinitions()));
+
+	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
+	Preview->SetFlags(EObjectFlags::Transient);
+	ASSERT_TRUE(Preview->SetFunctionPreview(*Left, Left->GetFunctionSignature().Outputs.front().Id));
+	ASSERT_EQ(Preview->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Preview->GetParameterDefinitions().front(), Weight->GetParameterDefinition());
+}
+
+TEST(FMaterialFunctionTests, DistinctFunctionsCannotShareADeclarationOrExceedTheCombinedLimit)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Second(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
+	const auto Id = FGuid::NewGuid();
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*First, Id, .5f));
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Second, Id, .5f));
+	auto A = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	auto B = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(A->SetMaterialFunction(First.Get()));
+	ASSERT_TRUE(B->SetMaterialFunction(Second.Get()));
+	std::vector<DMaterialExpression*> Nodes{A.Get(), B.Get()};
+	const auto Conflict = Root->SetMaterialExpressions(Nodes);
+	ASSERT_FALSE(Conflict);
+	ASSERT_FALSE(Conflict.Diagnostics.empty());
+	EXPECT_NE(Conflict.Diagnostics.front().Message.find("GUID"), std::string::npos);
+	Nodes.pop_back();
+	for (uint32 Index = 0; Index < MaterialMaxParameterDefinitionCount; ++Index)
+	{
+		auto* Parameter = NewObject<DMaterialExpressionScalarParameter>();
+		Parameter->Id = FGuid::NewGuid();
+		Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = FName(std::format("Local{}", Index))};
+		Nodes.push_back(Parameter);
+	}
+	EXPECT_FALSE(Root->SetMaterialExpressions(Nodes));
+	EXPECT_TRUE(Root->GetParameterDefinitions().empty());
+	Nodes.pop_back();
+	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
+	EXPECT_EQ(Root->GetParameterDefinitions().size(), MaterialMaxParameterDefinitionCount);
 }
 
 TEST(FMaterialFunctionTests, CallRefreshRemapsOutputIndicesAndReplacementMatchesNames)
@@ -136,11 +228,15 @@ TEST(FMaterialFunctionTests, DependenciesRejectProspectiveOwnersRecursionAndMiss
 	const std::array<DMaterialFunctionInterface*, 1> Roots{Caller};
 	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots));
 	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots, Callee->GetObjectPath()));
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Callee, Caller));
+	EXPECT_FALSE(Testing::SetSurfaceCall(*Callee, Caller));
+	ASSERT_TRUE(ValidateMaterialFunctionDependencies(Roots));
+	auto* Call = Cast<DMaterialExpressionFunctionCall>(Caller->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Call);
+	Call->Function = Caller;
 	const auto Recursive = ValidateMaterialFunctionDependencies(Roots);
 	EXPECT_FALSE(Recursive);
 	ASSERT_FALSE(Recursive.Diagnostics.empty());
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Caller, nullptr));
+	Call->Function = nullptr;
 	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots));
 	MarkAsGarbage(Caller);
 	MarkAsGarbage(Callee);

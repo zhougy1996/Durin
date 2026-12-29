@@ -796,7 +796,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(SampleComponent->SetMaterial(SampleInstance));
 	SampleWorld->SendAllEndOfFrameUpdates();
 	ASSERT_EQ(FeatureLevel, Scene.GetFeatureLevel());
-	auto MaterialProxy = SampleInstance->GetRenderProxy(Scene.GetFeatureLevel());
+	auto MaterialProxy = SampleInstance->GetRenderBinding(Scene.GetFeatureLevel());
 	ASSERT_TRUE(MaterialProxy);
 	Durin::EnqueueRenderCommand("EndCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {

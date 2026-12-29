@@ -17,7 +17,7 @@ namespace Durin
 	class DMaterialInterface;
 	class DWorld;
 	class FSceneViewStateInterface;
-	class FMaterialRenderProxy;
+	class FMaterialRenderBinding;
 	enum class EMaterialQualityLevel : uint8;
 	struct FPostProcessSettings;
 
@@ -131,19 +131,24 @@ namespace Durin
 
 	enum class EBloomResolution : uint8 { Half, Quarter };
 
+	struct FSceneView;
+
 	struct FPostProcessMaterialNode
 	{
 		FPostProcessMaterialNode() = default;
 		ENGINE_API explicit FPostProcessMaterialNode(DMaterialInterface& Material);
 		ENGINE_API FPostProcessMaterialNode(DMaterialInterface& Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality);
-		ENGINE_API auto GetProxy_GameThread() const -> FMaterialRenderProxy*;
+		ENGINE_API auto GetBinding_GameThread(const FSceneView* View = nullptr) const -> FMaterialRenderBinding*;
+		// A named overwrite can preserve the object key. Reject nodes from the previous proxy.
 		ENGINE_API auto GetMaterial_GameThread() const -> DMaterialInterface*;
 		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
 		int32 Priority = 0;
 
 		bool bIsBlendable = false;
 	private:
-		FPostProcessMaterialNode(DMaterialInterface& Material, FMaterialRenderProxy* Proxy);
+		friend class FViewportClient;
+		std::optional<ERHIFeatureLevel> Level;
+		std::optional<EMaterialQualityLevel> Quality;
 		FWeakObjectPtr Owner;
 		uint64 BindingId = 0;
 	};
@@ -151,7 +156,7 @@ namespace Durin
 	// A borrow for one ordered submission. Never store this in reusable settings.
 	struct FPostProcessMaterialPass
 	{
-		const FMaterialRenderProxy* Material;
+		const FMaterialRenderBinding* Material;
 		EBlendableLocation Location = EBlendableLocation::BL_SceneColorBeforeBloom;
 		int32 Priority = 0;
 	};
@@ -277,7 +282,6 @@ namespace Durin
 	};
 
 	struct FSceneViewFamily;
-	struct FSceneView;
 
 	// Camera and drawing inputs shared by initialization options and the constructed view.
 	struct FSceneViewParameters
@@ -326,7 +330,7 @@ namespace Durin
 	struct FBufferVisualizationMaterial
 	{
 		FName Name;
-		const FMaterialRenderProxy* Material = nullptr;
+		const FMaterialRenderBinding* Material = nullptr;
 		EBufferVisualizationStage Stage = EBufferVisualizationStage::BeforeBloom;
 		bool bApplyAutoExposure = false;
 		bool bActive = false;

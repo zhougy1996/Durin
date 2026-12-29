@@ -1,3 +1,7 @@
+#include "SurfaceFunctionTestSupport.h"
+#include "Materials/MaterialExpressionEditing.h"
+#include "MaterialExpressionTestFactory.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Asset/SceneAssetImportData.h"
 #include "DObject/Property.h"
 #include "AssetRegistry/Scan.h"
@@ -17,7 +21,6 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Asset/Load.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
 #include "DObject/PackageCapture.h"
 #include "Materials/MaterialObjectValidation.h"
 #include "Misc/MountPathTestSupport.h"
@@ -284,6 +287,8 @@ TEST(FMaterialInstanceTests, PropertyResolutionRejectsDepthOverflowAndCorruptCyc
 	auto* ParentProperty = Chain.front()->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
 	*ParentProperty->ContainerPtrToValuePtr<TObjectPtr<DMaterialInterface>>(Chain.front()) = Chain.back();
+	EXPECT_FALSE(Previous->ResolveShaderResourceOwner());
+	EXPECT_FALSE(Previous->GetMaterial());
 	const auto BeforeFailure = Resolved;
 	ASSERT_FALSE((Error = ResolveMaterialProperties(*Previous, Resolved)));
 	EXPECT_FALSE(Error.error().empty());
@@ -490,4 +495,41 @@ TEST(FMaterialInstanceTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(InstancePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(ParentPath));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FMaterialInstanceTests, FunctionDefaultsAreReadOnlyThroughMaterialButAllowOverrides)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
+	const auto Id = FGuid::NewGuid();
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .25f));
+	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
+	ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
+	ASSERT_EQ(Base->GetParameterDefinitions().size(), 1u);
+	EXPECT_FALSE(Base->SetScalarParameterValue("Weight", .25f));
+	EXPECT_FALSE(Base->SetScalarParameterValue("Weight", .5f));
+	EXPECT_FALSE(Base->SetParameterValueEditorOnly("Weight", FMaterialParameterMetadata(Base->GetParameterDefinitions().front().Value)));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
+	FResolvedMaterialParameter Resolved;
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .25f);
+	const auto Override = Instance->SetScalarParameterValue("Weight", .75f);
+	ASSERT_TRUE(Override) << Override.error();
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .5f));
+	ASSERT_EQ(Base->GetParameterDefinitions().size(), 1u);
+	EXPECT_FLOAT_EQ(Base->GetParameterDefinitions().front().Value.GetScalar(), .5f);
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .75f);
+	auto* Stored = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Stored);
+	Stored->Metadata.Name = "NewWeight";
+	FMaterialExpressionEditing::Publish(*Function);
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = "NewWeight"}, Resolved));
+	EXPECT_TRUE(Resolved.bHasLocalOverride);
+	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .75f);
 }

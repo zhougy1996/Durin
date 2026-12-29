@@ -327,14 +327,14 @@ namespace Durin::RendererPrivate
 				return Map && Map->GetCompilationOutput().bIncludeEditorPasses;
 			}
 			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
-				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
+				const FMaterialDrawBinding& Draw) const -> bool override
 			{
-				if (!ShouldDraw(Material)) return true;
+				if (!ShouldDraw(Draw.Material)) return true;
 				auto Overrides = ComputeMeshOverrideSettings(Mesh, StaticOwner);
 				Overrides.bWireframe = false;
-				const FMeshPassProcessorRenderState State{GetMeshRasterizerState(Material.GetEffectiveProperties(), Overrides),
+				const FMeshPassProcessorRenderState State{GetMeshRasterizerState(Draw.Properties, Overrides),
 					GetStaticDepthStencilState<true, true, ERHIDepthCompareOp::DepthNearOrEqual>()};
-				return Process(Mesh, Mask, Proxy, Material, FHitProxyFragmentShader::StaticType(), State);
+				return Process(Mesh, Mask, Draw, FHitProxyFragmentShader::StaticType(), State);
 			}
 		};
 		const FRegisterPassProcessorCreateFunction RegisterHitProxy(

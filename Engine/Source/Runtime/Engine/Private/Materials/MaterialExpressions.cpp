@@ -117,11 +117,6 @@ namespace Durin
 		return Cast<DMaterial>(MaterialOrFunction) || Cast<DMaterialFunction>(MaterialOrFunction);
 	}
 
-	auto DMaterialExpressionParameter::IsAllowedIn(const DObject* MaterialOrFunction) const -> bool
-	{
-		return Cast<DMaterial>(MaterialOrFunction) != nullptr;
-	}
-
 	auto DMaterialExpressionFunctionInput::IsAllowedIn(const DObject* MaterialOrFunction) const -> bool
 	{
 		return Cast<DMaterialFunction>(MaterialOrFunction) != nullptr;

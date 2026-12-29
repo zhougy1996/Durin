@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-30
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -257,7 +257,7 @@ Local and Spline bindings select distinct vertex factory types and shader-map
 partitions. Pipeline identity includes the selected shaders, vertex declaration
 and topology. Local/Spline labels remain available for diagnostics and ordering.
 `FSplineMeshSceneProxy` supplies the
-same selected LOD buffers, indices, declaration, sections, material proxies,
+same selected LOD buffers, indices, declaration, sections, material bindings,
 and world transform as StaticMesh plus one multi-frame deformation uniform.
 There is no per-component position, tangent, UV, color, or index-buffer copy.
 
@@ -425,11 +425,11 @@ the failing index, object path and type. Validation does not mutate overrides.
 presentation boundary; both StaticMesh and SplineMesh components use this contract.
 
 Each StaticMesh section carries one stable positional material-slot index and
-resolves that slot's material proxy snapshot. Asset import preserves matched
+resolves that slot's material binding for the scene. Asset import preserves matched
 indices, retains removed positions, appends new slots, and maps imported
 sections explicitly. Component resolution at the same index is override, mesh
-default, then the shared Engine `DefaultMaterial` proxy; no slot GUID or source
-metadata crosses the render boundary. An empty slot is normal and emits no
+default, then the matching Engine `DefaultMaterial` binding. Slot GUIDs and
+source metadata stay on the game thread. An empty slot is normal and emits no
 warning. A missing proxy records a diagnostic and selects the default. The
 snapshot carries an Engine-owned `FMaterialRenderRepresentation` and a
 separate static shader/pipeline identity. The compiled material determines
@@ -476,7 +476,7 @@ CPU-instance ID buffer selection likewise belongs to the visible entry. Renderer
 render thread, owning render-pass state, and prepared phase symmetrically.
 
 Invalid publications use the complete default material. Without a usable
-map the pass emits no command. A scene tracks its default proxy so a change
+map the pass emits no command. A scene tracks its default material binding so a change
 retires cached commands even when a component lists only authored slots.
 Shadow commands retain the source culling and winding when sharing default
 shaders. Spline deformation stays in the spline factory partition.

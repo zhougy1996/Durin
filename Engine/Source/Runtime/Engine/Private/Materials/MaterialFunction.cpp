@@ -5,11 +5,14 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "MaterialExpressionOwnership.h"
+#include "Materials/MaterialExpressionSnapshot.h"
+#include "Materials/MaterialExpressionParameter.h"
+#include "Serialization/BinaryFormat.h"
+#include "DObject/Class.h"
 #include "Asset/Load.h"
 
 #include "DObject/Property.h"
 #include "Materials/MaterialExpressionEditing.h"
-#include "Materials/MaterialExpressionParameter.h"
 #include "DObject/Archive.h"
 #include "DObject/Package.h"
 #include "Threading/RunnableThread.h"
@@ -83,6 +86,49 @@ namespace Durin
 		return CachedSignature;
 	}
 
+	// Compare edits within this process only. The persisted StateId remains the shader dependency.
+	static auto CaptureFunctionStructure(const FMaterialExpressionCollection& Body) -> std::optional<FXxHash128>
+	{
+		FBinaryWriter Data;
+		std::vector<FPropertyValueSnapshotPayload> Fields;
+		for (const auto& Node : Body.Expressions)
+		{
+			if (!Node) return {};
+			Data.WriteString(Node->GetClass()->GetQualifiedName().ToString());
+			const auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Get());
+			if (Parameter)
+			{
+				const auto Definition = Parameter->GetParameterDefinition();
+				Data.WriteGuid(Definition.Id);
+				Data.WriteString(Definition.Name.ToString());
+				Data.WriteU8(static_cast<uint8>(Definition.Type));
+				if (Definition.Type == EMaterialParameterType::Texture)
+					Data.WriteU8(static_cast<uint8>(Definition.Value.GetTexture().Dimension));
+			}
+			Fields.clear();
+			if (!CaptureMaterialExpressionProperties(*Node, Fields)) return {};
+			for (const auto& Field : Fields)
+			{
+				const auto Name = Field.GetProperty()->NamePrivate;
+				if (Parameter && (Name == "Metadata" || Name == "DefaultValue" || Name == "bHasRange"
+					|| Name == "MinimumValue" || Name == "MaximumValue")) continue;
+				Data.WriteVarUInt(Field.GetBytes().size());
+				Data.WriteBytes(Field.GetBytes());
+				// Replacement duplicates the body. Links retain their node IDs across that copy.
+				Data.WriteVarUInt(Field.GetReferencedObjectKeys().size());
+				for (const auto& Key : Field.GetReferencedObjectKeys())
+				{
+					const auto* Object = Key.ResolveObjectPtr();
+					if (const auto* Source = Cast<DMaterialExpression>(Object)) Data.WriteGuid(Source->Id);
+					else if (Object) Data.WriteString(Object->GetObjectPath());
+					else return {};
+				}
+			}
+		}
+		if (Data.HasError()) return {};
+		return FXxHash128::HashBuffer(Data.GetBytes());
+	}
+
 	auto DMaterialFunction::PostLoad() -> void
 	{
 		Super::PostLoad();
@@ -90,6 +136,8 @@ namespace Durin
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
 			for (const auto& Expression : GetExpressionCollection().Expressions)
 				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
+		GetFunctionSignature();
+		PublishedStructure = CaptureFunctionStructure(GetExpressionCollection());
 		GraphChanges.Publish(*this);
 	}
 
@@ -108,17 +156,9 @@ namespace Durin
 		return {};
 	}
 
-	auto Private::ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
+	auto Private::ValidateFunctionPorts(const FMaterialExpressionCollection& Collection) -> FMaterialProgramValidationResult
 	{
-		std::unordered_set<FGuid> Ids;
-		for (auto* Expression : Expressions)
-		{
-			if (!IsValid(Expression) || !Expression->Id.IsValid() || !Ids.insert(Expression->Id).second)
-				return {.Diagnostics = {{.Message = "Expression identities must be valid and unique."}}};
-			if (Cast<DMaterialExpressionParameter>(Expression))
-				return {.Diagnostics = {{.Message = "Functions cannot own root parameters."}}};
-		}
-		return ValidateMaterialFunctionSignature(DeriveSignature(Expressions));
+		return ValidateMaterialFunctionSignature(DeriveSignature(Collection.Expressions));
 	}
 
 	auto DMaterialFunction::SetFunctionExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
@@ -126,14 +166,13 @@ namespace Durin
 		check(IsInGameThread());
 		auto* Data = GetEditorOnlyData();
 		if (!Data) return {.Diagnostics = {{.Message = "Material function editor data is unavailable."}}};
-		auto Result = Private::ValidateFunctionStorage(Expressions);
+		FMaterialExpressionCollection Candidate;
+		for (auto* Expression : Expressions) Candidate.Expressions.emplace_back(Expression);
+		const auto Schema = Private::CollectParameterDefinitions(*this, Candidate);
+		if (!Schema) return {.Diagnostics = {Schema.error()}};
+		auto Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
 		if (!Result) return Result;
-		Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
-		if (!Result) return Result;
-		const bool SignatureChanged = InvalidateSignature();
-		StateId = FGuid::NewGuid();
-		Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1;
-		NotifyMaterialFunctionChanged(*this, SignatureChanged);
+		NotifyMaterialFunctionChanged(*this, RecordBodyChange());
 		MarkPackageDirty();
 		GraphChanges.Publish(*this);
 		return Result;
@@ -235,6 +274,18 @@ namespace Durin
 		return true;
 	}
 
+	auto DMaterialFunction::RecordBodyChange() -> EMaterialFunctionChange
+	{
+		const bool SignatureChanged = InvalidateSignature();
+		const auto Structure = CaptureFunctionStructure(GetExpressionCollection());
+		const bool ShaderChanged = SignatureChanged || !Structure || Structure != PublishedStructure;
+		PublishedStructure = Structure;
+		if (ShaderChanged) StateId = FGuid::NewGuid();
+		AdvanceFunctionRevision(Revision);
+		if (SignatureChanged) return EMaterialFunctionChange::Signature;
+		return ShaderChanged ? EMaterialFunctionChange::Body : EMaterialFunctionChange::Parameters;
+	}
+
 	auto DMaterialFunction::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		if ((Event.Origin == EPropertyChangeOrigin::Undo || Event.Origin == EPropertyChangeOrigin::Redo)
@@ -243,10 +294,7 @@ namespace Durin
 		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection"))
 		{
 			if (Event.ChangeType & EPropertyChangeType::Interactive) return;
-			const bool SignatureChanged = InvalidateSignature();
-			StateId = FGuid::NewGuid();
-			AdvanceFunctionRevision(Revision);
-			NotifyMaterialFunctionChanged(*this, SignatureChanged);
+			NotifyMaterialFunctionChanged(*this, RecordBodyChange());
 		}
 		GraphChanges.Publish(*this);
 	}

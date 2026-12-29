@@ -7,7 +7,6 @@
 namespace Durin
 {
 	class FObjectCacheContext;
-	class DMaterialFunctionInterface;
 	struct FMaterial;
 	struct FMaterialResource;
 
@@ -27,26 +26,27 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 #if DURIN_WITH_EDITOR
-		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, bool) -> void;
+		static void BindDemand(FMaterialRenderBinding& Binding, const DMaterialInterface* Source);
 #endif
-		friend class FMaterialRenderProxy;
+		friend class FMaterialRenderBinding;
 		auto Update(FObjectCacheContext& Objects, DMaterialInterface* Notify, bool ParentChanged) -> void;
-		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void;
+		auto AddBinding(const DMaterialInterface& Owner, FMaterialRenderBinding& Binding, const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto Submit() -> void;
 		auto AddResource(const std::shared_ptr<FMaterial>& Resource) -> void;
 		struct FPublication
 		{
 			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-			FMaterialStaticProperties Properties;
 			bool Preparing;
 			auto operator==(const FPublication&) const -> bool = default;
 		};
 		std::unordered_set<DMaterialInterface*> UpdatedMaterials;
 		using FResources = std::unordered_map<std::shared_ptr<FMaterial>, FPublication>;
 		// Submit precedes GC. The owner transfers its entries to a later retirement command.
-		using FProxy = std::tuple<FMaterialRenderProxy*, std::shared_ptr<const FMaterial>, FMaterialUniformInputs>;
-		static void Apply_RenderThread(std::span<FProxy> Items, FResources& Updates);
+		using FBinding = std::tuple<FMaterialRenderBinding*, std::shared_ptr<const FMaterial>, FMaterialDrawPolicy>;
+		using FParameters = std::pair<FMaterialRenderProxy*, FMaterialProxyParameters>;
+		static void Apply_RenderThread(std::span<FBinding> Items, FResources& Updates, std::span<FParameters> States);
+		std::vector<FParameters> Parameters;
 		FResources Resources;
-		std::vector<FProxy> Proxies;
+		std::vector<FBinding> Bindings;
 	};
 }

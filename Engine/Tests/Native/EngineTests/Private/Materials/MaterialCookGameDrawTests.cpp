@@ -178,6 +178,11 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 		ASSERT_TRUE(Leaf->GetMaterialResourceStatus(Level, EMaterialQualityLevel::Low).IsReady());
 	}
 
+	if (bDepthWriteOverride)
+	{
+		EXPECT_EQ(Static->GetMaterialResource(Level), Base->GetMaterialResource(Level));
+		EXPECT_NE(Leaf->GetMaterialResource(Level), Base->GetMaterialResource(Level));
+	}
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
@@ -257,7 +262,7 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 		EXPECT_EQ(Local.GetScalar(), .5f);
 		ASSERT_TRUE(Dynamic->SetScalarParameterValue(Gain.Name, 0.f));
 		EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(Gain));
-		const auto* Proxy = Dynamic->GetRenderProxy(Level, EMaterialQualityLevel::High);
+		const auto* Proxy = Dynamic->GetRenderBinding(Level, EMaterialQualityLevel::High);
 		ASSERT_TRUE(Proxy);
 		const auto CheckRoughness = [&](float Value, bool Expected) {
 			ASSERT_TRUE(Dynamic->SetScalarParameterValue("HalfRoughness", Value));

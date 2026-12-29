@@ -83,6 +83,7 @@ namespace Durin
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 			std::span<FRHIResource* const> Resources = {}) -> void;
 	private:
+		friend class FMaterialRenderBinding;
 		auto HasNumericSnapshot(const FMaterialShaderMap* Map) const -> bool;
 		ENGINE_API auto IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool;
 		FMaterialRenderRepresentation Representation;

@@ -3,7 +3,6 @@
 #include "DObject/ObjectDelegates.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/Material.h"
@@ -118,46 +117,7 @@ namespace Durin
 		MarkPackageDirty();
 		GraphChanges.PublishPositions(*this, {}, true);
 	}
-
-	auto DMaterial::DeriveExpressionParameterSchema(const FMaterialExpressionCollection& Collection,
-		std::vector<FMaterialParameterDefinition>& OutDefinitions, const FMaterialParameterDefinition* SharedParameter) -> FMaterialProgramValidationResult
-	{
-		const auto Fail = [](FGuid Id, std::string Message) {
-			FMaterialProgramValidationResult Result;
-			Result.Diagnostics.push_back({.NodeId = Id, .Message = std::move(Message)});
-			return Result;
-		};
-		std::unordered_set<FGuid> NodeIds;
-		for (const auto& Expression : Collection.Expressions)
-			if (!IsValid(Expression.Get()) || !Expression->Id.IsValid() || !NodeIds.insert(Expression->Id).second)
-				return Fail({}, "Material expression identity is missing or duplicated.");
-		std::vector<FMaterialParameterDefinition> Definitions;
-		for (const auto& Expression : Collection.Expressions)
-			if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
-			{
-				auto Definition = Parameter->GetParameterDefinition();
-				if (SharedParameter && Definition.Id == SharedParameter->Id)
-				{
-					if (Definition.Type != SharedParameter->Type) return Fail(Expression->Id, "Shared parameter types disagree.");
-					Definition = *SharedParameter;
-				}
-				if (!Definition.Id.IsValid() || NodeIds.contains(Definition.Id))
-					return Fail(Expression->Id, "Parameter identity must be valid and distinct from node identity.");
-				const auto Existing = std::ranges::find(Definitions, Definition.Id, &FMaterialParameterDefinition::Id);
-				if (Existing != Definitions.end())
-				{
-					if (*Existing != Definition) return Fail(Expression->Id, "Shared parameter definitions disagree.");
-				}
-				else Definitions.push_back(std::move(Definition));
-			}
-		const auto Validation = ValidateMaterialParameterDefinitions(Definitions);
-		if (!Validation) return Fail({}, std::format("{} [parameter {}]", GetMaterialParameterErrorText(Validation.Error), Validation.ParameterId.ToString()));
-		std::ranges::sort(Definitions, {}, &FMaterialParameterDefinition::Id);
-		OutDefinitions = std::move(Definitions);
-		return {.bSucceeded = true};
-	}
 #endif
-
 
 	auto DMaterial::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
@@ -171,9 +131,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material editor data is missing or wrongly owned.");
-		std::vector<FMaterialParameterDefinition> Schema;
-		if (const auto Validation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema); !Validation)
-			return RejectLoadedObjectGraph(GetObjectPath(), "Material graph has an invalid parameter schema.");
+		if (const auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection()); !Schema)
+			return RejectMaterialObjectGraph(GetObjectPath(), {Schema.error()});
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetEditorOnlyData()->ExpressionCollection);
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
 		return {};
@@ -211,15 +170,13 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		if (!GetEditorOnlyData()) return {.Diagnostics = {{.Message = "Material editor data is unavailable."}}};
-		FMaterialProgramValidationResult Result;
 		FMaterialExpressionCollection Candidate;
 		for (auto* Expression : Expressions) Candidate.Expressions.emplace_back(Expression);
-		std::vector<FMaterialParameterDefinition> Schema;
-		Result = DeriveExpressionParameterSchema(Candidate, Schema);
-		if (!Result) return Result;
+		auto Schema = Private::CollectParameterDefinitions(*this, Candidate);
+		if (!Schema) return {.Diagnostics = {Schema.error()}};
 		if (GetMaterialDomainInputProperties(Configuration.Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
 		if (Outputs.FindInvalidConstantWidth()) return {.Diagnostics = {{.Message = "Material root has an invalid constant width."}}};
-		Result = Private::ReplaceOwnedExpressions(*this, GetEditorOnlyData()->ExpressionCollection, Expressions, &Outputs);
+		auto Result = Private::ReplaceOwnedExpressions(*this, GetEditorOnlyData()->ExpressionCollection, Expressions, &Outputs);
 		if (!Result) return Result;
 		// Commit every authored field before package, parameter, graph, or property listeners can run.
 		ApplyRootInputs(std::move(Outputs));
@@ -229,7 +186,7 @@ namespace Durin
 		std::tie(EditorX, EditorY) = RootPosition;
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
-		ParameterSchema = std::move(Schema);
+		ParameterSchema = std::move(*Schema);
 		CachedExpressionData.reset();
 		AdvanceAuthoredRevision(&Context);
 		ScheduleMaterialEdit(&Context);

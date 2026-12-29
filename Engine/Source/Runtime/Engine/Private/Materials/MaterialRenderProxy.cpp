@@ -14,21 +14,34 @@ namespace Durin
 {
 	namespace
 	{
-		// Configured proxies already separate feature levels. Only the render thread mutates this set.
-		std::unordered_set<FMaterialRenderProxy*> DeferredUniformExpressions;
+		// The node address identifies both proxy and configuration. Render thread only.
+		std::unordered_set<FMaterialRenderBinding*> DeferredUniformExpressions;
+
+		// Stop before the writer when checking whether a descendant shadows an edit.
+		auto FindOverride(const FMaterialProxyParameters* Node, const FUniformExpressionSet& Program,
+			const FMaterialInputIndex& Input, FName Name, const FMaterialProxyParameters* Stop = nullptr)
+			-> const FMaterialParameterValue*
+		{
+			for (uint32 Depth = 0; Node && Node != Stop && Depth < MaterialMaximumParentDepth; ++Depth, Node = Node->Parent.get())
+			{
+				const auto It = Node->Local.find(Name);
+				if (It != Node->Local.end() && Program.Matches(Input, It->second)) return &It->second;
+			}
+			return nullptr;
+		}
 	}
 
-	void FMaterialRenderProxy::CancelCacheUniformExpressions()
+	void FMaterialRenderBinding::CancelCacheUniformExpressions()
 	{
 		DeferredUniformExpressions.erase(this);
 		bUniformsRequested = false;
 	}
 
-	void FMaterialRenderProxy::RequestUniformExpressions() const
+	void FMaterialRenderBinding::RequestUniformExpressions() const
 	{
-		if (bOwnerReleased || bUniformsRequested) return;
+		if (Proxy.bOwnerReleased || bUniformsRequested) return;
 		bUniformsRequested = true;
-		DeferredUniformExpressions.insert(const_cast<FMaterialRenderProxy*>(this));
+		DeferredUniformExpressions.insert(const_cast<FMaterialRenderBinding*>(this));
 	}
 
 	void FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
@@ -37,16 +50,17 @@ namespace Durin
 		CheckRenderingThread();
 		check(!Commands.IsInsideRenderPass());
 		for (const auto Level : SupportedMaterialFeatureLevels)
-			if (auto* Default = GetDefaultMaterial_RenderThread(Level)) Default->RequestUniformExpressions();
+			for (const auto Quality : SupportedMaterialQualityLevels)
+				if (auto* Default = GetDefaultMaterial_RenderThread(Level, Quality)) Default->RequestUniformExpressions();
 		if (DeferredUniformExpressions.empty()) return;
-		for (auto* Proxy : std::exchange(DeferredUniformExpressions, {}))
+		for (auto* Binding : std::exchange(DeferredUniformExpressions, {}))
 		{
-			const auto& Material = Proxy->MaterialResource;
-			if (!Proxy->bUniformsRequested || !Material || !Material->IsRenderingThreadShaderMapComplete()) continue;
+			const auto& Material = Binding->MaterialResource;
+			if (!Binding->bUniformsRequested || !Material || !Material->IsRenderingThreadShaderMapComplete()) continue;
 			const auto& Map = Material->GetRenderingThreadShaderMap();
-			auto& Cache = Proxy->UniformExpressionCache;
-			if (Cache.IsUpToDate(Map.get()) || !Proxy->EvaluateUniformExpressions(Map)) continue;
-			if (!Proxy->IsInitialized()) Proxy->InitResource(Commands);
+			auto& Cache = Binding->UniformExpressionCache;
+			if (Cache.IsUpToDate(Map.get()) || !Binding->EvaluateUniformExpressions(Map)) continue;
+			if (!Binding->Proxy.IsInitialized()) Binding->Proxy.InitResource(Commands);
 			Publish(Map, Cache);
 		}
 	}
@@ -59,29 +73,61 @@ namespace Durin
 		});
 		for (auto* Proxy : Proxies)
 		{
+			std::vector<FMaterialRenderBinding*> Requested;
+			for (auto* Binding : Proxy->PublishedBindings)
+				if (Binding->bUniformsRequested) Requested.push_back(Binding);
 			Proxy->ReleaseResource();
-			Proxy->RequestUniformExpressions();
+			for (auto* Binding : Requested) Binding->RequestUniformExpressions();
 		}
 	}
 
-	auto FMaterialRenderProxy::AddSceneReference(FSceneInterface& Scene) -> void
+	// Scene attachment runs on the render thread. Persistent views and reparenting
+	// run on the game thread. Only these transitions touch the demand counter.
+	void FMaterialRenderBinding::ChangeDemand(int Delta)
+	{
+#if DURIN_WITH_EDITOR
+		std::scoped_lock Lock(DemandMutex);
+		check(Delta > 0 || ActiveBindings);
+		ActiveBindings += Delta;
+		if (Demand) Demand->fetch_add(Delta, std::memory_order_relaxed);
+#endif
+	}
+
+#if DURIN_WITH_EDITOR
+	void FMaterialRenderBinding::SetDemand(std::shared_ptr<std::atomic<uint32>> Counter)
+	{
+		std::scoped_lock Lock(DemandMutex);
+		if (Counter == Demand) return;
+		if (Demand) Demand->fetch_sub(ActiveBindings, std::memory_order_relaxed);
+		Demand = std::move(Counter);
+		if (Demand) Demand->fetch_add(ActiveBindings, std::memory_order_relaxed);
+	}
+#endif
+
+	auto FMaterialRenderBinding::AddSceneReference(FSceneInterface& Scene) -> void
 	{
 		CheckRenderingThread();
 		RequestUniformExpressions();
 		auto& References = SceneReferences[&Scene];
-		if (++References == 1) ActiveBindings.fetch_add(1, std::memory_order_relaxed);
+		if (++References == 1) ChangeDemand(1);
 	}
-	auto FMaterialRenderProxy::RemoveSceneReference(FSceneInterface& Scene) -> void
+	auto FMaterialRenderBinding::RemoveSceneReference(FSceneInterface& Scene) -> void
 	{
 		CheckRenderingThread();
 		const auto Found = SceneReferences.find(&Scene); require(Found != SceneReferences.end() && Found->second);
 		if (!--Found->second)
 		{
 			SceneReferences.erase(Found);
-			ActiveBindings.fetch_sub(1, std::memory_order_relaxed);
+			if (SceneReferences.empty()) CancelCacheUniformExpressions();
+			ChangeDemand(-1);
 		}
 	}
 	auto FMaterialRenderProxy::ReleaseRHI() -> void
+	{
+		for (auto* Binding : PublishedBindings) Binding->ReleaseRHI();
+	}
+
+	void FMaterialRenderBinding::ReleaseRHI()
 	{
 		CancelCacheUniformExpressions();
 		bHasValidatedOpaqueDepth = false;
@@ -95,17 +141,17 @@ namespace Durin
 			DeleteRenderResource(Proxy);
 		};
 		if (IsRenderingThreadRunning() && !IsInRenderingThread())
-			EnqueueRenderCommand("RetireMaterialProxy", [Retire](FRHICommandListImmediate&) { Retire(); });
+			EnqueueRenderCommandDeferred("RetireMaterialProxy", [Retire](FRHICommandListImmediate&) { Retire(); });
 		else Retire();
 	}
 
 	namespace
 	{
-		template<class F> auto QueueMaterialUpdate(FMaterialRenderProxy* Proxy, F Work) -> void
+		template<class T, class F> auto QueueMaterialUpdate(T* Target, F Work) -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
-			EnqueueRenderCommand("UpdateMaterialResource", [Proxy, Work = std::move(Work)](FRHICommandListImmediate&) mutable {
-				Work(*Proxy);
+			EnqueueRenderCommand("UpdateMaterialResource", [Target, Work = std::move(Work)](FRHICommandListImmediate&) mutable {
+				Work(*Target);
 			});
 #if DURIN_WITH_EDITOR
 				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
@@ -114,287 +160,251 @@ namespace Durin
 	}
 	auto FMaterialUpdateContext::Submit() -> void
 	{
-		if (Proxies.empty() && Resources.empty()) return;
-		EnqueueRenderCommand("UpdateMaterials", [Items = std::move(Proxies), Updates = std::move(Resources)](FRHICommandListImmediate&) mutable {
-			Apply_RenderThread(Items, Updates);
+		if (Bindings.empty() && Resources.empty() && Parameters.empty()) return;
+		EnqueueRenderCommand("UpdateMaterials", [Items = std::move(Bindings), Updates = std::move(Resources),
+			States = std::move(Parameters)](FRHICommandListImmediate&) mutable {
+			Apply_RenderThread(Items, Updates, States);
 		});
 #if DURIN_WITH_EDITOR
 			FEditorSupportDelegates::RedrawAllViewports.Broadcast();
 #endif
 	}
 
-	void FMaterialUpdateContext::Apply_RenderThread(std::span<FProxy> Items, FResources& Updates)
+	void FMaterialUpdateContext::Apply_RenderThread(std::span<FBinding> Items, FResources& Updates, std::span<FParameters> States)
 	{
 		CheckRenderingThread();
 		// Compare against the incoming state before changing a shared resource. A
 		// direct caller may already have replaced the map on the same resource.
-		std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderProxy*>> Scenes;
+		std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderBinding*>> Scenes;
 		const auto Installed = [](const FMaterial& Material) {
-			return FPublication{Material.GetRenderingThreadShaderMap(), Material.GetEffectiveProperties(), Material.IsPreparing_RenderThread()};
+			return FPublication{Material.GetRenderingThreadShaderMap(), Material.IsPreparing_RenderThread()};
 		};
 		const auto Incoming = [&](const std::shared_ptr<const FMaterial>& Material) {
 			const auto It = Updates.find(std::const_pointer_cast<FMaterial>(Material));
 			return It == Updates.end() ? Installed(*Material) : It->second;
 		};
-		std::unordered_set<FMaterialRenderProxy*> Reused;
-		for (auto& [Proxy, Material, Parameters] : Items)
+		const auto Collect = [&](FMaterialRenderBinding* Binding, bool RetireDraws) {
+			for (const auto& [Scene, References] : Binding->SceneReferences)
+			{
+				auto& Materials = Scenes[Scene];
+				if (RetireDraws) Materials.push_back(Binding);
+			}
+		};
+		std::unordered_map<FMaterialRenderBinding*, bool> Reused;
+		for (auto& [Binding, Material, Policy] : Items)
 		{
-			if (Proxy->bOwnerReleased) continue;
-			const auto Collect = [&](bool RetireDraws) {
-				for (const auto& [Scene, References] : Proxy->SceneReferences)
-				{
-					auto& Materials = Scenes[Scene];
-					if (RetireDraws) Materials.push_back(Proxy);
-				}
-			};
-			const auto& Old = Proxy->MaterialResource;
-			if (Old && Material && Old != Material)
+			if (Binding->Proxy.bOwnerReleased) continue;
+			const auto& Old = Binding->MaterialResource;
+			if (Old && Material && Old != Material && Binding->DrawPolicy == Policy)
 			{
 				const auto Current = Installed(*Old);
 				// Cached commands may still hold the old resource after the switch.
-				if (Current == Incoming(Material) && Current == Incoming(Old)
-					&& Current.ShaderMap && Current.ShaderMap->GetUniformProgram() == Parameters.Program)
-				{
-					// The old program can evaluate both sides of this value change.
-					Proxy->ReplaceParameters(std::move(Parameters), Collect);
-					Reused.insert(Proxy);
-					continue;
-				}
+				if (Current.ShaderMap && Current == Incoming(Material) && Current == Incoming(Old))
+					Reused.emplace(Binding, !Binding->SceneReferences.empty() && Binding->HasStableOpaqueDepth_RenderThread());
 			}
-			Proxy->InvalidateUniformExpressionCache_RenderThread();
-			Collect(true);
+			Binding->InvalidateParameters_RenderThread();
+			if (!Reused.contains(Binding)) Collect(Binding, true);
 		}
+		for (auto& [Proxy, State] : States)
+			if (!Proxy->bOwnerReleased) *Proxy->Parameters = std::move(State);
+		for (const auto& [Binding, Stable] : Reused)
+			if (!Binding->SceneReferences.empty()) Collect(Binding, Stable != Binding->HasStableOpaqueDepth_RenderThread());
 		for (auto& [Scene, Materials] : Scenes)
 		{
 			if (!Materials.empty()) Scene->UpdateStaticDrawListsForMaterials(Materials);
 			Scene->InvalidateOcclusionHistory_RenderThread();
 		}
 		for (auto& [Material, State] : Updates)
-			Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Preparing);
-		for (auto& [Proxy, Material, Parameters] : Items)
+			Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Preparing);
+		for (auto& [Binding, Material, Policy] : Items)
 		{
-			if (Proxy->bOwnerReleased) continue;
-			Proxy->MaterialResource = std::move(Material);
-			if (Reused.contains(Proxy)) continue;
-			const auto* Map = Proxy->GetShaderMap_RenderThread();
-			Proxy->UniformExpressionCache.ReleaseIncompatibleBuffer(Map);
-			Proxy->ParameterValues = Map && Map->GetUniformProgram() == Parameters.Program
-				? std::move(Parameters) : FMaterialUniformInputs{};
-			Proxy->bHasValidatedOpaqueDepth = false;
+			if (Binding->Proxy.bOwnerReleased) continue;
+			auto& Published = Binding->Proxy.PublishedBindings;
+			if (!std::ranges::contains(Published, Binding)) Published.push_back(Binding);
+			Binding->MaterialResource = std::move(Material);
+			Binding->DrawPolicy = Policy;
+			if (Reused.contains(Binding)) continue;
+			const auto* Map = Binding->GetShaderMap_RenderThread();
+			Binding->UniformExpressionCache.ReleaseIncompatibleBuffer(Map);
+			Binding->bHasValidatedOpaqueDepth = false;
 		}
 	}
 
-	auto FMaterialRenderProxy::InvalidateStaticDrawLists_RenderThread() -> void
+	auto FMaterialRenderBinding::InvalidateStaticDrawLists_RenderThread() -> void
 	{
-		FMaterialRenderProxy* Material = this;
+		FMaterialRenderBinding* Material = this;
 		for (const auto& [Scene, References] : SceneReferences) Scene->UpdateStaticDrawListsForMaterials(std::span(&Material, 1));
 	}
-	void FMaterialRenderProxy::NotifyScenes_RenderThread(bool RetireDraws)
+	void FMaterialRenderBinding::NotifyScenes_RenderThread(bool RetireDraws)
 	{
 		for (const auto& [Scene, References] : SceneReferences) Scene->InvalidateOcclusionHistory_RenderThread();
 		if (RetireDraws) InvalidateStaticDrawLists_RenderThread();
 	}
-	auto FMaterialRenderProxy::GetShaderMap_RenderThread() const -> const FMaterialShaderMap*
+	auto FMaterialRenderBinding::GetShaderMap_RenderThread() const -> const FMaterialShaderMap*
 	{
 		return MaterialResource ? MaterialResource->GetRenderingThreadShaderMap().get() : nullptr;
 	}
 
-	auto FMaterialRenderProxy::SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material,
-		FMaterialUniformInputs Parameters) -> void
-	{
-		QueueMaterialUpdate(this, [Material = std::move(Material), Parameters = std::move(Parameters)](auto& Proxy) mutable {
-			Proxy.SetMaterial_RenderThread(std::move(Material), std::move(Parameters));
-		});
-	}
-
-	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material,
-		FMaterialUniformInputs Parameters) -> void
-	{
-		FMaterialUpdateContext::FProxy Item{this, std::move(Material), std::move(Parameters)};
-		FMaterialUpdateContext::FResources Resources;
-		FMaterialUpdateContext::Apply_RenderThread(std::span(&Item, 1), Resources);
-	}
-
-	template<class F> void FMaterialRenderProxy::ReplaceParameters(FMaterialUniformInputs Parameters, F&& Notify)
-	{
-		// Retirement clears even an inactive proxy that still owns texture references.
-		const auto* Map = GetShaderMap_RenderThread();
-		if (Parameters.Program && (!Map || Map->GetUniformProgram() != Parameters.Program)) return;
-		if (ParameterValues == Parameters) return;
-		const auto Change = ParameterValues.Program == Parameters.Program && ParameterValues.Numeric == Parameters.Numeric
-			? EParameterChange::Resources : EParameterChange::Numeric;
-		Notify(ChangeParameters(Change, [&] { ParameterValues = std::move(Parameters); }));
-	}
-
-	auto FMaterialRenderProxy::UpdateParameters_GameThread(FMaterialUniformInputs Parameters) -> void
+	void FMaterialRenderProxy::RebindParameters(FMaterialProxyParameters State)
 	{
 		if (!IsRenderingThreadRunning())
 		{
-			if (!bOwnerReleased) ParameterValues = std::move(Parameters);
+			*Parameters = std::move(State);
 			return;
 		}
-		QueueMaterialUpdate(this, [Parameters = std::move(Parameters)](auto& Proxy) mutable {
+		QueueMaterialUpdate(this, [State = std::move(State)](FMaterialRenderProxy& Proxy) mutable {
 			if (Proxy.bOwnerReleased) return;
-			CheckRenderingThread();
-			Proxy.ReplaceParameters(std::move(Parameters), [&](bool RetireDraws) {
-				Proxy.NotifyScenes_RenderThread(RetireDraws);
-			});
+			std::vector<std::pair<FMaterialRenderBinding*, bool>> DepthChecks;
+			for (auto* Binding : Proxy.PublishedBindings)
+			{
+				if (!Binding->SceneReferences.empty())
+					DepthChecks.emplace_back(Binding, Binding->HasStableOpaqueDepth_RenderThread());
+				Binding->InvalidateParameters_RenderThread();
+				Binding->bHasValidatedOpaqueDepth = false;
+			}
+			*Proxy.Parameters = std::move(State);
+			for (const auto& [Binding, Stable] : DepthChecks)
+				Binding->NotifyScenes_RenderThread(Stable != Binding->HasStableOpaqueDepth_RenderThread());
 		});
 	}
 
-	void FMaterialRenderProxy::UpdateInputs_GameThread(FUniformProgram Program, std::vector<FInputWrite> Writes)
+	void FMaterialRenderProxy::UpdateParameters(std::vector<FWrite> Writes, std::vector<FMaterialRenderProxy*> Dependents)
 	{
-		QueueMaterialUpdate(this, [Program = std::move(Program), Writes = std::move(Writes)](auto& Proxy) mutable {
-			Proxy.ApplyInputs_RenderThread(*Program, Writes);
-		});
-	}
-
-	auto FMaterialRenderProxy::UpdateParameter_RenderThread(const FMaterialInputIndex& Input, FMaterialParameterValue Value) -> void
-	{
-		CheckRenderingThread();
-		if (bOwnerReleased || !ParameterValues.Program) return;
-		const auto& Program = *ParameterValues.Program;
-		if (auto Write = FMaterialUniformInputs::Prepare(Program, Input, Value))
-			ApplyInputs_RenderThread(Program, std::span(&*Write, 1));
-	}
-
-	void FMaterialRenderProxy::ApplyInputs_RenderThread(const FUniformExpressionSet& Program, std::span<FInputWrite> Writes)
-	{
-		CheckRenderingThread();
-		if (bOwnerReleased || ParameterValues.Program.get() != &Program) return;
-		const auto* Map = GetShaderMap_RenderThread();
-		if (!Map || Map->GetUniformProgram().get() != &Program) return;
-		const auto Unchanged = std::ranges::remove_if(Writes, [&](const FInputWrite& Write) {
-			return !ParameterValues.IsChanged(Write);
-		});
-		Writes = Writes.first(Unchanged.begin() - Writes.begin());
-		if (Writes.empty()) return;
-		const auto IsNumeric = [](const FInputWrite& Write) {
-			return std::holds_alternative<FMaterialUniformInputs::FLanes>(Write.Value);
+		auto Apply = [Writes = std::move(Writes), Dependents = std::move(Dependents)](FMaterialRenderProxy& Source) mutable {
+			if (Source.bOwnerReleased) return;
+			std::vector<std::pair<FMaterialRenderBinding*, bool>> DepthChecks;
+			const auto Invalidate = [&](FMaterialRenderProxy& Proxy) {
+				for (auto* Binding : Proxy.PublishedBindings)
+				{
+					const auto* Map = Binding->GetShaderMap_RenderThread();
+					if (!Map) continue;
+					const auto& Program = Map->GetUniformExpressionSet();
+					bool Numeric = false, Resources = false;
+					for (const auto& [Info, Value] : Writes)
+					{
+						const auto Input = Map->FindParameterInput(Info);
+						if (!Input) continue;
+						if (FindOverride(Proxy.Parameters.get(), Program, *Input, Info.Name, Source.Parameters.get())) continue;
+						if (Input->IsTexture()) Resources = true;
+						else Numeric = true;
+					}
+					if (!Numeric && !Resources) continue;
+					const bool Safe = !Resources && Binding->bHasValidatedOpaqueDepth && Program.Preshader.Instructions.empty();
+					if (!Safe && !Binding->SceneReferences.empty())
+						DepthChecks.emplace_back(Binding, Binding->HasStableOpaqueDepth_RenderThread());
+					Binding->InvalidateParameters_RenderThread(!Numeric);
+					if (!Safe) Binding->bHasValidatedOpaqueDepth = false;
+				}
+			};
+			Invalidate(Source);
+			for (auto* Proxy : Dependents) Invalidate(*Proxy);
+			// Publish the whole batch between depth checks, including override removals.
+			for (auto& [Info, Value] : Writes)
+				if (Value) Source.Parameters->Local.insert_or_assign(Info.Name, std::move(*Value));
+				else Source.Parameters->Local.erase(Info.Name);
+			for (const auto& [Binding, Stable] : DepthChecks)
+				Binding->NotifyScenes_RenderThread(Stable != Binding->HasStableOpaqueDepth_RenderThread());
 		};
-		const bool Numeric = std::ranges::any_of(Writes, IsNumeric);
-		auto Change = Numeric ? EParameterChange::Numeric : EParameterChange::Resources;
-		if (bHasValidatedOpaqueDepth && Program.Preshader.Instructions.empty() && std::ranges::all_of(Writes, IsNumeric))
-			Change = EParameterChange::DepthSafeNumeric;
-		// Scene depth checks may evaluate immediately. Publish the entire batch between checks.
-		const bool RetireDraws = ChangeParameters(Change, [&] {
-			for (auto& Write : Writes) ParameterValues.Commit(std::move(Write));
-		});
-		if (Change != EParameterChange::DepthSafeNumeric) NotifyScenes_RenderThread(RetireDraws);
+		if (IsRenderingThreadRunning()) QueueMaterialUpdate(this, std::move(Apply));
+		else Apply(*this);
 	}
 
-	template<class F> bool FMaterialRenderProxy::ChangeParameters(EParameterChange Change, F&& Write)
+	void FMaterialRenderBinding::RefreshTextureBindings_GameThread()
 	{
-		const bool PreserveOcclusion = Change == EParameterChange::DepthSafeNumeric;
-		const bool CheckDepth = !PreserveOcclusion && !SceneReferences.empty();
-		const bool HadStableDepth = CheckDepth && HasStableOpaqueDepth_RenderThread();
-		InvalidateParameters_RenderThread(Change);
-		Write();
-		if (!PreserveOcclusion) bHasValidatedOpaqueDepth = false;
-		return CheckDepth && HasStableOpaqueDepth_RenderThread() != HadStableDepth;
-	}
-
-	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_GameThread() -> void
-	{
-		QueueMaterialUpdate(this, [](auto& Proxy) {
-			if (Proxy.bOwnerReleased) return;
-			Proxy.InvalidateUniformExpressionCache_RenderThread();
+		QueueMaterialUpdate(this, [](auto& Binding) {
+			if (!Binding.Proxy.bOwnerReleased) Binding.InvalidateParameters_RenderThread(true);
 		});
 	}
 
-	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_RenderThread() -> void
-	{
-		InvalidateParameters_RenderThread(EParameterChange::Numeric);
-	}
-
-	void FMaterialRenderProxy::RefreshTextureBindings_GameThread()
-	{
-		QueueMaterialUpdate(this, [](auto& Proxy) {
-			if (!Proxy.bOwnerReleased) Proxy.InvalidateParameters_RenderThread(EParameterChange::Resources);
-		});
-	}
-
-	void FMaterialRenderProxy::InvalidateParameters_RenderThread(EParameterChange Change)
+	void FMaterialRenderBinding::InvalidateParameters_RenderThread(bool ResourcesOnly)
 	{
 		CheckRenderingThread();
-		if (Change == EParameterChange::Resources) UniformExpressionCache.InvalidateResources();
+		if (ResourcesOnly) UniformExpressionCache.InvalidateResources();
 		else UniformExpressionCache.InvalidateUniformExpressionCache();
 		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
 	}
 
-	auto FMaterialRenderProxy::HasStableOpaqueDepth_RenderThread() -> bool
+	auto FMaterialRenderBinding::HasStableOpaqueDepth_RenderThread() -> bool
 	{
 		CheckRenderingThread();
 		const auto* Map = GetShaderMap_RenderThread();
 		if (!Map || MaterialResource->IsPreparing_RenderThread() || Map->MaterialModifiesMeshPosition()) return false;
-		const auto* Material = GetMaterialNoFallback(GetFeatureLevel());
-		bHasValidatedOpaqueDepth = Material && Material->IsRenderingThreadShaderMapComplete()
-			&& !Material->IsSky() && Material->GetBlendMode() == EMaterialBlendMode::Opaque
+		const auto Draw = GetDrawBinding(GetFeatureLevel());
+		bHasValidatedOpaqueDepth = Draw && !Draw->Properties.bIsSky
+			&& Draw->Properties.BlendMode == EMaterialBlendMode::Opaque
+			&& Draw->Properties.DepthWritePolicy != EMaterialDepthWritePolicy::Disabled
 			&& EvaluateUniformExpressions_RenderThread();
 		return bHasValidatedOpaqueDepth;
 	}
 
-	auto FMaterialRenderProxy::GetFeatureLevel() const -> ERHIFeatureLevel
-	{
-		return FeatureLevel ? *FeatureLevel : FSceneInterface::GetDefaultFeatureLevel();
-	}
-
-	auto FMaterialRenderProxy::GetMaterialNoFallback(ERHIFeatureLevel Level) const -> const FMaterial*
+	auto FMaterialRenderBinding::GetMaterialNoFallback(ERHIFeatureLevel Level) const -> const FMaterial*
 	{
 		check(IsInRenderingThread() || IsInWorkerThread());
-		if (FeatureLevel && *FeatureLevel != Level) return nullptr;
+		if (Configuration.FeatureLevel != Level) return nullptr;
 		return GetShaderMap_RenderThread() ? MaterialResource.get() : nullptr;
 	}
 
-	auto FMaterialRenderProxy::GetFallback(ERHIFeatureLevel Level) const -> const FMaterialRenderProxy*
+	auto FMaterialRenderBinding::GetFallback(ERHIFeatureLevel Level) const -> const FMaterialRenderBinding*
 	{
-		const auto* Default = GetDefaultMaterial_RenderThread(Level);
-		return Default != this ? Default : nullptr;
+		if (Level != Configuration.FeatureLevel) return nullptr;
+		const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level, Configuration.Quality);
+		return Default && Default != this && Default->Configuration == Configuration ? Default : nullptr;
 	}
 
-	auto FMaterialRenderProxy::GetMaterialWithFallback(ERHIFeatureLevel Level,
-		const FMaterialRenderProxy*& OutProxy) const -> const FMaterial&
+	auto FMaterialRenderBinding::GetDrawBinding(ERHIFeatureLevel Level) const -> std::optional<FMaterialDrawBinding>
 	{
-		OutProxy = this;
-		for (;;)
+		const auto* Material = GetMaterialNoFallback(Level);
+		if (!Material || !Material->IsRenderingThreadShaderMapComplete()) return {};
+		const auto& Compiled = Material->GetRenderingThreadShaderMap()->GetCompilationOutput().StaticProperties;
+		return FMaterialDrawBinding{*this, *Material, DrawPolicy.Apply(Compiled)};
+	}
+
+	auto FMaterialRenderBinding::GetMaterialWithFallback(ERHIFeatureLevel Level) const -> FMaterialDrawBinding
+	{
+		for (auto* Proxy = this; ; Proxy = Proxy->GetFallback(Level))
 		{
-			const auto* Material = OutProxy->GetMaterialNoFallback(Level);
-			if (Material && Material->IsRenderingThreadShaderMapComplete()) return *Material;
-			OutProxy = OutProxy->GetFallback(Level);
-			requiref(OutProxy, "A complete default surface material is required for feature level {}.", static_cast<uint32>(Level));
+			requiref(Proxy, "A complete default surface material is required for feature level {}.", static_cast<uint32>(Level));
+			if (auto Draw = Proxy->GetDrawBinding(Level)) return *Draw;
 		}
 	}
 
-	auto FMaterialRenderProxy::EvaluateUniformExpressions_RenderThread() const -> bool
+	auto FMaterialRenderBinding::EvaluateUniformExpressions_RenderThread() const -> bool
 	{
 		CheckRenderingThread();
-		if (bOwnerReleased) return false;
+		if (Proxy.bOwnerReleased) return false;
 		RequestUniformExpressions();
 		return MaterialResource && EvaluateUniformExpressions(MaterialResource->GetRenderingThreadShaderMap());
 	}
 
-	auto FMaterialRenderProxy::EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool
+	auto FMaterialRenderBinding::EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool
 	{
-		if (!UniformExpressionCache.Evaluate(Map, ParameterValues)) return false;
+		if (!Map || !Map->GetUniformProgram()) return false;
+		if (UniformExpressionCache.IsEvaluatedFor(Map.get())) return true;
+		FMaterialUniformInputs Inputs(Map->GetUniformProgram());
+		Map->GetUniformExpressionSet().VisitInputs([&](const FMaterialInputIndex& Input) {
+			if (const auto* Name = Input.Id.GetName())
+				if (const auto* Value = FindOverride(Proxy.Parameters.get(), Map->GetUniformExpressionSet(), Input, FName(*Name)))
+					Inputs.SetParameter(Input, *Value);
+		});
+		if (!UniformExpressionCache.Evaluate(Map, Inputs)) return false;
 		// CPU-only evaluation (e.g. mesh classification) needs no device teardown.
-		if (!IsInitialized() && std::ranges::any_of(UniformExpressionCache.GetRepresentation().GetResources(),
+		if (!Proxy.IsInitialized() && std::ranges::any_of(UniformExpressionCache.GetRepresentation().GetResources(),
 			[](const auto& Binding) { return Binding.Reference || Binding.Sampler; }))
-			const_cast<FMaterialRenderProxy*>(this)->InitResource(FRHICommandListImmediate::Get());
+			Proxy.InitResource(FRHICommandListImmediate::Get());
 		return true;
 	}
 
 	void FMaterialRenderProxy::ReleaseOwner()
 	{
-		if (bOwnerReleased) return;
 		bOwnerReleased = true;
-		requiref(SceneReferences.empty(), "Remove primitive bindings before retiring their material proxy.");
-		ParameterValues = {};
+		*Parameters = {};
 		if (IsInitialized()) ReleaseResource();
-		else
+		for (auto* Binding : PublishedBindings)
 		{
-			CancelCacheUniformExpressions();
-			UniformExpressionCache.InvalidateUniformExpressionCache();
+			requiref(Binding->SceneReferences.empty(), "Remove primitive bindings before retiring their material proxy.");
+			Binding->CancelCacheUniformExpressions();
+			Binding->UniformExpressionCache.InvalidateUniformExpressionCache();
+			Binding->MaterialResource.reset();
 		}
-		MaterialResource.reset();
 	}
 }

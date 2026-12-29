@@ -29,6 +29,10 @@ namespace Durin::MaterialEditor
 			[Weak = std::weak_ptr<FState>(State)](const DMaterialFunctionInterface& Changed) {
 				const auto Current = Weak.lock();
 				if (!Current || Current->bRequested) return;
+				// Engine has already updated a configured preview's inherited defaults.
+				// Only a pending graph edit needs a fresh output configuration.
+				if (const auto* Preview = Current->Preview.Get(); Preview && Preview->GetFunctionPreviewSource()
+					&& Preview->GetFunctionPreviewSource() == Current->Function.Get() && !Preview->HasUnsubmittedEdits()) return;
 				std::vector<DMaterialFunctionInterface*> Pending{Current->Function.Get()};
 				std::unordered_set<DMaterialFunctionInterface*> Visited;
 				while (!Pending.empty())

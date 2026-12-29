@@ -358,7 +358,15 @@ TEST(FMaterialExpressionCompilerTests, NestedTextureCallsRequireBindingsAndRejec
 	EXPECT_FALSE(CompilePixel(SourcePin));
 	ASSERT_TRUE(Nested->SetMaterialFunction(Outer.Get()));
 	OuterOutput->Source = {Nested, 0, OuterOutput->Port.Id};
-	ASSERT_TRUE(Outer->SetFunctionExpressions(OuterBody));
+	EXPECT_FALSE(Outer->SetFunctionExpressions(OuterBody));
+	// Bypass admission to exercise the compiler's independent recursion guard.
+	auto* Stored = Cast<DMaterialExpressionFunctionCall>(Outer->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Stored);
+	Stored->Function = Outer.Get();
+	Stored->FunctionOutputs = Nested->FunctionOutputs;
+	auto* Terminal = Cast<DMaterialExpressionFunctionOutput>(Outer->GetExpressionCollection().Expressions.back().Get());
+	ASSERT_TRUE(Terminal);
+	Terminal->Source = {Stored, 0, OuterOutput->Port.Id};
 	EXPECT_FALSE(CompilePixel(SourcePin));
 }
 

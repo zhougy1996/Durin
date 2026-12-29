@@ -3,7 +3,7 @@
 Summary: StaticMesh publishes geometry, material inputs and cached commands for independent selection by each view.
 Modules: Engine, Renderer
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Publication boundary
 
@@ -14,10 +14,10 @@ material slots and assigns exclusive shadow coverage.
 Local, ISM and Spline share the virtual `GetMeshElement` and
 `GetShadowMeshElement` builders. Publication submits each variant through
 `FStaticPrimitiveDrawInterface::DrawMesh`. The call borrows the requested
-proxy. The scene's `FStaticMeshBatch` retains that request alongside the
+material binding. The scene's `FStaticMeshBatch` retains that request alongside the
 geometry, section index and LOD selection. The geometry record's typed
 binding supplies the vertex factory type and keeps draw resources alive.
-A null proxy selects the default material for the scene feature level.
+A null binding selects the default material for the scene feature level and quality.
 
 Each worker range classifies its primitives directly in their existing
 relevance arrays. It collects indices of cacheable meshes and calls
@@ -60,13 +60,13 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-Each `FMeshBatch` borrows one `MaterialRenderProxy` and shares one vertex
+Each `FMeshBatch` borrows one `FMaterialRenderBinding` and shares one vertex
 factory input binding and primitive topology across all elements. Providers
 split batches at material or topology boundaries. Published sections use
 the record's topology. Inline elements use the batch's transient topology.
 
-Workers read the proxy and its published uniform cache directly. Passes
-query fallback proxies on demand and bind the selected proxy's parameters.
+Workers read the selected binding and its published uniform cache directly.
+Passes use fallback bindings for the same feature level and quality.
 Shadow substitution preserves the original material's raster state.
 
 The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
@@ -119,7 +119,7 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 | Material publication on the same proxy, including inherited changes | Update uniform resources and invalidate commands when their bindings change |
 | Material shader or compilation state changes | Resubmit static meshes before command caching to reevaluate unified shadows |
 | Material slot replacement | Resubmit the primitive’s static meshes with the new proxy |
-| Missing material or out-of-range slot | Select the default proxy and its resource. Reject the section if the default is unavailable |
+| Missing material or out-of-range slot | Select the default binding and its resource. Reject the section if the default is unavailable |
 | LOD screen size, readiness, count, layout or geometry record replacement | Resubmit affected primitives when the resource change is published |
 | Transform, bounds or custom numeric data | Update GPUScene rows and retain stable inputs for unchanged winding |
 | ISM row edits, replacement, relocation or parent mirror | Refresh GPUScene and select the current nonempty signs from the retained pair |
@@ -275,9 +275,9 @@ replace their primitives before dropping a material owner. Retirement
 requires an empty scene reference map. A detached batch cannot be submitted
 again. Missing slots resolve during a fresh selection.
 
-Mesh batches borrow their proxy through mesh setup. A pass follows the
-proxy chain at the scene feature level. Instances sharing a shader map
-still read their own proxy's uniform cache. The scene and default collection
+Mesh batches borrow their material binding through mesh setup. Fallback
+preserves backend, feature level and quality. Instances sharing a shader map
+still read their own binding's uniform cache. The scene and default collection
 resources supply collection buffers. Command generation reads these published
 bindings without evaluating uniforms. Recording uses the resolved RHI bindings.
 No asset or scene-proxy pointer is retained in a published batch. Persistent

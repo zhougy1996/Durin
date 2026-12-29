@@ -62,6 +62,8 @@ namespace Durin
 		for (auto* Object : Objects)
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 			{
+				Material = Material->ResolveShaderResourceOwner();
+				if (!Material) continue;
 				if (Material->HasScheduledEdits())
 					RequestMaterialRecompile(*Material);
 				const auto Resources = Material->MaterialResources;
@@ -104,13 +106,10 @@ namespace Durin
 			MaterialReload::TakeAffected();
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
-				if (!IsValid(Material)) continue;
-				if (Material->ResolveShaderResourceOwner() == Material)
-				{
-					Material->GetDefaultCompilationResource(true);
-					for (const auto& Key : Material->GetActiveRenderConfigurations())
-						Material->GetCompilationResource(Key, true);
-				}
+				if (!IsValid(Material) || Material->ResolveShaderResourceOwner() != Material) continue;
+				Material->GetDefaultCompilationResource(true);
+				for (const auto& Key : Material->GetActiveRenderConfigurations())
+					Material->GetCompilationResource(Key, true);
 				const auto Resources = Material->MaterialResources;
 				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Cache);
 			}

@@ -105,10 +105,10 @@ namespace Durin
 	}
 
 	auto DInstancedStaticMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-		std::vector<FMaterialRenderProxy*> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
+		std::vector<FMaterialRenderBinding*> MaterialBindings) -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		CancelInstanceUpdates();
-		return std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData, std::move(MaterialProxies), BuildRenderInstances());
+		return std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData, std::move(MaterialBindings), BuildRenderInstances());
 	}
 
 	auto DInstancedStaticMeshComponent::FPrimitiveInstanceDataManager::ResetChanges() -> void

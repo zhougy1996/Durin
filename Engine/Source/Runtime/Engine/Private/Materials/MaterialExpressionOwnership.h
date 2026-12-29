@@ -6,10 +6,35 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialTypes.h"
+
+namespace Durin
+{
+	class FObjectReplacementMap;
+	class DMaterial;
+	class DMaterialFunction;
+	class DMaterialFunctionInterface;
+	class DMaterialExpressionFunctionCall;
+}
 
 namespace Durin::Private
 {
-	auto ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
+	auto ReferencesFunction(const DMaterial& Root, const std::function<bool(DMaterialFunctionInterface*)>& Matches) -> bool;
+
+	struct FParameterProjectionOptions
+	{
+		const FMaterialParameterDefinition* SharedParameter = nullptr;
+		DMaterialFunction* Preview = nullptr;
+		const FObjectReplacementMap* Replacements = nullptr;
+		const DMaterialExpressionFunctionCall* ChangedCall = nullptr;
+		DMaterialFunctionInterface* NewFunction = nullptr;
+	};
+
+	auto CollectParameterDefinitions(const DObject& Owner, const FMaterialExpressionCollection& Collection,
+		FParameterProjectionOptions Options = {})
+		-> std::expected<std::vector<FMaterialParameterDefinition>, FMaterialProgramDiagnostic>;
+
+	auto ValidateFunctionPorts(const FMaterialExpressionCollection& Collection) -> FMaterialProgramValidationResult;
 	auto CollectExpressionLayout(const FMaterialExpressionCollection& Collection) -> FMaterialGraphPresentation;
 	auto ApplyExpressionLayout(const FMaterialExpressionCollection& Collection, const FMaterialGraphPresentation& Presentation) -> bool;
 

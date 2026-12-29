@@ -5,6 +5,7 @@
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 
 namespace Durin::Testing
 {
@@ -19,6 +20,20 @@ namespace Durin::Testing
 		Output->Port = Function.GetFunctionSignature().Outputs.front();
 		Output->Source = {Input};
 		return Function.SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Input, Output});
+	}
+
+	inline auto SetSurfaceWeight(DMaterialFunction& Function, FGuid Id, float Default)
+		-> FMaterialProgramValidationResult
+	{
+		auto* Weight = NewObject<DMaterialExpressionScalarParameter>();
+		Weight->Id = FGuid::NewGuid();
+		Weight->Metadata = {.Id = Id, .Name = "Weight"};
+		Weight->DefaultValue = Default;
+		auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+		Output->Id = FGuid::NewGuid();
+		Output->Port = {.Id = Function.GetFunctionSignature().Outputs.front().Id, .Type = EMaterialProgramValueType::Float, .Name = "Value"};
+		Output->Source = {Weight};
+		return Function.SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Weight, Output});
 	}
 
 	inline auto SetSurfaceCall(DMaterialFunction& Caller, DMaterialFunctionInterface* Callee, FGuid Id = FGuid::NewGuid())

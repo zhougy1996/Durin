@@ -18,6 +18,11 @@
 #include "RHIGlobals.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialShaderMap.h"
+#include "Rendering/SceneInterface.h"
+#include "../../MaterialTestGraph.h"
+#include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "MaterialCollectionRenderTestSupport.h"
@@ -125,7 +130,9 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
-		TStrongObjectPtr<DMaterialInstanceDynamic> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
+		TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
+		ASSERT_TRUE(Parent->SetParentEditorOnly(Material.Get()));
+		TStrongObjectPtr<DMaterialInstanceDynamic> Instance(DMaterialInstanceDynamic::Create(Parent.Get()));
 		ASSERT_TRUE(Instance);
 		TStrongObjectPtr<DTexture2D> RedTexture(NewObject<DTexture2D>());
 		TStrongObjectPtr<DTexture2D> GreenTexture(NewObject<DTexture2D>());
@@ -139,7 +146,7 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		};
 		SetColor(*RedTexture, 255, 0);
 		SetColor(*GreenTexture, 0, 255);
-		ASSERT_TRUE(Instance->SetTextureParameterValue(Sample->Metadata.Name, RedTexture.Get()));
+		ASSERT_TRUE(Parent->SetTextureParameterValue(Sample->Metadata.Name, RedTexture.Get()));
 		Tests::FMaterialPreviewWorld Preview;
 		ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Instance.Get()));
 		auto* Owner = Preview.World->GetRenderScene();
@@ -163,6 +170,19 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Brightness->Metadata.Name}));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Restored, Green);
+		ASSERT_TRUE(Parent->SetScalarParameterValue(Brightness->Metadata.Name, 0.25f));
+		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+		EXPECT_EQ(Restored, Dim);
+		ASSERT_TRUE(Instance->SetTextureParameterValue(Sample->Metadata.Name, nullptr));
+		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+		const auto Empty = Restored;
+		ASSERT_TRUE(Parent->SetTextureParameterValue(Sample->Metadata.Name, GreenTexture.Get()));
+		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+		EXPECT_EQ(Restored, Empty);
+		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Sample->Metadata.Name}));
+		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+		EXPECT_NE(Restored, Empty);
+		EXPECT_EQ(Restored, Dim);
 		size_t Changed = 0;
 		for (size_t I = 0; I < Red.size(); I += 4)
 		{
@@ -593,6 +613,111 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		EXPECT_FALSE(Instance->SetParameterValueByInfo({.Name = Sample->Metadata.Name},Resolved.Value));
 	}
 	CollectGarbage(EObjectFlags::Standalone); FlushRenderingCommands();
+}
+
+TEST_F(FMaterialRenderingVulkanTests, ConcurrentQualitiesKeepIndependentUniformBuffersAcrossDeviceRelease)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Testing::FMaterialTestGraph Graph;
+	auto* Branch = Graph.Add<DMaterialExpressionQualitySwitch>();
+	Branch->High = {Graph.Parameter("Fine")};
+	Branch->Low = {Graph.Parameter("Coarse")};
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Branch};
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
+	const auto Level = FSceneInterface::GetDefaultFeatureLevel();
+	for (const auto Quality : SupportedMaterialQualityLevels)
+		ASSERT_TRUE(Testing::CompileForRendering(*Material, Quality, Level));
+	auto* Low = Material->GetRenderBinding(Level, EMaterialQualityLevel::Low);
+	auto* High = Material->GetRenderBinding(Level, EMaterialQualityLevel::High);
+	ASSERT_TRUE(Low && High);
+	ASSERT_EQ(&Low->Proxy, &High->Proxy);
+	EnqueueRenderCommand("CheckQualityBuffers", [=](FRHICommandListImmediate& Commands) {
+		FGeometryQualificationFrame Frame(Commands);
+		auto Check = [&](const FMaterialRenderBinding& A, const FMaterialRenderBinding& B) {
+			ASSERT_TRUE(A.EvaluateUniformExpressions_RenderThread());
+			ASSERT_TRUE(B.EvaluateUniformExpressions_RenderThread());
+			FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, auto& Cache) {
+				if (Cache.GetRepresentation().GetResources().empty()) Cache.UpdateUniformBuffer(Commands, Map);
+			});
+			const auto Range = [Level](const FMaterialRenderBinding& Binding) {
+				const auto& Map = Binding.GetMaterialNoFallback(Level)->GetRenderingThreadShaderMap();
+				EXPECT_EQ(Map->GetCompilationOutput().Quality, Binding.Configuration.Quality);
+				return Binding.GetUniformExpressionCache().GetRetainedUniformRange(Map.get());
+			};
+			const auto First = Range(A);
+			const auto Second = Range(B);
+			ASSERT_TRUE(First.ResourceOwner && Second.ResourceOwner);
+			EXPECT_NE(First.ResourceOwner, Second.ResourceOwner);
+		};
+		Check(*High, *Low);
+		FMaterialRenderProxy::ReleaseRHIForAllResources();
+		Check(*Low, *High);
+	});
+	FlushRenderingCommands();
+}
+
+TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallback)
+{
+	using namespace Durin;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	Testing::FEngineTestEnvironment Defaults;
+	ASSERT_TRUE(Defaults.InitDefaultMaterials());
+	auto& Data = GetBufferVisualizationData();
+	struct FCleanup { ~FCleanup() { GetBufferVisualizationData().Shutdown(); } } Cleanup;
+	ASSERT_TRUE(Data.Initialize());
+	auto& Renderer = Rendering->GetRenderer();
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	FMaterialStaticProperties Properties;
+	Properties.bTwoSided = true;
+	ASSERT_TRUE(Base->SetStaticProperties(Properties));
+	TStrongObjectPtr<DMaterialInstanceConstant> Front(NewObject<DMaterialInstanceConstant>());
+	FMaterialPropertyOverrides Depth;
+	Depth.bOverrideDepthWritePolicy = true;
+	Depth.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+	ASSERT_TRUE(Front->SetParentAndPropertyOverrides(Base.Get(), Depth));
+	Tests::FMaterialPreviewWorld Preview;
+	ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Front.Get(), .75));
+	auto* Scene = Preview.World->GetRenderScene();
+	const auto Level = Scene->GetFeatureLevel();
+	auto* Device = Data.GetMaterial("DeviceDepth");
+	ASSERT_TRUE(Device);
+	Device->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+	FSceneViewInitOptions View;
+	View.UnconstrainedViewRect = {0, 0, 64, 64};
+	View.Settings.Mode.RenderMode = ERenderMode::Unlit;
+	View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+	ASSERT_TRUE(Data.SetVisualizationTarget(View.Settings, "DeviceDepth"));
+	const auto CheckDepth = [&](int Expected) {
+		Preview.World->SendAllEndOfFrameUpdates();
+		FByteBuffer Pixels;
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Tests::Inspection::TargetDesc(64, 64), &Pixels),
+			ERenderViewResult::Success);
+		ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
+		EXPECT_NEAR(std::to_integer<int>(Pixels[(32 * 64 + 32) * 4]), Expected, 1);
+	};
+	// The unsubmitted material falls back to a depth-writing default.
+	ASSERT_FALSE(Front->GetGameThreadShaderMap(Level));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
+	ASSERT_FALSE(Front->GetGameThreadShaderMap(Level));
+	Base->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+	ASSERT_TRUE(Front->GetMaterialResourceStatus(Level).IsReady());
+	ASSERT_EQ(Front->GetGameThreadShaderMap(Level), Base->GetGameThreadShaderMap(Level));
+	auto* Actor = Preview.World->SpawnActor<AStaticMeshActor>();
+	ASSERT_TRUE(Actor);
+	auto* Back = Actor->GetStaticMeshComponent();
+	Back->SetStaticMesh(Preview.Surface->GetStaticMesh());
+	Back->SetWorldLocation({0, 0, .5});
+	ASSERT_TRUE(Back->SetMaterial(Base.Get()));
+	// sRGB-encoded device depth is 188 at .5 and 225 at .75.
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
+	ASSERT_TRUE(Front->SetPropertyOverrides({}));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
+	ASSERT_TRUE(Front->SetPropertyOverrides(Depth));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
 }
 
 TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatchesNumericalDepth)
@@ -1411,10 +1536,12 @@ TEST_F(FMaterialRenderingVulkanTests, CameraAndVolumeMaterialsFadeWithDistance)
 		ASSERT_TRUE(Local);
 		ASSERT_TRUE(Local->GetBox()->SetBoxHalfExtent({1., 1., 1.}));
 		Local->SetPriority(float(I));
-		auto* Instance = DMaterialInstanceDynamic::Create(Parent.Get());
+		auto* Layer = NewObject<DMaterialInstanceConstant>();
+		ASSERT_TRUE(Layer->SetParentEditorOnly(Parent.Get()));
+		ASSERT_TRUE(Layer->SetVectorParameterValue("Tint", FVector3(I == 0, I == 1, 0)));
+		auto* Instance = DMaterialInstanceDynamic::Create(Layer);
 		ASSERT_TRUE(Instance);
 		ASSERT_TRUE(Instance->SetScalarParameterValue("Amount", 1.f));
-		ASSERT_TRUE(Instance->SetVectorParameterValue("Tint", FVector3(I == 0, I == 1, 0)));
 		Local->AddOrUpdateBlendable(Instance, I ? .5f : .25f);
 		if (!I) Camera.AddBlendable(Instance, .25f);
 	}

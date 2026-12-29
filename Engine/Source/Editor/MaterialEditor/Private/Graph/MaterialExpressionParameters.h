@@ -8,6 +8,11 @@
 
 namespace Durin::MaterialEditor::GraphEditInternals
 {
+	inline auto CanCreateExpression(const DMaterialExpression& Expression, const DObject* Owner, bool bCanOwnParameters) -> bool
+	{
+		return Expression.IsAllowedIn(Owner) && (bCanOwnParameters || !Cast<DMaterialExpressionParameter>(&Expression));
+	}
+
 	struct FParameterExpressionResult
 	{
 		TStrongObjectPtr<DMaterialExpressionParameter> Expression;

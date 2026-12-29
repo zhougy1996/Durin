@@ -332,16 +332,6 @@ namespace Durin
 		return ResolvedStaticProperties;
 	}
 
-
-	auto DMaterialInstance::GetGameThreadShaderMap() const
-		-> std::shared_ptr<const FMaterialShaderMap>
-	{
-		FResolvedMaterialProperties Resolved;
-		const auto Error = ResolveMaterialProperties(*this, Resolved);
-		if (!Error) return nullptr;
-		return Super::GetGameThreadShaderMap();
-	}
-
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialInstance::RefreshStaticSwitchCompileInputs() -> bool
 	{
@@ -872,7 +862,7 @@ namespace Durin
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = Validation.error()}});
 		if (Context.bCooked && !IsValid(Parent.Get()))
 			return RejectLoadedObjectGraph(GetObjectPath(), "Cooked material instance requires a parent.");
-		if (Context.bCooked && OwnsShaderPermutation() && !CookedProgramData.HasData())
+		if (Context.bCooked && ResolveShaderResourceOwner() == this && !CookedProgramData.HasData())
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 		return {};
 	}

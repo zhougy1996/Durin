@@ -4,7 +4,7 @@ Summary: Define RenderCore resource state, deferred C++ cleanup, producer teardo
 
 Modules: RenderCore, Engine, Renderer
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-30
 
 Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md).
@@ -109,7 +109,10 @@ Bulk release collects matching resources before releasing them. Deferred cleanup
 removes storage from its queue under the queue lock, then destroys it outside that
 lock: source destructors may release child resources and reenter cleanup.
 
-Material proxies own `FUniformExpressionCache` and its real `FUniformBuffer`.
+One material proxy registers for device teardown per interface. Each published
+configuration owns its own `FUniformExpressionCache` and `FUniformBuffer`.
+Device release clears all published caches on that proxy. Recovery requests
+each binding again without discarding the installed material.
 [Material installation](../Materials/MaterialSystem.md#renderer-boundary)
 retires affected scene commands before replacing an incompatible binding.
 Ordinary invalidation preserves the binding used by recorded draws.

@@ -12,9 +12,9 @@ namespace Durin
 {
 	FStaticMeshSceneProxy::FStaticMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData,
-		std::vector<FMaterialRenderProxy*> InMaterialProxies)
+		std::vector<FMaterialRenderBinding*> InMaterialBindings)
 		: RenderData(InRenderData)
-		, Materials(std::move(InMaterialProxies))
+		, Materials(std::move(InMaterialBindings))
 	{
 	}
 
@@ -35,8 +35,8 @@ namespace Durin
 		return RenderData ? RenderData->LocalBounds : FBox{};
 	}
 
-	auto FStaticMeshSceneProxy::GetMaterialRenderProxy(uint32 SlotIndex) const
-		-> FMaterialRenderProxy*
+	auto FStaticMeshSceneProxy::GetMaterialRenderBinding(uint32 SlotIndex) const
+		-> FMaterialRenderBinding*
 	{
 		return SlotIndex < Materials.size() ? Materials[SlotIndex] : nullptr;
 	}
@@ -50,24 +50,24 @@ namespace Durin
 	auto FStaticMeshSceneProxy::HasStableOpaqueDepth_RenderThread() const -> bool
 	{
 		return RenderData && RenderData->HasValidLODLayout() && std::ranges::all_of(RenderData->GetReferencedMaterialSlots_RenderThread(), [&](uint32 MaterialSlotIndex) {
-			const auto& MaterialProxy = GetMaterialRenderProxy(MaterialSlotIndex);
-			return MaterialProxy && MaterialProxy->HasStableOpaqueDepth_RenderThread();
+			const auto& MaterialBinding = GetMaterialRenderBinding(MaterialSlotIndex);
+			return MaterialBinding && MaterialBinding->HasStableOpaqueDepth_RenderThread();
 		});
 	}
 
 	namespace
 	{
-		auto SupportsUnifiedShadowMesh(FMaterialRenderProxy* MaterialProxy, ERHIFeatureLevel FeatureLevel, uint8 RequiredGeometryUsage) -> bool
+		auto SupportsUnifiedShadowMesh(FMaterialRenderBinding* MaterialBinding, ERHIFeatureLevel FeatureLevel, uint8 RequiredGeometryUsage) -> bool
 		{
-			if (!MaterialProxy || !MaterialProxy->HasStableOpaqueDepth_RenderThread()) return false;
-			const auto* Material = MaterialProxy->GetMaterialNoFallback(FeatureLevel);
-			if (!Material) return false;
-			const auto& ShaderMap = *Material->GetRenderingThreadShaderMap();
+			if (!MaterialBinding || !MaterialBinding->HasStableOpaqueDepth_RenderThread()) return false;
+			const auto Draw = MaterialBinding->GetDrawBinding(FeatureLevel);
+			if (!Draw) return false;
+			const auto& ShaderMap = *Draw->Material.GetRenderingThreadShaderMap();
 			constexpr uint8 ShadowPassUsage = 4;
 			return ShaderMap.GetCompilationOutput().FeatureLevel == FeatureLevel
 				&& ShaderMap.GetCompilationOutput().Domain == EMaterialDomain::Surface
-				&& !Material->IsTwoSided()
-				&& Material->GetShadingModel() != EMaterialShadingModel::SingleLayerWater
+				&& !Draw->Properties.bTwoSided
+				&& Draw->Properties.ShadingModel != EMaterialShadingModel::SingleLayerWater
 				&& (ShaderMap.GetCompilationOutput().StaticProperties.GeometryUsage & RequiredGeometryUsage) != 0
 				&& (ShaderMap.GetCompilationOutput().StaticProperties.PassUsage & ShadowPassUsage) != 0;
 		}
@@ -100,7 +100,7 @@ namespace Durin
 		const auto Usage = GetKind() == EPrimitiveSceneProxyKind::SplineMesh ? SplineUsage : LocalUsage;
 		for (const auto& Section : LOD.GeometryRecord->GetElements())
 		{
-			if (!SupportsUnifiedShadowMesh(GetMaterialRenderProxy(Section.MaterialSlotIndex), GetFeatureLevel(), Usage))
+			if (!SupportsUnifiedShadowMesh(GetMaterialRenderBinding(Section.MaterialSlotIndex), GetFeatureLevel(), Usage))
 				return false;
 		}
 		SetStaticMeshBatchGeometry(OutMeshBatch, LOD.ShadowGeometryRecord, 0, LODIndex, static_cast<uint32>(RenderData->LODResources.size()));
@@ -115,7 +115,7 @@ namespace Durin
 		const auto& LOD = RenderData->LODResources[LODIndex];
 		const auto Emit = [&](FMeshBatch& Batch) {
 			const auto Slot = Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].MaterialSlotIndex;
-			Batch.MaterialRenderProxy = GetMaterialRenderProxy(Slot);
+			Batch.MaterialRenderBinding = GetMaterialRenderBinding(Slot);
 			Submit(Batch);
 		};
 		FMeshBatch Shadow;

@@ -22,6 +22,7 @@ namespace Durin
 	class DTextureCube;
 
 	class FMaterialRenderProxy;
+	class FMaterialRenderBinding;
 	struct FMaterialRenderProxyDeleter
 	{
 		ENGINE_API void operator()(FMaterialRenderProxy* Proxy) const;
@@ -208,6 +209,21 @@ namespace Durin
 		bool bBlendableOutputAlpha = false;
 
 		auto operator==(const FMaterialStaticProperties&) const -> bool = default;
+	};
+
+	// The two draw decisions excluded from shader identity.
+	struct FMaterialDrawPolicy
+	{
+		EMaterialDepthWritePolicy DepthWritePolicy = EMaterialDepthWritePolicy::Automatic;
+		bool bIsSky = false;
+
+		auto Apply(FMaterialStaticProperties Compiled) const -> FMaterialStaticProperties
+		{
+			Compiled.DepthWritePolicy = DepthWritePolicy;
+			Compiled.bIsSky = bIsSky;
+			return Compiled;
+		}
+		auto operator==(const FMaterialDrawPolicy&) const -> bool = default;
 	};
 
 	// Stores independent authored intent; disabled fields retain their values for later edits.

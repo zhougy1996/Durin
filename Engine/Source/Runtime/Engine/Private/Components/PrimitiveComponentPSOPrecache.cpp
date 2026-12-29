@@ -1,6 +1,7 @@
 #include "Components/PrimitiveComponent.h"
 
 #include "CoreGlobals.h"
+#include "DObject/DObjectArray.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
@@ -14,6 +15,16 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		// PIE and previews in an editor host retain the editor policy.
 		return GEngine ? GEngine->GetInitialWorldType() == EWorldType::Game : !DURIN_WITH_EDITOR;
+	}
+
+	void DPrimitiveComponent::InvalidateDefaultMaterialQuality()
+	{
+		for (auto* Component : GDObjectArray.GetObjectsOfClass<DPrimitiveComponent>(EObjectQueryScope::LiveOnly))
+		{
+			if (!Component->IsRegistered()) continue;
+			const auto* Scene = Component->GetRenderScene();
+			if (Scene && !Scene->HasMaterialQualityOverride()) Component->MarkRenderStateDirty();
+		}
 	}
 
 	auto DPrimitiveComponent::PostLoad() -> void

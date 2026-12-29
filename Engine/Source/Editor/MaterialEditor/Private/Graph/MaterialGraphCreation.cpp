@@ -214,7 +214,7 @@ namespace Durin::MaterialEditor
 			const auto* Class = *ExpressionClass;
 			if (!Class || !Class->IsChildOf(DMaterialExpression::StaticClass())) return false;
 			const auto* Default = Cast<DMaterialExpression>(Class->GetDefaultObject());
-			if (!Default || !Default->IsAllowedIn(&Owner)) return false;
+			if (!Default || !CanCreateExpression(*Default, &Owner, CanOwnParameters())) return false;
 			if (!Source) return true;
 			return AcceptsCreationSource(*Default, *Source);
 		}
@@ -259,7 +259,7 @@ namespace Durin::MaterialEditor
 		if (const auto* ExpressionClass = std::get_if<DClass*>(&Payload))
 			return Graph.CreateCatalogNode(*ExpressionClass, X, Y, Pin, bShouldTransact, AuxiliaryNodes);
 		auto CreateUpstream = [&](DMaterialExpression& Expression) -> DMaterialGraphNode* {
-			if (!Expression.IsAllowedIn(Owner)) return nullptr;
+			if (!CanCreateExpression(Expression, Owner, Graph.GetSchema().CanOwnParameters())) return nullptr;
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
 			Expression.Id = FGuid::NewGuid();
 			SetNodeLayout(Expression, X, Y);
@@ -449,7 +449,7 @@ namespace Durin::MaterialEditor
 		}
 		TStrongObjectPtr<DMaterialExpression> Expression(NewRegisteredMaterialExpression(ExpressionClass));
 		if (!Expression) return nullptr;
-		if (!Expression->IsAllowedIn(Owner.Get()))
+		if (!CanCreateExpression(*Expression, Owner.Get(), GetSchema().CanOwnParameters()))
 			return nullptr;
 		if (FirstInput.IsConnected() && !Expression->GetInput(0))
 			return nullptr;
@@ -496,7 +496,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!CanApplyEditorEdit()) return nullptr;
 		if (!Owner.IsValid()) return nullptr;
-		if (!Expression.IsAllowedIn(Owner.Get())) return nullptr;
+		if (!CanCreateExpression(Expression, Owner.Get(), GetSchema().CanOwnParameters())) return nullptr;
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 		if (!Duplicated) return nullptr;
@@ -519,7 +519,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.");
-		if (!Expression.IsAllowedIn(Owner.Get())) return RejectCommand("This expression is not supported by the graph.");
+		if (!CanCreateExpression(Expression, Owner.Get(), GetSchema().CanOwnParameters())) return RejectCommand("This expression is not supported by the graph.");
 		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 		if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 		TStrongObjectPtr<DMaterialExpression> Replacement(Duplicated.value());

@@ -74,9 +74,9 @@ namespace Durin
 	}
 
 	FInstancedStaticMeshSceneProxy::FInstancedStaticMeshSceneProxy(
-		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderProxy*> InMaterialProxies,
+		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderBinding*> InMaterialBindings,
 		FStaticMeshRenderInstances InInstances)
-		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialProxies))
+		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialBindings))
 	{
 		SetRenderInstances(std::move(InInstances));
 	}
@@ -189,12 +189,11 @@ namespace Durin
 		if (InstanceSceneData.World.empty()) return;
 		const auto& Groups = Context.InstanceGroups;
 		const auto SupportsRanges = [&] {
-			const auto* Proxy = Batch.MaterialRenderProxy;
+			const auto* Proxy = Batch.MaterialRenderBinding;
 			if (!Proxy) return false;
-			const FMaterialRenderProxy* Selected = nullptr;
-			const auto& Material = Proxy->GetMaterialWithFallback(GetFeatureLevel(), Selected);
+			const auto Draw = Proxy->GetMaterialWithFallback(GetFeatureLevel());
 			return Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].SupportsSceneInstanceRangeFor(
-				Batch.Binding->GetInput(), Material.GetEffectiveProperties());
+				Batch.Binding->GetInput(), Draw.Properties);
 		};
 		const bool Range = Context.bAllowInstanceRanges && (Groups || Context.bFetchInstanceCountFromScene)
 			&& Context.WorldBounds.bIsValid && SupportsRanges();

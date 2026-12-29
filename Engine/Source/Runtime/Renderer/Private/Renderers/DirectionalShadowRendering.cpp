@@ -2,6 +2,7 @@
 #include "Renderers/DirectionalShadowRendering.h"
 #include "RHIStaticStates.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshRendererShared.h"
@@ -79,9 +80,8 @@ namespace Durin::RendererPrivate
 			{
 				return !Properties.bIsSky && Properties.BlendMode != EMaterialBlendMode::Translucent;
 			}
-			static auto UseDefaultMaterial(const FMaterial& Material) -> bool
+			static auto UseDefaultMaterial(const FMaterial& Material, const FMaterialStaticProperties& Properties) -> bool
 			{
-				const auto& Properties = Material.GetEffectiveProperties();
 				const auto* Map = Material.GetShaderMapToUse();
 				return Properties.BlendMode == EMaterialBlendMode::Opaque
 					&& Properties.ShadingModel != EMaterialShadingModel::SingleLayerWater
@@ -93,35 +93,35 @@ namespace Durin::RendererPrivate
 				return FSurfaceOpaqueShadowFragmentShader::StaticType();
 			}
 			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
-				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
+				const FMaterialDrawBinding& Draw) const -> bool override
 			{
-				const auto& Properties = Material.GetEffectiveProperties();
+				const auto& Properties = Draw.Properties;
 				if (!ShouldDraw(Properties)) return true;
 				const auto& Fragment = FragmentShader(Properties.BlendMode);
 				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Mesh, StaticOwner));
-				if (UseDefaultMaterial(Material))
+				if (UseDefaultMaterial(Draw.Material, Properties))
 				{
 					const auto Level = GetFeatureLevel();
-					const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
-					if (Default && Default != &Proxy)
+					const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level, Draw.Binding.Configuration.Quality);
+					if (Default && Default != &Draw.Binding)
 					{
-						const auto* Replacement = Default->GetMaterialNoFallback(Level);
-						if (Replacement && Replacement != &Material && Replacement->IsRenderingThreadShaderMapComplete()
-							&& Process(Mesh, Mask, *Default, *Replacement, Fragment, State)) return true;
+						const auto Replacement = Default->GetDrawBinding(Level);
+						if (Replacement && &Replacement->Material != &Draw.Material
+							&& Process(Mesh, Mask, *Replacement, Fragment, State)) return true;
 					}
 				}
 				// Never retry a masked or displaced caster as a solid silhouette.
-				Process(Mesh, Mask, Proxy, Material, Fragment, State);
+				Process(Mesh, Mask, Draw, Fragment, State);
 				return true;
 			}
 			auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input, FPSOPrecacheDataArray& Out) -> void override
 			{
 				const auto* Material = Input.Material.get();
 				if (!Material || !Input.PrecachePSOParams.Participation.bCastShadow) return;
-				const auto& Properties = Material->GetEffectiveProperties();
+				const auto& Properties = Input.GetDrawProperties();
 				if (!ShouldDraw(Properties)) return;
 				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Input.PrecachePSOParams));
-				if (UseDefaultMaterial(*Material))
+				if (UseDefaultMaterial(*Material, Properties))
 				{
 					const auto* Asset = DMaterial::GetDefaultMaterial();
 					const auto* Default = Asset ? Asset->GetMaterialResource(Input.FeatureLevel, Material->Configuration.Quality) : nullptr;

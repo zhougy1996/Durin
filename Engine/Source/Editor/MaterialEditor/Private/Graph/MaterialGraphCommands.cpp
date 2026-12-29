@@ -1,7 +1,6 @@
 #include "MaterialGraphCommands.h"
 
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpressionInputs.h"
 
 namespace Durin::MaterialEditor::GraphEditInternals
@@ -115,14 +114,6 @@ namespace Durin::MaterialEditor::GraphEditInternals
 			if (!InBody(Root->Attributes) || !std::ranges::all_of(FMaterialAttributeDefinitionMap::GetDefinitions(),
 				[&](const auto& Field) { return InBody(Root->Get(Field.Property).Connection); }))
 				return RejectCommand("A retained material input refers to a missing expression.");
-		}
-		if (Cast<DMaterialFunction>(&Owner))
-		{
-			std::vector<DMaterialFunctionInterface*> Roots;
-			for (const auto& Node : Collection.Expressions)
-				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Node.Get())) Roots.push_back(Call->Function.Get());
-			const auto Dependencies = ValidateMaterialFunctionDependencies(Roots, Owner.GetObjectPath());
-			if (!Dependencies) return RejectCommand("The function dependencies are invalid.", Dependencies.Diagnostics);
 		}
 		return {};
 	}

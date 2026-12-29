@@ -94,19 +94,6 @@ namespace Durin
 		auto GetTextures() const -> const std::vector<std::optional<FMaterialTextureValue>>& { return Textures; }
 		auto operator==(const FMaterialUniformInputs&) const -> bool = default;
 	private:
-		friend class FMaterialRenderProxy;
-		friend class FMaterialUpdateContext;
-		friend class DMaterialInterface;
-		struct FWrite
-		{
-			uint32 Index;
-			std::variant<FLanes, FMaterialTextureValue> Value;
-		};
-		static auto Prepare(const FUniformExpressionSet& Expressions, const FMaterialInputIndex& Input,
-			const FMaterialParameterValue& Value) -> std::optional<FWrite>;
-		bool IsChanged(const FWrite& Write) const;
-		void Commit(FWrite&& Write);
-
 		std::shared_ptr<const FUniformExpressionSet> Program;
 		std::vector<FLanes> Numeric;
 		std::vector<std::optional<FMaterialTextureValue>> Textures;

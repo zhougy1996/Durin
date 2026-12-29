@@ -75,9 +75,9 @@ namespace Durin
 
 	FSplineMeshSceneProxy::FSplineMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData,
-		std::vector<FMaterialRenderProxy*> InMaterialProxies,
+		std::vector<FMaterialRenderBinding*> InMaterialBindings,
 		FSplineMeshRenderDynamicData InDynamicData)
-		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialProxies)),
+		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialBindings)),
 		  DynamicData(std::move(InDynamicData)),
 		  DeformationRaster(ComputeDeformationRaster(DynamicData.Params))
 	{

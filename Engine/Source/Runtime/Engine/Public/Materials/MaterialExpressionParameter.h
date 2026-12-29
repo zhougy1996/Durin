@@ -47,7 +47,6 @@ namespace Durin
 		FMaterialExpressionParameterMetadata Metadata;
 
 #if DURIN_WITH_EDITOR
-		ENGINE_API auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool override;
 		virtual auto GetParameterDefinition() const -> FMaterialParameterDefinition = 0;
 		// Applies compatible shared fields without changing node identity or local sampling inputs.
 		ENGINE_API auto SetParameterDefinition(const FMaterialParameterDefinition& Definition) -> std::expected<void, std::string>;

@@ -19,6 +19,7 @@ namespace Durin
 	struct FMaterialPSOKey
 	{
 		const FMaterial* Material;
+		FMaterialDrawPolicy DrawPolicy;
 		ERHIFeatureLevel FeatureLevel;
 		FSceneRenderPreparationConfig PreparationConfig;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
@@ -35,6 +36,8 @@ namespace Durin
 			size_t Hash = FVertexDeclarationElementListHasher{}(*Key.VertexFactoryData.GetDefaultVertexElements());
 			const auto Combine = [&](size_t Value) { Hash ^= Value + 0x9e3779b9u + (Hash << 6) + (Hash >> 2); };
 			Combine(std::hash<const FMaterial*>{}(Key.Material));
+			Combine(static_cast<size_t>(Key.DrawPolicy.DepthWritePolicy));
+			Combine(Key.DrawPolicy.bIsSky);
 			Combine(std::hash<const FVertexFactoryType*>{}(Key.VertexFactoryData.GetVertexFactoryType()));
 #if DURIN_WITH_EDITOR
 			Combine(Key.ShaderGeneration);
@@ -173,6 +176,11 @@ namespace Durin
 		State->Closed = false;
 	}
 
+	auto FMaterialPSOPrecacheParams::GetDrawProperties() const -> FMaterialStaticProperties
+	{
+		return DrawPolicy.Apply(Material->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties);
+	}
+
 	auto FMaterialPSORequestManager::PrecachePSOs(const FMaterialPSOPrecacheParams& Params,
 		std::vector<Tasks::FTask>& OutCompileEvents) -> FMaterialPSOPrecacheRequestID
 	{
@@ -189,7 +197,7 @@ namespace Durin
 		if (!Owner || Owner->IsPendingKill()
 			|| Owner->GetMaterialResource(Params.FeatureLevel, Params.Material->Configuration.Quality) != Params.Material.get())
 			return 0;
-		FMaterialPSOKey Key{Params.Material.get(), Params.FeatureLevel, Params.PreparationConfig,
+		FMaterialPSOKey Key{Params.Material.get(), Params.DrawPolicy, Params.FeatureLevel, Params.PreparationConfig,
 			Params.VertexFactoryData, Options};
 		std::unique_lock Lock(State->Mutex);
 		if (State->Closed || PreparationConfigVersion != Params.PreparationConfig.Version) return 0;

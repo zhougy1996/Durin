@@ -5,6 +5,7 @@
 #include "RenderingTest.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Misc/MountPaths.h"
 #include "RHICommandList.h"
 #include "RHIPipelineCreation.h"
@@ -120,6 +121,43 @@ namespace Durin::Testing
 		std::fflush(stdout);
 		EnqueueRenderCommand("InvalidateChainScale", [&](FRHICommandListImmediate&) { Manager.Invalidate(); });
 		FlushRenderingCommands();
+	}
+
+	TEST_F(FMeshPSOPrecacheTests, ForwardDepthPoliciesShareShadersButSelectDifferentPipelines)
+	{
+		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+		ASSERT_TRUE(RefreshAssetRegistry());
+		auto& Renderer = Rendering->GetRenderer();
+		FEngineTestEnvironment Env;
+		ASSERT_TRUE(Env.InitForRendering(Renderer));
+		const auto Level = FSceneInterface::GetDefaultFeatureLevel();
+		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*DMaterial::GetDefaultMaterial(), Level);
+		ASSERT_TRUE(Params);
+		Params->PreparationConfig = Renderer.GetSceneRenderPreparationConfig(Level);
+		Params->PreparationConfig.Settings.bHybrid = false;
+		Params->PrecachePSOParams.Participation.bCastShadow = false;
+		Params->VertexFactoryData = FPSOPrecacheVertexFactoryData(FStaticMeshBatchBinding::StaticType());
+		const auto& Map = Params->Material->GetGameThreadShaderMap();
+		auto& Manager = FMaterialPSORequestManager::Get();
+		std::vector<Tasks::FTask> Events;
+		for (const bool FirstWrites : {false, true})
+		{
+			// A second rasterizer key gives the opposite order a cold pair.
+			Params->PrecachePSOParams.bReverseCulling = FirstWrites;
+			FMaterialPSOPrecacheRequestID First = 0;
+			for (const bool Write : {FirstWrites, !FirstWrites, FirstWrites})
+			{
+				Params->DrawPolicy.DepthWritePolicy = Write ? EMaterialDepthWritePolicy::Enabled : EMaterialDepthWritePolicy::Disabled;
+				const auto Initializers = Map->CollectPSOPrecacheData(*Params);
+				ASSERT_EQ(Initializers.size(), 1u);
+				EXPECT_EQ(Initializers.front().GetGraphicsInitializer().DepthStencilState->GetInitializer().bEnableWrite, Write);
+				const auto Request = Manager.PrecachePSOs(*Params, Events);
+				ASSERT_NE(Request, 0u);
+				if (!First) First = Request;
+				EXPECT_EQ(Request == First, Write == FirstWrites);
+			}
+		}
+		ASSERT_TRUE(Tasks::Wait(Events));
 	}
 
 	TEST_F(FMeshPSOPrecacheTests, ChainScale)

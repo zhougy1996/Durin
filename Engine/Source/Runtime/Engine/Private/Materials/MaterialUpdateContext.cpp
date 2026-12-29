@@ -68,13 +68,29 @@ namespace Durin
 	auto FMaterialUpdateContext::AddResource(const std::shared_ptr<FMaterial>& Resource) -> void
 	{
 		Resources.try_emplace(Resource, Resource->GetGameThreadShaderMap(),
-			Resource->GetEffectiveProperties(), Resource->GetResourceStatus().State == EMaterialResourceState::Preparing);
+			Resource->GetResourceStatus().State == EMaterialResourceState::Preparing);
 	}
 
-	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void
+#if DURIN_WITH_EDITOR
+	void FMaterialUpdateContext::BindDemand(FMaterialRenderBinding& Binding, const DMaterialInterface* Source)
 	{
+		std::shared_ptr<std::atomic<uint32>> Counter;
+		if (Source)
+		{
+			auto& Demand = Source->RenderDemand[Binding.Configuration];
+			if (!Demand) Demand = std::make_shared<std::atomic<uint32>>(0);
+			Counter = Demand;
+		}
+		Binding.SetDemand(std::move(Counter));
+	}
+#endif
+
+	auto FMaterialUpdateContext::AddBinding(const DMaterialInterface& Owner, FMaterialRenderBinding& Binding, const std::shared_ptr<FMaterialResource>& Resource) -> void
+	{
+#if DURIN_WITH_EDITOR
+		BindDemand(Binding, Owner.ResolveShaderResourceOwner());
+#endif
 		if (Resource) AddResource(Resource);
-		Proxies.emplace_back(&Proxy, Resource,
-			Resource ? Owner.BuildMaterialRenderParameters(*Resource) : FMaterialUniformInputs{});
+		Bindings.emplace_back(&Binding, Resource, Resource ? Owner.ResolveDrawPolicy(*Resource) : FMaterialDrawPolicy{});
 	}
 }

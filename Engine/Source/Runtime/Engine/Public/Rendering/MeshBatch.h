@@ -191,17 +191,17 @@ namespace Durin
 		// Inline geometry only. Published sections use their record's topology.
 		EGeometryTopology TransientTopology = EGeometryTopology::TriangleList;
 		std::vector<FMeshBatchElement> Elements;
-		// All elements share one proxy. Providers split batches at material boundaries.
-		const FMaterialRenderProxy* MaterialRenderProxy = nullptr;
+		// All elements share one material binding. Providers split batches at material boundaries.
+		const FMaterialRenderBinding* MaterialRenderBinding = nullptr;
 		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
 		uint32 RequestedLOD = 0;
 		uint32 SelectedLOD = 0;
 		uint32 LODCount = 1;
 		FMeshDeformationRasterState DeformationRaster;
 
-		auto GetMaterialRenderProxy(ERHIFeatureLevel Level) const -> const FMaterialRenderProxy*
+		auto GetMaterialRenderBinding(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> const FMaterialRenderBinding*
 		{
-			return MaterialRenderProxy ? MaterialRenderProxy : FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
+			return MaterialRenderBinding ? MaterialRenderBinding : FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level, Quality);
 		}
 
 		auto GetTopology() const -> EGeometryTopology

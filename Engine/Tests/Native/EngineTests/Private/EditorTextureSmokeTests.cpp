@@ -165,7 +165,7 @@ namespace Durin
 			EXPECT_NE(StaticMeshProxy->GetRenderData(), nullptr);
 			EnqueueRenderCommand("CaptureMixedV4Texture",
 				[StaticMeshProxy](FRHICommandListImmediate&) {
-					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderProxy(0);
+					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderBinding(0);
 					ASSERT_TRUE(SlotProxy);
 					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread());
 					for (const auto& Resource : SlotProxy->GetUniformExpressionCache().GetRepresentation().GetResources())

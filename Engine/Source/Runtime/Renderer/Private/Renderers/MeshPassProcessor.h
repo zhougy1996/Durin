@@ -16,7 +16,7 @@
 
 namespace Durin
 {
-	class FMaterialRenderProxy;
+	struct FMaterialDrawBinding;
 	class FMeshMaterialShaderType;
 	class FPrimitiveSceneInfo;
 	class FScene;
@@ -245,9 +245,9 @@ namespace Durin::RendererPrivate
 		auto ComputeMeshOverrideSettings(const FMeshBatch& Mesh, const FPrimitiveSceneInfo* StaticOwner) const -> FMeshDrawingPolicyOverrideSettings;
 		// Return false only to retry a missing shader permutation on the next material.
 		virtual auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
-			const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool = 0;
+			const FMaterialDrawBinding& Draw) const -> bool = 0;
 		auto Process(const FMeshBatch& Mesh, uint64 Mask,
-			const FMaterialRenderProxy& Proxy, const FMaterial& Material, const FMeshMaterialShaderType& Fragment,
+			const FMaterialDrawBinding& Draw, const FMeshMaterialShaderType& Fragment,
 			const FMeshPassProcessorRenderState& State) const -> bool;
 		auto GetFeatureLevel() const -> ERHIFeatureLevel;
 		auto TryGetPrecacheShaders(const FMaterialPSOPrecacheParams& Input, const FMaterial& Material,

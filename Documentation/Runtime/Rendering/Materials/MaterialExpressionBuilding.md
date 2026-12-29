@@ -491,9 +491,13 @@ inputs use the declared defaults.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
 The root material's cached expression data records the object key, path
-and revision of each transitive function dependency, including the preview
-root when present. Replacement can preserve both path and revision. The
-object key detects that change. These stamps stay on the owning thread.
+and shader state ID of each transitive function dependency, including the
+preview root. Replacement can preserve both path and state ID. The object
+key detects that change. These stamps stay on the owning thread. A default
+or display edit preserves the expression summary and its reachability data.
+Before detaching a graph, Engine checks each emitted parameter name, type
+and texture dimension against the base material's effective schema. Unused
+declarations add no inputs to the selected program.
 An active compilation owns a detached `MIR::FGraphSnapshot` containing
 the selected IR, declarations and collections. Matching concurrent requests
 can share it through a weak index on the current expression summary. The

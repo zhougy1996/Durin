@@ -17,7 +17,7 @@ namespace Durin
 	public:
 		ENGINE_API explicit FStaticMeshSceneProxy(
 			const FStaticMeshRenderData* InRenderData,
-			std::vector<FMaterialRenderProxy*> InMaterialProxies);
+			std::vector<FMaterialRenderBinding*> InMaterialBindings);
 
 		ENGINE_API auto GetRenderData() const -> const FStaticMeshRenderData*;
 		auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
@@ -28,14 +28,14 @@ namespace Durin
 			return Result;
 		}
 		ENGINE_API auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override;
-		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
+		auto GetUsedMaterials() const -> std::span<FMaterialRenderBinding* const> override { return Materials; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::StaticMesh; }
 		ENGINE_API auto GetLocalBounds() const -> FBox override;
 		ENGINE_API auto CanBeOccluded() const -> bool override;
 		ENGINE_API auto CaptureLODSelection_RenderThread() const -> std::optional<FMeshLODSelectionSnapshot> override;
 
-		ENGINE_API auto GetMaterialRenderProxy(uint32 SlotIndex) const
-			-> FMaterialRenderProxy*;
+		ENGINE_API auto GetMaterialRenderBinding(uint32 SlotIndex) const
+			-> FMaterialRenderBinding*;
 
 		ENGINE_API auto CollectMeshBatches(const FMeshCollectionContext& Context,
 			FMeshBatchCollector& Collector) const -> void override;
@@ -54,6 +54,6 @@ namespace Durin
 		// Non-owning borrow bounded by the component render-state lifetime. The
 		// component removes this proxy before the asset retires the render data.
 		const FStaticMeshRenderData* RenderData = nullptr;
-		std::vector<FMaterialRenderProxy*> Materials;
+		std::vector<FMaterialRenderBinding*> Materials;
 	};
 }

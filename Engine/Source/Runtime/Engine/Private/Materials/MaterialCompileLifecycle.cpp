@@ -55,8 +55,8 @@ namespace Durin
 	auto FMaterial::PublishShaderMap() -> void
 	{
 		EnqueueRenderCommand("PublishMaterialShaderMap", [Material = shared_from_this(), Map = ShaderMap,
-			Properties = EffectiveProperties, Preparing = HasPendingPreparation()](FRHICommandListImmediate&) mutable {
-			Material->SetRenderingThreadShaderMap(std::move(Map), Properties, Preparing);
+			Preparing = HasPendingPreparation()](FRHICommandListImmediate&) mutable {
+			Material->SetRenderingThreadShaderMap(std::move(Map), Preparing);
 		});
 	}
 
@@ -206,10 +206,8 @@ namespace Durin
 	auto DMaterialInterface::RescheduleMaterialEdit(FObjectCacheContext* Context) -> void
 	{
 		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		DMaterialInterface* Root = this;
-		for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth)
-			Root = Root->GetParent();
-		const auto* Base = Cast<DMaterial>(Root);
+		CompilationState.LastObservedShaderProperties = CanonicalizeMaterialShaderProperties(GetStaticProperties());
+		const auto* Base = GetMaterial();
 		const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
 		if (Mode == EMaterialEditCompileMode::Immediate)
 		{
@@ -217,8 +215,6 @@ namespace Durin
 			return;
 		}
 		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
-		CompilationState.LastObservedShaderProperties =
-			CanonicalizeMaterialShaderProperties(GetStaticProperties());
 		CompilationState.EditCompileDeadline.reset();
 		if (Mode == EMaterialEditCompileMode::Automatic)
 			CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
@@ -300,6 +296,7 @@ namespace Durin
 		check(!GameThreadCompilingShaderMapId && PendingGraphCapture && PendingShaderMapLayout);
 		const auto Layout = std::move(PendingShaderMapLayout);
 		const auto Capture = std::move(PendingGraphCapture);
+		if (Material && Material->ResolveShaderResourceOwner() != Material) return false;
 		if (const auto* Base = Cast<DMaterial>(Material); Base && Base->GetFunctionPreviewOutput().IsValid()
 			&& !Capture->MatchesExpressionData(*Material))
 		{
@@ -332,7 +329,8 @@ namespace Durin
 	auto DMaterialInterface::HasPendingCompilation() const -> bool
 	{
 		CheckMaterialCompileGameThread();
-		return std::ranges::any_of(MaterialResources, [](const auto& Resource) {
+		const auto* Owner = ResolveShaderResourceOwner();
+		return Owner && std::ranges::any_of(Owner->MaterialResources, [](const auto& Resource) {
 			return Resource->HasPendingPreparation();
 		});
 	}
@@ -341,11 +339,14 @@ namespace Durin
 	{
 		if (Material.IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload() || !IShaderBuildModule::Get()) return false;
 		if (FWeakObjectPtr(&Material).GetKey().IsNull() && IsMaterialCompilationAcceptingRequests()) return true;
-		const auto Default = Material.GetDefaultCompilationResource(true);
+		auto* Owner = Material.ResolveShaderResourceOwner();
+		// Keep the diagnostic for a broken chain local to the requesting asset.
+		if (!Owner) Owner = &Material;
+		const auto Default = Owner->GetDefaultCompilationResource(true);
 		// A resident hit can publish proxies inline, so select configurations before submitting.
 		std::vector<std::shared_ptr<FMaterialResource>> Resources{Default};
-		for (const auto& Key : Material.GetActiveRenderConfigurations())
-			if (Key != Default->Configuration) Resources.push_back(Material.GetCompilationResource(Key, true));
+		for (const auto& Key : Owner->GetActiveRenderConfigurations())
+			if (Key != Default->Configuration) Resources.push_back(Owner->GetCompilationResource(Key, true));
 
 		bool Accepted = true;
 		for (const auto& Resource : Resources)

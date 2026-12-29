@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Hash/XxHash.h"
 #include "Serialization/StructuredArchive.h"
 #include "Materials/MaterialExpression.h"
 
@@ -71,6 +72,9 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto FindTerminal(FGuid PortId) const -> DMaterialExpression*;
 		auto InvalidateSignature() -> bool;
+		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, EMaterialFunctionChange) -> void;
+		auto RecordBodyChange() -> EMaterialFunctionChange;
+		std::optional<FXxHash128> PublishedStructure;
 		mutable std::unordered_map<FGuid, size_t> CachedTerminalIndices;
 		FMaterialGraphChangeSource GraphChanges;
 		uint64 LastGraphReplayOperation = 0;

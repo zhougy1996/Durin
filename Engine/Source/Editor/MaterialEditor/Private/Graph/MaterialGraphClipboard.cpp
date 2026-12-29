@@ -72,7 +72,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!Owner.IsValid() || Payload.Nodes.empty()) return false;
 		return std::ranges::all_of(Payload.Nodes, [&](const auto& Node) {
-			return Node.Expression.IsValid() && Node.Expression->IsAllowedIn(Owner.Get());
+			return Node.Expression.IsValid() && CanCreateExpression(*Node.Expression, Owner.Get(), GetSchema().CanOwnParameters());
 		});
 	}
 
@@ -109,7 +109,6 @@ namespace Durin::MaterialEditor
 		}
 		const auto Validation = ValidateMaterialParameterDefinitions(Definitions);
 		if (!Validation) return {};
-		if (!GetSchema().CanOwnParameters() && !Definitions.empty()) return {};
 		std::unordered_map<FGuid, FMaterialFunctionPort> PortRemap;
 		for (bool bOutput : {false, true})
 		{

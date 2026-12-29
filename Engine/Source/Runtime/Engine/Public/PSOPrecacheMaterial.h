@@ -17,6 +17,8 @@ namespace Durin
 	struct FMaterialPSOPrecacheParams
 	{
 		std::shared_ptr<const FMaterial> Material;
+		FMaterialDrawPolicy DrawPolicy;
+		ENGINE_API auto GetDrawProperties() const -> FMaterialStaticProperties;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
 		FPSOPrecacheParams PrecachePSOParams;
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;

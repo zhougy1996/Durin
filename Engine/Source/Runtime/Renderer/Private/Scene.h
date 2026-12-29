@@ -101,7 +101,7 @@ namespace Durin
 		// Publish queued primitive changes before any consumer reads the packed scene.
 		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
 		auto UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> Tasks::FTask;
-		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void override;
+		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const> Materials) -> void override;
 		// Missing overrides use defaults. An incompatible or unpublished override fails closed.
 		RENDERER_API auto GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
 			-> std::optional<FRHIUniformBufferRange>;
@@ -139,7 +139,7 @@ namespace Durin
 		explicit FScene(FRendererModule* InRenderer,
 			ERHIFeatureLevel FeatureLevel = FSceneInterface::GetDefaultFeatureLevel());
 		FRendererModule* Renderer = nullptr;
-		FMaterialRenderProxy* DefaultMaterial = nullptr;
+		FMaterialRenderBinding* DefaultMaterial = nullptr;
 		auto GetRendererResources() const -> FRendererResources&;
 		uint64 OcclusionRevision = 1;
 		// Entries appended after this prefix are evaluated together on the next HZB request.

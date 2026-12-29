@@ -116,11 +116,9 @@ namespace Durin
 					const auto& Mesh = Meshes[Index];
 					auto& Relevance = Owner.StaticMeshRelevances[Index];
 					if (!ValidateMeshBatchValues(Owner.GetWorldBounds(), Mesh.CustomPrimitiveData, Mesh.CustomInstanceData)) continue;
-					const auto* Proxy = Mesh.GetMaterialRenderProxy(Config.FeatureLevel);
+					const auto* Proxy = Mesh.GetMaterialRenderBinding(Config.FeatureLevel, Scene.GetMaterialQuality());
 					if (!Proxy) continue;
-					const FMaterialRenderProxy* Selected = nullptr;
-					const auto& Material = Proxy->GetMaterialWithFallback(Config.FeatureLevel, Selected);
-					const auto& Properties = Material.GetEffectiveProperties();
+					const auto& Properties = Proxy->GetMaterialWithFallback(Config.FeatureLevel).Properties;
 					const auto& Element = Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex];
 					Relevance.bRequiresIndividualRows = Mesh.bFetchInstanceCountFromScene
 						&& !Element.SupportsSceneInstanceRangeFor(Mesh.Binding->GetInput(), Properties);
@@ -323,10 +321,9 @@ namespace Durin
 						Data = *Persistent;
 					}
 					if (!Participates || !Mesh.Winding) continue;
-					const auto* Proxy = Mesh.GetMaterialRenderProxy(Level);
+					const auto* Proxy = Mesh.GetMaterialRenderBinding(Level, Scene.GetMaterialQuality());
 					if (!Proxy) continue;
-					const FMaterialRenderProxy* Selected = nullptr;
-					const auto& Props = Proxy->GetMaterialWithFallback(Level, Selected).GetEffectiveProperties();
+					const auto& Props = Proxy->GetMaterialWithFallback(Level).Properties;
 					const auto Bucket = GetMeshBasePass(Props.BlendMode);
 					const auto PassMask = SelectMeshPassMaskForView(Mode, Deferred, Props.bIsSky, Bucket,
 						Props.ShadingModel == EMaterialShadingModel::SingleLayerWater);

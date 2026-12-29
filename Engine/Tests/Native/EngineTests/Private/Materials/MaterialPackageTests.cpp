@@ -1,5 +1,7 @@
-#include "NativePackageUnloadTestSupport.h"
+#include "SurfaceFunctionTestSupport.h"
 #include "MaterialExpressionTestFactory.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "NativePackageUnloadTestSupport.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "DObject/ObjectLifecycle.h"
@@ -134,4 +136,53 @@ TEST(FMaterialPackageTests, OutputModePersistsBothConnections)
 		EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Packed->Id);
 	}
 	ASSERT_TRUE(UnloadPackage(Path));
+}
+
+TEST(FMaterialPackageTests, LoadingCallerRebuildsSchemaFromExternalFunction)
+{
+	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Root = Testing::GetTestWorkDirectory() / "FunctionParameters";
+	Testing::RemoveTestWorkDirectory(Root);
+	Testing::RegisterMountPointForTests("/FunctionParameters/", Root.generic_string() + "/");
+	FPackagePath BasePath, FunctionPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/FunctionParameters/Base", BasePath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/FunctionParameters/Function", FunctionPath));
+	const auto Id = FGuid::NewGuid();
+	FGuid SavedState;
+	{
+		DMaterialFunction* Function = nullptr;
+		DMaterial* Base = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
+		ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .125f));
+		SavedState = Function->GetStateId();
+		auto* Stored = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+		ASSERT_TRUE(Stored);
+		ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.375f)),
+			EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+		EXPECT_EQ(Function->GetStateId(), SavedState);
+		ASSERT_TRUE(SavePackage(Function->GetPackage()));
+		auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+		ASSERT_TRUE(Call->SetMaterialFunction(Function));
+		FMaterialRootInputs Outputs;
+		Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
+		ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
+		ASSERT_TRUE(SavePackage(Base->GetPackage()));
+	}
+	ASSERT_TRUE(UnloadPackage(BasePath));
+	CollectGarbage(Durin::EObjectFlags::Standalone);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
+	auto* Loaded = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(BasePath));
+	ASSERT_TRUE(Loaded);
+	ASSERT_EQ(Loaded->GetParameterDefinitions().size(), 1u);
+	const auto* Call = Cast<DMaterialExpressionFunctionCall>(Loaded->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Call);
+	auto* Function = Cast<DMaterialFunction>(Call->Function.Get());
+	ASSERT_TRUE(Function);
+	EXPECT_EQ(Function->GetStateId(), SavedState);
+	EXPECT_EQ(Loaded->GetParameterDefinitions().front().Id, Id);
+	EXPECT_FLOAT_EQ(Loaded->GetParameterDefinitions().front().Value.GetScalar(), .375f);
+	ASSERT_TRUE(UnloadPackage(BasePath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
 }

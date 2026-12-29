@@ -149,7 +149,7 @@ namespace Durin
 	{
 		Super::OnCookEvent(Event, Context);
 		if (Event != ECookEvent::PlatformCookDependencies || !Context.bCooking || !Context.Result
-			|| !OwnsShaderPermutation() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+			|| ResolveShaderResourceOwner() != this || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		const auto Platform = ParseTargetPlatform(Context.Target.Platform);
 		const auto* Target = Platform ? ResolveTargetPlatform(*Platform) : nullptr;
 		if (!Target)
@@ -210,12 +210,15 @@ namespace Durin
 		Super::BeginCacheForCookedPlatformData(TargetPlatform);
 		FCookedPlatformData::Begin(*this, TargetPlatform, [this](FCookedPlatformData& Context) {
 			if (IsDynamicInstance()) return;
-			if (!OwnsShaderPermutation())
+			if (ResolveShaderResourceOwner() != this)
 			{
 				FResolvedMaterialProperties Properties;
 				if (auto Valid = ResolveMaterialProperties(*this, Properties); !Valid)
 					Context.Result = {EObjectCookError::InvalidInput, Valid.error()};
-				Context.ValidatePreparedInputs = [this] { return !OwnsShaderPermutation(); };
+				Context.ValidatePreparedInputs = [this] {
+					const auto* Owner = ResolveShaderResourceOwner();
+					return Owner && Owner != this;
+				};
 				return;
 			}
 			if (!GetAssetRuntimeConfiguration().RequiresCookedPayload())

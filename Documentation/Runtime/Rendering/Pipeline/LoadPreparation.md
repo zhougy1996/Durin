@@ -4,15 +4,17 @@ Summary: Define ownership, readiness and invalidation for material programs, dra
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-30
 
 ## Object and program readiness
 
 Asset completion means object readiness, not completed Shader/PSO work. Cooked
-materials start `CacheResourceShadersForRendering` in PostLoad; consumers inspect
-`IsCompiling`, `IsComplete`, compile status and diagnostics. Program getters do
-not submit work or wait. The shader compiler manager owns asynchronous decode,
-admission and publication; stale owner/content/configuration results cannot publish.
+materials request `CacheResourceShadersForRendering` in PostLoad.
+The nearest shader permutation owner supplies the resource for the requested
+backend, feature level and quality. Consumers inspect `GetMaterialResourceStatus`
+and diagnostics for that configuration. Program getters neither submit work
+nor wait. Cooked preparation admits existing shader data. Game cannot compile
+missing stages. Stale owner, content or configuration results cannot publish.
 Full program validation happens at admission, not again for each draw or cascade.
 See [material program lifecycle](../Materials/MaterialSystem.md).
 
@@ -109,8 +111,11 @@ Include `PSOPrecache.h` for initializer and parameter values and
 `PSOPrecacheMaterial.h` for request admission and collectors.
 
 The game thread admits work through `FMaterialPSORequestManager` using the
-resolved material resource, feature level, Vertex Factory data, participation,
-shader generation and Renderer configuration. Zero means the input was
+resolved material resource, effective depth-write and sky policy, feature
+level, Vertex Factory data, participation, shader generation and Renderer
+configuration. `FMaterialPSOPrecacheParams::FromMaterial` captures policy
+from the drawing interface. Collectors use `GetDrawProperties()` for pass
+decisions and the accepted map for shader selection. Zero means the input was
 skipped. Equal keys share a numeric `FMaterialPSOPrecacheRequestID`, priority
 and completion state. Dropping component IDs
 preserves pending compilation and completed coverage. Each material registers
@@ -119,8 +124,9 @@ across clears. A missing ID, changed shader generation or obsolete configuration
 invalidates the request. Native compilation owns its RHI inputs and never
 pins the material.
 
-Clearing or replacing the accepted program, detaching its resource or changing
-effective depth or sky policy unlinks that resource's requests. Retirement
+Clearing or replacing the accepted program or detaching its resource
+unlinks that resource's requests. A depth or sky edit selects a different
+request key. Other instances can still reuse the previous key. Retirement
 releases acquisitions immediately. Components already waiting on RHI tasks keep
 those dependencies until publication. The material update
 batch refreshes affected component bindings, including withheld proxies.
@@ -130,6 +136,9 @@ The previous parent's requests remain available to other users.
 For each new request the manager registers shared work before calling collectors
 on the game thread. The accepted game-thread map and effective properties
 suffice even when no proxy exists or an older map is installed for drawing.
+The requesting interface supplies its effective draw policy. Parameter-only
+children can share the owner's PSO request. A different depth policy selects
+a separate request while retaining the same shader resource.
 Collection needs no Scene, live vertex buffer or draw submission.
 [Mesh pass selection](../Materials/MaterialShaderStages.md#atomic-admission)
 is shared with drawing.

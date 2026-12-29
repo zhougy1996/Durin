@@ -216,22 +216,22 @@ namespace Durin
 		TrimMaterialOverrides();
 	}
 
-	auto DMeshComponent::ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxy*
+	auto DMeshComponent::ResolveMaterialRenderBinding(uint32 SlotIndex) const -> FMaterialRenderBinding*
 	{
 		auto* Material = GetMaterial(SlotIndex);
 		const auto* Scene = GetRenderScene();
 		if (!Material) Material = Durin::DMaterial::GetDefaultMaterial();
-		if (Material) return Scene ? Material->GetRenderProxyForScene(*Scene)
-			: Material->GetRenderProxy(FSceneInterface::GetDefaultFeatureLevel());
+		if (Material) return Scene ? Material->GetRenderBindingForScene(*Scene)
+			: Material->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel());
 		return {};
 	}
 
-	auto DMeshComponent::BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxy*>
+	auto DMeshComponent::BuildMaterialRenderBindings(size_t SlotCount) const -> std::vector<FMaterialRenderBinding*>
 	{
-		std::vector<FMaterialRenderProxy*> Proxies;
+		std::vector<FMaterialRenderBinding*> Proxies;
 		Proxies.reserve(SlotCount);
 		for (uint32 Slot = 0; Slot < SlotCount; ++Slot)
-			Proxies.push_back(ResolveMaterialRenderProxy(Slot));
+			Proxies.push_back(ResolveMaterialRenderBinding(Slot));
 		return Proxies;
 	}
 

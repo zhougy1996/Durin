@@ -48,7 +48,7 @@ namespace Durin
 
 	protected:
 		ENGINE_API auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-			std::vector<FMaterialRenderProxy*> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy> override;
+			std::vector<FMaterialRenderBinding*> MaterialBindings) -> std::unique_ptr<FPrimitiveSceneProxy> override;
 
 	private:
 		class FPrimitiveInstanceDataManager

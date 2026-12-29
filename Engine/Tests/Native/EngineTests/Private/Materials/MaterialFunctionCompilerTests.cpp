@@ -18,6 +18,7 @@
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionVertexInterpolator.h"
 #include "Materials/MaterialShaderMap.h"
@@ -357,4 +358,85 @@ TEST(FMaterialFunctionCompilerTests, ExpandedBoundsApplyAfterPruningWithoutRaisi
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	for (auto* Expression : Body) MarkAsGarbage(Expression);
 	MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDeclarationChanges)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	auto Weight = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
+	Weight->Metadata = {.Id = FGuid::NewGuid(), .Name = "Weight"};
+	auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	Output->Port = Testing::FunctionPort(1, EMaterialProgramValueType::Float, "Value");
+	Output->Source = {Weight.Get()};
+	const std::array<DMaterialExpression*, 2> Body{Weight.Get(), Output.Get()};
+	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
+	auto Inner = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Inner->SetMaterialFunction(Leaf.Get()));
+	auto Terminal = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
+	Terminal->Port = Testing::FunctionPort(2, EMaterialProgramValueType::Float, "Result");
+	Terminal->Source = {Inner.Get()};
+	ASSERT_TRUE(Wrapper->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Inner.Get(), Terminal.Get()}));
+	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Wrapper.Get()));
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get()};
+	ASSERT_TRUE(ApplyAndCompile(*Material, std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
+	const auto Map = Material->GetGameThreadShaderMap();
+	const auto State = Leaf->GetStateId();
+	const auto Revision = Material->GetMaterialContentRevision();
+	const auto Reachability = Material->GetAuthoredParameterReachability();
+	int Notifications = 0;
+	const auto Handle = Material->GetParameterChanges().AddLambda([&]() { ++Notifications; });
+	Weight->DefaultValue = .25f;
+	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
+	EXPECT_EQ(Notifications, 1);
+	Material->GetParameterChanges().Remove(Handle);
+	Weight->Metadata.DisplayName = "New display name";
+	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
+	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Material->GetParameterDefinitions().front().DisplayName, Weight->Metadata.DisplayName);
+	auto* Stored = Cast<DMaterialExpressionScalarParameter>(Leaf->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Stored);
+	ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.5f)),
+		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+	EXPECT_FLOAT_EQ(Material->GetParameterDefinitions().front().Value.GetScalar(), .5f);
+	EXPECT_EQ(Leaf->GetStateId(), State);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
+	EXPECT_EQ(Material->GetAuthoredParameterReachability(), Reachability);
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), Map);
+	EXPECT_FALSE(Material->HasUnsubmittedEdits());
+
+	Weight->Metadata.Name = "Renamed";
+	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
+	EXPECT_NE(Leaf->GetStateId(), State);
+	ASSERT_TRUE(Material->CompileEdits());
+	const auto Replacement = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(Replacement);
+	EXPECT_NE(Replacement->GetShaderMapId(), Map->GetShaderMapId());
+}
+
+TEST(FMaterialFunctionCompilerTests, CaptureRejectsAnEmittedParameterOutsideThePublishedSchema)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .25f));
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Testing::FMaterialTestGraph Graph;
+	auto* Call = Graph.Add<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
+	// Simulate unsynchronized reflected data without publishing an edit.
+	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Weight);
+	Weight->Metadata.Name = "Unpublished";
+	EXPECT_FALSE(Material->CompileEdits());
+	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [](const auto& Diagnostic) {
+		return Diagnostic.Message.contains("material schema");
+	}));
 }

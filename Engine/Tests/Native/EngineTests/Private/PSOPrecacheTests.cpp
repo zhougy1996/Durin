@@ -564,7 +564,7 @@ TEST_F(FMaterialPSOPrecacheTests, MaterialReplacementReleasesRetainedPipeline)
 	EXPECT_EQ(PipelineStateCache::GetPrecacheStatus(Native.RequestID)->RetainCount, 0u);
 }
 
-TEST_F(FMaterialPSOPrecacheTests, RemovingDepthOverrideRetiresOnlyTheChildRequest)
+TEST_F(FMaterialPSOPrecacheTests, ClearingOneDepthOverridePreservesSharedPipelineRequests)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());
@@ -572,12 +572,16 @@ TEST_F(FMaterialPSOPrecacheTests, RemovingDepthOverrideRetiresOnlyTheChildReques
 	Depth.bOverrideDepthWritePolicy = true;
 	Depth.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Child->SetParentAndPropertyOverrides(Material.Get(), Depth));
+	TStrongObjectPtr<DMaterialInstanceConstant> Sibling(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Sibling->SetParentAndPropertyOverrides(Material.Get(), Depth));
 	auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Child, BaseParams.FeatureLevel);
 	ASSERT_TRUE(Params);
 	Params->VertexFactoryData = BaseParams.VertexFactoryData;
 	Params->PrecachePSOParams = BaseParams.PrecachePSOParams;
 	Params->PreparationConfig = BaseParams.PreparationConfig;
-	ASSERT_EQ(Params->Material->GetGameThreadShaderMap(), BaseParams.Material->GetGameThreadShaderMap());
+	ASSERT_EQ(Params->Material, BaseParams.Material);
+	EXPECT_EQ(Params->GetDrawProperties().DepthWritePolicy, EMaterialDepthWritePolicy::Disabled);
+	EXPECT_EQ(BaseParams.GetDrawProperties().DepthWritePolicy, EMaterialDepthWritePolicy::Automatic);
 
 	FMaterialPSOTestPipelines Pipelines;
 	auto Native = Pipelines.Request(true);
@@ -589,12 +593,16 @@ TEST_F(FMaterialPSOPrecacheTests, RemovingDepthOverrideRetiresOnlyTheChildReques
 	EXPECT_NE(Parent, Override);
 	EXPECT_EQ(Count(), 2u);
 	ASSERT_TRUE(Child->SetPropertyOverrides({}));
-	EXPECT_EQ(Count(), 1u);
+	Params->DrawPolicy = Sibling->ResolveDrawPolicy(*Params->Material);
+	EXPECT_EQ(Manager.PrecachePSOs(*Params, CompileEvents), Override);
+	Params->DrawPolicy = Child->ResolveDrawPolicy(*Params->Material);
+	EXPECT_EQ(Manager.PrecachePSOs(*Params, CompileEvents), Parent);
+	EXPECT_EQ(Count(), 2u);
 	Pipelines.Release();
 	ASSERT_EQ(Native.Wait(), ERHIPipelineState::Ready);
 	ASSERT_TRUE(Tasks::Wait(CompileEvents, 5.0));
 	EXPECT_EQ(Manager.PrecachePSOs(BaseParams, CompileEvents), Parent);
-	EXPECT_EQ(Count(), 1u);
+	EXPECT_EQ(Count(), 2u);
 	Manager.Close();
 	EXPECT_EQ(Count(), 0u);
 }

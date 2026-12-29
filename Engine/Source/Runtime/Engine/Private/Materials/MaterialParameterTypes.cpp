@@ -22,15 +22,15 @@ namespace Durin
 		Textures.resize(Program->TextureParameters.size());
 	}
 
-	auto FMaterialUniformInputs::Prepare(const FUniformExpressionSet& Expressions, const FMaterialInputIndex& Input,
-		const FMaterialParameterValue& Value) -> std::optional<FWrite>
+	auto FMaterialUniformInputs::SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> bool
 	{
-		if (!Expressions.Matches(Input, Value)) return {};
+		if (!Program || !Program->Matches(Input, Value)) return false;
 		if (Input.IsTexture())
 		{
 			const auto& Texture = Value.GetTexture();
-			if (!Texture.IsValid()) return {};
-			return FWrite{Input.Index, Texture};
+			if (!Texture.IsValid()) return false;
+			Textures[Input.Index] = Texture;
+			return true;
 		}
 		FVector4 Vector;
 		switch (Input.Type)
@@ -39,40 +39,16 @@ namespace Durin
 		case EMaterialParameterType::Vector2: Vector = FVector4(Value.GetVector2(), 0, 0); break;
 		case EMaterialParameterType::Vector: Vector = FVector4(Value.GetVector(), 0); break;
 		case EMaterialParameterType::Vector4: Vector = Value.GetVector4(); break;
-		default: return {};
+		default: return false;
 		}
 		FLanes Packed;
 		for (uint32 Lane = 0; Lane < Packed.size(); ++Lane)
 		{
-			if (!(std::abs(Vector[Lane]) <= std::numeric_limits<float>::max())) return {};
+			if (!(std::abs(Vector[Lane]) <= std::numeric_limits<float>::max())) return false;
 			Packed[Lane] = static_cast<float>(Vector[Lane]);
 		}
-		return FWrite{Input.Index, Packed};
-	}
-
-	bool FMaterialUniformInputs::IsChanged(const FWrite& Write) const
-	{
-		if (const auto* Packed = std::get_if<FLanes>(&Write.Value)) return Numeric[Write.Index] != *Packed;
-		return Textures[Write.Index] != std::get<FMaterialTextureValue>(Write.Value);
-	}
-
-	void FMaterialUniformInputs::Commit(FWrite&& Write)
-	{
-		const auto Index = Write.Index;
-		if (auto* Packed = std::get_if<FLanes>(&Write.Value))
-		{
-			if (!std::isfinite(Numeric[Index][0])) --Missing;
-			Numeric[Index] = *Packed;
-		}
-		else Textures[Index] = std::get<FMaterialTextureValue>(std::move(Write.Value));
-	}
-
-	auto FMaterialUniformInputs::SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> bool
-	{
-		if (!Program) return false;
-		auto Write = Prepare(*Program, Input, Value);
-		if (!Write) return false;
-		Commit(std::move(*Write));
+		if (!std::isfinite(Numeric[Input.Index][0])) --Missing;
+		Numeric[Input.Index] = Packed;
 		return true;
 	}
 

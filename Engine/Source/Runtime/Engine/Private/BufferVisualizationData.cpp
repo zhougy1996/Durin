@@ -229,16 +229,9 @@ namespace Durin
 				Target.Stage = EBufferVisualizationStage::FinalImage;
 			else if (Material->GetStaticProperties().BlendableLocation == EBlendableLocation::BL_SceneColorAfterTonemapping)
 				Target.Stage = EBufferVisualizationStage::AfterTonemap;
-			if (MaterialQualityOverride)
-			{
-				Material->CacheResourceShadersForRendering(GetFeatureLevel(), *MaterialQualityOverride);
-				Target.Material = Material->GetRenderProxy(GetFeatureLevel(), *MaterialQualityOverride);
-			}
-			else
-			{
-				Material->CacheResourceShadersForRendering();
-				Target.Material = Material->GetRenderProxy();
-			}
+			const auto Quality = MaterialQualityOverride.value_or(GetMaterialQualityLevel());
+			Material->CacheResourceShadersForRendering(GetFeatureLevel(), Quality);
+			Target.Material = Material->GetRenderBinding(GetFeatureLevel(), Quality);
 			return Target;
 		};
 		if (Active)

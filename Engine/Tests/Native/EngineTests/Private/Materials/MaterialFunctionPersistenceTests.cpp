@@ -1,3 +1,5 @@
+#include "SurfaceFunctionTestSupport.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "AssetTools/IAssetTools.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Asset/OfflinePreparation.h"
@@ -507,4 +509,32 @@ TEST(FMaterialFunctionPreviewTests, PreviewOnlyExpandsCallsNeededByTheSelectedOu
 	EXPECT_FALSE(Preview->CompileEdits());
 	ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
 	EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Missing->Id);
+}
+
+TEST(FMaterialFunctionPreviewTests, DefaultChangesKeepConfiguredPreviewAndStructuralChangesRequestRefresh)
+{
+	using namespace Durin;
+	using namespace Durin::MaterialEditor;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
+	Preview->SetFlags(EObjectFlags::Transient);
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .25f));
+	FMaterialFunctionPreviewInvalidation Invalidation;
+	Invalidation.SetFunction(Function.Get(), Preview.Get());
+	ASSERT_TRUE(Invalidation.ConsumeRefreshRequest());
+	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
+	ASSERT_TRUE(Preview->CompileEdits());
+	const auto Map = Preview->GetGameThreadShaderMap();
+	ASSERT_TRUE(Map);
+	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Weight);
+	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.5f)),
+		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
+	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Map);
+	ASSERT_EQ(Preview->GetParameterDefinitions().size(), 1u);
+	EXPECT_FLOAT_EQ(Preview->GetParameterDefinitions().front().Value.GetScalar(), .5f);
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .75f));
+	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
 }

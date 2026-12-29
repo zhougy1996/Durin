@@ -21,6 +21,7 @@
 
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
+#include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialInstance.h"
 #include "Threading/RunnableThread.h"
 
@@ -147,14 +148,7 @@ namespace Durin
 		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, PreviewValue);
 	}
 
-	static auto FindExpressionOwner(const DMaterialInterface& Material) -> const DMaterial*
-	{
-		const DMaterialInterface* Root = &Material;
-		for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth) Root = Root->GetParent();
-		return Cast<DMaterial>(Root);
-	}
-
-	static auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
+	static auto BuildMaterialGraphOutputs(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult
 	{
 		check(IsInGameThread());
@@ -182,10 +176,26 @@ namespace Durin
 		return Built;
 	}
 
+	static auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult
+	{
+		auto Built = BuildMaterialGraphOutputs(Owner, Environment, Demanded);
+		if (!Built.Diagnostics.empty()) return Built;
+		// Only emitted inputs need bindings. Unselected declarations stay in the authored schema.
+		for (const auto& Input : Built.Parameters)
+		{
+			const auto* Name = Input.Id.GetName();
+			const auto* Definition = Name ? Owner.FindParameterDefinition(FName(*Name)) : nullptr;
+			if (!Definition || !Input.MatchesValue(Definition->Value))
+				return {.Diagnostics = {{.Message = std::format("Emitted parameter '{}' disagrees with the material schema.", Input.Id.ToString())}}};
+		}
+		return Built;
+	}
+
 	auto CaptureMaterialGraph(const DMaterialInterface& Material, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> std::expected<MIR::FGraphSnapshot, std::vector<FMaterialProgramDiagnostic>>
 	{
-		const auto* Owner = FindExpressionOwner(Material);
+		const auto* Owner = Material.GetMaterial();
 		if (!Owner)
 			return std::unexpected(std::vector<FMaterialProgramDiagnostic>{{.Message = "Material has no typed expression owner."}});
 		auto Built = BuildMaterialGraph(*Owner, Environment, &Selection.GraphRoots);
@@ -211,7 +221,7 @@ namespace Durin
 		{
 			FObjectKey Owner;
 			std::string AssetPath;
-			uint64 Revision;
+			FGuid StateId;
 		};
 		std::vector<FFunction> Functions;
 		std::vector<FCollection> Collections;
@@ -223,8 +233,8 @@ namespace Durin
 		{
 			for (const auto& Stamp : Functions)
 			{
-				const auto* Owner = Cast<DMaterialFunctionInterface>(Stamp.Owner.ResolveObjectPtr());
-				if (!Owner || Owner->GetFunctionRevision() != Stamp.Revision || Owner->GetObjectPath() != Stamp.AssetPath) return false;
+				const auto* Owner = Cast<DMaterialFunction>(Stamp.Owner.ResolveObjectPtr());
+				if (!Owner || Owner->GetStateId() != Stamp.StateId || Owner->GetObjectPath() != Stamp.AssetPath) return false;
 			}
 			return std::ranges::all_of(Collections, [](const FCollection& Stamp) {
 				const auto* Asset = Cast<DMaterialParameterCollection>(Stamp.Owner.Get());
@@ -252,7 +262,7 @@ namespace Durin
 			{
 				Functions.insert(Function);
 				FunctionIds.insert(Function->GetStateId());
-				Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()});
+				Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetStateId()});
 				Pending.push_back(&Function->GetExpressionCollection());
 			}
 			else Data->Error = "The function preview source is no longer available.";
@@ -295,7 +305,7 @@ namespace Durin
 					FunctionIds.insert(Function->GetStateId());
 					if (Functions.insert(Function).second)
 					{
-						Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()});
+						Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetStateId()});
 						Pending.push_back(&Function->GetExpressionCollection());
 					}
 				}
@@ -345,10 +355,13 @@ namespace Durin
 		if (!Terminal) return std::unexpected("The preview output no longer exists.");
 		if (Terminal->Port.Type > EMaterialProgramValueType::MaterialAttributes)
 			return std::unexpected("The preview output type is unsupported.");
+		auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection(), {.Preview = &Function});
+		if (!Schema) return std::unexpected(Schema.error().Message);
 		FMaterialStaticProperties Properties;
 		if (Terminal->Port.Type != EMaterialProgramValueType::MaterialAttributes) Properties.ShadingModel = EMaterialShadingModel::Unlit;
 		SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		if (const auto Applied = SetStaticProperties(Properties); !Applied) return Applied;
+		ParameterSchema = std::move(*Schema);
 		FunctionPreviewSource = &Function;
 		FunctionPreviewOutput = Output;
 		CachedExpressionData.reset();
@@ -360,7 +373,7 @@ namespace Durin
 	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>
 	{
-		const auto* Owner = FindExpressionOwner(Material);
+		const auto* Owner = Material.GetMaterial();
 		if (!Owner) return std::unexpected("Material has no typed expression owner.");
 		const auto Summary = Owner->GetCachedExpressionData();
 		if (!Summary->Error.empty()) return std::unexpected(Summary->Error);
@@ -412,14 +425,14 @@ namespace Durin
 
 	auto FMaterialGraphCapture::MatchesExpressionData(const DMaterialInterface& Material) const -> bool
 	{
-		const auto* Base = FindExpressionOwner(Material);
+		const auto* Base = Material.GetMaterial();
 		return Base && Base->GetCachedExpressionData() == ExpressionData.lock();
 	}
 
 	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
 		-> DMaterialParameterCollection*
 	{
-		if (const auto* Base = FindExpressionOwner(Material))
+		if (const auto* Base = Material.GetMaterial())
 		{
 			for (const auto& Stamp : Base->GetCachedExpressionData()->Collections)
 				if (auto* Collection = Cast<DMaterialParameterCollection>(Stamp.Owner.Get()); IsValid(Collection)
@@ -429,11 +442,11 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto FMaterialResource::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
+	auto FMaterial::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
 		const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics) const -> std::shared_ptr<const FMaterialGraphCapture>
+		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> std::shared_ptr<const FMaterialGraphCapture>
 	{
-		const auto* Base = GetMaterial();
+		const auto* Base = Owner.GetMaterial();
 		if (!Base) { Diagnostics.push_back({.Message = "Material has no typed expression owner."}); return {}; }
 		const auto Summary = Base->GetCachedExpressionData();
 		if (const auto Found = Summary->Captures.find(MapKey); Found != Summary->Captures.end())

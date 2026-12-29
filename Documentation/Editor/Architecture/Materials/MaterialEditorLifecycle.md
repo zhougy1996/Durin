@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -70,7 +70,9 @@ Save continue to use the same compiler lifecycle and accepted-program rules;
 there is no editor-only selector evaluator.
 The preview requests background compilation through
 `CacheResourceShadersForRendering` for the selected feature level and quality.
-Switching selectors preserves the other resources and their proxies.
+Switching selectors keeps one proxy per preview material. Each configuration
+has its own binding and uniform cache. Pinned views keep their selections
+when global quality changes.
 Thumbnail sessions and texture-node images follow the shared
 [texture preview contract](../Assets/AssetThumbnails.md#identity-and-output-size). Texture
 nodes sample published built allocations for every usage, including normals;
@@ -226,8 +228,9 @@ directly from the working function's expressions. Preview configuration checks
 the selected port. Compilation reports missing calls reached from that output,
 so an unfinished call on a separate output can remain in the draft.
 The function owns its expressions throughout capture, and workers consume the
-detached compiler input. Semantic edits and output changes cancel obsolete
-preview requests. Closing the document retires the preview and cancels its work.
+detached compiler input. Structural edits and output changes cancel obsolete
+preview requests. Function parameter defaults and display metadata refresh
+a configured preview without requesting a new shader map. Closing the document retires the preview and cancels its work.
 
 Function Apply checks source function and graph revisions for external
 conflicts. Layout-only Apply updates presentation through the layout setter.
@@ -237,13 +240,11 @@ presentation through the expression setter. Semantic publication preserves
 source identity and notifies dependents. Reflected function-expression drags notify
 dependencies on release. A working function reaches source callers on Apply.
 Base materials and static permutations follow their compile policy, including
-the automatic 400 ms delay. Parameter-only instances retire obsolete local editor
-requests and refresh their proxies from the nearest parent resource. An explicit
-preview request on an instance returns a resource with its own status and
-cancellation. Query that handle to observe preview work. The asset's
-`GetMaterialResourceStatus` follows the drawing resource.
-Drawing follows the nearest effective static permutation throughout that request,
-including after cancellation and immediately after a static override is cleared.
+the automatic 400 ms delay. Parameter-only and depth-only instances
+use the nearest shader permutation owner's resource. Preview requests and
+`GetMaterialResourceStatus` follow that owner for the selected configuration.
+Clearing the last permutation override detaches obsolete local requests.
+Local parameter overrides remain on the instance proxy.
 Both paths leave the source package
 dirty until Save. Apply clears
 the working package dirty bit only if notification callbacks did not edit the draft
@@ -331,7 +332,8 @@ depth-write override flags and values. Clearing a flag resumes inheritance while
 preserving its authored inactive value. Effective supplying-owner labels come
 from the bounded runtime resolver. Edits use the shared reflected whole-member
 transaction path, so Undo/Redo and direct setters trigger the same owner revision
-and variant rules. Toolbar cancellation/recompile, diagnostics, current compile
-status and thumbnail readiness refer to the instance owner. Submitted work stays
-queued in the manager until execution; it never requires an editor capacity retry. Graph navigation still belongs
+and variant rules. Recompile, diagnostics, compile status and thumbnail
+readiness follow the selected shader owner. Cancel Compile clears the edited
+instance's own deadline and default request. It cannot cancel a parent request
+shared by other instances. Graph navigation still belongs
 to the root material Toolkit.

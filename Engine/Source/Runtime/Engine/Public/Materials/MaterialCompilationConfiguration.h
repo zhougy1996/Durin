@@ -4,9 +4,18 @@
 
 #include "Materials/MaterialTypes.h"
 #include "RHIFeatureLevel.h"
+#include "RHIGlobals.h"
 
 namespace Durin
 {
+	struct FMaterialCompilationConfiguration
+	{
+		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
+		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
+		ERHIBackend Backend = ERHIBackend::Vulkan;
+		auto operator<=>(const FMaterialCompilationConfiguration&) const = default;
+	};
+
 	inline constexpr std::array SupportedMaterialQualityLevels{
 		EMaterialQualityLevel::Low,
 		EMaterialQualityLevel::High};

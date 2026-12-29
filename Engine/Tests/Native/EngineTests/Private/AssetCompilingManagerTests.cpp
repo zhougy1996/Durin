@@ -246,19 +246,21 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	// With rendering stopped, overwrite still closes both acquisition paths before compiler callbacks.
 	auto* Original = NewObject<DMaterial>(FirstMaterial, "RetiringMaterial");
 	const FPostProcessMaterialNode Snapshot(*Original);
-	ASSERT_TRUE(Snapshot.GetProxy_GameThread());
+	ASSERT_EQ(Snapshot.GetMaterial_GameThread(), Original);
 	RetiredState->OnCancel = [Original, Snapshot] {
-		EXPECT_FALSE(Snapshot.GetProxy_GameThread());
+		EXPECT_FALSE(Snapshot.GetMaterial_GameThread());
+		EXPECT_FALSE(Snapshot.GetBinding_GameThread());
 		EXPECT_FALSE(Original->GetRenderProxy());
-		EXPECT_FALSE(Original->GetRenderProxy(ERHIFeatureLevel::SM5, EMaterialQualityLevel::Low));
+		EXPECT_FALSE(Original->GetRenderBinding(ERHIFeatureLevel::SM5, EMaterialQualityLevel::Low));
 	};
 	auto* Replacement = NewObject<DMaterial>(FirstMaterial, "RetiringMaterial");
 	ASSERT_EQ(Replacement, Original);
 	EXPECT_TRUE(RetiredState->bCanceled);
 	EXPECT_TRUE(Replacement->GetRenderProxy());
 	const FPostProcessMaterialNode Rebuilt(*Replacement);
-	ASSERT_EQ(Rebuilt.GetProxy_GameThread(), Replacement->GetRenderProxy());
-	EXPECT_FALSE(Snapshot.GetProxy_GameThread());
+	ASSERT_EQ(Rebuilt.GetMaterial_GameThread(), Replacement);
+	EXPECT_FALSE(Snapshot.GetMaterial_GameThread());
+	EXPECT_FALSE(Snapshot.GetBinding_GameThread());
 	Aggregate.ProcessAsyncTasks();
 	EXPECT_EQ(RetiredState->ConsumedCompletionCount, 0u);
 	EXPECT_GT(RetiredState->ProcessCount, 0u);

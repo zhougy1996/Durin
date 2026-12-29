@@ -330,7 +330,7 @@ namespace Durin
 		{
 			if (PrimitiveUpdates.IsPendingDelete(*Primitive) || !Primitive->GetStaticMeshes()) continue;
 			if (DefaultAffected || std::ranges::any_of(Primitive->GetStaticMeshes()->Meshes, [&](const auto& Mesh) {
-				return Mesh.MaterialRenderProxy && UsesCollection(Mesh.MaterialRenderProxy->GetMaterialNoFallback(GetFeatureLevel()));
+				return Mesh.MaterialRenderBinding && UsesCollection(Mesh.MaterialRenderBinding->GetMaterialNoFallback(GetFeatureLevel()));
 			}))
 				Primitive->BeginDeferredUpdateStaticMeshes();
 		}
@@ -560,11 +560,11 @@ namespace Durin
 		if (Scene && Scene->GPUScene->ResolvePrimitive(GPUSceneHandle) == this)
 			Scene->GPUScene->AddPrimitiveToUpdate(GetPersistentIndex(), Dirty);
 	}
-	auto FScene::UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void
+	auto FScene::UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const> Materials) -> void
 	{
 		CheckRenderingThread();
 		if (Materials.empty()) return;
-		std::unordered_set<FMaterialRenderProxy*> Affected;
+		std::unordered_set<FMaterialRenderBinding*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial);
 		for (auto* Primitive : Primitives)
@@ -797,9 +797,11 @@ namespace Durin
 		Info.AddStaticMeshes();
 		require(Primitives.size() < std::numeric_limits<int32>::max());
 		Info.PackedIndex = static_cast<int32>(Primitives.size());
-		if (!DefaultMaterial)
+		auto* DefaultBinding = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(GetFeatureLevel(), GetMaterialQuality());
+		if (DefaultMaterial != DefaultBinding)
 		{
-			DefaultMaterial = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(GetFeatureLevel());
+			if (DefaultMaterial) DefaultMaterial->RemoveSceneReference(*this);
+			DefaultMaterial = DefaultBinding;
 			if (DefaultMaterial) DefaultMaterial->AddSceneReference(*this);
 		}
 		if (Primitives.empty())

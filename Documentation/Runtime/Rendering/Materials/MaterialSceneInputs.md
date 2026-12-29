@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Authoring and Compilation
 
@@ -177,21 +177,24 @@ asset and selects a pinned feature level and quality. Both use
 `DMaterialInterface::OverrideBlendableSettings`. The viewport tracks
 compile demand for persistent entries without owning a separate material.
 A reusable `FPostProcessMaterialNode` pairs a weak object identity with
-a process-local ID for the exact default or pinned entry. Compatible
-named reconstruction preserves the object key. The new owner's entries
-have distinct IDs even if storage is reused. Only the game thread looks
-up the ID in the live owner's proxy map. A missing entry contributes no
+a process-local ID for the proxy and an optional pinned level and quality.
+Named reconstruction preserves the object key but receives a new proxy ID
+even if storage is reused. The game thread verifies the ID before selecting
+a configuration binding. A missing entry contributes no
 pass and cannot change a replacement's compile demand.
 
-`BeginRenderingViewFamily` resolves the final settings after view extensions
+Adding a view to a scene family sets its feature level before material
+selection. A pinned scene supplies the view quality. Explicit material
+entries keep their own configuration. `BeginRenderingViewFamily` resolves
+the final settings after view extensions
 and world updates. Each submission rebuilds its ordered list of borrowed
-proxies, locations and priorities. The queued family runs before any later
+bindings, locations and priorities. The queued family runs before any later
 owner retirement command. Direct render-thread callers with material effects
 must call `FSceneView::ResolvePostProcessMaterials_GameThread` on each
 view immediately before enqueueing work and repeat it for every submission.
 An unresolved view supplies no material passes. Never reuse a resolved list
 after its command. Renderer reads only the resolved list and
-queries the requested proxy without surface fallback, accepts only the current PostProcess entry ABI,
+queries the requested binding without surface fallback, accepts only the current PostProcess entry ABI,
 and captures material uniforms, textures, samplers and the resolved
 [collection buffers](MaterialSystem.md#world-scoped-parameter-collections).
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.
@@ -370,8 +373,8 @@ input alpha. The two fixed tone-map inputs use `BL_SceneColorAfterTonemapping`.
 The rest use `BL_SceneColorBeforeBloom`. The display target clamps world-unit
 values above one. Use the independent float result for numeric inspection.
 
-Resolve the view's shader map and render proxy before submission. On the
-render thread, prepare each proxy with `PostProcess::PrepareMaterial` and
+Resolve the view's shader map and material binding before submission. On the
+render thread, prepare each binding with `PostProcess::PrepareMaterial` and
 call `AddPostProcessMaterialPass` once per output. Supply the same scene
 color, packed GBuffer, depth, projection and view rectangle every time.
 Leave the override output unset. Keep the independent RGBA16F results

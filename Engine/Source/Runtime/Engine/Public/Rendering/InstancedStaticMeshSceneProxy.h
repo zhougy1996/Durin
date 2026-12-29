@@ -10,7 +10,7 @@ namespace Durin
 	{
 	public:
 		ENGINE_API FInstancedStaticMeshSceneProxy(const FStaticMeshRenderData* InRenderData,
-			std::vector<FMaterialRenderProxy*> InMaterialProxies, FStaticMeshRenderInstances InInstances);
+			std::vector<FMaterialRenderBinding*> InMaterialBindings, FStaticMeshRenderInstances InInstances);
 		ENGINE_API auto UpdateInstances_RenderThread(FStaticMeshRenderInstances InInstances) -> void;
 		ENGINE_API auto UpdateTransforms_RenderThread(std::span<const FInstanceTransformUpdate> Updates) -> std::vector<uint32>;
 		ENGINE_API auto UpdateCustomData_RenderThread(const FInstanceCustomDataUpdate& Update) -> bool;

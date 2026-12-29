@@ -1,3 +1,5 @@
+#include "SurfaceFunctionTestSupport.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/PackageCapture.h"
@@ -370,4 +372,36 @@ TEST(FDynamicMaterialRenderingTests, MixedBatchUpdatesOverridesAcrossFeatureLeve
 	MarkAsGarbage(Child);
 	MarkAsGarbage(Base);
 	CollectGarbage(EObjectFlags::Standalone);
+}
+
+TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQualitySpecificInputs)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .125f));
+	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
+	Testing::FMaterialTestGraph Graph;
+	auto* Call = Graph.Add<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	auto* Quality = Graph.Add<DMaterialExpressionQualitySwitch>();
+	Quality->High = {Call};
+	Quality->Low = {Graph.Parameter("Coarse")};
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Quality};
+	ASSERT_TRUE(Graph.ApplyTo(*Root));
+	ASSERT_FALSE(Root->GetGameThreadShaderMap());
+	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Weight);
+	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.625f)),
+		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+	float Value = 0;
+	ASSERT_TRUE(Root->GetScalarParameterValue("Weight", Value));
+	EXPECT_FLOAT_EQ(Value, .625f);
+	EXPECT_FALSE(Root->GetGameThreadShaderMap());
+	const auto High = Testing::CompileForRendering(*Root, EMaterialQualityLevel::High);
+	const auto Low = Testing::CompileForRendering(*Root, EMaterialQualityLevel::Low);
+	ASSERT_TRUE(High && Low);
+	EXPECT_TRUE(High->FindParameterInput({.Name = "Weight"}));
+	EXPECT_FALSE(High->FindParameterInput({.Name = "Coarse"}));
+	EXPECT_TRUE(Low->FindParameterInput({.Name = "Coarse"}));
+	EXPECT_FALSE(Low->FindParameterInput({.Name = "Weight"}));
 }

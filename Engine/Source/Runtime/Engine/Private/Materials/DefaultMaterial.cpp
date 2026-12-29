@@ -19,18 +19,18 @@ namespace Durin
 	{
 		DMaterial* GDefaultMaterial = nullptr;
 		// The root spans publication through the enqueue of the ordered clear.
-		using FDefaultProxies = std::array<FMaterialRenderProxy*, SupportedMaterialFeatureLevels.size()>;
-		FDefaultProxies GDefaultMaterialProxies_RenderThread;
+		using FDefaultBindings = std::array<std::array<FMaterialRenderBinding*, SupportedMaterialQualityLevels.size()>, SupportedMaterialFeatureLevels.size()>;
+		FDefaultBindings GDefaultMaterialBindings_RenderThread;
 
 		auto CheckDefaultMaterialGameThread() -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto PublishDefaultMaterials(FDefaultProxies Proxies) -> void
+		auto PublishDefaultMaterials(FDefaultBindings Bindings) -> void
 		{
-			EnqueueRenderCommand("PublishDefaultMaterials", [Proxies](FRHICommandListImmediate&) {
-				GDefaultMaterialProxies_RenderThread = Proxies;
+			EnqueueRenderCommand("PublishDefaultMaterials", [Bindings](FRHICommandListImmediate&) {
+				GDefaultMaterialBindings_RenderThread = Bindings;
 			});
 		}
 
@@ -64,33 +64,37 @@ namespace Durin
 		}
 
 		(void)FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		FDefaultProxies Proxies{};
+		FDefaultBindings Bindings{};
 		const auto Active = FSceneInterface::GetDefaultFeatureLevel();
 		for (const auto Level : SupportedMaterialFeatureLevels)
 		{
 			if (Level > Active) continue;
-			if (!Material->GetGameThreadShaderMap(Level))
-				Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
-			const auto Map = Material->GetGameThreadShaderMap(Level);
-			if (!Map || !Map->IsCompleteDefaultSurface())
+			for (const auto Quality : SupportedMaterialQualityLevels)
 			{
-				DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' requires a complete surface map for feature level {}. {}",
-					DefaultMaterialObjectPath, static_cast<uint32>(Level), FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics()));
-				return false;
-			}
-			auto& Proxy = Proxies[size_t(Level)];
-			Proxy = Level == Active ? Material->GetRenderProxy() : Material->GetRenderProxy(Level);
-			if (!Proxy)
-			{
-				DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' has no proxy for feature level {}.",
-					DefaultMaterialObjectPath, static_cast<uint32>(Level));
-				return false;
+				if (!Material->GetGameThreadShaderMap(Level, Quality))
+					Material->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
+				const auto Map = Material->GetGameThreadShaderMap(Level, Quality);
+				if (!Map || !Map->IsCompleteDefaultSurface())
+				{
+					DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' requires a complete surface map for feature level {}. {}",
+						DefaultMaterialObjectPath, static_cast<uint32>(Level), FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics()));
+					return false;
+				}
+				if (!IsRenderingThreadRunning()) continue;
+				auto& Binding = Bindings[size_t(Level)][size_t(Quality)];
+				Binding = Material->GetRenderBinding(Level, Quality);
+				if (!Binding)
+				{
+					DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' has no binding for feature level {}.",
+						DefaultMaterialObjectPath, static_cast<uint32>(Level));
+					return false;
+				}
 			}
 		}
 
 		AddToRoot(Material);
 		GDefaultMaterial = Material;
-		if (IsRenderingThreadRunning()) PublishDefaultMaterials(Proxies);
+		if (IsRenderingThreadRunning()) PublishDefaultMaterials(Bindings);
 		return true;
 	}
 
@@ -99,7 +103,7 @@ namespace Durin
 		CheckDefaultMaterialGameThread();
 		if (!GDefaultMaterial) return;
 		if (IsRenderingThreadRunning()) PublishDefaultMaterials({});
-		else GDefaultMaterialProxies_RenderThread = {};
+		else GDefaultMaterialBindings_RenderThread = {};
 		RemoveFromRoot(std::exchange(GDefaultMaterial, nullptr));
 	}
 
@@ -109,9 +113,10 @@ namespace Durin
 		return GDefaultMaterial;
 	}
 
-	auto FMaterialRenderProxy::GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level) -> FMaterialRenderProxy*
+	auto FMaterialRenderProxy::GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> FMaterialRenderBinding*
 	{
 		check(IsInRenderingThread() || IsInWorkerThread());
-		return IsSupportedMaterialFeatureLevel(Level) ? GDefaultMaterialProxies_RenderThread[size_t(Level)] : nullptr;
+		return IsSupportedMaterialFeatureLevel(Level) && IsSupportedMaterialQualityLevel(Quality)
+			? GDefaultMaterialBindings_RenderThread[size_t(Level)][size_t(Quality)] : nullptr;
 	}
 }

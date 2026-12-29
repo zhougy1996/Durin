@@ -171,6 +171,9 @@ namespace Durin
 		DPROPERTY(AlwaysSerialize)
 		FGuid StateId;
 		friend class FMaterialReferenceReplacementParticipant;
+#if DURIN_WITH_EDITOR
+		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, EMaterialFunctionChange) -> void;
+#endif
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialEditorOnlyData::StaticClass(); }
 		mutable std::shared_ptr<const FMaterialCachedExpressionData> CachedExpressionData;
@@ -182,8 +185,6 @@ namespace Durin
 		FMaterialConfiguration PublishedConfiguration;
 		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;
 		auto AdvanceAuthoredRevision(FObjectCacheContext* Context = nullptr) -> void;
-		static auto DeriveExpressionParameterSchema(const FMaterialExpressionCollection& Collection,
-			std::vector<FMaterialParameterDefinition>& OutDefinitions, const FMaterialParameterDefinition* SharedParameter = nullptr) -> FMaterialProgramValidationResult;
 		EMaterialEditCompileMode EditCompileMode = EMaterialEditCompileMode::Immediate;
 #endif
 		// These values are inherited by instances and will form shader and pipeline keys.

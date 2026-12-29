@@ -216,27 +216,26 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::AddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner) const -> void
 	{
 		const auto Level = GetFeatureLevel();
-		for (const auto* Proxy = Mesh.GetMaterialRenderProxy(Level); Proxy; Proxy = Proxy->GetFallback(Level))
+		const auto Quality = Scene ? Scene->GetMaterialQuality() : GetMaterialQualityLevel();
+		for (const auto* Proxy = Mesh.GetMaterialRenderBinding(Level, Quality); Proxy; Proxy = Proxy->GetFallback(Level))
 		{
-			const auto* Material = Proxy->GetMaterialNoFallback(Level);
-			if (Material && Material->IsRenderingThreadShaderMapComplete()
-				&& TryAddMeshBatch(Mesh, Mask, StaticOwner, *Proxy, *Material)) break;
+			if (auto Draw = Proxy->GetDrawBinding(Level); Draw && TryAddMeshBatch(Mesh, Mask, StaticOwner, *Draw)) break;
 		}
 	}
 
 	auto FMeshPassProcessor::Process(const FMeshBatch& Mesh, uint64 Mask,
-		const FMaterialRenderProxy& Proxy, const FMaterial& Material, const FMeshMaterialShaderType& Fragment,
+		const FMaterialDrawBinding& Draw, const FMeshMaterialShaderType& Fragment,
 		const FMeshPassProcessorRenderState& State) const -> bool
 	{
 		const auto& Factory = Mesh.Binding->GetType();
 		FMaterialShaderTypes Types;
 		if (!Types.SelectMeshPass(Factory, Fragment)) return true;
 		FMaterialShaders Shaders;
-		if (!TryGetMeshShaders(Material, Factory, Types, Shaders)) return false;
+		if (!TryGetMeshShaders(Draw.Material, Factory, Types, Shaders)) return false;
 
 		// Uniform publication belongs to the render thread. Binding failures never retry another material.
-		const auto& Cache = Proxy.GetUniformExpressionCache();
-		const auto* Map = Material.GetShaderMapToUse();
+		const auto& Cache = Draw.Binding.GetUniformExpressionCache();
+		const auto* Map = Draw.Material.GetShaderMapToUse();
 		const auto Uniform = Cache.GetRetainedUniformRange(Map);
 		if (!Uniform.Buffer) return true;
 		std::vector<FRHIUniformBufferRange> Collections;

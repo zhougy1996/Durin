@@ -248,7 +248,7 @@ namespace Durin::PostProcess
 	}
 
 	auto PrepareMaterial(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
-		FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
+		FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderBinding* Proxy)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;

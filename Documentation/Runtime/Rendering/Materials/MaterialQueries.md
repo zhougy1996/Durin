@@ -4,7 +4,7 @@ Summary: Define loaded material and component queries, batch cache ownership, re
 
 Modules: Engine, CoreDObject, MaterialEditor
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-30
 
 ## Identity and authority
 
@@ -56,7 +56,14 @@ visit unrelated material families. Construction without a query performs no disc
   Its pointers borrow lifetime from the producing context. Neither the range
   nor its pointers may outlive that context or enter deferred work.
 
-Use explicit weak references for deferred access.
+Use explicit weak references for deferred access to assets.
+
+Ordinary parameter edits use this closure for notifications and to locate
+existing dependent proxies. Only the edited interface publishes local
+writes. The ordered render command borrows proxy addresses until retirement
+and invalidates affected configuration caches. It never carries the object
+iterator or a descendant's resolved input array. Dynamic leaves skip
+discovery. See [material publication](MaterialSystem.md#renderer-boundary).
 
 ## Component queries
 

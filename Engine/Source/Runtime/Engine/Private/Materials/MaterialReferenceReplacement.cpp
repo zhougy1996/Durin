@@ -1,4 +1,8 @@
 #include "Materials/Material.h"
+#if DURIN_WITH_EDITOR
+#include "MaterialExpressionOwnership.h"
+#include "Materials/MaterialFunctionInterface.h"
+#endif
 #include "BufferVisualizationData.h"
 #include "Texture/Texture.h"
 #include "MaterialDependencyIndex.h"
@@ -82,11 +86,24 @@ namespace Durin
 							Subsystem->States.size()});
 					}
 			}
+#if DURIN_WITH_EDITOR
+			const bool bReplacingFunctions = std::ranges::any_of(Map.GetEntries(), [](const auto& Entry) {
+				return Cast<DMaterialFunctionInterface>(Entry.Previous) != nullptr;
+			});
+#endif
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterial>(EObjectQueryScope::IncludeUnpublished))
 			{
 				if (!IsValid(Material) || Map.Find(Material)) continue;
 				auto Schema = Material->ParameterSchema;
-				bool bChanged = false;
+#if DURIN_WITH_EDITOR
+				if (bReplacingFunctions && Material->GetEditorOnlyData()
+					&& Private::ReferencesFunction(*Material, [&](auto* Function) { return Map.Find(Function) != nullptr; }))
+				{
+					auto Candidate = Private::CollectParameterDefinitions(*Material, Material->GetExpressionCollection(), {.Replacements = &Map});
+					if (!Candidate) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
+					Schema = std::move(*Candidate);
+				}
+#endif
 				for (auto& Definition : Schema)
 				{
 					if (Definition.Type != EMaterialParameterType::Texture) continue;
@@ -97,10 +114,9 @@ namespace Durin
 							return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 						Texture = Cast<DTexture>(Entry->Replacement);
 						if (!Definition.Value.GetTexture().IsValid()) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-						bChanged = true;
 					}
 				}
-				if (bChanged) Writes.push_back({TStrongObjectPtr<DMaterial>(Material), Material->ParameterSchema, std::move(Schema)});
+				if (Schema != Material->ParameterSchema) Writes.push_back({TStrongObjectPtr<DMaterial>(Material), Material->ParameterSchema, std::move(Schema)});
 			}
 			return {};
 		}

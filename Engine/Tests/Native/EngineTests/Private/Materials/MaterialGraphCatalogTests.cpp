@@ -186,7 +186,7 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 	const auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
 	const auto FunctionInput = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
 	EXPECT_TRUE(Parameter->IsAllowedIn(Material.Get()));
-	EXPECT_FALSE(Parameter->IsAllowedIn(Function.Get()));
+	EXPECT_TRUE(Parameter->IsAllowedIn(Function.Get()));
 	EXPECT_FALSE(FunctionInput->IsAllowedIn(Material.Get()));
 	EXPECT_TRUE(FunctionInput->IsAllowedIn(Function.Get()));
 	EXPECT_FALSE(FunctionGraph->CreateExpression(*Parameter, 0, 0, false));

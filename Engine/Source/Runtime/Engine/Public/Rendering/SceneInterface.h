@@ -13,7 +13,7 @@
 namespace Durin
 {
 	enum class EMaterialQualityLevel : uint8;
-	class FMaterialRenderProxy;
+	class FMaterialRenderBinding;
 	class FWaterSceneData;
 	class DWorld;
 	class DLightComponent;
@@ -36,6 +36,7 @@ namespace Durin
 		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
 		// Set by preview scenes before registering primitives.
 		auto SetMaterialQualityOverride(std::optional<EMaterialQualityLevel> Quality) -> void { MaterialQualityOverride = Quality; }
+		auto HasMaterialQualityOverride() const -> bool { return MaterialQualityOverride.has_value(); }
 		ENGINE_API auto GetMaterialQuality() const -> EMaterialQualityLevel;
 		ENGINE_API static auto GetDefaultFeatureLevel() -> ERHIFeatureLevel;
 		ENGINE_API virtual ~FSceneInterface() = default;
@@ -57,7 +58,7 @@ namespace Durin
 
 		virtual auto UpdateEnvironmentLighting() -> void = 0;
 		// Render-thread structural material update; parameter values stay in stable Uniforms.
-		virtual auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const>) -> void {}
+		virtual auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const>) -> void {}
 		virtual auto InvalidateOcclusionHistory_RenderThread() -> void {}
 		virtual auto OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData&) -> void { InvalidateOcclusionHistory_RenderThread(); }
 

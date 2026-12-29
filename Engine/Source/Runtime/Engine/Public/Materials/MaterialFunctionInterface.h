@@ -14,8 +14,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 	DECLARE_MULTICAST_DELEGATE_OneParam(FMaterialFunctionChangedEvent, const DMaterialFunctionInterface&)
 	ENGINE_API auto GetMaterialFunctionChangedEvent() -> FMaterialFunctionChangedEvent&;
-	// Owning-thread semantic notification shared by all function implementations.
-	ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, bool bRefreshCalls = true) -> void;
+	enum class EMaterialFunctionChange : uint8 { Parameters, Body, Signature };
+	ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, EMaterialFunctionChange Change = EMaterialFunctionChange::Signature) -> void;
 #endif
 	DCLASS()
 	class DMaterialFunctionInterfaceEditorOnlyData : public DObject

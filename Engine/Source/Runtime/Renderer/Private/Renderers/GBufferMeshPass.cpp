@@ -1,6 +1,7 @@
 #include "Renderers/MaterialShaderInputs.h"
 #include "Materials/MaterialInterface.h"
 #include "RHIStaticStates.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/MeshPassTypes.h"
@@ -59,17 +60,17 @@ namespace Durin::RendererPrivate
 			}
 			auto IsEnabled(const FSceneRenderPreparationConfig& Config) const -> bool override { return Config.Settings.bHybrid; }
 			auto TryAddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner,
-				const FMaterialRenderProxy& Proxy, const FMaterial& Material) const -> bool override
+				const FMaterialDrawBinding& Draw) const -> bool override
 			{
-				const auto& Properties = Material.GetEffectiveProperties();
+				const auto& Properties = Draw.Properties;
 				if (!ShouldDraw(Properties)) return true;
 				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Mesh, StaticOwner));
-				return Process(Mesh, Mask, Proxy, Material, FGBufferFragmentShader::StaticType(), State);
+				return Process(Mesh, Mask, Draw, FGBufferFragmentShader::StaticType(), State);
 			}
 			auto CollectPSOInitializers(const FMaterialPSOPrecacheParams& Input, FPSOPrecacheDataArray& Out) -> void override
 			{
 				if (!Input.Material || !Input.PrecachePSOParams.Participation.bRenderInMainPass) return;
-				const auto& Properties = Input.Material->GetEffectiveProperties();
+				const auto& Properties = Input.GetDrawProperties();
 				if (!ShouldDraw(Properties)) return;
 				const auto State = GetRenderState(Properties, ComputeMeshOverrideSettings(Input.PrecachePSOParams));
 				FMaterialShaders Shaders;

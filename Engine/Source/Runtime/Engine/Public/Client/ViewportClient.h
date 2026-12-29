@@ -29,6 +29,7 @@ namespace Durin
 		ENGINE_API auto SetViewSettings(const FSceneViewSettings& InSettings) -> void;
 
 	private:
+		void RebindDefaultMaterials(EMaterialQualityLevel Previous);
 		void SetViewMaterials(std::vector<FPostProcessMaterialNode> Nodes);
 		FSceneViewSettings ViewSettings;
 	};

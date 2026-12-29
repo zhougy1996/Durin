@@ -1,3 +1,4 @@
+#include "Materials/MaterialShaderMap.h"
 #include "NativeAssetBaseline.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCompilation.h"
@@ -23,6 +24,8 @@
 #include "RenderingThread.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/SurfaceFunctionTestSupport.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionTextureSample.h"
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
 #include "Asset/Asset.h"
@@ -332,6 +335,12 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	auto Input = Function->GetFunctionSignature().Inputs.front();
 	Input.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.15f;
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Input));
+	auto* Weight = NewObject<DMaterialExpressionScalarParameter>();
+	Weight->Id = FGuid::NewGuid();
+	Weight->Metadata = {.Id = FGuid::NewGuid(), .Name = "UnsavedWeight"};
+	const auto& Body = Function->GetExpressionCollection().Expressions;
+	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{Body[0].Get(), Body[1].Get(), Weight}));
+	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
 	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
 	ASSERT_TRUE(Material->CompileEdits());
 	const auto OldHandle = FObjectKey(Function);
@@ -342,6 +351,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_NE(Function, nullptr);
 	EXPECT_NE(FObjectKey(Function), OldHandle);
 	EXPECT_EQ(Function->GetStateId(), SavedFunctionState);
+	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
 	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
 	EXPECT_TRUE(std::ranges::any_of(Wrapper->GetExpressionCollection().Expressions, [&](const auto& Expression) {
 		const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
@@ -390,26 +400,34 @@ TEST_F(FAssetPackageReloadTests, InvalidSavedFunctionClosureCannotReplaceValidLi
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
 	const auto Signature = Function->GetFunctionSignature();
-	ASSERT_TRUE(Testing::SetSurfaceCall(*Function, Function));
+	// Both edits are valid until reloading the saved edge against the new dependency.
+	FPackagePath DependencyPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/Dependency", DependencyPath));
+	DMaterialFunction* Dependency = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DependencyPath, Dependency));
+	ASSERT_TRUE(SavePackage(Dependency->GetPackage()));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Function, Dependency));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Signature.Inputs.front()));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Dependency, Function));
 	const auto LiveState = Function->GetStateId();
 	const auto Handle = FObjectKey(Function);
 	auto Operation = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Operation.Wait();
 	EXPECT_EQ(Result.Status, EPackageReloadStatus::Failed);
-	EXPECT_EQ(Result.Failure, EPackageReloadFailure::ResourcePreparationFailed);
+	EXPECT_EQ(Result.Failure, EPackageReloadFailure::InvalidClosure);
 	ASSERT_EQ(Result.Diagnostics.size(), 1u);
-	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::PrepareRuntimeProducts);
-	EXPECT_EQ(Result.Diagnostics[0].ObjectPath, Function->GetObjectPath());
-	EXPECT_FALSE(FormatPackageReloadDiagnostic(Result.Diagnostics.front()).empty());
+	EXPECT_EQ(Result.Diagnostics[0].Stage, EPackageReloadStage::ReadAndPrepare);
+	const auto Message = FormatPackageReloadDiagnostic(Result.Diagnostics.front());
+	EXPECT_NE(Message.find("Recursive"), std::string::npos) << Message;
 	EXPECT_EQ(Handle.ResolveObjectPtr(), Function);
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 	EXPECT_EQ(Function->GetStateId(), LiveState);
 	EXPECT_TRUE(Function->GetFunctionDependencies().empty());
 	EXPECT_TRUE(Function->GetPackage()->IsDirty());
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
-	ASSERT_TRUE(UnloadPackage(Path));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(DependencyPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
 
 TEST_F(FAssetPackageReloadTests, RejectsUnsavedCancelledAndOverBudgetRequestsWithoutMutation)
@@ -842,4 +860,105 @@ TEST_F(FAssetPackageReloadTests, EditorDiscardResetsHistoryAndPreservesTransacti
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Texture);
 	ASSERT_TRUE(UnloadPackage(Path));
+}
+
+TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNullAndClearRestoresInheritance)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/FunctionTexture", Path));
+	DTexture2D* Texture = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
+	std::string Error;
+	ASSERT_TRUE(SetSource(*Texture, std::byte{17}, Error)) << Error;
+	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
+	const FObjectKey Original(Texture);
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
+	Sample->Id = FGuid::NewGuid();
+	Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Detail"};
+	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
+	Output->Id = FGuid::NewGuid();
+	Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = "Color"};
+	Output->Source = {Sample, 1};
+	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Sample, Output}));
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call};
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call}, Outputs));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
+	const FMaterialParameterInfo Info{.Name = "Detail"};
+	ASSERT_TRUE(Instance->SetParameterValueByInfo(Info, FMaterialParameterValue::MakeTexture(nullptr)));
+	auto* Owned = Cast<DMaterialExpressionTextureSampleParameter2D>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Owned);
+	const auto ShaderState = Function->GetStateId();
+	ASSERT_TRUE(Owned->SetParameterValue(Info.Name, FMaterialParameterMetadata(FMaterialParameterValue::MakeTexture(Texture)),
+		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+	EXPECT_EQ(Function->GetStateId(), ShaderState);
+	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Material->GetParameterDefinitions().front().Value.GetTexture().Texture.Get(), Texture);
+	ASSERT_TRUE(SetSource(*Texture, std::byte{91}, Error)) << Error;
+	Texture->GetPackage()->MarkDirty();
+	auto Reload = ReloadPackages({.Packages = {Texture->GetPackage()}});
+	const auto Result = Reload.Wait();
+	ASSERT_TRUE(Result) << (Result.Diagnostics.empty() ? "" : FormatPackageReloadDiagnostic(Result.Diagnostics.front()));
+	CollectGarbage(EObjectFlags::Standalone);
+	const auto* Stored = Cast<DMaterialExpressionTextureSampleParameter2D>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Stored);
+	auto* Replacement = Stored->DefaultValue.Texture.Get();
+	ASSERT_TRUE(IsValid(Replacement));
+	EXPECT_NE(FObjectKey(Replacement), Original);
+	FResolvedMaterialParameter Resolved;
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Info, Resolved));
+	EXPECT_TRUE(Resolved.bHasLocalOverride);
+	EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), nullptr);
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Info));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Info, Resolved));
+	EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), Replacement);
+}
+
+TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossReload)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/FunctionDefault", Path));
+	DMaterialFunction* Function = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .25f));
+	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
+	Root->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
+	Call->Id = FGuid::NewGuid();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function));
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
+	ASSERT_TRUE(Root->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call}, Outputs));
+	ASSERT_TRUE(Root->CompileEdits());
+	const auto Map = Root->GetGameThreadShaderMap();
+	ASSERT_TRUE(Map);
+	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Weight);
+	const auto SetWeight = [&](float Value) {
+		return Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(Value)),
+			EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty);
+	};
+	ASSERT_TRUE(SetWeight(.5f));
+	ASSERT_TRUE(SavePackage(Function->GetPackage()));
+	ASSERT_TRUE(SetWeight(.75f));
+	EXPECT_EQ(Root->GetGameThreadShaderMap(), Map);
+	auto Reload = ReloadPackages({.Packages = {Function->GetPackage()}});
+	const auto Result = Reload.Wait();
+	ASSERT_TRUE(Result) << (Result.Diagnostics.empty() ? "" : FormatPackageReloadDiagnostic(Result.Diagnostics.front()));
+	ASSERT_TRUE(Root->CompileEdits());
+	ASSERT_TRUE(Root->GetGameThreadShaderMap());
+	EXPECT_EQ(Root->GetGameThreadShaderMap()->GetShaderMapId(), Map->GetShaderMapId());
+	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
+	EXPECT_FLOAT_EQ(Root->GetParameterDefinitions().front().Value.GetScalar(), .5f);
 }

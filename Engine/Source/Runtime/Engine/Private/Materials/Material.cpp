@@ -97,7 +97,7 @@ namespace Durin
 		FObjectCacheContext Context;
 		bool bAccepted = RequestMaterialRecompile(*this, &Context);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner) && Owner != this && (Owner->OwnsShaderPermutation() || Owner->HasUnsubmittedEdits()))
+			if (IsValid(Owner) && Owner != this && Owner->ResolveShaderResourceOwner() == Owner)
 				bAccepted = RequestMaterialRecompile(*Owner, &Context) && bAccepted;
 		return bAccepted;
 	}
@@ -164,10 +164,9 @@ namespace Durin
 		{
 			StateId = FGuid::NewGuid();
 			CompilationState.AdvanceAuthoredRevision();
+			InvalidateMaterialCompilation(false, !bDomainChanged && !bGraphCodeChanged, &Context);
 			ScheduleMaterialEdit(&Context);
 		}
-		if (bConfigurationChanged || bGraphCodeChanged)
-			InvalidateMaterialCompilation(false, !bDomainChanged && !bGraphCodeChanged, &Context);
 		if (bConfigurationChanged) MarkPackageDirty();
 		if (bConfigurationChanged || bGraphCodeChanged)
 			Updates.CommitEdit(Context, *this, bDomainChanged || bGraphChanged);
@@ -260,9 +259,9 @@ namespace Durin
 		Definition.Value = Value;
 		const auto Validation = ValidateMaterialParameterDefinitions(std::span(&Definition, 1), true);
 		if (!Validation) return std::unexpected(std::format("{} [parameter {}]", GetMaterialParameterErrorText(Validation.Error), Validation.ParameterId.ToString()));
-		if (*Entry == Definition) return {};
 		const auto Owners = FMaterialExpressionEditing::GetParameterDeclarations(*this, *Entry);
 		if (!Owners) return std::unexpected(Owners.error());
+		if (*Entry == Definition) return {};
 		const FMaterialParameterMetadata Meta(Value);
 		// Publish the shared edit once, after the schema and every declaration agree.
 		for (auto* Parameter : *Owners)
@@ -315,17 +314,23 @@ namespace Durin
 	auto DMaterial::SerializeCooked(FStructuredArchive::FRecord& Record) -> void
 	{
 		auto& Ar = Record.GetArchive();
+		std::vector<FMaterialParameterDefinition> Serialized;
+		const auto* Definitions = Ar.IsLoading() ? &Serialized : &ParameterSchema;
 #if DURIN_WITH_EDITORONLY_DATA
-		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
-			&& (!GetEditorOnlyData() || !DeriveExpressionParameterSchema(GetExpressionCollection(), ParameterSchema)))
+		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{
-			Ar.Fail(EArchiveFailureCode::InvalidData, "Cannot Cook an invalid material parameter schema.");
-			return;
+			auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection());
+			if (!GetEditorOnlyData() || !Schema)
+			{
+				Ar.Fail(EArchiveFailureCode::InvalidData, "Cannot Cook an invalid material parameter schema.");
+				return;
+			}
+			Serialized = std::move(*Schema);
+			Definitions = &Serialized;
 		}
 #endif
 		Super::SerializeCooked(Record);
 		if (Ar.IsError()) return;
-		std::vector<FMaterialParameterDefinition> Loaded;
 		for (const auto Type : {EMaterialParameterType::Scalar, EMaterialParameterType::Vector2,
 			EMaterialParameterType::Vector, EMaterialParameterType::Vector4, EMaterialParameterType::Texture})
 		{
@@ -333,7 +338,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 			if (Ar.IsSaving())
 			{
-				for (const auto& Definition : ParameterSchema)
+				for (const auto& Definition : *Definitions)
 					if (Definition.Type == Type) Values.push_back(Definition);
 				std::ranges::sort(Values, {}, [](const auto& Definition) { return StringUtils::FoldAscii(Definition.Name.ToString()); });
 			}
@@ -408,11 +413,11 @@ namespace Durin
 					}
 				});
 			if (Ar.IsError()) return;
-			if (Ar.IsLoading()) Loaded.insert(Loaded.end(), Values.begin(), Values.end());
+			if (Ar.IsLoading()) Serialized.append_range(Values);
 		}
-		if (Ar.IsLoading()) ParameterSchema = std::move(Loaded);
-		if (!Ar.IsError() && !ValidateMaterialParameterDefinitions(ParameterSchema, false))
+		if (!ValidateMaterialParameterDefinitions(*Definitions, false))
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid generated cooked material parameter schema.");
+		else if (Ar.IsLoading()) ParameterSchema = std::move(Serialized);
 	}
 
 	auto DMaterial::PostLoad() -> void
@@ -438,13 +443,14 @@ namespace Durin
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
 			for (const auto& Expression : GetEditorOnlyData()->ExpressionCollection.Expressions)
 				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
-		const auto SchemaValidation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, ParameterSchema);
-		if (!SchemaValidation)
+		auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection());
+		if (!Schema)
 		{
-			DURIN_ERROR("PostLoad '{}': unsupported material graph; rebuild this material.", GetObjectPath());
+			DURIN_ERROR("PostLoad '{}': unsupported material graph: {}", GetObjectPath(), Schema.error().Message);
 			NotifyParameterChanges();
 			return;
 		}
+		ParameterSchema = std::move(*Schema);
 		CachedExpressionData.reset();
 		// The editor submits the first preview after the working graph and compile mode are ready.
 		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
@@ -480,11 +486,8 @@ namespace Durin
 		if (bGraphChanged)
 		{
 			CachedExpressionData.reset();
-			std::vector<FMaterialParameterDefinition> Schema;
-			if (DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema))
-			{
-				ParameterSchema = std::move(Schema);
-			}
+			if (auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection()))
+				ParameterSchema = std::move(*Schema);
 			else if (Previous.Domain == Domain && Previous.Properties == StaticProperties) return;
 		}
 		const auto Revision = GetMaterialContentRevision();
