@@ -9,65 +9,64 @@ Completed:
 
 ## Current Status
 
-Stages 1 through 4 are integrated. Stage 5 remains open. The change
-removes spdlog and structured categories. [Logging](../Runtime/Core/Logging.md)
-owns the delivery, file retention and shutdown contracts. No performance gain
-is claimed.
+Stages 0 through 4 are integrated. Stage 5 remains active for macOS.
+[Logging](../Runtime/Core/Logging.md) owns runtime behavior and the
+[console guide](../Editor/Guides/Console.md) covers editor history.
 
-The reviewed branch revisions were `48fe9be48`, `24e886f4d`, `ddc87e575` and
-`48e4a37f4e`. The integrated logging change is `532953c9e7`. All six worktrees
-reached `ba50c96054`. Core's public and private logging sources were unchanged
-from the isolated build. The integrated Debug editor build graph and tracked
-sources had no spdlog dependency. Shared source and Win64 Debug and Release
-installs were removed. Old generated build trees can regenerate on next use.
+After integration in `532953c9e7`, `cf62873e5` replaced cursor reads with a
+single transfer to MainFrame so Core need not retain a second history. It
+also removed capacity waits and explicit flush markers to keep admission
+independent of dispatch progress. The Stage 2 and 3 checks below reflect
+that decision. Earlier tests of the superseded behavior are excluded.
 
-Stage 5 used `48e4a37f4e` on Windows with `windows-msvc-x64` and
-`Win64-Debug-DurinEditor`. DevTool validated all 15 dependency manifests.
-The build-process, cook, crash-diagnostics and three bootstrap pytest files
-passed all 138 cases. Both the incremental and isolated build graphs were
-free of spdlog references in compile commands, Ninja rules, dependency
-records and CMake caches. No performance gain is claimed.
+### Windows acceptance on 2026-12-29
 
-The isolated snapshot under `Build/LS5` omitted spdlog source and installs.
-DurinLauncher, DurinAssetTool, the four native targets below and the
-StaticMeshBuild, DerivedDataTexture and ShaderBuild qualification targets
-built successfully there. Qualification binaries were only compiled.
+Tested `6290245a9` with `windows-msvc-x64` and `Win64-Debug-DurinEditor`.
+The subsequent export change `68ae55b6e` changes only prerequisite
+classification and its contract test. Staging used the updated policy.
 
-The incremental build succeeded. CoreUtilityTests passed. The other three
-targets each had one failure. The task exception, process crash context,
-console and asset warning cases passed. The address-wake case passed on
-individual rerun. The asset notification and Save All cancellation cases
-initially failed. Commit `ba50c96054` changed their synchronization and
-assertions. Both AssetPackageTests and EditorHostToolTests passed in the
-12:55 Windows CTest run on December 29 before the commit. Post-merge
-validation remains separate.
-
-Stage 4 removed structured categories at the user's request. Module is the
-source label. Topics are optional message prefixes. Static review covered
-Engine, Sandbox, tools, bootstrap manifests and active build documentation.
-Exclusive segment creation replaces rename-based rotation. Stage 4 left existing installs and legacy logs alone.
-
-Stage 3 traced TaskRuntime and RHICommandList termination, startup failure,
-both Launch crash writers and the offline parser. Reviewed FIFO markers,
-drop accounting, session isolation and shutdown against paused-consumer
-cases. Engine and Sandbox call sites were checked for synchronous reads.
-
-Stage 2 traced startup config for both Launch variants and DurinAssetTool,
-including the shared editor defaults. Only editor Launch opts into history.
-MainFrame releases its console during engine exit before logger shutdown.
-Static review covered Engine and Sandbox consumers, producer filtering,
-history ownership and the new Core and editor test cases.
-
-Stage 1 reviewed Engine, Sandbox and DevTool call sites, checked YAML
-conversion boundaries and traced both AssetTool startup paths. DevTool
-previously merged diagnostics into its report, including on failure. Captured
-tools now write stdout directly to the command log and stream stderr separately.
-Ordinary build commands keep merged output. No window policy changed.
-
-The Stage 0 review used `9c3fc2af7`. [Core Contract Cleanup](Archive/2026-12/CoreContractCleanup.md) Stage 2
-provides the current queue and record interface. This plan owns subsequent
-logging changes and supersedes its earlier delivery assumptions as implemented.
-Coordinate overlapping edits to Core tests and headers with that plan.
+- All nine targets passed both in the working checkout and in a fresh
+  `Build/LS5` snapshot excluding spdlog source and installs. The selections
+  were CoreUtilityTests, CoreConcurrencyTests, AssetPackageTests,
+  EditorHostToolTests, WindowsProcessCrashPolicyTests, LaunchProcessBoundaryTests,
+  StaticMeshBuildQualificationTests, DerivedDataTextureQualificationTests and
+  ShaderBuildQualificationTests. Both builds included DurinLauncher and
+  DurinAssetTool. The shared store still contained spdlog and was left intact.
+- The Sandbox `check --json` command passed in both trees with the project
+  module and plugin inventory built. With the `Win64-Debug-DurinGame`
+  SandboxGameReceipt, real Cook published the default project and failed
+  with `input-failed` for `/Game/Levels/NoSuchLevelLS5` (exit 0 and 1,
+  respectively). Each stdout parsed as one JSON value. Debug diagnostics
+  appeared on stderr and neither stream contained escape sequences.
+- A child calling `ExitOnStartupFailure` before logger initialization exited
+  with status 1, empty stdout and exactly `Fixture initialization failed: no logger`
+  plus a newline on stderr. Reviewed both Launch writers against the active
+  path and accepted/processed sequences in the synthetic crash contexts.
+  Windows policy and offline parser fixtures ran without a live crash.
+- DevTool validated 15 manifests. All 139 tests in the build-process, cook,
+  crash-diagnostics and three bootstrap pytest files passed.
+- Debug Sandbox staging initially rejected ApplicationCore's IMM32 and
+  Mona's ICU imports. Regenerating ExportComponent with both named Windows
+  prerequisites allowed publication to `Build/LogChecks/Staged`. The 51
+  files contained no spdlog names or ASCII/UTF-16LE references. None of
+  the declared Windows system libraries were bundled. All 105 GameExport
+  pytest cases passed with the final policy.
+- The native Windows console buffer received Sandbox check diagnostics
+  with stdout captured as JSON. The focused VulkanRHIIntegrationTests case
+  `FVulkanValidationTests.DebugMessengerRoutesBoundedMessagesToEngineLog`
+  passed on a GeForce RTX 3090.
+- `Win64-Shipping-DurinGame` built DurinLauncher. EngineLoop compiled with
+  `DURIN_BUILD_SHIPPING=1` and `DURIN_WITH_EDITOR=0`. Launch selects 0
+  pending records for Game and 5000 for Editor. DurinAssetTool selects 0.
+  CoreUtilityTests verified Shipping Trace and Debug skip their arguments.
+  EditorHostToolTests verified startup delivery and overflow reporting.
+- Neither editor tree nor either Game tree referenced spdlog in compile
+  commands, Ninja rules, dependency records or CMake caches.
+- The queue and unread buffer bound record counts. Overload can lose
+  ordinary records and evict unread history. A direct stderr write can
+  block and shutdown waits for sink attempts. Concurrent shutdown, full
+  queue, overflow, failed rotation and retention fixtures passed. No
+  performance improvement is claimed, so no timing comparison was run.
 
 ## Goal
 
@@ -100,7 +99,7 @@ The local UE 5.8 review used these paths under `Engine/Source/Runtime/Core`.
 | --- | --- |
 | `Public/Logging/LogMacros.h` and `Private/Logging/LogMacros.cpp` | Keep compile-time suppression and separate emergency reporting from ordinary verbosity. Preserve caller-owned termination. |
 | `Private/Misc/OutputDeviceRedirector.cpp`, especially `SerializeRecord`, `EnableBacklog` and `Panic` | Make history opt-in and keep failure reporting independent of ordinary queue progress. Durin has fixed outputs and needs no dynamic redirector. |
-| `Private/Misc/OutputDeviceFile.cpp` and `Public/Misc/OutputDeviceFile.h` | Separate buffered writes from explicit flush. UE can force a flush per line. Durin will use its existing dispatcher for periodic and requested flushes. |
+| `Private/Misc/OutputDeviceFile.cpp` and `Public/Misc/OutputDeviceFile.h` | Separate buffered writes from explicit flush. UE can force a flush per line. Durin uses periodic and shutdown flushing. |
 
 ## Execution and evidence
 
@@ -157,54 +156,38 @@ or copy cost by default.
 - [x] Make zero history capacity disable retention. Explicitly enable bounded
   history for DurinEditor before MainFrame loads. Update session defaults,
   config files, fixtures and [Runtime Lifecycle](../Runtime/Application/RuntimeLifecycle.md).
-  Preserve early editor records. The history consumer sees every accepted
-  record regardless of sink thresholds.
+  Collect early editor records independently of sink thresholds, subject
+  to bounded eviction.
 - [x] When history is disabled, discard levels with no enabled destination
   before formatting. Keep emergency and pre-initialization stderr paths.
   Keep one source of truth for enabled destinations and ensure concurrent
   logging cannot access destroyed settings or sinks during shutdown.
-- [x] Keep bounded owned reads, eviction gaps and cursor continuation. Bind
-  MainFrame's cursor to its session lifetime. Remove sequence-regression
-  guessing after checking session ownership. Reset the cursor and counters
-  on explicit session attachment if a reader survives reinitialization.
-  Keep combined command and log presentation in MainFrame.
-- [x] Add or review coverage for disabled history, early filtering, owned reads,
-  session isolation, concurrent production and console replay. Check game and
-  tool startup settings statically. Execution remains open in Stage 5.
+- [x] Transfer unread records and their overflow count once per drain.
+  Keep combined command and log history in MainFrame. Discard unread
+  records on shutdown and leave transferred records with their consumer.
+- [x] Cover disabled delivery, filtering, startup records, overflow and
+  console remounts. Check game and tool settings in Stage 5.
 
 ### Stage 3: Bound flush work and separate emergency reporting
 
-Depends on Stage 2. Exit when normal producers never wait for sink completion
-and ongoing production cannot extend an earlier flush indefinitely.
+Depends on Stage 2. Exit when admission never waits for queue space or
+sink completion and shutdown drains accepted records.
 
-- [x] Keep FIFO for accepted records and contiguous session sequences. Drop
-  Trace and Debug on saturation. Give Info and Warn a bounded admission wait.
-  Error waits for capacity while admission is open and returns after enqueue.
-  Close wakes blocked producers. Preserve fallback for rejected errors and
-  isolate old waiters from new sessions. Remove per-record completion waits.
+- [x] Keep FIFO and contiguous sequences for accepted records. On saturation
+  count drops through Warn and route Error to stderr without a sequence.
 - [x] Give Fatal a bounded direct stderr diagnostic independent of the queue,
   logger locks and worker progress. Allow best-effort ordinary recording
   without waiting. Audit TaskRuntime, RHICommandList and startup failure before
   removing synchronous behavior. Keep termination at each existing caller.
   Avoid duplicate startup diagnostics. Native crash handlers must never enter
   the logger, flush or join threads.
-- [x] Make explicit flush capture a fixed accepted prefix and pending drops
-  under admission synchronization. The dispatcher completes output attempts
-  and flushes before acknowledging that request. Later arrivals cannot move
-  its target. Handle empty queues, simultaneous callers and shutdown. Keep
-  actual file and terminal operations outside the queue lock.
-- [x] Keep overload counters in the queue. Build a coalesced warning outside
-  the admission lock and order it with other records. Ensure pending drops
-  remain reportable on recovery, flush and close, including a full queue.
-  Move crash-state publication out of the queue while preserving monotonic
-  updates at acceptance and processing. Remove `LastDurableLogSequence`, its
-  publisher, tests and both Windows and macOS report fields together. Update
+- [x] Flush periodically and at shutdown. Report coalesced drops directly
+  to stderr outside the admission lock. Remove explicit flush requests.
+- [x] Publish accepted and processed sequences for crash diagnostics.
+  Remove the durability field from both Launch writers and update
   [Native Crash Diagnostics](../Runtime/Core/NativeCrashDiagnostics.md).
-  Processed means output attempts finished. Flush makes no power-loss promise.
-- [x] Add paused-consumer and producer handoff cases for admission, prefix
-  flush, ordered drops, close, restart and drain. Replace synchronous Error
-  and durability assertions. Add subprocess coverage for direct Fatal and
-  task exception reporting. Execution remains open in Stage 5.
+- [x] Cover saturation, fallback, concurrent shutdown, direct Fatal and
+  task exception reporting.
 
 ### Stage 4: Replace fixed outputs and remove spdlog
 
@@ -246,31 +229,33 @@ Depends on Stage 3. Land output replacement and dependency removal together.
 Depends on Stage 4. Close only with evidence for final relevant inputs.
 
 - [x] Run CoreUtilityTests and DevTool process and cook tests.
-- [ ] Exercise real DurinAssetTool JSON success and report-producing failure with diagnostics
+- [x] Exercise real DurinAssetTool JSON success and report-producing failure with diagnostics
   enabled, including cook. Verify stdout parses as one result on each path.
 - [x] Run CoreUtilityTests for disabled history,
-  filtering, bounded reads, retained batches after shutdown, session isolation
+  filtering, bounded drains, transferred batches after shutdown, unread cleanup
   and concurrent production. Exercise console startup replay, gap reporting,
   search and copy in EditorHostToolTests and the asset loading warning test.
-- [ ] Check game and tool startup settings without a full application suite.
+- [x] Check game and tool startup settings without a full application suite.
 - [x] Run CoreUtilityTests and affected
   CoreConcurrencyTests, including controlled Fatal and task subprocess exits.
-- [ ] Verify startup failure diagnostics, Windows and macOS Launch reports and
+- [x] Verify startup failure diagnostics, Windows Launch report fields and
   offline crash parsing with fixtures without invoking a live crash.
 - [x] Run dependency validation and affected DevTool tests.
 - [x] Configure and build the selected Windows editor targets without spdlog.
-- [ ] Verify Core, Launch, DurinAssetTool and affected editor, qualification and
+- [x] Verify Core, Launch, DurinAssetTool and affected editor, qualification and
   asset tests without an installed, vendored or transitive copy. Exercise
   redirected streams, native paths, rotation, retention and failure handling.
 - [x] Audit tracked runtime, tests, tooling and active build documentation for
   retired symbols and dependency references. Inspect generated editor compile
   and link inputs for hidden dependencies.
-- [ ] Inspect final package output for hidden dependencies.
-- [ ] Reuse passing stage coverage. Check Windows and macOS console, file and
-  crash-report paths on their hosts or CI. Cover one shipping game selection
-  for compiled-out levels and disabled history, and one editor selection for
-  retained startup records. Record unavailable host checks as open gates.
-- [ ] Compare representative editor bursts and tool output against the baseline
-  on the same host if claiming performance gains. Review producer blocking,
-  retained memory, output loss and shutdown progress. Validate documentation
-  and move any remaining durable decisions to their owning contracts.
+- [x] Inspect final package output for hidden dependencies.
+- [x] Check Windows console, file and crash-report paths. Cover one Shipping
+  game selection for compiled-out levels and disabled history, and one
+  editor selection for retained startup records.
+- [x] Review producer blocking, retained memory, output loss and shutdown
+  progress. Compare editor bursts and tool output against a same-host
+  baseline only if claiming performance gains. Validate documentation and
+  keep durable decisions in their owning contracts.
+- [ ] On macOS or macOS CI, check native console and file output and verify
+  Launch crash-report fields with fixtures without a live crash. Record
+  the host, revision, preset and results before completing the plan.
