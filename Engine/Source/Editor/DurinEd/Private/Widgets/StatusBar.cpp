@@ -7,6 +7,21 @@
 
 namespace Durin
 {
+	class MStatusDivider final : public TMonaStyled<MImage, &FMonaStyles::Separator>
+	{
+	public:
+		MStatusDivider() { InitializeStyle({}); }
+
+	private:
+		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		{
+			auto Divider = Style;
+			const auto Alpha = (Style.Tint >> 24) / 2;
+			Divider.Tint = (Style.Tint & 0x00ffffff) | (Alpha << 24);
+			SetBrush(Divider);
+		}
+	};
+
 	class MStatusIndicator final : public TMonaStyled<MImage, &FMonaStyles::SuccessMark>
 	{
 	public:
@@ -190,7 +205,6 @@ namespace Durin
 	{
 		SetName("StatusBar");
 		auto Row = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-		AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
 		AddChild(Row, {.Limits = {26.f}});
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<MStatusBar>(shared_from_this()));
 		auto Badge = std::make_shared<MLabel>("", &FMonaStyles::Status);
@@ -227,7 +241,7 @@ namespace Durin
 		};
 		auto Add = [&](auto Member, EEditorIcon Icon) {
 			const bool Drawer = Member == &FStatusBarSource::ContentDrawer;
-			auto Args = MEditorTool::FArguments{}.LabelStyle(&FMonaStyles::Status).Gap(5).TabIndicator(true)
+			auto Args = MEditorTool::FArguments{}.LabelStyle(&FMonaStyles::Caption).Gap(5).TabIndicator(true)
 				.IsVisible_Lambda([Weak, Drawer] {
 					auto Self = Weak.lock();
 					return Self && Self->IsBound() && (Drawer || !Self->IsCompact());
@@ -260,7 +274,7 @@ namespace Durin
 		Row->AddChild(Overflow, {}, {.Padding = {3, 1, 3, 0}, .Vertical = EMonaAlign::Center});
 		if (Document)
 		{
-			Row->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+			Row->AddChild(std::make_shared<MStatusDivider>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 			Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
 		}
 		else Row->AddChild(MStatusMessage::Create(Source, Actions), FMonaBoxSize::Fill(),

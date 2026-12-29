@@ -16,7 +16,7 @@ namespace Durin::MainFrame
 	class MWorkspaceToolbar final : public MEditorStrip
 	{
 	public:
-		MWorkspaceToolbar() : MEditorStrip(&FMonaStyles::ToolBar)
+		explicit MWorkspaceToolbar(bool UnderDocumentTab) : MEditorStrip(&FMonaStyles::ToolBar, UnderDocumentTab)
 		{
 			Compact.Assign(*this, TAttribute<bool>::CreateLambda([this] { return GetSurfaceSize().x < 620; }));
 		}
@@ -33,8 +33,8 @@ namespace Durin::MainFrame
 		auto Root = std::make_shared<MVerticalBox>();
 		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
 		auto Commands = std::make_shared<MMultiBoxWidget>();
-		Menus->AddChild(Commands, FMonaBoxSize::Fill());
-		auto Toolbar = std::make_shared<MWorkspaceToolbar>();
+		Menus->AddChild(Commands, FMonaBoxSize::Fill(), {.Padding = {5, 2, 5, 2}});
+		auto Toolbar = std::make_shared<MWorkspaceToolbar>(DockArea == LevelTabs->GetPrimaryArea());
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
 		auto Command = [&](const char* Context, const char* Id) {
 			return FMonaMenuEntry::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {
@@ -157,9 +157,9 @@ namespace Durin::MainFrame
 			if (Entry.Command == Pause.Command) return Tool(EEditorIcon::Pause, EEditorIcon::Play);
 			return Tool(EEditorIcon::Step);
 		}, [Actions] { return Actions->CaptureTarget(); });
-		Toolbar->AddChild(Buttons, FMonaBoxSize::Fill());
+		Toolbar->AddChild(Buttons, FMonaBoxSize::Fill(), {.Padding = {4, 1, 4, 1}});
 		Root->AddChild(Toolbar);
-		Root->AddChild(DockArea, FMonaBoxSize::Fill());
+		Root->AddChild(DockArea, FMonaBoxSize::Fill(), {.Padding = {.Top = 5}});
 
 		return {Menus, Root};
 	}

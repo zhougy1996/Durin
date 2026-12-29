@@ -31,13 +31,17 @@ namespace Durin
 	class MEditorStrip : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
 	{
 	public:
-		explicit MEditorStrip(FMonaBrush FMonaStyles::* Role) { SetStyleRole(Role); }
+		explicit MEditorStrip(FMonaBrush FMonaStyles::* Role, bool SquareCorners = false)
+			: bSquareCorners(SquareCorners) { SetStyleRole(Role); }
 	private:
+		bool bSquareCorners;
 		FMonaBrush Brush;
 		auto ApplyStyle(const FMonaBrush& Value) -> void override
 		{
-			if (Brush == Value) return;
-			Brush = Value;
+			auto Next = Value;
+			if (bSquareCorners) Next.Shape.Radius = 0;
+			if (Brush == Next) return;
+			Brush = std::move(Next);
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
@@ -110,7 +114,8 @@ namespace Durin
 				SetEnabled(Value.bEnabled);
 				if (!bTabIndicator) SetChecked(Value.bChecked);
 				const auto Id = Value.bChecked ? CheckedIcon : Icon;
-				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id));
+				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id),
+					Id == EEditorIcon::Play ? &FMonaStyles::SuccessMark : nullptr);
 				UpdateText();
 			};
 			if (Entry.HasDynamicState() || Args._IsEnabled.IsBound() || Args._IsVisible.IsBound())

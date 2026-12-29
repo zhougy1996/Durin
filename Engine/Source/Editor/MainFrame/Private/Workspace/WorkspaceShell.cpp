@@ -32,14 +32,21 @@ namespace Durin::MainFrame
 		const Dock::FKey BrowserKey{"Host", "Content Browser"};
 		const Dock::FKey LevelKey{"Host", LevelEditor::LevelRootKey};
 
-		class MLevelTabIcon final : public TMonaStyled<MImage, &FMonaStyles::Caption>
+		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MWidget>
+		{
+			auto Frame = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+			Frame->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {5, 0, 5, 5}});
+			return Frame;
+		}
+
+		class MLevelTabIcon final : public TMonaStyled<MImage, &FMonaStyles::InfoMark>
 		{
 		public:
 			MLevelTabIcon() { InitializeStyle({}); }
 		private:
-			auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
+			auto ApplyStyle(const FMonaBrush& Style) -> void override
 			{
-				SetBrush(EditorIcon(EEditorIcon::Level, Style.Text.Foreground));
+				SetBrush(EditorIcon(EEditorIcon::Level, Style.Tint));
 			}
 		};
 	}
@@ -132,6 +139,7 @@ namespace Durin::MainFrame
 		if (!HostTabs->Mount({
 			.Resolve = [this](const Dock::FKey& Key) { return Key == BrowserKey ? BrowserBody : LevelBody; },
 			.MakeTabContent = [this](const Dock::FKey& Key) { return MakeHostTabContent(Key); },
+			.bDocumentTabs = true,
 			.BeginEdit = BeginEdit,
 			.OnTabForegrounded = [Weak](const Dock::FKey& Key) {
 				if (auto Self = Weak.lock())
@@ -146,7 +154,7 @@ namespace Durin::MainFrame
 			}
 		})) return false;
 		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(HostTabs->GetPrimaryArea());
+		Overlay->AddChild(InsetWorkspace(HostTabs->GetPrimaryArea()));
 		if (Toasts)
 		{
 			auto Stack = std::make_shared<MSizeBox>();
@@ -322,7 +330,7 @@ namespace Durin::MainFrame
 		auto Content = BuildAreaContent(Area);
 		auto Body = std::make_shared<MVerticalBox>();
 		Body->AddChild(Content.MenuBar);
-		Body->AddChild(Content.Level, FMonaBoxSize::Fill());
+		Body->AddChild(InsetWorkspace(Content.Level), FMonaBoxSize::Fill());
 		return Body;
 	}
 

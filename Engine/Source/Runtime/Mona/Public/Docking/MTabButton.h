@@ -4,14 +4,15 @@
 
 namespace Durin
 {
-	// Panel stacks add drag and docking semantics. Document strips use the same
-	// focus ring, foreground fill and active indicator without a dock session.
+	// A panel borrows its stack's focus state. A document keeps its marker
+	// when focus moves to another stack.
 	class MTabButton : public MPressable
 	{
 	public:
 		explicit MTabButton(std::function<void()> InSelect)
 			: Select(std::move(InSelect)) { OnStyleChanged(); }
 		std::weak_ptr<MWidget> Stack;
+		auto IsForeground() const -> bool { return bForeground; }
 		auto SetForeground(bool Value) -> void
 		{
 			if (bForeground == Value) return;
@@ -38,14 +39,35 @@ namespace Durin
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			MPressable::OnPaint(Out, Bounds, Clip);
-			if (auto Owner = Stack.lock(); bForeground && (!Owner || Owner->HasFocusWithin()))
-				Active.PaintBottom(Out, Bounds, Clip);
+			if (!bForeground) return;
+			auto Owner = Stack.lock();
+			if (Active.Size.x <= 0)
+			{
+				if (!Owner || Owner->HasFocusWithin()) Active.PaintBottom(Out, Bounds, Clip);
+			}
+			else if (Owner)
+			{
+				auto Mark = Active;
+				if (!Owner->HasFocusWithin()) Mark.Tint = FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground;
+				Bounds.Min.x += 3;
+				Bounds.Min.y += 7;
+				Bounds.Max.y -= 7;
+				if (Bounds.Max.y > Bounds.Min.y) Mark.PaintLeft(Out, Bounds, Clip);
+			}
+			else
+			{
+				Bounds.Min.x += 10;
+				Bounds.Max.x -= 10;
+				Bounds.Max.y = Bounds.Min.y + Active.Size.y;
+				if (Bounds.Max.x > Bounds.Min.x) Active.Paint(Out, Bounds, Clip);
+			}
 		}
 	};
 
 	class MTabCloseButton final : public MPressable
 	{
 	public:
+		std::weak_ptr<MTabButton> Tab;
 		explicit MTabCloseButton(std::function<void()> InClose) : Close(std::move(InClose)) { OnStyleChanged(); }
 	private:
 		FMonaBrush Icon;
@@ -64,6 +86,8 @@ namespace Durin
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			MPressable::OnPaint(Out, Bounds, Clip);
+			if (auto Owner = Tab.lock(); Owner && !Owner->IsForeground() && !GetParent()->IsHovered()
+				&& !IsHovered() && !HasFocusWithin()) return;
 			const auto Min = (Bounds.Min + Bounds.Max - Icon.Size) * .5f;
 			Icon.Paint(Out, {Min, Min + Icon.Size}, Clip, GetSurfaceScale());
 		}

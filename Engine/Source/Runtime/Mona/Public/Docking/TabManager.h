@@ -22,6 +22,7 @@ namespace Durin::Dock
 		{
 			FResolve Resolve;
 			FResolve MakeTabContent;
+			bool bDocumentTabs = false;
 			std::weak_ptr<MWindow> ParentWindow;
 			std::function<std::shared_ptr<MWidget>(const std::shared_ptr<MDockingArea>&)> DecorateWindow;
 			// A rejected edit returns an empty guard. Recheck the target before publishing a transfer.
