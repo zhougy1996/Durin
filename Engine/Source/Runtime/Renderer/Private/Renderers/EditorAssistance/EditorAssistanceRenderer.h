@@ -4,6 +4,7 @@
 #include "PipelineStateCache.h"
 
 #include "EditorGridRendering.h"
+#include "Renderers/ScreenPassTypes.h"
 #include "Misc/CoreTypes.h"
 #include "RHIResources.h"
 #include "RendererAPI.h"
@@ -13,11 +14,14 @@
 
 namespace Durin
 {
+	class FRHICommandList;
+	class FEditorGridVertexShader;
 	class FEditorGridFragmentShader;
 	class FGizmoVertexShader;
 
 	class FEditorGridRenderer;
 	class FGizmoRenderer;
+	struct FGizmoGeometry;
 	class FSimpleElementRenderer;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
@@ -58,9 +62,9 @@ namespace Durin::RendererEditorAssistance
 	struct FPreparedGrid
 	{
 		EditorGridRendering::FEditorGridUniform Uniform;
-		FVertexDeclarationRHIRef PipelineVertexDeclaration;
-		FGraphicsPipelineStateInitializer PipelineInitializer;
-		TShaderMapRef<FEditorGridFragmentShader> FragmentShader;
+		RendererPrivate::FScreenPassViewInfo Screen;
+		RendererPrivate::TGlobalScreenPass<FEditorGridVertexShader, FEditorGridFragmentShader> State;
+		FSceneViewRect Rect;
 	};
 
 	struct FPreparedGizmoPipeline
@@ -73,6 +77,7 @@ namespace Durin::RendererEditorAssistance
 	struct FPrepared
 	{
 		std::optional<FPreparedGrid> Grid;
+		std::shared_ptr<const FGizmoGeometry> GizmoGeometry;
 		std::array<std::optional<FPreparedGizmoPipeline>, 2> GizmoPipelines;
 		FPreparedSimpleElementRendering SimpleElements;
 
@@ -115,8 +120,8 @@ namespace Durin
 			const FSceneView& View,
 			const FRequest& Request,
 			std::span<const FSimpleElement> AdditionalElements = {}) -> FPrepared;
-		auto Draw_RenderThread(
-			FRHICommandListImmediate& CommandList,
+		static auto Record(
+			FRHICommandList& CommandList,
 			const FSceneView& View,
 			const FPrepared& Prepared) -> void;
 		auto ReleaseResources_RenderThread() -> void;

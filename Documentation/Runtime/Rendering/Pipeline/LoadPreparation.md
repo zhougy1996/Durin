@@ -70,6 +70,16 @@ renderer has submitted valid drawing and readback, native PSO dependencies belon
 to that submission; a Pending observation must not restart capture. Missing CPU
 resources or an absent output can still defer submission.
 
+## Screen pass preparation
+
+`TryPrepareScreenPass` checks shared geometry and resident global shader
+stages before a feature offers a draw. The feature selects its fallback if
+preparation fails. Material draws retain the selected native shader pair.
+Optional warmup uses `GetPrecacheInitializer` with the expected target format,
+load action and sample count. [Recording](RenderGraph.md#screen-draws) uses
+the same shader and fixed-function state and takes the attachment layout
+from the active raster scope. Warmup status does not gate a required draw.
+
 ## Material and component PSO requests
 
 ### Renderer preparation configuration

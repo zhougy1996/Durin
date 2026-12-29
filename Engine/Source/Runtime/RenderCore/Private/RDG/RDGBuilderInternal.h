@@ -87,9 +87,7 @@ namespace Durin
 		}
 
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;
-		std::vector<Tasks::FTask> CompileSetupTasks;
-		std::vector<Tasks::FTask> ResourceSetupTasks;
-		std::vector<Tasks::FTask> ExecuteSetupTasks;
+		std::vector<Tasks::FTask> SetupTasks;
 		// Declarations precede consumers, so a single forward walk resolves all projections and checks.
 		std::vector<TMoveOnlyFunction<void()>> BufferFinalizers;
 		uint32 PendingConstructions = 0;
@@ -112,9 +110,13 @@ namespace Durin
 			bool bExecutionTransitions = false;
 
 			bool IsAsync() const { return Mode != EQueueMode::GraphicsOnly; }
+			auto Resolve(ERDGQueueAssignment Queue) const -> ERDGQueueAssignment
+			{
+				return IsAsync() ? Queue : ERDGQueueAssignment::Graphics;
+			}
 			auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
 			{
-				return IsAsync() && Queue == ERDGQueueAssignment::AsyncCompute ? Compute : *Graphics;
+				return Resolve(Queue) == ERDGQueueAssignment::AsyncCompute ? Compute : *Graphics;
 			}
 			auto Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline;
 			bool UsesResourceBatch(const FRDGResourceTransitionBatch& Batch) const;
@@ -127,10 +129,10 @@ namespace Durin
 		// Borrows declarations from the enclosing graph state.
 		std::span<RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;
+		std::vector<bool> Retained;
 		RDGPrivate::FGraphPassView Declarations;
 		std::vector<RDGPrivate::FRasterPassInterval> RasterIntervals;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
-		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;
 		FRDGPass ExportPass;
 		FRDGBarrierBatch FinalBarriers;
 		RDGPrivate::FQueuePolicy Queues;

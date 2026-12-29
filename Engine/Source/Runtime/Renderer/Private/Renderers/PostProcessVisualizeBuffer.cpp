@@ -11,7 +11,6 @@
 #include "RHICommandList.h"
 #include "BufferVisualizationLayout.h"
 #include "Renderers/ScreenPass.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "RDG/RDGShaderParameterStruct.h"
 
 namespace Durin
@@ -22,12 +21,11 @@ namespace Durin
 		return std::isfinite(Range.x) && std::isfinite(Range.y) && Range.y > Range.x ? Range : FVector2f{0.f, 1.f};
 	}
 
-	auto AddVisualizeGBufferPass(const FPostProcessFeatureInputs& Inputs, FPreparedPostProcess& Draw,
+	auto AddVisualizeGBufferPass(FPreparedPostProcess& Draw,
 		FVisualizeBufferContext& Context, FRDGTextureRef Production, FRDGTextureSRVRef& Bloom) -> FRDGTextureRef
 	{
 		if (!Context.Buffer.Texture) return Production;
-		const auto Load = Draw.PipelineInitializer.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction;
-		if (!PostProcess::ConfigureDisplay(Draw, false, Inputs.Output->Desc.Format, Load))
+		if (!PostProcess::ConfigureDisplay(Draw, false))
 		{
 			Context.Buffer = {};
 			return Production;
@@ -41,7 +39,7 @@ namespace Durin
 	class FVisualizeBufferPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FVisualizeBufferPS, "FVisualizeBufferParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FVisualizeBufferPS, "FVisualizeBufferParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_TEXTURE_SRV(TileInput, "Texture2D")
 			RDG_SHADER_SAMPLER(TileSampler)
 			RDG_SHADER_UNIFORM_BUFFER(Tile)
@@ -54,10 +52,10 @@ namespace Durin
 
 	struct FVisualizeBufferInputs
 	{
-		FFullscreenGeometryResources& FullscreenGeometry;
+		RendererPrivate::FScreenPassViewInfo Screen;
 		FSamplerRHIRef Sampler;
 		FRDGTextureRef Output;
-		RendererPrivate::TPreparedFullscreenPass<FVisualizeBufferPS> Draw;
+		TShaderMapRef<FVisualizeBufferPS> Pixel;
 	};
 
 	void BeginVisualizeBuffer(FRDGBuilder& Graph, FVisualizeBufferContext& Context, const FPostProcessFeatureInputs& Inputs)
@@ -71,14 +69,9 @@ namespace Durin
 		if (!Settings.OverviewSlotCount && !bPNG) return;
 		Context.OverviewBuffers.resize(Settings.OverviewSlotCount);
 		auto PS = GetGlobalShaderMap().GetShader<FVisualizeBufferPS>();
-		auto* Fragment = PS.GetRHIShader(false);
-		if (!Fragment) return;
-		RendererPrivate::TPreparedFullscreenPass<FVisualizeBufferPS> TileDraw{
-			Draw.VertexShader, PS, Draw.VertexDeclaration,
-			RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
-				Draw.VertexDeclaration, {})};
+		if (!PS.GetRHIShader(false)) return;
 		Context.Inputs = Graph.AllocObject<FVisualizeBufferInputs>(
-			Inputs.FullscreenGeometry, Draw.SceneColorSampler, Inputs.Output, std::move(TileDraw));
+			Draw.Screen, Draw.SceneColorSampler, Inputs.Output, std::move(PS));
 	}
 
 	namespace
@@ -104,20 +97,18 @@ namespace Durin
 		{
 			const bool bTile = Output == Inputs.Output;
 			const auto Load = bTile ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
-			const auto Extent = Source.Texture->Desc.Extent;
-			const FTileUniform Uniform{
-				{float(Source.ViewMin.x), float(Source.ViewMin.y), float(Source.ViewSize.x), float(Source.ViewSize.y)},
-				{float(Rect.X), float(Rect.Y), float(Rect.Width), float(Rect.Height)},
-				{1.f / Extent.x, 1.f / Extent.y}, Display.Exposure, bTile, Display.Range, {}};
+			const auto Input = Source.GetViewport();
+			const auto Target = FScreenPassRenderTarget::FromRect(Output, Rect, Load);
+			const auto Viewport = Target.GetViewport();
+			const FTileUniform Uniform{Input.GetPixelRect(), Viewport.GetPixelRect(),
+				Input.GetInvExtent(), Display.Exposure, bTile, Display.Range, {}};
 			constexpr FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
 			auto Params = Graph.AllocParameters<FVisualizeBufferPS::FParameters>();
 			Params->TileInput = Graph.CreateSRV(Source.Texture, Range);
 			Params->TileSampler = Inputs.Sampler;
 			Params->Tile = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-			Params->RenderTargets[0] = {Output, Range, Load};
-			auto Draw = Inputs.Draw;
-			Draw.Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeScenePostProcessOutput(Output->Desc.Format, Load);
-			RendererPrivate::AddFullscreenPass(Graph, Name, Params, Inputs.FullscreenGeometry, Draw, Rect);
+			Params->RenderTargets[0] = Target.GetRenderTargetBinding();
+			RendererPrivate::AddDrawScreenPass(Graph, Name, Inputs.Screen, Viewport, Inputs.Pixel, Params);
 		}
 
 		auto Downsample(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
@@ -225,17 +216,16 @@ namespace Durin
 				Buffer.Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 					"BufferUnavailable", Extent.x, Extent.y, EPixelFormat::RGBA16_FLOAT)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)}, "Scene.BufferUnavailable");
-				auto Clear = Graph.AllocParameters<FPostProcessPassResources>();
-				Clear->RenderTargets[0] = {Buffer.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-				FRDGRasterPassOptions Raster;
-				Raster.ColorClearValues[0] = FClearValueBinding(1.f, 0.f, 1.f, 1.f);
-				(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.BufferUnavailable"), Clear, [](FRHICommandListImmediate&) {}, Raster);
+				auto Clear = Graph.AllocParameters<FRenderTargetBindingSlots>();
+				Clear->Output[0] = {Buffer.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+				Clear->Output[0].ClearValue = FClearValueBinding(1.f, 0.f, 1.f, 1.f);
+				(void)Graph.AddPass(RDG_EVENT_NAME("Scene.BufferUnavailable"), Clear, ERDGPassFlags::Raster, [](FRHICommandListImmediate&) {});
 			}
 			else
 			{
 				MaterialInputs.OutputFormat = bOutput && Capture->Request.Output != EBufferCaptureOutput::PNG
 					? EPixelFormat::RGBA32_FLOAT : EPixelFormat::RGBA16_FLOAT;
-				auto Result = AddPostProcessMaterialPass(Graph, Commands, Inputs.FullscreenGeometry,
+				auto Result = AddPostProcessMaterialPass(Graph, Commands, Inputs.Draw.Screen,
 					View, MaterialInputs, std::move(Material));
 				if (!Result)
 				{

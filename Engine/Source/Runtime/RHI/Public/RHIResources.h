@@ -606,6 +606,7 @@ namespace Durin
 		auto GetNumMips() const -> uint8 { return NumMips; }
 		auto GetNumSamples() const -> uint8 { return NumSamples; }
 		auto GetFlags() const -> ETextureCreateFlags { return Flags; }
+		auto GetClearValue() const -> const FClearValueBinding& { return ClearValue; }
 		// Backend allocation including alignment when the implementation exposes it.
 		virtual auto GetBackendAllocationBytes() const -> uint64 { return 0; }
 		virtual auto HasExternalBacking() const -> bool { return false; }
@@ -622,6 +623,7 @@ namespace Durin
 		uint8 NumMips = 1;
 		uint8 NumSamples = 1;
 		ETextureCreateFlags Flags = ETextureCreateFlags::None;
+		FClearValueBinding ClearValue;
 		void SwapAccess(FRHITexture& Other)
 		{
 			std::swap(TrackedAccess, Other.TrackedAccess);

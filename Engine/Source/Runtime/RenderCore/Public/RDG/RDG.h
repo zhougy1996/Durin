@@ -15,7 +15,6 @@ namespace Durin
 {
 	struct FRDGBufferTransfer;
 	class FRHICommandList;
-	class FRHIParallelRenderPassInfo;
 	class FRHIBufferUploadData;
 	class FRHITextureUploadData;
 	// Matched against stored texture writes in declaration order within the current name scope.
@@ -27,27 +26,56 @@ namespace Durin
 		std::function<void(FRDGBuilder&, const FRDGTextureParameter&, uint32 CaptureId)> CreateContentCapturePass;
 	};
 
-	enum class ERDGSetupTaskWaitPoint : uint8
-	{
-		Compile, // Produces data required by logical compilation.
-		Resources, // Produces inputs to buffer capacity and upload callbacks.
-		Execute  // Independent of compilation, required before resource preparation.
-	};
-
 	// Thread-confined, single-use graph lifecycle.
 	enum class ERDGBuilderState : uint8
 	{
 		Building, Compiling, Preparing, Recording, Recorded
 	};
 
+	// Collect native range recorders in draw order. Only the parent resolves RDG bindings.
+	class FRDGDispatchPassBuilder final
+	{
+	public:
+		auto AddPrerequisite(Tasks::FTask Task) -> void
+		{
+			if (Task.IsValid()) Prerequisites.push_back(std::move(Task));
+		}
+
+		// A false result discards the parallel group. Already recorded inline commands cannot be retracted.
+		template<class F>
+		requires (std::same_as<std::invoke_result_t<F&, FRHICommandList&>, void>
+			|| std::same_as<std::invoke_result_t<F&, FRHICommandList&>, bool>)
+		auto Launch(F&& Record) -> void
+		{
+			Ranges.emplace_back([Fn = std::forward<F>(Record)](FRHICommandList& List) mutable {
+				if constexpr (std::same_as<std::invoke_result_t<F&, FRHICommandList&>, bool>)
+					return Fn(List);
+				else
+				{
+					Fn(List);
+					return true;
+				}
+			});
+		}
+
+	private:
+		friend class FRDGBuilder;
+		FRDGDispatchPassBuilder() = default;
+		FRDGDispatchPassBuilder(const FRDGDispatchPassBuilder&) = delete;
+		auto Record(FRHICommandList& Parent, const FRHIRenderPassInfo& Info, FName Name) -> void;
+		std::vector<Tasks::FTask> Prerequisites;
+		std::vector<TMoveOnlyFunction<bool(FRHICommandList&)>> Ranges;
+	};
+
 	namespace RDGPrivate
 	{
-		// The graph owns the concrete callable. Only its typed invocation depends on the caller.
 		struct FPassRecorder
 		{
-			void* Callback;
-			void (*Invoke)(void*, FRHICommandList&, const void*);
-			bool bOwnedList;
+			void* Callback = nullptr;
+			void (*Invoke)(void*, FRHICommandList&, const void*, const FRDGBufferTransfer*) = nullptr;
+			void (*Destroy)(void*) = nullptr;
+			bool bOwnedList = false;
+			void (*Dispatch)(void*, FRDGDispatchPassBuilder&, const void*) = nullptr;
 		};
 
 		template<class Function, class... Args>
@@ -63,9 +91,6 @@ namespace Durin
 		RENDERCORE_API FRDGBuilder();
 		RENDERCORE_API ~FRDGBuilder();
 
-		RENDERCORE_API static auto GetRenderPassInfo(FRHICommandListImmediate& Commands)
-			-> std::shared_ptr<const FRHIParallelRenderPassInfo>;
-
 		FRDGBuilder(const FRDGBuilder&) = delete;
 		auto operator=(const FRDGBuilder&)
 			-> FRDGBuilder& = delete;
@@ -73,29 +98,26 @@ namespace Durin
 		auto operator=(FRDGBuilder&&)
 			-> FRDGBuilder& = delete;
 
-		// CPU setup may fill private outputs but cannot author graph declarations.
+		// Graph setup completes before compilation reads inputs. Tasks may fill
+		// private outputs but cannot author graph declarations.
 		// Inline work waits for prerequisites and returns an empty (completed) handle.
-		auto AddSetupTask(TMoveOnlyFunction<void()> Task, bool bCondition = true,
-			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
-		{ return AddSetupTask(std::move(Task), nullptr, {}, Tasks::ETaskPriority::Normal, bCondition, WaitPoint); }
+		auto AddSetupTask(TMoveOnlyFunction<void()> Task, bool bCondition = true) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), nullptr, {}, Tasks::ETaskPriority::Normal, bCondition); }
 
-		auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::ETaskPriority Priority, bool bCondition = true,
-			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
-		{ return AddSetupTask(std::move(Task), nullptr, {}, Priority, bCondition, WaitPoint); }
+		auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::ETaskPriority Priority, bool bCondition = true) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), nullptr, {}, Priority, bCondition); }
 
 		auto AddSetupTask(TMoveOnlyFunction<void()> Task, std::span<const Tasks::FTask> Prerequisites,
-			Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal, bool bCondition = true,
-			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
-		{ return AddSetupTask(std::move(Task), nullptr, Prerequisites, Priority, bCondition, WaitPoint); }
+			Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal, bool bCondition = true) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), nullptr, Prerequisites, Priority, bCondition); }
 
 		auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
-			Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal, bool bCondition = true,
-			ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask
-		{ return AddSetupTask(std::move(Task), Pipe, {}, Priority, bCondition, WaitPoint); }
+			Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal, bool bCondition = true) -> Tasks::FTask
+		{ return AddSetupTask(std::move(Task), Pipe, {}, Priority, bCondition); }
 
 		RENDERCORE_API auto AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
 			std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal,
-			bool bCondition = true, ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask;
+			bool bCondition = true) -> Tasks::FTask;
 
 		RENDERCORE_API auto ContainsUniformBuffer(FRDGUniformBufferRef Ref) const -> bool;
 
@@ -159,23 +181,23 @@ namespace Durin
 			ERHIAccess FinalAccess = ERHIAccess::None) -> FRDGBufferRef;
 		// Declares TransferWrite on the buffer and retains the upload payload.
 		RENDERCORE_API auto QueueBufferUpload(FRDGBufferRef Buffer,
-			uint32 Offset, FByteView Data) -> FRDGPassHandle;
+			uint32 Offset, FByteView Data, ERDGPassFlags Flags = ERDGPassFlags::Copy) -> FRDGPassHandle;
 		RENDERCORE_API auto QueueBufferUploadOwned(FRDGBufferRef Buffer,
-			uint32 Offset, FByteBuffer Data) -> FRDGPassHandle;
+			uint32 Offset, FByteBuffer Data, ERDGPassFlags Flags = ERDGPassFlags::Copy) -> FRDGPassHandle;
 		RENDERCORE_API auto QueueBufferUploadOwned(FRDGBufferRef Buffer,
-			uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data) -> FRDGPassHandle;
-		// Resolve once after resource setup. The command retains the immutable
+			uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data, ERDGPassFlags Flags = ERDGPassFlags::Copy) -> FRDGPassHandle;
+		// Resolve once in declaration order during compilation. The command retains the immutable
 		// source independently of graph storage, including segmented uploads.
 		RENDERCORE_API auto QueueBufferUploadPayload(FRDGBufferRef Buffer, uint32 Offset,
-			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve) -> FRDGPassHandle;
+			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve, ERDGPassFlags Flags = ERDGPassFlags::Copy) -> FRDGPassHandle;
 		// Snapshots source bytes and declares one mip/slice upload. Partial writes
 		// preserve existing contents; complete overwrites may discard them.
 		RENDERCORE_API auto QueueTextureUpload(FRDGTextureRef Texture,
 			uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& Region,
-			uint32 SourcePitch, FByteView Data) -> FRDGPassHandle;
+			uint32 SourcePitch, FByteView Data, ERDGPassFlags Flags = ERDGPassFlags::Copy) -> FRDGPassHandle;
 		RENDERCORE_API auto QueueTextureUpload(FRDGTextureRef Texture,
 			uint32 MipIndex, const FUpdateTextureRegion3D& Region,
-			uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView Data) -> FRDGPassHandle;
+			uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView Data, ERDGPassFlags Flags = ERDGPassFlags::Copy) -> FRDGPassHandle;
 		RENDERCORE_API auto CreateStructuredBuffer(std::string_view Name,
 			uint32 Stride, FByteView Data,
 			EBufferUsageFlags AdditionalUsage = EBufferUsageFlags::None)
@@ -213,38 +235,48 @@ namespace Durin
 			return Ref;
 		}
 
-		// Owned-list callbacks must support concurrent recording and close their own render passes.
+		// Owned-list callbacks must support concurrent recording. Raster owns the native pass unless skipped.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
 			&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
 				|| RDGPrivate::CPassRecorder<ExecuteFunction>)
-		auto AddPass(FRHIEventNameView Name, ERDGPassType Type,
-			const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
-		// Optional scheduling policy and explicit dependencies.
-		// RDG provides the attachment scope unless the callback requests manual control.
-		template<typename ParameterStruct, typename ExecuteFunction>
-		requires CRDGParameters<ParameterStruct>
-			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
-			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
-		auto AddRasterPass(FRHIEventNameView Name, const ParameterStruct* Parameters,
-			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
+		auto AddPass(FRHIEventNameView Name, const ParameterStruct* Parameters, ERDGPassFlags Flags,
+			ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
+
+		template<CRDGParameters P, class F>
+		requires std::invocable<F&, FRDGDispatchPassBuilder&, const P&>
+		auto AddDispatchPass(FRHIEventNameView Name, const P* Parameters, ERDGPassFlags Flags, F&& Dispatch) -> FRDGPassHandle
+		{
+			using Callback = std::decay_t<F>;
+			return AddParameterizedPass(Name, Parameters, Flags, *GetRDGParameterLayout<P>(), nullptr,
+				sizeof(Callback), alignof(Callback), [&](void* Storage) {
+					return RDGPrivate::FPassRecorder{
+						.Callback = ::new (Storage) Callback(std::forward<F>(Dispatch)),
+						.Destroy = [](void* Object) { std::destroy_at(static_cast<Callback*>(Object)); },
+						.bOwnedList = true,
+						.Dispatch = [](void* Object, FRDGDispatchPassBuilder& Builder, const void* Values) {
+							std::invoke(*static_cast<Callback*>(Object), Builder, *static_cast<const P*>(Values));
+						}};
+				});
+		}
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
 		// Consumer retains Producer. Independent CPU recording callbacks may overlap.
 		RENDERCORE_API auto AddPassDependency(FRDGPassHandle Producer,
 			FRDGPassHandle Consumer) -> void;
-		RENDERCORE_API auto MarkPassRoot(FRDGPassHandle Pass) -> void;
-		// Declares that this compute pass can run independently of the graphics queue.
-		RENDERCORE_API auto SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible = true) -> void;
 
 		// 3. Compile, prepare, record, and publish outputs in one execution.
 		RENDERCORE_API auto Execute(FRHICommandListImmediate& CommandList,
 			FRDGResourceAllocator* Allocator = nullptr) noexcept -> void;
 		// 4. Inspect lifecycle and diagnostics.
 		RENDERCORE_API auto GetState() const -> ERDGBuilderState;
+		// After Execute, report graph retention only. A retained pass can issue zero commands.
+		RENDERCORE_API bool IsPassCulled(FRDGPassHandle Pass) const;
 		// Successful terminal join of every using queue; absent before success.
 		// Persistent external-resource owners use it to retire logical allocations.
 		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
+		// Scope GPU timing around the entire pass, including native raster boundaries.
+		RENDERCORE_API void SetPassTimingQuery(FRDGPassHandle Pass, FGPUTimingQueryRHIRef Query);
 		RENDERCORE_API void BeginTiming();
 		RENDERCORE_API auto GetTiming() const -> FRDGTiming;
 		// Owning pointer-free snapshots survive builder destruction.
@@ -262,12 +294,12 @@ namespace Durin
 		auto ValidateTextureView(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
 			ETextureCreateFlags RequiredUsage) -> void;
 		auto QueueTextureUploadData(FRDGTextureRef Texture,
-			std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle;
-		auto QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload,
+			std::shared_ptr<const FRHITextureUploadData> Data, ERDGPassFlags Flags) -> FRDGPassHandle;
+		auto QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload, ERDGPassFlags Flags,
 			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve = {}) -> FRDGPassHandle;
 		friend class FRDGPassResources;
 		RENDERCORE_API auto RequireBuilding() const -> void;
-		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
+		auto WaitForSetupTasks() -> void;
 		auto Compile(const FRDGResourceAllocator* Allocator) -> std::expected<void, std::string>;
 		void CollectDiagnostics(const std::vector<bool>& Retained);
 		auto Record(FRHICommandListImmediate& CommandList,
@@ -298,13 +330,12 @@ namespace Durin
 			FRDGBuilder& Builder;
 		};
 
-		template<typename ParameterStruct, typename ExecuteFunction>
-		auto AddPassInternal(FRHIEventNameView Name, ERDGPassType Type,
-			const ParameterStruct* Parameters, ExecuteFunction&& Callback,
-			const FRDGRasterPassOptions* Raster = nullptr, const FRDGBufferTransfer* Transfer = nullptr) -> FRDGPassHandle;
-		RENDERCORE_API auto AddParameterizedPass(FRHIEventNameView Name, ERDGPassType Type,
-			const void* Parameters, const FRDGParameterLayout& Layout, RDGPrivate::FPassRecorder Recorder,
-			const FRDGRasterPassOptions* Raster, const FRDGBufferTransfer* Transfer) -> FRDGPassHandle;
+		template<bool WithTransfer = false, typename ParameterStruct, typename ExecuteFunction>
+		auto AddPassInternal(FRHIEventNameView Name, const ParameterStruct* Parameters, ERDGPassFlags Flags,
+			ExecuteFunction&& Callback, const FRDGBufferTransfer* Transfer = nullptr) -> FRDGPassHandle;
+		RENDERCORE_API auto AddParameterizedPass(FRHIEventNameView Name, const void* Parameters, ERDGPassFlags Flags,
+			const FRDGParameterLayout& Layout, const FRDGBufferTransfer* Transfer, size_t Size, size_t Alignment,
+			TMoveOnlyFunction<RDGPrivate::FPassRecorder(void*)> Construct) -> FRDGPassHandle;
 		auto VisualizePassOutputs(uint32 PassIndex) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;

@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Ownership Boundary
 
@@ -19,14 +19,14 @@ against mutation and retirement for the full read interval.
 the allocator. Visibility is evaluated per view.
 The scene owns cached draw commands. Each family submission shares scene
 textures across its views. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
-`BeginInitViews` validates the layout and passes the existing family graph and
-shared resources to `FScene::UpdateAllPrimitiveSceneInfos` before visibility
-and shadow preparation. This overload requires a graph in Building state and
-captures dirty static batches after material, scene uniform and proxy updates.
-The scene cache schedules one [setup task](RenderGraph.md#cpu-setup-tasks)
-for nonempty work. The task builds private ranges in parallel and publishes
-them in capture order before it completes. The graph owns the task through
-abandonment. With scheduling disabled the same body runs inline.
+`BeginInitViews` validates the layout and calls
+`FScene::UpdateAllPrimitiveSceneInfos(SharedResources)` before visibility
+and shadow preparation. After material, scene uniform and proxy updates,
+the scene captures dirty static batches and launches its own cache task.
+The task builds private ranges in parallel and publishes command slots
+and relevance indices in capture order. The scene retains the completion
+handle and returns it to readers. With scheduling disabled the same body
+runs inline.
 
 Family lights, visibility and view collection may overlap this task.
 Direct draws service sky lighting before family scene publication. A sky
@@ -88,8 +88,8 @@ after the last writer. Each mesh pass schedules instance setup after upload
 with its own ordering task as a prerequisite. The renderer enumerates
 receiver and cascade entries explicitly. It chooses the primary pass
 and view and moves the constructed context into the pass. Construction
-updates the view counters synchronously. Setup workers borrow neither
-the manager nor those counters. Only generated work registers for cross-view
+updates the view counters synchronously. Setup workers read immutable
+scene bindings and write their own context. Only generated work registers for cross-view
 batching. The renderer seals receiver and shadow batches
 separately. Consumption calls `BuildRenderingCommands` on the mesh pass
 with the actual raster parameters. Setup never borrows an output address. Each scheduled
@@ -140,7 +140,7 @@ The current geometry implementation uses three boundaries.
    list in packed order. Each shadow packet uses its own fitted projection.
    Cubemap faces and hit proxies use the same frustum and relevance tasks.
    Each face filters sky meshes and selects the Sky pass. A cold pick
-   schedules scene publication in its graph before relevance. Cached and
+   requests scene publication before relevance. Cached and
    dynamic draws resolve their request ID from the visible source after setup.
    Unit-w orthographic views project AABB centers and half-extents. When
    rounding could change the near-plane status or the float used for LOD
@@ -308,23 +308,43 @@ LODs. Deferred recording retains the RHI buffer directly. Same-layout
 uploads copy their bytes onto the ordered RHI command stream. A later
 upload cannot change a captured binding's resource identity.
 
-The family selects Forward or GBuffer once for receiver submission. Instance
-Culling builds that pass's rendering commands before raster graph authoring.
-Sky uses its own direct IDs and never rebases Forward's instance offsets.
+### Mesh pass submission
 
-Renderer owns mesh recording and keeps the resolved view and finalized draws
-alive through their last use. GBuffer and Forward preserve visible draw order
-and pass bindings across [command lists](../RHI/RHICommandExecution.md#command-list-roles).
-The GBuffer callback records whether all draws completed so the HZB tester
-can discard results from incomplete depth. See [GBuffer feedback](GBuffer.md#diagnostics-and-qualification).
-GPUScene registration follows recording. A failed registration skips
-publication. Setup and authoring failures also finalize the upload.
+The family selects Forward or GBuffer once for receiver submission. Renderer
+`AddMeshPass` builds instance culling commands once and returns a setup error
+or a registered RDG handle. Water builds depth and shading commands
+before the snapshot chain and registers them with `AddPreparedMeshPass`. Sky uses separate direct IDs.
+Direct uploads join the pass before reading ID counts. Generated-ID
+batches carry the final task into `MergeBatches` at buffer resolution.
+The parent recorder reads compacted counts and bucket boundaries only
+after setup has completed.
 
-Each shadow cascade owns its mesh passes and writes one array layer.
-Workers do not access
-renderer caches or publish global telemetry. Independent cascades can record
-concurrently when the scheduler is running. After recording, `FinishViews`
-builds the requested primary view statistics on the render thread without a graph pass.
+`DURIN_MESH_DRAW_RECORDING` controls the estimated list count. The default
+`auto` budgets 64 draws per list, `parallel` requests one per draw, and
+`serial` requests one list. Worker count and an eight-list cap limit splitting.
+After setup, Renderer partitions the surviving commands in order. Empty passes
+still execute attachment actions. Forward preserves opaque, masked and
+translucent order and keeps sorted translucency in a single range. HybridSky
+sets both viewport depth limits to far depth. Each shadow cascade has its own
+rectangle in the atlas. The first clears depth and subsequent cascades load it.
+
+RDG owns [child lists](../RHI/RHICommandExecution.md#command-list-roles).
+Each range restores viewport, scissor and draw state. The mesh pass tracks
+empty, complete and incomplete recording. The HZB tester discards results
+from [incomplete GBuffer depth](GBuffer.md#diagnostics-and-qualification).
+After recording or an early exit, the family drains remaining receiver
+and cascade setup through `WaitForPendingSetupTasks` before GPUScene
+registration. This covers skipped passes, including water. A failed
+registration skips publication.
+
+HitProxy owns a local pass set and drains it before GPUScene registration
+even on overlay failure. Its request owns the
+per-command bindings and applies IDs in finalized command order with instance merging disabled. A separate
+overlay pass loads scene IDs and depth, draws world then foreground geometry
+in stable priority order and reports failures before readback. Editor grid,
+gizmo and simple elements retain prepared resources for ordered recording
+together on one command list. Workers do not publish global telemetry.
+After recording, `FinishViews` builds primary view statistics on the render thread.
 
 PSO collection and draw preparation share the vertex factory type and
 [material shader selection](../Materials/MaterialShaderStages.md). The binding

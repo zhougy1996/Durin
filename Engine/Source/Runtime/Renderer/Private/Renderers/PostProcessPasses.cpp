@@ -20,7 +20,6 @@
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Resources/FullscreenGeometryResources.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "CoreGlobals.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -32,12 +31,13 @@ namespace Durin
 	class FPostProcessInputParameters
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FPostProcessInputParameters)
-			SHADER_PARAMETER_TEXTURE_VIEW(SceneColor);
-			SHADER_PARAMETER_TEXTURE_VIEW(Bloom);
-			SHADER_PARAMETER_SAMPLER(SceneColorSampler);
-			SHADER_PARAMETER_UNIFORM_BUFFER(View);
-		END_SHADER_PARAMETERS();
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FPostProcessInputParameters, "DisplayMapping", ERDGAccessDomain::Graphics)
+			RDG_SHADER_TEXTURE_SRV(SceneColor, "Texture2D<float4>")
+			RDG_SHADER_TEXTURE_SRV(Bloom, "Texture2D<float4>")
+			RDG_SHADER_SAMPLER(SceneColorSampler)
+			RDG_SHADER_UNIFORM_BUFFER(View)
+			RENDER_TARGET_BINDING_SLOTS()
+		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
 
 	class FCopySceneColorFragmentShader : public FGlobalShader
@@ -71,7 +71,7 @@ namespace Durin
 	class FBloomFragmentShader : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FBloomFragmentShader, "FBloomPassParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FBloomFragmentShader, "FBloomPassParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_TEXTURE_SRV(BloomSource, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(BloomDetail, "Texture2D")
 			RDG_SHADER_SAMPLER(SceneColorSampler)
@@ -161,11 +161,6 @@ namespace Durin
 		};
 		static_assert(sizeof(FBloomPassUniform) == 32);
 
-		auto GetViewRectUV(const FSceneViewRect& Rect, const FVector2f& InvSize) -> FVector4f
-		{
-			return {Rect.X * InvSize.x, Rect.Y * InvSize.y, Rect.Width * InvSize.x, Rect.Height * InvSize.y};
-		}
-
 		auto HasPostProcessDiagnostic(const FSceneView& View) -> bool
 		{
 			return View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit
@@ -188,67 +183,40 @@ namespace Durin::PostProcess
 		// A single attachment clear covers the usual case. Mixed clear values need
 		// a rectangle draw only for the views whose background or depth differs.
 		const bool bDrawRects = std::ranges::any_of(Views, DifferentClear);
-		FGraphicsPipelineStateInitializer Pipeline;
-		TShaderMapRef<FSceneRectClearShader> Fragment;
+		RendererPrivate::FScreenPassViewInfo Screen;
+		std::optional<RendererPrivate::TGlobalScreenPass<FPostProcessVertexShader, FSceneRectClearShader>> State;
 		if (bDrawRects)
 		{
-			FullscreenGeometry.EnsureResources_RenderThread(Commands);
-			const auto Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>();
-			Fragment = GetGlobalShaderMap().GetShader<FSceneRectClearShader>();
-			if (!Vertex.GetRHIShader(false) || !Fragment.GetRHIShader(false)) return false;
-			Pipeline = RendererPrivate::CreateScreenPassPipeline(Vertex.GetRHIShader(false), Fragment.GetRHIShader(false),
-				FullscreenGeometry.GetVertexDeclaration_RenderThread(), RenderTargetLayouts::MakeSceneTargets());
-			Pipeline.DepthStencilState = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = true,
+			Screen = RendererPrivate::FScreenPassViewInfo::Prepare(Commands, FullscreenGeometry);
+			State = RendererPrivate::TryPrepareScreenPass<FPostProcessVertexShader, FSceneRectClearShader>(Screen);
+			if (!State) return false;
+			State->DepthStencil = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = true,
 				.CompareOp = ERHIDepthCompareOp::Always});
 		}
 		auto P = Graph.AllocParameters<FBaseScenePassResources>();
 		P->RenderTargets[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		P->RenderTargets.DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-		FRDGRasterPassOptions Raster;
-		Raster.ColorClearValues[0] = FClearValueBinding(First.ClearColor.r, First.ClearColor.g, First.ClearColor.b, First.ClearColor.a);
-		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
-		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ClearFamily"), P, [&FullscreenGeometry, Views, DifferentClear, bDrawRects, Pipeline, Fragment]
-			(FRHICommandListImmediate& Cmd) {
-			if (!bDrawRects) return;
-			SetGraphicsPipelineState(Cmd, Pipeline);
-			Cmd.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-			Cmd.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
+		P->RenderTargets[0].ClearValue = FClearValueBinding(First.ClearColor.r, First.ClearColor.g, First.ClearColor.b, First.ClearColor.a);
+		P->RenderTargets.DepthStencil.ClearValue = FClearValueBinding(SceneDepthFar, 0u);
+		(void)Graph.AddPass(RDG_EVENT_NAME("Scene.ClearFamily"), P, ERDGPassFlags::Raster, [Screen, Views, DifferentClear, State]
+			(FRHICommandList& Cmd, const FBaseScenePassResources&) {
+			if (!State) return;
 			for (const auto& Entry : Views)
 			{
 				if (!DifferentClear(Entry)) continue;
-				RendererPrivate::SetViewportAndScissor(Cmd, Entry.UnconstrainedViewRect);
-				const std::array<FVector4f, 2> Values{FVector4f(Entry.ClearColor),
-					FVector4f(SceneDepthFar)};
-				FSceneRectClearShader::FParameters Params;
-				Params.RectClear = Cmd.CreateUniformBufferRange(Values.data(), sizeof(Values));
-				SetShaderParameters(Cmd, Fragment, Params);
-				Cmd.DrawIndexed(3, 0, 0);
+				RendererPrivate::DrawScreenPass(Cmd, Screen, Entry.UnconstrainedViewRect, *State, [&] {
+					const std::array<FVector4f, 2> Values{FVector4f(Entry.ClearColor), FVector4f(SceneDepthFar)};
+					FSceneRectClearShader::FParameters Params;
+					Params.RectClear = Cmd.CreateUniformBufferRange(Values.data(), sizeof(Values));
+					SetShaderParameters(Cmd, State->PixelShader, Params);
+				});
 			}
-		}, Raster);
+		});
 		return true;
 	}
 
-	static auto PrepareBloom(const FSceneView& View, FPreparedPostProcess& Draw) -> void
-	{
-		if (!View.Settings.PostProcess.bEnableBloom)
-			return;
-
-		auto Shader = GetGlobalShaderMap().GetShader<FBloomFragmentShader>();
-		auto* Fragment = Shader.GetRHIShader(false);
-		if (!Fragment) return;
-		FRHIRenderTargetLayout Targets;
-		Targets.NumColorRenderTargets = 1;
-		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
-			EPixelFormat::RGBA16_FLOAT, ERHIAccess::ColorAttachmentReadWrite,
-			ERHIRenderTargetLoadAction::Clear);
-		auto Pipeline = RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
-			Draw.VertexDeclaration, Targets);
-		Draw.Bloom = std::make_shared<FPreparedBloom>(FPreparedBloom{
-			{Draw.VertexShader, std::move(Shader), Draw.VertexDeclaration, std::move(Pipeline)}, Draw.SceneColorSampler});
-	}
-
-	auto PrepareMaterial(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
-		FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderBinding* Proxy)
+	static auto PrepareMaterial(FRHICommandListImmediate& Commands, FPostProcessResources& Resources,
+		const FSceneView& View, const FScene* Scene, const FMaterialRenderBinding* Proxy)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;
@@ -279,13 +247,6 @@ namespace Durin::PostProcess
 		MaterialDraw->Vertex = Vertex.GetRHIShader(false);
 		MaterialDraw->Fragment = Pixel.GetRHIShader(false);
 		if (!MaterialDraw->Vertex || !MaterialDraw->Fragment) return {};
-		MaterialDraw->PipelineVertexDeclaration = Geometry.GetVertexDeclaration_RenderThread();
-		FRHIRenderTargetLayout Targets;
-		Targets.NumColorRenderTargets = 1;
-		Targets.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,
-			ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
-		MaterialDraw->PipelineInitializer = CreateScreenPassPipeline(MaterialDraw->Vertex, MaterialDraw->Fragment,
-			MaterialDraw->PipelineVertexDeclaration, Targets);
 		const auto& Cache = Proxy->GetUniformExpressionCache();
 		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
 		if (!Uniform.Buffer) return {};
@@ -305,34 +266,23 @@ namespace Durin::PostProcess
 		return MaterialDraw;
 	}
 
-	auto ConfigureDisplay(FPreparedPostProcess& Draw, bool bEnableFXAA, EPixelFormat OutputFormat, ERHIRenderTargetLoadAction LoadAction) -> bool
+	auto ConfigureDisplay(FPreparedPostProcess& Draw, bool bEnableFXAA) -> bool
 	{
-		const auto& Map = GetGlobalShaderMap();
-		const auto Targets = RenderTargetLayouts::MakeScenePostProcessOutput(OutputFormat, LoadAction);
-		auto VertexShader = Map.GetShader<FPostProcessVertexShader>();
-		TShaderMapRef<FFXAAFragmentShader> FXAA;
-		TShaderMapRef<FCopySceneColorFragmentShader> Copy;
-		if (bEnableFXAA) FXAA = Map.GetShader<FFXAAFragmentShader>();
-		else Copy = Map.GetShader<FCopySceneColorFragmentShader>();
-		auto* Vertex = VertexShader.GetRHIShader(false);
-		auto* Fragment = bEnableFXAA ? FXAA.GetRHIShader(false) : Copy.GetRHIShader(false);
-		if (!Vertex || !Fragment) return false;
-
-		Draw.VertexShader = std::move(VertexShader);
-		Draw.FXAAFragmentShader = std::move(FXAA);
-		Draw.CopyFragmentShader = std::move(Copy);
-		Draw.PipelineInitializer = RendererPrivate::CreateScreenPassPipeline(Vertex, Fragment, Draw.VertexDeclaration,
-			Targets);
-		return true;
+		const auto Select = [&]<typename Pixel>() {
+			auto State = RendererPrivate::TryPrepareScreenPass<FPostProcessVertexShader, Pixel>(Draw.Screen);
+			if (!State) return false;
+			Draw.Display = std::move(*State);
+			return true;
+		};
+		return bEnableFXAA ? Select.operator()<FFXAAFragmentShader>() : Select.operator()<FCopySceneColorFragmentShader>();
 	}
 
 	auto Prepare(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
 		FPostProcessResources& Resources,
 		const FViewInfo& View, const FScene* Scene,
-		EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad,
+		EPostProcessOutputLoad OutputLoad,
 		FPreparedPostProcess& OutDraw) -> bool
 	{
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		if (!Resources.SceneColorSampler)
 			Resources.SceneColorSampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
 
@@ -340,19 +290,23 @@ namespace Durin::PostProcess
 		Draw.ExposureScale = DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
 		const bool bEnableFXAA = View.Settings.PostProcess.bEnableFXAA;
 		Draw.bClearFamilyOutput = OutputLoad == EPostProcessOutputLoad::ClearFamily;
-		const auto LoadAction = OutputLoad == EPostProcessOutputLoad::Load
+		Draw.LoadAction = OutputLoad == EPostProcessOutputLoad::Load
 			? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear;
 		Draw.SceneColorSampler = Resources.SceneColorSampler;
-		Draw.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		if (!ConfigureDisplay(Draw, bEnableFXAA, OutputFormat, LoadAction)) return false;
+		Draw.Screen = RendererPrivate::FScreenPassViewInfo::Prepare(CommandList, FullscreenGeometry);
+		if (!Draw.SceneColorSampler || !ConfigureDisplay(Draw, bEnableFXAA)) return false;
 		const auto& Materials = View.GetBufferVisualizationSettings().Materials;
 		Draw.Visualization.resize(Materials.size());
 		for (size_t Index = 0; Index < Materials.size(); ++Index)
 			if (const auto* Material = Materials[Index].Material)
-				Draw.Visualization[Index] = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Material);
+				Draw.Visualization[Index] = PrepareMaterial(CommandList, Resources, View, Scene, Material);
 		if (!HasPostProcessDiagnostic(View))
 		{
-			PrepareBloom(View, Draw);
+			if (View.Settings.PostProcess.bEnableBloom)
+			{
+				auto Bloom = GetGlobalShaderMap().GetShader<FBloomFragmentShader>();
+				if (Bloom.GetRHIShader(false)) Draw.Bloom = std::move(Bloom);
+			}
 			for (const auto& Node : View.GetPostProcessMaterials())
 				if (Node.Location != EBlendableLocation::BL_SceneColorBeforeBloom &&
 					Node.Location != EBlendableLocation::BL_SceneColorAfterTonemapping &&
@@ -360,22 +314,22 @@ namespace Durin::PostProcess
 					DURIN_WARN("Skipping unsupported post-process blendable location {}", uint32(Node.Location));
 			const auto PrepareChain = [&](EBlendableLocation Location, FPostProcessMaterialChain& Chain) {
 				for (const auto& Node : GetPostProcessMaterialChain(View, Location))
-					if (auto Prepared = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Node.Material))
+					if (auto Prepared = PrepareMaterial(CommandList, Resources, View, Scene, Node.Material))
 						Chain.push_back(std::move(Prepared));
 			};
 			PrepareChain(EBlendableLocation::BL_SceneColorBeforeBloom, Draw.BeforeBloom);
 			PrepareChain(EBlendableLocation::BL_SceneColorAfterTonemapping, Draw.AfterTonemapping);
 			const auto Replacements = GetPostProcessMaterialChain(View, EBlendableLocation::BL_ReplacingTonemapper);
 			if (!Replacements.empty())
-				Draw.ReplacingTonemapper = PrepareMaterial(CommandList, FullscreenGeometry, Resources, View, Scene, Replacements.front().Material);
+				Draw.ReplacingTonemapper = PrepareMaterial(CommandList, Resources, View, Scene, Replacements.front().Material);
 		}
 		OutDraw = std::move(Draw);
 		return true;
 	}
 
-	auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
+	auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FPreparedPostProcess& Prepared, const FSceneView& View,
-		FRDGTextureRef SceneColor) -> FRDGTextureSRVRef
+		FScreenPassTexture SceneColor) -> FRDGTextureSRVRef
 	{
 		using FParameters = FBloomFragmentShader::FParameters;
 		constexpr uint32 MaxLevels = 5;
@@ -383,7 +337,6 @@ namespace Durin::PostProcess
 		const uint32 LevelLimit = bQuarter ? MaxLevels - 1 : MaxLevels;
 		const EBloomStage ExtractStage = bQuarter ? EBloomStage::ExtractQuarter : EBloomStage::Extract;
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		const auto& Draw = Prepared.Bloom;
 		auto AddPass = [&](std::string Name, EBloomStage Stage, FIntPoint Extent,
 			FRDGTextureSRVRef Source, FRDGTextureSRVRef Detail = nullptr) -> FRDGTextureSRVRef
 		{
@@ -394,26 +347,24 @@ namespace Durin::PostProcess
 			auto Parameters = Graph.AllocParameters<FParameters>();
 			Parameters->BloomSource = Source;
 			Parameters->BloomDetail = Detail ? Detail : Source;
-			Parameters->SceneColorSampler = Draw->Sampler;
-			Parameters->RenderTargets[0] = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
-			const bool bExtract = IsBloomExtractStage(Stage);
-			const auto SourceExtent = Source->Texture->Desc.Extent;
-			const auto SourceRect = bExtract ? View.ViewRect : FSceneViewRect{0, 0,
-				static_cast<uint32>(SourceExtent.x), static_cast<uint32>(SourceExtent.y)};
-			const FVector2f InvSourceSize(1.0f / SourceExtent.x, 1.0f / SourceExtent.y);
-			const FBloomPassUniform Uniform{GetViewRectUV(SourceRect, InvSourceSize), InvSourceSize,
+			Parameters->SceneColorSampler = Prepared.SceneColorSampler;
+			const auto Target = FScreenPassRenderTarget::FromRect(Output, {0, 0, uint32(Extent.x), uint32(Extent.y)},
+				ERHIRenderTargetLoadAction::Clear);
+			Parameters->RenderTargets[0] = Target.GetRenderTargetBinding();
+			const auto Input = IsBloomExtractStage(Stage) ? SceneColor.GetViewport()
+				: FScreenPassTexture{Source->Texture, {0, 0}, Source->Texture->Desc.Extent}.GetViewport();
+			const FBloomPassUniform Uniform{Input.GetUVRect(), Input.GetInvExtent(),
 				Prepared.ExposureScale, static_cast<uint32>(Stage)};
 			Parameters->BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-
-			const FSceneViewRect Rect{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)};
-			(void)RendererPrivate::AddFullscreenPass(Graph, Name, Parameters, FullscreenGeometry, Draw->Pass, Rect);
+			RendererPrivate::AddDrawScreenPass(Graph, Name, Prepared.Screen, Target.GetViewport(),
+				Prepared.Bloom, Parameters);
 			return Graph.CreateSRV(Output, ColorRange);
 		};
 
 		std::array<FIntPoint, MaxLevels> Extents;
 		std::array<FRDGTextureSRVRef, MaxLevels> Levels{};
-		FIntPoint Extent(static_cast<int32>(View.ViewRect.Width), static_cast<int32>(View.ViewRect.Height));
-		auto Result = Graph.CreateSRV(SceneColor, ColorRange);
+		FIntPoint Extent = SceneColor.ViewSize;
+		auto Result = Graph.CreateSRV(SceneColor.Texture, ColorRange);
 		uint32 NumLevels = 0;
 		for (; NumLevels < LevelLimit; ++NumLevels)
 		{
@@ -452,61 +403,31 @@ namespace Durin::PostProcess
 					| ETextureCreateFlags::ShaderResource)
 				.SetClearValue(FClearValueBinding(0.0f, 0u))};
 	}
-	auto Draw(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
-		FRDGTextureSRVRef SceneColor,
-		const FPreparedPostProcess& Draw, const FSceneViewRect& OutputRect,
-		const FSceneView& View, FRDGTextureSRVRef Bloom) -> void
+
+	auto AddDisplayPass(FRDGBuilder& Graph, FRHIEventNameView Name, FRHICommandListImmediate& Commands,
+		const FPreparedPostProcess& Draw, const FScreenPassRenderTarget& Output, FRDGTextureRef SceneColor,
+		FSceneViewRect BloomRect, FRDGTextureSRVRef Bloom) -> FRDGPassHandle
 	{
-		if (FullscreenGeometry.GetVertexBuffer_RenderThread() == nullptr
-			|| FullscreenGeometry.GetIndexBuffer_RenderThread() == nullptr)
+		const auto Target = Output.GetViewport();
+		const FScreenPassTextureViewport Source{SceneColor->Desc.Extent, Target.Rect};
+		FPostProcessViewUniform Uniform;
+		Uniform.InvRenderTargetSize = Source.GetInvExtent();
+		Uniform.SourceRect = Source.GetUVRect();
+		Uniform.DisplayReferred = {Draw.bDisplayReferred ? 1.f : 0.f, Draw.DisplayRange.x, Draw.DisplayRange.y, 0.f};
+		Uniform.ExposureScale = Draw.ExposureScale;
+		if (Bloom)
 		{
-			return;
+			Uniform.BloomIntensity = 0.15f;
+			Uniform.BloomRect = FScreenPassTextureViewport{Source.Extent, BloomRect}.GetUVRect();
 		}
-
-		auto* ColorInput = SceneColor->GetRHI();
-		auto* BloomInput = Bloom ? Bloom->GetRHI() : ColorInput;
-		requiref(ColorInput && BloomInput, "Display mapping requires prepared scene color and Bloom views.");
-		const auto Extent = SceneColor->Texture->Desc.Extent;
-
-		RendererPrivate::DrawScreenPass(CommandList, FullscreenGeometry, OutputRect, Draw.PipelineInitializer,
-			[&] {
-				FPostProcessViewUniform ViewUniform;
-				ViewUniform.InvRenderTargetSize = FVector2f(
-					1.0f / static_cast<float>(Extent.x),
-					1.0f / static_cast<float>(Extent.y));
-				ViewUniform.SourceRect = GetViewRectUV(OutputRect, ViewUniform.InvRenderTargetSize);
-				ViewUniform.DisplayReferred = {Draw.bDisplayReferred ? 1.f : 0.f, Draw.DisplayRange.x, Draw.DisplayRange.y, 0.f};
-				ViewUniform.ExposureScale = Draw.ExposureScale;
-				if (Bloom)
-				{
-					ViewUniform.BloomIntensity = 0.15f;
-					ViewUniform.BloomRect = GetViewRectUV(View.ViewRect, ViewUniform.InvRenderTargetSize);
-				}
-				const FRHIUniformBufferRange ViewUniformBuffer =
-					CommandList.CreateUniformBufferRange(
-						&ViewUniform,
-						sizeof(ViewUniform));
-
-				FPostProcessInputParameters::FParameters Parameters;
-				Parameters.SceneColor = ColorInput;
-				Parameters.Bloom = BloomInput;
-				Parameters.SceneColorSampler = Draw.SceneColorSampler;
-				Parameters.View = ViewUniformBuffer;
-				if (Draw.FXAAFragmentShader) SetShaderParameters(CommandList, Draw.FXAAFragmentShader, Parameters);
-				else SetShaderParameters(CommandList, Draw.CopyFragmentShader, Parameters);
-			});
-	}
-
-	auto DrawMaterial(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
-		const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View, const FMaterialSceneTextureBindings& SceneBindings,
-		EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> void
-	{
-		auto Bindings = MaterialDraw.Bindings;
-		ResolveMaterialSceneTextureViews(SceneBindings, Bindings);
-		auto Pipeline = MaterialDraw.PipelineInitializer;
-		Pipeline.RenderTargetLayout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(Format,
-			ERHIAccess::ColorAttachmentReadWrite, Load);
-		RendererPrivate::DrawScreenPass(Commands, FullscreenGeometry, View.ViewRect, Pipeline,
-			[&] { Commands.SetShaderParameters(MaterialDraw.Fragment, Bindings); });
+		auto* P = Graph.AllocParameters<FPostProcessInputParameters::FParameters>();
+		P->SceneColor = Graph.CreateSRV(SceneColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
+		P->Bloom = Bloom ? Bloom : P->SceneColor;
+		P->SceneColorSampler = Draw.SceneColorSampler;
+		P->View = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+		P->RenderTargets[0] = Output.GetRenderTargetBinding();
+		return std::visit([&](const auto& State) {
+			return RendererPrivate::AddDrawScreenPass(Graph, Name, Draw.Screen, Target, State, P);
+		}, Draw.Display);
 	}
 } // namespace Durin::PostProcess

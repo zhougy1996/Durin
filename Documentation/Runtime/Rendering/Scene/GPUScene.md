@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Scope and Ownership
 
@@ -661,10 +661,11 @@ capture leaves batch boundaries and buffer usage unchanged.
 
 The renderer validates each receiver or cascade set against the current
 GPUScene submission before scheduling its entries. Each
-`FParallelMeshDrawCommandPass::DispatchInstanceSetup` schedules only its
-own continuation. It rejects a context for a different pass and rejects
-repeat dispatch even while ordering is pending. Scheduling and task
-completion have separate states.
+`FParallelMeshDrawCommandPass::DispatchInstanceSetup` chains instance
+preparation after command generation and sorting. The pass owns the final
+task. `GetMaxNumDraws()` returns an upper bound while setup is pending.
+Without a scheduler the pass prepares the same data inline. The graph
+identity binds culling resources and prevents repeat dispatch.
 
 The renderer selects the primary Forward, GBuffer or ShadowDepth pass
 and directly constructs its move-only `FInstanceCullingContext` with the
@@ -802,9 +803,12 @@ using generated data is valid for recording only within the creating graph.
 As in UE 5.8, the mesh pass embeds its culling context and each merged
 batch references that context directly. Receiver and cascade pass sets
 keep the passes at stable addresses through packing, upload and recording.
-The family graph owns the manager and drains setup tasks before releasing
-storage on abandonment. The renderer keeps its views alive across that
-drain. A pass cannot be discarded while a batch still references its context.
+The family graph owns the manager. After execution or abandonment,
+the renderer drains pending setup in each view and cascade before
+registering GPUScene use or releasing graph storage. Picking and six-face
+sky capture drain their own pass sets before registration. On early capture
+exit each face destroys its passes before its collectors, the shared
+submission and the graph. A pass must outlive any batch that reads it.
 
 Setup borrows the submission, validates the scene identity and writes
 the context's own load balancers and indirect arguments.

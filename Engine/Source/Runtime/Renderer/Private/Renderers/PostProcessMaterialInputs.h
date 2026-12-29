@@ -18,11 +18,6 @@ namespace Durin
 
 	enum class EPostProcessMaterialInputContext : uint8 { Scene, ReplaceTonemap, AfterTonemap };
 
-	struct FScreenPassRenderTarget : FScreenPassTexture
-	{
-		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
-	};
-
 	struct FPostProcessMaterialInputs
 	{
 		FMaterialSceneTextureInputs SceneTextures;

@@ -4,7 +4,7 @@ Summary: Define render graph validation, capture contents and CPU timing.
 
 Modules: RenderCore, LevelEditor
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Validation and Capture
 
@@ -14,6 +14,12 @@ recording begins. Every build checks execution state, handle bounds and physical
 backing. Build-specific declaration checks follow the [authoring contract](RenderGraph.md#failure-channels).
 A normally returning graph has published its
 extractions. Resource retirement follows the GPU completion signal.
+
+Each retained pass exposes its access domain and two queue assignments.
+`RequestedQueue` records the logical request. `ResolvedQueue` reports the
+queue selected after capability, allocator and import checks. An async
+request resolved to graphics still uses compute shader access. The Level
+Editor diagram labels that fallback and the details show both assignments.
 
 Call `BeginCapture()` once before the first pass to enable detailed collection.
 `Capture()` requires this opt-in. It returns an owning snapshot that survives

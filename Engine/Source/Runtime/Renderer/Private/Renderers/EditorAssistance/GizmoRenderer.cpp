@@ -222,24 +222,15 @@ namespace Durin
 
 	} // namespace
 
-	struct FGizmoRenderer::FState
+	struct FGizmoGeometry
 	{
-		struct FBasePayload
-		{
-			FVertexDeclarationRHIRef VertexDeclaration;
-			FBufferRHIRef VertexBuffer;
-			FBufferRHIRef IndexBuffer;
-			std::array<FGizmoMeshRange, 5> MeshRanges{};
-		};
-
-		std::optional<FBasePayload> Base;
+		FVertexDeclarationRHIRef VertexDeclaration;
+		FBufferRHIRef VertexBuffer;
+		FBufferRHIRef IndexBuffer;
+		std::array<FGizmoMeshRange, 5> MeshRanges{};
 	};
 
-	FGizmoRenderer::FGizmoRenderer()
-		: State(std::make_unique<FState>())
-	{
-	}
-
+	FGizmoRenderer::FGizmoRenderer() = default;
 	FGizmoRenderer::~FGizmoRenderer() = default;
 
 	auto FGizmoRenderer::Prepare_RenderThread(
@@ -248,13 +239,12 @@ namespace Durin
 		FPrepared& Prepared) -> void
 	{
 		check(IsInRenderingThread());
-		using FBasePayload = FState::FBasePayload;
 		const auto VertexShader = GetGlobalShaderMap().GetShader<FGizmoVertexShader>();
 		const auto FragmentShader = GetGlobalShaderMap().GetShader<FGizmoFragmentShader>();
 		if (!VertexShader.GetRHIShader(false) || !FragmentShader.GetRHIShader(false)) return;
-		if (!State->Base)
+		if (!Geometry)
 		{
-			FBasePayload Candidate;
+			FGizmoGeometry Candidate;
 			FVertexDeclarationElementList Elements;
 			Elements[0] = FVertexElement(
 				0, 0, EVertexElementType::Float3, 0, sizeof(FVector3f));
@@ -324,9 +314,9 @@ namespace Durin
 			{
 				return;
 			}
-			State->Base.emplace(std::move(Candidate));
+			Geometry = std::make_shared<FGizmoGeometry>(std::move(Candidate));
 		}
-		const auto& Base = State->Base;
+		Prepared.GizmoGeometry = Geometry;
 
 		for (const EDepthMode DepthMode : {EDepthMode::XRay, EDepthMode::Visible})
 		{
@@ -338,7 +328,7 @@ namespace Durin
 			Initializer.BoundShaders.FragmentShader =
 				FragmentShader.GetRHIShader();
 			Initializer.VertexDeclaration =
-				Base->VertexDeclaration;
+				Geometry->VertexDeclaration;
 			Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
 			Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			Initializer.DepthStencilState = RHICreateDepthStencilState({
@@ -352,14 +342,13 @@ namespace Durin
 		}
 	}
 
-	auto FGizmoRenderer::Draw_RenderThread(
-		FRHICommandListImmediate& CommandList,
+	auto FGizmoRenderer::Record(
+		FRHICommandList& CommandList,
 		const FSceneView& View,
 		const FPrepared& Prepared,
 		EDepthMode DepthMode) -> void
 	{
-		check(IsInRenderingThread());
-		const auto& Base = State->Base;
+		const auto& Base = Prepared.GizmoGeometry;
 		if (!Base
 			|| Base->VertexBuffer == nullptr
 			|| Base->IndexBuffer == nullptr)
@@ -397,6 +386,6 @@ namespace Durin
 	auto FGizmoRenderer::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
-		State->Base.reset();
+		Geometry.reset();
 	}
 } // namespace Durin

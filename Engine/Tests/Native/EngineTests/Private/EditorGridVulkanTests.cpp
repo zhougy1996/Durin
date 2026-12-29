@@ -48,6 +48,7 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/ScreenPassTypes.h"
 #include "GBufferGraphOutput.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Resources/DeferredLightingResources.h"
@@ -1097,7 +1098,7 @@ namespace Durin
 				ASSERT_NE(HDRTarget, nullptr);
 				FRHIRenderPassInfo HDRPass{};
 				HDRPass.RenderTargetLayout =
-					RenderTargetLayouts::MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
+					RenderTargetLayouts::MakeScreenPassOutput(EPixelFormat::RGBA16_FLOAT);
 				HDRPass.ColorRenderTargets[0] = HDRTarget;
 				HDRPass.ColorClearValues[0] =
 					FClearValueBinding(4.0f, 2.0f, 0.5f, 0.5f);
@@ -1219,11 +1220,11 @@ namespace Durin
 					"Color", 32, 16, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable)}, "Color");
 				const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(
 					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
-				const auto Draw = RDGTest::AddPass(Graph, "Write", ERDGPassType::Graphics,
-					RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}),
+				RDGTest::AddPass(Graph, "Write",
+					RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}), ERDGPassFlags::Raster | ERDGPassFlags::NeverCull,
 					[&](FRHICommandListImmediate&) { EXPECT_NE(Texture->GetRHI(), ExportedTexture.GetReference()); });
-				const auto Compute = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
+				const auto Compute = RDGTest::AddPass(Graph, "Compute",
+					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull,
 					[&](FRHICommandListImmediate&) { EXPECT_NE(Buffer->GetRHI(), ExportedBuffer.GetReference()); });
 				if (bExport)
 				{
@@ -1232,8 +1233,6 @@ namespace Durin
 				}
 				else
 				{
-					Graph.MarkPassRoot(Draw);
-					Graph.MarkPassRoot(Compute);
 				}
 				Graph.Execute(Commands, &Allocator);
 			};
@@ -1300,6 +1299,44 @@ namespace Durin
 		EXPECT_TRUE(CaptureNative(Static));
 	}
 
+	TEST_F(FEditorGridVulkanTests, ScreenPassTargetClearsSelectedMipAndSlice)
+	{
+		EnqueueRenderCommand("ScreenPassTarget", [](FRHICommandListImmediate& Commands) {
+			FValidationFrame Frame(Commands);
+			FTextureRHIRef Color = RHICreateTexture(FRHITextureCreateDesc::Create2DArray("ScreenTarget")
+				.SetExtent(10, 6).SetFormat(EPixelFormat::RGBA8_UNORM).SetArraySize(2).SetNumMips(2)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)
+				.SetClearValue(FClearValueBinding(1.f, 0.f, 0.f, 1.f)));
+			ASSERT_TRUE(Color);
+			FRDGBuilder Graph;
+			const auto Texture = Graph.RegisterExternalTexture(Color, "ScreenTarget", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+			auto Target = FScreenPassRenderTarget::FromRect(Texture, {0, 0, 5, 3}, ERHIRenderTargetLoadAction::Clear);
+			Target.Mip = 1;
+			EXPECT_EQ(Target.GetViewport().Extent, FIntPoint(5, 3));
+			for (uint32 Slice = 0; Slice < 2; ++Slice)
+			{
+				Target.Slice = Slice;
+				if (Slice) Target.ClearValue = FClearValueBinding(0.f, 1.f, 0.f, 1.f);
+				auto P = Graph.AllocParameters<FRenderTargetBindingSlots>();
+				P->Output[0] = Target.GetRenderTargetBinding();
+				Graph.AddPass("ClearSlice", P, ERDGPassFlags::Raster, [](FRHICommandListImmediate&) {});
+			}
+			Graph.Execute(Commands);
+			for (uint32 Slice = 0; Slice < 2; ++Slice)
+			{
+				FByteBuffer Bytes;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 1, Slice, Bytes));
+				ASSERT_EQ(Bytes.size(), 5u * 3u * 4u);
+				for (size_t I = 0; I < Bytes.size(); I += 4)
+				{
+					EXPECT_EQ(Bytes[I + Slice], std::byte{255});
+					EXPECT_EQ(Bytes[I + 1 - Slice], std::byte{0});
+				}
+			}
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionBuildsFullAndHalfResolutionPasses)
 	{
 		CompileGlobalShaderMap();
@@ -1357,9 +1394,10 @@ namespace Durin
 					.Textures = FGBufferTextures{{SurfaceInput, NormalInput, SurfaceInput}},
 					.Depth = Import(Depth, "GTAO.TestDepth")};
 				FRendererRDGAllocator Allocator;
+				const auto Screen = RendererPrivate::FScreenPassViewInfo::Prepare(Commands, FullscreenGeometry);
 				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
 					{.View = View, .GBuffer = GBuffer,
-					 .FullscreenGeometry = FullscreenGeometry, .Extent = {65, 33}});
+					 .Screen = Screen, .Extent = {65, 33}});
 				const auto& Texture = bHalf ? Output.Resolved : Output.Filtered;
 				if (!Texture)
 				{
@@ -1392,7 +1430,7 @@ namespace Durin
 				FRDGBuilder MissingInputs;
 				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
 					{.View = View, .GBuffer = {},
-					 .FullscreenGeometry = FullscreenGeometry, .Extent = {65, 33}});
+					 .Screen = Screen, .Extent = {65, 33}});
 				EXPECT_FALSE(Failed.Filtered || Failed.Resolved || Failed.Selector);
 				MissingInputs.Execute(Commands, &Allocator);
 				Allocator.Release_RenderThread();
@@ -1415,8 +1453,8 @@ namespace Durin
 		FDeferredLightingResources Resources;
 		auto PrepareDeferred = [&](bool bLightVolumes) {
 			return PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				return DeferredLighting::PrepareResources(Commands, FullscreenGeometry, Resources,
-						bLightVolumes);
+				return DeferredLighting::PrepareResources(Commands, RendererPrivate::FScreenPassViewInfo::Prepare(Commands, FullscreenGeometry),
+					Resources, bLightVolumes, false);
 			});
 		};
 		EXPECT_TRUE(PrepareDeferred(false));

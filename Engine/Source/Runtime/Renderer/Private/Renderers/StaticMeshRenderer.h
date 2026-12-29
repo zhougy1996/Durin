@@ -10,36 +10,19 @@
 namespace Durin
 {
 	class FGPUSceneDynamicContext;
-	class FInstanceCullingContext;
 	class FScene;
-	struct FMaterial;
-	namespace RendererPrivate { class FSurfaceMaterialResources; }
-	class FRHICommandListImmediate;
-	class FRHICommandList;
-	struct FInstanceCullingDrawParams;
 	struct FMeshDrawCommandPassSet;
-	namespace RendererPrivate { class FMeshPassProcessor; }
-	enum class ERasterMode : uint8;
-	enum class ERenderMode : uint8;
-	struct FRHIUniformBufferRange;
 	struct FSceneView;
-	enum class EMeshBasePass : uint8;
-
 	struct FSceneVisibilityResult;
 	// Selects scene commands and prepares frame-local draws for uncached passes.
 	class FStaticMeshRenderer final
 	{
 	public:
 		FStaticMeshRenderer() = default;
-		static auto RecordShadow(FRHICommandList& CommandList, const FMeshDrawCommandPassSet& ResolvedView,
-			const FInstanceCullingDrawParams& PassParameters) -> void;
-
 		FStaticMeshRenderer(const FStaticMeshRenderer&) = delete;
 		auto operator=(const FStaticMeshRenderer&)
 			-> FStaticMeshRenderer& = delete;
 
-		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, const FMeshDrawCommandPassSet& ResolvedView,
-			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> bool;
 		auto BuildMeshPasses(FScene& Scene, const FSceneView& View,
 			FSceneVisibilityResult& Selection, FGPUSceneDynamicContext& Dynamic, FMeshDrawCommandPassSet& Output,
 			ERenderPreparationMode Mode, std::optional<std::array<float, 3>> Bias = {}) -> bool;

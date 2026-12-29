@@ -11,18 +11,9 @@ namespace Durin::RenderTargetLayouts
 	RENDERER_API auto MakeSceneTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGBufferTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeDirectionalShadowDepth() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeScenePostProcessOutput(
-		EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM,
-		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Clear)
-		-> FRHIRenderTargetLayout;
-	// One cleared R8_UNORM contact-visibility target.
-	RENDERER_API auto MakeContactVisibilityOutput() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeVolumetricCloudShadowOutput() -> FRHIRenderTargetLayout;
-	// Cloud radiance/transmittance target and linear ping-pong scene composite.
-	RENDERER_API auto MakeVolumetricCloudOutput() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeVolumetricCloudComposite() -> FRHIRenderTargetLayout;
-	// One cleared R8_UNORM raw visibility target.
-	RENDERER_API auto MakeGroundTruthAmbientOcclusionOutput()
+	RENDERER_API auto MakeScreenPassOutput(
+		EPixelFormat OutputFormat,
+		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Clear, uint8 Samples = 1)
 		-> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridSceneBootstrap() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridDeferredOutput(bool bSampleDepthAttachment = false) -> FRHIRenderTargetLayout;

@@ -158,7 +158,7 @@ namespace Durin::RDGPrivate
 		}
 	}
 
-	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType) -> FLoweredParameter
+	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGAccessDomain PassType) -> FLoweredParameter
 	{
 		FLoweredParameter Use;
 		Use.Kind = GetResourceKind(Member.Kind);
@@ -167,9 +167,9 @@ namespace Durin::RDGPrivate
 		if (IsRDGShaderView(Member.Kind))
 		{
 			const bool bRead = Member.Use == ERDGUse::Read;
-			if (PassType == ERDGPassType::Compute)
+			if (PassType == ERDGAccessDomain::Compute)
 				Use.Access = bRead ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite;
-			else if (PassType == ERDGPassType::Graphics && Member.Kind != ERDGParameterMemberKind::TextureUAV)
+			else if (PassType == ERDGAccessDomain::Graphics && Member.Kind != ERDGParameterMemberKind::TextureUAV)
 				Use.Access = bRead ? ERHIAccess::GraphicsShaderRead : ERHIAccess::GraphicsShaderReadWrite;
 		}
 		Use.bDiscard = Member.bDiscard;
@@ -216,7 +216,7 @@ namespace Durin
 		auto& [Use, Secondary] = Result;
 		auto ReadAttachment = [&](FLoweredParameter& Out, FRDGTextureRef Texture, FRHITextureSubresourceRange Range,
 			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) {
-			Out = MakeParameterUse(Member, ERDGPassType::Graphics);
+			Out = MakeParameterUse(Member, ERDGAccessDomain::Graphics);
 			Out.Address = ElementData;
 			Out.SetResource(Texture);
 			Out.TextureRange = Range;
@@ -272,7 +272,7 @@ namespace Durin
 		}
 	}
 
-	auto RDGPrivate::ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType, const void* ElementData) -> FLoweredParameter
+	auto RDGPrivate::ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGAccessDomain PassType, const void* ElementData) -> FLoweredParameter
 	{
 		FLoweredParameter Use;
 		auto Visit = [&]<typename Wrapper>(auto&& ReadWrapper) {
@@ -498,7 +498,7 @@ namespace Durin
 	FRDGRecordingScope::FRDGRecordingScope(
 		FRHIComputeCommandList& InCommands, const FRDGPassResources& InResources,
 		const FRDGParameterStruct& InParameters, std::string_view InPassName,
-		ERDGPassType InPassType)
+		ERDGAccessDomain InPassType)
 		: Previous(GExecutingPass), Commands(InCommands), Resources(InResources), Parameters(InParameters),
 		  PassName(InPassName), PassType(InPassType)
 	{
@@ -519,8 +519,7 @@ namespace Durin
 	FRDGBuilder::~FRDGBuilder()
 	{
 		// Abandoned setup can still reference the builder itself.
-		if (State->Lifecycle != ERDGBuilderState::Recorded)
-			WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
+		if (State->Lifecycle == ERDGBuilderState::Building) WaitForSetupTasks();
 	}
 
 	FRDGRecordingScope::~FRDGRecordingScope()

@@ -82,15 +82,15 @@ namespace Durin::Tests
 						FRHITextureCreateDesc::Create2D("BudgetTest", 8192,
 							Request.Megabytes * 32, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable)}, Name);
-					Builder.MarkPassRoot(RDGTest::AddPass(Builder, "Write" + Name, ERDGPassType::Graphics,
-						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}})));
+					RDGTest::AddPass(Builder, "Write" + Name,
+						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}), ERDGPassFlags::Raster | ERDGPassFlags::NeverCull);
 				}
 				else
 				{
 					const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 						Request.Megabytes * uint32(MiB), 4, EBufferUsageFlags::UnorderedAccess)}, Name);
-					Builder.MarkPassRoot(RDGTest::AddPass(Builder, "Write" + Name, ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}));
+					RDGTest::AddPass(Builder, "Write" + Name,
+						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
 				}
 			}
 
@@ -114,14 +114,12 @@ namespace Durin::Tests
 				FRDGBuilder Graph;
 				const FRHIBufferDesc Desc(64, 4, EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource);
 				const auto Buffer = Graph.CreateBuffer({.Buffer = Desc}, "Shared");
-				RDGTest::AddPass(Graph, "Write", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-				const auto Async = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
-				Graph.MarkPassRoot(Async);
-				Graph.SetPassAsyncComputeEligible(Async);
-				Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Graphics", ERDGPassType::Graphics,
-					RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}}));
+				RDGTest::AddPass(Graph, "Write",
+					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute);
+				RDGTest::AddPass(Graph, "Compute",
+					RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::ComputeShaderRead}}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
+				RDGTest::AddPass(Graph, "Graphics",
+					RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 				Graph.QueueBufferExtraction(Buffer, &Output, ERHIAccess::GraphicsShaderRead);
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -148,13 +146,13 @@ namespace Durin::Tests
 				for (uint32 Index = 0; Index != 3; ++Index)
 				{
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, std::format("Buffer{}", Index));
-					Graph.MarkPassRoot(RDGTest::AddPass(Graph, std::format("Write{}", Index), ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
+					RDGTest::AddPass(Graph, std::format("Write{}", Index),
+						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull,
 						[Buffer, &Callbacks](FRHICommandListImmediate&) {
 							ASSERT_NE(Buffer->GetRHI(), nullptr);
 							EXPECT_GE(Buffer->GetRHI()->GetDesc().Size, 64u);
 							++Callbacks;
-						}));
+						});
 				}
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				EXPECT_EQ(Callbacks, 3u);
@@ -188,8 +186,8 @@ namespace Durin::Tests
 					auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("Scratch", 64, 64,
 						EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable)
 						.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear))}, "Scratch");
-					Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Write", ERDGPassType::Graphics,
-						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}})));
+					RDGTest::AddPass(Graph, "Write",
+						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}), ERDGPassFlags::Raster | ERDGPassFlags::NeverCull);
 				}
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
@@ -240,10 +238,8 @@ namespace Durin::Tests
 				Graph.BeginCapture();
 				const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(
 					Size, 4, EBufferUsageFlags::UnorderedAccess)}, "Scratch");
-				const auto Write = RDGTest::AddPass(Graph, "Write", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-				Graph.MarkPassRoot(Write);
-				Graph.SetPassAsyncComputeEligible(Write);
+				const auto Write = RDGTest::AddPass(Graph, "Write",
+					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				return Graph.Capture();

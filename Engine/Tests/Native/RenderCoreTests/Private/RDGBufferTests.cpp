@@ -3,7 +3,7 @@
 #include "NativeTaskEnvironment.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RHICommandList.h"
-#include "Threading/ThreadEvent.h"
+#include "Tasks/Task.h"
 
 #include <gtest/gtest.h>
 
@@ -11,23 +11,17 @@ namespace Durin
 {
 	using FScheduledRDGBufferTests = Testing::FTaskTest;
 
-	TEST_F(FScheduledRDGBufferTests, SetupSuppliesBufferCapacityAndViewRanges)
+	TEST_F(FScheduledRDGBufferTests, CapacityCallbackConsumesLocalTaskBeforeResolvingViews)
 	{
-		FThreadEvent Release;
 		FRDGBuilder Graph;
-		auto* Count = Graph.AllocObject<uint64>(0);
-		auto Producer = Graph.AddSetupTask([&] {
-			EXPECT_TRUE(Release.WaitFor(10.0));
-			*Count = 8;
-		}, true, ERDGSetupTaskWaitPoint::Resources);
+		auto Count = Tasks::Launch("BufferCapacity", [] { return uint64{8}; });
 		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(0, 4, EBufferUsageFlags::UnorderedAccess)}, "Data", 8,
-			[&] { EXPECT_TRUE(Producer.IsCompleted()); return *Count; });
+			[Count] { return Count.GetResult(); });
 		const auto Read = Graph.CreateSRV({Buffer, 32, 32});
 		const auto Write = Graph.CreateUAV(FRDGBufferViewDesc::Prefix(Buffer, 32));
 		const auto Whole = Graph.CreateUAV(FRDGBufferViewDesc::Prefix(Buffer, 128));
-		Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Write", ERDGPassType::Compute,
-			RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}));
-		Release.Trigger();
+		RDGTest::AddPass(Graph, "Write",
+			RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
 		RDGTest::Execute(Graph);
 		EXPECT_EQ(Buffer->GetDesc().Size, 64u);
 		EXPECT_EQ(Read->GetRange().Offset, 32u);
@@ -70,25 +64,21 @@ namespace Durin
 
 	TEST_F(FScheduledRDGBufferTests, AbandonedGraphDrainsTasksBeforeReleasingStorage)
 	{
-		for (auto Point : {ERDGSetupTaskWaitPoint::Resources, ERDGSetupTaskWaitPoint::Execute})
+		Tasks::FTask Done;
+		std::weak_ptr<int> Borrowed;
 		{
-			Tasks::FTask Done;
-			std::weak_ptr<int> Borrowed;
-			{
-				FRDGBuilder Graph;
-				auto& Input = Graph.GetBlackboard().GetOrCreate<std::shared_ptr<int>>();
-				Input = std::make_shared<int>(42);
-				Borrowed = Input;
-				Done = Graph.AddSetupTask([Borrowed] {
-					auto Pin = Borrowed.lock();
-					ASSERT_TRUE(Pin);
-					EXPECT_EQ(*Pin, 42);
-				}, true, Point);
-
-			}
-			EXPECT_TRUE(Done.IsCompleted());
-			EXPECT_TRUE(Borrowed.expired());
+			FRDGBuilder Graph;
+			auto& Input = Graph.GetBlackboard().GetOrCreate<std::shared_ptr<int>>();
+			Input = std::make_shared<int>(42);
+			Borrowed = Input;
+			Done = Graph.AddSetupTask([Borrowed] {
+				auto Pin = Borrowed.lock();
+				ASSERT_TRUE(Pin);
+				EXPECT_EQ(*Pin, 42);
+			});
 		}
+		EXPECT_TRUE(Done.IsCompleted());
+		EXPECT_TRUE(Borrowed.expired());
 	}
 
 	TEST(FRDGBufferTests, QueuedBufferUploadRejectsOutOfRangeData)
@@ -118,11 +108,11 @@ namespace Durin
 				64, 4, EBufferUsageFlags::UnorderedAccess)}, "Input");
 			if (bInitialize)
 			{
-				RDGTest::AddPass(Builder, "Initialize", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+				RDGTest::AddPass(Builder, "Initialize",
+					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute);
 			}
-			Builder.MarkPassRoot(RDGTest::AddPass(Builder, "Read", ERDGPassType::Compute,
-				RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::ComputeShaderRead}}));
+			RDGTest::AddPass(Builder, "Read",
+				RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::ComputeShaderRead}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
 			if (bInitialize)
 			{
 				RDGTest::Execute(Builder);

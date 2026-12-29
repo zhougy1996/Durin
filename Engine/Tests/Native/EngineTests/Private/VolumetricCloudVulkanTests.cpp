@@ -22,6 +22,7 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Renderers/SceneViewTemporalContext.h"
+#include "Renderers/SceneViewState.h"
 #include "VolumetricCloudTestInputs.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
@@ -241,17 +242,18 @@ namespace Durin
 				using EShadowRoute = FVolumetricCloudShadowRenderer::ERoute;
 				auto TraceShadow = [&](const FSceneView& ShadowView, bool Compute, FVector3f Direction) {
 					FRDGBuilder Graph;
-					FSceneViewVolumetricCloudStatistics Statistics;
+					FCloudPasses Passes;
 					Data.Cloud.Shadow = CloudShadows.PrepareRoute_RenderThread(CommandList,
 						{.bRequested = true, .Parameters = Data.Cloud.Parameters, .View = &ShadowView,
 						 .Width = MapSize, .Height = MapSize}, true, Compute);
 					EXPECT_EQ(Data.Cloud.Shadow->Route, Compute ? EShadowRoute::Compute : EShadowRoute::Fragment);
 					const auto Shadow = AddVolumetricCloudShadowPasses(Graph, CommandList, {ShadowView, Data.Cloud,
-						Direction, Data.Allocator, CloudShadows, Statistics, Data.Cloud.ImportDensity(Graph)});
+						Direction, CloudShadows, Passes, Data.Cloud.ImportDensity(Graph)});
 					FTextureRHIRef Visibility;
 					if (Shadow.Visibility)
 						Graph.QueueTextureExtraction(Shadow.Visibility, &Visibility, ERHIAccess::GraphicsShaderRead);
 					Graph.Execute(CommandList, &Data.Allocator);
+					Passes.Finish(Graph, Data.Allocator, nullptr);
 					return Visibility;
 				};
 				const auto Light = Data.Cloud.Parameters.LightDirection;
@@ -299,7 +301,7 @@ namespace Durin
 				ASSERT_TRUE(SceneColor);
 				FRHIRenderPassInfo SceneClear{};
 				SceneClear.RenderTargetLayout =
-					RenderTargetLayouts::MakeVolumetricCloudOutput();
+					RenderTargetLayouts::MakeScreenPassOutput(SceneColor->GetFormat());
 				SceneClear.ColorRenderTargets[0] = SceneColor;
 				SceneClear.ColorClearValues[0] =
 					FClearValueBinding(0.25f, 0.5f, 0.75f, 1.0f);
@@ -325,12 +327,12 @@ namespace Durin
 					View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
 					FSceneViewTemporalContext Temporal{};
 					FRDGBuilder Graph;
-					FSceneViewVolumetricCloudStatistics Statistics;
+					FCloudPasses Passes;
 					Data.Cloud.PrepareRoutes(CommandList, View, Clouds, CloudShadows, {64, 32}, false, true);
 					const FSceneColorGraphOutput Scene{.Color = {.Texture = Data.Import(Graph, SceneColor, "Color")},
 						.Depth = Data.Import(Graph, Depth, "Depth")};
-					const FVolumetricCloudPassInputs Inputs{View, CommandList, &Data.Cloud, Data.Allocator, Clouds,
-						Statistics, Temporal, nullptr, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
+					const FVolumetricCloudPassInputs Inputs{View, CommandList, &Data.Cloud, Clouds,
+						Passes, Temporal, nullptr, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
 					const auto Spatial = Clouds.AddSpatialPass(Graph, Inputs);
 					ASSERT_TRUE(Spatial);
 					const auto Output = Clouds.AddCompositePass(Graph, Inputs, {Spatial});
@@ -339,6 +341,7 @@ namespace Durin
 					Graph.QueueTextureExtraction(Spatial, &Compute, ERHIAccess::GraphicsShaderRead);
 					Graph.QueueTextureExtraction(Output.Color.Texture, &Composite, ERHIAccess::GraphicsShaderRead);
 					Graph.Execute(CommandList, &Data.Allocator);
+					Passes.Finish(Graph, Data.Allocator, nullptr);
 					ASSERT_TRUE(Compute && Composite);
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(CommandList, Compute, 0, 0, ComputePixels));
 					ASSERT_EQ(ComputePixels.size(), 64u * 32u * 8u);
@@ -357,19 +360,54 @@ namespace Durin
 					EXPECT_NEAR(DecodeHalf(CompositePixels.data() + Channel * 2u), Scene, 1.0f / 1024.0f);
 				}
 
+				FVolumetricCloudViewHistory History;
+				const FSceneViewTemporalMetadata Camera{View.ProjectionMatrix, View.ViewProjectionMatrix, View.ViewRect, 64, 32};
+				for (uint32 Frame = 0; Frame < 5; ++Frame)
+				{
+					SCOPED_TRACE(Frame);
+					const bool SpatialOnly = Frame >= 3;
+					const bool Culled = Frame == 3;
+					View.Settings.VolumetricCloud.Quality = SpatialOnly ? EVolumetricCloudQuality::Reference : EVolumetricCloudQuality::High;
+					auto Temporal = History.Begin(Camera, Frame, Frame == 2);
+					FRDGBuilder Graph;
+					FCloudPasses Passes;
+					Data.Cloud.PrepareRoutes(CommandList, View, Clouds, CloudShadows, {64, 32}, false, Frame % 2 == 0);
+					const FSceneColorGraphOutput Scene{.Color = {.Texture = Data.Import(Graph, SceneColor, "Color")},
+						.Depth = Data.Import(Graph, Depth, "Depth")};
+					const FVolumetricCloudPassInputs Inputs{View, CommandList, &Data.Cloud, Clouds,
+						Passes, Temporal, &History, Data.Cloud.ImportDensity(Graph), Scene, nullptr, {64, 32}};
+					const auto Spatial = Clouds.AddSpatialPass(Graph, Inputs);
+					ASSERT_TRUE(Spatial);
+					const auto Result = Clouds.AddTemporalPass(Graph, Inputs, Spatial);
+					EXPECT_EQ(Result.Status, Frame == 1 ? ECloudHistoryStatus::Accepted : ECloudHistoryStatus::Rejected);
+					FTextureRHIRef Retained;
+					if (SpatialOnly && !Culled) Graph.QueueTextureExtraction(Result.Cloud, &Retained, ERHIAccess::GraphicsShaderRead);
+					const auto Sequence = History.GetSuccessfulSequence();
+					EXPECT_FALSE(Passes.Statistics.bHistoryAvailable);
+					Graph.Execute(CommandList, &Data.Allocator);
+					Passes.Finish(Graph, Data.Allocator, &History);
+					EXPECT_EQ(History.GetSuccessfulSequence(), Sequence + !Culled);
+					EXPECT_EQ(Passes.Statistics.bHistoryAvailable, !Culled);
+					EXPECT_EQ(Passes.Statistics.bHistoryAccepted, Frame == 1);
+					if (Culled) History.Abort();
+					EXPECT_EQ(bool(History.CommittedTexture), Frame != 4);
+				}
+				History.Reset();
+
 				auto ReadComposite = [&](const FSceneView& TestView, FRHITexture* Cloud, FRHITexture* SceneDepth, FByteBuffer& Pixels) {
 					FRDGBuilder Graph;
-					FSceneViewVolumetricCloudStatistics Statistics;
+					FCloudPasses Passes;
 					FSceneViewTemporalContext Temporal{};
 					Data.Cloud.Spatial = FPreparedCloudSpatial{.bCompositeReady = true};
 					const FSceneColorGraphOutput Scene{.Color = {.Texture = Data.Import(Graph, SceneColor, "Color")},
 						.Depth = Data.Import(Graph, SceneDepth, "Depth")};
-					const auto Output = Clouds.AddCompositePass(Graph, {TestView, CommandList, &Data.Cloud, Data.Allocator,
-						Clouds, Statistics, Temporal, nullptr, {}, Scene,
+					const auto Output = Clouds.AddCompositePass(Graph, {TestView, CommandList, &Data.Cloud,
+						Clouds, Passes, Temporal, nullptr, {}, Scene,
 						Data.Import(Graph, ComputeShadow, "Shadow"), {64, 32}}, {Data.Import(Graph, Cloud, "Cloud")});
 					FTextureRHIRef Composite;
 					Graph.QueueTextureExtraction(Output.Color.Texture, &Composite, ERHIAccess::GraphicsShaderRead);
 					Graph.Execute(CommandList, &Data.Allocator);
+					Passes.Finish(Graph, Data.Allocator, nullptr);
 					return Composite && GDynamicRHI->RHIReadTexture2D(CommandList, Composite, 0, 0, Pixels)
 						&& Pixels.size() == ComputePixels.size();
 				};
@@ -449,45 +487,48 @@ namespace Durin
 		FlushRenderingCommands();
 
 		// Retain live PSO handles so both routes can be compared across publications.
+		auto PreparePipelines = [&] {
+			std::vector<FPSOPrecacheRequestResult> Pipelines;
+			EnqueueRenderCommand("PrepareCloudPSOs", [&](FRHICommandListImmediate& Commands) {
+				++GRenderFrameCounterRenderThread;
+				Commands.GetExecutor().SubmitBeginFrame();
+				FSceneView View;
+				View.ViewRect.Width = 64;
+				View.ViewRect.Height = 32;
+				FVolumetricCloudRenderer::FRenderInput Input;
+				Input.bRequested = true;
+				Input.View = &View;
+				Input.Width = 64;
+				Input.Height = 32;
+				Input.QualityTier = FVolumetricCloudRenderer::EQualityTier::Reference;
+				FPSOPrecacheDataArray Initializers;
+				Clouds.PrepareRoute_RenderThread(Commands, Input, true, false, &Initializers);
+				Clouds.PrepareRoute_RenderThread(Commands, Input, false, true, &Initializers);
+				const FVolumetricCloudShadowRenderer::FRenderInput Shadow{
+					.bRequested = true, .View = &View, .Width = FVolumetricCloudShadowRenderer::MapResolution,
+					.Height = FVolumetricCloudShadowRenderer::MapResolution};
+				CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, true, false, &Initializers);
+				CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, false, true, &Initializers);
+				if (Clouds.EnsureTemporalResources_RenderThread(Commands))
+					Clouds.CollectTemporalPSOInitializers(Initializers);
+				if (Clouds.EnsureCompositeResources_RenderThread(Commands))
+					Clouds.CollectCompositePSOInitializers(Initializers);
+				for (const auto& Data : Initializers)
+				{
+					auto Request = PrecachePSO(Data);
+					EXPECT_TRUE(Request);
+					Pipelines.push_back(std::move(Request));
+				}
+				Commands.GetExecutor().SubmitEndFrame();
+			});
+			FlushRenderingCommands();
+			for (const auto& Pipeline : Pipelines) EXPECT_EQ(Pipeline.Wait(), ERHIPipelineState::Ready);
+			return Pipelines;
+		};
+
 		auto CheckReload = [&] {
-			auto PreparePipelines = [&] {
-				std::vector<FPSOPrecacheRequestResult> Pipelines;
-				EnqueueRenderCommand("PrepareCloudPSOs", [&](FRHICommandListImmediate& Commands) {
-					++GRenderFrameCounterRenderThread;
-					Commands.GetExecutor().SubmitBeginFrame();
-					FSceneView View;
-					View.ViewRect.Width = 64;
-					View.ViewRect.Height = 32;
-					FVolumetricCloudRenderer::FRenderInput Input;
-					Input.bRequested = true;
-					Input.View = &View;
-					Input.Width = 64;
-					Input.Height = 32;
-					Input.QualityTier = FVolumetricCloudRenderer::EQualityTier::Reference;
-					FPSOPrecacheDataArray Initializers;
-					Clouds.PrepareRoute_RenderThread(Commands, Input, true, false, &Initializers);
-					Clouds.PrepareRoute_RenderThread(Commands, Input, false, true, &Initializers);
-					const FVolumetricCloudShadowRenderer::FRenderInput Shadow{
-						.bRequested = true, .View = &View, .Width = FVolumetricCloudShadowRenderer::MapResolution,
-						.Height = FVolumetricCloudShadowRenderer::MapResolution};
-					CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, true, false, &Initializers);
-					CloudShadows.PrepareRoute_RenderThread(Commands, Shadow, false, true, &Initializers);
-					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
-						Clouds.CollectCompositePSOInitializers(Initializers);
-					for (const auto& Data : Initializers)
-					{
-						auto Request = PrecachePSO(Data);
-						EXPECT_TRUE(Request);
-						Pipelines.push_back(std::move(Request));
-					}
-					Commands.GetExecutor().SubmitEndFrame();
-				});
-				FlushRenderingCommands();
-				for (const auto& Pipeline : Pipelines) EXPECT_EQ(Pipeline.Wait(), ERHIPipelineState::Ready);
-				return Pipelines;
-			};
 			const auto Original = PreparePipelines();
-			ASSERT_EQ(Original.size(), 5u); // Spatial and shadow routes, then composite.
+			ASSERT_EQ(Original.size(), 6u); // Spatial and shadow routes, temporal reconstruction and composite.
 			EXPECT_EQ(PreparePipelines(), Original);
 
 			const auto ShaderPath = Source / "VolumetricCloudDensity.inl";
@@ -511,16 +552,22 @@ namespace Durin
 			ASSERT_EQ(Updated.size(), Original.size());
 			for (size_t Index = 0; Index < 4; ++Index)
 				EXPECT_NE(Updated[Index], Original[Index]) << Index;
-			EXPECT_EQ(Updated.back(), Original.back());
+			EXPECT_EQ(Updated[4], Original[4]);
+			EXPECT_EQ(Updated[5], Original[5]);
 			Reload(Code + "\n#error intentional cloud reload failure\n");
 			EXPECT_EQ(PreparePipelines(), Updated);
 		};
 		CheckReload();
+
+		// No published shaders: stale prepared draws must not be offered for warmup.
+		EnqueueRenderCommand("UnpublishCloudShaders", [](FRHICommandListImmediate&) {
+			GetGlobalShaderMap().Shutdown_RenderThread();
+		});
+		EXPECT_TRUE(PreparePipelines().empty());
 		EnqueueRenderCommand("ReleaseCloudPSOs", [&](FRHICommandListImmediate&) {
 			Clouds.ReleaseResources_RenderThread();
 			CloudShadows.ReleaseResources_RenderThread();
 			FullscreenGeometry.ReleaseResources_RenderThread();
-			GetGlobalShaderMap().Shutdown_RenderThread();
 		});
 		FlushRenderingCommands();
 	}

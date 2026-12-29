@@ -76,9 +76,11 @@ namespace Durin
 	struct FRDGPassCapture final
 	{
 		std::string Name;
-		ERDGPassType Type = ERDGPassType::Graphics;
+		ERDGAccessDomain Type = ERDGAccessDomain::Graphics;
 		uint32 DeclarationIndex = 0;
 		std::string ParameterStructName;
+		ERDGQueueAssignment RequestedQueue = ERDGQueueAssignment::Graphics;
+		ERDGQueueAssignment ResolvedQueue = ERDGQueueAssignment::Graphics;
 	};
 
 	// Owns an immutable diagnostic snapshot independent of graph/RHI lifetimes.

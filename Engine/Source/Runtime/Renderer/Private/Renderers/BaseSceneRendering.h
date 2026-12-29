@@ -15,7 +15,6 @@ namespace Durin
 {
 	struct FSceneView;
 	struct FMeshDrawCommandPassSet;
-	class FStaticMeshRenderer;
 
 	BEGIN_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
@@ -38,7 +37,6 @@ namespace Durin
 		TRDGUniformBufferRef<FBasePassUniformParameters> BasePass;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
-		FStaticMeshRenderer& StaticMeshes;
 		FMeshDrawCommandPassSet& MeshPasses;
 		bool bDeferredSceneColor = false;
 	};

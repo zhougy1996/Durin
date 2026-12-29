@@ -76,7 +76,7 @@ namespace Durin
 				auto Params = Graph.AllocParameters<FSharedRasterParameters>();
 				Params->Input = View;
 				Params->RenderTargets[0] = {Target, Whole, ERHIRenderTargetLoadAction::Clear};
-				Graph.AddRasterPass("RasterReader", Params, [&](FRHICommandListImmediate& List, const FSharedRasterParameters& P) {
+				Graph.AddPass("RasterReader", Params, ERDGPassFlags::Raster, [&](FRHICommandListImmediate& List, const FSharedRasterParameters& P) {
 					List.SetGraphicsPipelineState(*Pipelines.Raster);
 					List.SetViewport(0, 0, 0, 4, 1, 1);
 					List.SetShaderParameters(Pipelines.FragmentShader, std::array{Sample(P.Input)});
@@ -88,18 +88,17 @@ namespace Durin
 				auto Params = Graph.AllocParameters<FSharedComputeParameters>();
 				Params->Input = View;
 				Params->Output = Graph.CreateUAV(Output, Whole);
-				Async = Graph.AddPass("ComputeReader", ERDGPassType::Compute, Params,
+				Async = Graph.AddPass("ComputeReader", Params, ERDGPassFlags::AsyncCompute,
 					[&](FRHICommandListImmediate& List, const FSharedComputeParameters& P) {
 						List.SetComputePipelineState(*Pipelines.Compute);
 						List.SetShaderParameters(Pipelines.ComputeShader, std::array{Sample(P.Input), FRHIShaderParameterResource{
 							.Resource = P.Output->GetRHI(), .SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}});
 						List.Dispatch(4, 1, 1);
 					});
-				Graph.SetPassAsyncComputeEligible(Async);
 			};
 			if (bComputeFirst) AddCompute();
 			else AddRaster();
-			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{}));
+			RDGTest::AddPass(Graph, "Unrelated", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 			if (bComputeFirst) AddRaster();
 			else AddCompute();
 
@@ -111,10 +110,9 @@ namespace Durin
 				// its epilogue join. Only Scratch may give its memory to Successor.
 				const auto Scratch = Graph.CreateTexture(Transient, "Scratch");
 				const auto Successor = Graph.CreateTexture(Transient, "Successor");
-				auto After = Graph.QueueTextureUpload(Scratch, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data);
-				Graph.MarkPassRoot(After);
+				auto After = Graph.QueueTextureUpload(Scratch, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull);
 				Graph.AddPassDependency(Async, After);
-				Graph.MarkPassRoot(Graph.QueueTextureUpload(Successor, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data));
+				Graph.QueueTextureUpload(Successor, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull);
 			}
 			else
 			{

@@ -679,6 +679,41 @@ namespace
 				bHit = Pixel.Id.Value == 1;
 			}
 		EXPECT_EQ(bHit, bExpectedHit);
+		if (!bExpectedHit) return;
+
+		// Cover only the middle of the view. Foreground wins over world, then priority and stable order.
+		const auto AddOverlay = [&](uint32 Token, bool Foreground, int32 Priority) {
+			FHitProxyOverlay Overlay{.Id = {Token}, .bForeground = Foreground, .Priority = Priority};
+			constexpr float R = 0.25f;
+			const std::array<FVector2f, 6> Corners{{{-R, -R}, {R, -R}, {R, R}, {-R, -R}, {R, R}, {-R, R}}};
+			for (size_t I = 0; I < Corners.size(); ++I)
+				Overlay.Vertices[I] = {{Corners[I].x, Corners[I].y, 1.f, 1.f}, float(Token)};
+			Request.Overlays.push_back(Overlay);
+		};
+		AddOverlay(2, true, 10);
+		AddOverlay(3, true, 10);
+		AddOverlay(4, true, 1);
+		AddOverlay(5, false, 100);
+		std::shared_ptr<const FHitProxyMap> Combined;
+		EnqueueRenderCommand("OverlayPicking", [&](FRHICommandListImmediate& Commands) {
+			FGeometryQualificationFrame Frame(Commands);
+			Combined = Renderer.RenderHitProxies(Commands, Scene, Request);
+		});
+		FlushRenderingCommands();
+		ASSERT_TRUE(Combined);
+		const auto& Rect = View.UnconstrainedViewRect;
+		FHitProxyPixel Center;
+		ASSERT_TRUE(Combined->ReadPixel(Rect.Width / 2, Rect.Height / 2, Center));
+		EXPECT_EQ(Center.Id.Value, 3u);
+		EXPECT_FLOAT_EQ(Center.Distance, 3.f);
+		for (uint32 Y = 0; Y < Rect.Height; ++Y)
+			for (uint32 X = 0; X < Rect.Width; ++X)
+			{
+				if (X >= Rect.Width / 3 && X < Rect.Width * 2 / 3) continue;
+				FHitProxyPixel Before, After;
+				ASSERT_TRUE(Map->ReadPixel(X, Y, Before) && Combined->ReadPixel(X, Y, After));
+				ASSERT_EQ(Before.Id.Value, After.Id.Value);
+			}
 	}
 
 	void CheckCellEnvironment(FRendererModule& Renderer, DWorld& World, FPrimitiveComponentId Id)

@@ -10,7 +10,6 @@
 
 namespace Durin
 {
-	class FStaticMeshRenderer;
 	struct FMeshDrawCommandPassSet;
 
 	BEGIN_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API)
@@ -27,7 +26,6 @@ namespace Durin
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniform;
 		TRDGUniformBufferRef<FBasePassUniformParameters> BasePass;
 		const FSceneColorGraphOutput& BaseScene;
-		FStaticMeshRenderer& StaticMeshes;
 		FMeshDrawCommandPassSet& MeshPasses;
 	};
 

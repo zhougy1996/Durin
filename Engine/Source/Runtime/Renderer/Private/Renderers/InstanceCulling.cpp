@@ -6,11 +6,11 @@
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/MeshRenderPreparationCommon.h"
-#include "Renderers/ComputePass.h"
+#include "RenderGraphUtils.h"
+#include "RDG/RDGShaderParameters.h"
+#include "PipelineStateCache.h"
 #include "ComputeShaderUtils.h"
 #include "Math/Operations.h"
-#include "PipelineStateCache.h"
-#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RHICommandList.h"
 #include "RHIBufferUploadData.h"
@@ -51,7 +51,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
-				"FInstanceCullingPassParameters", ERDGPassType::Compute)
+				"FInstanceCullingPassParameters", ERDGAccessDomain::Compute)
 				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
 				RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
@@ -67,7 +67,7 @@ namespace Durin
 		class FUnCulledInstanceShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FUnCulledInstanceShader, "FUnCulledInstanceParameters", ERDGPassType::Compute)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FUnCulledInstanceShader, "FUnCulledInstanceParameters", ERDGAccessDomain::Compute)
 				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
 				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
@@ -160,14 +160,8 @@ namespace Durin
 	} // namespace
 	struct FInstanceCullingResources::FState
 	{
-		template<typename T>
-		struct TKernel
-		{
-			TShaderMapRef<T> Shader = GetGlobalShaderMap().GetShader<T>();
-			FComputePipelineStateInitializer Pipeline = RendererPrivate::MakeComputePipelineInitializer(Shader, false);
-		};
-		TKernel<FInstanceCullingComputeShader> Generic;
-		TKernel<FUnCulledInstanceShader> UnCulled;
+		TShaderMapRef<FInstanceCullingComputeShader> Generic = GetGlobalShaderMap().GetShader<FInstanceCullingComputeShader>();
+		TShaderMapRef<FUnCulledInstanceShader> UnCulled = GetGlobalShaderMap().GetShader<FUnCulledInstanceShader>();
 	};
 	FInstanceCullingResources::FInstanceCullingResources() = default;
 	FInstanceCullingResources::~FInstanceCullingResources() = default;
@@ -177,7 +171,7 @@ namespace Durin
 		if (!State)
 		{
 			auto Prepared = std::make_unique<FState>();
-			if (!Prepared->Generic.Pipeline.ComputeShader || !Prepared->UnCulled.Pipeline.ComputeShader) return false;
+			if (!Prepared->Generic.GetRHIShader(false) || !Prepared->UnCulled.GetRHIShader(false)) return false;
 			State = std::move(Prepared);
 		}
 		return true;
@@ -587,7 +581,7 @@ namespace Durin
 		// prefix of each view, preserving the CPU fallback tail.
 		auto UploadIds = Graph.AllocParameters<FInstanceIdUploadParameters>();
 		UploadIds->Destination = {Merged.VisibleInstances, ERDGUse::Write, ERHIAccess::TransferWrite, true};
-		Graph.AddPass(RDG_EVENT_NAME("Scene.UploadFallbackInstanceIds"), ERDGPassType::Copy, UploadIds,
+		Graph.AddPass(RDG_EVENT_NAME("Scene.UploadFallbackInstanceIds"), UploadIds, ERDGPassFlags::Copy,
 			[&Uploads = Merged.DirectUploads](FRHICommandList& Commands, const FInstanceIdUploadParameters& P) {
 				for (auto& Upload : Uploads)
 					Commands.WriteBuffer(P.Destination.Buffer->GetRHI(), Upload.ByteOffset, std::move(Upload.Data));
@@ -596,9 +590,9 @@ namespace Durin
 			"SingleLayerWater", "SingleLayerWaterDepth", "Sky", "HybridSky"};
 		static_assert(PassNames.size() == RendererPrivate::MeshPassSlotCount);
 		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Phase)]);
-		using FState = FInstanceCullingResources::FState;
+		const auto& Kernels = *Resources.State;
 		const auto AddBin = [&]<typename T>(auto& Bin, const FBinSize& Size,
-			FState::TKernel<T> FState::* KernelMember, typename T::FParameters* Parameters) {
+			const TShaderMapRef<T>& Shader, typename T::FParameters* Parameters) {
 			const bool Single = std::is_same_v<T, FUnCulledInstanceShader>;
 			constexpr uint32 ItemStride = sizeof(FBalancer::FPackedItem);
 			const auto Items = Graph.CreateBuffer({
@@ -610,21 +604,19 @@ namespace Durin
 			Parameters->BatchBuffer = Upload(Bin.Groups, sizeof(FMergedBatch),
 				Single ? "Scene.InstanceCulling.UnCulled.Batches" : "Scene.InstanceCulling.Batches");
 			Parameters->VisibleInstances = VisibleUAV;
-			const auto Pass = Graph.AddPass(Single ? PassName + ".UnCulled" : PassName, ERDGPassType::Compute, Parameters,
-				[State = Resources.State.get(), KernelMember, &Size, Limits = DispatchLimits, Single]
-				(FRHICommandList& Commands, const typename T::FParameters& P) {
+			ClearUnusedGraphResources(Shader, Parameters);
+			Graph.AddPass(Single ? PassName + ".UnCulled" : PassName, Parameters, ERDGPassFlags::AsyncCompute,
+				[Shader, &Size, Limits = DispatchLimits](FRHICommandList& Commands, const typename T::FParameters& P) {
 					if (!Size.Groups) return;
-					require(State);
-					const auto& Kernel = State->*KernelMember;
 					const auto Groups = FComputeShaderUtils::GetGroupCountWrapped(Size.Groups, Limits);
 					require(Groups.has_value());
 					const FCullingDispatch Dispatch{static_cast<uint32>(Size.Groups)};
-					const auto Range = Commands.CreateUniformBufferRange(&Dispatch, sizeof(Dispatch));
-					SetComputePipelineState(Commands, Kernel.Pipeline, Single ? "UnCulledInstancePipeline" : "InstanceCullingPipeline");
-					SetShaderParameters(Commands, Kernel.Shader, P, {.Dispatch = Range});
+					auto Draw = P;
+					Draw.Dispatch = Commands.CreateUniformBufferRange(&Dispatch, sizeof(Dispatch));
+					SetComputePipelineState(Commands, {Shader.GetRHIShader()});
+					SetShaderParameters(Commands, Shader, P, Draw);
 					Commands.Dispatch((*Groups)[0], (*Groups)[1], (*Groups)[2]);
 				});
-			Graph.SetPassAsyncComputeEligible(Pass);
 		};
 
 		// Declare both producers before setup chooses the bin for each draw.
@@ -641,24 +633,29 @@ namespace Durin
 			Parameters->IndirectArguments = Graph.CreateUAV(Merged.IndirectArgsBuffer);
 			Parameters->InstanceSceneData = Merged.Scene->GPUSceneInstanceSceneData;
 			Parameters->CullingViews = Upload(Merged.Views, sizeof(FInstanceCullingView), "Scene.InstanceCulling.Views");
-			AddBin(Merged.Generic, Merged.Size.Generic, &FState::Generic, Parameters);
+			AddBin(Merged.Generic, Merged.Size.Generic, Kernels.Generic, Parameters);
 		}
 		{
 			auto Parameters = Graph.AllocParameters<FUnCulledInstanceShader::FParameters>();
-			AddBin(Merged.UnCulled, Merged.Size.UnCulled, &FState::UnCulled, Parameters);
+			AddBin(Merged.UnCulled, Merged.Size.UnCulled, Kernels.UnCulled, Parameters);
 		}
 	}
 
 	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output,
 		const Tasks::FTask& Setup) -> bool
 	{
-		if (!Setup.IsValid() && !bValidIds) return false;
-		if (!Setup.IsValid() && !NumInstances())
+		// A deferred batch consumes the setup result at merge. Direct uploads size it here.
+		if (!InstanceCullingManager || !Setup.IsValid())
 		{
-			if (DirectIds.empty()) return true;
-			Output.Result.InstanceData = {0, DirectIds.size() * sizeof(uint32)};
-			Output.InstanceIds = UploadInstanceIds(Graph, std::move(DirectIds));
-			return Output.InstanceIds != nullptr;
+			if (Setup.IsValid()) require(Setup.Wait());
+			if (!bValidIds) return false;
+			if (!NumInstances())
+			{
+				if (DirectIds.empty()) return true;
+				Output.Result.InstanceData = {0, DirectIds.size() * sizeof(uint32)};
+				Output.InstanceIds = UploadInstanceIds(Graph, std::move(DirectIds));
+				return Output.InstanceIds != nullptr;
+			}
 		}
 		InstanceCullingManager->AddBatch(*this, Output, Setup);
 		return true;

@@ -221,9 +221,9 @@ namespace Durin::RDGPrivate
 	};
 
 	auto GetFieldPath(const FRDGPass& Pass, const void* Address) -> std::string;
-	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType) -> FLoweredParameter;
+	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGAccessDomain PassType) -> FLoweredParameter;
 	auto ResolveAttachment(const FRDGParameterMemberMetadata& Member, const void* Data, uint32 Slot) -> FAttachmentAccess;
-	auto ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType, const void* Data) -> FLoweredParameter;
+	auto ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGAccessDomain PassType, const void* Data) -> FLoweredParameter;
 
 	inline auto GetRasterAttachments(const FRDGPass& Pass)
 	{
@@ -418,7 +418,7 @@ namespace Durin::RDGPrivate
 		{
 			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
 			const auto& Pass = Passes[DeclarationIndex];
-			const auto Queue = Pass.GetLogicalQueue();
+			const auto Queue = Pass.RequestedQueue;
 			VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
 				bool bFirstSubresource, const FMergeState* MergeState) {
 					auto& Resource = Resources[Use.ResourceIndex];

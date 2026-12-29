@@ -11,13 +11,15 @@
 
 namespace Durin::LevelEditor::Diagnostics
 {
-	auto PassTypeLabel(ERDGPassType Type) -> const char*
+	auto PassTypeLabel(const FRDGPassCapture& Pass) -> const char*
 	{
-		switch (Type)
+		if (Pass.RequestedQueue == ERDGQueueAssignment::AsyncCompute)
+			return Pass.ResolvedQueue == ERDGQueueAssignment::AsyncCompute ? "Async Compute" : "Async -> Graphics";
+		switch (Pass.Type)
 		{
-		case ERDGPassType::Graphics: return "Graphics";
-		case ERDGPassType::Compute: return "Compute";
-		case ERDGPassType::Copy: return "Copy";
+		case ERDGAccessDomain::Graphics: return "Graphics";
+		case ERDGAccessDomain::Compute: return "Compute";
+		case ERDGAccessDomain::Copy: return "Copy";
 		}
 		return "Unknown";
 	}

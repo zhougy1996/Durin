@@ -9,7 +9,6 @@
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/ScreenPass.h"
 
-#include "Resources/FullscreenGeometryResources.h"
 #include "Resources/DeferredLightingResources.h"
 #include "Resources/TextureSubresourceRange.h"
 #include "Resources/EnvironmentLightingResources.h"
@@ -36,7 +35,7 @@ namespace Durin
 		class FLightVolumePS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightVolumePS, "FDeferredLightVolumePassParameters", ERDGPassType::Graphics)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightVolumePS, "FDeferredLightVolumePassParameters", ERDGAccessDomain::Graphics)
 				RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
 				RDG_SHADER_UNIFORM_BUFFER(Volume)
 				RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
@@ -70,7 +69,7 @@ namespace Durin
 	class FDeferredReflectionPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredReflectionPS, "DeferredReflection", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredReflectionPS, "DeferredReflection", ERDGAccessDomain::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
 			RDG_SHADER_UNIFORM_BUFFER(Deferred)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
@@ -122,22 +121,21 @@ namespace Durin::DeferredLighting
 		Pipeline.DepthStencilState = bEntry ? Resources.NearOrEqual : ExitDepth;
 	}
 
-	auto PrepareResources(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
-		FDeferredLightingResources& Resources, bool bLightVolumes) -> bool
+	auto PrepareResources(FRHICommandListImmediate& CommandList, const RendererPrivate::FScreenPassViewInfo& Screen,
+		FDeferredLightingResources& Resources, bool bLightVolumes, bool bReflections) -> bool
 	{
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
-		if (!FullscreenGeometry.GetVertexBuffer_RenderThread() || !FullscreenGeometry.GetIndexBuffer_RenderThread()
-			|| !FullscreenGeometry.GetRasterizerState_RenderThread() || !Resources.EnsureCommonResources()) return false;
+		if (!Screen || !Resources.EnsureCommonResources()) return false;
 		const auto& Map = GetGlobalShaderMap();
 		if (!Map.GetShader<FDeferredProductionVertexShader>().GetRHIShader(false)
-			|| !Map.GetShader<FDeferredProductionFragmentShader>().GetRHIShader(false)) return false;
+			|| !(bReflections ? Map.GetShader<FDeferredReflectionPS>().GetRHIShader(false)
+				: Map.GetShader<FDeferredProductionFragmentShader>().GetRHIShader(false))) return false;
 		if (!Map.GetShader<FDeferredDirectionalVertexShader>().GetRHIShader(false)
 			|| !Map.GetShader<FDeferredDirectionalLightPS>().GetRHIShader(false)) return false;
 		return !bLightVolumes || (Resources.EnsureVolumeMesh(CommandList)
 			&& Map.GetShader<FLightVolumeVS>().GetRHIShader(false) && Map.GetShader<FLightVolumePS>().GetRHIShader(false));
 	}
 
-		static bool IsDirectionalDiagnosticEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Lighting)
+	static bool IsDirectionalDiagnosticEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Lighting)
 	{
 		const auto& Main = Lighting.GetDirectionalVisibility(View.GetMainDirectionalLight());
 		const auto& Settings = View.Settings.DirectionalShadow;
@@ -199,19 +197,6 @@ namespace Durin::DeferredLighting
 			&& (!Lighting.Reflections || GetGlobalShaderMap().GetShader<FDeferredReflectionPS>().GetRHIShader(false));
 	}
 
-	template<typename VertexShader, typename PixelShader>
-	static void DrawFullscreen(FRHICommandListImmediate& Cmd, FFullscreenGeometryResources& Geometry,
-		const FSceneViewRect& Rect, const FDeferredLightingResources& Resources, const TShaderMapRef<VertexShader>& Vertex,
-		const TShaderMapRef<PixelShader>& Pixel, bool bAdditive, const typename PixelShader::FParameters& Parameters)
-	{
-		FGraphicsPipelineStateInitializer Pipeline;
-		Cmd.ApplyCachedRenderTargets(Pipeline);
-		require(MakePipeline(Resources, Geometry.GetRasterizerState_RenderThread(), Vertex, Pixel,
-			Geometry.GetVertexDeclaration_RenderThread(), bAdditive, Pipeline));
-		RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Pipeline,
-			[&] { SetShaderParameters(Cmd, Pixel, Parameters); });
-	}
-
 	static auto LoadSceneColor(const FSceneTextures& SceneTextures) -> FRDGColorAttachmentBinding
 	{
 		return {SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1},
@@ -219,7 +204,7 @@ namespace Durin::DeferredLighting
 	}
 
 	void AddFullscreenLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FViewInfo& View, const FSceneTextures& SceneTextures, FFullscreenGeometryResources& Geometry,
+		const FViewInfo& View, const FSceneTextures& SceneTextures, const RendererPrivate::FScreenPassViewInfo& Screen,
 			const FDeferredLightingResources& Resources, const FDeferredDirectionalLightingPassResources& Lighting)
 	{
 		FProductionDeferredPassParameters Base{};
@@ -229,7 +214,7 @@ namespace Durin::DeferredLighting
 		Base.RenderTargets[0] = LoadSceneColor(SceneTextures);
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FDeferredProductionVertexShader>();
-		const auto Rect = View.ViewRect;
+		const FScreenPassTextureViewport Viewport{SceneTextures.Color->Desc.Extent, View.ViewRect};
 		const bool bDiagnostic = IsDirectionalDiagnosticEnabled(View, Lighting);
 		const auto* MainLight = View.GetMainDirectionalLight();
 		std::span<const FDirectionalLightSceneProxy* const> Lights;
@@ -248,10 +233,9 @@ namespace Durin::DeferredLighting
 				Composition->Inputs = Base.Inputs;
 				Composition->Deferred = Base.Deferred;
 				Composition->RenderTargets = Base.RenderTargets;
-				Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ProductionDeferred"), Composition,
-					[&Geometry, &Resources, Rect, Vertex, Pixel](FRHICommandListImmediate& Cmd, const typename T::FParameters& Params) {
-						DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, true, Params);
-					});
+				const RendererPrivate::FScreenPassPipelineState State{Vertex, Pixel, Resources.AdditiveBlend};
+				RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME("Scene.ProductionDeferred"), Screen,
+					Viewport, State, Composition);
 			};
 			if (const auto* Captures = Lighting.Reflections)
 			{
@@ -299,11 +283,10 @@ namespace Durin::DeferredLighting
 			const auto Uniform = MakeDirectionalUniform(View, *Light, Visibility);
 			Parameters->Directional = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 			Parameters->RenderTargets = Base.RenderTargets;
-			Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredDirectionalLight"), Parameters,
-				[&Geometry, &Resources, Rect, LightVertex, LightPixel, bDiagnostic](
-					FRHICommandListImmediate& Cmd, const FDeferredDirectionalLightPS::FParameters& Params) {
-					DrawFullscreen(Cmd, Geometry, Rect, Resources, LightVertex, LightPixel, !bDiagnostic, Params);
-				});
+			RendererPrivate::FScreenPassPipelineState State{LightVertex, LightPixel};
+			if (!bDiagnostic) State.Blend = Resources.AdditiveBlend;
+			RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME("Scene.DeferredDirectionalLight"), Screen,
+				Viewport, State, Parameters);
 		}
 	}
 
@@ -375,7 +358,7 @@ namespace Durin::DeferredLighting
 			LightDraws.push_back({CommandList.CreateUniformBufferRange(&Volume, sizeof(Volume)), Entry});
 		}
 
-		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredLightVolumes"), Parameters,
+		Graph.AddPass(RDG_EVENT_NAME("Scene.DeferredLightVolumes"), Parameters, ERDGPassFlags::Raster,
 			[VolumeVS, VolumePS, &Resources, LightDraws = std::move(LightDraws),
 			 Rect = View.ViewRect](FRHICommandListImmediate& Cmd,
 				const FLightVolumePS::FParameters& Params) {

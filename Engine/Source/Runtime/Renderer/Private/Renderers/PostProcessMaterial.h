@@ -11,7 +11,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	struct FPreparedPostProcessMaterial;
 	struct FSceneView;
-	class FFullscreenGeometryResources;
+	namespace RendererPrivate { struct FScreenPassViewInfo; }
 
 	auto TryCreatePostProcessIntermediate(FRDGBuilder& Graph, const char* Name,
 		FIntPoint Extent, EPixelFormat Format) -> FRDGTextureRef;
@@ -20,11 +20,11 @@ namespace Durin
 	RENDERER_API auto GetPostProcessMaterialChain(const FSceneView& View, EBlendableLocation Location)
 		-> std::vector<FPostProcessMaterialPass>;
 	RENDERER_API auto AddPostProcessMaterialChain(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& Geometry, const FSceneView& View, FPostProcessMaterialInputs Inputs,
+		const RendererPrivate::FScreenPassViewInfo& Screen, const FSceneView& View, FPostProcessMaterialInputs Inputs,
 		const FPostProcessMaterialChain& Chain) -> FScreenPassTexture;
 
 	// An unavailable draw is distinct from a successful identity effect.
 	RENDERER_API auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& Geometry, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
+		const RendererPrivate::FScreenPassViewInfo& Screen, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
 		std::shared_ptr<const FPreparedPostProcessMaterial> Material) -> std::expected<FScreenPassTexture, std::string>;
 }

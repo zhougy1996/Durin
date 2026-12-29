@@ -6,6 +6,7 @@
 
 namespace Durin
 {
+	class FRHICommandList;
 
 	class FGizmoRenderer final
 	{
@@ -20,16 +21,14 @@ namespace Durin
 			FRHICommandListImmediate& CommandList,
 			const RendererEditorAssistance::FRequest& Request,
 			RendererEditorAssistance::FPrepared& Prepared) -> void;
-		auto Draw_RenderThread(
-			FRHICommandListImmediate& CommandList,
+		static auto Record(
+			FRHICommandList& CommandList,
 			const FSceneView& View,
 			const RendererEditorAssistance::FPrepared& Prepared,
 			RendererEditorAssistance::EDepthMode DepthMode) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
-		struct FState;
-
-		std::unique_ptr<FState> State;
+		std::shared_ptr<const FGizmoGeometry> Geometry;
 	};
 } // namespace Durin

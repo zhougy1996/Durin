@@ -5,7 +5,7 @@
 #include "Resources/RendererResources.h"
 #include "Renderers/ViewInfo.h"
 #include "RDG/RDG.h"
-#include "Renderers/ComputePass.h"
+#include "RenderGraphUtils.h"
 #include "DynamicRHI.h"
 #include "RHICapabilities.h"
 #include "RDG/RDGShaderParameterStruct.h"
@@ -27,7 +27,7 @@ namespace Durin
 		class FLightGridInjectionCS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightGridInjectionCS, "LightGrid.Injection", ERDGPassType::Compute)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightGridInjectionCS, "LightGrid.Injection", ERDGAccessDomain::Compute)
 				RDG_SHADER_STORAGE_BUFFER(LightGrid, ERDGUse::ReadWrite)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FLightGridInjectionCS, FGlobalShader, "/Engine/LightGridInjection", EShaderFrequency::Compute, "InjectLights");
@@ -208,7 +208,7 @@ namespace Durin
 		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
 		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
 		Params->LightGrid = Graph.CreateUAV(Buffer);
-		RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Scene.LightGridInjection"), Params, Shader, Grid.Groups);
+		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Scene.LightGridInjection"), Shader, Params, Grid.Groups);
 		View.LocalLights = Graph.CreateSRV(Buffer);
 		return true;
 	}

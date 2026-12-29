@@ -10,22 +10,21 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRDGBuilder;
 
-	// Selects the command domain used by a declared graph pass.
-	enum class ERDGPassType : uint8
+	// Scheduling and side effects are independent of the shader access domain.
+	enum class ERDGPassFlags : uint8
 	{
-		Graphics,
-		Compute,
-		Copy,
+		None = 0,
+		Raster = 1 << 0,
+		Compute = 1 << 1,
+		AsyncCompute = 1 << 2,
+		Copy = 1 << 3,
+		NeverCull = 1 << 4,
+		SkipRenderPass = 1 << 5
 	};
+	ENUM_CLASS_FLAGS(ERDGPassFlags);
 
-	// Clear values are indexed by native color slot.
-	struct FRDGRasterPassOptions final
-	{
-		std::array<FClearValueBinding, MaxSimultaneousRenderTargets> ColorClearValues{};
-		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
-		// The immediate callback owns attachment begin/end, including complete child lists.
-		bool bManualRenderPass = false;
-	};
+	enum class ERDGAccessDomain : uint8 { Graphics, Compute, Copy };
+	enum class ERDGQueueAssignment : uint8 { Graphics, AsyncCompute };
 
 	// Describes whether a pass observes or replaces one declared resource range.
 	enum class ERDGUse : uint8

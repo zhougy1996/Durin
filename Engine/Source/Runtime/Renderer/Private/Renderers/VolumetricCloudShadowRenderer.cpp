@@ -1,5 +1,5 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
-#include "Renderers/ComputePass.h"
+#include "RenderGraphUtils.h"
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -12,7 +12,6 @@
 
 #include "Math/Operations.h"
 #include "Resources/FullscreenGeometryResources.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -24,11 +23,7 @@ namespace Durin
 {
 	namespace
 	{
-		auto GetRetainedShadowBytes(FRendererRDGAllocator& Allocator) -> uint64
-		{
-			return Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowFragment)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowCompute);
-		}
+		constexpr auto CloudShadowFormat = EPixelFormat::RGBA16_FLOAT;
 
 		class FCloudShadowVertexShader final : public FGlobalShader
 		{
@@ -46,7 +41,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowFragmentShader,
-				"FCloudShadowFragmentParameters", ERDGPassType::Graphics)
+				"FCloudShadowFragmentParameters", ERDGAccessDomain::Graphics)
 				DURIN_CLOUD_SHADOW_INPUTS
 				RDG_SHADER_UNIFORM_BUFFER(Params)
 				RENDER_TARGET_BINDING_SLOTS()
@@ -59,7 +54,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowComputeShader,
-				"FCloudShadowComputeParameters", ERDGPassType::Compute)
+				"FCloudShadowComputeParameters", ERDGAccessDomain::Compute)
 				DURIN_CLOUD_SHADOW_INPUTS
 				RDG_SHADER_UNIFORM_BUFFER(Params)
 				RDG_SHADER_TEXTURE_UAV(CloudVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
@@ -146,18 +141,9 @@ namespace Durin
 
 	struct FVolumetricCloudShadowRenderer::FState
 	{
-		struct FFragmentPayload
-		{
-			TShaderMapRef<FCloudShadowVertexShader> VertexShader;
-			TShaderMapRef<FCloudShadowFragmentShader> FragmentShader;
-			FVertexDeclarationRHIRef PipelineVertexDeclaration;
-			FGraphicsPipelineStateInitializer PipelineInitializer;
-		};
-		struct FComputePayload
-		{
-			TShaderMapRef<FCloudShadowComputeShader> ComputeShader;
-			FComputePipelineStateInitializer PipelineInitializer;
-		};
+		using FFragmentPayload = RendererPrivate::TGlobalScreenPass<FCloudShadowVertexShader, FCloudShadowFragmentShader>;
+		using FComputePayload = TShaderMapRef<FCloudShadowComputeShader>;
+		RendererPrivate::FScreenPassViewInfo Screen;
 		std::optional<FFragmentPayload> FragmentResources;
 		std::optional<FComputePayload> ComputeResources;
 	};
@@ -172,7 +158,7 @@ namespace Durin
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-			"VolumetricCloudVisibility", Width, Height, EPixelFormat::RGBA16_FLOAT)
+			"VolumetricCloudVisibility", Width, Height, CloudShadowFormat)
 			.SetFlags(ETextureCreateFlags::RenderTargetable
 				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy
 				| ETextureCreateFlags::CPUReadback)
@@ -183,7 +169,7 @@ namespace Durin
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-			"VolumetricCloudVisibilityCompute", Width, Height, EPixelFormat::RGBA16_FLOAT)
+			"VolumetricCloudVisibilityCompute", Width, Height, CloudShadowFormat)
 			.SetFlags(ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource
 				| ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback);
 	}
@@ -211,47 +197,21 @@ namespace Durin
 	auto FVolumetricCloudShadowRenderer::EnsureComputeResources_RenderThread()
 		-> bool
 	{
-		using FPayload = FState::FComputePayload;
 		State->ComputeResources.reset();
-		FPayload Candidate;
-		Candidate.ComputeShader =
-			GetGlobalShaderMap().GetShader<FCloudShadowComputeShader>();
-		FRHIShader* RHIShader = Candidate.ComputeShader.GetRHIShader(false);
-		if (!RHIShader || !GDynamicRHI)
-			return false;
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = RHIShader;
-		Candidate.PipelineInitializer = Initializer;
-		State->ComputeResources.emplace(std::move(Candidate));
+		auto Shader = GetGlobalShaderMap().GetShader<FCloudShadowComputeShader>();
+		if (!GDynamicRHI || !Shader.GetRHIShader(false)) return false;
+		State->ComputeResources.emplace(std::move(Shader));
 		return true;
 	}
 
 	auto FVolumetricCloudShadowRenderer::EnsureFragmentResources_RenderThread(
 		FRHICommandListImmediate& CommandList) -> bool
 	{
-		using FPayload = FState::FFragmentPayload;
-		State->FragmentResources.reset();
-		FPayload Candidate;
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
-		Candidate.VertexShader =
-			GetGlobalShaderMap().GetShader<FCloudShadowVertexShader>();
-		Candidate.FragmentShader =
-			GetGlobalShaderMap().GetShader<FCloudShadowFragmentShader>();
-		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
-		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
-		if (!VertexRHI || !FragmentRHI || !GDynamicRHI)
-			return false;
-		FGraphicsPipelineStateInitializer Initializer;
-		Initializer.RenderTargetLayout =
-			RenderTargetLayouts::MakeVolumetricCloudShadowOutput();
-		Initializer.BoundShaders.VertexShader = VertexRHI;
-		Initializer.BoundShaders.FragmentShader = FragmentRHI;
-		Initializer.VertexDeclaration =
-			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Candidate.PipelineInitializer = Initializer;
-		State->FragmentResources.emplace(std::move(Candidate));
-		return true;
+		State->Screen = RendererPrivate::FScreenPassViewInfo::Prepare(CommandList, FullscreenGeometry);
+		State->FragmentResources = GDynamicRHI
+			? RendererPrivate::TryPrepareScreenPass<FCloudShadowVertexShader, FCloudShadowFragmentShader>(State->Screen)
+			: std::nullopt;
+		return State->FragmentResources.has_value();
 	}
 
 	auto FVolumetricCloudShadowRenderer::PrepareRoute_RenderThread(
@@ -276,7 +236,7 @@ namespace Durin
 		if (bComputeTarget)
 		{
 			if (EnsureComputeResources_RenderThread() && Initializers)
-				Initializers->emplace_back(State->ComputeResources->PipelineInitializer);
+				Initializers->emplace_back(FComputePipelineStateInitializer{State->ComputeResources->GetRHIShader()});
 		}
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
@@ -298,10 +258,8 @@ namespace Durin
 			return Decision;
 
 		if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
-			Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
-		Inputs.bFragmentReady = State->FragmentResources.has_value()
-			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
-			&& FullscreenGeometry.GetIndexBuffer_RenderThread() != nullptr;
+			Initializers->emplace_back(State->FragmentResources->GetPrecacheInitializer(State->Screen, CloudShadowFormat));
+		Inputs.bFragmentReady = State->FragmentResources.has_value();
 		return SelectRoute(Inputs);
 	}
 
@@ -311,8 +269,7 @@ namespace Durin
 		FRouteDecision Decision;
 		FRDGTextureParameter BaseDensity, DetailDensity, Weather;
 		FCloudShadowProjection* Projection = nullptr;
-		FRendererRDGAllocator* Allocator = nullptr;
-		FSceneViewVolumetricCloudStatistics& Statistics;
+		FCloudPasses& Passes;
 	};
 
 	auto FVolumetricCloudShadowRenderer::AddShadowPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
@@ -327,12 +284,9 @@ namespace Durin
 		const bool bInputsValid = Uniform.Buffer && Inputs.Draw.DensitySampler
 			&& Inputs.BaseDensity.Texture && Inputs.DetailDensity.Texture && Inputs.Weather.Texture;
 		const bool bRouteReady = bComputeRoute ? State->ComputeResources.has_value()
-			: State->FragmentResources && FullscreenGeometry.GetVertexBuffer_RenderThread() && FullscreenGeometry.GetIndexBuffer_RenderThread();
-		if (!bInputsValid || !bRouteReady)
-		{
-			Inputs.Statistics.ShadowRetainedBytes = GetRetainedShadowBytes(*Inputs.Allocator);
-			return nullptr;
-		}
+			: State->FragmentResources.has_value();
+		auto& Shadow = Inputs.Passes.Shadows.emplace_back();
+		if (!bInputsValid || !bRouteReady) return nullptr;
 		const auto Output = Graph.CreateTexture({
 			.Texture = bComputeRoute ? DescribeComputeTarget(Width, Height) : DescribeFragmentTarget(Width, Height),
 			.ObservationTag = static_cast<uint32>(bComputeRoute ? ERDGAllocationObservation::VolumetricCloudShadowCompute : ERDGAllocationObservation::VolumetricCloudShadowFragment)},
@@ -351,48 +305,26 @@ namespace Durin
 			Parameters.Params = Uniform;
 		};
 
-		auto WithStats = [&](auto RecordDraw) {
-			return [RecordDraw = std::move(RecordDraw), Decision, TargetBytes = CalculateTargetBytes(Width, Height),
-			 Samples = static_cast<uint64>(Width) * Height * SampleCount, Allocator = Inputs.Allocator,
-			 &Stats = Inputs.Statistics](FRHICommandListImmediate& Cmd) {
-				RecordDraw(Cmd);
-				Stats.ShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
-				Stats.ShadowActiveBytes += TargetBytes;
-				Stats.ShadowSamples += Samples;
-
-				if (Decision.Route == ERoute::Compute)
-					Stats.ShadowRoute = EVolumetricCloudExecutionRoute::Compute;
-				else if (Stats.ShadowRoute == EVolumetricCloudExecutionRoute::None)
-					Stats.ShadowRoute = EVolumetricCloudExecutionRoute::Fragment;
-			};
-		};
-
+		Shadow.Bytes = CalculateTargetBytes(Width, Height);
+		Shadow.Samples = static_cast<uint64>(Width) * Height * SampleCount;
+		Shadow.bCompute = bComputeRoute;
 		if (bComputeRoute)
 		{
 			auto Parameters = Graph.AllocParameters<FCloudShadowComputeShader::FParameters>();
 			SetCommonParameters(*Parameters);
 			Parameters->CloudVisibilityOutput = Graph.CreateUAV(Output, CloudShadowColorRange);
-			const auto* Params = Parameters;
 			const std::array<uint32, 3> GroupCount{CalculateGroupCount(Width), CalculateGroupCount(Height), 1};
-			Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), ERDGPassType::Compute, Parameters,
-				WithStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
-					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
-				}));
+			Shadow.Pass = FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME(VolumetricCloudShadowPassName), ERDGPassFlags::Compute,
+				*State->ComputeResources, Parameters, GroupCount);
 		}
 		else
 		{
 			auto Parameters = Graph.AllocParameters<FCloudShadowFragmentShader::FParameters>();
 			SetCommonParameters(*Parameters);
-			Parameters->RenderTargets[0] = {Output, CloudShadowColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-			const auto* Params = Parameters;
-			const decltype(Inputs.Draw.View->ViewRect) Rect{0, 0, Width, Height};
-			FRDGRasterPassOptions Options;
-			Options.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
-			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), Parameters,
-				WithStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
-					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
-						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });
-				}), Options);
+			const auto Target = FScreenPassRenderTarget::FromRect(Output, {0, 0, Width, Height}, ERHIRenderTargetLoadAction::Clear);
+			Parameters->RenderTargets[0] = Target.GetRenderTargetBinding();
+			Shadow.Pass = RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME(VolumetricCloudShadowPassName), State->Screen,
+				Target.GetViewport(), *State->FragmentResources, Parameters);
 		}
 		return Output;
 	}
@@ -414,8 +346,7 @@ namespace Durin
 			.Decision = *Inputs.Cloud.Shadow,
 			.BaseDensity = Density.BaseDensity, .DetailDensity = Density.DetailDensity, .Weather = Density.Weather,
 			.Projection = &Output.Projection,
-			.Allocator = &Inputs.Allocator,
-			.Statistics = Inputs.Statistics};
+			.Passes = Inputs.Passes};
 		Pass.Draw.Parameters.LightDirection = Inputs.LightDirection;
 		Output.Visibility = Inputs.Renderer.AddShadowPass(Graph, Commands, Pass);
 		return Output;
@@ -424,6 +355,7 @@ namespace Durin
 	auto FVolumetricCloudShadowRenderer::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
+		State->Screen = {};
 		State->FragmentResources.reset();
 		State->ComputeResources.reset();
 	}

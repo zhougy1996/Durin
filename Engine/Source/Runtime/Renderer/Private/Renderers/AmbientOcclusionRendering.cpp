@@ -9,8 +9,6 @@
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RDG/RDGShaderParameters.h"
 
-#include "Resources/FullscreenGeometryResources.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "DynamicRHI.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -52,7 +50,7 @@ namespace Durin
 		enum class EGTAOStage : uint8 { Selector, Raw, Horizontal, Vertical, Resolve };
 
 		#define DURIN_GTAO_RAW_PARAMETERS(ShaderType) \
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGPassType::Graphics) \
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGAccessDomain::Graphics) \
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
@@ -62,7 +60,7 @@ namespace Durin
 			END_RDG_SHADER_PARAMETER_STRUCT()
 
 		#define DURIN_GTAO_FILTER_PARAMETERS(ShaderType) \
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGPassType::Graphics) \
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGAccessDomain::Graphics) \
 				RDG_SHADER_TEXTURE_SRV(FilterInputVisibility, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(FilterGBufferNormals, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(FilterGBufferSurface, "Texture2D") \
@@ -145,30 +143,10 @@ namespace Durin
 			 &FGTAOResolveFragmentShader::StaticType()});
 	}
 
-	namespace
+	static bool PrepareAmbientOcclusion(EGroundTruthAmbientOcclusionQuality Quality)
 	{
-		template<typename TPixelShader>
-		auto MakeGTAOPipeline(const TShaderMapRef<FGTAOVertexShader>& Vertex, const TShaderMapRef<TPixelShader>& Pixel,
-			const FVertexDeclarationRHIRef& Declaration, const FRasterizerStateRHIRef& Rasterizer,
-			FGraphicsPipelineStateInitializer& Pipeline) -> bool
-		{
-			Pipeline.BoundShaders.VertexShader = Vertex.GetRHIShader(false);
-			Pipeline.BoundShaders.FragmentShader = Pixel.GetRHIShader(false);
-			if (!Pipeline.BoundShaders.VertexShader || !Pipeline.BoundShaders.FragmentShader) return false;
-			Pipeline.VertexDeclaration = Declaration;
-			Pipeline.RasterizerState = Rasterizer;
-			Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGroundTruthAmbientOcclusionOutput();
-			return true;
-		}
-	}
-
-	static bool PrepareAmbientOcclusion(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry, EGroundTruthAmbientOcclusionQuality Quality)
-	{
-		FullscreenGeometry.EnsureResources_RenderThread(Commands);
-		const auto& Rasterizer = FullscreenGeometry.GetRasterizerState_RenderThread();
 		const auto& Map = GetGlobalShaderMap();
-		if (!Rasterizer || !Map.GetShader<FGTAOVertexShader>().GetRHIShader(false)) return false;
+		if (!Map.GetShader<FGTAOVertexShader>().GetRHIShader(false)) return false;
 		const bool bFullReady = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution
 			|| (Map.GetShader<FGTAORawFragmentShader>().GetRHIShader(false)
 				&& Map.GetShader<FGTAOFilterFragmentShader>().GetRHIShader(false));
@@ -184,12 +162,6 @@ namespace Durin
 	{
 		constexpr FRHITextureSubresourceRange GTAOColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		constexpr FRHITextureSubresourceRange GTAODepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
-
-		auto ToViewport(GTAO::FRectangle Rect) -> FVector4f
-		{
-			return {static_cast<float>(Rect.X), static_cast<float>(Rect.Y),
-				static_cast<float>(Rect.Width), static_cast<float>(Rect.Height)};
-		}
 	}
 
 	auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
@@ -197,16 +169,18 @@ namespace Durin
 	{
 		const auto& View = Inputs.View;
 		const auto& Settings = View.Settings.AmbientOcclusion;
-		auto& Geometry = Inputs.FullscreenGeometry;
-		if (!Settings.bEnabled || !PrepareAmbientOcclusion(Commands, Geometry, Settings.Quality)) return {};
+		if (!Settings.bEnabled || !PrepareAmbientOcclusion(Settings.Quality)) return {};
 		const auto [Width, Height] = Inputs.Extent;
 		const auto Quality = Settings.Quality;
 		const bool bHalf = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution;
-		const GTAO::FRectangle FullRect{View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height};
-		const auto HalfRect = GTAO::MapFullRectangleToHalf(FullRect);
-		const auto DrawRect = bHalf ? HalfRect : FullRect;
-		const uint32 NativeWidth = bHalf ? GTAO::CalculateHalfExtent(Width) : Width;
-		const uint32 NativeHeight = bHalf ? GTAO::CalculateHalfExtent(Height) : Height;
+		const auto FullRect = View.ViewRect;
+		const auto HalfRect = FScreenPassTextureViewport::DownsampleRect(FullRect, 2);
+		const FScreenPassTextureViewport Full{{int32(Width), int32(Height)}, FullRect};
+		const FScreenPassTextureViewport Half{{int32(GTAO::CalculateHalfExtent(Width)), int32(GTAO::CalculateHalfExtent(Height))}, HalfRect};
+		const auto& Native = bHalf ? Half : Full;
+		const auto DrawRect = Native.Rect;
+		const uint32 NativeWidth = Native.Extent.x;
+		const uint32 NativeHeight = Native.Extent.y;
 
 		FRDGTextureSRVRef Normals = nullptr;
 		FRDGTextureSRVRef Surface = nullptr;
@@ -225,7 +199,7 @@ namespace Durin
 		};
 		const bool bHasGBuffer = Normals && Surface && Depth;
 		const bool bGeometryReady = bHasGBuffer && Width && Height && FullRect.Width && FullRect.Height
-			&& Geometry.GetVertexDeclaration_RenderThread() && Geometry.GetRasterizerState_RenderThread()
+			&& Inputs.Screen.VertexDeclaration && Inputs.Screen.Vertices && Inputs.Screen.Indices
 			&& GDynamicRHI && GDynamicRHI->RHIIsTextureSupported(DescribeTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f))
 			&& (!bHalf || GDynamicRHI->RHIIsTextureSupported(DescribeTarget("Scene.AmbientOcclusion.Resolved", Width, Height, 1.f)));
 
@@ -237,8 +211,8 @@ namespace Durin
 			const auto WorldToView = Math::TransposeToFloat(View.GetTranslatedWorldToView());
 			Uniform.ProjectionRows = {Projection[0], Projection[1], Projection[2], Projection[3]};
 			Uniform.WorldToViewRows = {WorldToView[0], WorldToView[1], WorldToView[2], WorldToView[3]};
-			Uniform.Viewport = ToViewport(FullRect);
-			Uniform.HalfViewport = ToViewport(HalfRect);
+			Uniform.Viewport = Full.GetPixelRect();
+			Uniform.HalfViewport = Half.GetPixelRect();
 			Uniform.Controls[2] = bHalf ? 48.f : 96.f;
 			ViewBuffer = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 
@@ -260,21 +234,8 @@ namespace Durin
 
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
-		const auto MakePipeline = [&](const auto& Pixel, FGraphicsPipelineStateInitializer& Pipeline) {
-			return MakeGTAOPipeline(Vertex, Pixel, Geometry.GetVertexDeclaration_RenderThread(),
-				Geometry.GetRasterizerState_RenderThread(), Pipeline);
-		};
-		FGraphicsPipelineStateInitializer RawPipeline, FilterPipeline, SelectorPipeline, ResolvePipeline;
-		const bool bRawReady = bGeometryReady && ViewBuffer.Buffer
-			&& (bHalf ? MakePipeline(Map.GetShader<FGTAOSelectorFragmentShader>(), SelectorPipeline)
-				&& MakePipeline(Map.GetShader<FGTAOHalfRawFragmentShader>(), RawPipeline)
-				: MakePipeline(Map.GetShader<FGTAORawFragmentShader>(), RawPipeline));
-		const bool bFilterReady = bRawReady && HorizontalBuffer.Buffer && VerticalBuffer.Buffer
-			&& (bHalf ? MakePipeline(Map.GetShader<FGTAOHalfFilterFragmentShader>(), FilterPipeline)
-				: MakePipeline(Map.GetShader<FGTAOFilterFragmentShader>(), FilterPipeline));
-		const bool bReady = bFilterReady && (!bHalf || (ResolveBuffer.Buffer
-			&& MakePipeline(Map.GetShader<FGTAOResolveFragmentShader>(), ResolvePipeline)));
-		if (!bReady) return {};
+		if (!bGeometryReady || !ViewBuffer.Buffer || !HorizontalBuffer.Buffer || !VerticalBuffer.Buffer
+			|| (bHalf && !ResolveBuffer.Buffer)) return {};
 
 		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) {
 			return Graph.CreateTexture({.Texture = DescribeTarget(Name, TargetWidth, TargetHeight, Clear)}, Name);
@@ -298,14 +259,10 @@ namespace Durin
 
 		auto AddStage = [&]<typename Shader>(std::string_view Name, const TShaderMapRef<Shader>& Pixel,
 			typename Shader::FParameters* Parameters, FRDGTextureRef Output,
-			const FGraphicsPipelineStateInitializer& Pipeline, GTAO::FRectangle Rect) {
-			Parameters->RenderTargets[0] = {Output, GTAOColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-			FRDGRasterPassOptions Options;
-			Options.ColorClearValues[0] = Output->Desc.ClearValue;
-			const FSceneViewRect OutputRect{Rect.X, Rect.Y, Rect.Width, Rect.Height};
-			const RendererPrivate::TPreparedFullscreenPass<Shader, FGTAOVertexShader> Draw{
-				Vertex, Pixel, Geometry.GetVertexDeclaration_RenderThread(), Pipeline};
-			RendererPrivate::AddFullscreenPass(Graph, Name, Parameters, Geometry, Draw, OutputRect, Options);
+			FSceneViewRect Rect) {
+			const auto Target = FScreenPassRenderTarget::FromRect(Output, Rect, ERHIRenderTargetLoadAction::Clear);
+			Parameters->RenderTargets[0] = Target.GetRenderTargetBinding();
+			RendererPrivate::AddDrawScreenPass(Graph, Name, Inputs.Screen, Target.GetViewport(), Vertex, Pixel, Parameters);
 		};
 
 		auto AddRaw = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureRef Output) {
@@ -317,7 +274,7 @@ namespace Durin
 				? Lighting.Selector : Surface;
 			Parameters->View = ViewBuffer;
 			return AddStage(Name, Map.GetShader<Shader>(), Parameters, Output,
-				Stage == EGTAOStage::Selector ? SelectorPipeline : RawPipeline, DrawRect);
+				DrawRect);
 		};
 		auto AddFilter = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureSRVRef Input,
 			FRDGTextureRef Output, const FRHIUniformBufferRange& Uniform) {
@@ -329,7 +286,7 @@ namespace Durin
 			Parameters->FilterSelector = bHalf ? Lighting.Selector : Parameters->FilterInputVisibility;
 			Parameters->Filter = Uniform;
 			return AddStage(Name, Map.GetShader<Shader>(), Parameters, Output,
-				Stage == EGTAOStage::Resolve ? ResolvePipeline : FilterPipeline, Stage == EGTAOStage::Resolve ? FullRect : DrawRect);
+				Stage == EGTAOStage::Resolve ? FullRect : DrawRect);
 		};
 
 		if (bHalf)

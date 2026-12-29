@@ -4,7 +4,7 @@ Summary: Define the ordering, resource access, recording lifetime and completion
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Observable Guarantees
 
@@ -16,6 +16,7 @@ internal choices. Measure their performance in qualification workloads.
 
 | Boundary | What a caller can rely on |
 | --- | --- |
+| Compilation entry | All [graph setup tasks](RenderGraph.md#cpu-setup-tasks) have completed. |
 | Pass recording | The recorder can access its declared resources and frozen parameters in its recording scope. |
 | Command replay | Dependent commands observe the required writes and access state. |
 | Successful `Execute` return | Graph recording and requested resource extractions are complete. |
@@ -28,6 +29,11 @@ prerequisite for data the recorder itself reads.
 
 ## Compilation and Ordering
 
+The builder joins graph setup once before reading compilation inputs.
+Buffer finalizers consume their local task results in declaration order.
+There is no further graph-wide setup wait before recording. Range
+prerequisites and joins that protect command writers still apply.
+
 Declare a producer before its consumers. A read requires valid imported
 contents or an earlier producer of the requested data. An explicit dependency
 cannot repair an undeclared input or a read of undefined contents. Validation
@@ -39,7 +45,14 @@ has the same effect as declaring it once. A retained consumer retains its
 explicit producers. This orders their work at replay and on the GPU. Neither
 recording callback may wait for the other to run.
 
-Writes to imported resources, extractions and `MarkPassRoot` preserve
+For CPU data needed by draw ranges, pass the preparation task to
+`FRDGDispatchPassBuilder::AddPrerequisite`. Read recorder results after
+`Execute` joins the writers. For example, HZB readback may record before
+GBuffer finishes recording. The depth and buffer declarations order the
+GPU commands. The view then checks draw completeness before publishing
+the request for a later frame.
+
+Writes to imported resources, extractions and `NeverCull` preserve
 observable work and the producers needed to supply its inputs. RDG may
 omit other passes. Mark effects such as readbacks and timestamps when
 resource declarations alone cannot express them.
@@ -106,8 +119,20 @@ Skipping a conditional draw must preserve synchronization and resource
 cleanup. Owned recorders must avoid unsynchronized writes to shared state,
 immediate-only operations and waits that depend on RHI replay.
 
-See [caller-owned raster recording](RenderGraph.md#caller-owned-raster-recording)
-for delegated draws and borrowed inputs.
+A [dispatch pass](RenderGraph.md#parallel-raster-recording) forms a raster
+merge boundary. RDG resolves attachments once, then joins the child writers
+before inserting their lists in launch order. The outer recording task covers
+that join, so other passes can still record independently. A single range,
+an unavailable scheduler or a backend without parallel pass support uses the
+same recorder inline. Zero ranges still apply the attachment actions once.
+
+Range callbacks can return void or bool. If any parallel range returns false,
+RDG drains every launched writer and discards the entire parallel group,
+preserving the attachment actions. Inline commands already
+recorded cannot be retracted. Track ordinary partial draw outcomes separately
+when valid commands must survive. Graph storage lives through the last writer.
+Use `SetPassTimingQuery` to bracket the entire pass with a GPU query. A timed
+pass cannot merge with its neighbors, so timestamp setup precedes native begin.
 
 ### Allocation and retirement
 
@@ -135,10 +160,8 @@ not preserve its contents for another graph.
 
 ## Execution Plan and Queue Policy
 
-Only a compute pass from this builder may be marked with
-`SetPassAsyncComputeEligible`. This declares that the pass can execute
-independently of the graphics queue. RDG selects the queue. The result
-must also be correct on graphics alone.
+Register with `ERDGPassFlags::AsyncCompute` to request independent compute
+execution. RDG selects the physical queue. The pass must also work on graphics.
 
 Independent execution requires capable queues, supported transitions and
 compatible resource ownership. Allocators supplying transient backing must

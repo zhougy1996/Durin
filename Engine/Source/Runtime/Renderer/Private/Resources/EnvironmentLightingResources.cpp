@@ -1,9 +1,10 @@
 #include "Resources/EnvironmentLightingResources.h"
+#include "Renderers/MeshDrawCommandSubmission.h"
 #include "Resources/RendererResources.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
-#include "Renderers/ComputePass.h"
+#include "RenderGraphUtils.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Resources/DefaultTextureResources.h"
 
@@ -61,7 +62,7 @@ namespace Durin
         class FSkyLightingShader final : public FGlobalShader
         {
         public:
-            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FSkyLightingShader, "SkyLightingPass", ERDGPassType::Compute)
+            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FSkyLightingShader, "SkyLightingPass", ERDGAccessDomain::Compute)
                 RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
                 RDG_SHADER_SAMPLER(SourceSampler)
                 RDG_SHADER_UNIFORM_BUFFER(Params)
@@ -73,7 +74,7 @@ namespace Durin
         class FIntegrateEnvironmentBrdf final : public FGlobalShader
         {
         public:
-            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FIntegrateEnvironmentBrdf, "Environment.IntegrateBrdf", ERDGPassType::Compute)
+            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FIntegrateEnvironmentBrdf, "Environment.IntegrateBrdf", ERDGAccessDomain::Compute)
                 RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", ERDGUse::Write, true)
             END_RDG_SHADER_PARAMETER_STRUCT()
             DURIN_DECLARE_GLOBAL_SHADER(FIntegrateEnvironmentBrdf, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "IntegrateBrdf");
@@ -83,7 +84,7 @@ namespace Durin
         class FProjectSkySH final : public FGlobalShader
         {
         public:
-            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FProjectSkySH, "Sky.ProjectSH", ERDGPassType::Compute)
+            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FProjectSkySH, "Sky.ProjectSH", ERDGAccessDomain::Compute)
                 RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
                 RDG_SHADER_SAMPLER(SourceSampler)
                 RDG_SHADER_STORAGE_BUFFER(OutSkySH, ERDGUse::Write)
@@ -150,8 +151,8 @@ namespace Durin
                     Parameters->SourceSampler = Sampler;
                     Parameters->Params = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
                     Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, FirstFace + Face, 1});
-                    RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Environment.{}.Mip{}.Face{}",
-                        bSpecular ? "Specular" : "Radiance", Mip, Face), Parameters, Shader, {Groups, Groups, 1}, FName("Environment.Filter"));
+                    FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Environment.{}.Mip{}.Face{}",
+                        bSpecular ? "Specular" : "Radiance", Mip, Face), Shader, Parameters, {Groups, Groups, 1});
                 }
             }
         }
@@ -190,7 +191,7 @@ namespace Durin
             auto Views = std::make_shared<FRHITextureViewCache>();
             FRDGBuilder Graph;
             // A capture may be the first or only view to consume pending static commands.
-            const auto Publication = Scene.UpdateAllPrimitiveSceneInfos(Graph, Resources);
+            const auto Publication = Scene.UpdateAllPrimitiveSceneInfos(Resources);
             const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
                 ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
             const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
@@ -200,8 +201,6 @@ namespace Durin
             {
                 FSceneView View;
                 FMeshDrawCommandPassSet Resolved;
-                bool bComplete = false;
-                FSkyMeshCaptureParameters* Parameters = nullptr;
             };
             std::array<FCaptureFace, 6> Faces;
             const auto WaterData = Resources.GetWaterData(Graph, &Scene);
@@ -243,39 +242,35 @@ namespace Durin
                 const auto& Sky = Resolved.Entries[static_cast<size_t>(RendererPrivate::EMeshPipelinePass::Sky)];
                 if (Sky && !Sky->DispatchInstanceSetup(Graph, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
             }
-            for (auto& Face : Faces)
-            {
-                Face.Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
-                Face.Parameters->InstanceCulling.Scene = SceneUniformBuffer;
-                if (auto* Sky = Face.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky);
-                    Sky && !Sky->BuildRenderingCommands(Graph, Face.Parameters->InstanceCulling)) return {};
-            }
-            FRDGRasterPassOptions Raster;
-            Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
             for (uint32 Face = 0; Face < Faces.size(); ++Face)
             {
                 auto& View = Faces[Face].View;
                 auto& Resolved = Faces[Face].Resolved;
-                auto& Parameters = Faces[Face].Parameters;
+                auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
+                Parameters->InstanceCulling.Scene = SceneUniformBuffer;
                 Parameters->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Scene, WaterData);
                 if (!Parameters->View.operator->()) return {};
                 Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
+                Parameters->RenderTargets[0].ClearValue = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
                 Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
                 // Keep an unavailable face view recoverable before the capture is recorded.
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
                 Desc.Range = Parameters->RenderTargets[0].Range;
                 if (!IsTextureViewDescValid(Cube, Desc)) return {};
-                Graph.AddRasterPass(RDG_EVENT_NAME("Sky.MeshCapture.Face{}", Face), Parameters,
-                    [&Meshes, &View, &Resolved, &Complete = Faces[Face].bComplete](FRHICommandListImmediate& Cmd, const FSkyMeshCaptureParameters& Params) {
-                        RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);
-                        Complete = Meshes.ExecutePass_RenderThread(Cmd, Resolved, RendererPrivate::EMeshPipelinePass::Sky,
-                            EMeshBasePass::Opaque, View, &Params.InstanceCulling);
-                    }, Raster);
+                if (!RendererPrivate::AddMeshPass(Graph, RDG_EVENT_NAME("Sky.MeshCapture.Face{}", Face),
+                    Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky), View.ViewRect, Parameters)) return {};
             }
             // The caller closes this scope after filtering all six captured faces.
             if (Query) Commands.BeginBreadcrumb("Sky.CaptureAndFilter", Query);
             Graph.Execute(Commands, &Allocator);
-            if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, &FCaptureFace::bComplete))
+            for (const auto& Face : Faces) Face.Resolved.WaitForPendingSetupTasks();
+            if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces,
+                [](auto& Face) {
+                    auto* Sky = Face.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky);
+                    if (!Sky) return true;
+                    const auto Status = Sky->GetDrawStatus();
+                    return Status == RendererPrivate::EMeshDrawStatus::Empty || Status == RendererPrivate::EMeshDrawStatus::Complete;
+                }))
             {
                 if (Query) Commands.EndBreadcrumb();
                 return {};
@@ -363,7 +358,7 @@ namespace Durin
         auto Output = Graph.CreateTexture({.Texture = Desc}, "Environment.BrdfLut");
         auto Parameters = Graph.AllocParameters<FIntegrateEnvironmentBrdf::FParameters>();
         Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, 0, 1, 0, 1});
-        RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Environment.IntegrateBrdf"), Parameters, Shader, {Size / 8, Size / 8, 1});
+        FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Environment.IntegrateBrdf"), Shader, Parameters, {Size / 8, Size / 8, 1});
         Graph.QueueTextureExtraction(Output, &BrdfLut, ERHIAccess::GraphicsShaderRead);
         Graph.Execute(Commands, &Allocator);
         BrdfShaderIdentity = Identity;
@@ -634,8 +629,8 @@ namespace Durin
         Projection->Source = LightingSource;
         Projection->SourceSampler = Sampler.GetReference();
         Projection->OutSkySH = Graph.CreateUAV(IrradianceSH);
-        RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Sky.ProjectSH"), Projection,
-            ProjectShader, {1, 1, 1});
+        FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Sky.ProjectSH"), ProjectShader,
+            Projection, {1, 1, 1});
         Graph.QueueBufferExtraction(IrradianceSH, &Candidate->IrradianceSH, ERHIAccess::GraphicsShaderRead);
 
         const auto Prefiltered=CreateCube("Sky.Prefiltered");

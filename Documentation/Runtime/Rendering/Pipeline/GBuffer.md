@@ -26,10 +26,22 @@ diagnostic opt-in. It affects compatible opaque and masked StaticMesh records
 in this pass. Spline, translucent, shadow, hit-proxy and
 editor-assistance geometry use their direct routes.
 
-RDG records ordinary GBuffer draws on an owned command list. Manual raster
-passes keep an immediate parent for child dispatch. Views with occlusion
-feedback also record on the immediate list because the readback callback
-consumes the draw result during graph recording.
+GBuffer uses one [RDG dispatch pass](RenderGraph.md#parallel-raster-recording)
+per view. Renderer resolves instance-culling bindings in the parent, partitions
+the finalized draws into ordered ranges and sets the view rectangle in each
+range. RDG owns the native attachments and command lists for every range count.
+An empty first view still clears its attachments and subsequent views load
+the shared targets.
+
+The mesh pass owns its recording status. It marks an empty range set or
+starts a nonempty set as complete. Any range failure marks the pass incomplete
+without dropping other commands. The depth, depth tile and visibility buffer accesses
+order GBuffer, HZB reduction, bounds testing and readback on the GPU.
+Copy recording can proceed while draw ranges are still recording.
+After graph execution and GPUScene registration, the render thread
+publishes the view’s pending request only on family and view success
+with a complete nonempty draw. Empty or incomplete draws can incur a
+copy whose results are discarded.
 
 The GPUCulling and UnCulled compute passes use owned command lists for
 recording. RDG orders their barriers and queue dependencies. RHI still
@@ -230,8 +242,7 @@ packing.
 
 ## Diagnostics and Qualification
 
-GBuffer tracks recording completion only for views requesting occlusion
-feedback. The HZB tester accepts results only after at least
+The HZB tester accepts results only after at least
 one native draw and successful submission of every command after instancing.
 If a required cached command is missing, visibility discards the pending
 occlusion batch before scheduling HZB work. This leaves the current frame's
@@ -252,7 +263,16 @@ final image. `MaterialRenderingVulkanTests` checks that editing an instance
 tint changes the rendered grid and restoring the tint restores the image.
 Both fixtures use the renderer's default submission policy.
 
-`GBufferQualificationTests` renders five box actors and a platform under a
+`GBufferQualificationTests` selects Vulkan on Windows and Metal on macOS.
+The split-view fixture compares five attachments across direct and
+indirect-enabled draws and serial, auto and parallel recording. A separate
+16×16 case exercises the RDG buffer copy with real HZB kernels and checks
+that only complete, successful views publish feedback for later use
+when the copy is ready.
+When parallel recording is available, a task event delays GBuffer ranges
+until the independent readback has recorded.
+
+The lighting case renders five box actors and a platform under a
 directional light. Hiding the center box must change the final image. Turning
 the light intensity down to zero must lower the total RGB value. Restoring
 visibility and intensity must reproduce the original pixels. The renderer

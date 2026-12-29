@@ -9,15 +9,8 @@
 
 namespace Durin
 {
-	class FFullscreenGeometryResources;
 	struct FGBufferGraphOutput;
 	struct FPreparedPostProcess;
-
-	BEGIN_RDG_PARAMETERS(FPostProcessPassResources, RENDERER_API)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureSRVRef), MakeRDGTextureSRVMetadata)
-		RDG_PARAMETER_FIELD(Bloom, (FRDGTextureSRVRef), MakeRDGTextureSRVMetadata)
-	END_RDG_PARAMETERS();
 
 	struct FPostProcessFeatureInputs final
 	{
@@ -25,7 +18,6 @@ namespace Durin
 		const FSceneColorGraphOutput& SceneColor;
 		const FGBufferGraphOutput& GBuffer;
 		FRDGTextureRef AmbientOcclusion = nullptr;
-		FFullscreenGeometryResources& FullscreenGeometry;
 		FRDGTextureRef Output = nullptr;
 		std::span<const FSceneViewExtensionRef> Extensions;
 		uint32 ViewIndex = 0;

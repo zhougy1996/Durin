@@ -4,7 +4,7 @@ Summary: Define the scene-linear HDR intermediate and the single deterministic t
 
 Modules: Engine, RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-30
 
 ## Color Domains and Formats
 
@@ -98,12 +98,13 @@ slot reuses the selected scene color SRV at zero intensity.
 
 ## Resources, Retention, and Failure
 
-Copy and FXAA prepare typed vertex and fragment references from the published
-global shader map for each view. The draw retains those references and uses
-the same pipeline initializer for precaching and recording. The RHI cache
-reuses matching shaders, pipeline layout and render state across frames.
-A successful publication makes the replacement shaders available to subsequent
-views. A failed reload keeps the previous shaders and pipelines usable.
+Copy and FXAA select one typed [screen draw](RenderGraph.md#screen-draws)
+from the published global shader map per view. Both declare Scene Color and
+Bloom as RDG views, binding Scene Color in the unused Bloom slot when disabled.
+A material draw retains its shaders and resolves provider offsets against the
+registered scene parameters during binding. This preserves dynamically selected
+inputs. A successful reload supplies subsequent views with the new shaders.
+A failed reload leaves the published shaders usable.
 
 Scene Color and depth cost 12 bytes per pixel (8 + 4), or `24,883,200` bytes
 at 1920x1080. They are frame-transient graph targets.

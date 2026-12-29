@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Reading and Calling the Graph
 
@@ -15,18 +15,27 @@ The authoring sequence follows the same setup/execute separation as
    pass if detailed inspection is needed. Register external resources or
    declare graph-owned textures and buffers.
 2. Call `AllocParameters<T>()`, fill the declared inputs and outputs, then pass
-   the pointer to `AddPass` or `AddRasterPass`. Repeat in
-   producer-before-consumer order. Callbacks of retained passes run during execution.
-3. Queue extractions for resources needed outside the graph, or mark passes with
-   external effects as roots. Call `Execute(CommandList, Allocator)` once before using extracted outputs.
+   the pointer to `AddPass(Name, Parameters, Flags, Record)` in
+   producer-before-consumer order. Combine `NeverCull` with the command flag
+   for an external effect that resource writes alone cannot express.
+3. Queue extractions for resources needed outside the graph. Call
+   `Execute(CommandList, Allocator)` once before using extracted outputs.
 4. Read `GetTiming()` on any graph. For a graph that opted in, use
    `Capture()` to copy the recorded diagnostics.
+
+Choose exactly one `ERDGPassFlags` command flag. `Raster` uses the graphics
+access domain and opens a native pass over the declared attachments.
+`Raster | SkipRenderPass` is reserved for graphics work without graph
+attachments. `Compute` and `AsyncCompute`
+share compute access rules. Only the latter requests independent execution.
+`Copy` selects transfer access. Buffer and texture uploads default to `Copy`
+and accept `Copy | NeverCull` when the upload itself is observable.
 
 A callback accepting `FRHICommandList&` permits concurrent recording.
 Use `FRHICommandListImmediate&` when the operation requires the immediate
 context. Both signatures borrow graph-owned parameters and derive resource
-dependencies from their fields. Raster callbacks may omit the parameter
-argument when they only need the bound attachments. RDG chooses how to
+dependencies from their fields. All callbacks may omit the parameter
+argument when they do not need to access the structure. RDG chooses how to
 group and dispatch work independently of compute queue eligibility.
 
 The graph owns callback captures and submitted parameter storage through
@@ -116,23 +125,22 @@ previous graph's final access.
 ### CPU setup tasks
 
 During Building, `FRDGBuilder::AddSetupTask` accepts a move-only CPU callback,
-an optional `Tasks::FPipe`, a span of completion prerequisites, priority,
-parallel condition and wait point. Use `Tasks::Prerequisites(...)` to combine
-task handles and events. Setup dependencies order CPU work only. Pass resource
-declarations still determine GPU hazards and execution order.
+an optional `Tasks::FPipe`, a span of prerequisites, priority and a parallel
+condition. Use `Tasks::Prerequisites(...)` to combine task handles and events.
+The builder joins all scheduled setup tasks once before compilation reads
+its inputs. Earlier CPU readers must wait on the returned handle or depend
+on it. Pass resource declarations still determine GPU hazards and ordering.
 
-The default `ERDGSetupTaskWaitPoint::Compile` joins before compilation reads
-inputs. Use `Resources` for work that determines only buffer capacities, slices
-or upload bytes. Launch it with its actual prerequisites once inputs are
-sealed. Several declarations can read one graph-owned result after that join.
-Choose `Execute` only for outputs independent of compilation. Those
-tasks can overlap compilation and finish before execution preparation.
-Earlier CPU consumers must depend on or wait for the returned task themselves.
-For example, [frame preparation](RendererFramePreparation.md#ownership-boundary)
-waits on the scene cache task before command selection. This task includes
-ordered publication of command slots and their relevance indices. A
-relevance task that consumes either must depend on the same completion
-handle. Independent batch collection can use immutable section ranges.
+For work used only by one capacity, upload or dispatch callback, capture
+a task that owns its inputs and result. Read the result in that callback.
+A culled pass can skip its dispatch callback, and an abandoned graph can
+skip finalizers. Any task borrowing graph storage needs an owner that
+drains it before that storage is released.
+
+[Frame preparation](RendererFramePreparation.md#ownership-boundary)
+uses scene and mesh tasks outside RDG. Their owners supply prerequisites
+to readers and drain unfinished work before releasing borrowed inputs.
+
 The graph retains scheduled tasks even when callers discard every handle.
 Destruction joins outstanding setup before releasing the blackboard and arena,
 including when the caller abandons a graph before execution.
@@ -181,8 +189,8 @@ The width can differ from stride. During authoring use `GetUsage()` and
 
 Use `CreateSRV(Buffer)` or `CreateUAV(Buffer)` for the whole parent.
 Declare buffer dependencies with `FRDGBufferRef` or `FRDGBufferAccess`.
-Only the element count may be deferred. Resource setup tasks finish before
-capacity callbacks run. `FRDGBufferViewDesc` selects a fixed byte interval
+Only the element count may be deferred. Capacity and upload callbacks
+run in declaration order during compilation. `FRDGBufferViewDesc` selects a fixed byte interval
 or a prefix capped by the storage descriptor limit. A cap never truncates
 an explicitly sized view. Uploads own their payloads and validate their
 operation bounds once capacity and data are available.
@@ -193,9 +201,13 @@ operation bounds once capacity and data are available.
 RDG synchronizes whole buffers and preserves bytes outside the destination range.
 Copies within one buffer require disjoint intervals and a graph allocator for
 temporary storage. The RHI requires distinct transfer read and write states.
-For GPU buffer readback, declare the source with `RDGCopySource` and record
-`EnqueueRDGBufferReadback` with that field, an offset and a byte count. The RHI readback request
-owns staging and reports readiness or cancellation independently of graph execution.
+For GPU buffer readback, use
+`AddEnqueueCopyPass(Graph, Name, Readback, Source, NumBytes, Offset)`.
+The offset defaults to zero. The helper declares `RDGCopySource` and
+records a `Copy | NeverCull` pass on an owned or immediate command list.
+Keep the borrowed readback object alive through recording. The RHI request
+owns staging and reports readiness or cancellation independently of graph
+execution. Poll and map on the supported consumer thread.
 
 `FindExternalBuffer(FRHIBuffer*)` returns the canonical graph-local buffer pointer, or null for unknown or null buffers. It is a read-only identity query,
 not registration or access validation. Repeated GPUScene imports share native identity through registration while
@@ -386,15 +398,14 @@ additional access. Both accesses belong to one reflected attachment slot.
 Native attachments require one mip and one array layer. Neither binding carries
 a managed result state or supports shader decoration.
 
-For a manually recorded raster boundary, set `bManualRenderPass` and call
-`FRDGBuilder::GetRenderPassInfo(Commands)` inside the callback. The graph resolves
+The graph resolves
 native attachments from the submitted slots, including their formats, sample
 counts, actions, resolve targets and depth/stencil access. Render passes preserve
 attachment access. RDG emits transitions for subsequent sampling, copies
 and presentation. Framebuffer extent follows the selected view mip. Metal
 selects the declared mip level and array slice.
 
-By default, RDG manages the native render pass for `AddRasterPass`. Raster parameters use
+RDG manages the native render pass for `Raster`. Raster parameters use
 `FRenderTargetBindingSlots` directly or as a nested `RenderTargets` member. Shader parameter structs declare it with
 `RENDER_TARGET_BINDING_SLOTS()`. Each active color array index selects the corresponding shader output slot.
 Active indices must be contiguous from zero and can be assigned in any order.
@@ -402,8 +413,8 @@ Active indices must be contiguous from zero and can be assigned in any order.
 to add a raster pass during graph construction so later passes declare
 the selected attachments.
 
-`FRDGRasterPassOptions` supplies color and depth/stencil clear values and
-indicates whether the callback manages the native render pass. RDG can
+Set `ClearValue` directly on each color or depth/stencil binding that
+requests a clear. RDG can
 share a native scope across compatible managed passes or record them
 separately. Both paths must preserve the
 attachment identity, selected planes, clear values, load and store effects,
@@ -432,39 +443,83 @@ to `CreateSRV({Buffer, Offset, Size}, Format)` or `CreateUAV`. The actual
 view format determines the native view type. RHI checks compatibility when
 the shader parameters are submitted.
 
-For regular renderer passes, use the overloads in `Renderers/ComputePass.h` and
-`Renderers/ScreenPass.h`. The compute overload takes the selected shader, a ready pipeline
-and a group count, then binds the pass parameters and dispatches. The fullscreen
-overload takes the fullscreen geometry, a prepared shader and pipeline object, and
-the output rectangle. The caller uses the source rectangle to prepare sampling
-parameters. The prepared fullscreen helper captures strong geometry buffer
-references on the render thread and records with `FRHICommandList&`. A callback
-requiring live render-thread state or a timing interval spanning passes
-uses `FRHICommandListImmediate&`.
+Use RenderCore's [compute dispatch helpers](../Shaders/ShaderParameters.md#compute-dispatch)
+for fixed, deferred and indirect work.
+
+### Screen draws
+
+Use Renderer `Renderers/ScreenPass.h` to register a triangle draw. Call
+`FScreenPassViewInfo::Prepare` on the render thread to initialize shared
+geometry and retain both buffers, the declaration and the default rasterizer.
+
+```cpp
+const auto Output = FScreenPassRenderTarget::FromRect(Texture, Rect, Load);
+P->RenderTargets[0] = Output.GetRenderTargetBinding();
+AddDrawScreenPass(Graph, Name, Screen, Output.GetViewport(), Pixel, P);
+```
+
+Derive the sampling region from `Source.GetViewport()` when needed. Use its pixel rectangle,
+inverse extent or UV rectangle when filling shader uniforms. The output
+viewport controls the hardware viewport and scissor independently. Use
+`Load` to preserve pixels outside a partial draw. Attachment clears cover
+the selected mip and slice. An explicit clear value overrides the texture
+description, including for imported textures.
+
+The pixel-only form selects the post-process vertex shader. Specify both
+shaders for a different vertex program or use `FScreenPassPipelineState`
+for blend, depth/stencil and rasterizer overrides. Automatic binding trims
+and submits with the same pixel shader. Custom binding receives the
+command list and registered parameters and retains all declared resources.
+Recording completes the local initializer from the active attachments
+with `ApplyCachedRenderTargets`, including resolves, sample count and depth
+access. See [screen pass preparation](LoadPreparation.md#screen-pass-preparation).
+
+Declare every runtime input candidate before registration. Use custom binding
+when multiple stages consume resources or material metadata selects the input.
+Both paths may record on workers. Keep feature statistics and history changes
+out of draw callbacks. After `Execute`, `Graph.IsPassCulled(Handle)` reports
+whether compilation discarded a pass. A retained pass may still issue zero
+commands. This query does not establish draw success or GPU completion.
+
+Two callers use `DrawScreenPass` inside a larger raster scope. Mixed family
+clears change rectangles and uniforms per view while writing color and depth.
+The editor grid shares depth and alpha ordering with gizmos and simple elements.
+Local light volumes use their own indexed geometry.
 
 For ordering, declare resource uses or add a pass dependency. See
 [queue policy](RenderGraphExecution.md#execution-plan-and-queue-policy).
 
-### Caller-owned raster recording
+### Parallel raster recording
 
-Use `AddRasterPass` with `bManualRenderPass` when the callback owns the
-native attachment scope. Obtain resolved attachments from
-`GetRenderPassInfo` and preserve the declared load and store actions even
-when there are no draws.
+Use `AddDispatchPass` for independent CPU draw ranges sharing one set of
+raster attachments. The dispatch callback runs only for retained passes.
+Resolve graph references there and capture native bindings by value. A
+range receives an exclusive command list and sets its own viewport, scissor
+and draw state. Static uniform slots come from the parent.
 
-A callback that delegates draws owns the lifetime of those recordings.
-Resolve graph resources in the callback and pass native bindings to the
-recorders. Finish using borrowed inputs before returning. Publish any CPU
-result needed by a later immediate callback and declare the dependency.
-RHI replay and GPU completion can follow later.
+```cpp
+Graph.AddDispatchPass("Geometry", P, ERDGPassFlags::Raster,
+    [Pass](FRDGDispatchPassBuilder& Builder, const FParameters& Params) {
+        const auto Args = GetMeshDrawCommandOverrideArgs(Params.InstanceCulling);
+        for (const auto Range : Pass->Ranges)
+            Builder.Launch([Pass, Args, Range](FRHICommandList& List) {
+                Pass->RecordRange(List, Args, Range);
+            });
+    });
+```
+
+`AddPrerequisite(Task)` gates range recording. Keep the parent callback
+independent of that task's unfinished data. Capture any temporary values
+needed after the callback returns by value. Inspect range results after
+`Graph.Execute` returns. For example, the view checks mesh draw status
+there before publishing HZB feedback. A later pass can record concurrently
+even with an [explicit graph dependency](RenderGraphExecution.md#compilation-and-ordering).
 
 ### Shader binding and resource trimming
 
 The compute and fullscreen helpers use their selected shaders to clear unused graph bindings
 before registering the pass. The fullscreen helper uses graph-owned raster
-boundaries. For custom recording, use `AddRasterPass` for graph-owned boundaries
-or `AddPass` when the callback owns the native render pass and attachment
-transitions.
+boundaries. For multiple draw ranges see [parallel raster recording](#parallel-raster-recording).
 
 Call `ClearUnusedGraphResources(Shader, Parameters)` before registration only
 when one shader permutation accounts for all shader views in its own

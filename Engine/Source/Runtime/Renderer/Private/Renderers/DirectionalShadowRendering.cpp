@@ -1,4 +1,5 @@
 #include "Shader/MaterialShader.h"
+#include "Renderers/MeshDrawCommandSubmission.h"
 #include "Renderers/DirectionalShadowRendering.h"
 #include "RHIStaticStates.h"
 #include "Materials/MaterialInterface.h"
@@ -42,24 +43,11 @@ namespace Durin
 			P->RenderTargets.DepthStencil = {Atlas, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 				Cascade == 0 ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 		}
-		// Prepare every view while the cascades are still sorting and grouping draws.
-		// Resolve exact ID streams before the first raster declaration.
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
-			auto& P = Parameters[Cascade];
-			if (auto* Depth = Shadow.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
-				Depth && !Depth->BuildRenderingCommands(Graph, P->InstanceCulling)) return nullptr;
-		}
-		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
-		{
-			auto& P = Parameters[Cascade];
-			const auto Name = RDG_EVENT_NAME("Scene.DirectionalShadow.Cascade{}", Cascade);
-			auto Record = [Rect = Layout.Regions[Cascade],
-				&Meshes = Shadow.Cascades[Cascade].Passes](FRHICommandList& Cmd, const FDirectionalShadowPassResources& Params) {
-				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
-				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params.InstanceCulling);
-			};
-			Graph.AddRasterPass(Name, P, Record);
+			auto* Depth = Shadow.Cascades[Cascade].Passes.Find(RendererPrivate::EMeshPipelinePass::ShadowDepth);
+			if (!RendererPrivate::AddMeshPass(Graph, RDG_EVENT_NAME("Scene.DirectionalShadow.Cascade{}", Cascade),
+				Depth, Layout.Regions[Cascade], Parameters[Cascade])) return nullptr;
 		}
 		return Atlas;
 	}

@@ -414,7 +414,7 @@ namespace Durin::LevelEditor
 				{}, {.Padding = {4, 0, 12, 0}, .Vertical = EMonaAlign::Center});
 			Line->AddChild(std::make_shared<MEllipsisLabel>(Pass.Name,
 				Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption), FMonaBoxSize::Fill());
-			Line->AddChild(std::make_shared<MLabel>(PassTypeLabel(Pass.Type), &FMonaStyles::Caption));
+			Line->AddChild(std::make_shared<MLabel>(PassTypeLabel(Pass), &FMonaStyles::Caption));
 			auto Button = MNew<MButton>({.OnClick = Navigate(Index), .Content = Line, .Layout = {.Padding = {6, 2, 6, 2}}});
 			Button->SetStyleRole(&FMonaStyles::Tool);
 			Button->SetToolTip(GraphTip(Diagram->Tips[Row]));
@@ -546,8 +546,8 @@ namespace Durin::LevelEditor
 			{
 				if (Role != Use) continue;
 				const auto& Pass = Graph.Passes[Index];
-				auto Link = Item(Pass.Name, std::format("{}  ·  #{}", PassTypeLabel(Pass.Type), Pass.DeclarationIndex), Navigate(Index));
-				Link->SetToolTip(GraphTip("Go to " + Pass.Name + std::format("\n{}  ·  #{}", PassTypeLabel(Pass.Type), Pass.DeclarationIndex)));
+				auto Link = Item(Pass.Name, std::format("{}  ·  #{}", PassTypeLabel(Pass), Pass.DeclarationIndex), Navigate(Index));
+				Link->SetToolTip(GraphTip("Go to " + Pass.Name + std::format("\n{}  ·  #{}", PassTypeLabel(Pass), Pass.DeclarationIndex)));
 				Group->AddChild(Link);
 			}
 		}
@@ -570,7 +570,9 @@ namespace Durin::LevelEditor
 		const auto PassIndex = Diagram->PassIndex(*Selected);
 		const auto& Pass = Graph.Passes[PassIndex];
 		auto Body = std::make_shared<MVerticalBox>();
-		Heading(Body, Pass.Name, std::format("{}  ·  #{}", PassTypeLabel(Pass.Type), Pass.DeclarationIndex));
+		Heading(Body, Pass.Name, std::format("{}  ·  #{}\nRequested {} | Resolved {}", PassTypeLabel(Pass), Pass.DeclarationIndex,
+			Pass.RequestedQueue == ERDGQueueAssignment::AsyncCompute ? "Async Compute" : "Graphics",
+			Pass.ResolvedQueue == ERDGQueueAssignment::AsyncCompute ? "Async Compute" : "Graphics"));
 		for (bool Incoming : {true, false})
 		{
 			const auto& Links = Diagram->Projection.Links;

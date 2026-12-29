@@ -81,7 +81,7 @@ each queue**.
 
 1. Resolve the physical queues. A logical async pass may execute on graphics.
    Check device capabilities, the allocator and imported buffer restrictions.
-   A pass marked with `SetPassAsyncComputeEligible` must also work on
+   A pass registered with `ERDGPassFlags::AsyncCompute` must also work on
    graphics when independent execution is unavailable.
 2. Check the whole proposed access union and ownership domain. Two sampled
    reads can share a compatible shader-read state. A write, incompatible

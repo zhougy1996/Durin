@@ -1,8 +1,7 @@
-#include "RenderTracing.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
 #include "Tasks/TaskScheduler.h"
 #include "RHICommandList.h"
 #include "RDG/RDG.h"
@@ -17,146 +16,17 @@ namespace Durin::RendererPrivate
 	FParallelMeshDrawCommandPass::FParallelMeshDrawCommandPass(EMeshPipelinePass InPass) : Pass(InPass), InstanceCullingContext(InPass) {}
 	FParallelMeshDrawCommandPass::~FParallelMeshDrawCommandPass() { WaitForSetupTask(); }
 
-	FMeshDrawRecordingPolicy::FMeshDrawRecordingPolicy()
-	{
-		const char* Setting = std::getenv("DURIN_MESH_DRAW_RECORDING");
-		const std::string_view Policy = Setting ? Setting : "auto";
-		if (Policy == "serial") Width = 1;
-		else if (Policy == "parallel") MinDrawsPerCommandList = 1;
-	}
-
-	auto FMeshDrawRecordingPolicy::GetTaskCount(uint32 NumDraws) const -> uint32
-	{
-		if (!NumDraws) return 0;
-		return std::min({GetTaskSchedulerWorkerCount(), Width, 1u + (NumDraws - 1) / std::max(1u, MinDrawsPerCommandList)});
-	}
-
-	FParallelCommandListSet::FParallelCommandListSet(const FSceneView& View, FRHICommandList& InParent, FRHIParallelRenderPassRef InPass)
-		: Parent(InParent), CompletePass(std::move(InPass)), ViewRect{float(View.ViewRect.X), float(View.ViewRect.Y), float(View.ViewRect.Width), float(View.ViewRect.Height)}
-	{
-		require(Parent.IsInsideRenderPass() != bool(CompletePass));
-	}
-
-	FParallelCommandListSet::~FParallelCommandListSet()
-	{
-		// Dispatch clears joined handles. Drain outstanding recordings on early exit.
-		for (auto& Recording : Recordings)
-			if (Recording.Completion.IsValid()) WaitForRenderTask(Recording.Completion);
-	}
-
-	auto FParallelCommandListSet::SetViewportAndScissor(FRHICommandList& Commands) const -> void
-	{
-		Commands.SetViewport(ViewRect[0], ViewRect[1], MinDepth, ViewRect[0] + ViewRect[2], ViewRect[1] + ViewRect[3], MaxDepth);
-		Commands.SetScissor(ViewRect[0], ViewRect[1], ViewRect[2], ViewRect[3]);
-	}
-
-	auto FParallelCommandListSet::NewParallelCommandList(TMoveOnlyFunction<bool(FRHISubCommandList&)> Record) -> void
-	{
-		require(!bDispatched);
-		auto Commands = std::make_unique<FRHISubCommandList>(CompletePass ? CompletePass : Parent.GetActiveRenderPass());
-		DURIN_RENDER_TRACE(RDGPasses, RenderTracing::LinkChild(Parent, *Commands));
-		SetViewportAndScissor(*Commands);
-		// Resolve pass bindings on the caller. Workers only consume native RHI state.
-		for (size_t Index = 0; Index < static_cast<size_t>(ERHIUniformBufferStaticSlot::Count); ++Index)
-		{
-			const auto Slot = static_cast<ERHIUniformBufferStaticSlot>(Index);
-			Commands->SetStaticUniformBuffer(Slot, Parent.GetStaticUniformBuffer(Slot));
-		}
-		auto& Entry = Recordings.emplace_back();
-		Entry.Commands = std::move(Commands);
-		Entry.Completion = Tasks::Launch("Renderer.DrawVisibleMeshCommands",
-			[Writer = Entry.Commands->AcquireWriter(), Record = std::move(Record)]() mutable {
-				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
-				auto& Child = Writer.Get();
-				const bool bComplete = Record(Child);
-				Child.FinishRecording();
-				return bComplete;
-			});
-	}
-
-	auto FParallelCommandListSet::Dispatch() -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Join");
-		require(!bDispatched);
-		bDispatched = true;
-		FRHICommandList::FChildren Commands;
-		Commands.reserve(Recordings.size());
-		bool AllRecorded = true;
-		bool AllDrawsComplete = true;
-		for (auto& Recording : Recordings)
-		{
-			require(Recording.Completion.IsValid());
-			WaitForRenderTask(Recording.Completion);
-			AllDrawsComplete &= Recording.Completion.GetResult();
-			Recording.Completion = {};
-			AllRecorded &= Recording.Commands->IsFinished();
-			Commands.push_back(std::move(Recording.Commands));
-		}
-		if (AllRecorded)
-		{
-			if (CompletePass) Parent.InsertParallelRenderPass(CompletePass, std::move(Commands));
-			else Parent.ExecuteRenderPassChildren(std::move(Commands));
-		}
-		else if (CompletePass)
-		{
-			// Keep attachment load/store actions even when worker recording rejects the draw group.
-			Parent.InsertParallelRenderPass(CompletePass, {});
-		}
-		return AllRecorded && AllDrawsComplete;
-	}
-
-	auto FParallelMeshDrawCommandPass::DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
-		uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs) const -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Dispatch");
-		WaitForSetupTask();
-		if (StartIndex > VisibleMeshDrawCommands.size()
-			|| NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
-			return false;
-		const uint32 NumTasks = ParallelCommandListSet ? ParallelCommandListSet->GetTaskCount(NumMeshDrawCommands) : 0;
-		if (NumTasks < 2)
-		{
-			if (ParallelCommandListSet && ParallelCommandListSet->GetCompletePass())
-			{
-				const auto& Pass = ParallelCommandListSet->GetCompletePass();
-				Commands.BeginRenderPass(Pass->Info, Pass->Name);
-				ParallelCommandListSet->SetViewportAndScissor(Commands);
-				const auto Result = Draw(Commands, StartIndex, NumMeshDrawCommands, OverrideArgs);
-				Commands.EndRenderPass();
-				return Result;
-			}
-			return Draw(Commands, StartIndex, NumMeshDrawCommands, OverrideArgs);
-		}
-		require(&ParallelCommandListSet->GetParentCommandList() == &Commands);
-		for (uint32 TaskIndex = 0; TaskIndex < NumTasks; ++TaskIndex)
-		{
-			const uint32 First = static_cast<uint32>(uint64(NumMeshDrawCommands) * TaskIndex / NumTasks);
-			const uint32 End = static_cast<uint32>(uint64(NumMeshDrawCommands) * (TaskIndex + 1) / NumTasks);
-			ParallelCommandListSet->NewParallelCommandList(
-				[this, StartIndex, First, End, OverrideArgs](FRHISubCommandList& Child) {
-					return Draw(Child, StartIndex + First, End - First, OverrideArgs);
-				});
-		}
-		return ParallelCommandListSet->Dispatch();
-	}
-
 	auto FParallelMeshDrawCommandPass::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool
 	{
-		require(SetupGraph == &Graph && !bCommandsBuilt);
-		const bool Defer = SetupTask.IsValid() && InstanceCullingContext.UsesGeneratedIds();
-		if (!Defer) WaitForSetupTask();
-		bCommandsBuilt = InstanceCullingContext.BuildRenderingCommands(Graph, Output,
-			Defer ? SetupTask : Tasks::FTask{});
+		if (SetupGraph != &Graph || bCommandsBuilt) return false;
+		RecordingWidth = MeshRecordingWidth(GetMeshRecordingPolicy(), GetMaxNumDraws());
+		bCommandsBuilt = InstanceCullingContext.BuildRenderingCommands(Graph, Output, SetupTask);
 		return bCommandsBuilt;
 	}
 
-	auto FParallelMeshDrawCommandPass::Draw(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& OverrideArgs,
-		FMeshDrawCommandStateCache* Cache) const -> bool
-	{ return Draw(Commands, 0, static_cast<uint32>(GetMeshDrawCommands().size()), OverrideArgs, Cache); }
 	auto FParallelMeshDrawCommandPass::Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
 		const FMeshDrawCommandOverrideArgs& OverrideArgs, FMeshDrawCommandStateCache* StateCache) const -> bool
 	{
-		WaitForSetupTask();
 		require(bFinalized || VisibleMeshDrawCommands.empty());
 		if (VisibleMeshDrawCommands.empty()) return StartIndex == 0 && NumMeshDrawCommands == 0;
 		if (RenderFrame != GRenderFrameCounterRenderThread) return false;
@@ -211,18 +81,12 @@ namespace Durin::RendererPrivate
 			InstanceCullingContext.SetupDrawCommands(VisibleMeshDrawCommands, Submission, bMerge, InstanceCount);
 			bFinalized = true;
 		};
-		// RDG drains the continuation on abandonment. The submission also owns the later ID upload.
 		if ((!SetupTask.IsValid() && MaxNumDraws < 2) || !IsTaskSchedulerRunning())
 		{
 			WaitForSetupTask();
 			Setup();
 		}
-		else
-		{
-			const auto Order = SetupTask;
-			SetupTask = Graph.AddSetupTask(std::move(Setup), Order.IsValid() ? std::span(&Order, 1) : std::span<const Tasks::FTask>{},
-				Tasks::ETaskPriority::Normal, true, ERDGSetupTaskWaitPoint::Execute);
-		}
+		else SetupTask = Tasks::Launch("Renderer.InstanceSetup", std::move(Setup), SetupTask);
 		return true;
 	}
 

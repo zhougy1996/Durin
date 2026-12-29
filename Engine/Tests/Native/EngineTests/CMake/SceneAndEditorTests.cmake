@@ -215,17 +215,25 @@ if(WIN32 OR APPLE)
 		TIMEOUT 600
 	)
 
-	durin_add_native_test(GrayboxSceneQualificationTests
+	set(_native_scene_fixture
 		KIND qualification
 		EDITOR_ONLY
 		DOMAINS renderer
 		MODULES engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_native_backend}-rhi
 		BACKENDS ${_native_backend}
 		TIMEOUT 300
-		SOURCES Private/GrayboxSceneQualificationTests.cpp
 		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins
 		RUNTIME_ONLY_TARGETS ${_native_rhi}
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+	)
+	durin_add_native_test(GrayboxSceneQualificationTests
+		SOURCES Private/GrayboxSceneQualificationTests.cpp
+		${_native_scene_fixture}
+	)
+	durin_add_native_test(GBufferQualificationTests
+		SOURCES Private/GBufferQualificationTests.cpp
+		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		${_native_scene_fixture}
 	)
 	if(TARGET Water)
 		durin_add_native_test(WaterBodiesDemoSceneTests
@@ -264,6 +272,7 @@ else()
 		Private/SceneRenderQualificationTests.cpp
 		Private/WaterBodiesDemoSceneTests.cpp
 		Private/GrayboxSceneQualificationTests.cpp
+		Private/GBufferQualificationTests.cpp
 		Private/WaterZoneTests.cpp
 	)
 endif()
@@ -372,11 +381,6 @@ set(_box_scene_fixture
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine AssetForgeBuiltins ApplicationCore MeshBuilder TextureCompressor RenderCore Renderer
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-durin_add_native_test(GBufferQualificationTests
-	DOMAINS renderer
-	SOURCES Private/GBufferQualificationTests.cpp
-	${_box_scene_fixture}
 )
 durin_add_native_test(DirectionalShadowBaselineVulkanTests
 	DOMAINS renderer shadow

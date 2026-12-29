@@ -19,7 +19,7 @@ namespace Durin
 	struct FDeferredLightingResources;
 	struct FReflectionCaptureBinding;
 	class FDirectionalLightSceneProxy;
-	class FFullscreenGeometryResources;
+	namespace RendererPrivate { struct FScreenPassViewInfo; }
 	class FRDGBuilder;
 	class FRHICommandListImmediate;
 	struct FViewInfo;
@@ -28,7 +28,7 @@ namespace Durin
 
 	struct FDeferredGBufferShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredGBufferShaderParameters, "FDeferredGBufferParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredGBufferShaderParameters, "FDeferredGBufferParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D<float4>")
 			RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D<float4>")
 			RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D<float4>")
@@ -44,7 +44,7 @@ namespace Durin
 
 	struct FDeferredEnvironmentShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredEnvironmentShaderParameters, "FDeferredEnvironmentParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredEnvironmentShaderParameters, "FDeferredEnvironmentParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_STORAGE_BUFFER(SkyIrradianceSH, ERDGUse::Read)
 			RDG_SHADER_TEXTURE_SRV(EnvironmentPrefiltered, "TextureCube<float4>")
 			RDG_SHADER_TEXTURE_SRV(EnvironmentBrdfLut, "Texture2D<float4>")
@@ -55,7 +55,7 @@ namespace Durin
 
 	struct FDeferredShadowShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredShadowShaderParameters, "FDeferredShadowParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredShadowShaderParameters, "FDeferredShadowParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture, "Texture2D<float>")
 			RDG_SHADER_SAMPLER(DirectionalShadowSampler)
 		END_RDG_SHADER_PARAMETER_STRUCT()
@@ -64,7 +64,7 @@ namespace Durin
 
 	struct FDeferredVisibilityShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredVisibilityShaderParameters, "FDeferredVisibilityParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredVisibilityShaderParameters, "FDeferredVisibilityParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_TEXTURE_SRV(ContactVisibility, "Texture2D<float>")
 			RDG_SHADER_TEXTURE_SRV(VolumetricCloudVisibility, "Texture2D<float4>")
 		END_RDG_SHADER_PARAMETER_STRUCT()
@@ -72,14 +72,14 @@ namespace Durin
 
 	struct FDeferredLocalLightParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLocalLightParameters, "DeferredLocalLights", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLocalLightParameters, "DeferredLocalLights", ERDGAccessDomain::Graphics)
 			RDG_SHADER_STORAGE_BUFFER(LocalLights, ERDGUse::Read)
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
 
 	struct FDeferredCompositionShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredCompositionShaderParameters, "FDeferredCompositionInputs", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredCompositionShaderParameters, "FDeferredCompositionInputs", ERDGAccessDomain::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER(Lighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
@@ -119,7 +119,7 @@ namespace Durin
 	class FDeferredDirectionalLightPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredDirectionalLightPS, "FDeferredDirectionalLightParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredDirectionalLightPS, "FDeferredDirectionalLightParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
 			RDG_SHADER_UNIFORM_BUFFER(Directional)
 			RDG_SHADER_UNIFORM_BUFFER(Lighting)
@@ -135,7 +135,7 @@ namespace Durin
 	class FDeferredProductionFragmentShader final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredProductionFragmentShader, "FProductionDeferredPassParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredProductionFragmentShader, "FProductionDeferredPassParameters", ERDGAccessDomain::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
 			RDG_SHADER_UNIFORM_BUFFER(Deferred)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
@@ -167,14 +167,14 @@ namespace Durin
 		static_assert(offsetof(FDirectionalLightUniform, DirectionalShadowEnabled) == 32);
 		static_assert(sizeof(FDirectionalLightUniform) == 96);
 
-		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
+		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, const RendererPrivate::FScreenPassViewInfo& Screen,
 			FDeferredLightingResources& Resources,
-			bool bLightVolumes) -> bool;
+			bool bLightVolumes, bool bReflections) -> bool;
 
 		auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures,
 			const FDeferredDirectionalLightingPassResources& Lighting) -> bool;
 		void AddFullscreenLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			const FViewInfo& View, const FSceneTextures& SceneTextures, FFullscreenGeometryResources& Geometry,
+			const FViewInfo& View, const FSceneTextures& SceneTextures, const RendererPrivate::FScreenPassViewInfo& Screen,
 			const FDeferredLightingResources& Resources, const FDeferredDirectionalLightingPassResources& Lighting);
 		void AddLightVolumePass(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
 			const FViewInfo& View, const FSceneTextures& SceneTextures, const FSortedLightSetSceneInfo& SortedLightSet,

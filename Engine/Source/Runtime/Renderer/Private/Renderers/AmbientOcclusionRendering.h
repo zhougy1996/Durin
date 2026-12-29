@@ -8,7 +8,7 @@
 
 namespace Durin
 {
-	class FFullscreenGeometryResources;
+	namespace RendererPrivate { struct FScreenPassViewInfo; }
 	struct FGBufferGraphOutput;
 
 	struct FAmbientOcclusionGraphOutput final
@@ -22,7 +22,7 @@ namespace Durin
 	{
 		const FSceneView& View;
 		const FGBufferGraphOutput& GBuffer;
-		FFullscreenGeometryResources& FullscreenGeometry;
+		const RendererPrivate::FScreenPassViewInfo& Screen;
 		FSceneTextureExtent Extent;
 	};
 

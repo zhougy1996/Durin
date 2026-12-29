@@ -6,9 +6,6 @@
 
 namespace Durin
 {
-	// Logical scheduling role, independent of physical backend topology.
-	enum class ERDGQueueAssignment : uint8 { Graphics, AsyncCompute };
-
 	constexpr auto RDGLogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline
 	{
 		return Queue == ERDGQueueAssignment::AsyncCompute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
@@ -197,7 +194,6 @@ namespace Durin
 	struct FRDGCompiledPass final
 	{
 		std::string_view Name; // Borrows the declaration name for the builder lifetime.
-		ERDGPassType Type = ERDGPassType::Graphics;
 		uint32 DeclarationIndex = 0;
 		FRDGBarrierBatch Barriers;
 		bool bRaster = false;

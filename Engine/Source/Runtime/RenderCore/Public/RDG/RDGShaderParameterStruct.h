@@ -140,7 +140,7 @@ public: \
 	std::conditional_t<Use == ERDGUse::Read, FRDGBufferSRVRef, FRDGBufferUAVRef> MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
-		static_assert(PassDomain == ERDGPassType::Compute || (PassDomain == ERDGPassType::Graphics && Use == ERDGUse::Read)); \
+		static_assert(PassDomain == ERDGAccessDomain::Compute || (PassDomain == ERDGAccessDomain::Graphics && Use == ERDGUse::Read)); \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
 		return {MakeRDGResourceMetadata<FParameters, decltype(MemberName)>( \
 			#MemberName, Offset, Use, ERHIAccess::None), \
@@ -148,11 +148,20 @@ public: \
 				.Type = Use == ERDGUse::Read ? ReadType : WriteType}}; \
 	}
 
+#define RDG_DISPATCH_INDIRECT_ARGS() \
+	FRDGBufferRef IndirectArgs = nullptr; \
+	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
+	{ \
+		static_assert(PassDomain == ERDGAccessDomain::Compute); \
+		return {.Graph = MakeRDGIndirectArgumentMetadata<FParameters, FRDGBufferRef>( \
+			"IndirectArgs", offsetof(FParameters, IndirectArgs))}; \
+	}
+
 #define RENDER_TARGET_BINDING_SLOTS() \
 	FRenderTargetBindingSlots RenderTargets; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
-		static_assert(PassDomain == ERDGPassType::Graphics); \
+		static_assert(PassDomain == ERDGAccessDomain::Graphics); \
 		return {.GetGraphMember = [] { \
 			return MakeRDGNestedFieldMetadata<FParameters, FRenderTargetBindingSlots>( \
 				"RenderTargets", offsetof(FParameters, RenderTargets)); \
@@ -163,7 +172,7 @@ public: \
 	FRDGTextureUAVRef MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
-		static_assert(PassDomain == ERDGPassType::Compute); \
+		static_assert(PassDomain == ERDGAccessDomain::Compute); \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
 		return {MakeRDGTextureUAVMetadata<FParameters, decltype(MemberName)>(#MemberName, Offset, Use, Discard), \
 			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \

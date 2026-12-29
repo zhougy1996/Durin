@@ -309,12 +309,11 @@ namespace Durin
 		return Prepared;
 	}
 
-	auto FSimpleElementRenderer::Draw_RenderThread(
-		FRHICommandListImmediate& CommandList,
+	auto FSimpleElementRenderer::Record(
+		FRHICommandList& CommandList,
 		const FPreparedSimpleElementRendering& Prepared,
 		ESceneDepthPriorityGroup DepthPriorityGroup) -> void
 	{
-		check(IsInRenderingThread());
 		if (!Prepared.Upload)
 			return;
 		for (const FPreparedSimpleElementDraw& Draw : Prepared.Draws)

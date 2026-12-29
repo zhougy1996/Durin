@@ -38,7 +38,7 @@ namespace Durin
 			require(!Source.Texture || EnumHasAllFlags(Source.Texture->Desc.Flags, ETextureCreateFlags::SourceCopy));
 		auto Parameters = Graph.AllocParameters<FParameters>();
 		Parameters->Sources = Sources;
-		const auto Pass = Graph.AddPass(Name, ERDGPassType::Copy, Parameters,
+		return Graph.AddPass(Name, Parameters, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull,
 			[Copy = std::forward<F>(EnqueueCopy)](FRHICommandListImmediate& Commands, const FParameters& P) mutable {
 				std::array<FRHIReadbackSource, N> Resolved;
 				for (size_t I = 0; I < N; ++I)
@@ -48,8 +48,6 @@ namespace Durin
 				}
 				Copy(Commands, std::as_const(Resolved));
 			});
-		Graph.MarkPassRoot(Pass);
-		return Pass;
 	}
 
 	// Copy the requested mip-zero color rectangle before graph storage is reused.

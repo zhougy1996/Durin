@@ -4,7 +4,7 @@ Summary: Define compiler-owned resource allocation, typed binding and graph/RHI 
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## High-Level Flow
 
@@ -207,6 +207,40 @@ Shader submission checks the command list and frozen pass parameters against the
 parameter paths. Bound shader content supplies descriptor coordinates. Graph
 capabilities and nullable resource handling belong to
 [Render Graph](../Pipeline/RenderGraph.md#reflected-shader-composition).
+
+## Compute dispatch
+
+Include `RenderGraphUtils.h` for graph dispatches. Use `ComputeShaderUtils.h`
+for group arithmetic, including `GetGroupCountWrapped` for linear workloads
+whose shaders implement wrapped indexing.
+
+```cpp
+FComputeShaderUtils::AddPass(Graph, Name, Shader, P, Groups);
+FComputeShaderUtils::AddPass(Graph, Name, Flags, Shader, P, GetGroups);
+FComputeShaderUtils::AddPass(Graph, Name, Shader, P, IndirectArgs, ByteOffset);
+```
+
+Each form returns a pass handle and defaults to `ERDGPassFlags::Compute`.
+Pass explicit flags before the shader to request async compute. Registration
+retains the concrete shader reference and trims unused graph fields. For a
+retained pass, recording evaluates a deferred count once after setup prerequisites.
+A zero dimension skips binding and dispatch. Nonzero dimensions must fit the
+device limits. Fixed, deferred and indirect dispatches can record on workers.
+Keep deferred inputs alive through recording and safe for concurrent access.
+
+Declare `RDG_DISPATCH_INDIRECT_ARGS()` in the compute parameters for indirect
+dispatch. The helper sets this graph-only read. Shader reflection cannot prune
+it. RHI validates support, usage, alignment and range before recording.
+
+Ordinary dispatch resolves the pipeline from the shader. If the feature needs
+a fallback decision before registration, pass the kernel returned by
+`FComputeShaderUtils::TryPrepare(Shader, Name)` when available. The kernel
+retains the shader and its ready pipeline together.
+
+Instance culling uses a custom compute pass. Its worker reads the finalized
+bin size once to derive both the wrapped group count and the dispatch uniform.
+Only the ordinary uniform changes in the draw copy. The registered parameters
+remain the source of graph resources during recording.
 
 ## Scene resource bindings
 

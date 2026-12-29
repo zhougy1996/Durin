@@ -1,6 +1,7 @@
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "RDG/RDG.h"
+#include "RenderGraphUtils.h"
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Renderers/BaseSceneRendering.h"
@@ -12,7 +13,6 @@
 
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/TextureSubresourceRange.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "Math/Operations.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -25,6 +25,7 @@ namespace Durin
 {
 	namespace
 	{
+		constexpr auto CloudFormat = EPixelFormat::RGBA16_FLOAT;
 
 		class FCloudVertexShader final : public FGlobalShader
 		{
@@ -34,7 +35,7 @@ namespace Durin
 
 		struct FCloudSpatialInputs
 		{
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudSpatialInputs, "CloudSpatialInputs", ERDGPassType::Graphics)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudSpatialInputs, "CloudSpatialInputs", ERDGAccessDomain::Graphics)
 				RDG_SHADER_TEXTURE_SRV(BaseDensity, "")
 				RDG_SHADER_TEXTURE_SRV(DetailDensity, "")
 				RDG_SHADER_TEXTURE_SRV(WeatherTexture, "")
@@ -47,7 +48,7 @@ namespace Durin
 		class FCloudFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudFragmentShader, "CloudSpatialRaster", ERDGPassType::Graphics)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudFragmentShader, "CloudSpatialRaster", ERDGAccessDomain::Graphics)
 				RDG_SHADER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
 				RENDER_TARGET_BINDING_SLOTS()
 			END_RDG_SHADER_PARAMETER_STRUCT()
@@ -57,7 +58,7 @@ namespace Durin
 		class FCloudComputeShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudComputeShader, "CloudSpatialCompute", ERDGPassType::Compute)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudComputeShader, "CloudSpatialCompute", ERDGAccessDomain::Compute)
 				RDG_SHADER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
 				RDG_SHADER_TEXTURE_UAV(CloudOutput, "", ERDGUse::Write, true)
 			END_RDG_SHADER_PARAMETER_STRUCT()
@@ -79,7 +80,7 @@ namespace Durin
 		class FCloudTemporalFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudTemporalFragmentShader, "FCloudTemporalPassParameters", ERDGPassType::Graphics)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudTemporalFragmentShader, "FCloudTemporalPassParameters", ERDGAccessDomain::Graphics)
 				RDG_SHADER_TEXTURE_SRV(CurrentCloud, "")
 				RDG_SHADER_TEXTURE_SRV(PreviousCloud, "")
 				RDG_SHADER_SAMPLER(HistorySampler)
@@ -92,7 +93,7 @@ namespace Durin
 		class FCloudCompositeFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudCompositeFragmentShader, "FVolumetricCloudCompositePassParameters", ERDGPassType::Graphics)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudCompositeFragmentShader, "FVolumetricCloudCompositePassParameters", ERDGAccessDomain::Graphics)
 				RDG_SHADER_TEXTURE_SRV(SceneColorTexture, "")
 				RDG_SHADER_TEXTURE_SRV(CloudTexture, "")
 				RDG_SHADER_TEXTURE_SRV(SceneDepthTexture, "")
@@ -174,32 +175,11 @@ namespace Durin
 
 	struct FVolumetricCloudRenderer::FState
 	{
-		struct FFragmentPayload
-		{
-			TShaderMapRef<FCloudVertexShader> VertexShader;
-			TShaderMapRef<FCloudFragmentShader> FragmentShader;
-			FVertexDeclarationRHIRef PipelineVertexDeclaration;
-			FGraphicsPipelineStateInitializer PipelineInitializer;
-		};
-		struct FComputePayload
-		{
-			TShaderMapRef<FCloudComputeShader> ComputeShader;
-			FComputePipelineStateInitializer PipelineInitializer;
-		};
-		struct FCompositePayload
-		{
-			TShaderMapRef<FCloudCompositeVertexShader> VertexShader;
-			TShaderMapRef<FCloudCompositeFragmentShader> FragmentShader;
-			FVertexDeclarationRHIRef PipelineVertexDeclaration;
-			FGraphicsPipelineStateInitializer PipelineInitializer;
-		};
-		struct FTemporalPayload
-		{
-			TShaderMapRef<FCloudTemporalVertexShader> VertexShader;
-			TShaderMapRef<FCloudTemporalFragmentShader> FragmentShader;
-			FVertexDeclarationRHIRef PipelineVertexDeclaration;
-			FGraphicsPipelineStateInitializer PipelineInitializer;
-		};
+		using FFragmentPayload = RendererPrivate::TGlobalScreenPass<FCloudVertexShader, FCloudFragmentShader>;
+		using FComputePayload = TShaderMapRef<FCloudComputeShader>;
+		using FCompositePayload = RendererPrivate::TGlobalScreenPass<FCloudCompositeVertexShader, FCloudCompositeFragmentShader>;
+		using FTemporalPayload = RendererPrivate::TGlobalScreenPass<FCloudTemporalVertexShader, FCloudTemporalFragmentShader>;
+		RendererPrivate::FScreenPassViewInfo Screen;
 		std::optional<FFragmentPayload> FragmentResources;
 		std::optional<FComputePayload> ComputeResources;
 		std::optional<FCompositePayload> CompositeResources;
@@ -217,68 +197,32 @@ namespace Durin
 
 	auto FVolumetricCloudRenderer::EnsureTemporalResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool
 	{
-		using FPayload = FState::FTemporalPayload;
-		State->TemporalResources.reset();
-		FPayload CandidatePayload;
-		CandidatePayload.VertexShader = GetGlobalShaderMap().GetShader<FCloudTemporalVertexShader>();
-		CandidatePayload.FragmentShader = GetGlobalShaderMap().GetShader<FCloudTemporalFragmentShader>();
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
-		FRHIShader* VertexRHI =
-			CandidatePayload.VertexShader.GetRHIShader(false);
-		FRHIShader* FragmentRHI =
-			CandidatePayload.FragmentShader.GetRHIShader(false);
-		if (VertexRHI == nullptr || FragmentRHI == nullptr
-			|| GDynamicRHI == nullptr)
-		{
-			return false;
-		}
-		FGraphicsPipelineStateInitializer Initializer;
-		Initializer.RenderTargetLayout =
-			RenderTargetLayouts::MakeVolumetricCloudOutput();
-		Initializer.BoundShaders.VertexShader = VertexRHI;
-		Initializer.BoundShaders.FragmentShader = FragmentRHI;
-		Initializer.VertexDeclaration =
-			CandidatePayload.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		CandidatePayload.PipelineInitializer = Initializer;
-		State->TemporalResources.emplace(std::move(CandidatePayload));
-		return true;
+		State->Screen = RendererPrivate::FScreenPassViewInfo::Prepare(CommandList, FullscreenGeometry);
+		State->TemporalResources = GDynamicRHI
+			? RendererPrivate::TryPrepareScreenPass<FCloudTemporalVertexShader, FCloudTemporalFragmentShader>(State->Screen)
+			: std::nullopt;
+		return State->TemporalResources.has_value();
 	}
 
 	auto FVolumetricCloudRenderer::EnsureCompositeResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool
 	{
-		using FPayload = FState::FCompositePayload;
-		State->CompositeResources.reset();
-		FPayload Candidate;
-		Candidate.VertexShader = GetGlobalShaderMap().GetShader<FCloudCompositeVertexShader>();
-		Candidate.FragmentShader = GetGlobalShaderMap().GetShader<FCloudCompositeFragmentShader>();
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
-		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
-		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
-		if (VertexRHI == nullptr || FragmentRHI == nullptr || GDynamicRHI == nullptr)
-			return false;
-		FGraphicsPipelineStateInitializer Initializer;
-		Initializer.RenderTargetLayout =
-			RenderTargetLayouts::MakeVolumetricCloudComposite();
-		Initializer.BoundShaders.VertexShader = VertexRHI;
-		Initializer.BoundShaders.FragmentShader = FragmentRHI;
-		Initializer.VertexDeclaration = Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Candidate.PipelineInitializer = Initializer;
-		State->CompositeResources.emplace(std::move(Candidate));
-		return true;
+		State->Screen = RendererPrivate::FScreenPassViewInfo::Prepare(CommandList, FullscreenGeometry);
+		State->CompositeResources = GDynamicRHI
+			? RendererPrivate::TryPrepareScreenPass<FCloudCompositeVertexShader, FCloudCompositeFragmentShader>(State->Screen)
+			: std::nullopt;
+		return State->CompositeResources.has_value();
 	}
 
 	void FVolumetricCloudRenderer::CollectTemporalPSOInitializers(FPSOPrecacheDataArray& Initializers) const
 	{
 		check(State->TemporalResources);
-		Initializers.emplace_back(State->TemporalResources->PipelineInitializer);
+		Initializers.emplace_back(State->TemporalResources->GetPrecacheInitializer(State->Screen, CloudFormat));
 	}
 
 	void FVolumetricCloudRenderer::CollectCompositePSOInitializers(FPSOPrecacheDataArray& Initializers) const
 	{
 		check(State->CompositeResources);
-		Initializers.emplace_back(State->CompositeResources->PipelineInitializer);
+		Initializers.emplace_back(State->CompositeResources->GetPrecacheInitializer(State->Screen, CloudFormat));
 	}
 
 	auto FVolumetricCloudRenderer::EnsureDensitySampler_RenderThread()
@@ -293,7 +237,7 @@ namespace Durin
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-							  "VolumetricCloudFragment", Width, Height, EPixelFormat::RGBA16_FLOAT
+							  "VolumetricCloudFragment", Width, Height, CloudFormat
 		)
 							  .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback)
 							  .SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f));
@@ -303,7 +247,7 @@ namespace Durin
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-							  "VolumetricCloudCompute", Width, Height, EPixelFormat::RGBA16_FLOAT
+							  "VolumetricCloudCompute", Width, Height, CloudFormat
 		)
 							  .SetFlags(ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback);
 	}
@@ -312,7 +256,7 @@ namespace Durin
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
-							  "VolumetricCloudComposite", Width, Height, EPixelFormat::RGBA16_FLOAT
+							  "VolumetricCloudComposite", Width, Height, CloudFormat
 		)
 							  .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback)
 							  .SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f));
@@ -320,55 +264,21 @@ namespace Durin
 
 	auto FVolumetricCloudRenderer::EnsureComputeResources_RenderThread() -> bool
 	{
-		using FPayload = FState::FComputePayload;
 		State->ComputeResources.reset();
-		FPayload Candidate;
-		Candidate.ComputeShader =
-			GetGlobalShaderMap().GetShader<FCloudComputeShader>();
-		FRHIShader* RHIShader = Candidate.ComputeShader.GetRHIShader(false);
-		if (RHIShader == nullptr || GDynamicRHI == nullptr)
-			return false;
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = RHIShader;
-		Candidate.PipelineInitializer = Initializer;
-		State->ComputeResources.emplace(std::move(Candidate));
+		auto Shader = GetGlobalShaderMap().GetShader<FCloudComputeShader>();
+		if (!GDynamicRHI || !Shader.GetRHIShader(false)) return false;
+		State->ComputeResources.emplace(std::move(Shader));
 		return true;
 	}
 
 	auto FVolumetricCloudRenderer::EnsureFragmentResources_RenderThread(
 		FRHICommandListImmediate& CommandList) -> bool
 	{
-		using FPayload = FState::FFragmentPayload;
-		State->FragmentResources.reset();
-		FPayload Candidate;
-		Candidate.VertexShader =
-			GetGlobalShaderMap().GetShader<FCloudVertexShader>();
-		Candidate.FragmentShader =
-			GetGlobalShaderMap().GetShader<FCloudFragmentShader>();
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
-		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
-		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
-		if (VertexRHI == nullptr || FragmentRHI == nullptr
-			|| GDynamicRHI == nullptr)
-			return false;
-		FGraphicsPipelineStateInitializer Initializer;
-		Initializer.RenderTargetLayout =
-			RenderTargetLayouts::MakeVolumetricCloudOutput();
-		Initializer.BoundShaders.VertexShader = VertexRHI;
-		Initializer.BoundShaders.FragmentShader = FragmentRHI;
-		Initializer.VertexDeclaration =
-			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Candidate.PipelineInitializer = Initializer;
-		State->FragmentResources.emplace(std::move(Candidate));
-		return true;
-	}
-
-	static auto CloudRasterOptions() -> FRDGRasterPassOptions
-	{
-		FRDGRasterPassOptions Options;
-		Options.ColorClearValues[0] = FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f);
-		return Options;
+		State->Screen = RendererPrivate::FScreenPassViewInfo::Prepare(CommandList, FullscreenGeometry);
+		State->FragmentResources = GDynamicRHI
+			? RendererPrivate::TryPrepareScreenPass<FCloudVertexShader, FCloudFragmentShader>(State->Screen)
+			: std::nullopt;
+		return State->FragmentResources.has_value();
 	}
 
 	auto FVolumetricCloudRenderer::PrepareSpatialDraw(FRHICommandListImmediate& CommandList, const FRenderInput& Input,
@@ -450,10 +360,52 @@ namespace Durin
 		return Draw;
 	}
 
+	void FCloudPasses::Finish(const FRDGBuilder& Graph, FRendererRDGAllocator& Allocator, FVolumetricCloudViewHistory* History)
+	{
+		const auto Kept = [&](FRDGPassHandle Pass) { return Pass.IsValid() && !Graph.IsPassCulled(Pass); };
+		bool MeasureShadows = false;
+		for (const auto& Shadow : Shadows)
+		{
+			if (Shadow.Pass.IsValid() && Graph.IsPassCulled(Shadow.Pass)) continue;
+			// A rejected shadow can still have retained targets from a previous frame.
+			MeasureShadows = true;
+			if (!Shadow.Pass.IsValid()) continue;
+			Statistics.ShadowActiveBytes += Shadow.Bytes;
+			Statistics.ShadowSamples += Shadow.Samples;
+			if (Shadow.bCompute || Statistics.ShadowRoute == EVolumetricCloudExecutionRoute::None)
+				Statistics.ShadowRoute = Shadow.bCompute ? EVolumetricCloudExecutionRoute::Compute : EVolumetricCloudExecutionRoute::Fragment;
+		}
+		if (MeasureShadows)
+			Statistics.ShadowRetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowFragment)
+				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowCompute);
+		if (!Kept(Spatial))
+		{
+			Statistics.Route = EVolumetricCloudExecutionRoute::None;
+			Statistics.PrimarySamples = Statistics.LightSamples = 0;
+		}
+		else Statistics.ActiveBytes = FVolumetricCloudSpatialRenderer::CalculateTargetBytes(Statistics.TargetWidth, Statistics.TargetHeight);
+		if (Kept(HistoryProducer))
+		{
+			require(History);
+			History->Publish(std::move(Candidate), PolicyKey, HistoryKey);
+			Statistics.HistoryBytes = History->GetRetainedBytes();
+			Statistics.bHistoryAvailable = true;
+			Statistics.bHistoryAccepted = bAccepted;
+		}
+		else Candidate = {};
+		if (Kept(Composite))
+		{
+			Statistics.bEnabled = true;
+			Statistics.RetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudFragment)
+				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudCompute)
+				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);
+		}
+	}
+
 	auto FVolumetricCloudRenderer::AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FRDGTextureRef
 	{
-		if (!Inputs.Cloud) return {};
-		const auto Prepared = Inputs.Cloud->Spatial.value_or(FPreparedCloudSpatial{});
+		if (!Inputs.Cloud || !Inputs.Cloud->Spatial) return {};
+		const auto& Prepared = *Inputs.Cloud->Spatial;
 		auto Decision = Prepared.Decision;
 		const auto& DensityReads = Inputs.Density;
 		if (Decision.Route != ERoute::Disabled &&
@@ -469,7 +421,7 @@ namespace Durin
 			 .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
 			 .SuccessfulSequence = Inputs.Temporal.SuccessfulSequence, .Width = CloudWidth, .Height = CloudHeight,
 			 .OutputWidth = Width, .OutputHeight = Height}, Decision);
-		auto& Stats = Inputs.Statistics;
+		auto& Stats = Inputs.Passes.Statistics;
 		Stats.Reason = Draw.Decision.Reason;
 		Stats.TargetWidth = CloudWidth;
 		Stats.TargetHeight = CloudHeight;
@@ -483,64 +435,47 @@ namespace Durin
 			.ObservationTag = static_cast<uint32>(bCompute ? ERDGAllocationObservation::VolumetricCloudCompute
 				: ERDGAllocationObservation::VolumetricCloudFragment)},
 			bCompute ? "Scene.VolumetricCloud.Compute" : "Scene.VolumetricCloud.Fragment");
-		AddSpatialDrawPass(Graph, Draw, DensityReads, {Inputs.BaseScene.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}},
-			Inputs.Cloud->DensitySampler, SpatialTexture, Inputs.Statistics);
-		return SpatialTexture;
-	}
-
-	void FVolumetricCloudRenderer::AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw,
-		const FCloudDensityReads& DensityReads, const FRDGTextureParameter& Depth, FRHISampler* Sampler,
-		FRDGTextureRef SpatialTexture, FSceneViewVolumetricCloudStatistics& Statistics)
-	{
-		const bool bCompute = Draw.Decision.Route == ERoute::Compute;
 		const auto Sampled = [&Graph](const FRDGTextureParameter& Input) {
 			return Graph.CreateSRV(Input.Texture, Input.Range);
 		};
-		const FCloudSpatialInputs::FParameters Inputs{
+		const FCloudSpatialInputs::FParameters Common{
 			.BaseDensity = Sampled(DensityReads.BaseDensity),
 			.DetailDensity = Sampled(DensityReads.DetailDensity),
 			.WeatherTexture = Sampled(DensityReads.Weather),
-			.SceneDepth = Sampled(Depth),
-			.DensitySampler = Sampler,
+			.SceneDepth = Graph.CreateSRV(Inputs.BaseScene.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}),
+			.DensitySampler = Inputs.Cloud->DensitySampler,
 			.Params = Draw.Uniform};
-		auto WithStats = [&](auto Record) {
-			return [Record = std::move(Record), Route = Draw.Decision.Route, &Statistics,
-				PrimarySamples = Draw.PrimarySamples, LightSamples = Draw.LightSamples](FRHICommandListImmediate& Cmd) {
-				Record(Cmd);
-				Statistics.Route = Route == ERoute::Compute
-					? EVolumetricCloudExecutionRoute::Compute : EVolumetricCloudExecutionRoute::Fragment;
-				Statistics.PrimarySamples = PrimarySamples;
-				Statistics.LightSamples = LightSamples;
-				Statistics.ActiveBytes = FSpatial::CalculateTargetBytes(Statistics.TargetWidth, Statistics.TargetHeight);
-			};
-		};
+		Stats.Route = bCompute ? EVolumetricCloudExecutionRoute::Compute : EVolumetricCloudExecutionRoute::Fragment;
+		Stats.PrimarySamples = Draw.PrimarySamples;
+		Stats.LightSamples = Draw.LightSamples;
 		if (bCompute)
 		{
 			auto* Parameters = Graph.AllocParameters<FCloudComputeShader::FParameters>();
-			Parameters->Inputs = Inputs;
+			Parameters->Inputs = Common;
 			Parameters->CloudOutput = Graph.CreateUAV(SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1});
 			const std::array GroupCount{FSpatial::CalculateGroupCount(SpatialTexture->Desc.Extent.x),
 				FSpatial::CalculateGroupCount(SpatialTexture->Desc.Extent.y), 1u};
-			(void)Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassType::Compute, Parameters,
-				WithStats([Payload = *State->ComputeResources, GroupCount, Parameters](FRHICommandListImmediate& Cmd) {
-					SetComputePipelineState(Cmd, Payload.PipelineInitializer);
-					SetShaderParameters(Cmd, Payload.ComputeShader, *Parameters);
-					Cmd.Dispatch(GroupCount[0], GroupCount[1], GroupCount[2]);
-				}));
+			Inputs.Passes.Spatial = FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassFlags::Compute,
+				*State->ComputeResources, Parameters, GroupCount);
 		}
 		else
 		{
 			auto* Parameters = Graph.AllocParameters<FCloudFragmentShader::FParameters>();
-			Parameters->Inputs = Inputs;
-			Parameters->RenderTargets[0] = {SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1},
-				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), Parameters,
-				WithStats([Payload = *State->FragmentResources, Viewport = Draw.Viewport, &Geometry = FullscreenGeometry,
-					Parameters](FRHICommandListImmediate& Cmd) {
-					RendererPrivate::DrawScreenPass(Cmd, Geometry, {Viewport.X, Viewport.Y, Viewport.Width, Viewport.Height},
-						Payload.PipelineInitializer, [&] { SetShaderParameters(Cmd, Payload.FragmentShader, *Parameters); });
-				}), CloudRasterOptions());
+			Parameters->Inputs = Common;
+			const auto& Rect = Draw.Viewport;
+			const auto Target = FScreenPassRenderTarget::FromRect(SpatialTexture, {Rect.X, Rect.Y, Rect.Width, Rect.Height},
+				ERHIRenderTargetLoadAction::Clear);
+			Parameters->RenderTargets[0] = Target.GetRenderTargetBinding();
+			Inputs.Passes.Spatial = RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME(VolumetricCloudSpatialPassName),
+				State->Screen, Target.GetViewport(), *State->FragmentResources, Parameters);
 		}
+		if (Inputs.History && Prepared.Reconstruction == ECloudReconstruction::SpatialOnly)
+		{
+			Inputs.Passes.HistoryProducer = Inputs.Passes.Spatial;
+			Inputs.Passes.PolicyKey = Prepared.PolicyKey;
+			Inputs.Passes.HistoryKey = Inputs.Cloud->HistoryKey;
+		}
+		return SpatialTexture;
 	}
 
 	auto FVolumetricCloudRenderer::PrepareRoute_RenderThread(
@@ -581,7 +516,7 @@ namespace Durin
 		if (bComputeTarget)
 		{
 			if (EnsureComputeResources_RenderThread() && Initializers)
-				Initializers->emplace_back(State->ComputeResources->PipelineInitializer);
+				Initializers->emplace_back(FComputePipelineStateInitializer{State->ComputeResources->GetRHIShader()});
 		}
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI != nullptr ? GDynamicRHI->RHIGetCapabilities() : nullptr;
@@ -604,19 +539,16 @@ namespace Durin
 			return Decision;
 
 		if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
-			Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
+			Initializers->emplace_back(State->FragmentResources->GetPrecacheInitializer(State->Screen, CloudFormat));
 		Inputs.bFragmentTargetReady = true;
-		Inputs.bFragmentPayloadReady =
-			State->FragmentResources.has_value()
-			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
-			&& FullscreenGeometry.GetIndexBuffer_RenderThread() != nullptr;
+		Inputs.bFragmentPayloadReady = State->FragmentResources.has_value();
 		return FSpatial::SelectRoute(Inputs);
 	}
 
 	auto FVolumetricCloudRenderer::PrepareHistoryCandidate(const FTextureRHIRef& Spare, uint32 Width, uint32 Height) -> FTextureRHIRef
 	{
 		if (Spare && Spare->GetSizeX() == Width && Spare->GetSizeY() == Height) return Spare;
-		const auto Desc = FRHITextureCreateDesc::Create2D("VolumetricCloudTemporalHistory", Width, Height, EPixelFormat::RGBA16_FLOAT)
+		const auto Desc = FRHITextureCreateDesc::Create2D("VolumetricCloudTemporalHistory", Width, Height, CloudFormat)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)
 			.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f));
 		if (!GDynamicRHI->RHIIsTextureSupported(Desc)) return {};
@@ -674,35 +606,19 @@ namespace Durin
 	auto FVolumetricCloudRenderer::AddTemporalPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
 		FRDGTextureRef Spatial) -> FCloudTemporalGraphOutput
 	{
-		if (!Inputs.Cloud->Spatial->bTemporalReady || !Inputs.ViewState) return {Spatial};
+		const auto& Prepared = *Inputs.Cloud->Spatial;
+		if (!Inputs.History || Prepared.Reconstruction == ECloudReconstruction::Unavailable) return {Spatial};
+		if (Prepared.Reconstruction == ECloudReconstruction::SpatialOnly) return {Spatial, ECloudHistoryStatus::Rejected};
 		auto& Commands = Inputs.Commands;
-		const auto Tier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality);
-		const auto Policy = FSpatial::ResolveQualityPolicy(Tier);
-		const auto PolicyKey = FSpatial::CalculatePolicyKey(Tier);
-		auto& History = Inputs.ViewState->GetVolumetricCloudHistory();
-		const auto PublishHistory = [&History, PolicyKey, CloudKey = Inputs.Cloud->HistoryKey, &Stats = Inputs.Statistics](
-			FRHITexture* Candidate, bool bAccepted) {
-			History.Publish(Candidate, PolicyKey, CloudKey);
-			Stats.HistoryBytes = History.GetRetainedBytes();
-			Stats.bHistoryAvailable = true;
-			Stats.bHistoryAccepted = bAccepted;
-		};
+		auto& History = *Inputs.History;
 		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
 		auto* Parameters = Graph.AllocParameters<FCloudTemporalFragmentShader::FParameters>();
 		Parameters->CurrentCloud = Graph.CreateSRV(Spatial, Range);
 		Parameters->PreviousCloud = Parameters->CurrentCloud;
-		if (Policy.IsFullResolution() || Policy.HistoryWeight <= 0.0f)
-		{
-			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), ERDGPassType::Graphics, Parameters,
-				[PublishHistory](FRHICommandListImmediate&) { PublishHistory(nullptr, false); });
-			Graph.MarkPassRoot(Pass);
-			return {Spatial, ECloudHistoryStatus::Rejected};
-		}
-
 		const FSpatial::FExtent Extent{static_cast<uint32>(Spatial->Desc.Extent.x), static_cast<uint32>(Spatial->Desc.Extent.y)};
-		const bool bAccepted = Inputs.Temporal.bHistoryValid && History.CanReproject(PolicyKey, Inputs.Cloud->HistoryKey, Extent.Width, Extent.Height);
+		const bool bAccepted = Inputs.Temporal.bHistoryValid && History.CanReproject(Prepared.PolicyKey, Inputs.Cloud->HistoryKey, Extent.Width, Extent.Height);
 		const auto Draw = PrepareTemporalDraw(Commands, Inputs.View, Inputs.Temporal, Inputs.Cloud->Parameters,
-			Extent, Policy.HistoryWeight, bAccepted);
+			Extent, Prepared.HistoryWeight, bAccepted);
 		if (!Draw.Uniform.Buffer) return {Spatial};
 		const auto Target = PrepareHistoryCandidate(History.SpareTexture, Extent.Width, Extent.Height);
 		if (!Target) return {Spatial};
@@ -714,46 +630,17 @@ namespace Durin
 		}
 		const auto Candidate = Graph.RegisterExternalTexture(Target, "Scene.CloudHistoryCandidate",
 			Target == History.SpareTexture ? ERHIAccess::GraphicsShaderRead : ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
-		Parameters->RenderTargets[0] = {Candidate, Range, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
+		const auto Output = FScreenPassRenderTarget::FromRect(Candidate, {0, 0, Extent.Width, Extent.Height}, ERHIRenderTargetLoadAction::Clear);
+		Parameters->RenderTargets[0] = Output.GetRenderTargetBinding();
 		Parameters->HistorySampler = Draw.Sampler;
 		Parameters->Params = Draw.Uniform;
-		const auto* Params = Parameters;
-		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
-		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
-			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
-			 OutputRect, PublishHistory, bAccepted](FRHICommandListImmediate& Commands) {
-				auto* Output = Params->RenderTargets[0].Texture->GetRHI();
-				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Payload.PipelineInitializer, [&] {
-					SetShaderParameters(Commands, Payload.FragmentShader, *Params);
-				});
-				PublishHistory(Output, bAccepted);
-			}, CloudRasterOptions());
-		Graph.MarkPassRoot(Pass);
+		Inputs.Passes.HistoryProducer = RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME(VolumetricCloudTemporalPassName),
+			State->Screen, Output.GetViewport(), *State->TemporalResources, Parameters);
+		Inputs.Passes.Candidate = Target;
+		Inputs.Passes.PolicyKey = Prepared.PolicyKey;
+		Inputs.Passes.HistoryKey = Inputs.Cloud->HistoryKey;
+		Inputs.Passes.bAccepted = bAccepted;
 		return {Candidate, bAccepted ? ECloudHistoryStatus::Accepted : ECloudHistoryStatus::Rejected};
-	}
-
-	static void AddCloudCompositeDraw(FRDGBuilder& Graph, const auto& Draw, const FFullscreenGeometryResources& Geometry,
-		FRDGTextureRef CompositeTexture, FRDGTextureRef SceneColor, FRDGTextureRef Cloud, FRDGTextureRef Depth, FRDGTextureRef Visibility,
-		FRHIUniformBufferRange Uniform, auto RecordStats)
-	{
-		auto* Parameters = Graph.AllocParameters<FCloudCompositeFragmentShader::FParameters>();
-		Parameters->Params = Uniform;
-		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		Parameters->SceneColorTexture = Graph.CreateSRV(SceneColor, ColorRange);
-		Parameters->CloudTexture = Graph.CreateSRV(Cloud, ColorRange);
-		Parameters->SceneDepthTexture = Graph.CreateSRV(Depth, {GetTextureAspects(Depth->Desc.Format), 0, 1, 0, 1});
-		Parameters->DebugTexture = Visibility ? Graph.CreateSRV(Visibility, ColorRange) : Parameters->SceneDepthTexture;
-		Parameters->RenderTargets[0] = {CompositeTexture, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-
-		const auto* Params = Parameters;
-		const FSceneViewRect OutputRect{0, 0, static_cast<uint32>(CompositeTexture->Desc.Extent.x), static_cast<uint32>(CompositeTexture->Desc.Extent.y)};
-		Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudCompositePassName), Parameters,
-			[Params, Draw, &Geometry, OutputRect, RecordStats](
-				FRHICommandListImmediate& Commands) {
-				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Draw.PipelineInitializer,
-					[&] { SetShaderParameters(Commands, Draw.FragmentShader, *Params); });
-				RecordStats();
-			}, CloudRasterOptions());
 	}
 
 	auto FVolumetricCloudRenderer::AddCompositePass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
@@ -770,15 +657,18 @@ namespace Durin
 			.Texture = DescribeCompositeTarget(Width, Height),
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::VolumetricCloudComposite)},
 			"Scene.VolumetricCloud.Composite");
-		const auto RecordStats = [&Stats = Inputs.Statistics, &Allocator = Inputs.Allocator] {
-			Stats.bEnabled = true;
-			Stats.RetainedBytes =
-				Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudFragment)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudCompute)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);
-		};
-		AddCloudCompositeDraw(Graph, *State->CompositeResources, FullscreenGeometry, CompositeTexture, SceneColor,
-			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.DebugShadowMap, Uniform, RecordStats);
+		auto* Parameters = Graph.AllocParameters<FCloudCompositeFragmentShader::FParameters>();
+		Parameters->Params = Uniform;
+		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Parameters->SceneColorTexture = Graph.CreateSRV(SceneColor, ColorRange);
+		Parameters->CloudTexture = Graph.CreateSRV(Temporal.Cloud, ColorRange);
+		const auto Depth = Inputs.BaseScene.Depth;
+		Parameters->SceneDepthTexture = Graph.CreateSRV(Depth, {GetTextureAspects(Depth->Desc.Format), 0, 1, 0, 1});
+		Parameters->DebugTexture = Inputs.DebugShadowMap ? Graph.CreateSRV(Inputs.DebugShadowMap, ColorRange) : Parameters->SceneDepthTexture;
+		const auto Target = FScreenPassRenderTarget::FromRect(CompositeTexture, {0, 0, Width, Height}, ERHIRenderTargetLoadAction::Clear);
+		Parameters->RenderTargets[0] = Target.GetRenderTargetBinding();
+		Inputs.Passes.Composite = RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME(VolumetricCloudCompositePassName), State->Screen,
+			Target.GetViewport(), *State->CompositeResources, Parameters);
 		auto Output = Inputs.BaseScene;
 		Output.Color.Texture = CompositeTexture;
 		return Output;
@@ -810,6 +700,7 @@ namespace Durin
 	auto FVolumetricCloudRenderer::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
+		State->Screen = {};
 		State->FragmentResources.reset();
 		State->ComputeResources.reset();
 		State->CompositeResources.reset();

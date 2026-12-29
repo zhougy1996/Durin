@@ -1,6 +1,6 @@
 #include "Renderers/EditorAssistance/EditorGridRenderer.h"
 
-#include "Resources/RenderTargetLayouts.h"
+#include "Renderers/ScreenPass.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "CoreGlobals.h"
 #include "Misc/AssertionMacros.h"
@@ -62,67 +62,32 @@ namespace Durin
 	auto FEditorGridRenderer::Prepare_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		const FSceneView& View,
-		EPixelFormat OutputFormat,
 		FPrepared& Prepared) -> void
 	{
 		check(IsInRenderingThread());
 		EditorGridRendering::FEditorGridUniform Uniform;
 		if (!EditorGridRendering::BuildUniform(View, Uniform)) return;
-		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 
-		TShaderMapRef<FEditorGridVertexShader> VertexShader(GetGlobalShaderMap());
-		TShaderMapRef<FEditorGridFragmentShader> FragmentShader(GetGlobalShaderMap());
-
-		if (!VertexShader.GetRHIShader(false) || !FragmentShader.GetRHIShader(false)) return;
-
-		FGraphicsPipelineStateInitializer Initializer;
-		Initializer.RenderTargetLayout =
-			RenderTargetLayouts::MakeEditorAssistanceOutput(OutputFormat);
-		Initializer.BoundShaders.VertexShader =
-			VertexShader.GetRHIShader();
-		Initializer.BoundShaders.FragmentShader =
-			FragmentShader.GetRHIShader();
-		Initializer.VertexDeclaration =
-			FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		Initializer.DepthStencilState = RHICreateDepthStencilState({
-			.bEnableTest = true,
-			.CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
-
-		Prepared.Grid = FPreparedGrid{
-			.Uniform = Uniform,
-			.PipelineVertexDeclaration = Initializer.VertexDeclaration,
-			.PipelineInitializer = Initializer,
-			.FragmentShader = FragmentShader,
-		};
+		const auto Screen = RendererPrivate::FScreenPassViewInfo::Prepare(CommandList, FullscreenGeometry);
+		auto State = RendererPrivate::TryPrepareScreenPass<FEditorGridVertexShader, FEditorGridFragmentShader>(Screen);
+		if (!State) return;
+		State->Blend = RHICreateBlendState({FRHIColorBlendState::StraightAlpha()});
+		State->DepthStencil = RHICreateDepthStencilState({
+			.bEnableTest = true, .CompareOp = ERHIDepthCompareOp::DepthNearOrEqual});
+		Prepared.Grid = FPreparedGrid{Uniform, Screen, std::move(*State), View.ViewRect};
 	}
 
-	auto FEditorGridRenderer::Draw_RenderThread(
-		FRHICommandListImmediate& CommandList,
+	auto FEditorGridRenderer::Record(
+		FRHICommandList& CommandList,
 		const FPrepared& Prepared) -> void
 	{
-		check(IsInRenderingThread());
 		const auto& Grid = Prepared.Grid;
-		if (!Grid
-			|| FullscreenGeometry.GetVertexBuffer_RenderThread() == nullptr
-			|| FullscreenGeometry.GetIndexBuffer_RenderThread() == nullptr)
-		{
-			return;
-		}
-		SetGraphicsPipelineState(CommandList, Grid->PipelineInitializer);
-		CommandList.BindVertexBuffer(
-			0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
-		CommandList.BindIndexBuffer(
-			FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
-		FEditorGridFragmentShader::FParameters Parameters;
-		Parameters.Grid = CommandList.CreateUniformBufferRange(
-			&Grid->Uniform,
-			sizeof(Grid->Uniform));
-		SetShaderParameters(CommandList,
-			Grid->FragmentShader,
-			Parameters);
-		CommandList.DrawIndexed(3, 0, 0);
+		if (!Grid) return;
+		RendererPrivate::DrawScreenPass(CommandList, Grid->Screen, Grid->Rect, Grid->State, [&] {
+			FEditorGridFragmentShader::FParameters Parameters;
+			Parameters.Grid = CommandList.CreateUniformBufferRange(&Grid->Uniform, sizeof(Grid->Uniform));
+			SetShaderParameters(CommandList, Grid->State.PixelShader, Parameters);
+		});
 	}
 
 } // namespace Durin

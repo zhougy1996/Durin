@@ -8,6 +8,7 @@
 
 namespace Durin
 {
+	class FRHICommandList;
 	class FSimpleLineFragmentShader;
 	class FSimpleSpriteFragmentShader;
 
@@ -73,7 +74,7 @@ namespace Durin
 			std::span<const FSimpleElement> AdditionalElements = {},
 			EPixelFormat OutputFormat = EPixelFormat::SRGBA8_UNORM)
 			-> FPreparedSimpleElementRendering;
-		auto Draw_RenderThread(FRHICommandListImmediate& CommandList,
+		static auto Record(FRHICommandList& CommandList,
 			const FPreparedSimpleElementRendering& Prepared,
 			ESceneDepthPriorityGroup DepthPriorityGroup) -> void;
 		auto ReleaseResources_RenderThread() -> void;

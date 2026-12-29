@@ -103,8 +103,6 @@ namespace Durin
 
 		auto PrepareSpatialDraw(FRHICommandListImmediate& Commands, const FRenderInput& Input,
 			FSpatial::FRouteDecision Route) -> FPreparedSpatialDraw;
-		void AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw, const FCloudDensityReads& Density,
-			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneViewVolumetricCloudStatistics& Statistics);
 		auto PrepareCompositeUniform(FRHICommandListImmediate& Commands, FIntPoint SceneExtent, FIntPoint CloudExtent,
 			bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View) -> FRHIUniformBufferRange;
 		auto EnsureComputeResources_RenderThread() -> bool;

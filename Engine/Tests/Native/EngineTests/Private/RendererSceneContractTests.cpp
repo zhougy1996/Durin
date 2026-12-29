@@ -1,4 +1,5 @@
 #include "RenderingThreadTest.h"
+#include "../../RDGBarrierTestSupport.h"
 #include "BufferVisualizationData.h"
 #include "Client/SceneViewport.h"
 #include "Math/Operations.h"
@@ -9,8 +10,15 @@
 #include "SceneViewStateReference.h"
 #include "RendererModule.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshDrawCommandSubmission.h"
+#include "Tasks/TaskScheduler.h"
 #include "Renderers/SceneOcclusion.h"
+#include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
+#include "Tasks/Task.h"
 #include "RDG/RDGDiagnostics.h"
+#include "Renderers/MeshDrawCommandPassSet.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
 #include <gtest/gtest.h>
@@ -40,6 +48,35 @@ TEST_F(FRendererSceneContractTests, BufferVisualizationPreservesSelectionAndOver
 	EXPECT_EQ(Data.GetOverviewMaterials().size(), 16u);
 	Data.Shutdown();
 	EXPECT_TRUE(Data.GetOverviewMaterials().empty());
+}
+
+TEST(FMeshRecordingTests, CompactedRangesCoverEveryDrawOnceAndKeepTranslucencyTogether)
+{
+	using namespace Durin;
+	using namespace RendererPrivate;
+	for (const auto Policy : {EMeshRecordingPolicy::Auto, EMeshRecordingPolicy::Serial, EMeshRecordingPolicy::Parallel})
+	{
+		const uint32 Width = MeshRecordingWidth(Policy, 512);
+		if (Policy != EMeshRecordingPolicy::Serial && GetTaskSchedulerWorkerCount() > 1)
+			EXPECT_GT(Width, 1u);
+		for (const uint32 Count : {0u, 1u, 3u, 129u, 512u})
+			for (const uint32 Tail : {0u, Count / 2, Count})
+			{
+				const FMeshDrawRanges Plan{Count, Width, Tail};
+				uint32 Cursor = 0;
+				for (uint32 I = 0; I < Plan.NumRanges(); ++I)
+				{
+					const auto Run = Plan[I];
+					ASSERT_EQ(Run.FirstCommand, Cursor);
+					ASSERT_GT(Run.NumCommands, 0u);
+					Cursor += Run.NumCommands;
+					if (Cursor < Count) EXPECT_LE(Cursor, Count - Tail);
+				}
+				EXPECT_EQ(Cursor, Count);
+				if (Policy == EMeshRecordingPolicy::Serial || Tail == Count)
+					EXPECT_LE(Plan.NumRanges(), 1u);
+			}
+	}
 }
 
 TEST(FMeshSortDepthTests, UsesSectionCenterOrFallsBackToWorldBounds)
@@ -255,6 +292,47 @@ TEST_F(FRendererSceneContractTests, ViewportDiagnosticsAreRequestedIndependently
 
 namespace Durin
 {
+
+	TEST_F(FRendererSceneContractTests, UnusedMeshSetupBelongsToThePassSetThroughExecutionAndAbandonment)
+	{
+		EnqueueRenderCommand("UnusedMeshSetup", [](FRHICommandListImmediate&) {
+			FBarrierRecordingContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FGPUSceneDynamicContext Submission;
+			for (bool Execute : {true, false})
+			{
+				Tasks::FTaskEvent Gate("Generate");
+				std::atomic<bool> Generated = false;
+				FRDGBuilder Graph;
+				{
+					FMeshDrawCommandPassSet Passes;
+					auto& Pass = Passes.Get(RendererPrivate::EMeshPipelinePass::Forward);
+					Pass.DispatchPassSetup(2, [&] {
+						EXPECT_TRUE(Gate.Wait(2.0));
+						Generated = true;
+					});
+					EXPECT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, false, 0));
+					EXPECT_FALSE(Pass.DispatchInstanceSetup(Graph, Submission, false, 0));
+					if (Execute)
+					{
+						Graph.AddPass("Independent", Graph.AllocParameters<FRenderTargetBindingSlots>(),
+							ERDGPassFlags::Copy | ERDGPassFlags::NeverCull, [&](FRHICommandListImmediate&) {
+								EXPECT_TRUE(Pass.HasPendingSetup());
+								EXPECT_EQ(Pass.GetMaxNumDraws(), 2u);
+								Gate.Trigger();
+							});
+						Graph.Execute(Executor.GetImmediateCommandList());
+						Passes.WaitForPendingSetupTasks();
+						EXPECT_FALSE(Pass.HasPendingSetup());
+						EXPECT_EQ(Pass.GetMaxNumDraws(), 0u);
+					}
+					else Gate.Trigger();
+				}
+				EXPECT_TRUE(Generated.load());
+			}
+		});
+		FlushRenderingCommands();
+	}
 
 	TEST_F(FRendererSceneContractTests, RejectsIncompatibleViewFamiliesBeforeScenePreparation)
 	{

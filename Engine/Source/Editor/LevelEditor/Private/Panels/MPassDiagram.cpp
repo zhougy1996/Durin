@@ -26,13 +26,13 @@ namespace Durin::LevelEditor
 			return Result;
 		}
 
-		auto PassColor(ERDGPassType Type) -> uint32
+		auto PassColor(ERDGAccessDomain Type) -> uint32
 		{
 			switch (Type)
 			{
-			case ERDGPassType::Graphics: return 0xffed9948u;
-			case ERDGPassType::Compute: return 0xffed8cb7u;
-			case ERDGPassType::Copy: return 0xff8fc24du;
+			case ERDGAccessDomain::Graphics: return 0xffed9948u;
+			case ERDGAccessDomain::Compute: return 0xffed8cb7u;
+			case ERDGAccessDomain::Copy: return 0xff8fc24du;
 			}
 			return 0xffaaaaaau;
 		}
@@ -149,7 +149,7 @@ namespace Durin::LevelEditor
 			const auto Row = Projection.Rows[Index];
 			const auto& C = Counts[Row];
 			Tips.push_back(std::format("{}\n{}  ·  #{}\nInputs {}    Outputs {}\nUpstream {}    Downstream {}",
-				Pass.Name, Diagnostics::PassTypeLabel(Pass.Type), Pass.DeclarationIndex, C.Inputs, C.Outputs, C.Upstream, C.Downstream));
+				Pass.Name, Diagnostics::PassTypeLabel(Pass), Pass.DeclarationIndex, C.Inputs, C.Outputs, C.Upstream, C.Downstream));
 			const auto Degree = C.Upstream + C.Downstream;
 			if (Projection.Matches[Index] && (!Selected || (Filter.empty() && Degree > Best)))
 			{
@@ -552,7 +552,7 @@ namespace Durin::LevelEditor
 
 			Face.Weight = 400;
 			Face.FontSize = std::max(9.f, 12 * Z);
-			const auto Detail = std::format("{}  {}", Diagnostics::PassTypeLabel(Pass.Type), Number);
+			const auto Detail = std::format("{}  {}", Diagnostics::PassTypeLabel(Pass), Number);
 			const auto Meta = MTextBlock::ShapeText(Detail, Face, Scale);
 			const float Gap = 5 * Z;
 			const bool ShowMeta = !NumberOnly && Meta && Meta->Size.x <= Width && Title.Size.y + Gap + Meta->Size.y <= Height;

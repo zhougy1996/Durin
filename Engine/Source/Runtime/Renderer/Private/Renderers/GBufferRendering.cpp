@@ -51,38 +51,12 @@ namespace Durin
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->View = Inputs.ViewUniform;
-		if (!MeshPass.BuildRenderingCommands(Graph, Parameters->InstanceCulling)) return {};
 		Parameters->InstanceCulling.Scene = Inputs.SceneUniform;
-		FRDGRasterPassOptions Raster;
-		Raster.ColorClearValues.fill(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
 		const auto& Clear = Inputs.View.ClearColor;
-		Raster.ColorClearValues[3] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
-		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
-		// Decide pass ownership now. Dispatch sizes the child lists at execution time.
-		Raster.bManualRenderPass = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(MeshPass.GetMaxNumDraws()) >= 2;
-		auto Draw = [&MeshPass, Rect = Inputs.View.ViewRect](FRHICommandList& Commands, const FGBufferPassParameters& P) {
-			RendererPrivate::SetViewportAndScissor(Commands, Rect);
-			return MeshPass.Draw(Commands, GetMeshDrawCommandOverrideArgs(P.InstanceCulling));
-		};
-		if (Raster.bManualRenderPass || Inputs.Feedback)
-		{
-			// The parent dispatches child lists. Occlusion readback consumes feedback during graph recording.
-			Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters,
-				[Draw, &MeshPass, &View = Inputs.View, Feedback = Inputs.Feedback](
-					FRHICommandListImmediate& Commands, const FGBufferPassParameters& P) {
-					bool Complete;
-					if (Commands.IsInsideRenderPass()) Complete = Draw(Commands, P);
-					else
-					{
-						RendererPrivate::FParallelCommandListSet Set(View, Commands, FRDGBuilder::GetRenderPassInfo(Commands));
-						Complete = MeshPass.DispatchDraw(&Set, Commands, 0, static_cast<uint32>(MeshPass.GetMeshDrawCommands().size()),
-							GetMeshDrawCommandOverrideArgs(P.InstanceCulling));
-					}
-					if (Feedback) Feedback->bDrawsComplete = Complete && !MeshPass.GetMeshDrawCommands().empty();
-				}, Raster);
-		}
-		else
-			Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters, Draw, Raster);
+		Parameters->RenderTargets[3].ClearValue = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
+		Parameters->RenderTargets.DepthStencil.ClearValue = FClearValueBinding(SceneDepthFar, 0u);
+		if (!RendererPrivate::AddMeshPass(Graph, RDG_EVENT_NAME(GBufferPassName), &MeshPass,
+			Inputs.View.ViewRect, Parameters)) return {};
 		return {.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 	}
 } // namespace Durin

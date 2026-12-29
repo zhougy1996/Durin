@@ -373,7 +373,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				auto Prepared = std::make_shared<FPreparedPostProcessMaterial>();
 				Prepared->ShaderMap = Programs[MaterialMode];
 				Prepared->Layout = &Layout;
-				Prepared->PipelineInitializer = Init;
+				const auto Screen = RendererPrivate::FScreenPassViewInfo::Prepare(Commands, Geometry);
 				Prepared->Vertex = Vertex;
 				Prepared->Fragment = Fragment;
 				RendererPrivate::FMaterialViewUniform Uniform;
@@ -386,11 +386,11 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 					.Type=Binding->Type,.Offset=Buffer.Offset,.Size=Buffer.Size});
 				Prepared->Resources.emplace_back(Buffer.Buffer);
 				View.ViewRect = {2,1,4,4};
-				EXPECT_FALSE(AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, {}));
-				auto A = AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, Prepared);
+				EXPECT_FALSE(AddPostProcessMaterialPass(Graph, Commands, Screen, View, Request, {}));
+				auto A = AddPostProcessMaterialPass(Graph, Commands, Screen, View, Request, Prepared);
 				ASSERT_TRUE(A) << A.error();
 				Request.OutputFormat = EPixelFormat::RGBA32_FLOAT;
-				auto B = AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Request, Prepared);
+				auto B = AddPostProcessMaterialPass(Graph, Commands, Screen, View, Request, Prepared);
 				ASSERT_TRUE(B) << B.error();
 				EXPECT_NE(A->Texture, B->Texture);
 				EXPECT_NE(A->Texture, ColorHandle);
@@ -450,11 +450,11 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 					NumericReference = {Scale, Scale, Scale};
 				}
 			}
-			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters&) {
+			Graph.AddPass("Material.SceneTextures", Parameters, ERDGPassFlags::Raster | ERDGPassFlags::NeverCull, [&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				std::vector<FRHIShaderParameterResource> Bindings;
-				ResolveMaterialSceneTextureViews(*SceneBindings, Bindings);
+				ResolveMaterialSceneTextureViews(*SceneBindings, P.Scene, Bindings);
 				const auto ViewBinding = std::ranges::find(Accepted, Storage::View, &FMaterialShaderBindingLayout::FEntry::Storage);
 				if (ViewBinding != Accepted.end())
 					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->Type,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});
@@ -469,7 +469,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 						.Type=Binding->Type, .Offset=Range.Offset, .Size=Range.Size});
 				}
 				Cmd.SetGraphicsPipelineState(*Pipeline); Cmd.SetViewport(0,0,0,4,4,1); Cmd.SetScissor(0,0,4,4); Cmd.SetShaderParameters(Fragment,Bindings); Cmd.BindVertexBuffer(0,Geometry.GetVertexBuffer_RenderThread(),0); Cmd.BindIndexBuffer(Geometry.GetIndexBuffer_RenderThread(),0); Cmd.DrawIndexed(3,0,0);
-			}); Graph.MarkPassRoot(Pass);
+			});
 			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);
 			Graph.Execute(Commands, &Allocator);
 			if (MaterialMode == 0 && !Clear)

@@ -30,11 +30,12 @@ namespace Durin
 	struct FMeshDrawCommandPassSet;
 	struct FMeshDrawCommandStateCache;
 	struct FSceneView;
+	struct FSceneViewRect;
+	class FRDGDispatchPassBuilder;
 }
 
 namespace Durin::RendererPrivate
 {
-	class FParallelCommandListSet;
 	struct FStaticMeshCommandBuildContext;
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
@@ -103,6 +104,9 @@ namespace Durin::RendererPrivate
 	// Append-only frame storage. Each consuming pass retains the allocation once.
 	// Appending must preserve pointers already stored in visible commands.
 	using FDynamicMeshDrawCommandStorage = std::deque<FMeshDrawCommand>;
+	struct FMeshDrawRanges;
+	enum class EMeshDrawStatus : uint8 { Pending, Empty, Complete, Incomplete };
+
 	// The submission keeps GPUScene ranges alive through recording of this pass.
 	struct FParallelMeshDrawCommandPass
 	{
@@ -128,24 +132,26 @@ namespace Durin::RendererPrivate
 			bool bMerge, uint32 InstanceCount) -> bool;
 		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
 			bool bMerge, uint32 InstanceCount, FInstanceCullingContext&& Culling) -> bool;
-		// Bind once into the graph-owned parameters used for recording.
-		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool;
 		void ReservePassInputs(size_t Count)
 		{
 			require(!SetupTask.IsValid() && !bFinalized);
 			VisibleMeshDrawCommands.reserve(VisibleMeshDrawCommands.size() + Count);
 		}
-		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { WaitForSetupTask(); return InstanceCullingContext.GetBasePassRange(Bucket); }
 		RENDERER_API auto AddCachedMeshDrawCommand(FVisibleMeshDrawCommand Draw,
 			std::optional<std::array<float, 3>> Bias = {}) -> void;
-		RENDERER_API auto Draw(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {},
-			FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
-		RENDERER_API auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
+		auto GetDrawStatus() const -> EMeshDrawStatus { return DrawStatus.load(std::memory_order_relaxed); }
+		void Dispatch(FRDGDispatchPassBuilder& Builder, const FInstanceCullingDrawParams& Params, FSceneViewRect Rect);
+		template<class F> void DispatchRanges(FRDGDispatchPassBuilder& Builder, const FMeshDrawRanges& Ranges, F Record);
+
+		// Bind once into the graph-owned parameters used for recording.
+		auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool;
+		auto Draw(FRHICommandList& Commands, uint32 StartIndex, uint32 NumMeshDrawCommands,
 			const FMeshDrawCommandOverrideArgs& OverrideArgs = {}, FMeshDrawCommandStateCache* Cache = nullptr) const -> bool;
-		// Explicit ranges index the final list. A null set selects serial recording.
-		RENDERER_API auto DispatchDraw(FParallelCommandListSet* ParallelCommandListSet, FRHICommandList& Commands,
-			uint32 StartIndex, uint32 NumMeshDrawCommands, const FMeshDrawCommandOverrideArgs& OverrideArgs = {}) const -> bool;
 	private:
+		bool RecordRange(FRHICommandList& Commands, const FMeshDrawCommandOverrideArgs& Args,
+			FSceneViewRect Rect, uint32 First, uint32 Num) const;
+		std::atomic<EMeshDrawStatus> DrawStatus{EMeshDrawStatus::Pending};
+		uint32 RecordingWidth = 1;
 		friend class FDynamicPassMeshDrawListContext;
 		FGraphicsMinimalPipelineStateSet MinimalPipelineStatePassSet;
 		Tasks::FTask SetupTask;

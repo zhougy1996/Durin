@@ -1,18 +1,16 @@
 #include "Renderers/SceneOcclusion.h"
-#include "Renderers/ComputePass.h"
+#include "RenderGraphUtils.h"
 
 #include "PrimitiveBounds.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDG.h"
 #include "GBufferGraphOutput.h"
-#include "Renderers/GBufferRendering.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Shader/GlobalShader.h"
 #include "DynamicRHI.h"
 #include "RHICapabilities.h"
-#include "PipelineStateCache.h"
 #include "RHICommandList.h"
 
 namespace Durin
@@ -29,7 +27,7 @@ namespace Durin
 		class FHZBReduceDepthCS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBReduceDepthCS, "SceneOcclusion.Reduce", ERDGPassType::Compute)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBReduceDepthCS, "SceneOcclusion.Reduce", ERDGAccessDomain::Compute)
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
 				RDG_SHADER_STORAGE_BUFFER(DepthTiles, ERDGUse::Write)
 			END_RDG_SHADER_PARAMETER_STRUCT()
@@ -39,7 +37,7 @@ namespace Durin
 		class FHZBTestBoundsCS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBTestBoundsCS, "SceneOcclusion.TestBounds", ERDGPassType::Compute)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBTestBoundsCS, "SceneOcclusion.TestBounds", ERDGAccessDomain::Compute)
 				RDG_SHADER_STORAGE_BUFFER(TestDepthTiles, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(TestBounds, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(Occluded, ERDGUse::Write)
@@ -167,7 +165,8 @@ namespace Durin
 				}
 				return;
 			}
-			if (Age == Frame.Intervening.size() || !Readback.IsInFlight() || !Frame.Key.SameCamera(Batch->Key)) return;
+			if (Age == Frame.Intervening.size() || Readback.GetState() != ERHIGPUReadbackState::Pending
+				|| !Readback.IsInFlight() || !Frame.Key.SameCamera(Batch->Key)) return;
 			Frame.Intervening[Age] = Batch;
 		}
 	}
@@ -250,7 +249,7 @@ namespace Durin
 	auto FHZBOcclusionTester::Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
 		-> std::shared_ptr<FOcclusionFeedback>
 	{
-		if (!Batch || !LastFrame) return {};
+		if (!LastFrame || std::ranges::any_of(Slots, [this](const auto& Slot) { return Slot && Slot->Sequence == Sequence; })) return {};
 		auto* Oldest = &Slots.front();
 		for (auto& Slot : Slots)
 		{
@@ -276,43 +275,32 @@ namespace Durin
 	}
 
 	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
-		const FGBufferGraphOutput& GBuffer, const FGBufferFeedback& GBufferFeedback,
-		std::shared_ptr<FHZBBoundsBatch> Batch) -> void
+		const FGBufferGraphOutput& GBuffer, std::shared_ptr<FHZBBoundsBatch> Batch) -> std::shared_ptr<FOcclusionFeedback>
 	{
-		if (!GBuffer.Textures || !GBuffer.Depth || !GBuffer.bHasDrawCommands) return;
-		auto Feedback = Prepare(CommandList, std::move(Batch));
-		if (!Feedback) return;
-		const auto X = TileCount(Feedback->Batch->Key.Width), Y = TileCount(Feedback->Batch->Key.Height);
+		if (!GBuffer.Textures || !GBuffer.Depth || !GBuffer.bHasDrawCommands || !Batch
+			|| Batch->Bounds.empty() || Batch->Bounds.size() > MaxCandidates) return {};
+		const auto X = TileCount(Batch->Key.Width), Y = TileCount(Batch->Key.Height);
 		const uint32 Bytes = X * Y * sizeof(float);
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
-		if (!Caps || Caps->MaxComputeWorkGroupCount[0] < X || Caps->MaxComputeWorkGroupCount[1] < Y || Caps->MaxStorageBufferRange < Bytes) return;
-		const auto Shader = GetGlobalShaderMap().GetShader<FHZBReduceDepthCS>();
-		auto* RHIShader = Shader.GetRHIShader(false);
-		if (!RHIShader) return;
-		FComputePipelineStateInitializer Init;
-		Init.ComputeShader = RHIShader;
-		auto& Pipeline = Feedback->ReducePipeline;
-		Pipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(Init, "SceneOcclusion");
-		if (!Pipeline || Pipeline->GetState() != ERHIPipelineState::Ready) return;
-		const auto TestShader = GetGlobalShaderMap().GetShader<FHZBTestBoundsCS>();
-		FComputePipelineStateInitializer TestInit;
-		TestInit.ComputeShader = TestShader.GetRHIShader(false);
-		if (!TestInit.ComputeShader) return;
-		auto& TestPipeline = Feedback->TestPipeline;
-		TestPipeline = PipelineStateCache::TryGetOrCreateComputePipelineState(TestInit, "SceneOcclusion.TestBounds");
-		if (!TestPipeline || TestPipeline->GetState() != ERHIPipelineState::Ready) return;
+		if (!Caps || Caps->MaxComputeWorkGroupCount[0] < X || Caps->MaxComputeWorkGroupCount[1] < Y || Caps->MaxStorageBufferRange < Bytes) return {};
+		const auto ReduceKernel = FComputeShaderUtils::TryPrepare(GetGlobalShaderMap().GetShader<FHZBReduceDepthCS>(), "SceneOcclusion");
+		if (!ReduceKernel) return {};
+		const auto TestKernel = FComputeShaderUtils::TryPrepare(GetGlobalShaderMap().GetShader<FHZBTestBoundsCS>(), "SceneOcclusion.TestBounds");
+		if (!TestKernel) return {};
 		static_assert(sizeof(FHZBProjectedBounds) == 6 * sizeof(uint32));
-		const uint32 Count = uint32(Feedback->Batch->Bounds.size());
+		const uint32 Count = uint32(Batch->Bounds.size());
 		const uint32 BoundsBytes = Count * sizeof(FHZBProjectedBounds);
 		const uint32 ResultBytes = Count * sizeof(uint32);
-		if (Count > Caps->MaxComputeWorkGroupCount[0] || BoundsBytes > Caps->MaxStorageBufferRange) return;
+		if (Count > Caps->MaxComputeWorkGroupCount[0] || BoundsBytes > Caps->MaxStorageBufferRange) return {};
+		auto Feedback = Prepare(CommandList, std::move(Batch));
+		if (!Feedback) return {};
 		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(float),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess)}, "Scene.Occlusion.DepthTiles");
 		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
 		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		Reduce->DepthTiles = Graph.CreateUAV(Buffer);
-		RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Scene.Occlusion.Reduce"), Reduce,
-			Shader, Pipeline, {X, Y, 1});
+		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Scene.Occlusion.Reduce"), *ReduceKernel,
+			Reduce, {X, Y, 1});
 		const auto Bounds = Graph.RegisterExternalBuffer(Feedback->Batch->BoundsBuffer, "Scene.Occlusion.Bounds",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto Results = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(ResultBytes, sizeof(uint32),
@@ -321,16 +309,16 @@ namespace Durin
 		Test->TestDepthTiles = Graph.CreateSRV(Buffer);
 		Test->TestBounds = Graph.CreateSRV(Bounds);
 		Test->Occluded = Graph.CreateUAV(Results);
-		RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Scene.Occlusion.TestBounds"), Test,
-			TestShader, TestPipeline, {Count, 1, 1});
-		using P = FRDGBufferReadbackParameters;
-		auto Copy = Graph.AllocParameters<P>();
-		Copy->Source = RDGCopySource(Results);
-		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
-			[Feedback, &GBufferFeedback, ResultBytes](FRHICommandListImmediate& Commands, const P& Params) {
-				if (GBufferFeedback.bDrawsComplete)
-					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback, 0, ResultBytes);
-			});
-		Graph.MarkPassRoot(Pass);
+		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Scene.Occlusion.TestBounds"), *TestKernel,
+			Test, {Count, 1, 1});
+		AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.Occlusion.Readback"), Feedback->Readback, Results, ResultBytes);
+		return Feedback;
+	}
+
+	void FHZBOcclusionTester::Publish(const std::shared_ptr<FOcclusionFeedback>& Submission)
+	{
+		// Invalidation may keep an in-flight slot alive. Only this view's current request can become valid.
+		if (Submission && LastFrame && Submission->Sequence == Sequence && std::ranges::contains(Slots, Submission))
+			Submission->bValid = true;
 	}
 }

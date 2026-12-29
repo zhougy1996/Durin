@@ -4,7 +4,7 @@ Summary: Define optional per-view ownership, previous-view metadata, discontinui
 
 Modules: Renderer, Engine
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Public Boundary and Ownership
 
@@ -128,8 +128,14 @@ Each view has three feedback slots. A slot supports up to 4096×4096 pixels and
 4096 tests (16 KiB of readback). Oversized outputs disable history. The
 first 4096 eligible candidates in packed order receive tests for the next
 submission. A full ring skips production and retains in-flight copies.
-Only complete, successful GBuffer draws can enqueue a copy. Missing,
-failed or incompatible history leaves each candidate visible. Reuse requires matching
+Each request starts invalid. Its copy may record before GBuffer recording
+finishes. After graph execution and successful GPUScene registration, the
+render thread publishes only the current request of a successful view with
+a complete GBuffer draw. Invalidation or a newer submission prevents late
+publication. Discarded copies occupy their slots while in flight.
+
+A later view can map only ready, valid feedback. Missing or invalid view
+sequences break the history chain. Reuse requires matching
 projection, viewport, scene, resource
 generation and the scene's occlusion revision. A view ignores previous results after more
 than eight seconds idle, a time reset, or a camera step exceeding 45 degrees on

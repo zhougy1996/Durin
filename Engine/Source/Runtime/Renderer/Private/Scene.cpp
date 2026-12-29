@@ -29,7 +29,6 @@
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
-#include "RDG/RDG.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -702,17 +701,16 @@ namespace Durin
 		PrimitiveUpdates.Reset();
 	}
 
-	auto FScene::UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> Tasks::FTask
+	auto FScene::UpdateAllPrimitiveSceneInfos(FRendererResources& Resources) -> Tasks::FTask
 	{
 		CheckRenderingThread();
-		require(Graph.GetState() == ERDGBuilderState::Building);
 		WaitForCacheMeshDrawCommandsTask();
 		Resources.SurfaceMaterials.UpdateDeferredMaterials(FRHICommandListImmediate::Get());
 		UpdateSceneUniformBuffers(FRHICommandListImmediate::Get());
 		ApplySceneUpdates();
 		const auto Config = Resources.GetPreparationConfig_RenderThread(GetFeatureLevel());
 		if (!Config.Version) return {};
-		return CacheMeshDrawCommands(Graph, UpdateStaticMeshes(), Config);
+		return CacheMeshDrawCommands(UpdateStaticMeshes(), Config);
 	}
 
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>

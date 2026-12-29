@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RendererAPI.h"
+#include "RDG/RDGDefinitions.h"
 #include "RHIGPUReadback.h"
 #include "SceneView.h"
 #include "Rendering/PrimitiveComponentId.h"
@@ -14,7 +15,6 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	struct FGBufferGraphOutput;
 	struct FPrimitiveFlagsCompact;
-	struct FGBufferFeedback;
 
 	struct FOcclusionViewKey
 	{
@@ -91,8 +91,7 @@ namespace Durin
 		uint64 Sequence = 0;
 		double RenderTime = 0;
 		FRHIGPUBufferReadback Readback;
-		std::shared_ptr<class FComputePipelineState> ReducePipeline, TestPipeline;
-		bool bValid = true;
+		bool bValid = false;
 	};
 
 	class FScene;
@@ -104,8 +103,9 @@ namespace Durin
 		RENDERER_API auto BeginView(const FSceneView& View, const FScene& Scene,
 			uint32 Width, uint32 Height,
 			uint64 Frame, double RealTimeSeconds) -> std::shared_ptr<const FHZBOcclusionFrame>;
-		auto Submit(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferGraphOutput& GBuffer,
-			const FGBufferFeedback& GBufferFeedback, std::shared_ptr<FHZBBoundsBatch> Batch) -> void;
+		RENDERER_API auto Submit(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+			const FGBufferGraphOutput& GBuffer, std::shared_ptr<FHZBBoundsBatch> Batch) -> std::shared_ptr<FOcclusionFeedback>;
+		RENDERER_API void Publish(const std::shared_ptr<FOcclusionFeedback>& Submission);
 	private:
 		auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
 			-> std::shared_ptr<FOcclusionFeedback>;

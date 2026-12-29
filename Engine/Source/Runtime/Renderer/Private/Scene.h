@@ -21,7 +21,6 @@ namespace Durin
 	namespace RendererPrivate { class FCachedPassMeshDrawListContextDeferred; }
 	struct FStaticMeshBatchList;
 	class FScene;
-	class FRDGBuilder;
 	class FGPUScene;
 	class FRendererModule;
 	struct FRendererResources;
@@ -100,7 +99,7 @@ namespace Durin
 		std::shared_ptr<FGPUScene> GPUScene;
 		// Publish queued primitive changes before any consumer reads the packed scene.
 		RENDERER_API auto UpdateAllPrimitiveSceneInfos() -> void;
-		auto UpdateAllPrimitiveSceneInfos(FRDGBuilder& Graph, FRendererResources& Resources) -> Tasks::FTask;
+		auto UpdateAllPrimitiveSceneInfos(FRendererResources& Resources) -> Tasks::FTask;
 		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const> Materials) -> void override;
 		// Missing overrides use defaults. An incompatible or unpublished override fails closed.
 		RENDERER_API auto GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
@@ -174,7 +173,7 @@ namespace Durin
 		auto ApplySceneUpdates() -> void;
 		auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		auto ResetCachedMeshDrawCommands() -> void;
-		auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
+		auto CacheMeshDrawCommands(std::span<FPrimitiveSceneInfo* const> Dirty,
 			const FSceneRenderPreparationConfig& Config) -> Tasks::FTask;
 		auto AddPrimitiveToScene(FPrimitiveSceneInfo& Info) -> void;
 		auto CheckPrimitiveArrays() const -> void;

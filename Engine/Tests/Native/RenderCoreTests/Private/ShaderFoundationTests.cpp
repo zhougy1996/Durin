@@ -425,7 +425,7 @@ namespace Durin
 		class FGraphComposedFixtureShader : public FShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGraphComposedFixtureShader, "GraphFixture", ERDGPassType::Compute)
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGraphComposedFixtureShader, "GraphFixture", ERDGAccessDomain::Compute)
 				RDG_SHADER_TEXTURE_SRV(SampledInput, "")
 				RDG_SHADER_TEXTURE_UAV(OutputImage, "", ERDGUse::Write, true)
 				RDG_SHADER_STORAGE_BUFFER(DataBuffer, ERDGUse::Read)

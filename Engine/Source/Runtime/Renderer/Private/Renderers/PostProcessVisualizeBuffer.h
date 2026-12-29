@@ -31,7 +31,7 @@ namespace Durin
 	void AddVisualizeBufferPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		FSceneViewRect OutputRect, const FVisualizeBufferContext& Context);
 
-	auto AddVisualizeGBufferPass(const FPostProcessFeatureInputs& Inputs, FPreparedPostProcess& Draw,
+	auto AddVisualizeGBufferPass(FPreparedPostProcess& Draw,
 		FVisualizeBufferContext& Context, FRDGTextureRef Production, FRDGTextureSRVRef& Bloom) -> FRDGTextureRef;
 
 	void AddVisualizeBufferMaterialPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,

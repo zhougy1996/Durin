@@ -45,8 +45,6 @@ namespace Durin
 	class FRDGPass final
 	{
 	public:
-		enum class EMode : uint8 { Immediate, Owned, Sentinel };
-
 		// One resolved access per tracked subresource. A uniform texture range
 		// shares a single state until distinct ranges require separate subresource states.
 		struct FSubresourceState
@@ -100,18 +98,14 @@ namespace Durin
 		};
 
 		FRDGPass();
-		FRDGPass(FRHIEventNameView Event, ERDGPassType Type, RDGPrivate::FRDGArrayAllocator Allocator,
-			FRDGParameterStruct Parameters, RDGPrivate::FPassRecorder Recorder);
+		FRDGPass(FRHIEventNameView Event, ERDGPassFlags Flags, RDGPrivate::FRDGArrayAllocator Allocator,
+			FRDGParameterStruct Parameters, const FRDGBufferTransfer* Transfer);
+		~FRDGPass() { if (Recorder.Destroy) Recorder.Destroy(Recorder.Callback); }
 		FRDGPass(const FRDGPass&) = delete;
 		auto operator=(const FRDGPass&) -> FRDGPass& = delete;
 
-		auto GetLogicalQueue() const -> ERDGQueueAssignment
-		{
-			return bAsyncComputeEligible ? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
-		}
-
-		auto RecordsOwnedList() const -> bool { return Mode == EMode::Owned; }
-		auto IsSentinel() const -> bool { return Mode == EMode::Sentinel; }
+		auto RecordsOwnedList() const -> bool { return Recorder.bOwnedList; }
+		auto IsSentinel() const -> bool { return !Parameters.has_value(); }
 
 		auto GetParameters() const -> const FRDGParameterStruct&
 		{
@@ -129,10 +123,9 @@ namespace Durin
 		}
 
 		const FRHIEventNameView Event;
-		const ERDGPassType Type;
-		const EMode Mode;
-		bool bAsyncComputeEligible = false;
-		std::optional<FRDGRasterPassOptions> Raster;
+		const ERDGAccessDomain Type;
+		const ERDGQueueAssignment RequestedQueue = ERDGQueueAssignment::Graphics;
+		const bool bManagedRaster = false;
 		bool bRenderPassOnlyWrites = true;
 		uint32 AccessCount = 0;
 
@@ -154,6 +147,7 @@ namespace Durin
 		uint32 CrossPipelineProducer = UINT32_MAX;
 		RDGPrivate::TRDGArray<uint32> CrossPipelineConsumers;
 		const FRDGBufferTransfer* BufferTransfer = nullptr;
+		FGPUTimingQueryRHIRef TimingQuery;
 		bool bRoot = false;
 
 

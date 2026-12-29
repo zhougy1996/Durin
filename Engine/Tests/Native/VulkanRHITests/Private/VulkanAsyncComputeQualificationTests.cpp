@@ -86,9 +86,8 @@ namespace Durin::VulkanRHI
 				const auto View = Graph.CreateSRV(Source, Whole);
 				auto Clear = Graph.AllocParameters<FRenderTargetBindingSlots>();
 				Clear->Output[0] = {Source, Whole, ERHIRenderTargetLoadAction::Clear};
-				FRDGRasterPassOptions Options;
-				Options.ColorClearValues[0] = FClearValueBinding(1.f, 0.f, 0.f, 1.f);
-				Graph.AddRasterPass("Produce", Clear, [](FRHICommandListImmediate&) {}, Options);
+				Clear->Output[0].ClearValue = FClearValueBinding(1.f, 0.f, 0.f, 1.f);
+				Graph.AddPass("Produce", Clear, ERDGPassFlags::Raster, [](FRHICommandListImmediate&) {});
 
 				const auto Sample = [](FRDGTextureSRVRef SRV) {
 					return FRHIShaderParameterResource{.Resource = SRV->GetRHI(), .SetIndex = 0,
@@ -97,7 +96,7 @@ namespace Durin::VulkanRHI
 				auto CS = Graph.AllocParameters<FSharedComputeParameters>();
 				CS->Input = View;
 				CS->Output = Graph.CreateUAV(Import(Storage, "Storage"), Whole);
-				const auto Dispatch = Graph.AddPass("Compute", ERDGPassType::Compute, CS,
+				const auto Dispatch = Graph.AddPass("Compute", CS, Variant.bAsync ? ERDGPassFlags::AsyncCompute : ERDGPassFlags::Compute,
 					[&](FRHICommandListImmediate& List, const FSharedComputeParameters& P) {
 						const FRHIBreadcrumbScope Scope(List, "AsyncRDG.Compute", Compute);
 						List.SetComputePipelineState(*Readers.Compute);
@@ -105,22 +104,17 @@ namespace Durin::VulkanRHI
 							.Resource = P.Output->GetRHI(), .SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}});
 						List.Dispatch(Size / 8, Size / 8, 1);
 					});
-				if (Variant.bAsync) Graph.SetPassAsyncComputeEligible(Dispatch);
 				auto PS = Graph.AllocParameters<FSharedRasterParameters>();
 				PS->Input = View;
 				PS->RenderTargets[0] = {Import(Color, "Color"), Whole, ERHIRenderTargetLoadAction::Clear};
-				const auto Draw = Graph.AddRasterPass("Raster", PS,
+				const auto Draw = Graph.AddPass("Raster", PS, ERDGPassFlags::Raster,
 					[&](FRHICommandListImmediate& List, const FSharedRasterParameters& P) {
-						const auto Info = FRDGBuilder::GetRenderPassInfo(List);
-						// The Vulkan query reset must be outside the native render pass.
-						const FRHIBreadcrumbScope Scope(List, "AsyncRDG.Raster", Raster);
-						List.BeginRenderPass(Info->Info, Info->Name);
 						List.SetGraphicsPipelineState(*Readers.Raster);
 						List.SetViewport(0, 0, 0, Size, Size, 1);
 						List.SetShaderParameters(Readers.FragmentShader, std::array{Sample(P.Input)});
 						List.Draw({.VertexCount = 3});
-						List.EndRenderPass();
-					}, {.bManualRenderPass = true});
+					});
+				Graph.SetPassTimingQuery(Draw, Raster);
 				if (Variant.bOrdered) Graph.AddPassDependency(Dispatch, Draw);
 
 				Commands.GetExecutor().SubmitBeginFrame();

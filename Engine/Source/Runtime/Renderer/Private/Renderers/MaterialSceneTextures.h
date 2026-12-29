@@ -58,15 +58,13 @@ namespace Durin
 	RENDERER_API auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph,
 		const FMaterialShaderBindingLayout& Layout, const FMaterialSceneTextureInputs& Inputs,
 		FMaterialSceneTexturePassParameters& OutParameters) -> bool;
-	RENDERER_API auto MaterialSceneTextureUV(FVector2f ViewportUV, FIntPoint TextureExtent,
-		FIntPoint ViewMin, FIntPoint ViewSize) -> FVector2f;
 	struct FMaterialSceneTextureBindings
 	{
 		struct FTextureBinding
 		{
 			uint32 SetIndex;
 			uint32 BindingIndex;
-			FRDGTextureSRVRef View;
+			size_t Offset;
 		};
 		std::vector<FTextureBinding> Textures;
 		std::array<FSamplerRHIRef, 2> Samplers;
@@ -77,5 +75,6 @@ namespace Durin
 		const FMaterialShaderBindingLayout& Layout, const FMaterialSceneTexturePassParameters& Scene)
 		-> std::expected<FMaterialSceneTextureBindings, std::string>;
 	RENDERER_API auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
+		const FMaterialSceneTexturePassParameters& Scene,
 		std::vector<FRHIShaderParameterResource>& Parameters) -> void;
 }

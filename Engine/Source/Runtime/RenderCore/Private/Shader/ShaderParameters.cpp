@@ -209,9 +209,9 @@ namespace Durin
 		const bool bGraphicsShader = ShaderFrequency == EShaderFrequency::Vertex
 			|| ShaderFrequency == EShaderFrequency::Fragment;
 		checkf((bComputeShader
-			&& Scope.GetPassType() == ERDGPassType::Compute)
+			&& Scope.GetAccessDomain() == ERDGAccessDomain::Compute)
 			|| (bGraphicsShader
-				&& Scope.GetPassType() == ERDGPassType::Graphics),
+				&& Scope.GetAccessDomain() == ERDGAccessDomain::Graphics),
 			"Render graph pass '{}' domain is incompatible with shader '{}' frequency",
 			Scope.GetPassName(), Shader.GetType()->GetName());
 		Scope.ValidateShaderParameters(ParameterData, GraphMetadata);

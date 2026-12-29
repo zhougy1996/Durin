@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PipelineStateCache.h"
+#include "RHIEventName.h"
 #include "RDG/RDGDefinitions.h"
 #include "Renderers/ScreenPassTypes.h"
 #include "Renderers/PostProcessMaterial.h"
@@ -13,7 +13,6 @@
 
 namespace Durin
 {
-	class FMaterialRenderBinding;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	class FScene;
@@ -21,17 +20,10 @@ namespace Durin
 	struct FSceneViewRect;
 	struct FViewInfo;
 	class FRDGBuilder;
-	struct FMaterialSceneTextureBindings;
-	struct FRDGTextureParameter;
 	class FPostProcessVertexShader;
 	class FCopySceneColorFragmentShader;
 	class FFXAAFragmentShader;
 	class FBloomFragmentShader;
-	struct FPreparedBloom
-	{
-		RendererPrivate::TPreparedFullscreenPass<FBloomFragmentShader> Pass;
-		FSamplerRHIRef Sampler;
-	};
 
 	class FMaterialShaderMap;
 	class FMaterialShaderBindingLayout;
@@ -41,8 +33,6 @@ namespace Durin
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		FShaderRHIRef Fragment;
 		FShaderRHIRef Vertex;
-		FVertexDeclarationRHIRef PipelineVertexDeclaration;
-		FGraphicsPipelineStateInitializer PipelineInitializer;
 		std::vector<FRHIShaderParameterResource> Bindings;
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 	};
@@ -52,13 +42,12 @@ namespace Durin
 	struct FPreparedPostProcess
 	{
 		bool bClearFamilyOutput = false;
-		TShaderMapRef<FPostProcessVertexShader> VertexShader;
-		TShaderMapRef<FCopySceneColorFragmentShader> CopyFragmentShader;
-		TShaderMapRef<FFXAAFragmentShader> FXAAFragmentShader;
-		FVertexDeclarationRHIRef VertexDeclaration;
-		FGraphicsPipelineStateInitializer PipelineInitializer;
+		std::variant<RendererPrivate::TGlobalScreenPass<FPostProcessVertexShader, FCopySceneColorFragmentShader>,
+			RendererPrivate::TGlobalScreenPass<FPostProcessVertexShader, FFXAAFragmentShader>> Display;
+		RendererPrivate::FScreenPassViewInfo Screen;
+		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Clear;
 		FSamplerRHIRef SceneColorSampler;
-		std::shared_ptr<const FPreparedBloom> Bloom;
+		TShaderMapRef<FBloomFragmentShader> Bloom;
 		FPostProcessMaterialChain Visualization;
 		FPostProcessMaterialChain BeforeBloom;
 		std::shared_ptr<const FPreparedPostProcessMaterial> ReplacingTonemapper;
@@ -76,9 +65,6 @@ namespace Durin
 
 	namespace PostProcess
 	{
-		RENDERER_API auto PrepareMaterial(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
-			FPostProcessResources& Resources, const FSceneView& View, const FScene* Scene, const FMaterialRenderBinding* Proxy)
-			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
 		inline constexpr uint64 SceneTargetBytesPerPixel = 12;
 		inline constexpr auto CalculateSceneTargetBytes(
 			uint32 Width,
@@ -96,21 +82,16 @@ namespace Durin
 		auto Prepare(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			FPostProcessResources& Resources,
 			const FViewInfo& View, const FScene* Scene,
-			EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
-		auto ConfigureDisplay(FPreparedPostProcess& Draw, bool FXAA, EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> bool;
-		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
+			EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
+		auto ConfigureDisplay(FPreparedPostProcess& Draw, bool FXAA) -> bool;
+		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const FPreparedPostProcess& Prepared, const FSceneView& View,
-			FRDGTextureRef SceneColor)
+			FScreenPassTexture SceneColor)
 			-> FRDGTextureSRVRef;
 		auto DescribeSceneTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 2>;
-		auto Draw(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
-			FRDGTextureSRVRef SceneColor,
-			const FPreparedPostProcess& Draw, const FSceneViewRect& OutputRect,
-			const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
-		auto DrawMaterial(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
-			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View,
-			const FMaterialSceneTextureBindings& SceneBindings,
-			EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> void;
+		auto AddDisplayPass(FRDGBuilder& Graph, FRHIEventNameView Name, FRHICommandListImmediate& Commands,
+			const FPreparedPostProcess& Draw, const FScreenPassRenderTarget& Output, FRDGTextureRef SceneColor,
+			FSceneViewRect BloomRect, FRDGTextureSRVRef Bloom) -> FRDGPassHandle;
 	} // namespace PostProcess
 } // namespace Durin

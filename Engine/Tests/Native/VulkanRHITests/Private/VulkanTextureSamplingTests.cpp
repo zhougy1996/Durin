@@ -1391,8 +1391,8 @@ namespace Durin
 						const auto Use = Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite;
 						Params->Buffer = {GraphBuffer, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
 						Params->Texture = ImageUAV;
-						const auto Pass = Graph.AddPass("Dispatch" + std::to_string(Index),
-							ERDGPassType::Compute, Params, [Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
+						Graph.AddPass("Dispatch" + std::to_string(Index), Params, ERDGPassFlags::AsyncCompute,
+							[Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
 								const auto& P) {
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const std::array<uint32, 4> Increment{Index == 0 ? 0u : 1u};
@@ -1410,7 +1410,6 @@ namespace Durin
 								List.SetShaderParameters(Index == 0 ? Shader : SecondShader, Parameters);
 								List.Dispatch(4, 1, 1);
 							});
-						Graph.SetPassAsyncComputeEligible(Pass);
 					};
 					AddDispatch(0, Graph.AllocParameters<FInteropInitializeParameters>());
 					for (uint32 Index = 1; Index < 3; ++Index)
@@ -2029,14 +2028,14 @@ namespace Durin
 				else
 					First->Image = {Graph.RegisterExternalTexture(StorageTarget0, "Seed", ERHIAccess::GraphicsShaderRead,
 						ERHIAccess::GraphicsShaderRead), Whole, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-				Graph.AddRasterPass("FirstDraw", First, [&](FRHICommandListImmediate&) {
+				Graph.AddPass("FirstDraw", First, ERDGPassFlags::Raster, [&](FRHICommandListImmediate&) {
 					if (bWriteInput) RecordDraw(FirstStore, StorageFragment, WriteView, ERHIBindingType::StorageImage, 0);
 					else RecordDraw(FirstSample, SampleFragment, SeedView, ERHIBindingType::Texture, 0);
 				});
 				auto Second = Graph.AllocParameters<FRasterSamplingParameters>();
 				Second->RenderTargets[0] = {Color, Whole, ERHIRenderTargetLoadAction::Load};
 				Second->Image = {Sampled, Whole, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-				Graph.AddRasterPass("SecondDraw", Second, [&](FRHICommandListImmediate&) {
+				Graph.AddPass("SecondDraw", Second, ERDGPassFlags::Raster, [&](FRHICommandListImmediate&) {
 					RecordDraw(SecondSample, SampleFragment, ReadView, ERHIBindingType::Texture, 2);
 				});
 				Graph.Execute(Commands);
@@ -2076,7 +2075,7 @@ namespace Durin
 					P->RenderTargets[0] = {Color, Whole, bStore ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 					P->Words = {Words, bStore ? ERDGUse::ReadWrite : ERDGUse::Read,
 						bStore ? ERHIAccess::GraphicsShaderReadWrite : ERHIAccess::GraphicsShaderRead};
-					Graph.AddRasterPass(bStore ? "Store" : "Read", P, [&, bStore, Left, Offset, Size](FRHICommandListImmediate& List, const FRasterBufferParameters& Params) {
+					Graph.AddPass(bStore ? "Store" : "Read", P, ERDGPassFlags::Raster, [&, bStore, Left, Offset, Size](FRHICommandListImmediate& List, const FRasterBufferParameters& Params) {
 						List.SetGraphicsPipelineState(*(bStore ? StorePSO : ReadPSO));
 						List.SetViewport(Left, 0, 0, 4, 4, 1);
 						List.SetScissor(Left, 0, 4 - Left, 4);

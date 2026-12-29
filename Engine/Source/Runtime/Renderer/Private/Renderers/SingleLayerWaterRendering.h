@@ -7,7 +7,7 @@
 
 namespace Durin
 {
-	class FFullscreenGeometryResources;
+	namespace RendererPrivate { struct FScreenPassViewInfo; }
 
 	struct FSingleLayerWaterPassInputs
 	{
@@ -23,5 +23,5 @@ namespace Durin
 	};
 
 	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& Geometry, const FSingleLayerWaterPassInputs& Inputs) -> bool;
+		const RendererPrivate::FScreenPassViewInfo& Screen, const FSingleLayerWaterPassInputs& Inputs) -> bool;
 }

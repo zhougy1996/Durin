@@ -285,22 +285,19 @@ namespace Durin::VulkanRHI
 			const auto B = Graph.RegisterExternalBuffer(Buffer, "Buffer", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
 			const auto T = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
 			const FByteBuffer Expected(256, std::byte{123});
-			const auto Producer = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Copy,
-				RDGTest::FBuffer{{B, ERDGUse::Write, ERHIAccess::TransferWrite}},
+			const auto Producer = RDGTest::AddPass(Graph, "Producer",
+				RDGTest::FBuffer{{B, ERDGUse::Write, ERHIAccess::TransferWrite}}, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull,
 				[&](FRHICommandListImmediate& C) { C.WriteBuffer(Buffer, 256, Expected); });
-			Graph.MarkPassRoot(Producer);
 			for (uint32 I = 0; I < 7; ++I)
 			{
-				const auto Independent = RDGTest::AddPass(Graph, std::format("Independent{}", I), ERDGPassType::Graphics, RDGTest::FEmpty{});
-				Graph.MarkPassRoot(Independent);
+				const auto Independent = RDGTest::AddPass(Graph, std::format("Independent{}", I), RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 			}
-			const auto Consumer = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Copy,
+			const auto Consumer = RDGTest::AddPass(Graph, "Consumer",
 				RDGTest::FBufferTexture{
 					{B, ERDGUse::Read, ERHIAccess::TransferRead},
-					{T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite}},
+					{T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite}}, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull,
 				[&](FRHICommandListImmediate& C) { C.CopyBufferToTexture(Buffer, Output,
 					std::array{FRHIBufferTextureCopyRegion{.BufferOffset = 256, .TextureExtent = {8, 8, 1}}}); });
-			Graph.MarkPassRoot(Consumer);
 			Graph.Execute(Commands);
 
 			FByteBuffer Actual;
@@ -351,13 +348,12 @@ namespace Durin::VulkanRHI
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy)}, std::format("Color{}", Index));
 					auto P = Graph.AllocParameters<FRenderTargetBindingSlots>();
 					P->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-					FRDGRasterPassOptions Options;
-					Options.ColorClearValues[0] = FClearValueBinding(Reuse % 2 ? 0.0f : 1.0f, Reuse % 2 ? 1.0f : 0.0f, Index / 2.0f, 1.0f);
+					P->Output[0].ClearValue = FClearValueBinding(Reuse % 2 ? 0.0f : 1.0f, Reuse % 2 ? 1.0f : 0.0f, Index / 2.0f, 1.0f);
 					if (Reuse < 2)
-						Graph.MarkPassRoot(Graph.AddRasterPass(std::format("Clear{}", Index), P,
-							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options));
+						Graph.AddPass(std::format("Clear{}", Index), P, ERDGPassFlags::Raster | ERDGPassFlags::NeverCull,
+							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {});
 					else
-						Graph.MarkPassRoot(Graph.AddRasterPass(std::format("Clear{}", Index), P, [](FRHICommandList&) {}, Options));
+						Graph.AddPass(std::format("Clear{}", Index), P, ERDGPassFlags::Raster | ERDGPassFlags::NeverCull, [](FRHICommandList&) {});
 					if (Index == 2)
 						AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
 							[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });

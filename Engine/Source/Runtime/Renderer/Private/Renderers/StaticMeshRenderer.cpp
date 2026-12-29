@@ -11,9 +11,8 @@
 #include "GPUScene.h"
 #include "SceneInfo.h"
 #include "Scene.h"
-#include "RDG/RDG.h"
+#include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
-#include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
 #include "Renderers/MeshPassProcessor.h"
 
@@ -25,8 +24,6 @@
 #include "Renderers/MeshPassTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/MeshDrawCommandSubmission.h"
-#include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -43,14 +40,6 @@ namespace Durin
 		return Blend == EMaterialBlendMode::Masked ? EMeshBasePass::Masked : EMeshBasePass::Opaque;
 	}
 
-	auto FStaticMeshRenderer::RecordShadow(FRHICommandList& CommandList,
-		const FMeshDrawCommandPassSet& ResolvedView, const FInstanceCullingDrawParams& PassParameters) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RecordShadow");
-		check(CommandList.IsInsideRenderPass());
-		const auto& Pass = ResolvedView.Get(EMeshPipelinePass::ShadowDepth);
-		Pass.Draw(CommandList, GetMeshDrawCommandOverrideArgs(PassParameters));
-	}
 	namespace RendererPrivate
 	{
 		struct FStaticMeshCommandBuildContext
@@ -220,15 +209,15 @@ namespace Durin
 		}
 	}
 
-	auto FScene::CacheMeshDrawCommands(FRDGBuilder& Graph,
-		std::span<FPrimitiveSceneInfo* const> Dirty, const FSceneRenderPreparationConfig& Config) -> Tasks::FTask
+	auto FScene::CacheMeshDrawCommands(std::span<FPrimitiveSceneInfo* const> Dirty,
+		const FSceneRenderPreparationConfig& Config) -> Tasks::FTask
 	{
 		CheckRenderingThread();
 		if (Dirty.empty()) return {};
 		using FDeferred = FCachedPassMeshDrawListContextDeferred;
 		auto Ranges = FDeferred::Capture(Dirty);
 		if (Ranges.empty()) return {};
-		CacheMeshDrawCommandsTask = Graph.AddSetupTask([this, Config, Ranges = std::move(Ranges)]() mutable {
+		auto Build = [this, Config, Ranges = std::move(Ranges)]() mutable {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CacheStaticMeshDrawCommands");
 			Tasks::ParallelFor("Renderer.BuildStaticMeshCommands", Ranges.size(),
 				[this, &Config, &Ranges](uint64 Index) { Ranges[Index].Build(*this, Config); });
@@ -237,7 +226,10 @@ namespace Durin
 				for (auto& Range : Ranges) Range.DeferredFinalizeMeshDrawCommands();
 				Ranges.clear();
 			}
-		});
+		};
+		if (IsTaskSchedulerRunning())
+			CacheMeshDrawCommandsTask = Tasks::Launch("Renderer.CacheMeshDrawCommands", std::move(Build));
+		else Build();
 		return CacheMeshDrawCommandsTask;
 	}
 
@@ -422,25 +414,5 @@ namespace Durin
 			Pass.DispatchPassSetup(NumElements[Slot], std::move(Generate));
 		}
 		return true;
-	}
-
-	auto FStaticMeshRenderer::ExecutePass_RenderThread(FRHICommandListImmediate& CommandList,
-		const FMeshDrawCommandPassSet& ResolvedView, EMeshPipelinePass PassType, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters) -> bool
-	{
-		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass());
-		const auto& Pass = ResolvedView.Get(PassType);
-		const auto Range = Pass.GetBasePassRange(Bucket);
-		if (!Range.NumCommands) return true;
-		FParallelCommandListSet ParallelCommandLists(View, CommandList);
-		if (PassType == EMeshPipelinePass::HybridSky)
-		{
-			// Only fill pixels at clear depth, regardless of the authored mesh's distance.
-			const float FarDepth = SceneDepthFar;
-			ParallelCommandLists.MinDepth = ParallelCommandLists.MaxDepth = FarDepth;
-			CommandList.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), FarDepth,
-				float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), FarDepth);
-		}
-		return Pass.DispatchDraw(Bucket == EMeshBasePass::Translucent ? nullptr : &ParallelCommandLists,
-			CommandList, Range.FirstCommand, Range.NumCommands, PassParameters ? GetMeshDrawCommandOverrideArgs(*PassParameters) : FMeshDrawCommandOverrideArgs{});
 	}
 } // namespace Durin

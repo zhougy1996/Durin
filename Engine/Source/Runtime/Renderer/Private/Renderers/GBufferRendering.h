@@ -20,10 +20,6 @@ namespace Durin
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
-	struct FGBufferFeedback
-	{
-		bool bDrawsComplete = false;
-	};
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FGBufferTextures;
 
@@ -36,7 +32,6 @@ namespace Durin
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		bool bLoadColors = false;
-		FGBufferFeedback* Feedback = nullptr;
 	};
 
 	inline constexpr std::string_view GBufferPassName = "Scene.GBuffer";

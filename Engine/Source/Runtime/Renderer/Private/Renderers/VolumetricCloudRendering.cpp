@@ -81,8 +81,12 @@ namespace Durin
 			 .Width = Pass.Extent.Width, .Height = Pass.Extent.Height,
 			 .OutputWidth = Width, .OutputHeight = Height}, true, bAllowCompute, nullptr);
 		Pass.bCompositeReady = Renderer.EnsureCompositeResources_RenderThread(Commands);
-		if (!Policy.IsFullResolution())
-			Pass.bTemporalReady = Renderer.EnsureTemporalResources_RenderThread(Commands);
+		Pass.PolicyKey = FVolumetricCloudSpatialRenderer::CalculatePolicyKey(Quality);
+		Pass.HistoryWeight = Policy.HistoryWeight;
+		if (Policy.IsFullResolution() || Policy.HistoryWeight <= 0.f)
+			Pass.Reconstruction = ECloudReconstruction::SpatialOnly;
+		else if (Renderer.EnsureTemporalResources_RenderThread(Commands))
+			Pass.Reconstruction = ECloudReconstruction::Temporal;
 	}
 
 	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput

@@ -69,7 +69,7 @@ namespace Durin
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
 		// A resolve is an independent stored write even when the multisample source is discarded.
 		FRDGTextureParameter Resolve{};
-		auto operator==(const FRDGColorAttachmentBinding&) const -> bool = default;
+		FClearValueBinding ClearValue{};
 	};
 
 	struct FRDGDepthStencilAttachmentBinding final
@@ -81,7 +81,7 @@ namespace Durin
 		ERHIAccess Access = ERHIAccess::DepthStencilReadWrite;
 		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
 		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
-		auto operator==(const FRDGDepthStencilAttachmentBinding&) const -> bool = default;
+		FClearValueBinding ClearValue{1.0f, 0u};
 	};
 
 	struct FRDGAttachmentPolicy final
@@ -349,14 +349,14 @@ namespace Durin
 	}
 
 	// Common resource roles specify access and constrain the accepted wrapper.
-	template<typename ParameterStruct, typename MemberType, ERDGPassType Domain = ERDGPassType::Graphics>
+	template<typename ParameterStruct, typename MemberType, ERDGAccessDomain Domain = ERDGAccessDomain::Graphics>
 	constexpr auto MakeRDGTextureReadMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
-		static_assert(Domain == ERDGPassType::Graphics || Domain == ERDGPassType::Compute);
+		static_assert(Domain == ERDGAccessDomain::Graphics || Domain == ERDGAccessDomain::Compute);
 		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGTextureParameter>);
 		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read,
-			Domain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead : ERHIAccess::ComputeShaderRead);
+			Domain == ERDGAccessDomain::Graphics ? ERHIAccess::GraphicsShaderRead : ERHIAccess::ComputeShaderRead);
 	}
 
 	template<typename ParameterStruct, typename MemberType>

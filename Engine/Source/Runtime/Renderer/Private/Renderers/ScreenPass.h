@@ -9,7 +9,6 @@
 #include "RHI.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/ScreenPassTypes.h"
-#include "Resources/FullscreenGeometryResources.h"
 #include "RHICommandList.h"
 #include "SceneView.h"
 
@@ -29,58 +28,54 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	inline auto CreateScreenPassPipeline(
-		FRHIShader* VertexShader,
-		FRHIShader* FragmentShader,
-		const FVertexDeclarationRHIRef& VertexDeclaration,
-		const FRHIRenderTargetLayout& RenderTargetLayout)
-		-> FGraphicsPipelineStateInitializer
+	// The active raster pass owns all attachment state, including resolves and depth access.
+	inline void DrawScreenPass(FRHICommandList& Commands, const FScreenPassViewInfo& View,
+		const FSceneViewRect& OutputRect, const auto& State, auto&& SetParameters)
 	{
-		FGraphicsPipelineStateInitializer Initializer;
-		Initializer.RenderTargetLayout = RenderTargetLayout;
-		Initializer.BoundShaders.VertexShader = VertexShader;
-		Initializer.BoundShaders.FragmentShader = FragmentShader;
-		Initializer.VertexDeclaration = VertexDeclaration;
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
-		return Initializer;
-	}
-
-	// Record inside the caller's raster pass.
-	inline void DrawScreenPass(FRHICommandList& Commands, FRHIBuffer* Vertices, FRHIBuffer* Indices,
-		const FSceneViewRect& OutputRect, const FGraphicsPipelineStateInitializer& Pipeline,
-		auto&& SetParameters, FName PipelineName = {})
-	{
-		SetGraphicsPipelineState(Commands, Pipeline, PipelineName);
+		auto Pipeline = State.GetInitializer(View);
+		Commands.ApplyCachedRenderTargets(Pipeline);
+		SetGraphicsPipelineState(Commands, Pipeline);
 		SetViewportAndScissor(Commands, OutputRect);
-		Commands.BindVertexBuffer(0, Vertices, 0);
-		Commands.BindIndexBuffer(Indices, 0);
+		Commands.BindVertexBuffer(0, View.Vertices, 0);
+		Commands.BindIndexBuffer(View.Indices, 0);
 		SetParameters();
 		Commands.DrawIndexed(3, 0, 0);
 	}
 
-	inline void DrawScreenPass(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
-		const FSceneViewRect& OutputRect, const FGraphicsPipelineStateInitializer& Pipeline,
-		auto&& SetParameters, FName PipelineName = {})
+	template<typename VS, typename PS, CRDGParameters Parameters, typename Bind = std::nullptr_t>
+	auto AddDrawScreenPass(FRDGBuilder& Graph, FRHIEventNameView Name, const FScreenPassViewInfo& View,
+		FScreenPassTextureViewport Output,
+		const FScreenPassPipelineState<VS, PS>& State, Parameters* P, Bind SetParameters = {}) -> FRDGPassHandle
 	{
-		DrawScreenPass(Commands, Geometry.GetVertexBuffer_RenderThread(), Geometry.GetIndexBuffer_RenderThread(),
-			OutputRect, Pipeline, SetParameters, PipelineName);
+		require(bool(View));
+		require(Output.IsValid());
+		if constexpr (std::same_as<Bind, std::nullptr_t>)
+			ClearUnusedGraphResources(State.PixelShader, P);
+		return Graph.AddPass(Name, P, ERDGPassFlags::Raster,
+			[View, Rect = Output.Rect, State, SetParameters = std::move(SetParameters)]
+			(FRHICommandList& Commands, const Parameters& Params) mutable {
+				DrawScreenPass(Commands, View, Rect, State, [&] {
+					if constexpr (std::same_as<Bind, std::nullptr_t>)
+						SetShaderParameters(Commands, State.PixelShader, Params);
+					else SetParameters(Commands, Params);
+				});
+			});
 	}
 
-	template<typename PixelShaderType, typename VertexShaderType>
-		requires CRDGParameters<typename PixelShaderType::FParameters>
-	auto AddFullscreenPass(FRDGBuilder& Graph, FRHIEventNameView Name,
-		typename PixelShaderType::FParameters* Parameters,
-		const FFullscreenGeometryResources& Geometry,
-		const TPreparedFullscreenPass<PixelShaderType, VertexShaderType>& Draw,
-		const FSceneViewRect& OutputRect, const FRDGRasterPassOptions& Options = {})
-		-> FRDGPassHandle
+	template<typename VS, typename PS>
+	auto AddDrawScreenPass(FRDGBuilder& Graph, FRHIEventNameView Name, const FScreenPassViewInfo& View,
+		FScreenPassTextureViewport Output,
+		const TShaderMapRef<VS>& Vertex, const TShaderMapRef<PS>& Pixel, typename PS::FParameters* P) -> FRDGPassHandle
 	{
-		ClearUnusedGraphResources(Draw.FragmentShader, Parameters);
-		return Graph.AddRasterPass(Name, Parameters,
-			[Vertices = Geometry.GetVertexBuffer_RenderThread(), Indices = Geometry.GetIndexBuffer_RenderThread(),
-			 Draw, OutputRect](FRHICommandList& Commands, const typename PixelShaderType::FParameters& P) {
-				DrawScreenPass(Commands, Vertices, Indices, OutputRect, Draw.Pipeline,
-					[&] { SetShaderParameters(Commands, Draw.FragmentShader, P); });
-			}, Options);
+		return AddDrawScreenPass(Graph, Name, View, Output, FScreenPassPipelineState{Vertex, Pixel}, P);
+	}
+
+	template<typename PS>
+	auto AddDrawScreenPass(FRDGBuilder& Graph, FRHIEventNameView Name, const FScreenPassViewInfo& View,
+		FScreenPassTextureViewport Output,
+		const TShaderMapRef<PS>& Pixel, typename PS::FParameters* P) -> FRDGPassHandle
+	{
+		return AddDrawScreenPass(Graph, Name, View, Output,
+			GetGlobalShaderMap().GetShader<FPostProcessVertexShader>(), Pixel, P);
 	}
 }

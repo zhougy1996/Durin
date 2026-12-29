@@ -39,15 +39,18 @@ namespace Durin::Tests
 		FSceneViewInitOptions View;
 		FTextureRHIRef Target;
 
-		auto Draw(FRHICommandListImmediate& Commands) const -> ERenderViewResult
+		auto Draw(FRHICommandListImmediate& Commands, EContactShadowExecutionRoute* Route = nullptr) const -> ERenderViewResult
 		{
 			FSceneQualificationFrame Frame(Commands);
 			Renderer.BeginFrame_RenderThread(Commands);
 			FSceneViewFamily Family(Scene, View);
-			return Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
+			Family.bCollectPrimaryViewStatistics = Route != nullptr;
+			const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+			if (Route && Result.PrimaryViewStatistics) *Route = Result.PrimaryViewStatistics->Shadow.ContactRoute;
+			return Result.Result;
 		}
 
-		void Capture(FByteBuffer& Pixels) const
+		void Capture(FByteBuffer& Pixels, EContactShadowExecutionRoute* Route = nullptr) const
 		{
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 			do
@@ -57,7 +60,7 @@ namespace Durin::Tests
 				World.Tick({.DeltaSeconds = 0.f});
 				ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
 				EnqueueRenderCommand("CaptureBoxScene", [&](FRHICommandListImmediate& Commands) {
-					Result = Draw(Commands);
+					Result = Draw(Commands, Route);
 					if (Result == ERenderViewResult::Success)
 						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 				});

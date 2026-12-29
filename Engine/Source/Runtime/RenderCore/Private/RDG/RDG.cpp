@@ -47,6 +47,7 @@ namespace Durin::RDGPrivate
 		Desc.NumMips = Texture.GetNumMips();
 		Desc.NumSamples = Texture.GetNumSamples();
 		Desc.Flags = Texture.GetFlags();
+		Desc.ClearValue = Texture.GetClearValue();
 		return Desc;
 	}
 
@@ -152,14 +153,25 @@ namespace Durin
 		auto* Parameters = Graph.AllocParameters<FBufferCopyParameters>();
 		Parameters->Source = RDGCopySource(Source);
 		Parameters->Destination = RDGCopyDestination(Destination);
-		return Graph.AddPassInternal(Name, ERDGPassType::Copy, Parameters,
-			[Transfer](FRHICommandList& Commands, const FBufferCopyParameters& P) {
-				const std::array Regions{FRHIBufferCopyRegion{Transfer->SourceOffset, Transfer->DestinationOffset, Transfer->NumBytes}};
+		return Graph.AddPassInternal<true>(Name, Parameters, ERDGPassFlags::Copy,
+			[](FRHICommandList& Commands, const FBufferCopyParameters& P, const FRDGBufferTransfer& Data) {
+				const std::array Regions{FRHIBufferCopyRegion{Data.SourceOffset, Data.DestinationOffset, Data.NumBytes}};
 				Commands.CopyBuffer(P.Source.Buffer->GetRHI(), P.Destination.Buffer->GetRHI(), Regions);
-			}, nullptr, Transfer);
+			}, Transfer);
 	}
 
-	auto EnqueueRDGBufferReadback(FRHICommandListImmediate& Commands,
+	auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRHIEventNameView Name, FRHIGPUBufferReadback& Readback,
+		FRDGBufferRef Source, uint32 NumBytes, uint32 Offset) -> FRDGPassHandle
+	{
+		auto* Parameters = Graph.AllocParameters<FRDGBufferReadbackParameters>();
+		Parameters->Source = RDGCopySource(Source);
+		return Graph.AddPass(Name, Parameters, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull,
+			[&Readback, Offset, NumBytes](FRHICommandList& Commands, const FRDGBufferReadbackParameters& P) {
+				EnqueueRDGBufferReadback(Commands, P.Source, Readback, Offset, NumBytes);
+			});
+	}
+
+	auto EnqueueRDGBufferReadback(FRHICommandList& Commands,
 		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request, uint32 Offset, uint32 NumBytes) -> void
 	{
 		require(Source.Buffer && Source.Use == ERDGUse::Read && Source.Access == ERHIAccess::TransferRead);
@@ -179,13 +191,10 @@ namespace Durin
 	auto FRDGBuilder::GetBlackboard() -> FRDGBlackboard& { return State->Blackboard; }
 
 	auto FRDGBuilder::AddSetupTask(TMoveOnlyFunction<void()> Task, Tasks::FPipe* Pipe,
-		std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority, bool bCondition,
-		ERDGSetupTaskWaitPoint WaitPoint) -> Tasks::FTask
+		std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority, bool bCondition) -> Tasks::FTask
 	{
 		RequireBuilding();
 		require(Task);
-		require(WaitPoint == ERDGSetupTaskWaitPoint::Compile || WaitPoint == ERDGSetupTaskWaitPoint::Resources
-			|| WaitPoint == ERDGSetupTaskWaitPoint::Execute);
 		auto Run = [Body = std::move(Task)]() mutable {
 			TGuardValue<bool> Guard(RDGPrivate::GInSetupTask, true);
 			Body();
@@ -198,25 +207,18 @@ namespace Durin
 		}
 
 		// Allocate the graph's reference before launch. The task can finish before Launch returns.
-		auto& Pending = WaitPoint == ERDGSetupTaskWaitPoint::Compile ? State->CompileSetupTasks
-			: WaitPoint == ERDGSetupTaskWaitPoint::Resources ? State->ResourceSetupTasks : State->ExecuteSetupTasks;
-		auto& Handle = Pending.emplace_back();
+		auto& Handle = State->SetupTasks.emplace_back();
 		Handle = Pipe ? Pipe->Launch("RDG.SetupTask", std::move(Run), Prerequisites, Priority)
 			: Tasks::Launch("RDG.SetupTask", std::move(Run), Prerequisites, Priority);
 		return Handle;
 	}
 
-	auto FRDGBuilder::WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void
+	auto FRDGBuilder::WaitForSetupTasks() -> void
 	{
-		auto Drain = [](std::vector<Tasks::FTask>& Pending) {
-			if (Pending.empty()) return;
-			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForSetupTasks");
-			require(Tasks::Wait(Pending));
-			Pending.clear();
-		};
-		Drain(State->CompileSetupTasks);
-		if (WaitPoint != ERDGSetupTaskWaitPoint::Compile) Drain(State->ResourceSetupTasks);
-		if (WaitPoint == ERDGSetupTaskWaitPoint::Execute) Drain(State->ExecuteSetupTasks);
+		if (State->SetupTasks.empty()) return;
+		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForSetupTasks");
+		require(Tasks::Wait(State->SetupTasks));
+		State->SetupTasks.clear();
 	}
 
 	auto FRDGBuilder::AllocObjectStorage(size_t Size, size_t Alignment) -> void*
@@ -245,6 +247,12 @@ namespace Durin
 	auto FRDGBuilder::EndStorageConstruction() -> void
 	{
 		--State->PendingConstructions;
+	}
+
+	bool FRDGBuilder::IsPassCulled(FRDGPassHandle Pass) const
+	{
+		require(GetState() == ERDGBuilderState::Recorded && Pass.Owner == State->Owner && Pass.Index < State->Compiled->Retained.size());
+		return !State->Compiled->Retained[Pass.Index];
 	}
 
 	auto FRDGBuilder::GetState() const -> ERDGBuilderState
@@ -499,36 +507,37 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::QueueTextureUpload(FRDGTextureRef Texture, uint32 Mip,
-		uint32 Layer, const FUpdateTextureRegion2D& Region, uint32 SourcePitch, FByteView Source) -> FRDGPassHandle
+		uint32 Layer, const FUpdateTextureRegion2D& Region, uint32 SourcePitch, FByteView Source, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
 		RequireBuilding();
 		const auto& Desc = GetTextureUploadDesc(Texture);
 		auto Data = FRHITextureUploadData::Pack2D(Desc, Mip, Layer, Region, SourcePitch, Source);
 		requiref(Data,
 			"texture range invalid");
-		return QueueTextureUploadData(Texture, std::move(*Data));
+		return QueueTextureUploadData(Texture, std::move(*Data), Flags);
 	}
 
 	auto FRDGBuilder::QueueTextureUpload(FRDGTextureRef Texture, uint32 Mip,
-		const FUpdateTextureRegion3D& Region, uint32 RowPitch, uint32 DepthPitch, FByteView Source) -> FRDGPassHandle
+		const FUpdateTextureRegion3D& Region, uint32 RowPitch, uint32 DepthPitch, FByteView Source, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
 		RequireBuilding();
 		const auto& Desc = GetTextureUploadDesc(Texture);
 		auto Data = FRHITextureUploadData::Pack3D(Desc, Mip, Region, RowPitch, DepthPitch, Source);
 		requiref(Data,
 			"texture range invalid");
-		return QueueTextureUploadData(Texture, std::move(*Data));
+		return QueueTextureUploadData(Texture, std::move(*Data), Flags);
 	}
 
 	auto FRDGBuilder::QueueTextureUploadData(FRDGTextureRef Texture,
-		std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle
+		std::shared_ptr<const FRHITextureUploadData> Data, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
+		require(EnumHasAnyFlags(Flags, ERDGPassFlags::Copy));
 		const bool bFull = Data->IsFullOverwrite();
 		auto Parameters = AllocParameters<FTextureUploadParameters>();
 		Parameters->Texture = {Texture, {ERHITextureAspect::Color, Data->GetMip(), 1, Data->GetLayer(), 1},
 			bFull ? ERDGUse::Write : ERDGUse::ReadWrite, ERHIAccess::TransferWrite, bFull};
 		return AddPass("TextureUpload_" + std::to_string(State->Passes.size()),
-			ERDGPassType::Copy, Parameters,
+			Parameters, Flags,
 			[Data = std::move(Data)](FRHICommandList& Commands, const FTextureUploadParameters& Params) {
 				Commands.UpdateTexture(*Params.Texture.Texture->GetRHI(), Data);
 			});
@@ -547,46 +556,47 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::QueueBufferUpload(FRDGBufferRef Buffer,
-		uint32 Offset, FByteView Data) -> FRDGPassHandle
+		uint32 Offset, FByteView Data, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
 		auto* Upload = AllocObject<FRDGBufferTransfer>();
 		Upload->DestinationOffset = Offset;
 		Upload->Payload = FRHIBufferUploadData::Copy(Data);
-		return QueueBufferUploadData(Buffer, Upload);
+		return QueueBufferUploadData(Buffer, Upload, Flags);
 	}
 
 	auto FRDGBuilder::QueueBufferUploadOwned(FRDGBufferRef Buffer,
-		uint32 Offset, FByteBuffer Data) -> FRDGPassHandle
+		uint32 Offset, FByteBuffer Data, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
 		auto* Upload = AllocObject<FRDGBufferTransfer>();
 		Upload->DestinationOffset = Offset;
 		Upload->Payload = FRHIBufferUploadData::Take(std::move(Data));
-		return QueueBufferUploadData(Buffer, Upload);
+		return QueueBufferUploadData(Buffer, Upload, Flags);
 	}
 
 	auto FRDGBuilder::QueueBufferUploadOwned(FRDGBufferRef Buffer,
-		uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data) -> FRDGPassHandle
+		uint32 Offset, TMoveOnlyFunction<FByteBuffer()> Data, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
 		require(Data);
 		return QueueBufferUploadPayload(Buffer, Offset, [Resolve = std::move(Data)]() mutable {
 			return FRHIBufferUploadData::Take(Resolve());
-		});
+		}, Flags);
 	}
 
 	auto FRDGBuilder::QueueBufferUploadPayload(FRDGBufferRef Buffer, uint32 Offset,
-		TMoveOnlyFunction<FUploadOwner()> Resolve) -> FRDGPassHandle
+		TMoveOnlyFunction<FUploadOwner()> Resolve, ERDGPassFlags Flags) -> FRDGPassHandle
 	{
 		require(Resolve);
 		auto* Upload = AllocObject<FRDGBufferTransfer>();
 		Upload->DestinationOffset = Offset;
-		return QueueBufferUploadData(Buffer, Upload, std::move(Resolve));
+		return QueueBufferUploadData(Buffer, Upload, Flags, std::move(Resolve));
 	}
 
-	auto FRDGBuilder::QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload,
+	auto FRDGBuilder::QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload, ERDGPassFlags Flags,
 		TMoveOnlyFunction<FUploadOwner()> Resolve) -> FRDGPassHandle
 	{
 		requiref(Buffer && Buffer->Owner == State->Owner, "resource handle invalid");
 		requiref(EnumHasAllFlags(Buffer->GetUsage(), EBufferUsageFlags::DestinationCopy), "required access invalid");
+		require(EnumHasAnyFlags(Flags, ERDGPassFlags::Copy));
 		auto Finalize = [Buffer, Upload, Resolve = std::move(Resolve)]() mutable {
 			if (Resolve) Upload->Payload = Resolve();
 			require(Upload->Payload);
@@ -599,10 +609,10 @@ namespace Durin
 		auto* Parameters = AllocParameters<FBufferUploadParameters>();
 		Parameters->Buffer = RDGCopyDestination(Buffer);
 		const std::string Name = "BufferUpload_" + std::to_string(State->Passes.size());
-		return AddPassInternal(Name, ERDGPassType::Copy, Parameters,
-			[Upload](FRHICommandList& Commands, const FBufferUploadParameters& Params) {
-				Commands.WriteBuffer(Params.Buffer.Buffer->GetRHI(), Upload->DestinationOffset, Upload->Payload);
-			}, nullptr, Upload);
+		return AddPassInternal<true>(Name, Parameters, Flags,
+			[](FRHICommandList& Commands, const FBufferUploadParameters& Params, const FRDGBufferTransfer& Data) {
+				Commands.WriteBuffer(Params.Buffer.Buffer->GetRHI(), Data.DestinationOffset, Data.Payload);
+			}, Upload);
 	}
 
 	auto FRDGBuilder::CreateStructuredBuffer(std::string_view Name, uint32 Stride,
@@ -633,7 +643,7 @@ namespace Durin
 				Upload->Payload = FRHIBufferUploadData::Take(std::move(Bytes));
 				return Upload->Payload->GetSize() / Stride;
 			});
-		QueueBufferUploadData(Buffer, Upload);
+		QueueBufferUploadData(Buffer, Upload, ERDGPassFlags::Copy);
 		return Buffer;
 	}
 
@@ -695,16 +705,35 @@ namespace Durin
 			FGraphExtraction{.FinalAccess = FinalAccess, .BufferDestination = Destination});
 	}
 
+	static auto GetAccessDomain(ERDGPassFlags Flags) -> ERDGAccessDomain
+	{
+		using enum ERDGPassFlags;
+		switch (Flags & ~NeverCull)
+		{
+		case Raster:
+		case Raster | SkipRenderPass: return ERDGAccessDomain::Graphics;
+		case Compute:
+		case AsyncCompute: return ERDGAccessDomain::Compute;
+		case Copy: return ERDGAccessDomain::Copy;
+		default: requiref(false, "invalid RDG pass flags: {}", static_cast<uint32>(Flags));
+			return ERDGAccessDomain::Graphics;
+		}
+	}
+
 	FRDGPass::FRDGPass()
-		: Event("RDG.Export"), Type(ERDGPassType::Graphics), Mode(EMode::Sentinel), bRoot(true)
+		: Event("RDG.Export"), Type(ERDGAccessDomain::Graphics), bRoot(true)
 	{}
 
-	FRDGPass::FRDGPass(FRHIEventNameView InEvent, ERDGPassType InType, FRDGArrayAllocator Allocator,
-		FRDGParameterStruct InParameters, FPassRecorder InRecorder)
-		: Event(InEvent), Type(InType), Mode(InRecorder.bOwnedList ? EMode::Owned : EMode::Immediate),
+	FRDGPass::FRDGPass(FRHIEventNameView InEvent, ERDGPassFlags InFlags, FRDGArrayAllocator Allocator,
+		FRDGParameterStruct InParameters, const FRDGBufferTransfer* Transfer)
+		: Event(InEvent), Type(GetAccessDomain(InFlags)),
+		  RequestedQueue(EnumHasAnyFlags(InFlags, ERDGPassFlags::AsyncCompute)
+			  ? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics),
+		  bManagedRaster(Type == ERDGAccessDomain::Graphics && !EnumHasAnyFlags(InFlags, ERDGPassFlags::SkipRenderPass)),
 		  TextureStates(Allocator), BufferStates(Allocator), TextureViews(Allocator),
 		  BufferViews(Allocator), UniformBuffers(Allocator), Producers(Allocator),
-		  CrossPipelineConsumers(Allocator), Parameters(InParameters), Recorder(InRecorder)
+		  CrossPipelineConsumers(Allocator), BufferTransfer(Transfer),
+		  bRoot(EnumHasAnyFlags(InFlags, ERDGPassFlags::NeverCull)), Parameters(InParameters)
 	{
 		checkf(!Event.GetName().empty(), "pass name empty");
 	}
@@ -712,12 +741,12 @@ namespace Durin
 	void FRDGPass::Execute(FRHICommandList& Commands) const
 	{
 		require(!IsSentinel());
-		Recorder.Invoke(Recorder.Callback, Commands, GetParameters().GetContents());
+		Recorder.Invoke(Recorder.Callback, Commands, GetParameters().GetContents(), BufferTransfer);
 	}
 
-	auto FRDGBuilder::AddParameterizedPass(FRHIEventNameView View, ERDGPassType Type, const void* Parameters,
-		const FRDGParameterLayout& Layout, FPassRecorder Recorder, const FRDGRasterPassOptions* Raster,
-		const FRDGBufferTransfer* Transfer) -> FRDGPassHandle
+	auto FRDGBuilder::AddParameterizedPass(FRHIEventNameView View, const void* Parameters, ERDGPassFlags Flags,
+		const FRDGParameterLayout& Layout, const FRDGBufferTransfer* Transfer, size_t Size, size_t Alignment,
+		TMoveOnlyFunction<FPassRecorder(void*)> Construct) -> FRDGPassHandle
 	{
 		RequireBuilding();
 		const auto Name = View.GetName();
@@ -725,11 +754,13 @@ namespace Durin
 		const auto& Scope = State->NameScope;
 		const bool bCopyName = !Name.empty() && (!View.IsStatic() || !Scope.empty());
 		const size_t NameSize = bCopyName ? Name.size() + (Scope.empty() ? 0 : Scope.size() + 1) : 0;
-		require(NameSize <= SIZE_MAX - sizeof(FRDGPass));
-		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(sizeof(FRDGPass) + NameSize, alignof(FRDGPass)));
+		const size_t CallbackOffset = (sizeof(FRDGPass) + Alignment - 1) & ~(Alignment - 1);
+		const size_t NameOffset = CallbackOffset + Size;
+		require(NameSize <= SIZE_MAX - NameOffset);
+		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(NameOffset + NameSize, std::max(alignof(FRDGPass), Alignment)));
 		if (bCopyName)
 		{
-			auto* Text = reinterpret_cast<char*>(Storage + sizeof(FRDGPass));
+			auto* Text = reinterpret_cast<char*>(Storage + NameOffset);
 			auto* Out = Text;
 			if (!Scope.empty())
 			{
@@ -740,11 +771,10 @@ namespace Durin
 			View = std::string_view(Text, NameSize);
 		}
 		FPassPtr Owner(std::construct_at(reinterpret_cast<FRDGPass*>(Storage),
-			View, Type,
-			State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout), Recorder));
+			View, Flags, State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout), Transfer));
 		auto& Pass = *Owner;
-		if (Raster) Pass.Raster = *Raster;
-		Pass.BufferTransfer = Transfer;
+		Pass.Recorder = Construct(Storage + CallbackOffset);
+		requiref(!Pass.Recorder.Dispatch || Pass.bManagedRaster, "Dispatch requires managed raster: {}", Name);
 		// Leave room for an export pass and the graph epilogue.
 		requiref(State->Passes.size() < UINT32_MAX - 2, "RDG pass index overflow");
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
@@ -784,33 +814,22 @@ namespace Durin
 		}
 	}
 
-	auto FRDGBuilder::MarkPassRoot(FRDGPassHandle Pass) -> void
-	{
-		RequireBuilding();
-		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size(),
-			"root handle invalid: index={}",
-			Pass.Index);
-		State->Passes[Pass.Index]->bRoot = true;
-	}
-
-	auto FRDGBuilder::SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible) -> void
-	{
-		RequireBuilding();
-		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size()
-			&& (!bEligible || State->Passes[Pass.Index]->Type == ERDGPassType::Compute),
-			"async pass invalid: index={}",
-			Pass.Index);
-		State->Passes[Pass.Index]->bAsyncComputeEligible = bEligible;
-	}
-
 	void FRDGBuilder::BeginTiming()
 	{
 		RequireBuilding();
 		State->bMeasureTime = true;
 	}
 
-	auto FRDGBuilder::AddPassDependency(FRDGPassHandle Producer,
-		FRDGPassHandle Consumer) -> void
+	void FRDGBuilder::SetPassTimingQuery(FRDGPassHandle Pass, FGPUTimingQueryRHIRef Query)
+	{
+		RequireBuilding();
+		require(Pass.Owner == State->Owner && Pass.Index < State->Passes.size() && Query);
+		auto& Target = *State->Passes[Pass.Index];
+		require(!Target.TimingQuery);
+		Target.TimingQuery = std::move(Query);
+	}
+
+	auto FRDGBuilder::AddPassDependency(FRDGPassHandle Producer, FRDGPassHandle Consumer) -> void
 	{
 		RequireBuilding();
 		requiref(Consumer.Owner == State->Owner && Consumer.Index < State->Passes.size(),
@@ -818,6 +837,7 @@ namespace Durin
 		requiref(Producer.Owner == State->Owner && Producer.Index < State->Passes.size(),
 			"producer handle invalid: {} -> {}", Producer.Index, Consumer.Index);
 		requiref(Producer.Index < Consumer.Index, "dependency not forward: {} -> {}", Producer.Index, Consumer.Index);
+
 		auto& Producers = State->Passes[Consumer.Index]->Producers;
 		const FRDGPass::FProducer Explicit{Producer.Index};
 		auto Existing = std::ranges::find(Producers, Producer.Index, &FRDGPass::FProducer::PassIndex);

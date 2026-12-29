@@ -67,8 +67,29 @@ namespace Durin
 		Scene = Renderer.CreateScene();
 		auto Prepare = [&](bool FXAA, EPixelFormat Format, FByteBuffer* Pixels = nullptr,
 			bool Bloom = false, float Brightness = 0.0f, FRDGCapture* Capture = nullptr,
-			EBloomResolution BloomResolution = EBloomResolution::Half) {
+			EBloomResolution BloomResolution = EBloomResolution::Half, bool Split = false) {
 			FTextureRHIRef Output;
+			auto MakeFamily = [&] {
+				FSceneViewFamily Family;
+				Family.Scene = Scene.get();
+				auto Add = [&](FSceneViewRect Rect, float Value) {
+					FSceneViewInitOptions View(Family);
+					View.UnconstrainedViewRect = Rect;
+					View.ClearColor = {Value, Value, Value, 1.f};
+					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
+					View.Settings.PostProcess.bEnableFXAA = FXAA;
+					View.Settings.PostProcess.bEnableBloom = Bloom;
+					View.Settings.PostProcess.BloomResolution = BloomResolution;
+					AddSceneView(std::move(View));
+				};
+				if (Split)
+				{
+					Add({0, 0, 15, 32}, Brightness);
+					Add({17, 3, 15, 27}, .25f);
+				}
+				else Add({0, 0, 32, 32}, Brightness);
+				return Family;
+			};
 			auto State = ERenderViewResult::RendererResourcesPending;
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			do
@@ -82,13 +103,7 @@ namespace Durin
 						FRHITextureCreateDesc::Create2D("PostProcessDemand", 32, 32, Format)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 					ASSERT_TRUE(Output);
-					FSceneViewInitOptions View;
-					View.UnconstrainedViewRect.Width = 32; View.UnconstrainedViewRect.Height = 32;
-					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
-					View.Settings.PostProcess.bEnableFXAA = FXAA;
-					View.Settings.PostProcess.bEnableBloom = Bloom;
-					View.Settings.PostProcess.BloomResolution = BloomResolution;
-					State = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(Scene.get(), View), Output);
+					State = Durin::Tests::WarmupView(Renderer, Commands, MakeFamily(), Output);
 					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();
@@ -103,15 +118,7 @@ namespace Durin
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
 					Commands.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(Commands);
-					FSceneViewInitOptions View;
-					View.UnconstrainedViewRect.Width = 32;
-					View.UnconstrainedViewRect.Height = 32;
-					View.ClearColor = {Brightness, Brightness, Brightness, 1.0f};
-					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
-					View.Settings.PostProcess.bEnableFXAA = FXAA;
-					View.Settings.PostProcess.bEnableBloom = Bloom;
-					View.Settings.PostProcess.BloomResolution = BloomResolution;
-					FSceneViewFamily Family(Scene.get(), View);
+					auto Family = MakeFamily();
 					Family.bCaptureGraph = Capture != nullptr;
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
 					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
@@ -156,6 +163,15 @@ namespace Durin
 			EXPECT_EQ(Enabled[3], Disabled[3]);
 			EXPECT_EQ(DimEnabled, DimDisabled);
 			EXPECT_EQ(Quarter, Enabled);
+			FByteBuffer Split;
+			Prepare(FXAA, EPixelFormat::SRGBA8_UNORM, &Split, true, 1.75f, nullptr, EBloomResolution::Half, true);
+			ASSERT_EQ(Split.size(), Enabled.size());
+			for (int Y = 0; Y < 32; ++Y)
+				for (int X = 0; X < 32; ++X)
+				{
+					const auto Expected = X < 15 ? Enabled[0] : X >= 17 && Y >= 3 && Y < 30 ? DimEnabled[0] : std::byte{};
+					ASSERT_EQ(Split[(Y * 32 + X) * 4], Expected) << X << ", " << Y;
+				}
 			const auto IsBloom = [](const FRDGPassCapture& Pass) { return Pass.Name.starts_with("Scene.Bloom."); };
 			EXPECT_EQ(std::ranges::count_if(DisabledGraph.Passes, IsBloom), 0);
 			EXPECT_EQ(std::ranges::count_if(EnabledGraph.Passes, IsBloom), 9);

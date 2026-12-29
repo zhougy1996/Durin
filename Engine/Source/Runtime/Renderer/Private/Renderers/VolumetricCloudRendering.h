@@ -6,29 +6,54 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "RendererAPI.h"
+#include "ViewRenderStatistics.h"
+#include "RDG/RDGDefinitions.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
 	class FRendererRDGAllocator;
 	class FVolumetricCloudRenderer;
-	class FSceneViewState;
+	struct FVolumetricCloudViewHistory;
 	struct FGBufferGraphOutput;
 	class FScene;
 	struct FViewInfo;
 	struct FRendererResources;
 	struct FCloudDensityReads;
 	struct FSceneColorGraphOutput;
-	struct FSceneViewVolumetricCloudStatistics;
 	struct FSceneView;
 	struct FSceneViewTemporalContext;
+
+	struct FCloudPasses
+	{
+		struct FShadow
+		{
+			FRDGPassHandle Pass;
+			uint64 Bytes = 0;
+			uint64 Samples = 0;
+			bool bCompute = false;
+		};
+
+		std::vector<FShadow> Shadows;
+		FRDGPassHandle Spatial, HistoryProducer, Composite;
+		FSceneViewVolumetricCloudStatistics Statistics;
+		FTextureRHIRef Candidate;
+		uint64 PolicyKey = 0, HistoryKey = 0;
+		bool bAccepted = false;
+
+		RENDERER_API void Finish(const FRDGBuilder& Graph, FRendererRDGAllocator& Allocator, FVolumetricCloudViewHistory* History);
+	};
+
+	enum class ECloudReconstruction : uint8 { Unavailable, SpatialOnly, Temporal };
 
 	struct FPreparedCloudSpatial final
 	{
 		FVolumetricCloudSpatialRenderer::FRouteDecision Decision;
 		FVolumetricCloudSpatialRenderer::FExtent Extent;
 		bool bCompositeReady = false;
-		bool bTemporalReady = true;
+		ECloudReconstruction Reconstruction = ECloudReconstruction::Unavailable;
+		uint64 PolicyKey = 0;
+		float HistoryWeight = 0.f;
 	};
 
 	struct FVolumetricCloudView final
@@ -78,9 +103,8 @@ namespace Durin
 		const FSceneView& View;
 		const FVolumetricCloudView& Cloud;
 		FVector3f LightDirection;
-		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudShadowRenderer& Renderer;
-		FSceneViewVolumetricCloudStatistics& Statistics;
+		FCloudPasses& Passes;
 		FCloudDensityReads Density;
 	};
 
@@ -89,11 +113,10 @@ namespace Durin
 		const FSceneView& View;
 		FRHICommandListImmediate& Commands;
 		const FVolumetricCloudView* Cloud = nullptr;
-		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudRenderer& Renderer;
-		FSceneViewVolumetricCloudStatistics& Statistics;
+		FCloudPasses& Passes;
 		FSceneViewTemporalContext& Temporal;
-		FSceneViewState* ViewState;
+		FVolumetricCloudViewHistory* History;
 		FCloudDensityReads Density;
 		const FSceneColorGraphOutput& BaseScene;
 		FRDGTextureRef DebugShadowMap = nullptr;

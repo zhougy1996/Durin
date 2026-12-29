@@ -6,6 +6,7 @@
 
 namespace Durin
 {
+	class FRHICommandList;
 	class FFullscreenGeometryResources;
 
 	class FEditorGridRenderer final
@@ -22,10 +23,9 @@ namespace Durin
 		auto Prepare_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			const FSceneView& View,
-			EPixelFormat OutputFormat,
-			RendererEditorAssistance::FPrepared& Prepared) -> void;
-		auto Draw_RenderThread(
-			FRHICommandListImmediate& CommandList,
+				RendererEditorAssistance::FPrepared& Prepared) -> void;
+		static auto Record(
+			FRHICommandList& CommandList,
 			const RendererEditorAssistance::FPrepared& Prepared) -> void;
 
 	private:

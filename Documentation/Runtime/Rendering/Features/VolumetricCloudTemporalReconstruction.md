@@ -4,7 +4,7 @@ Summary: Defines Renderer-owned cloud quality tiers, low-resolution spatial reco
 
 Modules: RenderCore, Renderer
 
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-30
 
 ## Quality policy and target extent
 
@@ -55,10 +55,10 @@ Pixels outside the fitted viewport retain scene color. Full-resolution
 
 The scene graph records reconstruction in `Scene.VolumetricCloudTemporal`, between spatial rendering and composite. Graph setup binds the spatial SRV to CurrentCloud and selects the PreviousCloud SRV from eligible committed history or the same spatial SRV. It also declares the candidate render target. A matching spare can serve as the candidate. Graph setup prepares the reconstruction uniform, sampler, viewport, and target before scheduling the draw. Composite declares a single CloudTexture SRV for the selected output. Graph setup checks the compute or fragment route, density and depth inputs, viewport, inverse view-projection, and spatial uniform before declaring the spatial target. If preparation fails, the view forwards base scene color and omits all three cloud passes. A scheduled spatial producer supplies its output through RDG texture dependencies. If only composition is unavailable, a view with eligible history still records reconstruction and publishes its result. Setup checks the composite pipeline and creates its uniform before allocating an output target. An unavailable composite forwards base scene color. A hybrid view whose base scene fails preparation skips cloud passes and history candidate allocation. Scheduled reconstruction and composite passes depend on their declared textures. Composite passes its color texture to downstream consumers. RDG manages attachment transitions on both paths.
 
-| Temporal outcome | Texture read by composite | History visible to later passes |
+| Temporal outcome | Texture read by composite | History after graph execution |
 | --- | --- | --- |
-| Reconstruction draw recorded | The candidate reconstructed this frame, including on the first frame without reprojectable history | The temporal pass commits the candidate immediately after recording the draw, before composite and display. |
-| Reconstruction unavailable or skipped with valid spatial output | Current-frame spatial cloud | The previously committed texture and sequence are retained. The full-resolution policy explicitly commits a history clear when evaluated. |
+| Reconstruction draw recorded | The candidate reconstructed this frame, including on the first frame without reprojectable history | Composite reads the declared graph texture. View finalization commits the retained candidate after graph execution and GPUScene registration. |
+| Reconstruction unavailable or skipped with valid spatial output | Current-frame spatial cloud | The previously committed texture and sequence are retained. Full resolution clears history only after a retained spatial dispatch or draw records. A culled spatial pass leaves history untouched. |
 | Reconstruction preparation fails, including a missing uniform | Current-frame spatial cloud | Setup omits the reconstruction pass. The committed texture and sequence are retained. |
 
 Each opted-in logical view owns one `FVolumetricCloudViewHistory` inside its
@@ -78,9 +78,10 @@ matrix. It samples the last committed history, clamps that value to the current
 center-plus-four-axis neighborhood, and blends with the tier's bounded weight. Missing or
 rejected history produces a spatial-only candidate.
 
-Cloud reconstruction publishes the candidate texture and its fitted camera
-metadata together after recording the reconstruction commands. Later composite,
-post-process, or presentation failures do not roll back valid cloud history.
+The view retains the candidate texture and its fitted camera metadata until
+`FCloudPasses::Finish` checks the producer handle after execution. A culled
+producer leaves history untouched. A retained reconstruction can publish
+even when the composite pass was omitted.
 Abort recycles only unfinished candidates and preserves the last published
 texture, camera, and policy. A view discontinuity stages a pending clear;
 successful reconstruction replaces it with a spatial-only candidate. A disabled

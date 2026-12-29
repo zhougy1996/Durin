@@ -29,31 +29,6 @@ namespace Durin::RenderTargetLayouts
 		return Layout;
 	}
 
-	auto MakeContactVisibilityOutput() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::R8_UNORM);
-	}
-
-	auto MakeVolumetricCloudShadowOutput() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
-	}
-
-	auto MakeVolumetricCloudOutput() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
-	}
-
-	auto MakeVolumetricCloudComposite() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::RGBA16_FLOAT);
-	}
-
-	auto MakeGroundTruthAmbientOcclusionOutput() -> FRHIRenderTargetLayout
-	{
-		return MakeScenePostProcessOutput(EPixelFormat::R8_UNORM);
-	}
-
 	auto MakeGraphHybridDeferredOutput(bool bSampleDepthAttachment) -> FRHIRenderTargetLayout
 	{
 		FRHIRenderTargetLayout Layout;
@@ -104,13 +79,13 @@ namespace Durin::RenderTargetLayouts
 		return Layout;
 	}
 
-	auto MakeScenePostProcessOutput(EPixelFormat OutputFormat, ERHIRenderTargetLoadAction LoadAction)
+	auto MakeScreenPassOutput(EPixelFormat OutputFormat, ERHIRenderTargetLoadAction LoadAction, uint8 Samples)
 		-> FRHIRenderTargetLayout
 	{
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
 		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
-			OutputFormat, ERHIAccess::ColorAttachmentReadWrite, LoadAction);
+			OutputFormat, ERHIAccess::ColorAttachmentReadWrite, LoadAction, ERHIRenderTargetStoreAction::Store, Samples);
 		return Layout;
 	}
 

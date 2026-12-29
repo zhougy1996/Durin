@@ -46,7 +46,7 @@ namespace Durin
 		auto operator=(const FInstanceCullingContext&) -> FInstanceCullingContext& = delete;
 		auto IsForGraph(const FRDGBuilder& Graph) const -> bool;
 		auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output,
-			const Tasks::FTask& Setup = {}) -> bool;
+			const Tasks::FTask& Setup) -> bool;
 		void SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& Visible,
 			FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount);
 		auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
@@ -58,7 +58,6 @@ namespace Durin
 			return BasePassRanges[static_cast<uint32>(Bucket)];
 		}
 		auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return Pass; }
-		auto UsesGeneratedIds() const -> bool { return InstanceCullingManager != nullptr; }
 		RENDERER_API static auto UploadInstanceIds(FRDGBuilder& Graph, std::vector<uint32> Ids) -> FRDGBufferRef;
 
 	private:

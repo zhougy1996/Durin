@@ -18,7 +18,7 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	auto SetViewportAndScissor(FRHICommandList& Commands, const FSceneViewRect& Rect) -> void;
+	auto SetViewportAndScissor(FRHICommandList& Commands, const FSceneViewRect& Rect, float MinDepth = 0.f, float MaxDepth = 1.f) -> void;
 
 	auto PrepareDirectViewUniform(FRHICommandListImmediate& Commands, const FSceneView& View) -> FRHIUniformBufferRange;
 }

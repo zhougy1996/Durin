@@ -49,11 +49,11 @@ namespace Durin
 		return {};
 	}
 
-	auto MaterialSceneTextureUV(FVector2f UV, FIntPoint Extent, FIntPoint Min, FIntPoint Size) -> FVector2f
+	static auto SceneTextureAt(const FMaterialSceneTexturePassParameters& Scene, size_t Offset) -> FRDGTextureSRVRef
 	{
-		const auto Pixel = FVector2f(Min) + glm::clamp(UV, FVector2f(0), FVector2f(1)) * FVector2f(Size);
-		return glm::clamp(Pixel, FVector2f(Min) + .5f, FVector2f(Min + Size) - .5f) / FVector2f(Extent);
+		return *reinterpret_cast<const FRDGTextureSRVRef*>(reinterpret_cast<const std::byte*>(&Scene) + Offset);
 	}
+
 	auto PrepareMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
 		const FMaterialShaderBindingLayout& Layout, const FMaterialSceneTexturePassParameters& Scene)
 		-> std::expected<FMaterialSceneTextureBindings, std::string>
@@ -63,10 +63,9 @@ namespace Durin
 		{
 			if (Binding.Type == ERHIBindingType::Texture)
 			{
-				const auto View = *reinterpret_cast<const FRDGTextureSRVRef*>(
-					reinterpret_cast<const std::byte*>(&Scene) + Binding.Provider.Offset);
+				const auto View = SceneTextureAt(Scene, Binding.Provider.Offset);
 				if (!View) return std::unexpected("A required scene texture provider is unavailable");
-				Result.Textures.push_back({Binding.SetIndex, Binding.BindingIndex, View});
+				Result.Textures.push_back({Binding.SetIndex, Binding.BindingIndex, Binding.Provider.Offset});
 				continue;
 			}
 
@@ -95,12 +94,13 @@ namespace Durin
 	}
 
 	auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
+		const FMaterialSceneTexturePassParameters& Scene,
 		std::vector<FRHIShaderParameterResource>& Parameters) -> void
 	{
 		Parameters.insert(Parameters.end(), Bindings.Parameters.begin(), Bindings.Parameters.end());
-		for (const auto& [SetIndex, BindingIndex, View] : Bindings.Textures)
+		for (const auto& [SetIndex, BindingIndex, Offset] : Bindings.Textures)
 		{
-			auto* Resource = View->GetRHI();
+			auto* Resource = SceneTextureAt(Scene, Offset)->GetRHI();
 			require(Resource);
 			Parameters.push_back({.Resource = Resource, .SetIndex = SetIndex, .BindingIndex = BindingIndex,
 				.Type = ERHIBindingType::Texture});
@@ -119,11 +119,11 @@ namespace Durin
 			const auto& Source = *Input;
 			const auto Desc = Graph.GetTextureDesc(Source.Texture);
 			if (!Desc || Desc->Dimension != ETextureDimension::Texture2D || Desc->NumSamples != 1 || Desc->ArraySize != 1
-				|| !(Desc->Flags & ETextureCreateFlags::ShaderResource) || Source.ViewMin.x < 0 || Source.ViewMin.y < 0
-				|| Source.ViewSize.x <= 0 || Source.ViewSize.y <= 0 || Source.ViewMin.x > Desc->Extent.x - Source.ViewSize.x
-				|| Source.ViewMin.y > Desc->Extent.y - Source.ViewSize.y || Desc->Format != Format) return false;
-			const FVector4f Rect(Source.ViewMin.x, Source.ViewMin.y, Source.ViewSize.x, Source.ViewSize.y);
-			const FVector4f Dimensions(Desc->Extent.x, Desc->Extent.y, 1.f / Desc->Extent.x, 1.f / Desc->Extent.y);
+				|| !(Desc->Flags & ETextureCreateFlags::ShaderResource) || Desc->Format != Format) return false;
+			const auto SourceViewport = Source.GetViewport();
+			if (!SourceViewport.IsValid()) return false;
+			const auto Rect = SourceViewport.GetPixelRect();
+			const FVector4f Dimensions(FVector2f(Desc->Extent), SourceViewport.GetInvExtent());
 			// All packed records must describe the same pixels.
 			if (Viewport.z && (Viewport != Rect || Size != Dimensions)) return false;
 			Viewport = Rect;

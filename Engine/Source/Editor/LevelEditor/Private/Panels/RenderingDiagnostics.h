@@ -5,7 +5,7 @@
 namespace Durin
 {
 	enum class ERDGUse : uint8;
-	enum class ERDGPassType : uint8;
+	struct FRDGPassCapture;
 	struct FRDGCapture;
 	struct FRDGParameterCapture;
 	struct FRDGResourceCapture;
@@ -75,6 +75,6 @@ namespace Durin::LevelEditor::Diagnostics
 		}
 	};
 
-	auto PassTypeLabel(ERDGPassType Type) -> const char*;
+	auto PassTypeLabel(const FRDGPassCapture& Pass) -> const char*;
 	auto DescribeUse(const FRDGParameterCapture& Use, const FRDGResourceCapture& Resource) -> std::string;
 }

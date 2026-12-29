@@ -138,7 +138,7 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+	auto FSceneRenderer::BeginInitViews(FRHICommandListImmediate& Commands,
 		FInitViewTasks& InitTasks) -> ERenderViewResult
 	{
 		const auto Layout = InitFamilyLayout();
@@ -151,7 +151,7 @@ namespace Durin
 		// visibility and shadow tasks borrow packed scene arrays.
 		if (Scene->EnvironmentLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
 			SharedResources.UpdateEnvironmentLighting_RenderThread(Commands, *Scene);
-		auto Publication = Scene->UpdateAllPrimitiveSceneInfos(Graph, SharedResources);
+		auto Publication = Scene->UpdateAllPrimitiveSceneInfos(SharedResources);
 		// Freeze view inputs before either visibility or a fitted caster view reads them.
 		for (auto& ViewInfo : Views)
 		{
@@ -258,6 +258,15 @@ namespace Durin
 			if (View.ViewState) View.ViewState->EndSubmission();
 	}
 
+	void FViewInfo::FinishOcclusion(ERenderViewResult FamilyResult)
+	{
+		auto Pending = std::move(PendingOcclusion);
+		if (!Pending || FamilyResult != ERenderViewResult::Success || SceneResult != ERenderViewResult::Success) return;
+		const auto* BasePass = MeshPasses.Find(RendererPrivate::EMeshPipelinePass::GBuffer);
+		if (BasePass && BasePass->GetDrawStatus() == RendererPrivate::EMeshDrawStatus::Complete)
+			ViewState->HZBOcclusionTester.Publish(Pending);
+	}
+
 	auto FSceneRenderer::ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult
 	{
 		FSceneViewFamilyResult Result;
@@ -268,7 +277,7 @@ namespace Durin
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
 		{
 			FInitViewTasks InitTasks;
-			Result.Result = BeginInitViews(Graph, Commands, InitTasks);
+			Result.Result = BeginInitViews(Commands, InitTasks);
 			if (Result.Result == ERenderViewResult::Success)
 				Result.Result = EndInitViews(Graph, Commands, Result, InstanceCullingManager, InitTasks);
 			else if (Scene)
@@ -284,9 +293,25 @@ namespace Durin
 			}
 			else Result.Result = ERenderViewResult::RendererResourcesUnavailable;
 		}
-		// Finalize the family upload even when setup or graph authoring stopped early.
+		// Skipped passes can still borrow the submission and graph-owned culling data.
+		for (const auto& View : Views)
+		{
+			View.MeshPasses.WaitForPendingSetupTasks();
+			for (const auto& Shadow : View.DirectionalShadows)
+				for (const auto& Projection : Shadow.Cascades)
+					Projection.Passes.WaitForPendingSetupTasks();
+		}
 		if (!GPUSceneDynamicContext.RegisterGraphUse(Graph) && Result.Result == ERenderViewResult::Success)
 			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
+		for (auto& View : Views)
+		{
+			View.FinishOcclusion(Result.Result);
+			if (Result.Result != ERenderViewResult::Success) continue;
+			View.CloudPasses.Finish(Graph, SharedResources.RDGAllocator,
+				View.ViewState ? &View.ViewState->GetVolumetricCloudHistory() : nullptr);
+			for (const auto& [Pass, Route] : View.ContactPasses)
+				if (!Graph.IsPassCulled(Pass)) View.ContactShadowRoute = Route;
+		}
 		if (Result.Result == ERenderViewResult::Success) FinishViews(Result);
 		else Result.PrimaryViewStatistics.reset();
 		return Result;
@@ -314,7 +339,7 @@ namespace Durin
 		Result.Shadow.bEnabled = Result.Shadow.Projections != 0;
 		Result.Shadow.ContactRoute = RenderView.ContactShadowRoute;
 		Result.Shadow.bContactEnabled = Result.Shadow.ContactRoute != EContactShadowExecutionRoute::None;
-		Result.VolumetricCloud = RenderView.CloudStatistics;
+		Result.VolumetricCloud = RenderView.CloudPasses.Statistics;
 		Result.VolumetricCloud.Quality = CanonicalizeVolumetricCloudQuality(RenderView.Settings.VolumetricCloud.Quality);
 		Result.VolumetricCloud.DebugMode = CanonicalizeVolumetricCloudDebugMode(RenderView.Settings.VolumetricCloud.DebugMode);
 	}

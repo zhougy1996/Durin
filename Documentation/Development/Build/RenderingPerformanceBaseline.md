@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Selection
 
@@ -312,3 +312,4 @@ target inventory or quietly redefine authority.
 - [2026-12-25 Vulkan submission inbox handoff](RenderingPerformanceBaselineReceipt20261225Inbox.md)
 - [2026-12-25 Vulkan readback acceptance and replay](RenderingPerformanceBaselineReceipt20261225Acceptance.md)
 - [2026-12-25 RHI cross-submission acceptance](RenderingPerformanceBaselineReceipt20261225CrossSubmission.md)
+- [2026-12-30 RDG setup and HZB recording on Vulkan](RenderingPerformanceBaselineReceipt20261230RDG.md)

@@ -424,6 +424,12 @@ namespace Durin
 {
 	using namespace RendererPrivate;
 
+	void FMeshDrawCommandPassSet::WaitForPendingSetupTasks() const
+	{
+		for (const auto& Entry : Entries)
+			if (Entry) Entry->WaitForSetupTask();
+	}
+
 	auto FMeshDrawCommandPassSet::FMeshPassDeleter::operator()(FParallelMeshDrawCommandPass* Pass) const -> void
 	{
 		delete Pass;

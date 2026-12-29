@@ -63,7 +63,7 @@ namespace Durin
 		if (Request.bEditorGrid)
 		{
 			EditorGridRenderer->Prepare_RenderThread(
-				CommandList, View, Request.OutputFormat, Prepared);
+				CommandList, View, Prepared);
 		}
 		if (Request.bSolidGizmos)
 		{
@@ -79,12 +79,11 @@ namespace Durin
 		return Prepared;
 	}
 
-	auto FEditorAssistanceRenderer::Draw_RenderThread(
-		FRHICommandListImmediate& CommandList,
+	auto FEditorAssistanceRenderer::Record(
+		FRHICommandList& CommandList,
 		const FSceneView& View,
 		const FPrepared& Prepared) -> void
 	{
-		check(IsInRenderingThread());
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
 		for (const EDrawOperation Operation : GetDrawOrder())
@@ -92,23 +91,23 @@ namespace Durin
 			switch (Operation)
 			{
 			case EDrawOperation::EditorGrid:
-				EditorGridRenderer->Draw_RenderThread(CommandList, Prepared);
+				FEditorGridRenderer::Record(CommandList, Prepared);
 				break;
 			case EDrawOperation::XRayGizmos:
-				GizmoRenderer->Draw_RenderThread(
+				FGizmoRenderer::Record(
 					CommandList, View, Prepared, EDepthMode::XRay);
 				break;
 			case EDrawOperation::ForegroundSimpleElements:
-				SimpleElementRenderer->Draw_RenderThread(CommandList,
+				FSimpleElementRenderer::Record(CommandList,
 					Prepared.SimpleElements,
 					ESceneDepthPriorityGroup::Foreground);
 				break;
 			case EDrawOperation::VisibleGizmos:
-				GizmoRenderer->Draw_RenderThread(
+				FGizmoRenderer::Record(
 					CommandList, View, Prepared, EDepthMode::Visible);
 				break;
 			case EDrawOperation::WorldSimpleElements:
-				SimpleElementRenderer->Draw_RenderThread(CommandList,
+				FSimpleElementRenderer::Record(CommandList,
 					Prepared.SimpleElements,
 					ESceneDepthPriorityGroup::World);
 				break;

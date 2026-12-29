@@ -129,7 +129,7 @@ namespace Durin
 
 	auto FQueuePolicy::Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline
 	{
-		return ResolveRHIPipelines(RDGLogicalPipeline(Queue), IsAsync());
+		return RDGLogicalPipeline(Resolve(Queue));
 	}
 
 	bool FQueuePolicy::UsesResourceBatch(const FRDGResourceTransitionBatch& Batch) const
@@ -145,7 +145,6 @@ namespace Durin
 		RequireBuilding();
 		State->Lifecycle = ERDGBuilderState::Compiling;
 		const auto CompiledGraph = Compile(Allocator);
-		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Execute);
 		requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
 		State->Lifecycle = ERDGBuilderState::Preparing;
 		Record(CommandList, Allocator);
@@ -350,15 +349,57 @@ namespace Durin
 		}
 	}
 
-	auto FRDGBuilder::GetRenderPassInfo(FRHICommandListImmediate& Commands)
-		-> std::shared_ptr<const FRHIParallelRenderPassInfo>
+	// The scope outlives every writer, including during partial launch or cancellation.
+	struct FRecordingTasks final
 	{
-		const auto& Scope = FRDGRecordingScope::ForCommandList(Commands);
-		const auto& Graph = Scope.Resources.Graph;
-		const auto Index = Scope.Resources.PassIndex;
-		const auto& Pass = Graph.Compiled->GetPass(Index);
-		require(Pass.Raster && Pass.Raster->bManualRenderPass);
-		return std::make_shared<FRHIParallelRenderPassInfo>(Graph.ResolveRasterPassInfo(Index), FName(Pass.Event.GetName()));
+		std::vector<Tasks::FTask> Writers;
+
+		void Join()
+		{
+			for (const auto& Writer : Writers)
+				if (Writer.IsValid() && !Writer.IsCompleted()) WaitForRenderTask(Writer);
+			Writers.clear();
+		}
+		~FRecordingTasks() { Join(); }
+	};
+
+	auto FRDGDispatchPassBuilder::Record(FRHICommandList& Parent, const FRHIRenderPassInfo& Info, FName Name) -> void
+	{
+		if (Ranges.size() < 2 || !IsTaskSchedulerRunning() || !GetTaskSchedulerWorkerCount()
+			|| !GDynamicRHI || !GDynamicRHI->RHISupportsParallelRenderPasses())
+		{
+			for (const auto& Task : Prerequisites) WaitForRenderTask(Task);
+			Parent.BeginRenderPass(Info, Name);
+			for (auto& Range : Ranges) Range(Parent);
+			Parent.EndRenderPass();
+		}
+		else
+		{
+			const auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(Info, Name);
+			FRHICommandList::FChildren Children;
+			Children.reserve(Ranges.size());
+			FRecordingTasks ChildrenInFlight;
+			ChildrenInFlight.Writers.reserve(Ranges.size());
+			for (auto& Range : Ranges)
+			{
+				auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+				DURIN_RENDER_TRACE(RDGPasses, RenderTracing::LinkChild(Parent, Child));
+				for (size_t Index = 0; Index < static_cast<size_t>(ERHIUniformBufferStaticSlot::Count); ++Index)
+				{
+					const auto Slot = static_cast<ERHIUniformBufferStaticSlot>(Index);
+					Child.SetStaticUniformBuffer(Slot, Parent.GetStaticUniformBuffer(Slot));
+				}
+				ChildrenInFlight.Writers.push_back(Tasks::Launch("RDG.RecordRange",
+					[Writer = Child.AcquireWriter(), Record = std::move(Range)]() mutable {
+						auto& List = Writer.Get();
+						if (Record(List)) List.FinishRecording();
+					}, Prerequisites));
+			}
+			ChildrenInFlight.Join();
+			const bool Complete = std::ranges::all_of(Children, [](const auto& Child) { return Child->IsFinished(); });
+			if (!Complete) Children.clear();
+			Parent.InsertParallelRenderPass(Pass, std::move(Children));
+		}
 	}
 
 	auto FRDGBuilder::FState::ResolveRasterPassInfo(uint32 Index) const -> FRHIRenderPassInfo
@@ -366,8 +407,7 @@ namespace Durin
 		const auto& Declaration = Compiled->GetPass(Index);
 		FRHIRenderPassInfo Info;
 		auto& Layout = Info.RenderTargetLayout;
-		std::ranges::copy(Declaration.Raster->ColorClearValues, Info.ColorClearValues);
-		Info.DepthStencilClearValue = Declaration.Raster->DepthStencilClearValue;
+		const auto& Slots = *Declaration.GetParameters().GetRenderTargets();
 		for (const auto& [Attachment, Extra] : GetRasterAttachments(Declaration))
 		{
 			const auto Store = [](const FLoweredParameter& Use) {
@@ -394,12 +434,14 @@ namespace Durin
 			const auto Binding = MakeRDGNativeAttachmentBinding(View);
 			if (Attachment.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
+				Info.ColorClearValues[Attachment.ColorSlot] = Slots.Output[Attachment.ColorSlot].ClearValue;
 				Layout.NumColorRenderTargets = Attachment.ColorSlot + 1;
 				Layout.ColorAttachments[Attachment.ColorSlot] = Binding.GetColorLayout();
 				Binding.BindColor(Info, Attachment.ColorSlot);
 			}
 			else
 			{
+				Info.DepthStencilClearValue = Slots.DepthStencil.ClearValue;
 				Layout.bHasDepthStencil = true;
 				Layout.DepthStencilAttachment = Binding.Layout;
 				Layout.DepthStencilAccess = Binding.Access;
@@ -534,19 +576,22 @@ namespace Durin
 			DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, PassIndex, PassCommands, Pass.Name));
 			const auto& Body = Storage->Compiled->GetPass(PassIndex);
 			const FRDGPassResources Resources(*Storage, PassIndex);
-			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
-			if (Pass.Type == ERDGPassType::Compute)
-				PassCommands.SwitchPipeline(Storage->Compiled->Queues.Pipeline(*Storage->Compiled->ScheduledQueues[Pass.DeclarationIndex]));
-			else if (Pass.Type == ERDGPassType::Copy) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
-			if (Pass.bRaster) PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
-			const FRHIBreadcrumbScope Breadcrumb(PassCommands, Body.Event);
-			if (Pass.bRaster)
+			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Body.Type);
+			PassCommands.SwitchPipeline(Storage->Compiled->Queues.Pipeline(Body.RequestedQueue));
+			const FRHIBreadcrumbScope Breadcrumb(PassCommands, Body.Event, Body.TimingQuery);
+			if (Pass.bRaster) RecordBarriers(PassCommands, PassIndex);
+			if (Body.Recorder.Dispatch)
 			{
-				RecordBarriers(PassCommands, PassIndex);
-				Storage->BeginRasterPass(PassCommands, PassIndex);
+				FRDGDispatchPassBuilder Builder;
+				Body.Recorder.Dispatch(Body.Recorder.Callback, Builder, Body.GetParameters().GetContents());
+				Builder.Record(PassCommands, Storage->ResolveRasterPassInfo(PassIndex), FName(Pass.Name));
 			}
-			Body.Execute(PassCommands);
-			if (Pass.bRaster) PassCommands.EndRenderPass();
+			else
+			{
+				if (Pass.bRaster) Storage->BeginRasterPass(PassCommands, PassIndex);
+				Body.Execute(PassCommands);
+				if (Pass.bRaster) PassCommands.EndRenderPass();
+			}
 			DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, PassIndex));
 		};
 		struct FCloseRaster final
@@ -561,21 +606,13 @@ namespace Durin
 		// Never park the producer behind an unrelated recording to reuse a slot.
 		const auto MaxWriters = !bRecordInline && IsTaskSchedulerRunning() ? GetTaskSchedulerWorkerCount() : 0u;
 		std::deque<FRHICommandList::FOwner> Queued;
-		struct FRecordingTasks
-		{
-			std::vector<Tasks::FTask> Writers;
-			~FRecordingTasks()
-			{
-				for (const auto& Task : Writers)
-					if (!Task.IsCompleted()) WaitForRenderTask(Task);
-			}
-		} Owned;
+		FRecordingTasks Owned;
 		uint32 ScheduledEnd = 0;
 		// Prime independent lists before transition creation. Upload batches own their recording.
 		auto LaunchReady = [&](uint32 Index) {
 			if (!MaxWriters) return;
 			if (Owned.Writers.size() == MaxWriters)
-				std::erase_if(Owned.Writers, [](const auto& Task) { return Task.IsCompleted(); });
+				std::erase_if(Owned.Writers, [](const auto& Writer) { return Writer.IsCompleted(); });
 			ScheduledEnd = std::max(Index, ScheduledEnd);
 			while (ScheduledEnd < State->Compiled->Passes.size() && Owned.Writers.size() < MaxWriters
 				&& Queued.size() < MaxWriters)
@@ -585,8 +622,8 @@ namespace Durin
 				const uint32 Next = ScheduledEnd++;
 				AcquirePass(Next);
 				auto [Owner, Writer] = FRHICommandList::CreateRecording();
-				auto& Slot = Owned.Writers.emplace_back();
-				Slot = Tasks::Launch("RDG.RecordPass",
+				auto& Task = Owned.Writers.emplace_back();
+				Task = Tasks::Launch("RDG.RecordPass",
 					[RecordOwnedPassCommands, Next, Writer = std::move(Writer)]() mutable {
 						auto& List = Writer.Get();
 						RecordOwnedPassCommands(Next, List);
@@ -687,9 +724,9 @@ namespace Durin
 					RecordAcquires(Uploads, UploadIndex);
 					RecordBarriers(Uploads, UploadIndex);
 					const FRDGPassResources Resources(*State, UploadIndex);
-					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
+					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Body.Type);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, UploadIndex, Uploads, Pass.Name));
-					const FRHIBreadcrumbScope Breadcrumb(Uploads, Body.Event);
+					const FRHIBreadcrumbScope Breadcrumb(Uploads, Body.Event, Body.TimingQuery);
 					Body.Execute(Uploads);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, UploadIndex));
 					// Return on the same list before the next upload borrows the object.
@@ -747,18 +784,17 @@ namespace Durin
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::BeginPass(Graph, Index, CommandList, Pass.Name));
 					const auto& Body = Declaration;
 					const FRDGPassResources Resources(*State, Index);
-					FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
-					const FRHIBreadcrumbScope Breadcrumb(CommandList, Body.Event);
-					const bool Manual = Body.Raster && Body.Raster->bManualRenderPass;
-					require(Body.Mode == FRDGPass::EMode::Immediate);
-					if (Pass.bRasterBegin && !Manual)
+					FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Body.Type);
+					const FRHIBreadcrumbScope Breadcrumb(CommandList, Body.Event, Body.TimingQuery);
+					require(!Body.RecordsOwnedList() && !Body.IsSentinel());
+					if (Pass.bRasterBegin)
 					{
 						State->BeginRasterPass(CommandList, Index);
 						Raster.bOpen = true;
 					}
 					Body.Execute(CommandList);
 					DURIN_RENDER_TRACE(RDGPasses, RenderTracing::EndPass(Graph, Index));
-					if (Pass.bRasterEnd && !Manual)
+					if (Pass.bRasterEnd)
 					{
 						CommandList.EndRenderPass();
 						Raster.bOpen = false;

@@ -6,9 +6,9 @@
 
 namespace Durin::RendererPrivate
 {
-	auto SetViewportAndScissor(FRHICommandList& Commands, const FSceneViewRect& Rect) -> void
+	auto SetViewportAndScissor(FRHICommandList& Commands, const FSceneViewRect& Rect, float MinDepth, float MaxDepth) -> void
 	{
-		Commands.SetViewport(float(Rect.X), float(Rect.Y), 0.f, float(Rect.X + Rect.Width), float(Rect.Y + Rect.Height), 1.f);
+		Commands.SetViewport(float(Rect.X), float(Rect.Y), MinDepth, float(Rect.X + Rect.Width), float(Rect.Y + Rect.Height), MaxDepth);
 		Commands.SetScissor(float(Rect.X), float(Rect.Y), float(Rect.Width), float(Rect.Height));
 	}
 

@@ -3,8 +3,10 @@
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/GroundTruthAmbientOcclusion.h"
+#include "Renderers/ScreenPassTexture.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
+#include "Renderers/VolumetricCloudRenderer.h"
 
 
 namespace Durin
@@ -175,8 +177,8 @@ namespace Durin
 
 	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudOutputAndCompositeFreezeSceneLinearAlgebra)
 	{
-		const FRHIRenderTargetLayout Output = MakeVolumetricCloudOutput();
-		const FRHIRenderTargetLayout Composite = MakeVolumetricCloudComposite();
+		const FRHIRenderTargetLayout Output = MakeScreenPassOutput(FVolumetricCloudRenderer::DescribeFragmentTarget(16, 8).Format);
+		const FRHIRenderTargetLayout Composite = MakeScreenPassOutput(FVolumetricCloudRenderer::DescribeCompositeTarget(16, 8).Format);
 		ASSERT_TRUE(Output.IsValid());
 		ASSERT_TRUE(Composite.IsValid());
 		EXPECT_EQ(Output.NumColorRenderTargets, 1u);
@@ -294,7 +296,7 @@ namespace Durin
 	TEST(FRendererRenderTargetLayoutTests, ViewportOutputLayoutsUseTheActualBackBufferFormat)
 	{
 		const FRHIRenderTargetLayout PostProcess =
-			MakeScenePostProcessOutput(EPixelFormat::SBGRA8_UNORM, ERHIRenderTargetLoadAction::Load);
+			MakeScreenPassOutput(EPixelFormat::SBGRA8_UNORM, ERHIRenderTargetLoadAction::Load);
 		const FRHIRenderTargetLayout EditorAssistance =
 			MakeEditorAssistanceOutput(EPixelFormat::SBGRA8_UNORM);
 
@@ -320,18 +322,17 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAccess, ERHIAccess::DepthStencilRead);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionLayout)
+	TEST(FRendererRenderTargetLayoutTests, ScreenPassMapsIndependentViewports)
 	{
-		const FRHIRenderTargetLayout Layout =
-			MakeGroundTruthAmbientOcclusionOutput();
-		ASSERT_TRUE(Layout.IsValid());
-		ASSERT_EQ(Layout.NumColorRenderTargets, 1u);
-		EXPECT_FALSE(Layout.bHasDepthStencil);
-		const FRHIAttachmentLayout& Color =
-			Layout.ColorAttachments[0].RenderTarget;
-		EXPECT_EQ(Color.Format, EPixelFormat::R8_UNORM);
-		EXPECT_EQ(Color.LoadAction, ERHIRenderTargetLoadAction::Clear);
-		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
+		const FScreenPassTextureViewport Input{{64, 32}, {3, 5, 17, 13}};
+		const FScreenPassTextureViewport Output{{32, 16}, {9, 1, 8, 7}};
+		EXPECT_TRUE(Input.IsValid());
+		EXPECT_TRUE(Output.IsValid());
+		EXPECT_EQ(Input.GetUVRect(), FVector4f(3.f / 64, 5.f / 32, 17.f / 64, 13.f / 32));
+		EXPECT_EQ(Input.GetSampleUV({-1, 2}), FVector2f(3.5f / 64, 17.5f / 32));
+		EXPECT_EQ(Input.GetSampleUV({.5f, .5f}), FVector2f(11.5f / 64, 11.5f / 32));
+		EXPECT_EQ(Output.GetPixelRect(), FVector4f(9, 1, 8, 7));
+		EXPECT_FALSE((FScreenPassTextureViewport{{32, 16}, {31, 0, 2, 1}}.IsValid()));
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionHalfMappingIsExact)
@@ -340,9 +341,9 @@ namespace Durin
 		EXPECT_EQ(GTAO::CalculateHalfExtent(1), 1u);
 		EXPECT_EQ(GTAO::CalculateHalfExtent(4), 2u);
 		EXPECT_EQ(GTAO::CalculateHalfExtent(5), 3u);
-		EXPECT_EQ(GTAO::MapFullRectangleToHalf({0, 0, 4, 6}), (GTAO::FRectangle{0, 0, 2, 3}));
-		EXPECT_EQ(GTAO::MapFullRectangleToHalf({1, 3, 5, 7}), (GTAO::FRectangle{0, 1, 3, 4}));
-		EXPECT_EQ(GTAO::MapFullRectangleToHalf({7, 9, 1, 1}), (GTAO::FRectangle{3, 4, 1, 1}));
+		EXPECT_EQ(FScreenPassTextureViewport::DownsampleRect({0, 0, 4, 6}, 2), (FSceneViewRect{0, 0, 2, 3}));
+		EXPECT_EQ(FScreenPassTextureViewport::DownsampleRect({1, 3, 5, 7}, 2), (FSceneViewRect{0, 1, 3, 4}));
+		EXPECT_EQ(FScreenPassTextureViewport::DownsampleRect({7, 9, 1, 1}, 2), (FSceneViewRect{3, 4, 1, 1}));
 	}
 
 } // namespace Durin

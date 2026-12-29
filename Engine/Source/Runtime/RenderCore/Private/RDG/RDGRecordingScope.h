@@ -64,7 +64,7 @@ namespace Durin
 			return Resources.GetDeclaredResource(Buffer, ERHIAccess::TransferRead);
 		}
 		auto GetPassName() const -> std::string_view { return PassName; }
-		auto GetPassType() const -> ERDGPassType { return PassType; }
+		auto GetAccessDomain() const -> ERDGAccessDomain { return PassType; }
 		void ValidateShaderParameters(const void* Data, const FRDGParametersMetadata* Metadata) const;
 
 	private:
@@ -78,13 +78,13 @@ namespace Durin
 		explicit FRDGRecordingScope(
 			FRHIComputeCommandList& InCommands, const FRDGPassResources& InResources,
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,
-			ERDGPassType InPassType);
+			ERDGAccessDomain InPassType);
 
 		const FRDGRecordingScope* Previous;
 		const FRHICommandListBase& Commands;
 		const FRDGPassResources& Resources;
 		const FRDGParameterStruct& Parameters;
 		std::string_view PassName;
-		ERDGPassType PassType = ERDGPassType::Graphics;
+		ERDGAccessDomain PassType = ERDGAccessDomain::Graphics;
 	};
 }

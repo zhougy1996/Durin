@@ -116,12 +116,10 @@ types always use the same typed command representation:
   make `FinishRecording()` its last access. The parent executes native results
   in insertion order even when later children publish first.
 
-Renderer supplies mesh recorders with native bindings, including the
-parent's static uniform buffers. Each recorder establishes its own viewport,
-scissor and draw state. Preserve visible draw order and attachment actions
-across serial and parallel paths, including empty passes. The caller owns
-[delegated draws](../Pipeline/RenderGraph.md#caller-owned-raster-recording)
-and reports incomplete draws to consumers of mesh feedback.
+RDG owns child lists for [dispatch passes](../Pipeline/RenderGraph.md#parallel-raster-recording)
+and copies the parent static uniform buffers into each list. Renderer resolves
+native mesh bindings, establishes viewport, scissor and draw state per range
+and tracks incomplete draws on the [mesh pass](../Pipeline/RendererFramePreparation.md#mesh-pass-submission).
 RHI determines whether the recorded group supports parallel translation.
 Serial replay and native child submission consume the original child order.
 

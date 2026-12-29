@@ -48,7 +48,7 @@ namespace Durin
 		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
 		struct FInitViewTasks;
-		auto BeginInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		auto BeginInitViews(FRHICommandListImmediate& Commands,
 			FInitViewTasks& InitTasks) -> ERenderViewResult;
 		auto EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FInstanceCullingManager& InstanceCullingManager, FInitViewTasks& InitTasks) -> ERenderViewResult;

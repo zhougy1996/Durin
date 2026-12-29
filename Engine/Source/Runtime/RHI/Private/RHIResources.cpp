@@ -735,6 +735,7 @@ namespace Durin
 		, NumMips(InDesc.NumMips)
 		, NumSamples(InDesc.NumSamples)
 		, Flags(InDesc.Flags)
+		, ClearValue(InDesc.ClearValue)
 	{
 	}
 

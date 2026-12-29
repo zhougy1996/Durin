@@ -1,6 +1,7 @@
 #include "Renderers/PostProcessMaterial.h"
 #include "Renderers/PostProcessMaterialInputs.h"
 #include "Renderers/PostProcessPasses.h"
+#include "Renderers/ScreenPass.h"
 #include "Materials/MaterialShaderMap.h"
 #include "RDG/RDGParameterStruct.h"
 #include "DynamicRHI.h"
@@ -28,8 +29,7 @@ namespace Durin
 		auto ValidRect(const FScreenPassTexture& Input, const FRHITextureDesc& Desc) -> bool
 		{
 			return Desc.Dimension == ETextureDimension::Texture2D && Desc.ArraySize == 1 && Desc.NumSamples == 1
-				&& Input.ViewMin.x >= 0 && Input.ViewMin.y >= 0 && Input.ViewSize.x > 0 && Input.ViewSize.y > 0
-				&& Input.ViewMin.x <= Desc.Extent.x - Input.ViewSize.x && Input.ViewMin.y <= Desc.Extent.y - Input.ViewSize.y;
+				&& Input.GetViewport().IsValid();
 		}
 	}
 
@@ -46,7 +46,7 @@ namespace Durin
 		if (!OverrideOutput.Texture)
 			return OutputFormat == EPixelFormat::Unknown || OutputFormat == EPixelFormat::RGBA16_FLOAT
 				|| OutputFormat == EPixelFormat::RGBA32_FLOAT;
-		if (OutputFormat != EPixelFormat::Unknown || OverrideOutput.ViewMin != Color.ViewMin
+		if (OverrideOutput.Mip || OverrideOutput.Slice || OutputFormat != EPixelFormat::Unknown || OverrideOutput.ViewMin != Color.ViewMin
 			|| OverrideOutput.ViewSize != Color.ViewSize) return false;
 		const auto Target = Graph.GetTextureDesc(OverrideOutput.Texture);
 		if (!Target || !ValidRect(OverrideOutput, *Target) || !(Target->Flags & ETextureCreateFlags::RenderTargetable)
@@ -71,7 +71,7 @@ namespace Durin
 		auto Copy = Graph.AllocParameters<FMaterialCopyParameters>();
 		Copy->Source = {Color.Texture, ColorRange};
 		Copy->Destination = {OverrideOutput.Texture, ColorRange};
-		Graph.AddPass(RDG_EVENT_NAME("Scene.PostProcessMaterial.Copy"), ERDGPassType::Copy, Copy,
+		Graph.AddPass(RDG_EVENT_NAME("Scene.PostProcessMaterial.Copy"), Copy, ERDGPassFlags::Copy,
 			[Color](FRHICommandListImmediate& Cmd, const FMaterialCopyParameters& P) {
 				FRHITextureCopyRegion Region;
 				Region.SourceOffset = Region.DestinationOffset = {Color.ViewMin.x, Color.ViewMin.y, 0};
@@ -101,7 +101,7 @@ namespace Durin
 	}
 
 	auto AddPostProcessMaterialChain(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& Geometry, const FSceneView& View, FPostProcessMaterialInputs Inputs,
+		const RendererPrivate::FScreenPassViewInfo& Screen, const FSceneView& View, FPostProcessMaterialInputs Inputs,
 		const FPostProcessMaterialChain& Chain) -> FScreenPassTexture
 	{
 		if (!Inputs.Validate(Graph)) return {};
@@ -109,7 +109,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Chain.size(); ++Index)
 		{
 			Inputs.OverrideOutput = Index + 1 == Chain.size() ? Override : FScreenPassRenderTarget{};
-			auto Result = AddPostProcessMaterialPass(Graph, Commands, Geometry, View, Inputs, Chain[Index]);
+			auto Result = AddPostProcessMaterialPass(Graph, Commands, Screen, View, Inputs, Chain[Index]);
 			if (!Result)
 			{
 				DURIN_WARN("Post-process material {} skipped: {}", Index, Result.error());
@@ -123,10 +123,10 @@ namespace Durin
 	}
 
 	auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& Geometry, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
+		const RendererPrivate::FScreenPassViewInfo& Screen, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
 		std::shared_ptr<const FPreparedPostProcessMaterial> Material) -> std::expected<FScreenPassTexture, std::string>
 	{
-		if (!Material || !Material->Layout || !Material->ShaderMap || !Material->Fragment || !Material->Vertex)
+		if (!Screen || !Material || !Material->Layout || !Material->ShaderMap || !Material->Fragment || !Material->Vertex)
 			return std::unexpected("Missing prepared post-process material");
 		const auto Color = Inputs.GetSceneColorOutput();
 		if (!Inputs.Validate(Graph) || Color.ViewMin != FIntPoint(View.ViewRect.X, View.ViewRect.Y)
@@ -149,16 +149,18 @@ namespace Durin
 			Output.ViewSize = Color.ViewSize;
 			Output.LoadAction = ERHIRenderTargetLoadAction::Clear;
 		}
-		Effect->RenderTargets[0] = {Output.Texture, ColorRange, Output.LoadAction};
-		FRDGRasterPassOptions Raster;
 		const auto& Clear = View.ClearColor;
-		Raster.ColorClearValues[0] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
-		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.PostProcessMaterial"), Effect,
-			[Material = std::move(Material), Bindings = std::move(*Bindings), &View, &Geometry,
-			 Format = Output.Texture->Desc.Format, Load = Output.LoadAction](FRHICommandListImmediate& Cmd,
-				const FMaterialEffectParameters&) {
-				PostProcess::DrawMaterial(Cmd, Geometry, *Material, View, Bindings, Format, Load);
-			}, Raster);
+		if (!Output.ClearValue) Output.ClearValue = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
+		Effect->RenderTargets[0] = Output.GetRenderTargetBinding();
+		const RendererPrivate::FScreenPassPipelineState State{Material->Vertex, Material->Fragment};
+		RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME("Scene.PostProcessMaterial"), Screen,
+			Output.GetViewport(), State, Effect,
+			[Material = std::move(Material), Bindings = std::move(*Bindings)]
+			(FRHICommandList& Cmd, const FMaterialEffectParameters& P) {
+				auto Resources = Material->Bindings;
+				ResolveMaterialSceneTextureViews(Bindings, P.Scene, Resources);
+				Cmd.SetShaderParameters(Material->Fragment, Resources);
+			});
 		return FScreenPassTexture{Output.Texture, Output.ViewMin, Output.ViewSize};
 	}
 }

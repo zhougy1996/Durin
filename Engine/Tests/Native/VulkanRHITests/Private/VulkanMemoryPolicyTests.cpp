@@ -122,15 +122,12 @@ namespace Durin::VulkanRHI
 					auto Params = Graph.AllocParameters<FOwnershipReadParameters>();
 					Params->Texture = {Imported, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read,
 						bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead};
-					const auto Pass = Graph.AddPass(std::to_string(Index),
-						bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics, Params,
+					Graph.AddPass(std::to_string(Index), Params, (bCompute ? ERDGPassFlags::AsyncCompute : ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass) | ERDGPassFlags::NeverCull,
 						[](FRHICommandList& List, const FOwnershipReadParameters& Values) {
 							EXPECT_NE(Values.Texture.Texture->GetRHI(), nullptr);
 							List.BeginBreadcrumb("RDGOwnershipRead");
 							List.EndBreadcrumb();
 						});
-					Graph.MarkPassRoot(Pass);
-					if (bCompute) Graph.SetPassAsyncComputeEligible(Pass);
 				}
 				Graph.Execute(Commands);
 
@@ -273,8 +270,8 @@ namespace Durin::VulkanRHI
 			Commands.BeginBreadcrumb("Timing", Timing);
 			EXPECT_FALSE(Commands.CanDispatchToRHIThread());
 			FRDGBuilder Graph;
-			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "TimedPass", ERDGPassType::Copy, RDGTest::FEmpty{},
-				[](FRHICommandListImmediate&) {}));
+			RDGTest::AddPass(Graph, "TimedPass", RDGTest::FEmpty{}, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull,
+				[](FRHICommandListImmediate&) {});
 			Graph.Execute(Commands);
 			Commands.EndBreadcrumb();
 			EXPECT_TRUE(Commands.CanDispatchToRHIThread());
@@ -297,16 +294,13 @@ namespace Durin::VulkanRHI
 				for (bool WithConsumer : {false, true})
 				{
 					FRDGBuilder Graph;
-					const auto A = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Graphics, RDGTest::FEmpty{});
-					const auto B = RDGTest::AddPass(Graph, "AsyncCompute", ERDGPassType::Compute, RDGTest::FEmpty{});
-					Graph.MarkPassRoot(B);
-					Graph.SetPassAsyncComputeEligible(B);
+					const auto A = RDGTest::AddPass(Graph, "Producer", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass);
+					const auto B = RDGTest::AddPass(Graph, "AsyncCompute", RDGTest::FEmpty{}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
 					Graph.AddPassDependency(A, B);
-					Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{}));
+					RDGTest::AddPass(Graph, "Unrelated", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 					if (WithConsumer)
 					{
-						const auto C = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Graphics, RDGTest::FEmpty{});
-						Graph.MarkPassRoot(C);
+						const auto C = RDGTest::AddPass(Graph, "Consumer", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 						Graph.AddPassDependency(B, C);
 					}
 					Graph.Execute(Commands);

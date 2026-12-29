@@ -9,12 +9,12 @@ namespace Durin::RDGTest
 
 	// Submit a complete, typed fixture through the same allocation and declaration path as a renderer.
 	template<CRDGParameters T, typename F = decltype(&Noop)>
-	auto AddPass(FRDGBuilder& Graph, std::string_view Name, ERDGPassType Type, const T& Values, F Record = Noop)
+	auto AddPass(FRDGBuilder& Graph, std::string_view Name, const T& Values, ERDGPassFlags Flags, F Record = Noop)
 		-> FRDGPassHandle
 	{
 		auto Parameters = Graph.AllocParameters<T>();
 		*Parameters = Values;
-		return Graph.AddPass(Name, Type, Parameters, std::move(Record));
+		return Graph.AddPass(Name, Parameters, Flags, std::move(Record));
 	}
 
 	BEGIN_RDG_PARAMETERS(FBuffer, inline)

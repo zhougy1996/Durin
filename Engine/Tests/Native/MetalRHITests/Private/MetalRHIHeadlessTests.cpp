@@ -1653,8 +1653,8 @@ TEST(FMetalRHIHeadlessTests, GraphResolvesStencilTestAfterIndependentDepthClear)
 			Load::Clear, Store::DontCare, ERHIAccess::DepthStencilReadWrite, Load::Clear, Store::Store};
 		auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
 		Next->DepthStencil = First->DepthStencil;
-		Graph.AddRasterPass("WriteStencil", First, [](FRHICommandListImmediate&) {},
-			{.DepthStencilClearValue = FClearValueBinding(0.f, 0xa5u)});
+		First->DepthStencil.ClearValue = FClearValueBinding(0.f, 0xa5u);
+		Graph.AddPass("WriteStencil", First, ERDGPassFlags::Raster, [](FRHICommandListImmediate&) {});
 		Next->DepthStencil.StencilLoadAction = Load::Load;
 		Next->DepthStencil.StoreAction = Store::Store;
 		const FRHITextureSubresourceRange Color{ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -1670,7 +1670,7 @@ TEST(FMetalRHIHeadlessTests, GraphResolvesStencilTestAfterIndependentDepthClear)
 		State.FrontFace.CompareOp = State.BackFace.CompareOp = ERHIDepthCompareOp::Equal;
 		auto White = AttachmentShader("white", EShaderFrequency::Fragment);
 		auto Pipeline = AttachmentPipeline(Pass, "full", White, State);
-		Graph.AddRasterPass("ResolveStencilMask", Next, [Pipeline](FRHICommandListImmediate& List) {
+		Graph.AddPass("ResolveStencilMask", Next, ERDGPassFlags::Raster, [Pipeline](FRHICommandListImmediate& List) {
 			List.SetGraphicsPipelineState(*Pipeline);
 			List.Draw({.VertexCount = 3});
 		});

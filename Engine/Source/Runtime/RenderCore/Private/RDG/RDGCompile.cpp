@@ -14,7 +14,7 @@ namespace Durin::RDGPrivate
 		// Keep subresource analysis exact; barriers are coalesced where they are
 		// generated, so no compiled batch is rewritten after publication.
 		auto AccessHasWrite(ERHIAccess Access) -> bool;
-		auto IsAccessAllowed(ERDGPassType Type, ERHIAccess Access) -> bool;
+		auto IsAccessAllowed(ERDGAccessDomain Type, ERHIAccess Access) -> bool;
 		auto DescribeUseError(std::string_view Reason, const FRDGPass& Pass, const FLoweredParameter& Use,
 			const FGraphResource* Resource = nullptr, uint32 UseIndex = UINT32_MAX,
 			uint32 OtherUseIndex = UINT32_MAX, std::string_view OtherPath = {}) -> std::string;
@@ -29,12 +29,12 @@ namespace Durin::RDGPrivate
 			return EnumHasAnyFlags(Access, Writes);
 		}
 
-		auto IsAccessAllowed(ERDGPassType Type, ERHIAccess Access) -> bool
+		auto IsAccessAllowed(ERDGAccessDomain Type, ERHIAccess Access) -> bool
 		{
 			ERHIAccess Allowed = ERHIAccess::None;
 			switch (Type)
 			{
-			case ERDGPassType::Graphics:
+			case ERDGAccessDomain::Graphics:
 				Allowed = ERHIAccess::VertexBufferRead | ERHIAccess::IndexBufferRead
 					| ERHIAccess::IndirectArgumentRead
 					| ERHIAccess::GraphicsUniformRead | ERHIAccess::GraphicsShaderRead
@@ -42,12 +42,12 @@ namespace Durin::RDGPrivate
 					| ERHIAccess::DepthStencilReadWrite | ERHIAccess::DepthStencilRead
 					| ERHIAccess::GraphicsShaderReadWrite;
 				break;
-			case ERDGPassType::Compute:
+			case ERDGAccessDomain::Compute:
 				Allowed = ERHIAccess::ComputeUniformRead | ERHIAccess::ComputeShaderRead
 					| ERHIAccess::ComputeShaderReadWrite
 					| ERHIAccess::IndirectArgumentRead;
 				break;
-			case ERDGPassType::Copy:
+			case ERDGAccessDomain::Copy:
 				Allowed = ERHIAccess::TransferRead | ERHIAccess::TransferWrite;
 				break;
 			}
@@ -122,7 +122,7 @@ namespace Durin::RDGPrivate
 			for (uint32 PassIndex = 0; PassIndex < Passes.size(); ++PassIndex)
 			{
 				auto& Pass = Passes[PassIndex];
-				const auto Pipeline = Pass.GetLogicalQueue();
+				const auto Pipeline = Pass.RequestedQueue;
 				FRDGCompileResult Result;
 				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
 					bool, const auto&) {
@@ -154,11 +154,12 @@ namespace Durin::RDGPrivate
 				const uint32 After = Pending.back();
 				Pending.pop_back();
 				for (const auto& Producer : Passes[After].Producers)
-					if (!Retained[Producer.PassIndex])
-					{
-						Retained[Producer.PassIndex] = true;
-						Pending.push_back(Producer.PassIndex);
-					}
+				{
+					const auto Index = Producer.PassIndex;
+					if (Retained[Index]) continue;
+					Retained[Index] = true;
+					Pending.push_back(Index);
+				}
 			}
 			return Retained;
 		}
@@ -441,10 +442,9 @@ namespace Durin
 			});
 		};
 		CollectUniforms(CollectUniforms, Parameters);
-		if (Pass.Raster && Pass.Raster->bManualRenderPass) require(Pass.Mode == FRDGPass::EMode::Immediate);
 
 		const auto Register = [&](const FLoweredParameter& Use, bool bSecondary = false) {
-			requiref(!Pass.Raster || !Use.bPassManagedTransition, "raster binding unsupported: {}", Pass.Event.GetName());
+			requiref(!Pass.bManagedRaster || !Use.bPassManagedTransition, "raster binding unsupported: {}", Pass.Event.GetName());
 			const uint32 UseIndex = Pass.AccessCount;
 			requiref(Use.ResourceOwner == Owner && Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
 				"{}", DescribeUseError("resource handle invalid", Pass, Use, nullptr, UseIndex));
@@ -568,13 +568,14 @@ namespace Durin
 		uint32 AttachmentCount = 0;
 		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
 		{
-			requiref(!Pass.Raster || Primary.ColorSlot == UINT32_MAX || Primary.ColorSlot == AttachmentCount,
+			requiref(!Pass.bManagedRaster || Primary.ColorSlot == UINT32_MAX || Primary.ColorSlot == AttachmentCount,
 				"Raster pass '{}' requires contiguous color slots starting at zero.", Pass.Event.GetName());
 			++AttachmentCount;
 			Register(Primary);
 			if (Secondary.Member) Register(Secondary, true);
 		}
-		requiref(!Pass.Raster || AttachmentCount, "raster binding unsupported: {}", Pass.Event.GetName());
+		requiref(!AttachmentCount || Pass.bManagedRaster, "Attachments require managed raster: {}", Pass.Event.GetName());
+		requiref(!Pass.bManagedRaster || AttachmentCount, "raster binding unsupported: {}", Pass.Event.GetName());
 		EnumerateResources(Pass, ERDGResourceKind::Buffer, Register);
 	}
 
@@ -678,7 +679,6 @@ namespace Durin
 		auto BuildSubmissionBatches(FGraphPassView Passes, std::span<const FRDGCompiledPass> ScheduledPasses,
 			std::span<const uint32> DeclarationToPass,
 			std::span<const FPassTransition> Transitions,
-			std::span<std::optional<ERDGQueueAssignment>> ScheduledQueues,
 			FRDGExecutionPlan& Execution) -> std::vector<FRDGSubmissionId>
 		{
 			auto& Batches = Execution.Batches;
@@ -686,7 +686,7 @@ namespace Durin
 			const auto QueueForPass = [&](uint32 Index) {
 				if (Index == ScheduledCount) return ERDGQueueAssignment::Graphics;
 				const auto Declaration = ScheduledPasses[Index].DeclarationIndex;
-				return Passes[Declaration].GetLogicalQueue();
+				return Passes[Declaration].RequestedQueue;
 			};
 			// Keep cross-queue fork/join points at submission boundaries: moving a
 			// wait earlier or a signal later would serialize independent work.
@@ -747,7 +747,6 @@ namespace Durin
 					&& Passes[Pass.CrossPipelineConsumers.front()].CrossPipelineProducer == Declaration)
 					Boundaries[Index].bRelease = true;
 				const auto Queue = QueueForPass(Index);
-				ScheduledQueues[Declaration] = Queue;
 				const uint64 UploadBytes = Pass.BufferTransfer && Pass.BufferTransfer->Payload ? Pass.BufferTransfer->NumBytes : 0;
 				const bool bCanJoin = Index != 0 && !Boundaries[Index - 1].bRelease && !bWait;
 				// Consecutive uploads can share an acquire already required at the
@@ -817,8 +816,7 @@ namespace Durin
 				const auto& Before = Passes[Previous.DeclarationIndex];
 				const auto& After = Passes[Current.DeclarationIndex];
 				// An owned recording must contain both native raster boundaries.
-				if (Before.RecordsOwnedList() || After.RecordsOwnedList()) return false;
-				if (Before.Raster->bManualRenderPass || After.Raster->bManualRenderPass) return false;
+				if (Before.RecordsOwnedList() || After.RecordsOwnedList() || Before.TimingQuery || After.TimingQuery) return false;
 				if (!Before.bRenderPassOnlyWrites || !After.bRenderPassOnlyWrites) return false;
 				if (!CanMergeAttachmentsBefore(Before, After)) return false;
 				for (const auto& Transition : Incoming)
@@ -1175,10 +1173,8 @@ namespace Durin
 		std::vector<FRDGSubmissionId> PassToSubmission;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildBatchAndRasterIntervals");
-			ScheduledQueues.resize(Declarations.size());
 			PassToSubmission = BuildSubmissionBatches(Declarations, Passes,
-				DeclarationToPass, Transitions,
-				ScheduledQueues, ExecutionPlan);
+				DeclarationToPass, Transitions, ExecutionPlan);
 			RasterIntervals = BuildRasterIntervals(Declarations, Passes, PassToSubmission, Transitions);
 		}
 		{
@@ -1264,7 +1260,7 @@ namespace Durin
 
 	auto FRDGBuilder::Compile(const FRDGResourceAllocator* Allocator) -> FRDGCompileResult
 	{
-		WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Compile);
+		WaitForSetupTasks();
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Compile");
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("passes={} resources={}", State->Passes.size(), State->Resources.size()));
 		std::optional<FScopedMicrosecondTimer> CompileTimer;
@@ -1288,7 +1284,7 @@ namespace Durin
 		if (auto Result = BuildHazardDependencies(Passes, State->Resources); !Result)
 			return Result;
 
-		const std::vector<bool> Retained = FindRetainedPasses(Passes);
+		auto Retained = FindRetainedPasses(Passes);
 
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildExecutionPlan");
@@ -1304,13 +1300,13 @@ namespace Durin
 			{
 				if (!Retained[ScheduledIndex]) continue;
 				auto& Pass = Passes[ScheduledIndex];
-				const bool bAsync = Pass.GetLogicalQueue() == ERDGQueueAssignment::AsyncCompute;
+				const bool bAsync = Pass.RequestedQueue == ERDGQueueAssignment::AsyncCompute;
 				bHasAsyncPass |= bAsync;
 				for (const auto& Producer : Pass.Producers)
 				{
 					check(Retained[Producer.PassIndex]);
 					auto& Before = Passes[Producer.PassIndex];
-					if (Before.GetLogicalQueue() != Pass.GetLogicalQueue())
+					if (Before.RequestedQueue != Pass.RequestedQueue)
 					{
 						check(Producer.PassIndex < ScheduledIndex);
 						check(Before.CrossPipelineConsumers.empty() || Before.CrossPipelineConsumers.back() < ScheduledIndex);
@@ -1320,9 +1316,9 @@ namespace Durin
 					}
 				}
 				const uint32 CompiledPassIndex = static_cast<uint32>(CompiledState->Passes.size());
-				FRDGCompiledPass CompiledPass{.Name = Pass.Event.GetName(), .Type = Pass.Type,
+				FRDGCompiledPass CompiledPass{.Name = Pass.Event.GetName(),
 					.DeclarationIndex = ScheduledIndex};
-				CompiledPass.bRaster = Pass.Raster.has_value();
+				CompiledPass.bRaster = Pass.bManagedRaster;
 				uint32 BufferUses = 0, TextureUses = 0;
 				Pass.EnumerateResources([&](uint32 ResourceIndex, ERDGResourceKind Kind, uint32 ReferenceCount) {
 					if (Kind == ERDGResourceKind::Buffer)
@@ -1342,9 +1338,8 @@ namespace Durin
 				CompiledState->Passes.push_back(std::move(CompiledPass));
 			}
 
-		// Resource declarations are frozen. Finalizers can also publish unbound CPU-only
-		// fields in graph-owned pass parameters before recording can observe them.
-			if (!State->ResourceSetupTasks.empty()) WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Resources);
+			// Resource declarations are frozen. Finalizers can also publish unbound CPU-only
+			// fields in graph-owned pass parameters before recording can observe them.
 			for (auto& Finalize : State->BufferFinalizers) Finalize();
 			State->BufferFinalizers.clear();
 
@@ -1360,7 +1355,7 @@ namespace Durin
 				const auto Declaration = CompiledState->Passes[Index].DeclarationIndex;
 				DeclarationToPass[Declaration] = Index;
 				const auto& Pass = Passes[Declaration];
-				const bool bAsync = Pass.GetLogicalQueue() == ERDGQueueAssignment::AsyncCompute;
+				const bool bAsync = Pass.RequestedQueue == ERDGQueueAssignment::AsyncCompute;
 				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex, bool, FMergeState* MergeState) {
 					auto& Resource = State->Resources[Use.ResourceIndex];
 					check(MergeState);
@@ -1375,8 +1370,9 @@ namespace Durin
 			const auto PassToSubmission = CompiledState->PrepareBarriers(DeclarationToPass);
 			CompiledState->PrepareResourceSchedule(PassToSubmission);
 
+			CompiledState->Retained = std::move(Retained);
 			State->Compiled = std::move(CompiledState);
-			if (Diagnostics) CollectDiagnostics(Retained);
+			if (Diagnostics) CollectDiagnostics(State->Compiled->Retained);
 		}
 		return {};
 	}

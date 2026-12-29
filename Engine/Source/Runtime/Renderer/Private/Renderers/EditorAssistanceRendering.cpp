@@ -20,9 +20,9 @@ namespace Durin
 			.Texture = Inputs.SceneDepth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			.Access = ERHIAccess::DepthStencilRead};
-		Graph.AddRasterPass(RDG_EVENT_NAME(EditorAssistancePassName), Parameters,
-			[&Renderer = Inputs.Renderer, &View = Inputs.View, Prepared = std::move(Prepared)](FRHICommandListImmediate& Commands) {
-				Renderer.Draw_RenderThread(Commands, View, Prepared);
+		Graph.AddPass(RDG_EVENT_NAME(EditorAssistancePassName), Parameters, ERDGPassFlags::Raster,
+			[&View = Inputs.View, Prepared = std::move(Prepared)](FRHICommandList& Commands) {
+				FEditorAssistanceRenderer::Record(Commands, View, Prepared);
 			});
 	}
 

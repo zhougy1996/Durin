@@ -15,6 +15,7 @@
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "ViewRenderStatistics.h"
+#include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneViewTemporalContext.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewPreparationMath.h"
@@ -23,6 +24,7 @@
 namespace Durin
 {
 	class FSceneViewState;
+	struct FOcclusionFeedback;
 
 	struct FViewInfo final : FSceneView
 	{
@@ -61,6 +63,8 @@ namespace Durin
 
 		FMainViewCullingPolicy MainViewCulling;
 		FSceneVisibilityResult Visibility;
+		std::shared_ptr<FOcclusionFeedback> PendingOcclusion;
+		RENDERER_API void FinishOcclusion(ERenderViewResult FamilyResult);
 		FMeshDrawCommandPassSet MeshPasses;
 		std::vector<FDirectionalShadow> DirectionalShadows;
 		FViewLightingUniform Lighting{};
@@ -69,7 +73,8 @@ namespace Durin
 		FSceneViewState* ViewState = nullptr;
 		FSceneViewTemporalContext CloudTemporal;
 		EContactShadowExecutionRoute ContactShadowRoute = EContactShadowExecutionRoute::None;
-		FSceneViewVolumetricCloudStatistics CloudStatistics;
+		std::vector<std::pair<FRDGPassHandle, EContactShadowExecutionRoute>> ContactPasses;
+		FCloudPasses CloudPasses;
 		ERenderViewResult SceneResult = ERenderViewResult::Success;
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;

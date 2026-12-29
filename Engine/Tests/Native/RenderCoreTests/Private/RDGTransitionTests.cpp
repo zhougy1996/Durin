@@ -33,26 +33,30 @@ namespace Durin
 			FContext Backend;
 			FRHICommandListExecutor Executor(Backend);
 			FRDGBuilder Graph;
+			Graph.BeginCapture();
 			bool Producer = false, Compute = false, Consumer = false;
-			const auto A = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Graphics, RDGTest::FEmpty{},
+			const auto A = RDGTest::AddPass(Graph, "Producer", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass,
 				[&](FRHICommandListImmediate&) { Producer = true; });
-			const auto B = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute, RDGTest::FEmpty{},
+			const auto B = RDGTest::AddPass(Graph, "Compute", RDGTest::FEmpty{}, ERDGPassFlags::AsyncCompute,
 				[&](FRHICommandListImmediate&) { Compute = true; });
-			Graph.SetPassAsyncComputeEligible(B);
 			Graph.AddPassDependency(A, B);
-			const auto Culled = RDGTest::AddPass(Graph, "Culled", ERDGPassType::Graphics, RDGTest::FEmpty{},
+			const auto Culled = RDGTest::AddPass(Graph, "Culled", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass,
 				[](FRHICommandListImmediate&) { ADD_FAILURE() << "Unreachable pass executed"; });
 			Graph.AddPassDependency(B, Culled);
-			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Unrelated", ERDGPassType::Graphics, RDGTest::FEmpty{}));
-			const auto C = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Graphics, RDGTest::FEmpty{},
+			RDGTest::AddPass(Graph, "Unrelated", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
+			const auto C = RDGTest::AddPass(Graph, "Consumer", RDGTest::FEmpty{}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass,
 				[&](FRHICommandListImmediate&) { Consumer = true; });
 			Graph.AddPassDependency(B, C);
-			const auto Tail = RDGTest::AddPass(Graph, "Tail", ERDGPassType::Compute, RDGTest::FEmpty{});
-			Graph.SetPassAsyncComputeEligible(Tail);
+			const auto Tail = RDGTest::AddPass(Graph, "Tail", RDGTest::FEmpty{}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
 			Graph.AddPassDependency(C, Tail);
-			Graph.MarkPassRoot(Tail);
 			Graph.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			const auto Capture = Graph.Capture();
+			ASSERT_EQ(Capture.Passes.size(), 5u);
+			const auto& Async = Capture.Passes[1];
+			EXPECT_EQ(Async.Type, ERDGAccessDomain::Compute);
+			EXPECT_EQ(Async.RequestedQueue, ERDGQueueAssignment::AsyncCompute);
+			EXPECT_EQ(Async.ResolvedQueue, Independent ? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics);
 			EXPECT_TRUE(Producer);
 			EXPECT_TRUE(Compute);
 			EXPECT_TRUE(Consumer);
@@ -92,15 +96,13 @@ namespace Durin
 			Backend.RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Physical.GetReference(), G, ERHIPipeline::Graphics}});
 			FRDGBuilder Graph;
 			const auto Texture = Graph.RegisterExternalTexture(Physical, "Tracked", ERHIAccess::Tracked, G);
-			Graph.MarkPassRoot(RDGTest::AddPass(Graph, "Sample", ERDGPassType::Graphics,
-				RDGTest::FTexture{{Texture, Both, ERDGUse::Read, G}}));
-			const auto Async = RDGTest::AddPass(Graph, "Inspect", ERDGPassType::Compute,
-				RDGTest::FTexture{{Texture, Shared, ERDGUse::Read, C}});
-			Graph.MarkPassRoot(Async);
-			Graph.SetPassAsyncComputeEligible(Async);
+			RDGTest::AddPass(Graph, "Sample",
+				RDGTest::FTexture{{Texture, Both, ERDGUse::Read, G}}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
+			RDGTest::AddPass(Graph, "Inspect",
+				RDGTest::FTexture{{Texture, Shared, ERDGUse::Read, C}}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
 			if (bDiscard)
-				RDGTest::AddPass(Graph, "Overwrite", ERDGPassType::Compute,
-					RDGTest::FTexture{{Texture, Shared, ERDGUse::Write, Write, true}});
+				RDGTest::AddPass(Graph, "Overwrite",
+					RDGTest::FTexture{{Texture, Shared, ERDGUse::Write, Write, true}}, ERDGPassFlags::Compute);
 			Graph.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_EQ(Physical->GetTrackedAccess().Access, G);

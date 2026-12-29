@@ -10,7 +10,7 @@
 
 namespace Durin
 {
-	class FFullscreenGeometryResources;
+	namespace RendererPrivate { struct FScreenPassViewInfo; }
 	class FRHICommandListImmediate;
 	struct FPreparedContactShadow;
 	struct FGBufferGraphOutput;
@@ -70,7 +70,7 @@ namespace Durin
 		RENDERER_API auto SelectRoute(const FRouteInputs& Inputs) -> FRouteDecision;
 	} // namespace ContactShadow
 
-	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
+	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, const RendererPrivate::FScreenPassViewInfo& Screen,
 		const FSceneView& View, FSceneTextureExtent Extent)
 		-> std::shared_ptr<const FPreparedContactShadow>;
 
@@ -78,6 +78,8 @@ namespace Durin
 	{
 		// Sample only for a GBuffer with rendered geometry. Otherwise lighting uses white.
 		FRDGTextureRef Visibility = nullptr;
+		FRDGPassHandle Pass;
+		EContactShadowExecutionRoute Route = EContactShadowExecutionRoute::None;
 	};
 
 	struct FContactShadowFeatureInputs final
@@ -85,8 +87,7 @@ namespace Durin
 		const FSceneView& View;
 		const FDirectionalShadow& Shadow;
 		const std::shared_ptr<const FPreparedContactShadow>& Prepared;
-		EContactShadowExecutionRoute& ExecutionRoute;
-		FFullscreenGeometryResources& FullscreenGeometry;
+		const RendererPrivate::FScreenPassViewInfo& Screen;
 		const FGBufferGraphOutput& GBuffer;
 		FSceneTextureExtent Extent;
 	};
