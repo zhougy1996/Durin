@@ -346,6 +346,7 @@ durin_add_native_test(MaterialFunctionTests
 		Private/Materials/MaterialFunctionStorageTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	LIBRARIES Core CoreDObject Engine DerivedDataCache RenderCore AssetTools DurinEd
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
