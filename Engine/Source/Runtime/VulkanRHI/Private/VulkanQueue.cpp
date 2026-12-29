@@ -220,7 +220,6 @@ namespace Durin::VulkanRHI
 		if (!TimelineSemaphore)
 		{
 			check(Payloads.size() == 1);
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.AllocateFence");
 			auto& Fence = Payloads.front()->Fence;
 			Fence = Device->GetFenceManager().AllocateFence(false);
 			SubmitFence = Fence->GetHandle();

@@ -1556,7 +1556,6 @@ namespace Durin
 					// Only unconsumed lists need deferred discard. Retire each list before the next one.
 					std::unique_ptr<FRHICommandList> List(Owner.release());
 					requiref(List->RecordingState != FRHICommandListBase::ERecordingState::Canceled, "Cannot replay a canceled recording.");
-					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Batch.Replay");
 					List->ActivePipeline = ERHIPipeline::None;
 					Translate(*List);
 				}
@@ -1890,6 +1889,7 @@ namespace Durin
 					Chain.TranslatePipe.Enqueue("RHI.TranslateJob", Run.Prerequisite,
 						[this, Lifetime, &Chain, Slice, Pass = Run.Pass, Close](FTaskPipe::FTask&) noexcept {
 							if (Cancelled.load()) return;
+							DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Translate");
 							TGuardValue Executing(GExecutingRHICommands, true);
 							DURIN_RENDER_TRACE(RHITranslation, Emit(EEvent::Job, {Chain.ChainId}));
 							if (Pass) Chain.ChildPass = Pass->Native.get();

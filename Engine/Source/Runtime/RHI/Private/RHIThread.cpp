@@ -37,7 +37,6 @@ namespace Durin
 		Tasks::FTask LastClose;
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
-		uint64 OutstandingEntryCount = 0;
 		bool bConsumerReady = false;
 		mutable std::mutex Mutex;
 		mutable std::condition_variable CompletionCV;
@@ -46,6 +45,11 @@ namespace Durin
 		// has completed, so the last serial can safely close task admission.
 		auto AdmitLocked(const FRHIThreadWork& Work) -> uint64;
 
+		// Serials are assigned before publication and retire in FIFO order.
+		auto GetOutstandingEntryCountLocked() const -> uint64
+		{
+			return LastSubmittedSerial - CompletedSerial;
+		}
 
 		auto BeginDrain() -> void
 		{
@@ -54,7 +58,7 @@ namespace Durin
 			{
 				AdmissionState = ERHIThreadAdmissionState::Draining;
 				// Accepted submissions may still need to resume on this queue.
-				if (!OutstandingEntryCount) Queue->CloseAdmission();
+				if (GetOutstandingEntryCountLocked() == 0) Queue->CloseAdmission();
 				Queue->Notify();
 			}
 		}
@@ -87,7 +91,8 @@ namespace Durin
 				{
 					std::lock_guard Lock(State.Mutex);
 					if (State.AdmissionState == ERHIThreadAdmissionState::Draining &&
-						!State.OutstandingEntryCount && State.Queue->PrepareWait() == Observed && !State.Queue->MainWorkCount()) break;
+						State.GetOutstandingEntryCountLocked() == 0 &&
+						State.Queue->PrepareWait() == Observed && !State.Queue->MainWorkCount()) break;
 				}
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.IdleWait");
 				State.Queue->Wait(Observed);
@@ -196,11 +201,7 @@ namespace Durin
 			RHITerminateOnFailure("RHI queue", "SerialExhausted");
 		}
 
-		DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Enqueue.Admit");
-		const uint64 Serial = ++LastSubmittedSerial;
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} outstandingEntries={}", Serial, OutstandingEntryCount));
-		++OutstandingEntryCount;
-		return Serial;
+		return ++LastSubmittedSerial;
 	}
 
 	auto FRHIThread::CaptureLastClose() const -> Tasks::FTask
@@ -223,19 +224,15 @@ namespace Durin
 		auto Command = [Owner = State.get(), Serial, Closed = std::move(Closed), Entry = std::exchange(Work, {})]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
-				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={}", Serial));
 				Entry.Execute();
-			}
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.ReleaseWork");
 				Entry = {};
 			}
 			{
 				std::lock_guard CompletionLock(Owner->Mutex);
 				check(Owner->CompletedSerial + 1 == Serial);
-				--Owner->OutstandingEntryCount;
 				Owner->CompletedSerial = Serial;
-				if (!Owner->OutstandingEntryCount && Owner->AdmissionState == ERHIThreadAdmissionState::Draining)
+				if (Owner->AdmissionState == ERHIThreadAdmissionState::Draining &&
+					Owner->GetOutstandingEntryCountLocked() == 0)
 					Owner->Queue->CloseAdmission();
 			}
 			Closed.Trigger();
@@ -295,7 +292,7 @@ namespace Durin
 			.AdmissionState = State->AdmissionState,
 			.LastSubmittedSerial = State->LastSubmittedSerial,
 			.CompletedSerial = State->CompletedSerial,
-			.OutstandingEntryCount = State->OutstandingEntryCount,
+			.OutstandingEntryCount = State->GetOutstandingEntryCountLocked(),
 		};
 	}
 } // namespace Durin

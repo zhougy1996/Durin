@@ -370,7 +370,6 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanSubmissionCoordinator::EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.EnqueueContext");
 		CheckRHIExecutionThread();
 		Context.FlushValidation();
 		Append(Context.Finalize());

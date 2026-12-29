@@ -397,10 +397,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanViewportFrameResources& FrameResource = FrameResources[AcquiredBackBufferIndex];
 		check(RHIBackBuffer);
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Present.CommitImageState");
-			RHIBackBuffer->CommitPresentedImageState();
-		}
+		RHIBackBuffer->CommitPresentedImageState();
 		WaitForFrameResource(FrameResource);
 		FVulkanSemaphore* RenderingDoneSemaphore = FrameResource.RenderingDoneSemaphore;
 		check(RenderingDoneSemaphore != nullptr);

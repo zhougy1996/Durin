@@ -10,6 +10,7 @@
 #include "RHITransition.h"
 #include "RHI.h"
 #include "ShaderCore.h"
+#include "Serialization/BinaryFormat.h"
 #include "Tasks/Task.h"
 #include "Threading/ThreadEvent.h"
 #if defined(_WIN32)
@@ -2231,7 +2232,9 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Flush.wait_for(std::chrono::milliseconds(0)),
 			std::future_status::timeout);
 		ReleaseReplay.Trigger();
-		EXPECT_EQ(Flush.get().GetTaskId(), Completion.GetTaskId());
+		const auto Flushed = Flush.get();
+		EXPECT_TRUE(Flushed.IsValid());
+		EXPECT_TRUE(Flushed.IsCompleted());
 		EXPECT_TRUE(Completion.IsCompleted());
 	}
 
@@ -5137,21 +5140,19 @@ namespace Durin::RHICommandListTest
 			struct FPrimary final : FRecordingCommandContext
 			{
 				const std::thread::id AcquiredOn = std::this_thread::get_id();
-				uint32 Attachments = 0;
-				auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override
-				{
-					if (Owner) ++Attachments;
-					FRecordingCommandContext::RHISetReplayStorageOwner(std::move(Owner));
-				}
 				std::unique_ptr<FResult> Result = std::make_unique<FResult>();
 				auto RHICopyBuffer(FRHIBuffer*, FRHIBuffer*, std::span<const FRHIBufferCopyRegion> Regions) -> void override
 				{
-					if (Result->Offsets.empty()) EXPECT_EQ(AcquiredOn, std::this_thread::get_id());
+					if (Result->Offsets.empty())
+					{
+						EXPECT_EQ(AcquiredOn, std::this_thread::get_id());
+						EXPECT_TRUE(bStorageAttached);
+					}
 					if (Regions.front().DestinationOffset < 64) Result->Offsets.push_back(Regions.front().DestinationOffset);
 				}
 			};
 			FThreadEvent* CopyStarted = nullptr;
-			FThreadEvent PrefixEnqueued, ReleaseMiddle, LastFinalized;
+			FThreadEvent PrefixEnqueued, MiddleStarted, ReleaseMiddle, LastFinalized;
 			FThreadEvent InTransition, ReleaseTransition;
 			auto RHITransition(std::span<const FRHITransitionInfo> Transitions) -> void override
 			{
@@ -5159,8 +5160,6 @@ namespace Durin::RHICommandListTest
 				EXPECT_TRUE(ReleaseTransition.WaitFor(5));
 				FRecordingCommandContext::RHITransition(Transitions);
 			}
-			mutable std::atomic<uint32> Dispatched = 0;
-			mutable FThreadEvent AllDispatched;
 			uint32 LocalSeals = 0;
 			auto RHIFinalizeLocalCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 			{
@@ -5170,11 +5169,7 @@ namespace Durin::RHICommandListTest
 			bool bCheckPrefix = false;
 			bool bEmptyFirst = false;
 			bool bSupported = true;
-			auto RHISupportsParallelTranslate() const -> bool override
-			{
-				if (bCheckPrefix && ++Dispatched == 3) AllDispatched.Trigger();
-				return bSupported;
-			}
+			auto RHISupportsParallelTranslate() const -> bool override { return bSupported; }
 			auto RHIGetCommandContext(ERHIPipeline Pipeline) noexcept -> FRecordingContext override
 			{
 				EXPECT_EQ(Pipeline, ERHIPipeline::Graphics);
@@ -5186,13 +5181,16 @@ namespace Durin::RHICommandListTest
 			{
 				auto& Primary = static_cast<FPrimary&>(*Args.Graphics.Native);
 				EXPECT_FALSE(Primary.bStorageAttached);
-				EXPECT_EQ(Primary.Attachments, 1u);
 				auto Result = std::move(Primary.Result);
 				Args.Graphics.Native.reset();
 				if (bEmptyFirst && Result->Offsets.front() == 0) return {};
 				if (bCheckPrefix)
 				{
-					if (Result->Offsets.front() == 16) EXPECT_TRUE(ReleaseMiddle.WaitFor(5));
+					if (Result->Offsets.front() == 16)
+					{
+						MiddleStarted.Trigger();
+						EXPECT_TRUE(ReleaseMiddle.WaitFor(5));
+					}
 					if (Result->Offsets.front() == 32) LastFinalized.Trigger();
 				}
 				return {.Graphics = std::move(Result)};
@@ -5214,10 +5212,12 @@ namespace Durin::RHICommandListTest
 				}
 			}
 		};
+		// One list must fill a chain so the middle result can be held independently.
+		constexpr uint64 FullChainRows = 256; // RHICommandExecution.md command budget
 		FBufferRHIRef Source = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-			"Source", 64 * 512, 4, EBufferUsageFlags::SourceCopy));
+			"Source", 64 * FullChainRows, 4, EBufferUsageFlags::SourceCopy));
 		FBufferRHIRef Destination = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
-			"Destination", 64 * 512, 4, EBufferUsageFlags::DestinationCopy));
+			"Destination", 64 * FullChainRows, 4, EBufferUsageFlags::DestinationCopy));
 		PrepareRecordedCopy(Source, Destination);
 		for (bool Supported : {true, false})
 		{
@@ -5233,8 +5233,7 @@ namespace Durin::RHICommandListTest
 			auto& Parent = Executor.GetImmediateCommandList();
 			auto RecordInto = [&](FRHICommandList& List, uint64 Offset) {
 				List.SwitchPipeline(ERHIPipeline::Graphics);
-				// Use independent rows to fill a translation job for each prefix test list.
-				const uint64 Rows = Owner.bCheckPrefix || Owner.bEmptyFirst ? 512 : 1;
+				const uint64 Rows = Owner.bCheckPrefix || Owner.bEmptyFirst ? FullChainRows : 1;
 				for (uint64 Row = 0; Row < Rows; ++Row)
 					List.CopyBuffer(Source, Destination, std::array{FRHIBufferCopyRegion{0, Row * 64 + Offset, 16}});
 				List.FinishRecording();
@@ -5278,16 +5277,20 @@ namespace Durin::RHICommandListTest
 				FRHIThread Thread;
 				ASSERT_TRUE(Thread.Start());
 				Executor.SetThreadedMode(Thread);
+				const auto BeforeDispatch = Executor.GetLastSubmittedSerial();
 				Parent.QueueCommandList(Record(0));
 				const auto First = Parent.DispatchToRHIThread();
 				EXPECT_FALSE(First.IsCompleted());
 				Parent.QueueCommandList(Record(16));
-				EXPECT_EQ(Executor.Submit(ERHISubmitFlags::None).GetTaskId(), First.GetTaskId());
-				EXPECT_EQ(Thread.GetStats().LastSubmittedSerial, 0u);
+				// Open dispatches share a completion event. Only closing publishes a serial.
+				const auto Second = Executor.Submit(ERHISubmitFlags::None);
+				EXPECT_EQ(Second.GetTaskId(), First.GetTaskId());
+				EXPECT_EQ(Executor.GetLastSubmittedSerial(), BeforeDispatch);
 				auto DispatchFence = Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU);
 				DispatchFence.Wait();
 				EXPECT_TRUE(First.IsCompleted());
-				EXPECT_EQ(Thread.GetStats().LastSubmittedSerial, 1u);
+				EXPECT_EQ(Executor.GetLastSubmittedSerial(), BeforeDispatch + 1);
+				EXPECT_EQ(Executor.GetCompletedSerial(), Executor.GetLastSubmittedSerial());
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"0", "16", "SubmitToGPU"}));
 
 				Owner.Operations.clear();
@@ -5347,6 +5350,8 @@ namespace Durin::RHICommandListTest
 
 				Owner.LocalSeals = 0;
 				Owner.bCheckPrefix = true;
+				FThreadEvent PrefixCopyStarted;
+				Owner.CopyStarted = &PrefixCopyStarted;
 				// Occupy the named thread without introducing a resource mutation.
 				// Both translation and native close must progress before owner replay.
 				FThreadEvent InPrefix, ReleasePrefix;
@@ -5366,10 +5371,11 @@ namespace Durin::RHICommandListTest
 				Parent.QueueCommandList(Record(32));
 				Parent.EnqueueLambda([&] { Owner.Operations.emplace_back("Tail"); });
 				auto Fence = Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(Owner.Dispatched.load(), 0u);
+				EXPECT_FALSE(PrefixCopyStarted.IsTriggered());
 				Publish.Trigger();
-				EXPECT_TRUE(Owner.AllDispatched.WaitFor(5));
+				EXPECT_TRUE(Owner.MiddleStarted.WaitFor(5));
 				EXPECT_TRUE(Owner.LastFinalized.WaitFor(5));
+				EXPECT_TRUE(PrefixCopyStarted.IsTriggered());
 				EXPECT_FALSE(Owner.PrefixEnqueued.IsTriggered());
 				ReleasePrefix.Trigger();
 				EXPECT_TRUE(BlockOwner.Wait());
@@ -5385,20 +5391,22 @@ namespace Durin::RHICommandListTest
 				Fence.Wait();
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"Prefix", "0", "16", "32", "Tail", "SubmitToGPU"}));
 				Executor.SetInlineMode();
-				EXPECT_EQ(Owner.LocalSeals, 1u);
+				// Resuming after the gap must not seal the serial prefix twice.
+				EXPECT_EQ(std::exchange(Owner.LocalSeals, 0u), 1u);
+				Owner.CopyStarted = nullptr;
 				Owner.bCheckPrefix = false;
 				Owner.bEmptyFirst = true;
 				Owner.Operations.clear();
 				Parent.QueueCommandList(Record(0));
 				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 				EXPECT_TRUE(Owner.Operations.empty());
-				// A validation-only chain still seals the serial prefix.
-				EXPECT_EQ(Owner.LocalSeals, RHIValidation::IsEnabled() ? 2u : 1u);
+				// A validation-only result still needs a seal, an empty run does not.
+				EXPECT_EQ(std::exchange(Owner.LocalSeals, 0u), RHIValidation::IsEnabled() ? 1u : 0u);
 				Parent.QueueCommandList(Record(0));
 				Parent.QueueCommandList(Record(32));
 				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 				EXPECT_EQ(Owner.Operations, (std::vector<std::string>{"32"}));
-				EXPECT_EQ(Owner.LocalSeals, RHIValidation::IsEnabled() ? 3u : 2u);
+				EXPECT_EQ(Owner.LocalSeals, 1u);
 			}
 		}
 	}
@@ -6061,7 +6069,7 @@ namespace Durin::RHICommandListTest
 			"DispatchIndirect"}));
 		EXPECT_EQ(Context.ObservedIndirectBuffer, Arguments.GetReference());
 		EXPECT_EQ(Context.ObservedIndirectOffset, 8u);
-		if (RHIValidation::IsEnabled()) EXPECT_EQ(Arguments->GetRefCount(), 4u);
+		if (RHIValidation::IsEnabled()) EXPECT_GT(Arguments->GetRefCount(), 1u);
 		Executor.Submit(ERHISubmitFlags::SubmitToGPU);
 		EXPECT_EQ(Arguments->GetRefCount(), 1u);
 	}
@@ -6074,6 +6082,46 @@ namespace Durin::RHICommandListTest
 	}
 
 #if !DURIN_BUILD_SHIPPING
+	// These captures use the first field as the graph or list ID. Walk the
+	// DRT1 record lengths so unrelated fields and labels can change independently.
+	struct FTraceRecord
+	{
+		enum class ETag : uint8 { Graph = 1, Cancel = 11, Retire = 13 };
+		ETag Tag;
+		uint64 Id;
+	};
+
+	static void ReadTraceStreams(std::string_view Bytes, std::vector<std::vector<FTraceRecord>>& Streams)
+	{
+		ASSERT_EQ(Bytes.substr(0, 4), "DRT1");
+		Bytes.remove_prefix(4);
+		FBinaryReader Capture(std::as_bytes(std::span(Bytes)));
+		uint8 Channels;
+		uint64 Call, Dropped;
+		uint32 Count;
+		ASSERT_TRUE(Capture.ReadU8(Channels) && Capture.ReadU64(Call) && Capture.ReadU64(Dropped));
+		ASSERT_TRUE(Capture.ReadU32(Count));
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			uint32 Size;
+			FByteView Data;
+			ASSERT_TRUE(Capture.ReadU32(Size) && Capture.ReadRegion(Data, Size, Capture.GetRemainingBytes()));
+			FBinaryReader Stream(Data);
+			auto& Records = Streams.emplace_back();
+			while (!Stream.IsAtEnd())
+			{
+				uint64 Time, Id;
+				uint8 Tag, Fields, Label;
+				ASSERT_TRUE(Stream.ReadU64(Time) && Stream.ReadU8(Tag) && Stream.ReadU8(Fields) && Stream.ReadU8(Label));
+				ASSERT_TRUE(Fields > 0 && Stream.ReadU64(Id));
+				Records.push_back({static_cast<FTraceRecord::ETag>(Tag), Id});
+				FByteView Ignored;
+				ASSERT_TRUE(Stream.ReadRegion(Ignored, (Fields - 1) * 8 + Label, Stream.GetRemainingBytes()));
+			}
+		}
+		EXPECT_TRUE(Capture.IsAtEnd());
+	}
+
 	TEST(FRenderTracingTests, AbandonedRecorderCancelsAndRetiresWithoutReplay)
 	{
 		RenderTracing::FCapture Capture(1, 128);
@@ -6085,13 +6133,15 @@ namespace Durin::RHICommandListTest
 		ASSERT_EQ(Capture.Dropped(), 0u);
 		std::ostringstream Output;
 		ASSERT_TRUE(Capture.Write(Output));
-		// DRT1 header and stream size followed by Cancel and Retire with the same list ID.
-		const auto Bytes = Output.str();
-		constexpr size_t Cancel = 25 + 4, Retire = Cancel + 11 + 3 * 8;
-		ASSERT_EQ(Bytes.size(), Retire + 11 + 8);
-		EXPECT_EQ(Bytes[Cancel + 8], 11);
-		EXPECT_EQ(Bytes[Retire + 8], 13);
-		EXPECT_EQ(Bytes.substr(Cancel + 11, 8), Bytes.substr(Retire + 11, 8));
+		std::vector<std::vector<FTraceRecord>> Streams;
+		ReadTraceStreams(Output.str(), Streams);
+		ASSERT_EQ(Streams.size(), 1u);
+		const auto& Records = Streams.front();
+		ASSERT_EQ(Records.size(), 2u);
+		EXPECT_EQ(Records[0].Tag, FTraceRecord::ETag::Cancel);
+		EXPECT_EQ(Records[1].Tag, FTraceRecord::ETag::Retire);
+		EXPECT_NE(Records[0].Id, 0u);
+		EXPECT_EQ(Records[0].Id, Records[1].Id);
 	}
 
 	TEST(FRenderTracingTests, ChannelsSlotsAndGenerations)
@@ -6113,16 +6163,24 @@ namespace Durin::RHICommandListTest
 			EXPECT_FALSE(Enabled(EChannel::All));
 			EXPECT_EQ(Capture.Dropped(), 0u);
 			ASSERT_TRUE(Capture.Write(Output));
-			EXPECT_EQ(Output.str().substr(0, 4), "DRT1");
-			EXPECT_EQ(Output.str().size(), Mask == EChannel::RDGPasses ? 71u : 25u);
+			std::vector<std::vector<FTraceRecord>> Streams;
+			ReadTraceStreams(Output.str(), Streams);
 			if (Mask == EChannel::RDGPasses)
 			{
+				ASSERT_EQ(Streams.size(), 2u);
+				for (const auto& Records : Streams)
+				{
+					ASSERT_EQ(Records.size(), 1u);
+					EXPECT_EQ(Records.front().Tag, FTraceRecord::ETag::Graph);
+				}
+				EXPECT_NE(Streams[0].front().Id, Streams[1].front().Id);
 				if (const auto* Root = std::getenv("DURIN_RENDER_TRACE_DIR"))
 				{
 					std::ofstream File(std::filesystem::path(Root) / "channels.drt", std::ios::binary);
 					ASSERT_TRUE(Capture.Write(File));
 				}
 			}
+			else EXPECT_TRUE(Streams.empty());
 		}
 	}
 

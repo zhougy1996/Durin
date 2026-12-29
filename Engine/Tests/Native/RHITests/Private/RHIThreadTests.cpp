@@ -262,13 +262,16 @@ namespace Durin
 		First.Execute = [&] { Started.Trigger(); EXPECT_TRUE(Release.WaitFor(5.0)); };
 		ASSERT_TRUE(Thread.Enqueue(std::move(First)));
 		ASSERT_TRUE(Started.WaitFor(1.0));
-		for (int Index = 0; Index < 8; ++Index)
+		constexpr uint64 Queued = 8;
+		for (uint64 Index = 0; Index < Queued; ++Index)
 		{
 			FRHIThreadWork Ordinary;
-			Ordinary.Execute = [] {};
+			Ordinary.Execute = [&Thread, Index] {
+				EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, Queued - Index);
+			};
 			Thread.Enqueue(std::move(Ordinary));
 		}
-		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 9u);
+		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, Queued + 1);
 		Release.Trigger();
 		Thread.Flush();
 		EXPECT_EQ(Thread.GetStats().OutstandingEntryCount, 0u);
