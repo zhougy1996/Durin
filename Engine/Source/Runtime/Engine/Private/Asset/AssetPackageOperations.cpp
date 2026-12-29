@@ -7,6 +7,7 @@
 #include "AssetRuntimeStateInternal.h"
 #include "Hash/XxHash.h"
 #include "AssetPackageInspectionInternal.h"
+#include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageSaveBatch.h"
@@ -98,6 +99,23 @@ namespace Durin
 				if (!Resolved || !Resolved->Mount->bContentWritable
 					|| PackageFiles::Destination(Resolved->PhysicalPath, PackageExtension(Registry.Summary.PackageFlags)) != Destination)
 					return WriteFailure(AssetWriteErrors::StaleData, "Package destination changed while saving.");
+				// Saving can replace or remove the sidecar. The writer holds the
+				// destination files, so do not try to reopen their headers here.
+				const auto Bulk = PackageFiles::Bulk(Destination);
+				std::error_code Error;
+				const bool WritesBulk = Registry.Summary.BulkDataSize != 0 || std::filesystem::exists(Bulk, Error);
+				if (Error) return WriteFailure(AssetWriteErrors::IoError, Error.message());
+				if (WritesBulk)
+				{
+					const auto Candidates = CaptureCompanionCandidates(std::span{&Bulk, 1}, {Registry.PackagePath});
+					for (const auto& [Path, Data] : Candidates.Assets)
+					{
+						const auto Status = std::filesystem::symlink_status(Data.PhysicalPath, Error);
+						if (Status.type() != std::filesystem::file_type::not_found)
+							return WriteFailure(AssetWriteErrors::InUse,
+								std::format("Package {} conflicts with bulk destination {}.", Path.ToString(), Bulk.generic_string()));
+					}
+				}
 				return {};
 			}
 

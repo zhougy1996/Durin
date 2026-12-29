@@ -59,6 +59,43 @@ namespace
 			.LastWriteTimeTicks = 42};
 	}
 
+	TEST(FAssetMetadataQueryTests, CompanionCandidatesFollowSharedStemsAcrossPublicationAndDeltas)
+	{
+		Testing::FScopedMountRegistryFixture Mounts;
+		Testing::RegisterMountPointForTests("/MetadataTests/", "MetadataTests/");
+		FPackagePath A, B;
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/A", A));
+		ASSERT_TRUE(FPackagePath::TryCreate("/MetadataTests/B", B));
+		const auto Root = std::filesystem::absolute("MetadataTests");
+		auto First = MakeAssetData(A);
+		auto Second = MakeAssetData(B);
+		First.PhysicalPath = (Root / "Shared.dasset").generic_string();
+		Second.PhysicalPath = (Root / "Sub" / ".." / "Shared.dasset").generic_string();
+		auto Publication = CaptureAssetRegistryPublication();
+		Publication.Assets.emplace(A, First);
+		Publication.Assets.emplace(B, Second);
+		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
+
+		const std::array Shared{Root / "Shared.dbulk", Root / "Shared.dbulk"};
+		const std::array Moved{Root / "Moved.dbulk"};
+		EXPECT_EQ(CaptureCompanionCandidates(Shared).Assets.size(), 2u);
+		const auto Outside = CaptureCompanionCandidates(Shared, {A});
+		ASSERT_EQ(Outside.Assets.size(), 1u);
+		EXPECT_TRUE(Outside.Assets.contains(B));
+
+		First.PhysicalPath = (Root / "Moved.dasset").generic_string();
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Outside.Revision, .Replaces = {First}}));
+		EXPECT_TRUE(CaptureCompanionCandidates(Shared, {B}).Assets.empty());
+		EXPECT_TRUE(CaptureCompanionCandidates(Moved).Assets.contains(A));
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {B}}));
+		EXPECT_TRUE(CaptureCompanionCandidates(Shared).Assets.empty());
+
+		auto Reset = CaptureAssetRegistryPublication();
+		Reset.Assets.erase(A);
+		ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Reset)));
+		EXPECT_TRUE(CaptureCompanionCandidates(Moved).Assets.empty());
+	}
+
 	TEST(FAssetMetadataQueryTests, PublishesWholeStateAgainstExpectedRevision)
 	{
 		Durin::Testing::FScopedMountRegistryFixture Mounts;

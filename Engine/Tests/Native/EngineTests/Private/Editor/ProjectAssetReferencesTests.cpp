@@ -346,10 +346,73 @@ TEST(FProjectAssetReferencesTests, MapWarningsFollowSelectedWorldAndRecheckSetti
 	auto Selected = Analyze(std::span{Objects}.first(1));
 	ASSERT_TRUE(Selected->CanDelete()) << Selected->GetProgressText();
 	EXPECT_TRUE(Selected->GetProgressText().contains("Editor.StartupMap, Game.DefaultLevel"));
-	std::ofstream(File, std::ios::app) << "NewKey: keep\n";
+	std::ofstream(File) << "Game:\n  DefaultLevel: /Game/Levels/Old\nEditor:\n  StartupMap: /Game/Multiple\n";
 	EXPECT_FALSE(Selected->DoDelete());
 	EXPECT_EQ(Package->FindTopLevelAsset("DifferentName"), World);
-	EXPECT_EQ(LoadSettings(Scenario).GetRootView().GetView("NewKey").GetString(), "keep");
+
+	Selected.reset();
+	auto ChangedKey = Analyze(std::span{Objects}.first(1));
+	ASSERT_TRUE(ChangedKey->CanDelete());
+	std::ofstream(File) << "Game:\n  DefaultLevel: /Game/Multiple\n";
+	EXPECT_FALSE(ChangedKey->DoDelete());
+	EXPECT_EQ(Package->FindTopLevelAsset("DifferentName"), World);
+
+	ChangedKey.reset();
+	auto Unrelated = Analyze(std::span{Objects}.first(1));
+	ASSERT_TRUE(Unrelated->CanDelete());
+	const std::string Edited = "# user edit\nNewKey: keep\nGame:\n    DefaultLevel: /Game/Multiple\n"
+		"    DefaultData: /Game/Multiple.Sibling\n";
+	std::ofstream(File, std::ios::binary) << Edited;
+	ASSERT_TRUE(Unrelated->DoDelete());
+	EXPECT_EQ(Unrelated->GetDeletedObjectCount(), 1);
+	EXPECT_EQ(Package->FindTopLevelAsset("Sibling"), Sibling);
+	std::ifstream Saved(File, std::ios::binary);
+	EXPECT_EQ(std::string(std::istreambuf_iterator<char>(Saved), {}), Edited);
+}
+
+TEST(FProjectAssetReferencesTests, WholePackageDeletionChecksExactDefaultDataAndRejectsUnreadableSettings)
+{
+	using namespace Durin;
+	auto Scenario = BuildScenario("DataWarnings");
+	Testing::FScopedCookProject Project;
+	Project.Open(Scenario.Root, "Game: {}\n");
+	auto Mounts = ConfigureAssets(Scenario);
+	auto* Package = CreatePackage(MakePath("/Game/Pair"));
+	auto* First = NewObject<DPrimaryDataAsset>(Package, "First");
+	auto* Second = NewObject<DPrimaryDataAsset>(Package, "Second");
+	ASSERT_TRUE(SavePackage(Package));
+	const auto File = Scenario.Root / "Configs/Project.yaml";
+	DObject* Objects[] = {First, Second};
+	for (const auto* Edit : {"Game:\n  DefaultData: /Game/Pair.Second\n", "Game: [invalid\n"})
+	{
+		std::ofstream(File) << "Game:\n  DefaultData: /Game/Pair.First\n";
+		FAssetDeleteModel Model(Objects);
+		while (Model.GetState() != FAssetDeleteModel::EState::Finished) Model.Tick(0);
+		ASSERT_TRUE(Model.CanDelete()) << Model.GetProgressText();
+		std::ofstream(File) << Edit;
+		EXPECT_FALSE(Model.DoDelete());
+		ASSERT_EQ(Package->FindTopLevelAsset("First"), First);
+		ASSERT_EQ(Package->FindTopLevelAsset("Second"), Second);
+	}
+}
+
+TEST(FProjectAssetReferencesTests, DeletionRejectsProjectSwitchWithIdenticalWarnings)
+{
+	using namespace Durin;
+	auto Scenario = BuildScenario("SwitchBeforeDeletion");
+	Testing::FScopedCookProject Project;
+	Project.Open(Scenario.Root, "Game: {}\n");
+	auto Mounts = ConfigureAssets(Scenario);
+	DObject* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MakePath("/Game/Switch"), Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	FAssetDeleteModel Model(std::span{&Asset, 1});
+	while (Model.GetState() != FAssetDeleteModel::EState::Finished) Model.Tick(0);
+	ASSERT_TRUE(Model.CanDelete());
+	auto Other = BuildScenario("SwitchedProject");
+	Project.Open(Other.Root, "Game:\n  DefaultLevel: /Game/Levels/Old\n  Preserve: Keep\nRootValue: 17\n");
+	EXPECT_FALSE(Model.DoDelete());
+	EXPECT_TRUE(IsValid(Asset));
 }
 
 TEST(FProjectAssetReferencesTests, SharedFixupPreservesMixedDataAndWholeMapSettings)

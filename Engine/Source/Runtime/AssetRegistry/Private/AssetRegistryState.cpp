@@ -1,12 +1,32 @@
 #include "AssetRegistryStateInternal.h"
+#include "Misc/PackageFilePath.h"
 #include "Misc/Paths.h"
 #include "DObject/SoftObjectPathServices.h"
 
+#include <cwctype>
 
 namespace Durin
 {
 	namespace
 	{
+		// Match the platform case rules used by FPaths for lexical paths.
+		auto CompanionKey(const std::filesystem::path& Normalized) -> std::filesystem::path
+		{
+#ifdef _WIN32
+			auto Key = Normalized.native();
+			std::ranges::transform(Key, Key.begin(), [](wchar_t C) { return static_cast<wchar_t>(std::towlower(C)); });
+			return Key;
+#else
+			return Normalized;
+#endif
+		}
+
+		// Even a package with a cached extent of zero may acquire bulk data externally.
+		auto PackageCompanionKey(const FPackageData& Data) -> std::filesystem::path
+		{
+			return CompanionKey(PackageFiles::Bulk(std::filesystem::absolute(Data.PhysicalPath).lexically_normal()));
+		}
+
 		constexpr std::string_view RedirectorClassName =
 			"Durin::DAssetRedirector";
 
@@ -272,21 +292,32 @@ namespace Durin
 		return ResolveAssetObjectPathInCatalog(Assets, ProjectionFences, Revision, Path, Options);
 	}
 
-	auto FAssetRegistryState::CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+	auto FAssetRegistryState::RemoveCompanion(const FPackageData& Data) -> void
+	{
+		if (Data.PhysicalPath.empty()) return;
+		const auto [First, Last] = Companions.equal_range(PackageCompanionKey(Data));
+		for (auto It = First; It != Last; ++It)
+			if (It->second == Data.PackagePath)
+			{
+				Companions.erase(It);
+				return;
+			}
+	}
+
+	auto FAssetRegistryState::CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedFiles,
 		const std::unordered_set<FPackagePath>& Excluded) const -> FAssetCatalogSnapshot
 	{
 		std::shared_lock Lock(Mutex);
 		FAssetCatalogSnapshot Result{.Revision = Revision};
-		for (const auto& [Path, Data] : Assets)
+		for (const auto& File : NormalizedFiles)
 		{
-			if (Excluded.contains(Path)) continue;
-			// An external edit can add bulk data even if the cached extent is zero.
-			auto Bulk = std::filesystem::absolute(Data.PhysicalPath).lexically_normal();
-			Bulk.replace_extension(PackageFiles::BulkExtension);
-			if (std::ranges::any_of(NormalizedRoots, [&](const auto& Root) {
-				return Bulk.generic_string() == Root.generic_string()
-					|| FPaths::IsLexicalDescendantPath(Bulk, Root, true);
-			})) Result.Assets.emplace(Path, Data);
+			const auto [First, Last] = Companions.equal_range(CompanionKey(File));
+			for (auto It = First; It != Last; ++It)
+			{
+				const auto& Path = It->second;
+				if (Excluded.contains(Path)) continue;
+				Result.Assets.try_emplace(Path, Assets.at(Path));
+			}
 		}
 		return Result;
 	}
@@ -525,6 +556,8 @@ namespace Durin
 		if (Publication.ExpectedRevision != InitialRevision)
 			return {EAssetRegistryError::StaleData, {.Reason = EAssetRegistryFailure::PublicationRevision,
 				.Actual = InitialRevision, .Expected = Publication.ExpectedRevision}};
+		FCompanionIndex NextCompanions;
+		NextCompanions.reserve(Publication.Assets.size());
 		FIncomingIndex Next;
 		size_t ReferenceCount = 0;
 		for (const auto& [Path, Data] : Publication.Assets)
@@ -533,6 +566,7 @@ namespace Durin
 				return {EAssetRegistryError::CorruptFile,
 					{.Reason = EAssetRegistryFailure::InconsistentMetadata, .Path = Path.ToString()}};
 			if (auto Result = ValidateMetadata(Data); !Result) return Result;
+			if (!Data.PhysicalPath.empty()) NextCompanions.emplace(PackageCompanionKey(Data), Path);
 			ReferenceCount += AddReferences(Next, Data);
 			if (bFromScan && ReferenceCount > MaximumScanReferences)
 				return {EAssetRegistryError::CorruptFile,
@@ -566,9 +600,10 @@ namespace Durin
 			if (!Assets.contains(Path))
 				Batch.Changes.push_back({EContentChangeKind::Added, {}, After.PhysicalPath, {}, Path.ToString()});
 		Changes.Append(Batch);
-		// Retire both old containers after unlocking.
+		// Retire old containers after unlocking.
 		Assets.swap(Publication.Assets);
 		Incoming.swap(Next);
+		Companions.swap(NextCompanions);
 		++Revision;
 		Lock.unlock();
 		MarkAssetRegistryCachesDirty();
@@ -638,6 +673,12 @@ namespace Durin
 				Before == Assets.end() ? "" : Before->second.PhysicalPath, Data.PhysicalPath,
 				Before == Assets.end() ? "" : Path.ToString(), Path.ToString()});
 
+			if (Before == Assets.end() || Before->second.PhysicalPath != Data.PhysicalPath
+				|| Before->first.GetView() != Path.GetView())
+			{
+				if (Before != Assets.end()) RemoveCompanion(Before->second);
+				if (!Data.PhysicalPath.empty()) Companions.emplace(PackageCompanionKey(Data), Path);
+			}
 			if (Before != Assets.end()) RemoveReferences(Before->second);
 			AddReferences(Incoming, Data);
 			if (Before != Assets.end() && Before->first.GetView() == Path.GetView())
@@ -654,6 +695,7 @@ namespace Durin
 			const auto& Data = Assets.at(Path);
 			Batch.Changes.push_back({EContentChangeKind::Removed, Data.PhysicalPath, {}, Path.ToString(), {}});
 			RemoveReferences(Data);
+			RemoveCompanion(Data);
 			Assets.erase(Path);
 			ProjectionFences.erase(Path);
 		}
@@ -767,10 +809,10 @@ namespace Durin
 		return AssetPrivate::GetAssetRegistryState().ResolveAssetObjectPath(Path, Options);
 	}
 
-	auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+	auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedFiles,
 		const std::unordered_set<FPackagePath>& Excluded) -> FAssetCatalogSnapshot
 	{
-		return AssetPrivate::GetAssetRegistryState().CaptureCompanionCandidates(NormalizedRoots, Excluded);
+		return AssetPrivate::GetAssetRegistryState().CaptureCompanionCandidates(NormalizedFiles, Excluded);
 	}
 
 	auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) -> std::vector<std::string>

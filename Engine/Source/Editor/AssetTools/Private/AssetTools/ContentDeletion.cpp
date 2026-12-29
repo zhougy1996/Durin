@@ -164,7 +164,7 @@ namespace Durin
 		if (Parameters.bShowConfirmation && !ObjectTools::Private::ConfirmDelete(
 			HasObjects ? &Objects : nullptr, Directories, Parameters.AllowCancelDuringDelete)) return {};
 		if (!FoldersMatch(Roots, Confirmed, false)) return {};
-		if (HasObjects && !Objects.DoDelete()) return {};
+		if (HasObjects && !Objects.DoDelete()) return {.ObjectsDeleted = Objects.GetDeletedObjectCount()};
 		ObjectTools::FDeleteItemsResult Result{.ObjectsDeleted = Objects.GetDeletedObjectCount()};
 		if (!HasObjects || FoldersMatch(Roots, Confirmed, true))
 			Result.FoldersDeleted = CleanEmptyFolders(Directories, Roots);

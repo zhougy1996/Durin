@@ -4,7 +4,7 @@ Summary: Define editor creation, duplication, rename/reference handling, package
 
 Modules: AssetTools, DurinEd, AssetMaintenance, MainFrame, Core, CoreDObject, ApplicationCore
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-30
 
 ## Ownership
 
@@ -235,9 +235,12 @@ handler. `ConfirmDelete` is a private host bridge, not another public deletion
 entrypoint.
 
 Deletion follows the model-centered `Tick / CanDelete / DoDelete` roles.
-`FPendingDelete` retains selected objects; the model's private implementation owns
-file/folder confirmation snapshots, native authorization and committed-effect
-facts. The browser asset provider keeps its model on the stack. The private
+`FPendingDelete` retains selected objects. Partial selections refer to those
+same entries. A single record per package path checks weak residency, dirty
+state and export identities. Private execution code owns file confirmation,
+package release, physical removal and sibling saves. Each attempt consumes
+its preparation once and reports acceptance separately from I/O errors.
+The browser asset provider keeps its model on the stack. The private
 synchronous `DeleteObjects` call holds the nested deletion guard through
 scanning, confirmation and execution. Browser File keeps its own captured
 paths and byte identities.
@@ -248,6 +251,21 @@ scope consumes the current model without destructive I/O; interactive retry
 constructs and confirms a fresh model. The model reports failures through
 feedback and preserves the deleted-object count. Feedback may create another
 model, but never restart the completed one or repeat its effects.
+
+Before release, an unrelated catalog update can leave confirmation valid
+for whole packages, individual exports or a mixed selection. Changes to
+the selected identities, incoming edges or exclusive companion ownership
+require a fresh analysis. Release callbacks can publish unrelated changes.
+If revalidation then fails, the model retains files and reports any objects
+already retired, even when `DoDelete` returns false. Folder cleanup stops.
+The model verifies each remaining package again before retiring its selected
+exports. Prior effects are never replayed or rolled back.
+
+Project warnings cover `Editor.StartupMap`, `Game.DefaultData` and
+`Game.DefaultLevel` for the selected packages or exact exports. Changing
+a relevant key or target requires fresh confirmation even when the number
+of warnings stays the same. Unrelated edits to valid settings survive
+deletion. See [deletion checks](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md#deletion-and-fix-up).
 
 All synchronous deletion paths share one model scan loop with scoped slow-task
 progress and the requested `AllowCancelDuringDelete` policy. Cancellation stops
@@ -279,7 +297,10 @@ direct ObjectTools calls. A missing required host rejects. Passing `bShowConfirm
 presentation while retaining admission and final-validation checks. File owns
 ordinary-file and mixed-folder scope, byte identities and partial I/O facts.
 AssetTools exposes package companion ownership through
-`AssetTools/AssetCompanionOwnership.h`. Engine provides checked removal primitives.
+`AssetTools/AssetCompanionOwnership.h`. Whole-package deletion, partial
+export saves and folder enumeration reject ambiguous or unreadable possible
+owners. A missing candidate main file makes no claim. Engine provides checked
+removal primitives.
 
 ## Saving And Feedback
 

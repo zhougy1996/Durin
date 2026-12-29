@@ -3,7 +3,6 @@
 #include "AssetDeletionInternal.h"
 #include "AssetRegistry/PackageHeader.h"
 
-#include "Misc/MountPaths.h"
 #include "HAL/PlatformFile.h"
 
 namespace Durin
@@ -32,6 +31,29 @@ namespace Durin
 			return {};
 		}
 
+		auto InspectPotentialCompanionOwner(const FPackageData& Data, bool& OwnsBulk)
+			-> std::optional<UnifiedError::FError>
+		{
+			OwnsBulk = false;
+			std::error_code Error;
+			const auto Status = std::filesystem::symlink_status(Data.PhysicalPath, Error);
+			if (Status.type() == std::filesystem::file_type::not_found
+				&& (!Error || Error == std::errc::no_such_file_or_directory || Error == std::errc::not_a_directory))
+				return {};
+			if (!Error && !std::filesystem::is_regular_file(Status))
+				Error = std::make_error_code(std::errc::invalid_argument);
+			if (Error)
+				return ToError(FFileSystemError{"Failed to inspect " + Data.PhysicalPath, Error})
+					.PushContext("companion owner", Data.PackagePath.ToString());
+			std::vector<std::filesystem::path> Files;
+			if (auto Failure = InspectAssetCompanionFiles(Data, Files))
+			{
+				Failure->PushContext("companion owner", Data.PackagePath.ToString());
+				return Failure;
+			}
+			OwnsBulk = !Files.empty();
+			return {};
+		}
 	}
 
 	auto QueryAssetCompanionOwnership(
@@ -43,26 +65,9 @@ namespace Durin
 			std::filesystem::absolute(PhysicalPath).lexically_normal();
 		for (const auto& [Path, Data] : CaptureCompanionCandidates(std::span{&Candidate, 1}).Assets)
 		{
-			if (!FMountPaths::FindMountForVirtualPath(Path.GetView()))
-				continue;
-			std::error_code ExistenceError;
-			const bool bPackageExists =
-				std::filesystem::is_regular_file(Data.PhysicalPath, ExistenceError);
-			if (!bPackageExists
-				&& (!ExistenceError
-					|| ExistenceError == std::errc::no_such_file_or_directory
-					|| ExistenceError == std::errc::not_a_directory))
-				continue;
-			if (ExistenceError)
-				return ToError(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(Data.PhysicalPath).generic_string()), ExistenceError}).PushContext("companion owner", Path.ToString());
-			std::vector<std::filesystem::path> CompanionFiles;
-			if (auto Error = AssetToolsPrivate::InspectAssetCompanionFiles(Data, CompanionFiles))
-			{
-				Error->PushContext("companion owner", Path.ToString());
-				return Error;
-			}
-			if (std::ranges::contains(CompanionFiles, Candidate))
-				OutOwnership.Owners.push_back(Path);
+			bool OwnsBulk;
+			if (auto Error = AssetToolsPrivate::InspectPotentialCompanionOwner(Data, OwnsBulk)) return Error;
+			if (OwnsBulk) OutOwnership.Owners.push_back(Path);
 		}
 		std::ranges::sort(
 			OutOwnership.Owners,

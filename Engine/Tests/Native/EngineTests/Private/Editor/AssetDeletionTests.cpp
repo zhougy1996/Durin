@@ -360,6 +360,113 @@ TEST_F(FAssetDeleteModelTests, ConfirmationSurvivesOnlyUnrelatedPublications)
 	EXPECT_EQ(FindPackageExact(Other).Data, Edit);
 }
 
+TEST_F(FAssetDeleteModelTests, PartialConfirmationTracksAbsentTargetsAndSoftSourceIdentity)
+{
+	const auto Path = PackagePath("Partial");
+	DObject* Selected = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Selected));
+	auto* Package = Selected->GetPackage();
+	ASSERT_TRUE(NewObject<DObject>(Package, FName("Kept"), EObjectFlags::Public | EObjectFlags::Standalone));
+	ASSERT_TRUE(SavePackage(Package));
+	const auto Record = *FindPackageExact(Path);
+	const std::array Selection{Selected};
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Path}}));
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Adds = {Record}}));
+		EXPECT_FALSE(Model.DoDelete());
+		ASSERT_TRUE(IsValid(Selected));
+	}
+
+	const auto First = PackagePath("First");
+	const auto Second = PackagePath("Second");
+	for (const auto& Source : {First, Second})
+	{
+		DObject* Object = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Source, Object));
+		ASSERT_TRUE(SavePackage(Object->GetPackage()));
+	}
+	auto A = *FindPackageExact(First);
+	auto B = *FindPackageExact(Second);
+	A.SoftDependencies = {Path};
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {A}}));
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		A.SoftDependencies.clear();
+		B.SoftDependencies = {Path};
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {A, B}}));
+		EXPECT_FALSE(Model.DoDelete());
+		ASSERT_TRUE(IsValid(Selected));
+	}
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		FenceAssetRegistryProjection(std::array{Second});
+		EXPECT_FALSE(Model.DoDelete());
+		ClearAssetRegistryProjectionFence(std::array{Second});
+		ASSERT_TRUE(IsValid(Selected));
+	}
+	FAssetDeleteModel Retry(Selection);
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Retry));
+	++B.LastWriteTimeTicks;
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {B}}));
+	ASSERT_TRUE(Retry.DoDelete());
+	EXPECT_EQ(Retry.GetDeletedObjectCount(), 1);
+	EXPECT_EQ(FindPackageExact(Path)->TopLevelAssets.size(), 1u);
+}
+
+TEST_F(FAssetDeleteModelTests, MixedConfirmationRechecksPartialOwnerBeforeRetiringWholePackage)
+{
+	const auto Path = PackagePath("Texture");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	auto* Package = FindResidentPackage(Path);
+	ASSERT_NE(Package, nullptr);
+	auto* Selected = NewObject<DObject>(Package, FName("Selected"), EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_NE(Selected, nullptr);
+	ASSERT_TRUE(SavePackage(Package));
+	const auto WholePath = PackagePath("Whole");
+	const auto OtherPath = PackagePath("Other");
+	DObject* Whole = nullptr;
+	DObject* Other = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WholePath, Whole));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Other));
+	ASSERT_TRUE(SavePackage(Whole->GetPackage()));
+	ASSERT_TRUE(SavePackage(Other->GetPackage()));
+	const auto Original = *FindPackageExact(OtherPath);
+	const std::array Selection{Whole, Selected};
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		auto Alias = Original;
+		Alias.PhysicalPath = FindPackageExact(Path)->PhysicalPath;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Alias}}));
+		EXPECT_FALSE(Model.DoDelete());
+		ASSERT_TRUE(IsValid(Whole));
+		ASSERT_TRUE(IsValid(Selected));
+	}
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Original}}));
+	FAssetDeleteModel Retry(Selection);
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Retry));
+	ASSERT_TRUE(Retry.CanDelete());
+	auto Edit = Original;
+	++Edit.LastWriteTimeTicks;
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Edit}}));
+	ASSERT_TRUE(Retry.DoDelete());
+	EXPECT_EQ(Retry.GetDeletedObjectCount(), 2);
+	EXPECT_FALSE(FindPackageExact(WholePath));
+	const auto Kept = FindPackageExact(Path);
+	ASSERT_TRUE(Kept);
+	ASSERT_EQ(Kept->TopLevelAssets.size(), 1u);
+	EXPECT_EQ(Kept->TopLevelAssets.front().AssetPath.GetAssetName(), "Texture");
+	EXPECT_GT(Kept->BulkSegmentExtent, 0u);
+}
+
 TEST_F(FAssetDeleteModelTests, ConfirmationTracksSoftEdgesWithoutDependingOnSourceMetadata)
 {
 	const auto Path = PackagePath("SoftTarget");
@@ -405,6 +512,40 @@ TEST_F(FAssetDeleteModelTests, ConfirmationTracksSoftEdgesWithoutDependingOnSour
 	EXPECT_EQ(FindPackageExact(SourcePath).Data, Source);
 }
 
+TEST_F(FAssetDeleteModelTests, UnrelatedReleasePublicationAdvancesRemovalWithoutReplayingCallbacks)
+{
+	const auto Path = PackagePath("ReleaseTexture");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	const auto Other = PackagePath("Independent");
+	DObject* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, Source));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	auto Edit = *FindPackageExact(Other);
+	++Edit.LastWriteTimeTicks;
+	auto File = std::filesystem::path(FindPackageExact(Path)->PhysicalPath);
+	auto* Package = FindResidentPackage(Path);
+	ASSERT_NE(Package, nullptr);
+	FAssetDeleteModel Model(Package->GetTopLevelAssets());
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.CanDelete());
+	int Calls = 0;
+	const auto Handle = OnPackageDeleted().AddLambda([&](DPackage& Deleted) {
+		if (&Deleted != Package) return;
+		++Calls;
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Edit}}));
+	});
+	const bool Accepted = Model.DoDelete();
+	EXPECT_FALSE(Model.DoDelete());
+	OnPackageDeleted().Remove(Handle);
+	EXPECT_TRUE(Accepted);
+	EXPECT_EQ(Calls, 1);
+	EXPECT_EQ(Model.GetDeletedObjectCount(), 1);
+	EXPECT_FALSE(FindPackageExact(Path));
+	EXPECT_FALSE(std::filesystem::exists(File));
+	EXPECT_FALSE(std::filesystem::exists(File.replace_extension(".dbulk")));
+	EXPECT_EQ(FindPackageExact(Other).Data, Edit);
+}
+
 TEST_F(FAssetDeleteModelTests, PublicationDuringReleaseRetainsFilesAndPreventsRetry)
 {
 	const auto Path = PackagePath("Release");
@@ -428,10 +569,39 @@ TEST_F(FAssetDeleteModelTests, PublicationDuringReleaseRetainsFilesAndPreventsRe
 	const bool Deleted = Model.DoDelete();
 	OnPackageDeleted().Remove(Handle);
 	EXPECT_FALSE(Deleted);
+	EXPECT_EQ(Model.GetDeletedObjectCount(), 1);
 	EXPECT_FALSE(Model.DoDelete());
 	EXPECT_TRUE(std::filesystem::is_regular_file(File));
 	EXPECT_TRUE(FindPackageExact(Path));
 	EXPECT_EQ(GetAssetReferencers(Path).size(), 1u);
+}
+
+TEST_F(FAssetDeleteModelTests, ReleaseTimeCompanionEditStopsPhysicalRemovalAtChangedFile)
+{
+	const auto Path = PackagePath("EditedTexture");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	const auto Main = FindPackageExact(Path)->PhysicalPath;
+	auto Bulk = std::filesystem::path(Main);
+	Bulk.replace_extension(".dbulk");
+	auto Bytes = FFileHelper::LoadFileToArray(Bulk);
+	ASSERT_TRUE(Bytes && !Bytes->empty());
+	Bytes->front() ^= std::byte{1};
+
+	FAssetDeleteModel Model(std::span<DObject* const>{});
+	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Model);
+	ASSERT_TRUE(Packages.PreparePackages({Path}));
+	const auto Handle = OnPackageDeleted().AddLambda([&](DPackage& Package) {
+		if (Package.GetPackagePathIdentity() != Path) return;
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Bulk));
+	});
+	const auto Error = Packages.DeletePackages().Error;
+	OnPackageDeleted().Remove(Handle);
+
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetWriteErrors::StaleData));
+	EXPECT_FALSE(std::filesystem::exists(Main));
+	EXPECT_TRUE(std::filesystem::exists(Bulk));
+	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
 }
 
 TEST_F(FAssetDeleteModelTests, BatchRevalidationDetectsNewExternalReference)
@@ -473,17 +643,19 @@ TEST_F(FAssetDeleteModelTests, LockedSecondPackageFencesPartialDeletionAndPreven
 	// On Windows an open input stream allows hashing but prevents removal.
 	std::ifstream Reader(Locked, std::ios::binary);
 	ASSERT_TRUE(Reader.is_open());
-	const auto Error = Packages.DeletePackages();
+	const auto Removal = Packages.DeletePackages();
 	Reader.close();
-	ASSERT_TRUE(Error);
-	EXPECT_TRUE(Error->Is(AssetWriteErrors::IoError));
+	EXPECT_TRUE(Removal.bAccepted);
+	ASSERT_TRUE(Removal.Error);
+	EXPECT_TRUE(Removal.Error->Is(AssetWriteErrors::IoError));
 	EXPECT_FALSE(std::filesystem::exists(Removed));
 	EXPECT_TRUE(std::filesystem::exists(Locked));
 	EXPECT_TRUE(IsAssetRegistryProjectionFenced(First));
 	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Second));
 	const auto Retry = Packages.DeletePackages();
-	ASSERT_TRUE(Retry);
-	EXPECT_TRUE(Retry->Is(AssetWriteErrors::StaleData));
+	EXPECT_FALSE(Retry.bAccepted);
+	ASSERT_TRUE(Retry.Error);
+	EXPECT_TRUE(Retry.Error->Is(AssetWriteErrors::StaleData));
 	EXPECT_TRUE(std::filesystem::exists(Locked));
 }
 #endif
@@ -538,7 +710,7 @@ TEST_F(FAssetDeleteModelTests, StandardCompanionOwnershipUsesMetadataWithoutVali
 	// even though the catalog has not been refreshed.
 	std::filesystem::resize_file(BulkPath, Data->BulkSegmentExtent - 1);
 	EXPECT_TRUE(QueryAssetCompanionOwnership(BulkPath, Ownership));
-	EXPECT_TRUE(Packages.DeletePackages());
+	EXPECT_TRUE(Packages.DeletePackages().Error);
 	EXPECT_TRUE(std::filesystem::exists(Data->PhysicalPath));
 }
 
@@ -607,7 +779,7 @@ TEST_F(FAssetDeleteModelTests, OpenLevelBlocksPreparationAndCommitUntilClosed)
 		auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Model);
 		ASSERT_TRUE(Packages.PreparePackages({Path}));
 		ASSERT_TRUE(World->InitWorld());
-		const auto Error = Packages.DeletePackages();
+		const auto Error = Packages.DeletePackages().Error;
 		ASSERT_TRUE(Error);
 		EXPECT_TRUE(Error->Is(AssetWriteErrors::InUse));
 		EXPECT_EQ(FindResidentPackage(Path), Level->GetPackage());
@@ -621,7 +793,7 @@ TEST_F(FAssetDeleteModelTests, OpenLevelBlocksPreparationAndCommitUntilClosed)
 	EXPECT_FALSE(Packages.PreparePackages({Path}));
 	World->CleanupWorld();
 	ASSERT_TRUE(Packages.PreparePackages({Path}));
-	ASSERT_FALSE(Packages.DeletePackages());
+	ASSERT_FALSE(Packages.DeletePackages().Error);
 	EXPECT_FALSE(std::filesystem::exists(File));
 	EXPECT_EQ(FindPackageExact(Path), nullptr);
 }
@@ -641,8 +813,79 @@ TEST_F(FAssetDeleteModelTests, ConfirmationRejectsNewCompanionCandidateWithoutRe
 	auto Candidate = *FindPackageExact(Other);
 	Candidate.PhysicalPath = FindPackageExact(Path)->PhysicalPath;
 	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Candidate}}));
-	EXPECT_TRUE(Packages.DeletePackages());
+	EXPECT_TRUE(Packages.DeletePackages().Error);
 	EXPECT_TRUE(std::filesystem::is_regular_file(Candidate.PhysicalPath));
+}
+
+TEST_F(FAssetDeleteModelTests, ConflictingBulkAliasBlocksInspectionDeletionAndSave)
+{
+	const auto Path = PackagePath("BulkAlias");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	auto* Package = FindResidentPackage(Path);
+	ASSERT_NE(Package, nullptr);
+	auto* Sibling = NewObject<DObject>(Package, FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_TRUE(SavePackage(Package));
+	const std::filesystem::path Main = FindPackageExact(Path)->PhysicalPath;
+	auto Bulk = Main;
+	Bulk.replace_extension(".dbulk");
+	const auto MainHash = FFileHelper::HashFileXx128(Main);
+	const auto BulkHash = FFileHelper::HashFileXx128(Bulk);
+	ASSERT_TRUE(MainHash && BulkHash);
+
+	// A malformed record with no cached bulk cannot establish that the file is safe.
+	const auto Other = PackagePath("Other");
+	DMaterial* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, Asset));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	auto Candidate = *FindPackageExact(Other);
+	ASSERT_EQ(Candidate.BulkSegmentExtent, 0u);
+	auto Alias = Main.parent_path() / "." / Main.filename();
+#ifdef _WIN32
+	Alias.replace_filename("bulkalias.dasset");
+#endif
+	Candidate.PhysicalPath = Alias.generic_string();
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Candidate}}));
+
+	FAssetCompanionOwnership Ownership;
+	EXPECT_TRUE(QueryAssetCompanionOwnership(Bulk, Ownership));
+	FAssetDeleteModel Whole(std::span<DObject* const>{});
+	EXPECT_FALSE(AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Whole).PreparePackages({Path}));
+	FAssetDeleteModel Partial(std::array{Sibling});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Partial));
+	EXPECT_FALSE(Partial.CanDelete());
+	Package->MarkDirty();
+	const auto Report = SavePackageDetailed(Package);
+	ASSERT_TRUE(Report.Error);
+	EXPECT_TRUE(Report.Error->Is(AssetWriteErrors::InUse)) << Report.Error->ToString();
+	EXPECT_EQ(FFileHelper::HashFileXx128(Main).value(), *MainHash);
+	EXPECT_EQ(FFileHelper::HashFileXx128(Bulk).value(), *BulkHash);
+}
+
+TEST_F(FAssetDeleteModelTests, MissingAlternateCompanionCandidateDoesNotBlockDeletion)
+{
+	const auto Path = PackagePath("SoleOwner");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	const auto Other = PackagePath("MissingMap");
+	DWorld* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Other, World));
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	auto Candidate = *FindPackageExact(Other);
+	auto Bulk = std::filesystem::path(FindPackageExact(Path)->PhysicalPath);
+	Candidate.PhysicalPath = Bulk.replace_extension(".dmap").generic_string();
+	ASSERT_FALSE(std::filesystem::exists(Candidate.PhysicalPath));
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Candidate}}));
+	Bulk.replace_extension(".dbulk");
+	FAssetCompanionOwnership Ownership;
+	ASSERT_FALSE(QueryAssetCompanionOwnership(Bulk, Ownership));
+	EXPECT_EQ(Ownership.Owners, std::vector{Path});
+
+	FAssetDeleteModel Model(std::span<DObject* const>{});
+	auto& Job = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(Model);
+	ASSERT_TRUE(Job.PreparePackages({Path}));
+	++Candidate.LastWriteTimeTicks;
+	ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {Candidate}}));
+	EXPECT_FALSE(Job.DeletePackages().Error);
+	EXPECT_FALSE(std::filesystem::exists(Bulk));
 }
 
 TEST_F(FAssetDeleteModelTests, RevalidatesAndDeletesBulkCompanion)
@@ -818,6 +1061,112 @@ TEST_F(FAssetDeleteModelTests, PreservesDirtyUnselectedSiblingAndPersistsItsPack
 	ASSERT_TRUE(Entry);
 	ASSERT_EQ(Entry->TopLevelAssets.size(), 1u);
 	EXPECT_EQ(Entry->TopLevelAssets.front().AssetPath.GetAssetName(), "Sibling");
+}
+
+TEST_F(FAssetDeleteModelTests, MixedDeletionRechecksPartialBulkBeforeBatchAndBeforeSiblingSave)
+{
+	const auto WholePath = PackagePath("Whole");
+	DObject* Whole = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WholePath, Whole));
+	ASSERT_TRUE(SavePackage(Whole->GetPackage()));
+
+	const auto Path = PackagePath("PartialTexture");
+	ASSERT_TRUE(Testing::SaveTextureWithExternalBulk(Path));
+	auto* Package = FindResidentPackage(Path);
+	ASSERT_NE(Package, nullptr);
+	auto* Sibling = NewObject<DObject>(Package, FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_NE(Sibling, nullptr);
+	ASSERT_TRUE(SavePackage(Package));
+	auto Bulk = std::filesystem::path(FindPackageExact(Path)->PhysicalPath);
+	Bulk.replace_extension(".dbulk");
+	auto Bytes = FFileHelper::LoadFileToArray(Bulk);
+	ASSERT_TRUE(Bytes && !Bytes->empty());
+	const std::array Selection{Whole, Sibling};
+	{
+		FAssetDeleteModel Model(Selection);
+		ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+		ASSERT_TRUE(Model.CanDelete());
+		Bytes->front() ^= std::byte{1};
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Bulk));
+		EXPECT_FALSE(Model.DoDelete());
+		ASSERT_TRUE(IsValid(Whole));
+		ASSERT_TRUE(IsValid(Sibling));
+		Bytes->front() ^= std::byte{1};
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Bulk));
+	}
+
+	FAssetDeleteModel Retry(Selection);
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Retry));
+	ASSERT_TRUE(Retry.CanDelete());
+	Bytes->front() ^= std::byte{1};
+	const auto Handle = OnPackageDeleted().AddLambda([&](DPackage& Deleted) {
+		if (Deleted.GetPackagePathIdentity() != WholePath) return;
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(*Bytes, Bulk));
+	});
+	const bool Executed = Retry.DoDelete();
+	OnPackageDeleted().Remove(Handle);
+	EXPECT_TRUE(Executed);
+	EXPECT_EQ(Retry.GetDeletedObjectCount(), 1);
+	EXPECT_FALSE(FindPackageExact(WholePath));
+	EXPECT_TRUE(IsValid(Sibling));
+	EXPECT_EQ(Package->GetTopLevelAssets().size(), 2u);
+}
+
+TEST_F(FAssetDeleteModelTests, EarlierSiblingSaveCannotTurnARegisteredDeletionIntoAnUnsavedEdit)
+{
+	const auto A = PackagePath("FirstPair");
+	const auto B = PackagePath("SecondPair");
+	DObject* First = nullptr;
+	DObject* Second = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(A, First));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(B, Second));
+	for (auto* Object : {First, Second})
+	{
+		auto* Package = Object->GetPackage();
+		ASSERT_TRUE(NewObject<DObject>(Package, FName("Sibling"), EObjectFlags::Public | EObjectFlags::Standalone));
+		ASSERT_TRUE(SavePackage(Package));
+	}
+	FAssetDeleteModel Model(std::array{First, Second});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.CanDelete());
+	DObject* Remaining = nullptr;
+	std::filesystem::path File;
+	FXxHash128 Hash;
+	const auto Handle = OnPackageSaved().AddLambda([&](DPackage& Saved) {
+		if (Remaining) return;
+		Remaining = Saved.GetPackagePathIdentity() == A ? Second : First;
+		const auto Path = Remaining->GetPackage()->GetPackagePathIdentity();
+		File = FindPackageExact(Path)->PhysicalPath;
+		Hash = FFileHelper::HashFileXx128(File).value();
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {Path}}));
+	});
+	const bool Accepted = Model.DoDelete();
+	OnPackageSaved().Remove(Handle);
+	EXPECT_TRUE(Accepted);
+	EXPECT_FALSE(Model.DoDelete());
+	EXPECT_EQ(Model.GetDeletedObjectCount(), 1);
+	ASSERT_TRUE(IsValid(Remaining));
+	EXPECT_EQ(Remaining->GetPackage()->GetTopLevelAssets().size(), 2u);
+	EXPECT_FALSE(Remaining->GetPackage()->IsDirty());
+	EXPECT_EQ(FFileHelper::HashFileXx128(File).value(), Hash);
+}
+
+TEST_F(FAssetDeleteModelTests, PartialDeletionKeepsInitiallyUnsavedPackageInMemory)
+{
+	const auto Path = PackagePath("UnsavedPair");
+	DObject* Selected = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Selected));
+	auto* Package = Selected->GetPackage();
+	auto* Kept = NewObject<DObject>(Package, FName("Kept"), EObjectFlags::Public | EObjectFlags::Standalone);
+	ASSERT_NE(Kept, nullptr);
+	ASSERT_FALSE(FindPackageExact(Path));
+	FAssetDeleteModel Model(std::array{Selected});
+	ASSERT_TRUE(ObjectTools::Private::ScanDeleteModel(Model));
+	ASSERT_TRUE(Model.DoDelete());
+	EXPECT_EQ(Model.GetDeletedObjectCount(), 1);
+	EXPECT_TRUE(IsValid(Kept));
+	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_FALSE(FindPackageExact(Path));
 }
 
 TEST_F(FAssetDeleteModelTests, RejectsExportsAddedAfterAnalysis)

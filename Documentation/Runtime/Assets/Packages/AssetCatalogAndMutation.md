@@ -451,6 +451,10 @@ candidate scans exclude the selected packages before copying records.
 Each pass rebuilds live ownership and exact disk reference
 checks using the validated query. After an earlier removal or save advances
 the revision, partial deletion queries only the package being inspected.
+Before retiring its exports, verify the live package, original registration
+or absence, expected metadata, current references, ownership and file hashes.
+Only a selection that began unregistered can remain an in-memory edit.
+A vanished registration stops the remaining work before mutation.
 The query retains every edge, but copies package records only for selected
 targets and sources of hard or redirect edges. For each target, count one
 soft reference per source outside the deletion set. A source that
@@ -461,29 +465,46 @@ On revision drift, compare the complete incoming buckets and retained
 records at one fresh revision. Changing only a soft-only source's metadata
 leaves the warning valid. Adding, removing or redirecting an edge invalidates
 confirmation, even if the warning count is unchanged. A fenced soft-only
-source still blocks admission. Compare possible outside companion
-owners at that same revision before accepting it. Partial export deletion
-requires fresh confirmation after drift because it uses separate per-file
-ownership checks. Recheck live owners and disk identity before removal.
+source still blocks admission. Whole-package, partial-export and mixed
+selections accept unrelated publications before release. Recheck absent
+targets, originally empty incoming buckets and possible outside companion
+owners at the same accepted revision. Recheck live owners and disk identity
+before removal. A conflicting publication during those checks stops the
+attempt if the revision can no longer be verified.
 Release and publication independently check the accepted revision, package
 metadata and external hard or redirect sources directly under a registry read
 lock. Neither operation copies incoming buckets. The lock is released before
-file I/O, object retirement and callbacks. A publication
-during release stops file removal and requires a new attempt. The release
-callbacks and object retirement may already have run. Only selections with companions need
-the outside ownership scan. Confirmation warnings count distinct soft-referencing
+file I/O, object retirement and callbacks. After release, revalidate the
+captured participants, ownership, project warnings and package absence from
+residency. Unrelated publication can advance the accepted revision used for
+removal. Conflicts retain files without replaying retirement callbacks.
+Only selections with companions need an outside ownership query.
+Confirmation warnings count distinct soft-referencing
 packages and distinct project keys per package. Partial selection
 matches exact exports and the unique world of a map package. Confirmation text
 and feedback identify the keys that would dangle. These warnings allow the
-user to continue. A changed project file invalidates confirmation.
-AssetTools determines companion ownership using AssetRegistry's bounded reader
-for the current package header and the physical bulk extent. Package deletion
-uses `CaptureCompanionCandidates` at the prepared revision for potential owners of
-the selected companions, including packages without references. It retains
-those candidates for a second file inspection after confirmation. Folder deletion checks
-ownership of individual files while enumerating the folder. A
-candidate with a cached zero bulk extent still needs inspection because an
-external edit may add a segment.
+user to continue. Deletion rechecks the active project and the affected
+setting keys and target identities before release. Each remaining partial
+package rechecks its own warnings before mutation. A project switch, failed
+settings read or changed warning invalidates the affected operation. Unrelated
+edits to valid settings, comments and formatting do not invalidate confirmation.
+Deletion never writes the settings file.
+
+An authored main file and its derived `.dbulk` have one owner. Registry
+`CaptureCompanionCandidates` matches exact normalized physical files using
+platform path comparison. A private index maps each derived bulk path to
+all registered package paths that could claim it. Full publication swaps
+the index with the catalog. Deltas maintain changed bindings. Exact queries
+exclude selected owners and return each outside package once for inspection
+after unlocking. Folder subtree queries remain separate. Whole packages and partial saves share a batch
+check at analysis and again before release at the accepted revision. For
+outside records and individual folder entries, inspect current bounded
+headers and physical bulk extents even when cached bulk extent is zero.
+A missing main file has no claim. An unreadable potential owner or multiple
+claims block destruction. Unrelated files and unrelated owner metadata do
+not participate. Asset saves that write or remove bulk reject another
+registered package with an existing or indeterminate main file at that stem
+before committing the writer-held destination.
 
 Project references use the existing [project settings](../../../Workspace/WorkspaceProjects.md#project-game-settings)
 parser. Rename and Fix Up validate the final primary data export, unique world
@@ -505,8 +526,10 @@ normal protection. See [Editor Asset Tools](../../../Editor/Architecture/Assets/
 for the editor-facing model and prompt contract.
 
 AssetTools' private native attempt retains the catalog revision, exact
-companion closure and original project bytes. File hashes live only for the
-duration of the deletion attempt.
+companion closure, project identity and affected warning pairs. Whole-package
+file hashes live from pre-release validation through removal. Partial packages
+keep their confirmed bytes as hashes from scan through their own mutation.
+Both paths recheck permissions and file contents before acting.
 File owns its private immutable ordinary-file/mixed-folder scope and physical
 effect records. Execution checks current files and policy without rebuilding an
 accepted scope. A stale pre-effect rejection may prepare a replacement that needs

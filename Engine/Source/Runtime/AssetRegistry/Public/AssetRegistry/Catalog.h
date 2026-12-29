@@ -349,7 +349,8 @@ namespace Durin
 	using FAssetPackageMap = std::unordered_map<FPackagePath, FPackageData>;
 	ASSETREGISTRY_API auto TryCaptureAssetPackagesAtRevision(
 		const std::unordered_set<FPackagePath>& Paths, uint64 ExpectedRevision) -> std::optional<FAssetPackageMap>;
-	ASSETREGISTRY_API auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+	// Exact absolute normalized companion paths. The caller checks current header ownership outside the lock.
+	ASSETREGISTRY_API auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedFiles,
 		const std::unordered_set<FPackagePath>& Excluded = {}) -> FAssetCatalogSnapshot;
 	ASSETREGISTRY_API auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) -> std::vector<std::string>;
 	ASSETREGISTRY_API auto GetDiskRedirectorPackages() -> std::vector<FPackagePath>;

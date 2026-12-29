@@ -24,7 +24,7 @@ namespace Durin::AssetPrivate
 			const FAssetPathQueryOptions& Options = {}) const -> FPackagePathResolveResult;
 		auto ResolveAssetObjectPath(const FSoftObjectPath& Path,
 			const FAssetPathQueryOptions& Options) const -> FObjectPathResolveResult;
-		auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedRoots,
+		auto CaptureCompanionCandidates(std::span<const std::filesystem::path> NormalizedFiles,
 			const std::unordered_set<FPackagePath>& Excluded) const -> FAssetCatalogSnapshot;
 		auto GetRegisteredPackageFiles(std::span<const std::string> PhysicalFolders) const -> std::vector<std::string>;
 		auto GetDiskRedirectorPackages() const -> std::vector<FPackagePath>;
@@ -59,6 +59,11 @@ namespace Durin::AssetPrivate
 		uint64 Revision = 1;
 		FContentChangeJournal Changes;
 		std::unordered_map<FPackagePath, FPackageData> Assets;
+
+		using FCompanionIndex = std::unordered_multimap<std::filesystem::path, FPackagePath>;
+		FCompanionIndex Companions;
+		auto RemoveCompanion(const FPackageData& Data) -> void;
+
 		// Keep each incoming edge unique and ordered without rescanning a
 		// high-fan-in bucket for every source in a batch.
 		struct FReferencerLess
