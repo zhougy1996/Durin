@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import subprocess
 import tempfile
 import time
 import urllib.request
@@ -45,6 +46,21 @@ def _install_lock(directory: Path) -> Iterator[None]:
 
 def _valid(path: Path) -> bool:
     return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == EXE_SHA256
+
+
+def describe(managed_path: Path | None) -> str:
+    if managed_path is not None:
+        try:
+            state = "verified" if _valid(managed_path) else "missing or invalid"
+        except OSError:
+            state = "unreadable"
+        return f"{VERSION} (managed, {state})"
+    try:
+        return subprocess.check_output(
+            ["ninja", "--version"], text=True, stderr=subprocess.DEVNULL, timeout=3
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unavailable"
 
 
 def ensure_installed(path: Path) -> None:

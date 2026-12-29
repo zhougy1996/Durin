@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 from durin_dev_tool.build import build_context, errors, models
 from durin_dev_tool.build import core as build_core
-from durin_dev_tool.build import native_test_registry, recovery, request_validation
+from durin_dev_tool.build import native_test_registry, operations, recovery, request_validation
 from durin_dev_tool.build import runtime as build_runtime
 from durin_dev_tool.build.output import BuildOutput
 from durin_dev_tool.build import config_io, settings, toolchain_context
@@ -27,6 +27,31 @@ def selection(*names):
 class TestCore:
     make_profile = staticmethod(request_fixtures.make_profile)
     make_preset = staticmethod(request_fixtures.make_preset)
+
+    @pytest.mark.parametrize("args,env,configured,jobs,state", [
+        ([], "", 0, "6 shared", "enabled"),
+        ([], "", 5, "5", "disabled"),
+        ([], "3", 0, "3", "disabled"),
+        (["--jobs", "2"], "3", 0, "2", "disabled"),
+        ([], "bad", 0, "DURIN_AGENT_JOBS must", "unavailable"),
+    ])
+    def test_status_reports_scheduling_without_toolchain(self, monkeypatch, tmp_path, args, env, configured, jobs, state):
+        monkeypatch.setenv(settings.JOBS_ENV_VAR, env)
+        monkeypatch.setattr(os, "cpu_count", lambda: 8)
+        path = tmp_path / "ninja.exe"
+        monkeypatch.setattr(operations.ninja, "windows_path", lambda: path)
+        request = request_fixtures.parse_build_request(["status", *args])
+        preset = self.make_preset()
+        context = build_context.BuildContext(request, models.LocalConfig(jobs=configured), self.make_profile(),
+            {"debug": preset}, preset, "windows")
+        stdout = io.StringIO()
+        operations.show_status(BuildOutput(color="never", stdout=stdout, stderr=io.StringIO()), context)
+        report = stdout.getvalue()
+        assert f"Ninja: {operations.ninja.VERSION} (managed, missing or invalid)" in report
+        assert f"Parallel jobs: {jobs}" in report
+        assert f"Jobserver: {state}" in report
+        assert "Recovery state:" in report
+        assert not path.exists()
 
     def test_test_action_rejects_non_test_preset(self) -> None:
         request = request_fixtures.command_request(models.Action.TEST, options=request_fixtures.TestActionOptions(target='CoreTests'))

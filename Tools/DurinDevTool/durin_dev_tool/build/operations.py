@@ -6,6 +6,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, Sequence
 
+from .. import ninja
 from ..context import RepositoryContext
 
 from rich.markup import escape
@@ -16,12 +17,14 @@ from .errors import BuildToolError
 from .models import Action
 from .requests import BaseRequest, ConcreteRequest, SimpleRequest
 from .selection import preset_cache_string, resolve_preset_name, tracy_enabled
-from .settings import CMAKE_ENV_VARS, JOBS_ENV_VAR, BuildPaths, default_build_paths
+from .settings import CMAKE_ENV_VARS, BuildPaths, default_build_paths
 from .locations import resolve_all_locations, resolve_location
 from .opener import open_location
 from .core import execute_context
 from .toolchain_context import (
+    managed_ninja_path,
     prepare_command_context,
+    prepare_scheduling,
     prepare_toolchain_context,
     prepare_toolchain_environment,
 )
@@ -123,14 +126,16 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
         "",
     )
     cmake_default = cmake_default or context.config.cmake_command or "cmake"
-    if context.request.jobs is not None:
-        jobs_default: object = context.request.jobs
-    elif os.environ.get(JOBS_ENV_VAR, "").strip():
-        jobs_default = os.environ[JOBS_ENV_VAR].strip()
-    elif context.config.jobs:
-        jobs_default = context.config.jobs
-    else:
-        jobs_default = "automatic"
+    context.managed_ninja = managed_ninja_path(context)
+    try:
+        prepare_scheduling(context)
+        jobs = context.job_description
+        jobserver = "enabled (auto, shared across worktrees)" if context.shared_jobs else (
+            "disabled (fixed jobs)" if context.managed_ninja else "disabled (Windows only)"
+        )
+    except BuildToolError as exc:
+        jobs = str(exc)
+        jobserver = "unavailable (invalid jobs)"
     values = {
         "Profile": context.profile.name,
         "Preset": context.preset.name,
@@ -156,7 +161,9 @@ def show_status(output: BuildOutput, context: BuildContext) -> None:
             ) else "disabled"
         ),
         "Toolchain context": "resolved" if toolchain_resolved else "unresolved",
-        "Parallel jobs": context.job_description or f"unresolved (default: {jobs_default})",
+        "Ninja": ninja.describe(context.managed_ninja),
+        "Parallel jobs": jobs,
+        "Jobserver": jobserver,
         "CMake": context.cmake or f'unresolved (default: {cmake_default})',
         "Recovery state": (
             "recover required"

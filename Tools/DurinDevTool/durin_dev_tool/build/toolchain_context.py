@@ -373,10 +373,18 @@ def prepare_toolchain_environment(context: BuildContext) -> None:
         current_host=context.current_host,
         paths=paths,
     )
-    if context.current_host == "windows":
-        context.managed_ninja = ninja.windows_path()
+    context.managed_ninja = managed_ninja_path(context)
     ensure_required_commands(context.profile, environment)
     context.environment = environment
+
+
+def managed_ninja_path(context: BuildContext) -> Path | None:
+    return ninja.windows_path() if context.current_host == "windows" else None
+
+
+def prepare_scheduling(context: BuildContext) -> None:
+    context.jobs, automatic = resolve_jobs(context.request.jobs, context.config.jobs)
+    context.shared_jobs = automatic and context.managed_ninja is not None
 
 
 def prepare_command_context(context: BuildContext) -> None:
@@ -387,8 +395,7 @@ def prepare_command_context(context: BuildContext) -> None:
         environment=context.environment,
         local_config_file=paths.local_config_file,
     )
-    context.jobs, automatic = resolve_jobs(context.request.jobs, context.config.jobs)
-    context.shared_jobs = automatic and context.managed_ninja is not None
+    prepare_scheduling(context)
 
 
 def prepare_toolchain_context(context: BuildContext) -> None:
