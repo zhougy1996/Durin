@@ -1263,7 +1263,9 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Input->OnMouseDown(Native, EMouseButton::Right, Point, {}));
 			ASSERT_TRUE(Input->OnMouseUp(Native, EMouseButton::Right, Point));
 			App.PrepareSurfaces();
-			EXPECT_FALSE(Tree->IsEffectivelyEnabled());
+			EXPECT_TRUE(Tree->IsEffectivelyEnabled());
+			EXPECT_FALSE(Tree->HasFocus());
+			EXPECT_TRUE(App.GetMenuStack().GetOwner());
 			Key(EKey::Escape);
 			App.PrepareSurfaces();
 			ASSERT_TRUE(Tree->HasFocus());

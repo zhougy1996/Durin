@@ -1175,72 +1175,40 @@ TEST(FMonaControls, ContextMenuRequiresAnUnclaimedClickOrKeyboardInvocation)
 	EXPECT_EQ(Target->Calls, 3);
 }
 
-TEST(FMonaControls, TreeMenuCommitsOnlyOnReleaseOverPressedRow)
+TEST(FMonaControls, ContextMenuSkipsDisabledRowsAndRestoresFocusAfterSearch)
 {
 	using namespace Durin;
-	auto Layer = std::make_shared<MModalLayer>();
-	auto Host = std::make_shared<MOverlay>();
-	auto Restore = MNew<MButton>({.Caption = "Scene", .OnClick = [] {}});
-	Host->AddChild(Restore);
-	Host->AddChild(Layer, 1);
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({400, 300}, 1));
-	ASSERT_TRUE(Root.SetContent(Host));
-	Root.Update();
-	auto Menu = std::make_shared<MTreeMenu>();
-	auto Copy = Menu->MakeEntry("Copy", [] {});
-	auto Paste = Menu->MakeEntry("Paste", [] {}, false);
-	int Clicks = 0;
-	auto Duplicate = Menu->MakeEntry("Duplicate", [&] { ++Clicks; });
-	for (auto Row : {Copy, Paste, Duplicate}) Menu->AddChild(Row);
-	Menu->Open(Layer, Restore, Restore, {30, 30});
-	Root.Update();
-	auto Center = [](const auto& Row) {
-		const auto Bounds = Row->GetArrangedGeometry().Bounds;
-		return (Bounds.Min + Bounds.Max) * .5f;
-	};
-	const auto Point = Center(Duplicate);
-	Root.Dispatch({EMonaInput::Move, Point});
-	Root.Dispatch({EMonaInput::Down, Point});
-	Root.Dispatch({EMonaInput::Move, Center(Copy)});
-	Root.Dispatch({EMonaInput::Up, Center(Copy)});
-	EXPECT_EQ(Clicks, 0);
-	Root.Dispatch({EMonaInput::Move, Center(Paste)});
-	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up});
-	EXPECT_EQ(Root.GetFocus(), Copy);
-	Root.Dispatch({EMonaInput::Move, Point});
-	Root.Dispatch({EMonaInput::Down, Point});
-	Root.Dispatch({EMonaInput::Up, Point});
-	EXPECT_EQ(Clicks, 1);
-	EXPECT_TRUE(Layer->IsCollapsed());
-}
-
-TEST(FMonaControls, TreeMenuSkipsDisabledCommandsAndRestoresFocus)
-{
-	using namespace Durin;
-	auto Layer = std::make_shared<MModalLayer>();
-	auto Host = std::make_shared<MOverlay>();
 	auto Restore = MNew<MButton>({.Caption = "Tree", .OnClick = [] {}});
-	Host->AddChild(Restore);
-	Host->AddChild(Layer, 1);
 	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({300, 240}, 1));
-	ASSERT_TRUE(Root.SetContent(Host));
+	ASSERT_TRUE(Root.SetSurface({300, 180}, 1));
+	ASSERT_TRUE(Root.SetContent(Restore));
 	Root.Update();
-	auto Menu = std::make_shared<MTreeMenu>();
-	auto First = Menu->MakeEntry("Copy", [] {});
-	auto Last = Menu->MakeEntry("Rename", [] {});
-	Menu->AddChild(First);
-	Menu->AddChild(Menu->MakeEntry("Paste", [] {}, false));
-	Menu->AddChild(Last);
-	Menu->Open(Layer, Restore, Restore, {280, 220});
+	ASSERT_TRUE(Root.SetFocus(Restore));
+	FMenuBuilder Builder(true, {});
+	int Clicks = 0;
+	Builder.AddMenuEntry("Copy", {}, {}, {[] { FAIL(); }});
+	Builder.AddMenuEntry("Paste", {}, {}, {[] { FAIL(); }, [] { return false; }});
+	Builder.AddMenuEntry("Rename", {}, {}, {[&] { ++Clicks; }});
+	auto Open = [&] {
+		EXPECT_TRUE(Restore->PushMenu(Builder.MakeWidget(), {280, 160}));
+		Root.Update();
+	};
+	Open();
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_EQ(Clicks, 1);
+	EXPECT_EQ(Root.GetFocus(), Restore);
+	Builder.AddSearchWidget("Search");
+	Open();
+	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+	EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'r'}));
 	Root.Update();
-	EXPECT_EQ(Root.GetFocus(), First);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
-	EXPECT_EQ(Root.GetFocus(), Last);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-	Root.Update();
-	EXPECT_TRUE(Layer->IsCollapsed());
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_EQ(Clicks, 2);
+	EXPECT_EQ(Root.GetFocus(), Restore);
+	Open();
+	EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
 	EXPECT_EQ(Root.GetFocus(), Restore);
 }
 

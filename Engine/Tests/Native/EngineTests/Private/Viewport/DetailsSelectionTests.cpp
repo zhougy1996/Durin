@@ -277,6 +277,48 @@ TEST(FDetailsPanelTargetingTests, RetainedProjectionHonorsLayoutTransientPolicy)
 	EXPECT_FALSE(HasDiagnostic(false));
 }
 
+TEST(FDetailsPanelTargetingTests, PropertyMenuScrollsPastDisabledEntriesAndRetiresWithItsRow)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
+	std::string Copied;
+	auto View = CreateDetailView({.BuildHeader = [&](const auto&) {
+		return FDetailsViewHeader{.ReferenceActions = {
+			.Copy = [&](const std::string& Text) { Copied = Text; return true; },
+			.Paste = [] { return std::optional<std::string>{}; }}};
+	}});
+	View->SetObject(Light.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({360, 900}, 1));
+	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {360, 100}});
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	Root.TickWidgets();
+	Root.Update();
+	auto Picker = FindControl<MColorPicker>(Root, [](auto&) { return true; });
+	ASSERT_TRUE(Picker);
+	auto Open = [&] {
+		const auto Bounds = Picker->GetArrangedGeometry().Clip;
+		const auto Point = (Bounds.Min + Bounds.Max) * .5f;
+		Root.Dispatch({EMonaInput::RightDown, Point});
+		Root.Dispatch({EMonaInput::RightUp, Point});
+		Root.Update();
+		ASSERT_EQ(Root.GetMenuCount(), 1u);
+		const auto Popup = Root.GetPopupLayer().Bounds;
+		EXPECT_LE(Popup.Max.y - Popup.Min.y, 80.f);
+	};
+	ASSERT_NO_FATAL_FAILURE(Open());
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down});
+	Root.Update();
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+	EXPECT_FALSE(Copied.empty());
+	EXPECT_EQ(Root.GetFocus(), Picker);
+	ASSERT_NO_FATAL_FAILURE(Open());
+	View->SetObject(nullptr);
+	Root.TickWidgets();
+	Root.Update();
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
+}
+
 TEST(FDetailsPanelTargetingTests, ColorPreviewPreservesHiddenAlphaAndEscapeRestoresWithoutHistory)
 {
 	using namespace Durin;

@@ -9,7 +9,13 @@ Completed:
 
 ## Current Status
 
-Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1–3 have passed non-interactive routing and menu coverage. Stage 4 has passed browser integration tests. Continue Stage 5 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+Stage 0 is complete against UE 5.8.4 Release. See the [migration record](#stage-0-migration-record) for declaration references, affected consumers and baseline evidence. Stages 1–3 have passed non-interactive routing and menu coverage. Stage 4 has passed browser integration tests. Stage 5 consumers have migrated. Continue Stage 6 while native cross-monitor replay remains open. The sandbox double-click discrepancy remains documented for input validation.
+
+### Stage 5 evidence
+
+- The Outliner and scene viewport share Actor creation. Component and property rows use the stack with live owner checks. Only confirmation retains the Actor modal layer. Graph menus revalidate revision, selection and pin handles. Searchable builders reuse the same menu panel for results.
+- The short work-area fixture caps a property menu at 80 units, skips disabled actions, returns focus and dismisses on row removal. Search tests cover Enter, Escape, typed filtering, stale selection and insertion at an edge on material and material-function graphs. The simulated native Outliner test confirms the tree stays enabled and Escape restores its focus.
+- macOS arm64 Debug validation passed 1,136 cases across the 12 targets listed for Stage 2 plus MonaViewportTests. Reports are `Build/MenuStage1/finalowners.xml` and `finalviewport.xml`. Verbose output is under `Build/MenuStage5/{owners,viewport}.log`.
 
 ### Stage 4 evidence
 
@@ -129,7 +135,7 @@ Depends on Stages 1 and 2. Follow `Runtime/Slate/Public/Widgets/Views/STableRow.
 
 - [x] Split raw right-button down from menu invocation in [pointer routing](../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp). Preserve modifiers on release. Invoke `OnContextMenuOpening` once on an eligible release. Cancel pending gestures on scrolling, dragging, capture loss, deactivation or recycled targets. Keep viewport camera capture and graph panning under their respective gesture owners.
 - [x] Select an unselected hit, retain a selected multi-selection and resolve blank space separately. Define outside dismissal and a second right-click on a different target so no stale command fires. Keep keyboard invocation independent of pointer gestures.
-- [ ] Verify immediate focus, searchable content, arrow navigation, Enter, Escape, focus loss and restoration to a live invoker. Preserve a command's new focus after rename or dialog launch.
+- [x] Verify immediate focus, searchable content, arrow navigation, Enter, Escape, focus loss and restoration to a live invoker. Preserve a command's new focus after rename or dialog launch.
 
 Exit when list, tile and tree fixtures distinguish click from drag and a desktop replay confirms no accidental menus during camera movement, scrolling or graph panning.
 
@@ -148,9 +154,9 @@ Exit when all invocation contexts choose the expected menu and destination, blan
 
 Depends on Stage 4 as the first integrated consumer. Follow UE `Editor/PropertyEditor/Private/SDetailTableRowBase.cpp`, `Editor/LevelEditor/Private/LevelEditorContextMenu.cpp` and `Editor/GraphEditor/Private/SGraphPanel.cpp`.
 
-- [ ] Migrate Outliner, component trees and viewport actor menus. Preserve asynchronous pick validation, selection snapshots, actor creation, deletion confirmation and focus return.
-- [ ] Migrate Details rows. Preserve active filters, draft and edit boundaries, read-only capabilities and property identity. Verify long menus in a short panel.
-- [ ] Migrate material node and pin commands and searchable creation content. Keep screen summon position separate from graph insertion coordinates. Focus search on open and reject stale graph revisions or pin handles.
+- [x] Migrate Outliner, component trees and viewport actor menus. Preserve asynchronous pick validation, selection snapshots, actor creation, deletion confirmation and focus return.
+- [x] Migrate Details rows. Preserve active filters, draft and edit boundaries, read-only capabilities and property identity. Verify long menus in a short panel.
+- [x] Migrate material node and pin commands and searchable creation content. Keep screen summon position separate from graph insertion coordinates. Focus search on open and reject stale graph revisions or pin handles.
 
 Exit when each consumer opens through the shared stack and its command, cancel and stale-target paths work without a panel-local menu overlay. Retain modal layers for true dialogs.
 

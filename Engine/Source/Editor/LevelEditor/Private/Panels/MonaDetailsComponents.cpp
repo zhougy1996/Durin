@@ -1,4 +1,5 @@
 #include "Panels/MonaDetails.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 
 #include "Actors/EditorActorSubsystem.h"
 #include "Application/MonaDecoratedDragDropOp.h"
@@ -49,40 +50,6 @@ namespace Durin::LevelEditor
 			std::vector<TObjectKey<DActorComponent>> Selection;
 		};
 	}
-
-	class MComponentMenu final : public MTreeMenu
-	{
-	public:
-		auto EntryCount() const -> size_t { return Entries.size(); }
-		struct FCategory
-		{
-			std::shared_ptr<MLabel> Heading;
-			size_t First;
-		};
-		std::vector<FCategory> Categories;
-		std::shared_ptr<MLabel> Empty = std::make_shared<MLabel>("No matching components", &FMonaStyles::Caption);
-
-		auto SetFilter(std::string_view Query) -> void
-		{
-			bool Any = false;
-			for (size_t I = 0; I < Categories.size(); ++I)
-			{
-				auto& Group = Categories[I];
-				const bool All = StringUtils::ContainsInsensitive(Group.Heading->GetText(), Query);
-				const auto End = I + 1 < Categories.size() ? Categories[I + 1].First : Entries.size();
-				bool Visible = false;
-				for (size_t J = Group.First; J < End; ++J)
-				{
-					const bool Match = All || StringUtils::ContainsInsensitive(Entries[J]->GetCaption(), Query);
-					Entries[J]->SetCollapsed(!Match);
-					Visible |= Match;
-				}
-				Group.Heading->SetCollapsed(!Visible);
-				Any |= Visible;
-			}
-			Empty->SetCollapsed(Any);
-		}
-	};
 
 	auto FMonaDetails::CanEditComponents() -> bool
 	{
@@ -254,16 +221,16 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot) -> void
 	{
-		if (!Restore || !CanEditComponents() || !IsHeaderCurrent() || !ComponentLayer->IsCollapsed()) return;
+		if (!Restore || !CanEditComponents() || !IsHeaderCurrent() || !ComponentMenu.expired()) return;
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		auto* Component = Part.ResolveObjectPtr();
 		if (!Part.IsNull() && (!DetailsPanelTargeting::ResolveSelectedComponent(Actor, Component)
 			|| Component->GetCreationMethod() == EComponentCreationMethod::Generated)) return;
 
-		auto Menu = std::make_shared<MComponentMenu>();
-		auto List = std::make_shared<MScrollBox>();
-		auto Entry = [&](std::string Name, std::function<void()> Run, bool Enabled = true) {
-			List->AddChild(Menu->MakeEntry(std::move(Name), std::move(Run), Enabled));
+		auto Actions = !Add && DropRoot.IsNull() ? BindPartCommands(Part, Restore, Point) : nullptr;
+		FMenuBuilder Menu(true, Actions);
+		auto Entry = [&](std::string Name, std::function<void()> Run) {
+			Menu.AddMenuEntry(std::move(Name), {}, {}, {std::move(Run)});
 		};
 		auto Run = [Weak = weak_from_this(), Header = CurrentHeader, Part](EPartAction Action, FPart Parent = {}, TObjectKey<DClass> Type = {}) {
 			if (auto Self = Weak.lock(); Self && Header.lock() == Self->CurrentHeader.lock())
@@ -280,15 +247,7 @@ namespace Durin::LevelEditor
 		}
 		else if (Add)
 		{
-			auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
-				.SearchIcon(EditorIcon(EEditorIcon::Search))
-				.ClearIcon(EditorIcon(EEditorIcon::Close))
-				.HintText("Search Components")
-				.OnTextChanged([WeakMenu = std::weak_ptr(Menu)](std::string_view Text) {
-					if (auto Pinned = WeakMenu.lock()) Pinned->SetFilter(Text);
-				}));
-			Menu->AddChild(Search, {}, {.Padding = {0, 0, 0, 5}});
-			Menu->Initial = Search->GetInput();
+			Menu.AddSearchWidget("Search Components", {}, "No matching components");
 			auto* Scene = Cast<DSceneComponent>(Component);
 			const FPart Parent(Scene ? Scene : Actor->GetRootComponent());
 			auto Types = GetDerivedClasses(DActorComponent::StaticClass());
@@ -298,34 +257,23 @@ namespace Durin::LevelEditor
 					Groups[ComponentCategory(Class)].push_back(Class);
 			for (auto& [Name, Classes] : Groups)
 			{
-				auto Heading = std::make_shared<MLabel>(std::string(Name), &FMonaStyles::Heading);
-				Menu->Categories.push_back({Heading, Menu->EntryCount()});
-				List->AddChild(Heading);
+				Menu.BeginSection(Name, std::string(Name));
 				std::ranges::sort(Classes, {}, [](const DClass* Class) { return Class->GetDisplayName(); });
 				for (auto* Class : Classes)
 				{
 					auto Target = Class->IsChildOf(DSceneComponent::StaticClass()) ? Parent : FPart{};
 					Entry(Class->GetDisplayName(), [Run, Target, Type = TObjectKey(Class)] { Run(EPartAction::Add, Target, Type); });
 				}
+				Menu.EndSection();
 			}
-			List->AddChild(Menu->Empty);
-			Menu->Empty->SetCollapsed(Menu->EntryCount() != 0);
 		}
 		else
 		{
 			const auto Count = PartTargets(Part).size();
-			auto Actions = BindPartCommands(Part, Restore, Point);
 			auto Command = [&](const std::shared_ptr<const FUICommandInfo>& Handle, bool ShowCount = false) {
 				auto Caption = Handle->GetLabel();
 				if (ShowCount && Count > 1) Caption = std::format("{} {} selected", Caption, Count);
-				const bool Enabled = Actions->CanExecuteAction(Handle);
-				auto Button = Menu->MakeEntry(std::move(Caption), [Actions, Handle] { Actions->TryExecuteAction(Handle); }, Enabled);
-				auto Line = std::make_shared<MOverlay>();
-				Line->AddChild(Button);
-				auto Hint = std::make_shared<MShortcutLabel>(Handle->ActiveChord.ToString(), &FMonaStyles::Caption);
-				Hint->SetEnabled(Enabled);
-				Line->AddChild(Hint, 1, {.Padding = {0, 0, 10, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
-				List->AddChild(Line);
+				Menu.AddMenuEntry(Handle, {}, std::move(Caption));
 			};
 			Command(Workspace.ComponentAdd);
 			if (Count == 1) Command(Workspace.ComponentRename);
@@ -342,8 +290,8 @@ namespace Durin::LevelEditor
 				Command(Workspace.DeleteSelection, true);
 			}
 		}
-		Menu->AddChild(List, FMonaBoxSize::Fill());
-		Menu->Open(ComponentLayer, View->AsWidget(), Restore, Point, Add ? 260.f : 250.f);
+		Restore->RequestFocus();
+		ComponentMenu = Restore->PushMenu(Menu.MakeWidget(), Point);
 	}
 
 	auto FMonaDetails::BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void

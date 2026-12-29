@@ -141,7 +141,7 @@ if the tree owned it, including during undo and redo. Recycling a row or
 replacing its component never redirects the draft to a different object.
 
 The Outliner and Details share `MLevelRenameEntry`. The component tree binds
-its own `FMonaUICommandList` under the workspace history actions. Copy, Paste,
+its own `FUICommandList` under the workspace history actions. Copy, Paste,
 Duplicate and Delete reuse Level Editor command handles. The Components
 binding context owns Rename, Backspace, Add, Detach, Make Root and Select All.
 The tree reads the active Select All chord through Mona's selection behavior.

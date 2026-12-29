@@ -9,13 +9,18 @@ namespace Durin::LevelEditor
 {
 	struct FViewportContextMenu
 	{
+		std::weak_ptr<IMenu> Menu;
 		std::shared_ptr<MModalLayer> Layer = std::make_shared<MModalLayer>();
 		std::shared_ptr<const FOutlinerActorTargets> Targets;
 
 		auto Refresh(const FLevelEditorContext& Context, bool Visible) -> void
 		{
-			if (Layer->IsCollapsed()) Targets = {};
-			else if (!Visible || !Targets->Matches(Context)) Layer->Close();
+			if (Layer->IsCollapsed() && Menu.expired()) Targets = {};
+			else if (!Visible || !Targets->Matches(Context))
+			{
+				if (auto Active = Menu.lock()) Active->Dismiss();
+				Layer->Close();
+			}
 		}
 
 		auto Open(FLevelEditorContext& Context, const std::shared_ptr<const FLevelEditorCommands>& Commands,
@@ -37,14 +42,13 @@ namespace Durin::LevelEditor
 				auto Set = Weak.lock();
 				return Set && Snapshot->Matches(Context) ? Set : nullptr;
 			};
-			auto Box = std::make_shared<MActorMenu>();
-			auto Action = [&](const char* Label, std::shared_ptr<const FUICommandInfo> Command) {
-				auto Actions = [Command](const FLevelEditorCommands& Set) -> const FUICommandList& {
-					return Command == Set.FocusSelection ? Set.Viewport : Set.Outliner;
-				};
-				Box->AddChild(Box->MakeEntry(Label, [Current, Command, Actions] {
-					if (auto Set = Current()) Actions(*Set).TryExecuteAction(Command);
-				}, Actions(*Commands).CanExecuteAction(Command)));
+			FMenuBuilder Builder(true, {});
+			auto Action = [&](const char* Label, const std::shared_ptr<const FUICommandInfo>& Command) {
+				auto& List = Command == Commands->FocusSelection ? Commands->Viewport : Commands->Outliner;
+				auto Block = FMenuEntryBlock::FromCommand(std::shared_ptr<const FUICommandList>(Commands, &List), Command,
+					[Current] { return bool(Current()); });
+				Block.Label = std::string(Label);
+				Builder.AddMenuEntry(std::move(Block));
 			};
 			if (Pick.Hit)
 			{
@@ -52,7 +56,7 @@ namespace Durin::LevelEditor
 				Action("Copy", Commands->Copy);
 				Action("Duplicate", Commands->Duplicate);
 				Action(Commands->IsSelectionHidden(Context) ? "Show Selection" : "Hide Selection", Commands->ToggleVisibility);
-				Box->AddChild(Box->MakeEntry("Delete...", [Current, Weak = std::weak_ptr(Layer),
+				Builder.AddMenuEntry("Delete...", {}, {}, {[Current, Weak = std::weak_ptr(Layer),
 					View = std::weak_ptr(Scene), Actors = Targets, &Context] {
 					auto Host = Weak.lock();
 					auto Image = View.lock();
@@ -60,17 +64,18 @@ namespace Durin::LevelEditor
 					AskDeleteActors(Host, Image, Image, *Actors, [Current, Actors, &Context] {
 						if (auto Set = Current()) Set->ConfirmDelete(Context, *Actors);
 					});
-				}));
+				}});
 			}
 			else
 			{
-				Box->AddActorPicker([Current, &Context](TObjectKey<DClass> Class) {
+				AddActorPicker(Builder, [Current, &Context](TObjectKey<DClass> Class) {
 					if (auto Set = Current()) Set->CreateActor(Context, TObjectKey<DLevel>(Context.GetLevel()), Class);
 				});
 			}
 			Action("Paste", Commands->Paste);
 			Action("Show All", Commands->ShowAll);
-			Box->Open(Layer, Scene, Scene, Point);
+			Scene->RequestFocus();
+			Menu = Scene->PushMenu(Builder.MakeWidget(), Point);
 		}
 	};
 }

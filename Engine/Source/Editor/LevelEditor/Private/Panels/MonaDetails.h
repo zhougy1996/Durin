@@ -62,7 +62,7 @@ namespace Durin::LevelEditor
 		std::shared_ptr<IMonaDetailsView> View;
 		std::weak_ptr<MVerticalBox> CurrentHeader;
 		std::shared_ptr<MSurface> Surface;
-		std::shared_ptr<MModalLayer> ComponentLayer;
+		std::weak_ptr<IMenu> ComponentMenu;
 		const FEditorHistoryCommands& Commands;
 		PropertyEditor::FReferenceActions Actions;
 		FLevelEditorCommands& Workspace;

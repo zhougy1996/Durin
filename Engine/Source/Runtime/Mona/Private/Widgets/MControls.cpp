@@ -1,4 +1,5 @@
 #include "Widgets/MControls.h"
+#include "Misc/StringHelper.h"
 #include "Framework/Application/MenuStack.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MListView.h"
@@ -468,6 +469,7 @@ namespace Durin
 	{
 	public:
 		std::weak_ptr<SMenuAnchor> Host;
+		std::shared_ptr<const FUICommandList> Commands;
 		std::weak_ptr<SMenuEntryBlock> ParentOption;
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> TargetCurrent{true};
 		SMenuAnchor::FSelect Select;
@@ -493,11 +495,14 @@ namespace Durin
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect) const -> void override
 		{
 			const auto& Shadow = Style.PopupShadow;
-			if (Shadow.Draw == EMonaBrushDraw::None) return;
-			const auto& M = Shadow.Margin;
-			Bounds.Min -= Shadow.Size * FVector2f{M.Left, M.Top};
-			Bounds.Max += Shadow.Size * FVector2f{M.Right, M.Bottom};
-			Shadow.Paint(Out, Bounds, Bounds);
+			if (Shadow.Draw != EMonaBrushDraw::None)
+			{
+				const auto& M = Shadow.Margin;
+				FMonaRect Extent{Bounds.Min - Shadow.Size * FVector2f{M.Left, M.Top},
+					Bounds.Max + Shadow.Size * FVector2f{M.Right, M.Bottom}};
+				Shadow.Paint(Out, Extent, Extent);
+			}
+			Style.Option.Frame.Background.Paint(Out, Bounds, Bounds);
 		}
 	};
 
@@ -845,12 +850,75 @@ namespace Durin
 		return {.bHandled = true};
 	}
 
+	class SSearchableMenu final : public MVerticalBox
+	{
+	public:
+		auto Initialize(std::string Title, std::function<std::shared_ptr<MWidget>(std::string_view)> Build) -> void
+		{
+			auto Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+			auto Results = std::make_shared<MSizeBox>();
+			auto Update = [Weak = std::weak_ptr(std::static_pointer_cast<SSearchableMenu>(shared_from_this())),
+				Results, Build = std::move(Build)](std::string_view Query) {
+				if (auto Self = Weak.lock())
+				{
+					auto Content = Build(Query);
+					Self->Panel = std::dynamic_pointer_cast<SMenuPanel>(Content);
+					Results->SetContent(Content);
+				}
+			};
+			Update({});
+			Search->SetOnTextChanged(std::move(Update));
+			AddChild(std::make_shared<MLabel>(std::move(Title), &FMonaStyles::Heading));
+			AddChild(Search);
+			AddChild(Results, FMonaBoxSize::Fill());
+		}
+
+	private:
+		std::weak_ptr<SMenuPanel> Panel;
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option.Frame.Background.Paint(Out, Bounds, Clip);
+		}
+		auto OnPreviewInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.IsCancel())
+			{
+				FinishMenuAction(false, {});
+				return {true};
+			}
+			const auto Direction = Event.GetNavigation();
+			if (!Event.IsSubmit() && Direction != EMonaNavigation::Down && Direction != EMonaNavigation::Up) return {};
+			if (auto List = Panel.lock()) return List->OnInput(Event);
+			return {true};
+		}
+	};
+
 	auto FMenuBuilder::MakeWidget() const -> std::shared_ptr<MWidget>
 	{
+		if (!SearchTitle.empty())
+		{
+			auto Search = std::make_shared<SSearchableMenu>();
+			Search->Initialize(SearchTitle, [Source = *this](std::string_view Query) -> std::shared_ptr<MWidget> {
+				FMenuBuilder Filtered(Source.bClose, Source.List, {}, Source.bSelfOnly);
+				if (Source.OnSearch) Source.OnSearch(Filtered, Query);
+				bool MatchSection = false;
+				for (const auto& Entry : Source.Entries)
+				{
+					if (Entry.Type == EMultiBlockType::Heading)
+						MatchSection = StringUtils::ContainsInsensitive(Entry.Label.Get(), Query);
+					if (Query.empty() || MatchSection || Entry.Type != EMultiBlockType::MenuEntry
+						|| StringUtils::ContainsInsensitive(Entry.GetLabel(false), Query)) Filtered.AddMenuEntry(Entry);
+				}
+				if (auto Panel = Filtered.MakeWidget()) return Panel;
+				return std::make_shared<MLabel>(Source.EmptyMessage, &FMonaStyles::Caption);
+			});
+			return Search;
+		}
 		if (std::ranges::none_of(Entries, [](const auto& Entry) {
 			return Entry.Type == EMultiBlockType::MenuEntry && Entry.GetState().bVisible;
 		})) return {};
 		auto Panel = std::make_shared<SMenuPanel>();
+		Panel->Commands = List;
 		Panel->Initialize({}, Entries);
 		return Panel;
 	}

@@ -32,7 +32,7 @@ namespace Durin::MaterialEditor
 
 	private:
 		auto OpenMenu(FVector2f Anchor, FVector2f Position, const FMaterialGraphPin* Pin, bool Create) -> void;
-		std::shared_ptr<MModalLayer> Menu;
+		std::weak_ptr<IMenu> Menu;
 		friend struct FMaterialGraphCommands;
 		std::shared_ptr<const FMaterialGraphCommands> Commands;
 		std::shared_ptr<FUICommandList> Actions;

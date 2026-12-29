@@ -34,7 +34,6 @@ namespace Durin
 		using FToggle = bool PropertyEditor::FDetailFilters::*;
 		std::vector<std::pair<std::shared_ptr<MButton>, FToggle>> Toggles;
 		std::shared_ptr<PropertyEditor::MDetailsRows> Results;
-		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
 
 	private:
 		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override
@@ -330,10 +329,7 @@ namespace Durin
 			Form->AddChild(Form->ResultsSlot, FMonaBoxSize::Fill());
 			ShowRows();
 		}
-		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(Form);
-		Overlay->AddChild(Form->Menu, 1);
-		ReplaceContent(Overlay);
+		ReplaceContent(Form);
 	}
 
 	auto MDetailsViewBase::ShowRows() -> void
@@ -358,7 +354,7 @@ namespace Durin
 				.Filters = Filters, .Searching = !Filter.empty(),
 				.Expansion = Expansion, .Factory = {
 					.ColumnSize = ColumnSize,
-					.Menu = {Form, Form->Menu, Form->Search->GetInput()}, .ContextActor = ContextActor,
+					.Menu = {Form, Form->Search->GetInput()}, .ContextActor = ContextActor,
 					.WidgetContext = [Weak, Version](DObject& Owner, auto Row) {
 						auto Self = Weak.lock();
 						if (!Self || Version != Self->RowGeneration) return FDetailWidgetContext{.IsCurrent = [] { return false; }};
@@ -381,7 +377,6 @@ namespace Durin
 					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Filters.Dirty = true;
 				}
 			});
-		if (!Form->Menu->IsCollapsed()) Form->Menu->Close();
 		if (First) Form->ResultsSlot->SetContent(Results);
 	}
 }

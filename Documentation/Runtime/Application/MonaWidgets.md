@@ -385,7 +385,7 @@ Blank presses send `Clear`. Keyboard actions send `Navigate`, `Activate` or `Sel
 
 For an owner-controlled tree, [FMonaTreeSelection::Bind](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeSelection.h) translates pointer and keyboard input into replace, toggle, add, range, additive range, select-all and clear commands. The owner keeps the anchor in model identity across projections. Resolve it to a current ID and use `Range` to slice visible preorder, then exclude rows outside the domain selection. Shift replaces a range, Ctrl+Shift extends membership and Ctrl navigation adds without toggling. Supply a group membership callback to defer plain clicks on group members until release. Include hidden members in that test. Omit the callback if selection replaces the tree itself. Deferred clicks retain press modifiers and a drag cancels the pending click.
 
-[MTreeRow and MTreeMenu](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTreeRow.h) provide styled rows and anchored actions for sorted hierarchies. Call `BuildRow` once per generated row and `SetItem` on each binding. Rows share the expander, icon, ellipsized name, optional caption and whole-row parent drop target. Narrow rows prioritize the name over optional icons and captions. Releasing a click on a selected row scrolls it into view after drag detection. A leading control can consume input independently. The context callback receives the currently mounted ID. Place buttons returned by `MakeEntry` in the menu or its scrollable body. The menu handles arrow navigation, dismissal and focus restoration using the host's modal layer. Hosts revalidate domain targets before editing.
+[MTreeRow](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTreeRow.h) provides styled rows for sorted hierarchies. Call `BuildRow` once per generated row and `SetItem` on each binding. Rows share the expander, icon, ellipsized name, optional caption and whole-row parent drop target. Narrow rows prioritize the name over optional icons and captions. Releasing a click on a selected row scrolls it into view after drag detection. A leading control can consume input independently. The context callback receives the currently mounted ID. Use `FMenuBuilder` and `PushMenu` for row actions. The stack owns arrow navigation, scrolling, dismissal and focus return. Hosts revalidate domain targets before editing.
 
 ### Tree views
 
@@ -715,7 +715,7 @@ A physical right press starts a gesture. A right release ends it. A context invo
 
 The native adapter sends `RightDown` and `RightUp`. An unclaimed release on the original live leaf bubbles one `EMonaInput::ContextMenu` with the press modifiers. A right press outside an open stack dismisses it and resolves a new hit after layout. The scene viewport owns captured camera gestures and its release decision. Shift+F10 routes to the focused path at its center. A widget can use `PushMenu` with this logical surface point to summon through its own application.
 
-Use the [menu stack](#menu-stack) for transient commands. Reserve background disabling for blocking interactions such as confirmation. Existing panel-local menus still share this dialog mechanism until their callers migrate.
+Use the [menu stack](#menu-stack) for transient commands. Reserve background disabling for blocking interactions such as confirmation.
 
 For a blocking card, mount MModalLayer above its background panel in MOverlay. Open takes content, initial focus, the background and a focus return target. An optional logical surface position anchors the card inside the layer. Omitting it centers the card. The layer disables the panel while open and waits for queued children to mount before assigning focus. Escape bubbles from the focused control, so a text field can cancel its own draft first. Outside presses dismiss without clicking through. Close restores the background and requests the return focus. Supply explicit action and cancel controls and validate editor targets in the caller.
 
@@ -925,6 +925,9 @@ Build levels with `FMenuBuilder` and headings with `FMenuBarBuilder`. Use
 `SMenuPanel` with `SMenuEntryBlock` rows. Empty groups and redundant
 separators are suppressed. `AddSubMenu` defers child construction until
 the branch opens. Use `SComboButton::Create` for a fresh widget on each open.
+`AddSearchWidget` focuses a filter above the results. It can filter the
+entries by label and section or call a domain-specific ranking function.
+Up, Down and Enter operate on the results without moving text focus.
 Check actions can stay open. Closing actions run after stack dismissal and
 focus restoration so a replacement popup can take focus.
 

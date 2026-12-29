@@ -65,12 +65,21 @@ namespace Durin
 			bool OpenOnClick = false, FMonaBrush Icon = {}, bool CloseAfterSelection = true) -> void;
 		MONA_API auto AddMenuEntry(FMenuEntryBlock Entry) -> void;
 		MONA_API auto MakeWidget() const -> std::shared_ptr<MWidget>;
+		using FOnSearch = std::function<void(FMenuBuilder&, std::string_view)>;
+		auto AddSearchWidget(std::string Title, FOnSearch Search = {}, std::string Empty = "No matches") -> void
+		{
+			SearchTitle = std::move(Title);
+			OnSearch = std::move(Search);
+			EmptyMessage = std::move(Empty);
+		}
 		auto GetEntries() const -> const FMenuEntries& { return Entries; }
 
 	private:
 		std::shared_ptr<const FUICommandList> List;
 		std::shared_ptr<FExtender> Extensions;
 		bool bClose, bSelfOnly;
+		std::string SearchTitle, EmptyMessage;
+		FOnSearch OnSearch;
 		FMenuEntries Entries;
 	};
 

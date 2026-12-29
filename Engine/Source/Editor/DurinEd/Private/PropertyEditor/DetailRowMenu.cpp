@@ -1,62 +1,24 @@
 #include "PropertyEditor/DetailRowMenu.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MColorPicker.h"
 #include "DObject/Property.h"
 #include "Misc/Clipboard.h"
 
 namespace Durin::PropertyEditor
 {
-	class MDetailMenuList final : public TMonaStyled<MVerticalBox, &FMonaStyles::Tool>
-	{
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			const auto Direction = Event.GetNavigation();
-			if (Direction == EMonaNavigation::Up) return {.bHandled = true, .Navigation = EMonaNavigation::Previous};
-			if (Direction == EMonaNavigation::Down) return {.bHandled = true, .Navigation = EMonaNavigation::Next};
-			return {};
-		}
-
-		auto ApplyStyle(const FMonaButtonStyle& Style) -> void override
-		{
-			auto Item = Style;
-			Item.CaptionAlignment = EMonaAlign::Fill;
-			Item.Label.HorizontalPadding = 10.f;
-			for (const auto& Child : GetChildren())
-				if (auto Button = std::dynamic_pointer_cast<MButton>(Child)) Button->SetStyle(Item);
-		}
-	};
-
 	auto FDetailMenuHost::Open(FVector2f Point, const std::shared_ptr<MWidget>& Restore, std::vector<FDetailMenuItem> Items) const -> void
 	{
-		auto Menu = Layer.lock();
-		auto Background = Panel.lock();
-		if (!Menu || !Background || !Menu->IsCollapsed()) return;
-		auto List = std::make_shared<MDetailMenuList>();
-		std::shared_ptr<MButton> First;
+		if (Panel.expired() || !Restore || std::ranges::none_of(Items, [](const auto& Item) { return bool(Item.Execute); })) return;
+		FMenuBuilder Menu(true, {});
 		for (auto& Item : Items)
 		{
-			if (Item.Label.empty())
-			{
-				List->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
-				continue;
-			}
-			const bool Enabled = bool(Item.Execute);
-			auto Button = MNew<MButton>({.Caption = Item.Label, .OnClick = [Weak = Layer, Run = std::move(Item.Execute)] {
-				auto Active = Weak.lock();
-				if (!Active || Active->IsCollapsed() || !Run) return;
-				Active->Close();
-				Run();
-			}});
-			Button->SetStyleRole(&FMonaStyles::Tool);
-			Button->SetEnabled(Enabled);
-			List->AddChild(Button);
-			if (!First && Enabled) First = Button;
+			if (Item.Label.empty()) Menu.AddMenuSeparator();
+			else Menu.AddMenuEntry(std::move(Item.Label), {}, {}, {std::move(Item.Execute)});
 		}
-		if (!First) return;
-		// Disabling the background cancels active drafts. Keep the live filter that
-		// produced this row so opening its menu cannot retire the action target.
+		// Preserve the filter across the menu focus transfer.
 		if (auto Input = Search.lock(); Input && Input->IsEditingText())
 			Input->SetText(std::string(Input->GetDraft()));
-		Menu->Open(List, First, Background, Restore, Point);
+		Restore->PushMenu(Menu.MakeWidget(), Point);
 	}
 
 	auto ResetAction(const FDetailWidgetContext& Context, const std::shared_ptr<IPropertyHandle>& Handle)

@@ -14,6 +14,7 @@
 #include "Preview/OrbitAssetPreview.h"
 #include "SceneView.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MControls.h"
 #include "Texture/Texture2D.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialGraphInteraction.h"
@@ -308,6 +309,36 @@ protected:
 };
 
 INSTANTIATE_TEST_SUITE_P(MaterialAndFunction, FMonaMaterialGraphTests, ::testing::Bool());
+
+TEST_P(FMonaMaterialGraphTests, ContextSearchKeepsInsertionPointAndRejectsChangedSelection)
+{
+	const auto Before = Graph->GetNodes().size();
+	auto Open = [&] {
+		const FVector2f Point{1080, 680};
+		Root.Dispatch({EMonaInput::RightDown, Point});
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
+		Pointer(EMonaInput::RightUp, Point);
+		ASSERT_EQ(Root.GetMenuCount(), 1u);
+		ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+		for (char Letter : std::string("saturate"))
+			Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Letter)});
+		Root.Update();
+	};
+	ASSERT_NO_FATAL_FAILURE(Open());
+	ASSERT_TRUE(Canvas->SelectAndFrame(Id));
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+	EXPECT_EQ(Graph->GetNodes().size(), Before);
+	Canvas->SetViewport(1.f, {40, 40});
+	ASSERT_NO_FATAL_FAILURE(Open());
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+	Root.Update();
+	EXPECT_EQ(Root.GetMenuCount(), 0u);
+	ASSERT_EQ(Graph->GetNodes().size(), Before + 1);
+	EXPECT_TRUE(std::ranges::any_of(Graph->GetNodes(), [](const auto& Node) {
+		const auto& Position = Node->GetView().Presentation;
+		return Position.X == 1040 && Position.Y == 640;
+	}));
+}
 
 TEST_P(FMonaMaterialGraphTests, GraphCommandsFollowTheMountedDocumentAndRespectReadOnly)
 {

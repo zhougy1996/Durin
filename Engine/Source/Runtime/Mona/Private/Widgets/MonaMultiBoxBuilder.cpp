@@ -96,6 +96,9 @@ namespace Durin
 
 	auto FMenuBuilder::AddMenuEntry(FMenuEntryBlock Entry) -> void
 	{
+		if (Entry.Type == EMultiBlockType::MenuEntry && !Entry.Command && !Entry.Action.Execute
+			&& !Entry.BuildSubMenu && !Entry.SubMenu.IsBound() && !Entry.SubMenu.Get())
+			Entry.Action.CanExecute = [] { return false; };
 		Entry.bCloseAfterSelection &= bClose;
 		Entry.bCloseSelfOnly |= bSelfOnly;
 		Entries.push_back(std::move(Entry));

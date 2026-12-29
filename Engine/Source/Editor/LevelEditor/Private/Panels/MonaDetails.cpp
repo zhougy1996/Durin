@@ -203,9 +203,7 @@ namespace Durin::LevelEditor
 				.Commands = &Commands
 			});
 			Surface = std::make_shared<MSurface>(Weak);
-			ComponentLayer = std::make_shared<MModalLayer>();
 			Surface->AddChild(View->AsWidget());
-			Surface->AddChild(ComponentLayer, 1);
 		}
 		return Surface;
 	}
@@ -313,8 +311,7 @@ namespace Durin::LevelEditor
 		TreeActor = {};
 		ReplayScroll.reset();
 		RevealPart = false;
-		if (ComponentLayer) ComponentLayer->Close();
-		ComponentLayer.reset();
+		if (auto Menu = ComponentMenu.lock()) Menu->Dismiss();
 		Surface.reset();
 		if (auto Old = std::exchange(View, {})) Old->Close();
 		CurrentHeader.reset();
@@ -705,7 +702,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaDetails::BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader
 	{
-		if (ComponentLayer && !ComponentLayer->IsCollapsed()) ComponentLayer->Close();
+		if (auto Menu = ComponentMenu.lock()) Menu->Dismiss();
 		if (!ComponentTree.expired())
 		{
 			if (ComponentFilter.empty()) TreeStates[TreeActor].Scroll = CaptureScroll();

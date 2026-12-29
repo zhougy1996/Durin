@@ -996,16 +996,18 @@ namespace Durin
 			Root.Update();
 		};
 		Open({EViewportPickStatus::Failed});
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
 		EXPECT_TRUE(Menu.Layer->IsCollapsed());
 		EXPECT_TRUE(Context.IsActorSelected(A));
 		FViewportPickHit Hit;
 		Hit.Actor = B;
 		Open({EViewportPickStatus::Completed, Hit});
-		ASSERT_FALSE(Menu.Layer->IsCollapsed());
+		ASSERT_EQ(Root.GetMenuCount(), 1u);
 		EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
 		EXPECT_FALSE(Context.IsActorSelected(A));
 		Key(EKey::Enter);
 		EXPECT_EQ(Framed, B);
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
 		EXPECT_TRUE(Menu.Layer->IsCollapsed());
 		EXPECT_TRUE(View->HasFocus());
 
@@ -1041,6 +1043,7 @@ namespace Durin
 		};
 		ASSERT_TRUE(ClickLabel("Delete..."));
 		ASSERT_TRUE(ClickLabel("Cancel"));
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
 		EXPECT_TRUE(Menu.Layer->IsCollapsed());
 		EXPECT_TRUE(Context.IsActorSelected(B));
 		Selection.SelectActor(A);
@@ -1048,6 +1051,7 @@ namespace Durin
 		EXPECT_TRUE(Context.IsActorSelected(A));
 		EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 		Key(EKey::Escape);
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
 		EXPECT_TRUE(Menu.Layer->IsCollapsed());
 	}
 

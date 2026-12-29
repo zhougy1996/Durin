@@ -171,6 +171,7 @@ namespace Durin::LevelEditor
 		std::weak_ptr<const FMonaTreeItemsSource> Previous;
 
 		std::shared_ptr<MOutlinerRoot> Root;
+		std::weak_ptr<IMenu> ContextMenu;
 		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
 		FOutlinerActorTargets Targets;
 
@@ -275,30 +276,26 @@ namespace Durin::LevelEditor
 			if (Owner.BeforeSelection && !Owner.BeforeSelection()) return;
 			if (!Current() || !Selection->SelectContext(*Tree, Item) || !Current()) return;
 			Targets = FOutlinerActorTargets::Capture(Context);
-			auto Box = std::make_shared<MActorMenu>();
+			FMenuBuilder Builder(true, Root->TreeCommands);
 			auto Weak = weak_from_this();
-			auto Action = [&](const char* Name, std::shared_ptr<const FUICommandInfo> Command) {
-				auto Button = Box->MakeEntry(Name, [Weak, &Owner, Command] {
-					auto Self = Weak.lock();
-					if (!Self) return;
-					auto Commands = Owner.Commands.lock();
-					if (!Commands || !Self->Targets.Matches(Owner.Context)) return;
-					Self->Root->TreeCommands->TryExecuteAction(Command);
-				}, Root->TreeCommands->CanExecuteAction(Command));
-				Box->AddChild(Button);
-				return Button;
+			auto Action = [&](const char* Name, const std::shared_ptr<const FUICommandInfo>& Command) {
+				auto Block = FMenuEntryBlock::FromCommand(Root->TreeCommands, Command, [Weak, &Owner, Snapshot = Targets] {
+					return !Weak.expired() && !Owner.Commands.expired() && Snapshot.Matches(Owner.Context);
+				});
+				Block.Label = std::string(Name);
+				Builder.AddMenuEntry(std::move(Block));
 			};
 			const auto Source = Folder ? FOutlinerRowKey{*Folder}
 				: FOutlinerRowKey{TObjectKey<AActor>(Hierarchy.Resolve(Item.Value))};
-			auto NewFolder = Box->MakeEntry(Folder ? "New Folder" : "Create Folder from Selection", [Weak, &Owner, Source] {
+			auto NewFolder = [Weak, &Owner, Source] {
 				auto Self = Weak.lock();
 				if (!Self) return;
 				auto Commands = Owner.Commands.lock();
 				if (!Commands || !Self->Targets.Matches(Owner.Context)) return;
 				const auto Created = Commands->CreateFolder(Owner.Context, Self->Hierarchy, Self->Selection->GetRowSelection(), Source);
 				if (Created.IsValid()) Self->StartRename(Owner.Context, Created);
-			});
-			auto Rename = Box->MakeEntry("Rename", [Weak, &Owner, Source] {
+			};
+			auto Rename = [Weak, &Owner, Source] {
 				auto Self = Weak.lock();
 				if (!Self) return;
 				if (!Self->Targets.Matches(Owner.Context)) return;
@@ -308,43 +305,37 @@ namespace Durin::LevelEditor
 					if (Id->IsValid() ? Rows.GetSelectedFolder() != *Id : !Rows.IsLevelSelected()) return;
 				}
 				Self->StartRename(Owner.Context, Source);
-			});
+			};
 
-			if (Folder && Folder->IsValid())
+			if (Folder)
 			{
-				Box->Initial = NewFolder;
-				Box->AddChild(NewFolder);
-				Box->AddChild(Rename);
-				Box->AddChild(Box->MakeEntry("Delete Folder", [Weak, &Owner, Id = *Folder] {
-					if (auto Self = Weak.lock())
-					{
-						if (auto Commands = Owner.Commands.lock())
-							Commands->DeleteFolder(Owner.Context, Self->Targets.Level, Self->Selection->GetRowSelection(), Id);
-					}
-				}));
-			}
-			else if (Folder)
-			{
-				Box->AddActorPicker([Weak, &Owner](TObjectKey<DClass> Class) {
-					if (auto Self = Weak.lock())
-						if (auto Commands = Owner.Commands.lock(); Commands && Self->Targets.Matches(Owner.Context))
-							Commands->CreateActor(Owner.Context, Self->Targets.Level, Class);
-				});
-				Box->AddChild(NewFolder);
-				Box->AddChild(Rename);
-				Action("Paste", Set->Paste);
+				Builder.AddMenuEntry("New Folder", {}, {}, {NewFolder});
+				Builder.AddMenuEntry("Rename", {}, {}, {Rename});
+				if (!Folder->IsValid())
+					AddActorPicker(Builder, [Weak, &Owner](TObjectKey<DClass> Class) {
+						if (auto Self = Weak.lock())
+							if (auto Commands = Owner.Commands.lock(); Commands && Self->Targets.Matches(Owner.Context))
+								Commands->CreateActor(Owner.Context, Self->Targets.Level, Class);
+					});
+				if (Folder->IsValid())
+					Builder.AddMenuEntry("Delete Folder", {}, {}, {[Weak, &Owner, Id = *Folder] {
+						if (auto Self = Weak.lock())
+							if (auto Commands = Owner.Commands.lock(); Commands && Self->Targets.Matches(Owner.Context))
+								Commands->DeleteFolder(Owner.Context, Self->Targets.Level, Self->Selection->GetRowSelection(), Id);
+					}});
+				else Action("Paste", Set->Paste);
 			}
 			else
 			{
-				Box->Initial = Action("Copy", Set->Copy);
-				Box->AddChild(Rename);
+				Action("Copy", Set->Copy);
+				Builder.AddMenuEntry("Rename", {}, {}, {Rename});
 				Action("Paste", Set->Paste);
 				Action("Duplicate", Set->Duplicate);
-				Box->AddChild(NewFolder);
+				Builder.AddMenuEntry("Create Folder from Selection", {}, {}, {NewFolder});
 				Action("Delete...", Set->DeleteSelection);
 			}
-			Box->AddChild(Box->MakeEntry("Cancel", {}));
-			Box->Open(Menu, Root, Tree, Point, Folder ? 220.f : 260.f);
+			Tree->RequestFocus();
+			ContextMenu = Tree->PushMenu(Builder.MakeWidget(), Point);
 		}
 
 		auto Build(FMonaWorldOutliner& Owner, const FLevelEditorCommands& Commands) -> std::shared_ptr<MWidget>
@@ -519,8 +510,12 @@ namespace Durin::LevelEditor
 
 		auto Refresh(FLevelEditorContext& Context, const FLevelEditorCommands& Commands) -> void
 		{
-			if (Menu->IsCollapsed()) Targets = {};
-			else if (!Targets.Matches(Context)) Menu->Close();
+			if (Menu->IsCollapsed() && ContextMenu.expired()) Targets = {};
+			else if (!Targets.Matches(Context))
+			{
+				if (auto Active = ContextMenu.lock()) Active->Dismiss();
+				Menu->Close();
+			}
 			auto* Level = Context.GetLevel();
 			const auto Change = Hierarchy.Refresh(Level);
 			Hierarchy.RequestTreeRefresh(*Tree);

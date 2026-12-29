@@ -1,4 +1,5 @@
 #include "Graph/MMaterialGraph.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Rendering/MonaDrawContext.h"
 #include "Graph/MaterialGraphNodeDisplay.h"
 #include "MaterialGraphSchema.h"
@@ -14,78 +15,6 @@ namespace Durin::MaterialEditor
 {
 	namespace
 	{
-		class MActionSearch final : public MTextEntry
-		{
-		public:
-			MActionSearch() : MTextEntry("", {}) {}
-			std::vector<FMaterialGraphCreationAction> Actions;
-			std::vector<std::string> Recent;
-			std::function<void(size_t)> Choose;
-			std::shared_ptr<MSizeBox> Results = std::make_shared<MSizeBox>();
-
-			auto Filter(std::string_view Query) -> void
-			{
-				Matches.clear();
-				Selected = 0;
-				List = std::make_shared<MScrollBox>();
-				size_t RecentCount = 0, ListIndex = 0;
-				for (size_t I : RankCreationActions(Actions, Query, Recent, RecentCount))
-				{
-					if (RecentCount && (Matches.empty() || Matches.size() == RecentCount))
-					{
-						List->AddChild(std::make_shared<MLabel>(Matches.empty() ? "Recently used" : "All other actions"));
-						++ListIndex;
-					}
-					const auto& A = Actions[I];
-					auto Row = MNew<MButton>({.Caption = Caption(I, Matches.empty()), .OnClick = [Select = Choose, I] { Select(I); }});
-					Row->SetToolTipText(A.Description);
-					Matches.push_back({I, Row, ListIndex++});
-					List->AddChild(Row);
-				}
-				if (Matches.empty()) List->AddChild(std::make_shared<MLabel>("No compatible matches"));
-				Results->SetContent(List);
-			}
-
-		private:
-			auto Caption(size_t I, bool Highlight) const -> std::string
-			{
-				return (Highlight ? "> " : "  ") + Actions[I].Name + "    " + Actions[I].Category;
-			}
-			auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override { SetText(Text); return true; }
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
-			{
-				if (Event.IsCancel()) return {};
-				if (Event.IsSubmit())
-				{
-					if (!Matches.empty()) Choose(Matches[Selected].Index);
-					return {true};
-				}
-				if (Event.Type == EMonaInput::KeyDown && (Event.Key == EKey::Up || Event.Key == EKey::Down))
-				{
-					if (Matches.empty()) return {true};
-					auto Mark = [&](bool Highlight) {
-						Matches[Selected].Row->SetText(Caption(Matches[Selected].Index, Highlight));
-					};
-					Mark(false);
-					if (Event.Key == EKey::Down && Selected + 1 < Matches.size()) ++Selected;
-					if (Event.Key == EKey::Up && Selected) --Selected;
-					Mark(true);
-					List->RevealRow(Matches[Selected].ListIndex);
-					return {true};
-				}
-				if (Event.Type == EMonaInput::FocusReceived || Event.Type == EMonaInput::Down
-					|| Event.Type == EMonaInput::Character || Event.Type == EMonaInput::KeyDown) BeginText(GetText(), false);
-				const std::string Before(GetDraft());
-				auto Reply = MTextEntry::OnInput(Event);
-				if (IsEditingText() && Before != GetDraft()) Filter(GetDraft());
-				return Reply;
-			}
-			std::shared_ptr<MScrollBox> List;
-			struct FMatch { size_t Index; std::shared_ptr<MButton> Row; size_t ListIndex; };
-			std::vector<FMatch> Matches;
-			size_t Selected = 0;
-		};
-
 		auto Rect(FVector2f A, FVector2f B) -> FMonaRect
 		{
 			return {{std::min(A.x, B.x), std::min(A.y, B.y)}, {std::max(A.x, B.x), std::max(A.y, B.y)}};
@@ -124,7 +53,7 @@ namespace Durin::MaterialEditor
 		RefreshPreviews();
 		if (Revision != C->Revision)
 		{
-			if (Menu && !Menu->IsCollapsed()) Menu->Close();
+			if (auto Active = Menu.lock()) Active->Dismiss();
 			Revision = C->Revision;
 			C->ResetInteraction();
 			Repaint();
@@ -145,11 +74,7 @@ namespace Durin::MaterialEditor
 	{
 		Commands = std::move(InCommands);
 		Actions = Commands->Bind(std::static_pointer_cast<MMaterialGraph>(shared_from_this()), std::move(Parent));
-		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(shared_from_this(), 0);
-		Menu = std::make_shared<MModalLayer>();
-		Overlay->AddChild(Menu, 1);
-		return Overlay;
+		return shared_from_this();
 	}
 
 	auto MMaterialGraph::OpenPalette() -> void
@@ -165,70 +90,69 @@ namespace Durin::MaterialEditor
 	auto MMaterialGraph::OpenMenu(FVector2f Anchor, FVector2f Position, const FMaterialGraphPin* Pin, bool Create) -> void
 	{
 		auto C = Canvas.lock();
-		if (!C || !Menu || (Create && ReadOnly)) return;
+		if (!C || !Commands || (Create && ReadOnly)) return;
 		auto& Graph = *C->EditorGraph;
 		Revision = C->Revision;
 		std::optional<FCanvas::FPinHandle> Handle;
 		if (Pin) Handle.emplace(*Pin);
-		auto Run = [Weak = std::weak_ptr(std::static_pointer_cast<MMaterialGraph>(shared_from_this())),
-			Handle, Version = C->Revision, Selection = std::make_shared<const FGraphSelectionManager>(C->SelectionManager)](auto Command) {
+		auto Resolve = [Weak = std::weak_ptr(std::static_pointer_cast<MMaterialGraph>(shared_from_this())),
+			Handle, Version = C->Revision, Selection = std::make_shared<const FGraphSelectionManager>(C->SelectionManager)]
+			() -> std::shared_ptr<FCanvas> {
 			auto View = Weak.lock();
-			if (!View || View->Menu->IsCollapsed()) return;
-			View->Menu->Close();
+			if (!View || !View->IsMounted()) return {};
 			auto Current = View->Canvas.lock();
-			if (!Current || Current->Revision != Version || Current->SelectionManager != *Selection) return;
-			auto* Live = Handle ? Handle->Resolve(*Current->EditorGraph) : nullptr;
-			if (Handle && !Live) return;
-			Command(*Current, Live);
-			View->Repaint();
+			if (!Current || Current->Revision != Version || Current->SelectionManager != *Selection) return {};
+			if (Handle && !Handle->Resolve(*Current->EditorGraph)) return {};
+			return Current;
 		};
-		auto Box = std::make_shared<MVerticalBox>();
-		std::shared_ptr<MWidget> Focus;
-		auto Button = [&](std::string Label, auto Command) {
-			auto Row = MNew<MButton>({.Caption = Label, .OnClick = [Run, Command] { Run(Command); }});
-			if (!Focus) Focus = Row;
-			Box->AddChild(Row);
+		auto Run = [Resolve, Handle, Weak = weak_from_this()](auto Command) {
+			if (auto Current = Resolve())
+			{
+				Command(*Current, Handle ? Handle->Resolve(*Current->EditorGraph) : nullptr);
+				if (auto View = Weak.lock()) std::static_pointer_cast<MMaterialGraph>(View)->Repaint();
+			}
 		};
+		FMenuBuilder Builder(true, Actions);
 		auto CommandButton = [&](const std::shared_ptr<const FUICommandInfo>& Command) {
-			if (!Actions->CanExecuteAction(Command)) return;
-			Button(Command->GetLabel(), [List = Actions, Command](FCanvas&, auto*) {
-				List->TryExecuteAction(Command);
-			});
+			if (Actions->CanExecuteAction(Command))
+				Builder.AddMenuEntry(FMenuEntryBlock::FromCommand(Actions, Command, [Resolve] { return bool(Resolve()); }));
 		};
 		if (Create)
 		{
-			auto Search = std::make_shared<MActionSearch>();
-			Search->Recent = C->RecentCreationMenuEntries;
-			Search->Actions = Graph.GetSchema().GetGraphContextActions(Graph, Pin);
-			Search->Choose = [Run, Position, Weak = std::weak_ptr(Search)](size_t I) {
-				if (auto Field = Weak.lock()) Run([&](FCanvas& Canvas, const FMaterialGraphPin* From) {
-					Canvas.CreateNode(Field->Actions[I], Position, From);
+			auto Catalog = std::make_shared<const std::vector<FMaterialGraphCreationAction>>(Graph.GetSchema().GetGraphContextActions(Graph, Pin));
+			Builder.AddSearchWidget(Pin ? "Find a compatible node" : "Find a node",
+				[Catalog, Recent = C->RecentCreationMenuEntries, Run, Position](FMenuBuilder& Results, std::string_view Query) {
+					size_t RecentCount = 0, Count = 0;
+					for (size_t Index : RankCreationActions(*Catalog, Query, Recent, RecentCount))
+					{
+						if (RecentCount && (Count == 0 || Count == RecentCount))
+							Results.BeginSection(Count ? "Others" : "Recent", Count ? "All other actions" : "Recently used");
+						const auto& Action = (*Catalog)[Index];
+						Results.AddMenuEntry(Action.Name, Action.Description, {}, {[Catalog, Index, Position, Run] {
+							Run([&](FCanvas& Canvas, const FMaterialGraphPin* From) {
+								Canvas.CreateNode((*Catalog)[Index], Position, From);
+							});
+						}}, {}, EUserInterfaceActionType::Button, {}, Action.Category);
+						++Count;
+					}
+					if (!Count) Results.AddMenuEntry("No compatible matches", {}, {}, {});
 				});
-			};
-			Search->Filter({});
-			Focus = Search;
-			Box->AddChild(std::make_shared<MLabel>(Pin ? "Find a compatible node" : "Find a node"));
-			Box->AddChild(Search);
 			if (!Pin) CommandButton(Commands->Paste);
-			Box->AddChild(Search->Results, FMonaBoxSize::Fill());
 		}
 		else
 		{
 			if (!ReadOnly)
 				for (auto& Action : Graph.GetSchema().GetContextMenuActions(Graph, C->ResolveSingleSelectedNode(), Pin))
-					Button(Action.Label, [Execute = std::move(Action.Execute)](FCanvas& Canvas, auto* Live) {
-						Canvas.CheckCommand(Execute(*Canvas.EditorGraph, Live));
-					});
+					Builder.AddMenuEntry(Action.Label, {}, {}, {[Run, Execute = std::move(Action.Execute)] {
+						Run([&](FCanvas& Canvas, auto* Live) { Canvas.CheckCommand(Execute(*Canvas.EditorGraph, Live)); });
+					}});
 			CommandButton(Commands->Copy);
 			CommandButton(Commands->Duplicate);
 			CommandButton(Commands->Cut);
 			CommandButton(Commands->Delete);
 			CommandButton(Commands->Frame);
 		}
-		auto Size = std::make_shared<MSizeBox>();
-		Size->SetConstraints({.Override = Create ? 380.f : 220.f}, {.Override = Create ? std::optional(360.f) : std::nullopt});
-		Size->SetContent(Box);
-		Menu->Open(Size, Focus, shared_from_this(), shared_from_this(), Anchor);
+		Menu = PushMenu(Builder.MakeWidget(), Anchor);
 	}
 
 	auto MMaterialGraph::OnDragOver(const FMonaDragDropEvent& Event) -> bool

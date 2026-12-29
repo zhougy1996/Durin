@@ -1,38 +1,21 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Misc/StringHelper.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MTreeRow.h"
 #include "Workspace/LevelEditorCommands.h"
 
 namespace Durin::LevelEditor
 {
 	// Shared by the level row and empty space in the scene viewport.
-	class MActorMenu final : public MTreeMenu
+	inline auto AddActorPicker(FMenuBuilder& Menu, std::function<void(TObjectKey<DClass>)> Create) -> void
 	{
-	public:
-		auto AddActorPicker(std::function<void(TObjectKey<DClass>)> Create) -> void
-		{
-			AddChild(std::make_shared<MLabel>("Add Actor", &FMonaStyles::Heading));
-			auto Filter = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-			Filter->SetBubbleUnchangedEscape(true);
-			Initial = Filter;
-			AddChild(Filter);
-			auto List = std::make_shared<MScrollBox>();
-			std::vector<std::shared_ptr<MButton>> Buttons;
-			for (const auto& Type : FLevelEditorCommands::ActorTypes({}))
-			{
-				auto Button = MakeEntry(Type.Label, [Create, Class = Type.Class] { Create(Class); });
-				Buttons.push_back(Button);
-				List->AddChild(Button);
-			}
-			Filter->SetOnTextChanged([Buttons = std::move(Buttons)](std::string_view Query) {
-				for (const auto& Button : Buttons)
-					Button->SetCollapsed(!StringUtils::ContainsInsensitive(Button->GetCaption(), Query));
-			});
-			AddChild(List, FMonaBoxSize::Fill());
-		}
-	};
+		Menu.AddSearchWidget("Add Actor");
+		Menu.BeginSection("Actors");
+		for (const auto& Type : FLevelEditorCommands::ActorTypes({}))
+			Menu.AddMenuEntry(Type.Label, {}, {}, {[Create, Class = Type.Class] { Create(Class); }});
+		Menu.EndSection();
+	}
 
 	inline auto AskDeleteActors(const std::shared_ptr<MModalLayer>& Layer, const std::shared_ptr<MWidget>& Background,
 		const std::shared_ptr<MWidget>& Restore, const FOutlinerActorTargets& Targets, std::function<void()> Confirm) -> void

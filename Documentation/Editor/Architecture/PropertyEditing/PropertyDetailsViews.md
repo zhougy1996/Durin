@@ -75,8 +75,8 @@ changes too. Custom text rows and containers without comparable defaults
 do not qualify as modified.
 
 [Detail row menus](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailRowMenu.cpp)
-use a single modal layer per form. Opening a menu preserves the live search text
-before disabling the form. Up and Down move between enabled actions. Escape
+use the application menu stack. Opening a menu preserves the live search text
+before transferring focus. Removing the invoking control retires the menu. Up and Down move between enabled actions. Escape
 dismisses the menu. Numeric, boolean, enum, string and name fields support
 text transfer. Numeric copy uses the stored precision. The menu checks the
 clipboard on open and again on paste, then uses the existing write guard and

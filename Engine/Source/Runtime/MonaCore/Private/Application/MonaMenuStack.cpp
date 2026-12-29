@@ -287,7 +287,7 @@ namespace Durin
 		// Replacement inherits the return target without briefly focusing the old invoker.
 		if (Depth < Stack.size() && InitialFocus && Menu->Summon && Stack[Depth]->bFocusable)
 			Menu->Restore = std::exchange(Stack[Depth]->Restore, {});
-		else if (InitialFocus) Menu->Restore = FMonaFocusReturn(Root.GetFocus());
+		else if (InitialFocus) Menu->Restore = FMonaFocusReturn(Root.GetFocus() ? Root.GetFocus() : Anchor);
 		DismissFrom(Root, Depth);
 		if (!Valid() || Depth != Stack.size() || (Depth && Stack.back() != Parent)) return false;
 		Root.DesktopUser().ClearToolTip();
