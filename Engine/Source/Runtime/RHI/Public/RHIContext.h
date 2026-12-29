@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHITransition.h"
+#include "RHIBreadcrumbs.h"
 
 #include "RHIShaderParameters.h"
 #include "RHIResources.h"
@@ -26,16 +27,11 @@ namespace Durin
 	class FRHIViewport;
 	class FRHITexture;
 	class FRHITextureUploadData;
-	// Both GPU edges reference the same owned name and optional timing reservation.
+	// Borrowed by both replay edges. Only dynamic values require recording storage.
 	struct FRHIBreadcrumbNode final
 	{
-		FRHIBreadcrumbNode(std::string_view InName, FRHIGPUTimingQuery* InQuery);
-		~FRHIBreadcrumbNode();
-		FRHIBreadcrumbNode(const FRHIBreadcrumbNode&) = delete;
-		auto operator=(const FRHIBreadcrumbNode&) -> FRHIBreadcrumbNode& = delete;
-
-		const std::string Name;
-		const FGPUTimingQueryRHIRef Query;
+		FRHIBreadcrumbData Name;
+		FGPUTimingQueryRHIRef Query;
 	};
 
 	namespace RHIValidation

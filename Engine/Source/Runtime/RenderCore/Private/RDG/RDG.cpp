@@ -100,7 +100,7 @@ namespace Durin
 
 	}
 
-	auto AddReadbackTexturePass(FRDGBuilder& Graph, FRDGEventName Name, FRDGTextureRef Texture,
+	auto AddReadbackTexturePass(FRDGBuilder& Graph, const FRDGEventName& Name, FRDGTextureRef Texture,
 		FRHITextureOffset3D Offset, FRHITextureExtent3D Extent, std::function<void(FByteBuffer)> Completion)
 		-> FRDGPassHandle
 	{
@@ -112,7 +112,7 @@ namespace Durin
 			});
 	}
 
-	auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRDGEventName Name, TRDGTextureAccess<ERHIAccess::TransferRead> Source,
+	auto AddEnqueueCopyPass(FRDGBuilder& Graph, const FRDGEventName& Name, TRDGTextureAccess<ERHIAccess::TransferRead> Source,
 		TMoveOnlyFunction<void(FRHICommandListImmediate&, FRHITexture*, FRHITextureSubresourceRange)> EnqueueCopy)
 		-> FRDGPassHandle
 	{
@@ -696,17 +696,17 @@ namespace Durin
 	}
 
 	FRDGPass::FRDGPass()
-		: Name("RDG.Export"), Type(ERDGPassType::Graphics), Mode(EMode::Sentinel), bRoot(true)
+		: Event("RDG.Export"), Type(ERDGPassType::Graphics), Mode(EMode::Sentinel), bRoot(true)
 	{}
 
-	FRDGPass::FRDGPass(std::string_view InName, ERDGPassType InType, FRDGArrayAllocator Allocator,
+	FRDGPass::FRDGPass(const FRDGEventName& InEvent, ERDGPassType InType, FRDGArrayAllocator Allocator,
 		FRDGParameterStruct InParameters, FPassRecorder InRecorder)
-		: Name(InName), Type(InType), Mode(InRecorder.bOwnedList ? EMode::Owned : EMode::Immediate),
+		: Event(InEvent), Type(InType), Mode(InRecorder.bOwnedList ? EMode::Owned : EMode::Immediate),
 		  TextureStates(Allocator), BufferStates(Allocator), TextureViews(Allocator),
 		  BufferViews(Allocator), UniformBuffers(Allocator), Producers(Allocator),
 		  CrossPipelineConsumers(Allocator), Parameters(InParameters), Recorder(InRecorder)
 	{
-		checkf(!Name.empty(), "pass name empty");
+		checkf(!Event.GetName().empty(), "pass name empty");
 	}
 
 	void FRDGPass::Execute(FRHICommandList& Commands) const
@@ -715,7 +715,7 @@ namespace Durin
 		Recorder.Invoke(Recorder.Callback, Commands, GetParameters().GetContents());
 	}
 
-	auto FRDGBuilder::AddParameterizedPass(FRDGEventName Event, ERDGPassType Type, const void* Parameters,
+	auto FRDGBuilder::AddParameterizedPass(const FRDGEventName& Event, ERDGPassType Type, const void* Parameters,
 		const FRDGParameterLayout& Layout, FPassRecorder Recorder, const FRDGRasterPassOptions* Raster,
 		const FRDGBufferTransfer* Transfer) -> FRDGPassHandle
 	{
@@ -723,7 +723,7 @@ namespace Durin
 		auto Name = Event.GetName();
 		requiref(Parameters, "null pass parameters: {}", Name);
 		const auto& Scope = State->NameScope;
-		const bool bCopyName = !Name.empty() && (!Event.IsStatic() || !Scope.empty());
+		const bool bCopyName = !Name.empty() && (!Event.GetStaticName() || !Scope.empty());
 		const size_t NameSize = bCopyName ? Name.size() + (Scope.empty() ? 0 : Scope.size() + 1) : 0;
 		require(NameSize <= SIZE_MAX - sizeof(FRDGPass));
 		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(sizeof(FRDGPass) + NameSize, alignof(FRDGPass)));
@@ -739,7 +739,8 @@ namespace Durin
 			std::copy(Name.begin(), Name.end(), Out);
 			Name = {Text, NameSize};
 		}
-		FPassPtr Owner(std::construct_at(reinterpret_cast<FRDGPass*>(Storage), Name, Type,
+		FPassPtr Owner(std::construct_at(reinterpret_cast<FRDGPass*>(Storage),
+			bCopyName ? FRDGEventName(Name) : Event, Type,
 			State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout), Recorder));
 		auto& Pass = *Owner;
 		if (Raster) Pass.Raster = *Raster;

@@ -94,11 +94,21 @@ distinct logical view objects.
 `FRHICommandListBase::BeginBreadcrumb(Name, Query)` opens a named GPU event.
 The optional query measures that same event. `EndBreadcrumb()` closes the
 innermost event on the recording list. Both commands reference one
-`FRHIBreadcrumbNode` with an owned name and an optional query reservation.
+`FRHIBreadcrumbNode` with an optional query reservation. Literals and
+`FStaticStringView` names borrow static storage. Pass runtime text
+as a string or string view. The recording segment copies its bytes.
+
+Use `RHIBreadcrumb<"Scene.View", "Scene.View{}">(Index)` for a stable event
+name with a formatted label. The descriptor is static. Recording copies the
+numeric arguments and UTF-8 string contents into the segment allocator.
+Pass the expression directly to the recording call because its inputs are
+borrowed until then. Backends render the label only when emitting debug groups.
+
 The validation context forwards the same node to the backend on both edges.
 Discarding recorded work releases uncommitted reservations.
 
-Use `FRHIBreadcrumbScope` for lexical scopes. Its destructor verifies that
+Use `FRHIBreadcrumbScope` for lexical scopes. Only its destructor can close
+the event. It verifies that
 the current node is the one it opened, even when nested names match. It skips
 untimed markers when command diagnostics are disabled. An explicit query still records. RDG uses
 the scope around immediate, owned and upload pass work after pipeline

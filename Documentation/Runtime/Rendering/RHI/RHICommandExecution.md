@@ -254,8 +254,17 @@ keeps an immutable batch movable to another CPU thread without changing its
 payload or resource-lifetime contract.
 
 A GPU breadcrumb pairs two commands around one named event. Its optional
-query shares the same nesting and replay order. The query stays alive through
-native execution. Regular lists close remaining untimed events on finish.
+query shares the same nesting and replay order. Each recording segment lazily
+creates a linear allocator for nodes, dynamic names and format arguments.
+Static names and format descriptors outlive the stream. Commands borrow nodes.
+An immediate dispatch or parallel pass split gives the continuation one
+reference per allocator on the open parent chain. Closed branches do not
+keep earlier command streams alive. Each allocator releases its blocks when
+the last referencing segment retires.
+
+The end command transfers the query to replay ownership so it can outlive
+the nodes through native execution. Discarding an unreplayed event cancels
+its reservation. Regular lists close remaining untimed events on finish.
 Timed events must close explicitly before dispatch. Reading a result does
 not submit GPU work. See
 [RHI Diagnostics and Conformance](RHIDiagnosticsAndConformance.md).

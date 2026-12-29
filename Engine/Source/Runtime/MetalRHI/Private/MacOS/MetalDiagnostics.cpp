@@ -3,11 +3,13 @@
 
 namespace Durin
 {
-	void FMetalBreadcrumbs::Push(std::string_view Name)
+	void FMetalBreadcrumbs::Push(const FRHIBreadcrumbData& Event)
 	{
 		auto& Entry = Groups.emplace_back();
 		if (!bEnabled) return;
 		const FMetalAutoreleasePool Pool;
+		std::string Scratch;
+		const auto Name = Event.Render(Scratch);
 		auto Label = NS::TransferPtr(NS::String::alloc()->init(std::string(Name).c_str(), NS::UTF8StringEncoding));
 		if (!Label) Label = NS::RetainPtr(NS::String::string("Unnamed", NS::UTF8StringEncoding));
 		Entry.Label = std::move(Label);

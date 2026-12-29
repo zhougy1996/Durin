@@ -201,7 +201,7 @@ namespace Durin
 		Snapshot->WaterSnapshotDepth = Graph.CreateSRV(Base.Depth, DepthRange);
 		Snapshot->RenderTargets[1] = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
 		Snapshot->RenderTargets[0] = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
-		(void)AddFullscreenPass(Graph, "Water.Snapshot", Snapshot,
+		(void)AddFullscreenPass(Graph, RDG_EVENT_NAME("Water.Snapshot"), Snapshot,
 			Geometry, SnapshotDraw, View.ViewRect);
 
 		Depth->View = Inputs.ViewUniform;
@@ -253,7 +253,7 @@ namespace Durin
 		Reflection->WaterReflectionView = ViewUniform;
 		Reflection->WaterReflectionLighting = Inputs.Lighting;
 		Reflection->RenderTargets[0] = {Base.Color.Texture, ColorRange};
-		(void)AddFullscreenPass(Graph, "Water.SkyReflection", Reflection,
+		(void)AddFullscreenPass(Graph, RDG_EVENT_NAME("Water.SkyReflection"), Reflection,
 			Geometry, *ReflectionDraw, View.ViewRect);
 		return true;
 	}

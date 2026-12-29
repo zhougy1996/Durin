@@ -52,7 +52,7 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
-			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
+			const auto Name = RDG_EVENT_NAME("Scene.DirectionalShadow.Cascade{}", Cascade);
 			auto Record = [Rect = Layout.Regions[Cascade],
 				&Meshes = Shadow.Cascades[Cascade].Passes](FRHICommandList& Cmd, const FDirectionalShadowPassResources& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "RDG/RDGEventName.h"
 #include "RDG/RDGResourceAllocator.h"
 #include "RDG/RDGBlackboard.h"
 #include "RDG/RDGDiagnostics.h"
@@ -9,34 +10,6 @@
 #include "RHICommandList.h"
 #include "RHICompletion.h"
 #include "Tasks/Task.h"
-
-namespace Durin
-{
-	// Dynamic inputs are borrowed only until AddPass copies them into graph storage.
-	class FRDGEventName final
-	{
-	public:
-		template<typename T>
-		requires std::convertible_to<const T&, std::string_view>
-		constexpr FRDGEventName(const T& Value) : Text(Value) {}
-
-		static consteval auto Static(std::string_view Value) -> FRDGEventName
-		{
-			FRDGEventName Name(Value);
-			Name.bStatic = true;
-			return Name;
-		}
-
-		auto GetName() const -> std::string_view { return Text; }
-		auto IsStatic() const -> bool { return bStatic; }
-
-	private:
-		std::string_view Text;
-		bool bStatic = false;
-	};
-}
-
-#define RDG_EVENT_NAME(Name) ::Durin::FRDGEventName::Static(Name)
 
 namespace Durin
 {
@@ -245,7 +218,7 @@ namespace Durin
 		requires CRDGParameters<ParameterStruct>
 			&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
 				|| RDGPrivate::CPassRecorder<ExecuteFunction>)
-		auto AddPass(FRDGEventName Name, ERDGPassType Type,
+		auto AddPass(const FRDGEventName& Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Optional scheduling policy and explicit dependencies.
 		// RDG provides the attachment scope unless the callback requests manual control.
@@ -253,7 +226,7 @@ namespace Durin
 		requires CRDGParameters<ParameterStruct>
 			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
 			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
-		auto AddRasterPass(FRDGEventName Name, const ParameterStruct* Parameters,
+		auto AddRasterPass(const FRDGEventName& Name, const ParameterStruct* Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
@@ -326,10 +299,10 @@ namespace Durin
 		};
 
 		template<typename ParameterStruct, typename ExecuteFunction>
-		auto AddPassInternal(FRDGEventName Name, ERDGPassType Type,
+		auto AddPassInternal(const FRDGEventName& Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& Callback,
 			const FRDGRasterPassOptions* Raster = nullptr, const FRDGBufferTransfer* Transfer = nullptr) -> FRDGPassHandle;
-		RENDERCORE_API auto AddParameterizedPass(FRDGEventName Name, ERDGPassType Type,
+		RENDERCORE_API auto AddParameterizedPass(const FRDGEventName& Name, ERDGPassType Type,
 			const void* Parameters, const FRDGParameterLayout& Layout, RDGPrivate::FPassRecorder Recorder,
 			const FRDGRasterPassOptions* Raster, const FRDGBufferTransfer* Transfer) -> FRDGPassHandle;
 		auto VisualizePassOutputs(uint32 PassIndex) -> void;

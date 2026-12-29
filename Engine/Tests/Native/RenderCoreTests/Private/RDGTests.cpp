@@ -1285,21 +1285,27 @@ namespace Durin
 		Graph.BeginCapture();
 		auto Inputs = Graph.AllocParameters<RDGTest::FEmpty>();
 		auto Record = [](FRHICommandListImmediate&) {};
-		Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Static"), ERDGPassType::Copy, Inputs, Record));
+		static constexpr char Label[] = "Static";
+		const auto Fixed = RDG_EVENT_NAME(Label);
+		EXPECT_EQ(Fixed.GetName().data(), Label);
+		Graph.MarkPassRoot(Graph.AddPass(Fixed, ERDGPassType::Copy, Inputs, Record));
 		std::string Dynamic = "BorrowedName";
 		Graph.MarkPassRoot(Graph.AddPass(Dynamic, ERDGPassType::Copy, Inputs, Record));
+		const auto Face = RDG_EVENT_NAME("{}.Face{}", Dynamic, 3);
 		Dynamic.assign(128, 'x');
+		Graph.MarkPassRoot(Graph.AddPass(Face, ERDGPassType::Copy, Inputs, Record));
 		Graph.SetNameScope("View[0]");
 		Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Static"), ERDGPassType::Copy, Inputs, Record));
-		Graph.MarkPassRoot(Graph.AddPass(std::format("Dynamic{}", 7), ERDGPassType::Copy, Inputs, Record));
+		Graph.MarkPassRoot(Graph.AddPass(RDG_EVENT_NAME("Dynamic{}", 7), ERDGPassType::Copy, Inputs, Record));
 		Graph.SetNameScope({});
 		Graph.Execute(GetCommandList());
 		const auto Passes = Graph.Capture().Passes;
-		ASSERT_EQ(Passes.size(), 4u);
+		ASSERT_EQ(Passes.size(), 5u);
 		EXPECT_EQ(Passes[0].Name, "Static");
 		EXPECT_EQ(Passes[1].Name, "BorrowedName");
-		EXPECT_EQ(Passes[2].Name, "View[0]/Static");
-		EXPECT_EQ(Passes[3].Name, "View[0]/Dynamic7");
+		EXPECT_EQ(Passes[2].Name, "BorrowedName.Face3");
+		EXPECT_EQ(Passes[3].Name, "View[0]/Static");
+		EXPECT_EQ(Passes[4].Name, "View[0]/Dynamic7");
 	}
 
 	TEST_F(FRDGTests, UnexecutedPassRetainsItsCaptureUntilGraphDestruction)
@@ -3033,7 +3039,7 @@ namespace Durin
 			auto P = Graph.AllocParameters<FInputs>();
 			P->Views = Reverse ? std::array{ViewB, ViewA} : std::array{ViewA, ViewB};
 			P->Direct = {Reverse ? B : A, WholeColor(), ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-			Graph.MarkPassRoot(Graph.AddPass(Reverse ? "BA" : "AB", ERDGPassType::Compute, P,
+			Graph.MarkPassRoot(Graph.AddPass(Reverse ? RDG_EVENT_NAME("BA") : RDG_EVENT_NAME("AB"), ERDGPassType::Compute, P,
 				[&Executed](FRHICommandListImmediate&, const FInputs& Inputs) {
 					EXPECT_NE(Inputs.Direct.Texture->GetRHI(), nullptr);
 					++Executed;

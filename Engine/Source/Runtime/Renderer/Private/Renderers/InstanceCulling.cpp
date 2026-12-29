@@ -587,7 +587,7 @@ namespace Durin
 		// prefix of each view, preserving the CPU fallback tail.
 		auto UploadIds = Graph.AllocParameters<FInstanceIdUploadParameters>();
 		UploadIds->Destination = {Merged.VisibleInstances, ERDGUse::Write, ERHIAccess::TransferWrite, true};
-		Graph.AddPass("Scene.UploadFallbackInstanceIds", ERDGPassType::Copy, UploadIds,
+		Graph.AddPass(RDG_EVENT_NAME("Scene.UploadFallbackInstanceIds"), ERDGPassType::Copy, UploadIds,
 			[&Uploads = Merged.DirectUploads](FRHICommandList& Commands, const FInstanceIdUploadParameters& P) {
 				for (auto& Upload : Uploads)
 					Commands.WriteBuffer(P.Destination.Buffer->GetRHI(), Upload.ByteOffset, std::move(Upload.Data));

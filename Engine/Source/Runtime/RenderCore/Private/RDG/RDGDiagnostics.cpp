@@ -59,7 +59,7 @@ namespace Durin
 			const auto& Pass = *State->Passes[Index];
 			if (Retained[Index])
 			{
-				Result.Passes.push_back({std::string(Pass.Name), Pass.Type, Index, Pass.GetParameters().GetMetadata()->StructName});
+				Result.Passes.push_back({std::string(Pass.Event.GetName()), Pass.Type, Index, Pass.GetParameters().GetMetadata()->StructName});
 				for (const auto& Producer : Pass.Producers)
 					Result.Dependencies.push_back({Producer.PassIndex, Index,
 						Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});

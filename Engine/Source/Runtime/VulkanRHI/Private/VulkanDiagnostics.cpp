@@ -75,12 +75,13 @@ namespace Durin::VulkanRHI
 		WriteLabel(Device.InsertCommandLabel, Handle, std::string_view(Buffer, Length));
 	}
 
-	auto FVulkanCommandBuffer::BeginDebugLabel(std::string_view Name) -> void
+	auto FVulkanCommandBuffer::BeginDebugLabel(const FRHIBreadcrumbData& Event) -> void
 	{
 		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		if (!Device.BeginCommandLabel || !Device.EndCommandLabel) return;
-		WriteLabel(Device.BeginCommandLabel, Handle, Name.empty() ? std::string_view("Unnamed") : Name);
+		std::string Scratch;
+		WriteLabel(Device.BeginCommandLabel, Handle, Event.Render(Scratch));
 		++DebugLabelDepth;
 	}
 

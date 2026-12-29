@@ -311,7 +311,7 @@ namespace Durin
 		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
 		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		Reduce->DepthTiles = Graph.CreateUAV(Buffer);
-		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.Reduce", Reduce,
+		RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Scene.Occlusion.Reduce"), Reduce,
 			Shader, Pipeline, {X, Y, 1});
 		const auto Bounds = Graph.RegisterExternalBuffer(Feedback->Batch->BoundsBuffer, "Scene.Occlusion.Bounds",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
@@ -321,7 +321,7 @@ namespace Durin
 		Test->TestDepthTiles = Graph.CreateSRV(Buffer);
 		Test->TestBounds = Graph.CreateSRV(Bounds);
 		Test->Occluded = Graph.CreateUAV(Results);
-		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.TestBounds", Test,
+		RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Scene.Occlusion.TestBounds"), Test,
 			TestShader, TestPipeline, {Count, 1, 1});
 		using P = FRDGBufferReadbackParameters;
 		auto Copy = Graph.AllocParameters<P>();

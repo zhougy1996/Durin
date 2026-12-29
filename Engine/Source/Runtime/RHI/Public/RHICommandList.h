@@ -29,6 +29,7 @@ namespace Durin
 	class FRHIGraphicsPipelineState;
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
+	struct FRecordedBreadcrumb;
 	struct FRHIReplayResources;
 	namespace RHIPrivate { class FTranslationExecutor; }
 	struct FRHIChildPublication;
@@ -113,7 +114,7 @@ namespace Durin
 		// Select one execution pipeline (or None) and return the previous selection.
 		RHI_API auto SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline;
 		auto GetPipeline() const -> ERHIPipeline { return ActivePipeline; }
-		RHI_API auto BeginBreadcrumb(std::string_view Name, FRHIGPUTimingQuery* Query = nullptr) -> void;
+		RHI_API auto BeginBreadcrumb(FRHIBreadcrumbInitializer Name, FRHIGPUTimingQuery* Query = nullptr) -> void;
 		RHI_API auto EndBreadcrumb() -> void;
 
 		// Owns the source through replay; leaves the written range in TransferWrite.
@@ -273,7 +274,7 @@ namespace Durin
 		bool bRenderPassChild = false;
 		struct FGPUSubmissionRecording;
 		std::unique_ptr<FGPUSubmissionRecording> ActiveGPUSubmission;
-		std::vector<std::shared_ptr<FRHIBreadcrumbNode>> Breadcrumbs;
+		FRecordedBreadcrumb* CurrentBreadcrumb = nullptr;
 		auto HasTimedBreadcrumb() const -> bool;
 
 		friend class FRHIBreadcrumbScope;
@@ -288,7 +289,7 @@ namespace Durin
 	class FRHIBreadcrumbScope final
 	{
 	public:
-		RHI_API FRHIBreadcrumbScope(FRHICommandListBase& List, std::string_view Name,
+		RHI_API FRHIBreadcrumbScope(FRHICommandListBase& List, FRHIBreadcrumbInitializer Name,
 			FRHIGPUTimingQuery* Query = nullptr);
 		RHI_API ~FRHIBreadcrumbScope();
 		FRHIBreadcrumbScope(const FRHIBreadcrumbScope&) = delete;
@@ -296,7 +297,7 @@ namespace Durin
 
 	private:
 		FRHICommandListBase& Commands;
-		std::shared_ptr<const FRHIBreadcrumbNode> Node;
+		const FRecordedBreadcrumb* Node = nullptr;
 	};
 
 	// Compute commands are also available on every graphics command list.

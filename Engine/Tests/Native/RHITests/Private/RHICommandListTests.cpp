@@ -3122,6 +3122,71 @@ namespace Durin::RHICommandListTest
 			"EndBreadcrumb", "EndBreadcrumb", "EndBreadcrumb"}));
 	}
 
+	TEST_F(FScheduledCommandListTests, BreadcrumbEndsReadAncestorNamesAfterRecordingSegmentsRetire)
+	{
+		static constexpr char Label[] = "Scene.StaticNameThatOutlivesRecording";
+		struct FNameContext final : FRecordingCommandContext
+		{
+			auto RHIEndBreadcrumbGPU(const FRHIBreadcrumbNode& Node) -> void override
+			{
+				std::string Scratch;
+				const auto Text = Node.Name.Render(Scratch);
+				if (Text == Label) EXPECT_EQ(Text.data(), Label);
+				Ended.emplace_back(Text);
+			}
+			std::vector<std::string> Ended;
+		};
+		ForEachReplayMode<FNameContext>([](FRHICommandListExecutor& Executor, FNameContext& Context, bool) {
+			auto& List = Executor.GetImmediateCommandList();
+			List.BeginBreadcrumb(Label);
+			std::vector<std::string> Expected{Label};
+			for (uint32 Index = 0; Index < 8; ++Index)
+			{
+				std::string Name(2048 + Index, char('a' + Index));
+				if (Index % 2 == 0)
+				{
+					List.BeginBreadcrumb(RHIBreadcrumb<"Scene.View", "{}.Pass{:03}">(Name, Index));
+					Expected.push_back(std::format("{}.Pass{:03}", Name, Index));
+				}
+				else
+				{
+					List.BeginBreadcrumb(Name);
+					Expected.push_back(Name);
+				}
+				Name.assign(Name.size(), 'x');
+				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			}
+			for (size_t Index = 0; Index < Expected.size(); ++Index)
+			{
+				List.EndBreadcrumb();
+				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			}
+			std::ranges::reverse(Expected);
+			EXPECT_EQ(Context.Ended, Expected);
+		});
+	}
+
+	TEST_F(FScheduledCommandListTests, RetiringOuterBreadcrumbDoesNotCancelReusedQuery)
+	{
+		ForEachReplayMode([](FRHICommandListExecutor& Executor, FRecordingCommandContext&, bool) {
+			auto Query = MakeRefCount<FTestGPUTimingQuery>();
+			auto& List = Executor.GetImmediateCommandList();
+			List.BeginBreadcrumb("Outer");
+			List.BeginBreadcrumb("Timed", Query);
+			List.EndBreadcrumb();
+			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+			ASSERT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+			{
+				FRHICommandList Next;
+				Next.BeginBreadcrumb("Reused", Query);
+				List.EndBreadcrumb();
+				Executor.SubmitFence(ERHISubmitFlags::None).Wait();
+				EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
+			}
+			EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
+		});
+	}
+
 	TEST_F(FScheduledCommandListTests, BreadcrumbsOwnNamesAndNestAcrossDispatchAndRenderPassBoundaries)
 	{
 		ForEachReplayMode([](FRHICommandListExecutor& Executor, FRecordingCommandContext& Context, bool) {

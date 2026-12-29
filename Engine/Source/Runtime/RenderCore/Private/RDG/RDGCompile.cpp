@@ -72,7 +72,7 @@ namespace Durin::RDGPrivate
 			uint32 OtherUseIndex, std::string_view OtherPath) -> std::string
 		{
 			return std::format("{}: pass={} resource={} field={} use={} other-field={} other-use={}",
-				Reason, Pass.Name, Resource ? Resource->Name : "", GetFieldPath(Pass, Use.Address), UseIndex, OtherPath, OtherUseIndex);
+				Reason, Pass.Event.GetName(), Resource ? Resource->Name : "", GetFieldPath(Pass, Use.Address), UseIndex, OtherPath, OtherUseIndex);
 		}
 
 		void AddProducer(FRDGPass& Consumer, uint32 Before, uint32 ResourceIndex)
@@ -383,7 +383,7 @@ namespace Durin
 		{
 			const bool Reads = State.Use == ERDGUse::Read && Use.Use == ERDGUse::Read;
 			checkf(Reads, "RDG buffer uses overlap: pass={} resource={} field={} other-field={}",
-				Name, Resource.Name, GetFieldPath(*this, Use.Address), GetFieldPath(*this, State.Address));
+				Event.GetName(), Resource.Name, GetFieldPath(*this, Use.Address), GetFieldPath(*this, State.Address));
 		}
 #endif
 		State.Merge(Use);
@@ -444,7 +444,7 @@ namespace Durin
 		if (Pass.Raster && Pass.Raster->bManualRenderPass) require(Pass.Mode == FRDGPass::EMode::Immediate);
 
 		const auto Register = [&](const FLoweredParameter& Use, bool bSecondary = false) {
-			requiref(!Pass.Raster || !Use.bPassManagedTransition, "raster binding unsupported: {}", Pass.Name);
+			requiref(!Pass.Raster || !Use.bPassManagedTransition, "raster binding unsupported: {}", Pass.Event.GetName());
 			const uint32 UseIndex = Pass.AccessCount;
 			requiref(Use.ResourceOwner == Owner && Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
 				"{}", DescribeUseError("resource handle invalid", Pass, Use, nullptr, UseIndex));
@@ -569,12 +569,12 @@ namespace Durin
 		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
 		{
 			requiref(!Pass.Raster || Primary.ColorSlot == UINT32_MAX || Primary.ColorSlot == AttachmentCount,
-				"Raster pass '{}' requires contiguous color slots starting at zero.", Pass.Name);
+				"Raster pass '{}' requires contiguous color slots starting at zero.", Pass.Event.GetName());
 			++AttachmentCount;
 			Register(Primary);
 			if (Secondary.Member) Register(Secondary, true);
 		}
-		requiref(!Pass.Raster || AttachmentCount, "raster binding unsupported: {}", Pass.Name);
+		requiref(!Pass.Raster || AttachmentCount, "raster binding unsupported: {}", Pass.Event.GetName());
 		EnumerateResources(Pass, ERDGResourceKind::Buffer, Register);
 	}
 
@@ -1320,7 +1320,7 @@ namespace Durin
 					}
 				}
 				const uint32 CompiledPassIndex = static_cast<uint32>(CompiledState->Passes.size());
-				FRDGCompiledPass CompiledPass{.Name = Pass.Name, .Type = Pass.Type,
+				FRDGCompiledPass CompiledPass{.Name = Pass.Event.GetName(), .Type = Pass.Type,
 					.DeclarationIndex = ScheduledIndex};
 				CompiledPass.bRaster = Pass.Raster.has_value();
 				uint32 BufferUses = 0, TextureUses = 0;

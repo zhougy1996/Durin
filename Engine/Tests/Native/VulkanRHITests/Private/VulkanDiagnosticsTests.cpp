@@ -81,7 +81,7 @@ namespace Durin::VulkanRHI
 			Immediate.EndBreadcrumb();
 			Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 				ERHISubmitFlags::SubmitToGPU);
-			Immediate.BeginBreadcrumb("NativeOuter");
+			Immediate.BeginBreadcrumb(RHIBreadcrumb<"Native", "{}.Outer{}">(std::string("Native"), 1));
 		Immediate.BeginBreadcrumb("NativeInner");
 		Immediate.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 		Immediate.EndBreadcrumb();

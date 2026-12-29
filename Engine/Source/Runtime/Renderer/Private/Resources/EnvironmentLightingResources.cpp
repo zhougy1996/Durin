@@ -150,8 +150,8 @@ namespace Durin
                     Parameters->SourceSampler = Sampler;
                     Parameters->Params = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
                     Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, FirstFace + Face, 1});
-                    RendererPrivate::AddComputePass(Graph, std::format("Environment.{}.Mip{}.Face{}",
-                        bSpecular ? "Specular" : "Radiance", Mip, Face), Parameters, Shader, {Groups, Groups, 1});
+                    RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Environment.{}.Mip{}.Face{}",
+                        bSpecular ? "Specular" : "Radiance", Mip, Face), Parameters, Shader, {Groups, Groups, 1}, FName("Environment.Filter"));
                 }
             }
         }
@@ -265,7 +265,7 @@ namespace Durin
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
                 Desc.Range = Parameters->RenderTargets[0].Range;
                 if (!IsTextureViewDescValid(Cube, Desc)) return {};
-                Graph.AddRasterPass(std::format("Sky.MeshCapture.Face{}", Face), Parameters,
+                Graph.AddRasterPass(RDG_EVENT_NAME("Sky.MeshCapture.Face{}", Face), Parameters,
                     [&Meshes, &View, &Resolved, &Complete = Faces[Face].bComplete](FRHICommandListImmediate& Cmd, const FSkyMeshCaptureParameters& Params) {
                         RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);
                         Complete = Meshes.ExecutePass_RenderThread(Cmd, Resolved, RendererPrivate::EMeshPipelinePass::Sky,
@@ -363,7 +363,7 @@ namespace Durin
         auto Output = Graph.CreateTexture({.Texture = Desc}, "Environment.BrdfLut");
         auto Parameters = Graph.AllocParameters<FIntegrateEnvironmentBrdf::FParameters>();
         Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, 0, 1, 0, 1});
-        RendererPrivate::AddComputePass(Graph, "Environment.IntegrateBrdf", Parameters, Shader, {Size / 8, Size / 8, 1});
+        RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Environment.IntegrateBrdf"), Parameters, Shader, {Size / 8, Size / 8, 1});
         Graph.QueueTextureExtraction(Output, &BrdfLut, ERHIAccess::GraphicsShaderRead);
         Graph.Execute(Commands, &Allocator);
         BrdfShaderIdentity = Identity;
@@ -634,7 +634,7 @@ namespace Durin
         Projection->Source = LightingSource;
         Projection->SourceSampler = Sampler.GetReference();
         Projection->OutSkySH = Graph.CreateUAV(IrradianceSH);
-        RendererPrivate::AddComputePass(Graph, "Sky.ProjectSH", Projection,
+        RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Sky.ProjectSH"), Projection,
             ProjectShader, {1, 1, 1});
         Graph.QueueBufferExtraction(IrradianceSH, &Candidate->IrradianceSH, ERHIAccess::GraphicsShaderRead);
 

@@ -100,7 +100,7 @@ namespace Durin
 		};
 
 		FRDGPass();
-		FRDGPass(std::string_view Name, ERDGPassType Type, RDGPrivate::FRDGArrayAllocator Allocator,
+		FRDGPass(const FRDGEventName& Event, ERDGPassType Type, RDGPrivate::FRDGArrayAllocator Allocator,
 			FRDGParameterStruct Parameters, RDGPrivate::FPassRecorder Recorder);
 		FRDGPass(const FRDGPass&) = delete;
 		auto operator=(const FRDGPass&) -> FRDGPass& = delete;
@@ -128,7 +128,7 @@ namespace Durin
 				Visit(State.State.ResourceIndex, ERDGResourceKind::Buffer, State.ReferenceCount);
 		}
 
-		const std::string_view Name;
+		const FRDGEventName Event;
 		const ERDGPassType Type;
 		const EMode Mode;
 		bool bAsyncComputeEligible = false;

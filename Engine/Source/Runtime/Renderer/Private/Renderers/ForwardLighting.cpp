@@ -208,7 +208,7 @@ namespace Durin
 		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
 		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
 		Params->LightGrid = Graph.CreateUAV(Buffer);
-		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Grid.Groups);
+		RendererPrivate::AddComputePass(Graph, RDG_EVENT_NAME("Scene.LightGridInjection"), Params, Shader, Grid.Groups);
 		View.LocalLights = Graph.CreateSRV(Buffer);
 		return true;
 	}
