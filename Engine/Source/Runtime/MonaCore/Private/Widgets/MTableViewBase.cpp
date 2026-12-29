@@ -67,9 +67,11 @@ namespace Durin
 
 	auto MTableViewBase::ScrollAtEdge(FVector2f Position, float DeltaSeconds) -> bool
 	{
-		const auto Clip = GetArrangedClip();
+		const auto Geometry = GetArrangedGeometry();
+		const auto Clip = Geometry.Inverse.BoundsOf(Geometry.Clip);
 		const float Band = std::min(24.f, (Clip.Max.y - Clip.Min.y) * 0.25f);
-		if (Band <= 0 || !Clip.Contains(Position) || DeltaSeconds <= 0) return false;
+		if (Band <= 0 || !Geometry.Contains(Position) || DeltaSeconds <= 0) return false;
+		Position = Geometry.Inverse.Point(Position);
 		const float Speed = std::max(0.f, 1.f - (Clip.Max.y - Position.y) / Band)
 			- std::max(0.f, 1.f - (Position.y - Clip.Min.y) / Band);
 		return Speed != 0 && ScrollBy(Speed * LineHeight * 10.f * DeltaSeconds);
@@ -109,7 +111,8 @@ namespace Durin
 	{
 		const bool Reset = std::exchange(bRefresh, false);
 		ApplyOffset(ResolveOffset(Reset));
-		const auto Clip = GetArrangedClip();
+		const auto Geometry = GetArrangedGeometry();
+		const auto Clip = Geometry.Inverse.BoundsOf(Geometry.Clip);
 		const double Top = static_cast<double>(Offset) - GetArrangedBounds().Min.y;
 		const int32 Begin = GetLineAtOffset(static_cast<float>(Top + Clip.Min.y));
 		int32 End = Begin;

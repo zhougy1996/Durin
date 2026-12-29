@@ -17,6 +17,9 @@ namespace Durin::Mona
 		float Source;
 		FVector2f HalfExtent;
 		FMonaBoxShape Shape;
+		// Opposite corners AC and BD, followed by their coordinates in the unclipped quad.
+		FMonaRect Sides;
+		FMonaRect FractionsAC, FractionsBD;
 	};
 
 	using FMonaScissorRect = std::array<int32, 4>;

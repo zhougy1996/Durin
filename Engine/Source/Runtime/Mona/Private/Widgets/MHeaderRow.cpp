@@ -52,7 +52,7 @@ namespace Durin
 				if (It == Columns.end() || It->Size != EMonaColumnSize::Manual || !It->bVisible) return {};
 				if (Event.Type == EMonaInput::Down)
 				{
-					Origin = Event.Position.x;
+					Origin = Event.Geometry.Inverse.Point(Event.Position).x;
 					Initial = Preview = It->Width;
 					return {.bHandled = true, .bCapture = true};
 				}
@@ -68,7 +68,8 @@ namespace Durin
 				for (const auto& Other : Columns)
 					if (Other.bVisible && Other.Id != Id)
 						Available -= Other.Size == EMonaColumnSize::Fill ? Other.MinWidth : Other.Width;
-				const float Delta = bLeading ? Origin - Event.Position.x : Event.Position.x - Origin;
+				const float X = Event.Geometry.Inverse.Point(Event.Position).x;
+				const float Delta = bLeading ? Origin - X : X - Origin;
 				Preview = std::clamp(Initial + Delta, std::max(GripWidth, It->MinWidth), std::max(Initial, Available));
 				Owner->SetColumnWidth(Id, Preview);
 				return {.bHandled = true, .bRelease = Event.Type == EMonaInput::Up};

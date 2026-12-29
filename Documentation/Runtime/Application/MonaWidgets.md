@@ -83,11 +83,13 @@ and explicit splitter edits must fit their destination area.
 
 ## Layout and publication
 
-Call `SetSurface` with logical extent and positive pixels per logical unit. Measurement runs bottom-up and arrangement runs top-down. A collapsed subtree contributes no size, paint or hit entries. Visible bounds intersect the active ancestor clip and include minimum edges while excluding maximum edges. Picking searches in reverse paint order. GetArrangedWidgetCount reports the last visible arrangement including the root and any popup. Detached, fully clipped and pooled rows do not count after arrangement.
+Call `SetSurface` with logical extent and positive pixels per logical unit. Measurement runs bottom-up and arrangement runs top-down. `Hidden` reserves space without painting or receiving input. `Collapsed` also removes the allocation. Both retire subtree focus and pointer capture. `SelfHitTestInvisible` skips just the widget in picking. `HitTestInvisible` skips the whole branch. These two modes release affected capture but retain keyboard focus. Disabled visible controls still occlude widgets behind them. Visible bounds intersect the active ancestor clip and include minimum edges while excluding maximum edges. Picking searches in reverse paint order. GetArrangedWidgetCount reports the last visible arrangement including the root and any popup. Detached, fully clipped and pooled rows do not count after arrangement.
 
-[Widget arrangement](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaInvalidationRoot.cpp) resolves one logical clipping policy per widget. `FMonaGeometry::Bounds` is the uncut allocation. `Clip` is its intersection with the incoming zone, used by both picking paths, keyboard navigation, popup anchors and virtual row realization. `PaintClip` goes to ordinary paint and child arrangement. Never use the shared paint zone as a hit rectangle. Keep custom paint masks local to their elements.
+[Widget arrangement](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaInvalidationRoot.cpp) resolves one logical clipping policy per widget. `Bounds` is the uncut allocation in the widget's untransformed drawing coordinates. `SetLayoutScale` affects desired size and allocation. `SetRenderTransform` applies an affine transform about a normalized pivot after measurement. Singular branches retain their space and skip paint and picking. Use `LocalToSurface`, `SurfaceToLocal` and `LocalToSurfaceRect` for coordinate conversion. DPI converts surface units to device pixels at the boundary.
 
-- `GetClipping()` defaults to `Inherit`. Siblings can share the same scissor. An invisible inheriting container can still arrange visible children outside its bounds. Only visible entries participate in hit testing and normal paint.
+`Clip` is the surface-space bounding rectangle used for broad-phase picking and popup placement. Use `Geometry.Contains` for pointer tests. It checks the inverse transform and all inherited clipping zones. `PaintClip` bounds the inherited paint zone. Paint callbacks work in drawing coordinates. Publication maps their elements into surface space. Axis-aligned clips use scissors and oblique zones clip quad geometry before submission.
+
+- `GetClipping()` defaults to `Inherit`. Siblings can share the same scissor. An offscreen inheriting container can still arrange visible children outside its bounds. Only visible entries participate in hit testing and normal paint.
 - `ClipToBounds` intersects the zone with the allocation. Scroll and table viewports, headers, editable text, splitters, dock stacks and live viewports establish boundaries. Popup roots start their own bounded subtree. An intentional popup shadow can still use a separate paint mask.
 - `OnDemand` adds the intersection when either measured dimension exceeds the allocation. Text, constrained panels and control content use this to prevent overflow. Changes affecting this decision require arrangement. The surface remains the outer limit. Pixel rounding remains in batching and binding.
 
@@ -107,7 +109,7 @@ auto Row = MNew<MHorizontalBox>({.Slots = {
 
 Derive from `TMonaPanel<Placement>` for public edits or `TMonaSlotPanel<Placement>` for a controlled API like the [pass diagram](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp). `SlotAt` exposes the content, typed value and common layout. Start, Center, End and Fill apply inside padding. An optional `IsValid()` on placement rejects invalid values. Placement changes request measurement by default. A placement type can supply `NeedsMeasure(Next)` to narrow invalidation to arrangement. The [list and table types](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MListView.h) have a separate header.
 
-Use the same `FSlotArguments` for construction, `AddSlot` and `SetSlot`. `AddChild(Child, Placement, Layout)` and the corresponding `SetSlot` are literal shorthands. A slot's optional `Binding` returns `FSlotSettings` with both placement and layout. The panel samples it with widget attributes. A literal edit removes the previous getter. A weak `GetSlotHandle(Child)` follows the slot through reorders and expires on removal. Deferred edits to a retired slot cannot affect a later attachment of the same child. Keep binding captures weak when referencing an owner.
+Use the same `FSlotArguments` for construction, `AddSlot` and `SetSlot`. `AddChild(Child, Placement, Layout)` and the corresponding `SetSlot` are literal shorthands. A slot's optional `Binding` supplies `TAttribute<FSlotSettings>` with both placement and layout. The panel samples it with widget attributes. A literal edit removes the previous getter. A weak `GetSlotHandle(Child)` follows the slot through reorders and expires on removal. Deferred edits to a retired slot cannot affect a later attachment of the same child. Keep binding captures weak when referencing an owner.
 
 ### Layout controls
 
@@ -125,7 +127,19 @@ Use `MSplitterHandle` for a single boundary in a custom layout. The owner suppli
 
 Only two adjacent visible fractional panes can resize together. Splitter.HitWidth centers the hit region on the painted strip. The handle captures the pointer and previews from the press geometry. GetShare returns committed values. On release a bound `FOnResizeRequested` receives both indices and proposed shares. The owner applies accepted shares with `SetShare`. Unbound splitters commit on release. Loss of capture or a change to the visible tracks, bounds, scale or handle metrics discards the preview. Palette changes preserve capture.
 
-Native surface preparation calls `FMonaWidgetRoot::TickWidgets` before layout and paint. A widget opts in by overriding `CanTick` with a constant result and implementing `Tick`. The callback receives the previous arrangement (empty before first layout), monotonic time and the elapsed seconds since the previous tick pass. It may edit the tree. The root skips detached and collapsed branches. Clipping alone does not suppress updates. Layout, input and repeated `Update` calls never advance widget ticks. Headless hosts call `TickWidgets` explicitly when advancing a frame.
+### Active timers and wake scheduling
+
+Use `RegisterActiveTimer(Period, Callback)` on a mounted widget for work that ends. The callback receives monotonic seconds and elapsed seconds since registration or the previous invocation. Return `EMonaActiveTimerReturn::Stop` or `Continue`. Store the weak handle to cancel early. An invalid period or a detached owner returns an inactive handle. Dropping the handle does not cancel the callback. Avoid strong captures of the widget. The root retires timers on detachment, even if the same widget immediately returns. Use `ScheduleOnce` on the root for a widget-bound absolute deadline.
+
+A positive period starts after one interval. A late callback fires once, then resumes at the next boundary of the original period. Zero means once per eligible `Update`. Timers added during a callback wait for another pass. A callback can cancel itself or a sibling. Dispatch, tick, layout and nested updates cannot recursively advance timers. Hidden windows and hidden or collapsed branches suspend callbacks. On return an overdue timer runs once. A blocked owner waits while the active modal window continues. Supply a monotonic seconds function to the root constructor for deterministic tests.
+
+The [update driver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaUpdateDriver.cpp) runs attribute updates before ordinary timer delivery. The [application](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) merges window deadlines and can shorten an existing platform wait. A timed wake between engine frames runs due callbacks without ticking widgets, advancing simulation or publishing a frame. Continuous and zero-period work respects host pacing. Input, geometry changes, completed work posted through `RequestWidgetUpdate` and attribute notifications request a surface update. Notify on the application thread after marshaling worker results. Arbitrary getters and volatile paint still require frame service. A cached viewport image continues requesting the current scene output even when the surface reuses its paint snapshot.
+
+The surface CSV column `wake_causes` is a bit mask. Values are 1 for requests, 2 for timers, 4 for tick, 8 for sampled bindings, 16 for volatile paint, 32 for input, 64 for geometry, 128 for a viewport, 256 for invalidation and 512 for signaled bindings. Multiple reasons can coincide. A viewport alone needs submission but can reuse the UI snapshot.
+
+The caret uses a half-second active timer. Input restarts the visible phase, selection dragging holds it visible and focus loss cancels it. A drag session owns a zero-period timer on the current destination surface so recycling the source row cannot stop edge scrolling.
+
+Native surface preparation calls `FMonaWidgetRoot::TickWidgets` before layout and paint. A widget opts in by overriding `CanTick` with a constant result and implementing `Tick`. The callback receives the previous arrangement (empty before first layout), monotonic time and the elapsed seconds since the previous tick pass. It may edit the tree. The root skips detached, hidden and collapsed branches. Clipping alone does not suppress updates. Layout, input and repeated `Update` calls never advance widget ticks. Headless hosts call `TickWidgets` explicitly when advancing a frame.
 
 For discrete changes, `RequestWidgetUpdate` coalesces requests on the mounted root.
 The root invokes `OnWidgetUpdate` once before evaluating attributes, including
@@ -145,15 +159,33 @@ Drain recent events with `TakeTrace()`. Match widget ID and mount generation to 
 
 [Declarative arguments](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaDeclarativeSyntax.h) live in a widget's `FArguments`. Use `MONA_ARGUMENT` for construction data, `MONA_EVENT` for a callback, and `MONA_ATTRIBUTE` for a value or getter. The generated `Name_Lambda` setter accepts a getter directly. Use `Name_Weak` or `TAttribute<T>::CreateWeak` to read through a weak owner. The reader receives a reference while the owner is alive. After expiration it returns the fallback, which defaults to a value-initialized T. [MFilterButton](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) binds selection, compact presentation and reset availability independently.
 
-[TAttribute](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) carries a constant or a getter created by `CreateLambda`. A widget normally stores its current value in a nonmovable `TMonaAttribute<T, Reason>` member. `Assign` uses the member's address to replace its registration. Passing a literal to `SetEnabled`, `SetCollapsed` or `SetText` removes any previous binding even when the value compares equal. Reading the widget returns its cached value.
+### Registered attributes
 
-`FMonaWidgetRoot::Update` evaluates mounted bindings before layout and paint reuse. Parents precede children. Visibility runs first so a collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. A value change invalidates the declared reason and runs the change handler. Use `None` for dependencies whose handler updates child widgets through their own setters. A getter should sample a cheap value or revision. Keep expensive formatting and tree edits in the change handler. Avoid owning the widget from its binding.
+[TAttribute](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) carries a constant, a sampled getter or a signaled getter. Store the cache in a nonmovable `TMonaAttribute<T>` member. The member address identifies the binding on each instance. Register metadata once on the declaring type. Use static names, include the base descriptor and refer to prerequisites by name within the same descriptor. The [descriptor resolver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaAttribute.cpp) checks duplicate names, missing prerequisites and cycles.
 
-Use change-aware setters outside traversal. Desired-size inputs, tree edits, collapse and pixel scale changes invalidate measurement, arrangement and paint. A logical resize at unchanged scale, alignment, weight or Z changes require arrangement and paint only. Color changes invalidate paint alone. `Pick` and input dispatch refresh stale geometry without publishing paint. `Update` returns the same immutable snapshot while clean. `GetSnapshot` only reads the last publication. Snapshot reuse says nothing about GPU uploads or presentation.
+```cpp
+auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
+{
+    using F = FMonaAttributeDescriptor;
+    static const F Descriptor(MSizeBox::GetAttributeDescriptor(), {
+        F::Member<&MPreview::Model>({"Model"}),
+        F::Member<&MPreview::Caption>({"Caption", "Model", EMonaInvalidateWidgetReason::Layout})
+    });
+    return Descriptor;
+}
+```
+
+Call `Caption.Assign(*this, Source)` for either kind of getter or a literal. Assigning a literal unregisters the old getter even when the value compares equal. A control can commit a local change with `SetLocal` and retain the binding. Keep draft input outside the committed cache. A comparison policy on the member decides equality. On change, the widget stores the value, invalidates the declared reason and runs the registered callback. Use `None` if a callback updates children through their setters. See [text](../../../Engine/Source/Runtime/Mona/Private/Widgets/MLabel.cpp) and the [Outliner row](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). An unregistered member can supply a reason in its template arguments.
+
+`FMonaWidgetRoot::Update` evaluates parents before children and the visibility dependency chain before ordinary content. A collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. A prerequisite orders evaluation and does not subscribe the dependent to changes. Use a single snapshot for controls that must agree. Old samples are discarded after reentrant replacement or remounting. The inspector reports the attribute name and assignment site.
+
+Use `TAttribute<T>::CreateLambda` when the model cannot notify. For application-thread notifications, pass a shared `FMonaAttributeSignal` to `TAttribute<T>::CreateSignaled(Signal, Read)` and call `Signal.Notify()` after changing the model. Each mounted subscriber reads once on first eligible update and once for any number of outstanding notifications. Notifications during a read remain pending. `Transform` preserves this behavior, including [toolbar slot padding](../../../Engine/Source/Runtime/Mona/Public/Widgets/MIconButton.h). The next surface scheduling query observes the pending revision. Avoid owning a widget from its binding.
+
+Use change-aware setters outside traversal. Desired-size inputs, tree edits, collapse and pixel scale changes invalidate measurement, arrangement and paint. A logical resize at unchanged scale, alignment or box weight changes require arrangement and paint only. Color changes invalidate paint alone. `Pick` and input dispatch refresh stale geometry without publishing paint. `Update` returns the same immutable snapshot while clean. `GetSnapshot` only reads the last publication. Snapshot reuse says nothing about GPU uploads or presentation.
 
 [Invalidation](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaInvalidationRoot.h) keeps picking, layout and paint consistent with the current tree. A partial update must produce the same visible result as a full rebuild. Use `RequestFullRebuild()` to compare them. Treat paint counts, fallback counts and traversal order as diagnostics.
 
-Use `MeasureLeaf` when a leaf's content can affect its desired size. A size change must reach its ancestors and dependent siblings before the next pick or publication. Clipped content still contributes to measurement. A collapsed branch contributes nothing until shown, then reflects its latest state. Removing a widget retires its pending work, including when another widget takes its place.
+Use `MeasureLeaf` when a leaf's content can affect its desired size. A size change must reach its ancestors and dependent siblings before the next pick or publication. Recompute ancestors until the desired size stabilizes. Repair the affected arrangement and moved hit entries while proxy membership stays stable. Changes to membership require whole arrangement. Structural edits, visibility, DPI changes and missing layout proxies can require full measurement. Clipped content still contributes to measurement. A collapsed branch contributes nothing until shown, then reflects its latest state. Removing a widget retires its pending work, including when another widget takes its place.
 
 Use `SetVolatilePaint` outside traversal for recurring visual changes. Implement `UpdateVolatilePaint` to sample the supplied monotonic time and return whether the visual changed. Only arranged subscribers participate. The default returns true. Use `Volatility` for local visuals and `Paint` for changes inherited by descendants. Update the subscription when rebinding a row.
 
@@ -370,7 +402,7 @@ The recorder starts each pass with unknown scissor and texture state. Failed or 
 
 Before scene submission, resolve weak image sources from the retained paint list, including clean frames. Request the full arranged physical size for each visible image. Empty clips, absent textures and expired sources create no scene demand. The private renderer holds strong texture references in the queued submission. Each surface keeps the last uploaded instance stream. An unchanged stream requires no write. For equal instance counts the renderer writes the span between the first and last differences. A resized or completely changed stream uses a discard write. After scene submission, consume each submission once. Reject stale dimensions. Only an advanced presentation serial acknowledges a consumed generation on that viewport.
 
-The [Mona application](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) tracks one desktop user and one primary pointer. `GetFocusedWindow()` returns the native leaf. `GetActiveTopLevelWindow()` follows the leaf's current parent chain. Showing a window without activation does not transfer focus. Only the focused leaf receives keyboard presses and characters. Physical releases may still reach game state for cleanup.
+The [Mona application](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) maps the native desktop to user, device and pointer zero. Its retained roots share an input manager. `GetFocusedWindow()` returns the native leaf. `GetActiveTopLevelWindow()` follows the leaf's current parent chain. Showing a window without activation does not transfer focus. Only the focused leaf receives keyboard presses and characters. A key pressed during game capture returns its release to gameplay even after a pause. A consumed command, modal block or host loss prevents forwarding a stale release.
 
 `GetPointerCaptureWindow()` resolves the current widget capture or drag from the focused root, a captured PIE viewport, or a native host in relative cursor mode. This query describes logical input ownership. `GetInputCapture()` instead reports device blocking for the game snapshot. An ordinary OS button grab alone does not establish logical capture.
 
@@ -436,9 +468,10 @@ and submits retained UI without starting an engine frame. It ignores requests
 during dispatch or layout and requests from a covered window.
 
 The owner requests destruction and flushes pending window destruction when
-work ends. Mona keeps focus targets on the modal stack until retirement,
-including when a synchronous prompt temporarily takes precedence or an
-owner closes. See [editor feedback](../Core/SlowTasks.md#editor-presentation-and-execution)
+work ends. Native and inline modals retain a weak focus target for one
+mount. Removing and remounting that control cancels focus return. A covered
+parent cannot open floating children or commit a docking transfer. Transfers
+check destination uniqueness and existing parents before releasing live bodies. See [editor feedback](../Core/SlowTasks.md#editor-presentation-and-execution)
 for cancellation and presentation timing.
 
 ### Surface review counters
@@ -588,17 +621,21 @@ DirectWrite recommends a rendering mode for each resolved face at the actual ras
 
 ## Input and cancellation
 
-Send surface pixels to `Pick` and `Dispatch`. [FMonaGeometry](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) converts pixels to logical surface units once per input sample. `FMonaInput::Position` remains in those units as an event bubbles. `Geometry` describes the recipient. `GetLocalPosition()` returns a local point for an arranged pointer event and no value for keyboard input or a missing arrangement. Its origin is the full bounds minimum, even when scrolling clips the leading edge. Captured coordinates can be negative or outside the local size. Compare `Geometry.Clip` with the surface position for containment.
+Use [FMonaApplicationBase](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaApplicationBase.h) for one input domain. Pass the same [FMonaHeadlessApplication](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaHeadlessApplication.h) to headless roots that share focus, capture, drag operations and menus. The application must outlive those roots. Standalone roots create a private application. Pass a user, device and pointer ID to `DispatchInput` with a key, text, navigation or pointer payload. Widget callbacks receive the routed `FMonaInput` with the same identity. Use `GetUserFocus` and `GetPointerCapture` to query a specific owner outside callbacks. `FocusRoot` and `CaptureRoot` resolve the owning surface. The desktop adapter also applies modal, popup and game ownership before dispatch.
+
+Send surface pixels to `Pick` and `Dispatch`. [FMonaGeometry](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) converts pixels to logical surface units once per input sample. `FMonaInput::Position` remains in those units as an event bubbles. `Geometry` describes the recipient. `GetLocalPosition()` returns a local point for an arranged pointer event and no value for keyboard input or a missing arrangement. Its origin is the full bounds minimum, even when scrolling clips the leading edge. Captured coordinates can be negative or outside the local size. Use `Geometry.Contains` for containment.
 
 Use `GetArrangedGeometry()` for the widget's most recent arrangement. Sibling geometry remains available while virtual lists realize rows. Detaching immediately revokes the old geometry. A later layout must never expose another widget's geometry or stale bounds for a hidden branch.
 
-The surface uses uniform scale and axis-aligned translation. `LocalToSurface` and `SurfaceToLocal` translate points. `SurfaceToPixels` and `PixelsToSurface` convert units. These conversions do not include a desktop window origin or arbitrary render transforms.
+`LocalToSurface` and `SurfaceToLocal` include accumulated layout and render transforms. `SurfaceToPixels` and `PixelsToSurface` convert units. The host supplies the desktop window origin separately.
 
-Each window root pairs unmodified primary presses for its mouse. The first click must finish on the same handler. The second press must hit that handler without existing capture. `FMonaInput::bDoubleClick` marks the second down and its matching release without synthesizing extra events. A third click starts a new pair. Losing focus or capture, detaching the target, starting a drag or changing surface geometry cancels the candidate.
+Each pointer pairs unmodified primary presses on its surface. The first click must finish on the same handler. The second press must hit that handler without existing capture. `FMonaInput::bDoubleClick` marks the second down and its matching release without synthesizing extra events. A third click starts a new pair. Losing focus or capture, detaching the target, starting a drag or changing surface geometry cancels the candidate.
 
 Mona compares native desktop positions before logical scaling. ApplicationCore supplies the Windows interval and half the system double-click rectangle, or the Cocoa interval with a two-point tolerance per axis. The fallback is 500 ms and two units per axis. Direct `Dispatch` callers without desktop coordinates use surface pixels and may supply time in seconds and override the thresholds for tests.
 
 `GetFocusedDescendant` returns the current focus only inside the calling subtree. A temporary surface can retain it weakly and check membership again before requesting focus on dismissal.
+
+Preprocessors run in increasing priority order with registration order breaking ties. The list is snapshotted for the sample. A handled input stops there. Preview runs from root to target through `OnPreviewInput`. Unhandled input reaches the target and bubbles toward the root. Drag detection and ownership notifications go directly to their recipients. `FMonaNavigationConfig` maps physical keyboard gestures. An explicit navigation event can request a direction without synthesizing a key.
 
 Pointer routing uses the latest arrangement. A captured pointer continues outside bounds. Key commands carry modifiers and repeat state. Committed Unicode scalars arrive separately at focus. SetFocus, navigation and pointer replies share a transition. The root installs the new path and notifies each widget on either path once through `OnFocusChanging` before the old target receives FocusLost. Pending removals can suppress FocusReceived. Events bubble along a pinned path until handled. Structural edits during dispatch are queued and validated when applied. A queued request can become invalid before it runs.
 
@@ -610,9 +647,9 @@ SetEnabled controls local eligibility. IsEffectivelyEnabled includes ancestors. 
 
 HasFocus identifies the leaf, HasFocusWithin includes its ancestors and HasCapture identifies the pointer owner. The root records focus cause and versions deferred notifications. Both pointer and keyboard focus use a visible marker. Frame colors prioritize disabled, pressed, hovered and normal states. Selection and tentative highlight have separate visuals. Text tint changes reuse the existing layout.
 
-Each root remembers the last physical pointer position and a weak hover path. Direct hover notifications cover changed branches only. Capture restricts hover to the common part of the geometric and capture paths. The root updates stationary hover after arrangement without dispatching a synthetic move. PointerLeave clears hover while keeping capture. LoseCapture cancels only the captured gesture, preserving keyboard focus. Host deactivation uses CancelInteraction.
+Each root remembers the last physical position and a weak hover path per pointer. Direct hover notifications cover changed branches only. Capture restricts hover to the common part of the geometric and capture paths. The root updates stationary hover after arrangement without dispatching a synthetic move. PointerLeave clears hover while keeping capture. LoseCapture cancels only the captured gesture, preserving keyboard focus. Host deactivation uses CancelInteraction.
 
-Replies request focus, capture or release. A normal pointer up releases capture silently. Detachment, collapse, host cancellation and root teardown clear affected owners before notifying them. Call `CancelInteraction` on host focus loss. A widget owning both devices can receive both loss notifications and must terminate its gesture once. The control decides whether Escape cancels. Editor adapters own transaction history.
+Handled replies can set `FocusTarget` and `CaptureTarget` independently. The short flags target the handler. Pending tree edits run before acquisition. A changed mount, host cancellation, focus redirect or capture release can invalidate a pending request. A pointer release takes precedence over reacquisition. A normal pointer up releases capture silently. Detachment, collapse, host cancellation and root teardown clear affected owners before notifying them. Call `CancelInteraction` on host focus loss. A widget owning both devices can receive both loss notifications and must terminate its gesture once. The control decides whether Escape cancels. Editor adapters own transaction history.
 
 ### Popup windows
 
@@ -687,8 +724,12 @@ The entire chain shares the work area selected at the top-level anchor.
 
 ### Menu stack
 
-The [widget root](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaWidgetRoot.cpp)
-owns one `FMonaMenuStack` per focus root. A focused anchor opens the first menu.
+The application owns one [FMonaMenuStack](../../../Engine/Source/Runtime/MonaCore/Private/Application/MonaMenuStack.cpp).
+A focused anchor opens the first menu. Its root arranges and paints the chain
+for both native and inline presentation. Another root can dismiss it with
+an outside press. Native close targets a menu ID and removes that branch only.
+The desktop user's tooltip target follows the pointer across hosts and clears
+when a menu opens.
 A row inside a mounted menu can push a child without acquiring focus.
 Pushing a sibling replaces the old branch. Dismissal removes descendants
 before their parents. Deferred dismissals target the original popup instance.
@@ -728,8 +769,8 @@ as rightward, following Slate's menu entry behavior.
 The stack keeps one weak pending row per root. Movement within it preserves
 the original deadline. Leaving the row, changing its model or issuing an
 explicit command cancels the request. Expiry checks the current hit and
-command path before changing the branch. Direct hosts should keep calling
-`Update` while menus are open, including while the pointer is stationary.
+command path before changing the branch. Direct hosts should honor
+`GetWakeSchedule` deadlines even while the pointer is stationary.
 For deterministic replay pass the same monotonic time base to `Dispatch`
 and the second argument of `Update`.
 
@@ -756,7 +797,7 @@ dragging, menus and hidden cursors suppress it. A separate visual tree inherits
 the surface theme and scale. The native path publishes a separate popup layer.
 Inline presentation appends the hint to the host snapshot and caches the result.
 Hosts driving a root directly can call `FMonaToolTipPresenter::Update` with
-monotonic seconds after the root update. Close the presenter on owner changes.
+monotonic seconds after the root update. Advance the owner root at the scheduled deadline before querying the presenter. Close the presenter on owner changes.
 The hint remains non-interactive in both modes.
 
 ### Command lists
@@ -785,7 +826,7 @@ On macOS the native Mona surface maps Command without Control to Control for ret
 
 ### Drag and drop
 
-The desktop user owns one `FMonaDragDropSession` for all registered retained surfaces. A standalone root uses its own session. The [root drag router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaDragDrop.cpp) keeps the weak target path, scroll handler and clipped preview local to the current surface. The desktop user outlives every root that borrows its session. The [headless tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) exercise source recycling, nested targets, cancellation and reentrant teardown.
+The input manager tracks one active drag per domain and records the initiating pointer. Other pointers cannot move or release that gesture. The [root drag router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaDragDrop.cpp) keeps the weak target path, scroll handler and clipped preview local to the current surface. The [headless tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) exercise source recycling, nested targets, cancellation and reentrant teardown.
 
 1. Handle `Down` with `{.bHandled = true, .bDetectDrag = true}`. This requests capture. Once a move reaches five logical units from the press, the root sends the captor one internal `EMonaInput::DragDetected`. Hosts cannot inject this event. Return `{.bHandled = true, .DragDrop = Operation}` to begin. Table rows expose the same decision through `OnDragDetected`.
 2. Derive a payload type from `FMonaDragDropOperation` and create an instance for each gesture. Copy stable IDs and any required model context before returning it. The operation owns the gesture after capture loss. The source may be detached or reused immediately. Revalidate the IDs against the destination model at drop time.

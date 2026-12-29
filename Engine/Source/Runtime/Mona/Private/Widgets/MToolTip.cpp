@@ -17,7 +17,7 @@ namespace Durin
 		}
 	}
 
-	auto FMonaToolTipPresenter::Update(const FMonaWidgetRoot& Owner, double Now) -> FSnapshot
+	auto FMonaToolTipPresenter::Update(FMonaWidgetRoot& Owner, double Now) -> FSnapshot
 	{
 		PopupLayer = {};
 		auto Base = Owner.GetSnapshot();
@@ -27,20 +27,25 @@ namespace Durin
 			Close();
 			return Base;
 		}
+		auto Arm = [&](double At) {
+			Delay.Cancel();
+			OpenAt = At;
+			Delay = Owner.ScheduleOnce(*Tip->Widget, At, [](double) {});
+		};
 		if (Target.lock() != Tip->Widget || Generation != Tip->Generation)
 		{
 			Close();
 			Target = Tip->Widget;
 			Generation = Tip->Generation;
-			OpenAt = Now + .15;
+			Arm(Now + .15);
 			Anchor = Tip->Position;
 		}
 		else if (Anchor != Tip->Position)
 		{
-			if (!Active) OpenAt = std::max(OpenAt, Now + .05);
+			if (!Active) Arm(std::max(OpenAt, Now + .05));
 			Anchor = Tip->Position;
 		}
-		if (Now < OpenAt) return Base;
+		if (Delay.IsActive()) return Base;
 		const auto Source = Tip->Widget->GetToolTip();
 		if (!Source) return Base;
 		const bool External = Owner.GetPopupWorkArea().has_value();
@@ -95,10 +100,8 @@ namespace Durin
 		Style.Menu.Option.Frame.Background.Paint(*Out, Bounds, Bounds);
 		for (auto Element : *Foreground)
 		{
-			Element.Bounds.Min += Origin;
-			Element.Bounds.Max += Origin;
-			Element.Clip.Min += Origin;
-			Element.Clip.Max = Origin + FVector2f{std::min(Element.Clip.Max.x, Size.x), std::min(Element.Clip.Max.y, Size.y)};
+			Element.Clip.Max = {std::min(Element.Clip.Max.x, Size.x), std::min(Element.Clip.Max.y, Size.y)};
+			Element.TranslateOutput(Origin);
 			if (Element.Clip.Min.x < Element.Clip.Max.x && Element.Clip.Min.y < Element.Clip.Max.y)
 				Out->push_back(std::move(Element));
 		}

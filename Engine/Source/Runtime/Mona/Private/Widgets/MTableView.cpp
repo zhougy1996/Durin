@@ -67,16 +67,17 @@ namespace Durin
 				{
 					const auto Track = Event.Geometry.Bounds;
 					const auto Handle = Thumb(Track, Metrics);
-					if (!Handle.Bounds.Contains(Event.Position))
+					const auto Point = Event.Geometry.Inverse.Point(Event.Position);
+					if (!Handle.Bounds.Contains(Point))
 					{
-						View->ScrollBy(Event.Position.y < Handle.Bounds.Min.y ? -Metrics.Viewport : Metrics.Viewport);
+						View->ScrollBy(Point.y < Handle.Bounds.Min.y ? -Metrics.Viewport : Metrics.Viewport);
 						return {true};
 					}
 					if (Handle.Travel <= 0) return {};
 					PressTrack = Track;
 					PressTravel = Handle.Travel;
 					PressContent = Metrics.Content;
-					Grab = Event.Position.y - Handle.Bounds.Min.y;
+					Grab = Point.y - Handle.Bounds.Min.y;
 					return {.bHandled = true, .bCapture = true};
 				}
 				if (!HasCapture() || (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up)) return {};

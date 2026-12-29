@@ -328,7 +328,7 @@ namespace Durin::MaterialEditor
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
 		}
 		const auto* From = C->FinishDrag(Mouse, Hit.Pin, Shift);
-		if (From && !Hit.Node && !Event.bPointerOccluded && Event.Geometry.Clip.Contains(Event.Position))
+		if (From && !Hit.Node && !Event.bPointerOccluded && Event.Geometry.Contains(Event.Position))
 			OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), From, true);
 		Repaint();
 		return {.bHandled = true, .bRelease = true};

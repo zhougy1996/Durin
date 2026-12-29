@@ -17,6 +17,52 @@ namespace Durin
 		}
 	};
 
+	// Column vectors. A * B maps a point through B first, then A.
+	struct FMonaTransform
+	{
+		FVector2f X{1, 0}, Y{0, 1}, Translation{};
+		auto operator==(const FMonaTransform&) const -> bool = default;
+		auto Vector(FVector2f P) const -> FVector2f { return X * P.x + Y * P.y; }
+		auto Point(FVector2f P) const -> FVector2f { return Vector(P) + Translation; }
+		auto operator*(const FMonaTransform& B) const -> FMonaTransform
+		{
+			return {Vector(B.X), Vector(B.Y), Point(B.Translation)};
+		}
+		auto Around(FVector2f Center) const -> FMonaTransform
+		{
+			return {X, Y, Translation + (Center - Vector(Center))};
+		}
+		auto IsFinite() const -> bool
+		{
+			return std::isfinite(X.x) && std::isfinite(X.y) && std::isfinite(Y.x) && std::isfinite(Y.y)
+				&& std::isfinite(Translation.x) && std::isfinite(Translation.y);
+		}
+		auto Inverse() const -> std::optional<FMonaTransform>
+		{
+			const float Det = X.x * Y.y - X.y * Y.x;
+			if (!std::isfinite(Det) || std::abs(Det) < 1.e-8f) return {};
+			FMonaTransform Result{{Y.y / Det, -X.y / Det}, {-Y.x / Det, X.x / Det}};
+			Result.Translation = Result.Vector(Translation) * -1.f;
+			if (!Result.IsFinite()) return {};
+			return Result;
+		}
+		auto BoundsOf(FMonaRect R) const -> FMonaRect
+		{
+			const auto A = Point(R.Min), B = Point(R.Max);
+			const auto C = Point({R.Max.x, R.Min.y}), D = Point({R.Min.x, R.Max.y});
+			return {{std::min({A.x, B.x, C.x, D.x}), std::min({A.y, B.y, C.y, D.y})},
+				{std::max({A.x, B.x, C.x, D.x}), std::max({A.y, B.y, C.y, D.y})}};
+		}
+	};
+
+	// Axis aligned intersections travel as scissors. Keep exact rotated edges for input and batching.
+	struct FMonaClipZone
+	{
+		FMonaRect Bounds;
+		FMonaTransform Inverse;
+		std::shared_ptr<const FMonaClipZone> Parent;
+	};
+
 	class IViewportDisplaySource;
 
 	// Published glyph rectangles are immutable. The atlas appends into unused pixels.
@@ -91,6 +137,22 @@ namespace Durin
 		std::shared_ptr<const FMonaTextLayout> Text{};
 		std::shared_ptr<const FMonaImageData> Artwork{};
 		FMonaBoxShape Shape{};
+		FMonaTransform Transform{};
+		std::shared_ptr<const FMonaClipZone> ClipZone;
+		FVector2f ClipOffset{};
+
+		auto TranslateOutput(FVector2f Delta) -> void
+		{
+			if (Transform == FMonaTransform{})
+			{
+				Bounds.Min += Delta;
+				Bounds.Max += Delta;
+			}
+			else Transform.Translation += Delta;
+			Clip.Min += Delta;
+			Clip.Max += Delta;
+			if (ClipZone) ClipOffset += Delta;
+		}
 	};
 
 	using FMonaWindowElementList = std::vector<FMonaDrawElement>;

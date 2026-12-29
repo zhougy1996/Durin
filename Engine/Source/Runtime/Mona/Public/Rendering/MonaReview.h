@@ -70,6 +70,7 @@ namespace Durin::Mona::Review
 		double PanelMilliseconds = 0, DetailsMilliseconds = 0, BatchMilliseconds = 0;
 		uint64 PaintItems = 0, Batches = 0, GlyphBytes = 0, ArtworkBytes = 0;
 		std::shared_ptr<FPass> Pass;
+		uint32 WakeCauses = 0;
 	};
 
 	MONA_API extern const bool CaptureFrames;

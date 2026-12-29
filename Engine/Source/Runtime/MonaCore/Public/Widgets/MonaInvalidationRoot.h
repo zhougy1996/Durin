@@ -49,6 +49,7 @@ namespace Durin
 		std::weak_ptr<MWidget> Widget;
 		FMonaGeometry Geometry;
 		FMonaInvalidationWidgetIndex Parent;
+		FMonaRect Allotment;
 		size_t SubtreeEnd = 0;
 		EMonaWidgetUpdateFlags Work = EMonaWidgetUpdateFlags::None;
 		// Indices into the last publication, retained across scroll-only arrangement.
@@ -66,6 +67,8 @@ namespace Durin
 	{
 	public:
 		auto Arrange(MWidget& Widget, FMonaInvalidationContext Context) -> void;
+		auto Repair(size_t Start, const FMonaGeometry& Surface,
+			const std::function<void(size_t, FMonaRect, FMonaRect)>& MoveHit) -> bool;
 		auto Find(const MWidget& Widget) const -> const FMonaWidgetProxy*;
 		std::vector<FMonaWidgetProxy> Proxies;
 		std::vector<size_t> Volatile;
@@ -81,6 +84,7 @@ namespace Durin
 		bool bMeasure;
 		bool bArrange;
 		bool bPreservePaint;
+		std::vector<size_t> Repairs;
 	};
 
 	// Requests accumulate until layout is consumed. Paint survives input-only layout passes.
@@ -92,11 +96,12 @@ namespace Durin
 		auto UpdateVolatilePaint(double TimeSeconds) -> void;
 		auto RequestFullRebuild() -> void
 		{
-			DirtyLeaves.clear();
+			DirtyMeasures.clear();
+			Repairs.clear();
 			bMeasure = bArrange = bFullPaint = true;
 		}
 		auto RequestFullPaint() -> void { bFullPaint = true; }
-		auto NeedsLayout() const -> bool { return bArrange || !DirtyLeaves.empty(); }
+		auto NeedsLayout() const -> bool { return bArrange || !Repairs.empty() || !DirtyMeasures.empty(); }
 		auto NeedsPaint() const -> bool { return bFullPaint || bPartialPaint; }
 		auto ProcessLayout() -> FMonaInvalidationResult;
 		auto ConsumeFullPaint() -> bool
@@ -119,13 +124,15 @@ namespace Durin
 			uint64 Owner = 0;
 			uint64 Mount = 0;
 			std::source_location Site;
+			std::string_view Name;
 		} Evaluating;
 		std::unique_ptr<std::deque<FMonaTraceEntry>> Events;
 		static auto Describe(const MWidget& Widget) -> FMonaWidgetIdentity;
 		auto Trace(EMonaTraceEvent Event, const MWidget* Widget = nullptr,
 			EMonaInvalidateWidgetReason Reason = EMonaInvalidateWidgetReason::None) -> void;
 #endif
-		std::vector<FMonaInvalidationWidgetIndex> DirtyLeaves;
+		std::vector<FMonaInvalidationWidgetIndex> DirtyMeasures;
+		std::vector<size_t> Repairs;
 		uint64 FallbackCount = 0;
 		bool bMeasure = true;
 		bool bArrange = true;

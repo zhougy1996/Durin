@@ -324,8 +324,10 @@ namespace Durin::Dock
 	auto FTabManager::RedockArea(MDockingArea& Source) -> bool
 	{
 		if (Areas.empty() || &Source == Areas.front().get()) return false;
-		if (Source.GetTabManager().get() != this) return false;
-		const auto Selected = *Source.GetFirstForegroundTab();
+		if (Source.GetTabManager().get() != this || !std::ranges::contains(Areas, &Source, &std::shared_ptr<MDockingArea>::get)) return false;
+		const auto Foreground = Source.GetFirstForegroundTab();
+		if (!Foreground) return false;
+		const auto Selected = *Foreground;
 		if (!Areas.front()->AcceptArea(Source)) return false;
 		OnAreaChanged(&Source);
 		if (Host.OnTabForegrounded) Host.OnTabForegrounded(Selected);

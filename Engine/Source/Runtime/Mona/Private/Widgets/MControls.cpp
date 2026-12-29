@@ -33,7 +33,7 @@ namespace Durin
 		if (!Card->SetContent(Content, {.Padding = {8, 8, 8, 8}}) || !ReplaceContent(Card)) return;
 		Position = Anchor;
 		PendingFocus = InitialFocus;
-		Restore = ReturnFocus;
+		ReturnTarget = FMonaFocusReturn(ReturnFocus);
 		if (Background->IsEnabled())
 		{
 			Panel = Background;
@@ -49,8 +49,7 @@ namespace Durin
 		ReplaceContent(nullptr);
 		if (auto Background = Panel.lock()) Background->SetEnabled(true);
 		Panel.reset();
-		if (auto Target = Restore.lock()) Target->RequestFocus();
-		Restore.reset();
+		ReturnTarget.Restore();
 		if (OnClosed) OnClosed();
 	}
 
@@ -80,7 +79,7 @@ namespace Durin
 	auto MModalLayer::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		const bool Press = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::ContextMenu;
-		if (Event.IsCancel() || (Press && !GetChildren().front()->GetArrangedGeometry().Clip.Contains(Event.Position)))
+		if (Event.IsCancel() || (Press && !GetChildren().front()->GetArrangedGeometry().Contains(Event.Position)))
 		{
 			Close();
 			return {true};
@@ -203,7 +202,7 @@ namespace Durin
 
 	auto MPressable::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		auto Reply = HandlePress(Event, bPressed, Event.Geometry.Clip.Contains(Event.Position), [&] {
+		auto Reply = HandlePress(Event, bPressed, Event.Geometry.Contains(Event.Position), [&] {
 			Activate(Event.Source);
 		});
 		if (Reply.bHandled) Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -604,7 +603,7 @@ namespace Durin
 		{
 			auto Combo = Owner.lock();
 			if (!Combo) return {};
-			const bool Inside = Event.Geometry.Clip.Contains(Event.Position);
+			const bool Inside = Event.Geometry.Contains(Event.Position);
 			if (Inside && Event.Type == EMonaInput::Move && !Pressed)
 			{
 				if (Branch || Combo->Option(Combo->Highlight)->Child())
@@ -1108,7 +1107,7 @@ namespace Durin
 		if (!bEditing && Event.Type == EMonaInput::Down)
 		{
 			Proposed = Original = Value;
-			Origin = Event.Position.x;
+			Origin = Event.Geometry.Inverse.Point(Event.Position).x;
 			bEditing = true;
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
@@ -1117,11 +1116,11 @@ namespace Durin
 		{
 			if (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)
 			{
-				const double Delta = std::round((double(Event.Position.x) - Origin) / 4.0);
+				const double Delta = std::round((double(Event.Geometry.Inverse.Point(Event.Position).x) - Origin) / 4.0);
 				if (Undetermined.empty() && Format.AllowSpin) Preview(Stepped(Delta));
 				if (bEditing && Event.Type == EMonaInput::Up)
 				{
-					const bool Click = !bChanged && Delta == 0 && Event.Geometry.Clip.Contains(Event.Position);
+					const bool Click = !bChanged && Delta == 0 && Event.Geometry.Contains(Event.Position);
 					Finish(true);
 					if (Click) ShowEditor();
 				}
@@ -1218,7 +1217,8 @@ namespace Durin
 			Offset = std::min(Top, std::max(Offset, RowEnds[*Index] - Height));
 		}
 		Offset = std::min(Offset, std::max(0.f, GetCachedDesiredSize().y - Height));
-		const auto Clip = GetArrangedClip();
+		const auto Geometry = GetArrangedGeometry();
+		const auto Clip = Geometry.Inverse.BoundsOf(Geometry.Clip);
 		const auto First = std::ranges::upper_bound(RowEnds, Clip.Min.y - (Bounds.Min.y - Offset));
 		for (size_t I = First - RowEnds.begin(); I < RowEnds.size(); ++I)
 		{

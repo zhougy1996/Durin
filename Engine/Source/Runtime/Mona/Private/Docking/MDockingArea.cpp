@@ -130,6 +130,16 @@ namespace Durin
 
 			auto Apply(const FTabManager::FGuard& Current = {}) -> bool
 			{
+				// Reject aliases before unmounting anything. A mounted body can move
+				// only if its current slot participates in this same transfer.
+				std::unordered_set<const MWidget*> Destinations;
+				for (const auto& Change : Changes)
+				{
+					if (Change.Before && Change.Before->GetParent().get() != Change.Slot) return false;
+					if (!Change.After) continue;
+					if (!Destinations.insert(Change.After.get()).second) return false;
+					if (Change.After->GetParent() && !std::ranges::contains(Changes, Change.After, &FChange::Before)) return false;
+				}
 				for (const auto& Change : Changes)
 					if (Change.Before) Change.Slot->SetContent(nullptr);
 				if (std::ranges::all_of(Changes, [](const FChange& Change) {
@@ -257,7 +267,7 @@ namespace Durin
 					|| !Event.Pointer.DesktopPosition || Event.Pointer.bPointerOccluded) return false;
 				const auto Point = Event.Pointer.Position;
 				const auto& Geometry = Event.Pointer.Geometry;
-				if (!Geometry.Clip.Contains(Point)) return false;
+				if (!Geometry.Contains(Point)) return false;
 				const auto Desktop = *Event.Pointer.DesktopPosition;
 				for (const auto& Tab : Well->GetTabs())
 				{
@@ -421,6 +431,8 @@ namespace Durin
 		{
 			auto Owner = ManagerOf(DockArea);
 			if (!Owner || Owner->bApplyingTransfer) return false;
+			if (auto Parent = Owner->Host.ParentWindow.lock(); Parent && Mona::FMonaApplication::IsInitialized()
+				&& Mona::FMonaApplication::Get().IsBlockedByModal(Parent->GetNativeWindow())) return false;
 			const TGuardValue Applying(Owner->bApplyingTransfer, true);
 			if (!Owner->Host.BeginEdit) return Tx.Apply();
 			const bool Detaching = std::ranges::any_of(Tx.Changes, [](const auto& Change) {

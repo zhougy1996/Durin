@@ -33,7 +33,8 @@ namespace Durin
 
 	auto MSplitterHandle::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		const float Position = Horizontal ? Event.Position.x : Event.Position.y;
+		const auto Point = Event.Geometry.Inverse.Point(Event.Position);
+		const float Position = Horizontal ? Point.x : Point.y;
 		if (Event.Type == EMonaInput::Down && !Drag && std::isfinite(Position))
 		{
 			if (Event.bDoubleClick && ResetShare())
@@ -213,7 +214,7 @@ namespace Durin
 
 	auto MSplitter::Resize(size_t Boundary, const FMonaInput& Event) -> FMonaReply
 	{
-		const float Position = Main(Event.Position);
+		const float Position = Main(GetArrangedGeometry().Inverse.Point(Event.Position));
 		if (Event.Type == EMonaInput::Down && !Drag && std::isfinite(Position))
 		{
 			// Express the pressed edge relative to the pair's proportional origin.

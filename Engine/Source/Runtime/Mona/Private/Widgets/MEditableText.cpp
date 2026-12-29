@@ -30,7 +30,6 @@ namespace Durin
 		std::vector<FState> Undo, Redo;
 		bool Selecting = false, Invalid = false;
 		bool bShowCaret = true;
-		std::optional<double> BlinkStart;
 		std::shared_ptr<const FMonaTextLayout> Layout;
 		std::vector<Mona::FCaretStop> Stops;
 		float Scroll = 0;
@@ -169,7 +168,7 @@ namespace Durin
 		if (Draft) return;
 		Draft = std::make_shared<FDraft>(std::move(Initial), SelectAll);
 		Draft->Baseline = Draft->Current.Text;
-		SetVolatilePaint(true);
+		RestartBlink();
 		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
@@ -181,7 +180,7 @@ namespace Durin
 		auto Next = std::make_shared<FDraft>(std::move(Text));
 		Next->Baseline = Draft ? Draft->Baseline : GetText();
 		Draft = std::move(Next);
-		SetVolatilePaint(true);
+		RestartBlink();
 		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 		if (Changed && OnTextChanged) OnTextChanged(GetCurrentText());
 	}
@@ -197,7 +196,7 @@ namespace Durin
 	{
 		const bool Changed = Draft && GetDraft() != GetText();
 		Draft.reset();
-		SetVolatilePaint(false);
+		Blink.Cancel();
 		if (CanChange()) Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 		if (Changed && OnTextChanged) OnTextChanged(GetCurrentText());
 	}
@@ -215,10 +214,13 @@ namespace Durin
 	auto MTextEntry::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (!Draft) return {};
+		if (Event.Type == EMonaInput::FocusReceived) RestartBlink();
 		auto& State = Draft->Current;
 		if (bKeepDraftOnFocusLoss && (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost))
 		{
 			Draft->Selecting = false;
+			if (Event.Type == EMonaInput::FocusLost) Blink.Cancel();
+			else if (HasFocus()) RestartBlink();
 			return {.bHandled = true, .bRelease = true};
 		}
 		if (Event.Type == EMonaInput::CaptureLost || Event.IsCancel()
@@ -240,7 +242,7 @@ namespace Durin
 				else
 				{
 					Draft->Invalid = true;
-					Draft->BlinkStart.reset();
+					RestartBlink();
 					Invalidate(EMonaInvalidateWidgetReason::Paint);
 				}
 			}
@@ -260,14 +262,14 @@ namespace Durin
 			const bool Down = Event.Type == EMonaInput::Down;
 			if (Down) State.Anchor = State.Caret;
 			Draft->Selecting = Event.Type != EMonaInput::Up;
-			Draft->BlinkStart.reset();
+			RestartBlink();
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bFocus = Down, .bCapture = Down, .bRelease = !Draft->Selecting};
 		}
 		if (Event.Type != EMonaInput::KeyDown && Event.Type != EMonaInput::Character) return {};
 		const auto Before = State.Text;
 		if (!Draft->Command(Event)) return {};
-		Draft->BlinkStart.reset();
+		RestartBlink();
 		if (Before != State.Text)
 		{
 			Draft->Invalid = false;
@@ -279,13 +281,17 @@ namespace Durin
 		return {.bHandled = true};
 	}
 
-	auto MTextEntry::UpdateVolatilePaint(double TimeSeconds) -> bool
+	auto MTextEntry::RestartBlink() -> void
 	{
-		if (!Draft || !HasFocus()) return false;
-		auto& Start = Draft->BlinkStart;
-		if (!Start || TimeSeconds < *Start || Draft->Selecting) Start = TimeSeconds;
-		const bool Visible = std::fmod(TimeSeconds - *Start, 1.0) < 0.5;
-		return std::exchange(Draft->bShowCaret, Visible) != Visible;
+		Blink.Cancel();
+		Draft->bShowCaret = true;
+		if (Draft->Selecting) return;
+		Blink = RegisterActiveTimer(.5, [this, Start = GetCurrentTime()](double Now, float) {
+			if (!Draft || !HasFocus()) return EMonaActiveTimerReturn::Stop;
+			const bool Show = std::fmod(Now - Start, 1.) < .5;
+			if (std::exchange(Draft->bShowCaret, Show) != Show) Invalidate(EMonaInvalidateWidgetReason::Paint);
+			return EMonaActiveTimerReturn::Continue;
+		});
 	}
 
 	auto MTextEntry::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void

@@ -74,7 +74,7 @@ namespace Durin
 			auto Old = (*It)->Content;
 			if (Root) Root->LoseOwnership(Old.get());
 			Old->SetRoot(nullptr);
-			BindAttribute(It->get(), false, {}, {});
+			UnbindAttribute(It->get());
 			(*It)->Owner.reset();
 			Old->Incoming.reset();
 			Slots.erase(It);

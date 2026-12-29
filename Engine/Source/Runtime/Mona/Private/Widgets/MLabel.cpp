@@ -11,18 +11,28 @@ namespace Durin
 		return Mona::FMonaFontServices::Shape(Text, Style, Scale);
 	}
 
+	auto MTextBlock::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
+	{
+		using F = FMonaAttributeDescriptor;
+		static const F Descriptor(MLeafWidget::GetAttributeDescriptor(), {
+			F::Member<&MTextBlock::Text>({.Name = "Text", .Reason = EMonaInvalidateWidgetReason::MeasureLeaf,
+				.OnChanged = [](MWidget& Owner) {
+					auto& Block = static_cast<MTextBlock&>(Owner);
+					Block.Layout.reset();
+					Block.OnTextUpdated();
+				}})
+		});
+		return Descriptor;
+	}
+
 	auto MTextBlock::SetText(TAttribute<std::string> Value) -> void
 	{
-		AssignAttribute(&Text, std::move(Value), [this](std::string Next) { ApplyText(std::move(Next)); });
+		Text.Assign(*this, std::move(Value));
 	}
 
 	auto MTextBlock::ApplyText(std::string Value) -> void
 	{
-		if (!CanChange() || Text == Value) return;
-		Text = std::move(Value);
-		Layout.reset();
-		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
-		OnTextUpdated();
+		Text.SetLocal(*this, std::move(Value));
 	}
 
 	auto MTextBlock::ApplyLabel(const FMonaLabelStyle& Value) -> void

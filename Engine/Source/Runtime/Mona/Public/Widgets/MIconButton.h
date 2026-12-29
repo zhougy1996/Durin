@@ -47,11 +47,14 @@ namespace Durin
 		{
 			Label->SetCollapsed((Compact || GetCaption().empty()) && Icon.Draw != EMonaBrushDraw::None);
 		}
-		auto Initialize(FMonaLabelStyle FMonaStyles::* TextRole = nullptr, float Gap = 4) -> void
+		auto Initialize(FMonaLabelStyle FMonaStyles::* TextRole = nullptr, TAttribute<float> Gap = 4.f) -> void
 		{
 			LabelRole = TextRole;
 			Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
-			Row->AddChild(Label, {}, {.Padding = {.Left = Gap}, .Vertical = EMonaAlign::Center});
+			auto CaptionSlot = std::move(Gap).Transform([](float Width) -> MHorizontalBox::FSlotSettings {
+				return {{}, {.Padding = {.Left = Width}, .Vertical = EMonaAlign::Center}};
+			});
+			Row->AddSlot({.Content = Label, .Binding = std::move(CaptionSlot)});
 			InitializeStyle({});
 		}
 		auto SetIcon(FMonaBrush Value) -> void

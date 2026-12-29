@@ -43,6 +43,7 @@ namespace Durin::Mona
 		uint64 SurfaceId = 0, Generation = 0;
 		double PrepareMilliseconds = 0, BatchMilliseconds = 0;
 		FMonaPaintStats PaintStats;
+		uint32 WakeCauses = 0;
 		uint64 ElementBytes = 0, CompiledInstances = 0, ReusedRanges = 0, CachedBytes = 0;
 		uint64 PaintItems = 0, ClipRuns = 0;
 	};

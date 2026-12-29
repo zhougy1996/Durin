@@ -1,3 +1,4 @@
+#include "Application/MonaHeadlessApplication.h"
 #include "gtest/gtest.h"
 #include "Widgets/MListView.h"
 
@@ -37,6 +38,175 @@
 #include "Widgets/MonaWidgetRoot.h"
 
 #if defined(_WIN32) || defined(__APPLE__)
+TEST(FMonaControls, TransformedClipAndMixedDpiPickingShareTheSameCorners)
+{
+	using namespace Durin;
+	struct MLayer final : MPanel
+	{
+		auto OnArrangeChildren(FMonaRect, const FArrangeChild& Arrange) const -> void override
+		{
+			for (auto& Child : GetChildren()) Arrange(*Child, {{30, 30}, {70, 70}});
+		}
+	};
+	struct MClipped final : MBox
+	{
+		using MBox::MBox;
+		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect, FMonaRect Clip) const -> void override
+		{
+			Out.push_back({{{0, 0}, {100, 100}}, Clip, 2});
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Layer = std::make_shared<MLayer>();
+	auto Back = std::make_shared<MBox>(FVector2f{40, 40}, 1);
+	auto Front = std::make_shared<MClipped>(FVector2f{40, 40}, 2);
+	ASSERT_TRUE(Layer->AddChild(Back));
+	ASSERT_TRUE(Layer->AddChild(Front));
+	ASSERT_TRUE(Root.SetContent(Layer));
+	Front->SetRenderTransform({{1, 1}, {-1, 1}});
+	for (float Scale : {1.25f, 1.5f, 2.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({100, 100}, Scale));
+		EXPECT_EQ(Root.Pick(FVector2f{50, 50} * Scale), Front);
+		EXPECT_EQ(Root.Pick(FVector2f{25, 50} * Scale), Front);
+		EXPECT_NE(Root.Pick(FVector2f{15, 15} * Scale), Front);
+		const auto Geometry = Front->GetArrangedGeometry();
+		EXPECT_EQ(Geometry.SurfaceToLocal({25, 50}), FVector2f(7.5f, 32.5f));
+		EXPECT_EQ(Geometry.LocalToSurface({0, 0}), FVector2f(50, 10));
+		auto Frame = Mona::FMonaElementBatcher::AddElements(*Root.Update(), {100, 100}, FVector2f{100, 100} * Scale);
+		const auto& Quads = Frame.BatchData.GetQuads();
+		ASSERT_EQ(Quads.size(), 2u);
+		const auto& Q = Quads.back();
+		for (auto P : {Q.Position.Min, Q.Sides.Min, Q.Position.Max, Q.Sides.Max})
+			EXPECT_NEAR(std::abs(P.x) + std::abs(P.y), .8f, .00001f);
+	}
+	Front->SetRenderTransform({{1, 0}, {0, 0}});
+	EXPECT_EQ(Root.Pick({100, 100}), Back);
+	EXPECT_EQ(Root.Update()->size(), 1u);
+}
+
+TEST(FMonaControls, ScaledScrollRepairsRowsAndRetiresRemovedChildren)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Host = std::make_shared<MSizeBox>();
+	auto Scroll = std::make_shared<MScrollBox>();
+	std::vector<std::shared_ptr<MBox>> Rows;
+	for (uint32 I = 0; I < 8; ++I)
+	{
+		Rows.push_back(std::make_shared<MBox>(FVector2f{80, 20}, I + 1));
+		ASSERT_TRUE(Scroll->AddChild(Rows.back()));
+	}
+	Scroll->SetLayoutScale(2);
+	Host->SetContent(Scroll);
+	Root.SetSurface({160, 80}, 1.5f);
+	Root.SetContent(Host);
+	ASSERT_EQ(Root.Update()->size(), 2u);
+	Scroll->ScrollBy(20);
+	EXPECT_EQ(Root.Pick({15, 15}), Rows[1]);
+	Scroll->ScrollBy(20);
+	ASSERT_TRUE(Scroll->RemoveChild(Rows[2]));
+	EXPECT_EQ(Root.Pick({15, 15}), Rows[3]);
+	auto Paint = Root.Update();
+	Root.RequestFullRebuild();
+	ASSERT_EQ(Root.Update()->size(), Paint->size());
+	EXPECT_EQ(Root.Pick({15, 15}), Rows[3]);
+}
+
+TEST(FMonaControls, ClosingAModalCannotRefocusARemountedControl)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Target = MNew<MButton>({.Caption = "Owner"});
+	auto Other = MNew<MButton>({.Caption = "Replacement"});
+	ASSERT_TRUE(Root.SetSurface({160, 40}, 1.f));
+	ASSERT_TRUE(Root.SetContent(Target));
+	ASSERT_TRUE(Root.SetFocus(Target));
+	FMonaFocusReturn Return(Target);
+	ASSERT_TRUE(Root.SetContent(Other));
+	ASSERT_TRUE(Root.SetContent(Target));
+	EXPECT_FALSE(Return.Restore());
+	EXPECT_FALSE(Root.GetFocus());
+}
+
+TEST(FMonaControls, ApplicationRoutesMenusAndHintsAcrossHosts)
+{
+	using namespace Durin;
+	FMonaHeadlessApplication App;
+	FMonaWidgetRoot Other(App);
+	auto Button = MNew<MButton>({.Caption = "Other"});
+	Button->SetToolTipText("Other hint");
+	ASSERT_TRUE(Other.SetSurface({160, 40}, 1.f));
+	ASSERT_TRUE(Other.SetContent(Button));
+	Other.Update();
+	Other.Dispatch({EMonaInput::Move, {10, 10}});
+	Other.Update();
+	ASSERT_TRUE(Other.GetToolTipTarget());
+	{
+		FMonaWidgetRoot Root(App);
+		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}));
+		Combo->SetToolTipText("Mode hint");
+		ASSERT_TRUE(Root.SetSurface({160, 40}, 1.25f));
+		Root.SetPopupWorkArea(FMonaRect{{0, 0}, {400, 400}});
+		ASSERT_TRUE(Root.SetContent(Combo));
+		Root.Update();
+		Root.Dispatch({EMonaInput::Move, {10, 10}});
+		Root.Update();
+		EXPECT_TRUE(Root.GetToolTipTarget());
+		EXPECT_FALSE(Other.GetToolTipTarget());
+		ASSERT_TRUE(Root.SetFocus(Combo));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Update();
+		const auto Old = Root.GetPopupLayer().MenuId;
+		ASSERT_NE(Old, 0u);
+		EXPECT_FALSE(Root.GetToolTipTarget());
+		Other.Update();
+		EXPECT_EQ(Other.GetMenuCount(), 0u);
+		Other.Dispatch({EMonaInput::Down, {10, 10}});
+		Other.Dispatch({EMonaInput::Up, {10, 10}});
+		EXPECT_EQ(Root.GetMenuCount(), 0u);
+		ASSERT_TRUE(Root.SetFocus(Combo));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Update();
+		EXPECT_FALSE(App.GetMenuStack().Dismiss(Old));
+		EXPECT_EQ(Root.GetMenuCount(), 1u);
+	}
+	EXPECT_FALSE(App.GetMenuStack().GetOwner());
+	EXPECT_FALSE(App.FocusRoot());
+}
+
+TEST(FMonaControls, FractionalDpiAnchorsMenusAndCaretToTransformedControls)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({160, 40}, 1.25f));
+	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {400, 400}});
+	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}));
+	Combo->SetRenderTransform({{.5f, 0}, {0, .5f}});
+	ASSERT_TRUE(Root.SetContent(Combo));
+	ASSERT_TRUE(Root.SetFocus(Combo));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Root.Update();
+	ASSERT_TRUE(Root.GetPopupLayer().Elements);
+	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, FVector2f(40, 30));
+
+	auto Edit = std::make_shared<MEditableText>("abc", MEditableText::FCommit{});
+	FMonaStyles Styles;
+	Styles.Editable.Caret.Tint = 0xff334455;
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	ASSERT_TRUE(Root.SetContent(Edit));
+	ASSERT_TRUE(Root.SetFocus(Edit));
+	Edit->SetRenderTransform({{.5f, 0}, {0, .5f}});
+	auto Paint = Root.Update();
+	const auto Caret = std::ranges::find(*Paint, Styles.Editable.Caret.Tint, &FMonaDrawElement::Color);
+	ASSERT_NE(Caret, Paint->end());
+	auto Rect = Caret->Transform.BoundsOf(Caret->Bounds);
+	EXPECT_EQ(Rect.Min, FVector2f(40, 10) + Caret->Bounds.Min * .5f);
+	EXPECT_FLOAT_EQ(Rect.Max.x - Rect.Min.x, .5f);
+}
+
 TEST(FMonaControls, WrappedDiagnosticsKeepOriginalTextAndReflowAtClusterBoundaries)
 {
 	using namespace Durin;
@@ -312,9 +482,12 @@ TEST(FMonaControls, ToolTipDelayClampingAndCachingDoNotAffectFocusOrInput)
 		Root.Dispatch({EMonaInput::Move, Point});
 		auto Base = Root.Update();
 		EXPECT_EQ(Tips.Update(Root, 0), Base);
+		Root.Update(0, .14);
 		EXPECT_EQ(Tips.Update(Root, .14), Base);
 		Root.Dispatch({EMonaInput::Move, Point - FVector2f{3, 0}});
+		Root.Update(0, .16);
 		EXPECT_EQ(Tips.Update(Root, .16), Base);
+		Root.Update(0, .22);
 		auto Overlay = Tips.Update(Root, .22);
 		ASSERT_NE(Overlay, Base);
 		EXPECT_GT(Overlay->size(), Base->size());
@@ -364,9 +537,11 @@ TEST(FMonaControls, ToolTipContentIsLazyAndRecycledRowsCannotKeepItOpen)
 	Root.Update();
 	Tips.Update(Root, 0);
 	EXPECT_EQ(Created, 0);
+	Root.Update(0, .2);
 	auto Visible = Tips.Update(Root, .2);
 	EXPECT_EQ(Created, 1);
 	EXPECT_FALSE(Live.expired());
+	Root.Update(0, .3);
 	EXPECT_EQ(Tips.Update(Root, .3), Visible);
 	FMonaWidgetRoot Other;
 	Other.SetSurface({150, 100}, 1);
@@ -375,16 +550,21 @@ TEST(FMonaControls, ToolTipContentIsLazyAndRecycledRowsCannotKeepItOpen)
 	ASSERT_TRUE(Other.SetContent(OtherLabel));
 	Other.Dispatch({EMonaInput::Move, {15, 15}});
 	const auto OtherBase = Other.Update();
+	Other.Update(0, .31);
 	EXPECT_EQ(Tips.Update(Other, .31), OtherBase);
 	EXPECT_TRUE(Live.expired());
+	Other.Update(0, .5);
 	EXPECT_NE(Tips.Update(Other, .5), OtherBase);
+	Root.Update(0, .55);
 	EXPECT_EQ(Tips.Update(Root, .55), Root.GetSnapshot());
+	Root.Update(0, .75);
 	EXPECT_NE(Tips.Update(Root, .75), Root.GetSnapshot());
 	EXPECT_EQ(Created, 2);
 	ASSERT_TRUE(Root.SetContent(nullptr));
 	ASSERT_TRUE(Root.SetContent(Label));
 	Root.Dispatch({EMonaInput::Move, {15, 15}});
 	auto Base = Root.Update();
+	Root.Update(0, .8);
 	EXPECT_EQ(Tips.Update(Root, .8), Base);
 	EXPECT_TRUE(Live.expired());
 	EXPECT_EQ(Created, 2);
@@ -3313,12 +3493,14 @@ TEST(FMonaControls, ExternalHintPublishesWithoutCopyingOwnerAndCanFallBack)
 	Root.Dispatch({EMonaInput::Move, {146, 55}});
 	auto Base = Root.Update();
 	EXPECT_EQ(Tips.Update(Root, 0), Base);
+	Root.Update(0, .2);
 	EXPECT_EQ(Tips.Update(Root, .2), Base);
 	const auto Layer = Tips.GetPopupLayer();
 	ASSERT_TRUE(Layer.Elements);
 	EXPECT_GT(Layer.Bounds.Min.x, 150);
 	EXPECT_FALSE(Root.Pick(Layer.Bounds.Min));
 	Root.SetPopupWorkArea({});
+	Root.Update(0, .3);
 	EXPECT_NE(Tips.Update(Root, .3), Base);
 	EXPECT_FALSE(Tips.GetPopupLayer().Elements);
 }
@@ -4323,6 +4505,12 @@ TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdopti
 			for (const auto& Draw : Draws) Order.push_back(Draw.Window.get());
 		}
 	};
+	struct FVisibleWindow final : FTestClientAreaWindow
+	{
+		bool Visible = false;
+		auto IsVisible() const -> bool override { return Visible; }
+		auto Show() -> void override { Visible = true; }
+	};
 	struct FForeignWindow final : FTestClientAreaWindow
 	{
 		FForeignWindow() { OSNativeWindowHandle = this; }
@@ -4339,12 +4527,16 @@ TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdopti
 	for (int Index = 0; Index < 2; ++Index)
 	{
 		auto Window = std::make_shared<MWindow>();
-		Window->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+		Window->SetNativeWindow(std::make_shared<FVisibleWindow>());
 		ASSERT_TRUE(Window->SetContent(std::make_shared<MBox>(FVector2f{20, 20}, 1)));
 		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
 		EXPECT_FALSE(Capture.HasViewport(*Window));
 		EXPECT_FALSE(Capture.IsWindowPresented(*Window));
 	}
+	App.PrepareSurfaces();
+	App.SubmitSurfaces();
+	EXPECT_EQ(Capture.Batches, 0);
+	for (const auto& Window : App.GetWindows()) Window->ShowWindow();
 	App.PrepareSurfaces();
 	App.SubmitSurfaces();
 	App.SubmitSurfaces();
@@ -4673,9 +4865,16 @@ TEST(FMonaSurfaceTests, MenuWindowsFollowPushLifetimeWhileHintsRemainReusable)
 	auto Replacement = Cache.Acquire(Owner, NewChildId, 1, Create);
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement, Sub);
-	EXPECT_FALSE(Cache.ContainsMenu(Sub->Window));
+	EXPECT_FALSE(Cache.DetachMenu(Sub->Window));
 	Show(Replacement);
-	ASSERT_TRUE(Key(EKey::Escape) && Key(EKey::Escape) && Key(EKey::Enter));
+	const auto Closing = Cache.DetachMenu(Replacement->Window);
+	ASSERT_EQ(Closing, NewChildId);
+	ASSERT_TRUE(Root.GetApplication().GetMenuStack().Dismiss(Closing));
+	Root.Update();
+	EXPECT_EQ(Root.GetMenuCount(), 1u);
+	EXPECT_EQ(Root.GetPopupLayer().MenuId, ParentId);
+	EXPECT_TRUE(Menu->Submission);
+	ASSERT_TRUE(Key(EKey::Escape) && Key(EKey::Enter));
 	Root.Update();
 	const auto ReopenedId = Root.GetPopupLayer().MenuId;
 	ASSERT_NE(ReopenedId, 0u);
@@ -4974,6 +5173,71 @@ namespace
 			GIsRequestingExit = PreviousExit;
 		}
 	};
+
+	TEST_F(FMonaModalTests, ModalBlocksNewSiblingsAndOnlyLastIndependentCloseExits)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		auto Make = [] {
+			auto Window = std::make_shared<MWindow>();
+			Window->SetNativeWindow(std::make_shared<FWindow>());
+			return Window;
+		};
+		auto Other = Make();
+		ASSERT_TRUE(App.AddNativeWindow(Other, nullptr));
+		auto Child = Make();
+		auto Dialog = Make();
+		ASSERT_TRUE(App.AddModalWindow(Dialog, {.Parent = Owner, .OnTick = [&] {
+			EXPECT_FALSE(App.AddWindowAsNativeChild(Child, Owner));
+			Dialog->RequestDestroyWindow();
+		}}));
+		ASSERT_TRUE(App.AddWindowAsNativeChild(Child, Owner));
+		Owner->RequestDestroyWindow();
+		App.FlushPendingWindowDestroys();
+		EXPECT_FALSE(Child->IsMounted());
+		EXPECT_FALSE(GIsRequestingExit);
+		Other->RequestDestroyWindow();
+		App.FlushPendingWindowDestroys();
+		EXPECT_TRUE(GIsRequestingExit);
+	}
+
+	TEST_F(FMonaModalTests, ModalClockExcludesTheOwnerAndStopsCaretOnFocusTransfer)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		auto Dialog = std::make_shared<MWindow>();
+		auto Native = std::make_shared<FWindow>();
+		Dialog->SetNativeWindow(Native);
+		auto Edit = std::make_shared<MEditableText>("text", [](const auto&, auto) { return true; });
+		auto Model = std::make_shared<const FMonaMenu>(FMonaMenu{{"Command"}});
+		auto Menu = MMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}});
+		auto Row = std::make_shared<MHorizontalBox>();
+		ASSERT_TRUE(Row->AddChild(Edit, FMonaBoxSize::Fill()));
+		ASSERT_TRUE(Row->AddChild(Menu, {}, {.Vertical = EMonaAlign::Start}));
+		ASSERT_TRUE(Dialog->SetContent(Row));
+		int Pumps = 0;
+		OwnerNative->Pump = [&] {
+			if (++Pumps == 1)
+			{
+				EXPECT_TRUE(Edit->HasFocus());
+				EXPECT_TRUE(App.GetWakeSchedule(0).Deadline);
+				Menu->RequestFocus();
+				EXPECT_TRUE(Menu->HasFocus());
+				EXPECT_FALSE(Edit->HasFocus());
+				EXPECT_FALSE(App.GetWakeSchedule(0).Deadline);
+				for (auto Key : {EKey::Enter, EKey::Right})
+				{
+					App.GetMessageHandler()->OnKeyDown(Native, Key, {}, false);
+					App.GetMessageHandler()->OnKeyUp(Native, Key, {});
+				}
+				return;
+			}
+			EXPECT_TRUE(Menu->IsOpen());
+			Dialog->RequestDestroyWindow();
+			if (Pumps > 3) RequestEngineExit();
+		};
+		EXPECT_TRUE(App.AddModalWindow(Dialog, {.Parent = Owner, .InitialFocus = Edit}));
+		EXPECT_EQ(Pumps, 2);
+		EXPECT_TRUE(Original->HasFocus());
+	}
 
 	TEST_F(FMonaModalTests, NestedWindowsIsolateDispatchAndPreserveSuspendedSubmissions)
 	{
@@ -5757,7 +6021,8 @@ TEST(FMonaControls, CaretBlinkUsesThePublicationClockAndStopsOnFocusLoss)
 	auto Row = std::make_shared<MHorizontalBox>();
 	Row->AddChild(Edit, FMonaBoxSize::Fill());
 	Row->AddChild(std::make_shared<MBox>(FVector2f{30, 20}, 0xff123456));
-	FMonaWidgetRoot Root;
+	double Now = 10.;
+	FMonaWidgetRoot Root([&] { return Now; });
 	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
 	Root.SetSurface({200, 40}, 1);
 	Root.SetContent(Row);
@@ -5765,12 +6030,14 @@ TEST(FMonaControls, CaretBlinkUsesThePublicationClockAndStopsOnFocusLoss)
 	auto HasCaret = [&](const auto& List) {
 		return std::ranges::any_of(*List, [&](const auto& Element) { return Element.Color == Styles.Editable.Caret.Tint; });
 	};
-	const auto On = Root.Update(0, 10.);
+	const auto On = Root.Update();
+	EXPECT_EQ(Root.GetWakeSchedule(Now).Deadline, 10.5);
 	EXPECT_TRUE(HasCaret(On));
 	EXPECT_EQ(Root.Update(0, 10.49), On);
 	const auto Off = Root.Update(0, 10.5);
 	EXPECT_FALSE(HasCaret(Off));
 	EXPECT_EQ(Root.Update(0, 12.75), Off);
+	Now = 12.8;
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
 	EXPECT_TRUE(HasCaret(Root.Update(0, 12.8)));
 	EXPECT_FALSE(HasCaret(Root.Update(0, 13.4)));
@@ -5778,6 +6045,7 @@ TEST(FMonaControls, CaretBlinkUsesThePublicationClockAndStopsOnFocusLoss)
 	Root.SetFocus({});
 	const auto Idle = Root.Update(0, 14.);
 	EXPECT_FALSE(HasCaret(Idle));
+	EXPECT_FALSE(Root.GetWakeSchedule(14.).Deadline);
 	EXPECT_EQ(Root.Update(0, 14.5), Idle);
 	EXPECT_EQ(Root.Update(0, 15.), Idle);
 }
@@ -7440,7 +7708,11 @@ TEST(FMonaSurfaceTests, CachedImageRenewsDemandAndRetainsOnlySubmittedTextures)
 	ASSERT_TRUE(Root.SetContent(Stack));
 	ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
 	auto Paint = Root.Update();
-	auto Prepare = [&] { return Mona::FMonaElementBatcher::AddElements(*Root.Update(), {80, 40}, {120, 80}); };
+	auto Prepare = [&] {
+		const auto Work = Root.GetWakeSchedule(0);
+		auto Current = Work.NeedsUpdate() ? Root.Update() : Root.GetSnapshot();
+		return Mona::FMonaElementBatcher::AddElements(*Current, {80, 40}, {120, 80});
+	};
 	EXPECT_TRUE(Prepare().BatchData.Batches.empty());
 	EXPECT_EQ(Source->SubmittedCount, 0u);
 	Source->Texture = new FTestTexture();
@@ -7452,6 +7724,8 @@ TEST(FMonaSurfaceTests, CachedImageRenewsDemandAndRetainsOnlySubmittedTextures)
 	for (int Frame = 0; Frame < 120; ++Frame)
 	{
 		Source->Texture = new FTestTexture();
+		EXPECT_TRUE(Root.GetWakeSchedule(0).Has(EMonaWakeReason::Viewport));
+		EXPECT_FALSE(Root.GetWakeSchedule(0).NeedsUpdate());
 		auto Packet = Prepare();
 		ASSERT_EQ(Packet.BatchData.Batches.size(), 1u);
 		EXPECT_EQ(Packet.ResourceFor(Packet.BatchData.Batches[0].Image).Texture, Source->Texture);

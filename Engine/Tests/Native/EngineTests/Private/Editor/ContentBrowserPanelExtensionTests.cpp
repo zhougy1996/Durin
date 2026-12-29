@@ -1,3 +1,4 @@
+#include "Application/MonaHeadlessApplication.h"
 #include "Editor/ContentConfirmationTestHost.h"
 #include "Widgets/MListView.h"
 #include "Editor/ModalTestHost.h"
@@ -1136,7 +1137,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanel Panel({.ViewMode = 1, .LastDirectory = Directory.generic_string()}, {}, {.DataSubsystem = BrowserData});
 		auto View = Panel.CreateRetainedBrowser();
 		ASSERT_TRUE(View);
-		FMonaDragDropSession Session;
+		FMonaHeadlessApplication Session;
 		FMonaWidgetRoot Source(Session), Destination(Session);
 		Source.SetSurface({640, 320}, 1.f);
 		Destination.SetSurface({480, 300}, 1.5f);

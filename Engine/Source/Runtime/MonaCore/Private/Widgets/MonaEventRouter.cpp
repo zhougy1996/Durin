@@ -5,6 +5,57 @@
 
 namespace Durin
 {
+	auto FMonaWidgetRoot::GetUserFocus(uint32 Index) const -> std::shared_ptr<MWidget>
+	{
+		auto It = Users.find(Index);
+		return It == Users.end() ? nullptr : It->second.Focus.Leaf();
+	}
+
+	auto FMonaWidgetRoot::SetUserFocus(uint32 Index, const std::shared_ptr<MWidget>& Target) -> bool
+	{
+		FInputScope Scope(*this, {Index});
+		return SetFocus(Target);
+	}
+
+	auto FMonaWidgetRoot::GetPointerCapture(FMonaInputId Id) const -> std::shared_ptr<MWidget>
+	{
+		auto It = Pointers.find(Id);
+		return It == Pointers.end() ? nullptr : It->second.Capture.Leaf();
+	}
+
+	auto FMonaWidgetRoot::ReleasePointer(FMonaInputId Id) -> void
+	{
+		FInputScope Scope(*this, Id);
+		LoseCapture();
+	}
+
+	auto FMonaWidgetRoot::SetCapturePath(const FWidgetPath& Path) -> bool
+	{
+		if (!Path.empty())
+		{
+			if (auto* Other = Session.CaptureRoot(ActiveId); Other && Other != this)
+			{
+				if (Other->bDispatch || Other->bTraversing) return false;
+				Other->ReleasePointer(ActiveId);
+				if (Session.CaptureRoot(ActiveId)) return false;
+			}
+			Session.Captors[ActiveId] = this;
+		}
+		else if (Session.CaptureRoot(ActiveId) == this) Session.Captors.erase(ActiveId);
+		++Pointer().CaptureVersion;
+		Pointer().Capture.Assign(Path);
+		return true;
+	}
+
+	auto FMonaWidgetRoot::DispatchInput(FMonaInputId Id, const FMonaInputPayload& Payload) -> bool
+	{
+		auto Event = std::visit([](const auto& Data) { return Data.Input(); }, Payload);
+		if (std::holds_alternative<FMonaPointerEvent>(Payload)
+			&& FMonaInput::DefaultSource(Event.Type) != EMonaInputSource::Pointer) return false;
+		Event.Id = Id;
+		return Dispatch(Event);
+	}
+
 	auto FMonaWidgetRoot::FWeakWidgetPath::Contains(const MWidget* Widget) const -> bool
 	{
 		return std::ranges::any_of(Nodes, [Widget](const auto& Node) { return Node.Pin().get() == Widget; });
@@ -45,7 +96,9 @@ namespace Durin
 		FWidgetPath Path;
 		for (auto Node = Target; Node; Node = Node->GetParent())
 		{
-			if (Node->Root != this || Node->IsCollapsed()) return {};
+			if (Node->Root != this || !Node->IsVisible() || !Node->RenderTransform.Inverse()) return {};
+			if (Purpose == EPathPurpose::Capture && (Node->GetVisibility() == EMonaVisibility::HitTestInvisible
+				|| (Target == Node && Node->GetVisibility() == EMonaVisibility::SelfHitTestInvisible))) return {};
 			if (!Node->IsEnabled())
 			{
 				// Disabled hits occlude siblings. Only their enabled ancestors can handle input.
@@ -58,7 +111,7 @@ namespace Durin
 		if (!Path.empty() && Path.back().Widget != Content)
 		{
 			if (Purpose == EPathPurpose::Focus ||
-				!std::ranges::contains(Menus.Stack, Path.back().Widget, &FMonaMenuStack::FMenu::Content)) return {};
+				!std::ranges::contains(MenuEntries(), Path.back().Widget, &FMonaMenuStack::FMenu::Content)) return {};
 		}
 		return Path;
 	}
@@ -66,7 +119,7 @@ namespace Durin
 	auto FMonaWidgetRoot::FocusPath() const -> FWidgetPath
 	{
 		auto Target = GetFocus();
-		return Target && Target->SupportsKeyboardFocus() ? Focus.Pin() : FWidgetPath{};
+		return Target && Target->SupportsKeyboardFocus() ? User().Focus.Pin() : FWidgetPath{};
 	}
 
 	auto FMonaWidgetRoot::ChangePath(FWeakWidgetPath& Current, const FWidgetPath& Next, auto&& Notify) -> void
@@ -79,8 +132,13 @@ namespace Durin
 
 	auto FMonaWidgetRoot::ChangeHover(const FWidgetPath& Next) -> void
 	{
-		ChangePath(Hover, Next, [](const FMonaArrangedWidget& Node, bool Inside) {
-			Node.Widget->bHovered = Inside;
+		ChangePath(Pointer().Hover, Next, [this](const FMonaArrangedWidget& Node, bool Inside) {
+			// A second pointer can still be over the same widget.
+			const bool Hovered = Inside || std::ranges::any_of(Pointers, [&](const auto& Pair) {
+				return Pair.second.Hover.Contains(Node.Widget.get());
+			});
+			if (Node.Widget->bHovered == Hovered) return;
+			Node.Widget->bHovered = Hovered;
 			if (Node.Geometry.IsArranged()) Node.Widget->Invalidate(EMonaInvalidateWidgetReason::Volatility);
 			Node.Widget->OnHoverChanged(Inside);
 		});
@@ -110,50 +168,74 @@ namespace Durin
 			return false;
 		if (Event.Type == EMonaInput::Character && (Event.Codepoint > 0x10ffff
 			|| (Event.Codepoint >= 0xd800 && Event.Codepoint <= 0xdfff))) return false;
-		if (Event.Type == EMonaInput::Action && Event.Action == EMonaAction::None) return false;
-		Root.ToolTipInput(Event);
+		if (Event.Type == EMonaInput::Action && Event.Action == EMonaAction::None && Event.Direction == EMonaNavigation::None) return false;
+		FMonaWidgetRoot::FInputScope Scope(Root, Event.Id);
+		const auto Host = Root.HostVersion;
+		auto& Pointer = Root.Pointer();
+		const auto InitialFocus = Root.User().FocusVersion;
+		const auto InitialCapture = Pointer.CaptureVersion;
+		// Registration changes inside a hook take effect on the next sample.
+		const auto Processors = Root.Session.Processors;
+		for (const auto& Entry : Processors)
+		{
+			Root.bDispatch = true;
+			const bool Consumed = Entry->Process(Event);
+			Root.bDispatch = false;
+			Root.FlushEdits();
+			if (Consumed || Root.HostVersion != Host || Root.User().FocusVersion != InitialFocus
+				|| Root.Pointer().CaptureVersion != InitialCapture)
+			{
+				if (Event.Type == EMonaInput::Up && Root.Pointer().CaptureVersion == InitialCapture) Root.LoseCapture();
+				return true;
+			}
+		}
+		Root.Requests.Add(EMonaWakeReason::Input);
+		if (Event.Id == FMonaInputId{}) Root.DesktopUser().ToolTipInput(Root, Event);
 		const bool bFocusRoute = Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::KeyUp
 			|| Event.Type == EMonaInput::Character || Event.Type == EMonaInput::Action;
-		if (!bFocusRoute && (Event.bPointerOccluded || Root.PointerPixels != Event.Position))
+		if (!bFocusRoute && (Event.bPointerOccluded || Pointer.PointerPixels != Event.Position))
 		{
-			if (Event.bPointerOccluded) Root.PointerPixels.reset();
-			else Root.PointerPixels = Event.Position;
+			if (Event.bPointerOccluded) Pointer.PointerPixels.reset();
+			else Pointer.PointerPixels = Event.Position;
 			Root.bRefreshHover = true;
 		}
-		const bool WasDragging = Root.IsDragDropping();
+		const auto DragId = Root.Session.Event.Pointer.Id;
+		const bool WasDragging = Root.IsDragDropping() && (bFocusRoute ? DragId.User == Event.Id.User : DragId == Event.Id);
 		const bool Down = Event.Type == EMonaInput::Down;
 		const bool Up = Event.Type == EMonaInput::Up;
 		const auto Position = Event.DesktopPosition.value_or(FVector2d(Event.Position));
 		if (Root.GetMenuCount())
 		{
-			if (Event.Type != EMonaInput::Move || Event.bPointerOccluded || WasDragging) Root.Menus.PendingRow.reset();
+			if (Event.Type != EMonaInput::Move || Event.bPointerOccluded || WasDragging) Root.Menus.CancelPending();
 			else
 			{
 				Root.Menus.DeltaX = Position.x - Root.Menus.LastScreenX.value_or(Position.x);
 				Root.Menus.LastScreenX = Position.x;
-				Root.Menus.MoveTime = TimeSeconds ? *TimeSeconds : FTime::Seconds();
+				Root.Menus.MoveTime = TimeSeconds ? *TimeSeconds : Root.GetCurrentTime();
 			}
 		}
 		Event.bDoubleClick = false;
 		if (WasDragging || Event.bPointerOccluded || Event.Mods != EKeyModFlags::None
-			|| (!Down && !Up && Event.Type != EMonaInput::Move)) Root.Click = {};
+			|| (!Down && !Up && Event.Type != EMonaInput::Move)) Pointer.Click = {};
 		Event.Position = Root.Surface.PixelsToSurface(Event.Position);
 		Event.Geometry = Root.Surface;
 		if (WasDragging && !bFocusRoute) Root.Session.Event.Pointer = Event;
-		const auto BeforeLayout = Root.FocusVersion;
+		const auto BeforeLayout = Root.User().FocusVersion;
 		Root.RefreshLayout();
+		if (Host != Root.HostVersion) return true;
 		if (WasDragging)
 		{
 			if (Root.IsDragDropping()) Root.RouteDrag(Event);
 			return true;
 		}
-		if (Event.Type == EMonaInput::Move && Root.DragOrigin && Root.DetectDrag(Event)) return true;
+		if (Event.Type == EMonaInput::Move && Root.Pointer().DragOrigin && Root.DetectDrag(Event)) return true;
 		// Recycling may leave no focus. Tab can enter the new visible rows,
 		// but a redirect during layout already chose a destination.
-		if (bFocusRoute && BeforeLayout != Root.FocusVersion && Root.GetFocus()) return false;
-		const auto SourceVersion = Root.FocusVersion;
+		if (bFocusRoute && BeforeLayout != Root.User().FocusVersion && Root.GetFocus()) return false;
+		const auto SourceVersion = Root.User().FocusVersion;
 		const auto OldCapture = Root.GetCapture();
-		auto Path = bFocusRoute ? Root.FocusPath() : (OldCapture ? Root.Capture : Root.Hover).Pin();
+		const auto SourceCapture = Pointer.CaptureVersion;
+		auto Path = bFocusRoute ? Root.FocusPath() : (OldCapture ? Pointer.Capture : Pointer.Hover).Pin();
 		if (bFocusRoute && Path.empty() && Root.GetFocus())
 		{
 			Root.bDispatch = true;
@@ -162,13 +244,10 @@ namespace Durin
 			Root.FlushEdits();
 			return false;
 		}
-		if (auto Owner = Root.Menus.Host(); Owner && Event.Type == EMonaInput::Down && !std::ranges::contains(Path, Owner, &FMonaArrangedWidget::Widget)
-			&& std::ranges::none_of(Path, [&](const auto& Entry) { return Root.Menus.IsPeer(Entry.Widget); })
-			&& std::ranges::none_of(Root.Menus.Stack, [&](const auto& Menu) { return Menu.Content->GetArrangedClip().Contains(Event.Position); }))
+		if ((Event.Type == EMonaInput::Down || Event.Type == EMonaInput::ContextMenu || Event.Type == EMonaInput::MiddleDown)
+			&& Root.Menus.DismissOutside(Root, Path, Event.Position))
 		{
-			Root.Click = {};
-			Root.Menus.DismissAll(Root);
-			Root.FlushEdits();
+			Pointer.Click = {};
 			return true;
 		}
 
@@ -184,84 +263,129 @@ namespace Durin
 		Root.bDispatch = true;
 		FMonaReply Reply;
 		// Qualify the second press, but only its original recipient may observe the pair.
-		// Root.Capture still owns a normal release. A detected drag revokes the candidate.
-		const auto Previous = Down || Up ? Root.Click.Target.lock() : nullptr;
+		// The captor still owns a normal release. A detected drag revokes the candidate.
+		const auto Previous = Down || Up ? Pointer.Click.Target.lock() : nullptr;
 		const bool Eligible = !Event.bPointerOccluded && Event.Mods == EKeyModFlags::None;
 		if (Down)
 		{
-			const auto Now = TimeSeconds ? *TimeSeconds : FTime::Seconds();
-			const auto Delta = Position - Root.Click.Position;
-			const bool Pair = Eligible && !OldCapture && Previous && Root.Click.Released
-				&& Now >= Root.Click.Time && Now - Root.Click.Time <= Root.DoubleClickInterval
+			const auto Now = TimeSeconds ? *TimeSeconds : Root.GetCurrentTime();
+			const auto Delta = Position - Pointer.Click.Position;
+			const bool Pair = Eligible && !OldCapture && Previous && Pointer.Click.Released
+				&& Now >= Pointer.Click.Time && Now - Pointer.Click.Time <= Root.DoubleClickInterval
 				&& std::abs(Delta.x) <= Root.DoubleClickHalfExtent.x && std::abs(Delta.y) <= Root.DoubleClickHalfExtent.y;
-			Root.Click = {.Position = Position, .Time = Now, .Double = Pair};
+			Pointer.Click = {.Position = Position, .Time = Now, .Double = Pair};
 		}
-		auto Target = FMonaEventRouter::Bubble(Path, Event, [&](MWidget& Node, FMonaInput Routed) {
-			Routed.bDoubleClick = Root.Click.Double && Previous.get() == &Node && Node.IsHovered();
+		auto Target = Tunnel(Path, Event, [&](MWidget& Node, const FMonaInput& Routed) {
+			Reply = Node.OnPreviewInput(Routed);
+			return Reply.bHandled;
+		});
+		if (!Target) Target = Bubble(Path, Event, [&](MWidget& Node, FMonaInput Routed) {
+			Routed.bDoubleClick = Pointer.Click.Double && Previous.get() == &Node && Pointer.Hover.Contains(&Node);
 			Reply = Node.OnInput(Routed);
 			return Reply.bHandled;
 		});
 		Path.clear();
 		if (Down)
 		{
-			if (Eligible && !OldCapture) Root.Click.Target = Target;
-			Root.Click.Double = Root.Click.Double && Target == Previous;
+			if (Eligible && !OldCapture) Pointer.Click.Target = Target;
+			Pointer.Click.Double = Pointer.Click.Double && Target == Previous;
 		}
 		else if (Up)
 		{
-			if (!Root.Click.Double && !Root.Click.Released && Target && Target == Previous && Target->IsHovered()) Root.Click.Released = true;
-			else Root.Click = {};
+			if (!Pointer.Click.Double && !Pointer.Click.Released && Target && Target == Previous && Pointer.Hover.Contains(Target.get())) Pointer.Click.Released = true;
+			else Pointer.Click = {};
 		}
 
-		const bool Detect = Reply.bHandled && Reply.bDetectDrag && Event.Type == EMonaInput::Down;
-		if (Detect) Reply.bCapture = true;
-		if (Event.Type == EMonaInput::Up || (Reply.bHandled && Reply.bRelease))
-		{
-			Root.Capture.Assign({});
-			Root.DragOrigin.reset();
-		}
-		// Commit queued tree edits first. A removed requester must not displace live focus.
-		if (!Root.Pending.empty())
-		{
-			const bool bNewCapture = Reply.bCapture && Target != Root.GetCapture();
-			Root.Requester = Target;
-			Root.bDispatch = false;
-			Root.FlushEdits();
-			Root.bDispatch = true;
-			if (Target && Root.Requester.expired())
-			{
-				if (bNewCapture) Target->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Target->GetArrangedGeometry()});
-				Target.reset();
-			}
-			Root.Requester.reset();
-		}
-		if (Target && Reply.bFocus)
-			Root.ChangeFocus(Target, bFocusRoute ? EMonaFocusCause::Direct : EMonaFocusCause::Pointer, Event.Source);
-		else if (!Reply.bHandled && Event.Type == EMonaInput::Down && !Root.GetCapture())
-			Root.ChangeFocus({}, EMonaFocusCause::Pointer, Event.Source);
-		if (Target && Reply.bCapture && Event.Type != EMonaInput::Up && Target != Root.GetCapture())
-		{
-			auto Previous = Root.GetCapture();
-			Root.DragOrigin.reset();
-			Root.Capture.Assign(Root.BuildPath(Target, FMonaWidgetRoot::EPathPurpose::Capture));
-			if (Previous) Previous->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Previous->GetArrangedGeometry()});
-		}
-		if (Detect && Target && Target == Root.GetCapture()) Root.DragOrigin = Event.Position;
-		Root.bDispatch = false;
-		Root.FlushEdits();
-		if (OldCapture != Root.GetCapture()) Root.CaptureChanged(OldCapture);
+		ProcessReply(Root, Event, Target, Reply, SourceVersion, SourceCapture, Host);
+		if (Host != Root.HostVersion) return true;
 		// A handled edit, a redirected focus or a captured gesture owns this key.
 		if ((Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::Action)
-			&& !OldCapture && SourceVersion == Root.FocusVersion)
+			&& !OldCapture && SourceVersion == Root.User().FocusVersion)
 		{
 			const auto Direction = Reply.bHandled ? Reply.Navigation : Event.GetNavigation();
 			if (Direction != EMonaNavigation::None) return Root.Navigate(Direction, Event.Source) || Reply.bHandled;
 			if (!Reply.bHandled && Commands && !Root.GetCapture() && !Root.GetMenuCount())
 				return Commands->DispatchChord({Event.Key, Event.Mods}, Event.bRepeat, [&Root, SourceVersion, &Current] {
-					return Root.FocusVersion == SourceVersion && !Root.GetCapture() && !Root.GetMenuCount() && !Root.IsDragDropping()
+					return Root.User().FocusVersion == SourceVersion && !Root.GetCapture() && !Root.GetMenuCount() && !Root.IsDragDropping()
 						&& (!Current || Current());
 				}) != EMonaCommandResult::Absent;
 		}
 		return Reply.bHandled;
+	}
+
+	auto FMonaEventRouter::ProcessReply(FMonaWidgetRoot& Root, const FMonaInput& Event,
+		const std::shared_ptr<MWidget>& Handler, const FMonaReply& Reply, uint64 FocusVersion, uint64 CaptureVersion, uint64 Host) -> void
+	{
+		using EPurpose = FMonaWidgetRoot::EPathPurpose;
+		const auto OldCapture = Root.GetCapture();
+		// Drag detection is direct to the captor. Transfer the gesture before source recycling.
+		if (Event.Type == EMonaInput::DragDetected && Reply.bHandled && Reply.DragDrop && Handler == OldCapture
+			&& Root.HostVersion == Host && Root.Pointer().CaptureVersion == CaptureVersion && !Root.Session.IsDragDropping())
+		{
+			auto Move = Event.ForWidget(Root.Surface);
+			Move.Type = EMonaInput::Move;
+			Root.Session.Event = {Move, Reply.DragDrop};
+			Root.Session.Target = &Root;
+			Root.StartDragTimer();
+			Root.SetCapturePath({});
+			Root.ChangeHover({});
+			Root.CaptureChanged(Handler);
+			Handler->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Handler->GetArrangedGeometry(), .Id = Event.Id});
+			Root.bDispatch = false;
+			Root.FlushEdits();
+			return;
+		}
+		const bool Detect = Reply.bHandled && Reply.bDetectDrag && Event.Type == EMonaInput::Down;
+		const bool Release = Event.Type == EMonaInput::Up || (Reply.bHandled && Reply.bRelease);
+		const bool Capture = Reply.bHandled && !Release && (Detect || Reply.bCapture || Reply.CaptureTarget);
+		const auto FocusTarget = Reply.FocusTarget ? Reply.FocusTarget : Handler;
+		const auto CaptureTarget = Reply.CaptureTarget ? Reply.CaptureTarget : Handler;
+		// Snapshot each mount independently. A queued edit may recycle a row at the same address.
+		auto Mount = [&](const std::shared_ptr<MWidget>& Widget) -> std::optional<FMonaWidgetRoot::FAttachment> {
+			if (!Widget || Widget->Root != &Root) return {};
+			return FMonaWidgetRoot::FAttachment(*Widget);
+		};
+		const auto Request = Mount(Handler), Focus = Mount(FocusTarget), Captor = Mount(CaptureTarget);
+		if (Release && Root.Pointer().CaptureVersion == CaptureVersion)
+		{
+			Root.SetCapturePath({});
+			Root.Pointer().DragOrigin.reset();
+		}
+		Root.bDispatch = false;
+		Root.FlushEdits();
+		auto Live = [&] {
+			return Root.HostVersion == Host && Request && Request->Pin() && Handler->Root == &Root
+				&& Handler->IsEffectivelyEnabled() && Handler->IsVisible();
+		};
+		if (Root.HostVersion == Host && FocusVersion == Root.User().FocusVersion)
+		{
+			Root.bDispatch = true;
+			if (Live() && Reply.bHandled && (Reply.bFocus || Reply.FocusTarget) && Focus && Focus->Pin())
+				Root.ChangeFocus(FocusTarget, FMonaInput::DefaultSource(Event.Type) == EMonaInputSource::Pointer
+					? EMonaFocusCause::Pointer : EMonaFocusCause::Direct, Event.Source);
+			else if (!Reply.bHandled && Event.Type == EMonaInput::Down && !Root.GetCapture())
+				Root.ChangeFocus({}, EMonaFocusCause::Pointer, Event.Source);
+			Root.bDispatch = false;
+			Root.FlushEdits();
+		}
+		if (Capture)
+		{
+			Root.bDispatch = true;
+			if (Live() && Captor && Captor->Pin() && Root.Pointer().CaptureVersion == CaptureVersion)
+			{
+				auto Path = Root.BuildPath(CaptureTarget, EPurpose::Capture);
+				if (!Path.empty() && CaptureTarget != Root.GetCapture() && Root.SetCapturePath(Path))
+				{
+					Root.Pointer().DragOrigin.reset();
+					if (OldCapture) OldCapture->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = OldCapture->GetArrangedGeometry(), .Id = Event.Id});
+				}
+				if (Detect && CaptureTarget == Root.GetCapture()) Root.Pointer().DragOrigin = Event.Position;
+			}
+			if (CaptureTarget && CaptureTarget == Handler && CaptureTarget != OldCapture && CaptureTarget != Root.GetCapture())
+				CaptureTarget->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = CaptureTarget->GetArrangedGeometry(), .Id = Event.Id});
+			Root.bDispatch = false;
+			Root.FlushEdits();
+		}
+		if (OldCapture != Root.GetCapture()) Root.CaptureChanged(OldCapture);
 	}
 }

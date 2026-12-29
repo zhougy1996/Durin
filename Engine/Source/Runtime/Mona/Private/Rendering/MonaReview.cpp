@@ -114,7 +114,7 @@ namespace Durin::Mona::Review
 				"mask_pages,art_pages,texture_upload,scissor_sets,parameter_sets,skipped,rhi_ms,present_serial,"
 				"batch_ms,full_updates,partial_updates,paint_visited,painted,compiled_instances,reused_ranges,element_bytes,batch_bytes,texture_bytes,cached_bytes";
 		else Out << ",batch_ms";
-		Out << ",details_ms";
+		Out << ",details_ms,wake_causes";
 		Out << '\n';
 		for (const auto& S : Samples)
 		{
@@ -141,7 +141,7 @@ namespace Durin::Mona::Review
 				else Out << std::string(27, ',');
 			}
 			else Out << ',' << S.BatchMilliseconds;
-			Out << ',' << S.DetailsMilliseconds;
+			Out << ',' << S.DetailsMilliseconds << ',' << S.WakeCauses;
 			Out << '\n';
 		}
 		Out.close();

@@ -78,9 +78,13 @@ namespace Durin::Mona
 			return DetachFrom(Keep);
 		}
 
-		auto ContainsMenu(const std::shared_ptr<MWindow>& Window) const -> bool
+		auto DetachMenu(const std::shared_ptr<MWindow>& Window) -> uint64
 		{
-			return std::ranges::contains(Menus, Window, &FPopupWindow::Window);
+			auto Entry = std::ranges::find(Menus, Window, &FPopupWindow::Window);
+			if (Entry == Menus.end()) return 0;
+			const auto Id = (*Entry)->MenuId;
+			DetachFrom(Entry - Menus.begin());
+			return Id;
 		}
 	};
 }

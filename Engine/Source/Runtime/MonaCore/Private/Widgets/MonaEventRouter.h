@@ -8,7 +8,16 @@ namespace Durin
 	struct FMonaEventRouter
 	{
 		static auto Route(FMonaWidgetRoot& Root, FMonaInput Event, std::optional<double> TimeSeconds) -> bool;
+		static auto ProcessReply(FMonaWidgetRoot& Root, const FMonaInput& Event, const std::shared_ptr<MWidget>& Handler,
+			const FMonaReply& Reply, uint64 FocusVersion, uint64 CaptureVersion, uint64 Host) -> void;
 		using FPath = std::span<const FMonaArrangedWidget>;
+
+		static auto Tunnel(FPath Path, const FMonaInput& Event, auto&& Handle) -> std::shared_ptr<MWidget>
+		{
+			for (auto It = Path.rbegin(); It != Path.rend(); ++It)
+				if (Handle(*It->Widget, Event.ForWidget(It->Geometry))) return It->Widget;
+			return {};
+		}
 
 		static auto Bubble(FPath Path, auto&& Handle) -> std::shared_ptr<MWidget>
 		{

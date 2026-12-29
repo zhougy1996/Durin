@@ -71,7 +71,8 @@ namespace Durin::Mona
 		{
 			auto Source = Element.Image->lock();
 			if (!Source) return false;
-			Source->PrepareDisplay((Element.Bounds.Max - Element.Bounds.Min) * Scale);
+			const auto X = Element.Transform.X * Scale, Y = Element.Transform.Y * Scale;
+			Source->PrepareDisplay((Element.Bounds.Max - Element.Bounds.Min) * FVector2f{std::hypot(X.x, X.y), std::hypot(Y.x, Y.y)});
 			const auto Texture = Source->GetDisplayTexture();
 			if (!Texture) return false;
 			const auto It = std::ranges::find(Frame.Resources, Texture, &FMonaBatchResource::Texture);
@@ -103,9 +104,51 @@ namespace Durin::Mona
 			const float Source = Box.Text ? FMonaQuadInstance::Mask :
 				(Box.Artwork || Box.Image ? FMonaQuadInstance::Image : FMonaQuadInstance::Solid);
 			auto Emit = [&](FMonaRect Bounds, FMonaRect UV) {
-				const auto A = Bounds.Min / Logical * 2.f - 1.f;
-				const auto B = Bounds.Max / Logical * 2.f - 1.f;
-				Quads.push_back({{A, B}, UV, Box.Color, Source, Half, Shape});
+				auto Surface = [&](FVector2f F) {
+					return Box.Transform.Point(Bounds.Min * (FVector2f{1, 1} - F) + Bounds.Max * F);
+				};
+				auto Write = [&](FVector2f A, FVector2f B, FVector2f C, FVector2f D) {
+					auto Ndc = [&](FVector2f P) { return Surface(P) / Logical * 2.f - 1.f; };
+					Quads.push_back({{Ndc(A), Ndc(C)}, UV, Box.Color, Source, Half, Shape, {Ndc(B), Ndc(D)}, {A, C}, {B, D}});
+				};
+				if (!Box.ClipZone) return Write({0, 0}, {1, 0}, {1, 1}, {0, 1});
+
+				// Intersect convex zones in unit-quad space so UVs and rounded-box distances survive clipping.
+				std::vector<FVector2f> Polygon{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, Next;
+				for (auto* Zone = Box.ClipZone.get(); Zone; Zone = Zone->Parent.get())
+				{
+					for (int Edge = 0; Edge < 4; ++Edge)
+					{
+						auto Distance = [&](FVector2f F) {
+							const auto P = Zone->Inverse.Point(Surface(F) - Box.ClipOffset);
+							const auto& R = Zone->Bounds;
+							switch (Edge)
+							{
+							case 0: return P.x - R.Min.x;
+							case 1: return R.Max.x - P.x;
+							case 2: return P.y - R.Min.y;
+							default: return R.Max.y - P.y;
+							}
+						};
+						Next.clear();
+						auto Previous = Polygon.back();
+						float From = Distance(Previous);
+						for (auto Current : Polygon)
+						{
+							const float To = Distance(Current);
+							if ((From < 0) != (To < 0))
+								Next.push_back(Previous + (Current - Previous) * (From / (From - To)));
+							if (To >= 0) Next.push_back(Current);
+							Previous = Current;
+							From = To;
+						}
+						Polygon.swap(Next);
+						if (Polygon.size() < 3) return;
+					}
+				}
+				if (Polygon.size() == 4) return Write(Polygon[0], Polygon[1], Polygon[2], Polygon[3]);
+				for (size_t I = 2; I < Polygon.size(); ++I)
+					Write(Polygon.front(), Polygon[I - 1], Polygon[I], Polygon[I]);
 			};
 			if (Direct)
 			{

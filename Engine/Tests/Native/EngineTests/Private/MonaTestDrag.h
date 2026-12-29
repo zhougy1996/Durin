@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/MonaHeadlessApplication.h"
 #include "CoreMinimal.h"
 #include "Widgets/MonaWidgetRoot.h"
 
@@ -20,11 +21,11 @@ namespace Durin::Tests
 			}
 		};
 
-		FMonaDragDropSession Session;
+		FMonaHeadlessApplication Session;
 	public:
 		FMonaWidgetRoot Destination{Session};
 
-		auto Start(std::shared_ptr<FMonaDragDropOperation> Operation) -> bool
+		auto Start(std::shared_ptr<FMonaDragDropOperation> Operation, FMonaInputId Id = {}) -> bool
 		{
 			FMonaWidgetRoot Source{Session};
 			auto Widget = std::make_shared<MSource>();
@@ -32,8 +33,8 @@ namespace Durin::Tests
 			Source.SetSurface({40, 20}, 1);
 			Source.SetContent(Widget);
 			Source.Update();
-			Source.Dispatch({EMonaInput::Down, {4, 4}});
-			const FMonaInput Move{EMonaInput::Move, {16, 4}};
+			Source.DispatchInput(Id, FMonaPointerEvent{EMonaInput::Down, {4, 4}});
+			const FMonaInput Move{.Type = EMonaInput::Move, .Position = {16, 4}, .Id = Id};
 			Source.Dispatch(Move);
 			return Source.TransferDragTo(Destination, Move);
 		}

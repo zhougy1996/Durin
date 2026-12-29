@@ -61,6 +61,9 @@ namespace Durin::Mona
 			Elements[5] = FVertexElement(0, offsetof(FMonaQuadInstance, Shape), EVertexElementType::Float2, 5, Stride, Rate);
 			Elements[6] = FVertexElement(0, offsetof(FMonaQuadInstance, Shape) + offsetof(FMonaBoxShape, OutlineColor),
 				EVertexElementType::UByte4N, 6, Stride, Rate);
+			Elements[7] = FVertexElement(0, offsetof(FMonaQuadInstance, Sides), EVertexElementType::Float4, 7, Stride, Rate);
+			Elements[8] = FVertexElement(0, offsetof(FMonaQuadInstance, FractionsAC), EVertexElementType::Float4, 8, Stride, Rate);
+			Elements[9] = FVertexElement(0, offsetof(FMonaQuadInstance, FractionsBD), EVertexElementType::Float4, 9, Stride, Rate);
 			FGraphicsPipelineStateInitializer Init;
 			Init.RenderTargetLayout = Layout;
 			Init.BoundShaders.VertexShader = VS.GetRHIShader();
@@ -280,6 +283,7 @@ namespace Durin::Mona
 			S.Record = Review::Now() - Start;
 			S.Copy = CopyEnd - CopyStart;
 			S.Prepare = Submission.PrepareMilliseconds;
+			S.WakeCauses = Submission.WakeCauses;
 			S.BatchMilliseconds = Submission.BatchMilliseconds;
 			S.Reused = !Submission.PaintStats.Full && !Submission.PaintStats.Painted;
 			S.Uploaded = TextureBytes + GeometryBytes;

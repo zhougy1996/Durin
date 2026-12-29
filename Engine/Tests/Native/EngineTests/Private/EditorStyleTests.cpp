@@ -83,6 +83,30 @@ namespace Durin
 		EXPECT_EQ(Uses, 4);
 	}
 
+	TEST(FEditorStyleTests, ToolbarGapUpdatesItsSlotOnlyWhenSignaled)
+	{
+		FMonaInputBindingManager Manager;
+		ASSERT_TRUE(Manager.RegisterContext({"Toolbar"}));
+		auto Command = Manager.RegisterCommand("Toolbar", "Play", {EKey::F5}, "Play", "Stop");
+		auto List = std::make_shared<FMonaUICommandList>();
+		ASSERT_TRUE(List->MapAction(Command, {.Execute = [] {}}));
+		FMonaAttributeSignal Changed;
+		float Gap = 4;
+		auto Tool = MNew<MEditorTool>({FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play},
+			MEditorTool::FArguments{}.Gap(TAttribute<float>::CreateSignaled(Changed, [&] { return Gap; })));
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({300, 60}, 1));
+		ASSERT_TRUE(Root.SetContent(Tool));
+		Root.Update();
+		const float Width = Tool->GetCachedDesiredSize().x;
+		Gap = 16;
+		Root.Update();
+		EXPECT_FLOAT_EQ(Tool->GetCachedDesiredSize().x, Width);
+		Changed.Notify();
+		Root.Update();
+		EXPECT_FLOAT_EQ(Tool->GetCachedDesiredSize().x, Width + 12);
+	}
+
 	TEST(FEditorStyleTests, ToolbarFollowsMappedCommandAndRetiresHiddenActions)
 	{
 		FMonaInputBindingManager Manager;

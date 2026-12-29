@@ -11,6 +11,21 @@
 
 namespace Durin
 {
+	enum class EMonaActiveTimerReturn { Stop, Continue };
+	using FMonaActiveTimerDelegate = std::function<EMonaActiveTimerReturn(double, float)>;
+
+	class FMonaActiveTimerHandle
+	{
+	public:
+		MONACORE_API auto Cancel() const -> void;
+		MONACORE_API auto IsActive() const -> bool;
+
+	private:
+		friend class FMonaWidgetRoot;
+		struct FTimer;
+		std::weak_ptr<FTimer> Timer;
+	};
+
 	struct FMonaUICommandInfo;
 	class FMonaUICommandList;
 	class FMonaWidgetRoot;
@@ -32,21 +47,40 @@ namespace Durin
 		FMonaRect Clip{};
 		float PixelScale = 1;
 		FMonaRect PaintClip = Clip;
+		FMonaTransform LayoutTransform{}, RenderTransform{}, Inverse{};
+		std::shared_ptr<const FMonaClipZone> ClipZone;
+		bool ChildrenHitTestable = true;
+
+		auto Contains(FVector2f Point) const -> bool
+		{
+			if (!Clip.Contains(Point) || !Bounds.Contains(Inverse.Point(Point))) return false;
+			for (auto* Zone = ClipZone.get(); Zone; Zone = Zone->Parent.get())
+				if (!Zone->Bounds.Contains(Zone->Inverse.Point(Point))) return false;
+			return true;
+		}
+		auto LocalToSurfaceRect(FMonaRect Local) const -> FMonaRect
+		{
+			return RenderTransform.BoundsOf({Bounds.Min + Local.Min, Bounds.Min + Local.Max});
+		}
 
 		auto IsArranged() const -> bool { return Clip.Min.x < Clip.Max.x && Clip.Min.y < Clip.Max.y; }
 		auto GetLocalSize() const -> FVector2f { return Bounds.Max - Bounds.Min; }
-		auto SurfaceToLocal(FVector2f Point) const -> FVector2f { return Point - Bounds.Min; }
-		auto LocalToSurface(FVector2f Point) const -> FVector2f { return Point + Bounds.Min; }
+		auto SurfaceToLocal(FVector2f Point) const -> FVector2f { return Inverse.Point(Point) - Bounds.Min; }
+		auto LocalToSurface(FVector2f Point) const -> FVector2f { return RenderTransform.Point(Point + Bounds.Min); }
 		auto PixelsToSurface(FVector2f Pixels) const -> FVector2f { return Pixels / PixelScale; }
 		auto SurfaceToPixels(FVector2f Point) const -> FVector2f { return Point * PixelScale; }
 		auto MakeChild(FMonaRect ChildBounds) const -> FMonaGeometry
 		{
-			return {ChildBounds, {
-				{std::max(ChildBounds.Min.x, PaintClip.Min.x), std::max(ChildBounds.Min.y, PaintClip.Min.y)},
-				{std::min(ChildBounds.Max.x, PaintClip.Max.x), std::min(ChildBounds.Max.y, PaintClip.Max.y)}
-			}, PixelScale, PaintClip};
+			auto Child = *this;
+			Child.Bounds = ChildBounds;
+			const auto Box = RenderTransform.BoundsOf(ChildBounds);
+			Child.Clip = {{std::max(Box.Min.x, PaintClip.Min.x), std::max(Box.Min.y, PaintClip.Min.y)},
+				{std::min(Box.Max.x, PaintClip.Max.x), std::min(Box.Max.y, PaintClip.Max.y)}};
+			return Child;
 		}
 	};
+
+	enum class EMonaVisibility { Visible, Hidden, Collapsed, SelfHitTestInvisible, HitTestInvisible };
 
 	enum class EMonaClipping { Inherit, ClipToBounds, OnDemand };
 
@@ -156,6 +190,30 @@ namespace Durin
 		std::weak_ptr<MWidget> Destination;
 	};
 
+	// A cached widget can be detached and mounted again before a modal closes.
+	class FMonaFocusReturn
+	{
+	public:
+		FMonaFocusReturn() = default;
+		MONACORE_API explicit FMonaFocusReturn(const std::shared_ptr<MWidget>& Target);
+		MONACORE_API auto Restore() -> bool;
+	private:
+		std::weak_ptr<MWidget> Widget;
+		uint64 Mount = 0;
+	};
+
+	struct FMonaInputId
+	{
+		uint32 User = 0, Device = 0, Pointer = 0;
+		auto operator<=>(const FMonaInputId&) const = default;
+	};
+
+	struct FMonaNavigationConfig
+	{
+		MONACORE_API auto Direction(EKey Key, EKeyModFlags Mods) const -> EMonaNavigation;
+		MONACORE_API auto Action(EKey Key, EKeyModFlags Mods) const -> EMonaAction;
+	};
+
 	struct FMonaInput
 	{
 		EMonaInput Type{};
@@ -173,6 +231,9 @@ namespace Durin
 		// Primary press and matching release only. Consumers may defer activation until release.
 		bool bDoubleClick = false;
 		bool bPointerOccluded = false; // Capture still receives coordinates, but this root cannot be hit.
+
+		FMonaInputId Id{};
+		EMonaNavigation Direction = EMonaNavigation::None;
 
 		auto GetLocalPosition() const -> std::optional<FVector2f>
 		{
@@ -222,6 +283,38 @@ namespace Durin
 		MONACORE_API auto GetAction() const -> EMonaAction;
 	};
 
+	// Native adapters only supply fields belonging to the originating device.
+	struct FMonaKeyEvent
+	{
+		EKey Key;
+		EKeyModFlags Mods{};
+		bool Repeat = false, Released = false;
+		auto Input() const -> FMonaInput { return {Released ? EMonaInput::KeyUp : EMonaInput::KeyDown, {}, Key, 0, Mods, Repeat}; }
+	};
+	struct FMonaTextEvent
+	{
+		uint32 Codepoint;
+		auto Input() const -> FMonaInput { return {.Type = EMonaInput::Character, .Codepoint = Codepoint}; }
+	};
+	struct FMonaPointerEvent
+	{
+		EMonaInput Type;
+		FVector2f Pixels{};
+		EKeyModFlags Mods{};
+		float Wheel = 0;
+		auto Input() const -> FMonaInput { return {Type, Pixels, EKey::None, Wheel, Mods}; }
+	};
+	struct FMonaNavigationEvent
+	{
+		EMonaNavigation Direction;
+		EMonaAction Action = EMonaAction::None;
+		auto Input() const -> FMonaInput
+		{
+			return {.Type = EMonaInput::Action, .Source = EMonaInputSource::Gamepad, .Action = Action, .Direction = Direction};
+		}
+	};
+	using FMonaInputPayload = std::variant<FMonaKeyEvent, FMonaTextEvent, FMonaPointerEvent, FMonaNavigationEvent>;
+
 	enum class EMonaDropResult { Accepted, Rejected, Cancelled };
 
 	// One operation per gesture. Keep model identifiers here, independent of recycled source widgets.
@@ -262,6 +355,8 @@ namespace Durin
 		EMonaNavigation Navigation = EMonaNavigation::None;
 		bool bDetectDrag = false; // Handled Down. Requests capture and one DragDetected event.
 		std::shared_ptr<FMonaDragDropOperation> DragDrop; // Handled DragDetected only.
+		std::shared_ptr<MWidget> FocusTarget;
+		std::shared_ptr<MWidget> CaptureTarget;
 	};
 
 	// Local to one arrangement. Validate widget identity before following a saved index.
@@ -339,7 +434,12 @@ namespace Durin
 		// Empty when detached or absent from the current arrangement.
 		MONACORE_API auto GetArrangedGeometry() const -> FMonaGeometry;
 		auto IsMounted() const -> bool { return Root != nullptr; }
-		auto IsCollapsed() const -> bool { return CollapsedAttribute.Get(); }
+		auto GetVisibility() const -> EMonaVisibility { return Visibility.Get(); }
+		auto IsCollapsed() const -> bool { return GetVisibility() == EMonaVisibility::Collapsed; }
+		auto IsVisible() const -> bool { return !IsCollapsed() && GetVisibility() != EMonaVisibility::Hidden; }
+		MONACORE_API auto SetVisibility(TAttribute<EMonaVisibility> Value) -> void;
+		MONACORE_API auto SetRenderTransform(FMonaTransform Transform, FVector2f Pivot = {.5f, .5f}) -> bool;
+		MONACORE_API auto SetLayoutScale(float Scale) -> bool;
 		MONACORE_API auto IsEffectivelyCollapsed() const -> bool;
 		MONACORE_API auto SetCollapsed(TAttribute<bool> Value) -> void;
 
@@ -409,6 +509,8 @@ namespace Durin
 		MONACORE_API auto RequestWidgetUpdate() -> void;
 		virtual auto OnWidgetUpdate() -> void {}
 		// Opt in for the lifetime of the widget. Tick may edit the tree before layout.
+		MONACORE_API auto RegisterActiveTimer(double Period, FMonaActiveTimerDelegate Callback) -> FMonaActiveTimerHandle;
+		MONACORE_API auto GetCurrentTime() const -> double;
 		virtual auto CanTick() const -> bool { return false; }
 		virtual auto Tick(const FMonaGeometry&, double /*CurrentTime*/, float /*DeltaSeconds*/) -> void {}
 		virtual auto HasDynamicChildren() const -> bool { return false; }
@@ -418,6 +520,7 @@ namespace Durin
 		// Each phase appends to its own list. Invalidate the parent when its decoration changes.
 		virtual auto OnPaint(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnPaintAfterChildren(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
+		virtual auto OnPreviewInput(const FMonaInput&) -> FMonaReply { return {}; }
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
 		virtual auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> { return {}; }
 		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}
@@ -429,31 +532,52 @@ namespace Durin
 		virtual auto OnPaintDragOver(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		MONACORE_API auto IsDragOverHandler() const -> bool;
 
+		MONACORE_API virtual auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&;
+
 		// Editable controls can update the same storage locally without replacing its source.
 		// Apply owns validation, equality and invalidation for both literals and samples.
 		template<typename T, typename F>
-		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply, bool AffectsVisibility = false,
+		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply,
 			std::source_location Site = std::source_location::current()) -> void
 		{
-			if (!CanChange()) return;
-			if (!Source.IsBound())
-			{
-				if (Attributes) BindAttribute(Member, AffectsVisibility, Site, {});
-				Apply(std::move(Source).Get());
-				return;
-			}
-			BindAttribute(Member, AffectsVisibility, Site, [Source = std::move(Source), Apply = std::move(Apply)]() mutable {
-				Apply(Source.Get());
-			});
+			AssignSource(Member, std::move(Source), [Apply = std::move(Apply)](T Next, const FMonaAttributeDefinition&) mutable {
+				Apply(std::move(Next));
+			}, {}, Site);
 		}
 
 	private:
+		template<typename T, typename F>
+		auto AssignSource(const void* Member, TAttribute<T> Source, F Apply, FMonaAttributeDefinition Definition,
+			std::source_location Site = std::source_location::current()) -> void
+		{
+			if (!CanChange()) return;
+			if (Definition.Name.empty())
+				if (const auto* Registered = GetAttributeDescriptor().Find(*this, Member)) Definition = *Registered;
+			if (!Source.IsBound())
+			{
+				if (Attributes) UnbindAttribute(Member);
+				Apply(std::move(Source).Get(), Definition);
+				return;
+			}
+			auto Revision = Source.GetRevision();
+			BindAttribute(Member, Definition, Site, std::move(Revision),
+				[this, Source = std::move(Source), Apply = std::move(Apply)](const FAttributeBinding& Entry) mutable {
+					const auto Mount = MountGeneration;
+					auto Next = Source.Get();
+					// Reading the model can synchronously rebind this member or retire the entire subtree.
+					if (Entry.Active && MountGeneration == Mount) Apply(std::move(Next), Entry.Definition);
+				});
+		}
+
 		friend class FMonaWidgetRoot;
 		friend struct FMonaEventRouter;
 		friend class FMonaInvalidationWidgetList;
 		friend class FMonaInvalidationRoot;
 		friend struct FMonaBuilder;
 		friend class MContainerWidget;
+		friend class FMonaMenuStack;
+		friend class FMonaUser;
+		friend class FMonaFocusReturn;
 		template<typename> friend class TMonaSlotPanel;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto RefreshStyle() -> void;
@@ -462,19 +586,25 @@ namespace Durin
 		FName Name;
 		std::shared_ptr<const FMonaToolTip> ToolTip;
 		std::weak_ptr<FMonaChildSlot> Incoming;
-		template<typename, EMonaInvalidateWidgetReason, bool> friend class TMonaAttribute;
+		template<typename, EMonaInvalidateWidgetReason, bool, typename> friend class TMonaAttribute;
 		struct FAttributeBinding
 		{
 			const void* Member;
-			bool AffectsVisibility;
-			std::function<void()> Evaluate;
+			FMonaAttributeDefinition Definition;
+			std::function<void(const FAttributeBinding&)> Evaluate;
+			std::shared_ptr<const uint64> Revision;
+			uint64 Consumed = 0;
+			bool Active = true;
 #if !DURIN_BUILD_SHIPPING
 			std::source_location Site;
 #endif
 		};
 		using FBindings = std::vector<std::shared_ptr<FAttributeBinding>>;
 		std::shared_ptr<FBindings> Attributes;
-		MONACORE_API auto BindAttribute(const void* Member, bool AffectsVisibility, std::source_location Site, std::function<void()> Evaluate) -> void;
+		using FEvaluate = std::function<void(const FAttributeBinding&)>;
+		MONACORE_API auto BindAttribute(const void* Member, FMonaAttributeDefinition Definition, std::source_location Site,
+			std::shared_ptr<const uint64> Revision, FEvaluate Evaluate) -> void;
+		auto UnbindAttribute(const void* Member) -> void { BindAttribute(Member, {}, {}, {}, {}); }
 		auto UpdateAttributes() -> void;
 		FMonaWidgetRoot* Root = nullptr;
 		uint64 MountGeneration = 0;
@@ -484,25 +614,44 @@ namespace Durin
 #endif
 		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};
-		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Visibility> CollapsedAttribute;
-		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Paint> EnabledAttribute{true};
+		TMonaAttribute<EMonaVisibility> Visibility;
+		FMonaTransform RenderTransform;
+		FVector2f RenderPivot{.5f, .5f};
+		float LayoutScale = 1;
+		TMonaAttribute<bool> EnabledAttribute{true};
 		bool bHovered = false;
 		bool bVolatilePaint = false;
 	};
 
-	template<typename T, EMonaInvalidateWidgetReason Reason, bool AffectsVisibility>
-	template<typename F>
-	auto TMonaAttribute<T, Reason, AffectsVisibility>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed, std::source_location Site) -> void
+	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
+	auto TMonaAttribute<T, Reason, Visibility, Compare>::Store(MWidget& Owner, T Next,
+		const FMonaAttributeDefinition& Definition) -> bool
 	{
-		Owner.AssignAttribute(this, std::move(Source), [this, &Owner, Changed = std::move(Changed)](T Next) mutable {
-			if (Value == Next) return;
-			Value = std::move(Next);
-			if constexpr (Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Reason);
-			Changed(Value);
-		}, AffectsVisibility, Site);
+		if (Compare{}(Value, Next)) return false;
+		Value = std::move(Next);
+		if (Definition.Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Definition.Reason);
+		if (Definition.OnChanged) Definition.OnChanged(Owner);
+		return true;
 	}
 
-	// Construction publishes the result only once all required content has been accepted.
+	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
+	auto TMonaAttribute<T, Reason, Visibility, Compare>::SetLocal(MWidget& Owner, T Next) -> bool
+	{
+		const auto* Entry = Owner.GetAttributeDescriptor().Find(Owner, this);
+		return Owner.CanChange() && Store(Owner, std::move(Next), Entry ? *Entry : FMonaAttributeDefinition{.Reason = Reason});
+	}
+
+	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
+	template<typename F>
+	auto TMonaAttribute<T, Reason, Visibility, Compare>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed,
+		std::source_location Site) -> void
+	{
+		Owner.AssignSource(this, std::move(Source),
+			[this, &Owner, Changed = std::move(Changed)](T Next, const FMonaAttributeDefinition& Definition) mutable {
+				if (Store(Owner, std::move(Next), Definition)) Changed(Value);
+			}, {.Reason = Reason, .AffectsVisibility = Visibility}, Site);
+	}
+
 	struct FMonaBuilder
 	{
 		template<typename T, typename... Required>
@@ -653,7 +802,7 @@ namespace Durin
 			Placement Value{};
 			FMonaSlot Layout{};
 		};
-		using FGetSlot = std::function<FSlotSettings()>;
+		using FGetSlot = std::optional<TAttribute<FSlotSettings>>;
 		struct FSlotArguments
 		{
 			std::shared_ptr<MWidget> Content;
@@ -716,10 +865,17 @@ namespace Durin
 			explicit FSlot(FSlotArguments Args)
 				: FMonaChildSlot(std::move(Args.Content), Args.Layout), Value(std::move(Args.Value))
 			{
-				if (Args.Binding) Binding = std::make_shared<FGetSlot>(std::move(Args.Binding));
+				if (Args.Binding && Args.Binding->IsBound())
+					Binding = std::make_unique<TAttribute<FSlotSettings>>(std::move(*Args.Binding));
+				else if (Args.Binding)
+				{
+					auto Initial = std::move(*Args.Binding).Get();
+					Value = std::move(Initial.Value);
+					Layout = Initial.Layout;
+				}
 			}
 			Placement Value;
-			std::shared_ptr<FGetSlot> Binding;
+			std::unique_ptr<TAttribute<FSlotSettings>> Binding;
 
 			auto IsValid() const -> bool override
 			{
@@ -776,17 +932,12 @@ namespace Durin
 		auto BindSlot(const std::shared_ptr<FMonaChildSlot>& BaseSlot) -> void final
 		{
 			auto Slot = std::static_pointer_cast<FSlot>(BaseSlot);
-			if (!Slot->Binding) return BindAttribute(Slot.get(), false, {}, {});
-			BindAttribute(Slot.get(), false, std::source_location::current(), [this, Weak = std::weak_ptr(Slot)] {
-				auto Live = Weak.lock();
-				if (!Live) return;
-				// The getter may remove this slot, rebind it or replace the entire surface.
-				const auto Source = Live->Binding;
-				const auto Mount = MountGeneration;
-				auto Sample = (*Source)();
-				if (Mount != MountGeneration || Source != Live->Binding || Live->Owner.lock().get() != this) return;
-				SlotChanged(Live->Apply(std::move(Sample)));
-			});
+			if (!Slot->Binding) return UnbindAttribute(Slot.get());
+			AssignSource(Slot.get(), std::move(*Slot->Binding),
+				[this, Weak = std::weak_ptr(Slot)](FSlotSettings Sample, const FMonaAttributeDefinition&) {
+					if (auto Live = Weak.lock()) SlotChanged(Live->Apply(std::move(Sample)));
+				}, {.Name = "Slot", .Order = std::numeric_limits<size_t>::max()});
+			Slot->Binding.reset();
 		}
 	};
 

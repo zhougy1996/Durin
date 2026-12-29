@@ -5,7 +5,14 @@ namespace Durin
 {
 	auto FMonaInput::GetNavigation() const -> EMonaNavigation
 	{
-		if (Type != EMonaInput::KeyDown || Has(EKeyModFlags::Control | EKeyModFlags::Alt | EKeyModFlags::Super))
+		if (Type == EMonaInput::Action) return Direction;
+		return Type == EMonaInput::KeyDown ? FMonaNavigationConfig{}.Direction(Key, Mods) : EMonaNavigation::None;
+	}
+
+	auto FMonaNavigationConfig::Direction(EKey Key, EKeyModFlags Mods) const -> EMonaNavigation
+	{
+		auto Has = [Mods](EKeyModFlags Mask) { return (Mods & Mask) != EKeyModFlags::None; };
+		if (Has(EKeyModFlags::Control | EKeyModFlags::Alt | EKeyModFlags::Super))
 			return EMonaNavigation::None;
 		if (Key == EKey::Tab) return Has(EKeyModFlags::Shift) ? EMonaNavigation::Previous : EMonaNavigation::Next;
 		if (Has(EKeyModFlags::Shift)) return EMonaNavigation::None;
@@ -22,7 +29,12 @@ namespace Durin
 	auto FMonaInput::GetAction() const -> EMonaAction
 	{
 		if (Type == EMonaInput::Action) return Action;
-		if (Type != EMonaInput::KeyDown || Mods != EKeyModFlags::None) return EMonaAction::None;
+		return Type == EMonaInput::KeyDown ? FMonaNavigationConfig{}.Action(Key, Mods) : EMonaAction::None;
+	}
+
+	auto FMonaNavigationConfig::Action(EKey Key, EKeyModFlags Mods) const -> EMonaAction
+	{
+		if (Mods != EKeyModFlags::None) return EMonaAction::None;
 		if (Key == EKey::Enter || Key == EKey::Space) return EMonaAction::Accept;
 		if (Key == EKey::Escape) return EMonaAction::Back;
 		return EMonaAction::None;
@@ -32,7 +44,7 @@ namespace Durin
 	{
 		// Forward is preorder. Backward visits a subtree's last descendant first.
 		auto Find = [Reverse](auto& Self, MWidget& Node) -> MWidget* {
-			if (!Node.IsEnabled() || Node.IsCollapsed()) return nullptr;
+			if (!Node.IsEnabled() || !Node.IsVisible() || !Node.RenderTransform.Inverse()) return nullptr;
 			if (!Reverse && Node.SupportsKeyboardFocus()) return &Node;
 			const auto& Children = Node.GetChildren();
 			for (size_t I = 0; I < Children.size(); ++I)
@@ -125,13 +137,13 @@ namespace Durin
 			// A one-row viewport can recycle the source itself. The owner must
 			// survive layout, and no other transfer may intervene.
 			Requester = Path[I].Widget;
-			const auto Before = FocusVersion;
+			const auto Before = User().FocusVersion;
 			RefreshLayout();
 			const bool Live = !Requester.expired();
 			Requester.reset();
-			const bool LostSource = FocusVersion == Before + 1 && !GetFocus()
-				&& FocusCause == EMonaFocusCause::Cancel;
-			if (!Live || GetCapture() || (FocusVersion != Before && !LostSource)) return true;
+			const bool LostSource = User().FocusVersion == Before + 1 && !GetFocus()
+				&& User().FocusCause == EMonaFocusCause::Cancel;
+			if (!Live || GetCapture() || (User().FocusVersion != Before && !LostSource)) return true;
 			if (auto Row = Request.Resolve(LostSource)) Found = FindSequential({}, *Row, Reverse, false);
 			return true;
 		}
@@ -141,9 +153,9 @@ namespace Durin
 	auto FMonaWidgetRoot::Navigate(EMonaNavigation Direction, EMonaInputSource Source) -> bool
 	{
 		if (Direction == EMonaNavigation::None || bDispatch || bTraversing || bFlushing || IsDragDropping() || GetCapture()) return false;
-		const auto Version = FocusVersion;
+		const auto Version = User().FocusVersion;
 		RefreshLayout();
-		if (!Content || GetCapture() || (Version != FocusVersion && GetFocus())) return false;
+		if (!Content || GetCapture() || (Version != User().FocusVersion && GetFocus())) return false;
 		auto Path = FocusPath();
 		const bool Sequential = Direction == EMonaNavigation::Next || Direction == EMonaNavigation::Previous;
 		if (Path.empty() && (!Sequential || GetFocus())) return false;

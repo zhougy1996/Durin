@@ -11,9 +11,9 @@ namespace Durin
 	{
 	public:
 		using FSnapshot = std::shared_ptr<const FMonaWindowElementList>;
-		MONA_API auto Update(const FMonaWidgetRoot& Owner, double Now) -> FSnapshot;
+		MONA_API auto Update(FMonaWidgetRoot& Owner, double Now) -> FSnapshot;
 		auto GetPopupLayer() const -> const FMonaPopupLayer& { return PopupLayer; }
-		auto Close() -> void { Target.reset(); Active.reset(); PopupLayer = {}; }
+		auto Close() -> void { Delay.Cancel(); Target.reset(); Active.reset(); PopupLayer = {}; }
 
 	private:
 		struct FPresentation
@@ -28,6 +28,7 @@ namespace Durin
 		FMonaPopupLayer PopupLayer;
 		std::weak_ptr<MWidget> Target;
 		uint64 Generation = 0;
+		FMonaActiveTimerHandle Delay;
 		double OpenAt = 0;
 		FVector2f Anchor{};
 		std::unique_ptr<FPresentation> Active;

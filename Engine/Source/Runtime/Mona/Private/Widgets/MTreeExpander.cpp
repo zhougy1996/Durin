@@ -71,7 +71,7 @@ namespace Durin
 
 	auto MTreeExpander::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (Event.Type != EMonaInput::Down || !bBranch || !ArrowBounds(Event.Geometry.Bounds).Contains(Event.Position))
+		if (Event.Type != EMonaInput::Down || !bBranch || !ArrowBounds(Event.Geometry.Bounds).Contains(Event.Geometry.Inverse.Point(Event.Position)))
 			return {};
 		auto Bound = Row.lock();
 		const auto Id = Bound ? Bound->GetItemId() : std::nullopt;

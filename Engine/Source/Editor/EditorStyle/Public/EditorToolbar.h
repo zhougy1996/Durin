@@ -58,7 +58,7 @@ namespace Durin
 			MONA_ATTRIBUTE(bool, IsEnabled, true)
 			MONA_ATTRIBUTE(bool, IsVisible, true)
 			MONA_ARGUMENT(FMonaLabelStyle FMonaStyles::*, LabelStyle)
-			MONA_ARGUMENT(float, Gap, 4)
+			MONA_ATTRIBUTE(float, Gap, 4.f)
 		};
 
 		struct FRequired
@@ -80,6 +80,19 @@ namespace Durin
 			Initialize(Args._LabelStyle, Args._Gap);
 			Bind(Args);
 			return true;
+		}
+
+		auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
+		{
+			using F = FMonaAttributeDescriptor;
+			static const F Descriptor(MIconButton::GetAttributeDescriptor(), {
+				F::Member<&MEditorTool::State>({.Name = "State", .AffectsVisibility = true}),
+				F::Member<&MEditorTool::Compact>({"Compact", "State"}),
+				F::Member<&MEditorTool::Label>({"Label", "Compact"}),
+				F::Member<&MEditorTool::Chord>({"Chord", "Label"}),
+				F::Member<&MEditorTool::Shortcut>({"Shortcut", "Label"})
+			});
+			return Descriptor;
 		}
 
 		auto Bind(const FArguments& Args) -> void
@@ -129,9 +142,9 @@ namespace Durin
 		FMonaMenuEntry Entry;
 		EEditorIcon Icon, CheckedIcon;
 		std::string Hint, CheckedHint;
-		TMonaAttribute<FMonaUIActionState, EMonaInvalidateWidgetReason::None, true> State;
-		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> Compact;
-		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Label, Shortcut;
-		TMonaAttribute<FMonaInputChord, EMonaInvalidateWidgetReason::None> Chord;
+		TMonaAttribute<FMonaUIActionState> State;
+		TMonaAttribute<bool> Compact;
+		TMonaAttribute<std::string> Label, Shortcut;
+		TMonaAttribute<FMonaInputChord> Chord;
 	};
 }

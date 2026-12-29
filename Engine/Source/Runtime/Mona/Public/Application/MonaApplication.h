@@ -8,6 +8,8 @@
 #include "Application/GenericApplication.h"
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Application/MonaGameEventHandler.h"
+#include "Application/MonaApplicationBase.h"
+#include "Application/MonaMenuStack.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MToolTip.h"
 
@@ -43,7 +45,7 @@ namespace Durin::Mona
 	};
 
 	// Owns the Mona window set and coordinates platform events, UI, and rendering.
-	class FMonaApplication : public FGenericApplication, public FGenericApplicationMessageHandler
+	class FMonaApplication : public FMonaApplicationBase, public FGenericApplication, public FGenericApplicationMessageHandler
 	{
 	public:
 		MONA_API ~FMonaApplication() override;
@@ -69,7 +71,9 @@ namespace Durin::Mona
 
 		// Reports admission. Ordinary dialogs wait for closure, slow task windows return immediately.
 		MONA_API auto CanAddModalWindow() const -> bool;
+		auto GetMenuStack() -> FMonaMenuStack& override { return MenuStack; }
 		MONA_API auto AddModalWindow(std::shared_ptr<MWindow> Window, FMonaModalWindowArgs Args = {}) -> bool;
+		MONA_API auto IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool;
 		auto GetActiveModalWindow() const -> std::shared_ptr<MWindow> { return Modals.empty() ? nullptr : Modals.back().Window; }
 		// One non-waiting platform poll and retained presentation at an explicit blocking-work boundary.
 		MONA_API auto TickModalWindow(std::shared_ptr<MWindow> Window) -> void;
@@ -92,6 +96,7 @@ namespace Durin::Mona
 		MONA_API auto CaptureGameInput(const std::shared_ptr<FGenericWindow>& Window) -> bool;
 		MONA_API auto ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void;
 		MONA_API auto PrepareSurfaces() -> void;
+		MONA_API auto GetWakeSchedule(double Now) const -> FMonaWakeSchedule;
 		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool;
 		MONA_API auto SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool;
 		MONA_API auto SubmitSurfaces() -> void;
@@ -140,7 +145,6 @@ namespace Durin::Mona
 		auto GetFocusVersion() const -> uint64 { return User.FocusVersion; }
 		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit;
-		auto IsDragDropping() const -> bool { return User.Drag.IsActive(); }
 		MONA_API auto CancelDragDrop() -> void;
 		MONA_API auto GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>;
@@ -185,22 +189,22 @@ namespace Durin::Mona
 		// Strong ownership keeps all registered top-level and child windows alive.
 		std::vector<std::shared_ptr<MWindow>> Windows;
 
+		FMonaMenuStack MenuStack;
 		struct FModalWindow
 		{
 			std::shared_ptr<MWindow> Window;
 			std::weak_ptr<FGenericWindow> Previous;
-			std::weak_ptr<MWidget> Restore;
+			FMonaFocusReturn ReturnFocus;
 			bool bSlowTaskWindow;
 		};
 		std::vector<FModalWindow> Modals;
 		auto RetireModalWindows() -> void;
 		auto PresentModalWindow(const std::shared_ptr<MWindow>& Window) -> void;
 		mutable bool bModalEntryBlocked = false;
-		auto IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool;
 		auto RunModalLoop(const std::shared_ptr<MWindow>& Window, const std::function<void()>& OnTick) -> void;
 
 		// One desktop user, one primary pointer. Focus and drag paths can belong to different roots.
-		struct FMonaUser
+		struct FDesktopUser
 		{
 			std::weak_ptr<FGenericWindow> Focus;
 			std::weak_ptr<FGenericWindow> LastFocus;
@@ -210,7 +214,6 @@ namespace Durin::Mona
 			FMonaToolTipPresenter ToolTips;
 			std::weak_ptr<FPopupWindow> ActiveToolTipWindow;
 			auto CloseToolTip() -> void;
-			FMonaDragDropSession Drag;
 			uint64 FocusVersion = 0;
 			bool bGameCapture = false;
 
@@ -222,7 +225,7 @@ namespace Durin::Mona
 		std::set<std::weak_ptr<FGenericWindow>, std::owner_less<>> RetiredWindows;
 		auto FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>;
 		auto RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void;
-		auto RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source, FVector2d Client, FMonaInput Event) -> bool;
+		auto RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source, FVector2d Client, FMonaPointerEvent Pointer) -> bool;
 		auto NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void;
 
 		// Destruction is deferred until event dispatch and drawing are complete.
@@ -248,7 +251,7 @@ namespace Durin::Mona
 			std::weak_ptr<const FMonaUICommandList> Commands;
 			bool bEmbedded = false;
 			// A press stays with its original recipient through release, even across a pause.
-			enum class EOwner : uint8 { Game, Consumed };
+			enum class EOwner : uint8 { Game, Editor, Consumed };
 			std::unordered_map<EKey, EOwner> Keys;
 			std::unordered_map<EMouseButton, EOwner> Buttons;
 

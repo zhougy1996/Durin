@@ -7,6 +7,9 @@ struct Quad
     float2 halfExtent : TEXCOORD2;
     float2 shape : TEXCOORD3;
     float4 outline : COLOR1;
+    float4 sides : TEXCOORD4;
+    float4 fractionsAC : TEXCOORD5;
+    float4 fractionsBD : TEXCOORD6;
 };
 
 struct Pixel
@@ -24,15 +27,17 @@ struct Pixel
 Pixel VertexMain(Quad input, uint index : SV_VertexID)
 {
     // Select shared endpoints exactly, including adjacent nine-slice edges.
-    bool right = index == 1 || index == 2 || index == 4;
-    bool bottom = index == 2 || index >= 4;
+    bool side = index == 1 || index == 5;
+    bool second = index == 2 || index >= 4;
+    float4 corners = side ? input.sides : input.bounds;
+    float4 fractions = side ? input.fractionsBD : input.fractionsAC;
+    float2 f = second ? fractions.zw : fractions.xy;
     Pixel result;
-    result.position = float4(right ? input.bounds.z : input.bounds.x,
-                             bottom ? input.bounds.w : input.bounds.y, 0, 1);
-    result.uv = float2(right ? input.uv.z : input.uv.x, bottom ? input.uv.w : input.uv.y);
+    result.position = float4(second ? corners.zw : corners.xy, 0, 1);
+    result.uv = input.uv.xy * (1 - f) + input.uv.zw * f;
     result.color = input.color;
     result.source = input.source;
-    result.local = float2(right ? 1 : -1, bottom ? 1 : -1) * input.halfExtent;
+    result.local = (2 * f - 1) * input.halfExtent;
     result.box = float4(input.halfExtent, input.shape);
     result.outline = input.outline;
     return result;

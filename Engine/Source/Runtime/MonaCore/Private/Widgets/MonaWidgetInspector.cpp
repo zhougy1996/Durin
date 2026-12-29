@@ -13,10 +13,10 @@ namespace Durin
 #if !DURIN_BUILD_SHIPPING
 	namespace
 	{
-		auto Location(std::source_location Site) -> std::string
+		auto Location(std::source_location Site, std::string_view Name = {}) -> std::string
 		{
 			if (!Site.line()) return {};
-			return std::format("{}:{} ({})", Site.file_name(), Site.line(), Site.function_name());
+			return std::format("{}{}{}:{} ({})", Name, Name.empty() ? "" : " @ ", Site.file_name(), Site.line(), Site.function_name());
 		}
 	}
 
@@ -30,7 +30,7 @@ namespace Durin
 		if (!Events) return;
 		if (Events->size() == 512) Events->pop_front();
 		Events->push_back({Event, Widget ? Describe(*Widget) : FMonaWidgetIdentity{}, Reason,
-			Evaluating.Owner, Evaluating.Mount, Location(Evaluating.Site)});
+			Evaluating.Owner, Evaluating.Mount, Location(Evaluating.Site, Evaluating.Name)});
 	}
 
 	auto FMonaWidgetRoot::EnableTracing(bool Enabled) -> void
@@ -55,7 +55,7 @@ namespace Durin
 			auto& Entry = Result.emplace_back(FMonaInvalidationRoot::Describe(*Node), Node->GetArrangedGeometry(),
 				Node == GetFocus(), Node == GetCapture());
 			if (Node->Attributes)
-				for (const auto& Binding : *Node->Attributes) Entry.Bindings.push_back(Location(Binding->Site));
+				for (const auto& Binding : *Node->Attributes) Entry.Bindings.push_back(Location(Binding->Site, Binding->Definition.Name));
 		}
 		return Result;
 	}

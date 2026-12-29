@@ -81,6 +81,7 @@ namespace Durin
 		}
 
 	protected:
+		MONA_API auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override;
 		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{

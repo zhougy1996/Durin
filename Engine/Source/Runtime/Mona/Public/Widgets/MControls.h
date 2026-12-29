@@ -21,9 +21,10 @@ namespace Durin
 			-> std::shared_ptr<const FMonaTextLayout>;
 		explicit MTextBlock(TAttribute<std::string> Value) { MTextBlock::SetText(std::move(Value)); }
 		MONA_API virtual auto SetText(TAttribute<std::string> Value) -> void;
-		auto GetText() const -> const std::string& { return Text; }
+		auto GetText() const -> const std::string& { return Text.Get(); }
 
 	protected:
+		MONA_API auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto ApplyLabel(const FMonaLabelStyle& Value) -> void;
@@ -37,7 +38,7 @@ namespace Durin
 	private:
 		// Only labels that shorten text need cluster boundaries alongside the layout.
 		virtual auto ClusterStops() const -> std::vector<Mona::FCaretStop>* { return nullptr; }
-		std::string Text;
+		TMonaAttribute<std::string> Text;
 		FMonaLabelStyle Style;
 		mutable std::shared_ptr<const FMonaTextLayout> Layout;
 	};
@@ -195,7 +196,8 @@ namespace Durin
 		}
 
 		std::optional<FVector2f> Position;
-		std::weak_ptr<MWidget> Panel, Restore, PendingFocus;
+		std::weak_ptr<MWidget> Panel, PendingFocus;
+		FMonaFocusReturn ReturnTarget;
 	};
 
 	class MPressable : public MBorder
@@ -433,7 +435,8 @@ namespace Durin
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
-		MONA_API auto UpdateVolatilePaint(double TimeSeconds) -> bool override;
+		auto RestartBlink() -> void;
+		FMonaActiveTimerHandle Blink;
 		struct FDraft;
 		std::shared_ptr<FDraft> Draft;
 		bool bKeepDraftOnFocusLoss = false;

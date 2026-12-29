@@ -1157,11 +1157,22 @@ namespace Durin::LevelEditor
 #if !DURIN_BUILD_SHIPPING
 			Root.EnableTracing(true);
 #endif
+			auto EyeAt = [&](FVector2f Label) -> std::string_view {
+				for (float X = 1; X < Label.x; X += 2)
+				{
+					auto Image = std::dynamic_pointer_cast<MImage>(Root.Pick({X, Label.y + 6}));
+					if (!Image) continue;
+					const auto Name = Image->GetAccessibleText();
+					if (Name == "Hidden" || Name == "Visible") return Name;
+				}
+				return {};
+			};
 			First->SetActorHiddenInGame(true);
 			Tick();
 			auto HiddenLabel = FindLabel("Alpha changed");
 			ASSERT_TRUE(HiddenLabel);
 			EXPECT_FALSE(Root.Pick(*HiddenLabel)->IsEnabled());
+			EXPECT_EQ(EyeAt(*HiddenLabel), "Hidden");
 #if !DURIN_BUILD_SHIPPING
 			const auto Path = Root.Inspect(*HiddenLabel);
 			ASSERT_FALSE(Path.empty());
@@ -1180,6 +1191,7 @@ namespace Durin::LevelEditor
 			auto VisibleLabel = FindLabel("Alpha changed");
 			ASSERT_TRUE(VisibleLabel);
 			EXPECT_TRUE(Root.Pick(*VisibleLabel)->IsEnabled());
+			EXPECT_EQ(EyeAt(*VisibleLabel), "Visible");
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, *VisibleLabel}));
 			ASSERT_TRUE(Root.SetContent(nullptr));
 			Panel->Close();

@@ -422,6 +422,9 @@ unfocused frames to 10 Hz and minimized service frames to 5 Hz. Game running
 frames retain their presentation policy; Game startup uses 30 Hz and minimized
 frames use 20 Hz. The platform-event phase polls or waits for native input,
 then the frame rechecks the monotonic deadline so input wakeups respect pacing.
+[Mona deadlines](MonaWidgets.md#active-timers-and-wake-scheduling) can shorten
+an existing platform wait. Servicing a due timer on an event-only iteration
+does not admit an engine frame or change the configured frame limit.
 Modal continuations do not
 wait or advance operations/simulation. Automated tick counts count real running
 ticks, excluding event-only pacing iterations and canceled startup.

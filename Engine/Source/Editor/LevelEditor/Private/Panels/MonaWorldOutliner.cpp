@@ -75,23 +75,30 @@ namespace Durin::LevelEditor
 				SetHighlightText(IsLevel ? std::string_view{} : std::string_view(Model.GetFilter()));
 				Eye->Item = Actor ? std::optional{Id} : std::nullopt;
 				Eye->SetCollapsed(!Actor);
-				if (!Actor)
-				{
-					SetLabelEnabled(true);
-					Visibility->SetBrush({});
-					return;
-				}
-				auto Visible = TAttribute<bool>::CreateLambda([Weak = TWeakObjectPtr<AActor>(Actor)] {
+				using FVisibility = TAttribute<std::optional<bool>>;
+				auto Visible = Actor ? FVisibility::CreateLambda([Weak = TWeakObjectPtr<AActor>(Actor)] {
 					const auto* Live = Weak.Get();
 					return Live && !Live->IsHidden();
-				});
-				SetLabelEnabled(Visible);
-				Visibility->SetBrush(std::move(Visible).Transform([](bool Show) {
-					return EditorIcon(Show ? EEditorIcon::Visible : EEditorIcon::Hidden);
-				}));
+				}) : FVisibility{};
+				ActorVisible.Assign(*this, std::move(Visible));
 			}
 
 		private:
+			auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
+			{
+				using F = FMonaAttributeDescriptor;
+				static const F Descriptor(MTreeRow::GetAttributeDescriptor(), {
+					F::Member<&MOutlinerRow::ActorVisible>({.Name = "ActorVisible", .OnChanged = [](MWidget& Owner) {
+						auto& Row = static_cast<MOutlinerRow&>(Owner);
+						const auto Show = Row.ActorVisible.Get();
+						Row.SetLabelEnabled(Show.value_or(true));
+						Row.Visibility->SetBrush(Show ? EditorIcon(*Show ? EEditorIcon::Visible : EEditorIcon::Hidden) : FMonaBrush{});
+					}})
+				});
+				return Descriptor;
+			}
+
+			TMonaAttribute<std::optional<bool>> ActorVisible;
 			std::shared_ptr<MVisibilityCell> Eye = std::make_shared<MVisibilityCell>();
 			std::shared_ptr<MImage> Visibility = std::make_shared<MImage>();
 		};

@@ -31,7 +31,8 @@ namespace Durin
 		return View;
 	}
 
-	auto MWidget::BindAttribute(const void* Member, bool AffectsVisibility, std::source_location Site, std::function<void()> Evaluate) -> void
+	auto MWidget::BindAttribute(const void* Member, FMonaAttributeDefinition Definition, std::source_location Site,
+		std::shared_ptr<const uint64> Revision, FEvaluate Evaluate) -> void
 	{
 		if (!Attributes)
 		{
@@ -53,24 +54,26 @@ namespace Durin
 		}
 		auto& Bindings = *Attributes;
 		const auto It = std::ranges::find(Bindings, Member, &FAttributeBinding::Member);
+		if (It != Bindings.end())
+		{
+			(*It)->Active = false;
+			Bindings.erase(It);
+		}
 		if (Evaluate)
 		{
-			auto Binding = std::make_shared<FAttributeBinding>(Member, AffectsVisibility, std::move(Evaluate));
+			auto Binding = std::make_shared<FAttributeBinding>(Member, Definition, std::move(Evaluate), std::move(Revision));
 #if !DURIN_BUILD_SHIPPING
 			Binding->Site = Site;
 #endif
-			if (It != Bindings.end()) *It = std::move(Binding);
-			else if (AffectsVisibility) Bindings.insert(Bindings.begin(), std::move(Binding));
-			else Bindings.push_back(std::move(Binding));
+			auto Key = [](const auto& Entry) {
+				return std::pair{!Entry->Definition.AffectsVisibility, Entry->Definition.Order};
+			};
+			Bindings.insert(std::ranges::upper_bound(Bindings, Key(Binding), {}, Key), Binding);
 		}
-		else if (It != Bindings.end())
+		else if (Bindings.empty())
 		{
-			Bindings.erase(It);
-			if (Bindings.empty())
-			{
-				if (Root) std::erase_if(Root->Driver.EditAttributeWidgets(), [this](const auto& Entry) { return Entry.Pin().get() == this; });
-				Attributes.reset();
-			}
+			if (Root) std::erase_if(Root->Driver.EditAttributeWidgets(), [this](const auto& Entry) { return Entry.Pin().get() == this; });
+			Attributes.reset();
 		}
 	}
 
@@ -82,13 +85,19 @@ namespace Durin
 		for (const auto& Entry : *Snapshot)
 		{
 			if (MountGeneration != Generation || !Attributes) return;
-			if (IsCollapsed() && !Entry->AffectsVisibility) return;
-			if (Snapshot != Attributes && !std::ranges::contains(*Attributes, Entry)) continue;
+			if (!Entry->Active) continue;
+			if (IsCollapsed() && !Entry->Definition.AffectsVisibility) return;
+			if (Entry->Revision)
+			{
+				if (*Entry->Revision == Entry->Consumed) continue;
+				// A notification raised inside the getter belongs to the next update.
+				Entry->Consumed = *Entry->Revision;
+			}
 #if !DURIN_BUILD_SHIPPING
 			const TGuardValue Active(Root->Invalidation.Evaluating,
-				FMonaInvalidationRoot::FBindingSource{LifetimeId, Generation, Entry->Site});
+				FMonaInvalidationRoot::FBindingSource{LifetimeId, Generation, Entry->Site, Entry->Definition.Name});
 #endif
-			Entry->Evaluate();
+			Entry->Evaluate(*Entry);
 		}
 	}
 
@@ -98,6 +107,7 @@ namespace Durin
 		if (Root)
 		{
 			auto Matches = [this](const auto& Entry) { return Entry.Pin().get() == this; };
+			Root->RetireTimers(*this);
 			if (HasDynamicChildren()) std::erase_if(Root->Arrangement.DynamicParents, Matches);
 			if (CanTick()) std::erase_if(Root->Driver.TickableWidgets, Matches);
 			if (Attributes) std::erase_if(Root->Driver.EditAttributeWidgets(), Matches);
@@ -108,7 +118,11 @@ namespace Durin
 		{
 			if (HasDynamicChildren()) Owner->Arrangement.DynamicParents.emplace_back(*this);
 			if (CanTick()) Owner->Driver.TickableWidgets.emplace_back(*this);
-			if (Attributes) Owner->Driver.EditAttributeWidgets().emplace_back(*this);
+			if (Attributes)
+			{
+				for (const auto& Entry : *Attributes) Entry->Consumed = 0;
+				Owner->Driver.EditAttributeWidgets().emplace_back(*this);
+			}
 		}
 		const auto* Previous = GetStyleSet();
 		ArrangementIndex = {};
@@ -142,6 +156,29 @@ namespace Durin
 		for (const auto& Child : GetChildren()) Child->RefreshStyle();
 	}
 
+	auto MWidget::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
+	{
+		using F = FMonaAttributeDescriptor;
+		static const F Descriptor{
+			F::Member<&MWidget::Visibility>({.Name = "Visibility", .Reason = EMonaInvalidateWidgetReason::Visibility,
+				.OnChanged = [](MWidget& Widget) {
+					if (!Widget.Root) return;
+					auto* Root = Widget.Root;
+					if (!Widget.IsVisible()) Root->LoseOwnership(&Widget);
+					else Root->ReleaseInvisibleCaptures(Widget);
+					Root->FlushEdits();
+				}}),
+			F::Member<&MWidget::EnabledAttribute>({.Name = "Enabled", .Prerequisite = "Visibility", .Reason = EMonaInvalidateWidgetReason::Paint,
+				.OnChanged = [](MWidget& Widget) {
+					if (!Widget.Root) return;
+					Widget.Root->bRefreshHover = true;
+					if (!Widget.IsEnabled()) Widget.Root->LoseOwnership(&Widget);
+					Widget.Root->FlushEdits();
+				}})
+		};
+		return Descriptor;
+	}
+
 	auto MWidget::SetEnabled(TAttribute<bool> Value) -> void
 	{
 		if (Root && (Root->bDispatch || Root->bTraversing))
@@ -151,12 +188,7 @@ namespace Durin
 			});
 			return;
 		}
-		EnabledAttribute.Assign(*this, std::move(Value), [this](bool Current) {
-			if (!Root) return;
-			Root->bRefreshHover = true;
-			if (!Current) Root->LoseOwnership(this);
-			Root->FlushEdits();
-		});
+		EnabledAttribute.Assign(*this, std::move(Value));
 	}
 
 	auto MWidget::IsEffectivelyEnabled() const -> bool
@@ -182,7 +214,7 @@ namespace Durin
 		return false;
 	}
 
-	auto MWidget::HasFocusWithin() const -> bool { return Root && Root->Focus.Contains(this); }
+	auto MWidget::HasFocusWithin() const -> bool { return Root && Root->User().Focus.Contains(this); }
 	auto MWidget::ShouldShowFocusWithin() const -> bool
 	{
 		return HasFocusWithin() && Root->GetFocusCause() != EMonaFocusCause::Pointer;
@@ -195,18 +227,39 @@ namespace Durin
 
 	auto MWidget::SetCollapsed(TAttribute<bool> Value) -> void
 	{
+		SetVisibility(std::move(Value).Transform([](bool Collapsed) {
+			return Collapsed ? EMonaVisibility::Collapsed : EMonaVisibility::Visible;
+		}));
+	}
+
+	auto MWidget::SetRenderTransform(FMonaTransform Transform, FVector2f Pivot) -> bool
+	{
+		if (!CanChange() || !Transform.IsFinite() || !std::isfinite(Pivot.x) || !std::isfinite(Pivot.y)) return false;
+		if (Transform == RenderTransform && Pivot == RenderPivot) return true;
+		RenderTransform = Transform;
+		RenderPivot = Pivot;
+		if (!Transform.Inverse() && Root) Root->LoseOwnership(this);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		return true;
+	}
+
+	auto MWidget::SetLayoutScale(float Scale) -> bool
+	{
+		if (!CanChange() || !std::isfinite(Scale) || Scale <= 0) return false;
+		if (std::exchange(LayoutScale, Scale) != Scale) Invalidate(EMonaInvalidateWidgetReason::Layout);
+		return true;
+	}
+
+	auto MWidget::SetVisibility(TAttribute<EMonaVisibility> Value) -> void
+	{
 		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
 			Root->Pending.emplace_back([Self = shared_from_this(), Value = std::move(Value)]() mutable {
-				Self->SetCollapsed(std::move(Value));
+				Self->SetVisibility(std::move(Value));
 			});
 			return;
 		}
-		CollapsedAttribute.Assign(*this, std::move(Value), [this](bool Current) {
-			if (!Root) return;
-			if (Current) Root->LoseOwnership(this);
-			Root->FlushEdits();
-		});
+		Visibility.Assign(*this, std::move(Value));
 	}
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
@@ -258,7 +311,7 @@ namespace Durin
 			return;
 		}
 		for (const auto& Child : GetChildren()) Child->Measure();
-		Desired = ComputeDesiredSize();
+		Desired = ComputeDesiredSize() * LayoutScale;
 	}
 
 	auto MBox::SetSize(FVector2f Value) -> void

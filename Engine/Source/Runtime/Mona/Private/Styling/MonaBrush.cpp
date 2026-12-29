@@ -95,6 +95,13 @@ namespace Durin
 			}
 	}
 
+	auto MImage::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
+	{
+		using F = FMonaAttributeDescriptor;
+		static const F Descriptor(MLeafWidget::GetAttributeDescriptor(), {F::Member<&MImage::Brush>({"Brush"})});
+		return Descriptor;
+	}
+
 	auto MImage::SetBrush(TAttribute<FMonaBrush> Value) -> void
 	{
 		AssignAttribute(&Brush, std::move(Value), [this](FMonaBrush Next) {

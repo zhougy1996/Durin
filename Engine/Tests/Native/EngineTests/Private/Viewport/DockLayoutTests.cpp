@@ -45,6 +45,26 @@ namespace Durin::Dock
 			EXPECT_EQ(Initial, Manager->PersistLayout());
 		}
 
+		TEST(DockLayout, LiveContentCannotBeClaimedByTwoStacks)
+		{
+			auto Manager = std::make_shared<FTabManager>(Profile, Env);
+			auto Shared = std::make_shared<MSizeBox>();
+			EXPECT_FALSE(Manager->Mount({.Resolve = [&](const FKey&) { return Shared; }}));
+			EXPECT_FALSE(Shared->GetParent());
+			auto Foreign = std::make_shared<MSizeBox>();
+			ASSERT_TRUE(Foreign->SetContent(Shared));
+			const FKey Document{"Test", "Doc", "1"};
+			ASSERT_TRUE(Manager->Mount({.Resolve = [&](const FKey& Key) {
+				return Key == Document ? Shared : std::make_shared<MSizeBox>();
+			}}));
+			const auto Initial = Manager->PersistLayout();
+			EXPECT_FALSE(Manager->OpenTab(Document));
+			EXPECT_EQ(Shared->GetParent(), Foreign);
+			EXPECT_EQ(Manager->PersistLayout(), Initial);
+			ASSERT_TRUE(Foreign->SetContent(nullptr));
+			EXPECT_TRUE(Manager->OpenTab(Document));
+		}
+
 		TEST(DockLayout, RejectedEditsPreserveLiveTabs)
 		{
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);

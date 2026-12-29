@@ -68,7 +68,7 @@ namespace Durin
 	{
 		const auto Id = GetItemId();
 		const auto& Geometry = Event.Pointer.Geometry;
-		if (!Id || !Geometry.Clip.Contains(Event.Pointer.Position)) return {};
+		if (!Id || !Geometry.Contains(Event.Pointer.Position)) return {};
 		const float Height = Geometry.GetLocalSize().y;
 		const float Y = Geometry.SurfaceToLocal(Event.Pointer.Position).y;
 		const float Boundary = std::clamp(Height * 0.25f, 3.f, 10.f);
@@ -108,7 +108,7 @@ namespace Durin
 	auto MTableRowBase::IsCaptureGeometryValid() const -> bool
 	{
 		auto List = GetOwnerList();
-		return List && List->RowInteractionRevision == PressRevision && GetArrangedClip().Contains(PressPosition);
+		return List && List->RowInteractionRevision == PressRevision && GetArrangedGeometry().Contains(PressPosition);
 	}
 
 	auto MTableRowBase::OnInput(const FMonaInput& Event) -> FMonaReply

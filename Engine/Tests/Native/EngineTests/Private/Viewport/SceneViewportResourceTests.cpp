@@ -1148,6 +1148,7 @@ namespace Durin
 		Input->OnMouseUp(Host, EMouseButton::Right, {});
 		EXPECT_TRUE(Gameplay->Released.empty());
 		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::W}));
+		EXPECT_EQ(Gameplay->Up, Gameplay->Down);
 		EXPECT_EQ(Gameplay->Text, (std::vector<uint32>{'w'}));
 		Input->OnKeyDown(Host, EKey::W, None, false);
 		Input->OnKeyUp(Host, EKey::W, None);
@@ -1401,6 +1402,9 @@ namespace Durin
 		} Restore;
 		struct FWindow final : FGenericWindow
 		{
+			bool Visible = false;
+			auto Show() -> void override { Visible = true; }
+			auto IsVisible() const -> bool override { return Visible; }
 			auto GetWindowSize() const -> FIntPoint override { return {640, 480}; }
 			auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
 		};
@@ -1423,7 +1427,7 @@ namespace Durin
 				*Draws += static_cast<int>(Packet.BatchData.Batches.size());
 			});
 		}));
-		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr));
 		App.PrepareSurfaces();
 		App.SubmitSurfaces();
 		App.PrepareSurfaces();

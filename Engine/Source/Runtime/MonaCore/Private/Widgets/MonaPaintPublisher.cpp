@@ -31,6 +31,20 @@ namespace Durin
 			Output->insert(Output->end(), Begin, Begin + CopyCount);
 			CopyCount = 0;
 		};
+		auto MapElements = [&](const FMonaGeometry& Geometry, FMonaRect LocalClip) {
+			for (auto& Element : Scratch)
+			{
+				Element.Transform = Geometry.RenderTransform;
+				Element.ClipZone = Geometry.ClipZone;
+				if (Element.Clip == LocalClip) Element.Clip = Geometry.PaintClip;
+				else
+				{
+					if (Element.Transform.X.y != 0 || Element.Transform.Y.x != 0)
+						Element.ClipZone = std::make_shared<FMonaClipZone>(Element.Clip, Geometry.Inverse, Geometry.ClipZone);
+					Element.Clip = Geometry.MakeChild(Element.Clip).Clip;
+				}
+			}
+		};
 		auto PaintPhase = [&](FMonaWidgetProxy& Entry, FMonaWindowElementList& Out, bool Repaint, bool After) {
 			auto& Index = After ? Entry.After : Entry.Before;
 			if (!Repaint)
@@ -49,13 +63,15 @@ namespace Durin
 			if (!Widget) return;
 			Scratch.clear();
 			const auto& Geometry = Entry.Geometry;
-			if (After) Widget->OnPaintAfterChildren(Scratch, Geometry.Bounds, Geometry.PaintClip);
+			const auto LocalClip = Geometry.Inverse.BoundsOf(Geometry.PaintClip);
+			if (After) Widget->OnPaintAfterChildren(Scratch, Geometry.Bounds, LocalClip);
 			else
 			{
 				++LastPaint.Painted;
-				Widget->OnPaint(Scratch, Geometry.Bounds, Geometry.PaintClip);
+				Widget->OnPaint(Scratch, Geometry.Bounds, LocalClip);
 			}
 			if (Scratch.empty()) return;
+			MapElements(Geometry, LocalClip);
 			FlushCopy();
 			const auto First = Out.size();
 			Out.insert(Out.end(), std::make_move_iterator(Scratch.begin()), std::make_move_iterator(Scratch.end()));
@@ -96,25 +112,24 @@ namespace Durin
 			auto Layer = std::make_shared<FMonaWindowElementList>();
 			PaintTree(PaintTree, Menu.Start, End, *Layer, true);
 			const auto Bounds = Menu.Content->GetArrangedClip();
-			for (auto& Element : *Layer)
-			{
-				Element.Bounds.Min -= Bounds.Min;
-				Element.Bounds.Max -= Bounds.Min;
-				Element.Clip.Min -= Bounds.Min;
-				Element.Clip.Max -= Bounds.Min;
-			}
+			for (auto& Element : *Layer) Element.TranslateOutput(Bounds.Min * -1.f);
 			Menu.Layer = {Bounds, std::move(Layer), Menu.Id};
 		}
 		const auto FeedbackStart = Output->size();
 		if (auto Handler = Root.DragHandler.lock())
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();
-			Handler->OnPaintDragOver(*Output, Geometry.Bounds, Geometry.Clip);
+			Scratch.clear();
+			const auto Clip = Geometry.Inverse.BoundsOf(Geometry.Clip);
+			Handler->OnPaintDragOver(Scratch, Geometry.Bounds, Clip);
+			MapElements(Geometry, Geometry.Inverse.BoundsOf(Geometry.PaintClip));
+			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
 		}
-		if (Root.IsDragDropping() && Root.PointerPixels)
+		if (Root.IsDragDropping() && Root.Pointers[Root.Session.Event.Pointer.Id].PointerPixels)
 			Root.Session.Event.Operation->OnPaint(*Output, Root.Session.Event.Pointer.Position, Root.Surface.Clip);
 		if (Retain && Output->size() != FeedbackStart)
 			Next.Lists.push_back({{Next.Lists.size(), Revision}, FeedbackStart, Output->size() - FeedbackStart});
+		HasViewport = std::ranges::any_of(*Output, [](const auto& Item) { return Item.Image.has_value(); });
 		Next.Snapshot = std::move(Output);
 		CachedElements = std::move(Next);
 		Root.bTraversing = false;
