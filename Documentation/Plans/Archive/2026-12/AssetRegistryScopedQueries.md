@@ -4,7 +4,7 @@ Summary: Remove redundant publication state before indexing referencers, narrowi
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -13,7 +13,7 @@ Stages 0 through 5 are complete. The final 12-target Windows Debug run
 passed across Engine and Sandbox. Fixed-degree reads stayed bounded from
 1k to 100k packages. Full reads, conservative admission cases, measurement
 limits and validation logs are recorded below. See the
-[catalog contract](../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
+[catalog contract](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
 for current behavior.
 
 ## Goal
@@ -24,7 +24,7 @@ safe rejection of stale participants and failed scans. Keep registry
 ownership in AssetRegistry, operation policy in Engine and editor decisions
 in AssetTools and ContentBrowser.
 
-Revise the [reference projection contract](../Runtime/Assets/Packages/AssetCatalogAndMutation.md#reference-projection)
+Revise the [reference projection contract](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md#reference-projection)
 alongside its implementation. Preserve package and cache formats, live/disk
 precedence, and the distinction between package edges and exact object
 references. Keep global revision checks through Stage 4. Stage 5 narrows
@@ -34,13 +34,13 @@ checks and recovery behavior throughout this plan.
 
 ## Evidence and design
 
-In [AssetRegistryState.cpp](../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryState.cpp),
+In [AssetRegistryState.cpp](../../../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryState.cpp),
 `CaptureSnapshot` copies the catalog and reference metadata under a shared
 lock. `CaptureReferenceEdgesLocked` flattens source buckets and sorts every
 edge before `FindReferencers` can use an equal range. Even a single target
 pays for the entire graph. `CaptureReferences` and `CapturePublication` also
 rebuild this order. Both release and publication in
-[AssetPackageRemoval.cpp](../../Engine/Source/Runtime/Engine/Private/Asset/AssetPackageRemoval.cpp)
+[AssetPackageRemoval.cpp](../../../../Engine/Source/Runtime/Engine/Private/Asset/AssetPackageRemoval.cpp)
 repeat this work. Their separate validation points protect against callbacks.
 
 The UE comparison uses paths relative to its Engine/Source directory.
@@ -53,8 +53,8 @@ The UE comparison uses paths relative to its Engine/Source directory.
 ### Remove redundant contracts before changing storage
 
 - Accept only expected revision and package metadata for full publication.
-  Today [refresh](../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryRefresh.cpp)
-  and [cooked startup](../../Engine/Source/Runtime/Engine/Private/Asset/CookedAsset.cpp)
+  Today [refresh](../../../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryRefresh.cpp)
+  and [cooked startup](../../../../Engine/Source/Runtime/Engine/Private/Asset/CookedAsset.cpp)
   construct edges and fingerprints that `ValidatePublication` reconstructs.
   AssetRegistry must validate package identity and metadata, then derive
   edges once. A caller cannot submit an inconsistent second projection.
@@ -68,14 +68,14 @@ The UE comparison uses paths relative to its Engine/Source directory.
   source fingerprint map and accessor. Read file size, timestamp and format
   from the owning package when needed. Preserve physical file validation,
   cache freshness and Engine's exact-reference content hashes in
-  [AssetReference.cpp](../../Engine/Source/Runtime/Engine/Private/Asset/AssetReference.cpp).
+  [AssetReference.cpp](../../../../Engine/Source/Runtime/Engine/Private/Asset/AssetReference.cpp).
 
 ### Index and query design
 
 Use `FPackageData` as the forward representation. Replace private
 `ReferenceEdgesBySource` with target buckets keyed by package path. Only
 the registry currently reads those source buckets to flatten them.
-Use [VisitAssetPackageReferences](../../Engine/Source/Runtime/AssetRegistry/Public/AssetRegistry/References.h)
+Use [VisitAssetPackageReferences](../../../../Engine/Source/Runtime/AssetRegistry/Public/AssetRegistry/References.h)
 on the old and new records to find affected targets. Remove outgoing links
 of the changed source, retain incoming links from other sources even when
 the target disappears, and discard empty buckets. Group bulk edits by
@@ -125,7 +125,7 @@ indexes never need to travel with it.
 | Folder and file transfer, folder deletion, redirector enumeration | Query paths under the requested roots, physical package membership or matching redirectors. A project-wide request may enumerate all matches. Return the matching records without copying unrelated metadata. |
 
 **Companion ownership is a separate proof.** In
-[AssetDeletion.cpp](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp),
+[AssetDeletion.cpp](../../../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp),
 `ScanPackages` and `ValidatePackages` examine possible owners outside the
 selection. Incoming references cannot prove exclusive file ownership.
 Preserve sibling-path matching in `CaptureCompanionCandidates` and inspect all matching candidates at
@@ -331,12 +331,12 @@ not production latency guarantees.
 
 At each API change, search both projects for consumers and validate the
 owner and affected targets before advancing. Use the
-[build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
+[build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows.
 
 ### Stage 0: Audit contracts and establish a baseline
 
 - [x] Recheck all capture APIs, snapshot type consumers and publication writers
-  across Engine and Sandbox source and tests in [Durin.dworkspace](../../Durin.dworkspace).
+  across Engine and Sandbox source and tests in [Durin.dworkspace](../../../../Durin.dworkspace).
   Record any new global consumer and the fact it needs from every entry.
 - [x] Trace writes to completeness flags and reads of fingerprints. Identify
   actual scan freshness requirements and distinguish package edges from
@@ -391,7 +391,7 @@ owner and affected targets before advancing. Use the
 ### Stage 3: Migrate local operations and remove the composite snapshot
 
 - [x] After Stage 2, migrate Content Browser actions, package admission and
-  reconciliation. Then migrate [rename and fix-up](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetOperations.cpp),
+  reconciliation. Then migrate [rename and fix-up](../../../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetOperations.cpp),
   delete analysis, release and publication using the scopes above.
 - [x] Move snapshot resolution and operation validation to catalog data so
   Cook discovery and AssetManager can drop the composite type. Migrate test
@@ -444,7 +444,7 @@ owner and affected targets before advancing. Use the
   unexplained regression before completion.
 - [x] Verify final coverage of registry, package, editor, Cook, maintenance
   and affected Sandbox consumers under the
-  [result reuse policy](../Agents/Testing.md#choose-execution).
+  [result reuse policy](../../../Agents/Testing.md#choose-execution).
 - [x] Record tested revision, selection, results, raw sample locations,
   remaining full reads and outstanding risks here. Update the owning
   documentation and verify both projects have migrated before completion.

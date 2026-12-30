@@ -4,7 +4,7 @@ Summary: Import legacy and DX10 DDS textures through checked format, source, bui
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -31,7 +31,7 @@ and `DURIN_RHI_VALIDATION=on`. Reports below are relative to `Build/`.
   Its Metal run failed during fixture development. The final run above
   supersedes it after correcting upload state and synchronizing repeated
   writes to the sample buffer. No other target consumed the changed test.
-- The [Win64 formatter verification](Archive/2026-12/ArchiveFormatterComposition.md#verification-for-stages-34)
+- The [Win64 formatter verification](ArchiveFormatterComposition.md#verification-for-stages-34)
   at `b9823b989` passed all 136 ordinary Debug Editor targets after the
   archive and bulk integrity changes, including TextureCookIntegrationTests
   and VulkanRHIIntegrationTests. Reported skips were unrelated to DDS.
@@ -170,7 +170,7 @@ Stage 4 decisions on 2026-12-26
   Volume recipe revision 4 invalidates affected derived data. Stage 4 did
   not yet enable volume DDS import. Existing source and payload schemas are unchanged.
 - Windows Vulkan is the supported Stage 4 sampling backend. Metal translation
-  and BC capability checks were validated in Stage 8. See [Texture System](../Runtime/Assets/Families/TextureSystem.md)
+  and BC capability checks were validated in Stage 8. See [Texture System](../../../Runtime/Assets/Families/TextureSystem.md)
   for the active import and recipe contract.
 
 Stage 3 boundary revision: keep cancellation in asset tasks and
@@ -209,7 +209,7 @@ cover 24 typed codes, nine FourCC aliases, five mask patterns, array,
 cube and volume indexing, padded rows, truncation and arithmetic limits.
 The fixed index reuses one chain across faces and layers. Inspection caps
 logical subresources at 65,536 before indexing. See the
-[Core contract](../Runtime/Core/ImageCodec.md). Local receipt
+[Core contract](../../../Runtime/Core/ImageCodec.md). Local receipt
 `Build/.agent-state/logs/20261226-155432-427925-3424-ctest.log`.
 Only documentation changed after this run.
 
@@ -242,15 +242,15 @@ A future scene exercise can consume the result without a UI migration dependency
 
 ## Baseline and reference
 
-- [Core image codec](../Runtime/Core/ImageCodec.md) separates byte decoding
-  from asset admission. [Texture System](../Runtime/Assets/Families/TextureSystem.md#source-capability-matrix)
+- [Core image codec](../../../Runtime/Core/ImageCodec.md) separates byte decoding
+  from asset admission. [Texture System](../../../Runtime/Assets/Families/TextureSystem.md#source-capability-matrix)
   documents narrower family inputs than the raw format enum. Schema 3 hashes
   decoded texels. Source storage compression and GPU block encoding have
   different lifetimes and identities.
-- [RHI formats](../../Engine/Source/Runtime/RHI/Public/PixelFormat.h) already
+- [RHI formats](../../../../Engine/Source/Runtime/RHI/Public/PixelFormat.h) already
   enumerate BC1 through BC7. The 2D recipe emits BC1/3/5/7. A declared GPU
   format gives no guarantee of a CPU decoder, encoder or device capability.
-- [Scene import](../Editor/Architecture/Assets/AssetImportFramework.md#scene-import)
+- [Scene import](../../../Editor/Architecture/Assets/AssetImportFramework.md#scene-import)
   validates image bytes before candidate construction. SceneImport.cpp also
   derives images and supplies usage settings before building detached textures.
   Extending only Texture2DImport.cpp would leave earlier checks inconsistent.
@@ -341,7 +341,7 @@ generalization through `InitLayered`. Share mappings between
 allowlists. Preserve source schema 3, source format ordinals 0..9, source
 kind, compression and gamma IDs, and usage 0..2. Keep payload schema 3,
 dimension IDs 1..3, primary cooked GUIDs and the 32-slot mip ID stride.
-[TextureDerivedData.h](../../Engine/Source/Runtime/Engine/Public/Texture/TextureDerivedData.h)
+[TextureDerivedData.h](../../../../Engine/Source/Runtime/Engine/Public/Texture/TextureDerivedData.h)
 reserves stable formats 1..7 for BC, 8..10 for R8/RG8/RGBA8 and 11..13 for
 R16F/RGBA16F/RGBA32F. Append R16_UNORM as 14. Reject unknown IDs. Never
 serialize RHI ordinals. Keep existing payload bytes and keys for unchanged
@@ -391,7 +391,7 @@ recipes. Version new output policies separately.
 
 Use the [DDS layout guide](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide)
 for header ordering. Generate the corpus from
-[golden.py](../../Engine/Tests/Data/AssetImport/DDS/golden.py) with a fresh
+[golden.py](../../../../Engine/Tests/Data/AssetImport/DDS/golden.py) with a fresh
 output directory under `Build/` as its sole argument. `expected.json` describes
 the expected samples and rejection categories. These are authored inputs,
 independent of decoder output.
@@ -408,7 +408,7 @@ independent of decoder output.
   exact total length. BC linear size, when supplied, must equal one top
   surface including its volume depth, excluding other faces. Reject
   conflicting pitch flags, trailing bytes and truncated chains.
-- Use [Durin face order and orientation](../Runtime/Assets/Families/CubeTextures.md)
+- Use [Durin face order and orientation](../../../Runtime/Assets/Families/CubeTextures.md)
   directly, +X, -X, +Y, -Y, +Z, -Z, top row first, no implicit flips.
   The cube fixture identifies face, row and column in RGB. Resolve unknown
   alpha from pixels, straight alpha as stored and opaque only after checking
@@ -620,11 +620,11 @@ Depends on Stages 5 through 7. Close only with reproducible evidence.
 - [x] Run headless regressions for existing texture families and scene formats,
   editor-free cooked loading, supported backend uploads and unsupported
   profile diagnostics. Verify no UI dependencies were introduced.
-- [x] Publish implemented contracts in [Core](../Runtime/Core/ImageCodec.md),
-  [textures](../Runtime/Assets/Families/TextureSystem.md),
-  [cubes](../Runtime/Assets/Families/CubeTextures.md),
-  [volumes](../Runtime/Assets/Families/VolumeTextures.md) and
-  [import](../Editor/Architecture/Assets/AssetImportFramework.md).
+- [x] Publish implemented contracts in [Core](../../../Runtime/Core/ImageCodec.md),
+  [textures](../../../Runtime/Assets/Families/TextureSystem.md),
+  [cubes](../../../Runtime/Assets/Families/CubeTextures.md),
+  [volumes](../../../Runtime/Assets/Families/VolumeTextures.md) and
+  [import](../../../Editor/Architecture/Assets/AssetImportFramework.md).
   Update RHI and module ownership documentation for changed boundaries.
 - [x] Record tested revisions, configurations, fixtures, target selections,
   raw evidence locations, remaining platform gaps and applicability to final
@@ -633,7 +633,7 @@ Depends on Stages 5 through 7. Close only with reproducible evidence.
 
 ## Validation and escalation
 
-Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Use ImageCodecTests and RHITransferValidationTests in Stage 1,
 ImageCodecTests in Stages 2 and 3, TextureTests, TextureCompressionQualificationTests
 and TextureCookIntegrationTests in Stages 4 and 5, SceneImportTests in Stage 6

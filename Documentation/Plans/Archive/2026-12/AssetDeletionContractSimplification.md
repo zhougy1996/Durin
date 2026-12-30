@@ -4,7 +4,7 @@ Summary: Narrow deletion checks to affected assets, files and warnings before re
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -12,7 +12,7 @@ Completed: 2026-12-30
 Stages 0 through 6 are complete. All nine Stage 6 targets passed. Exact
 ownership queries visited the same number of index entries at 1k, 10k and
 100k packages. Both Stage 0 gaps have regression coverage. The
-[current deletion contract](../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
+[current deletion contract](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
 covers admission, ownership, callbacks and partial effects.
 
 ## Goal
@@ -22,8 +22,8 @@ new blockers, changed files or accidental loss of unselected exports. Make
 each check answer a question about the next effect. Remove obsolete guarantees
 and their tests first, then simplify the model, then measure the remaining work.
 
-Current behavior is documented in [AssetTools deletion](../Editor/Architecture/Assets/AssetTools.md#deletion)
-and [catalog deletion and fix-up](../Runtime/Assets/Packages/AssetCatalogAndMutation.md#deletion-and-fix-up).
+Current behavior is documented in [AssetTools deletion](../../../Editor/Architecture/Assets/AssetTools.md#deletion)
+and [catalog deletion and fix-up](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md#deletion-and-fix-up).
 Update those contracts with each implemented change. This plan covers object,
 whole-package and partial-export deletion, including mixed batches and their
 folder callers. Keep existing public entrypoints and result semantics. Exclude
@@ -249,9 +249,9 @@ Stages run in order. Each stage depends on the preceding acceptance checks.
 ### Stage 0: Establish deletion boundaries and resolve storage assumptions
 
 - [x] Trace scan, confirmation, release callbacks, physical removal, sibling
-  save and publication from [the model](../../Engine/Source/Editor/AssetTools/Private/AssetDeleteModel.cpp),
-  [package deletion](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp)
-  and [Engine removal](../../Engine/Source/Runtime/Engine/Private/Asset/AssetPackageRemoval.cpp).
+  save and publication from [the model](../../../../Engine/Source/Editor/AssetTools/Private/AssetDeleteModel.cpp),
+  [package deletion](../../../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp)
+  and [Engine removal](../../../../Engine/Source/Runtime/Engine/Private/Asset/AssetPackageRemoval.cpp).
   Record which checks protect an observable outcome and which merely compare
   snapshots. Identify tests to change before changing their expectations.
 - [x] Check supported package extensions, mounts, aliases, path normalization,
@@ -270,12 +270,12 @@ Stages run in order. Each stage depends on the preceding acceptance checks.
 ### Stage 1: Remove whole-project byte equality from deletion
 
 - [x] Separate read-only deletion warnings from write-back state in
-  [project references](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetRenameReferences.cpp).
+  [project references](../../../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetRenameReferences.cpp).
   Re-evaluate the active project and affected key-to-target pairs for
   `Editor.StartupMap`, `Game.DefaultLevel` and `Game.DefaultData`. Preserve
   exact export and unique-world resolution. Compare identities, not counts.
 - [x] Update `MapWarningsFollowSelectedWorldAndRecheckSettingsBeforeDeletion`
-  in [project tests](../../Engine/Tests/Native/EngineTests/Private/Editor/ProjectAssetReferencesTests.cpp).
+  in [project tests](../../../../Engine/Tests/Native/EngineTests/Private/Editor/ProjectAssetReferencesTests.cpp).
   Permit comments, formatting and unrelated keys. Require fresh confirmation
   for changed relevant warnings and stop on an unreadable configuration.
 - [x] Exit when unrelated edits survive unchanged on disk, relevant edits
@@ -283,7 +283,7 @@ Stages run in order. Each stage depends on the preceding acceptance checks.
 
 ### Stage 2: Define one companion ownership rule
 
-- [x] Apply the Stage 0 decision to [ownership inspection](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetCompanionOwnership.cpp)
+- [x] Apply the Stage 0 decision to [ownership inspection](../../../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetCompanionOwnership.cpp)
   and deletion. If ownership is exclusive, prevent conflicting new writes and
   diagnose existing ambiguity without silently discarding records. If sharing
   is supported, preserve legitimate owners and reject removal of a file still
@@ -329,7 +329,7 @@ Stages run in order. Each stage depends on the preceding acceptance checks.
 ### Stage 5: Reduce deletion model responsibilities
 
 - [x] Keep selection, progress, warnings, confirmation and results in
-  [FAssetDeleteModel](../../Engine/Source/Editor/AssetTools/Private/AssetDeleteModelPrivate.h).
+  [FAssetDeleteModel](../../../../Engine/Source/Editor/AssetTools/Private/AssetDeleteModelPrivate.h).
   Keep short-lived file checks and execution data local to the existing
   private deletion code. Reuse `FConfirmedFile` and prepared package records.
 - [x] Remove duplicate shape or resident state and overlapping lifecycle flags
@@ -356,9 +356,9 @@ Stages run in order. Each stage depends on the preceding acceptance checks.
 
 ## Verification and handoff
 
-Use the [build workflow](../Agents/BuildAndRun.md) and
-[test selection rules](../Agents/Testing.md#choose-execution). Start with
-[deletion tests](../../Engine/Tests/Native/EngineTests/Private/Editor/AssetDeletionTests.cpp)
+Use the [build workflow](../../../Agents/BuildAndRun.md) and
+[test selection rules](../../../Agents/Testing.md#choose-execution). Start with
+[deletion tests](../../../../Engine/Tests/Native/EngineTests/Private/Editor/AssetDeletionTests.cpp)
 in `EditorOperationTests` and `ProjectAssetReferencesTests` for settings.
 Cover changed Engine and Registry boundaries with `AssetPackageTests`,
 `PackageRegistryContractTests` and `AssetMetadataQueryTests` as applicable.
@@ -369,4 +369,4 @@ API change across workspace projects and validate affected consumers.
 Record tested revisions, relevant inputs, target results, failures and remaining
 gates here. Keep raw samples under `Build/`. Reuse passing evidence for unchanged
 inputs. Complete only after all stage exits, current contract updates and
-[documentation validation](../Agents/Documentation.md#validate-changes).
+[documentation validation](../../../Agents/Documentation.md#validate-changes).

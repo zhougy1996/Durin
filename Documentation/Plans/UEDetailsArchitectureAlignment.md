@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Planning baseline is `a186d3341` on macOS. Implementation has not started. The [previous migration](DetailsPropertyTree.md) established measured virtualization and recorded reference workloads. Its presenter, snapshot format and public APIs are replaceable. Earlier test results are comparison data only.
+Planning baseline is `a186d3341` on macOS. Implementation has not started. The [previous migration](Archive/2026-12/DetailsPropertyTree.md) established measured virtualization and recorded reference workloads. Its presenter, snapshot format and public APIs are replaceable. Earlier test results are comparison data only.
 
 The current [node interface](../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/IDetailTreeNode.h) exposes generation and projection internals. Layout nodes call back into `MDetailsRows::AssignId`. The presenter copies cells into `FDetailPlacement`, builds a second hierarchy with `FMonaTreeItemsSource::Create`, selects concrete row types, indexes mounted widgets and synchronizes expansion. This splits ownership of a single display item across several objects.
 

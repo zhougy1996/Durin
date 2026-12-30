@@ -37,7 +37,7 @@ mixed demand, spatial query comparison and 4096-cell PIE retirement.
 `DirectionalShadowBaselineVulkanTests` compiled after fixture migration.
 GPU qualification was not run. Non-editor cooked loading remains a Stage 3 gate.
 
-Continue the [level scene integration work](UE58LevelSceneIntegration.md)
+Continue the [level scene integration work](Archive/2026-12/UE58LevelSceneIntegration.md)
 without reopening its completed gates. Preserve [incremental streaming work](../Runtime/World/LevelSystem.md#incremental-streaming-work),
 [source demand and admission](../Runtime/World/LevelSystem.md#world-partition-streaming-sources)
 and [actor reference grouping](../Runtime/World/LevelSystem.md#world-partition-actor-references).

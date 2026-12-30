@@ -40,7 +40,7 @@ and provenance rules.
   and preservation of clean state on decode and build rejection. Subsequent
   documentation edits do not affect these inputs.
 
-The [DDS import plan](../../TextureFormatAndDDSImport.md) retains its Metal gate.
+The [DDS import plan](TextureFormatAndDDSImport.md) retains its Metal gate.
 This work covers Cube only. Preserve Volume behavior in shared DDS code.
 Defer Texture2D, scene transactions, new UI support and registry changes.
 

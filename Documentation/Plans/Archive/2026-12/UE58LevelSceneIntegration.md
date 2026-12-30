@@ -4,12 +4,12 @@ Summary: Move World Partition cell primitive visibility into Renderer scene upda
 
 Last reviewed: 2026-12-29
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-29
 
 ## Current Status
 
-The [World Partition object model plan](UE58WorldPartitionObjectModel.md)
+The [World Partition object model plan](../../UE58WorldPartitionObjectModel.md)
 continues the streaming work after Stage 4. It changes ownership of generated
 cells while preserving the renderer publication boundary verified here.
 
@@ -42,8 +42,8 @@ the rendering policy limited to World Partition cell primitives. Direct
 placements, persistent levels, lights, collision and PSO preparation retain
 their existing behavior.
 
-Use the [primitive scene update](../Runtime/Rendering/Scene/SceneRepresentation.md#primitive-scene-updates)
-and [incremental streaming](../Runtime/World/LevelSystem.md#incremental-streaming-work)
+Use the [primitive scene update](../../../Runtime/Rendering/Scene/SceneRepresentation.md#primitive-scene-updates)
+and [incremental streaming](../../../Runtime/World/LevelSystem.md#incremental-streaming-work)
 boundaries. Stages 1–3 leave gameplay and streaming progression alone. Stage 4
 can ship separately. Batch component registration, lighting scenarios and new
 shadow caches are outside this plan.
@@ -177,9 +177,9 @@ After Stage 2, qualify the renderer independently of any streaming rewrite.
   `StaticMeshRenderPreparationVulkanTests` and `ViewportTests`. Include
   affected consumers discovered during migration. Build `all` for the shared
   scene interface ABI change across editor, runtime and Sandbox.
-- [x] Update [scene representation](../Runtime/Rendering/Scene/SceneRepresentation.md),
-  [static mesh publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
-  and [level behavior](../Runtime/World/LevelSystem.md). Record the tested
+- [x] Update [scene representation](../../../Runtime/Rendering/Scene/SceneRepresentation.md),
+  [static mesh publication](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
+  and [level behavior](../../../Runtime/World/LevelSystem.md). Record the tested
   revision, results and remaining gaps here.
 
 Exit when the renderer works with existing streaming progression and the
@@ -252,7 +252,7 @@ instance replacement without requiring an intermediate Loading frame.
 
 ## Validation
 
-Follow the [build](../Agents/BuildAndRun.md), [test](../Agents/Testing.md)
-and [documentation](../Agents/Documentation.md) workflows. Reuse evidence
+Follow the [build](../../../Agents/BuildAndRun.md), [test](../../../Agents/Testing.md)
+and [documentation](../../../Agents/Documentation.md) workflows. Reuse evidence
 for unchanged inputs. Record any revised decision before proceeding and
 keep implementation details in the owning runtime documents.

@@ -4,7 +4,7 @@ Summary: Move the shared Details property area to a measured Mona tree while pre
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -32,9 +32,9 @@ Final macOS arm64 Debug evidence covers the working tree based on `03d4cfbb6`. T
 
 ## Goal
 
-Build one tree-backed property presenter. Keep the [Details contract](../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md), [Level customization](../Editor/Architecture/LevelEditing/LevelEditorDetails.md) and [editing transactions](../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md). Preserve the component tree, toolbar, docking, tabs, styling and public customization workflows.
+Build one tree-backed property presenter. Keep the [Details contract](../../../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md), [Level customization](../../../Editor/Architecture/LevelEditing/LevelEditorDetails.md) and [editing transactions](../../../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md). Preserve the component tree, toolbar, docking, tabs, styling and public customization workflows.
 
-UE's `SDetailsView::ConstructTreeView` separates child queries, row generation, release and expansion. `SDetailsViewBase` retains filtering and saved expansion. Follow that split. The original [projection](../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailTreeNode.cpp) determined membership while creating widgets. Its [binding index](../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) borrowed pointers into retained editors. Both lifetimes now follow explicit projection and release steps.
+UE's `SDetailsView::ConstructTreeView` separates child queries, row generation, release and expansion. `SDetailsViewBase` retains filtering and saved expansion. Follow that split. The original [projection](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailTreeNode.cpp) determined membership while creating widgets. Its [binding index](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) borrowed pointers into retained editors. Both lifetimes now follow explicit projection and release steps.
 
 ## Ownership and reuse
 
@@ -42,7 +42,7 @@ UE's `SDetailsView::ConstructTreeView` separates child queries, row generation, 
 |---|---|
 | DurinEd layout | Keep property maps, handles, metadata, multi-object intersection, validation and filtered children. Resolve display membership before asking Mona to generate a row. |
 | DurinEd view | Assign stable placement IDs, persist expansion by existing paths, manage filter watches, edit settlement and mounted bindings. Keep a compact ID lookup for the published revision. |
-| MonaCore | Use [MTreeView](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeView.h) with selection disabled for hierarchy, visible order and depth. Use [measured rows](../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources) for scrolling, realization and release. |
+| MonaCore | Use [MTreeView](../../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeView.h) with selection disabled for hierarchy, visible order and depth. Use [measured rows](../../../Runtime/Application/MonaWidgets.md#virtual-list-identity-and-data-sources) for scrolling, realization and release. |
 | DurinEd rows | Keep DetailRowLayout, shared column sizing, existing factories, reset/menu behavior and responsive controls. Render category and group headings independently from descendants. |
 
 Start with `FMonaTreeItemsSource::Create` from eligible placements. A full filter pass already visits candidates. Reconsider `Bind` only if measurements identify source construction as a bottleneck. Keep one layout graph and one Mona snapshot. Avoid a duplicate mutable tree, a second scroller, a general widget cache or a permanent presenter switch. Virtualization bounds live editors. It does not guarantee constant-time filtering or eliminate property nodes.
@@ -84,7 +84,7 @@ Depends on Stage 2. Replace the property scroll box in one cutover.
 
 ### Stage 4: Verify editor behavior and retire migration scaffolding
 
-Depends on Stage 3. Use the [testing workflow](../Agents/Testing.md) and [editor launch workflow](../Agents/BuildAndRun.md).
+Depends on Stage 3. Use the [testing workflow](../../../Agents/Testing.md) and [editor launch workflow](../../../Agents/BuildAndRun.md).
 
 - [x] Run relevant property, viewport, Mona, Level and asset consumer tests. Update tests that traverse offscreen widgets to reveal rows first. Preserve model-only assertions. Validate affected consumers across both workspace projects.
 - [x] In the running in-process editor host repeat Stage 0, scroll through a long collection several times and compare generated, mounted and released editors and subscriptions. Increase data size at fixed viewport height. Live ordinary editors must track the visible range, with any exceptions accounted for. Record filter and layout costs separately.

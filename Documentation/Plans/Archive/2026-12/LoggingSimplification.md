@@ -4,14 +4,14 @@ Summary: Remove spdlog from Durin, simplify asynchronous delivery and make edito
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
 
 Stages 0 through 5 are complete. Windows and macOS acceptance passed.
-[Logging](../Runtime/Core/Logging.md) owns runtime behavior and the
-[console guide](../Editor/Guides/Console.md) covers editor history.
+[Logging](../../../Runtime/Core/Logging.md) owns runtime behavior and the
+[console guide](../../../Editor/Guides/Console.md) covers editor history.
 
 After integration in `532953c9e7`, `cf62873e5` replaced cursor reads with a
 single transfer to MainFrame so Core need not retain a second history. It
@@ -121,16 +121,16 @@ The local UE 5.8 review used these paths under `Engine/Source/Runtime/Core`.
 ## Execution and evidence
 
 Before each shared change search the source and test roots of every project
-in [Durin.dworkspace](../../Durin.dworkspace), including Engine and Sandbox.
+in [Durin.dworkspace](../../../../Durin.dworkspace), including Engine and Sandbox.
 Check macros, shipping builds, tool output parsers, generated build inputs,
 platform branches and subprocess tests. Core owns logging and portable output
 policy. MainFrame owns presentation, Launch owns process and crash integration,
 and programs select their output policy at startup.
 
-Update [Logging](../Runtime/Core/Logging.md), public comments and each affected
-consumer contract as behavior lands. Follow [Code Quality](../Development/Standards/CodeQuality.md#test-observable-behavior),
-[Testing](../Agents/Testing.md), [Build and Run](../Agents/BuildAndRun.md)
-and [documentation validation](../Agents/Documentation.md#validate-changes).
+Update [Logging](../../../Runtime/Core/Logging.md), public comments and each affected
+consumer contract as behavior lands. Follow [Code Quality](../../../Development/Standards/CodeQuality.md#test-observable-behavior),
+[Testing](../../../Agents/Testing.md), [Build and Run](../../../Agents/BuildAndRun.md)
+and [documentation validation](../../../Agents/Documentation.md#validate-changes).
 Use incremental owner and affected consumer targets, batching compatible
 selections. Reuse applicable evidence. No routine all-target build or test.
 Record revision, preset, environment, selections, results and open gates here.
@@ -172,7 +172,7 @@ or copy cost by default.
 
 - [x] Make zero history capacity disable retention. Explicitly enable bounded
   history for DurinEditor before MainFrame loads. Update session defaults,
-  config files, fixtures and [Runtime Lifecycle](../Runtime/Application/RuntimeLifecycle.md).
+  config files, fixtures and [Runtime Lifecycle](../../../Runtime/Application/RuntimeLifecycle.md).
   Collect early editor records independently of sink thresholds, subject
   to bounded eviction.
 - [x] When history is disabled, discard levels with no enabled destination
@@ -202,7 +202,7 @@ sink completion and shutdown drains accepted records.
   to stderr outside the admission lock. Remove explicit flush requests.
 - [x] Publish accepted and processed sequences for crash diagnostics.
   Remove the durability field from both Launch writers and update
-  [Native Crash Diagnostics](../Runtime/Core/NativeCrashDiagnostics.md).
+  [Native Crash Diagnostics](../../../Runtime/Core/NativeCrashDiagnostics.md).
 - [x] Cover saturation, fallback, concurrent shutdown, direct Fatal and
   task exception reporting.
 
@@ -235,7 +235,7 @@ Depends on Stage 3. Land output replacement and dependency removal together.
   the unconditional subdirectory from `Engine/CMake/ThirdParty/CMakeLists.txt`,
   its `spdlog/CMakeLists.txt`, the DevTool `bootstrap/thirdparty/spdlog.json`
   manifest, stale `Engine/Source/ThirdParty/.gitignore` entry and examples in
-  `bootstrap_specs.py` and [Third Party Bootstrap](../Development/Build/ThirdPartyBootstrap.md).
+  `bootstrap_specs.py` and [Third Party Bootstrap](../../../Development/Build/ThirdPartyBootstrap.md).
   Check transitive headers, compile definitions, link inputs, package notices
   and dependency inventories. Leave unrelated user caches and installs intact.
 - [x] Review dependency references and output fixtures statically. Move the

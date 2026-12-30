@@ -200,7 +200,7 @@ the source inputs, tool versions, target and receipt for each side.
 | --- | --- | --- |
 | UI and [Game Export Pipeline](GameExportPipeline.md) | Editor actions, progress, worker protocol and destination selection | Exercise existing direct and DevTool clients. Leave Editor acceptance to that plan. |
 | Renderer and [Metal cooked libraries](MetalCookedLibrariesAndLoadPreparation.md) | Shader library bytes, logical relative path, loading and readiness | Use an existing library as opaque input. Wait for changes to the same path consumers to land. |
-| Import and [texture work](TextureFormatAndDDSImport.md) | Source discovery, package formats, registry semantics, DDC keys and providers | Change host root selection only after checking cache ownership. Defer overlapping Cook publication changes. |
+| Import and [texture work](Archive/2026-12/TextureFormatAndDDSImport.md) | Source discovery, package formats, registry semantics, DDC keys and providers | Change host root selection only after checking cache ownership. Defer overlapping Cook publication changes. |
 | [Crash symbolication](MacOSNativeCrashSymbolication.md) | Mach-O inspection, UUIDs, symbol receipts and evidence | Integrate the current GameExport changes before editing shared staging code. Preserve symbol evidence and its distribution policy. |
 
 Before each implementation stage compare the intended files and contracts

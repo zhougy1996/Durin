@@ -11,7 +11,7 @@ Completed:
 
 Stages 0 and 1 are complete. Stage 2 is next. On Windows a mixed write and
 removal reached commit with one lock key for two outputs. The tested
-deletion alias was rejected by header validation. The [deletion plan](AssetDeletionContractSimplification.md#stage-6-evidence)
+deletion alias was rejected by header validation. The [deletion plan](Archive/2026-12/AssetDeletionContractSimplification.md#stage-6-evidence)
 supplies the exact ownership query baseline.
 
 ## Goal

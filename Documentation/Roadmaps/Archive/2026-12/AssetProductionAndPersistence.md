@@ -108,7 +108,7 @@ and translation can proceed independently after their stated prerequisites.
   source binding identity from P5. Exit when FBX and glTF fixtures retain
   supported surface inputs through preview, build and source-free reload,
   diagnose losses by input and reuse compatible material parents. Keep texture
-  decoding in [Texture Format and DDS Import](../../../Plans/TextureFormatAndDDSImport.md)
+  decoding in [Texture Format and DDS Import](../../../Plans/Archive/2026-12/TextureFormatAndDDSImport.md)
   and shader behavior in the [Material System roadmap](../../MaterialSystem.md).
 - [x] P7: **Asset Workflow Qualification**. Requires P2, P4, P5 and P6.
   Compare against P0 on the same workloads and exercise import, save, reopen,
