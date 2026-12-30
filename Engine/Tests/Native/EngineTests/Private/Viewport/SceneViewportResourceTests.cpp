@@ -616,8 +616,9 @@ namespace Durin
 			Root.Update();
 		};
 		auto Click = [&](FName Name) {
-			for (float Y = 4; Y < 240; Y += 6)
-				for (float X = 6; X < 1280; X += 16)
+			const auto Bounds = Body->GetArrangedGeometry().Bounds;
+			for (float Y = 4; Y < Bounds.Max.y; Y += 6)
+				for (float X = 6; X < Bounds.Max.x; X += 16)
 					for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
 						if (Hit->GetName() == Name)
 						{
@@ -629,7 +630,7 @@ namespace Durin
 			return false;
 		};
 		auto FindTip = [&](std::string_view Name, float X = 100) -> std::weak_ptr<MWidget> {
-			for (float Y = 4; Y < 620; Y += 4)
+			for (float Y = 4; Y < Body->GetArrangedGeometry().Bounds.Max.y; Y += 4)
 				for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
 					if (auto Tip = Hit->GetToolTip(); Tip && Tip->Text.starts_with(Name)) return Hit;
 			return {};
