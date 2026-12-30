@@ -1,4 +1,5 @@
 #include "Widgets/MaterialEditingSession.h"
+#include "Materials/MaterialShared.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "MaterialEditingWorkingPackage.h"
 #include "MaterialGraph.h"
@@ -104,7 +105,7 @@ namespace Durin::MaterialEditor
 		if (bSemantic)
 		{
 			const auto* Preview = Working->GetMaterialResource();
-			if (Working->HasUnsubmittedEdits() || !Preview || (!Preview->HasPendingCompilation() && !Preview->HasCurrentShaderMap()))
+			if (Working->HasUnsubmittedEdits() || !Preview || (!Preview->HasPendingCompilation() && !Preview->GetGameThreadShaderMap()))
 				Working->CompileEdits();
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Working);
 			if (!CheckSource(Error)) return false;
@@ -113,7 +114,7 @@ namespace Durin::MaterialEditor
 				Error = "The draft changed while Apply was compiling it. Apply the latest edits again.";
 				return false;
 			}
-			if (const auto* Result = Working->GetMaterialResource(); !Result || !Result->HasCurrentShaderMap())
+			if (!Working->GetGameThreadShaderMap())
 			{
 				Error = "Apply requires a successful compilation of the current preview. Compile the latest edits and retry.";
 				return false;

@@ -3,8 +3,6 @@
 #include "DObject/ObjectDelegates.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialUpdateContext.h"
-#include "Materials/ObjectCacheContext.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialExpressionOwnership.h"
@@ -184,13 +182,9 @@ namespace Durin
 		StaticProperties = Configuration.Properties;
 		PublishedConfiguration = Configuration;
 		std::tie(EditorX, EditorY) = RootPosition;
-		FMaterialUpdateContext Updates;
-		FObjectCacheContext Context(Updates);
 		CachedExpressionData = std::move(CandidateData);
-		AdvanceAuthoredRevision(&Context);
-		ScheduleMaterialEdit(&Context);
+		AdvanceAuthoredRevision();
 		MarkPackageDirty();
-		Updates.CommitEdit(Context, *this, true);
 		GraphChanges.Publish(*this);
 		NotifyObjectPropertyChanged(*this, {});
 		return Result;

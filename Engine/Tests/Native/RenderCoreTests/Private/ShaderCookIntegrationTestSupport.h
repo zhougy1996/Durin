@@ -15,6 +15,7 @@
 #include "NativeTestSupport.h"
 #include "Shader/ShaderData.h"
 #include "Shader/GlobalShader.h"
+#include "Shader/GlobalShaderCompilation.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 #include "Shader/Shader.h"

@@ -166,8 +166,8 @@ also give the exact index capacity. `Scene.LightGridInjection` writes an offset 
 count per cell and packs the overlapping light indices in record order. Forward and
 deferred shaders select the cell using the viewport-relative pixel and translated
 world position. If the device storage range is exceeded, the pass coarsens XY
-and then Z. Graph construction fails before execution if even one cell cannot
-hold all selected lights or the dispatch exceeds device limits.
+and then Z. If even one cell cannot hold all selected lights or the dispatch exceeds
+device limits, the family stops adding draws and executes work already queued.
 
 ## Direct-light equations
 

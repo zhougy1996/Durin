@@ -3,6 +3,8 @@
 #include "Misc/PackageFilePath.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialFunctionValidation.h"
+#include "Materials/MaterialShared.h"
+#include "Materials/MaterialFunctionInterface.h"
 #include "PackageLoadTransaction.h"
 
 #include "Asset/AssetCompilingManager.h"
@@ -22,6 +24,7 @@
 #include "DObject/Package.h"
 #include "Materials/Material.h"
 #include "Materials/ObjectCacheContext.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/MountPaths.h"
@@ -223,7 +226,7 @@ namespace Durin
 					}
 					auto* Material = Cast<DMaterialInterface>(Object);
 					if (const auto* Resource = GDynamicRHI && Material ? Material->GetMaterialResource() : nullptr;
-						Resource && Resource->DidPreparationFail())
+						Resource && !Resource->GetGameThreadShaderMap())
 					{
 						OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
 							Stage::PrepareRuntimeProducts, {},
@@ -278,15 +281,18 @@ namespace Durin
 			}
 			if (bMaterials)
 			{
-				Gather(DMaterialInterface::StaticClass());
-				// Discover against the old bindings before replacement rewrites references.
+				// Resolve the family against the old bindings before replacement rewrites references.
 				FObjectCacheContext Context;
-				std::unordered_set<DPrimitiveComponent*> Affected;
+				std::vector<DMaterialInterface*> Roots;
 				for (auto* Object : OldObjects)
-					if (auto* Material = Cast<DMaterialInterface>(Object))
-						for (auto* Primitive : Context.GetPrimitivesAffectedByMaterial(Material))
-							if (!Replaced.contains(Primitive) && Affected.insert(Primitive).second)
-								Consumers.emplace_back(Primitive);
+					if (auto* Material = Cast<DMaterialInterface>(Object)) Roots.push_back(Material);
+				const auto Family = Context.GetMaterialsAffectedByMaterials(Roots);
+				if (bTextures) Gather(DMaterialInterface::StaticClass());
+				else
+					for (auto* Material : Family)
+						if (!Replaced.contains(Material)) Consumers.emplace_back(Material);
+				for (auto* Primitive : Context.GetPrimitivesUsingMaterials({Roots.begin(), Roots.end()}))
+					if (!Replaced.contains(Primitive)) Consumers.emplace_back(Primitive);
 			}
 			else if (bTextures)
 			{
@@ -301,19 +307,13 @@ namespace Durin
 			return Consumers;
 		}
 
-		auto RefreshExternalBindings(std::span<const FObjectKey> Consumers, bool bTextures) -> void
+		auto RefreshExternalBindings(std::span<const FObjectKey> Consumers) -> void
 		{
 			// Compilation and reload callbacks can invalidate a captured consumer.
 			for (const auto& Key : Consumers)
 			{
 				auto* Object = Key.ResolveObjectPtr();
-				if (auto* Material = Cast<DMaterialInterface>(Object))
-				{
-					if (bTextures) Material->RefreshReloadedAssetBindings();
-					// Rewritten parent references require retained parameter rows to reread their values.
-					else Material->GetParameterChanges().Broadcast();
-				}
-				else if (auto* Primitive = Cast<DPrimitiveComponent>(Object); Primitive && Primitive->IsRegistered())
+				if (auto* Primitive = Cast<DPrimitiveComponent>(Object); Primitive && Primitive->IsRegistered())
 					Primitive->MarkRenderStateDirty();
 				else if (auto* Cloud = Cast<DVolumetricCloudComponent>(Object))
 					Cloud->RefreshReloadedAssetBindings();
@@ -322,6 +322,11 @@ namespace Durin
 				else if (auto* Capture = Cast<DSphereReflectionCaptureComponent>(Object))
 					Capture->RefreshReloadedAssetBindings();
 			}
+			// Only direct users of replaced proxy addresses need component recreation.
+			std::vector<DMaterialInterface*> Materials;
+			for (const auto& Key : Consumers)
+				if (auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr())) Materials.push_back(Material);
+			FMaterialUpdateContext::Refresh(Materials);
 		}
 	}
 
@@ -620,7 +625,7 @@ namespace Durin
 			try
 			{
 				Graphs.clear();
-				RefreshExternalBindings(ExternalRenderConsumers, bTextures);
+				RefreshExternalBindings(ExternalRenderConsumers);
 #if DURIN_WITH_EDITOR
 				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
 #endif

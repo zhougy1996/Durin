@@ -19,6 +19,7 @@
 #include "RHI.h"
 #include "RenderingThread.h"
 #include "Shader/GlobalShader.h"
+#include "Shader/GlobalShaderCompilation.h"
 #include "Renderers/SceneViewState.h"
 #include "Scene.h"
 

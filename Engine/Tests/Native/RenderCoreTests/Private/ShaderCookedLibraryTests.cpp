@@ -115,8 +115,9 @@ namespace Durin
 				Registration, Types));
 			const auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::Game,
 				EShaderRuntimeRequestCategory::GlobalSet);
-			ASSERT_EQ(Requests.size(), 1u);
-			const auto& Request = Requests.front();
+			const auto FoundRequest = std::ranges::find(Requests, "Tests.Primary", &FShaderRuntimeRequest::Name);
+			ASSERT_NE(FoundRequest, Requests.end());
+			const auto& Request = *FoundRequest;
 			FXxHash128 Key;
 			ASSERT_TRUE(BuildShaderRuntimeRequestIdentity(Request, Key));
 			if (First)

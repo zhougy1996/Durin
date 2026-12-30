@@ -6,8 +6,8 @@
 #if DURIN_WITH_EDITORONLY_DATA
 #include "EngineAPI.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialGraphPresentation.h"
+#include "Materials/MaterialProperties.h"
 
 namespace Durin
 {

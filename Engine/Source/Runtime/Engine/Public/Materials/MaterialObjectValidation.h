@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/ObjectValidation.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialDiagnostic.h"
 
 namespace Durin
 {

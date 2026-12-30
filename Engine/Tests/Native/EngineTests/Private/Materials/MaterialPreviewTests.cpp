@@ -12,6 +12,7 @@
 #include "DObject/Property.h"
 #include "Engine/World.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialShared.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Rendering/SceneInterface.h"
 #include "PostProcessFadeTestSupport.h"
@@ -352,8 +353,8 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 	View.ResolvePostProcessMaterials_GameThread();
 	const auto& Nodes = View.GetPostProcessMaterials();
 	ASSERT_EQ(Nodes.size(), 2u);
-	EXPECT_EQ(Nodes[0].Material, First->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel()));
-	EXPECT_EQ(Nodes[1].Material, Second->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel()));
+	EXPECT_EQ(Nodes[0].Material, First->GetRenderProxy());
+	EXPECT_EQ(Nodes[1].Material, Second->GetRenderProxy());
 
 	FSceneViewStateReference Main, Other;
 	Main.Allocate(Harness.RendererModule);
@@ -375,18 +376,18 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 		ASSERT_TRUE(Mixed->GetVectorParameterValue("Tint", Color));
 		EXPECT_FLOAT_EQ(Scalar, AmountValue);
 		EXPECT_EQ(Color, TintValue);
-		EnqueueRenderCommand("CheckBlendedPreshader", [Proxy = Mixed->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel())](FRHICommandListImmediate&) {
-			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+		EnqueueRenderCommand("CheckBlendedPreshader", [Proxy = Mixed->GetRenderProxy(), Level = FSceneInterface::GetDefaultFeatureLevel()](FRHICommandListImmediate&) {
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread(Level));
 		});
 		FlushRenderingCommands();
 	};
 	Check(.625f, {.125, .5, 0.});
 	const auto MainView = FSceneView(Persistent);
-	const auto* MainProxy = MainView.Settings.PostProcess.Materials.front().GetBinding_GameThread();
+	const auto* MainMaterial = MainView.Settings.PostProcess.Materials.front().GetMaterial_GameThread();
 	Persistent.State = Other.GetReference();
 	std::ranges::reverse(Camera.WeightedBlendables);
 	Check(.625f, {.25, .375, 0.});
-	EXPECT_NE(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetBinding_GameThread(), MainProxy);
+	EXPECT_NE(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetMaterial_GameThread(), MainMaterial);
 	// Apply the camera last. Its dynamic child inherits Amount from a constant instance.
 	TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base.Get()));
@@ -418,7 +419,7 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 	Camera.AddBlendable(First.Get(), .25f);
 	Persistent.CameraPostProcessBlendWeight = .5f;
 	Check(.125f, {.125, 0., 0.});
-	EXPECT_EQ(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetBinding_GameThread(), MainProxy);
+	EXPECT_EQ(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetMaterial_GameThread(), MainMaterial);
 	Other.Destroy();
 	for (int Cycle = 0; Cycle < 3; ++Cycle)
 	{
@@ -428,7 +429,7 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 		const FObjectKey Key(Queued.Settings.PostProcess.Materials.front().GetMaterial_GameThread());
 		EnqueueRenderCommand("ReadRetiringVolume", [&Queued](FRHICommandListImmediate&) {
 			const auto* Proxy = Queued.GetPostProcessMaterials().front().Material;
-			ASSERT_TRUE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()));
+			ASSERT_TRUE(Proxy->GetMaterialNoFallback(Queued.GetFeatureLevel()));
 		});
 		Main.GetReference()->ClearMIDPool();
 		CollectGarbage(EObjectFlags::Standalone);
@@ -538,9 +539,9 @@ TEST_F(FMaterialSceneTests, RejectedVolumeBlendPreservesLaterSources)
 	Records.front().Value.x = 1.f;
 	Fallback.ResolvePostProcessMaterials_GameThread();
 	ASSERT_EQ(Fallback.GetPostProcessMaterials().size(), 4u);
-	EXPECT_EQ(Fallback.GetPostProcessMaterials()[0].Material, First->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel()));
+	EXPECT_EQ(Fallback.GetPostProcessMaterials()[0].Material, First->GetRenderProxy());
 	EXPECT_EQ(Fallback.Settings.PostProcess.Materials[1].GetMaterial_GameThread()->GetMaterial(), Interleaved.Get());
-	EXPECT_EQ(Fallback.GetPostProcessMaterials()[3].Material, First->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel()));
+	EXPECT_EQ(Fallback.GetPostProcessMaterials()[3].Material, First->GetRenderProxy());
 	float Amount;
 	ASSERT_TRUE(Fallback.Settings.PostProcess.Materials[2].GetMaterial_GameThread()->GetScalarParameterValue("Amount", Amount));
 	EXPECT_FLOAT_EQ(Amount, .5f);
@@ -595,8 +596,8 @@ TEST_F(FMaterialSceneTests, RestartPlayRetiresQueuedVolumeInstances)
 		ASSERT_TRUE(Mixed && Mixed != Source.Get());
 		Instances.emplace_back(Mixed);
 		const auto* Proxy = View.GetPostProcessMaterials().front().Material;
-		EnqueueRenderCommand("ReadPreviousPlayVolume", [Proxy](FRHICommandListImmediate&) {
-			ASSERT_TRUE(Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel()));
+		EnqueueRenderCommand("ReadPreviousPlayVolume", [Proxy, Level = View.GetFeatureLevel()](FRHICommandListImmediate&) {
+			ASSERT_TRUE(Proxy->GetMaterialNoFallback(Level));
 		});
 		ASSERT_TRUE(World->DestroyActor(Volume));
 		auto* Replacement = World->SpawnActor<APostProcessVolume>();
@@ -632,7 +633,7 @@ TEST_F(FMaterialSceneTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgai
 	Snapshot.OverridePostProcessSettings(Camera->PostProcessSettings);
 	Snapshot.ResolvePostProcessMaterials_GameThread();
 	ASSERT_EQ(Snapshot.GetPostProcessMaterials().size(), 1u);
-	EXPECT_EQ(Snapshot.GetPostProcessMaterials().front().Material, Material->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel()));
+	EXPECT_EQ(Snapshot.GetPostProcessMaterials().front().Material, Material->GetRenderProxy());
 	const FObjectKey Key(Material.Get());
 	Material.Reset();
 	CollectGarbage(EObjectFlags::Standalone);
@@ -642,7 +643,7 @@ TEST_F(FMaterialSceneTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgai
 	FlushRenderingCommands();
 	EXPECT_FALSE(Key.ResolveObjectPtr());
 	ASSERT_EQ(Snapshot.Settings.PostProcess.Materials.size(), 1u);
-	EXPECT_FALSE(Snapshot.Settings.PostProcess.Materials.front().GetBinding_GameThread());
+	EXPECT_FALSE(Snapshot.Settings.PostProcess.Materials.front().GetMaterial_GameThread());
 	Snapshot.ResolvePostProcessMaterials_GameThread();
 	EXPECT_TRUE(Snapshot.GetPostProcessMaterials().empty());
 }
@@ -675,32 +676,19 @@ TEST_F(FMaterialSceneTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
 	EXPECT_EQ(Configured.Settings.PostProcess.Materials.front().Priority, -42);
 	FSceneView Preview;
 	Preview.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
-	Preview.MaterialQualityOverride = EMaterialQualityLevel::High;
 	Preview.OverridePostProcessSettings(Camera->PostProcessSettings);
 	ASSERT_EQ(Preview.Settings.PostProcess.Materials.size(), 1u);
-	FSceneView LowPreview;
-	LowPreview.FeatureLevel = Preview.GetFeatureLevel();
-	LowPreview.MaterialQualityOverride = EMaterialQualityLevel::Low;
-	LowPreview.OverridePostProcessSettings(Camera->PostProcessSettings);
-	ASSERT_EQ(LowPreview.Settings.PostProcess.Materials.size(), 1u);
-	for (const auto* View : {&LowPreview, &Preview})
-	{
-		const auto Level = View->GetFeatureLevel();
-		const auto Quality = *View->MaterialQualityOverride;
-		Effect->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
-		ASSERT_TRUE(Effect->GetGameThreadShaderMap(Level, Quality))
-			<< FormatMaterialProgramDiagnostics(Effect->GetMaterialResourceDiagnostics(Level, Quality));
-	}
-	for (const auto* View : {&Preview, &LowPreview})
-	{
-		const auto* Proxy = View->Settings.PostProcess.Materials.front().GetBinding_GameThread();
-		ASSERT_TRUE(Proxy);
-		EnqueueRenderCommand("CheckPreviewQuality", [Proxy, Level = View->GetFeatureLevel(), Quality = *View->MaterialQualityOverride](FRHICommandListImmediate&) {
-			const auto* Material = Proxy->GetMaterialNoFallback(Level);
-			ASSERT_TRUE(Material);
-			EXPECT_EQ(Material->Configuration.Quality, Quality);
-		});
-	}
+	const auto Level = Preview.GetFeatureLevel();
+	Effect->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+	Preview.ResolvePostProcessMaterials_GameThread();
+	ASSERT_EQ(Preview.GetPostProcessMaterials().size(), 1u);
+	const auto* Proxy = Preview.GetPostProcessMaterials().front().Material;
+	ASSERT_TRUE(Proxy);
+	EnqueueRenderCommand("CheckPreviewQuality", [Proxy, Level, Quality = GetMaterialQualityLevel()](FRHICommandListImmediate&) {
+		const auto* Material = Proxy->GetMaterialNoFallback(Level);
+		ASSERT_TRUE(Material);
+		EXPECT_EQ(Material->Configuration.Quality, Quality);
+	});
 	FlushRenderingCommands();
 	TStrongObjectPtr<DMaterial> Surface(NewObject<DMaterial>());
 	Surface->OverrideBlendableSettings(Preview, 1.f);

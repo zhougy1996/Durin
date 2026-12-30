@@ -1,6 +1,7 @@
 #include "MaterialShaderSelection.h"
 #if DURIN_WITH_EDITOR
-#include "MaterialTranslatedProgram.h"
+#include "MaterialShaderMapCompileData.h"
+#include "MaterialShaderMapLayout.h"
 #endif
 #include "Shader/MaterialShader.h"
 #include "Materials/MaterialShaderMap.h"
@@ -151,7 +152,7 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto BindMaterialShaderOutput(FMaterialTranslatedProgram& Translation, size_t JobIndex,
+	auto BindMaterialShaderOutput(FMaterialShaderMapCompileData& Translation, size_t JobIndex,
 		const FShaderCompilerOutput& Product) -> FShaderOperationResult
 	{
 		const auto& Collections = Translation.Output.CollectionLayouts;
@@ -159,7 +160,7 @@ namespace Durin
 		{
 			auto& Shader = Plan.Shader;
 			if (Shader.ResourceIndex != JobIndex) continue;
-			const auto& D = Translation.Selection->Entries.at(Shader.Variant).Descriptor;
+			const auto& D = Translation.Layout->Entries.at(Shader.Variant).Descriptor;
 			auto Matches = Product.BindParameters({Translation.ResourceDeclarations, D.Fields(), D.FactoryFields()});
 			if (!Matches || Matches->size() > 256)
 				return std::unexpected(std::format("{}: {}", D.ShaderType,

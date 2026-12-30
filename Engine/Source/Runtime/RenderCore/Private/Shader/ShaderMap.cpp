@@ -221,24 +221,6 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto NormalizeShaderMacros(
-		const FShaderCompileOptions& Options,
-		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult
-	{
-		OutMacros = Options.Macros;
-		std::ranges::sort(OutMacros,
-			[](const FShaderMacroDefinition& Left,
-				const FShaderMacroDefinition& Right) {
-				return std::tie(Left.Name, Left.Value)
-					< std::tie(Right.Name, Right.Value);
-			});
-		for (size_t Index = 1; Index < OutMacros.size(); ++Index)
-		{
-			if (OutMacros[Index - 1].Name != OutMacros[Index].Name) continue;
-			return std::unexpected(std::format("Duplicate shader macro definition is not allowed: {}", (OutMacros[Index].Name)));
-		}
-		return {};
-	}
 	auto BuildShaderMapCompileOptions(
 		std::span<const FShaderType* const> ShaderTypes,
 		FShaderCompileOptions& InCompileOptions) -> FShaderOperationResult

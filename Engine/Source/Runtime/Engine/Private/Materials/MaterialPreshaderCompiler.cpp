@@ -1,30 +1,37 @@
 #if DURIN_WITH_EDITOR
-#include "MaterialTranslatedProgram.h"
+#include "MaterialEvaluation.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "MaterialNumericOperations.h"
 #include "MaterialPreshaderValidation.h"
 
 namespace Durin
 {
-	static auto DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+	static auto DeclareInputs(const MIR::FModule& IR, std::span<const uint32> LiveNodes)
 		-> std::expected<FUniformExpressionData, FMaterialLayoutValidationResult>
 	{
-		FUniformExpressionData Result;
-		if (Parameters.size() > MaterialMaxParameterDefinitionCount)
-			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
-		for (const auto& Parameter : Parameters)
+		// MIR interns parameters and the live set visits each node once.
+		std::vector<const MIR::FParameter*> Parameters;
+		for (const auto Index : LiveNodes)
 		{
-			if (Parameter.Type == EMaterialParameterType::Texture)
+			const auto* Parameter = IR.GetValues()[Index].As<MIR::FParameter>();
+			if (!Parameter) continue;
+			if (Parameters.size() == MaterialMaxParameterDefinitionCount)
+				return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
+			Parameters.push_back(Parameter);
+		}
+		std::ranges::sort(Parameters, {}, &MIR::FParameter::GetId);
+		FUniformExpressionData Result;
+		for (const auto* Parameter : Parameters)
+		{
+			const auto Type = Parameter->GetParameterType();
+			if (Type == EMaterialParameterType::Texture)
 			{
-				Result.TextureParameters.push_back({Parameter.Id, static_cast<uint16>(Result.Layout.Resources.size())});
-				Result.Layout.Resources.push_back(Parameter.TextureDimension);
+				Result.TextureParameters.push_back({Parameter->GetId(), static_cast<uint16>(Result.Layout.Resources.size())});
+				Result.Layout.Resources.push_back(Parameter->ResultType == EMaterialProgramValueType::TextureCube
+					? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D);
 			}
 			else
-			{
-				if (Parameter.TextureDimension != EMaterialTextureDimension::Texture2D)
-					return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::InvalidType, Parameter.Id});
-				Result.NumericParameters.push_back({Parameter.Id, Parameter.Type});
-			}
+				Result.NumericParameters.push_back({Parameter->GetId(), Type});
 		}
 		return Result;
 	}
@@ -203,7 +210,7 @@ namespace Durin
 	}
 
 	auto CompileMaterialPreshader(const MIR::FModule& IR, FLinkedMaterialEvaluation& Evaluation,
-		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialResourceLimits& Limits)
+		const FMaterialResourceLimits& Limits)
 		-> FUniformProgramResult
 	{
 		const auto& Values = IR.GetValues();
@@ -219,7 +226,7 @@ namespace Durin
 				for (const auto Input : Values[Index].GetUses()) Plans[Input].bNeeded = true;
 		}
 
-		auto Declared = DeclareInputs(Inputs);
+		auto Declared = DeclareInputs(IR, Evaluation.LiveNodes);
 		if (!Declared) return std::unexpected(Declared.error());
 		auto& Uniforms = *Declared;
 		auto& Program = Uniforms.Preshader;

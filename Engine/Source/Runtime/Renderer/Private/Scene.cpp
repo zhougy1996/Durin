@@ -2,6 +2,7 @@
 #include "DynamicRHI.h"
 #include "Engine/World.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialShared.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -329,7 +330,7 @@ namespace Durin
 		{
 			if (PrimitiveUpdates.IsPendingDelete(*Primitive) || !Primitive->GetStaticMeshes()) continue;
 			if (DefaultAffected || std::ranges::any_of(Primitive->GetStaticMeshes()->Meshes, [&](const auto& Mesh) {
-				return Mesh.MaterialRenderBinding && UsesCollection(Mesh.MaterialRenderBinding->GetMaterialNoFallback(GetFeatureLevel()));
+				return Mesh.MaterialRenderProxy && UsesCollection(Mesh.MaterialRenderProxy->GetMaterialNoFallback(GetFeatureLevel()));
 			}))
 				Primitive->BeginDeferredUpdateStaticMeshes();
 		}
@@ -497,7 +498,6 @@ namespace Durin
 			}
 		} PDI;
 		Proxy->DrawStaticElements(&PDI);
-		if (StaticMeshes || !PDI.List.Meshes.empty()) RemoveCachedMeshDrawCommands();
 		StaticMeshRelevances.resize(PDI.List.Meshes.size());
 		if (PDI.List.Meshes.empty()) StaticMeshes.reset();
 		else
@@ -528,8 +528,6 @@ namespace Durin
 	{
 		ReleaseRenderResources();
 	}
-	auto FPrimitiveSceneInfo::GetSceneInfoRef() const -> FPrimitiveSceneInfoRef
-	{ return Scene ? FPrimitiveSceneInfoRef{Scene->GPUScene, GPUSceneHandle} : FPrimitiveSceneInfoRef{}; }
 
 	auto FPrimitiveSceneInfo::ReleaseRenderResources() -> void
 	{
@@ -555,14 +553,14 @@ namespace Durin
 
 	auto FPrimitiveSceneInfo::RequestGPUSceneUpdate(EGPUSceneDirtyState Dirty) -> void
 	{
-		if (Scene && Scene->GPUScene->ResolvePrimitive(GPUSceneHandle) == this)
-			Scene->GPUScene->AddPrimitiveToUpdate(GetPersistentIndex(), Dirty);
+		if (Scene) Scene->GPUScene->AddPrimitiveToUpdate(PersistentIndex, Dirty);
 	}
-	auto FScene::UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const> Materials) -> void
+	auto FScene::UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void
 	{
 		CheckRenderingThread();
 		if (Materials.empty()) return;
-		std::unordered_set<FMaterialRenderBinding*> Affected;
+		WaitForCacheMeshDrawCommandsTask();
+		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial);
 		for (auto* Primitive : Primitives)
@@ -576,6 +574,8 @@ namespace Durin
 	}
 	auto FPrimitiveSceneInfo::BeginDeferredUpdateStaticMeshes() -> void
 	{
+		// The first request withdrew the commands. A later request can still require resubmission.
+		if (!StaticMeshes || StaticMeshUpdateIndex != INDEX_NONE) return;
 		RemoveCachedMeshDrawCommands();
 		RequestStaticMeshUpdate();
 	}
@@ -715,8 +715,8 @@ namespace Durin
 		Dirty.swap(PrimitivesNeedingStaticMeshUpdate);
 		for (auto* Primitive : Dirty)
 		{
-			Primitive->StaticMeshUpdateIndex = INDEX_NONE;
 			if (std::exchange(Primitive->bNeedsStaticMeshResubmission, false)) Primitive->AddStaticMeshes();
+			Primitive->StaticMeshUpdateIndex = INDEX_NONE;
 		}
 		return Dirty;
 	}
@@ -796,7 +796,7 @@ namespace Durin
 		Info.AddStaticMeshes();
 		require(Primitives.size() < std::numeric_limits<int32>::max());
 		Info.PackedIndex = static_cast<int32>(Primitives.size());
-		auto* DefaultBinding = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(GetFeatureLevel(), GetMaterialQuality());
+		auto* DefaultBinding = FMaterialRenderProxy::GetDefaultMaterial_RenderThread();
 		if (DefaultMaterial != DefaultBinding)
 		{
 			if (DefaultMaterial) DefaultMaterial->RemoveSceneReference(*this);
@@ -907,8 +907,9 @@ namespace Durin
 			const auto* Proxy = dynamic_cast<const FStaticMeshSceneProxy*>(&Primitive->GetProxy());
 			if (Proxy && Proxy->GetRenderData() == &Mesh)
 			{
+				Primitive->RemoveCachedMeshDrawCommands();
 				Primitive->AddStaticMeshes();
-				Primitive->BeginDeferredUpdateStaticMeshes();
+				Primitive->RequestStaticMeshUpdate();
 			}
 		}
 		InvalidateOcclusionHistory_RenderThread();
@@ -999,13 +1000,13 @@ namespace Durin
 			{
 				for (const auto& Update : Delta->CustomData)
 				{
-					if (!Proxy->UpdateCustomData_RenderThread(Update)) continue;
-					GPUScene->QueueInstancePayload(Primitive, Update.Id);
+					if (const auto Row = Proxy->UpdateCustomData_RenderThread(Update))
+						GPUScene->QueueInstancePayload(Primitive.GetPersistentIndex(), *Row);
 				}
 				if (Delta->Transforms.empty()) return;
 				auto Rows = Proxy->UpdateTransforms_RenderThread(Delta->Transforms);
 				if (Rows.empty()) return;
-				GPUScene->QueueInstanceTransforms(Primitive, std::move(Rows));
+				GPUScene->QueueInstanceTransforms(Primitive.GetPersistentIndex(), std::move(Rows));
 			}
 			else
 			{

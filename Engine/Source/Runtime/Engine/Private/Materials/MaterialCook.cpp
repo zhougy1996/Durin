@@ -2,10 +2,12 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "Shader/Shader.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialParameters.h"
+#include "Materials/MaterialShared.h"
 #include "Texture/Texture.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "MaterialShaderMapLayout.h"
+#include "MaterialShaderMapInputs.h"
 #include "DObject/ObjectKey.h"
 
 #include "Asset/Asset.h"
@@ -110,7 +112,7 @@ namespace Durin
 				return;
 			}
 			auto& Resource = Work->Resources.emplace_back(std::make_shared<FMaterialResource>(Configuration));
-			if (!Resource->BeginCompileShaderMap(*this, std::move(*Built), nullptr))
+			if (!Resource->BeginCompileShaderMap(*this, std::move(*Built)))
 			{
 				Preparation.Result = {EObjectCookError::Preparation,
 					FormatMaterialProgramDiagnostics(Resource->GetResourceDiagnostics(), "Material Cook submission failed.")};

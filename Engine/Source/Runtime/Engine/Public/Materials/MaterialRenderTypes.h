@@ -5,9 +5,8 @@
 #include "RHIResources.h"
 #include "UniformBuffer.h"
 
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialParameterTypes.h"
 #include "Materials/MaterialCompiledLayout.h"
-#include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
 {
@@ -40,11 +39,6 @@ namespace Durin
 
 	private:
 		friend struct FUniformExpressionSet;
-		friend struct FUniformExpressionCache;
-		auto GetProgram() const -> const FUniformExpressionSet*;
-		auto BindResources(const FMaterialUniformInputs& Parameters) -> void;
-		auto HasBindings() const -> bool { return Resources || GetLayout().Resources.empty(); }
-		std::shared_ptr<const std::vector<FMaterialRenderTexture>> Resources;
 		struct FStorage;
 		std::shared_ptr<const FStorage> Storage;
 	};
@@ -60,13 +54,6 @@ namespace Durin
 			EvaluatedMap.reset();
 			Representation = {};
 		}
-		auto InvalidateResources() -> void
-		{
-			if (!Representation.Resources) return;
-			bPublished = false;
-			Representation.Resources.reset();
-		}
-		ENGINE_API void ReleaseIncompatibleBuffer(const FMaterialShaderMap* Map);
 		auto ReleaseRHI() -> void
 		{
 			if (UniformBuffer) UniformBuffer->ReleaseRHI();
@@ -83,14 +70,12 @@ namespace Durin
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 			std::span<FRHIResource* const> Resources = {}) -> void;
 	private:
-		friend class FMaterialRenderBinding;
-		auto HasNumericSnapshot(const FMaterialShaderMap* Map) const -> bool;
+		friend class FMaterialRenderProxy;
 		ENGINE_API auto IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool;
 		FMaterialRenderRepresentation Representation;
 		std::weak_ptr<const FMaterialShaderMap> EvaluatedMap;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
 		bool bPublished = false;
-		FMaterialRenderLayoutIdentity PublishedLayout;
 	};
 	inline auto FUniformExpressionCache::IsUpToDate(const FMaterialShaderMap* Map) const -> bool
 	{

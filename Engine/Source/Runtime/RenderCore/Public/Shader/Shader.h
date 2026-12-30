@@ -683,7 +683,5 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	RENDERCORE_API auto BuildShaderMapCompileOptions(std::span<const FShaderType* const> ShaderTypes,
 		FShaderCompileOptions& Options) -> FShaderOperationResult;
-	RENDERCORE_API auto NormalizeShaderMacros(const FShaderCompileOptions& Options,
-		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult;
 #endif
 }

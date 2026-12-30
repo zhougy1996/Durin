@@ -1,5 +1,6 @@
 #include "SurfaceFunctionTestSupport.h"
 #include "Materials/MaterialExpressionEditing.h"
+#include "Materials/MaterialInstanceParameters.h"
 #include "MaterialExpressionTestFactory.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Asset/SceneAssetImportData.h"
@@ -194,8 +195,6 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 	const FMaterialParameterInfo ScalarId{.Name = "Amount"};
 	const FMaterialParameterInfo VectorId{.Name = "Tint"};
 	ASSERT_TRUE(Instance->SetParameterValueByInfo(ScalarId, FMaterialParameterValue::MakeScalar(.25f)));
-	uint64 Notifications = 0;
-	const auto Listener = Instance->GetParameterChanges().AddLambda([&] { ++Notifications; });
 	for (const auto Value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
 	{
 		const auto Result = Instance->SetParameterValueByInfo(ScalarId, FMaterialParameterValue::MakeScalar(Value));
@@ -209,8 +208,6 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, ScalarId, Stored));
 	EXPECT_FLOAT_EQ(Stored.GetScalar(), .25f);
 	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, VectorId));
-	EXPECT_EQ(Notifications, 0u);
-	Instance->GetParameterChanges().Remove(Listener);
 	MarkAsGarbage(Instance);
 	MarkAsGarbage(Base);
 	CollectGarbage(Durin::EObjectFlags::Standalone);

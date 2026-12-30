@@ -1,11 +1,11 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialIRBuilder.h"
-#include "MaterialShaderReload.h"
+#include "Materials/MaterialParameters.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialExpressionGraphBuilder.h"
 #include "Materials/MaterialExpressionPins.h"
-#include "Materials/MaterialProgramCompiler.h"
-#include "MaterialTranslatedProgram.h"
+#include "MaterialShaderMapInputs.h"
+#include "MaterialShaderMapLayout.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -28,25 +28,25 @@ namespace Durin
 {
 	template<typename RootOwner>
 	auto MIR::FGraphBuilderImpl::FinishSurface(const RootOwner& Outputs,
-		EMaterialDomain Domain, const FMaterialGraphRoots* Demanded,
-		FValueRef PreviewOutput)
+		EMaterialDomain Domain, FValueRef PreviewOutput)
 		-> MIR::FBuildResult
 	{
 		if (Domain > EMaterialDomain::PostProcess) { Fail("Unsupported material domain."); return Finish(); }
 		Module.Domain = Domain;
+		const auto& Required = CompileInputs.Layout->RequiredAttributes;
 		const auto& Attributes = *Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection;
 		const bool UseAttributes = Outputs.UsesMaterialAttributes();
-		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
+		if (UseAttributes && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish(); }
 		const FAttributes* Aggregate = nullptr;
-		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->Attributes.empty()))
+		if (UseAttributes && Attributes.IsConnected() && !Required.empty())
 			Aggregate = Emitter.ResolveAttributes(Attributes);
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
-			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
+			if (!Required.contains(Definition.AttributeID)) continue;
 			auto& Root = Module.Attribute(Definition.Property);
 			FValueRef Ref = nullptr;
-			if (!UseAttributes || !Demanded)
+			if (!UseAttributes)
 			{
 				const auto Description = Outputs.GetExpressionInputDescription(Definition.Property);
 				const auto& Stored = *Description->Numeric;
@@ -55,12 +55,9 @@ namespace Durin
 				if (Stored.Constant.size() != Width || !std::ranges::all_of(Stored.Constant, [](float V) { return std::isfinite(V); })
 					|| (!Link.IsConnected() && Link.OutputIndex != 0))
 				{ Fail("Material attribute has an invalid selector or retained default."); break; }
-				if (!UseAttributes)
-				{
-					if (SupportsMaterialRootConstant(Definition.Property) && Stored.UseConstant) Root.Literal = {Stored.Constant[0], Width > 1 ? Stored.Constant[1] : 0.f,
-						Width > 2 ? Stored.Constant[2] : 0.f, Width > 3 ? Stored.Constant[3] : 0.f};
-					if (Link.IsConnected()) Ref = Emitter.ResolveValue(Link);
-				}
+				if (SupportsMaterialRootConstant(Definition.Property) && Stored.UseConstant) Root.Literal = {Stored.Constant[0], Width > 1 ? Stored.Constant[1] : 0.f,
+					Width > 2 ? Stored.Constant[2] : 0.f, Width > 3 ? Stored.Constant[3] : 0.f};
+				if (Link.IsConnected()) Ref = Emitter.ResolveValue(Link);
 			}
 			if (Aggregate) Ref = (*Aggregate)[uint32(Definition.Property)];
 			if (!UseAttributes && PreviewOutput && Definition.Property == EMaterialProperty::MP_EmissiveColor)
@@ -125,7 +122,7 @@ namespace Durin
 	}
 
 	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Preview,
-		FGuid OutputId, const FMaterialGraphRoots* Demanded) -> FBuildResult
+		FGuid OutputId) -> FBuildResult
 	{
 		RootContext.Function = &Preview;
 		RegisterFunction(&Preview);
@@ -144,49 +141,32 @@ namespace Durin
 		if (Roots.bUseMaterialAttributes) Roots.Attributes = {Terminal};
 		else PreviewValue = FunctionPreviewColor(OutputValue, Output.Type);
 		if (!Result.Diagnostics.empty()) return Finish();
-		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, PreviewValue);
+		return FinishSurface(Roots, EMaterialDomain::Surface, PreviewValue);
 	}
 
-	static auto BuildMaterialGraphOutputs(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult
+	auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialShaderMapInputs& Inputs) -> MIR::FBuildResult
 	{
-		check(IsInGameThread());
-		MIR::FGraphBuilderImpl Context(Environment);
+		const auto& CustomOutputs = Inputs.Layout->RequiredCustomOutputs;
+		MIR::FGraphBuilderImpl Context(Owner, Inputs);
 		if (const auto* Function = Owner.GetFunctionPreviewSource())
-			return Context.FinishFunctionPreview(*Function, Owner.GetFunctionPreviewOutput(), Demanded);
+			return Context.FinishFunctionPreview(*Function, Owner.GetFunctionPreviewOutput());
 		for (const auto& Expression : Owner.GetExpressionCollection().Expressions)
 		{
 			const auto* Output = Cast<DMaterialExpressionCustomOutput>(Expression.Get());
 			if (!Output) continue;
 			const auto Name = Output->GetFunctionName();
-			if (Demanded && !std::ranges::contains(Demanded->RequiredCustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
+			if (!std::ranges::contains(CustomOutputs, Name, &FMaterialCustomOutputDefinition::FunctionName))
 				return {.Diagnostics = {{.NodeId = Output->Id,
 					.Message = std::format("{} is incompatible with the selected shading model.", Name)}}};
 			Context.BuildExpression(*Output);
 		}
-		auto Built = Context.FinishSurface(Owner, Owner.GetDomain(), Demanded);
-		if (Demanded && Built.Diagnostics.empty())
+		auto Built = Context.FinishSurface(Owner, Owner.GetDomain());
+		if (Built.Diagnostics.empty())
 		{
-			for (const auto& Family : Demanded->RequiredCustomOutputs)
+			for (const auto& Family : CustomOutputs)
 				for (const auto& Slot : Family.Outputs)
 					if (!std::ranges::contains(Built.IR.GetCustomOutputRoots(), Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID))
 						return {.Diagnostics = {{.Message = std::format("The selected shading model requires {}.", Family.FunctionName)}}};
-		}
-		return Built;
-	}
-
-	auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult
-	{
-		auto Built = BuildMaterialGraphOutputs(Owner, Environment, Demanded);
-		if (!Built.Diagnostics.empty()) return Built;
-		// Only emitted inputs need bindings. Unselected declarations stay in the authored schema.
-		for (const auto& Input : Built.Parameters)
-		{
-			const auto* Name = Input.Id.GetName();
-			const auto* Definition = Name ? Owner.FindParameterDefinition(Input.Type, FName(*Name)) : nullptr;
-			if (!Definition || !Input.MatchesValue(Definition->Value))
-				return {.Diagnostics = {{.Message = std::format("Emitted parameter '{}' disagrees with the material schema.", Input.Id.ToString())}}};
 		}
 		return Built;
 	}
@@ -244,37 +224,6 @@ namespace Durin
 		FunctionPreviewSource = &Function;
 		FunctionPreviewOutput = Output;
 		AdvanceAuthoredRevision();
-		ScheduleMaterialEdit();
-		return {};
-	}
-
-	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
-		-> std::expected<void, std::string>
-	{
-		const auto* Owner = Material.GetMaterial();
-		if (!Owner) return std::unexpected("Material has no typed expression owner.");
-		const auto Summary = Owner->GetCachedExpressionData();
-		if (Summary->Error) return std::unexpected(Summary->Error->Message);
-		Environment.BaseMaterialId = Owner->GetStateId();
-		Environment.ExpressionDependencies = Summary->DependencyHash;
-		for (const auto& Path : Summary->ShaderFunctions)
-		{
-			const auto Body = MaterialReload::LoadFunctionBody(Path);
-			if (!Body) return std::unexpected(Body.error());
-			const auto Hash = FXxHash128::HashBuffer(*Body);
-			auto It = std::ranges::find(Environment.Dependencies, Path, &FMaterialCompilerDependency::VirtualPath);
-			if (It == Environment.Dependencies.end()) Environment.Dependencies.push_back({Path, Hash});
-			else It->ContentHash = Hash;
-		}
-		Environment.StaticBools.clear();
-		for (const auto& Parameter : Summary->Parameters)
-		{
-			if (Parameter.GetType() != EMaterialParameterType::StaticSwitch) continue;
-			FMaterialParameterMetadata Effective;
-			if (!Material.ResolveParameterValueByInfo(Parameter.GetType(), Parameter.GetParameterInfo(), Effective))
-				return std::unexpected("Cannot resolve static switch " + Parameter.Name.ToString());
-			Environment.StaticBools.emplace(StringUtils::FoldAscii(Parameter.Name.ToString()), Effective.Value.GetStaticSwitch());
-		}
 		return {};
 	}
 

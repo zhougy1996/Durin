@@ -45,14 +45,11 @@ general frame quota or render-thread compile wait. See
 [RHI command execution](../RHI/RHICommandExecution.md) and
 [resource recovery](RendererResourceRecovery.md).
 
-Authored Shader demand uses asynchronous `FShaderCompilingManager` requests.
-`InitializeShaderMapFromTypes` never compiles inline or waits. Explicit synchronous
-compiler/map entrypoints are for startup/offline callers and reject render-thread
-use. `FPreparedShaderMapScope` restricts capture to completed outputs; resource
-resolution can opt into asynchronous demand. Pending slots retain typed compiler
-dependencies only until publication, reset, failure or invalidation. Published
-ShaderMaps retain their own code; the shader-build output cache owns completed
-compiler products. See [shader cache and delivery](../Shaders/ShaderCache.md).
+The shader compiling manager handles authored requests. Startup and tools
+may compile synchronously off the render thread. A preview or scene using a
+different feature level must prepare its materials before submission. Drawing
+and thumbnail capture consume installed maps without starting compilation.
+See [shader cache and delivery](../Shaders/ShaderCache.md).
 
 ## Activation and uncovered work
 
@@ -105,7 +102,8 @@ initial nonzero configuration version and closes it before RHI shutdown.
 configuration once per material submission and calls the Engine manager
 directly for each Vertex Factory. On a cache miss the manager calls
 `FMaterialShaderMap::CollectPSOPrecacheData` on the accepted game-thread map.
-Callers select the feature level and material quality.
+Components select the scene feature level and global material quality.
+Preparing another shader quality does not select it for component PSO requests.
 Without a host Renderer or a supported configuration the call returns no
 events and leaves existing request IDs intact.
 
@@ -137,8 +135,10 @@ Clearing or replacing the accepted program or detaching its resource
 unlinks that resource's requests. A depth or sky edit selects a different
 request key. Other instances can still reuse the previous key. Retirement
 releases acquisitions immediately. Components already waiting on RHI tasks keep
-those dependencies until publication. The material update
-batch refreshes affected component bindings, including withheld proxies.
+those dependencies until publication. Structural edits refresh automatic PSO requests for the affected family.
+Shader delivery refreshes requests for components using changed active
+permutations. Both preserve attached scene proxies. Inactive quality delivery
+leaves current component requests alone.
 Numeric edits and unchanged publication preserve the requests.
 The previous parent's requests remain available to other users.
 
@@ -291,7 +291,8 @@ or an already retired ID adds no new dependency.
 `FPSOPrecacheComponentData` keeps IDs for priority boosts. It compares
 the current and completed job sets locally. `IsPSOPrecaching` describes
 the component wait, so unregistered and AlwaysCreate components report
-false even when shared compilation continues. Collection never starts
+false even when shared compilation continues. Already published proxies also
+remain available while their new requests compile. Collection never starts
 shader compilation or retries missing inputs on idle ticks. Binding changes and
 material publication can update affected primitives.
 
@@ -305,7 +306,10 @@ delivers completion independently of Renderer frames and World updates.
 On the GameThread, skip exit and stale sets. Mark the current set complete
 before attempting proxy creation. Skip dead scenes and existing proxies.
 A queued structural update owns replacement. Otherwise `CreateRenderState`
-resumes the withheld proxy using its current requests. Shutdown lets RHI
+resumes the withheld proxy using its current requests. Replacing a pending
+set with an empty or completed set resumes creation immediately since the
+old callback can no longer wake it. During GC or reconstruction, creation
+waits for World publication. Shutdown lets RHI
 publication settle dependencies before task system drain.
 
 Renderer invalidation and settings changes retire obsolete requests without

@@ -41,7 +41,7 @@ preview bounds. Left-drag orbits, middle-drag pans and the wheel changes the
 distance between 0.4 and 4 times the fitted distance. **Frame**, **F** with
 viewport focus and mesh changes restore the initial view. The bounding
 sphere fills 80% of the narrower axis. The water surface and bed stay fixed.
-The toolbar also controls mesh, quality, feature level and Bloom settings.
+The toolbar also controls mesh, feature level and Bloom settings.
 Bloom resolution is editable when Bloom is enabled.
 
 ### Interactive parameter preview
@@ -62,17 +62,12 @@ authored value.
 ### Preview compilation
 
 Preview rendering follows [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md).
-Each preview document owns explicit Low/High quality and ES3_1/SM5/SM6 feature
-selectors. Changing either requests the matching ordinary material variant and
-does not alter the asset, global game quality, or RHI capability. Unsupported
-feature choices are clamped to the active device capability. Preview, Apply, and
-Save continue to use the same compiler lifecycle and accepted-program rules;
-there is no editor-only selector evaluator.
-The preview requests background compilation through
-`CacheResourceShadersForRendering` for the selected feature level and quality.
-Switching selectors keeps one proxy per preview material. Each configuration
-has its own binding and uniform cache. Pinned views keep their selections
-when global quality changes.
+Each preview document selects a supported feature level up to the device
+limit. All previews follow global material quality. The preview requests
+background compilation through `CacheResourceShadersForRendering`.
+Changing the feature level recreates the preview scene and leaves the
+asset and device capability unchanged. Preview, Apply and Save use the
+same compiler lifecycle and accepted-program rules.
 Thumbnail sessions and texture-node images follow the shared
 [texture preview contract](../Assets/AssetThumbnails.md#identity-and-output-size). Texture
 nodes sample published built allocations for every usage, including normals;
@@ -90,8 +85,9 @@ and expression inputs publish their shader changes on the property's final
 notification. Automatic dependency updates retain the Engine's 400 ms quiet period. Switching to manual clears the deadline.
 Enabling Auto Compile submits pending edits. Withdrawing an edit deadline
 does not deregister a FeatureLevel preparation already in progress. Semantic edits immediately detach obsolete default and FeatureLevel compile
-associations and retire outdated maps. The preview can fall back until the
-current draft compiles. A failed analysis leaves the fallback in place.
+associations and retire outdated maps. The preview can fall back until every
+required stage succeeds. A failed stage leaves that configuration unavailable
+until an edit or explicit preparation retries it. Drawing never schedules a retry.
 Compile submits the
 working material through ordinary cache reuse. Running indicators derive from
 live resource associations rather than a stored execution enum. Cancel Compile cancels its pending
@@ -151,14 +147,10 @@ nodes. Details edits the selected expression. Numeric inline edits and Details u
 node-owned default through parameter commands/sessions. Dynamic value changes do
 not request shader compilation.
 
-Parameter panels subscribe to the current material's owning-thread parameter
-invalidation event. Engine propagates definition, value, parent-chain and function
-dependency edits to loaded descendants; reflected edits and history replay use the
-same mutation boundaries. Package replacement invalidates retained row snapshots.
-Stable frames do not traverse parent chains or compare package/render versions.
-Position edits and compilation alone do not invalidate parameter rows.
-A notified refresh rebuilds rows from the current definitions and resolved
-values. An override with a missing or incompatible declaration moves to a
+The instance inspector checks the identities and package revisions of the
+instance and its ancestors. A change, reload or material function edit
+requests a widget refresh. The panel reads current definitions and inherited
+values when rebuilding its rows. An override with a missing or incompatible declaration moves to a
 removal row. Restoring the compatible declaration makes the value available
 again. Changing the selected output alone leaves the override intact.
 
@@ -295,9 +287,6 @@ editor's graph.
 Deletion and module shutdown
 release the working copy with its canvas and preview. Material-instance Toolkits
 continue editing their own overrides live and see base edits only after Apply.
-Material callbacks remain synchronous. Runtime discovery is sealed before
-notifications, and edits performed by listeners use fresh batches; see
-[scoped material queries](../../../Runtime/Rendering/Materials/MaterialQueries.md#external-notifications-and-reentrancy).
 
 A graph session owns its selection and canvas state. Preview names derive from
 the Toolkit window ID. User-scoped profiles retain panel preferences and graph pan/zoom

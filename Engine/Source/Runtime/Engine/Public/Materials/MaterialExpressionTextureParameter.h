@@ -4,7 +4,7 @@
 #include "Texture/TextureDefines.h"
 
 #include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialParameters.h"
 
 #include "MaterialExpressionTextureParameter.gen.h"
 

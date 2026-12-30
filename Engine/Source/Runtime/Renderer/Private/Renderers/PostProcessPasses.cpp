@@ -1,6 +1,6 @@
 #include "Shader/MaterialShader.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShared.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/PostProcessRendering.h"
@@ -216,13 +216,13 @@ namespace Durin::PostProcess
 	}
 
 	static auto PrepareMaterial(FRHICommandListImmediate& Commands, FPostProcessResources& Resources,
-		const FSceneView& View, const FScene* Scene, const FMaterialRenderBinding* Proxy)
+		const FSceneView& View, const FScene* Scene, const FMaterialRenderProxy* Proxy)
 		-> std::shared_ptr<const FPreparedPostProcessMaterial>
 	{
 		using namespace RendererPrivate;
 		if (!Proxy) return {};
 		const auto* Material = Proxy->GetMaterialNoFallback(View.GetFeatureLevel());
-		if (!Material || !Proxy->EvaluateUniformExpressions_RenderThread())
+		if (!Material || !Proxy->EvaluateUniformExpressions_RenderThread(View.GetFeatureLevel()))
 		{
 			const std::string Diagnostic = "no published material with valid uniform parameters";
 			if (Resources.MaterialDiagnostic != Diagnostic)
@@ -245,7 +245,7 @@ namespace Durin::PostProcess
 		MaterialDraw->Vertex = Vertex.GetRHIShader(false);
 		MaterialDraw->Fragment = Pixel->GetOrCreateRHIShader(false);
 		if (!MaterialDraw->Vertex || !MaterialDraw->Fragment) return {};
-		const auto& Cache = Proxy->GetUniformExpressionCache();
+		const auto& Cache = Proxy->GetUniformExpressionCache(View.GetFeatureLevel());
 		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
 		if (!Uniform.Buffer) return {};
 		const auto& Layout = Pixel->GetMaterialBindingLayout();

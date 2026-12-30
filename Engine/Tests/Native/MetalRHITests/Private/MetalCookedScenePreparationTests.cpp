@@ -24,7 +24,8 @@
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialProperties.h"
 #include <gtest/gtest.h>
 #include "Modules/ModuleManager.h"
 #include "Shader/IShaderBuildModule.h"

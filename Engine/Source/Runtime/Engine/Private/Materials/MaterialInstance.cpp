@@ -3,10 +3,8 @@
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
-#include "MaterialDependencyIndex.h"
 #include "Components/PropertyEditValidation.h"
 #include "Materials/MaterialUpdateContext.h"
-#include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
 #if DURIN_WITH_EDITOR
 #include "Shader/IShaderBuildModule.h"
@@ -60,13 +58,6 @@ namespace Durin
 		SetFlags(EObjectFlags::Transient);
 	}
 
-	auto DMaterialInstance::PostInitProperties() -> void
-	{
-		Super::PostInitProperties();
-		if (IsTemplateObject() || IsDynamicInstance()) return;
-		InstallMaterialResources();
-	}
-
 	auto DMaterialInstanceDynamic::Create(DMaterialInterface* InParent, DObject* Outer, FName Name)
 		-> DMaterialInstanceDynamic*
 	{
@@ -78,8 +69,6 @@ namespace Durin
 			if (++Depth > MaterialMaximumParentDepth) return nullptr;
 		auto* Instance = NewObject<DMaterialInstanceDynamic>(Outer ? Outer : GetTransientPackage(), Name);
 		Instance->Parent = InParent;
-		Private::RefreshMaterialDependency(*Instance);
-		Instance->UpdateMaterialStructure();
 		return Instance;
 	}
 
@@ -175,7 +164,6 @@ namespace Durin
 				VisitParameterValueArrays([](auto& Records) {
 					std::erase_if(Records, [](const auto& Record) { return Record.ParameterInfo == FMaterialParameterInfo{}; });
 				});
-			if (!Ar.IsTransacting()) Private::RefreshMaterialDependency(*this);
 		}
 		const auto Validation = ValidateParameterStorage();
 		if (!Validation)
@@ -214,13 +202,10 @@ namespace Durin
 		if (!bParentChanged && PropertyOverrides == Overrides) return true;
 		Parent = InParent;
 		if (bParentChanged) RefreshParameterBindings(true);
-		Private::RefreshMaterialDependency(*this);
 		PropertyOverrides = Overrides;
-		FMaterialUpdateContext Updates;
-		FObjectCacheContext Context(Updates);
-		InvalidateMaterialCompilation(true, !bParentChanged, &Context);
 		MarkPackageDirty();
-		Updates.CommitEdit(Context, *this, bParentChanged, bParentChanged);
+		FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = !bParentChanged,
+			.RefreshBindings = bParentChanged, .ParentChanged = bParentChanged}.Update(*this);
 		return true;
 	}
 #endif
@@ -283,17 +268,14 @@ namespace Durin
 			PreUndoConfiguration.reset();
 		}
 		const bool bStaticSwitchesChanged = RefreshParameterBindings(bParentChanged);
-		Private::RefreshMaterialDependency(*this);
-		FMaterialUpdateContext Updates;
-		FObjectCacheContext Context(Updates);
-		Super::PostEditChangePropertyWithContext(Event, Context);
+		Super::PostEditChangeProperty(Event);
 		if (!bStaticSwitchesChanged && Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("StaticParametersRuntime")) return;
 		if (bParentChanged || bOverridesChanged || bStaticSwitchesChanged)
 		{
-			InvalidateMaterialCompilation(true, !bParentChanged && !bStaticSwitchesChanged, &Context);
-			Updates.CommitEdit(Context, *this, !Event.MemberProperty || !bOverridesChanged, bParentChanged);
+			FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = !bParentChanged && !bStaticSwitchesChanged,
+				.RefreshBindings = !Event.MemberProperty || !bOverridesChanged, .ParentChanged = bParentChanged}.Update(*this);
 		}
-		else RebindMaterialParameters(Context);
+		else RebindMaterialParameters();
 	}
 #endif
 
@@ -336,7 +318,7 @@ namespace Durin
 			if (*Found == Record) return true;
 			*Found = Record;
 		}
-		if (RefreshStaticSwitchCompileInputs()) InvalidateMaterialCompilation();
+		if (RefreshStaticSwitchCompileInputs()) FMaterialUpdateContext{.Recompile = true}.Update(*this);
 		MarkPackageDirty();
 		return true;
 	}
@@ -348,7 +330,7 @@ namespace Durin
 		const auto It = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (It == StaticBoolOverrides.end()) return false;
 		StaticBoolOverrides.erase(It);
-		if (RefreshStaticSwitchCompileInputs()) InvalidateMaterialCompilation();
+		if (RefreshStaticSwitchCompileInputs()) FMaterialUpdateContext{.Recompile = true}.Update(*this);
 		MarkPackageDirty();
 		return true;
 	}
@@ -361,7 +343,7 @@ namespace Durin
 			return Entry.ParameterInfo == FMaterialParameterInfo{} && Entry.DeclarationId == DeclarationId;
 		});
 		if (!Removed) return false;
-		if (RefreshStaticSwitchCompileInputs()) InvalidateMaterialCompilation();
+		if (RefreshStaticSwitchCompileInputs()) FMaterialUpdateContext{.Recompile = true}.Update(*this);
 		MarkPackageDirty();
 		return true;
 	}
@@ -457,8 +439,7 @@ namespace Durin
 		});
 		if (!bRemoved) return false;
 		MarkPackageDirty();
-		const std::array Changes{FMaterialParameterKey{Type, Info.Name}};
-		UpdateMaterialParameters(Changes);
+		UpdateMaterialParameters();
 		return true;
 	}
 
@@ -549,8 +530,7 @@ namespace Durin
 		});
 		if (!Result) return Result;
 		if (!IsDynamicInstance()) MarkPackageDirty();
-		const std::array Changes{FMaterialParameterKey{Type, Info.Name}};
-		UpdateMaterialParameters(Changes);
+		UpdateMaterialParameters();
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!IsDynamicInstance()) NotifyObjectPropertyChanged(*this, {});
 #endif
@@ -641,7 +621,7 @@ namespace Durin
 		auto CandidateVectors = VectorParameterValues;
 		auto CandidateTextures = TextureParameterValues;
 		std::unordered_set<FMaterialParameterKey, FMaterialParameterKey::FHash> Seen;
-		std::vector<FMaterialParameterKey> ChangedParameters;
+		bool Changed = false;
 		for (uint32 Index = 0; Index < Updates.size(); ++Index)
 		{
 			auto Update = Updates[Index];
@@ -661,14 +641,9 @@ namespace Durin
 					Index, Info.Name);
 			if (Update.Operation == EMaterialDynamicParameterUpdateOperation::Clear)
 			{
-				bool bRemoved = false;
-				const auto Erase = [&](auto& Records) {
-					bRemoved |= std::erase_if(Records, Matches) != 0;
-				};
-				Erase(CandidateScalars);
-				Erase(CandidateVectors);
-				Erase(CandidateTextures);
-				if (bRemoved) ChangedParameters.push_back(Key);
+				Changed |= std::erase_if(CandidateScalars, Matches) != 0;
+				Changed |= std::erase_if(CandidateVectors, Matches) != 0;
+				Changed |= std::erase_if(CandidateTextures, Matches) != 0;
 				continue;
 			}
 			const auto* Definition = FindParameterDefinitionByInfo(Type, Info);
@@ -724,7 +699,7 @@ namespace Durin
 				It->ParameterInfo = Info;
 				It->SetValue(StoredValue);
 				bApplied = true;
-				ChangedParameters.push_back(Key);
+				Changed = true;
 			};
 			Apply(CandidateScalars);
 			Apply(CandidateVectors);
@@ -733,11 +708,11 @@ namespace Durin
 				return Reject("Material declaration type is invalid.",
 					Index, Info.Name);
 		}
-		if (ChangedParameters.empty()) return {};
+		if (!Changed) return {};
 		ScalarParameterValues.swap(CandidateScalars);
 		VectorParameterValues.swap(CandidateVectors);
 		TextureParameterValues.swap(CandidateTextures);
-		UpdateMaterialParameters(ChangedParameters);
+		UpdateMaterialParameters();
 		return {};
 	}
 
@@ -810,7 +785,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		RefreshParameterBindings();
 #endif
-		Private::RefreshMaterialDependency(*this);
 		const auto Error = ValidateMaterialStaticProperties(PropertyOverrides.Values);
 		if (!Error)
 		{
@@ -821,7 +795,16 @@ namespace Durin
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload() || IShaderBuildModule::Get())
 #endif
 			CacheResourceShadersForRendering();
-		InstallMaterialResources();
-		NotifyParameterChanges();
+	}
+
+	auto FMaterialPropertyOverrides::ApplyTo(FMaterialStaticProperties& Properties) const -> void
+	{
+		if (bOverrideBlendMode) Properties.BlendMode = Values.BlendMode;
+		if (bOverrideShadingModel) Properties.ShadingModel = Values.ShadingModel;
+		if (bOverrideOpacityMaskThreshold) Properties.OpacityMaskThreshold = Values.OpacityMaskThreshold;
+		if (bOverrideTwoSided) Properties.bTwoSided = Values.bTwoSided;
+		if (bOverrideDepthWritePolicy) Properties.DepthWritePolicy = Values.DepthWritePolicy;
+		if (Properties.BlendMode != EMaterialBlendMode::Opaque || Properties.ShadingModel != EMaterialShadingModel::Unlit)
+			Properties.bIsSky = false;
 	}
 }

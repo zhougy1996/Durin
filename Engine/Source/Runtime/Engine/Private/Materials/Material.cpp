@@ -45,23 +45,11 @@ namespace Durin
 		, CachedExpressionData(std::make_shared<FMaterialCachedExpressionData>())
 	{}
 
-	auto DMaterial::PostInitProperties() -> void
-	{
-		Super::PostInitProperties();
-		if (IsTemplateObject()) return;
 #if DURIN_WITH_EDITORONLY_DATA
-		const auto Purpose = GetConstructionPurpose();
-		if (Purpose == EObjectConstructionPurpose::AssetLoad || Purpose == EObjectConstructionPurpose::Duplication) return;
-#endif
-		InstallMaterialResources();
-	}
-
-#if DURIN_WITH_EDITORONLY_DATA
-	auto DMaterial::AdvanceAuthoredRevision(FObjectCacheContext* Context) -> void
+	auto DMaterial::AdvanceAuthoredRevision() -> void
 	{
 		StateId = FGuid::NewGuid();
-		CompilationState.AdvanceAuthoredRevision();
-		InvalidateMaterialCompilation(false, false, Context);
+		FMaterialUpdateContext{.Recompile = true, .RefreshBindings = true}.Update(*this);
 	}
 
 	auto DMaterial::DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>
@@ -82,7 +70,7 @@ namespace Durin
 			if (IsValid(Owner))
 			{
 				if (Owner->HasUnsubmittedEdits())
-					Owner->RescheduleMaterialEdit(&Context);
+					Owner->RescheduleMaterialEdit();
 			}
 	}
 
@@ -95,10 +83,10 @@ namespace Durin
 	auto DMaterial::CompileEdits() -> bool
 	{
 		FObjectCacheContext Context;
-		bool bAccepted = RequestMaterialRecompile(*this, &Context);
+		bool bAccepted = RequestMaterialRecompile(*this);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
 			if (IsValid(Owner) && Owner != this && Owner->ResolveShaderResourceOwner() == Owner)
-				bAccepted = RequestMaterialRecompile(*Owner, &Context) && bAccepted;
+				bAccepted = RequestMaterialRecompile(*Owner) && bAccepted;
 		return bAccepted;
 	}
 
@@ -156,21 +144,14 @@ namespace Durin
 		const bool bShaderChanged = bGraphCodeChanged || bDomainChanged
 			|| CanonicalizeMaterialShaderProperties(Previous.Properties) != CanonicalizeMaterialShaderProperties(StaticProperties);
 		PublishedConfiguration = {Domain, StaticProperties};
-		FMaterialUpdateContext Updates;
-		FObjectCacheContext Context(Updates);
-		if (bShaderChanged)
-		{
-			StateId = FGuid::NewGuid();
-			CompilationState.AdvanceAuthoredRevision();
-			InvalidateMaterialCompilation(false, !bDomainChanged && !bGraphCodeChanged, &Context);
-			ScheduleMaterialEdit(&Context);
-		}
+		if (bShaderChanged) StateId = FGuid::NewGuid();
 		if (bConfigurationChanged) MarkPackageDirty();
 		if (bConfigurationChanged || bGraphCodeChanged)
-			Updates.CommitEdit(Context, *this, bDomainChanged || bGraphChanged);
+			FMaterialUpdateContext{.Recompile = bShaderChanged,
+				.OnlyIfShaderChanged = !bDomainChanged && !bGraphCodeChanged,
+				.RefreshBindings = bDomainChanged || bGraphChanged}.Update(*this);
 		else if (bGraphChanged)
-			RebindMaterialParameters(Context);
-		Context.EndDiscovery();
+			RebindMaterialParameters();
 		GraphChanges.Publish(*this);
 	}
 
@@ -244,8 +225,7 @@ namespace Durin
 			PublishMaterialEdit(PublishedConfiguration, true);
 		else
 		{
-			const std::array Changes{Entry->GetKey()};
-			UpdateMaterialParameters(Changes);
+			UpdateMaterialParameters();
 			GraphChanges.Publish(*this);
 		}
 		NotifyObjectPropertyChanged(*this, {});
@@ -411,15 +391,9 @@ namespace Durin
 			for (const auto& Expression : GetEditorOnlyData()->ExpressionCollection.Expressions)
 				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
 		CachedExpressionData = RebuildCachedExpressionData();
-		if (CachedExpressionData->Error)
-		{
-			NotifyParameterChanges();
-			return;
-		}
+		if (CachedExpressionData->Error) return;
 		// The editor submits the first preview after the working graph and compile mode are ready.
 		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
-		InstallMaterialResources();
-		NotifyParameterChanges();
 		GraphChanges.Publish(*this);
 #else
 		DURIN_ERROR("PostLoad '{}': authored materials require editor-only data support.", GetObjectPath());

@@ -103,9 +103,8 @@ namespace Durin::MaterialEditor
 		}
 		auto* Sphere = Cast<DStaticMesh>(SphereLoad->GetLoadedAsset());
 		if (!Sphere) return std::unexpected("The thumbnail sphere mesh is unavailable.");
-		auto Resource = QueryMaterialThumbnailReadiness(Material);
-		if (!Resource) return std::unexpected(Resource.error());
-		if (!Resource->has_value()) return false;
+		auto Ready = QueryMaterialThumbnailReadiness(Material);
+		if (!Ready || !*Ready) return Ready;
 		// PostLoad schedules mesh compilation; asset residency does not imply render data is ready.
 		if (Sphere->IsCompiling())
 			return false;
@@ -143,13 +142,11 @@ namespace Durin::MaterialEditor
 		Component->ClearMaterialOverrides();
 		if (!Prepared || !*Prepared) return Prepared;
 		Context.SetValidation([Material = TWeakObjectPtr<DMaterialInterface>(&Material),
-			Sphere = TWeakObjectPtr<DStaticMesh>(Sphere), PreparedMaterialSnapshot = std::move(**Resource),
+			Sphere = TWeakObjectPtr<DStaticMesh>(Sphere),
 			PreparedSphereResourceRevision] {
 			if (!Material.IsValid() || !Sphere.IsValid()) return false;
-			auto Current = QueryMaterialThumbnailReadiness(*Material.Get());
 			const auto MeshStatus = Sphere.Get()->GetRenderResourceStatus();
-			return Current && *Current == PreparedMaterialSnapshot
-				&& MeshStatus.Readiness == EStaticMeshRenderResourceReadiness::Ready
+			return MeshStatus.Readiness == EStaticMeshRenderResourceReadiness::Ready
 				&& MeshStatus.Revision == PreparedSphereResourceRevision;
 		});
 		return true;

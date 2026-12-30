@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialParameters.h"
 
 #include "MaterialExpressionParameter.gen.h"
 

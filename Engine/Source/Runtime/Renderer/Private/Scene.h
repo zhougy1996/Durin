@@ -95,12 +95,11 @@ namespace Durin
 		RENDERER_API auto SelectStaticCommand(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
 			uint32 MeshIndex, RendererPrivate::EMeshPipelinePass Pass) const
 			-> RendererPrivate::FSelectedStaticCommand;
-		auto GetCachedMeshDrawCommandRemovalSerial() const -> uint64 { return CachedCommandRemovalSerial; }
 		std::shared_ptr<FGPUScene> GPUScene;
 		// Publish primitive and level changes before any consumer reads the packed scene.
 		RENDERER_API auto Update() -> void;
 		auto Update(FRendererResources& Resources) -> Tasks::FTask;
-		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderBinding* const> Materials) -> void override;
+		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void override;
 		// Missing overrides use defaults. An incompatible or unpublished override fails closed.
 		RENDERER_API auto GetParameterCollectionBuffer(const FMaterialParameterCollectionLayout& Required) const
 			-> std::optional<FRHIUniformBufferRange>;
@@ -137,7 +136,7 @@ namespace Durin
 		explicit FScene(FRendererModule* InRenderer,
 			ERHIFeatureLevel FeatureLevel = FSceneInterface::GetDefaultFeatureLevel());
 		FRendererModule* Renderer = nullptr;
-		FMaterialRenderBinding* DefaultMaterial = nullptr;
+		FMaterialRenderProxy* DefaultMaterial = nullptr;
 		auto GetRendererResources() const -> FRendererResources&;
 		uint64 OcclusionRevision = 1;
 		// Entries appended after this prefix are evaluated together on the next HZB request.
@@ -180,7 +179,6 @@ namespace Durin
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
 		std::array<RendererPrivate::FCachedPassMeshDrawList, RendererPrivate::MeshPassSlotCount> CachedDrawLists;
 		std::array<RendererPrivate::FStateBucketMap, RendererPrivate::MeshPassSlotCount> CachedMeshDrawCommandStateBuckets;
-		uint64 CachedCommandRemovalSerial = 0;
 		Tasks::FTask CacheMeshDrawCommandsTask;
 		bool bNeedsStaticMeshElementUpdate = false;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;

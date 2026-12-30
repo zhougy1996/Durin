@@ -536,11 +536,11 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 			auto& Output = Data.Outputs[Row];
 			auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
 			if (auto* Base = Cast<DMaterial>(Material)) Base->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
-			if (const auto* Resource = Material->GetMaterialResource(); !Resource || !Resource->HasCurrentShaderMap())
+			if (!Material->GetGameThreadShaderMap())
 			{
 				const auto Diagnostics = Material->GetMaterialResourceDiagnostics();
 				Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile",
-					Diagnostics.empty() ? "Material shader map is not current." : Diagnostics.front().Message, &Output);
+					Diagnostics.empty() ? "Material compilation produced no shader map." : Diagnostics.front().Message, &Output);
 			}
 		}
 		else if (!ReadyMaterials.empty() && Compiling.size() < 8)

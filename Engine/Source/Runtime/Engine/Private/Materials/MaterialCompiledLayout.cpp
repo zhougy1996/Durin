@@ -1,4 +1,5 @@
 #include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "MaterialPreshaderValidation.h"
 #include "RHICapabilities.h"

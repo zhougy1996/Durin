@@ -6,8 +6,9 @@
 #include "MaterialCachedData.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialGraphPresentation.h"
+#include "Materials/MaterialParameters.h"
 
 namespace Durin
 {

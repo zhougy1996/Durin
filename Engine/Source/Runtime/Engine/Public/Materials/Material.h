@@ -9,7 +9,10 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialGraphPresentation.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialProperties.h"
 
 #include "Materials/MaterialGraphChanges.h"
 
@@ -81,7 +84,6 @@ namespace Durin
 	{
 		GENERATED_BODY()
 	public:
-		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API explicit DMaterial(const FObjectInitializer& ObjectInitializer);
 
@@ -185,7 +187,7 @@ namespace Durin
 		// The last published configuration survives reflected transaction loads.
 		FMaterialConfiguration PublishedConfiguration;
 		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;
-		auto AdvanceAuthoredRevision(FObjectCacheContext* Context = nullptr) -> void;
+		auto AdvanceAuthoredRevision() -> void;
 		EMaterialEditCompileMode EditCompileMode = EMaterialEditCompileMode::Immediate;
 #endif
 		// These values are inherited by instances and will form shader and pipeline keys.

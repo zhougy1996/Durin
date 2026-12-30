@@ -10,8 +10,7 @@ namespace Durin
 {
 	auto DMaterialInterface::PrecachePSOs(ERHIFeatureLevel FeatureLevel,
 		std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests,
-		EMaterialQualityLevel Quality) -> std::vector<Tasks::FTask>
+		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequests) -> std::vector<Tasks::FTask>
 	{
 		CheckGameThread();
 		if (IsPendingKill() || VertexFactoryDataList.empty())
@@ -20,7 +19,7 @@ namespace Durin
 		if (!Renderer) return {};
 		const auto Config = Renderer->GetSceneRenderPreparationConfig(FeatureLevel);
 		if (!Config.Version) return {};
-		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*this, FeatureLevel, Quality);
+		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*this, FeatureLevel);
 		if (!Params) return {};
 		Params->PreparationConfig = Config;
 		Params->Priority = Priority;

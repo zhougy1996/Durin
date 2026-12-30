@@ -1,9 +1,10 @@
 #include "MaterialCookedProgram.h"
+#include "Materials/MaterialShared.h"
 #include "DObject/Archive.h"
 #include "MaterialPreshaderSerialization.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/CookedPreparation.h"
-#include "MaterialShaderMapLayout.h"
+#include "MaterialShaderMapInputs.h"
 #endif
 #include "Misc/TargetIdentity.h"
 #include "MaterialShaderSelection.h"
@@ -396,7 +397,6 @@ namespace Durin
 		if (auto Result = Map->Finalize(std::move(Shaders), std::move(Stages), &*Library); !Result)
 			return std::unexpected(std::move(Result.error()));
 		// ValidateCookedMaterial matched every required variant before initialization.
-		Map->bIsComplete = true;
 		return FDecodedMaterialMap{std::move(Map), std::move(Collections)};
 	}
 }

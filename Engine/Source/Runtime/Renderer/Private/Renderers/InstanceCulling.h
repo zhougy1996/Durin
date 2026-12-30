@@ -8,7 +8,6 @@
 namespace Durin
 {
 	class FRDGBuilder;
-	class FSceneUniformBuffer;
 	class FInstanceCullingContext;
 	struct FInstanceCullingDrawParams;
 	struct FInstanceCullingMergedContext;
@@ -31,7 +30,7 @@ namespace Durin
 	class FInstanceCullingManager
 	{
 	public:
-		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, FInstanceCullingResources& InResources);
+		RENDERER_API FInstanceCullingManager(FRDGBuilder& InGraph, FInstanceCullingResources& InResources);
 		auto BeginDeferredCulling() -> void
 		{
 			DeferredContext = nullptr;
@@ -43,7 +42,6 @@ namespace Durin
 		auto AddBatch(FInstanceCullingContext& Context, FInstanceCullingDrawParams& Output,
 			const Tasks::FTask& Setup) -> void;
 		auto DeclareBatch(FInstanceCullingMergedContext& Merged, RendererPrivate::EMeshPipelinePass Phase) -> void;
-		FSceneUniformBuffer& SceneUniforms;
 		FInstanceCullingMergedContext* DeferredContext = nullptr;
 		bool bSupportsIndirectDraw = false;
 		FRDGBuilder& Graph;

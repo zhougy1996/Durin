@@ -2,8 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Texture/TextureDefines.h"
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialParameters.h"
+#include "Materials/MaterialProperties.h"
 
 namespace Durin::AssetForge::Builtins::Private
 {

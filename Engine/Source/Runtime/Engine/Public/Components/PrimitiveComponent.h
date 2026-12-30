@@ -54,6 +54,7 @@ namespace Durin
 		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API virtual auto PrecachePSOs() -> void;
+		void RefreshMaterialPSOs();
 		ENGINE_API virtual auto CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void;
 		ENGINE_API auto CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority = EPSOPrecachePriority::Highest) -> bool;
 		ENGINE_API auto IsPSOPrecacheReadyForProxyCreation() -> bool;
@@ -73,7 +74,6 @@ namespace Durin
 		ENGINE_API auto GetPrimitiveComponentId() const -> FPrimitiveComponentId { return PrimitiveComponentId; }
 		ENGINE_API auto DestroyRenderState() -> void;
 		ENGINE_API auto RecreateRenderState() -> void;
-		static void InvalidateDefaultMaterialQuality();
 		ENGINE_API auto MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags DirtyFlags = EPrimitiveRenderStateDirtyFlags::Proxy) -> void;
 		auto GetPSOPrecacheComponentData() -> FPSOPrecacheComponentData& { return PSOPrecacheComponentData; }
 		auto GetPSOPrecacheComponentData() const -> const FPSOPrecacheComponentData& { return PSOPrecacheComponentData; }

@@ -2,6 +2,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialInterface.h"
 #include "Renderers/StaticMeshRenderer.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "Renderers/SceneVisibility.h"
 #include "Rendering/StaticMeshBatchPublication.h"
 #include "Rendering/SplineMeshSceneProxy.h"
@@ -105,7 +106,7 @@ namespace Durin
 					const auto& Mesh = Meshes[Index];
 					auto& Relevance = Owner.StaticMeshRelevances[Index];
 					if (!ValidateMeshBatchValues(Owner.GetWorldBounds(), Mesh.CustomPrimitiveData, Mesh.CustomInstanceData)) continue;
-					const auto* Proxy = Mesh.GetMaterialRenderBinding(Config.FeatureLevel, Scene.GetMaterialQuality());
+					const auto* Proxy = Mesh.GetMaterialRenderProxy();
 					if (!Proxy) continue;
 					const auto& Properties = Proxy->GetMaterialWithFallback(Config.FeatureLevel).Properties;
 					const auto& Element = Mesh.GeometryRecord->GetElements()[Mesh.SegmentIndex];
@@ -255,11 +256,13 @@ namespace Durin
 		const bool Receiver = Mode == ERenderPreparationMode::Full;
 		const bool Shadow = Mode == ERenderPreparationMode::ShadowDepth;
 		const bool Deferred = Receiver && View.Settings.Mode.UsesDeferredSceneColor();
-		const auto NumDynamic = Selection.NumDynamicPrimitives;
-		if (!Selection.AppendStaticCommands(Scene, Dynamic, Output, Bias)) return false;
+		check(&Dynamic.GetGPUScene() == Scene.GPUScene.get());
+		FGPUScenePrimitiveCollector Collector(Dynamic, std::exchange(Selection.NumDynamicPrimitives, 0));
+		if (!Selection.AppendStaticCommands(Collector, Output, Bias)) return false;
 
 		if (Selection.BuildRequests.empty())
 		{
+			check(Collector.IsComplete());
 			DispatchPassSetup(Output);
 			return true;
 		}
@@ -299,12 +302,12 @@ namespace Durin
 					FGPUScenePrimitiveData Data;
 					if (Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData)
 					{
-						Data = Output.GPUSceneView.WriteDynamicPrimitive(Mesh);
+						Data = Collector.WriteDynamicPrimitive(Mesh);
 						if (!Data.HasInstanceId()) return false;
 					}
 					else
 					{
-						const auto Persistent = Output.GPUSceneView.GetPersistentInstance(*Info, Mesh);
+						const auto Persistent = Collector.GetPersistentInstance(*Info, Mesh);
 						if (!Persistent)
 						{
 							if (Persistent.error() == EInstanceSelectionError::Empty) continue;
@@ -313,7 +316,7 @@ namespace Durin
 						Data = *Persistent;
 					}
 					if (!Participates || !Mesh.Winding) continue;
-					const auto* Proxy = Mesh.GetMaterialRenderBinding(Level, Scene.GetMaterialQuality());
+					const auto* Proxy = Mesh.GetMaterialRenderProxy();
 					if (!Proxy) continue;
 					const auto& Props = Proxy->GetMaterialWithFallback(Level).Properties;
 					const auto Bucket = GetMeshBasePass(Props.BlendMode);
@@ -354,7 +357,7 @@ namespace Durin
 					Batch.RequestedLOD = Item->ViewFact.LOD->Requested;
 					const auto& Facts = Info->GetStaticMeshRelevance(Index);
 					const auto Submit = [&](const FMatrix& LocalToWorld) {
-						const auto Data = Output.GPUSceneView.GetPersistentInstance(*Info, Batch);
+						const auto Data = Collector.GetPersistentInstance(*Info, Batch);
 						if (!Data) return Data.error() == EInstanceSelectionError::Empty;
 						if (!Batch.Winding) return true;
 						const double Depth = !Shadow && Facts.BasePass == EMeshBasePass::Translucent
@@ -387,7 +390,7 @@ namespace Durin
 				}
 			}
 		}
-		if (Output.GPUSceneView.NumDynamicInstances != NumDynamic) return false;
+		check(Collector.IsComplete());
 
 		for (size_t Slot = 0; Slot < MeshPassSlotCount; ++Slot)
 		{

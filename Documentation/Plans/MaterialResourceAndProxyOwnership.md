@@ -9,8 +9,24 @@ Completed:
 
 ## Current Status
 
-Stages 0–4 passed on Win64. Stage 5 passed all Win64 checks. Native macOS
-execution remains required before closure.
+The revised Stage 3 selects one global material quality for rendering.
+Simultaneous quality previews required separate binding identities and
+demand migration across scenes. Keep quality selection in compilation
+and Cook, and select render state by feature level on each proxy.
+
+The original stages passed on Win64. Native macOS execution remains
+required before closure. Earlier results predate the revisions to Stages 1,
+3 and 4 and the Stage 5 changes to shader delivery and structural edits. These
+changes still need native qualification.
+
+The Stage 4 revision removes per-key publication and depth comparisons
+on each parameter write. Each writer publishes its local values together
+so descendants only need invalidation. This trades more copying on sparse
+edits for one publication path. Structural updates withdraw borrowed draws.
+Deferred evaluation handles failure and recovery before mesh caching.
+The earlier evaluation counts are historical measurements. See
+[material publication](../Runtime/Rendering/Materials/MaterialSystem.md#renderer-boundary).
+Builds and native tests are deferred for this revision.
 
 This plan replaces Material Editing and Shader Production Boundary. Its
 last document revision is `78405799e` at
@@ -205,9 +221,9 @@ and pointer comparisons. No direct Sandbox consumers surfaced.
 | --- | --- |
 | Program and readiness | `MaterialProgramPreparation`, `MaterialCompileLifecycle`, `MaterialShaderReload`, `MaterialUpdateContext` and `MaterialGamePreparationTests` need configuration-specific status, diagnostics and lifetime. Preserve passive lookup and explicit preparation. |
 | Program plus draw state | `PSOPrecacheMaterial.cpp` checks that the owner still selects the resource. Keep that stale-request check. Its key compares and hashes the resource pointer alongside preparation, factory and draw inputs. Add effective pipeline differences to equality and hashing before sharing resources. |
-| Effective draw state | `StaticMeshSceneProxy`, `InstancedStaticMeshSceneProxy`, `StaticMeshRenderer`, `BaseSceneRendering`, `GBufferMeshPass`, `DirectionalShadowRendering` and `HitProxyRenderer` need matching pass eligibility, raster and depth state for draws and precache. `ThumbnailMaterialReadiness` also pairs properties with CPU parameters. |
+| Effective draw state | Mesh passes, shadows, hit proxies and PSO preparation need matching pass eligibility, raster and depth state. Thumbnail preparation checks readiness. |
 | Retained binding | `MeshComponent`, `FMeshBatch` and `MeshPassProcessor` must carry the selected configuration through fallback, shader and uniform selection. `FScene::UpdateStaticDrawListsForMaterials` compares used proxy pointers and special-cases the default. Keep invalidation of affected retained commands and the lifetime of captured uniform ranges. |
-| Per-view binding | `PostProcessSettings.cpp` scans proxy entries by pointer and back by `ViewBindingId`. Replace both searches with explicit configuration and owner validity. Preserve stale-node rejection after replacement. `MaterialPreview`, `BufferVisualizationData` and `PostProcessPasses` need the correct view's program and cache. |
+| Per-view binding | Post-process nodes resolve weak material references at submission. The current proxy supplies the program and cache for the view feature level. |
 | Instance and cache | `MaterialRenderProxy` keys deferred requests and reuse by pointer. Preserve per-binding dirty state, scene references and cancellation. `MaterialCookGameDrawTests`, `TextureCookTests` and `EditorTextureSmokeTests` consume configured bindings or evaluated resources. Keep value and lifetime checks. |
 
 Retire depth-only resource identity, per-quality proxy identity and eager
@@ -279,7 +295,7 @@ Use symbols to locate the comparison on other installations.
 | UE reference | Decision for Durin |
 | --- | --- |
 | `UMaterialInstance::GetMaterialResource`, `bHasStaticPermutationResource` | Follow one parent chain to the nearest shader owner. Keep Durin's classification of shader inputs so depth-only changes reuse the program. |
-| `UMaterialInstance::GetRenderProxy`, `FMaterialInstanceRenderProxy::GetMaterialNoFallback` | Keep proxy identity stable. Supply the full view configuration explicitly because Durin supports simultaneous quality previews. |
+| `UMaterialInstance::GetRenderProxy`, `FMaterialInstanceRenderProxy::GetMaterialNoFallback` | Keep proxy identity stable. Select the feature level explicitly and use global material quality. |
 | `FMaterialInstanceRenderProxy::GetParameterValue`, `RecacheMaterialInstanceUniformExpressions` | Resolve local overrides before parent values. Invalidate dependent caches on parent changes. Preserve Durin's render-thread isolation and deferred uniform publication. |
 
 ### Ownership and boundaries
@@ -288,7 +304,7 @@ Use symbols to locate the comparison on other installations.
 | --- | --- | --- |
 | Engine material asset | Parent, authored defaults, local overrides, owned permutation resources and at most one lazily created proxy | Game thread through ordered retirement |
 | `FMaterialResource` | Configuration, compile/admission state, diagnostics, accepted ShaderMap and its compiled properties | One per shader owner and configuration, retained through in-flight reads |
-| `FMaterialRenderProxy` | Published parent link, local overrides and per-configuration uniform caches | Stable across quality changes, reparenting and map replacement |
+| `FMaterialRenderProxy` | Published parent link, local overrides and per-feature-level uniform caches | Stable across quality changes, reparenting and map replacement |
 | Engine draw binding | Selected proxy, configuration, matching resource and effective draw properties including pipeline overrides | Coherent read for PSO preparation or drawing, retained where commands outlive publication |
 | Renderer | View selection, pass policy and consumption of the resolved binding | No asset traversal or duplicated inheritance rules |
 
@@ -297,7 +313,7 @@ composition rule between game-thread preparation and render publication.
 Use existing configuration, binding, update and cache types where possible.
 Keep MIR, Preshader bytecode, ShaderMap identity, asset serialization and
 cooked formats unchanged. Exclude graph editing, compiler redesign and a
-general dependency index rewrite. Escalate a demonstrated format conflict
+general dependency index rewrite outside material inheritance. Escalate a demonstrated format conflict
 before expanding scope.
 
 ## Implementation Stages
@@ -333,8 +349,8 @@ depth states before changing resource ownership.
 - [x] In Engine, extend the existing draw selection to return the selected
   material and effective properties together. Compose accepted shader
   properties with the current compatible pipeline state, including inherited
-  depth and sky handling. Preserve the last accepted state during incompatible
-  edits. Select fallback resource, proxy, properties and uniforms as a unit.
+  depth and sky handling. Skip incompatible maps. Select fallback resource,
+  proxy, properties and uniforms as a unit.
 - [x] Migrate `MaterialUpdateContext`, mesh and instanced mesh bindings,
   Renderer pass processors, shadows, hit proxies, thumbnails and PSO
   collection. Include relevant effective pipeline state in PSO request
@@ -356,7 +372,7 @@ Depends on Stage 1. Apply the same lookup to authored and cooked materials.
 - [x] Simplify `ResolveShaderResourceOwner` to one result. Remove
   `DrawingOwner`, depth-only resource allocation, borrowed map installation,
   pointer reconciliation and diagnostic copying in `FindMaterialResource`
-  and `CollectMaterialResources`. Keep lookup allocation-free and preparation
+  and proxy selection. Keep lookup allocation-free and preparation
   explicit. Invalid parent chains must terminate safely.
 - [x] Route preparation, completion, cancellation, reload and cooked admission
   to the owner. On permutation gain or loss, reparenting and destruction,
@@ -372,29 +388,13 @@ Depends on Stage 1. Apply the same lookup to authored and cooked materials.
 
 ### Stage 3: Keep one render proxy per material interface
 
-Depends on Stage 2. Preserve concurrent previews and cached mesh lifetimes.
+Depends on Stage 2. Preserve feature-level selection and cached mesh lifetimes.
 
-- [x] Move configuration selection from proxy acquisition to scene/view
-  binding. Resolve the active default at the binding boundary and carry
-  explicit backend, feature level and quality through lookup and fallback.
-  Rebind default users on settings changes. Pinned views remain independent.
-- [x] Replace `RenderProxies`, `FRenderProxyEntry::Published` and proxy
-  iteration with one stable proxy. Keep configuration-specific resource
-  references and uniform caches distinct. Until Stage 4, retain the existing
-  resolved inputs per binding. Never store a mutable global current selection.
-- [x] Key deferred requests, scene usage, cached draws and active reload
-  demand by proxy and configuration where needed. Count each bound
-  configuration against its shader owner even if that owner has no scene
-  binding. Transfer demand on reparent and release it on unbind. Remove
-  per-resource descendant scans from `GetActiveRenderConfigurations`.
-- [x] Publish before joined mesh readers, drain at existing render-thread
-  boundaries and cancel retired requests. Preserve old bindings until readers
-  finish. Test simultaneous High/Low views in both orders, a default switch,
-  one-view teardown, reload, device recovery and fallback with MaterialSceneTests,
+- [x] Establish one stable proxy per interface and ordered retirement.
+- [ ] Requalify global quality switches, feature-level caches, reload,
+  fallback, defaults and preview teardown with MaterialSceneTests,
   MaterialResourceTests, MaterialThumbnailTests and MaterialEditingSessionTests.
-- [x] Exit when a second view creates no second proxy, each live configuration
-  sees its own map and uniform buffer, and no caller relies on a configured
-  proxy pointer as a unique binding key. Remove transitional getter overloads.
+  Recheck affected Stage 5 gates after the shared API change.
 
 ### Stage 4: Resolve inherited parameters during uniform evaluation
 
@@ -407,15 +407,16 @@ Depends on Stage 3. Reuse the existing deferred uniform queue.
   the existing depth limit. Release old links after queued readers finish.
 - [x] Resolve each required input locally then through parents when a dirty
   cache evaluates. Use the selected program's input mapping and existing
-  Preshader. Keep the game-thread CPU snapshot path available before GPU
-  readiness with matching precedence. Leave world collections and primitive
+  Preshader. Leave world collections and primitive
   data in their existing scopes. Never read asset objects from mesh workers.
-- [x] Replace descendant value expansion in `PublishParameterChanges` and
-  `UpdatePublishedParameters` with local writes and dependent cache
-  invalidation via the existing parent index. Coalesce dirty work per binding.
-  Preserve notifications, GC clearing, private graphs, reload, texture
-  rebinding and the dynamic leaf fast path. Keep immediate depth safety
-  checks where required. Preserve compatible logical buffer identities.
+- [x] Publish local writes and invalidate dependent caches through scoped
+  parent queries. Refresh instance rows in the editor. Preserve GC clearing, private graphs, reload, texture
+  rebinding and the dynamic leaf fast path. Refresh depth eligibility through
+  scene invalidation. Preserve logical buffer identity for parameter edits
+  within the installed program.
+- [ ] Requalify Stage 4 after removing selective invalidation and structural
+  reuse. Check inherited values, texture edits, retained draws, program
+  replacement and recovery, then refresh affected Stage 5 evidence.
 - [x] Test nested scalar, vector and texture overrides, shadowing, clear,
   reparent, parent destruction, program replacement with equal layouts,
   late first use and retained snapshots. Use MaterialRuntimeTests,
@@ -430,8 +431,26 @@ Depends on Stage 3. Reuse the existing deferred uniform queue.
 
 Depends on Stages 1–4. Reuse passing evidence for unchanged inputs.
 
+- [x] Remove parameter broadcasts, query sealing, historical draw policy,
+  post-process proxy IDs and material thumbnail snapshots.
+- [x] Deliver one complete map per compile, remove failure latches and
+  move preparation and source checks out of drawing. Validate cooked inputs at load.
+- [x] Separate map installation from proxy updates. Remove the material
+  child index, query-carried transactions and repeated family discovery.
+  Update package replacement, GC handling and component notification.
+- [x] Preserve attached primitive proxies across internal material updates.
+  Refresh automatic PSOs separately, group scene notifications and coalesce
+  queued static command withdrawals. Keep unified shadow resubmission.
+- [ ] Verify proxy identity and scene batching, PSO wake-up after request
+  replacement and cached draw lifetime on the revised paths.
+- [ ] Verify first delivery to existing proxies, reparenting, inactive
+  quality isolation and retained uniform lifetimes after the split.
+- [ ] Check shared requests, single-stage failures, inactive quality reload,
+  cancellation and explicit retries in Editor and cooked Game where applicable.
+- [ ] Requalify fallback, PSO selection, editor refresh and undo, package
+  replacement, post-process submission and thumbnail readiness on the revised code.
 - [x] Review Engine and Sandbox consumers again. Remove compatibility paths,
-  unused resource property accessors, proxy iteration and obsolete tests.
+  unused resource property accessors and obsolete tests.
   Reconcile the baseline counts and investigate regressions in first use,
   repeated updates, shutdown and retained command lifetimes.
 - [x] Build Win64 Debug Editor and Game separately with full coverage because

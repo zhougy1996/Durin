@@ -5,8 +5,6 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "StaticMesh/StaticMesh.h"
-#include "DObject/ObjectGraphReplacement.h"
-#include "MaterialDependencyIndex.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialInstance.h"
 #include "CoreGlobals.h"
@@ -14,70 +12,6 @@
 
 namespace Durin
 {
-	namespace Private
-	{
-		auto GetMaterialDependencyIndex() -> FMaterialDependencyIndex&
-		{
-			static FMaterialDependencyIndex Index;
-			return Index;
-		}
-		static auto SetEdge(FMaterialDependencyIndex& Index, FObjectKey Child, FObjectKey Parent) -> void
-		{
-			const auto Existing = Index.Parents.find(Child);
-			if (Existing != Index.Parents.end())
-			{
-				if (Existing->second == Parent) return;
-				const auto Children = Index.Children.find(Existing->second);
-				if (Children != Index.Children.end())
-				{
-					Children->second.erase(Child);
-					if (Children->second.empty()) Index.Children.erase(Children);
-				}
-				Index.Parents.erase(Existing);
-			}
-			else if (Parent.IsNull()) return;
-			if (!Parent.IsNull())
-			{
-				Index.Parents.emplace(Child, Parent);
-				Index.Children[Parent].insert(Child);
-			}
-			if (++Index.Revision == 0) ++Index.Revision;
-		}
-		auto RefreshMaterialDependency(DMaterialInterface& Material) -> void
-		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			const FObjectKey Key(&Material);
-			if (!Key.IsNull()) SetEdge(GetMaterialDependencyIndex(), Key, FObjectKey(Material.GetParent()));
-		}
-		auto RemoveMaterialDependency(DMaterialInterface& Material) -> void
-		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			SetEdge(GetMaterialDependencyIndex(), FObjectKey(&Material), {});
-		}
-		auto PrepareMaterialDependencyReplacement(const FObjectReplacementMap& Map) -> FMaterialDependencyIndex
-		{
-			FMaterialDependencyIndex Candidate;
-			Candidate.Revision = GetMaterialDependencyIndex().Revision + 1;
-			if (Candidate.Revision == 0) ++Candidate.Revision;
-			for (const auto& [Child, Parent] : GetMaterialDependencyIndex().Parents)
-			{
-				auto* Object = Child.ResolveObjectPtr();
-				if (!Object || Map.Find(Object)) continue;
-				auto ParentKey = Parent;
-				if (const auto* Entry = Map.Find(Parent.ResolveObjectPtr())) ParentKey = FObjectKey(Entry->Replacement);
-				SetEdge(Candidate, Child, ParentKey);
-			}
-			for (auto* Object : Map.GetPreparedObjects())
-				if (auto* Material = Cast<DMaterialInterface>(Object))
-				{
-					auto* Parent = Material->GetParent();
-					if (const auto* Entry = Map.Find(Parent)) Parent = Cast<DMaterialInterface>(Entry->Replacement);
-					SetEdge(Candidate, FObjectKey(Material), FObjectKey(Parent));
-				}
-			return Candidate;
-		}
-	}
-
 	namespace
 	{
 		void VisitMeshBindings(EObjectQueryScope Scope, auto&& Visit)
@@ -102,18 +36,11 @@ namespace Durin
 				Visit(Component, Materials);
 			}
 		}
-
-		struct FComponentSnapshot
-		{
-			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMeshComponent*>>> ComponentsByMesh;
-			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMesh*>>> CollisionDependents;
-			std::optional<std::unordered_map<const DMaterialInterface*, std::vector<DPrimitiveComponent*>>> PrimitivesByMaterial;
-		};
 	}
 
 	auto Private::GetPrimitivesWithChangedBindings(std::span<DObject* const> Owners) -> std::unordered_set<DPrimitiveComponent*>
 	{
-		// Ordinary cache iterators skip garbage. A published binding still needs
+		// Ordinary queries exclude retired objects. A published binding still needs
 		// removal even when its component or asset has already been marked.
 		std::unordered_set<DPrimitiveComponent*> Result;
 		std::unordered_set<DStaticMesh*> Meshes;
@@ -143,58 +70,27 @@ namespace Durin
 
 	struct FObjectCacheContext::FState
 	{
-		std::unique_ptr<FComponentSnapshot> Components;
-		bool bDiscoveryOpen = true;
+		std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMeshComponent*>>> ComponentsByMesh;
+		std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMesh*>>> CollisionDependents;
+		std::optional<std::unordered_map<const DMaterialInterface*, std::vector<DPrimitiveComponent*>>> PrimitivesByMaterial;
 		std::optional<std::unordered_map<const DTexture*, std::vector<DMaterialInterface*>>> TextureUsers;
-		std::unordered_set<FObjectKey> Admitted;
-		std::unordered_map<FObjectKey, std::vector<FObjectKey>> Children;
-
-		auto CheckDiscovery() const -> void
-		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			requiref(bDiscoveryOpen, "Object cache discovery cannot resume after external notifications.");
-		}
-
-		auto GetComponents() -> FComponentSnapshot&
-		{
-			if (!Components) Components = std::make_unique<FComponentSnapshot>();
-			return *Components;
-		}
-		auto Capture(FObjectKey Key) -> const std::vector<FObjectKey>&
-		{
-			const auto [It, Inserted] = Children.try_emplace(Key);
-			if (!Inserted) return It->second;
-			const auto& Index = Private::GetMaterialDependencyIndex();
-			if (const auto Found = Index.Children.find(Key); Found != Index.Children.end())
-				It->second.assign(Found->second.begin(), Found->second.end());
-			auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr());
-			if (Material)
-			{
-				const auto* Package = Material->GetPackage();
-				if (IsValid(Material) && !Material->IsTemplateObject() && (!Package || !Package->IsGraphPrivate()))
-					Admitted.emplace(Key);
-			}
-			return It->second;
-		}
-
-		static auto SortedMaterials(std::vector<DMaterialInterface*> Objects) -> TObjectCacheIterator<DMaterialInterface>
-		{
-			std::ranges::sort(Objects, {}, [](auto* Object) { return FObjectKey(Object); });
-			return TObjectCacheIterator<DMaterialInterface>(std::move(Objects));
-		}
 	};
 
-	FObjectCacheContext::FObjectCacheContext() : State(std::make_unique<FState>())
-	{ if (GIsGameThreadIdInitialized) CheckGameThread(); }
+	FObjectCacheContext::FObjectCacheContext() = default;
 	FObjectCacheContext::~FObjectCacheContext() = default;
-	auto FObjectCacheContext::EndDiscovery() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); State->bDiscoveryOpen = false; }
+
+	auto FObjectCacheContext::GetState() -> FState&
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		if (!State) State = std::make_unique<FState>();
+		return *State;
+	}
 
 	auto FObjectCacheContext::GetStaticMeshComponents(const DStaticMesh* Mesh)
-		-> TObjectCacheIterator<DStaticMeshComponent>
+		-> std::vector<DStaticMeshComponent*>
 	{
-		State->CheckDiscovery();
-		if (!IsValid(Mesh)) return TObjectCacheIterator<DStaticMeshComponent>({});
-		auto& Snapshot = State->GetComponents();
+		if (!IsValid(Mesh)) return {};
+		auto& Snapshot = GetState();
 		if (!Snapshot.ComponentsByMesh)
 		{
 			auto& Index = Snapshot.ComponentsByMesh.emplace();
@@ -203,15 +99,14 @@ namespace Durin
 			});
 		}
 		const auto It = Snapshot.ComponentsByMesh->find(Mesh);
-		if (It == Snapshot.ComponentsByMesh->end()) return TObjectCacheIterator<DStaticMeshComponent>({});
-		return TObjectCacheIterator<DStaticMeshComponent>(It->second);
+		if (It == Snapshot.ComponentsByMesh->end()) return {};
+		return It->second;
 	}
 
 	auto FObjectCacheContext::GetStaticMeshesUsingComplexCollision(const DStaticMesh* Source)
-		-> TObjectCacheIterator<DStaticMesh>
+		-> std::vector<DStaticMesh*>
 	{
-		State->CheckDiscovery();
-		auto& Snapshot = State->GetComponents();
+		auto& Snapshot = GetState();
 		if (!Snapshot.CollisionDependents)
 		{
 			auto& Index = Snapshot.CollisionDependents.emplace();
@@ -222,25 +117,36 @@ namespace Durin
 			}
 		}
 		const auto It = Snapshot.CollisionDependents->find(Source);
-		if (It == Snapshot.CollisionDependents->end()) return TObjectCacheIterator<DStaticMesh>({});
-		return TObjectCacheIterator<DStaticMesh>(It->second);
+		if (It == Snapshot.CollisionDependents->end()) return {};
+		return It->second;
 	}
 
 	auto FObjectCacheContext::GetPrimitivesAffectedByMaterial(const DMaterialInterface* Material)
-		-> TObjectCacheIterator<DPrimitiveComponent>
+		-> std::vector<DPrimitiveComponent*>
 	{
-		State->CheckDiscovery();
+		if (GIsGameThreadIdInitialized) CheckGameThread();
 		std::unordered_set<DMaterialInterface*> Materials;
 		for (auto* Affected : GetMaterialsAffectedByMaterial(Material)) Materials.insert(Affected);
 		return GetPrimitivesUsingMaterials(Materials);
 	}
 
-	auto FObjectCacheContext::GetPrimitivesUsingMaterials(const std::unordered_set<DMaterialInterface*>& Materials)
-		-> TObjectCacheIterator<DPrimitiveComponent>
+	auto FObjectCacheContext::GetPrimitivesUsingShaderOwners(const std::unordered_set<DMaterialInterface*>& Owners)
+		-> std::vector<DPrimitiveComponent*>
 	{
-		State->CheckDiscovery();
-		if (Materials.empty()) return TObjectCacheIterator<DPrimitiveComponent>({});
-		auto& Snapshot = State->GetComponents();
+		std::vector<DPrimitiveComponent*> Result;
+		VisitMaterialBindings(EObjectQueryScope::LiveOnly, [&](auto* Component, const auto& Materials) {
+			if (std::ranges::any_of(Materials, [&](auto* Used) {
+				return IsValid(Used) && Owners.contains(Used->ResolveShaderResourceOwner());
+			})) Result.push_back(Component);
+		});
+		return Result;
+	}
+
+	auto FObjectCacheContext::GetPrimitivesUsingMaterials(const std::unordered_set<DMaterialInterface*>& Materials)
+		-> std::vector<DPrimitiveComponent*>
+	{
+		if (Materials.empty()) return {};
+		auto& Snapshot = GetState();
 		if (!Snapshot.PrimitivesByMaterial)
 		{
 			auto& Index = Snapshot.PrimitivesByMaterial.emplace();
@@ -256,18 +162,18 @@ namespace Durin
 			if (It != Snapshot.PrimitivesByMaterial->end())
 				Result.insert(It->second.begin(), It->second.end());
 		}
-		return TObjectCacheIterator<DPrimitiveComponent>({Result.begin(), Result.end()});
+		return {Result.begin(), Result.end()};
 	}
 
 	auto FObjectCacheContext::GetMaterialsAffectedByTexture(const DTexture* Texture)
-		-> TObjectCacheIterator<DMaterialInterface>
+		-> std::vector<DMaterialInterface*>
 	{
-		State->CheckDiscovery();
 		if (!IsValid(Texture) || (Texture->GetPackage() && Texture->GetPackage()->IsGraphPrivate()))
-			return TObjectCacheIterator<DMaterialInterface>({});
-		if (!State->TextureUsers)
+			return {};
+		auto& TextureUsers = GetState().TextureUsers;
+		if (!TextureUsers)
 		{
-			auto& Users = State->TextureUsers.emplace();
+			auto& Users = TextureUsers.emplace();
 			std::vector<DTexture*> Used;
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
@@ -277,35 +183,36 @@ namespace Durin
 				for (auto* Asset : Used) Users[Asset].push_back(Material);
 			}
 		}
-		return FState::SortedMaterials((*State->TextureUsers)[Texture]);
+		return (*TextureUsers)[Texture];
 	}
 
 	auto FObjectCacheContext::GetMaterialsAffectedByMaterial(const DMaterialInterface* Material)
-		-> TObjectCacheIterator<DMaterialInterface>
+		-> std::vector<DMaterialInterface*>
 	{
 		auto* Root = const_cast<DMaterialInterface*>(Material);
 		return GetMaterialsAffectedByMaterials({&Root, 1});
 	}
 
 	auto FObjectCacheContext::GetMaterialsAffectedByMaterials(std::span<DMaterialInterface* const> Materials)
-		-> TObjectCacheIterator<DMaterialInterface>
+		-> std::vector<DMaterialInterface*>
 	{
-		State->CheckDiscovery();
-		std::vector<FObjectKey> Pending;
-		for (auto* Material : Materials) if (Material) Pending.emplace_back(Material);
-		if (Pending.empty()) return TObjectCacheIterator<DMaterialInterface>({});
-		std::unordered_set<FObjectKey> Visited;
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		std::unordered_set<const DMaterialInterface*> Roots(Materials.begin(), Materials.end());
+		Roots.erase(nullptr);
 		std::vector<DMaterialInterface*> Result;
-		while (!Pending.empty())
+		if (Roots.empty()) return Result;
+		std::unordered_set<const DMaterialInterface*> Visited;
+		for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 		{
-			const auto Key = Pending.back();
-			Pending.pop_back();
-			if (!Visited.insert(Key).second) continue;
-			const auto& Children = State->Capture(Key);
-			if (State->Admitted.contains(Key))
-				if (auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr()); IsValid(Material)) Result.push_back(Material);
-			Pending.insert(Pending.end(), Children.begin(), Children.end());
+			if (!IsValid(Material)) continue;
+			Visited.clear();
+			for (auto* Node = Material; Node && Visited.insert(Node).second; Node = Node->GetParent())
+				if (Roots.contains(Node))
+				{
+					Result.push_back(Material);
+					break;
+				}
 		}
-		return FState::SortedMaterials(std::move(Result));
+		return Result;
 	}
 }

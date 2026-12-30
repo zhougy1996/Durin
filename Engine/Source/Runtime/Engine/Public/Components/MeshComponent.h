@@ -52,12 +52,12 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	protected:
-		auto BuildMaterialRenderBindings(size_t SlotCount) const -> std::vector<FMaterialRenderBinding*>;
+		auto BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxy*>;
 		ENGINE_API auto CollectMeshPSOPrecacheData(const FPSOPrecacheParams& Params,
 			FComponentPSOPrecacheParamsList& OutParams, const FVertexFactoryType* Factory) -> void;
 	private:
 		auto TrimMaterialOverrides() -> void;
-		auto ResolveMaterialRenderBinding(uint32 SlotIndex) const -> FMaterialRenderBinding*;
+		auto ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxy*;
 
 		// Keep dormant indices across mesh replacement; only non-null overrides are authored.
 		DPROPERTY()

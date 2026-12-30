@@ -6,7 +6,7 @@
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
 #include "RHIGlobals.h"
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
@@ -201,7 +201,7 @@ float4 FragmentMain() : SV_Target
 	}
 
 	TEST(FRendererResourceReloadVulkanTests,
-		BrokenRefreshExposesNoPipelineAndChangedReloadRecoversInProcess)
+		ChangedReloadReportsCompileErrorsAndRendersCorrectedSource)
 	{
 
 		const std::filesystem::path Root =
@@ -237,30 +237,22 @@ float4 FragmentMain() : SV_Target
 		// The test environment loads Renderer and registers its console commands lazily.
 		Rendering.GetRenderer();
 		std::optional<FReloadTestPayload> Payload;
-		FShaderMapQueryResult Query;
-		auto ResolveOnce = [&] {
+		FShaderCompletion Compilation;
+		auto Resolve = [&] {
+			auto ShaderMap = std::make_shared<FShaderMapBase>();
+			const std::array<const FShaderType*, 2> Types{
+				&FReloadTestVertexShader::StaticType(), &FReloadTestFragmentShader::StaticType()};
+			Compilation = CompileShaderMapSync(*ShaderMap, Types, VulkanShaderTarget);
 			EnqueueRenderCommand("ResolveReloadValidationResource",
-				[&](FRHICommandListImmediate&) {
+				[&Payload, ShaderMap = std::move(ShaderMap), Types, Compiled = bool(Compilation)](FRHICommandListImmediate&) mutable {
 					Payload.reset();
-					FShaderCompileOptions CompileOptions(VulkanShaderTarget);
-					FShaderType& VertexShaderType =
-						FReloadTestVertexShader::StaticType();
-					FShaderType& FragmentShaderType =
-						FReloadTestFragmentShader::StaticType();
-					std::array<const FShaderType*, 2> ShaderTypes = {
-						&VertexShaderType,
-						&FragmentShaderType,
-					};
-					auto ShaderMap =
-						std::make_shared<FShaderMapBase>();
-					Query = InitializeShaderMapFromTypes(*ShaderMap, ShaderTypes, CompileOptions);
-					if (!Query) return;
+					if (!Compiled) return;
 					auto* VertexShader =
 						static_cast<FReloadTestVertexShader*>(
-							ShaderMap->GetShader(&VertexShaderType));
+							ShaderMap->GetShader(Types[0]));
 					auto* FragmentShader =
 						static_cast<FReloadTestFragmentShader*>(
-							ShaderMap->GetShader(&FragmentShaderType));
+							ShaderMap->GetShader(Types[1]));
 					ASSERT_NE(VertexShader, nullptr);
 					ASSERT_NE(FragmentShader, nullptr);
 					FReloadTestPayload Candidate;
@@ -294,17 +286,6 @@ float4 FragmentMain() : SV_Target
 					Payload.emplace(std::move(Candidate));
 				});
 			FlushRenderingCommands();
-		};
-		// Pump from the test host; the render command never joins CPU compilation.
-		auto Resolve = [&] {
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-			ResolveOnce();
-			while (Query.Status == EShaderMapStatus::Pending
-				&& std::chrono::steady_clock::now() < Deadline)
-			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				ResolveOnce();
-			}
 		};
 		auto RenderPipeline =
 			[](auto PipelineState) {
@@ -403,8 +384,7 @@ float4 FragmentMain() : SV_Target
 			};
 
 		Resolve();
-		ASSERT_TRUE(Payload) << Query.Error;
-		FGraphicsPipelineStateRHIRef InitialPipeline = Payload->PipelineState;
+		ASSERT_TRUE(Payload) << Compilation.Error;
 		ExpectReloadColor(
 			*RenderPipeline(Payload->PipelineState),
 			255,
@@ -418,8 +398,8 @@ float4 FragmentMain() : SV_Target
 		FlushRenderingCommands();
 		Resolve();
 		EXPECT_FALSE(Payload);
-		EXPECT_EQ(Query.Status, EShaderMapStatus::Failed);
-		EXPECT_FALSE(Query.Error.empty());
+		EXPECT_FALSE(Compilation);
+		EXPECT_FALSE(Compilation.Error.empty());
 		const auto FailedGeneration = GetShaderReloadGeneration();
 
 		WriteReloadShader(ShaderPath, "float4(0.0, 1.0, 0.0, 1.0)");
@@ -434,24 +414,12 @@ float4 FragmentMain() : SV_Target
 			<< CorrectedChanged.Message;
 		FlushRenderingCommands();
 		Resolve();
-		ASSERT_TRUE(Payload) << Query.Error;
+		ASSERT_TRUE(Payload) << Compilation.Error;
 		EXPECT_GT(GetShaderReloadGeneration(), FailedGeneration);
-		EXPECT_NE(Payload->PipelineState.GetReference(), InitialPipeline.GetReference());
 		ExpectReloadColor(
 			*RenderPipeline(Payload->PipelineState),
 			0,
 			255);
-		FGraphicsPipelineStateRHIRef RecoveredPipeline = Payload->PipelineState;
-
-		const FConsoleCommandResult RefreshAll =
-			FConsoleCommandRegistry::Get().Execute(
-				"renderer.reload-shaders all");
-		ASSERT_TRUE(RefreshAll.bSuccess) << RefreshAll.Message;
-		FlushRenderingCommands();
-		Resolve();
-		ASSERT_TRUE(Payload) << Query.Error;
-		EXPECT_EQ(Payload->PipelineState.GetReference(),
-			RecoveredPipeline.GetReference());
 
 		FGraphicsPipelineStateInitializer PreparedPipeline;
 		FPSOPrecacheRequestResult PrewarmRequest;
@@ -481,7 +449,5 @@ float4 FragmentMain() : SV_Target
 				CommandList.GetExecutor().SubmitEndFrame();
 			});
 		FlushRenderingCommands();
-		InitialPipeline = nullptr;
-		RecoveredPipeline = nullptr;
 	}
 } // namespace Durin

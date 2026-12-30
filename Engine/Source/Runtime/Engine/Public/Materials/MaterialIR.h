@@ -5,7 +5,10 @@
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialInstructionKind.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialDomain.h"
+#include "Materials/MaterialSceneTextureTypes.h"
 
 namespace Durin::MIR
 {
@@ -220,12 +223,19 @@ namespace Durin::MIR
 
 	struct FTransform final : FInstruction
 	{
+		struct FSpaces
+		{
+			EMaterialCoordinateSpace Source = EMaterialCoordinateSpace::None;
+			EMaterialCoordinateSpace Destination = EMaterialCoordinateSpace::None;
+			auto operator==(const FSpaces&) const -> bool = default;
+		};
+
 		static constexpr auto Kind = EValueKind::Transform;
-		FTransform(EMaterialProgramValueType Type, ETransform InOp, FMaterialTransformPayload InSpaces)
+		FTransform(EMaterialProgramValueType Type, ETransform InOp, FSpaces InSpaces)
 			: FInstruction(Kind, Type), Op(InOp), Spaces(InSpaces) {}
 		auto operator==(const FTransform&) const -> bool = default;
 		ETransform Op;
-		FMaterialTransformPayload Spaces;
+		FSpaces Spaces;
 		TArguments<1> Arguments;
 	};
 

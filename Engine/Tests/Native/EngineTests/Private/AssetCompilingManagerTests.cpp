@@ -249,9 +249,7 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	ASSERT_EQ(Snapshot.GetMaterial_GameThread(), Original);
 	RetiredState->OnCancel = [Original, Snapshot] {
 		EXPECT_FALSE(Snapshot.GetMaterial_GameThread());
-		EXPECT_FALSE(Snapshot.GetBinding_GameThread());
 		EXPECT_FALSE(Original->GetRenderProxy());
-		EXPECT_FALSE(Original->GetRenderBinding(ERHIFeatureLevel::SM5, EMaterialQualityLevel::Low));
 	};
 	auto* Replacement = NewObject<DMaterial>(FirstMaterial, "RetiringMaterial");
 	ASSERT_EQ(Replacement, Original);
@@ -259,8 +257,7 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	EXPECT_TRUE(Replacement->GetRenderProxy());
 	const FPostProcessMaterialNode Rebuilt(*Replacement);
 	ASSERT_EQ(Rebuilt.GetMaterial_GameThread(), Replacement);
-	EXPECT_FALSE(Snapshot.GetMaterial_GameThread());
-	EXPECT_FALSE(Snapshot.GetBinding_GameThread());
+	EXPECT_EQ(Snapshot.GetMaterial_GameThread(), Replacement);
 	Aggregate.ProcessAsyncTasks();
 	EXPECT_EQ(RetiredState->ConsumedCompletionCount, 0u);
 	EXPECT_GT(RetiredState->ProcessCount, 0u);

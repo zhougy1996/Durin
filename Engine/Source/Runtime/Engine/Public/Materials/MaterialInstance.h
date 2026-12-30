@@ -5,12 +5,45 @@
 #include "RHITextureReference.h"
 
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialInstanceParameters.h"
 
 #include "MaterialInstance.gen.h"
 
 namespace Durin
 {
+	// Stores independent authored intent; disabled fields retain their values for later edits.
+	DSTRUCT()
+	struct FMaterialPropertyOverrides
+	{
+		GENERATED_BODY()
+
+		DPROPERTY(Edit)
+		bool bOverrideBlendMode = false;
+
+		DPROPERTY(Edit)
+		bool bOverrideShadingModel = false;
+
+		DPROPERTY(Edit)
+		bool bOverrideOpacityMaskThreshold = false;
+
+		DPROPERTY(Edit)
+		bool bOverrideTwoSided = false;
+
+		DPROPERTY(Edit)
+		bool bOverrideDepthWritePolicy = false;
+
+		DPROPERTY(Edit)
+		FMaterialStaticProperties Values;
+
+		auto HasAnyOverride() const -> bool
+		{
+			return bOverrideBlendMode || bOverrideShadingModel || bOverrideOpacityMaskThreshold
+				|| bOverrideTwoSided || bOverrideDepthWritePolicy;
+		}
+		ENGINE_API auto ApplyTo(FMaterialStaticProperties& Properties) const -> void;
+		auto operator==(const FMaterialPropertyOverrides&) const -> bool = default;
+	};
+
 	class DTexture;
 
 	enum class EMaterialDynamicParameterUpdateOperation : uint8
@@ -68,7 +101,6 @@ namespace Durin
 		auto GetEditorOnlyData() -> DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetEditorOnlyData() const -> const DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
 #endif
-		ENGINE_API auto PostInitProperties() -> void override;
 
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
 		ENGINE_API auto GetStaticProperties() const -> const FMaterialStaticProperties& override;

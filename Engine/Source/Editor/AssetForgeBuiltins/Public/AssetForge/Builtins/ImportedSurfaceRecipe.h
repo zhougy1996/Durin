@@ -3,7 +3,10 @@
 #include "CoreMinimal.h"
 
 #include "AssetForgeBuiltinsAPI.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialAttributeValues.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialProperties.h"
+#include "Texture/TextureDefines.h"
 #include "AssetForge/Builtins/MaterialExpressionRecipe.h"
 
 namespace Durin { class DTexture2D; }

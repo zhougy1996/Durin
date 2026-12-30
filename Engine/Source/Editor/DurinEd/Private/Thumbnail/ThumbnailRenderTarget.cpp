@@ -8,7 +8,6 @@
 #include "Math/Operations.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "SceneViewProjection.h"
 #include "Threading/Future.h"
 
@@ -213,7 +212,6 @@ namespace Durin
 			) mutable {
 				auto Capture = Weak.lock();
 				if (!Capture) return;
-				FPreparedShaderMapScope PreparedShaders;
 				CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 				if (!ImageRenderer(CommandList, Output))
 				{

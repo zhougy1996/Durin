@@ -4,7 +4,8 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialSceneTextureTypes.h"
 
 #include "MaterialExpressionScene.gen.h"
 

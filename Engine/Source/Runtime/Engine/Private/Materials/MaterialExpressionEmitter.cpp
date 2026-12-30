@@ -1,5 +1,8 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialExpressionGraphBuilder.h"
+#include "MaterialShaderMapInputs.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialCustomOutput.h"
@@ -211,7 +214,7 @@ namespace Durin::MIR
 		FAttributes Attributes;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
-			const auto& Value = GetMaterialSurfaceOutputDefault(Defaults, Field.Property);
+			const auto& Value = Defaults.Get(Field.Property).Literal;
 			const std::array Components{Value.X, Value.Y, Value.Z, Value.W};
 			Attributes.push_back(Literal(std::span(Components).first(uint32(Field.Semantics.Type) + 1)));
 		}
@@ -221,6 +224,15 @@ namespace Durin::MIR
 	auto FEmitter::Emit(FValue&& Pending, std::span<const FValueRef> Inputs) -> FValueRef
 	{
 		if (!Builder.Result.Diagnostics.empty()) return {};
+		if (const auto* Parameter = Pending.As<FParameter>())
+		{
+			const auto Type = Parameter->GetParameterType();
+			const auto* Definition = Builder.MaterialOwner.FindParameterDefinition(Type, FName(Parameter->GetName()));
+			const auto Dimension = Parameter->ResultType == EMaterialProgramValueType::TextureCube
+				? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D;
+			if (!Definition || (Type == EMaterialParameterType::Texture && Definition->Value.GetTexture().Dimension != Dimension))
+				return Builder.Fail(std::format("Emitted parameter '{}' disagrees with the material schema.", Parameter->GetName()));
+		}
 		auto Ref = Builder.Values.Emit(std::move(Pending), Inputs);
 		return Ref ? *Ref : Builder.Fail(std::move(Ref.error()));
 	}
@@ -236,7 +248,6 @@ namespace Durin::MIR
 
 	auto FEmitter::Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension) -> FValueRef
 	{
-		auto& Result = Builder.Result;
 		if (Name.IsNone()) return Builder.Fail("Parameter expression requires a name.");
 		if (Dimension > EMaterialTextureDimension::TextureCube) return Builder.Fail("Texture parameter dimension is unsupported.");
 		EMaterialProgramValueType ValueType;
@@ -247,16 +258,7 @@ namespace Durin::MIR
 		case EMaterialParameterType::Texture: ValueType = Dimension == EMaterialTextureDimension::TextureCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D; break;
 		default: return Builder.Fail("Parameter expression has an unsupported type.");
 		}
-		const auto Ref = Emit(FParameter{ValueType, Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Name.ToString()});
-		if (!Ref) return {};
-		const auto& Id = Ref->Get<FParameter>().GetId();
-		const auto Existing = std::ranges::find_if(Result.Parameters, [&](const auto& Parameter) {
-			return Parameter.Id == Id && Parameter.Type == Type;
-		});
-		if (Existing != Result.Parameters.end() && Existing->TextureDimension != Dimension) return Builder.Fail("Texture parameter has conflicting dimensions.");
-		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
-		if (Result.Parameters.size() > MaterialMaxParameterDefinitionCount) return Builder.Fail("Expression parameter count exceeds the bound.");
-		return Ref;
+		return Emit(FParameter{ValueType, Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Name.ToString()});
 	}
 
 	auto FEmitter::CollectionParameter(
@@ -320,7 +322,7 @@ namespace Durin::MIR
 
 	auto FEmitter::StaticBool(FName Name, bool DefaultValue) -> FExpressionValue
 	{
-		const auto& Values = Builder.Environment.StaticBools;
+		const auto& Values = Builder.CompileInputs.StaticBools;
 		const auto Found = Values.find(StringUtils::FoldAscii(Name.ToString()));
 		return Found == Values.end() ? DefaultValue : Found->second;
 	}
@@ -338,14 +340,14 @@ namespace Durin::MIR
 	auto FEmitter::QualitySwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& Low,
 		const FMaterialExpressionInput& High) -> FValueRef
 	{
-		const bool bLow = Builder.Environment.Quality == EMaterialQualityLevel::Low;
+		const bool bLow = Builder.CompileInputs.Selection.Quality == EMaterialQualityLevel::Low;
 		return ResolveSwitchInput(DefaultValue, bLow ? Low : High);
 	}
 
 	auto FEmitter::FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 		const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> FValueRef
 	{
-		const auto Level = Builder.Environment.FeatureLevel;
+		const auto Level = Builder.CompileInputs.Selection.FeatureLevel;
 		const auto& Selected = Level == ERHIFeatureLevel::ES3_1 ? ES3_1 : Level == ERHIFeatureLevel::SM5 ? SM5 : SM6;
 		return ResolveSwitchInput(DefaultValue, Selected);
 	}

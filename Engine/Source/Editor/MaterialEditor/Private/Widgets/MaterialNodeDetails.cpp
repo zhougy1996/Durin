@@ -85,9 +85,9 @@ namespace Durin::MaterialEditor::Controls
 				{
 					const auto Property = Attribute.Property;
 					Panel.AddChild(MNew<MLabel>({.Text = std::string(Attribute.Name)}));
-					Literal(Panel, GetMaterialSurfaceOutputType(Property), GetMaterialSurfaceOutputDefault(std::as_const(Port.Default.Surface), Property),
+					Literal(Panel, GetMaterialSurfaceOutputType(Property), std::as_const(Port.Default.Surface).Get(Property).Literal,
 						[=](auto Value) mutable {
-							GetMaterialSurfaceOutputDefault(Port.Default.Surface, Property) = Value;
+							Port.Default.Surface.Get(Property).Literal = Value;
 							return Write(Port);
 						});
 				}

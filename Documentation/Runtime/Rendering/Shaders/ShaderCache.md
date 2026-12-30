@@ -131,9 +131,9 @@ have ended. Wait outside callbacks and never block the rendering thread.
 Shutdown closes admission and drains admitted work before releasing compiler
 resources.
 
-Engine rejects obsolete results. Global shaders publish as a complete set.
-[Material maps](../Materials/MaterialShaderStages.md#independent-stage-products)
-can publish in stages. Authored compilation requires ShaderBuild. RenderCore has no Slang or DerivedDataCache dependency,
+Engine rejects obsolete results. Global shaders and
+[material maps](../Materials/MaterialShaderStages.md#independent-stage-products)
+publish complete sets. Authored compilation requires ShaderBuild. RenderCore has no Slang or DerivedDataCache dependency,
 and DurinGame requires neither ShaderBuild nor DDC.
 
 ## Cooked delivery

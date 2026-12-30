@@ -29,7 +29,6 @@
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "MaterialEditorModule.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialTypes.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
@@ -163,10 +162,10 @@ namespace Durin
 			EXPECT_NE(StaticMeshProxy->GetRenderData(), nullptr);
 			EnqueueRenderCommand("CaptureMixedV4Texture",
 				[StaticMeshProxy](FRHICommandListImmediate&) {
-					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderBinding(0);
+					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderProxy(0);
 					ASSERT_TRUE(SlotProxy);
-					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread());
-					for (const auto& Resource : SlotProxy->GetUniformExpressionCache().GetRepresentation().GetResources())
+					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread(StaticMeshProxy->GetFeatureLevel()));
+					for (const auto& Resource : SlotProxy->GetUniformExpressionCache(StaticMeshProxy->GetFeatureLevel()).GetRepresentation().GetResources())
 						EXPECT_FALSE(Resource.Reference);
 				});
 			FlushRenderingCommands();

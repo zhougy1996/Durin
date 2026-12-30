@@ -182,9 +182,9 @@ declaration. Deleting one reference leaves other owners intact.
 ### Texture and UV commands
 
 Texture Object Parameter owns a resource. Texture Sample Parameter also has
-sampling inputs. Commands and the compiler use the stable
-[`EMaterialSampleOutput` selectors](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
-and [expression pin definitions](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialExpressionPins.h).
+sampling inputs. Commands and the compiler share
+[output selectors](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialExpressionTypes.h)
+and [pin definitions](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialExpressionPins.h).
 The parameter sample's resource output bypasses that node's UV calculation and
 sampling. Normal textures decode through the RGB output, while RGBA and scalar
 channels retain encoded values. See [surface evaluation](../../../Runtime/Rendering/Materials/MaterialSystem.md#surface-evaluation)

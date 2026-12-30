@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, resource ownership, retry event
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Required-Success Native Construction
 
@@ -315,12 +315,6 @@ the explicit native creation factories.
 
 ## Resource Publication And Readiness
 
-Shader queries distinguish Pending, Ready, Failed and Canceled. Callers polling
-an on-demand lookup keep the previous query result alive until the next lookup.
-It retains pending and failed requests while the shared table stores weak
-references. Registered program sets have their own explicit preparation owner.
-Capture-only lookups consume existing work without submitting new jobs.
-
 Component precaching returns an observation. Drawing acquires a separate
 runtime state. Both can join one pending job for the same executable key.
 The runtime state may be published before compilation finishes.
@@ -357,15 +351,14 @@ for the same published shader map and target format. They suppress repeated
 diagnostics for the same failure and report recovery on success.
 
 Fixed non-Material shader compilation and typed lookup are centralized in
-Engine's [Global Shader](../Shaders/GlobalShaders.md) map. Renderer feature
+RenderCore's [Global Shader](../Shaders/GlobalShaders.md) map. Renderer feature
 payloads retain typed shader references from the published map for
 pipeline creation and parameter binding. Graphics and compute initializers identify
 PSOs through the RHI cache. StaticMesh, Shadow and GBuffer use the same mesh
 pass initializer for drawing and precaching. Commands retain native pipeline state.
 Scene and pass owners keep binding resources alive through recording.
-Scene updates join cached command work before
-mutation. Deferred publication checks primitive identity, mesh list and
-command revision.
+Scene updates join cached command work before mutation. Visibility tasks
+wait for cache publication before selecting commands.
 
 `FSimpleElementRenderer` follows the same contract. Its line and sprite Global
 Shader references come from the same publication. An unavailable class skips only
@@ -428,10 +421,9 @@ Renderer exposes resource retry in both targets. Shader reload is an Editor comm
 thread. For each request, `FRendererModule` invalidates mesh preparation,
 waits for cached mesh command publication and schedules one full static mesh
 update per affected scene. It invalidates HZB feedback on live view states.
-In Editor the coordinator retires pending shader preparations. Only shader
-reloads advance the generation and notify materials. Global shader sets are
-then refreshed from the active data domain. Game retries use the cooked
-library. Recorded work keeps its references.
+Editor shader reloads advance the generation and notify materials. Both reload
+and manual retry refresh global shaders from the active data domain. Recorded
+work keeps its references.
 
 Shutdown stops admission, unregisters development commands and waits for
 asynchronous RDG execution before releasing renderer resources on the render

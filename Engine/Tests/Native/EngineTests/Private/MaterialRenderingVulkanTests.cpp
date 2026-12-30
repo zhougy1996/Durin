@@ -18,7 +18,7 @@
 #include "RHIGlobals.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialShared.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Rendering/SceneInterface.h"
 #include "../../MaterialTestGraph.h"
@@ -613,46 +613,6 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 	CollectGarbage(EObjectFlags::Standalone); FlushRenderingCommands();
 }
 
-TEST_F(FMaterialRenderingVulkanTests, ConcurrentQualitiesKeepIndependentUniformBuffers)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Testing::FMaterialTestGraph Graph;
-	auto* Branch = Graph.Add<DMaterialExpressionQualitySwitch>();
-	Branch->High = {Graph.Parameter("Fine")};
-	Branch->Low = {Graph.Parameter("Coarse")};
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Branch};
-	ASSERT_TRUE(Graph.ApplyTo(*Material));
-	const auto Level = FSceneInterface::GetDefaultFeatureLevel();
-	for (const auto Quality : SupportedMaterialQualityLevels)
-		ASSERT_TRUE(Testing::CompileForRendering(*Material, Quality, Level));
-	auto* Low = Material->GetRenderBinding(Level, EMaterialQualityLevel::Low);
-	auto* High = Material->GetRenderBinding(Level, EMaterialQualityLevel::High);
-	ASSERT_TRUE(Low && High);
-	ASSERT_EQ(&Low->Proxy, &High->Proxy);
-	EnqueueRenderCommand("CheckQualityBuffers", [=](FRHICommandListImmediate& Commands) {
-		FGeometryQualificationFrame Frame(Commands);
-		auto Check = [&](const FMaterialRenderBinding& A, const FMaterialRenderBinding& B) {
-			ASSERT_TRUE(A.EvaluateUniformExpressions_RenderThread());
-			ASSERT_TRUE(B.EvaluateUniformExpressions_RenderThread());
-			FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, auto& Cache) {
-				if (Cache.GetRepresentation().GetResources().empty()) Cache.UpdateUniformBuffer(Commands, Map);
-			});
-			const auto Range = [Level](const FMaterialRenderBinding& Binding) {
-				const auto& Map = Binding.GetMaterialNoFallback(Level)->GetRenderingThreadShaderMap();
-				EXPECT_EQ(Map->GetCompilationOutput().Quality, Binding.Configuration.Quality);
-				return Binding.GetUniformExpressionCache().GetRetainedUniformRange(Map.get());
-			};
-			const auto First = Range(A);
-			const auto Second = Range(B);
-			ASSERT_TRUE(First.ResourceOwner && Second.ResourceOwner);
-			EXPECT_NE(First.ResourceOwner, Second.ResourceOwner);
-		};
-		Check(*High, *Low);
-	});
-	FlushRenderingCommands();
-}
-
 TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallback)
 {
 	using namespace Durin;
@@ -665,10 +625,12 @@ TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallbac
 	ASSERT_TRUE(Data.Initialize());
 	auto& Renderer = Rendering->GetRenderer();
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FMaterialStaticProperties Properties;
-	Properties.bTwoSided = true;
-	ASSERT_TRUE(Base->SetStaticProperties(Properties));
+	Testing::FMaterialTestGraph Graph;
+	Graph.Config.Properties.bTwoSided = true;
+	auto* Scale = Graph.Parameter("Scale");
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection =
+		{Graph.Binary<DMaterialExpressionMultiply>(Scale, Scale)};
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	TStrongObjectPtr<DMaterialInstanceConstant> Front(NewObject<DMaterialInstanceConstant>());
 	FMaterialPropertyOverrides Depth;
 	Depth.bOverrideDepthWritePolicy = true;
@@ -710,6 +672,11 @@ TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallbac
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
 	ASSERT_TRUE(Front->SetPropertyOverrides({}));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
+	// Overflow withdraws the front draw. Correcting the input restores it.
+	ASSERT_TRUE(Front->SetScalarParameterValue("Scale", 1.e30f));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
+	ASSERT_TRUE(Front->SetScalarParameterValue("Scale", .5f));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
 	ASSERT_TRUE(Front->SetPropertyOverrides(Depth));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
@@ -1131,7 +1098,7 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	// Fixed inputs 2 and 3 include that effect, with exactly one display transform.
 	auto* BaseColor = Data.GetMaterial("BaseColor");
 	ASSERT_TRUE(BaseColor);
-	View.Settings.PostProcess.Materials.emplace_back(*BaseColor, Level, EMaterialQualityLevel::High);
+	View.Settings.PostProcess.Materials.emplace_back(*BaseColor);
 	FByteBuffer Processed;
 	ASSERT_NO_FATAL_FAILURE(Capture("", Processed));
 	ASSERT_NO_FATAL_FAILURE(Capture("SceneColor", Scene));
@@ -1272,7 +1239,6 @@ r.ShowTest: false
 	}
 	FSceneView Snapshot;
 	Snapshot.FeatureLevel = Fixture.Scene->GetFeatureLevel();
-	Snapshot.MaterialQualityOverride = EMaterialQualityLevel::High;
 	ASSERT_TRUE(Data.SetVisualizationTarget(Snapshot.Settings, "Overview"));
 	Snapshot.ConfigureBufferVisualizationSettings();
 	Data.SetCurrentOverviewMaterialNames(" SceneDepth, ,M_PP_WorldNormal");

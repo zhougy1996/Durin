@@ -1,39 +1,32 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialShaderReload.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialShared.h"
+#include "MaterialShaderMapInputs.h"
 #include "Plugins/PluginResources.h"
 #include "Misc/FileHelper.h"
 #include "Asset/Load.h"
-#include "MaterialTranslatedProgram.h"
+#include "MaterialShaderMapLayout.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/IShaderBuildModule.h"
 
 
 namespace Durin
 {
-	auto DMaterialInterface::GetActiveRenderConfigurations() const -> std::vector<FMaterialCompilationConfiguration>
-	{
-		std::vector<FMaterialCompilationConfiguration> Result;
-		if (ResolveShaderResourceOwner() != this) return Result;
-		const auto Active = GetRenderingConfiguration();
-		for (const auto& [Key, Demand] : RenderDemand)
-			if (Key.Backend == Active.Backend && Demand->load(std::memory_order_relaxed))
-				Result.push_back(Key);
-		return Result;
-	}
-
 	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource,
-		EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void
+		EMaterialShaderReloadScope Scope) -> void
 	{
 		if (IsTemplateObject()) return;
-		if (Scope == EMaterialShaderReloadScope::Changed && !Resource->HasPendingCompilation())
+		if (Scope == EMaterialShaderReloadScope::Changed && !Resource->HasPendingCompilation()
+			&& this != DMaterial::GetDefaultMaterial()
+			&& !Resource->Configuration.MatchesBackendAndQuality(GetRenderingConfiguration()))
 		{
-			const auto It = RenderDemand.find(Resource->Configuration);
-			if (It == RenderDemand.end() || !It->second->load(std::memory_order_relaxed)
-				|| Resource->Configuration.Backend != GetRenderingConfiguration().Backend) return;
+			// Inactive configurations are prepared on the next quality switch.
+			Resource->InvalidateShaders();
+			return;
 		}
-		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background, &Objects);
+		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);
 	}
 }
 
@@ -121,7 +114,7 @@ namespace Durin::MaterialReload
 		Index().Subscriptions[Resource.get()] = {.Resource = Resource, .Failed = true};
 	}
 
-	auto Track(const std::shared_ptr<FMaterial>& Resource, const FMaterialCompilerEnvironment* Pending) -> void
+	auto Track(const std::shared_ptr<FMaterial>& Resource, const FMaterialShaderMapInputs* Pending) -> void
 	{
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) { Forget(*Resource); return; }
 		auto& State = Index();
@@ -129,16 +122,16 @@ namespace Durin::MaterialReload
 		Subscription.Resource = Resource;
 		Subscription.Failed = false;
 		Subscription.Roots.clear();
-		const auto Add = [&](const auto& Inputs) {
-			for (const auto& Dependency : Inputs.Dependencies)
+		const auto Add = [&](const auto& Target, const auto& Dependencies) {
+			for (const auto& Dependency : Dependencies)
 			{
-				const auto& Key = *Subscription.Roots.insert({Dependency.VirtualPath, Inputs.Target}).first;
+				const auto& Key = *Subscription.Roots.insert({Dependency.VirtualPath, Target}).first;
 				auto [It, New] = State.Current.try_emplace(Key);
 				if (New) It->second = ResolveRoot(Key);
 			}
 		};
-		if (const auto& Map = Resource->GetGameThreadShaderMap()) Add(*Map);
-		if (Pending) Add(*Pending);
+		if (const auto& Map = Resource->GetGameThreadShaderMap()) Add(Map->Target, Map->Dependencies);
+		if (Pending) Add(Pending->Selection.Target, Pending->Dependencies);
 		if (Subscription.Roots.empty()) Forget(*Resource);
 	}
 

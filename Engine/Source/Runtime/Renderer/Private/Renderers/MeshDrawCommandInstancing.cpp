@@ -64,21 +64,21 @@ namespace Durin::RendererPrivate
 		else SetupTask = Tasks::Launch("Renderer.MeshPassSetup", std::move(Setup));
 	}
 
-	auto FParallelMeshDrawCommandPass::DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
-		bool bMerge, uint32 InstanceCount) -> bool
+	auto FParallelMeshDrawCommandPass::DispatchInstanceSetup(FRDGBuilder& Graph,
+		bool bMerge, uint32 InstanceCount) -> void
 	{
-		return DispatchInstanceSetup(Graph, Submission, bMerge, InstanceCount, FInstanceCullingContext(Pass));
+		DispatchInstanceSetup(Graph, bMerge, InstanceCount, FInstanceCullingContext(Pass));
 	}
 
-	auto FParallelMeshDrawCommandPass::DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
-		bool bMerge, uint32 InstanceCount, FInstanceCullingContext&& Culling) -> bool
+	auto FParallelMeshDrawCommandPass::DispatchInstanceSetup(FRDGBuilder& Graph,
+		bool bMerge, uint32 InstanceCount, FInstanceCullingContext&& Culling) -> void
 	{
-		if (SetupGraph || Culling.GetPass() != Pass || !Culling.IsForGraph(Graph)) return false;
+		require(!SetupGraph && Culling.GetPass() == Pass && Culling.IsForGraph(Graph));
 		SetupGraph = &Graph;
 		InstanceCullingContext = std::move(Culling);
-		auto Setup = [this, &Submission, bMerge, InstanceCount] {
+		auto Setup = [this, bMerge, InstanceCount] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.InstanceSetup");
-			InstanceCullingContext.SetupDrawCommands(VisibleMeshDrawCommands, Submission, bMerge, InstanceCount);
+			InstanceCullingContext.SetupDrawCommands(VisibleMeshDrawCommands, bMerge, InstanceCount);
 			bFinalized = true;
 		};
 		if ((!SetupTask.IsValid() && MaxNumDraws < 2) || !IsTaskSchedulerRunning())
@@ -87,7 +87,6 @@ namespace Durin::RendererPrivate
 			Setup();
 		}
 		else SetupTask = Tasks::Launch("Renderer.InstanceSetup", std::move(Setup), SetupTask);
-		return true;
 	}
 
 	void DispatchPassSetup(FMeshDrawCommandPassSet& Passes)

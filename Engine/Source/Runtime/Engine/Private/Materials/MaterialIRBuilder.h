@@ -4,9 +4,18 @@
 
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialIR.h"
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialCompiledLayout.h"
 
 namespace Durin::MIR
 {
+	struct FBuildResult
+	{
+		FModule IR;
+		std::vector<FMaterialParameterCollectionLayout> Collections;
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+	};
+
 	class FModuleBuilder
 	{
 	public:
@@ -25,5 +34,12 @@ namespace Durin::MIR
 		auto Append(FValue&& Value) -> const FValue&;
 		std::unique_ptr<FModule::FStorage> Storage;
 	};
+}
+
+namespace Durin
+{
+	class DMaterial;
+	struct FMaterialShaderMapInputs;
+	auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialShaderMapInputs& Inputs) -> MIR::FBuildResult;
 }
 #endif

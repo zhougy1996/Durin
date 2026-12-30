@@ -3,10 +3,16 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialProperties.h"
 
 namespace Durin
 {
+	ENGINE_API auto GetMaterialSurfaceOutputSemantics(EMaterialProperty Output)
+		-> FMaterialValueSemantics;
+	ENGINE_API auto GetMaterialSurfaceOutputType(EMaterialProperty Output)
+		-> EMaterialProgramValueType;
+
 	struct FMaterialAttributeDefinition
 	{
 		FGuid AttributeID;

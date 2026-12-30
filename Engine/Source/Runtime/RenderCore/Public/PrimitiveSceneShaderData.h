@@ -30,7 +30,6 @@ namespace Durin
 		static constexpr uint32 CustomDataOffset = 17;
 		std::array<FVector4f, DataStrideInFloat4s> Data{};
 		auto IsActive() const -> bool { return std::bit_cast<uint32>(Data[HeaderOffset].z) != 0; }
-		RENDERCORE_API auto SetCustomData(const FPrimitiveCustomData& CustomData) -> void;
 	};
 	static_assert(sizeof(FPrimitiveSceneShaderData) == 25 * 16);
 

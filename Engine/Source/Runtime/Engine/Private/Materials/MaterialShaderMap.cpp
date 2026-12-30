@@ -1,24 +1,9 @@
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialParameters.h"
 #include "MaterialShaderMapRegistry.h"
-#include "Materials/Material.h"
 
 namespace Durin
 {
-	auto FMaterialShaderMap::HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool
-	{
-		FResolvedMaterialProperties Properties;
-		if (!ResolveMaterialProperties(Owner, Properties)) return false;
-		const auto* Root = Cast<DMaterial>(Properties.Root.ResolveObjectPtr());
-		if (!UniformProgram || !Root || Root->GetDomain() != CompilationOutput.Domain) return false;
-		const auto& Uniforms = GetUniformExpressionSet();
-		bool Compatible = true;
-		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
-			const auto* Name = Input.Id.GetName();
-			const auto* Definition = Name ? Root->FindParameterDefinition(Input.Type, FName(*Name)) : nullptr;
-			if (!Definition || !Uniforms.Matches(Input, Definition->Value)) Compatible = false;
-		});
-		return Compatible;
-	}
 	auto FMaterialShaderMap::FindParameterInput(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>
 	{
 		if (!Info.IsGlobal()) return {};
@@ -67,7 +52,6 @@ namespace Durin
 	auto FMaterialShaderMapRegistry::FEntry::Publish(std::shared_ptr<const FMaterialShaderMap> Map)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (!Map->IsComplete()) return Map;
 		if (auto Existing = Resident.lock()) return Existing;
 		Resident = Map;
 		return Map;

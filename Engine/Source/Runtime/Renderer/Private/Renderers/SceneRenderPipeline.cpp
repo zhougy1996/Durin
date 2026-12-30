@@ -1,6 +1,7 @@
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/InstanceCullingContext.h"
 #include "GPUScene.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneViewState.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -34,42 +35,36 @@ namespace Durin
 		}
 	};
 
-	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> ERenderViewResult
+	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
 		using P = RendererPrivate::EMeshPipelinePass;
-		const auto Buffer = SceneUniforms.GetBuffer(Graph);
-		const auto Count = Buffer.operator->() ? Buffer->GPUSceneNumAllocatedInstances : 0;
+		const auto& Parameters = *SceneUniforms.operator->();
 		// Only the phase's primary pass participates in deferred GPU batching.
 		// Siblings still order and prepare their own direct streams independently.
 		const auto Schedule = [&](FMeshDrawCommandPassSet& Draws, P Primary, const FSceneView& View,
 			const std::optional<FViewFrustum>& Frustum = {}) {
-			if (!Draws.GPUSceneView.MatchesSubmission(GPUSceneDynamicContext)) return false;
 			if (Primary == P::GBuffer) Draws.Get(Primary); // Account for an empty GBuffer view.
 			for (const auto& Entry : Draws.Entries)
 			{
 				if (!Entry) continue;
 				const bool IsActivePrimary = Entry->GetPass() == Primary && (Primary == P::GBuffer || Entry->GetMaxNumDraws());
 				auto Context = IsActivePrimary
-					? FInstanceCullingContext(Primary, Manager, View, Family.Options,
+					? FInstanceCullingContext(Primary, Manager, Parameters, View, Family.Options,
 						Frustum ? &*Frustum : nullptr)
 					: FInstanceCullingContext(Entry->GetPass());
-				if (!Entry->DispatchInstanceSetup(Graph, GPUSceneDynamicContext, Family.Options.bEnableDynamicInstancing,
-					Count, std::move(Context))) return false;
+				Entry->DispatchInstanceSetup(Graph, Family.Options.bEnableDynamicInstancing,
+					Parameters.GPUSceneNumAllocatedInstances, std::move(Context));
 			}
-			return true;
 		};
 		const auto ReceiverPass = FamilyPipelineState.GetReceiverPass();
-		if (!Schedule(ViewInfo.MeshPasses, ReceiverPass, ViewInfo, ViewInfo.MainViewCulling.Frustum))
-			return ERenderViewResult::RendererResourcesUnavailable;
+		Schedule(ViewInfo.MeshPasses, ReceiverPass, ViewInfo, ViewInfo.MainViewCulling.Frustum);
 		for (auto& Shadow : ViewInfo.DirectionalShadows)
 		{
 			if (!Shadow.HasAtlas()) continue;
 			for (auto& Projection : Shadow.Cascades)
-				if (!Schedule(Projection.Passes, P::ShadowDepth, Projection.CasterView))
-					return ERenderViewResult::RendererResourcesUnavailable;
+				Schedule(Projection.Passes, P::ShadowDepth, Projection.CasterView);
 		}
-		return ERenderViewResult::Success;
 	}
 
 	auto FSceneRenderer::LaunchVisibilityAndPrepareLights(FVisibilityTaskData& Visibility) -> bool
@@ -182,16 +177,16 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-		FInstanceCullingManager& InstanceCullingManager, FInitViewTasks& InitTasks) -> ERenderViewResult
+	auto FSceneRenderer::EndInitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+		FInitViewTasks& InitTasks) -> ERenderViewResult
 	{
 		// Dynamic providers and post process materials can first appear during view collection.
 		for (const auto& View : Views)
 		{
 			for (const auto& Node : View.GetPostProcessMaterials())
-				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread();
+				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread(View.GetFeatureLevel());
 			for (const auto& Entry : View.GetBufferVisualizationSettings().Materials)
-				if (Entry.Material) Entry.Material->EvaluateUniformExpressions_RenderThread();
+				if (Entry.Material) Entry.Material->EvaluateUniformExpressions_RenderThread(View.GetFeatureLevel());
 		}
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		for (auto& View : Views)
@@ -213,11 +208,9 @@ namespace Durin
 				{
 					auto Packets = std::move(Projection.Casters);
 					FSceneVisibilityResult Selection;
-					Selection.PersistentRevision = View.Visibility.PersistentRevision;
 					Selection.CommandPackets.reserve(Packets.size());
 					for (auto& Packet : Packets)
-						if (!Packet.AppendToSelection(Projection.CasterView, Selection))
-							return ERenderViewResult::RendererResourcesUnavailable;
+						Packet.AppendToSelection(Projection.CasterView, Selection);
 					const auto& Bias = Projection.Bias;
 					const bool Built = SharedResources.StaticMeshRenderer.BuildMeshPasses(*Scene, Projection.CasterView,
 						Selection, GPUSceneDynamicContext, Projection.Passes, ERenderPreparationMode::ShadowDepth,
@@ -228,25 +221,28 @@ namespace Durin
 				}
 			}
 		}
-		// All dynamic rows must exist before freezing the shared upload. Command ordering
-		// uses only pass-local inputs and can still be running at this point.
-		if (!GPUSceneDynamicContext.Upload(Graph)) return ERenderViewResult::RendererResourcesUnavailable;
-		SceneUniforms.Set(GPUSceneDynamicContext.GetGPUScene());
+		return ERenderViewResult::Success;
+	}
+
+	auto FSceneRenderer::BuildFamilyGraph(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> bool
+	{
+		SceneUniforms = Scene->GPUScene->Update(Graph, GPUSceneDynamicContext);
+		if (!SceneUniforms) return false;
+		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
+		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, CullingResources);
 		SkyLighting = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
 		Reflections = Scene->EnvironmentLighting->Reflections.Published;
 		for (auto& View : Views)
 		{
 			PrepareViewLighting(Commands, View);
-			const auto DrawSetup = SetupMeshDrawCommands(Graph, View, InstanceCullingManager);
-			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
+			SetupMeshDrawCommands(Graph, View, InstanceCullingManager);
 			if (View.ViewState)
 				View.CloudTemporal = View.ViewState->GetVolumetricCloudHistory().Begin(
 					BuildSceneViewTemporalMetadata(View, Scene, Output.GetSizeX(), Output.GetSizeY()),
 					GRenderFrameCounterRenderThread, View.bDiscardHistory);
 		}
-		Result.bPrimaryViewHasEnvironment = !Views.empty() && (SkyLighting || Reflections);
-
-		return ERenderViewResult::Success;
+		Result.bPrimaryViewHasEnvironment = SkyLighting || Reflections;
+		return Render(Graph, Commands, InstanceCullingManager);
 	}
 
 	FSceneRenderer::~FSceneRenderer()
@@ -256,42 +252,9 @@ namespace Durin
 			if (View.ViewState) View.ViewState->EndSubmission();
 	}
 
-	void FViewInfo::FinishOcclusion(ERenderViewResult FamilyResult)
+	void FSceneRenderer::WaitForMeshPassSetup() const
 	{
-		auto Pending = std::move(PendingOcclusion);
-		if (!Pending || FamilyResult != ERenderViewResult::Success || SceneResult != ERenderViewResult::Success) return;
-		const auto* BasePass = MeshPasses.Find(RendererPrivate::EMeshPipelinePass::GBuffer);
-		if (BasePass && BasePass->GetDrawStatus() == RendererPrivate::EMeshDrawStatus::Complete)
-			ViewState->HZBOcclusionTester.Publish(Pending);
-	}
-
-	auto FSceneRenderer::ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult
-	{
-		FSceneViewFamilyResult Result;
-		if (Family.bCollectPrimaryViewStatistics) Result.PrimaryViewStatistics.emplace();
-		FRDGBuilder Graph;
-		if (Family.bCaptureGraph) Graph.BeginCapture();
-		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
-		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Graph, SceneUniforms, CullingResources);
-		{
-			FInitViewTasks InitTasks;
-			Result.Result = BeginInitViews(Commands, InitTasks);
-			if (Result.Result == ERenderViewResult::Success)
-				Result.Result = EndInitViews(Graph, Commands, Result, InstanceCullingManager, InitTasks);
-			else if (Scene)
-				Scene->WaitForCacheMeshDrawCommandsTask();
-		}
-		if (Result.Result == ERenderViewResult::Success)
-		{
-			if (Render(Graph, Commands, InstanceCullingManager))
-			{
-				auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
-				ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
-				Result.GraphCapture = std::move(Capture);
-			}
-			else Result.Result = ERenderViewResult::RendererResourcesUnavailable;
-		}
-		// Skipped passes can still borrow the submission and graph-owned culling data.
+		// Skipped passes can still borrow graph-owned culling data.
 		for (const auto& View : Views)
 		{
 			View.MeshPasses.WaitForPendingSetupTasks();
@@ -299,8 +262,48 @@ namespace Durin
 				for (const auto& Projection : Shadow.Cascades)
 					Projection.Passes.WaitForPendingSetupTasks();
 		}
-		if (!GPUSceneDynamicContext.RegisterGraphUse(Graph) && Result.Result == ERenderViewResult::Success)
+	}
+
+	void FViewInfo::FinishOcclusion(ERenderViewResult FamilyResult)
+	{
+		if (!ViewState || FamilyResult != ERenderViewResult::Success || SceneResult != ERenderViewResult::Success) return;
+		const auto* BasePass = MeshPasses.Find(RendererPrivate::EMeshPipelinePass::GBuffer);
+		if (BasePass && BasePass->GetDrawStatus() == RendererPrivate::EMeshDrawStatus::Complete)
+			ViewState->HZBOcclusionTester.PublishCurrent();
+	}
+
+	auto FSceneRenderer::ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult
+	{
+		FSceneViewFamilyResult Result;
+		if (Family.bCollectPrimaryViewStatistics) Result.PrimaryViewStatistics.emplace();
+		{
+			FInitViewTasks InitTasks;
+			Result.Result = BeginInitViews(Commands, InitTasks);
+			if (Result.Result == ERenderViewResult::Success)
+				Result.Result = EndInitViews(Commands, Result, InitTasks);
+			else if (Scene)
+				Scene->WaitForCacheMeshDrawCommandsTask();
+		}
+		if (Result.Result != ERenderViewResult::Success)
+		{
+			WaitForMeshPassSetup();
+			Result.PrimaryViewStatistics.reset();
+			return Result;
+		}
+
+		FRDGBuilder Graph;
+		if (Family.bCaptureGraph) Graph.BeginCapture();
+		if (!BuildFamilyGraph(Graph, Commands, Result))
 			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
+
+		// Recording consumes all queued uploads, even when output preparation failed.
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGraph");
+			Graph.Execute(Commands, &SharedResources.RDGAllocator);
+			if (Commands.IsRHIThreadEnabled() && Commands.CanDispatchToRHIThread())
+				Commands.DispatchToRHIThread();
+		}
+		WaitForMeshPassSetup();
 		for (auto& View : Views)
 		{
 			View.FinishOcclusion(Result.Result);
@@ -312,6 +315,8 @@ namespace Durin
 		}
 		if (Result.Result == ERenderViewResult::Success) FinishViews(Result);
 		else Result.PrimaryViewStatistics.reset();
+		if (Family.bCaptureGraph && Result.Result == ERenderViewResult::Success)
+			Result.GraphCapture = std::make_shared<FRDGCapture>(Graph.Capture());
 		return Result;
 	}
 
@@ -353,18 +358,5 @@ namespace Durin
 		}
 		else if (Result.PrimaryViewStatistics)
 			FinishSceneViewStatistics(Primary, SortedLights, *Result.PrimaryViewStatistics);
-	}
-
-	auto FSceneRenderer::ExecuteGraph_RenderThread(
-		FRDGBuilder& Graph,
-		FRHICommandListImmediate& CommandList,
-		FRDGCapture* OutRenderGraphCapture
-	) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGraph");
-		Graph.Execute(CommandList, &SharedResources.RDGAllocator);
-		if (CommandList.IsRHIThreadEnabled() && CommandList.CanDispatchToRHIThread())
-			CommandList.DispatchToRHIThread();
-		if (OutRenderGraphCapture) *OutRenderGraphCapture = Graph.Capture();
 	}
 } // namespace Durin

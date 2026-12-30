@@ -6,7 +6,6 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialRenderProxy.h"
 
 namespace Durin
 {
@@ -29,37 +28,11 @@ namespace Durin
 	FPostProcessMaterialNode::FPostProcessMaterialNode(DMaterialInterface& Material)
 		: Owner(&Material)
 	{
-		// Named overwrite preserves the object key and can reuse the proxy address.
-		static uint64 NextBindingId = 1;
-		if (auto* Proxy = Material.GetRenderProxy())
-		{
-			if (!Proxy->ViewBindingId) Proxy->ViewBindingId = NextBindingId++;
-			BindingId = Proxy->ViewBindingId;
-		}
-	}
-
-	FPostProcessMaterialNode::FPostProcessMaterialNode(DMaterialInterface& Material, ERHIFeatureLevel InLevel, EMaterialQualityLevel InQuality)
-		: FPostProcessMaterialNode(Material)
-	{
-		Level = InLevel;
-		Quality = InQuality;
 	}
 
 	auto FPostProcessMaterialNode::GetMaterial_GameThread() const -> DMaterialInterface*
 	{
-		auto* Material = Cast<DMaterialInterface>(Owner.Get());
-		auto* Proxy = Material ? Material->RenderProxy.get() : nullptr;
-		return Proxy && BindingId && Proxy->ViewBindingId == BindingId ? Material : nullptr;
-	}
-
-	auto FPostProcessMaterialNode::GetBinding_GameThread(const FSceneView* View) const -> FMaterialRenderBinding*
-	{
-		auto* Material = GetMaterial_GameThread();
-		if (!Material) return nullptr;
-		if (Quality) return Material->GetRenderBinding(*Level, *Quality);
-		if (View && View->MaterialQualityOverride)
-			return Material->GetRenderBinding(View->GetFeatureLevel(), *View->MaterialQualityOverride);
-		return Material->GetRenderBinding(FSceneInterface::GetDefaultFeatureLevel());
+		return Cast<DMaterialInterface>(Owner.Get());
 	}
 
 	void FSceneView::ResolvePostProcessMaterials_GameThread()
@@ -68,8 +41,9 @@ namespace Durin
 		PostProcessMaterials.clear();
 		for (const auto& Node : Settings.PostProcess.Materials)
 		{
-			if (auto* Binding = Node.GetBinding_GameThread(this))
-				PostProcessMaterials.push_back({Binding, Node.Location, Node.Priority});
+			if (auto* Material = Node.GetMaterial_GameThread())
+				if (auto* Proxy = Material->GetRenderProxy())
+					PostProcessMaterials.push_back({Proxy, Node.Location, Node.Priority});
 		}
 	}
 
@@ -111,14 +85,14 @@ namespace Durin
 		const DMaterial& Base) -> DMaterialInstanceDynamic*
 	{
 		const auto& Properties = Source.GetStaticProperties();
-		const auto Program = Source.GetGameThreadShaderMap();
+		const auto Program = Source.GetGameThreadShaderMap(View.GetFeatureLevel());
 		for (const auto& Node : View.Settings.PostProcess.Materials)
 		{
 			if (!Node.bIsBlendable || Node.Location != Properties.BlendableLocation ||
 				Node.Priority != Properties.BlendablePriority) continue;
 			auto* MID = Cast<DMaterialInstanceDynamic>(Node.GetMaterial_GameThread());
 			if (!MID || MID->GetMaterial() != &Base) continue;
-			const auto Existing = MID->GetGameThreadShaderMap();
+			const auto Existing = MID->GetGameThreadShaderMap(View.GetFeatureLevel());
 			if (FMaterialShaderMap::CanBlendPostProcessPrograms(Program.get(), Existing.get()))
 				return MID;
 		}
@@ -129,13 +103,9 @@ namespace Durin
 	{
 		const auto* Base = GetMaterial();
 		if (!(Weight > 0.f) || !Base || Base->GetDomain() != EMaterialDomain::PostProcess) return;
-		const auto Quality = View.MaterialQualityOverride;
-		if (!Quality) CacheResourceShadersForRendering();
 		const auto& Properties = GetStaticProperties();
 		const auto Append = [&](DMaterialInterface& Material, bool bBlendable) {
-			FPostProcessMaterialNode Node = Quality
-				? FPostProcessMaterialNode(Material, View.GetFeatureLevel(), *Quality)
-				: FPostProcessMaterialNode(Material);
+			FPostProcessMaterialNode Node(Material);
 			if (!Node.GetMaterial_GameThread()) return false;
 			Node.Location = Properties.BlendableLocation;
 			Node.Priority = Properties.BlendablePriority;

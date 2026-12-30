@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialAttributeValues.h"
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialGraphPresentation.h"
 #include "DObject/ObjectKey.h"
 
 #include "MaterialFunctionTypes.gen.h"

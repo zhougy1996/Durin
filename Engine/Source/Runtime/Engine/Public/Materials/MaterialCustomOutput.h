@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialProperties.h"
 
 namespace Durin
 {

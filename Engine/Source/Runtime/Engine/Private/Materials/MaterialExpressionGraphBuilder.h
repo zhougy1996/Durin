@@ -9,10 +9,10 @@
 #include "Materials/MaterialFunctionTypes.h"
 
 #include "Materials/MaterialExpressionBuild.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "MaterialIRBuilder.h"
 #include "MaterialValueBuilder.h"
 
-namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
+namespace Durin { class DMaterialFunction; }
 
 namespace Durin::MIR
 {
@@ -20,16 +20,15 @@ namespace Durin::MIR
 	class FGraphBuilderImpl
 	{
 	public:
-		explicit FGraphBuilderImpl(const FMaterialCompilerEnvironment& Environment);
+		FGraphBuilderImpl(const DMaterial& Owner, const FMaterialShaderMapInputs& Inputs);
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
 		auto BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex = {}) -> FExpressionValue;
 		auto Finish() -> FBuildResult;
-		auto FinishFunctionPreview(const DMaterialFunction& Preview, FGuid OutputId,
-			const FMaterialGraphRoots* Demanded) -> FBuildResult;
+		auto FinishFunctionPreview(const DMaterialFunction& Preview, FGuid OutputId) -> FBuildResult;
 		template<typename RootOwner>
-		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain = EMaterialDomain::Surface,
-			const FMaterialGraphRoots* Demanded = nullptr, FValueRef PreviewOutput = nullptr) -> FBuildResult;
+		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain,
+			FValueRef PreviewOutput = nullptr) -> FBuildResult;
 	private:
 		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FExpressionValue;
 		auto FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> FValueRef;
@@ -54,7 +53,8 @@ namespace Durin::MIR
 		};
 		auto RegisterFunction(const DMaterialFunction* Function) -> void;
 		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FExpressionValue;
-		const FMaterialCompilerEnvironment& Environment;
+		const DMaterial& MaterialOwner;
+		const FMaterialShaderMapInputs& CompileInputs;
 		FBuildResult Result;
 		FEmitter Emitter{*this};
 		// Values borrow attributes across invocations. Appending must preserve their addresses.

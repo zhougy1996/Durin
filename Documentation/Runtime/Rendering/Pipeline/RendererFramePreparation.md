@@ -60,11 +60,11 @@ primitives once per view across all fitted lights and cascades. After
 receiver collection, `EndInitViews` dispatches receiver pass setup for all
 views before joining each shadow gather at its first cascade. Render-thread
 callbacks run during packet handoff. Initialization retains gather handles
-across both calls and drains unfinished readers on early exit before releasing
-graph storage or ending the view-state submission.
+across both calls and drains unfinished readers on preparation failure.
+The family constructs its RDG builder only after initialization succeeds.
 
 The family retains the sky lighting generation and reflection captures.
-After dynamic providers finish and the GPUScene upload is frozen, each view
+After dynamic providers finish and GPUScene queues its uploads, each view
 prepares its lighting uniform and shadow targets before instance setup.
 The family scene uniform supplies GBuffer, shadow depth, forward shading,
 water and translucency. Each pass receives the shader bindings and mesh
@@ -83,7 +83,7 @@ GPUScene CPU changes while leaving dirty commands queued for a resource-bearing
 update.
 Each receiver starts command ordering as soon as its pass inputs exist.
 `EndInitViews` consumes caster packets and starts each cascade's ordering.
-Only dynamic payloads reserve new ranges. Family upload freezes these ranges
+Only dynamic payloads reserve new ranges. GPUScene records dirty attributes
 after the last writer. Each mesh pass schedules instance setup after upload
 with its own ordering task as a prerequisite. The renderer enumerates
 receiver and cascade entries explicitly. It chooses the primary pass
@@ -99,7 +99,7 @@ and resolves direct or indirect arguments for each final draw. RDG owns
 packing inputs and the dispatch result. Pending visibility queries retain
 a copy of the expected arguments after the last CPU reader finishes.
 The renderer stages each reserved view's cloud camera and executes one family
-graph. After GPUScene registration succeeds, `FinishViews` resolves the family
+graph. After recording, `FinishViews` resolves the family
 result and publishes requested observations. Queued submissions deliver the
 result to the output callback. Synchronous draws return it to the caller.
 Each `FViewInfo` inherits `FSceneView` and holds the reserved state pointer,
@@ -284,8 +284,10 @@ empty face succeeds. Capture also requires successful GPUScene graph registratio
   scene-specific collection ranges once for all passes. Static command
   construction and draw binding only read those resources.
 - Persistent material and Collection uniforms update in command order.
-  View/pass values have frame owners. Same-layout updates preserve command identity.
-  Layout, shader or buffer replacement invalidates affected source slots.
+  View/pass values have frame owners. In-place updates can preserve command
+  identity. Structural material publication retires affected source slots
+  even when the replacement has the same layout. Layout, shader or buffer
+  replacement also invalidates affected slots.
 - Primitive removal/rebinding invalidates its own cached locations. Static
   mesh indices may be reused. Resolve them again after each scene update.
   Structural material publication invalidates scenes using that proxy. Texture
@@ -297,8 +299,8 @@ empty face succeeds. Capture also requires successful GPUScene graph registratio
   native allocations through GPU completion independently of scene cache lifetime.
 
 GPUScene owns Primitive and Instance attributes. Dirty uploads precede mesh
-binding resolution. Every drawing graph declares its exact reads and registers
-terminal completion for retirement. Pass-owned visible lists, CPU/GPU compaction,
+binding resolution on the same ordered command stream. Every drawing graph
+declares its exact reads. Pass-owned visible lists, CPU/GPU compaction,
 pass-local instance ranges and optional statistics follow
 [GPUScene](../Scene/GPUScene.md#cpu-dynamic-instancing).
 Dynamic batches can supply independent transforms and custom data through
@@ -331,13 +333,14 @@ RDG owns [child lists](../RHI/RHICommandExecution.md#command-list-roles).
 Each range restores viewport, scissor and draw state. The mesh pass tracks
 empty, complete and incomplete recording. The HZB tester discards results
 from [incomplete GBuffer depth](GBuffer.md#diagnostics-and-qualification).
-After recording or an early exit, the family drains remaining receiver
-and cascade setup through `WaitForPendingSetupTasks` before GPUScene
-registration. This covers skipped passes, including water. A failed
-registration skips publication.
+The family joins remaining receiver and cascade tasks after recording or
+on preparation failure. This includes passes skipped by the draw graph.
+Duplicate instance setup or a mismatched culling context violates the
+mesh pass setup contract.
 
-HitProxy owns a local pass set and drains it before GPUScene registration
-even on overlay failure. Its request owns the
+HitProxy prepares overlay geometry and mesh inputs before creating its graph.
+It joins setup after execution and reads pixels only from a completed pick.
+Its request owns the
 per-command bindings and applies IDs in finalized command order with instance merging disabled. A separate
 overlay pass loads scene IDs and depth, draws world then foreground geometry
 in stable priority order and reports failures before readback. Editor grid,
@@ -379,11 +382,13 @@ resources. See [resource recovery](RendererResourceRecovery.md).
 
 ## Render Graph Frame Schedule
 
-The pipeline owns graph execution/capture and final commit/abort. The renderer's
-`Render(FRDGBuilder&)` authors exactly once using `Add<Feature>Passes(Graph, Inputs)`;
-features never compile or execute another graph. `GetCompletion()` exposes the final
-same-builder result and `GetOutputTexture()` permits appended consumers. Submission
-records and services outlive synchronous Execute and publication.
+The family, HitProxy and sky capture validate inputs before opening their
+draw graphs. Each owner executes its graph exactly once, including when
+later setup fails. GPUScene queues attribute uploads in that same graph.
+The family prepares post-processing for every eligible view before adding
+external output writes. A setup error leaves valid queued work executable
+and suppresses publication of the failed result. Picking and sky capture
+use private targets and discard incomplete results.
 
 1. Validate output, fit the view, snapshot qualification policy and prepare logical inputs.
 2. Resolve resources for each receiver and shadow cascade independently. An unready
@@ -428,7 +433,7 @@ must be complete. Persistent physical aliases resolve through their declared mem
 
 | Boundary | Failure policy |
 | --- | --- |
-| Preparation/readiness | Optional features choose fallbacks when building their passes. GPU culling can use direct draws. Required water snapshot or post-process setup failure stops the family before graph execution. |
+| Preparation/readiness | Optional features choose fallbacks when building their passes. GPU culling can use direct draws. Required water or post-process setup failure stops output construction. The graph still executes. |
 | Authored pass | Recording failure is fatal; readiness fallback does not hide execution errors. GBuffer geometry presence comes from execution outcome, never statistics. |
 | Hybrid chain | Bootstrap → production → retained geometry → Scene Color preserve predecessor failure before raster work. |
 | Final output | Postprocess preserves exact upstream error; editor assistance reads the same completion. No partial statistics publication. |
@@ -486,7 +491,9 @@ to inspect individual passes. See [graph diagnostics](RenderGraphDiagnostics.md#
 
 Set `FSceneViewFamily::bCaptureGraph` on the submission to inspect.
 After graph execution, `FSceneViewFamilyResult::GraphCapture` owns the read-only
-snapshot and can outlive the graph builder. Other submissions leave capture
+snapshot and can outlive the graph builder. The snapshot covers the family
+draw graph including GPUScene attribute uploads.
+Other submissions leave capture
 disabled by default. See [viewport statistics](ViewportRendering.md#viewport-rendering-statistics).
 
 ## Related Documentation

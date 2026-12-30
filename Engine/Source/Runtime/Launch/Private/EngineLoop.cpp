@@ -28,7 +28,7 @@
 #include "Rendering/MonaRHIRenderer.h"
 #include "Shader/ShaderData.h"
 #if DURIN_WITH_EDITOR
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompiler.h"
 #endif
 
 #include "RenderingThread.h"
@@ -237,7 +237,7 @@ namespace Durin
 		Mona::FPrepareSurfaceShaders Prepare = nullptr;
 #if DURIN_WITH_EDITOR
 		Prepare = [](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(GetRuntimeShaderTarget()));
+			auto Result = CompileShaderMapSync(Map, Types, GetRuntimeShaderTarget());
 			if (!Result) DURIN_ERROR("Mona shader preparation failed: {}", Result.Error);
 			return static_cast<bool>(Result);
 		};

@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "Materials/MaterialFunctionTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "DObject/StrongObjectPtr.h"
@@ -14,6 +16,18 @@ namespace Durin
 {
 	class DMaterial;
 	class DTransactor;
+
+	enum class EMaterialInputDefaultKind : uint8 { None, Literal };
+
+	// Editable numeric default retained while a connection supplies the input.
+	struct FMaterialInputDefault
+	{
+		EMaterialInputDefaultKind Kind = EMaterialInputDefaultKind::None;
+		EMaterialProgramValueType Type = EMaterialProgramValueType::Float;
+		FMaterialProgramLiteral Literal;
+
+		auto operator==(const FMaterialInputDefault&) const -> bool = default;
+	};
 }
 
 namespace Durin::MaterialEditor

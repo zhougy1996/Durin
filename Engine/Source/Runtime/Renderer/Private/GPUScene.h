@@ -1,42 +1,25 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/EnumClassFlags.h"
 #include "RendererAPI.h"
 #include "InstanceUniformShaderParameters.h"
 #include "RenderResource.h"
 #include "RDG/RDGDefinitions.h"
+#include "RDG/RDGParameters.h"
 
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
+	class FGPUSceneDynamicContext;
 	struct FRDGParametersMetadata;
 
 	enum class EGPUSceneDirtyState : uint8
 	{
 		None = 0, Added = 1, Transform = 2, PrimitiveCustomData = 4,
-		InstanceData = 8, Bounds = 16, Removed = 32, All = 31
+		InstanceData = 8, Bounds = 16
 	};
-
-	struct FGPUScenePrimitiveHandle
-	{
-		FPersistentPrimitiveIndex PersistentPrimitiveIndex;
-		uint64 Generation = 0;
-		auto operator==(const FGPUScenePrimitiveHandle&) const -> bool = default;
-	};
-
-	class FGPUScene;
-
-	// Non-owning scene membership identity; resolving never retains SceneInfo storage.
-	struct FPrimitiveSceneInfoRef
-	{
-		std::weak_ptr<FGPUScene> GPUScene;
-		FGPUScenePrimitiveHandle Handle;
-		auto IsSceneBound() const -> bool { return Handle.PersistentPrimitiveIndex.IsValid(); }
-		RENDERER_API auto Resolve() const -> FPrimitiveSceneInfo*;
-	};
-
-	// Shared graph registration for scene snapshots and draw-mode ID dependencies.
-	RENDERER_API auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferRef;
+	ENUM_CLASS_FLAGS(EGPUSceneDirtyState)
 
 	struct FGPUSceneResourceParameters
 	{
@@ -45,76 +28,39 @@ namespace Durin
 #undef GPU_SCENE_UNIFORM_PARAMETER
 		uint32 GPUSceneNumAllocatedPrimitives = 0;
 		uint32 GPUSceneNumAllocatedInstances = 0;
-		uint64 GPUSceneResourceGeneration = 0;
-		RENDERER_API static auto Register(FRDGBuilder& Graph, const std::array<FBufferRHIRef, 3>& Buffers,
-			uint32 NumPrimitives, uint32 NumInstances, uint64 Generation) -> FGPUSceneResourceParameters;
 		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
 
     struct FGPUSceneStatistics
     {
         uint64 CapacityBytes = 0;
-        uint64 MirrorCapacityBytes = 0;
         uint64 CPUPrimitiveUpdateVisits = 0;
         uint64 CPUInstanceTransformPacks = 0;
-        uint64 UpdateQueueCapacityBytes = 0;
     };
 
-	struct FGPUSceneDynamicAllocation
-	{
-		uint64 Id = 0;
-		uint32 PrimitiveOffset = 0, InstanceOffset = 0, Count = 0;
-	};
-
-	struct FGPUSceneUpdate;
-	struct FGPUSceneUpdateResult
-	{
-		FGPUSceneResourceParameters Parameters;
-		uint64 Revision = 0;
-		auto IsValid() const -> bool { return Update != nullptr; }
-	private:
-		friend class FGPUScene;
-		std::shared_ptr<FGPUSceneUpdate> Update;
-	};
-
-	// Scene-owned source state survives ReleaseRHI; only committed GPU state is reset.
-	class FGPUScene final : public FRenderResource, public std::enable_shared_from_this<FGPUScene>
+	// Scene-owned source state survives ReleaseRHI; only GPU storage is reset.
+	class FGPUScene final : public FRenderResource
 	{
 	public:
 		RENDERER_API FGPUScene();
 		RENDERER_API ~FGPUScene() override;
-		RENDERER_API auto GetPersistentRevision() const -> uint64;
-		RENDERER_API auto AllocateDynamicPrimitiveRange(uint32 Count) -> FGPUSceneDynamicAllocation;
-		RENDERER_API auto WriteDynamicPrimitive(const FGPUSceneDynamicAllocation& Allocation, uint32 Index,
-			const FMatrix& Transform, const FBox& Bounds, const FPrimitiveCustomData& PrimitiveData, const FPrimitiveCustomData& InstanceData) -> bool;
-		RENDERER_API auto ReleaseDynamicPrimitiveRange(const FGPUSceneDynamicAllocation& Allocation) -> void;
 		RENDERER_API auto GetPrimitiveSceneInfo(FPersistentPrimitiveIndex PrimitiveIndex) const -> FPrimitiveSceneInfo*;
-		RENDERER_API auto ResolvePrimitive(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*;
 		RENDERER_API auto AddPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Info) -> void;
-		RENDERER_API auto AddPrimitiveToUpdate(FPersistentPrimitiveIndex PrimitiveIndex, EGPUSceneDirtyState Dirty = EGPUSceneDirtyState::All) -> bool;
-		auto QueueInstancePayload(const FPrimitiveSceneInfo& Info, FPrimitiveInstanceId Id) -> void;
-		auto QueueInstanceTransforms(const FPrimitiveSceneInfo& Info, std::vector<uint32> RelativeIds) -> void;
+		auto AddPrimitiveToUpdate(FPersistentPrimitiveIndex PrimitiveIndex, EGPUSceneDirtyState Dirty) -> void;
+		auto QueueInstancePayload(FPersistentPrimitiveIndex PrimitiveIndex, uint32 RelativeId) -> void;
+		auto QueueInstanceTransforms(FPersistentPrimitiveIndex PrimitiveIndex, std::vector<uint32> RelativeIds) -> void;
 		auto UpdateCPUData() -> void;
-		// Allocation failure returns an empty result without scheduling any writes.
-		RENDERER_API auto Update(FRDGBuilder& GraphBuilder) -> FGPUSceneUpdateResult;
-		RENDERER_API auto GetShaderParameters(FRDGBuilder& GraphBuilder) const -> FGPUSceneResourceParameters;
-		// Must be called after this exact graph executes; failed/unexecuted graphs
-		// never acknowledge dirty data. Dropping a result also leaves it pending.
-		RENDERER_API auto CompleteUpdate(const FRDGBuilder& GraphBuilder, const FGPUSceneUpdateResult& Result) -> bool;
+		RENDERER_API auto Update(FRDGBuilder& Graph, FGPUSceneDynamicContext& Context)
+			-> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
 		RENDERER_API auto ReleaseRHI() -> void override;
         RENDERER_API auto GetStatistics() const -> FGPUSceneStatistics;
 		auto GetFriendlyName() const -> std::string override { return "GPUScene"; }
-		RENDERER_API auto GetPrimitiveSceneData() const -> const std::vector<FPrimitiveSceneShaderData>&;
-		RENDERER_API auto GetInstanceSceneData() const -> const std::vector<FInstanceSceneShaderData>&;
-		RENDERER_API auto GetInstancePayloadData() const -> const std::vector<FPrimitiveCustomData>&;
-		RENDERER_API auto GetResourceGeneration() const -> uint64;
-		RENDERER_API auto GetResourceBuffers() const -> std::array<FBufferRHIRef, 3>;
+		auto IsInstanceActive(const FPrimitiveSceneInfo& Info, uint32 Id) const -> bool;
 		RENDERER_API auto FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>;
-		RENDERER_API auto IsDirty() const -> bool;
 	private:
+		friend class FGPUScenePrimitiveCollector;
 		friend class FGPUSceneDynamicContext;
-		auto FindPrimitiveByHandle(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

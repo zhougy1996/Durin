@@ -23,7 +23,7 @@ namespace Durin
 	class FScene;
 	struct FPrimitiveLevelVisibility;
 	class FRHICommandListBase;
-	class FMaterial;
+	struct FMaterial;
 	class FSplineMeshSceneProxy;
 	struct FSplineMeshRenderDynamicData;
 
@@ -79,15 +79,13 @@ namespace Durin
 			std::unique_ptr<FPrimitiveSceneProxy> InProxy, bool bInVisible, FPrimitiveLevelVisibility LevelVisibility);
 
 		RENDERER_API ~FPrimitiveSceneInfo();
-		RENDERER_API auto AddStaticMeshes() -> void;
 		RENDERER_API auto BeginDeferredUpdateStaticMeshes() -> void;
 		auto GetScene() const -> FScene* { return Scene; }
 		auto GetId() const -> FPrimitiveComponentId { return Id; }
 		auto GetIndex() const -> int32 { return PackedIndex; }
 		auto IsIndexValid() const -> bool { return PackedIndex != INDEX_NONE; }
-		auto GetPersistentIndex() const -> FPersistentPrimitiveIndex { return GPUSceneHandle.PersistentPrimitiveIndex; }
+		auto GetPersistentIndex() const -> FPersistentPrimitiveIndex { return PersistentIndex; }
 		RENDERER_API auto RequestGPUSceneUpdate(EGPUSceneDirtyState Dirty) -> void;
-		FGPUScenePrimitiveHandle GPUSceneHandle;
 		uint32 InstanceSceneDataOffset = INDEX_NONE_U32;
 		uint32 NumInstanceSceneDataEntries = 0;
 		bool bHasInactiveInstances = false;
@@ -102,8 +100,6 @@ namespace Durin
 			return InstanceGroups ? (*InstanceGroups)[Winding < 0].NumInstances : 0;
 		}
 		auto GetStaticMeshRelevance(uint32 Index) const -> const FStaticMeshBatchRelevance& { return StaticMeshRelevances.at(Index); }
-		auto GetStaticMeshCommandRevision() const -> uint64 { return StaticMeshCommandRevision; }
-		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetMeshWinding(const FMeshBatch& Mesh) const -> int8
 		{
 			return Mesh.bFetchInstanceCountFromScene ? Mesh.Winding : Proxy->GetWinding();
@@ -128,8 +124,10 @@ namespace Durin
 
 	private:
 		friend class FScene;
+		friend class FGPUScene;
 		friend class FScenePrimitiveUpdates;
 		friend class RendererPrivate::FCachedPassMeshDrawListContextDeferred;
+		auto AddStaticMeshes() -> void;
 		auto RemoveCachedMeshDrawCommands() -> void;
 		auto RequestStaticMeshUpdate() -> void;
 		auto CreateRenderResources(FScene& InScene, FRHICommandListBase& Commands, const FMatrix& Transform) -> void;
@@ -144,12 +142,12 @@ namespace Durin
 		auto RefreshVisibility() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.
 		int32 PackedIndex = INDEX_NONE;
+		FPersistentPrimitiveIndex PersistentIndex;
 		// Membership outlives render resource release until scene publication.
 		int32 LevelMemberIndex = INDEX_NONE;
 		const FObjectKey LevelKey;
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
-		uint64 StaticMeshCommandRevision = 0;
 		int32 UpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;

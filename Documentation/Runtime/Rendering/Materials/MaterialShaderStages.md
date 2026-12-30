@@ -102,18 +102,16 @@ contribute additional usage bits.
 
 Editor and Cook resolve the shader map ID from the same material inputs,
 including the selected layout, target, compiler and source dependencies.
-Requests for the same ID share compilation and its latest rendering
-snapshot. Only complete results enter the resident cache.
+Requests for the same ID share one compilation. The last job queues a single
+delivery. Assembly uses the original stage indices and requires successful
+code and bindings for every selected variant. Only the complete map reaches
+the resident cache and its consumers.
 
 Cooked runtime validates the installed map and uses its stored ID without
 accessing source files or the compiler.
 
-The active translation owns the module and selected entry analysis.
-Each generated source targets one selected entry with its own macros,
-pass source and vertex factory imports.
-
-Logical entries can share a physical stage. Each pass requires its own
-selected shaders and valid bindings.
+Translation generates one request per selected entry. Entries can share a
+compiled stage while keeping their own bindings.
 
 `Material/SurfacePasses.slang` owns fragment entry bodies, GBuffer packing and
 lighting execution; `Material/SurfacePassResources.slang` owns pass resource
@@ -130,14 +128,10 @@ remains conservative and reads no uncaptured filesystem fallback. Registered
 VF sources need not reside in the built-in VertexFactory directory. The Engine
 mount prefix bounds imports; the verified capture determines the available files.
 
-The compiler uses one layout for shader map identity, graph root selection,
-stage generation and binding checks.
-Generation compares the full request, including source, entry, frequency,
-target, macros, static uniforms, parameter signatures and source dependency
-trees. Equal requests share one compiler output. Each owner independently
-matches the output against its material, shader and frequency-specific VF fields.
-The cooked reader resolves each factory directly by its stable name and checks
-the complete inventory and every resource reference before publication.
+One layout drives shader map identity, graph root selection, source generation
+and binding checks. Sharing requires equivalent compiler inputs, including
+source dependencies. Cooked loading verifies the complete shader inventory
+and resource references before publication.
 
 File-backed material functions resolve through the active project's registered
 plugin shader roots. Unknown roots fail compilation. Source changes participate

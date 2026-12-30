@@ -4,7 +4,7 @@
 #include "Shader/ShaderData.h"
 #include "CoreGlobals.h"
 #if DURIN_WITH_EDITOR
-#include "Materials/MaterialTranslatedProgram.h"
+#include "Materials/MaterialShaderMapLayout.h"
 #endif
 #include "Shader/MaterialShader.h"
 
@@ -377,14 +377,13 @@ namespace Durin
 	auto FMaterialShaderMapLayout::Select(const FMaterialStaticProperties& Properties,
 		const FMaterialShaderSelectionContext& Context, EMaterialDomain Domain) -> void
 	{
-		const auto Canonical = CanonicalizeMaterialShaderProperties(Properties);
 		for (const auto& Family : GetMaterialCustomOutputs())
 			if (Family.ShadingModel == Properties.ShadingModel)
-				GraphRoots.RequiredCustomOutputs.push_back(Family);
+				RequiredCustomOutputs.push_back(Family);
 		VisitMaterialPermutations(Properties, Domain, Context,
 			[&](FMaterialShaderVariant Variant, const auto& Type, const auto& D, const auto& P) {
 				auto Options = MakeMaterialShaderMacroOptions(P.Target, D.Frequency == EShaderFrequency::Vertex
-					? FMaterialStaticProperties{} : Canonical);
+					? FMaterialStaticProperties{} : Properties);
 				Options.EntryPoints = {std::string(D.Name)};
 				Options.Frequencies = {D.Frequency};
 				Type.ModifyMaterialCompilationEnvironment(P, Options);
@@ -397,7 +396,7 @@ namespace Durin
 				Entry.Descriptor = WithFactory(D, P.VertexFactoryType);
 				Entry.Macros = std::move(Options.Macros);
 				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
-				GraphRoots.Attributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
+				RequiredAttributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
 			});
 	}
 #endif

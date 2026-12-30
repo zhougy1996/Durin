@@ -10,7 +10,7 @@
 #include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Shader/GlobalShader.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
@@ -598,9 +598,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ConcurrentShaderPublicationSurvi
 	using namespace Durin::Tests;
 	const std::array<const FShaderType*, 1> Types{&FPublicationVertexShader::StaticType()};
 	auto Map = std::make_shared<FShaderMapBase>();
-	ASSERT_TRUE(InitializeShaderMapFromTypesSync(*Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
+	ASSERT_TRUE(CompileShaderMapSync(*Map, Types, VulkanShaderTarget));
 	auto Replacement = std::make_shared<FShaderMapBase>();
-	ASSERT_TRUE(InitializeShaderMapFromTypesSync(*Replacement, Types, FShaderCompileOptions(VulkanShaderTarget)));
+	ASSERT_TRUE(CompileShaderMapSync(*Replacement, Types, VulkanShaderTarget));
 	std::weak_ptr<FShaderMapBase> Previous = Map;
 	const auto VertexIndex = Map->GetShader(Types[0])->GetResourceIndex();
 	constexpr size_t Count = 8;

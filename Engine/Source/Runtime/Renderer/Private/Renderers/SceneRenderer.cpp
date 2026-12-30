@@ -70,14 +70,10 @@ namespace Durin
 
 	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool
 	{
-		if (!FamilyPipelineState.SceneColorRoute) return false;
 		check(!OutputTexture);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
 		if (FamilyPipelineState.bFamilyOutput && !PostProcess::AddFamilyClearPass(Graph, Commands, SharedResources.FullscreenGeometry, Views, SceneTextures.Color, SceneTextures.Depth))
 			return false;
-		OutputTexture = Graph.RegisterExternalTexture(FTextureRHIRef(&Output), "Scene.Output",
-			FamilyPipelineState.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
-			FamilyPipelineState.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
 
 		const auto& Extensions = Family.GetViewExtensions();
 		for (const auto& Extension : Extensions) Extension->PreRenderViewFamily_RenderThread(Graph, Family);
@@ -123,12 +119,28 @@ namespace Durin
 			if (!AddLightingPasses(Graph, Commands, View, SortedLights)) return false;
 		}
 
+		// Finish fallible setup for every view before any pass writes the family output.
+		std::vector<FPreparedPostProcess> Draws(Views.size());
+		auto Load = FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
+		for (size_t Index = 0; Index < Views.size(); ++Index)
+		{
+			auto& View = Views[Index];
+			if (View.SceneResult != ERenderViewResult::Success) continue;
+			if (!PostProcess::Prepare(Commands, SharedResources.FullscreenGeometry, SharedResources.PostProcess,
+				View, Scene, Load, Draws[Index])) return false;
+			Load = EPostProcessOutputLoad::Load;
+		}
+		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
+		OutputTexture = Graph.RegisterExternalTexture(FTextureRHIRef(&Output), "Scene.Output",
+			FamilyPipelineState.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
+			FamilyPipelineState.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
+
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			SetViewScope(Index);
 			auto& View = Views[Index];
 			if (View.SceneResult != ERenderViewResult::Success) continue;
-			if (!AddOutputPasses(Graph, Commands, View, static_cast<uint32>(Index))) return false;
+			AddOutputPasses(Graph, Commands, View, static_cast<uint32>(Index), std::move(Draws[Index]));
 			for (const auto& Extension : Extensions) Extension->PostRenderView_RenderThread(Graph, View, OutputTexture);
 		}
 		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
@@ -142,12 +154,12 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeBasePass");
 		auto& View = Views[ViewIndex];
 		View.GBufferOutput = AddGBufferPasses(Graph, { .View = View, .ViewUniform = View.GetShaderParameters(),
-			.SceneUniform = SceneUniforms.GetBuffer(Graph),
+			.SceneUniform = SceneUniforms,
 			.MeshPasses = View.MeshPasses,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.bLoadColors = ViewIndex != 0});
 		if (View.GBufferOutput.Textures && View.ViewState && View.Visibility.PendingTests)
-			View.PendingOcclusion = View.ViewState->HZBOcclusionTester.Submit(Graph, Commands, View.GBufferOutput,
+			View.ViewState->HZBOcclusionTester.Submit(Graph, Commands, View.GBufferOutput,
 				std::move(View.Visibility.PendingTests));
 	}
 
@@ -156,7 +168,7 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
 		const bool bDeferredSceneColor = FamilyPipelineState.UsesDeferredSceneColor();
-		const auto SceneUniform = SceneUniforms.GetBuffer(Graph);
+		const auto SceneUniform = SceneUniforms;
 		const auto Screen = RendererPrivate::FScreenPassViewInfo::Prepare(Commands, SharedResources.FullscreenGeometry);
 		FDeferredDirectionalLightingPassResources PassLighting;
 		if (bDeferredSceneColor) PassLighting.Reflections = Reflections.get();
@@ -277,13 +289,9 @@ namespace Durin
 			.MeshPasses = View.MeshPasses});
 	}
 
-	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex) -> bool
+	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex,
+		FPreparedPostProcess&& Draw) -> void
 	{
-		const auto Load = ViewIndex ? EPostProcessOutputLoad::Load
-			: FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
-		FPreparedPostProcess Draw;
-		if (!PostProcess::Prepare(Commands, SharedResources.FullscreenGeometry, SharedResources.PostProcess,
-			View, Scene, Load, Draw)) return false;
 		auto SceneColor = View.SceneColorOutput;
 		for (const auto& Extension : Family.GetViewExtensions())
 		{
@@ -305,7 +313,6 @@ namespace Durin
 		AddEditorAssistancePasses(Graph, Commands, { .View = View, .Output = OutputTexture,
 			.Renderer = SharedResources.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth});
-		return true;
 	}
 
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures

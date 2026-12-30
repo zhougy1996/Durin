@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialProperties.h"
 
 namespace Durin::MaterialShaderInputs
 {

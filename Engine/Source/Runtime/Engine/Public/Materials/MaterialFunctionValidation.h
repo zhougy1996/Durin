@@ -4,7 +4,7 @@
 
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionTypes.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialDiagnostic.h"
 
 namespace Durin
 {

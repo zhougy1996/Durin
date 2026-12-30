@@ -70,7 +70,6 @@
 #include "Preview/TexturePreview.h"
 #include "VolumeTexturePreview.h"
 #include "Texture/VolumeTextureData.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "Shader/GlobalShader.h"
 #include "Console/ConsoleCommand.h"
 #include "Shader/Shader.h"
@@ -334,39 +333,6 @@ namespace
 		auto HostType() const -> Durin::EWorldType override { return Durin::EWorldType::Editor; }
 	};
 } // namespace
-
-TEST_F(FThumbnailVulkanTests, CaptureWaitsForPreparedShadersAndHandlesInvalidation)
-{
-	using namespace Durin;
-	ClearShaderMapPreparations();
-	std::vector<const FShaderType*> Types;
-	ASSERT_TRUE(GetShaderRuntimeRequestBuildTypes(
-		{.Owner = "DurinEd", .Name = "DurinEd.TextureCubeDisplay"}, Types));
-	FShaderMapBase Map;
-	auto Resolve = [&] { return InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)); };
-	{
-		FPreparedShaderMapScope Scope;
-		EXPECT_EQ(Resolve().Status, EShaderMapStatus::Pending);
-	}
-	auto First = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
-	auto Second = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
-	ASSERT_TRUE(WaitForResourcePublication([&] {
-		return First.Poll().Status != EShaderMapStatus::Pending;
-	}));
-	ASSERT_TRUE(First.Poll().Status == EShaderMapStatus::Ready);
-	ASSERT_TRUE(Second.Poll().Status == EShaderMapStatus::Ready);
-	std::ranges::reverse(Types);
-	{
-		FPreparedShaderMapScope Scope;
-		ASSERT_TRUE(Resolve());
-		for (const auto* Type : Types) EXPECT_NE(Map.GetShader(Type), nullptr);
-	}
-	InvalidateShaderMapPreparations();
-	ASSERT_TRUE(WaitForResourcePublication([&] { return First.Poll().Status == EShaderMapStatus::Ready; }));
-	ClearShaderMapPreparations();
-	auto Invalid = FShaderMapPreparation::Request("DurinEd", {"Missing.Program"});
-	EXPECT_EQ(Invalid.Poll().Status, EShaderMapStatus::Failed);
-}
 
 TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileNativeObservationIsPending)
 {

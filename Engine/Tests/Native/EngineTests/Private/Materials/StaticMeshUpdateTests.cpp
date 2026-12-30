@@ -16,6 +16,18 @@
 #include "Engine/World.h"
 #include "Engine/Actor.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "GPUScene.h"
+#include "RenderResource.h"
+#include "Renderers/GPUSceneRendering.h"
+#include "Rendering/MeshBatch.h"
+#include "Rendering/InstanceSceneDataBuffers.h"
+#include "Rendering/PrimitiveSceneProxy.h"
+#include "RDG/RDG.h"
+#include "RDG/RDGDiagnostics.h"
+#include "Scene.h"
+#include "SceneInfo.h"
+#include "Math/Operations.h"
 #include "StaticMeshTestAccess.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
@@ -28,6 +40,145 @@
 
 static Durin::Testing::FStaticMeshAssetTestEnvironments Environments;
 using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
+
+TEST_F(FStaticMeshSceneTests, GPUSceneMergesInstanceEditsAndDropsPatchesOnSlotReuse)
+{
+	using namespace Durin;
+	Testing::FRenderSceneHarness Harness;
+	auto* Scene = static_cast<FScene*>(Harness.World->GetRenderScene());
+	auto* Actor = Harness.World->SpawnActor<AActor>("InstanceOwner");
+	auto* Component = Cast<DInstancedStaticMeshComponent>(
+		Actor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass(), "Instances"));
+	ASSERT_NE(Component, nullptr);
+	auto* Mesh = Testing::CreateDebugTriangle();
+	Component->SetStaticMesh(Mesh);
+	std::array<FStaticMeshRenderInstance, 2> Rows{{{.Id = 11}, {.Id = 22}}};
+	ASSERT_TRUE(Component->SetRenderInstances(Rows));
+	FPersistentPrimitiveIndex Slot;
+	const auto Publish = [&](uint32 Id, float Payload, int Sign, uint32 ExpectedPacks) {
+		Harness.World->SendAllEndOfFrameUpdates();
+		EnqueueRenderCommand("CheckInstanceSubmission", [&](FRHICommandListImmediate& Commands) {
+			auto& GPU = *Scene->GPUScene;
+			const auto Before = GPU.GetStatistics();
+			Scene->Update();
+			ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
+			const auto* Info = Scene->GetPrimitiveSceneInfos().front();
+			if (!Slot.IsValid()) Slot = Info->GetPersistentIndex();
+			EXPECT_EQ(GPU.GetPrimitiveSceneInfo(Slot), Info);
+			EXPECT_EQ(GPU.GetStatistics().CPUPrimitiveUpdateVisits - Before.CPUPrimitiveUpdateVisits, 1u);
+			EXPECT_EQ(GPU.GetStatistics().CPUInstanceTransformPacks - Before.CPUInstanceTransformPacks, ExpectedPacks);
+			const auto Offset = GPU.FindInstanceId(Slot, {Id});
+			ASSERT_TRUE(Offset.has_value());
+			const auto* Source = Info->GetProxy().GetInstanceSceneDataBuffers();
+			ASSERT_NE(Source, nullptr);
+			const auto Row = *Offset - Info->InstanceSceneDataOffset;
+			EXPECT_EQ(Source->GetByRelativeId(Row).CustomData.Values[0], Payload);
+			EXPECT_GT(Info->GetInstanceRangeCount(static_cast<int8>(Sign)), 0u);
+			FGPUSceneDynamicContext Submission(Scene->GPUScene);
+			FRDGBuilder Graph;
+			const auto Uniform = GPU.Update(Graph, Submission);
+			Graph.Execute(Commands);
+			ASSERT_TRUE(Uniform);
+			EXPECT_LT(*Offset, Uniform->GPUSceneNumAllocatedInstances);
+		});
+		FlushRenderingCommands();
+	};
+	Publish(22, 0.f, 1, 2);
+	const auto Mirror = Math::ScaleMatrix(FVector3(-1.0, 1.0, 1.0));
+	ASSERT_TRUE(Component->SetInstanceTransform(22, Mirror));
+	ASSERT_TRUE(Component->SetInstanceCustomData(22, 0, std::array{3.f}));
+	Harness.World->SendAllEndOfFrameUpdates();
+	ASSERT_TRUE(Component->SetInstanceCustomData(22, 0, std::array{4.f}));
+	Publish(22, 4.f, -1, 1);
+	ASSERT_TRUE(Component->SetInstanceCustomData(22, 0, std::array{9.f}));
+	Publish(22, 9.f, -1, 0);
+
+	// Replacing the list invalidates the pending transform's relative row.
+	ASSERT_TRUE(Component->SetInstanceTransform(22, FMatrix(1.0)));
+	Harness.World->SendAllEndOfFrameUpdates();
+	ASSERT_TRUE(Component->RemoveRenderInstance(22));
+	Publish(11, 0.f, 1, 1);
+
+	// Recreate before the next scene update, reusing both the slot and the stable ID.
+	ASSERT_TRUE(Component->SetInstanceCustomData(11, 0, std::array{5.f}));
+	Harness.World->SendAllEndOfFrameUpdates();
+	ASSERT_TRUE(Component->SetInstanceCustomData(11, 0, std::array{6.f}));
+	Component->RecreateRenderState();
+	Publish(11, 6.f, 1, 1);
+	ASSERT_TRUE(Component->SetInstanceCustomData(11, 0, std::array{7.f}));
+	Harness.World->SendAllEndOfFrameUpdates();
+	Component->UnregisterComponent();
+	EnqueueRenderCommand("CollectAfterPrimitiveRemoval", [&](FRHICommandListImmediate& Commands) {
+		Scene->Update();
+		auto& GPU = *Scene->GPUScene;
+		EXPECT_EQ(GPU.GetPrimitiveSceneInfo(Slot), nullptr);
+		FDynamicMeshBatch Batch;
+		Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
+		uint32 Size = 0;
+		{
+			FGPUSceneDynamicContext Submission(Scene->GPUScene);
+			FGPUScenePrimitiveCollector First(Submission, 1);
+			FGPUScenePrimitiveCollector Second(Submission, 1);
+			// Reservation order fixes the primitive IDs even if the second view writes first.
+			const auto B = Second.WriteDynamicPrimitive(Batch);
+			Batch.CustomInstanceData.Values[0] = 8.f;
+			const auto A = First.WriteDynamicPrimitive(Batch);
+			ASSERT_TRUE(A.HasInstanceId() && B.HasInstanceId());
+			EXPECT_NE(A.InstanceId, B.InstanceId);
+			FRDGBuilder Graph;
+			const auto Uniform = GPU.Update(Graph, Submission);
+			Graph.Execute(Commands);
+			ASSERT_TRUE(Uniform);
+			EXPECT_EQ(Uniform->GPUSceneNumAllocatedPrimitives, Slot.Index + 3);
+			Size = Uniform->GPUSceneNumAllocatedInstances;
+		}
+		// Adjacent free spans satisfy a wider request without growing the allocation.
+		FGPUSceneDynamicContext Next(Scene->GPUScene);
+		FGPUScenePrimitiveCollector Combined(Next, 2);
+		const auto Row = Combined.WriteDynamicPrimitive(Batch);
+		ASSERT_TRUE(Row.HasInstanceId());
+		EXPECT_EQ(Combined.WriteDynamicPrimitive(Batch).InstanceId, Row.InstanceId + 1);
+		FRDGBuilder Graph;
+		const auto Uniform = GPU.Update(Graph, Next);
+		Graph.Execute(Commands);
+		ASSERT_TRUE(Uniform);
+		EXPECT_EQ(Uniform->GPUSceneNumAllocatedInstances, Size);
+	});
+	FlushRenderingCommands();
+	MarkAsGarbage(Mesh);
+}
+
+TEST_F(FStaticMeshSceneTests, GPUSceneUniformUsesCurrentPrimitiveCountWithReusedStorage)
+{
+	using namespace Durin;
+	EnqueueRenderCommand("GPUScenePrimitiveCount", [](FRHICommandListImmediate& Commands) {
+		auto Scene = CreateRenderResource<FGPUScene>();
+		for (uint32 Count : {2u, 1u, 0u})
+		{
+			FGPUSceneDynamicContext Submission(Scene);
+			FGPUScenePrimitiveCollector Collector(Submission, Count);
+			FDynamicMeshBatch Batch;
+			Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
+			for (uint32 Index = 0; Index < Count; ++Index)
+				ASSERT_TRUE(Collector.WriteDynamicPrimitive(Batch).HasInstanceId());
+
+			FRDGBuilder Graph;
+			Graph.BeginCapture();
+			const auto Uniform = Scene->Update(Graph, Submission);
+			Graph.Execute(Commands);
+			ASSERT_TRUE(Uniform);
+			EXPECT_EQ(Uniform->GPUSceneNumAllocatedPrimitives, Count);
+			if (Count == 2)
+			{
+				const auto Capture = Graph.Capture();
+				EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [](const auto& Parameter) {
+					return Parameter.Access == ERHIAccess::TransferWrite && Parameter.bPresent;
+				}));
+			}
+		}
+	});
+	FlushRenderingCommands();
+}
 
 TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
 {
@@ -60,17 +211,13 @@ TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMateria
 	};
 	{
 		FObjectCacheContext Objects;
-		const auto First = Objects.GetStaticMeshComponents(Mesh);
+		ExpectMembers(Objects.GetStaticMeshComponents(Mesh), {Inherited, Overridden});
 		ExpectMembers(Objects.GetStaticMeshComponents(Second), {Dynamic, Detached});
 		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Base), {Inherited, Dynamic});
 		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Other), {Overridden});
 		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Instance), {Dynamic});
-		ExpectMembers(First, {Inherited, Overridden});
-		const auto Captured = Objects.GetStaticMeshComponents(Second);
-		Objects.EndDiscovery();
-		MarkAsGarbage(Detached);
-		ExpectMembers(Captured, {Dynamic});
 	}
+	MarkAsGarbage(Detached);
 	Inherited->SetStaticMesh(Second);
 	ASSERT_TRUE(Overridden->SetMaterial(0, nullptr));
 	{

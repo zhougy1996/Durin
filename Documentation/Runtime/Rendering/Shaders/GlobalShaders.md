@@ -4,7 +4,7 @@ Summary: Define registration, atomic map publication, typed lookup, reload recov
 
 Modules: Engine, RenderCore, Renderer, ShaderFormat
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Category and Ownership
 
@@ -15,8 +15,10 @@ Material programs use the sibling `FMaterialShader` category. Mesh passes
 select `FMeshMaterialShader` instances by type and permutation within a
 single vertex factory partition. Both categories belong to material maps.
 
-Engine owns the process `FGlobalShaderMap` and the Global/Material Shader categories. Renderer does not own private
-`FShaderMapBase` instances for global shaders. A shader class declares its
+RenderCore owns `FGlobalShader`, its type registry and the process
+`FGlobalShaderMap`. Engine owns the material categories. Its
+`CompileGlobalShaderMap` selects the registered sets for the active profile
+and supplies the editor job submission callback to RenderCore. A shader class declares its
 metadata with `DURIN_DECLARE_GLOBAL_SHADER`; exactly one translation unit
 defines registration with `DURIN_IMPLEMENT_GLOBAL_SHADER`. Static registration
 finishes while the defining module loads. Duplicate names fail immediately,
@@ -30,8 +32,9 @@ Global sets and feature programs are registered by their owning modules:
 
 | Category | Families | Ownership |
 | --- | --- | --- |
-| Global | EditorGrid, Gizmo, SimpleElement line/sprite, Buffer Visualization overview, SkyBox, PostProcess Copy/FXAA, ContactVisibility compute/fragment, DeferredDirectionalLighting, GTAO raw/filter, VolumetricCloud compute/fragment/temporal/composite, VolumetricCloudShadow compute/fragment | Declared by Renderer and published by Engine |
-| Editor-only global | Texture2D preview, TextureCube projection and display | Declared by DurinEd, published by Engine and shared by the thumbnail and interactive preview |
+| Global | ScatterUpload | RenderCore |
+| Global | EditorGrid, Gizmo, SimpleElement line/sprite, Buffer Visualization overview, SkyBox, PostProcess Copy/FXAA, ContactVisibility compute/fragment, DeferredDirectionalLighting, GTAO raw/filter, VolumetricCloud compute/fragment/temporal/composite, VolumetricCloudShadow compute/fragment | Declared by Renderer and published by RenderCore |
+| Editor-only global | Texture2D preview, TextureCube projection and display | Declared by DurinEd, published by RenderCore and shared by the thumbnail and interactive preview |
 | Material | Post-process material fragments | Engine `FMaterialShaderMap` payloads built from Engine's accepted immutable compiler result |
 | Vertex-factory/mesh | Local and Spline forward, GBuffer, shadow and hit-proxy passes | The same exact typed map API using `FMeshMaterialShader` identity |
 
@@ -104,8 +107,8 @@ and compiler diagnostic.
 
 The Editor target supplies ShaderBuild. Launch loads it for authored work.
 Editor Engine reaches it through RenderCore's module interface and registers
-the shader compiler with the asset compiling manager. Job submission,
-prepared source maps and source reload exist only in Editor. Game resolves
+the shader compiler with the asset compiling manager. Shader compilation
+and source reload exist only in Editor. Game resolves
 registered sets through the cooked library and publishes them through the
 same render-thread map. An Editor process can also select cooked data when
 ShaderBuild is unloaded. The frozen runtime request inventory survives
@@ -118,16 +121,7 @@ start on submission and can complete immediately. Their handles track the
 backend work through completion. Startup and tools may wait explicitly.
 Render-thread demand stays nonblocking. See [shader request lifetime](ShaderCache.md#concurrency-and-lifecycle).
 
-`FShaderMapPreparation` can prepare exact registered programs before a thumbnail
-submission. Engine submits it through `FShaderCompilingManager`, sharing
-in-flight and completed CPU outputs per target, type set, macros, and accepted
-Shader generation. Reload and manual retry retire earlier preparations. Forced
-reload forces replacement compilation. Failed requests remain terminal until
-invalidation. Preparation does not construct typed maps or RHI objects on workers.
-During thumbnail capture, `FPreparedShaderMapScope` restricts lookups to
-existing preparations and forbids synchronous compilation. Thumbnail passes
-read global shaders directly from the published map. Missing prepared output
-returns `Pending` and the thumbnail owner can retry after preparation.
+Thumbnail passes read global shaders from the published map.
 Material passes read the
 [accepted game-thread map for PSO collection and the installed map for drawing](../Materials/MaterialShaderStages.md#atomic-admission).
 

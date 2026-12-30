@@ -67,4 +67,16 @@ namespace Durin
 			Result.push_back(P::MP_Refraction);
 		return Result;
 	}
+
+	auto GetMaterialSurfaceOutputSemantics(EMaterialProperty Output) -> FMaterialValueSemantics
+	{
+		const auto* Definition = FMaterialAttributeDefinitionMap::Find(Output);
+		return Definition ? Definition->Semantics : FMaterialValueSemantics{.Stages = EMaterialEvaluationStage::None};
+	}
+
+	auto GetMaterialSurfaceOutputType(EMaterialProperty Output) -> EMaterialProgramValueType
+	{
+		const auto* Definition = FMaterialAttributeDefinitionMap::Find(Output);
+		return Definition ? Definition->Semantics.Type : static_cast<EMaterialProgramValueType>(0xff);
+	}
 }

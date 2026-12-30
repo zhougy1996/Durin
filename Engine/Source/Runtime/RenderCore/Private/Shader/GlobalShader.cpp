@@ -1,6 +1,6 @@
 #include "Shader/GlobalShader.h"
 #if DURIN_WITH_EDITOR
-#include "Shader/ShaderCompilingManager.h"
+#include "Shader/ShaderDiagnostics.h"
 #include "Shader/ShaderBuildRequest.h"
 #endif
 #include "Shader/ShaderData.h"
@@ -94,12 +94,11 @@ namespace Durin
 			std::shared_ptr<FShaderCompilerResult> Output;
 			FShaderBuildHandle Job;
 
-			auto BeginCompilation() -> FShaderOperationResult
+			auto BeginCompilation(FSubmit Submit) -> FShaderOperationResult
 			{
 				if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
-				auto& Manager = FShaderCompilingManager::Get();
 				Output = std::make_shared<FShaderCompilerResult>();
-				Job = Manager.SubmitMounted(Options.VirtualShaderPath, Options, EShaderBuildPriority::High,
+				Job = Submit(Options,
 					[Dest = Output](FShaderCompilerResult Result) { *Dest = std::move(Result); });
 				return {};
 			}
@@ -108,12 +107,16 @@ namespace Durin
 		std::vector<FSection> Sections;
 	};
 
-	void CompileGlobalShaderMap()
+#if DURIN_WITH_EDITOR
+	void FGlobalShaderMap::Compile(std::span<const FShaderRuntimeRequest> Requests, FSubmit Submit)
+#else
+	void FGlobalShaderMap::Compile(std::span<const FShaderRuntimeRequest> Requests)
+#endif
 	{
 		auto Batch = std::make_shared<FGlobalShaderMap::FCompilation>();
+#if DURIN_WITH_EDITOR
 		const bool bCooked = GetShaderDataDomain() == EShaderDataDomain::Cooked;
-		const auto Profile = bCooked ? EShaderTargetProfile::Game : EShaderTargetProfile::EditorValidation;
-		const auto Requests = GetRegisteredShaderRuntimeRequests(Profile, EShaderRuntimeRequestCategory::GlobalSet);
+#endif
 		if (const auto Duplicate = std::ranges::adjacent_find(Requests, {}, &FShaderRuntimeRequest::Name);
 			Duplicate != Requests.end())
 		{
@@ -128,7 +131,7 @@ namespace Durin
 			if (Result)
 			{
 #if DURIN_WITH_EDITOR
-				if (!bCooked) Result = Section.BeginCompilation();
+				if (!bCooked) Result = Section.BeginCompilation(Submit);
 				else
 #endif
 					Result = LoadCookedShaderRuntimeRequest(Section.Name, Section.Types, *Section.Map);

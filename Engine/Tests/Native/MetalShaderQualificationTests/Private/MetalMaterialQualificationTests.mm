@@ -7,7 +7,7 @@
 #include "ShaderCore.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/Shader.h"
-#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialUniformInputs.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "MetalShaderFormat.h"
 #include "Renderers/ViewUniformBuffer.h"

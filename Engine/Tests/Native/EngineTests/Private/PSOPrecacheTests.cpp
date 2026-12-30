@@ -1,5 +1,6 @@
 #include "../../TestShaderCode.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShared.h"
 #if DURIN_WITH_EDITOR
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Internal/GarbageCollection.h"
@@ -593,9 +594,13 @@ TEST_F(FMaterialPSOPrecacheTests, ClearingOneDepthOverridePreservesSharedPipelin
 	EXPECT_NE(Parent, Override);
 	EXPECT_EQ(Count(), 2u);
 	ASSERT_TRUE(Child->SetPropertyOverrides({}));
-	Params->DrawPolicy = Sibling->ResolveDrawPolicy(*Params->Material);
+	const auto SiblingParams = FMaterialPSOPrecacheParams::FromMaterial(*Sibling, BaseParams.FeatureLevel);
+	ASSERT_TRUE(SiblingParams);
+	Params->DrawPolicy = SiblingParams->DrawPolicy;
 	EXPECT_EQ(Manager.PrecachePSOs(*Params, CompileEvents), Override);
-	Params->DrawPolicy = Child->ResolveDrawPolicy(*Params->Material);
+	const auto ChildParams = FMaterialPSOPrecacheParams::FromMaterial(*Child, BaseParams.FeatureLevel);
+	ASSERT_TRUE(ChildParams);
+	Params->DrawPolicy = ChildParams->DrawPolicy;
 	EXPECT_EQ(Manager.PrecachePSOs(*Params, CompileEvents), Parent);
 	EXPECT_EQ(Count(), 2u);
 	Pipelines.Release();

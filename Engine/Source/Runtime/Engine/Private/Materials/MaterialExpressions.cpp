@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionSnapshot.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialGraphChanges.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -189,6 +190,11 @@ namespace Durin
 		for (auto& Attribute : Attributes)
 			if (Attribute.GetProperty() == Property) return &Attribute.Input;
 		return nullptr;
+	}
+
+	auto DMaterialExpression::GetParameterValue() const -> std::optional<FMaterialParameterMetadata>
+	{
+		return {};
 	}
 
 	auto DMaterialExpression::IsInputConnectionRequired(int32 Index) const -> bool

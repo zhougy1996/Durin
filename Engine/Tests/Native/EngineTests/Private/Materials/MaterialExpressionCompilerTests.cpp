@@ -438,7 +438,7 @@ TEST(FMaterialExpressionCompilerTests, BuildFunctionDefaultsPreserveAliasUVAndSu
 		.Default = {.Kind = EMaterialFunctionDefaultKind::UV0}});
 	FMaterialFunctionPort Attributes{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes,
 		.Name = "Surface", .Default = {.Kind = EMaterialFunctionDefaultKind::MaterialAttributes}};
-	GetMaterialSurfaceOutputDefault(Attributes.Default.Surface, EMaterialProperty::MP_BaseColor) = {.2f, .3f, .4f};
+	Attributes.Default.Surface.Get(EMaterialProperty::MP_BaseColor).Literal = {.2f, .3f, .4f};
 	const auto SurfaceId = Expose(Attributes);
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());

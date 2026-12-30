@@ -1,13 +1,15 @@
 #if DURIN_WITH_EDITOR
-#include "MaterialIRBuilder.h"
+#include "MaterialEvaluation.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
-#include "MaterialTranslatedProgram.h"
+#include "MaterialShaderMapCompileData.h"
+#include "MaterialShaderMapLayout.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialProperties.h"
+#include "Materials/MaterialSceneTextureTypes.h"
 #include "Materials/MaterialRenderTypes.h"
 
 namespace Durin
@@ -607,26 +609,18 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return {};
 	}
 
-	struct FMaterialIRToSlangTranslation
-	{
-		const FMaterialTranslatedProgram& Translation;
-		const FMaterialShaderRecord& Contract;
-		const MIR::FModule& IR;
-		const FLinkedMaterialEvaluation& Evaluation;
-
-		auto Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>;
-	};
-
-	auto FMaterialIRToSlangTranslation::Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>
+	static auto GenerateMaterialShaderJob(const FMaterialShaderMapCompileData& Translation,
+		const FMaterialShaderRecord& Contract, const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
+		-> std::expected<FGeneratedShaderCompileRequest, std::string>
 	{
 		const auto& Variant = Contract.Variant;
-		const auto& Resolved = Translation.Selection->Entries.at(Variant);
+		const auto& Resolved = Translation.Layout->Entries.at(Variant);
 		FGeneratedShaderCompileRequest Request;
 		Request.Target = Translation.Target;
 		Request.AllowedImportVirtualPrefixes = {"/Engine/"};
 
 		Request.MaximumOutputBytes = 8ull * 1024 * 1024;
-		const auto& ManifestOptions = Translation.Selection->ManifestOptions;
+		const auto& ManifestOptions = Translation.Layout->ManifestOptions;
 		for (const auto& Dependency : Translation.Dependencies)
 		{
 			if (!Resolved.UsesSource(Dependency.VirtualPath)) continue;
@@ -658,21 +652,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Request;
 	}
 
-	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
+	auto PrepareMaterialShaderJobs(FMaterialShaderMapCompileData& Translation,
 		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
 	{
 		std::vector<FGeneratedShaderCompileRequest> Jobs;
 		Jobs.reserve(Translation.Stages.size());
-		// Submit shared vertices early so the first fragments can already form mesh passes.
-		if (Translation.Output.bIncludeEditorPasses)
-			std::ranges::stable_partition(Translation.Stages, [&](const auto& Stage) {
-				return Translation.Selection->Entries.at(Stage.Shader.Variant).Descriptor.Frequency == EShaderFrequency::Vertex;
-			});
 		for (auto& Stage : Translation.Stages)
 		{
 			auto& Contract = Stage.Shader;
-			const FMaterialIRToSlangTranslation Translator{Translation, Contract, IR, Evaluation};
-			auto Request = Translator.Generate();
+			auto Request = GenerateMaterialShaderJob(Translation, Contract, IR, Evaluation);
 			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Contract.Variant.ShaderType + ". " + Request.error());
 			// Compare the entire generated request, including the verified dependency closure.
 			const auto Existing = std::ranges::find(Jobs, *Request);

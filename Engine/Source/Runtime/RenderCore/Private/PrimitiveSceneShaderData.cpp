@@ -41,14 +41,11 @@ namespace Durin
 		if (!CustomData.IsValid() || !PackTransform(std::span(Result.Data).first<FPrimitiveSceneShaderData::HeaderOffset>(), Transform, Bounds))
 			return {};
 		Result.Data[FPrimitiveSceneShaderData::HeaderOffset] = PackUint4(InstanceOffset, InstanceCount, 1, 0);
-		Result.SetCustomData(CustomData);
+		std::memcpy(Result.Data.data() + FPrimitiveSceneShaderData::CustomDataOffset,
+			CustomData.Values.data(), sizeof(CustomData.Values));
 		return Result;
 	}
 
-	auto FPrimitiveSceneShaderData::SetCustomData(const FPrimitiveCustomData& CustomData) -> void
-	{
-		std::memcpy(Data.data() + CustomDataOffset, CustomData.Values.data(), sizeof(CustomData.Values));
-	}
 
 	auto FInstanceSceneShaderData::FromPrimitive(const FPrimitiveSceneShaderData& Primitive,
 		uint32 PrimitiveId, uint32 InstancePayloadDataOffset) -> FInstanceSceneShaderData

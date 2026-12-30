@@ -4,11 +4,11 @@
 
 #include "RendererAPI.h"
 
+#include "Math/Operations.h"
 #include "Renderers/MeshRenderPreparationCommon.h"
 #include "Renderers/MeshPassTypes.h"
 #include "RHIResources.h"
 #include "SceneView.h"
-#include "Renderers/GPUSceneRendering.h"
 
 namespace Durin
 {
@@ -69,7 +69,6 @@ namespace Durin
 		{
 			return Entries[static_cast<size_t>(Pass)].get();
 		}
-		FGPUSceneView GPUSceneView;
 		// Draw commands borrow vertex and index buffers until recording completes.
 		std::vector<std::shared_ptr<const FMeshBatchCollector>> DynamicCollectors;
 		std::unique_ptr<RendererPrivate::FDynamicMeshCommandBuildContext, FMeshPassDeleter> DynamicCommands;

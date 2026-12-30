@@ -14,7 +14,7 @@ namespace Durin
 {
 	struct FSceneView;
 	class FRHICommandListBase;
-	class FMaterialRenderBinding;
+	class FMaterialRenderProxy;
 	struct FMeshCollectionContext;
 	class FStaticPrimitiveDrawInterface;
 	class FInstanceSceneDataBuffers;
@@ -41,7 +41,7 @@ namespace Durin
 		virtual void CreateRenderThreadResources(FRHICommandListBase&) {}
 		virtual void DestroyRenderThreadResources() {}
 		auto GetCustomPrimitiveData() const -> const FPrimitiveCustomData& { return CustomPrimitiveData; }
-		virtual auto GetUsedMaterials() const -> std::span<FMaterialRenderBinding* const> { return {}; }
+		virtual auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> { return {}; }
 		virtual auto GetKind() const -> EPrimitiveSceneProxyKind { return EPrimitiveSceneProxyKind::Generic; }
 		virtual auto GetLocalBounds() const -> FBox = 0;
 		virtual auto CanBeOccluded() const -> bool { return false; }

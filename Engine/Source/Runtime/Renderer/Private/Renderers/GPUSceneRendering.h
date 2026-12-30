@@ -4,27 +4,10 @@
 #include "RendererAPI.h"
 #include "GPUScene.h"
 #include "Rendering/MeshBatch.h"
-#include "RDG/RDGParameters.h"
 
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
-	class FGPUSceneDynamicContext;
-	// Owned by the author of a single scene graph, including standalone captures.
-	class FSceneUniformBuffer
-	{
-	public:
-		auto Set(const FGPUScene& Scene) -> void
-		{
-			require(!GPUScene);
-			GPUScene = &Scene;
-		}
-		auto IsFor(const FGPUScene& Scene) const -> bool { return GPUScene == &Scene; }
-		RENDERER_API auto GetBuffer(FRDGBuilder& GraphBuilder) -> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
-	private:
-		const FGPUScene* GPUScene = nullptr;
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> Buffer;
-	};
 
 	struct FGPUScenePrimitiveData
 	{
@@ -55,24 +38,15 @@ namespace Durin
 		}
 	};
 
-	enum class EInstanceSelectionError : uint8 { Empty, Stale, InvalidAddress };
+	enum class EInstanceSelectionError : uint8 { Empty, InvalidAddress };
 	using FResolvedSceneInstance = std::expected<FGPUScenePrimitiveData, EInstanceSelectionError>;
 
-	// Only the submission owns allocations. Passes copy IDs and retain immutable relative runs.
-	struct FGPUSceneView
+	struct FGPUSceneInstanceRange
 	{
-		FGPUSceneDynamicContext* Context = nullptr;
-		uint64 PersistentRevision = 0;
-		uint32 FirstDynamicInstance = INDEX_NONE_U32;
-		uint32 NumDynamicInstances = 0;
-
-		RENDERER_API auto GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const -> FResolvedSceneInstance;
-		RENDERER_API auto MatchesSubmission(const FGPUSceneDynamicContext& Expected) const -> bool;
-		RENDERER_API auto Bind(FGPUSceneDynamicContext& Submission, uint64 Revision, size_t NumDynamic = 0) -> bool;
-		RENDERER_API auto WriteDynamicPrimitive(const FDynamicMeshBatch& Batch) -> FGPUScenePrimitiveData;
+		uint32 Offset = 0, Count = 0;
 	};
-	// A submission-scoped upload owner for dynamic/unpublished mesh facts. Scene
-	// members reuse persistent attributes; ID lists belong to this submission.
+
+	// Primitive IDs restart each submission. Instance spans stay reserved until teardown.
 	class FGPUSceneDynamicContext
 	{
 	public:
@@ -80,19 +54,39 @@ namespace Durin
 		RENDERER_API ~FGPUSceneDynamicContext();
 		FGPUSceneDynamicContext(const FGPUSceneDynamicContext&) = delete;
 		auto operator=(const FGPUSceneDynamicContext&) -> FGPUSceneDynamicContext& = delete;
-		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> bool;
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
-		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 
 	private:
-		friend struct FGPUSceneView;
-		uint64 BoundRevision = 0;
-		uint32 PendingInstances = 0;
+		friend class FGPUScenePrimitiveCollector;
+		friend class FGPUScene;
 		std::shared_ptr<FGPUScene> GPUScene;
-		std::vector<FGPUSceneDynamicAllocation> Allocations;
-		enum class ECollectionState : uint8 { Empty, Collecting, Frozen };
-		ECollectionState CollectionState = ECollectionState::Empty;
-		FGPUSceneUpdateResult PendingUpdate;
+		struct FDynamicPrimitive
+		{
+			uint32 PrimitiveId, InstanceId;
+			FPrimitiveSceneShaderData Primitive;
+			FPrimitiveCustomData Payload;
+		};
+		std::vector<FDynamicPrimitive> DynamicPrimitives;
+		std::vector<FGPUSceneInstanceRange> InstanceRanges;
+		uint32 NumDynamicPrimitives = 0;
+		bool bCommitted = false;
 	};
 
+	// One view builds its pass inputs here. Only resolved addresses reach mesh passes.
+	class FGPUScenePrimitiveCollector
+	{
+	public:
+		RENDERER_API FGPUScenePrimitiveCollector(FGPUSceneDynamicContext& Context, size_t Count);
+		FGPUScenePrimitiveCollector(const FGPUScenePrimitiveCollector&) = delete;
+		auto operator=(const FGPUScenePrimitiveCollector&) -> FGPUScenePrimitiveCollector& = delete;
+		RENDERER_API auto GetPersistentInstance(const FPrimitiveSceneInfo& Info, const FMeshBatch& Mesh) const -> FResolvedSceneInstance;
+		RENDERER_API auto WriteDynamicPrimitive(const FDynamicMeshBatch& Batch) -> FGPUScenePrimitiveData;
+		auto IsComplete() const -> bool { return Written == Instances.Count; }
+
+	private:
+		FGPUSceneDynamicContext& Context;
+		FGPUSceneInstanceRange Instances;
+		uint32 PrimitiveOffset = 0;
+		uint32 Written = 0;
+	};
 }

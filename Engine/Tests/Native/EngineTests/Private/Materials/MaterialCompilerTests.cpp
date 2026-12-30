@@ -176,12 +176,9 @@ TEST(FMaterialShaderStageTests, MeshPassSelectsVariantsAndBindsEachFactory)
 	// Only the coverage pass omits the required factory offset at low quality.
 	constexpr auto Level = ERHIFeatureLevel::SM5;
 	constexpr auto Low = EMaterialQualityLevel::Low;
-	const auto LowMap = Testing::CompileForRendering(*Material, Low);
-	ASSERT_TRUE(LowMap);
-	ASSERT_TRUE(Types.SelectMeshPass(A, Coverage));
-	EXPECT_FALSE(LowMap->TryGetShaders(Types, &A, Shaders));
-	ASSERT_TRUE(Types.SelectMeshPass(A, Forward));
-	EXPECT_TRUE(LowMap->TryGetShaders(Types, &A, Shaders));
+	// One failed stage rejects the whole configuration, including its forward pass.
+	EXPECT_FALSE(Testing::CompileForRendering(*Material, Low));
+	EXPECT_FALSE(Material->GetGameThreadShaderMap(Level, Low));
 	EXPECT_FALSE(Material->GetMaterialResourceDiagnostics(Level, Low).empty());
 	EXPECT_EQ(Material->GetGameThreadShaderMap(Level, EMaterialQualityLevel::High), Map);
 }

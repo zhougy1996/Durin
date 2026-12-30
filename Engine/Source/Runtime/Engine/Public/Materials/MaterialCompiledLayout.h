@@ -4,7 +4,7 @@
 
 #include "EngineAPI.h"
 #include "Misc/StringHelper.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialParameterTypes.h"
 #include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
@@ -33,22 +33,6 @@ namespace Durin
 		auto ToString() const -> std::string { return GetName() ? *GetName() : GetCollectionMemberId().ToString(); }
 		auto operator<=>(const FMaterialFieldKey&) const = default;
 	};
-
-#if DURIN_WITH_EDITOR
-	struct FMaterialCompilerParameterDeclaration
-	{
-		FMaterialFieldKey Id;
-		EMaterialParameterType Type = EMaterialParameterType::Scalar;
-		EMaterialTextureDimension TextureDimension = EMaterialTextureDimension::Texture2D;
-
-		auto MatchesValue(const FMaterialParameterValue& Value) const -> bool
-		{
-			return Type == Value.GetType() && (Type != EMaterialParameterType::Texture || TextureDimension == Value.GetTexture().Dimension);
-		}
-		auto operator==(const FMaterialCompilerParameterDeclaration&) const
-			-> bool = default;
-	};
-#endif
 
 	inline constexpr uint32 MaterialRenderMaxResourceCount = 64;
 	inline constexpr uint32 MaterialRenderMaxUniformPayloadBytes = 16 * 1024;

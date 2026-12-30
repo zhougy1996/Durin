@@ -7,12 +7,20 @@
 #include "Shader/MaterialShaderIdentity.h"
 #include "Shader/Shader.h"
 #include "VertexFactory.h"
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialProperties.h"
 #include "RHIFeatureLevel.h"
 
 namespace Durin
 {
+	// Registry-local stage identity within a material map and target.
+	struct FMaterialShaderVariant
+	{
+		std::string ShaderType;
+		uint32 PermutationId = 0;
+		std::string VertexFactoryType;
+		auto operator<=>(const FMaterialShaderVariant&) const = default;
+	};
+
 	class FMaterialShaderMap;
 	class FShaderMapBase;
 	struct FMaterialCompilationOutput;

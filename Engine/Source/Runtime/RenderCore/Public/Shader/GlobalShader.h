@@ -1,7 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "EngineAPI.h"
+#include "RenderCoreAPI.h"
+#include "Shader/ShaderBuildRequest.h"
 
 #include "Shader/Shader.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -9,15 +10,13 @@
 namespace Durin
 {
 	class FGlobalShaderMap;
-	// Startup joins the required jobs. Render-thread reloads leave the current map available.
-	ENGINE_API void CompileGlobalShaderMap();
 	class FGlobalShaderType;
 
 	// Registers one exact Global Shader set for deterministic target inventory.
 	class FGlobalShaderSetRegistration final
 	{
 	public:
-		ENGINE_API FGlobalShaderSetRegistration(
+		RENDERCORE_API FGlobalShaderSetRegistration(
 			std::string_view Owner,
 			std::string_view Name,
 			EShaderRequestEligibility Eligibility,
@@ -41,7 +40,7 @@ namespace Durin
 	class FGlobalShaderType final : public FShaderType
 	{
 	public:
-		ENGINE_API FGlobalShaderType(
+		RENDERCORE_API FGlobalShaderType(
 			std::string_view InName,
 			std::string_view InVirtualShaderPath,
 			EShaderFrequency InFrequency,
@@ -50,7 +49,7 @@ namespace Durin
 			FShaderTypeCallbacks InTypeCallbacks,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr);
 
-		ENGINE_API static auto GetTypeList()
+		RENDERCORE_API static auto GetTypeList()
 			-> const std::vector<const FGlobalShaderType*>&;
 	};
 
@@ -147,7 +146,7 @@ namespace Durin
 		template<typename ShaderType>
 		auto GetShader() const -> TShaderMapRef<ShaderType> { return TShaderMapRef<ShaderType>(*this); }
 		// Render thread. Retain the published section when caching a pipeline derived from it.
-		ENGINE_API auto FindSection(const FGlobalShaderType& Type) const -> std::shared_ptr<FShaderMapBase>;
+		RENDERCORE_API auto FindSection(const FGlobalShaderType& Type) const -> std::shared_ptr<FShaderMapBase>;
 		auto HasShader(const FGlobalShaderType& Type) const -> bool { return PublishedShaders.contains(&Type); }
 		// Any thread. A replacement in progress has no stable revision.
 		auto GetPublicationRevision() const -> std::optional<uint64>
@@ -156,11 +155,16 @@ namespace Durin
 			if (Revision & 1) return std::nullopt;
 			return Revision;
 		}
-		ENGINE_API auto ProcessCompilationResults_RenderThread() -> bool;
-		ENGINE_API auto Shutdown_RenderThread() -> void;
+		RENDERCORE_API auto ProcessCompilationResults_RenderThread() -> bool;
+		RENDERCORE_API auto Shutdown_RenderThread() -> void;
 
+#if DURIN_WITH_EDITOR
+		using FSubmit = FShaderBuildHandle (*)(const FShaderCompileOptions&, FShaderBuildCompletion);
+		RENDERCORE_API static void Compile(std::span<const FShaderRuntimeRequest> Requests, FSubmit Submit);
+#else
+		RENDERCORE_API static void Compile(std::span<const FShaderRuntimeRequest> Requests);
+#endif
 	private:
-		friend ENGINE_API void CompileGlobalShaderMap();
 		template<typename ShaderType> friend class TShaderMapRef;
 		struct FCompilation;
 		std::atomic<uint64> PublicationRevision{0};
@@ -172,6 +176,6 @@ namespace Durin
 	TShaderMapRef<ShaderType>::TShaderMapRef(const FGlobalShaderMap& Map)
 		: TShaderMapRef(Map.FindSection(ShaderType::StaticType())) {}
 
-	ENGINE_API auto GetGlobalShaderMap() -> FGlobalShaderMap&;
+	RENDERCORE_API auto GetGlobalShaderMap() -> FGlobalShaderMap&;
 
 } // namespace Durin

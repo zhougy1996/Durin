@@ -6,7 +6,10 @@
 #include "MaterialShaderMapRegistry.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
-#include "MaterialTranslatedProgram.h"
+#include "MaterialIRBuilder.h"
+#include "MaterialShaderMapInputs.h"
+#include "MaterialShaderMapLayout.h"
+#include "MaterialShaderMapCompileData.h"
 
 #include "DerivedDataRequestOwner.h"
 #include "Shader/IShaderBuildModule.h"
@@ -106,7 +109,7 @@ namespace Durin
 				std::lock_guard Lock(Mutex);
 				Request.Finished = true;
 				if (Request.Registered) Owner.End(&Request);
-				try { Compilation->Accept(Index, std::move(Output), Active > 1 || Next < Inputs.size()); }
+				try { Compilation->Accept(Index, std::move(Output)); }
 				catch (...)
 				{
 					Compilation->Diagnostics.push_back({.Message = "Material shader binding failed."});
@@ -153,7 +156,7 @@ namespace Durin
 	{
 		try
 		{
-			auto Graph = BuildMaterialGraph(Source, Inputs.Environment, &Inputs.Layout->GraphRoots);
+			auto Graph = BuildMaterialGraph(Source, Inputs);
 			if (!Graph.Diagnostics.empty())
 			{
 				Diagnostics = std::move(Graph.Diagnostics);
@@ -164,7 +167,10 @@ namespace Durin
 				try
 				{
 					if (Self->Canceled) return Self->Complete();
-					Self->Compile(Graph, Inputs);
+					auto Jobs = TranslateMaterial(Self->Translation, Graph, std::move(Inputs));
+					if (Self->Canceled) return Self->Complete();
+					if (!Jobs) return Self->Fail(std::move(Jobs.error()));
+					Self->Submit(std::move(*Jobs));
 				}
 				catch (...) { Self->Fail("Material translation failed."); }
 			});
@@ -172,27 +178,16 @@ namespace Durin
 		catch (...) { Fail("Material graph preparation failed."); }
 	}
 
-	auto FMaterialShaderMapCompilation::Compile(const MIR::FBuildResult& Input, FMaterialShaderMapInputs& Inputs) -> void
+	auto FMaterialShaderMapCompilation::Submit(std::vector<FGeneratedShaderCompileRequest> Pending) -> void
 	{
-		auto& Environment = Inputs.Environment;
-		auto Prepared = PrepareMaterialProgram(Input, Environment, *Inputs.Layout);
-		if (!Prepared) return Fail(std::move(Prepared.error()));
-
-		Translation.Selection = std::move(Inputs.Layout);
-		Translation.Dependencies = std::move(Environment.Dependencies);
-		Translation.Target = Environment.Target;
-		auto Built = BuildMaterialCompilationOutput(Translation, *Prepared, Environment);
-		if (!Built) return Fail(std::move(Built.error()));
-		if (Canceled) return Complete();
-		auto Pending = PrepareMaterialShaderJobs(Translation, Input.IR, Prepared->Evaluation);
-		if (!Pending || Pending->empty()) return Fail(Pending ? "Empty material shader job set." : Pending.error());
+		if (Pending.empty()) return Fail("Empty material shader job set.");
 		auto* Backend = IShaderBuildModule::Get();
 		if (!Backend) return Fail("ShaderBuild module is unavailable.");
 
 		auto Jobs = std::make_shared<FShaderCompilingManager::FMaterialShaderJobs>();
 		Jobs->Compilation = shared_from_this();
 		Jobs->Backend = Backend;
-		Jobs->Inputs = std::move(*Pending);
+		Jobs->Inputs = std::move(Pending);
 		Code.resize(Jobs->Inputs.size());
 		Jobs->Dispatch();
 	}
@@ -203,8 +198,8 @@ namespace Durin
 		Complete();
 	}
 
-	// Job callbacks are serialized by the dispatcher. Only published slots can be read by the game thread.
-	auto FMaterialShaderMapCompilation::Accept(size_t Index, FShaderCompilerResult Output, bool MoreJobs) -> void
+	// Job callbacks are serialized by the dispatcher. The game thread takes the code after completion.
+	auto FMaterialShaderMapCompilation::Accept(size_t Index, FShaderCompilerResult Output) -> void
 	{
 		if (Output.Status == EShaderBuildStatus::Canceled) Canceled = true;
 		if (Canceled) return;
@@ -222,61 +217,34 @@ namespace Durin
 			Diagnostics.push_back({.Message = std::move(Bound.error())});
 			return;
 		}
-		std::lock_guard Lock(FMaterialShaderMapRegistry::Mutex);
 		Code[Index] = Product.GetShaderCode();
-		if (MoreJobs && Translation.Output.bIncludeEditorPasses) QueueUpdate();
-	}
-
-	auto FMaterialShaderMapCompilation::QueueUpdate() -> void
-	{
-		if (Queued || Consumers.empty()) return;
-		Queued = true;
-		FShaderCompilingManager::Get().ShaderMapsToUpdate.push_back(CompilingId);
 	}
 
 	auto FMaterialShaderMapCompilation::Complete() -> void
 	{
 		std::lock_guard Lock(FMaterialShaderMapRegistry::Mutex);
-		Finished = true;
-		QueueUpdate();
+		if (!Consumers.empty()) FShaderCompilingManager::Get().CompletedShaderMaps.push_back(CompilingId);
 	}
 
-	auto FMaterialShaderMapCompilation::Assemble(std::span<const FShaderCode> Available, bool Final)
-		-> std::shared_ptr<const FMaterialShaderMap>
+	auto FMaterialShaderMapCompilation::Assemble() -> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (Canceled || Available.empty()) return {};
-		std::vector<FShaderCode> Stages;
-		std::vector<uint32> Indices(Available.size(), INDEX_NONE_U32);
-		for (size_t I = 0; I < Available.size(); ++I)
-		{
-			if (!Available[I]) continue;
-			Indices[I] = static_cast<uint32>(Stages.size());
-			Stages.push_back(Available[I]);
-		}
+		if (Canceled || Code.empty() || std::ranges::any_of(Code, [](const auto& Stage) { return !Stage; }))
+			return {};
+		if (Translation.Stages.size() != Translation.Layout->Entries.size()) return {};
 
 		std::vector<FMaterialShaderRecord> Shaders;
 		Shaders.reserve(Translation.Stages.size());
-		for (auto& Stage : Translation.Stages)
-		{
-			const auto Index = Indices[Stage.Shader.ResourceIndex];
-			if (Index == INDEX_NONE_U32) continue;
-			auto& Shader = Shaders.emplace_back(Final ? std::move(Stage.Shader) : Stage.Shader);
-			Shader.ResourceIndex = Index;
-		}
-		// Each record comes from a distinct selected variant, even when jobs share code.
-		const bool CompleteSet = Shaders.size() == Translation.Selection->Entries.size();
-		if (Shaders.empty() || (!Translation.Output.bIncludeEditorPasses && !CompleteSet)) return {};
+		for (auto& Stage : Translation.Stages) Shaders.push_back(std::move(Stage.Shader));
 
 		auto Map = std::shared_ptr<FMaterialShaderMap>(new FMaterialShaderMap);
 		Map->ShaderMapId = ShaderMapId;
-		Map->bIsComplete = CompleteSet;
 		Map->UniformProgram = Translation.UniformProgram;
-		Map->CompilationOutput = Final ? std::move(Translation.Output) : Translation.Output;
-		Map->Dependencies = Final ? std::move(Translation.Dependencies) : Translation.Dependencies;
+		Map->CompilationOutput = std::move(Translation.Output);
+		Map->Dependencies = std::move(Translation.Dependencies);
 		Map->Target = Translation.Target;
-		if (auto Built = Map->Finalize(std::move(Shaders), std::move(Stages), nullptr); !Built)
+		if (auto Built = Map->Finalize(std::move(Shaders), std::move(Code), nullptr); !Built)
 		{
-			if (Final) Diagnostics.push_back({.Message = std::move(Built.error())});
+			Diagnostics.push_back({.Message = std::move(Built.error())});
 			return {};
 		}
 		return Map;

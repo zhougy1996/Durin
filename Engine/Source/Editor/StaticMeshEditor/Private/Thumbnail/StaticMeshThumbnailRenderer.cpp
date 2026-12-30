@@ -69,15 +69,12 @@ namespace Durin::StaticMeshEditor
 		if (!StaticMesh) return std::unexpected("The renderer cannot visualize this asset.");
 		auto Ready = PollStaticMeshReadiness(StaticMesh);
 		if (!Ready || !*Ready) return Ready;
-		std::vector<std::pair<TWeakObjectPtr<DMaterialInterface>, FThumbnailMaterialSnapshot>> PreparedMaterials;
 		for (const auto& Slot : StaticMesh->GetMaterialSlots())
 		{
 			auto* Material = Slot.DefaultMaterial.Get();
 			if (!Material) continue;
-			auto Snapshot = QueryMaterialThumbnailReadiness(*Material);
-			if (!Snapshot) return std::unexpected(Snapshot.error());
-			if (!*Snapshot) return false;
-			PreparedMaterials.emplace_back(Material, std::move(**Snapshot));
+			auto MaterialReady = QueryMaterialThumbnailReadiness(*Material);
+			if (!MaterialReady || !*MaterialReady) return MaterialReady;
 		}
 		const auto PreparedResourceRevision = StaticMesh->GetRenderResourceStatus().Revision;
 		auto& Scene = GetPreviewScene();
@@ -93,17 +90,11 @@ namespace Durin::StaticMeshEditor
 		auto Prepared = Scene.PreparePrimitive(*Component, Context);
 		Component->SetStaticMesh(nullptr);
 		if (!Prepared || !*Prepared) return Prepared;
-		Context.SetValidation([Mesh = TWeakObjectPtr<DStaticMesh>(StaticMesh), PreparedResourceRevision, Materials = std::move(PreparedMaterials)] {
+		Context.SetValidation([Mesh = TWeakObjectPtr<DStaticMesh>(StaticMesh), PreparedResourceRevision] {
 			const auto* Current = Mesh.Get();
 			if (!Current) return false;
 			const auto Status = Current->GetRenderResourceStatus();
-			return Status.Readiness == EStaticMeshRenderResourceReadiness::Ready && Status.Revision == PreparedResourceRevision
-				&& std::ranges::all_of(Materials, [](const auto& Item) {
-					const auto& [Owner, Prepared] = Item;
-					if (!Owner.IsValid()) return false;
-					const auto Current = QueryMaterialThumbnailReadiness(*Owner.Get());
-					return Current && *Current == Prepared;
-				});
+			return Status.Readiness == EStaticMeshRenderResourceReadiness::Ready && Status.Revision == PreparedResourceRevision;
 		});
 		return true;
 	}

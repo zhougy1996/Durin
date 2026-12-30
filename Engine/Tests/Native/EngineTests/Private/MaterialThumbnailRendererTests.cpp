@@ -184,9 +184,9 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 
 	const auto CheckPreview = [](Durin::FStaticMeshSceneProxy* Preview) {
 		Durin::EnqueueRenderCommand("CheckThumbnailMaterial", [Preview](Durin::FRHICommandListImmediate&) {
-			const auto& Slot = Preview->GetMaterialRenderBinding(0);
+			const auto& Slot = Preview->GetMaterialRenderProxy(0);
 			ASSERT_TRUE(Slot);
-			EXPECT_TRUE(Slot->EvaluateUniformExpressions_RenderThread());
+			EXPECT_TRUE(Slot->EvaluateUniformExpressions_RenderThread(Preview->GetFeatureLevel()));
 		});
 		Durin::FlushRenderingCommands();
 	};

@@ -57,7 +57,7 @@ The scene graph records reconstruction in `Scene.VolumetricCloudTemporal`, betwe
 
 | Temporal outcome | Texture read by composite | History after graph execution |
 | --- | --- | --- |
-| Reconstruction draw recorded | The candidate reconstructed this frame, including on the first frame without reprojectable history | Composite reads the declared graph texture. View finalization commits the retained candidate after graph execution and GPUScene registration. |
+| Reconstruction draw recorded | The candidate reconstructed this frame, including on the first frame without reprojectable history | Composite reads the declared graph texture. View finalization commits the retained candidate after successful family graph execution. |
 | Reconstruction unavailable or skipped with valid spatial output | Current-frame spatial cloud | The previously committed texture and sequence are retained. Full resolution clears history only after a retained spatial dispatch or draw records. A culled spatial pass leaves history untouched. |
 | Reconstruction preparation fails, including a missing uniform | Current-frame spatial cloud | Setup omits the reconstruction pass. The committed texture and sequence are retained. |
 

@@ -7,8 +7,10 @@
 #include "Hash/XxHash.h"
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialPreshader.h"
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialFwd.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialProperties.h"
+#include "Materials/MaterialSceneTextureTypes.h"
 #include "RHIFeatureLevel.h"
 #include "ShaderCore.h"
 #include "Shader/Shader.h"
@@ -17,13 +19,16 @@
 
 namespace Durin
 {
-	class DMaterialInterface;
+	// Bump when the material pass or shader output contract changes.
+	inline constexpr uint32 MaterialPassContractVersion = 43;
+
+	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
+
 	class FMaterialRenderRepresentation;
 	struct FMaterialUniformInputs;
 	struct FMaterialShaders;
 	struct FMaterialShaderTypes;
 	class FVertexFactoryType;
-	struct FMaterial;
 	struct FMaterialPSOPrecacheParams;
 	struct FPSOPrecacheData;
 #if DURIN_WITH_EDITOR
@@ -119,7 +124,6 @@ namespace Durin
 	{
 		FMaterialCompilationOutput CompilationOutput;
 		FMaterialShaderMapId ShaderMapId;
-		bool bIsComplete = false;
 		FUniformProgram UniformProgram;
 #if DURIN_WITH_EDITOR
 		std::vector<FMaterialShaderRecord> CookShaders;
@@ -134,15 +138,12 @@ namespace Durin
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
 		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
 		using FShaderMapBase::GetResource;
-		// Coverage of the selected variants, independent of outstanding compilation work.
-		auto IsComplete() const -> bool { return bIsComplete; }
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
 		ENGINE_API auto TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
 			FMaterialShaders& Out) const -> bool;
 		auto GetUniformProgram() const -> const FUniformProgram& { return UniformProgram; }
 		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return *UniformProgram; }
-		ENGINE_API auto HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool;
 		auto MaterialModifiesMeshPosition() const -> bool { return CompilationOutput.bModifiesMeshPosition; }
 		ENGINE_API auto IsCompleteDefaultSurface() const -> bool;
 		ENGINE_API auto CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params) const -> std::vector<FPSOPrecacheData>;

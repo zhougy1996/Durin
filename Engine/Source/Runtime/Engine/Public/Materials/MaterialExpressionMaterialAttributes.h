@@ -6,7 +6,6 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialExpressionNumeric.h"
 
 #include "MaterialExpressionMaterialAttributes.gen.h"

@@ -2,8 +2,8 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialTypes.h"
-#include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialParameters.h"
 
 namespace Durin::Private
 {

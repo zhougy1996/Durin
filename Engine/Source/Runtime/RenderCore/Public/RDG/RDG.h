@@ -342,15 +342,6 @@ namespace Durin
 
 	public:
 		RENDERCORE_API auto GetBlackboard() -> FRDGBlackboard&;
-		// Authoring transactions expire with the builder, even when execution storage survives it.
-		auto GetBuilderLifetime() -> std::weak_ptr<void>
-		{
-			if (!BuilderLifetime) BuilderLifetime = std::make_shared<uint8>();
-			return BuilderLifetime;
-		}
-
-	private:
-		std::shared_ptr<void> BuilderLifetime;
 	};
 } // namespace Durin
 

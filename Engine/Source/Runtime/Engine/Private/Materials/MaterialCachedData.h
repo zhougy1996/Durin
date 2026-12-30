@@ -1,12 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialParameters.h"
 #if DURIN_WITH_EDITOR
 #include "DObject/ObjectKey.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Hash/XxHash.h"
-#include "Materials/MaterialProgramTypes.h"
 #endif
 
 namespace Durin

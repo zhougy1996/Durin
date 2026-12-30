@@ -1,6 +1,7 @@
 #include "PSOPrecacheMaterial.h"
 #include "PSOPrecacheSubmission.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShared.h"
 #include "Materials/MaterialShaderMap.h"
 #include "PSOPrecache.h"
 #include "PipelineStateCache.h"
@@ -142,15 +143,6 @@ namespace Durin
 		std::lock_guard Lock(State->Mutex);
 		const auto& IDs = Material.PrecachedPSORequestIDs;
 		while (!IDs.empty()) State->Retire(IDs.back());
-	}
-
-	FMaterial::~FMaterial()
-	{
-		check(PrecachedPSORequestIDs.empty());
-	}
-	auto FMaterial::ReleasePSOPrecacheData() -> void
-	{
-		FMaterialPSORequestManager::Get().ReleaseMaterial(*this);
 	}
 
 	auto FMaterialPSORequestManager::BoostPriority(std::span<const FMaterialPSOPrecacheRequestID> IDs,

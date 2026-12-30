@@ -1,19 +1,17 @@
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialShaderMapRegistry.h"
+#include "Materials/MaterialShared.h"
 #include "DerivedDataRequestOwner.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialShaderReload.h"
-#include "Materials/MaterialTranslatedProgram.h"
+#include "Materials/MaterialShaderMapLayout.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialUpdateContext.h"
-#include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialEditCompileQueue.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "CoreGlobals.h"
@@ -25,6 +23,11 @@ namespace Durin
 	{
 		std::atomic<EMaterialShaderReloadScope> GPendingShaderReloadScope = EMaterialShaderReloadScope::None;
 		auto CheckMaterialCompileGameThread() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); }
+	}
+
+	auto IsMaterialCompilationAcceptingRequests() -> bool
+	{
+		return FShaderCompilingManager::Get().IsAcceptingMaterialRequests();
 	}
 
 	auto NotifyMaterialShaderReload(EMaterialShaderReloadScope Scope) -> void
@@ -92,27 +95,21 @@ namespace Durin
 			MaterialReload::TakeAffected();
 		else if (Scope == EMaterialShaderReloadScope::Changed)
 		{
-			FMaterialUpdateContext Updates;
-			FObjectCacheContext Cache(Updates);
 			for (auto& Weak : MaterialReload::TakeAffected())
 				if (auto Resource = Weak.lock())
 					if (auto* Material = Resource->GetMaterialInterface(); IsValid(Material))
-						Material->ReloadResourceShaders(Resource, Scope, Cache);
+						Material->ReloadResourceShaders(Resource, Scope);
 		}
 		else if (Scope == EMaterialShaderReloadScope::All)
 		{
-			FMaterialUpdateContext Updates;
-			FObjectCacheContext Cache(Updates);
 			ClearMaterialShaderMapLayouts();
 			MaterialReload::TakeAffected();
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
 				if (!IsValid(Material) || Material->ResolveShaderResourceOwner() != Material) continue;
 				Material->GetDefaultCompilationResource(true);
-				for (const auto& Key : Material->GetActiveRenderConfigurations())
-					Material->GetCompilationResource(Key, true);
 				const auto Resources = Material->MaterialResources;
-				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Cache);
+				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope);
 			}
 		}
 
@@ -151,7 +148,6 @@ namespace Durin
 		});
 		FinishAllCompilation();
 		FMaterialShaderMapRegistry::Clear();
-		ClearShaderMapPreparations();
 	}
 	auto FShaderCompilingManager::IsAcceptingMaterialRequests() const -> bool
 	{

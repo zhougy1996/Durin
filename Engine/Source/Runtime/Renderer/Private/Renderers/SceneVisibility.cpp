@@ -2,6 +2,7 @@
 #include "RenderingThread.h"
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/SceneOcclusion.h"
 #include "Renderers/ViewInfo.h"
@@ -228,20 +229,17 @@ namespace Durin
 		LOD = FPreparedMeshLODSelection{Requested, ResolveAvailableStaticMeshLOD(Requested, LODs)};
 	}
 
-	// The scene and view storage stay fixed through Finish. Only the reduction
-	// reads other ranges' counts. No worker calls back into the render thread.
-	// Relevance workers write disjoint pass lists. Only the render owner touches pass storage.
+	// Each range borrows scene inputs until pass construction resolves instance addresses.
+	// The pass continues to borrow the cached command through recording.
 	struct FDrawCommandRelevancePacket
 	{
 		struct FDraw
 		{
 			RendererPrivate::FVisibleMeshDrawCommand Visible;
-			FGPUScenePrimitiveHandle Owner;
-			uint32 MeshIndex;
+			const FPrimitiveSceneInfo* Primitive;
+			const FStaticMeshBatch* Mesh;
 		};
 		std::array<std::vector<FDraw>, RendererPrivate::MeshPassSlotCount> Commands;
-		std::weak_ptr<FGPUScene> GPUScene;
-		uint64 Serial = 0;
 		FSceneViewGeometryStatistics StaticMesh;
 		FSceneViewGeometryStatistics SplineMesh;
 		bool bHasCommands = false;
@@ -249,33 +247,14 @@ namespace Durin
 		uint64 LitMeshPassMask = 0;
 	};
 
-	auto FSceneVisibilityResult::AppendStaticCommands(FScene& Scene, FGPUSceneDynamicContext& Submission, FMeshDrawCommandPassSet& View,
+	auto FSceneVisibilityResult::AppendStaticCommands(const FGPUScenePrimitiveCollector& Collector, FMeshDrawCommandPassSet& View,
 		std::optional<std::array<float, 3>> Bias) -> bool
 	{
 		using namespace RendererPrivate;
-		if (&Submission.GetGPUScene() != Scene.GPUScene.get()
-			|| (PersistentRevision && PersistentRevision != Scene.GPUScene->GetPersistentRevision())) return false;
-		if (!CommandPackets.empty()) Scene.WaitForCacheMeshDrawCommandsTask();
-		for (const auto& [Info, Item, Owner] : BuildRequests)
-		{
-			if (!Info || Owner.Resolve() != Info || Info->GetScene() != &Scene) return false;
-			if (!Item->UncachedMeshes.empty() && (!Info->GetStaticMeshes()
-				|| Item->PublicationRevision != Info->GetStaticMeshCommandRevision())) return false;
-		}
 		std::array<size_t, MeshPassSlotCount> Counts{};
 		for (const auto& Range : CommandPackets)
-		{
-			if (Range->bHasCommands && (Range->GPUScene.lock() != Scene.GPUScene
-				|| Range->Serial != Scene.GetCachedMeshDrawCommandRemovalSerial())) return false;
 			for (size_t Slot = 0; Slot < Counts.size(); ++Slot)
-			{
-				for (const auto& Draw : Range->Commands[Slot])
-					if (!Scene.GPUScene->ResolvePrimitive(Draw.Owner)) return false;
 				Counts[Slot] += Range->Commands[Slot].size();
-			}
-		}
-		if (!View.GPUSceneView.Bind(Submission, PersistentRevision, NumDynamicPrimitives)) return false;
-		NumDynamicPrimitives = 0;
 		for (size_t Slot = 0; Slot < Counts.size(); ++Slot)
 		{
 			if (!Counts[Slot]) continue;
@@ -297,9 +276,7 @@ namespace Durin
 				auto& Pass = View.Get(Type);
 				for (auto& Draw : Selected)
 				{
-					const auto& Info = *Scene.GPUScene->ResolvePrimitive(Draw.Owner);
-					const auto& Mesh = Info.GetStaticMeshes()->Meshes.at(Draw.MeshIndex);
-					auto Data = View.GPUSceneView.GetPersistentInstance(Info, Mesh);
+					auto Data = Collector.GetPersistentInstance(*Draw.Primitive, *Draw.Mesh);
 					if (!Data) return false;
 					Draw.Visible.SceneData = std::move(*Data);
 					Pass.AddCachedMeshDrawCommand(std::move(Draw.Visible), Bias);
@@ -380,10 +357,7 @@ namespace Durin
 				const auto Destinations = SelectMeshPassMaskForView(Mode, Deferred, Facts.bSky, Facts.BasePass, Facts.bWater);
 				const auto Cached = !Expand && !RasterOverride && Facts.CanCache(Mesh) ? Destinations & CachedPasses : 0;
 				if (const auto Build = Destinations & ~Cached)
-				{
-					Output.PublicationRevision = Info.GetStaticMeshCommandRevision();
 					Output.UncachedMeshes.push_back({Index, Build, Expand});
-				}
 				if (!Cached) continue;
 
 				// Publication owns pending slots. Never rebuild a missing cached variant in the view.
@@ -405,16 +379,10 @@ namespace Durin
 						if (Mode == ERenderPreparationMode::Full) Packet.bMissingCachedCommands = true;
 						continue;
 					}
-					if (!Packet.bHasCommands)
-					{
-						Packet.bHasCommands = true;
-						Packet.GPUScene = Scene.GPUScene;
-						Packet.Serial = Scene.GetCachedMeshDrawCommandRemovalSerial();
-					}
 					Packet.Commands[static_cast<size_t>(Type)].push_back({
 						{.Command = Selected.Command, .StateBucketId = Selected.Source.StateBucketId,
 							.BasePass = Facts.BasePass, .bSpline = Spline, .SortDepth = Depth,
-							.PrimitiveId = Info.GetId().Value, .SectionId = Facts.SectionId}, Info.GPUSceneHandle, Index});
+							.PrimitiveId = Info.GetId().Value, .SectionId = Facts.SectionId}, &Info, &Mesh});
 					SelectedAny = true;
 				}
 				if (!SelectedAny) continue;
@@ -425,6 +393,7 @@ namespace Durin
 				Geometry.Triangles += uint64(Facts.Triangles) * Count;
 			}
 		}
+		Packet.bHasCommands |= bSelectedPrimitive;
 		if (Mode == ERenderPreparationMode::Full && bSelectedPrimitive && !Output.NeedsMeshBuild())
 			++Geometry.Primitives;
 	}
@@ -502,7 +471,7 @@ namespace Durin
 			auto& Item = Result->PrimitiveViewRelevanceMap[Primitive];
 			const auto* Info = Infos[Primitive];
 			if (SelectMeshWork(Range.Packet, *Info, *View, Item, Mode))
-				Range.BuildRequests.push_back({Info, &Item, Info->GetSceneInfoRef()});
+				Range.BuildRequests.push_back({Info, &Item});
 		}
 
 		void ComputeRangeRelevance(size_t Index)
@@ -637,7 +606,6 @@ namespace Durin
 		void InitView(const FScene& Scene, const FMainViewCullingPolicy& Culling,
 			FSceneVisibilityResult& Output)
 		{
-			Output.PersistentRevision = Scene.GPUScene->GetPersistentRevision();
 			Inputs = Scene.GetPrimitiveBounds();
 			Flags = Scene.GetPrimitiveFlagsCompact();
 			Infos = Scene.GetPrimitiveSceneInfos();
@@ -886,34 +854,22 @@ namespace Durin
 		FPrimitiveViewWork Item;
 		Item.Flags = Info.GetProxy().GetViewRelevance(View);
 		if (!Item.Flags.bShadowRelevance) return;
-		if (!bHasCasters && Info.GetScene())
-		{
-			GPUScene = Info.GetScene()->GPUScene;
-			PersistentRevision = Info.GetScene()->GPUScene->GetPersistentRevision();
-		}
-		bHasCasters = true;
 		Item.ViewFact.Projected = Projected;
 		PrepareMeshWork(Info, View, Item, EMeshCollectionPurpose::Shadow, bAllowInstanceRanges, NumDynamicPrimitives);
 		if (SelectMeshWork(Commands, Info, View, Item, ERenderPreparationMode::ShadowDepth))
 			Builds.emplace_back(&Info, std::move(Item));
 	}
 
-	bool FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection)
+	void FShadowCasterPacket::AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection)
 	{
 		check(IsInRenderingThread());
-		if (!bHasCasters) return true;
-		const auto Scene = GPUScene.lock();
-		if (!Scene || Scene->GetPersistentRevision() != PersistentRevision
-			|| (Selection.PersistentRevision && Selection.PersistentRevision != PersistentRevision)) return false;
-		Selection.PersistentRevision = PersistentRevision;
 		Selection.NumDynamicPrimitives += NumDynamicPrimitives;
-		if (Commands) Selection.CommandPackets.push_back(std::move(Commands));
+		if (Commands && Commands->bHasCommands) Selection.CommandPackets.push_back(std::move(Commands));
 		for (auto& [Info, Item] : Builds)
 		{
 			Selection.NumDynamicPrimitives += FinishMeshCollection(*Info, View, Item, EMeshCollectionPurpose::Shadow);
-			Selection.BuildRequests.push_back({Info, &Item, Info->GetSceneInfoRef()});
+			Selection.BuildRequests.push_back({Info, &Item});
 		}
-		return true;
 	}
 
 }

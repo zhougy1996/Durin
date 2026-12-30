@@ -796,7 +796,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(SampleComponent->SetMaterial(SampleInstance));
 	SampleWorld->SendAllEndOfFrameUpdates();
 	ASSERT_EQ(FeatureLevel, Scene.GetFeatureLevel());
-	auto MaterialProxy = SampleInstance->GetRenderBinding(Scene.GetFeatureLevel());
+	auto MaterialProxy = SampleInstance->GetRenderProxy();
 	ASSERT_TRUE(MaterialProxy);
 	Durin::EnqueueRenderCommand("EndCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
@@ -842,7 +842,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 				return;
 			}
 
-			EXPECT_NE(MaterialProxy->GetMaterialNoFallback(MaterialProxy->GetFeatureLevel()), nullptr);
+			EXPECT_NE(MaterialProxy->GetMaterialNoFallback(Scene.GetFeatureLevel()), nullptr);
 			Durin::FRHITextureCreateDesc ColorDesc =
 				Durin::FRHITextureCreateDesc::Create2D(
 					"CookedTextureSampleColor", 17, 17, Durin::EPixelFormat::SRGBA8_UNORM)

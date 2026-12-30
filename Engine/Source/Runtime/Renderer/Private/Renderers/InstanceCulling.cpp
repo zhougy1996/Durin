@@ -177,9 +177,8 @@ namespace Durin
 		return true;
 	}
 
-	FInstanceCullingManager::FInstanceCullingManager(FRDGBuilder& InGraph, FSceneUniformBuffer& InSceneUniforms, FInstanceCullingResources& InResources)
-		: SceneUniforms(InSceneUniforms)
-		, Graph(InGraph)
+	FInstanceCullingManager::FInstanceCullingManager(FRDGBuilder& InGraph, FInstanceCullingResources& InResources)
+		: Graph(InGraph)
 		, Resources(InResources)
 	{
 		if (const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr)
@@ -203,21 +202,20 @@ namespace Durin
 	}
 
 	FInstanceCullingContext::FInstanceCullingContext(RendererPrivate::EMeshPipelinePass InPass,
-		FInstanceCullingManager& Manager, const FSceneView& View, const FSceneViewRenderOptions& Options,
+		FInstanceCullingManager& Manager, const FGPUSceneResourceParameters& Parameters, const FSceneView& View, const FSceneViewRenderOptions& Options,
 		const FViewFrustum* Frustum)
 		: Pass(InPass)
 	{
 		if (!Options.bEnableIndirectDraws || !Manager.PrepareResources()) return;
 
-		Scene = Manager.SceneUniforms.GetBuffer(Manager.Graph).operator->();
-		if (!Scene || !Scene->GPUSceneInstanceSceneData) return;
+		Scene = &Parameters;
 		InstanceCullingManager = &Manager;
 		CullingView = MakeInstanceCullingView(Manager.Graph, View.ViewLocation, Frustum);
 		bCullInstances = Pass == RendererPrivate::EMeshPipelinePass::GBuffer && Options.bEnableGPUCulling;
 	}
 
 	void FInstanceCullingContext::SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& Visible,
-		FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount)
+		bool bMerge, uint32 InstanceCount)
 	{
 		using namespace RendererPrivate;
 		using Info = FMeshDrawCommandInfo;
@@ -225,7 +223,7 @@ namespace Durin
 		if (Instances)
 			InstanceCount = std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
 				static_cast<uint32>(Instances->GetRange().Size / sizeof(FInstanceSceneShaderData)));
-		const bool Generate = InstanceCullingManager && CullingView && InstanceCullingManager->SceneUniforms.IsFor(Submission.GetGPUScene());
+		const bool Generate = InstanceCullingManager && CullingView;
 		const auto PackedLimit = std::min(InstanceCount, FBalancer::OffsetLimit);
 
 		// Offsets stay local to their bin. Merge resolves capacity after all setup tasks finish.

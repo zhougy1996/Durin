@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Shader/MaterialShader.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderParameterMap.h"
 

@@ -3,7 +3,9 @@
 #if DURIN_WITH_EDITOR
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialDomain.h"
 
 namespace Durin
 {

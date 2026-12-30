@@ -8,7 +8,6 @@
 #include "SceneView.h"
 #include "ViewRenderStatistics.h"
 #include "PrimitiveBounds.h"
-#include "GPUScene.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/PrimitiveRenderParticipation.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
@@ -16,7 +15,7 @@
 
 namespace Durin
 {
-	class FGPUSceneDynamicContext;
+	class FGPUScenePrimitiveCollector;
 	class FPrimitiveSceneInfo;
 	class FScene;
 
@@ -73,7 +72,6 @@ namespace Durin
 	{
 		FPrimitiveViewRelevance Flags;
 		bool bAllowInstanceRanges = true;
-		uint64 PublicationRevision = 0;
 		std::vector<FPublishedMeshBuildRequest> UncachedMeshes;
 		FMeshViewPreparationFact ViewFact;
 		std::shared_ptr<const FMeshBatchCollector> Dynamic;
@@ -86,7 +84,6 @@ namespace Durin
 	{
 		const FPrimitiveSceneInfo* Info;
 		FPrimitiveViewWork* Relevance;
-		FPrimitiveSceneInfoRef Owner;
 	};
 
 	// Primitive maps use the packed scene index.
@@ -103,8 +100,7 @@ namespace Durin
 		std::vector<FMeshBuildRequest> BuildRequests;
 		size_t NumDynamicPrimitives = 0;
 		std::vector<std::shared_ptr<FDrawCommandRelevancePacket>> CommandPackets;
-		uint64 PersistentRevision = 0;
-		RENDERER_API auto AppendStaticCommands(FScene& Scene, FGPUSceneDynamicContext& Submission, FMeshDrawCommandPassSet& View,
+		auto AppendStaticCommands(const FGPUScenePrimitiveCollector& Collector, FMeshDrawCommandPassSet& View,
 			std::optional<std::array<float, 3>> Bias = {}) -> bool;
 	};
 
@@ -138,17 +134,14 @@ namespace Durin
 	// One packed primitive range for one projection. Only frame builds retain relevance.
 	struct FShadowCasterPacket
 	{
-		std::weak_ptr<FGPUScene> GPUScene;
-		uint64 PersistentRevision = 0;
 		std::shared_ptr<FDrawCommandRelevancePacket> Commands;
 		std::vector<std::pair<const FPrimitiveSceneInfo*, FPrimitiveViewWork>> Builds;
 		size_t NumDynamicPrimitives = 0;
-		bool bHasCasters = false;
 
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
 			FProjectedScreenSizeResult Projected, bool bAllowInstanceRanges);
 		// Selection borrows Builds until the cascade has consumed its requests.
-		RENDERER_API bool AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection);
+		RENDERER_API void AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection);
 	};
 
 	RENDERER_API auto GatherDynamicMeshElements(const FPrimitiveSceneInfo& Info, const FSceneView& View,

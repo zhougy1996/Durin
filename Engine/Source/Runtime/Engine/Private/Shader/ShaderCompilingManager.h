@@ -5,7 +5,6 @@
 #if DURIN_WITH_EDITOR
 #include "EngineAPI.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Shader/ShaderBuildRequest.h"
@@ -14,7 +13,6 @@ namespace Durin
 {
 	class DMaterial;
 	struct FMaterialShaderMapInputs;
-	class FObjectCacheContext;
 	struct FMaterialShaderMapCompilation;
 	namespace DerivedData { class FRequestOwner; }
 	// Coordinates Engine requests and delivers completed maps to their consumers.
@@ -52,17 +50,17 @@ namespace Durin
 		mutable std::mutex JobMutex;
 		std::vector<std::weak_ptr<IShaderBuildRequest>> Jobs;
 		std::atomic_bool Accepting = true;
-		// Transactions outlive publication until the last consumer detaches.
+		// Keep each producer alive through delivery or cancellation.
 		std::unordered_map<uint64, std::shared_ptr<FMaterialShaderMapCompilation>> CompilingShaderMaps;
 		uint64 NextCompilingId = 1;
-		std::deque<uint64> ShaderMapsToUpdate;
+		std::deque<uint64> CompletedShaderMaps;
 		auto FindOrBeginShaderMap(const std::shared_ptr<FMaterial>& Resource,
 			const DMaterial& Source, FMaterialShaderMapInputs&& Inputs)
 			-> std::shared_ptr<const FMaterialShaderMap>;
 		auto IsAcceptingMaterialRequests() const -> bool;
 		auto ProcessMaterialResults(uint32 MaximumCompletions,
 			std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
-			const FMaterial* Resource = nullptr, FObjectCacheContext* Context = nullptr) -> void;
+			const FMaterial* Resource = nullptr) -> void;
 		auto RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource) -> uint64;
 		auto GetPendingShaderMapId(uint64 CompilingId) const -> FMaterialShaderMapId;
 		auto FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void;

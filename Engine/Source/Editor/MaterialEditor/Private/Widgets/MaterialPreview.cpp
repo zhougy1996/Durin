@@ -61,8 +61,7 @@ namespace Durin::MaterialEditor
 					.SceneName = FName(std::format("MaterialPreview_{}", PreviewId)),
 					.ContentActorName = FName(std::format("MaterialPreviewActor_{}", PreviewId)),
 					.LightActorName = FName(std::format("MaterialPreviewLightActor_{}", PreviewId)),
-					.LightComponentName = FName(std::format("MaterialPreviewLight_{}", PreviewId)),
-					.MaterialQuality = PreviewQuality},
+					.LightComponentName = FName(std::format("MaterialPreviewLight_{}", PreviewId))},
 				std::move(Client));
 			if (!Host->IsAvailable())
 			{
@@ -158,15 +157,6 @@ namespace Durin::MaterialEditor
 			}}));
 			Panel->AddChild(Row);
 			Row = MNew<MHorizontalBox>({});
-			auto QualityPicker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Quality").Options({"Low", "High"})
-				.Selection_Weak(Weak, [](auto& Self) {
-					return Self.PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1;
-				})
-				.OnSelect([Weak](size_t Index) {
-					if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Self->PreviewFeatureLevel,
-						Index ? EMaterialQualityLevel::High : EMaterialQualityLevel::Low);
-				}));
-			Row->AddChild(QualityPicker, FMonaBoxSize::Fill());
 			std::vector<std::string> Options;
 			std::vector<ERHIFeatureLevel> Levels;
 			for (auto Level : SupportedMaterialFeatureLevels)
@@ -180,7 +170,7 @@ namespace Durin::MaterialEditor
 					return std::ranges::find(Levels, Self.PreviewFeatureLevel) - Levels.begin();
 				})
 				.OnSelect([Weak, Levels](size_t Index) {
-					if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Levels[Index], Self->PreviewQuality);
+					if (auto Self = Weak.lock()) Self->SetPreviewFeatureLevel(Levels[Index]);
 				}));
 			Row->AddChild(FeaturePicker, FMonaBoxSize::Fill());
 			auto Resolution = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Bloom").Options({"Half", "Quarter"})
@@ -217,7 +207,7 @@ namespace Durin::MaterialEditor
 			}));
 		}
 
-		void UpdateBlendables(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
+		void UpdateBlendables(DMaterialInterface* Material, ERHIFeatureLevel Level)
 		{
 			FPostProcessSettings Settings;
 			if (Material) Settings.AddBlendable(Material);
@@ -225,7 +215,6 @@ namespace Durin::MaterialEditor
 			View.Settings = ViewportClient->GetViewSettings();
 			View.Settings.PostProcess.Materials.clear();
 			View.FeatureLevel = Level;
-			View.MaterialQualityOverride = Quality;
 			View.OverridePostProcessSettings(Settings);
 			ViewportClient->SetViewSettings(View.Settings);
 			PreviewBlendable.Reset(Material);
@@ -236,10 +225,10 @@ namespace Durin::MaterialEditor
 			return Cast<DStaticMesh>(Shape == EMaterialPreviewShape::Sphere ? SphereAsset.Get() : BoxAsset.Get());
 		}
 
-		auto SetPreviewConfiguration(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> void
+		auto SetPreviewFeatureLevel(ERHIFeatureLevel Level) -> void
 		{
-			if (Level == PreviewFeatureLevel && Quality == PreviewQuality) return;
-			if (!Host->SetRenderingConfiguration(Level, Quality))
+			if (Level == PreviewFeatureLevel) return;
+			if (!Host->SetFeatureLevel(Level))
 			{
 				PreviewMesh = nullptr;
 				WaterBed = nullptr;
@@ -248,7 +237,6 @@ namespace Durin::MaterialEditor
 			}
 			MountViewport();
 			PreviewFeatureLevel = Level;
-			PreviewQuality = Quality;
 			PreviewMesh = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
 				DStaticMeshComponent::StaticClass(), "PreviewMesh"));
 			WaterBed = nullptr;
@@ -258,7 +246,7 @@ namespace Durin::MaterialEditor
 
 		void AppendWarnings(const DMaterialInterface& Material, std::string& Text) const
 		{
-			const auto Map = Material.GetGameThreadShaderMap(PreviewFeatureLevel, PreviewQuality);
+			const auto Map = Material.GetGameThreadShaderMap(PreviewFeatureLevel);
 			if (!Map) return;
 			const auto& Reads = Map->GetCompilationOutput().SceneTextures;
 			using Id = EMaterialSceneTextureId;
@@ -276,7 +264,7 @@ namespace Durin::MaterialEditor
 			if (!PreviewMesh) return;
 			if (!Material)
 			{
-				if (bPostProcessInput) UpdateBlendables(nullptr, PreviewFeatureLevel, PreviewQuality);
+				if (bPostProcessInput) UpdateBlendables(nullptr, PreviewFeatureLevel);
 				bPostProcessInput = false;
 				CurrentMaterial = nullptr;
 				return;
@@ -302,7 +290,7 @@ namespace Durin::MaterialEditor
 				}
 				SceneStatus.clear();
 				if (!Material->IsDynamicInstance() && !Material->HasUnsubmittedEdits())
-					Material->CacheResourceShadersForRendering(PreviewFeatureLevel, PreviewQuality, EMaterialShaderPrecompileMode::Background);
+					Material->CacheResourceShadersForRendering(PreviewFeatureLevel, EMaterialShaderPrecompileMode::Background);
 				PreviewMesh->SetStaticMesh(Mesh);
 				FTransform PreviewTransform;
 				if (!bWater && WaterBed) WaterBed->SetStaticMesh(nullptr);
@@ -334,7 +322,7 @@ namespace Durin::MaterialEditor
 							WaterBed->SetMaterial(Slot, DMaterial::GetDefaultMaterial());
 					}
 				}
-				UpdateBlendables(bPostProcess ? Material : nullptr, PreviewFeatureLevel, PreviewQuality);
+				UpdateBlendables(bPostProcess ? Material : nullptr, PreviewFeatureLevel);
 				for (uint32 SlotIndex = 0; SlotIndex < PreviewMesh->GetNumMaterials(); ++SlotIndex)
 					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? DMaterial::GetDefaultMaterial() : Material);
 				PreviewMesh->SetWorldTransform(PreviewTransform);
@@ -357,7 +345,6 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DMaterialInterface> PreviewBlendable;
 		bool bFrameMesh = true;
 		EMaterialPreviewShape Shape = EMaterialPreviewShape::Sphere;
-		EMaterialQualityLevel PreviewQuality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel PreviewFeatureLevel = ERHIFeatureLevel::SM5;
 		bool bProxyDirty = true;
 		bool bPostProcessInput = false;

@@ -1,24 +1,19 @@
-#if DURIN_WITH_EDITOR
-#include "Materials/MaterialProgramCompiler.h"
-#include "MaterialEditCompileQueue.h"
-#include "MaterialTranslatedProgram.h"
-#endif
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShared.h"
+#if DURIN_WITH_EDITOR
+#include "MaterialEditCompileQueue.h"
+#include "Shader/IShaderBuildModule.h"
+#endif
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"
 #include "MaterialExpressionOwnership.h"
 #include "Texture/Texture.h"
-#include "ShaderCore.h"
-#include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Shader/Shader.h"
 #include "Materials/MaterialCompilationConfiguration.h"
-#include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialUpdateContext.h"
-#include "MaterialDependencyIndex.h"
 
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
@@ -156,25 +151,17 @@ namespace Durin
 				// Presentation and uniform value changes do not require shader recompilation.
 				auto& Parameters = Data->Parameters;
 				if (Parameters == Root->CachedExpressionData->Parameters) continue;
-				std::vector<FMaterialParameterKey> Changes;
-				for (const auto& Definition : Parameters)
-				{
+				const bool ValuesChanged = std::ranges::any_of(Parameters, [&](const auto& Definition) {
 					const auto* Old = Root->FindParameterDefinition(Definition.GetType(), Definition.Name);
-					if (!Old || Old->Value != Definition.Value) Changes.push_back(Definition.GetKey());
-				}
+					return !Old || Old->Value != Definition.Value;
+				});
 				Root->CachedExpressionData->Parameters = std::move(Parameters);
-				if (Changes.empty()) Root->NotifyParameterChanges();
-				else Root->UpdateMaterialParameters(Changes);
+				if (ValuesChanged) Root->UpdateMaterialParameters();
 				continue;
 			}
 			Root->CachedExpressionData = std::move(Data);
 			// The function's StateId already changes the key. Preserve the caller's own identity.
-			FMaterialUpdateContext Updates;
-			FObjectCacheContext Context(Updates);
-			Root->CompilationState.AdvanceAuthoredRevision();
-			Root->InvalidateMaterialCompilation(false, false, &Context);
-			Root->ScheduleMaterialEdit(&Context);
-			Updates.CommitEdit(Context, *Root, true);
+			FMaterialUpdateContext{.Recompile = true, .RefreshBindings = true}.Update(*Root);
 		}
 		GetMaterialFunctionChangedEvent().Broadcast(Function);
 	}
@@ -190,8 +177,7 @@ namespace Durin
 					Collection.GetObjectPath(), Refreshed.error().Message);
 #if DURIN_WITH_EDITOR
 		if (!bSchemaChanged || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		FMaterialUpdateContext Updates;
-		FObjectCacheContext Context(Updates);
+		std::vector<DMaterialInterface*> Changed;
 		const auto Owners = QueryLoadedMaterialHandles(
 			[&](const DMaterialInterface* Material) {
 				return std::ranges::any_of(Material->MaterialResources, [&](const auto& Resource) {
@@ -204,9 +190,14 @@ namespace Durin
 			if (auto* Material = Cast<DMaterialInterface>(Handle.ResolveObjectPtr()))
 			{
 				Material->CompilationState.AdvanceAuthoredRevision();
-				Material->ScheduleMaterialEdit(&Context);
+				Material->ScheduleMaterialEdit();
+				Changed.push_back(Material);
 			}
-		Context.EndDiscovery();
+		if (!Changed.empty())
+		{
+			const auto Family = FObjectCacheContext{}.GetMaterialsAffectedByMaterials(Changed);
+			FMaterialUpdateContext::Refresh(Family);
+		}
 #endif
 	}
 
@@ -290,23 +281,24 @@ namespace Durin
 	void DMaterialInterface::RefreshEliminatedReferences(std::span<DObject* const> Owners)
 	{
 		// Public discovery excludes private graphs and garbage retained by undo.
-		const auto& Children = Private::GetMaterialDependencyIndex().Children;
-		std::vector<FObjectKey> Pending;
+		std::unordered_set<DMaterialInterface*> Changed;
 		for (auto* Object : Owners)
-			if (auto* Material = Cast<DMaterialInterface>(Object)) Pending.emplace_back(Material);
-		std::unordered_set<FObjectKey> Visited;
-		while (!Pending.empty())
+			if (auto* Material = Cast<DMaterialInterface>(Object)) Changed.insert(Material);
+		if (Changed.empty()) return;
+		std::unordered_set<DMaterialInterface*> Visited;
+		std::vector<DMaterialInterface*> Broken;
+		for (auto* Owner : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::IncludeUnpublished))
 		{
-			const auto Key = Pending.back();
-			Pending.pop_back();
-			if (!Visited.insert(Key).second) continue;
-			if (const auto It = Children.find(Key); It != Children.end()) Pending.append_range(It->second);
-			auto* Owner = Cast<DMaterialInterface>(GDObjectArray.Resolve(Key));
-			if (!Owner || !Owner->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
+			if (!Owner->RenderProxy || !Owner->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
 				|| Owner->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
-
-			if (Owner->RenderProxy) Owner->RenderProxy->RebindParameters(Owner->CaptureProxyParameters());
+			Visited.clear();
+			auto* Node = Owner;
+			while (Node && !Changed.contains(Node) && Visited.insert(Node).second) Node = Node->GetParent();
+			if (!Changed.contains(Node)) continue;
+			if (Owner->ResolveShaderResourceOwner()) Owner->RebindProxyParameters();
+			else Broken.push_back(Owner);
 		}
+		RefreshRenderProxies(Broken);
 	}
 
 	DMaterialInterface::~DMaterialInterface() = default;
@@ -324,46 +316,116 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto DMaterialInterface::InvalidateMaterialCompilation(bool bIncludeSelf, bool bOnlyIfShaderChanged, FObjectCacheContext* Context) -> void
+	namespace Private
+	{
+		auto GetMaterialEditCompileQueue() -> FMaterialEditCompileQueue&
+		{
+			CheckMaterialQueryThread();
+			static FMaterialEditCompileQueue Queue;
+			return Queue;
+		}
+	}
+
+	auto DMaterialInterface::UnscheduleMaterialEdit() -> void
+	{
+		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
+		CompilationState.EditCompileDeadline.reset();
+	}
+
+	auto DMaterialInterface::MarkEditSubmitted() -> void
+	{
+		CompilationState.SubmittedRevision = CompilationState.AuthoredRevision;
+		UnscheduleMaterialEdit();
+	}
+
+	auto DMaterialInterface::CancelResourceCompilation() -> void
+	{
+		for (const auto& Resource : MaterialResources)
+			Resource->CancelCompilation();
+		UnscheduleMaterialEdit();
+	}
+
+	auto DMaterialInterface::GetMaterialContentRevision() const -> uint64
+	{
+		CheckGameThread();
+		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialContentRevision() : 1;
+		return CompilationState.AuthoredRevision;
+	}
+
+	auto DMaterialInterface::ScheduleMaterialEdit() -> void
 	{
 		CheckMaterialQueryThread();
-		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		std::optional<FObjectCacheContext> LocalContext;
-		if (!Context) { LocalContext.emplace(); Context = &*LocalContext; }
-		const auto Affected = Context->GetMaterialsAffectedByMaterial(this);
-		// An immediate submission can run before batched publication. Transfer all
-		// demand first, including views bound only through a descendant.
-		for (auto* Interface : Affected)
+		if (IsDynamicInstance()) return;
+		for (const auto& Resource : MaterialResources) Resource->InvalidateShaders();
+		RescheduleMaterialEdit();
+	}
+
+	auto DMaterialInterface::RescheduleMaterialEdit() -> void
+	{
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		CompilationState.LastObservedShaderProperties = CanonicalizeMaterialShaderProperties(GetStaticProperties());
+		const auto* Base = GetMaterial();
+		const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
+		if (Mode == EMaterialEditCompileMode::Immediate)
 		{
-			if (!Interface->RenderProxy) continue;
-			const auto* Source = Interface->ResolveShaderResourceOwner();
-			for (auto& [Key, Binding] : Interface->RenderProxy->Bindings)
-				FMaterialUpdateContext::BindDemand(Binding, Source);
+			RequestMaterialRecompile(*this);
+			return;
 		}
-		for (auto* Owner : Affected)
+		UnscheduleMaterialEdit();
+		if (Mode == EMaterialEditCompileMode::Automatic)
+			CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+		if (CompilationState.EditCompileDeadline)
+			Private::GetMaterialEditCompileQueue().Add(FWeakObjectPtr(this));
+	}
+
+	auto DMaterialInterface::HasPendingCompilation() const -> bool
+	{
+		CheckMaterialQueryThread();
+		const auto* Owner = ResolveShaderResourceOwner();
+		return Owner && std::ranges::any_of(Owner->MaterialResources, [](const auto& Resource) {
+			return Resource->HasPendingCompilation();
+		});
+	}
+
+	auto RequestMaterialRecompile(DMaterialInterface& Material) -> bool
+	{
+		if (Material.IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload() || !IShaderBuildModule::Get()) return false;
+		if (FWeakObjectPtr(&Material).GetKey().IsNull() && IsMaterialCompilationAcceptingRequests()) return true;
+		auto* Owner = Material.ResolveShaderResourceOwner();
+		// Keep the diagnostic for a broken chain local to the requesting asset.
+		if (!Owner) Owner = &Material;
+		const auto Default = Owner->GetDefaultCompilationResource(true);
+		// Select configurations before a resident hit can notify components inline.
+		std::vector<std::shared_ptr<FMaterialResource>> Resources{Default};
+		for (const auto& Resource : Owner->MaterialResources)
+			if (Resource != Default && Resource->Configuration.MatchesBackendAndQuality(Default->Configuration))
+				Resources.push_back(Resource);
+
+		bool Accepted = true;
+		for (const auto& Resource : Resources)
+			Accepted = Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background) && Accepted;
+		return Accepted;
+	}
+
+	void DMaterialInterface::InvalidateMaterialCompilation(bool OnlyIfShaderChanged)
+	{
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		auto& State = CompilationState;
+		if (const auto* Source = ResolveShaderResourceOwner(); Source && Source != this)
 		{
-			if (Owner->IsDynamicInstance() || (!bIncludeSelf && Owner == this)) continue;
-			if (const auto* Source = Owner->ResolveShaderResourceOwner(); Source && Source != Owner)
+			const bool WasLocal = !MaterialResources.empty() || State.LastObservedShaderProperties.has_value();
+			if (WasLocal)
 			{
-				auto& State = Owner->CompilationState;
-				const bool WasLocal = !Owner->MaterialResources.empty() || State.LastObservedShaderProperties.has_value();
-				if (WasLocal)
-				{
-					Owner->ReleaseCompilationResources();
-					State.LastObservedShaderProperties.reset();
-				}
-				// Editors track inherited content changes without a local shader submission.
-				if (WasLocal || !bOnlyIfShaderChanged) State.AdvanceAuthoredRevision();
-				State.SubmittedRevision = State.AuthoredRevision;
-				if (WasLocal) Owner->UpdateMaterialStructure(Context);
-				continue;
+				ReleaseCompilationResources();
+				State.LastObservedShaderProperties.reset();
 			}
-			if (bOnlyIfShaderChanged
-				&& CanonicalizeMaterialShaderProperties(Owner->GetStaticProperties())
-					== Owner->CompilationState.LastObservedShaderProperties) continue;
-			Owner->CompilationState.AdvanceAuthoredRevision();
-			Owner->ScheduleMaterialEdit(Context);
+			if (WasLocal || !OnlyIfShaderChanged) State.AdvanceAuthoredRevision();
+			State.SubmittedRevision = State.AuthoredRevision;
+			return;
 		}
+		if (OnlyIfShaderChanged && CanonicalizeMaterialShaderProperties(GetStaticProperties()) == State.LastObservedShaderProperties) return;
+		State.AdvanceAuthoredRevision();
+		ScheduleMaterialEdit();
 	}
 
 #endif
@@ -464,19 +526,11 @@ namespace Durin
 		return GDefaultMaterialStaticProperties;
 	}
 
-	auto DMaterialInterface::GetGameThreadShaderMap() const
-		-> std::shared_ptr<const FMaterialShaderMap>
-	{
-		const auto* Resource = GetMaterialResource();
-		return Resource ? Resource->ShaderMap : nullptr;
-	}
-
 #if DURIN_WITH_EDITOR
 	auto DMaterialInterface::CancelEditCompilation() -> void
 	{
 		CheckMaterialQueryThread();
-		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
-		CompilationState.EditCompileDeadline.reset();
+		UnscheduleMaterialEdit();
 		if (const auto Resource = GetDefaultCompilationResource()) Resource->CancelCompilation();
 	}
 #endif
@@ -496,38 +550,40 @@ namespace Durin
 				if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
 			}
 		};
-		Gather(GetGameThreadShaderMap().get());
-		if (!RenderProxy) return;
+		const auto* Owner = ResolveShaderResourceOwner();
+		if (!Owner) return;
 		const auto Active = GetRenderingConfiguration();
-		for (const auto& [Key, Binding] : RenderProxy->Bindings)
-			if (Key.Backend == Active.Backend && Key != Active)
-				if (const auto Resource = FindMaterialResource(Key)) Gather(Resource->ShaderMap.get());
+		for (const auto& Resource : Owner->MaterialResources)
+			if (Resource->Configuration.MatchesBackendAndQuality(Active))
+				Gather(Resource->GetGameThreadShaderMap().get());
 	}
 
 	auto DMaterialInterface::GetRenderProxy() const -> FMaterialRenderProxy*
 	{
 		CheckMaterialQueryThread();
 		if (IsTemplateObject() || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return nullptr;
-		if (!RenderProxy)
+		if (!RenderProxy || (!RenderProxy->bPublished_GameThread && IsRenderingThreadRunning()))
 		{
-			RenderProxy.reset(new FMaterialRenderProxy);
-			*RenderProxy->Parameters = CaptureProxyParameters();
+			if (!RenderProxy) RenderProxy.reset(new FMaterialRenderProxy);
+			const DMaterialInterface* Single[] = {this};
+			RefreshRenderProxies(Single);
 		}
 		return RenderProxy.get();
 	}
 
 	auto DMaterialInterface::BeginDestroy() -> void
 	{
-#if DURIN_WITH_EDITOR
-		if (RenderProxy)
-			for (auto& [Key, Binding] : RenderProxy->Bindings) Binding.SetDemand({});
-#endif
 		RenderProxy.reset();
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
 		ReleaseCompilationResources();
-		FMaterialUpdateContext Updates;
-		FObjectCacheContext Context(Updates);
-		std::vector<FWeakObjectPtr> Notifications;
+		// Dynamic instances cannot have children.
+		if (IsDynamicInstance())
+		{
+			Super::BeginDestroy();
+			return;
+		}
+		FObjectCacheContext Context;
+		std::vector<DMaterialInterface*> Broken;
 		// A live child must retire a broken chain even if no compile is pending.
 		for (auto* Material : Context.GetMaterialsAffectedByMaterial(this))
 		{
@@ -538,83 +594,11 @@ namespace Durin
 			if (Error) continue;
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owner);
 			for (const auto& Resource : Owner->MaterialResources)
-			{
-				Resource->ClearAcceptedProgram();
-				Resource->bPreparationFailed = true;
-				Resource->Diagnostics = {{.Message = Error.error()}};
-			}
-			Owner->UpdateMaterialStructure(&Context);
-			Notifications.emplace_back(Owner);
+				Resource->RejectShaderMap(Error.error());
+			Broken.push_back(Owner);
 		}
-		Updates.Update(Context, nullptr, false);
-		Context.EndDiscovery();
-		for (const auto& Weak : Notifications)
-			if (auto* Owner = Cast<DMaterialInterface>(Weak.Get())) Owner->ParameterChanges.Broadcast();
-		Private::RemoveMaterialDependency(*this);
+		FMaterialUpdateContext::Refresh(Broken);
 		Super::BeginDestroy();
-	}
-
-	auto DMaterialInterface::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
-	{
-		FObjectCacheContext Context;
-		PostEditChangePropertyWithContext(Event, Context);
-	}
-
-	auto DMaterialInterface::PostEditChangePropertyWithContext(const FPropertyChangedEvent& Event, FObjectCacheContext& Context) -> void
-	{
-		Super::PostEditChangeProperty(Event);
-		if (!Event.MemberProperty) return;
-		const FName Name = Event.MemberProperty->NamePrivate;
-		if (Name == FName("StaticProperties"))
-		{
-			UpdateMaterialStructure(&Context);
-		}
-	}
-
-	auto FMaterialResource::GetMaterialInterface() const -> DMaterialInterface*
-	{ return Cast<DMaterialInterface>(Material.Get()); }
-
-	auto DMaterialInterface::GetMaterialResource() const -> const FMaterialResource*
-	{
-		CheckMaterialQueryThread();
-		const auto Config = GetRenderingConfiguration();
-		return GetMaterialResource(Config.FeatureLevel, Config.Quality);
-	}
-	auto DMaterialInterface::GetMaterialRenderParameters() const -> FMaterialUniformInputs
-	{
-		const auto* Resource = GetMaterialResource();
-		if (!Resource || !Resource->ShaderMap) return {};
-		const auto& Uniforms = Resource->ShaderMap->GetUniformExpressionSet();
-		FMaterialUniformInputs Values(Resource->ShaderMap->GetUniformProgram());
-		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
-			const auto* Name = Input.Id.GetName();
-			FMaterialParameterMetadata Resolved;
-			if (Name && ResolveParameterValueByInfo(Input.Type, {.Name = *Name}, Resolved))
-				Values.SetParameter(Input, Resolved.Value);
-		});
-		return Values;
-	}
-
-	void DMaterialInterface::InstallMaterialResources() const
-	{
-		CheckMaterialQueryThread();
-		FMaterialUpdateContext Updates;
-		CollectMaterialResources(Updates);
-		Updates.Submit();
-	}
-
-	void DMaterialInterface::CollectRenderBindings(FMaterialUpdateContext& Updates) const
-	{
-		if (!RenderProxy) return;
-		if (!IsRenderingThreadRunning())
-		{
-			*RenderProxy->Parameters = CaptureProxyParameters();
-			return;
-		}
-		Updates.Parameters.emplace_back(RenderProxy.get(), CaptureProxyParameters());
-		const auto Backend = GetRenderingConfiguration().Backend;
-		for (auto& [Key, Binding] : RenderProxy->Bindings)
-			if (Key.Backend == Backend) Updates.AddBinding(*this, Binding, FindMaterialResource(Key));
 	}
 
 	auto DMaterialInterface::CaptureProxyParameters() const -> FMaterialProxyParameters
@@ -639,62 +623,18 @@ namespace Durin
 	auto DMaterialInterface::RefreshTextureBindings() const -> void
 	{
 		CheckMaterialQueryThread();
-		if (!RenderProxy || !IsRenderingThreadRunning()) return;
-		const auto Backend = GetRenderingConfiguration().Backend;
-		for (auto& [Key, Binding] : RenderProxy->Bindings)
-			if (Key.Backend == Backend) Binding.RefreshTextureBindings_GameThread();
-	}
-
-	auto DMaterialInterface::RefreshReloadedAssetBindings() -> void
-	{
-		Private::RefreshMaterialDependency(*this);
-		RebindProxyParameters();
-		ParameterChanges.Broadcast();
+		if (RenderProxy && IsRenderingThreadRunning()) RenderProxy->RefreshTextureBindings();
 	}
 
 	void DMaterialInterface::RebindProxyParameters() const
 	{
-		// A changed declaration or reloaded asset can invalidate an accepted program.
-		for (const auto& Resource : MaterialResources)
-			if (Resource->ShaderMap && !Resource->ShaderMap->HasCompatibleParameters(*this))
-				return InstallMaterialResources();
 		if (RenderProxy) RenderProxy->RebindParameters(CaptureProxyParameters());
 	}
 
-	auto DMaterialInterface::NotifyParameterChanges() -> void
-	{
-		CheckMaterialQueryThread();
-		FObjectCacheContext Context;
-		const auto Dependents = Context.GetMaterialsAffectedByMaterial(this);
-		Context.EndDiscovery();
-		BroadcastParameterChanges(Dependents);
-	}
-
-	auto DMaterialInterface::BroadcastParameterChanges(const TObjectCacheIterator<DMaterialInterface>& Dependents) -> void
-	{
-		ParameterChanges.Broadcast();
-		for (auto* Owner : Dependents)
-			if (IsValid(Owner) && Owner != this)
-				Owner->ParameterChanges.Broadcast();
-	}
-
-	void DMaterialInterface::UpdateMaterialStructure(FObjectCacheContext* Context)
-	{
-		if (Context && Context->MaterialUpdates)
-		{
-			Context->MaterialUpdates->AddMaterialInterface(this);
-			return;
-		}
-		FMaterialUpdateContext Updates;
-		Updates.AddMaterialInterface(this);
-		std::optional<FObjectCacheContext> Local;
-		if (!Context) Context = &Local.emplace();
-		Updates.Update(*Context, nullptr, false);
-	}
-
 #if DURIN_WITH_EDITOR
-	void DMaterialInterface::RebindMaterialParameters(FObjectCacheContext& Context)
+	void DMaterialInterface::RebindMaterialParameters()
 	{
+		FObjectCacheContext Context;
 		const auto Dependents = Context.GetMaterialsAffectedByMaterial(this);
 		const auto Rebind = [](DMaterialInterface& Owner) {
 			if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
@@ -703,43 +643,19 @@ namespace Durin
 		Rebind(*this);
 		for (auto* Owner : Dependents)
 			if (IsValid(Owner) && Owner != this) Rebind(*Owner);
-		Context.EndDiscovery();
-		BroadcastParameterChanges(Dependents);
 	}
 #endif
 
-	void DMaterialInterface::UpdateMaterialParameters(std::span<const FMaterialParameterKey> Changed)
+	void DMaterialInterface::UpdateMaterialParameters()
 	{
-		if (Changed.empty()) return;
-		const auto Publish = [&](std::vector<FMaterialRenderProxy*> Dependents) {
-			if (!RenderProxy) return;
-			std::vector<FMaterialRenderProxy::FWrite> Writes;
-			const auto* Instance = Cast<DMaterialInstance>(this);
-			for (const auto& Key : Changed)
-			{
-				auto& Value = Writes.emplace_back(Key, std::nullopt).second;
-				if (Instance)
-				{
-					if (!Instance->GetLocalParameterValueByInfo(Key.Type, {.Name = Key.Name}, Value.emplace())) Value.reset();
-				}
-				else if (const auto* Definition = FindParameterDefinition(Key.Type, Key.Name)) Value = Definition->Value;
-			}
-			RenderProxy->UpdateParameters(std::move(Writes), std::move(Dependents));
-		};
-		// Dynamic instances cannot be parents. Avoid object discovery on gameplay writes.
-		if (IsDynamicInstance())
-		{
-			Publish({});
-			ParameterChanges.Broadcast();
-			return;
-		}
-		FObjectCacheContext Context;
-		const auto Dependents = Context.GetMaterialsAffectedByMaterial(this);
+		if (!RenderProxy) return;
 		std::vector<FMaterialRenderProxy*> Proxies;
-		for (auto* Owner : Dependents)
-			if (IsValid(Owner) && Owner != this && Owner->RenderProxy) Proxies.push_back(Owner->RenderProxy.get());
-		Publish(std::move(Proxies));
-		Context.EndDiscovery();
-		BroadcastParameterChanges(Dependents);
+		if (!IsDynamicInstance())
+		{
+			FObjectCacheContext Context;
+			for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
+				if (Owner != this && Owner->RenderProxy) Proxies.push_back(Owner->RenderProxy.get());
+		}
+		RenderProxy->RebindParameters(CaptureProxyParameters(), std::move(Proxies));
 	}
 }

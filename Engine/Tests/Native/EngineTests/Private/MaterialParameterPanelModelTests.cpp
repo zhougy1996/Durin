@@ -276,7 +276,6 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 	Durin::MaterialEditor::FMaterialParameterPanelModel Model(Child);
 	ASSERT_TRUE(Parent->SetScalarParameterValue("Opacity", 0.4f));
-	EXPECT_TRUE(Model.NeedsRefresh());
 	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, Id), nullptr);
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 0.4f);
@@ -400,7 +399,7 @@ TEST(FMaterialParameterPanelModelTests, ParameterRowsTrackTransitiveFunctionEdit
 	EXPECT_FLOAT_EQ(Inactive->Value.GetScalar(), 0.4f);
 }
 
-TEST(FMaterialParameterPanelModelTests, MetadataNotificationsReachEachObserverAcrossUndoRedo)
+TEST(FMaterialParameterPanelModelTests, RefreshedRowsReflectMetadataUndoRedo)
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
@@ -410,35 +409,22 @@ TEST(FMaterialParameterPanelModelTests, MetadataNotificationsReachEachObserverAc
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
-	bool RefreshRequested = false;
-	FMaterialParameterPanelModel First(Base.Get()), Second(Instance.Get(), [&] { RefreshRequested = true; });
+	FMaterialParameterPanelModel Model(Instance.Get());
 	Tests::FTestEditorTransactorOwner Transactions;
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Base, Id, "Coverage"));
-	EXPECT_TRUE(First.NeedsRefresh());
-	EXPECT_TRUE(RefreshRequested);
-	EXPECT_TRUE(Second.NeedsRefresh());
-	First.Refresh();
-	EXPECT_FALSE(First.NeedsRefresh());
-	EXPECT_TRUE(Second.NeedsRefresh());
-	Second.Refresh();
-	ASSERT_NE(FindEntry(Second, Id), nullptr);
-	EXPECT_EQ(FindEntry(Second, Id)->Definition->Name, FName("Coverage"));
-	RefreshRequested = false;
+	Model.Refresh();
+	ASSERT_NE(FindEntry(Model, Id), nullptr);
+	EXPECT_EQ(FindEntry(Model, Id)->Definition->Name, FName("Coverage"));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_TRUE(RefreshRequested);
-	EXPECT_TRUE(Second.NeedsRefresh());
-	Second.Refresh();
-	EXPECT_EQ(FindEntry(Second, Id)->Definition->Name, "Opacity");
-	RefreshRequested = false;
+	Model.Refresh();
+	EXPECT_EQ(FindEntry(Model, Id)->Definition->Name, "Opacity");
 	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_TRUE(RefreshRequested);
-	EXPECT_TRUE(Second.NeedsRefresh());
-	Second.Refresh();
-	EXPECT_EQ(FindEntry(Second, Id)->Definition->Name, FName("Coverage"));
+	Model.Refresh();
+	EXPECT_EQ(FindEntry(Model, Id)->Definition->Name, FName("Coverage"));
 	Transactions->Reset();
 }
 
-TEST(FMaterialParameterPanelModelTests, ParentPackageReplacementInvalidatesRetainedRows)
+TEST(FMaterialParameterPanelModelTests, RefreshReadsReplacementParent)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -465,7 +451,6 @@ TEST(FMaterialParameterPanelModelTests, ParentPackageReplacementInvalidatesRetai
 	auto Reload = ReloadPackages({.Packages = {Base->GetPackage()}});
 	ASSERT_TRUE(Reload.Wait());
 	EXPECT_NE(Instance->GetParent(), Base);
-	EXPECT_TRUE(Model.NeedsRefresh());
 	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, Id), nullptr);
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 1.f);

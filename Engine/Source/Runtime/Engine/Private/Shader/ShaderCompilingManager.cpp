@@ -1,5 +1,7 @@
 #if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilingManager.h"
+#include "Shader/ShaderCompiler.h"
+#include "Shader/Shader.h"
 #include "DerivedDataRequestOwner.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Threading/RunnableThread.h"
@@ -74,6 +76,16 @@ namespace Durin
 		return CompileSync(*Submissions, Accepting, [&](auto& Backend, auto Settings, auto Callback) {
 			return Backend.CompileMounted(Path, Options, std::move(Settings), std::move(Callback));
 		});
+	}
+
+	auto CompileShaderMapSync(FShaderMapBase& Map, std::span<const FShaderType* const> Types,
+		const FShaderTargetIdentity& Target) -> FShaderCompletion
+	{
+		FShaderCompileOptions Options(Target);
+		if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
+		auto Output = FShaderCompilingManager::Get().CompileMountedSync(Options.VirtualShaderPath, Options);
+		if (!Output) return {Output.Status, FormatShaderCompilerErrors(Output.Errors)};
+		return Map.Initialize(Types, Output, Target);
 	}
 
 	auto FShaderCompilingManager::PendingShaderJobs() const -> std::vector<std::shared_ptr<IShaderBuildRequest>>

@@ -63,23 +63,11 @@ at that ordinal. Values from another module cannot supply references even
 when both lists use the same ordinal. Neither the address nor the storage
 ordinal is part of a persisted shader map key.
 
-`FModuleBuilder` constructs accepted values in a monotonic arena. The
-pointer index can grow without moving values. `Freeze` consumes the builder,
-publishing its arena and root tables together as immutable module storage.
-Capture, workers and translation share that storage. Per-entry selection
-belongs to analysis. A request can outlive the authored objects. Shader jobs
-receive generated source and the effective compilation environment. Neither
-the finished shader map nor the shader cache retains the MIR arena.
-
-On abort or last release the index supplies the list of objects to destroy
-before the arena frees its pages.
-
-Submission checks the material configuration. The compiler includes its
-current build and adapter revisions in the [shader map key](MaterialSystem.md#cook-and-compatibility).
-Entry analysis requires a registered shader map
-layout. Preparation walks the selected roots, builds the active binding layout
-and computes [program and map identities](MaterialSystem.md). Reflected
-expression descriptions supply the editor with creation and pin shapes.
+Editor and Cook resolve the [shader map key](MaterialSystem.md#cook-and-compatibility)
+and select the required outputs before traversing expressions. On a cache miss,
+the game thread builds immutable MIR and checks parameters against the asset.
+Translation derives uniform inputs from the values used by the selected stages.
+Shader jobs and published maps do not retain the graph.
 
 The build session owns immutable property value collections shared by parent
 and child invocations. Values borrow these collections until the session ends.

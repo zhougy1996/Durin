@@ -4,15 +4,12 @@
 #include "DObject/Object.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
+#include "MaterialGraphOperations.h"
 #include "MaterialGraphSchema.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialGraphChanges.h"
 #include "Delegates/Delegate.h"
 #include "MaterialGraph.gen.h"
-
-namespace Durin
-{
-}
 
 namespace Durin::MaterialEditor
 {

@@ -422,7 +422,6 @@ namespace Durin
 			for (auto* Material : Context.GetMaterialsAffectedByTexture(Texture))
 				Materials.insert(Material);
 		}
-		Context.EndDiscovery();
 		for (auto* Material : Materials)
 			if (IsValid(Material)) Material->RefreshTextureBindings();
 	}

@@ -35,7 +35,6 @@
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Texture/VolumeTexture.h"
 #include "AssetTools/IAssetTools.h"

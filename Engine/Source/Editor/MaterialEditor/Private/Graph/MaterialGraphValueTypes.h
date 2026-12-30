@@ -2,8 +2,9 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialFunctionTypes.h"
 
 namespace Durin::MaterialEditor

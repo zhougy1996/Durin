@@ -6,6 +6,7 @@
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialShared.h"
 #include "Logging/LogMacros.h"
 #include "Math/Operations.h"
 #include "Rendering/MeshBatch.h"
@@ -18,7 +19,6 @@
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialInterface.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "RHIStaticStates.h"
 #include "Renderers/MeshRendererShared.h"
@@ -216,8 +216,7 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::AddMeshBatch(const FMeshBatch& Mesh, uint64 Mask, const FPrimitiveSceneInfo* StaticOwner) const -> void
 	{
 		const auto Level = GetFeatureLevel();
-		const auto Quality = Scene ? Scene->GetMaterialQuality() : GetMaterialQualityLevel();
-		for (const auto* Proxy = Mesh.GetMaterialRenderBinding(Level, Quality); Proxy; Proxy = Proxy->GetFallback(Level))
+		for (const auto* Proxy = Mesh.GetMaterialRenderProxy(); Proxy; Proxy = Proxy->GetFallback())
 		{
 			if (auto Draw = Proxy->GetDrawBinding(Level); Draw && TryAddMeshBatch(Mesh, Mask, StaticOwner, *Draw)) break;
 		}
@@ -234,7 +233,7 @@ namespace Durin::RendererPrivate
 		if (!TryGetMeshShaders(Draw.Material, Factory, Types, Shaders)) return false;
 
 		// Uniform publication belongs to the render thread. Binding failures never retry another material.
-		const auto& Cache = Draw.Binding.GetUniformExpressionCache();
+		const auto& Cache = Draw.Proxy.GetUniformExpressionCache(GetFeatureLevel());
 		const auto* Map = Draw.Material.GetShaderMapToUse();
 		const auto Uniform = Cache.GetRetainedUniformRange(Map);
 		if (!Uniform.Buffer) return true;

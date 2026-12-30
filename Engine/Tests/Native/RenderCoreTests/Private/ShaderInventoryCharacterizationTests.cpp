@@ -24,9 +24,11 @@ namespace Durin
 
 		std::vector<FShaderRuntimeRequest> Inventory;
 		ASSERT_TRUE((Error = FreezeShaderRuntimeInventory(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, Inventory))) << std::string(Error.error());
-		ASSERT_EQ(Inventory.size(), 1u);
-		EXPECT_EQ(Inventory.front().Name, "Tests.Primary");
-		EXPECT_EQ(Inventory.front().Members.front().TypeName, "FTestFragment");
+		const auto Primary = std::ranges::find(Inventory, "Tests.Primary", &FShaderRuntimeRequest::Name);
+		ASSERT_NE(Primary, Inventory.end());
+		EXPECT_EQ(Primary->Members.front().TypeName, "FTestFragment");
+		EXPECT_EQ(std::ranges::find(Inventory, "Tests.EditorOnly", &FShaderRuntimeRequest::Name), Inventory.end());
+		EXPECT_NE(std::ranges::find(Inventory, "ScatterUpload", &FShaderRuntimeRequest::Name), Inventory.end());
 		EXPECT_FALSE((Error = FreezeShaderRuntimeInventory(EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, Inventory)));
 		EXPECT_FALSE((Error = GameRegistration.Reset()));
 	}

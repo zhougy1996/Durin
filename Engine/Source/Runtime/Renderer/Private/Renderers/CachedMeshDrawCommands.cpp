@@ -139,7 +139,7 @@ namespace Durin
 	auto FPrimitiveSceneInfo::RemoveCachedMeshDrawCommands() -> void
 	{
 		if (Scene) Scene->WaitForCacheMeshDrawCommandsTask();
-		++StaticMeshCommandRevision;
+		if (StaticMeshUpdateIndex != INDEX_NONE) return;
 		for (const auto& Info : StaticMeshCommandInfos)
 		{
 			if (!Info) continue;
@@ -156,7 +156,6 @@ namespace Durin
 				require(Commands.Erase(Info.CommandIndex));
 			}
 			ReleasePersistentPipelineState(PipelineId);
-			++Scene->CachedCommandRemovalSerial;
 		}
 		StaticMeshCommandInfos.clear();
 		std::ranges::fill(StaticMeshRelevances, FStaticMeshBatchRelevance{});

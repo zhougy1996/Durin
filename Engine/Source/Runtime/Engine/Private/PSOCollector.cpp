@@ -1,7 +1,7 @@
 #include "PSOPrecacheMaterial.h"
 
-#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialShared.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin

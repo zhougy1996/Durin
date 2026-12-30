@@ -76,9 +76,7 @@ namespace Durin
 		checkf(InitOptions.ViewFamily, "AddSceneView requires a destination view family");
 		auto& Family = *InitOptions.ViewFamily;
 		if (Family.Scene) InitOptions.FeatureLevel = Family.Scene->GetFeatureLevel();
-		auto& View = Family.Views.emplace_back(std::move(InitOptions));
-		if (Family.Scene && Family.Scene->HasMaterialQualityOverride())
-			View.MaterialQualityOverride = Family.Scene->GetMaterialQuality();
+		Family.Views.emplace_back(std::move(InitOptions));
 	}
 
 	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, std::function<void(FSceneViewFamilyResult)> OnRendered,

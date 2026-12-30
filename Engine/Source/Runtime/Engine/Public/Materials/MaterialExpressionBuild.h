@@ -7,8 +7,9 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialIR.h"
-#include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialAttributeValues.h"
+#include "Materials/MaterialExpressionTypes.h"
+#include "Materials/MaterialParameterTypes.h"
 
 namespace Durin
 {

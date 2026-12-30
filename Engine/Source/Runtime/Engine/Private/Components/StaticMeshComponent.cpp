@@ -138,11 +138,11 @@ namespace Durin
 			return nullptr;
 		}
 
-		return CreateStaticMeshSceneProxy(RenderData, BuildMaterialRenderBindings(RenderData->MaterialSlots.size()));
+		return CreateStaticMeshSceneProxy(RenderData, BuildMaterialRenderProxies(RenderData->MaterialSlots.size()));
 	}
 
 	auto DStaticMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-		std::vector<FMaterialRenderBinding*> MaterialBindings) -> std::unique_ptr<FPrimitiveSceneProxy>
+		std::vector<FMaterialRenderProxy*> MaterialBindings) -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		return std::make_unique<FStaticMeshSceneProxy>(RenderData, std::move(MaterialBindings));
 	}

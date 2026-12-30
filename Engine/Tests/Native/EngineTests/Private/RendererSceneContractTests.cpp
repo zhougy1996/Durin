@@ -23,7 +23,6 @@
 #include "Tasks/Task.h"
 #include "RDG/RDGDiagnostics.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/GPUSceneRendering.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
 #include <gtest/gtest.h>
@@ -314,42 +313,31 @@ TEST_F(FRendererSceneContractTests, ViewportDiagnosticsAreRequestedIndependently
 namespace Durin
 {
 
-	TEST_F(FRendererSceneContractTests, UnusedMeshSetupBelongsToThePassSetThroughExecutionAndAbandonment)
+	TEST_F(FRendererSceneContractTests, UnusedMeshSetupCanFinishAfterIndependentGraphWork)
 	{
 		EnqueueRenderCommand("UnusedMeshSetup", [](FRHICommandListImmediate&) {
 			FBarrierRecordingContext Backend;
 			FRHICommandListExecutor Executor(Backend);
-			FGPUSceneDynamicContext Submission;
-			for (bool Execute : {true, false})
-			{
-				Tasks::FTaskEvent Gate("Generate");
-				std::atomic<bool> Generated = false;
-				FRDGBuilder Graph;
-				{
-					FMeshDrawCommandPassSet Passes;
-					auto& Pass = Passes.Get(RendererPrivate::EMeshPipelinePass::Forward);
-					Pass.DispatchPassSetup(2, [&] {
-						EXPECT_TRUE(Gate.Wait(2.0));
-						Generated = true;
-					});
-					EXPECT_TRUE(Pass.DispatchInstanceSetup(Graph, Submission, false, 0));
-					EXPECT_FALSE(Pass.DispatchInstanceSetup(Graph, Submission, false, 0));
-					if (Execute)
-					{
-						Graph.AddPass("Independent", Graph.AllocParameters<FRenderTargetBindingSlots>(),
-							ERDGPassFlags::Copy | ERDGPassFlags::NeverCull, [&](FRHICommandListImmediate&) {
-								EXPECT_FALSE(Generated.load());
-								EXPECT_EQ(Pass.GetMaxNumDraws(), 2u);
-								Gate.Trigger();
-							});
-						Graph.Execute(Executor.GetImmediateCommandList());
-						Passes.WaitForPendingSetupTasks();
-						EXPECT_EQ(Pass.GetMaxNumDraws(), 0u);
-					}
-					else Gate.Trigger();
-				}
-				EXPECT_TRUE(Generated.load());
-			}
+			Tasks::FTaskEvent Gate("Generate");
+			std::atomic<bool> Generated = false;
+			FRDGBuilder Graph;
+			FMeshDrawCommandPassSet Passes;
+			auto& Pass = Passes.Get(RendererPrivate::EMeshPipelinePass::Forward);
+			Pass.DispatchPassSetup(2, [&] {
+				EXPECT_TRUE(Gate.Wait(2.0));
+				Generated = true;
+			});
+			Pass.DispatchInstanceSetup(Graph, false, 0);
+			Graph.AddPass("Independent", Graph.AllocParameters<FRenderTargetBindingSlots>(),
+				ERDGPassFlags::Copy | ERDGPassFlags::NeverCull, [&](FRHICommandListImmediate&) {
+					EXPECT_FALSE(Generated.load());
+					EXPECT_EQ(Pass.GetMaxNumDraws(), 2u);
+					Gate.Trigger();
+				});
+			Graph.Execute(Executor.GetImmediateCommandList());
+			Passes.WaitForPendingSetupTasks();
+			EXPECT_TRUE(Generated.load());
+			EXPECT_EQ(Pass.GetMaxNumDraws(), 0u);
 		});
 		FlushRenderingCommands();
 	}

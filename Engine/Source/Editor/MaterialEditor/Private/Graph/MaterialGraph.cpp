@@ -28,9 +28,9 @@ namespace Durin::MaterialEditor
 			for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 			{
 				const auto Input = *Material.GetNumericInputForProperty(Definition.Property);
-				GetMaterialSurfaceOutputLink(Result, Definition.Property) = ToGraphLink(Input.Connection);
+				Result.Get(Definition.Property).Connection = ToGraphLink(Input.Connection);
 				const auto V = ReadMaterialNumericDefault(Input, Definition.Property);
-				GetMaterialSurfaceOutputDefault(Result, Definition.Property) = {V[0], V.size() > 1 ? V[1] : 0.f, V.size() > 2 ? V[2] : 0.f};
+				Result.Get(Definition.Property).Literal = {V[0], V.size() > 1 ? V[1] : 0.f, V.size() > 2 ? V[2] : 0.f};
 			}
 			return Result;
 		}

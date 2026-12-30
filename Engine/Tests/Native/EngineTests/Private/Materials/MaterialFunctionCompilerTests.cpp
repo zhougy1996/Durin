@@ -390,12 +390,8 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	const auto Map = Material->GetGameThreadShaderMap();
 	const auto State = Leaf->GetStateId();
 	const auto Revision = Material->GetMaterialContentRevision();
-	int Notifications = 0;
-	const auto Handle = Material->GetParameterChanges().AddLambda([&]() { ++Notifications; });
 	Weight->DefaultValue = .25f;
 	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
-	EXPECT_EQ(Notifications, 1);
-	Material->GetParameterChanges().Remove(Handle);
 	Weight->Metadata.DisplayName = "New display name";
 	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);

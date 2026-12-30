@@ -104,13 +104,14 @@ namespace Durin
 			uint32 Width, uint32 Height,
 			uint64 Frame, double RealTimeSeconds) -> std::shared_ptr<const FHZBOcclusionFrame>;
 		RENDERER_API auto Submit(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			const FGBufferGraphOutput& GBuffer, std::shared_ptr<FHZBBoundsBatch> Batch) -> std::shared_ptr<FOcclusionFeedback>;
-		RENDERER_API void Publish(const std::shared_ptr<FOcclusionFeedback>& Submission);
+			const FGBufferGraphOutput& GBuffer, std::shared_ptr<FHZBBoundsBatch> Batch) -> bool;
+		void PublishCurrent();
 	private:
 		auto Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
-			-> std::shared_ptr<FOcclusionFeedback>;
+			-> FOcclusionFeedback*;
 		auto MapResults(FHZBOcclusionFrame& Frame, double Time) -> void;
-		std::array<std::shared_ptr<FOcclusionFeedback>, OcclusionSlotCount> Slots;
+		// RDG borrows each readback by reference until recording completes.
+		std::array<FOcclusionFeedback, OcclusionSlotCount> Slots;
 		uint64 Sequence = 0;
 		std::optional<uint64> LastFrame;
 		double LastRenderTime = 0;

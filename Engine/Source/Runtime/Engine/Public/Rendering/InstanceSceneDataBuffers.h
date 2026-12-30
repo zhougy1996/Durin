@@ -68,10 +68,10 @@ namespace Durin
 		auto GetWorldByIndex(size_t Index) const -> const FWorldInstance& { return World[Index]; }
 		auto GetWorldByRelativeId(size_t RelativeId) const -> const FWorldInstance& { return World[Order[RelativeId]]; }
 
+		ENGINE_API auto FindRelativeId(FPrimitiveInstanceId Id) const -> std::optional<uint32>;
 	private:
 		friend class FInstancedStaticMeshSceneProxy;
 		auto BuildOrder() -> void;
-		auto FindRelativeId(FPrimitiveInstanceId Id) const -> std::optional<uint32>;
 		auto UpdateTransform(size_t Index, const FMatrix& LocalToWorld) -> void;
 		std::vector<FWorldInstance> World;
 		std::vector<FInstanceSceneData> Rows;

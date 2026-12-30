@@ -4,7 +4,7 @@
 #include "RenderResource.h"
 #include "Texture/Texture.h"
 #include "Threading/RunnableThread.h"
-#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialUniformInputs.h"
 #include "Materials/MaterialShaderMap.h"
 
 namespace Durin
@@ -13,6 +13,7 @@ namespace Durin
 	{
 		FUniformProgram Program;
 		FByteBuffer UniformPayload;
+		std::vector<FMaterialRenderTexture> Resources;
 	};
 
 	static auto BindTexture(FMaterialRenderTexture& Binding, const FMaterialTextureValue& Texture) -> void
@@ -38,7 +39,7 @@ namespace Durin
 	{
 		static const auto Empty = std::make_shared<const FStorage>(FStorage{
 			nullptr,
-			FByteBuffer(MaterialUniformHeaderBytes, std::byte{0})});
+			FByteBuffer(MaterialUniformHeaderBytes, std::byte{0}), {}});
 		Storage = Empty;
 	}
 
@@ -60,28 +61,15 @@ namespace Durin
 		if (Count > Local.size()) Spill = std::make_unique_for_overwrite<FLanes[]>(Count);
 		std::span<FLanes> Scratch(Spill ? Spill.get() : Local.data(), Count);
 		if (!Expressions->RunPreshader(Parameters.GetNumeric(), Outputs, Scratch)) return false;
-		Data->Program = std::move(Expressions);
-		Out.Storage = std::move(Data);
-		Out.BindResources(Parameters);
-		return true;
-	}
-
-	auto FMaterialRenderRepresentation::BindResources(const FMaterialUniformInputs& Parameters) -> void
-	{
-		const auto& Expressions = *Storage->Program;
-		const auto& Slots = Expressions.Layout.Resources;
-		if (Slots.empty()) return;
-		auto Bindings = std::make_shared<std::vector<FMaterialRenderTexture>>(Slots.size());
-		for (size_t I = 0; I < Slots.size(); ++I) (*Bindings)[I].Dimension = Slots[I];
+		auto& Bindings = Data->Resources;
+		Bindings.resize(Layout.Resources.size());
+		for (size_t I = 0; I < Bindings.size(); ++I) Bindings[I].Dimension = Layout.Resources[I];
 		const auto& Textures = Parameters.GetTextures();
 		for (size_t I = 0; I < Textures.size(); ++I)
-			if (Textures[I]) BindTexture((*Bindings)[Expressions.TextureParameters[I].ResourceIndex], *Textures[I]);
-		Resources = std::move(Bindings);
-	}
-
-	auto FMaterialRenderRepresentation::GetProgram() const -> const FUniformExpressionSet*
-	{
-		return Storage->Program.get();
+			if (Textures[I]) BindTexture(Bindings[Expressions->TextureParameters[I].ResourceIndex], *Textures[I]);
+		Data->Program = std::move(Expressions);
+		Out.Storage = std::move(Data);
+		return true;
 	}
 
 	auto FMaterialRenderRepresentation::GetLayout() const
@@ -99,7 +87,6 @@ namespace Durin
 	auto FMaterialRenderRepresentation::GetResources() const
 		-> std::span<const FMaterialRenderTexture>
 	{
-		if (!Resources) return {};
-		return *Resources;
+		return Storage->Resources;
 	}
 }

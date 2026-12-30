@@ -3,8 +3,8 @@
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialProgramTypes.h"
-
+#include "Materials/MaterialDiagnostic.h"
+#include "Materials/MaterialFwd.h"
 
 namespace Durin
 {

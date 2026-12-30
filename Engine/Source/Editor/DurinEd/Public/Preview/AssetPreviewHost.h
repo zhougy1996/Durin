@@ -8,7 +8,6 @@
 
 namespace Durin
 {
-	enum class EMaterialQualityLevel : uint8;
 	class MWidget;
 	class AActor;
 	class DDirectionalLightComponent;
@@ -50,7 +49,6 @@ namespace Durin
 		FName LightComponentName = "PreviewLight";
 		bool bBeginPlay = false;
 		std::optional<ERHIFeatureLevel> FeatureLevel;
-		std::optional<EMaterialQualityLevel> MaterialQuality;
 	};
 
 	// Owns the engine-neutral scene, lighting, offscreen viewport, and teardown
@@ -69,7 +67,7 @@ namespace Durin
 		DURINED_API auto IsAvailable() const -> bool;
 		DURINED_API auto GetDiagnostic() const -> const std::string&;
 		DURINED_API auto GetContentActor() const -> AActor*;
-		DURINED_API auto SetRenderingConfiguration(ERHIFeatureLevel FeatureLevel, EMaterialQualityLevel Quality) -> bool;
+		DURINED_API auto SetFeatureLevel(ERHIFeatureLevel FeatureLevel) -> bool;
 		DURINED_API auto GetFeatureLevel() const -> ERHIFeatureLevel;
 		DURINED_API auto SetVisible(bool bVisible) -> void;
 		DURINED_API auto Tick(float DeltaSeconds) -> void;

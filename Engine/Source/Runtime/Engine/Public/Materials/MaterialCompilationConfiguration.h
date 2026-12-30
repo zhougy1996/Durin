@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialDomain.h"
 #include "RHIFeatureLevel.h"
 #include "RHIGlobals.h"
 
@@ -13,6 +13,10 @@ namespace Durin
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIBackend Backend = ERHIBackend::Vulkan;
+		auto MatchesBackendAndQuality(const FMaterialCompilationConfiguration& Other) const -> bool
+		{
+			return Backend == Other.Backend && Quality == Other.Quality;
+		}
 		auto operator<=>(const FMaterialCompilationConfiguration&) const = default;
 	};
 

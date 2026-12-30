@@ -12,6 +12,7 @@
 #include "NativeRenderingEnvironment.h"
 #include "Templates/GuardValue.h"
 #include "Shader/GlobalShader.h"
+#include "Shader/GlobalShaderCompilation.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "../../RDGTestParameters.h"
 
@@ -40,7 +41,7 @@
 #include "RHICommandList.h"
 #include "RHICapabilities.h"
 #include "Shader/Shader.h"
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompiler.h"
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "Renderers/DeferredLighting.h"
@@ -294,11 +295,14 @@ namespace Durin
 	} // namespace
 
 #if defined(_WIN32)
+	static auto CompileSurfaceShaders(FShaderMapBase& Map, std::span<const FShaderType* const> Types) -> bool
+	{
+		return static_cast<bool>(CompileShaderMapSync(Map, Types, VulkanShaderTarget));
+	}
+
 	TEST_F(FEditorGridVulkanTests, MonaRoundedBoxesMatchOverLoadedAndClearedTargets)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		const FVector2f Logical{64, 48};
 		const FMonaRect Surface{{}, Logical};
@@ -373,9 +377,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, MonaMixedAtlasMatchesStandaloneLinearSamplingAndMissingSlotsStayTransparent)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		const FVector2f Size{64, 16};
 		const FMonaRect Full{{}, Size};
@@ -445,9 +447,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, MonaSkippedProducersPreserveDrawOrderBindingsAndOverlay)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		const FVector2f Size{32, 16};
 		const FMonaRect Full{{}, Size}, Left{{}, {16, 16}};
@@ -514,9 +514,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, MonaLayersAndObliqueClipsPreserveBoxAndLineCoverage)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		const FVector2f Size{64, 64};
 		const FMonaRect Full{{}, Size};
@@ -546,9 +544,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, MonaInheritedClipMatchesBoundedSiblings)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		FEditorStyle Publisher;
 		ASSERT_TRUE(Publisher.Publish(FEditorTheme{}));
@@ -608,9 +604,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, MonaEditorControlStatesAtFixedDensity)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		FEditorStyle Publisher;
 		FEditorTheme Theme;
@@ -757,9 +751,7 @@ namespace Durin
 
 	TEST_F(FEditorGridVulkanTests, MonaGlyphAtlasMatchesWholeLineAtDisplayScales)
 	{
-		auto Resources = Mona::CreateSurfaceResources([](FShaderMapBase& Map, std::span<const FShaderType* const> Types) {
-			return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
-		});
+		auto Resources = Mona::CreateSurfaceResources(CompileSurfaceShaders);
 		ASSERT_TRUE(Resources);
 		Mona::FSlateApplication::Create();
 		FVector2f Logical{256, 48};
@@ -983,14 +975,11 @@ namespace Durin
 
     TEST_F(FEditorGridVulkanTests, TexturedQuadAutomaticBindingsPreserveClippingAndColor)
     {
-        FShaderCompileOptions Options(VulkanShaderTarget);
-        Options.EntryPoints = {"VertexMain", "FragmentMain"};
-        Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
         using VS = FTexturedQuadDrawVertex;
         using PS = FTexturedQuadDrawFragment;
         const std::array<const FShaderType*, 2> Types{&VS::StaticType(), &PS::StaticType()};
         FShaderMapBase Map;
-        const auto Prepared = InitializeShaderMapFromTypesSync(Map, Types, Options);
+        const auto Prepared = CompileShaderMapSync(Map, Types, VulkanShaderTarget);
         ASSERT_TRUE(Prepared) << Prepared.Error;
         EnqueueRenderCommand("TexturedQuadAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             FValidationFrame Frame(Commands);

@@ -5,6 +5,7 @@
 #include "RenderingTest.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialShared.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/MountPaths.h"
 #include "RHICommandList.h"

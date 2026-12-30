@@ -11,11 +11,13 @@
 #include "Renderers/SceneVisibility.h"
 #include "IRendererModule.h"
 #include "RDG/RDGDefinitions.h"
+#include "RDG/RDGParameters.h"
 #include "Tasks/Task.h"
 
 namespace Durin
 {
 	class FInstanceCullingManager;
+	struct FPreparedPostProcess;
 	class FScene;
 	struct FRendererResources;
 	struct FDeferredDirectionalLightingPassResources;
@@ -38,7 +40,8 @@ namespace Durin
 			size_t ViewIndex) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 			const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
-		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex) -> bool;
+		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, uint32 ViewIndex,
+			FPreparedPostProcess&& Draw) -> void;
 		bool SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const FViewInfo& View, FDeferredDirectionalLightingPassResources& Lighting,
 			TRDGUniformBufferRef<FBasePassUniformParameters>& BasePass);
@@ -50,16 +53,13 @@ namespace Durin
 		struct FInitViewTasks;
 		auto BeginInitViews(FRHICommandListImmediate& Commands,
 			FInitViewTasks& InitTasks) -> ERenderViewResult;
-		auto EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-			FInstanceCullingManager& InstanceCullingManager, FInitViewTasks& InitTasks) -> ERenderViewResult;
-		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> ERenderViewResult;
+		auto EndInitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+			FInitViewTasks& InitTasks) -> ERenderViewResult;
+		auto BuildFamilyGraph(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> bool;
+		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FViewInfo& ViewInfo, FInstanceCullingManager& Manager) -> void;
+		void WaitForMeshPassSetup() const;
 		auto FinishViews(FSceneViewFamilyResult& Result) -> void;
 		auto LaunchShadowGather(FViewInfo& ViewInfo, const Tasks::FTask& Publication) -> Tasks::TTask<bool>;
-		auto ExecuteGraph_RenderThread(
-			FRDGBuilder& Graph,
-			FRHICommandListImmediate& CommandList,
-			FRDGCapture* OutRenderGraphCapture
-		) -> void;
 
 		FRendererResources& SharedResources;
 		const FSceneViewFamily& Family;
@@ -67,7 +67,7 @@ namespace Durin
 		FScene* const Scene;
 		const FFamilyPipelineState FamilyPipelineState;
 		FGPUSceneDynamicContext GPUSceneDynamicContext;
-		FSceneUniformBuffer SceneUniforms;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniforms;
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;
 		FSortedLightSetSceneInfo SortedLights;

@@ -6,13 +6,13 @@
 #include "RHIDefinitions.h"
 #include "Materials/MaterialCompileLifecycle.h"
 
-namespace Durin { struct FMaterialCompilerDependency; struct FMaterialCompilerEnvironment; }
+namespace Durin { struct FMaterial; struct FMaterialCompilerDependency; struct FMaterialShaderMapInputs; }
 
 namespace Durin::MaterialReload
 {
 	auto LoadFunctionBody(std::string_view Path) -> std::expected<std::string_view, std::string>;
 	// Game-thread subscriptions cover the accepted map and any replacement in flight.
-	auto Track(const std::shared_ptr<FMaterial>& Resource, const FMaterialCompilerEnvironment* Pending = nullptr) -> void;
+	auto Track(const std::shared_ptr<FMaterial>& Resource, const FMaterialShaderMapInputs* Pending = nullptr) -> void;
 	auto TrackFailedEnvironment(const std::shared_ptr<FMaterial>& Resource) -> void;
 	auto Forget(FMaterial& Resource) -> void;
 	auto AreCurrent(const FShaderTargetIdentity& Target, std::span<const FMaterialCompilerDependency> Dependencies) -> bool;

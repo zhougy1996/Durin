@@ -1,14 +1,38 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/ObjectMacros.h"
 
-#include "Materials/MaterialTypes.h"
-#include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialParameters.h"
 
-#include "MaterialParameterValues.gen.h"
+#include "MaterialInstanceParameters.gen.h"
 
 namespace Durin
 {
+	DSTRUCT()
+	struct FMaterialStaticBoolOverride
+	{
+		GENERATED_BODY()
+		DPROPERTY(Edit)
+		FGuid DeclarationId;
+		DPROPERTY(Edit)
+		bool Value = false;
+		DPROPERTY()
+		FMaterialParameterInfo ParameterInfo;
+		DPROPERTY(Edit)
+		bool bOverride = true;
+		auto operator==(const FMaterialStaticBoolOverride&) const -> bool = default;
+	};
+
+	DSTRUCT()
+	struct FStaticParameterSetRuntimeData
+	{
+		GENERATED_BODY()
+		DPROPERTY(Edit)
+		std::vector<FMaterialStaticBoolOverride> StaticSwitchParameters;
+	};
+
 	// Persists only the scalar value selected by this record's type.
 	DSTRUCT()
 	struct FMaterialScalarParameterValue
@@ -77,27 +101,6 @@ namespace Durin
 		static auto PropertyName() -> FName { return FName("TextureParameterValues"); }
 		auto GetValue() const -> FMaterialParameterValue { return FMaterialParameterValue(Value); }
 		auto SetValue(const FMaterialParameterValue& InValue) -> void { Value = InValue.GetTexture(); }
-	};
-
-	// Indexed by the declarations of one admitted program. Missing textures use slot fallbacks.
-	struct FMaterialUniformInputs
-	{
-		using FLanes = std::array<float, 4>;
-		FMaterialUniformInputs() = default;
-		ENGINE_API explicit FMaterialUniformInputs(std::shared_ptr<const struct FUniformExpressionSet> Program);
-		ENGINE_API auto SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> bool;
-		auto IsCompleteFor(const FUniformExpressionSet& Expressions) const -> bool
-		{
-			return Program.get() == &Expressions && Missing == 0;
-		}
-		auto GetNumeric() const -> const std::vector<FLanes>& { return Numeric; }
-		auto GetTextures() const -> const std::vector<std::optional<FMaterialTextureValue>>& { return Textures; }
-		auto operator==(const FMaterialUniformInputs&) const -> bool = default;
-	private:
-		std::shared_ptr<const FUniformExpressionSet> Program;
-		std::vector<FLanes> Numeric;
-		std::vector<std::optional<FMaterialTextureValue>> Textures;
-		size_t Missing = 0;
 	};
 
 	// Dispatches reflected scratch edits to the concrete record type.

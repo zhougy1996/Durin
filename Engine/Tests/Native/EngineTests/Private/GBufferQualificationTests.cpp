@@ -2,6 +2,10 @@
 #include "GBufferGraphOutput.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "RDG/RDGParameterStruct.h"
+#include "RDG/RDGBufferTransfer.h"
+#include "RDG/RDGDiagnostics.h"
+#include "RHIGPUReadback.h"
+#include "UnifiedBuffer.h"
 #include "RDG/RDGTextureTransfer.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
 #include "Renderers/SceneOcclusion.h"
@@ -85,6 +89,59 @@ namespace Durin::Tests
 		}
 	}
 
+	static void CheckScatterUpload()
+	{
+		EnqueueRenderCommand("ScatterReadback", [](FRHICommandListImmediate& Commands) {
+			FSceneQualificationFrame Frame(Commands);
+			FRendererRDGAllocator Allocator;
+			// A pending compute pipeline initially selects the transfer fallback.
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			do
+			{
+				FBufferRHIRef Storage;
+				using FRow = std::array<uint32, 8>;
+				const FRow First{1, 2, 3, 4, 5, 6, 7, 8};
+				const FRow Last{8, 7, 6, 5, 4, 3, 2, 1};
+				{
+					FRDGBuilder Graph;
+					const auto Buffer = ResizeStructuredBufferIfNeeded(Graph, Storage, 2 * sizeof(FRow), "Rows");
+					FScatterUploadBuffer Upload(sizeof(FRow));
+					Upload.Add(0, FRow{});
+					Upload.Add(1, First);
+					std::move(Upload).Upload(Graph, Buffer, "Initial");
+					Graph.Execute(Commands, &Allocator);
+				}
+				FRHIGPUBufferReadback Readback;
+				FRDGBuilder Graph;
+				Graph.BeginCapture();
+				constexpr uint32 Bytes = 3 * sizeof(FRow);
+				const auto Buffer = ResizeStructuredBufferIfNeeded(Graph, Storage, Bytes, "Rows");
+				FScatterUploadBuffer Upload(sizeof(FRow));
+				Upload.Add(2, First);
+				Upload.Add(0, Last);
+				std::move(Upload).Upload(Graph, Buffer, "Sparse");
+				AddEnqueueCopyPass(Graph, "ReadRows", Readback, Buffer, Bytes);
+				Graph.Execute(Commands, &Allocator);
+				Commands.BlockUntilGPUIdle();
+				Commands.PollReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				ASSERT_TRUE(Readback.IsReady());
+				const auto* Rows = static_cast<const FRow*>(Readback.Lock(Bytes));
+				ASSERT_NE(Rows, nullptr);
+				EXPECT_EQ(Rows[0], Last);
+				EXPECT_EQ(Rows[1], First);
+				EXPECT_EQ(Rows[2], First);
+				Readback.Unlock();
+				if (std::ranges::any_of(Graph.Capture().Passes, [](const auto& Pass) {
+					return Pass.Type == ERDGAccessDomain::Compute;
+				})) return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			} while (std::chrono::steady_clock::now() < Deadline);
+			FAIL() << "ScatterUpload compute pipeline did not become ready";
+		});
+		FlushRenderingCommands();
+	}
+
 	static void CheckOcclusionReadback(FBoxScene& Boxes)
 	{
 		EnqueueRenderCommand("OcclusionReadback", [&](FRHICommandListImmediate& Commands) {
@@ -114,10 +171,10 @@ namespace Durin::Tests
 					.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)}, "Depth");
 			};
 
-			struct FCase { uint32 Count; bool ViewFailed = false; bool FamilyFailed = false; bool MoveCamera = false; };
-			for (const auto [Count, ViewFailed, FamilyFailed, MoveCamera] :
+			struct FCase { uint32 Count; bool ViewFailed = false; bool FamilyFailed = false; bool MoveCamera = false; bool Invalidate = false; };
+			for (const auto [Count, ViewFailed, FamilyFailed, MoveCamera, Invalidate] :
 				{FCase{3}, FCase{2}, FCase{0}, FCase{.Count = 3, .ViewFailed = true},
-				 FCase{.Count = 3, .FamilyFailed = true}, FCase{3}, FCase{.Count = 3, .MoveCamera = true}})
+				 FCase{.Count = 3, .FamilyFailed = true}, FCase{3}, FCase{.Count = 3, .MoveCamera = true}, FCase{.Count = 3, .Invalidate = true}})
 			{
 				FRDGBuilder Graph;
 				auto Depth = MakeDepth(Graph);
@@ -134,34 +191,31 @@ namespace Durin::Tests
 					});
 				const auto Unused = Graph.AddPass("Unused", Graph.AllocParameters<FRenderTargetBindingSlots>(),
 					ERDGPassFlags::Copy, [](FRHICommandList&) { ADD_FAILURE(); });
-				auto Request = Submit(Graph, Depth);
+				bool Submitted = Submit(Graph, Depth);
 				// The optional HZB pipelines can still be compiling on the first view.
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-				while (!Request && Number == 1 && std::chrono::steady_clock::now() < Deadline)
+				while (!Submitted && Number == 1 && std::chrono::steady_clock::now() < Deadline)
 				{
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-					Request = Submit(Graph, Depth);
+					Submitted = Submit(Graph, Depth);
 				}
-				ASSERT_TRUE(Request);
-				EXPECT_FALSE(Request->bValid);
 				Graph.Execute(Commands, &Allocator);
+				ASSERT_TRUE(Submitted);
 				EXPECT_FALSE(Graph.IsPassCulled(Draw));
 				EXPECT_TRUE(Graph.IsPassCulled(Unused));
 				using EStatus = RendererPrivate::EMeshDrawStatus;
 				EXPECT_EQ(Result.GetDrawStatus(), Count == 0 ? EStatus::Empty : Count == 2 ? EStatus::Incomplete : EStatus::Complete);
-				RenderView.PendingOcclusion = Request;
+				if (Invalidate) Tester.Invalidate();
 				if (ViewFailed) RenderView.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
 				RenderView.FinishOcclusion(FamilyFailed ? ERenderViewResult::RendererResourcesUnavailable : ERenderViewResult::Success);
-				EXPECT_FALSE(RenderView.PendingOcclusion);
 				Commands.BlockUntilGPUIdle();
 				Commands.PollReadbacks();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				ASSERT_TRUE(Request->Readback.IsReady());
 				// Move before consuming the completed submission, without a gap in history.
 				if (MoveCamera) View.ViewLocation.x += 20000;
 				Snapshot = Begin();
 				ASSERT_TRUE(Snapshot);
-				const bool Valid = Count == 3 && !ViewFailed && !FamilyFailed && !MoveCamera;
+				const bool Valid = Count == 3 && !ViewFailed && !FamilyFailed && !MoveCamera && !Invalidate;
 				EXPECT_EQ(bool(Snapshot->Previous), Valid);
 				if (Valid) EXPECT_EQ(Snapshot->Values, (std::vector<uint32>{1}));
 				if (Number == 2)
@@ -171,49 +225,6 @@ namespace Durin::Tests
 					EXPECT_FALSE(Snapshot->Previous);
 				}
 			}
-
-			// Keep three real RHI requests pending without relying on GPU timing.
-			const auto Source = GDynamicRHI->RHICreateBuffer(Commands,
-				FRHIBufferCreateDesc::Create("Pending", 4, 4, EBufferUsageFlags::SourceCopy));
-			std::shared_ptr<FOcclusionFeedback> Last;
-			{
-				FRHICommandList Unsubmitted;
-				for (size_t I = 0; I < OcclusionSlotCount; ++I)
-				{
-					FRDGBuilder Graph;
-					Last = Submit(Graph, MakeDepth(Graph));
-					ASSERT_TRUE(Last);
-					Last->Readback.EnqueueCopy(Unsubmitted, Source, 4);
-					if (I == 0)
-					{
-						Tester.Publish(Last);
-						Snapshot = Begin();
-						ASSERT_TRUE(Snapshot);
-						EXPECT_FALSE(Snapshot->Previous);
-					}
-					Tester.Invalidate();
-					Tester.Publish(Last);
-					EXPECT_FALSE(Last->bValid);
-					Snapshot = Begin();
-					ASSERT_TRUE(Snapshot);
-					EXPECT_FALSE(Snapshot->Previous);
-				}
-				FRDGBuilder Full;
-				EXPECT_FALSE(Submit(Full, MakeDepth(Full)));
-			}
-			EXPECT_EQ(Last->Readback.GetState(), ERHIGPUReadbackState::Canceled);
-			std::shared_ptr<FOcclusionFeedback> Unpublished;
-			{
-				FRDGBuilder Abandoned;
-				Unpublished = Submit(Abandoned, MakeDepth(Abandoned));
-			}
-			ASSERT_TRUE(Unpublished);
-			EXPECT_FALSE(Unpublished->bValid);
-			Snapshot = Begin();
-			ASSERT_TRUE(Snapshot);
-			EXPECT_FALSE(Snapshot->Previous);
-			Tester.Publish(Unpublished);
-			EXPECT_FALSE(Unpublished->bValid);
 		});
 		FlushRenderingCommands();
 	}
@@ -266,6 +277,7 @@ TEST(FGBufferQualificationTests, GBufferRecordingAndLighting)
 			SCOPED_TRACE("Occlusion history and readback lifetime");
 			Tests::CheckOcclusionReadback(Scene);
 		}
+		Tests::CheckScatterUpload();
 		Tests::CheckLightingAndContactShadows(Scene, Lit);
 	});
 }

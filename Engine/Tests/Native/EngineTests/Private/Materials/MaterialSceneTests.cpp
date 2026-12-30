@@ -1,15 +1,19 @@
 #include "Materials/MaterialExpressionEditing.h"
+#include "Materials/MaterialShared.h"
+#include "Materials/MaterialUniformInputs.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "SurfaceFunctionTestSupport.h"
 #include "MaterialExpressionTestFactory.h"
 #include "Materials/Material.h"
-#include "Client/ViewportClient.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
+#include "PSOPrecacheMaterial.h"
 #include "Rendering/SceneInterface.h"
+#include "Scene.h"
+#include "Tasks/Task.h"
 #include "RenderingThread.h"
 #include "../../../MaterialTestGraph.h"
 #include "DObject/Package.h"
@@ -65,7 +69,6 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 	EXPECT_FALSE(Leaf->GetMaterialResource(Level, Low));
 	ASSERT_TRUE(RequestMaterialRecompile(*Leaf));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Leaf);
-	ASSERT_TRUE(Testing::CompileForRendering(*Leaf, Low, Level));
 	auto CheckOwners = [&](DMaterialInterface* Expected) {
 		for (const auto Quality : {High, Low})
 		{
@@ -75,11 +78,9 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 			const auto* Selected = Leaf->GetMaterialResource(Level, Quality);
 			ASSERT_TRUE(Selected);
 			EXPECT_EQ(Selected, Expected->GetMaterialResource(Level, Quality));
-			EXPECT_EQ(Selected->GetMaterialInterface(), Expected);
 		}
 	};
-	CheckOwners(Base);
-	auto* Proxy = Leaf->GetRenderBinding(Level, High);
+	auto* Proxy = Leaf->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
 	auto Check = [&](EMaterialDepthWritePolicy Expected, FName Input) {
 		EnqueueRenderCommand("CheckInheritedDraw", [=](FRHICommandListImmediate&) {
@@ -87,11 +88,21 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 			ASSERT_TRUE(Draw);
 			EXPECT_EQ(Draw->Properties.DepthWritePolicy, Expected);
 			EXPECT_TRUE(Draw->Material.GetRenderingThreadShaderMap()->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Input}));
-			EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread(Level));
 		});
 		FlushRenderingCommands();
 	};
 	Check(EMaterialDepthWritePolicy::Disabled, "Rough");
+	ASSERT_TRUE(Testing::CompileForRendering(*Leaf, Low, Level));
+	CheckOwners(Base);
+	// Inactive delivery must leave the evaluated High binding intact without another draw.
+	EnqueueRenderCommand("CheckActiveUniformsAfterInactiveCompile", [=](FRHICommandListImmediate&) {
+		const auto* Material = Proxy->GetMaterialNoFallback(Level);
+		ASSERT_TRUE(Material);
+		EXPECT_EQ(Material->Configuration.Quality, High);
+		EXPECT_FALSE(Proxy->GetUniformExpressionCache(Level).GetRepresentation().GetUniformPayload().empty());
+	});
+	FlushRenderingCommands();
 	ASSERT_TRUE(Leaf->SetPropertyOverrides(Depth));
 	Check(EMaterialDepthWritePolicy::Disabled, "Rough");
 	Depth.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Enabled;
@@ -115,6 +126,12 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 	ASSERT_TRUE(Leaf->SetPropertyOverrides(Local));
 	ASSERT_TRUE(RequestMaterialRecompile(*Leaf));
 	ASSERT_TRUE(Leaf->HasPendingCompilation());
+	EXPECT_FALSE(FMaterialPSOPrecacheParams::FromMaterial(*Leaf, Level));
+	EnqueueRenderCommand("CheckPendingPermutation", [=](FRHICommandListImmediate&) {
+		const auto Draw = Proxy->GetMaterialWithFallback(Level);
+		EXPECT_EQ(&Draw.Proxy, FMaterialRenderProxy::GetDefaultMaterial_RenderThread());
+	});
+	FlushRenderingCommands();
 	ASSERT_TRUE(Leaf->SetParentAndPropertyOverrides(Base, {}));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	CheckOwners(Base);
@@ -147,36 +164,40 @@ TEST_F(FMaterialSceneTests, ReparentResolvesTheNewProgramAndPreservesRetainedUni
 	ASSERT_TRUE(Parent->SetParentEditorOnly(First));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Parent));
 	ASSERT_TRUE(Parent->SetScalarParameterValue("First", .25f));
-	auto* Binding = Leaf->GetRenderBindingForScene(*Harness.World->GetRenderScene());
+	auto* Binding = Leaf->GetRenderProxy();
 	ASSERT_TRUE(Binding);
-	const auto Read = [&](FMaterialRenderRepresentation& Snapshot) {
+	const auto Read = [&](FMaterialRenderRepresentation& Snapshot, FName Name, float Value) {
 		const auto Map = Leaf->GetGameThreadShaderMap();
 		ASSERT_TRUE(Map);
 		FMaterialRenderRepresentation Expected;
-		ASSERT_TRUE(FUniformExpressionSet::Evaluate(Map->GetUniformProgram(), Leaf->GetMaterialRenderParameters(), Expected));
+		const auto Input = Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Name});
+		ASSERT_TRUE(Input);
+		FMaterialUniformInputs Inputs(Map->GetUniformProgram());
+		ASSERT_TRUE(Inputs.SetParameter(*Input, FMaterialParameterValue::MakeScalar(Value)));
+		ASSERT_TRUE(FUniformExpressionSet::Evaluate(Map->GetUniformProgram(), Inputs, Expected));
 		EnqueueRenderCommand("ReadInheritedUniforms", [&](FRHICommandListImmediate&) {
-			ASSERT_TRUE(Binding->EvaluateUniformExpressions_RenderThread());
-			Snapshot = Binding->GetUniformExpressionCache().GetRepresentation();
+			ASSERT_TRUE(Binding->EvaluateUniformExpressions_RenderThread(Level));
+			Snapshot = Binding->GetUniformExpressionCache(Level).GetRepresentation();
 		});
 		FlushRenderingCommands();
 		EXPECT_TRUE(std::ranges::equal(Snapshot.GetUniformPayload(), Expected.GetUniformPayload()));
 	};
 	FMaterialRenderRepresentation Before, After;
-	ASSERT_NO_FATAL_FAILURE(Read(Before));
+	ASSERT_NO_FATAL_FAILURE(Read(Before, "First", .25f));
 	const FByteBuffer Retained(std::from_range, Before.GetUniformPayload());
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Second));
 	ASSERT_TRUE(Leaf->SetScalarParameterValue("Second", .75f));
 	MarkAsGarbage(Parent);
 	MarkAsGarbage(First);
 	CollectGarbage(EObjectFlags::Standalone);
-	ASSERT_EQ(Binding, Leaf->GetRenderBindingForScene(*Harness.World->GetRenderScene()));
-	ASSERT_NO_FATAL_FAILURE(Read(After));
+	ASSERT_EQ(Binding, Leaf->GetRenderProxy());
+	ASSERT_NO_FATAL_FAILURE(Read(After, "Second", .75f));
 	EXPECT_EQ(Before.GetLayout().Identity, After.GetLayout().Identity);
 	EXPECT_TRUE(std::ranges::equal(Before.GetUniformPayload(), Retained));
 	EXPECT_FALSE(std::ranges::equal(After.GetUniformPayload(), Retained));
 }
 
-TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRecoversOnReparent)
+TEST_F(FMaterialSceneTests, QualitySwitchPreparesMissingMapsAndFailedDrawsDoNotRetry)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture Mounts;
@@ -188,47 +209,57 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 	constexpr auto Low = EMaterialQualityLevel::Low;
 	auto* Base = NewObject<DMaterial>();
 	Testing::FMaterialTestGraph Graph;
-	auto* Quality = Graph.Add<DMaterialExpressionQualitySwitch>();
-	Quality->High = {Graph.Parameter("Fine")};
+	auto* Switch = Graph.Add<DMaterialExpressionQualitySwitch>();
+	Switch->High = {Graph.Parameter("Fine")};
 	// A texture cannot feed the numeric roughness input on the Low branch.
-	Quality->Low = {Graph.Parameter<DMaterialExpressionTextureParameter>("Invalid")};
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Quality};
+	Switch->Low = {Graph.Parameter<DMaterialExpressionTextureParameter>("Invalid")};
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Switch};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	auto* Leaf = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Base));
-	auto* HighView = Leaf->GetRenderBinding(Level, High);
-	auto* LowView = Leaf->GetRenderBinding(Level, Low);
-	ASSERT_TRUE(HighView);
-	ASSERT_TRUE(LowView);
-	EXPECT_EQ(&HighView->Proxy, Leaf->GetRenderProxy());
-	EXPECT_EQ(&LowView->Proxy, Leaf->GetRenderProxy());
+	struct FRestoreQuality
+	{
+		EMaterialQualityLevel Previous = GetMaterialQualityLevel();
+		~FRestoreQuality() { SetMaterialQualityLevel(Previous); }
+	} Restore;
+	ASSERT_TRUE(SetMaterialQualityLevel(High));
+	auto* Proxy = Leaf->GetRenderProxy();
+	ASSERT_TRUE(Proxy);
 	Leaf->CacheResourceShadersForRendering(Level, High, EMaterialShaderPrecompileMode::Background);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Leaf);
 	EXPECT_TRUE(Base->HasPendingCompilation());
-	auto CheckView = [Level](FMaterialRenderBinding* View, FName Input) {
+	auto CheckView = [Level, Proxy](EMaterialQualityLevel Quality, FName Input) {
+		ASSERT_TRUE(SetMaterialQualityLevel(Quality));
 		EnqueueRenderCommand("CheckQualitySelection", [=](FRHICommandListImmediate&) {
-			const auto Draw = View->GetMaterialWithFallback(Level);
+			const auto Draw = Proxy->GetMaterialWithFallback(Level);
+			EXPECT_EQ(Draw.Material.Configuration.Quality, Quality);
 			if (Input == FName{})
 			{
-				EXPECT_EQ(&Draw.Binding, FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level, View->Configuration.Quality));
+				EXPECT_EQ(&Draw.Proxy, FMaterialRenderProxy::GetDefaultMaterial_RenderThread());
 			}
 			else
 				EXPECT_TRUE(Draw.Material.GetRenderingThreadShaderMap()->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Input}));
-			EXPECT_TRUE(Draw.Binding.EvaluateUniformExpressions_RenderThread());
+			EXPECT_TRUE(Draw.Proxy.EvaluateUniformExpressions_RenderThread(Level));
 		});
 		FlushRenderingCommands();
 	};
-	CheckView(HighView, {});
+	CheckView(High, {});
 	ASSERT_TRUE(Testing::CompileForRendering(*Leaf, High, Level));
-	EXPECT_FALSE(Testing::CompileForRendering(*Leaf, Low, Level));
+	CheckView(High, "Fine");
+	ASSERT_FALSE(Leaf->GetMaterialResource(Level, Low));
+	CheckView(Low, {});
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Leaf);
+	EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level, Low));
 	EXPECT_FALSE(Leaf->GetMaterialResourceDiagnostics(Level, Low).empty());
-	CheckView(LowView, {});
-	CheckView(HighView, "Fine");
+	EXPECT_EQ(Leaf->GetRenderProxy(), Proxy);
+	CheckView(Low, {});
+	EXPECT_FALSE(Base->HasPendingCompilation());
+	CheckView(High, "Fine");
 
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(nullptr));
 	EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level, High));
 	EXPECT_FALSE(Leaf->GetMaterialResourceDiagnostics(Level, High).empty());
-	CheckView(HighView, {});
+	CheckView(High, {});
 	EXPECT_TRUE(Base->GetGameThreadShaderMap(Level, High));
 
 	auto* Replacement = NewObject<DMaterial>();
@@ -238,80 +269,98 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 	Branch->Low = {Valid.Parameter("Coarse")};
 	Valid.Outputs.Get(EMaterialProperty::MP_Roughness) = {Branch};
 	ASSERT_TRUE(Valid.ApplyTo(*Replacement));
-	ASSERT_TRUE(Testing::CompileForRendering(*Replacement, Low, Level));
 	ASSERT_TRUE(Testing::CompileForRendering(*Replacement, High, Level));
 	ASSERT_TRUE(Leaf->SetParentEditorOnly(Replacement));
 	EXPECT_TRUE(Leaf->GetMaterialResourceDiagnostics(Level, Low).empty());
-	CheckView(HighView, "Fine");
-	CheckView(LowView, "Coarse");
-	CheckView(HighView, "Fine");
+	CheckView(High, "Fine");
+	ASSERT_TRUE(SetMaterialQualityLevel(Low));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Leaf);
+	CheckView(Low, "Coarse");
+	CheckView(High, "Fine");
 	MarkAsGarbage(Leaf);
 	MarkAsGarbage(Replacement);
 	MarkAsGarbage(Base);
 }
 
-TEST_F(FMaterialSceneTests, DefaultAndPinnedViewDemandFollowsReparentAndUnbind)
+TEST_F(FMaterialSceneTests, SharedPermutationAndDepthUpdatesKeepAttachedPrimitives)
 {
 	using namespace Durin;
 	Testing::FRenderSceneHarness Harness;
-	const auto Level = FSceneInterface::GetDefaultFeatureLevel();
-	constexpr auto Low = EMaterialQualityLevel::Low;
-	constexpr auto High = EMaterialQualityLevel::High;
-	struct FRestoreQuality
-	{
-		EMaterialQualityLevel Previous = GetMaterialQualityLevel();
-		~FRestoreQuality() { SetMaterialQualityLevel(Previous); }
-	} Restore;
-	ASSERT_TRUE(SetMaterialQualityLevel(High));
-	TStrongObjectPtr<DMaterial> First(NewObject<DMaterial>());
-	TStrongObjectPtr<DMaterial> Second(NewObject<DMaterial>());
-	TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());
-	First->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	Second->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	ASSERT_TRUE(Child->SetParentEditorOnly(First.Get()));
-	FViewportClient DefaultView, PinnedView;
-	FSceneViewSettings Settings;
-	Settings.PostProcess.Materials.emplace_back(*Child);
-	DefaultView.SetViewSettings(Settings);
-	Settings.PostProcess.Materials = {FPostProcessMaterialNode(*Child, Level, Low)};
-	PinnedView.SetViewSettings(Settings);
-	const auto Selected = [](const FViewportClient& View) {
-		return View.GetViewSettings().PostProcess.Materials.front().GetBinding_GameThread();
+	auto* Scene = static_cast<FScene*>(Harness.World->GetRenderScene());
+	auto* Base = NewObject<DMaterial>();
+	Testing::FMaterialTestGraph Graph;
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
+	auto* Child = NewObject<DMaterialInstanceConstant>();
+	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
+	auto* Mesh = Testing::CreateDebugTriangle();
+	auto* First = Harness.CreateStaticMeshComponent("First");
+	auto* Second = Harness.CreateStaticMeshComponent("Second");
+	First->SetStaticMesh(Mesh);
+	Second->SetStaticMesh(Mesh);
+	ASSERT_TRUE(First->SetMaterial(Base));
+	ASSERT_TRUE(Second->SetMaterial(Child));
+	Harness.World->SendAllEndOfFrameUpdates();
+	ASSERT_TRUE(First->HasSceneProxy() && Second->HasSceneProxy());
+
+	std::vector<FPrimitiveSceneInfo*> Original;
+	uint64 Revision = 0;
+	EnqueueRenderCommand("CaptureMaterialUsers", [&](FRHICommandListImmediate&) {
+		Scene->Update();
+		Original = Scene->GetPrimitiveSceneInfos();
+		Revision = Scene->GetOcclusionRevision_RenderThread();
+	});
+	FlushRenderingCommands();
+	ASSERT_EQ(Original.size(), 2u);
+	const auto CheckUsers = [&] {
+		Harness.World->SendAllEndOfFrameUpdates();
+		EnqueueRenderCommand("CheckMaterialUsers", [&](FRHICommandListImmediate&) {
+			Scene->Update();
+			// A replacement can reuse the persistent index while the old scene info awaits removal.
+			EXPECT_TRUE(std::ranges::is_permutation(Original, Scene->GetPrimitiveSceneInfos()));
+			EXPECT_EQ(Scene->GetOcclusionRevision_RenderThread(), Revision + 1);
+			Revision = Scene->GetOcclusionRevision_RenderThread();
+		});
+		FlushRenderingCommands();
 	};
-	const auto* Pinned = Selected(PinnedView);
-	ASSERT_TRUE(Pinned);
-	EXPECT_NE(Selected(DefaultView), Pinned);
-	EXPECT_FALSE(First->GetMaterialResource(Level, Low));
-	ASSERT_TRUE(SetMaterialQualityLevel(Low));
-	EXPECT_EQ(Selected(DefaultView), Pinned);
-	ASSERT_TRUE(SetMaterialQualityLevel(High));
-	EXPECT_NE(Selected(DefaultView), Pinned);
-	EXPECT_EQ(Selected(PinnedView), Pinned);
-	ASSERT_TRUE(Child->SetParentEditorOnly(Second.Get()));
-	EXPECT_EQ(Selected(PinnedView), Pinned);
-	NotifyMaterialShaderReload(EMaterialShaderReloadScope::All);
-	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_TRUE(Second->GetGameThreadShaderMap(Level, Low));
-	EXPECT_TRUE(Second->GetGameThreadShaderMap(Level, High));
-	Second->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
-	FMaterialPropertyOverrides Local;
-	Local.bOverrideTwoSided = true;
-	Local.Values.bTwoSided = !Second->GetStaticProperties().bTwoSided;
-	ASSERT_TRUE(Child->SetPropertyOverrides(Local));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Child);
-	EXPECT_TRUE(Child->GetGameThreadShaderMap(Level, Low));
-	ASSERT_TRUE(Child->SetPropertyOverrides({}));
-	Second->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	PinnedView.SetViewSettings({});
-	auto Properties = Second->GetStaticProperties();
-	Properties.bTwoSided = !Properties.bTwoSided;
-	ASSERT_TRUE(Second->SetStaticProperties(Properties));
-	ASSERT_TRUE(RequestMaterialRecompile(*Second));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Second);
-	EXPECT_FALSE(Second->GetGameThreadShaderMap(Level, Low));
-	EXPECT_TRUE(Second->GetGameThreadShaderMap(Level, High));
-	EXPECT_EQ(Selected(DefaultView), Child->GetRenderBinding(Level, High));
+	ASSERT_TRUE(Testing::CompileForRendering(*Base, GetMaterialQualityLevel(), Scene->GetFeatureLevel()));
+	CheckUsers();
+	auto Properties = Base->GetStaticProperties();
+	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+	ASSERT_TRUE(Base->SetStaticProperties(Properties));
+	CheckUsers();
+	First->UnregisterComponent();
+	Second->UnregisterComponent();
+	MarkAsGarbage(Mesh);
+	MarkAsGarbage(Child);
+	MarkAsGarbage(Base);
+}
+
+TEST_F(FMaterialSceneTests, EmptyReplacementPSOSetResumesWithheldProxy)
+{
+	using namespace Durin;
+	Testing::FRenderSceneHarness Harness;
+	auto* Material = NewObject<DMaterial>();
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	auto* Mesh = Testing::CreateDebugTriangle();
+	auto* Component = Harness.CreateStaticMeshComponent("Waiting");
+	Component->SetStaticMesh(Mesh);
+	ASSERT_TRUE(Component->SetMaterial(Material));
+	Harness.World->SendAllEndOfFrameUpdates();
+	Component->DestroyRenderState();
+	Tasks::FTaskEvent Gate("OldMaterialPSO");
+	const std::array<Tasks::FTask, 1> Pending{Gate};
+	Component->GetPSOPrecacheComponentData().SetRequests({}, Pending, Component);
+	EXPECT_TRUE(Component->IsPSOPrecaching());
+	auto Properties = Material->GetStaticProperties();
+	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+	EXPECT_TRUE(Material->SetStaticProperties(Properties));
+	EXPECT_FALSE(Component->IsPSOPrecaching());
+	EXPECT_TRUE(Component->HasSceneProxy());
+	Gate.Trigger();
+	Component->UnregisterComponent();
+	MarkAsGarbage(Mesh);
+	MarkAsGarbage(Material);
 }
 
 TEST_F(FMaterialSceneTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverride)
@@ -429,11 +478,12 @@ TEST_F(FMaterialSceneTests, SharedFunctionDefaultUpdatesInheritedUniformsAndPres
 	ASSERT_TRUE(Leaf && Other);
 	ASSERT_TRUE(Other->SetScalarParameterValue("Weight", .875f));
 	const auto Read = [&](DMaterialInterface& Owner, FMaterialRenderRepresentation& Snapshot) {
-		auto* Binding = Owner.GetRenderBindingForScene(Scene);
+		const auto Level = Scene.GetFeatureLevel();
+		auto* Binding = Owner.GetRenderProxy();
 		ASSERT_TRUE(Binding);
 		EnqueueRenderCommand("ReadFunctionUniforms", [&](FRHICommandListImmediate&) {
-			ASSERT_TRUE(Binding->EvaluateUniformExpressions_RenderThread());
-			Snapshot = Binding->GetUniformExpressionCache().GetRepresentation();
+			ASSERT_TRUE(Binding->EvaluateUniformExpressions_RenderThread(Level));
+			Snapshot = Binding->GetUniformExpressionCache(Level).GetRepresentation();
 		});
 		FlushRenderingCommands();
 	};
@@ -450,6 +500,18 @@ TEST_F(FMaterialSceneTests, SharedFunctionDefaultUpdatesInheritedUniformsAndPres
 	EXPECT_TRUE(std::ranges::equal(Before.GetUniformPayload(), Retained));
 	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Inherited));
 	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), Shadow.GetUniformPayload()));
+	// A parent write may refresh the leaf cache, but the local value still wins.
+	ASSERT_TRUE(Leaf->SetScalarParameterValue("Weight", .875f));
+	FMaterialRenderRepresentation Local;
+	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Local));
+	ASSERT_TRUE(Parent->SetScalarParameterValue("Weight", .625f));
+	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Inherited));
+	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), Local.GetUniformPayload()));
+	ASSERT_TRUE(Leaf->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}));
+	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Inherited));
+	FMaterialRenderRepresentation UpdatedParent;
+	ASSERT_NO_FATAL_FAILURE(Read(*Parent, UpdatedParent));
+	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), UpdatedParent.GetUniformPayload()));
 	ASSERT_TRUE(Parent->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}));
 	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Inherited));
 	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), After.GetUniformPayload()));

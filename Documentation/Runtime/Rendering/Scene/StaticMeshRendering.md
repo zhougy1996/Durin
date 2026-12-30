@@ -359,9 +359,10 @@ an instanced run and reuse a pipeline binding. Source wrappers can expire.
 
 The [scene cache](GPUScene.md#cpu-dynamic-instancing) resolves each
 primitive's source record to a pass-local direct draw or shared bucket.
-Binding layout changes retire affected commands before replacing the
-layout. Same-layout material
-resource changes update the stable Uniform table. Numeric material updates reuse logical Uniform buffers; scene transforms patch
+Structural material updates retire affected commands before replacing
+uniform bindings, even when the layout stays the same. Within an installed
+program, numeric and texture edits update the logical Uniform buffer in
+place. Scene transforms patch
 persistent scene records. Pass resources remain frame-local. The implementation and
 required lifetime/recording boundaries are specified in
 [Renderer Frame Preparation](../Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts).

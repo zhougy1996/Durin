@@ -172,29 +172,24 @@ permutation. See the [authoring guide](../../../Editor/Guides/PostProcessVolumes
 ## Per-view Slot and Preview
 
 The camera owns weighted blendables. The material editor retains its preview
-asset and selects a pinned feature level and quality. Both use
+asset and selects its feature level. Both use
 `FSceneView::OverridePostProcessSettings` and
-`DMaterialInterface::OverrideBlendableSettings`. The viewport tracks
-compile demand for persistent entries without owning a separate material.
-A reusable `FPostProcessMaterialNode` pairs a weak object identity with
-a process-local ID for the proxy and an optional pinned level and quality.
-Named reconstruction preserves the object key but receives a new proxy ID
-even if storage is reused. The game thread verifies the ID before selecting
-a configuration binding. A missing entry contributes no
-pass and cannot change a replacement's compile demand.
+`DMaterialInterface::OverrideBlendableSettings`. A reusable
+`FPostProcessMaterialNode` stores a weak material reference. Each submission
+acquires the current proxy. Named reconstruction can preserve the object key
+and redirect a node to its replacement. An expired reference contributes no pass.
 
 Adding a view to a scene family sets its feature level before material
-selection. A pinned scene supplies the view quality. Explicit material
-entries keep their own configuration. `BeginRenderingViewFamily` resolves
+selection. All views use global material quality. `BeginRenderingViewFamily` resolves
 the final settings after view extensions
 and world updates. Each submission rebuilds its ordered list of borrowed
-bindings, locations and priorities. The queued family runs before any later
+proxies, locations and priorities. The queued family runs before any later
 owner retirement command. Direct render-thread callers with material effects
 must call `FSceneView::ResolvePostProcessMaterials_GameThread` on each
 view immediately before enqueueing work and repeat it for every submission.
 An unresolved view supplies no material passes. Never reuse a resolved list
 after its command. Renderer reads only the resolved list and
-queries the requested binding without surface fallback, accepts only the current PostProcess entry ABI,
+queries the proxy at the view feature level without surface fallback, accepts only the current PostProcess entry ABI,
 and captures material uniforms, textures, samplers and the resolved
 [collection buffers](MaterialSystem.md#world-scoped-parameter-collections).
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.
@@ -214,7 +209,7 @@ diagnostic. Compiler diagnostics remain attached to the material.
 
 The material editor previews PostProcess over its normal studio input mesh with
 the default surface material. Surface previews continue to assign the selected
-material to the mesh. Domain changes on the same object, quality selection and
+material to the mesh. Domain changes on the same object and
 feature-level changes rebind the appropriate slot. Compilation failure therefore
 leaves a visible studio input, with existing editor diagnostics.
 

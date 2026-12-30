@@ -3,6 +3,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Class.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceParameters.h"
 #include "Materials/MaterialInstance.h"
 #include "Misc/AssertionMacros.h"
 
@@ -81,30 +82,14 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	FMaterialParameterPanelModel::FMaterialParameterPanelModel(DMaterialInterface* InMaterial, std::function<void()> OnInvalidated)
-		: Material(InMaterial)
-		, Instance(Cast<DMaterialInstance>(InMaterial))
+	FMaterialParameterPanelModel::FMaterialParameterPanelModel(DMaterialInterface* InMaterial)
+		: ObservedMaterial(InMaterial)
 	{
-		ObservedMaterial = InMaterial;
-		if (InMaterial)
-			ChangeHandle = InMaterial->GetParameterChanges().AddLambda(
-				[State = std::weak_ptr<bool>(Invalidated), Notify = std::move(OnInvalidated)] {
-					const auto Dirty = State.lock();
-					if (!Dirty || *Dirty) return;
-					*Dirty = true;
-					if (Notify) Notify();
-				});
 		Refresh();
-	}
-
-	FMaterialParameterPanelModel::~FMaterialParameterPanelModel()
-	{
-		if (auto* Owner = ObservedMaterial.Get()) Owner->GetParameterChanges().Remove(ChangeHandle);
 	}
 
 	auto FMaterialParameterPanelModel::Refresh() -> void
 	{
-		if (!std::exchange(*Invalidated, false)) return;
 		Material = ObservedMaterial.Get();
 		Instance = Cast<DMaterialInstance>(Material);
 		Entries.clear();

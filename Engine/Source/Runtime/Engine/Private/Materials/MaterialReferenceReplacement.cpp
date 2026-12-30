@@ -6,7 +6,6 @@
 #endif
 #include "BufferVisualizationData.h"
 #include "Texture/Texture.h"
-#include "MaterialDependencyIndex.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/StrongObjectPtr.h"
@@ -40,8 +39,6 @@ namespace Durin
 		};
 		std::vector<FCollectionWrite> CollectionWrites;
 		bool bCommitted = false;
-		std::optional<Private::FMaterialDependencyIndex> PreparedDependencies;
-		uint64 DependencyRevision = 0;
 	public:
 		auto Prepare(const FObjectReplacementMap& Map) -> std::expected<void, FObjectReplacementError> override
 		{
@@ -49,8 +46,6 @@ namespace Durin
 			VisualizationWrites.clear();
 			CollectionWrites.clear();
 			bCommitted = false;
-			DependencyRevision = Private::GetMaterialDependencyIndex().Revision;
-			PreparedDependencies = Private::PrepareMaterialDependencyReplacement(Map);
 			const auto& Records = GetBufferVisualizationData().Records;
 			for (size_t I = 0; I < Records.size(); ++I)
 			{
@@ -129,7 +124,7 @@ namespace Durin
 			const auto& Records = GetBufferVisualizationData().Records;
 			for (const auto& Write : VisualizationWrites)
 				if (Write.Index >= Records.size() || Records[Write.Index].Material.Get() != Write.Before) return false;
-			return Private::GetMaterialDependencyIndex().Revision == DependencyRevision && std::ranges::all_of(Writes, [](const auto& Write) {
+			return std::ranges::all_of(Writes, [](const auto& Write) {
 				return Write.Owner.Get() && Write.Owner->CachedExpressionData == Write.Before;
 			}) && std::ranges::all_of(CollectionWrites, [](const auto& Write) {
 				if (!Write.Owner.Get() || Write.Owner->States.size() != Write.StateCount) return false;
@@ -152,10 +147,9 @@ namespace Durin
 				GetBufferVisualizationData().Records[Write.Index].Material = std::move(Write.After);
 			for (auto& Write : Writes) Write.Owner->CachedExpressionData.swap(Write.After);
 			for (auto& Write : CollectionWrites) Write.Owner->States.find(Write.Id)->second = std::move(Write.After);
-			std::swap(Private::GetMaterialDependencyIndex(), *PreparedDependencies);
 			bCommitted = true;
 		}
-		auto Abort() noexcept -> void override { Writes.clear(); VisualizationWrites.clear(); CollectionWrites.clear(); PreparedDependencies.reset(); }
+		auto Abort() noexcept -> void override { Writes.clear(); VisualizationWrites.clear(); CollectionWrites.clear(); }
 		auto CanRetire() const -> bool override { return bCommitted; }
 	};
 

@@ -128,10 +128,10 @@ namespace Durin::RendererPrivate
 		}
 		auto GetMeshDrawCommands() const -> const FMeshCommandOneFrameArray& { WaitForSetupTask(); return VisibleMeshDrawCommands; }
 		RENDERER_API void DispatchPassSetup(uint32 NumDynamicElements = 0, TMoveOnlyFunction<void()> Generate = {});
-		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
-			bool bMerge, uint32 InstanceCount) -> bool;
-		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
-			bool bMerge, uint32 InstanceCount, FInstanceCullingContext&& Culling) -> bool;
+		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph,
+			bool bMerge, uint32 InstanceCount) -> void;
+		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph,
+			bool bMerge, uint32 InstanceCount, FInstanceCullingContext&& Culling) -> void;
 		void ReservePassInputs(size_t Count)
 		{
 			require(!SetupTask.IsValid() && !bFinalized);

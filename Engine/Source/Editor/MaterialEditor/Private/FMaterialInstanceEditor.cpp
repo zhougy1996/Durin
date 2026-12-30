@@ -7,7 +7,11 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/Package.h"
+#include "DObject/ObjectLifecycle.h"
+#include "Delegates/Delegate.h"
 #include "MaterialEditorUI.h"
+#include "Materials/MaterialFwd.h"
+#include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Settings/MaterialEditorProfileSettings.h"
@@ -206,7 +210,23 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MSizeBox> Details = MNew<MSizeBox>({});
 		std::shared_ptr<MSizeBox> Parameters = MNew<MSizeBox>({});
 		std::optional<FRendering> Rendering;
-		uint64 ContentRevision = 0;
+		FDelegateHandle FunctionChanged;
+		std::vector<std::pair<FObjectKey, uint64>> Sources;
+
+		// Package edits include inherited values that do not change the shader revision.
+		auto SourcesChanged(const DMaterialInterface& Instance, bool Capture = false) -> bool
+		{
+			if (Capture) Sources.clear();
+			size_t Index = 0;
+			for (auto* Asset = &Instance; IsValid(Asset) && Index < MaterialMaximumParentDepth; Asset = Asset->GetParent(), ++Index)
+			{
+				const auto* Package = Asset->GetPackage();
+				const std::pair<FObjectKey, uint64> Source{FObjectKey(Asset), Package ? Package->GetModificationRevision() : 0};
+				if (Capture) Sources.push_back(Source);
+				else if (Index >= Sources.size() || Sources[Index] != Source) return true;
+			}
+			return Index != Sources.size();
+		}
 
 		auto Guard(const std::shared_ptr<MVerticalBox>& Panel)
 		{
@@ -217,8 +237,8 @@ namespace Durin::MaterialEditor
 				if (!Self || !Row || !Row->IsMounted()) return {};
 				auto Editor = Self->Owner.lock();
 				if (!Editor || !Editor->IsActiveEditor() || Editor->IsReadOnly() || !Editor->Source || !Editor->Parameters
-					|| Editor->Parameters->GetInstance() != Editor->Source.Get() || Editor->Parameters->NeedsRefresh()
-					|| Self->ContentRevision != Editor->Source->GetMaterialContentRevision()) return {};
+					|| Editor->Parameters->GetInstance() != Editor->Source.Get()
+					|| Self->SourcesChanged(*Editor->Source)) return {};
 				return Editor;
 			};
 		}
@@ -345,15 +365,9 @@ namespace Durin::MaterialEditor
 			if (!Instance || Editor->Inspector.lock().get() != this) return;
 			auto& Model = Editor->Parameters;
 			const bool Changed = !Rendering || !Model || Model->GetInstance() != Instance;
-			const bool RefreshParameters = Changed || Model->NeedsRefresh();
-			ContentRevision = Instance->GetMaterialContentRevision();
-			if (Changed)
-			{
-				Model = std::make_shared<FMaterialParameterPanelModel>(Instance, [Weak = Editor->Inspector] {
-					if (auto Panel = Weak.lock()) Panel->RequestWidgetUpdate();
-				});
-			}
-			else if (RefreshParameters) Model->Refresh();
+			SourcesChanged(*Instance, true);
+			if (Changed) Model = std::make_shared<FMaterialParameterPanelModel>(Instance);
+			else Model->Refresh();
 
 			FResolvedMaterialProperties Resolved;
 			auto Result = ResolveMaterialProperties(*Instance, Resolved);
@@ -364,22 +378,25 @@ namespace Durin::MaterialEditor
 				Rendering = std::move(Next);
 				BuildRendering(*Instance, *Rendering);
 			}
-			if (RefreshParameters)
-			{
-				Editor->ParameterPreview = std::make_shared<FMaterialParameterPreview>(Instance);
-				BuildParameters(*Editor);
-			}
+			Editor->ParameterPreview = std::make_shared<FMaterialParameterPreview>(Instance);
+			BuildParameters(*Editor);
 		}
 
 	public:
 		auto CheckRevision(const DMaterialInstance& Instance, bool Reloaded) -> void
 		{
-			if (Reloaded || ContentRevision != Instance.GetMaterialContentRevision()) RequestWidgetUpdate();
+			if (Reloaded || SourcesChanged(Instance)) RequestWidgetUpdate();
 		}
+
+		~MInspector() override { GetMaterialFunctionChangedEvent().Remove(FunctionChanged); }
 
 		auto Initialize(std::weak_ptr<FMaterialInstanceEditor> Weak) -> void
 		{
 			Owner = Weak;
+			FunctionChanged = GetMaterialFunctionChangedEvent().AddLambda([Weak](const DMaterialFunctionInterface&) {
+				if (auto Editor = Weak.lock())
+					if (auto Panel = Editor->Inspector.lock()) Panel->RequestWidgetUpdate();
+			});
 			SetEnabled(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return E && !E->IsReadOnly(); }));
 			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
 			Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
@@ -423,7 +440,6 @@ namespace Durin::MaterialEditor
 			if (Preview) Preview->SetVisible(false);
 			return;
 		}
-		// Rendering-only overrides can advance the revision without a parameter event.
 		if (auto Panel = Inspector.lock()) Panel->CheckRevision(*Instance, !Parameters);
 		if (ProfileSettings->bPreviewVisible && !Preview)
 		{

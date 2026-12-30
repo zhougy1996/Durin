@@ -6,7 +6,7 @@ Modules: RenderCore, Engine, Renderer
 
 Last reviewed: 2026-12-30
 
-Scene-owned Primitive/Instance buffer mirrors, upload transactions and native
+Scene-owned Primitive/Instance buffer mirrors, graph uploads and native
 recovery follow [Persistent GPU scene storage](../Scene/GPUScene.md).
 
 `FRenderResource` owns registry membership and the rendering-thread
@@ -150,8 +150,8 @@ cannot detect stale IDs. Base and shadow recording must finish even when
 statistics are disabled. Recorded RHI work retains the graphics request
 and resources needed for replay independently of these CPU states.
 
-Scene membership exclusively owns SceneInfo. Frame references resolve its persistent
-index/generation on the render thread and cannot extend its lifetime. Dynamic
+Scene membership exclusively owns SceneInfo. Frame construction borrows it
+until the render thread resolves instance addresses for the passes. Dynamic
 collectors retain immutable upload records and GPUScene leases independently;
 they never retain SceneInfo storage.
 

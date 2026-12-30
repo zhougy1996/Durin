@@ -24,7 +24,6 @@
 namespace Durin
 {
 	class FSceneViewState;
-	struct FOcclusionFeedback;
 
 	struct FViewInfo final : FSceneView
 	{
@@ -63,7 +62,6 @@ namespace Durin
 
 		FMainViewCullingPolicy MainViewCulling;
 		FSceneVisibilityResult Visibility;
-		std::shared_ptr<FOcclusionFeedback> PendingOcclusion;
 		RENDERER_API void FinishOcclusion(ERenderViewResult FamilyResult);
 		FMeshDrawCommandPassSet MeshPasses;
 		std::vector<FDirectionalShadow> DirectionalShadows;

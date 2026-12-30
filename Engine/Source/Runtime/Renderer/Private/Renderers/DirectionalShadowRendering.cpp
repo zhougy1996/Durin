@@ -3,6 +3,7 @@
 #include "Renderers/DirectionalShadowRendering.h"
 #include "RHIStaticStates.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialShared.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
@@ -90,8 +91,8 @@ namespace Durin::RendererPrivate
 				if (UseDefaultMaterial(Draw.Material, Properties))
 				{
 					const auto Level = GetFeatureLevel();
-					const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level, Draw.Binding.Configuration.Quality);
-					if (Default && Default != &Draw.Binding)
+					const auto* Default = FMaterialRenderProxy::GetDefaultMaterial_RenderThread();
+					if (Default && Default != &Draw.Proxy)
 					{
 						const auto Replacement = Default->GetDrawBinding(Level);
 						if (Replacement && &Replacement->Material != &Draw.Material

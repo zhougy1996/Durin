@@ -23,7 +23,7 @@
 #include "MetalShaderFormat.h"
 #include "ShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 
@@ -918,32 +918,22 @@ namespace Durin
 	public:
 		struct FCompletedRequest final : IShaderBuildRequest
 		{
-			uint32* WaitCalls = nullptr;
-			std::vector<EShaderBuildPriority>* Priorities = nullptr;
 			bool Finished = false;
 			auto RequestCancel() -> bool override { return false; }
-			auto SetPriority(EShaderBuildPriority Priority) -> void override { if (Priorities) Priorities->push_back(Priority); }
-			auto Wait() -> EShaderBuildWaitResult override { if (WaitCalls) ++*WaitCalls; return EShaderBuildWaitResult::Completed; }
+			auto SetPriority(EShaderBuildPriority) -> void override {}
+			auto Wait() -> EShaderBuildWaitResult override { return EShaderBuildWaitResult::Completed; }
 			auto IsComplete() const -> bool override { return Finished; }
 
 		};
-		uint32 Compiles = 0;
-		uint32 Waits = 0;
-		std::vector<EShaderBuildPriority> Priorities;
-		bool LastInlineExecution = false;
 		bool DeferMounted = false;
 		std::vector<std::function<void()>> Pending;
 		FShaderCompilerResult Completion{.Status = EShaderBuildStatus::Canceled};
 		auto GetBuildVersion() const -> uint64 override { return 1; }
 		auto GetCompileAdapterVersion() const -> FShaderCompileAdapterVersion override { return {}; }
-		auto CompileMounted(std::string_view, const FShaderCompileOptions&, FShaderBuildRequestOptions Options, FShaderBuildCompletion Callback)
+		auto CompileMounted(std::string_view, const FShaderCompileOptions&, FShaderBuildRequestOptions, FShaderBuildCompletion Callback)
 			-> FShaderBuildHandle override
 		{
 			auto Job = std::make_shared<FCompletedRequest>();
-			Job->WaitCalls = &Waits;
-			Job->Priorities = &Priorities;
-			LastInlineExecution = Options.bInlineExecution;
-			++Compiles;
 			auto Deliver = [Job, Callback = std::move(Callback), Output = Completion]() mutable {
 				Callback(std::move(Output));
 				Job->Finished = true;
@@ -1004,28 +994,16 @@ namespace Durin
 		}
 	};
 
-	TEST_F(FShaderFoundationTests, ExplicitSyncIsHostOnlyAndRenderWaitsNeverBlock)
+	TEST_F(FShaderFoundationTests, SyncCompilationReportsDiagnosticsAndRejectsRenderThreadCalls)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
 		FScopedShaderCompletionStub Backend;
 		Backend.Stub->Completion = FShaderCompilerResult::Failure("explicit sync diagnostic");
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
 		FShaderMapBase Map;
-		const auto Sync = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
+		const auto Sync = CompileShaderMapSync(Map, Types, VulkanShaderTarget);
 		EXPECT_EQ(Sync.Error, "explicit sync diagnostic");
-		EXPECT_TRUE(Backend.Stub->LastInlineExecution);
-		EXPECT_EQ(Backend.Stub->Compiles, 1u);
-		{
-			FPreparedShaderMapScope Capture;
-			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
-			EXPECT_EQ(Backend.Stub->Compiles, 1u);
-		}
-		Backend.Stub->DeferMounted = true;
-		// A host-side ordinary demand must remain nonblocking too.
-		EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Pending);
-		EXPECT_FALSE(Backend.Stub->LastInlineExecution);
-		EXPECT_EQ(Backend.Stub->Waits, 1u);
+		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
 		auto& Manager = FShaderCompilingManager::Get();
 		class FRenderInvocation final : public FRunnable
 		{
@@ -1036,231 +1014,12 @@ namespace Durin
 		Invocation.Function = [&] {
 			EXPECT_EQ(Manager.CompileMountedSync("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Manager.CompileGeneratedSync({}).Status, EShaderBuildStatus::Error);
-			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
-			EXPECT_EQ(Backend.Stub->Compiles, 2u);
+			EXPECT_EQ(CompileShaderMapSync(Map, Types, VulkanShaderTarget).Status, EShaderBuildStatus::Error);
 		};
 		std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Invocation, "ShaderSyncContract", 0,
 			EThreadPriority::Normal, EThreadRole::RenderingThread));
 		ASSERT_NE(Thread, nullptr);
 		Thread->WaitForCompletion();
-		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
-		ClearShaderMapPreparations();
-	}
-
-	TEST_F(FShaderFoundationTests, PendingQueriesReportCancellationAfterInvalidation)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		struct FPreparationCleanup
-		{
-			FCompletionShaderStub& Stub;
-			~FPreparationCleanup()
-			{
-				for (auto& Pending : Stub.Pending) if (auto Callback = std::move(Pending)) Callback();
-				ClearShaderMapPreparations();
-			}
-		} Cleanup{*Backend.Stub};
-		Backend.Stub->DeferMounted = true;
-		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
-		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
-		FShaderMapBase Map;
-		FShaderMapQueryResult Query;
-		auto Poll = [&] {
-			Query = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-			return Query.Status;
-		};
-		EXPECT_EQ(Poll(), EShaderMapStatus::Pending);
-		InvalidateShaderMapPreparations();
-		EXPECT_EQ(Poll(), EShaderMapStatus::Pending);
-		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
-		EXPECT_EQ(Poll(), EShaderMapStatus::Canceled);
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
-	}
-
-	TEST_F(FShaderFoundationTests, FixedShaderPreparationReportsCanceledBuild)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
-		FShaderProgramRegistration Registration("CanceledPreparation", "Shader", EShaderRequestEligibility::EditorOnly,
-			{&FGlobalFixtureVertexShader::StaticType()});
-		ASSERT_TRUE(Registration.IsValid());
-		auto Preparation = FShaderMapPreparation::Request("CanceledPreparation", {"Shader"});
-		EXPECT_EQ(Preparation.Poll().Status, EShaderMapStatus::Canceled);
-	}
-
-	TEST_F(FShaderFoundationTests, ReadyPreparationSurvivesReleaseOfAnotherOwner)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		struct FPreparationCleanup { ~FPreparationCleanup() { ClearShaderMapPreparations(); } } Cleanup;
-		FShaderProgramRegistration Registration("PreparationLifetime", "Shader", EShaderRequestEligibility::EditorOnly,
-			{&FGlobalFixtureVertexShader::StaticType()});
-		ASSERT_TRUE(Registration.IsValid());
-		auto First = FShaderMapPreparation::Request("PreparationLifetime", {"Shader"});
-		auto Second = FShaderMapPreparation::Request("PreparationLifetime", {"Shader"});
-		ASSERT_TRUE(First.Poll().Status == EShaderMapStatus::Ready);
-		ASSERT_TRUE(Second.Poll().Status == EShaderMapStatus::Ready);
-		First = {};
-		EXPECT_EQ(Second.Poll().Status, EShaderMapStatus::Ready);
-	}
-
-	TEST_F(FShaderFoundationTests, PendingPreparationSurvivesReleaseOfAnotherOwner)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		Backend.Stub->DeferMounted = true;
-		FShaderProgramRegistration Registration("PreparationAbandonment", "Shader", EShaderRequestEligibility::EditorOnly,
-			{&FGlobalFixtureVertexShader::StaticType()});
-		ASSERT_TRUE(Registration.IsValid());
-		auto First = FShaderMapPreparation::Request("PreparationAbandonment", {"Shader"});
-		auto Second = FShaderMapPreparation::Request("PreparationAbandonment", {"Shader"});
-		First = {};
-		EXPECT_EQ(Second.Poll().Status, EShaderMapStatus::Pending);
-		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
-		EXPECT_EQ(Second.Poll().Status, EShaderMapStatus::Ready);
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
-	}
-
-	TEST_F(FShaderFoundationTests, CaptureLookupLeavesPendingWorkUntouched)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		struct FPreparationCleanup
-		{
-			FCompletionShaderStub& Stub;
-			~FPreparationCleanup()
-			{
-				for (auto& Pending : Stub.Pending) if (auto Callback = std::move(Pending)) Callback();
-				ClearShaderMapPreparations();
-			}
-		} Cleanup{*Backend.Stub};
-		Backend.Stub->DeferMounted = true;
-		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
-		FShaderProgramRegistration Registration("ReadOnlyPreparation", "Shader", EShaderRequestEligibility::EditorOnly,
-			{&FGlobalFixtureVertexShader::StaticType()});
-		ASSERT_TRUE(Registration.IsValid());
-		auto Preparation = FShaderMapPreparation::Request("ReadOnlyPreparation", {"Shader"}, EShaderBuildPriority::Low);
-		const auto PrioritiesBefore = Backend.Stub->Priorities;
-		const auto CompilesBefore = Backend.Stub->Compiles;
-		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
-		{
-			FPreparedShaderMapScope Capture;
-			FShaderMapBase Map;
-			const auto Result = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-			EXPECT_EQ(Result.Status, EShaderMapStatus::Pending);
-			EXPECT_TRUE(Result.Error.empty());
-		}
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
-		EXPECT_EQ(Backend.Stub->Priorities, PrioritiesBefore);
-		EXPECT_EQ(Backend.Stub->Compiles, CompilesBefore);
-		auto HighPriority = FShaderMapPreparation::Request("ReadOnlyPreparation", {"Shader"}, EShaderBuildPriority::High);
-		ASSERT_FALSE(Backend.Stub->Priorities.empty());
-		EXPECT_EQ(Backend.Stub->Priorities.back(), EShaderBuildPriority::High);
-		InvalidateShaderMapPreparations();
-		{
-			FPreparedShaderMapScope Capture;
-			FShaderMapBase Map;
-			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Pending);
-		}
-	}
-
-	TEST_F(FShaderFoundationTests, AppendingPreparedProgramsKeepsExistingRequestsUntilInvalidation)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		struct FPreparationCleanup { ~FPreparationCleanup() { ClearShaderMapPreparations(); } } Cleanup;
-		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Ok};
-		auto First = std::make_unique<FShaderProgramRegistration>("IncrementalPreparation", "First",
-			EShaderRequestEligibility::EditorOnly, std::initializer_list<const FShaderType*>{&FGlobalFixtureVertexShader::StaticType()});
-		FShaderProgramRegistration Second("IncrementalPreparation", "Second", EShaderRequestEligibility::EditorOnly,
-			{&FGlobalFixtureFragmentShader::StaticType()});
-		ASSERT_TRUE(First->IsValid());
-		ASSERT_TRUE(Second.IsValid());
-		auto Preparation = FShaderMapPreparation::Request("IncrementalPreparation", {"First"});
-		ASSERT_TRUE(Preparation.Poll().Status == EShaderMapStatus::Ready);
-		// Removing registration makes any unintended re-resolution observable.
-		First.reset();
-		Preparation.Add("IncrementalPreparation", {"Second"});
-		EXPECT_TRUE(Preparation.Poll().Status == EShaderMapStatus::Ready);
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
-		InvalidateShaderMapPreparations();
-		EXPECT_EQ(Preparation.Poll().Status, EShaderMapStatus::Failed);
-		First = std::make_unique<FShaderProgramRegistration>("IncrementalPreparation", "First",
-			EShaderRequestEligibility::EditorOnly, std::initializer_list<const FShaderType*>{&FGlobalFixtureVertexShader::StaticType()});
-		// Retry after restoring the missing registration.
-		Preparation.Add("IncrementalPreparation", {});
-		EXPECT_TRUE(Preparation.Poll().Status == EShaderMapStatus::Ready);
-	}
-
-	TEST_F(FShaderFoundationTests, RenderDemandReportsAsynchronousFailureAndCancellation)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		ClearShaderMapPreparations();
-		FScopedShaderCompletionStub Backend;
-		struct FPreparationCleanup
-		{
-			FCompletionShaderStub& Stub;
-			~FPreparationCleanup()
-			{
-				for (auto& Pending : Stub.Pending) if (auto Callback = std::move(Pending)) Callback();
-				ClearShaderMapPreparations();
-			}
-		} Cleanup{*Backend.Stub};
-		Backend.Stub->DeferMounted = true;
-		Backend.Stub->Completion = FShaderCompilerResult::Failure("Expected asynchronous shader failure.");
-		class FRenderInvocation final : public FRunnable
-		{
-		public:
-			std::function<void()> Function;
-			auto Run() -> uint32 override { Function(); return 0; }
-		};
-		auto OnRenderThread = [](std::function<void()> Function) {
-			FRenderInvocation Invocation;
-			Invocation.Function = std::move(Function);
-			std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Invocation, "ShaderDemandContract", 0,
-				EThreadPriority::Normal, EThreadRole::RenderingThread));
-			require(Thread != nullptr);
-			Thread->WaitForCompletion();
-		};
-		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
-		FShaderMapQueryResult Query;
-		auto Resolve = [&] {
-			FShaderMapBase Map;
-			Query = InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
-			return Query.Status;
-		};
-		OnRenderThread([&] {
-			FPreparedShaderMapScope Capture;
-			EXPECT_EQ(Resolve(), EShaderMapStatus::Pending);
-		});
-		EXPECT_EQ(Backend.Stub->Compiles, 0u);
-		OnRenderThread([&] {
-			EXPECT_EQ(Resolve(), EShaderMapStatus::Pending);
-			EXPECT_EQ(Resolve(), EShaderMapStatus::Pending);
-		});
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
-		EXPECT_FALSE(Backend.Stub->LastInlineExecution);
-		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
-		OnRenderThread([&] {
-			EXPECT_EQ(Resolve(), EShaderMapStatus::Failed);
-			EXPECT_EQ(Resolve(), EShaderMapStatus::Failed);
-		});
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
-		InvalidateShaderMapPreparations();
-		Backend.Stub->DeferMounted = false;
-		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
-		OnRenderThread([&] {
-			FShaderMapBase Map;
-			EXPECT_EQ(InitializeShaderMapFromTypes(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderMapStatus::Canceled);
-		});
-		EXPECT_EQ(Backend.Stub->Waits, 0u);
 	}
 
 	TEST_F(FShaderFoundationTests, AssetCompilerTracksPendingMountedWork)
@@ -1302,13 +1061,22 @@ namespace Durin
 			auto Run() -> uint32 override { Execute(); return 0; }
 		} Invocation;
 		Invocation.Execute = [&] {
-			CompileGlobalShaderMap();
+			auto CompileFixture = [] {
+				auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::EditorValidation,
+					EShaderRuntimeRequestCategory::GlobalSet);
+				std::erase_if(Requests, [](const auto& Request) { return Request.Owner != "Tests"; });
+				FGlobalShaderMap::Compile(Requests, [](const FShaderCompileOptions& Options, FShaderBuildCompletion Complete) {
+					return FShaderCompilingManager::Get().SubmitMounted(Options.VirtualShaderPath, Options,
+						EShaderBuildPriority::High, std::move(Complete));
+				});
+			};
+			CompileFixture();
 			const auto Original = Map.GetShader<FGlobalFixtureVertexShader>();
 			ASSERT_TRUE(Original);
 			const auto Fragment = Map.GetShader<FGlobalFixtureFragmentShader>();
 			ASSERT_TRUE(Fragment);
 			Backend.Stub->DeferMounted = true;
-			CompileGlobalShaderMap();
+			CompileFixture();
 			Map.ProcessCompilationResults_RenderThread();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Original.GetShader());
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), Fragment.GetShader());
@@ -1325,18 +1093,16 @@ namespace Durin
 			Backend.Stub->DeferMounted = false;
 			const auto GoodOutput = Backend.Stub->Completion;
 			Backend.Stub->Completion = FShaderCompilerResult::Failure("failed replacement");
-			InvalidateShaderMapPreparations();
-			CompileGlobalShaderMap();
+			CompileFixture();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), UpdatedFragment.GetShader());
 			Backend.Stub->Completion.Status = EShaderBuildStatus::Canceled;
-			CompileGlobalShaderMap();
+			CompileFixture();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
-			EXPECT_EQ(Backend.Stub->Compiles, 4u);
 			// The first section can initialize, but the later one rejects the two-stage output.
 			FGlobalShaderSetRegistration Partial("Tests", "Tests.VertexOnly", EShaderRequestEligibility::GameAndEditor, {&Type});
 			Backend.Stub->Completion = GoodOutput;
-			CompileGlobalShaderMap();
+			CompileFixture();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), UpdatedFragment.GetShader());
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
 			Map.Shutdown_RenderThread();

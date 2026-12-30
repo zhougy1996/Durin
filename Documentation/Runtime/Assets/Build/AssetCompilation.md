@@ -170,8 +170,8 @@ Engine resolves material inputs on the game thread. Consumers with the same
 shader map ID can share a compilation. Each consumer can detach independently.
 The last detachment cancels unfinished work while submitted jobs drain.
 
-The game thread checks freshness and can install validated stages while
-compilation continues. Selected finish waits for the requested result.
+The game thread admits one complete material map after the last stage finishes.
+A failed stage rejects that configuration. Selected finish waits for delivery.
 Shutdown stops admission and drains outstanding work.
 Cooked runtime uses installed maps. See [material compilation](../../Rendering/Materials/MaterialShaderStages.md#independent-stage-products).
 

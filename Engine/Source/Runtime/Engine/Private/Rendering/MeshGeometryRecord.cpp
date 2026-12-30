@@ -1,7 +1,7 @@
 #include "Rendering/MeshGeometryRecord.h"
 #include "Rendering/MeshBatch.h"
 #include "Rendering/StaticMeshBatchBinding.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialProperties.h"
 
 namespace Durin
 {

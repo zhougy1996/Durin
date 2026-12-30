@@ -116,7 +116,6 @@ namespace Durin
 				return;
 			}
 
-			PreviewScene->GetRenderScene()->SetMaterialQualityOverride(Config.MaterialQuality);
 			auto* StudioLight = AddStudioSkyLight(*PreviewScene->GetWorld()->GetCurrentLevel());
 			ContentActor = PreviewScene->GetWorld()->SpawnActor<AActor>(Config.ContentActorName);
 			AActor* LightActor = PreviewScene->GetWorld()->SpawnActor<AActor>(Config.LightActorName);
@@ -201,13 +200,12 @@ namespace Durin
 			? Impl->PreviewScene->GetRenderScene()->GetFeatureLevel() : FSceneInterface::GetDefaultFeatureLevel();
 	}
 
-	auto FAssetPreviewHost::SetRenderingConfiguration(ERHIFeatureLevel FeatureLevel, EMaterialQualityLevel Quality) -> bool
+	auto FAssetPreviewHost::SetFeatureLevel(ERHIFeatureLevel FeatureLevel) -> bool
 	{
 		if (!IsAvailable() || FeatureLevel > FSceneInterface::GetDefaultFeatureLevel()) return false;
-		if (GetFeatureLevel() == FeatureLevel && Impl->Config.MaterialQuality == Quality) return true;
+		if (GetFeatureLevel() == FeatureLevel) return true;
 		auto Config = Impl->Config;
 		Config.FeatureLevel = FeatureLevel;
-		Config.MaterialQuality = Quality;
 		auto Client = std::move(Impl->ViewportClient);
 		Impl.reset();
 		Impl = std::make_unique<FImpl>(std::move(Config), std::move(Client));

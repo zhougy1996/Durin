@@ -1,6 +1,6 @@
 #include "Resources/RendererResourceCoordinator.h"
 #if DURIN_WITH_EDITOR
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompilerCore.h"
 #endif
 
 #include "Materials/MaterialCompileLifecycle.h"
@@ -155,13 +155,10 @@ namespace Durin
 	auto FRendererResourceCoordinator::Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void
 	{
 		check(IsInRenderingThread());
-		if (Cause != ERendererResourceInvalidationCause::ManualRetry)
-		{
-			AdvanceShaderReloadGeneration();
-			NotifyMaterialShaderReload(Cause == ERendererResourceInvalidationCause::ShaderAll
-				? EMaterialShaderReloadScope::All : EMaterialShaderReloadScope::Changed);
-		}
-		InvalidateShaderMapPreparations();
+		if (Cause == ERendererResourceInvalidationCause::ManualRetry) return;
+		AdvanceShaderReloadGeneration();
+		NotifyMaterialShaderReload(Cause == ERendererResourceInvalidationCause::ShaderAll
+			? EMaterialShaderReloadScope::All : EMaterialShaderReloadScope::Changed);
 	}
 #endif
 

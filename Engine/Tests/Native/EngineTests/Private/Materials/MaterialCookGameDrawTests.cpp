@@ -215,12 +215,12 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* FaultLibrary)
 	float Default{};
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(Tint.Name, Default));
 	EXPECT_FLOAT_EQ(Default, .25f);
-	const auto* Proxy = Dynamic->GetRenderBinding(Level, EMaterialQualityLevel::High);
+	const auto* Proxy = Dynamic->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
 	const auto CheckRoughness = [&](float Value, bool Expected) {
 		ASSERT_TRUE(Dynamic->SetScalarParameterValue("HalfRoughness", Value));
-		EnqueueRenderCommand("EvaluateCookedRoughness", [Proxy, Expected](FRHICommandListImmediate&) {
-			EXPECT_EQ(Proxy->EvaluateUniformExpressions_RenderThread(), Expected);
+		EnqueueRenderCommand("EvaluateCookedRoughness", [Proxy, Expected, Level](FRHICommandListImmediate&) {
+			EXPECT_EQ(Proxy->EvaluateUniformExpressions_RenderThread(Level), Expected);
 		});
 		FlushRenderingCommands();
 	};

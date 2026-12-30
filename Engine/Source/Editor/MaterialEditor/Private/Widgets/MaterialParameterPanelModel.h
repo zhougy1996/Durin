@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "PropertyEditor/PropertyHandle.h"
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialParameterTypes.h"
+#include "Materials/MaterialParameters.h"
 #include "DObject/WeakObjectPtr.h"
 
 namespace Durin
@@ -49,11 +50,7 @@ namespace Durin::MaterialEditor
 	class FMaterialParameterPanelModel
 	{
 	public:
-		explicit FMaterialParameterPanelModel(DMaterialInterface* InMaterial, std::function<void()> OnInvalidated = {});
-		~FMaterialParameterPanelModel();
-		FMaterialParameterPanelModel(const FMaterialParameterPanelModel&) = delete;
-		auto operator=(const FMaterialParameterPanelModel&) -> FMaterialParameterPanelModel& = delete;
-		auto NeedsRefresh() const -> bool { return *Invalidated; }
+		explicit FMaterialParameterPanelModel(DMaterialInterface* InMaterial);
 		auto Refresh() -> void;
 
 		auto GetMaterial() const -> DMaterialInterface* { return Material; }
@@ -77,9 +74,7 @@ namespace Durin::MaterialEditor
 		) const -> bool;
 
 	private:
-		std::shared_ptr<bool> Invalidated = std::make_shared<bool>(true);
 		TWeakObjectPtr<DMaterialInterface> ObservedMaterial;
-		FDelegateHandle ChangeHandle;
 		DMaterialInterface* Material = nullptr;
 		DMaterialInstance* Instance = nullptr;
 		// Values and presentation metadata do not invalidate graph reachability.

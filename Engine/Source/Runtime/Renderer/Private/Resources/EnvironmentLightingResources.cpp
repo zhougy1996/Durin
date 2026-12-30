@@ -10,6 +10,7 @@
 
 #include "Resources/RendererResourceRetirement.h"
 #include "Renderers/RendererRDGAllocator.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
@@ -188,28 +189,25 @@ namespace Durin
             const auto Cube = RHICreateTexture(DescribeSkyCapture());
             const auto Depth = RHICreateTexture(DescribeSkyDepth());
             if (!Cube || !Depth) return {};
-            auto Views = std::make_shared<FRHITextureViewCache>();
-            FRDGBuilder Graph;
             // A capture may be the first or only view to consume pending static commands.
             const auto Publication = Scene.Update(Resources);
-            const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
-                ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
-            const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
-                ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
             FGPUSceneDynamicContext Dynamic(Scene.GPUScene);
             struct FCaptureFace
             {
                 FSceneView View;
                 FMeshDrawCommandPassSet Resolved;
+                FSkyMeshCaptureParameters* Parameters = nullptr;
             };
             std::array<FCaptureFace, 6> Faces;
-            const auto WaterData = Resources.GetWaterData(Graph, &Scene);
             const std::array<FVector3, 6> Forward{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
             const std::array<FVector3, 6> Right{{{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}}};
             const std::array<FVector3, 6> Up{{{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}}};
             const double MaterialTime = FTime::Seconds() - GStartTime;
             for (uint32 Face = 0; Face < 6; ++Face)
             {
+                auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
+                Desc.Range = {ERHITextureAspect::Color, 0, 1, Face, 1};
+                if (!IsTextureViewDescValid(Cube, Desc)) return {};
                 FMatrix Camera(1.0);
                 Camera[0] = FVector4(Forward[Face], 0);
                 Camera[1] = FVector4(Right[Face], 0);
@@ -231,40 +229,48 @@ namespace Durin
                     ERenderPreparationMode::SkyCapture)) return {};
             }
 
-            if (!Dynamic.Upload(Graph)) return {};
-            FSceneUniformBuffer SceneUniforms;
-            SceneUniforms.Set(*Scene.GPUScene);
-            const auto SceneUniformBuffer = SceneUniforms.GetBuffer(Graph);
-            for (auto& Face : Faces)
-            {
-                auto& Resolved = Face.Resolved;
-                if (!Resolved.GPUSceneView.MatchesSubmission(Dynamic)) return {};
-                const auto& Sky = Resolved.Entries[static_cast<size_t>(RendererPrivate::EMeshPipelinePass::Sky)];
-                if (Sky && !Sky->DispatchInstanceSetup(Graph, Dynamic, false, SceneUniformBuffer->GPUSceneNumAllocatedInstances)) return {};
-            }
-            for (uint32 Face = 0; Face < Faces.size(); ++Face)
-            {
-                auto& View = Faces[Face].View;
-                auto& Resolved = Faces[Face].Resolved;
-                auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
-                Parameters->InstanceCulling.Scene = SceneUniformBuffer;
-                Parameters->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Scene, WaterData);
-                if (!Parameters->View.operator->()) return {};
-                Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
-                Parameters->RenderTargets[0].ClearValue = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
-                Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-                // Keep an unavailable face view recoverable before the capture is recorded.
-                auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
-                Desc.Range = Parameters->RenderTargets[0].Range;
-                if (!IsTextureViewDescValid(Cube, Desc)) return {};
-                if (!RendererPrivate::AddMeshPass(Graph, RDG_EVENT_NAME("Sky.MeshCapture.Face{}", Face),
-                    Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky), View.ViewRect, Parameters)) return {};
-            }
+            FRDGBuilder Graph;
+            auto Views = std::make_shared<FRHITextureViewCache>();
+            const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
+                ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
+            const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
+                ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+            const auto WaterData = Resources.GetWaterData(Graph, &Scene);
+            const auto BuildCapture = [&] {
+                for (uint32 Face = 0; Face < Faces.size(); ++Face)
+                {
+                    auto& Item = Faces[Face];
+                    auto* Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
+                    Item.Parameters = Parameters;
+                    Parameters->View = CreateViewUniformBuffer(Graph, Item.View, EMaterialViewMode::Scene, WaterData);
+                    if (!Parameters->View) return false;
+                    Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
+                    Parameters->RenderTargets[0].ClearValue = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+                    Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+                }
+                const auto Uniform = Scene.GPUScene->Update(Graph, Dynamic);
+                if (!Uniform) return false;
+                for (auto& Face : Faces)
+                {
+                    Face.Parameters->InstanceCulling.Scene = Uniform;
+                    auto* Sky = Face.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky);
+                    if (Sky) Sky->DispatchInstanceSetup(Graph, false, Uniform->GPUSceneNumAllocatedInstances);
+                }
+                for (uint32 Face = 0; Face < Faces.size(); ++Face)
+                {
+                    auto& Item = Faces[Face];
+                    if (!RendererPrivate::AddMeshPass(Graph, RDG_EVENT_NAME("Sky.MeshCapture.Face{}", Face),
+                        Item.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky), Item.View.ViewRect, Item.Parameters)) return false;
+                }
+                return true;
+            };
+            const bool Ready = BuildCapture();
             // The caller closes this scope after filtering all six captured faces.
-            if (Query) Commands.BeginBreadcrumb("Sky.CaptureAndFilter", Query);
+            if (Ready && Query) Commands.BeginBreadcrumb("Sky.CaptureAndFilter", Query);
             Graph.Execute(Commands, &Allocator);
             for (const auto& Face : Faces) Face.Resolved.WaitForPendingSetupTasks();
-            if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces,
+            if (!Ready) return {};
+            if (!std::ranges::all_of(Faces,
                 [](auto& Face) {
                     auto* Sky = Face.Resolved.Find(RendererPrivate::EMeshPipelinePass::Sky);
                     if (!Sky) return true;

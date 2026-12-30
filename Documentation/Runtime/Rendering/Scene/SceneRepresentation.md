@@ -51,10 +51,9 @@ On removal the renderer drops cached draws and borrowed asset references and
 calls the proxy's resource destruction hook. The scene info can still occupy a
 packed slot until the next scene update.
 
-Frame sources borrow a persistent index/generation through `FPrimitiveSceneInfoRef`.
-Reused slots cannot revive old references. Unpublished inputs use dynamic collector records.
-Before worker preparation, the render thread freezes source availability alongside
-each primitive's immutable batch facts; workers never resolve SceneInfo. Scene
+Frame build requests borrow scene info and view relevance through pass construction.
+Unpublished inputs use dynamic collector records. Scene storage stays stable
+while visibility and shadow workers read primitive and batch data. Scene
 release clears candidate membership before its owning map. Light typed views
 retain their existing ownership rules. StaticMesh render data remains a non-owning borrow
 bounded by the component render-state and asset-release fence protocol.
@@ -181,7 +180,7 @@ For [levels requiring full visibility](../../World/LevelSystem.md#incremental-st
 Engine supplies a runtime `FObjectKey` and the current level visibility
 when creating each scene info. A null key leaves the level input enabled.
 `FScene` indexes attached scene infos by this key. The reverse index stays
-valid independently of packed slots, component IDs and GPUScene handles.
+valid independently of packed slots, component IDs and persistent GPUScene indices.
 Removal repairs the swapped member's index and drops empty entries.
 
 `FSceneInterface::UpdateLevelVisibility` supplies the desired visibility
@@ -220,9 +219,11 @@ section contributes its instance-weighted triangles once across passes.
 A mesh proxy receives its complete material list at creation. Slot assignment
 uses [deferred recreation](#deferred-primitive-recreation). Reload discovers
 [affected users](../Materials/MaterialQueries.md#component-queries) before
-reference replacement and schedules surviving registered components after
-commit. Parameter changes on an already bound material still update the
-material resource independently.
+reference replacement and recreates direct users of replaced material
+proxies after commit. Changes within a surviving material proxy, including
+shader delivery, reparenting and quality selection, keep the same primitive.
+[Automatic PSO refresh](../Pipeline/LoadPreparation.md#automatic-component-collection-and-proxy-publication)
+can also resume a component that is still waiting for its first proxy.
 
 Scene attachment and batch republication snapshot main-pass and shadow
 intent from the proxy and record whether it published static batches.

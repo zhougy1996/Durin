@@ -129,9 +129,8 @@ namespace Durin
 		LastFrame.reset();
 		for (auto& Slot : Slots)
 		{
-			if (!Slot) continue;
-			if (Slot->Readback.IsInFlight()) Slot->bValid = false;
-			else Slot.reset();
+			Slot.bValid = false;
+			Slot.Batch.reset();
 		}
 	}
 
@@ -141,16 +140,16 @@ namespace Durin
 		for (size_t Age = 0; Age < Slots.size() && Age < Sequence; ++Age)
 		{
 			const auto Slot = std::ranges::find_if(Slots, [&](const auto& Feedback) {
-				return Feedback && Feedback->bValid && Feedback->Sequence == Sequence - Age;
+				return Feedback.bValid && Feedback.Sequence == Sequence - Age;
 			});
-			if (Slot == Slots.end() || Time - (*Slot)->RenderTime > ProbablyVisibleSeconds) return;
-			const auto& Batch = (*Slot)->Batch;
+			if (Slot == Slots.end() || Time - Slot->RenderTime > ProbablyVisibleSeconds) return;
+			const auto& Batch = Slot->Batch;
 			if (!Frame.Key.CanReuseResults(Batch->Key))
 			{
 				if (!Age) Invalidate();
 				return;
 			}
-			auto& Readback = (*Slot)->Readback;
+			auto& Readback = Slot->Readback;
 			if (Readback.IsReady())
 			{
 				if (Age && !Frame.Key.SameCamera(Batch->Key)) return;
@@ -247,16 +246,17 @@ namespace Durin
 	}
 
 	auto FHZBOcclusionTester::Prepare(FRHICommandListImmediate& Commands, std::shared_ptr<FHZBBoundsBatch> Batch)
-		-> std::shared_ptr<FOcclusionFeedback>
+		-> FOcclusionFeedback*
 	{
-		if (!LastFrame || std::ranges::any_of(Slots, [this](const auto& Slot) { return Slot && Slot->Sequence == Sequence; })) return {};
-		auto* Oldest = &Slots.front();
+		if (!LastFrame) return {};
+		FOcclusionFeedback* Feedback = nullptr;
 		for (auto& Slot : Slots)
 		{
-			if (!Slot) { Oldest = &Slot; break; }
-			if (!Slot->Readback.IsInFlight() && (Slot->Frame < (*Oldest)->Frame || (*Oldest)->Readback.IsInFlight())) Oldest = &Slot;
+			if (Slot.Batch && Slot.Sequence == Sequence) return {};
+			if (Slot.Readback.IsInFlight()) continue;
+			if (!Feedback || !Slot.Batch || (Feedback->Batch && Slot.Frame < Feedback->Frame)) Feedback = &Slot;
 		}
-		if (*Oldest && (*Oldest)->Readback.IsInFlight()) return {};
+		if (!Feedback) return {};
 		if (!Batch->BoundsBuffer)
 		{
 			auto Desc = FRHIBufferCreateDesc::Create("Scene.Occlusion.Bounds", uint32(Batch->Bounds.size() * sizeof(FHZBProjectedBounds)),
@@ -265,17 +265,16 @@ namespace Durin
 			Batch->BoundsBuffer = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			if (!Batch->BoundsBuffer) return {};
 		}
-		auto Feedback = std::make_shared<FOcclusionFeedback>();
+		Feedback->bValid = false;
 		Feedback->Batch = std::move(Batch);
 		Feedback->Frame = *LastFrame;
 		Feedback->Sequence = Sequence;
 		Feedback->RenderTime = LastRenderTime;
-		*Oldest = Feedback;
 		return Feedback;
 	}
 
 	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList,
-		const FGBufferGraphOutput& GBuffer, std::shared_ptr<FHZBBoundsBatch> Batch) -> std::shared_ptr<FOcclusionFeedback>
+		const FGBufferGraphOutput& GBuffer, std::shared_ptr<FHZBBoundsBatch> Batch) -> bool
 	{
 		if (!GBuffer.Textures || !GBuffer.Depth || !GBuffer.bHasDrawCommands || !Batch
 			|| Batch->Bounds.empty() || Batch->Bounds.size() > MaxCandidates) return {};
@@ -312,13 +311,13 @@ namespace Durin
 		FComputeShaderUtils::AddPass(Graph, RDG_EVENT_NAME("Scene.Occlusion.TestBounds"), *TestKernel,
 			Test, {Count, 1, 1});
 		AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.Occlusion.Readback"), Feedback->Readback, Results, ResultBytes);
-		return Feedback;
+		return true;
 	}
 
-	void FHZBOcclusionTester::Publish(const std::shared_ptr<FOcclusionFeedback>& Submission)
+	void FHZBOcclusionTester::PublishCurrent()
 	{
-		// Invalidation may keep an in-flight slot alive. Only this view's current request can become valid.
-		if (Submission && LastFrame && Submission->Sequence == Sequence && std::ranges::contains(Slots, Submission))
-			Submission->bValid = true;
+		if (!LastFrame) return;
+		for (auto& Slot : Slots)
+			if (Slot.Batch && Slot.Sequence == Sequence) Slot.bValid = true;
 	}
 }

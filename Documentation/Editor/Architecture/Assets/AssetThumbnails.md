@@ -159,8 +159,8 @@ reference and a nonblocking root `RequestAsyncLoad` handle. Loading starts at
 cold admission. Once loaded, the pool validates the catalog class, calls
 `CanVisualizeAsset`, then polls `PrepareDraw` when a draw slot is available.
 After preparation succeeds the pool calls `Draw` with its output available.
-StaticMesh and Material both check asset readiness and capture validation
-snapshots. Each binds its preview asset, submits a view family, and unbinds that asset
+StaticMesh and Material check asset readiness and retain the mesh resource
+revision. Each binds its preview asset, submits a view family, and unbinds that asset
 before returning. Material keeps the sphere mesh and clears its slot overrides.
 StaticMesh temporarily binds the mesh during `PrepareDraw` so the preview scene
 can check component PSOs and proxy creation before admitting the draw. It
@@ -186,10 +186,10 @@ Only an admitted draw modifies its renderer scene. Parked
 jobs continue root loading while another capture is active, and drawing is
 resumed when the slot is free. At most one prepared draw is selected per pass,
 so two jobs using one renderer cannot overwrite each other's scene. A ready
-job keeps its exact snapshots through submission and readback. Validation runs
+job retains renderer-specific validation data through submission and readback. Validation runs
 when publishing the rendered texture and again when accepting readback pixels.
 
-Material draws validate the material before requesting the shared sphere.
+Material draws require the shared sphere and a ready material.
 The camera fits the scaled sphere to 90% of the shorter output dimension using
 the perspective silhouette, leaving a margin around the full outline.
 Scene previews submit an ordinary view family once the preview assets are ready.
@@ -204,11 +204,11 @@ The sphere and StaticMesh use `RequestRenderDataAndResources()` for missing CPU
 render data; thumbnail polling never calls the blocking mesh-load API.
 StaticMesh draws wait for each assigned default material. Material previews use
 the material assigned to the sphere. Both renderers wait for a current compiled
-program and initialized texture parameters before configuring their preview component.
-A failed dependency ends the draw with its diagnostic. Validation checks the
-accepted program, resolved render parameters, static properties and texture allocations
-again before accepting pixels. Geometry residency and package-edit
-identities keep their separate existing checks.
+program and the textures used by active programs before configuring their preview component.
+A failed dependency ends the draw with its diagnostic. Publication checks
+geometry residency and package identity. A material edit during capture may
+leave a thumbnail briefly out of date until the next refresh. Neither renderer
+copies uniform inputs or compares material texture allocations after drawing.
 
 The job retains successful root/dependency load handles through capture
 validation. Destroying it cancels unfinished requests, releases renderer snapshots and PSO requests, then releases asset and
@@ -311,14 +311,9 @@ TextureCube samples its retained allocation into a linear HDR image using the
 wide 100-degree perspective, then runs the standard display transform and FXAA.
 Material thumbnails request a transparent clear.
 
-Texture-dependent draws also retain the actual successful allocation snapshots.
-Cube samples its retained allocation directly; Material retains all built-in texture
-role dependencies and observes texture input/completion/close events. Any observed
-change invalidates delayed acceptance, including a replacement that leaves the
-stable binding pointer unchanged. Pending updates prevent readiness. Texture
-texture request revisions are not part of generic task identity; package,
-material and mesh versions retain their own existing contracts. The engine frame
-pump advances texture ownership independently of these draw snapshot checks.
+Texture2D and TextureCube draws retain the successful allocation for validation.
+Cube samples it directly. The engine frame pump advances texture ownership
+independently of these checks.
 
 ## Pool Scheduling And Budgets
 

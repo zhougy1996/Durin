@@ -1,6 +1,6 @@
-#include "Materials/MaterialTypes.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialCompiledLayout.h"
-#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialDiagnostic.h"
 
 namespace Durin
 {

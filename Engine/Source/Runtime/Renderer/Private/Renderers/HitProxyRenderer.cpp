@@ -1,4 +1,5 @@
 #include "RendererModule.h"
+#include "Materials/MaterialShared.h"
 #include "RHIStaticStates.h"
 #if DURIN_WITH_EDITOR
 #include "RHITextureReference.h"
@@ -134,14 +135,12 @@ namespace Durin
 				auto* Pass = Work.Find(EMeshPipelinePass::HitProxy);
 				if (Pass && Pass->GetMaxNumDraws())
 				{
-					if (!Dynamic.Upload(Graph) || !Work.GPUSceneView.MatchesSubmission(Dynamic)) return false;
-					FSceneUniformBuffer Scene;
-					Scene.Set(Dynamic.GetGPUScene());
 					auto& Culling = Parameters->InstanceCulling;
-					Culling.Scene = Scene.GetBuffer(Graph);
+					Culling.Scene = Dynamic.GetGPUScene().Update(Graph, Dynamic);
+					if (!Culling.Scene) return false;
 					// Request IDs are bound per command, so instance merging would lose identity.
-					if (!Pass->DispatchInstanceSetup(Graph, Dynamic, false, Culling.Scene->GPUSceneNumAllocatedInstances)
-						|| !Pass->BuildRenderingCommands(Graph, Culling) || !Prepare(Commands, *Pass)) return false;
+					Pass->DispatchInstanceSetup(Graph, false, Culling.Scene->GPUSceneNumAllocatedInstances);
+					if (!Pass->BuildRenderingCommands(Graph, Culling) || !Prepare(Commands, *Pass)) return false;
 				}
 				else Pass = nullptr;
 				Graph.AddPass(RDG_EVENT_NAME("HitProxies"), Parameters, ERDGPassFlags::Raster,
@@ -245,22 +244,19 @@ namespace Durin
 				return true;
 			}
 
-			static bool Add(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FHitProxyRenderRequest& Request,
-				const FRenderTargetBindingSlots& Targets)
+			void Add(FRDGBuilder& Graph, const FSceneViewRect& Rect, std::span<const FHitProxyOverlayVertex> Vertices,
+				const FRenderTargetBindingSlots& Targets) &&
 			{
-				FHitProxyOverlayDraw Overlay;
-				std::vector<FHitProxyOverlayVertex> Vertices;
-				if (!Overlay.Prepare(Commands, Request, Vertices)) return false;
 				auto* P = Graph.AllocParameters<FHitProxyOverlayParameters>();
 				P->RenderTargets[0] = {Targets[0].Texture, Targets[0].Range};
 				P->RenderTargets.DepthStencil = {Targets.DepthStencil.Texture, Targets.DepthStencil.Range};
 				const auto Bytes = static_cast<uint32>(Vertices.size() * sizeof(FHitProxyOverlayVertex));
 				const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 0,
 					EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "HitProxyOverlays");
-				Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(std::span(Vertices)));
+				Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Vertices));
 				P->OverlayVertices = {Buffer, ERDGUse::Read, ERHIAccess::VertexBufferRead};
 				Graph.AddPass(RDG_EVENT_NAME("HitProxies.Overlays"), P, ERDGPassFlags::Raster,
-					[Overlay = std::move(Overlay), Rect = Request.View.ViewRect](FRHICommandList& List, const FHitProxyOverlayParameters& Params) {
+					[Overlay = std::move(*this), Rect](FRHICommandList& List, const FHitProxyOverlayParameters& Params) {
 						SetViewportAndScissor(List, Rect);
 						List.BindVertexBuffer(0, Params.OverlayVertices.Buffer->GetRHI(), 0);
 						std::optional<bool> Active;
@@ -279,7 +275,6 @@ namespace Durin
 							List.Draw({.VertexCount = 6, .FirstVertex = Item.First});
 						}
 					});
-				return true;
 			}
 		};
 	}
@@ -312,34 +307,36 @@ namespace Durin
 		}
 		FGPUSceneDynamicContext DynamicContext(Scene ? Scene->GPUScene : nullptr);
 		FSceneVisibilityResult Visibility;
-		FRDGBuilder Graph;
+		FMeshDrawCommandPassSet Work;
 		if (Request.bSceneGeometry)
 		{
 			auto Publication = Scene->Update(Resources);
 			Visibility = GatherAuxiliaryView(*Scene, View, ERenderPreparationMode::HitProxy, std::move(Publication));
+			if (!Resources.StaticMeshRenderer.BuildMeshPasses(*Scene, View, Visibility, DynamicContext, Work,
+				ERenderPreparationMode::HitProxy)) return {};
 		}
+		FHitProxyOverlayDraw Overlay;
+		std::vector<FHitProxyOverlayVertex> Vertices;
+		if (!Request.Overlays.empty() && !Overlay.Prepare(Commands, Request, Vertices)) return {};
 		const auto Color = RHICreateTexture(ColorDesc);
 		const auto Depth = RHICreateTexture(DepthDesc);
 		if (!Color || !Depth) { return {}; }
+		FRDGBuilder Graph;
 		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
 		Pass->View = CreateViewUniformBuffer(Graph, View, EMaterialViewMode::Unlit, Resources.GetWaterData(Graph, Scene));
-		if (!Pass->View.operator->()) return {};
 		Pass->RenderTargets[0] = {Graph.RegisterExternalTexture(Color, "HitProxyIds", ERHIAccess::Discard, ERHIAccess::TransferRead),
 			{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		Pass->RenderTargets.DepthStencil = {Graph.RegisterExternalTexture(Depth, "HitProxyDepth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite),
 			{ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		Pass->RenderTargets[0].ClearValue = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 		Pass->RenderTargets.DepthStencil.ClearValue = FClearValueBinding(SceneDepthFar, 0u);
-		FMeshDrawCommandPassSet Work;
-		const bool ScenePass = (!Request.bSceneGeometry || Resources.StaticMeshRenderer.BuildMeshPasses(*Scene, View,
-			Visibility, DynamicContext, Work, ERenderPreparationMode::HitProxy))
-			&& Picking.Add(Graph, Commands, View, DynamicContext, Work, Pass);
-		const bool Ready = ScenePass && (Request.Overlays.empty()
-			|| FHitProxyOverlayDraw::Add(Graph, Commands, Request, Pass->RenderTargets));
+		const bool Ready = Pass->View && Picking.Add(Graph, Commands, View, DynamicContext, Work, Pass);
+		if (Ready && !Request.Overlays.empty())
+			std::move(Overlay).Add(Graph, Request.View.ViewRect, Vertices, Pass->RenderTargets);
 		FRendererRDGAllocator Allocator;
-		if (Ready) Graph.Execute(Commands, &Allocator);
+		Graph.Execute(Commands, &Allocator);
 		Work.WaitForPendingSetupTasks();
-		if (!DynamicContext.RegisterGraphUse(Graph) || !Ready || Graph.GetState() != ERDGBuilderState::Recorded || !Picking.bComplete) return {};
+		if (!Ready || !Picking.bComplete) return {};
 		FByteBuffer Pixels;
 		if (!Commands.ReadTexture2D(Color, 0, 0, Pixels)) return {};
 		return FHitProxyMap::Create(uint32(Width), uint32(Height), std::move(Pixels), Picking.bFrameDependent);

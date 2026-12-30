@@ -1,5 +1,5 @@
 #include "../../../MaterialTestGraph.h"
-#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialUniformInputs.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
@@ -56,9 +56,10 @@ TEST(FMaterialUniformProgramTests, CacheRecoversWithoutChangingRetainedTextureBi
 	ASSERT_TRUE(Values.SetParameter(*Texture, FMaterialParameterValue::MakeTexture(
 		nullptr, ESamplerSourceMode::SharedClamp, EMaterialTextureFallback::FlatRGNormal)));
 	EXPECT_FALSE(Values.SetParameter(*Texture, FMaterialParameterValue::MakeTextureCube(nullptr)));
-	Cache.InvalidateResources();
+	Cache.InvalidateUniformExpressionCache();
 	ASSERT_TRUE(Cache.Evaluate(Map, Values));
 	const auto Rebound = Cache.GetRepresentation();
+	EXPECT_TRUE(std::ranges::equal(Rebound.GetUniformPayload(), Retained.GetUniformPayload()));
 	ASSERT_EQ(Rebound.GetResources().size(), 1u);
 	EXPECT_EQ(Rebound.GetResources().front().Fallback, EMaterialTextureFallback::FlatRGNormal);
 

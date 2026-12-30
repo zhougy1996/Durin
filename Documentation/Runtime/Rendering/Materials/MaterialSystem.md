@@ -19,7 +19,7 @@ compile authored materials and cook Game shader maps. Game loads the
 | Add an expression or change traversal, function expansion, or MIR input capture | [Expression building](MaterialExpressionBuilding.md) |
 | Change shader entries, vertex factories, or parameter bindings | [Shader stage selection and sharing](MaterialShaderStages.md) |
 | Read scene inputs, evaluate WPO, or vary material data per object | [Scene inputs](MaterialSceneInputs.md), [vertex evaluation](MaterialVertexEvaluation.md), and [primitive and instance data](MaterialCustomData.md) |
-| Discover loaded material dependents or handle reentrant notifications | [Scoped material queries](MaterialQueries.md) |
+| Discover loaded material dependents | [Scoped material queries](MaterialQueries.md) |
 | Inspect authored-file compatibility | [Material package versions](../../ObjectSystem/Versioning.md#material-package-versions) |
 
 ## Authored assets and parameters
@@ -34,13 +34,14 @@ Editor change tracking snapshots root connections by expression ID and output
 index so that comparisons survive object replacement. Read the current inputs
 from the material when inspecting an authored graph.
 
-Concrete parameter expressions own their defaults and declaration metadata.
-`DMaterialExpression::GetParameterValue()` returns `FMaterialParameterMetadata`
-for named parameters. The value determines its type. The same metadata carries
-the selected value, source and local override state when resolving a parameter
-on a material interface. A static switch value participates in compile-time
-selection. Only scalar, four-lane vector and texture values accept dynamic
-writes. Short vectors remain available for literals and collection members.
+Instances store parameter overrides. Uniform evaluation consumes values resolved
+for the selected shader map. Static switches select shader permutations. Only
+scalar, four-lane vector and texture values accept dynamic writes. Short vectors
+remain available for literals and collections.
+
+Expression types describe graph values and shader stages. Compiled layouts
+identify inputs by key, type and texture dimension. They carry neither editor
+graph presentation nor live texture references.
 
 `FMaterialCachedExpressionData` owns the declarations exposed by
 `DMaterial::GetParameterDefinitions()`. One builder collects dynamic parameters,
@@ -107,7 +108,7 @@ replay uses the admitted pass policy, including for default materials.
 
 `ApplyDynamicParameterUpdates` validates every Set/Clear record before
 publishing. Repeated type and info pairs or invalid values reject the batch. A changed
-batch publishes and notifies once, and a no-op sends no notification.
+batch publishes once. An unchanged batch skips publication.
 Dynamic edits leave packages clean and reuse the shader map. A
 counted external texture reference is a transient dynamic value.
 
@@ -121,8 +122,7 @@ from two sources with the same base as the destination. Alpha is in
 texture choices intact and use the destination's accepted program.
 
 Each operation commits one validated batch. Failed interpolation leaves
-the preceding result intact. A single game-thread change notification
-can still correspond to multiple proxy input updates on the render thread.
+the preceding result intact.
 
 ### Mesh component materials
 
@@ -222,8 +222,8 @@ contribute requirements.
 Replacing the expression graph or committing an expression edit advances the
 material state ID and invalidates dependent shader maps. This also covers edits
 to branches used by other quality levels, feature levels, or static overrides.
-An equivalent replacement can trigger a refresh. Direct parameter value changes
-and presentation edits have separate notification paths. The authored map ID includes the base
+An equivalent replacement can trigger a refresh. Value edits update proxy
+inputs. Presentation edits affect editor rows. The authored map ID includes the base
 state ID, selected configuration, producer versions and source dependencies.
 Engine reuses a resident map or joins an active compilation by this ID
 before building the selected graph.
@@ -234,7 +234,7 @@ Node GUIDs locate editor diagnostics. Function ports, static declarations and
 collection parameters retain their binding identities.
 
 Engine follows canonical parent and function dependencies for invalidation.
-Loaded dependent discovery and notification reentrancy follow the
+Loaded dependent discovery follows the
 [material query contract](MaterialQueries.md). Editor searches that include
 unloaded assets use the asset catalog. Changing a component's assigned material
 updates scene bindings. It does not invalidate the material itself.
@@ -271,8 +271,8 @@ Signature changes also remap call bindings before dependent compilation.
 
 For value changes Engine recomputes each affected base schema once, then
 sends changed defaults through the base proxy. Descendants keep local
-overrides and invalidate their uniform caches. Presentation changes notify
-parameter observers without writing proxy values. An active preview follows
+overrides and invalidate their uniform caches. Presentation changes refresh
+editor rows without writing proxy values. An active preview follows
 the same update path as a material caller.
 
 Loading an authored caller and propagating a signature change refresh its
@@ -317,12 +317,12 @@ and Metal libraries. Unknown labels and inconsistent profiles fail validation.
 Cooked stages must match the map target and the requested platform.
 
 Compiler preparation is per `FMaterialResource`, keyed by Backend, FeatureLevel,
-and Quality. A preview selection chooses an existing configuration or requests
-that configuration. It leaves other resource keys and their proxies intact.
-Unqualified rendering queries use the active RHI and scalability quality. A
-material preview scene supplies its feature level and quality for mesh bindings,
-post process proxies, and component PSO preparation. Compiling a configuration
-does not select it for another scene.
+and Quality. Compilation and Cook can prepare multiple qualities. Every
+scene renders at the global material quality. Each view selects a feature
+level within device limits. A global quality change prepares missing maps for
+levels used at the previous quality and republishes affected proxies. Owners
+with unsubmitted edits wait for submission. Components using affected materials
+refresh through the ordinary structural update.
 Asset compile queries report local requests and authored edit state.
 Code that needs draw readiness queries
 the resource returned by the render lookup, including inherited resources.
@@ -333,10 +333,12 @@ valid only while those inputs match. The [shader cache](../Shaders/ShaderCache.m
 owns persisted stage data and recovery from cache corruption. The editor can
 [reconstruct source on demand](MaterialShaderStages.md#independent-stage-products).
 
-Workers translate detached inputs. Engine checks stages and bindings before
-publication and discards stale results. Cooked stages undergo the same
-validation. Offline preparation finishes synchronously. Cook skips render
-proxy updates and editor notifications.
+Workers translate detached inputs and compile shared stages in parallel. The
+game thread assembles one map after every required job succeeds. It checks
+source dependencies once before admitting a shared authored result and checks
+each consumer's request identity before installation. Cooked loading validates
+the inventory, asset properties and input declarations at admission. Offline
+preparation finishes synchronously. Cook skips render proxy updates.
 
 Canceling a request leaves installed results and other consumers intact.
 Failed, canceled and discarded requests can be retried. Submission failure
@@ -353,47 +355,37 @@ Scheduling a shader-affecting edit detaches obsolete requests and reload
 subscriptions, clears the affected resources and updates their proxies.
 Manual and deferred edits can therefore show fallback before submission.
 Dynamic parameter updates keep their existing bindings. A recompile without a
-graph edit can use its installed map while pending. Editor keeps usable passes if an independent
-stage fails. A failed graph or a result with no valid stages retires the program.
-Obsolete and canceled completions cannot retire a newer map.
+graph edit can use its installed map while pending. A graph, stage or binding
+failure clears the affected configuration and leaves diagnostics. Canceled or
+obsolete completions cannot retire a newer map.
 
-ShaderBuild tracks file dependencies. Engine checks the source roots of
-installed and pending maps. Changed sources refresh pending or actively
-bound resources. An unresolved dependency prevents installation. A full
-reload checks the complete ID of prepared resources, even when source
-hashes match.
+ShaderBuild tracks file dependencies. Reload compares subscribed source
+roots for installed maps and pending requests. Draw and readiness queries
+read the installed state without checking source hashes.
 
 Authored packages can load and ordinary instances can change parents without
 ShaderBuild. In that environment, instance loading skips shader preparation and
 `RequestMaterialRecompile` returns false before selecting a rendering backend.
 Cooked packages still load their shader resources.
 
-With ShaderBuild available, `RequestMaterialRecompile` selects the default configuration and configurations
-bound by scenes or persistent viewport post-process settings on the active
-backend. An instance that inherits its program contributes demand to the
-program owner. Queued commands and detached view snapshots can retain a
-proxy without requesting compilation. All selected configurations use the
-same resource cache checks.
-The return value covers all selected configurations. Asynchronous failures
-are reported per resource. Proxy publication alone never requests compilation.
+With ShaderBuild available, `RequestMaterialRecompile` selects the default
+configuration and previously allocated resources at the current backend
+and quality. Changed shader reloads refresh affected active resources,
+pending requests and default materials. They invalidate other affected
+configurations until explicit preparation or a quality switch. Full reloads
+check all allocated resources. Asynchronous failures are reported per resource.
 
-Mesh and water scene bindings call `GetRenderBindingForScene`. The shader owner
-starts a missing feature-level and quality configuration before acquiring the
-binding. The same entry handles authored and cooked programs with automatic PSO
-warming enabled or disabled. Scene binding avoids resubmitting pending work, failed resources
-and unsubmitted edits. An explicit request can retry a failed resource. Plain `GetRenderProxy` and `GetRenderBinding`
-lookups remain passive. A missing program uses normal material fallback until
-publication. Thumbnail content checks still require the requested material.
+Loading, edits, preview configuration, quality switches and reloads drive
+shader preparation. Call `CacheResourceShadersForRendering` explicitly for a
+new feature level or to retry failed work. Mesh, water and post-process draws
+use `GetRenderProxy` without creating compile requests. A missing map selects
+surface fallback or skips the effect. Thumbnail preparation waits for the
+requested material and its textures.
 
-Each persistent viewport slot contributes one binding, including repeated
-entries. Copying a client adds its bindings. Replacing or clearing slots
-removes their demand. Copying settings or submitting a view adds no demand.
-The viewport adapter retains its selected asset. The
+Persistent viewport settings carry weak material nodes. The
 [per-view submission](MaterialSceneInputs.md#per-view-slot-and-preview)
-borrows bindings in render command order. Editor demand counts live on the
-shader owner per configuration. Reparenting transfers a binding's current
-count, including demand for a program that has not yet been installed.
-Reload reads the owner's counts without scanning descendant interfaces.
+borrows proxies in render command order. Copying viewport settings has no
+effect on shader preparation.
 
 `CacheResourceShadersForRendering` supports `None`, `Background`, and
 `Synchronous`. A resident hit installs on the game thread even in background
@@ -404,11 +396,11 @@ owns working-copy scheduling and Compile / Apply / Save.
 
 ### Results and diagnostics
 
-`HasPendingCompilation` reports outstanding compilation. An installed map
-can supply individual passes during compilation or after a stage failure.
-Use `TryGetShaders` for a draw. Apply and import require a current, complete
-map. `GetMaterialResourceDiagnostics` reads the selected owner's diagnostics
-without submitting work.
+`HasPendingCompilation` reports outstanding work independently of the installed
+map. Every installed map covers the selected configuration. Use
+`TryGetShaders` to select the pass and vertex factory. Apply and import wait for
+compilation and check the installed map. Diagnostics describe the last attempt
+and never control retries.
 
 Diagnostics are borrowed until the next edit, request, result or release.
 Game retains messages. Editor also records available expression node IDs,
@@ -430,8 +422,8 @@ these revisions and the current pass version directly into the authored
 shader map key. Callers supply the target and configuration. ShaderBuild
 provides the producer identity and source fingerprints. The Cook reader
 checks the stored pass version before publishing a map.
-[`MaterialPassContractVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
-versions the pass contract shared by the compiler, shader maps and renderer.
+The [material pass version](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialShaderMap.h)
+is shared by the compiler and Cook reader.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
 The packed render representation is transient. Cooked shader maps store
@@ -515,99 +507,91 @@ render installation until their reads finish. Reparenting replaces pending
 inputs even when the same instance still owns the permutation. Broken chains
 can report a local failure but cannot expose a previously accepted map.
 
-- `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
-  `FUniformExpressionSet`. It carries exact stage requirements and bindings.
-  Identical stage code can share storage across maps.
-- `FMaterial` tracks compilation on the game thread. The render thread
-  receives immutable maps in command order. `FinishCompilation` waits for
-  existing work, including any stages still missing from the installed map.
-- `FMaterialResource` derives from `FMaterial` and binds one weak asset owner.
-  Editor graph capture asks the requesting interface for its current base
-  through `DMaterialInterface::GetMaterial()`. A resource does not cache a
-  second parent chain or expose drawing-instance properties. `GetShaderMapToUse()`
-  and `TryGetShaders()` select the accepted game-thread map or the installed
-  render-thread map. Compiler tasks use captured inputs.
-- On the game thread, call `ResolveDrawPolicy` on the drawing interface
-  with its selected resource. It accepts inherited depth and sky settings
-  when the canonical shader properties match the map. Otherwise the drawing
-  interface keeps its last compatible policy independently of its siblings.
-  `FMaterialDrawPolicy::Apply` overlays these two fields on compiled
-  properties for thumbnails, PSO collection and rendering. The render
-  thread and joined mesh workers use the published binding policy without
-  consulting assets.
+- `MaterialInterface.h` exposes the asset API. The drawing interface resolves
+  inheritance, selects a resource for the requested configuration, and schedules edits.
+- Include `MaterialShared.h` when accessing the resource itself. `FMaterial`
+  manages compilation and shader maps for one configuration. `FMaterialResource`
+  links it to a weak asset owner. Compiler tasks use captured inputs.
+- `FMaterialShaderMap` owns immutable stages, compilation output, and uniform
+  expressions. The render thread receives maps in command order. Draws query
+  the shaders they need independently of pending compilation.
+- Proxy publication and PSO collection check the selected map against the
+  interface's current canonical shader properties. A mismatch leaves the
+  feature level unavailable and skips that PSO request. Surface draws use
+  the default material until a compatible program is ready.
+  Each proxy publishes one depth and sky policy for its installed maps.
+  `FMaterialDrawPolicy::Apply` overlays these fields on compiled properties.
 - Each material interface lazily creates one `FMaterialRenderProxy`.
-  While rendering runs, `GetRenderBinding` selects a stable node by backend,
-  feature level and quality. Pinned and default users of the same key share
-  the node. Changing default quality schedules unpinned components for
-  rebinding and transfers persistent viewport demand. Pinned views keep
-  their selection. Lookup allocates no compilation resource.
+  The proxy holds one selected resource and uniform cache per
+  feature level. Only the game thread selects quality during publication.
+  Render workers use the published selection until the next ordered update.
   Asset detachment cancels preparation and drops game-thread state. Pending
   commands and retained proxies keep the resource and its last render-thread
   map alive. Final destruction runs on the render thread while it is active.
 - Each proxy publishes base defaults or local overrides and a link to its
   parent's parameter data. Ancestors need no draw binding. On a cache miss,
-  `FMaterialRenderBinding` resolves the installed map's inputs through this
+  `FMaterialRenderProxy` resolves the installed map's inputs through this
   chain and evaluates its `FUniformExpressionSet` on the render thread.
   The resulting immutable record retains the packed bytes, counted texture
   references, sampler state and fallback policy.
 - Renderer selects a pass and vertex factory, admits the required shader
-  set, prepares the pipeline and binds the selected binding's uniform cache.
+  set, prepares the pipeline and binds the proxy's feature-level uniform cache.
   [Mesh draw inputs](../Scene/StaticMeshBatchPublication.md) retain the resource
   and proxy through parallel preparation. Reflection
   determines physical binding locations. Shader/vertex factory metadata
   determines the logical parameter policy. Renderer consumes compiled contracts
   without traversing authored graphs.
 
-Register structural edits with `FMaterialUpdateContext::AddMaterialInterface`
-on the game thread. Finish the scope before GC. Explicit roots participate
-even when their loading package excludes them from discovery. A structural
-edit collects program invalidation and synchronous results in the same
-scope. Later compilation results publish independently.
-Each context is independent. A single loaded-object query expands the roots
-to affected instances. Parents publish before children. One render command
-retires cached commands in each affected scene, installs each resource's map
-and compilation state once, then updates binding resource references, draw
-policies and parameter bindings.
-Prepared configurations on the active backend participate even without proxies.
-Publication compares the binding policy, incoming map and compiling state
-before changing any shared resource.
-Switching between equivalent resources preserves cached draws when the
-old resource also stays compatible. Republishing the same resource
-retires draws because its map may already have changed in place.
-Scene notifications are combined per batch. A policy change retires cached
-draws and invalidates affected scenes' occlusion history.
+`FMaterialUpdateContext::Update` processes a structural edit on the game
+thread. A [scoped query](MaterialQueries.md) discovers the family once.
+The explicit root participates even when its package is private. Parents
+refresh parameter bindings and schedule static permutations before children.
+The edit updates existing material proxies in one batch. The attached
+primitive keeps its scene identity, geometry and instance data. Changing
+a component slot or replacing the bound proxy still requires component
+recreation. A depth override or reparenting can change a child's draw
+even if the old parent's PSO survives.
 
-The update context expands structural roots once. Before publishing, it
-queries registered primitives using the entire closure, including descendants
-and withheld components, and marks each match dirty once. World applies the
-latest bindings before drawing. Components stay registered and the old proxy
-may remain until the end-of-frame update. Reparenting or changing a depth
-override refreshes the child even when its previous parent's PSO ID survives.
-Resource retirement never discovers components. Static switch and property
-edits schedule compilation through the material owner before publication.
-Compile completion and shader reload can submit the resulting state
-without scheduling another permutation.
+`FMaterial` installs or clears its own map in render command order.
+Installing the same map again does nothing. A render-thread set includes
+published proxies waiting for a first map. A delivery matches the selected
+shader owner, backend and quality and updates only the affected feature
+level. It leaves local parameters, parent links and draw policy alone.
+Structural edits and quality selection update these bindings separately.
+Retirement removes the proxy from the set before deletion.
 
-A parameter edit sends one batch of local writes to the owning proxy.
-The game thread uses the parent index to include existing dependent proxies.
-Dynamic instances skip discovery. The render thread invalidates bindings
-that use a changed selector unless a compatible closer override shadows it. An explicit empty texture shadows its parent. Clearing the record
-restores inheritance. The batch commits between any required depth checks.
-A validated opaque binding can defer numeric-only edits when its program
-has no Preshader instructions. Repeated requests share one queue entry per
-binding. Removing the last scene reference cancels its request. Subsequent
-attachment or explicit evaluation requests the binding again.
+The compiler groups changed active shader owners for component PSO
+refresh. Resident hits and immediate failures can also change the selected
+program. Hosts without automatic PSO precaching skip component discovery.
+An inactive quality can finish compilation without disturbing active draws.
+
+The render thread groups affected material proxies by scene. Each scene
+withdraws cached draws once per batch before any affected uniform buffer
+is released. A map change targets scenes using its feature level. Parameter
+writes invalidate occlusion history without withdrawing static commands.
+Recorded draws keep their own references. See
+[static mesh publication](../Scene/StaticMeshBatchPublication.md#static-command-relevance).
+
+A changed batch publishes the writer's complete local parameter table
+and parent link once. A single override and a full refresh use the same path.
+The game thread follows live parent links to find existing dependent proxies.
+Dynamic instances skip discovery. The render thread invalidates all feature-level caches
+on the writer and its dependents. Evaluation resolves
+overrides even when a nearer value hides the edit. An explicit empty
+texture shadows its parent. Clearing the record restores inheritance.
+Publication queues evaluation without sampling depth. Repeated requests
+share one queue entry per proxy. Removing the last scene reference cancels
+its request. Attachment or explicit evaluation requests the binding again.
 
 First use validates the bounded parent chain and creates missing ancestor
 proxies. Structural publication replaces local data and parent links in
-render command order. Declaration repair and asset replacement refresh
-the local data even without a drawable map. An incompatible declaration
-invalidates the accepted program.
+render command order. Declaration changes invalidate the program at the edit
+boundary. Parameter rebinding and proxy publication use the accepted program
+without rescanning its inputs against authored declarations.
 
 Numeric and texture declarations have separate index spaces. The evaluating
-binding builds temporary inputs from its current map, visiting the nearest
-matching local value first. The game-thread `GetMaterialRenderParameters`
-path resolves the same precedence directly from assets for CPU consumers.
+proxy builds temporary inputs from its current map, visiting the nearest
+matching local value first.
 Mesh workers read only the published cache. Texture declarations
 select a resource slot whose dimension belongs to the GPU layout. Sampler
 source and fallback come from the resolved value. Collection members retain
@@ -725,13 +709,14 @@ Cook admission check input uniqueness, load coverage, destinations, resource
 bindings, device limits and layout identity. An absent numeric input fails
 evaluation. A missing texture retains its declared dimension and fallback.
 
-Sparse writes compare and update the same typed input. After opaque
-depth validation, a finite numeric edit can preserve occlusion history
-when the program uses only direct loads. Computed expressions can overflow
-even with finite inputs. Scene depth checks can demand immediate evaluation
-for these edits. Full replacements and uncertain coverage invalidate history. A depth eligibility change also
-retires cached draws. Partial maps, world position offset and disabled
-depth writes exclude a material from this conservative test.
+Changed parameter batches invalidate occlusion history for attached
+scenes. Scene preparation recomputes opaque depth eligibility. Missing maps,
+world position offset and disabled depth writes exclude a material from this test.
+
+Finite inputs can overflow during computation. On transition into evaluation
+failure the deferred drain withdraws cached draws that borrow the last good
+buffer. On recovery it requests fresh commands. Successful parameter updates
+keep the current binding and require no static draw list rebuild.
 
 Scene registration and first use request a uniform expression update.
 The render thread drains the set of dirty bindings before static mesh
@@ -740,7 +725,7 @@ materials. Hit-proxy preparation uses the same producer. A drain takes the
 current requests, leaving new invalidations queued for the next drain.
 Bindings wait for a published map. Retirement cancels the request.
 
-Each configuration binding owns one logical material uniform buffer. Compatible scalar,
+Each proxy owns one logical material uniform buffer per feature level. Compatible scalar,
 vector and texture changes preserve its identity regardless of retained
 ranges or cached draws. Give independently authored simultaneous values
 separate expression caches. A retained range keeps the binding alive and
@@ -802,33 +787,27 @@ A mismatched shader layout or invalid recording scope violates the contract.
 The RHI owns allocation errors. Material and collection updates never queue
 a retry in response to an upload.
 
-Each `FMaterialRenderBinding` owns one `FUniformExpressionCache`. An immutable numeric
-snapshot retains the admitted program and obtains its layout from that
-program. The cache tracks the evaluated ShaderMap weakly. Reuse requires
-both the same live map and the same program. Replacing the material owner
-can preserve a result only when the same map stays installed with unchanged
-render state and resolved inputs. Separate bindings on one proxy never share mutable
-cache state.
+Each feature level has its own `FUniformExpressionCache`. One immutable snapshot
+holds the program, packed numeric bytes and texture bindings. The cache
+tracks the evaluated ShaderMap weakly. Reuse requires the same live map
+and unchanged inputs. One deferred request evaluates the installed feature levels.
 
-Numeric changes discard the snapshot. A program without texture slots
-needs no resource set. Otherwise an immutable binding set must be present
-before the CPU result is ready. Texture changes discard only those
-bindings and reuse numeric bytes. Depth checks can demand synchronous
-evaluation. A later deferred drain can publish that result without
-running the numeric program again.
+Numeric edits, texture edits and texture refreshes discard the entire
+snapshot. Evaluation runs the Preshader and binds textures together.
+Depth checks can demand synchronous evaluation. A later deferred drain
+can publish that result without evaluating it again.
 
 Invalidation hides the published range from new draws. Retained draws
 keep their references. New range acquisition checks the selected map,
 CPU readiness and RHI publication together. Failed evaluation exposes
 no partial result. Corrected inputs can retry. Only a successful uniform
-update marks the result published. Program installation compares the
-incoming layout with `PublishedLayout` even after the CPU result has been
-discarded. This permits reuse of a compatible logical buffer. Incompatible
-installation and RHI teardown release the binding explicitly.
+update marks the result published. Structural publication and RHI teardown
+release the device binding explicitly.
 
 The deferred drain uses one installed map for evaluation and publication
 outside render passes. A current GPU binding needs no further work.
-Failure prevents publication and selects fallback during mesh drawing.
+Evaluation failure prevents publication. A draw requiring the unavailable
+uniform range is skipped.
 An absent map is separate from invalid parameter data. Missing textures use
 the declared white, black or flat-normal values. A resolved texture of the
 wrong dimension uses the declared fallback for the field's texture type.
@@ -840,8 +819,8 @@ to deduplicate affected interfaces. Each initialized binding requests a
 resource refresh after texture initialization. Changing the asset itself,
 including package reload, also refreshes parameter bindings.
 A full parameter refresh with a valid, unchanged program invalidates
-the cache without reinstalling the program. A compatible refresh keeps
-the logical Uniform buffer and retains commands when depth safety holds.
+the cache without reinstalling the program. A parameter refresh keeps the
+logical Uniform buffer while evaluation succeeds.
 
 CPU readers can retain an immutable snapshot across an update. Mesh preparation
 compares layout identity, uniform bytes and texture bindings. Sorting compares
@@ -880,25 +859,21 @@ Only the owner ends asset access. Retirement rejects later updates and
 evaluation, drops borrowed parameters and cancels outstanding Uniform
 demand. It clears the evaluated layout even for CPU-only proxies and
 detaches the installed material after resource release. A rebuilt mesh selects
-its current slot or fallback. Post-process nodes validate the weak owner and
-the original proxy's binding ID before returning a material for blending or
-drawing. Named overwrite can reuse both the object key and proxy address.
-A pinned node keeps its feature level and quality. An explicit view quality
-override uses the submitting view's feature level. Otherwise the node uses
-the default scene level and global quality.
+its current slot or fallback. Post-process nodes resolve their weak owner
+at submission. Named reconstruction can preserve the key and select the new
+proxy. The submitting view supplies the feature level.
 
-The material owns its proxy through `FMaterialRenderProxyOwner`. Both
-`GetRenderProxy` and `GetRenderBinding` return borrowed pointers.
-Only the game thread indexes the binding map. Render commands borrow
-stable nodes and the render thread tracks published nodes for device
+The material owns its proxy through `FMaterialRenderProxyOwner`.
+`GetRenderProxy` returns a borrowed pointer.
+Render commands borrow the proxy through ordered retirement. The render
+thread owns feature-level cache updates and device
 release. The game thread finishes structural collection before GC and
 queues parameter changes before retirement. Rooted default bindings remain
 valid through the ordered clear before unrooting. With rendering stopped,
 shutdown clears the slots locally. Before owner retirement,
 component removal waits for scene cache readers and withdraws cached
-commands. Recording must finish before device release. Scene slot counts and viewport
-demand govern notifications and compilation only. They cannot delay
-deletion. A CPU-only proxy cancels pending Uniform work directly.
+commands. Recording must finish before device release. Scene slot counts govern notifications and
+uniform requests. They cannot delay deletion. A CPU-only proxy cancels pending Uniform work directly.
 Initialized proxies cancel through `ReleaseRHI`. RenderCore's deferred
 deletion keeps canceled entries safe during a detached Uniform drain.
 Do not enqueue new work through an old address after ownership ends.
@@ -910,8 +885,7 @@ table, through recording. The RHI command list retains bound resources for
 replay. Cached scene commands are withdrawn before the proxy releases its
 device data. See [static mesh publication](../Scene/StaticMeshBatchPublication.md).
 
-The deferred update preserves compatible
-logical buffers and retained draw commands. Each field publishes a stable
+Each texture field publishes a stable
 texture reference and a counted sampler together. The renderer copies this
 pair into the Uniform resource table. It uses a linear repeat sampler for
 an empty binding alongside the dimension-correct default texture.
@@ -948,9 +922,8 @@ fading both amount and red tint from zero to one at half weight produces
 a red offset of 0.25. Combining nodes requires compatible post-process
 ShaderMap IDs. Shared ShaderBuild products alone do not establish compatibility.
 
-The cache reuses a compatible logical uniform buffer. It marks the binding
-published after recording the RHI update. A replacement map requires evaluation even if
-its layout identity matches. Draws retain the uniform range for ordered
+The cache marks the binding published after recording the RHI update.
+A replacement map requires evaluation even if its layout identity matches. Draws retain the uniform range for ordered
 execution. Post-processing skips unavailable materials and keeps the selected
 map for deferred scene texture binding. Procedural producers supply proxies
 per section.

@@ -19,18 +19,17 @@ namespace Durin
 	{
 		DMaterial* GDefaultMaterial = nullptr;
 		// The root spans publication through the enqueue of the ordered clear.
-		using FDefaultBindings = std::array<std::array<FMaterialRenderBinding*, SupportedMaterialQualityLevels.size()>, SupportedMaterialFeatureLevels.size()>;
-		FDefaultBindings GDefaultMaterialBindings_RenderThread;
+		FMaterialRenderProxy* GDefaultProxy = nullptr;
 
 		auto CheckDefaultMaterialGameThread() -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto PublishDefaultMaterials(FDefaultBindings Bindings) -> void
+		auto PublishDefaultMaterial(FMaterialRenderProxy* Proxy) -> void
 		{
-			EnqueueRenderCommand("PublishDefaultMaterials", [Bindings](FRHICommandListImmediate&) {
-				GDefaultMaterialBindings_RenderThread = Bindings;
+			EnqueueRenderCommand("PublishDefaultMaterials", [Proxy](FRHICommandListImmediate&) {
+				GDefaultProxy = Proxy;
 			});
 		}
 
@@ -64,7 +63,6 @@ namespace Durin
 		}
 
 		(void)FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		FDefaultBindings Bindings{};
 		const auto Active = FSceneInterface::GetDefaultFeatureLevel();
 		for (const auto Level : SupportedMaterialFeatureLevels)
 		{
@@ -80,21 +78,12 @@ namespace Durin
 						DefaultMaterialObjectPath, static_cast<uint32>(Level), FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics()));
 					return false;
 				}
-				if (!IsRenderingThreadRunning()) continue;
-				auto& Binding = Bindings[size_t(Level)][size_t(Quality)];
-				Binding = Material->GetRenderBinding(Level, Quality);
-				if (!Binding)
-				{
-					DURIN_ERROR("[Material] DefaultAssetUnavailable: '{}' has no binding for feature level {}.",
-						DefaultMaterialObjectPath, static_cast<uint32>(Level));
-					return false;
-				}
 			}
 		}
 
 		AddToRoot(Material);
 		GDefaultMaterial = Material;
-		if (IsRenderingThreadRunning()) PublishDefaultMaterials(Bindings);
+		if (IsRenderingThreadRunning()) PublishDefaultMaterial(Material->GetRenderProxy());
 		return true;
 	}
 
@@ -102,8 +91,8 @@ namespace Durin
 	{
 		CheckDefaultMaterialGameThread();
 		if (!GDefaultMaterial) return;
-		if (IsRenderingThreadRunning()) PublishDefaultMaterials({});
-		else GDefaultMaterialBindings_RenderThread = {};
+		if (IsRenderingThreadRunning()) PublishDefaultMaterial(nullptr);
+		else GDefaultProxy = nullptr;
 		RemoveFromRoot(std::exchange(GDefaultMaterial, nullptr));
 	}
 
@@ -113,10 +102,9 @@ namespace Durin
 		return GDefaultMaterial;
 	}
 
-	auto FMaterialRenderProxy::GetDefaultMaterial_RenderThread(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> FMaterialRenderBinding*
+	auto FMaterialRenderProxy::GetDefaultMaterial_RenderThread() -> FMaterialRenderProxy*
 	{
 		check(IsInRenderingThread() || IsInWorkerThread());
-		return IsSupportedMaterialFeatureLevel(Level) && IsSupportedMaterialQualityLevel(Quality)
-			? GDefaultMaterialBindings_RenderThread[size_t(Level)][size_t(Quality)] : nullptr;
+		return GDefaultProxy;
 	}
 }

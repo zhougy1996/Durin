@@ -40,7 +40,7 @@ namespace Durin
 	protected:
 		auto GetLocalStreamingBounds() const -> FBox;
 		ENGINE_API virtual auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-			std::vector<FMaterialRenderBinding*> MaterialBindings) -> std::unique_ptr<FPrimitiveSceneProxy>;
+			std::vector<FMaterialRenderProxy*> MaterialBindings) -> std::unique_ptr<FPrimitiveSceneProxy>;
 
 	private:
 		friend class FStaticMeshRenderStateRecreateContext;

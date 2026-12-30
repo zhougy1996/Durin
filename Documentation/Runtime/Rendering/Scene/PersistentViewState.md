@@ -88,7 +88,7 @@ own their own paired resources, metadata, compatibility, and publication point.
 During `BeginInitViews`, the renderer reserves each persistent view state before
 visibility collection and releases it on every exit from family execution.
 Interleaved draws run statelessly and leave the active view's HZB untouched.
-Cloud publication does not release the reservation. `EndInitViews` begins temporal history
+Cloud publication does not release the reservation. `BuildFamilyGraph` begins temporal history
 only after resource and draw setup for the view succeeds.
 
 Occlusion history is enabled by default for eligible persistent main views.
@@ -128,11 +128,11 @@ Each view has three feedback slots. A slot supports up to 4096×4096 pixels and
 4096 tests (16 KiB of readback). Oversized outputs disable history. The
 first 4096 eligible candidates in packed order receive tests for the next
 submission. A full ring skips production and retains in-flight copies.
-Each request starts invalid. Its copy may record before GBuffer recording
-finishes. After graph execution and successful GPUScene registration, the
-render thread publishes only the current request of a successful view with
-a complete GBuffer draw. Invalidation or a newer submission prevents late
-publication. Discarded copies occupy their slots while in flight.
+Each slot owns a stable readback object. Its copy may record before GBuffer
+recording finishes. After graph execution the render thread marks the current
+slot valid only for a successful family and view with complete GBuffer draws.
+Invalidation drops the batch and leaves the readback object in place.
+In-flight copies block slot reuse until retirement.
 
 A later view can map only ready, valid feedback. Missing or invalid view
 sequences break the history chain. Reuse requires matching
@@ -169,11 +169,8 @@ and static mesh render data notify attached scenes through the same occlusion
 invalidation boundary. This includes program or static property changes,
 mesh resource initialization and release, and published LOD readiness.
 Rejected or unchanged writes leave the uniform snapshot and occlusion
-history intact. A changed batch of direct numeric loads preserves history
-after opaque depth validation without world-position offset. It still
-invalidates the uniform cache. Computed values can overflow even with
-finite inputs. Such changes, texture edits and full replacements invalidate
-history conservatively.
+history intact. Each changed parameter batch or full replacement invalidates
+history for attached scenes, including direct numeric edits on opaque surfaces.
 An explicit uniform cache refresh does not publish a depth change.
 Occlusion invalidation is independent of viewport picking invalidation. Explicit static
 mesh instances use the entire primitive's bounds. A partially exposed group

@@ -17,7 +17,7 @@ Local, ISM and Spline share the virtual `GetMeshElement` and
 material binding. The scene's `FStaticMeshBatch` retains that request alongside the
 geometry, section index and LOD selection. The geometry record's typed
 binding supplies the vertex factory type and keeps draw resources alive.
-A null binding selects the default material for the scene feature level and quality.
+A null binding selects the default material for the scene feature level and global quality.
 
 Each worker range classifies its primitives directly in their existing
 relevance arrays. It collects indices of cacheable meshes and calls
@@ -60,13 +60,13 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-Each `FMeshBatch` borrows one `FMaterialRenderBinding` and shares one vertex
+Each `FMeshBatch` borrows one `FMaterialRenderProxy` and shares one vertex
 factory input binding and primitive topology across all elements. Providers
 split batches at material or topology boundaries. Published sections use
 the record's topology. Inline elements use the batch's transient topology.
 
 Workers read the selected binding and its published uniform cache directly.
-Passes use fallback bindings for the same feature level and quality.
+Passes query the default proxy at the same feature level and global quality.
 Shadow substitution preserves the original material's raster state.
 
 The proxy owns persistent instance rows in `FInstanceSceneDataBuffers`.
@@ -85,7 +85,7 @@ requesting dynamic shader data contribute frame allocations. See
 [GPUScene submission](GPUScene.md).
 
 The proxy publishes custom numeric data through scene updates. Views select
-LODs and resolve instance IDs against the current scene revision. Numeric
+LODs and resolve instance IDs from the current primitive data. Numeric
 changes preserve stable material inputs. See [material numeric data](../Materials/MaterialCustomData.md)
 for the independent instance-data contract.
 
@@ -123,7 +123,7 @@ bounds. Changes to those bounds follow the scene proxy publication path.
 | LOD screen size, readiness, count, layout or geometry record replacement | Resubmit affected primitives when the resource change is published |
 | Transform, bounds or custom numeric data | Update GPUScene rows and retain stable inputs for unchanged winding |
 | ISM row edits, replacement, relocation or parent mirror | Refresh GPUScene and select the current nonempty signs from the retained pair |
-| Spline deformation with stable raster state | Update the existing multi-frame uniform, bounds and GPUScene without changing the mesh list or command revision |
+| Spline deformation with stable raster state | Update the existing multi-frame uniform, bounds and GPUScene while retaining the mesh list and cached commands |
 | Spline front face or orientation policy changes | Read the updated proxy state and rebuild the primitive's commands from the existing list |
 | Spline uniform identity changes | Republish the bindings and rebuild commands. Earlier captures retain their own RHI reference |
 | Resources released | Reset asset publication and release asset references through the existing retirement path |
@@ -135,16 +135,23 @@ for each receiver/shadow view and preserves unavailable-LOD fallback.
 
 ## Static command relevance
 
+For a material update, the render thread groups affected proxies by scene,
+including the default proxy used by fallback draws. Each scene scans its
+primitives once for the batch. The first request removes cached commands
+before their borrowed uniforms are released. Further requests while queued
+can require static mesh resubmission without another removal.
+Resubmission reevaluates unified shadow eligibility before command caching.
+
 Each published mesh references one geometry segment. Scene publication records
 pass classification, instance count, section identity, triangle count and an
 optional translucent center alongside the cached command indices. Receivers,
 sky faces, cascades and editor picking select commands directly. An eligible
 empty slot emits no frame build. Wireframe and unsupported variants use
-published build requests. Each request selects a mesh index and a mask
-of destinations within one primitive publication revision. Water depth
-and color can take separate paths. Frame construction rejects a changed
-revision, consumes only the requested passes and also consumes any
-independently gathered batches. A missing eligible slot stays with scene
+frame-local build requests. Each request selects a mesh index and destination
+passes from the current list. Scene update keeps that list and its command
+storage stable from selection through draw recording. Water depth and color
+can take separate paths. Frame construction consumes the requested passes
+and independently gathered batches. A missing eligible slot stays with scene
 publication even when another section of that proxy is dynamic.
 
 Only frame builds require view material grouping. The pass orders cached and
@@ -245,7 +252,7 @@ inverting matrices. Persistent data is validated during scene publication.
 inverse, preserving shear. Inactive rows drop out of the signed selection.
 Gather workers read immutable group metadata without reading GPUScene rows. Dynamic allocations on the render thread
 can move the instance array during collection. At pass capture,
-`FGPUSceneView::GetPersistentInstance` resolves the stable ID and checks
+`FGPUScenePrimitiveCollector::GetPersistentInstance` resolves the stable ID and checks
 the current row together. Inactive instances are skipped individually.
 
 The collector checks purpose, binding identity, LOD, segment bounds and
@@ -275,7 +282,7 @@ replace their primitives before dropping a material owner. Retirement
 requires an empty scene reference map. A detached batch cannot be submitted
 again. Missing slots resolve during a fresh selection.
 
-Mesh batches borrow their material binding through mesh setup. Fallback
+Mesh batches borrow their material proxy through mesh setup. Fallback
 preserves backend, feature level and quality. Instances sharing a shader map
 still read their own binding's uniform cache. The scene and default collection
 resources supply collection buffers. Command generation reads these published

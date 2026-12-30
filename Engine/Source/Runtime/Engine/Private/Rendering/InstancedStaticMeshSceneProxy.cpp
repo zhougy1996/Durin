@@ -74,7 +74,7 @@ namespace Durin
 	}
 
 	FInstancedStaticMeshSceneProxy::FInstancedStaticMeshSceneProxy(
-		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderBinding*> InMaterialBindings,
+		const FStaticMeshRenderData* InRenderData, std::vector<FMaterialRenderProxy*> InMaterialBindings,
 		FStaticMeshRenderInstances InInstances)
 		: FStaticMeshSceneProxy(InRenderData, std::move(InMaterialBindings))
 	{
@@ -111,15 +111,15 @@ namespace Durin
 		return Changed;
 	}
 
-	auto FInstancedStaticMeshSceneProxy::UpdateCustomData_RenderThread(const FInstanceCustomDataUpdate& Update) -> bool
+	auto FInstancedStaticMeshSceneProxy::UpdateCustomData_RenderThread(const FInstanceCustomDataUpdate& Update) -> std::optional<uint32>
 	{
 		CheckRenderingThread();
 		const auto Relative = InstanceSceneData.FindRelativeId(Update.Id);
-		if (!Relative || !Update.Data.IsValid()) return false;
+		if (!Relative || !Update.Data.IsValid()) return {};
 		auto& Data = InstanceSceneData.Rows[InstanceSceneData.Order[*Relative]].CustomData;
-		if (Data == Update.Data) return false;
+		if (Data == Update.Data) return {};
 		Data = Update.Data;
-		return true;
+		return Relative;
 	}
 
 	auto FInstancedStaticMeshSceneProxy::SetRenderInstances(FStaticMeshRenderInstances InInstances) -> void
@@ -189,7 +189,7 @@ namespace Durin
 		if (InstanceSceneData.World.empty()) return;
 		const auto& Groups = Context.InstanceGroups;
 		const auto SupportsRanges = [&] {
-			const auto* Proxy = Batch.MaterialRenderBinding;
+			const auto* Proxy = Batch.MaterialRenderProxy;
 			if (!Proxy) return false;
 			const auto Draw = Proxy->GetMaterialWithFallback(GetFeatureLevel());
 			return Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].SupportsSceneInstanceRangeFor(

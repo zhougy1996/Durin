@@ -17,7 +17,6 @@ namespace Durin
 		struct FMeshDrawCommandOverrideArgs;
 		using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	}
-	class FGPUSceneDynamicContext;
 	struct FGPUSceneResourceParameters;
 	struct FInstanceCullingDrawParams;
 	class FInstanceCullingManager;
@@ -38,7 +37,7 @@ namespace Durin
 	public:
 		explicit FInstanceCullingContext(RendererPrivate::EMeshPipelinePass InPass) : Pass(InPass) {}
 		RENDERER_API FInstanceCullingContext(RendererPrivate::EMeshPipelinePass InPass,
-			FInstanceCullingManager& Manager, const FSceneView& View, const FSceneViewRenderOptions& Options,
+			FInstanceCullingManager& Manager, const FGPUSceneResourceParameters& Parameters, const FSceneView& View, const FSceneViewRenderOptions& Options,
 			const FViewFrustum* Frustum = nullptr);
 		FInstanceCullingContext(FInstanceCullingContext&&) noexcept = default;
 		auto operator=(FInstanceCullingContext&&) noexcept -> FInstanceCullingContext& = default;
@@ -48,7 +47,7 @@ namespace Durin
 		auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output,
 			const Tasks::FTask& Setup) -> bool;
 		void SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& Visible,
-			FGPUSceneDynamicContext& Submission, bool bMerge, uint32 InstanceCount);
+			bool bMerge, uint32 InstanceCount);
 		auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,
 			const RendererPrivate::FGraphicsMinimalPipelineStateSet& Pipelines, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs,
 			uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands,

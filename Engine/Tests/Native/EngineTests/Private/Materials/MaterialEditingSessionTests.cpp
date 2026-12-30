@@ -788,7 +788,7 @@ TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticP
 	}
 }
 
-TEST_F(FMaterialEditingSessionTests, ApplyNotifiesObserversAfterGraphConfigurationAndRootPositionAreWritten)
+TEST_F(FMaterialEditingSessionTests, ApplyPublishesCompleteGraphBeforePropertyChange)
 {
 	FMaterialEditingSession Session;
 	std::string Error;
@@ -816,17 +816,10 @@ TEST_F(FMaterialEditingSessionTests, ApplyNotifiesObserversAfterGraphConfigurati
 		++PropertyNotifications;
 		CheckSource();
 	});
-	int ParameterNotifications = 0;
-	const auto ParameterHandle = Source->GetParameterChanges().AddLambda([&] {
-		++ParameterNotifications;
-		CheckSource();
-	});
 	const bool bApplied = Session.FinishAndApply(Error);
-	Source->GetParameterChanges().Remove(ParameterHandle);
 	OnObjectPropertyChanged().Remove(PropertyHandle);
 	ASSERT_TRUE(bApplied) << Error;
 	EXPECT_EQ(PropertyNotifications, 1);
-	EXPECT_EQ(ParameterNotifications, 1);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 }
 

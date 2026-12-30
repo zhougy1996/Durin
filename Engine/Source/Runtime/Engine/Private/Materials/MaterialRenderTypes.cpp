@@ -1,43 +1,21 @@
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialUniformInputs.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 
 namespace Durin
 {
-	void FUniformExpressionCache::ReleaseIncompatibleBuffer(const FMaterialShaderMap* Map)
-	{
-		if (UniformBuffer && UniformBuffer->GetRHI() && (!Map || !Map->GetUniformProgram()
-			|| PublishedLayout != Map->GetUniformExpressionSet().Layout.Identity))
-			UniformBuffer->ReleaseRHI();
-	}
-
-	auto FUniformExpressionCache::HasNumericSnapshot(const FMaterialShaderMap* Map) const -> bool
-	{
-		return Map && EvaluatedMap.lock().get() == Map && Representation.GetProgram() == Map->GetUniformProgram().get();
-	}
-
 	auto FUniformExpressionCache::IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool
 	{
-		return HasNumericSnapshot(Map) && Representation.HasBindings();
+		return Map && EvaluatedMap.lock().get() == Map;
 	}
 
 	auto FUniformExpressionCache::Evaluate(const std::shared_ptr<const FMaterialShaderMap>& Map,
 		const FMaterialUniformInputs& Parameters) -> bool
 	{
-		if (!Map || !Map->GetUniformProgram() || !Parameters.IsCompleteFor(Map->GetUniformExpressionSet()))
-		{
-			InvalidateUniformExpressionCache();
-			return false;
-		}
-		if (HasNumericSnapshot(Map.get()))
-		{
-			if (!Representation.HasBindings()) Representation.BindResources(Parameters);
-			return true;
-		}
 		InvalidateUniformExpressionCache();
-		if (!FUniformExpressionSet::Evaluate(Map->GetUniformProgram(), Parameters, Representation)) return false;
+		if (!Map || !FUniformExpressionSet::Evaluate(Map->GetUniformProgram(), Parameters, Representation)) return false;
 		EvaluatedMap = Map;
 		return true;
 	}
@@ -64,7 +42,6 @@ namespace Durin
 		// Retained commands share this logical binding. RHI replay owns the ordered physical versions.
 		if (!UniformBuffer) UniformBuffer = FUniformBuffer::Create();
 		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, std::span(Members).first(Resources.size()));
-		PublishedLayout = Material.GetLayout().Identity;
 		bPublished = UniformBuffer->GetRHI() != nullptr;
 	}
 }

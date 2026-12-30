@@ -38,8 +38,8 @@ starts a nonempty set as complete. Any range failure marks the pass incomplete
 without dropping other commands. The depth, depth tile and visibility buffer accesses
 order GBuffer, HZB reduction, bounds testing and readback on the GPU.
 Copy recording can proceed while draw ranges are still recording.
-After graph execution and GPUScene registration, the render thread
-publishes the view’s pending request only on family and view success
+After graph execution, the render thread
+publishes the current feedback slot only on family and view success
 with a complete nonempty draw. Empty or incomplete draws can incur a
 copy whose results are discarded.
 

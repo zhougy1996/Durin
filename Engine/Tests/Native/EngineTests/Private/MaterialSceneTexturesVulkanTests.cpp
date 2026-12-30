@@ -22,9 +22,9 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialRenderTypes.h"
-#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialUniformInputs.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderMapPreparation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "RHITransition.h"
@@ -81,7 +81,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 	FShaderMapBase VertexMap;
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
-	ASSERT_TRUE(InitializeShaderMapFromTypesSync(VertexMap, VertexTypes, FShaderCompileOptions(VulkanShaderTarget)));
+	ASSERT_TRUE(CompileShaderMapSync(VertexMap, VertexTypes, VulkanShaderTarget));
 	constexpr uint32 Raw = 6, Linear = 7;
 	using IdType = EMaterialSceneTextureId;
 	constexpr std::array Channels{IdType::BaseColor, IdType::MaterialAO, IdType::Metallic, IdType::Specular,
