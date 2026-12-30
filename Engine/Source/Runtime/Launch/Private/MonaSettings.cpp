@@ -19,11 +19,11 @@ namespace Durin::MonaSample
 
 	auto BuildSettings(const FMonaStyles& Styles) -> std::shared_ptr<MWidget>
 	{
-		auto Form = std::make_shared<MScrollBox>();
+		auto Form = MNew<MScrollBox>({});
 
-		Form->AddChild(std::make_shared<MLabel>("文字设置   Typography", &FMonaStyles::Heading));
-		Form->AddChild(std::make_shared<MLabel>("拖动或按 ← → 调整    Tab 切换控件", &FMonaStyles::Caption));
-		auto Preview = std::make_shared<MLabel>("山间日出   Sunrise 06:30", &FMonaStyles::Heading);
+		Form->AddChild(MNew<MLabel>({.Text = "文字设置   Typography", .Role = &FMonaStyles::Heading}));
+		Form->AddChild(MNew<MLabel>({.Text = "拖动或按 ← → 调整    Tab 切换控件", .Role = &FMonaStyles::Caption}));
+		auto Preview = MNew<MLabel>({.Text = "山间日出   Sunrise 06:30", .Role = &FMonaStyles::Heading});
 		struct FSettings
 		{
 			int32 Size = 24;
@@ -37,20 +37,20 @@ namespace Durin::MonaSample
 			Preview->SetStyle(std::move(Style));
 		};
 		Refresh();
-		auto Size = MNumericDrag::Create(Settings->Size, 12, 32,
+		auto Size = MNew<MNumericDrag>(MNumericDrag::Integer(Settings->Size, 12, 32,
 			[Settings, Refresh](EMonaEdit, int32 Value) {
 				Settings->Size = Value;
 				Refresh();
-			});
-		auto Opacity = MNumericDrag::Create(Settings->Opacity, 20, 100,
+			}));
+		auto Opacity = MNew<MNumericDrag>(MNumericDrag::Integer(Settings->Opacity, 20, 100,
 			[Settings, Refresh](EMonaEdit, int32 Value) {
 				Settings->Opacity = Value;
 				Refresh();
-			});
+			}));
 		auto Fields = MNew<MGridPanel>({.Slots = {
-			{std::make_shared<MLabel>("字号   Font size", &FMonaStyles::Caption), {0, 0}},
+			{MNew<MLabel>({.Text = "字号   Font size", .Role = &FMonaStyles::Caption}), {0, 0}},
 			{Size, {1, 0}},
-			{std::make_shared<MLabel>("不透明度   Opacity (%)", &FMonaStyles::Caption), {0, 1}},
+			{MNew<MLabel>({.Text = "不透明度   Opacity (%)", .Role = &FMonaStyles::Caption}), {0, 1}},
 			{Opacity, {1, 1}}
 		}});
 		Fields->SetColumnFill(0, 1);
@@ -64,10 +64,10 @@ namespace Durin::MonaSample
 			}});
 		Reset->SetStyleRole(&FMonaStyles::Primary);
 		Form->AddChild(Fields);
-		Form->AddChild(std::make_shared<MBox>(FVector2f{1, 16}, 0));
+		Form->AddChild(MNew<MBox>({.Size = FVector2f{1, 16}, .Color = 0}));
 		Form->AddChild(Reset);
-		Form->AddChild(std::make_shared<MLabel>("Esc 取消拖动   •   Enter 确认按钮", &FMonaStyles::Caption));
-		return MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{Form, 3.f, 120}, {Preview, 1.f, 48}}});
+		Form->AddChild(MNew<MLabel>({.Text = "Esc 取消拖动   •   Enter 确认按钮", .Role = &FMonaStyles::Caption}));
+		return MNew<MSplitter>({.Orientation = EMonaOrientation::Vertical, .Panes = {{Form, 3.f, 120}, {Preview, 1.f, 48}}});
 	}
 }
 #endif

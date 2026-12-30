@@ -30,11 +30,11 @@ namespace Durin
 	{
 	public:
 		std::shared_ptr<MWidget> Leading;
-		std::shared_ptr<MTreeExpander> Expander = std::make_shared<MTreeExpander>();
-		std::shared_ptr<MImage> Mark = std::make_shared<MImage>();
-		std::shared_ptr<MSizeBox> NameCell = std::make_shared<MSizeBox>();
-		std::shared_ptr<MTreeLabel> Name = std::make_shared<MTreeLabel>("");
-		std::shared_ptr<MTreeLabel> Caption = std::make_shared<MTreeLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MTreeExpander> Expander = MNew<MTreeExpander>({});
+		std::shared_ptr<MImage> Mark = MNew<MImage>({});
+		std::shared_ptr<MSizeBox> NameCell = MNew<MSizeBox>({});
+		std::shared_ptr<MTreeLabel> Name = MNew<MTreeLabel>({.Text = ""});
+		std::shared_ptr<MTreeLabel> Caption = MNew<MTreeLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> LabelEnabled{true};
 		float ColumnWidth = 0;
 
@@ -64,19 +64,20 @@ namespace Durin
 		}
 	};
 
-	auto MTreeRow::BuildRow(FMenu Menu, std::shared_ptr<MWidget> Leading, float ColumnWidth) -> void
+	auto MTreeRow::Construct(FArguments Args) -> void
 	{
-		OnContextMenuOpening = std::move(Menu);
-		Columns = std::make_shared<MColumns>();
-		Columns->Leading = std::move(Leading);
-		Columns->ColumnWidth = ColumnWidth;
-		if (Columns->Leading) Columns->AddChild(Columns->Leading);
+		require(std::isfinite(Args.ColumnWidth) && Args.ColumnWidth >= 0);
+		OnContextMenuOpening = std::move(Args.OnContextMenuOpening);
+		Columns = MNew<MColumns>({});
+		Columns->Leading = std::move(Args.Leading);
+		Columns->ColumnWidth = Args.ColumnWidth;
+		if (Columns->Leading) require(Columns->AddChild(Columns->Leading));
 		Columns->AddChild(Columns->Expander);
 		Columns->AddChild(Columns->Mark, {}, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
 		Columns->NameCell->SetContent(Columns->Name);
 		Columns->AddChild(Columns->NameCell, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		Columns->AddChild(Columns->Caption, {}, {.Vertical = EMonaAlign::Center});
-		SetContent(Columns, {.Padding = {4, 0, 4, 0}});
+		require(SetContent(Columns, {.Padding = {4, 0, 4, 0}}));
 	}
 
 	auto MTreeRow::SetItem(FMonaBrush Icon, std::string Text, std::string Caption) -> void
@@ -117,7 +118,7 @@ namespace Durin
 	{
 		if (Event.Type == EMonaInput::ContextMenu && OnContextMenuOpening)
 		{
-			if (auto Id = GetItemId()) OnContextMenuOpening(*Id, Event.Position);
+			if (auto Id = GetItemId()) OnContextMenuOpening(*this, *Id, Event.Position);
 			return {true};
 		}
 		auto Reply = MTableRow::OnInput(Event);

@@ -447,7 +447,7 @@ namespace Durin::Mona
 			if (!Surfaces.contains(Owner.get())) return {};
 			uint64 NativeUs = 0;
 			FScopedMicrosecondTimer Timer(NativeUs);
-			auto Child = std::make_shared<MWindow>();
+			auto Child = MNew<MWindow>({});
 			Child->bPopupWindow = true;
 			Child->bInputTransparent = IsToolTip;
 			Child->SetWindowDecorationMode(EWindowDecorationMode::None);

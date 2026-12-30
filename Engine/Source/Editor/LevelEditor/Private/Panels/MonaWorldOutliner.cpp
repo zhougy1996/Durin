@@ -56,11 +56,17 @@ namespace Durin::LevelEditor
 		class MOutlinerRow final : public MTreeRow
 		{
 		public:
-			auto Build(std::function<void(FMonaListItemId)> Toggle, FMenu Menu) -> void
+			struct FArguments
 			{
-				Eye->Toggle = std::move(Toggle);
+				std::function<void(FMonaListItemId)> OnToggle;
+				FMenu OnContextMenuOpening;
+			};
+			auto Construct(FArguments Args) -> void
+			{
+				Eye->Toggle = std::move(Args.OnToggle);
 				Eye->SetContent(Visibility, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
-				BuildRow(std::move(Menu), Eye, 148.f);
+				MTreeRow::Construct({.Leading = Eye, .ColumnWidth = 148,
+					.OnContextMenuOpening = std::move(Args.OnContextMenuOpening)});
 			}
 
 			auto Bind(const FWorldOutlinerHierarchy& Source, FMonaListItemId Id, const std::string& LevelName) -> void
@@ -101,7 +107,7 @@ namespace Durin::LevelEditor
 
 			TMonaAttribute<std::optional<bool>> ActorVisible;
 			std::shared_ptr<MVisibilityCell> Eye = std::make_shared<MVisibilityCell>();
-			std::shared_ptr<MImage> Visibility = std::make_shared<MImage>();
+			std::shared_ptr<MImage> Visibility = MNew<MImage>({});
 		};
 
 		class MOutlinerRoot final : public MVerticalBox
@@ -155,9 +161,9 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FWorldOutlinerTreeDragDrop> DragDrop;
 		std::shared_ptr<MTreeView> Tree;
 		std::shared_ptr<MSearchBox> Search;
-		std::shared_ptr<MLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-		std::shared_ptr<MLabel> Summary = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-		std::shared_ptr<MLabel> Count = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MLabel> Summary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MLabel> Count = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		std::shared_ptr<MButton> ToggleVisibility;
 		std::shared_ptr<MButton> ToggleIcon;
 		std::optional<bool> Hidden;
@@ -166,13 +172,13 @@ namespace Durin::LevelEditor
 		std::weak_ptr<MOutlinerRow> EditingRow;
 		std::shared_ptr<MLevelRenameEntry> Entry = std::make_shared<MLevelRenameEntry>();
 		std::string RenameError;
-		std::shared_ptr<MLabel> Empty = std::make_shared<MEllipsisLabel>("");
+		std::shared_ptr<MLabel> Empty = MNew<MEllipsisLabel>({.Text = ""});
 		std::string LevelName;
 		std::weak_ptr<const FMonaTreeItemsSource> Previous;
 
 		std::shared_ptr<MOutlinerRoot> Root;
 		std::weak_ptr<IMenu> ContextMenu;
-		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
+		std::shared_ptr<MModalLayer> Menu = MNew<MModalLayer>({});
 		FOutlinerActorTargets Targets;
 
 		auto AskDelete(FMonaWorldOutliner& Owner) -> void
@@ -342,23 +348,22 @@ namespace Durin::LevelEditor
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
-			Tree = MNew<MTreeView>(MTreeRow::RegularHeight, {.OnGenerateRow = [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
+			Tree = MNew<MTreeView>({.ItemHeight = MTreeRow::RegularHeight, .OnGenerateRow = [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
 				-> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();
 				if (!Self) return {};
 				auto Row = std::static_pointer_cast<MOutlinerRow>(Recycled);
 				if (!Row)
 				{
-					Row = std::make_shared<MOutlinerRow>();
-					Row->Build([Weak, &Owner](FMonaListItemId Item) {
+					Row = MNew<MOutlinerRow>({.OnToggle = [Weak, &Owner](FMonaListItemId Item) {
 						auto View = Weak.lock();
 						auto Set = Owner.Commands.lock();
 						if (!View || !Set || !View->Selection->Current(*View->Tree, Owner.Context)) return;
 						if (auto* Actor = View->Hierarchy.Resolve(Item.Value))
 							Set->ToggleActorVisibility(Owner.Context, *Actor);
-					}, [Weak, &Owner](FMonaListItemId Item, FVector2f Point) {
+					}, .OnContextMenuOpening = [Weak, &Owner](MTreeRow&, FMonaListItemId Item, FVector2f Point) {
 						if (auto View = Weak.lock()) View->OpenMenu(Owner, Item, Point);
-					});
+					}});
 				}
 				Row->Bind(Self->Hierarchy, Id, Self->LevelName);
 				return Row;
@@ -459,8 +464,8 @@ namespace Durin::LevelEditor
 			Search->GetInput()->SetName("Search Outliner");
 			Search->GetInput()->SetToolTipText("Search actors and folders");
 			auto Items = BuildOptions(Commands);
-			auto Options = SMenuAnchor::CreateMenu("Options", Items);
-			auto More = SMenuAnchor::CreateMenu("…", std::move(Items));
+			auto Options = MNew<SMenuAnchor>({.Caption = "Options", .Entries = Items});
+			auto More = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 			for (auto& Button : {Options, More}) Button->SetToolTipText("Outliner options");
 			Root->AddChild(MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 112}, {More, MSearchBox::MinWidth}}}),
 				{}, {.Padding = PanelToolbarPadding});
@@ -490,14 +495,12 @@ namespace Durin::LevelEditor
 			ToggleIcon = MNew<MButton>({.OnClick = Toggle});
 			ToggleIcon->SetStyleRole(&FMonaStyles::Tool);
 			auto Footer = [](auto Text, auto Action) {
-				auto Row = std::make_shared<MHorizontalBox>();
+				auto Row = MNew<MHorizontalBox>({});
 				Row->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				Row->AddChild(Action, {}, {.Padding = {4, 0, 0, 0}});
 				return Row;
 			};
-			auto Minimal = std::make_shared<MSizeBox>();
-			Minimal->SetConstraints({.Override = 0.f}, {});
-			Minimal->SetContent(Count);
+			auto Minimal = MNew<MSizeBox>({.Width = {.Override = 0}, .Content = Count});
 			Root->AddChild(MNew<MResponsiveRow>({.Choices = {
 				{Footer(Status, ToggleVisibility), 0, ToggleVisibility},
 				{Footer(Summary, ToggleIcon), 0, ToggleIcon}, {Minimal, 0, More}}}),
@@ -554,7 +557,7 @@ namespace Durin::LevelEditor
 				const char* Label = *Next ? "Show selected" : "Hide selected";
 				ToggleVisibility->SetText(Label);
 				ToggleIcon->SetToolTipText(Label);
-				ToggleIcon->SetContent(std::make_shared<MEditorIcon>(*Next ? EEditorIcon::Visible : EEditorIcon::Hidden),
+				ToggleIcon->SetContent(MNew<MEditorIcon>({.Icon = *Next ? EEditorIcon::Visible : EEditorIcon::Hidden}),
 					{.Padding = {5, 5, 5, 5}});
 			}
 			Hidden = Next;

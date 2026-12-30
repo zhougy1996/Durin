@@ -29,7 +29,12 @@ namespace Durin
 		};
 		using FColumns = std::vector<FColumn>;
 		using FOnSort = std::function<void(FName, EMonaColumnSort)>;
-		MONA_API static auto Create(FColumns Columns, FOnSort OnSort = {}) -> std::shared_ptr<MHeaderRow>;
+		struct FArguments
+		{
+			FColumns Columns;
+			FOnSort OnSort;
+		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		auto GetColumns() const -> const FColumns& { return *Columns; }
 		MONA_API auto SetColumns(FColumns Value) -> bool;
 		MONA_API auto SetColumnWidth(FName Id, float Width) -> bool;
@@ -41,7 +46,6 @@ namespace Durin
 
 	private:
 		friend class MMultiColumnTableRow;
-		explicit MHeaderRow(FOnSort Callback) : OnSort(std::move(Callback)) {}
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
 		auto RequestSort(FName Id) -> void;
@@ -57,8 +61,11 @@ namespace Durin
 	{
 	public:
 		// The default form resolves the owning table's pinned header at binding time.
-		MMultiColumnTableRow() = default;
-		explicit MMultiColumnTableRow(const std::shared_ptr<MHeaderRow>& InHeader) : Header(InHeader) {}
+		struct FArguments { std::weak_ptr<MHeaderRow> Header; };
+		auto Construct(FArguments Args) -> void
+		{
+			Header = std::move(Args.Header);
+		}
 		MONA_API auto GetWidgetForColumn(FName Id) const -> std::shared_ptr<MWidget>;
 
 	protected:

@@ -7,7 +7,8 @@ namespace Durin
 		class MSearchIcon final : public TMonaStyled<MImage, &FMonaStyles::Caption>
 		{
 		public:
-			explicit MSearchIcon(FMonaBrush Value) : Artwork(std::move(Value)) { InitializeStyle({}); }
+			struct FArguments { FMonaBrush Artwork; };
+			explicit MSearchIcon(FArguments Args) : Artwork(std::move(Args.Artwork)) { InitializeStyle({}); }
 		private:
 			FMonaBrush Artwork;
 			auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
@@ -21,8 +22,13 @@ namespace Durin
 		class MSearchHint final : public MLabel
 		{
 		public:
-			MSearchHint(TAttribute<std::string> Text, std::shared_ptr<MEditableText> InInput)
-				: MLabel(std::move(Text), &FMonaStyles::Caption), Input(std::move(InInput)) {}
+			struct FArguments
+			{
+				TAttribute<std::string> Text;
+				std::shared_ptr<MEditableText> Input;
+			};
+			explicit MSearchHint(FArguments Args)
+				: MLabel({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption}), Input(std::move(Args.Input)) {}
 		private:
 			std::shared_ptr<MEditableText> Input;
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
@@ -37,7 +43,8 @@ namespace Durin
 		class MClearSearch final : public TMonaStyled<MPressable, &FMonaStyles::Tool>
 		{
 		public:
-			explicit MClearSearch(std::shared_ptr<MEditableText> InSearch) : Search(std::move(InSearch)) {}
+			struct FArguments { std::shared_ptr<MEditableText> Input; };
+			explicit MClearSearch(FArguments Args) : Search(std::move(Args.Input)) {}
 		private:
 			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
 			auto SupportsKeyboardFocus() const -> bool override { return IsPressed(); }
@@ -50,22 +57,22 @@ namespace Durin
 		};
 	}
 
-	auto MSearchBox::Construct(const FArguments& Args) -> bool
+	auto MSearchBox::Construct(const FArguments& Args) -> void
 	{
-		Magnifier = std::make_shared<MSearchIcon>(Args._SearchIcon);
+		Magnifier = MNew<MSearchIcon>({.Artwork = Args._SearchIcon});
 		AddChild(Magnifier, {},
 			{.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-		auto Field = std::make_shared<MOverlay>();
-		Input = std::make_shared<MEditableText>(Args._InitialText, MEditableText::FCommit{});
+		auto Field = MNew<MOverlay>({});
+		Input = MNew<MEditableText>({.Text = Args._InitialText, .OnCommit = MEditableText::FCommit{}});
 		Input->SetBubbleUnchangedEscape(true);
 		Field->AddChild(Input);
-		auto Hint = std::make_shared<MSearchHint>(Args._HintText, Input);
+		auto Hint = MNew<MSearchHint>({.Text = Args._HintText, .Input = Input});
 		Field->AddChild(Hint, 1, {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center});
 		AddChild(Field, FMonaBoxSize::Fill());
-		auto Clear = std::make_shared<MClearSearch>(Input);
+		auto Clear = MNew<MClearSearch>({.Input = Input});
 		Clear->SetName("Clear filter");
 		Clear->SetToolTipText("Clear search");
-		Clear->SetContent(std::make_shared<MSearchIcon>(Args._ClearIcon), {.Padding = {5, 5, 5, 5}});
+		Clear->SetContent(MNew<MSearchIcon>({.Artwork = Args._ClearIcon}), {.Padding = {5, 5, 5, 5}});
 		ClearButton = Clear;
 		AddChild(Clear);
 		Hint->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Input] { return !Input->GetCurrentText().empty(); }));
@@ -73,7 +80,6 @@ namespace Durin
 		Input->SetOnTextChanged(Args._OnTextChanged);
 		Input->SetOnEditFinished(Args._OnEditFinished);
 		OnStyleChanged();
-		return true;
 	}
 
 	auto MSearchBox::UpdateChildrenAfterLayout() -> void

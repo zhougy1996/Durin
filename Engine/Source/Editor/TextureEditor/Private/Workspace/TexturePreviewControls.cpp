@@ -38,8 +38,8 @@ namespace Durin::TextureEditor
 			}
 		};
 		Viewport->OnZoom = Zoom;
-		auto Box = std::make_shared<MVerticalBox>();
-		auto Line = std::make_shared<MHorizontalBox>();
+		auto Box = MNew<MVerticalBox>({});
+		auto Line = MNew<MHorizontalBox>({});
 		Line->AddChild(MNew<MButton>({.Caption = "Fit", .OnClick = [Zoom, Weak = std::weak_ptr(Viewport)] {
 			if (auto Canvas = Weak.lock()) Canvas->ResetPan();
 			Zoom(0);
@@ -101,20 +101,20 @@ namespace Durin::TextureEditor
 			Line->AddChild(Axis, FMonaBoxSize::Fill());
 		}
 		Box->AddChild(Line);
-		auto Range = std::make_shared<MHorizontalBox>();
+		auto Range = MNew<MHorizontalBox>({});
 		MipLimit = SliceLimit = 0;
-		Range->AddChild(Mip = std::make_shared<MBorder>(), FMonaBoxSize::Fill());
+		Range->AddChild(Mip = MNew<MBorder>({}), FMonaBoxSize::Fill());
 		if (Cast<DVolumeTexture>(&Texture))
-			Range->AddChild(Slice = std::make_shared<MBorder>(), FMonaBoxSize::Fill());
+			Range->AddChild(Slice = MNew<MBorder>({}), FMonaBoxSize::Fill());
 		else
 		{
 			auto ShowChecker = TAttribute<std::optional<bool>>::CreateLambda([Weak = Owner, Key = Target] {
 				auto Self = ResolvePreviewTarget(Weak, Key, false);
 				return Self && Self->PreviewStates.at(Self->GetActiveTexture()->GetObjectPath()).bShowCheckerboard;
 			});
-			auto Checker = MCheckBox::Create("Checkerboard", std::move(ShowChecker), [Active](bool Show) {
+			auto Checker = MNew<MCheckBox>({.Caption = "Checkerboard", .IsChecked = std::move(ShowChecker), .OnChanged = [Active](bool Show) {
 				if (auto Self = Active()) Self->PreviewStates.at(Self->GetActiveTexture()->GetObjectPath()).bShowCheckerboard = Show;
-			});
+			}});
 			Range->AddChild(Checker);
 		}
 		Box->AddChild(Range);
@@ -127,8 +127,8 @@ namespace Durin::TextureEditor
 		Slot->SetCollapsed(Count < 2);
 		if (Count < 2 || Limit == Count) return;
 		Limit = Count;
-		auto Line = std::make_shared<MHorizontalBox>();
-		Line->AddChild(std::make_shared<MLabel>(Slot == Mip ? "Mip" : "Slice"));
+		auto Line = MNew<MHorizontalBox>({});
+		Line->AddChild(MNew<MLabel>({.Text = Slot == Mip ? "Mip" : "Slice"}));
 		auto Value = TAttribute<int32>::CreateLambda([Weak = Owner, Key = Target, IsMip = Slot == Mip]() -> int32 {
 			auto Self = ResolvePreviewTarget(Weak, Key, false);
 			if (!Self) return 0;
@@ -137,10 +137,10 @@ namespace Durin::TextureEditor
 			const auto& State = Self->VolumePreviewStates.at(Id);
 			return int32(IsMip ? State.Mip : State.Slice);
 		});
-		auto Number = MNumericDrag::Create(std::move(Value), 0, int32(Count - 1),
+		auto Number = MNew<MNumericDrag>(MNumericDrag::Integer(std::move(Value), 0, int32(Count - 1),
 			[Apply = std::move(Apply)](EMonaEdit Phase, int32 Next) {
 				if (Phase != EMonaEdit::Begin) Apply(uint32(Next));
-			});
+			}));
 		Line->AddChild(Number, FMonaBoxSize::Fill());
 		Slot->SetContent(Line);
 	}

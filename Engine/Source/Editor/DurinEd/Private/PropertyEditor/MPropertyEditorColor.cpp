@@ -13,8 +13,8 @@ namespace Durin::PropertyEditor
 	{
 		const auto Handle = Editor.Binding->GetHandle();
 		const bool Alpha = Editor.Binding->ShowAlpha();
-		auto Picker = MColorPicker::Create(Editor.Initial.Value, Alpha,
-			[Handle, Prepare = Context.PrepareWrite, Current = Context.IsCurrent, Report = Context.ReportError,
+		auto Picker = MNew<MColorPicker>({.Color = Editor.Initial.Value, .ShowAlpha = Alpha,
+			.OnEdit = [Handle, Prepare = Context.PrepareWrite, Current = Context.IsCurrent, Report = Context.ReportError,
 				Active = false](EMonaEdit Phase, FLinearColor Next) mutable {
 				if (Phase == EMonaEdit::Preview)
 				{
@@ -34,7 +34,7 @@ namespace Durin::PropertyEditor
 				}
 				Report(Handle->GetLastError());
 				return false;
-			});
+			}});
 		Picker->SetName("DetailsColor");
 		Editor.Observe(Rows, [Picker](const auto& State) { Picker->SetColor(State.Value); });
 		return Picker;

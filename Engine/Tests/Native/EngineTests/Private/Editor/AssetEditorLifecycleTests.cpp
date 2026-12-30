@@ -1425,7 +1425,7 @@ namespace
 		}
 		auto CreatePanels() -> FAssetEditorPanels override
 		{
-			return {.Preview = std::make_shared<MVerticalBox>()};
+			return {.Preview = MNew<MVerticalBox>({})};
 		}
 		auto SetError(std::string) -> void override { ++Errors; }
 		auto OnIsAssetDirty(const DObject&) const -> bool override { return Dirty; }

@@ -4,7 +4,7 @@ namespace Durin
 {
 	auto MContainerWidget::CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool
 	{
-		if (!Child || Child->Root || Child->GetParent() || Child->IsWindow() || weak_from_this().expired()) return false;
+		if (!Child || !Child->CanBeChild() || weak_from_this().expired()) return false;
 		for (auto Ancestor = shared_from_this(); Ancestor; Ancestor = Ancestor->GetParent())
 			if (Ancestor == Child) return false;
 		return true;

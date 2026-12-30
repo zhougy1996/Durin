@@ -37,19 +37,16 @@ namespace Durin::LevelEditor
 		{
 			Scene = Image;
 			Preview = Camera;
-			auto Bar = std::make_shared<MHorizontalBox>();
-			auto Stack = std::make_shared<MOverlay>();
+			auto Bar = MNew<MHorizontalBox>({});
+			auto Stack = MNew<MOverlay>({});
 			RenderOptions = Options;
 			Options->Attach(Bar, Scene);
-			auto Tools = std::make_shared<MClippingHorizontalBox>();
+			auto Tools = MNew<MClippingHorizontalBox>({});
 			Bar->AddChild(Tools, FMonaBoxSize::Fill());
 			FMultiBoxBuilder::FOverflowItems Overflow;
 			if (Commands)
 			{
 				auto Owner = std::weak_ptr(std::static_pointer_cast<MLevelViewportPane>(shared_from_this()));
-				auto Args = MEditorTool::FArguments{}
-					.Compact_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->Compact; })
-					.IsEnabled_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; });
 				auto Add = [&](std::shared_ptr<const FUICommandInfo> Command, EEditorIcon Icon, std::weak_ptr<const FUICommandList> List) {
 					auto Entry = FMenuEntryBlock::FromCommand(List, Command, [Owner] {
 						auto Pane = Owner.lock();
@@ -57,7 +54,9 @@ namespace Durin::LevelEditor
 						Pane->Scene->RequestFocus();
 						return true;
 					});
-					auto Tool = MNew<MEditorTool>({Entry, Icon}, Args);
+					auto Tool = MNew<MEditorTool>(MEditorTool::FArguments{}.Entry(Entry).Icon(Icon)
+						.Compact_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->Compact; })
+						.IsEnabled_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; }));
 					Tools->AddCommand(Tool, {.Padding = {2, 0, 0, 0}});
 					Entry.IsRegistered = [Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; };
 					Overflow.emplace_back(Tool, std::move(Entry));
@@ -65,14 +64,12 @@ namespace Durin::LevelEditor
 				Add(Commands->Translate, EEditorIcon::Move, Gizmo);
 				Add(Commands->Rotate, EEditorIcon::Rotate, Gizmo);
 				Add(Commands->Scale, EEditorIcon::Scale, Gizmo);
-				Tools->AddCommand(std::make_shared<MEditorDivider>(), {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
+				Tools->AddCommand(MNew<MEditorDivider>({}), {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 				Add(Commands->FocusSelection, EEditorIcon::Frame,
 					std::shared_ptr<const FUICommandList>(Commands, &Commands->Viewport));
 			}
-			auto Readouts = std::make_shared<MHorizontalBox>();
-			auto Flexible = std::make_shared<MSizeBox>();
-			Flexible->SetConstraints({.Override = 0.f}, {});
-			Flexible->SetContent(Status, {.Horizontal = EMonaAlign::End});
+			auto Readouts = MNew<MHorizontalBox>({});
+			auto Flexible = MNew<MSizeBox>({.Width = {.Override = 0}, .Content = Status, .Layout = {.Horizontal = EMonaAlign::End}});
 			Readouts->AddChild(Flexible, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
 				.Vertical = EMonaAlign::Center});
 			auto Weak = std::weak_ptr(Statistics);
@@ -90,7 +87,7 @@ namespace Durin::LevelEditor
 			Overflow.emplace_back(Readouts, FMenuEntryBlock{
 				.Label = TAttribute<std::string>::CreateLambda([Rate = Rate] { return Rate->GetText(); }),
 				.Action = {ToggleSummary}});
-			auto More = SMenuAnchor::CreateMenu("…", FMultiBoxBuilder::MakeOverflow(std::move(Overflow)));
+			auto More = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = FMultiBoxBuilder::MakeOverflow(std::move(Overflow))});
 			More->SetName("ViewportOverflow");
 			More->SetToolTipText("More viewport actions");
 			Tools->SetOverflow(More, true);
@@ -99,8 +96,8 @@ namespace Durin::LevelEditor
 			Stack->AddChild(Scene);
 			Stack->AddChild(Buffers, 1);
 			auto Card = std::make_shared<MCameraCard>();
-			auto Header = std::make_shared<MHorizontalBox>();
-			Header->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Camera)), {},
+			auto Header = MNew<MHorizontalBox>({});
+			Header->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Camera)}), {},
 				{.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 			Header->AddChild(CameraName, FMonaBoxSize::Fill());
 			Card->AddChild(Header, {.Limits = {HeaderHeight, HeaderHeight}});
@@ -109,13 +106,13 @@ namespace Durin::LevelEditor
 			CameraBox->SetCollapsed(true);
 			Stack->AddChild(CameraBox, 1, {.Padding = {Margin, Margin, Margin, Margin},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
-			auto Rows = std::make_shared<MVerticalBox>();
-			Rows->AddChild(std::make_shared<MLabel>("Frame Summary", &FMonaStyles::Heading));
+			auto Rows = MNew<MVerticalBox>({});
+			Rows->AddChild(MNew<MLabel>({.Text = "Frame Summary", .Role = &FMonaStyles::Heading}));
 			Rows->AddChild(Unavailable);
 			VisitViewportSummary({}, 0, [&](const char* Title, const std::string&) {
-				auto Row = std::make_shared<MHorizontalBox>();
-				Row->AddChild(std::make_shared<MLabel>(Title, &FMonaStyles::Caption), FMonaBoxSize::Fill());
-				Values.push_back(std::make_shared<MLabel>(""));
+				auto Row = MNew<MHorizontalBox>({});
+				Row->AddChild(MNew<MLabel>({.Text = Title, .Role = &FMonaStyles::Caption}), FMonaBoxSize::Fill());
+				Values.push_back(MNew<MLabel>({.Text = ""}));
 				Row->AddChild(Values.back());
 				Metrics->AddChild(Row);
 			});
@@ -125,9 +122,9 @@ namespace Durin::LevelEditor
 			}});
 			Details->SetName("OpenRenderingDiagnostics");
 			Rows->AddChild(Details, {}, {.Padding = {0, 4, 0, 0}});
-			auto Surface = std::make_shared<MBorder>();
+			auto Surface = MNew<MBorder>({});
 			Surface->SetContent(Rows, {.Padding = {10, 6, 10, 8}});
-			Summary->SetConstraints({.Override = 248.f}, {});
+			Summary->SetConstraints({.Override = 248}, {});
 			Summary->SetContent(Surface);
 			Summary->SetCollapsed(true);
 			Stack->AddChild(Summary, 1, {.Padding = {4, 4, 4, 4},
@@ -237,7 +234,7 @@ namespace Durin::LevelEditor
 		class MFrameRateLabel final : public MLabel
 		{
 		public:
-			MFrameRateLabel() : MLabel("-- FPS", &FMonaStyles::Label) {}
+			MFrameRateLabel() : MLabel({.Text = "-- FPS", .Role = &FMonaStyles::Label}) {}
 
 			auto ComputeDesiredSize() const -> FVector2f override
 			{
@@ -255,16 +252,16 @@ namespace Durin::LevelEditor
 		struct FRequests { bool Toggle = false, OpenDetails = false; };
 		std::shared_ptr<FRequests> Statistics = std::make_shared<FRequests>();
 		std::shared_ptr<MButton> FrameRate;
-		std::shared_ptr<MSizeBox> Summary = std::make_shared<MSizeBox>();
-		std::shared_ptr<MLabel> Unavailable = std::make_shared<MLabel>("Statistics unavailable");
-		std::shared_ptr<MVerticalBox> Metrics = std::make_shared<MVerticalBox>();
+		std::shared_ptr<MSizeBox> Summary = MNew<MSizeBox>({});
+		std::shared_ptr<MLabel> Unavailable = MNew<MLabel>({.Text = "Statistics unavailable"});
+		std::shared_ptr<MVerticalBox> Metrics = MNew<MVerticalBox>({});
 		std::vector<std::shared_ptr<MLabel>> Values;
 		std::shared_ptr<MBufferVisualizationOverlay> Buffers = std::make_shared<MBufferVisualizationOverlay>();
 		std::weak_ptr<FViewportRenderOptions> RenderOptions;
 		std::shared_ptr<MLevelViewport> Scene;
 		std::shared_ptr<MCameraPreview> Preview;
-		std::shared_ptr<MEllipsisLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-		std::shared_ptr<MEllipsisLabel> CameraName = std::make_shared<MEllipsisLabel>("Camera Preview", &FMonaStyles::Caption);
-		std::shared_ptr<MSizeBox> CameraBox = std::make_shared<MSizeBox>();
+		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MEllipsisLabel> CameraName = MNew<MEllipsisLabel>({.Text = "Camera Preview", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MSizeBox> CameraBox = MNew<MSizeBox>({});
 	};
 }

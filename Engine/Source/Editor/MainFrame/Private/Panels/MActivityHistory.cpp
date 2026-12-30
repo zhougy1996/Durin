@@ -32,12 +32,12 @@ namespace Durin::MainFrame
 			{
 				Id = Item.Id;
 				if (Toast) ToastHost = Owner;
-				auto Body = std::make_shared<MHorizontalBox>();
+				auto Body = MNew<MHorizontalBox>({});
 				if (Toast) SetFrameStyle(FMonaFrameStyle{});
 				SetContent(Body, {.Padding = Toast ? FMonaMargin{10, 8, 8, 8} : FMonaMargin{}});
-				auto Text = std::make_shared<MVerticalBox>();
-				Text->AddChild(Message = std::make_shared<MEllipsisLabel>(""));
-				Text->AddChild(Details = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status));
+				auto Text = MNew<MVerticalBox>({});
+				Text->AddChild(Message = MNew<MEllipsisLabel>({.Text = ""}));
+				Text->AddChild(Details = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status}));
 				Body->AddChild(Text, FMonaBoxSize::Fill());
 				// Completion must not turn a pending Cancel press into an action invocation.
 				if (Item.CanCancel())
@@ -165,15 +165,15 @@ namespace Durin::MainFrame
 	auto MActivityHistory::Construct(DEditorEngine& Editor) -> void
 	{
 		Host = &Editor;
-		auto Toolbar = std::make_shared<MHorizontalBox>();
-		Toolbar->AddChild(Summary = std::make_shared<MLabel>("No activity this session", &FMonaStyles::Heading),
+		auto Toolbar = MNew<MHorizontalBox>({});
+		Toolbar->AddChild(Summary = MNew<MLabel>({.Text = "No activity this session", .Role = &FMonaStyles::Heading}),
 			FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		Clear = MNew<MButton>({.Caption = "Clear history", .OnClick = [Owner = Host] {
 			if (auto* Current = Owner.Get()) Current->GetNotificationManager().ClearHistory();
 		}});
 		Toolbar->AddChild(Clear);
 		AddChild(Toolbar);
-		List = MNew<MListView>(56.f, {.OnGenerateRow = [Owner = Host](int32 I, std::shared_ptr<MWidget>) {
+		List = MNew<MListView>({.ItemHeight = 56, .OnGenerateRow = [Owner = Host](int32 I, std::shared_ptr<MWidget>) {
 			auto Row = std::make_shared<MActivityRow>();
 			Row->ConstructHistory(Owner, I);
 			return Row;

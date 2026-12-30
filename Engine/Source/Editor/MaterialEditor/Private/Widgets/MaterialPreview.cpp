@@ -124,9 +124,9 @@ namespace Durin::MaterialEditor
 
 		auto CreateWidget() -> std::shared_ptr<MWidget>
 		{
-			if (!Error.empty()) return std::make_shared<MLabel>(Error);
-			auto Panel = std::make_shared<MVerticalBox>();
-			auto Row = std::make_shared<MHorizontalBox>();
+			if (!Error.empty()) return MNew<MLabel>({.Text = Error});
+			auto Panel = MNew<MVerticalBox>({});
+			auto Row = MNew<MHorizontalBox>({});
 			auto Weak = weak_from_this();
 			auto MeshPicker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mesh").Options({"Sphere", "Box"})
 				.Selection_Weak(Weak, [](auto& Self) {
@@ -148,16 +148,16 @@ namespace Durin::MaterialEditor
 			auto BloomEnabled = TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
 				return Self.ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
 			});
-			Row->AddChild(MCheckBox::Create("Bloom", BloomEnabled.Transform([](bool Enabled) { return std::optional(Enabled); }), [Weak](bool Enabled) {
+			Row->AddChild(MNew<MCheckBox>({.Caption = "Bloom", .IsChecked = BloomEnabled.Transform([](bool Enabled) { return std::optional(Enabled); }), .OnChanged = [Weak](bool Enabled) {
 				if (auto Self = Weak.lock())
 				{
 					auto View = Self->ViewportClient->GetViewSettings();
 					View.PostProcess.bEnableBloom = Enabled;
 					Self->ViewportClient->SetViewSettings(View);
 				}
-			}));
+			}}));
 			Panel->AddChild(Row);
-			Row = std::make_shared<MHorizontalBox>();
+			Row = MNew<MHorizontalBox>({});
 			auto QualityPicker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Quality").Options({"Low", "High"})
 				.Selection_Weak(Weak, [](auto& Self) {
 					return Self.PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1;
@@ -198,9 +198,9 @@ namespace Durin::MaterialEditor
 			Resolution->SetEnabled(std::move(BloomEnabled));
 			Row->AddChild(Resolution, FMonaBoxSize::Fill());
 			Panel->AddChild(Row);
-			Message = std::make_shared<MLabel>("");
+			Message = MNew<MLabel>({.Text = ""});
 			Panel->AddChild(Message);
-			Viewport = std::make_shared<MSizeBox>();
+			Viewport = MNew<MSizeBox>({});
 			MountViewport();
 			Panel->AddChild(Viewport, FMonaBoxSize::Fill());
 			return Panel;

@@ -61,15 +61,15 @@ namespace Durin::LevelEditor
 			static auto Create(std::string Title) -> std::shared_ptr<MMaterialsHeader>
 			{
 				auto Header = std::make_shared<MMaterialsHeader>();
-				Header->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+				Header->AddChild(MNew<MEllipsisLabel>({.Text = Title}), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				return Header;
 			}
 
 			auto AddReset(std::function<void()> Execute) -> std::shared_ptr<MButton>
 			{
-				auto Content = std::make_shared<MHorizontalBox>();
-				Content->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Reset)), {}, {.Vertical = EMonaAlign::Center});
-				Caption = std::make_shared<MLabel>("Reset All", &FMonaStyles::Caption);
+				auto Content = MNew<MHorizontalBox>({});
+				Content->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Reset)}), {}, {.Vertical = EMonaAlign::Center});
+				Caption = MNew<MLabel>({.Text = "Reset All", .Role = &FMonaStyles::Caption});
 				Content->AddChild(Caption, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
 				auto Button = MNew<MButton>({.OnClick = std::move(Execute), .Content = Content,
 					.Layout = {.Padding = {4, 1, 4, 1}}, .OnHoverChanged = [Label = Caption](bool Hovered) {
@@ -164,7 +164,7 @@ namespace Durin::LevelEditor
 				}), [Box = Host.get(), Array, Handle, Context](std::optional<bool> Any) {
 					if (!*Any)
 					{
-						Box->SetContent(std::make_shared<MEllipsisLabel>("No material overrides"));
+						Box->SetContent(MNew<MEllipsisLabel>({.Text = "No material overrides"}));
 						return;
 					}
 					auto Header = MMaterialsHeader::Create("Materials");
@@ -173,7 +173,7 @@ namespace Durin::LevelEditor
 							if (!Prepare || !Prepare()) return;
 							if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
 						});
-					else Header->AddChild(std::make_shared<MLabel>("Overrides (read only)", &FMonaStyles::Caption));
+					else Header->AddChild(MNew<MLabel>({.Text = "Overrides (read only)", .Role = &FMonaStyles::Caption}));
 					Box->SetContent(Header);
 				});
 				return Host;
@@ -204,14 +204,14 @@ namespace Durin::LevelEditor
 						Rows.clear();
 						Clear.reset();
 						Displayed = std::make_shared<FMaterialInputs>(Inputs);
-						auto Box = std::make_shared<MVerticalBox>();
+						auto Box = MNew<MVerticalBox>({});
 						auto Header = MMaterialsHeader::Create(std::format("Materials ({})", Entries.size()));
 						Box->AddChild(Header);
-						auto Slots = std::make_shared<MVerticalBox>();
+						auto Slots = MNew<MVerticalBox>({});
 						Box->AddChild(Slots);
 						if (Entries.empty())
-							Slots->AddChild(std::make_shared<MWrappedLabel>(Model.HasMesh() ? "The assigned static mesh has no available material slots."
-								: "Assign a static mesh to edit its material slots."));
+							Slots->AddChild(MNew<MWrappedLabel>({.Text = Model.HasMesh() ? "The assigned static mesh has no available material slots."
+								: "Assign a static mesh to edit its material slots."}));
 						const TWeakObjectPtr<DStaticMeshComponent> Weak(&Component);
 						auto Current = [Weak, State = std::weak_ptr(Displayed), Valid = Context.IsCurrent] {
 							auto Snapshot = State.lock();
@@ -226,15 +226,15 @@ namespace Durin::LevelEditor
 						{
 							auto& Row = Rows.emplace_back();
 							if (Entry.SlotIndex != 0)
-								Slots->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
+								Slots->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
 							const FName Slot = Component.GetStaticMesh()->GetMaterialSlot(Entry.SlotIndex)->Name;
 							auto Caption = Slot.IsNone() || Slot == FName("GenericMaterial")
 								? std::format("Slot {}", Entry.SlotIndex) : Slot.ToString();
 							if (Context.bReadOnly)
 							{
-								Row.ReadOnlyLabel = std::make_shared<MEllipsisLabel>("");
+								Row.ReadOnlyLabel = MNew<MEllipsisLabel>({.Text = ""});
 								Slots->AddChild(Row.ReadOnlyLabel);
-								Slots->AddChild(std::make_shared<MEllipsisLabel>(Caption, &FMonaStyles::Caption));
+								Slots->AddChild(MNew<MEllipsisLabel>({.Text = Caption, .Role = &FMonaStyles::Caption}));
 								continue;
 							}
 							Row.Picker = MObjectReference::Create("", DMaterialInterface::StaticClass(), {FObjectKey{}},

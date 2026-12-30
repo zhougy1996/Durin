@@ -13,11 +13,12 @@ namespace Durin
 	class MDocumentTabWell final : public TTabWell<MDocumentTab, MEditorStrip>
 	{
 	public:
-		static auto Create(FAssetEditorToolkit& Owner) -> std::shared_ptr<MDocumentTabWell>;
+		struct FArguments { FAssetEditorToolkit& Owner; };
+		MDocumentTabWell() : TTabWell(MEditorStrip::FArguments{}) {}
+		auto Construct(FArguments Args) -> void;
 		auto SetDocuments(std::span<DObject* const> Objects) -> void;
 
 	private:
-		explicit MDocumentTabWell(FAssetEditorToolkit& Owner);
 		auto MakeMenu() const -> FMenuEntries;
 		auto ComputeDesiredSize() const -> FVector2f override;
 		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;

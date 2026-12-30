@@ -23,11 +23,11 @@ TEST(FMonaHeadlessTests, RetainedViewportSamplesTheCurrentProducerAndLeasesOnlyS
 	FMonaHeadlessApplication Application;
 	FMonaWidgetRoot Root(Application);
 	Mona::FMonaNullRenderer Renderer;
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	ASSERT_TRUE(Renderer.CreateSurfaceViewport(Window));
 	EXPECT_FALSE(Renderer.GetViewportResource(*Window));
 
-	auto View = std::make_shared<MViewport>();
+	auto View = MNew<MViewport>({});
 	auto Source = std::make_shared<FSource>();
 	View->SetDisplaySource(Source);
 	ASSERT_TRUE(Root.SetContent(View));
@@ -198,8 +198,8 @@ TEST(FMonaHeadlessTests, AReusedLayerGroupCannotReorderAcrossItsSibling)
 		}
 	};
 	const FVector2f Size{32, 32};
-	auto Stack = std::make_shared<MOverlay>();
-	auto Front = std::make_shared<MBox>(Size, 0x8000ff00);
+	auto Stack = MNew<MOverlay>({});
+	auto Front = MNew<MBox>({.Size = Size, .Color = 0x8000ff00});
 	ASSERT_TRUE(Stack->AddChild(std::make_shared<MLayer>(), 0));
 	ASSERT_TRUE(Stack->AddChild(Front, 1));
 	FMonaWidgetRoot Root;
@@ -225,11 +225,11 @@ TEST(FMonaHeadlessTests, PreeditReplacesTheSelectionWithoutPublishingUntilAccept
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	int Changes = 0, Commits = 0;
-	auto Field = std::make_shared<MEditableText>("A😀B", [&](const std::string& Text, auto) {
+	auto Field = MNew<MEditableText>({.Text = "A😀B", .OnCommit = [&](const std::string& Text, auto) {
 		EXPECT_EQ(Text, "A中文B");
 		++Commits;
 		return true;
-	});
+	}});
 	Field->SetOnTextChanged([&](auto) { ++Changes; });
 	ASSERT_TRUE(Root.SetSurface({240, 40}, 1) && Root.SetContent(Field));
 	ASSERT_TRUE(Root.SetFocus(Field));

@@ -55,10 +55,10 @@ namespace Durin::MainFrame
     auto FPluginManagementWindow::Open(std::function<void(std::string)> RequestRestart) -> std::shared_ptr<MWidget>
     {
         const auto Weak = weak_from_this();
-        auto Root = std::make_shared<MVerticalBox>();
-        auto Header = std::make_shared<MHorizontalBox>();
-        Header->AddChild(std::make_shared<MLabel>("Plugins", &FMonaStyles::Heading), {}, {.Vertical = EMonaAlign::Center});
-        Summary = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+        auto Root = MNew<MVerticalBox>({});
+        auto Header = MNew<MHorizontalBox>({});
+        Header->AddChild(MNew<MLabel>({.Text = "Plugins", .Role = &FMonaStyles::Heading}), {}, {.Vertical = EMonaAlign::Center});
+        Summary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
         Header->AddChild(Summary, FMonaBoxSize::Fill(), {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center});
         auto SearchBox = MNew<MSearchBox>(MSearchBox::FArguments{}
             .SearchIcon(EditorIcon(EEditorIcon::Search)).ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -70,7 +70,7 @@ namespace Durin::MainFrame
         Search->SetName("Search plugins");
         Search->SetKeepDraftOnFocusLoss(true);
         Search->SetToolTipText("Search by name, ID, version, dependency or platform");
-        Header->AddChild(SearchBox, {.Limits = {240.f, 320.f}}, {.Padding = {0, 0, 8, 0}});
+        Header->AddChild(SearchBox, {.Limits = {240, 320}}, {.Padding = {0, 0, 8, 0}});
         Header->AddChild(MakeActionButton(EEditorIcon::Reset, "Refresh", [Weak] {
             Mona::FSlateApplication::Get().Defer([Weak] {
                 if (auto View = Weak.lock(); View && View->ConfirmLeave()) View->Reload();
@@ -78,13 +78,13 @@ namespace Durin::MainFrame
         }));
         Root->AddChild(Header, {}, {.Padding = {16, 12, 16, 12}});
 
-        auto Panes = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-        auto Sidebar = std::make_shared<MVerticalBox>();
-        Sidebar->AddChild(std::make_shared<MLabel>("Filters", &FMonaStyles::Caption), {}, {.Padding = {10, 2, 0, 8}});
+        auto Panes = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+        auto Sidebar = MNew<MVerticalBox>({});
+        Sidebar->AddChild(MNew<MLabel>({.Text = "Filters", .Role = &FMonaStyles::Caption}), {}, {.Padding = {10, 2, 0, 8}});
         const auto AddFilter = [&](const char* Name, bool (*Matches)(const FPluginManagementRow&)) {
-            auto Content = std::make_shared<MHorizontalBox>();
-            Content->AddChild(std::make_shared<MLabel>(Name), FMonaBoxSize::Fill());
-            auto Count = std::make_shared<MLabel>("0");
+            auto Content = MNew<MHorizontalBox>({});
+            Content->AddChild(MNew<MLabel>({.Text = Name}), FMonaBoxSize::Fill());
+            auto Count = MNew<MLabel>({.Text = "0"});
             Content->AddChild(Count);
             auto Button = MNew<MButton>({.OnClick = [Weak, Index = Filters.size()] {
                 if (auto View = Weak.lock())
@@ -103,17 +103,17 @@ namespace Durin::MainFrame
         AddFilter("Disabled", [](const auto& Row) { return !Row.bRequested; });
         AddFilter("Pending restart", [](const auto& Row) { return Row.bActive != Row.bNextStart; });
         AddFilter("Issues", HasIssue);
-        auto Rail = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar, true);
-        auto FilterScroll = std::make_shared<MScrollBox>();
+        auto Rail = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar, .SquareCorners = true});
+        auto FilterScroll = MNew<MScrollBox>({});
         FilterScroll->AddChild(Sidebar);
         Rail->AddChild(FilterScroll, FMonaBoxSize::Fill(), {.Padding = {8, 12, 8, 8}});
-        Panes->AddChild(Rail, {.Limits = {194.f, 210.f}});
-        List = std::make_shared<MSizeBox>();
+        Panes->AddChild(Rail, {.Limits = {194, 210}});
+        List = MNew<MSizeBox>({});
         Panes->AddChild(List, FMonaBoxSize::Fill(), {.Padding = {12, 12, 12, 6}});
         Root->AddChild(Panes, FMonaBoxSize::Fill());
-        Root->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
-        auto Message = std::make_shared<MHorizontalBox>();
-        Notice = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
+        Root->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+        auto Message = MNew<MHorizontalBox>({});
+        Notice = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
         Message->AddChild(Notice, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
         Copy = MNew<MButton>({.Caption = "Copy diagnostic", .OnClick = [Weak] {
             if (auto View = Weak.lock()) Clipboard::Copy(View->Diagnostic);
@@ -121,8 +121,8 @@ namespace Durin::MainFrame
         Message->AddChild(Copy);
         Root->AddChild(Message, {}, {.Padding = {12, 4, 12, 0}});
 
-        auto Actions = std::make_shared<MHorizontalBox>();
-        Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+        auto Actions = MNew<MHorizontalBox>({});
+        Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
         Actions->AddChild(Status, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
         Revert = MakeActionButton(EEditorIcon::Undo, "Revert Changes", [Weak] {
             if (auto View = Weak.lock(); View && View->Session)
@@ -172,50 +172,50 @@ namespace Durin::MainFrame
             Session = std::move(Candidate);
             Error.clear();
             Rows.clear();
-            Scroll = std::make_shared<MScrollBox>();
-            auto Cards = std::make_shared<MVerticalBox>();
+            Scroll = MNew<MScrollBox>({});
+            auto Cards = MNew<MVerticalBox>({});
             Scroll->AddChild(Cards);
             for (const auto& Row : Session->GetRows())
             {
-                auto Text = std::make_shared<MVerticalBox>();
+                auto Text = MNew<MVerticalBox>({});
                 const auto Details = PluginDetails(Row.Info);
-                Text->AddChild(std::make_shared<MEllipsisLabel>(Row.Info.DisplayName, &FMonaStyles::Heading));
-                Text->AddChild(std::make_shared<MEllipsisLabel>(Details, &FMonaStyles::Caption));
-                if (Row.bRequired) Text->AddChild(std::make_shared<MLabel>("Required by project", &FMonaStyles::Status));
-                auto States = std::make_shared<MVerticalBox>();
-                States->AddChild(std::make_shared<MLabel>(Row.bActive ? "Running" : "Not running",
-                    Row.bActive ? &FMonaStyles::Label : &FMonaStyles::Caption));
-                auto Next = std::make_shared<MHorizontalBox>();
-                auto Warning = std::make_shared<MEditorIcon>(EEditorIcon::Warning);
+                Text->AddChild(MNew<MEllipsisLabel>({.Text = Row.Info.DisplayName, .Role = &FMonaStyles::Heading}));
+                Text->AddChild(MNew<MEllipsisLabel>({.Text = Details, .Role = &FMonaStyles::Caption}));
+                if (Row.bRequired) Text->AddChild(MNew<MLabel>({.Text = "Required by project", .Role = &FMonaStyles::Status}));
+                auto States = MNew<MVerticalBox>({});
+                States->AddChild(MNew<MLabel>({.Text = Row.bActive ? "Running" : "Not running",
+                    .Role = Row.bActive ? &FMonaStyles::Label : &FMonaStyles::Caption}));
+                auto Next = MNew<MHorizontalBox>({});
+                auto Warning = MNew<MEditorIcon>({.Icon = EEditorIcon::Warning});
                 Warning->SetStyleRole(&FMonaStyles::Alert);
                 Next->AddChild(Warning, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-                auto State = std::make_shared<MWrappedLabel>("");
+                auto State = MNew<MWrappedLabel>({.Text = ""});
                 Next->AddChild(State, FMonaBoxSize::Fill());
                 States->AddChild(Next);
-                auto Content = std::make_shared<MHorizontalBox>();
-                Content->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Grid), {},
+                auto Content = MNew<MHorizontalBox>({});
+                Content->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Grid}), {},
                     {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center});
                 Content->AddChild(Text, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-                Content->AddChild(States, {.Limits = {182.f, 210.f}}, {.Vertical = EMonaAlign::Center});
+                Content->AddChild(States, {.Limits = {182, 210}}, {.Vertical = EMonaAlign::Center});
                 auto Requested = TAttribute<std::optional<bool>>::CreateWeak(weak_from_this(),
                     [Index = Rows.size()](auto& View) -> std::optional<bool> {
                         if (!View.Session || Index >= View.Session->GetRows().size()) return {};
                         return View.Session->GetRows()[Index].bRequested;
                     });
-                auto Check = MCheckBox::Create(Content, std::move(Requested),
-                    [Weak = weak_from_this(), Source = std::weak_ptr(Scroll), Id = Row.Info.Id](bool Enabled) {
+                auto Check = MNew<MCheckBox>({.Content = Content, .IsChecked = std::move(Requested),
+                    .OnChanged = [Weak = weak_from_this(), Source = std::weak_ptr(Scroll), Id = Row.Info.Id](bool Enabled) {
                         auto View = Weak.lock();
                         if (!View || Source.expired()) return;
                         View->Session->SetEnabled(Id, Enabled, View->Error);
                         View->Update();
-                    });
+                    }});
                 Check->SetEnabled(!Row.bRequired);
-                auto Card = std::make_shared<MBorder>();
+                auto Card = MNew<MBorder>({});
                 Card->SetContent(Check, {.Padding = {10, 9, 10, 9}});
                 Cards->AddChild(Card, {}, {.Padding = {0, 0, 0, 6}});
                 Rows.push_back({Card, Warning, State, StringUtils::FoldAscii(Row.Info.DisplayName + " " + Details)});
             }
-            Empty = std::make_shared<MWrappedLabel>("", &FMonaStyles::Status);
+            Empty = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Status});
             Scroll->AddChild(Empty);
             List->SetContent(Scroll);
         }

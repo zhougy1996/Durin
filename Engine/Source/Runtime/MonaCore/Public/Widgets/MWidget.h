@@ -108,30 +108,46 @@ namespace Durin
 		auto operator==(const FMonaSlot&) const -> bool = default;
 	};
 
+	// -1 leaves a dimension unconstrained. Zero is an explicit size.
+	class FMonaOptionalSize
+	{
+	public:
+		constexpr FMonaOptionalSize() = default;
+		constexpr FMonaOptionalSize(float InSize) : Size(InSize) {}
+		constexpr auto IsSet() const -> bool { return Size != Unspecified; }
+		constexpr auto Get() const -> float { return Size; }
+		constexpr auto GetOr(float Fallback) const -> float { return IsSet() ? Size : Fallback; }
+		auto IsValid() const -> bool { return !IsSet() || (std::isfinite(Size) && Size >= 0); }
+		auto operator==(const FMonaOptionalSize&) const -> bool = default;
+
+	private:
+		static constexpr float Unspecified = -1.f;
+		float Size = Unspecified;
+	};
+
 	struct FMonaLimits
 	{
-		std::optional<float> Min, Max;
+		FMonaOptionalSize Min, Max;
 		auto IsValid() const -> bool
 		{
-			return (!Min || (std::isfinite(*Min) && *Min >= 0)) && (!Max || (std::isfinite(*Max) && *Max >= 0))
-				&& (!Min || !Max || *Min <= *Max);
+			return Min.IsValid() && Max.IsValid() && (!Min.IsSet() || !Max.IsSet() || Min.Get() <= Max.Get());
 		}
 		auto Clamp(float Value) const -> float
 		{
-			return std::clamp(Value, Min.value_or(0), Max.value_or(std::numeric_limits<float>::max()));
+			return std::clamp(Value, Min.GetOr(0), Max.GetOr(std::numeric_limits<float>::max()));
 		}
 		auto operator==(const FMonaLimits&) const -> bool = default;
 	};
 
 	struct FMonaDimension
 	{
-		std::optional<float> Override;
+		FMonaOptionalSize Override;
 		FMonaLimits Limits;
 		auto IsValid() const -> bool
 		{
-			return Limits.IsValid() && (!Override || (std::isfinite(*Override) && *Override >= 0));
+			return Limits.IsValid() && Override.IsValid();
 		}
-		auto Resolve(float Desired) const -> float { return Override.value_or(Limits.Clamp(Desired)); }
+		auto Resolve(float Desired) const -> float { return Override.GetOr(Limits.Clamp(Desired)); }
 		auto operator==(const FMonaDimension&) const -> bool = default;
 	};
 
@@ -156,7 +172,7 @@ namespace Durin
 	// A missing share reserves the desired length. Fractional tracks divide the remainder.
 	struct FMonaSplitTrack
 	{
-		std::optional<float> Share = 1.f;
+		FMonaOptionalSize Share = 1;
 		float Minimum = 0;
 		float Desired = 0;
 		float Length = 0;
@@ -405,6 +421,7 @@ namespace Durin
 		DURIN_NONCOPYABLE(MWidget)
 		MONACORE_API virtual ~MWidget() = default;
 		virtual auto IsWindow() -> bool { return false; }
+		auto CanBeChild() -> bool { return !IsMounted() && !GetParent() && !IsWindow(); }
 
 		auto GetParent() const -> std::shared_ptr<MWidget>
 		{
@@ -570,7 +587,6 @@ namespace Durin
 		friend struct FMonaEventRouter;
 		friend class FMonaInvalidationWidgetList;
 		friend class FMonaInvalidationRoot;
-		friend struct FMonaBuilder;
 		friend class MContainerWidget;
 		friend class FMenuStack;
 		friend class FMonaUser;
@@ -636,39 +652,25 @@ namespace Durin
 			}, {.Reason = Reason, .AffectsVisibility = Visibility});
 	}
 
-	struct FMonaBuilder
-	{
-		template<typename T, typename... Required>
-		static auto Make(typename T::FArguments Args, Required&&... Values) -> std::shared_ptr<T>
-		{
-			auto Result = std::shared_ptr<T>(new T(std::forward<Required>(Values)...));
-			if (!Result->Construct(std::move(Args))) return {};
-			return Result;
-		}
-	};
-
+	// Construct runs once under shared ownership, before the widget is published.
 	template<typename T>
 	auto MNew(typename T::FArguments Args) -> std::shared_ptr<T>
 	{
-		return FMonaBuilder::Make<T>(std::move(Args));
-	}
-
-	template<typename T>
-	auto MNew(typename T::FRequired Required, typename T::FArguments Args) -> std::shared_ptr<T>
-	{
-		return FMonaBuilder::Make<T>(std::move(Args), std::move(Required));
+		if constexpr (std::constructible_from<T, typename T::FArguments>)
+			return std::make_shared<T>(std::move(Args));
+		else
+		{
+			auto Result = std::make_shared<T>();
+			static_assert(std::same_as<decltype(Result->Construct(std::move(Args))), void>);
+			Result->Construct(std::move(Args));
+			return Result;
+		}
 	}
 
 	template<typename T>
 	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FArguments Args) -> std::shared_ptr<T>
 	{
 		return Out = MNew<T>(std::move(Args));
-	}
-
-	template<typename T>
-	auto MAssignNew(std::shared_ptr<T>& Out, typename T::FRequired Required, typename T::FArguments Args) -> std::shared_ptr<T>
-	{
-		return Out = MNew<T>(std::move(Required), std::move(Args));
 	}
 
 	// Slots stay at fixed addresses. Reordering changes only the owning sequence.
@@ -713,16 +715,13 @@ namespace Durin
 			std::shared_ptr<MWidget> Content;
 			FMonaSlot Layout;
 		};
+		auto Construct(FArguments Args) -> void { require(ReplaceContent(Args.Content, Args.Layout)); }
 
 	protected:
 		auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
 		{
 			return Edit(EEdit::Replace, std::make_shared<FMonaChildSlot>(Child, Slot));
 		}
-
-	private:
-		friend struct FMonaBuilder;
-		auto Construct(FArguments Args) -> bool { return ReplaceContent(Args.Content, Args.Layout); }
 	};
 
 	class MFixedPanel : public MContainerWidget
@@ -742,7 +741,12 @@ namespace Durin
 		}
 		auto AttachChildren(std::initializer_list<std::shared_ptr<MWidget>> Children) -> bool
 		{
+			return AttachChildren(std::span(Children));
+		}
+		auto AttachChildren(std::span<const std::shared_ptr<MWidget>> Children) -> bool
+		{
 			FSlots Batch;
+			Batch.reserve(Children.size());
 			for (const auto& Child : Children) Batch.push_back(std::make_shared<FMonaChildSlot>(Child));
 			return Attach(std::move(Batch));
 		}
@@ -751,6 +755,8 @@ namespace Durin
 	class MPanel : public MFixedPanel
 	{
 	public:
+		struct FArguments { std::vector<std::shared_ptr<MWidget>> Children; };
+		auto Construct(FArguments Args) -> void { require(AttachChildren(Args.Children)); }
 		auto AddChild(const std::shared_ptr<MWidget>& Child) -> bool { return AppendChild(Child); }
 		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return DetachChild(Child); }
 	};
@@ -760,6 +766,17 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
+		struct FArguments
+		{
+			FMonaDimension Width, Height;
+			std::shared_ptr<MWidget> Content;
+			FMonaSlot Layout;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			require(SetConstraints(Args.Width, Args.Height));
+			require(Args.Content ? SetContent(Args.Content, Args.Layout) : Args.Layout.IsValid());
+		}
 		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
 		MONACORE_API auto SetConstraints(FMonaDimension Width, FMonaDimension Height) -> bool;
 
@@ -789,6 +806,7 @@ namespace Durin
 			FGetSlot Binding;
 		};
 		struct FArguments { std::vector<FSlotArguments> Slots; };
+		auto Construct(FArguments Args) -> void { require(AttachSlots(std::move(Args.Slots))); }
 
 		// A callback bound to a removed slot cannot edit a later attachment of the same child.
 		class FSlotHandle
@@ -904,9 +922,6 @@ namespace Durin
 		}
 
 	private:
-		friend struct FMonaBuilder;
-		auto Construct(FArguments Args) -> bool { return AttachSlots(std::move(Args.Slots)); }
-
 		auto BindSlot(const std::shared_ptr<FMonaChildSlot>& BaseSlot) -> void final
 		{
 			auto Slot = std::static_pointer_cast<FSlot>(BaseSlot);
@@ -925,6 +940,7 @@ namespace Durin
 	public:
 		using Base = TMonaSlotPanel<Placement>;
 		using typename Base::FArguments;
+		using Base::Construct;
 		using typename Base::FSlotArguments;
 		using typename Base::FSlotSettings;
 		using typename Base::FSlotHandle;
@@ -1003,7 +1019,12 @@ namespace Durin
 	class MBox : public MLeafWidget
 	{
 	public:
-		MBox(FVector2f InSize, uint32 InColor) : Color(InColor) { SetSize(InSize); }
+		struct FArguments
+		{
+			FVector2f Size{};
+			uint32 Color = 0;
+		};
+		explicit MBox(FArguments Args) : Color(Args.Color) { SetSize(Args.Size); }
 		MONACORE_API auto SetSize(FVector2f Value) -> void;
 		MONACORE_API auto SetColor(uint32 Value) -> void;
 

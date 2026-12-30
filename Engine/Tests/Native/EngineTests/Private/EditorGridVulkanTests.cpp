@@ -558,12 +558,12 @@ namespace Durin
 		const FVector2f Logical{192, 160};
 		FMonaWidgetRoot Root;
 		Root.SetStyleSource(Publisher.GetSource());
-		auto Stack = std::make_shared<MVerticalBox>();
+		auto Stack = MNew<MVerticalBox>({});
 		std::vector<std::shared_ptr<MWidget>> Rows{
-			std::make_shared<MBox>(FVector2f{192, 40}, 0xff3377cc),
-			std::make_shared<MBox>(FVector2f{192, 40}, 0xffaa5522),
+			MNew<MBox>({.Size = FVector2f{192, 40}, .Color = 0xff3377cc}),
+			MNew<MBox>({.Size = FVector2f{192, 40}, .Color = 0xffaa5522}),
 			MNew<MButton>({.Caption = "Apply", .OnClick = [] {}}),
-			MCheckBox::Create("Enabled", true, [](bool) {})
+			MNew<MCheckBox>({.Caption = "Enabled", .IsChecked = true, .OnChanged = [](bool) {}})
 		};
 		for (const auto& Row : Rows) ASSERT_TRUE(Stack->AddChild(Row, FMonaBoxSize::Fill()));
 		ASSERT_TRUE(Root.SetContent(Stack));
@@ -652,7 +652,7 @@ namespace Durin
 		Root.Dispatch({EMonaInput::Up, {24, 24}});
 		Root.Dispatch({EMonaInput::Move, {400, 24}});
 
-		auto Check = MCheckBox::Create("Enabled", false, [](bool) { ADD_FAILURE(); });
+		auto Check = MNew<MCheckBox>({.Caption = "Enabled", .IsChecked = false, .OnChanged = [](bool) { ADD_FAILURE(); }});
 		Root.SetContent(Check);
 		Capture(Theme.Muted);
 		const auto Desired = Check->GetCachedDesiredSize();
@@ -664,7 +664,7 @@ namespace Durin
 		Root.SetFocus(Check);
 		Capture(Theme.Focus);
 
-		auto Edit = std::make_shared<MEditableText>("Sample", [](const std::string&, EMonaTextCommit) { return false; });
+		auto Edit = MNew<MEditableText>({.Text = "Sample", .OnCommit = [](const std::string&, EMonaTextCommit) { return false; }});
 		Root.SetContent(Edit);
 		Capture(Theme.Input);
 		Edit->SetReadOnly(true);
@@ -693,12 +693,12 @@ namespace Durin
 				-> std::optional<EMonaItemDropZone> override { return Zone; }
 		};
 		const FMonaListItemId Items[] = {{1}};
-		auto List = std::make_shared<MListView>(Cell.y, FMonaListItemsSource::Create(Items),
-			[](FMonaListItemId, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView>({.ItemHeight = Cell.y, .ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
 				auto Row = std::make_shared<FDropRow>();
-				Row->SetContent(std::make_shared<MLabel>("Camera"));
+				Row->SetContent(MNew<MLabel>({.Text = "Camera"}));
 				return Row;
-			});
+			}});
 		Root.SetContent(List);
 		List->SetSelectionMode(EMonaSelectionMode::Single);
 		List->SetSelection({1});
@@ -764,11 +764,11 @@ namespace Durin
 		FMonaWidgetRoot Root, Reference;
 		FMonaLabelStyle Style{.Padding = 5};
 		// Exercise one continuous glyph run independently of numeric slot geometry.
-		auto Run = std::make_shared<MLabel>("", Style);
-		auto Background = std::make_shared<MBorder>();
+		auto Run = MNew<MLabel>({.Text = "", .Style = Style});
+		auto Background = MNew<MBorder>({});
 		Background->SetContent(Run);
 		Style.Text.bUseGlyphAtlas = false;
-		auto Label = std::make_shared<MLabel>("", Style);
+		auto Label = MNew<MLabel>({.Text = "", .Style = Style});
 		Root.SetContent(Background);
 		Reference.SetContent(Label);
 		Mona::FSurfaceBuffers AtlasBuffers, PlainBuffers, DelayedBuffers, RGBABuffers;
@@ -895,7 +895,7 @@ namespace Durin
 		Label->SetStyle(Style);
 		Label->SetText("位置 WÁgj");
 		Style.Text.bUseGlyphAtlas = true;
-		Root.SetContent(std::make_shared<MLabel>("位置 WÁgj", Style));
+		Root.SetContent(MNew<MLabel>({.Text = "位置 WÁgj", .Style = Style}));
 		for (float Scale : {1.25f, 1.5f, 2.f, 1.5f})
 		{
 			SCOPED_TRACE(Scale);

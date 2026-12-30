@@ -12,7 +12,7 @@ namespace Durin
 			Id += std::format("|{}::{}", Entry.Request.DeclaringOwner, Entry.Request.FunctionName);
 		auto Build = [Entries = Buttons](const FDetailWidgetContext& Context) -> std::shared_ptr<MWidget> {
 			if (!Context.bShowFunctions) return {};
-			auto Box = std::make_shared<MVerticalBox>();
+			auto Box = MNew<MVerticalBox>({});
 			for (const auto& Entry : *Entries)
 			{
 				std::vector<FEditorFunctionRequest> Requests;

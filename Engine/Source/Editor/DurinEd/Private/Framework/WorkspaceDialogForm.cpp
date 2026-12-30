@@ -7,22 +7,22 @@ namespace Durin
 	auto AddDialogFooter(MVerticalBox& Form, const std::shared_ptr<MButton>& Cancel,
 		const std::shared_ptr<MButton>& Primary, const std::shared_ptr<MWidget>& Leading) -> void
 	{
-		Form.AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
-		auto Row = std::make_shared<MHorizontalBox>();
+		Form.AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+		auto Row = MNew<MHorizontalBox>({});
 		if (auto Action = std::dynamic_pointer_cast<MButton>(Leading))
 		{
-			Row->AddChild(Action, {.Limits = {88.f}});
-			Row->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());
+			Row->AddChild(Action, {.Limits = {88}});
+			Row->AddChild(MNew<MSizeBox>({}), FMonaBoxSize::Fill());
 		}
-		else Row->AddChild(Leading ? Leading : std::make_shared<MSizeBox>(), FMonaBoxSize::Fill(),
+		else Row->AddChild(Leading ? Leading : MNew<MSizeBox>({}), FMonaBoxSize::Fill(),
 			{.Vertical = EMonaAlign::Center});
-		Row->AddChild(Cancel, {.Limits = {88.f}}, {.Padding = {8, 0, 0, 0}});
+		Row->AddChild(Cancel, {.Limits = {88}}, {.Padding = {8, 0, 0, 0}});
 		if (Primary)
 		{
 			Primary->SetStyleRole(&FMonaStyles::Primary);
-			Row->AddChild(Primary, {.Limits = {88.f}}, {.Padding = {8, 0, 0, 0}});
+			Row->AddChild(Primary, {.Limits = {88}}, {.Padding = {8, 0, 0, 0}});
 		}
-		Form.AddChild(Row, {.Limits = {34.f}}, {.Padding = {16, 10, 16, 10}});
+		Form.AddChild(Row, {.Limits = {34}}, {.Padding = {16, 10, 16, 10}});
 	}
 
 	auto MWorkspaceDialogForm::Create(const std::shared_ptr<FWorkspaceDialog>& Owner, float Width, float Height,
@@ -30,7 +30,7 @@ namespace Durin
 	{
 		auto Form = std::make_shared<MWorkspaceDialogForm>();
 		Form->Dialog = Owner;
-		auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar, true);
+		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar, .SquareCorners = true});
 		auto Icon = EEditorIcon::Info;
 		switch (Kind)
 		{
@@ -39,15 +39,13 @@ namespace Durin
 		case EKind::Search: Icon = EEditorIcon::List; break;
 		case EKind::Info: break;
 		}
-		auto Mark = std::make_shared<MEditorIcon>(Icon);
+		auto Mark = MNew<MEditorIcon>({.Icon = Icon});
 		if (Kind == EKind::Warning) Mark->SetStyleRole(&FMonaStyles::Alert);
 		Header->AddChild(Mark, {}, {.Padding = {16, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-		auto Title = std::make_shared<MEllipsisLabel>(Owner->Title, &FMonaStyles::Heading);
+		auto Title = MNew<MEllipsisLabel>({.Text = Owner->Title, .Role = &FMonaStyles::Heading});
 		Header->AddChild(Title, FMonaBoxSize::Fill(), {.Padding = {0, 9, 16, 9}});
 		Form->AddChild(Header, {}, {.Padding = {0, 0, 0, 10}});
-		auto Card = std::make_shared<MSizeBox>();
-		Card->SetConstraints({.Override = Width}, {.Override = Height});
-		Card->SetContent(Form);
+		auto Card = MNew<MSizeBox>({.Width = {.Override = Width}, .Height = {.Override = Height}, .Content = Form});
 		Owner->Content = Card;
 		return Form;
 	}

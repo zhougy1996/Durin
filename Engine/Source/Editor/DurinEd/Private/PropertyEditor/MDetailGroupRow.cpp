@@ -30,15 +30,15 @@ namespace Durin::PropertyEditor
 		Save = std::move(InSave);
 		GroupDepth = Depth;
 		bExpanded = Expanded;
-		Header = std::make_shared<MHorizontalBox>();
-		Caption = std::make_shared<MEllipsisLabel>(Favorite ? "★ " + Group.Label : Group.Label,
-			Depth ? &FMonaStyles::Label : &FMonaStyles::Heading);
+		Header = MNew<MHorizontalBox>({});
+		Caption = MNew<MEllipsisLabel>({.Text = Favorite ? "★ " + Group.Label : Group.Label,
+			.Role = Depth ? &FMonaStyles::Label : &FMonaStyles::Heading});
 		// Keep the distinguishing suffix when vector labels share a long prefix.
 		if (Group.bInlineComponents) Caption->SetMiddleEllipsis(true);
 		Title = Header;
 		if (Save)
 		{
-			Arrow = std::make_shared<MImage>();
+			Arrow = MNew<MImage>({});
 			Header->AddChild(Arrow);
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
@@ -59,16 +59,16 @@ namespace Durin::PropertyEditor
 		if (Group.bInlineComponents) Band->ReplaceContent(Title);
 		else if (Depth)
 		{
-			auto Line = std::make_shared<MHorizontalBox>();
+			auto Line = MNew<MHorizontalBox>({});
 			Line->AddChild(Title, FMonaBoxSize::Fill());
-			ActionSlot = std::make_shared<MSizeBox>();
+			ActionSlot = MNew<MSizeBox>({});
 			Line->AddChild(ActionSlot, {}, {.Padding = {.Right = DetailContentInset}});
 			Band->ReplaceContent(Line, {.Padding = {0, 0, 0, 1}});
 		}
 		else Band->ReplaceContent(Title, {.Padding = {0, 0, 0, 1}});
 		if (Group.bInlineComponents)
 		{
-			Body = std::make_shared<MVerticalBox>();
+			Body = MNew<MVerticalBox>({});
 			Body->SetCollapsed(!bExpanded);
 			Components = std::make_shared<MDetailColumns>(Size);
 			Components->SetComponents(Band, Body);

@@ -13,11 +13,11 @@ namespace Durin::PropertyEditor
 				if constexpr (std::is_same_v<T, FName>) return State->Value.ToString();
 				else return State->Value;
 			});
-			auto Control = std::make_shared<MEditableText>(std::move(Text), std::move(Commit));
+			auto Control = MNew<MEditableText>({.Text = std::move(Text), .OnCommit = std::move(Commit)});
 			if (!Multiple) return Control;
 
-			auto Line = std::make_shared<MVerticalBox>();
-			auto Mixed = std::make_shared<MEllipsisLabel>("Multiple Values", &FMonaStyles::Caption);
+			auto Line = MNew<MVerticalBox>({});
+			auto Mixed = MNew<MEllipsisLabel>({.Text = "Multiple Values", .Role = &FMonaStyles::Caption});
 			Mixed->SetCollapsed(TAttribute<bool>::CreateLambda([State] { return !State->IsMixed(); }));
 			Line->AddChild(Mixed);
 			Line->AddChild(Control);

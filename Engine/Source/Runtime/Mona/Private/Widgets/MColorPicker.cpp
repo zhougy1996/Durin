@@ -59,8 +59,12 @@ namespace Durin
 		class MColorPlane final : public MLeafWidget
 		{
 		public:
-			explicit MColorPlane(bool Hue) : bHue(Hue) {}
-			std::function<void(FHSV)> Changed;
+			struct FArguments
+			{
+				bool bHue;
+				std::function<void(FHSV)> OnChanged;
+			};
+			explicit MColorPlane(FArguments Args) : Changed(std::move(Args.OnChanged)), bHue(Args.bHue) {}
 			auto Set(FHSV Next) -> void
 			{
 				Value = Next;
@@ -68,6 +72,7 @@ namespace Durin
 			}
 
 		private:
+			std::function<void(FHSV)> Changed;
 			auto ComputeDesiredSize() const -> FVector2f override { return {bHue ? 18.f : 214.f, 116}; }
 			auto SupportsKeyboardFocus() const -> bool override { return true; }
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override
@@ -166,45 +171,52 @@ namespace Durin
 		class MColorPanel final : public MBorder
 		{
 		public:
-			std::function<bool(FLinearColor)> Preview;
-			std::function<void(bool)> Close;
-
-			auto Initialize(FLinearColor Initial, bool Alpha) -> void
+			struct FArguments
 			{
+				FLinearColor Initial;
+				bool ShowAlpha;
+				std::function<bool(FLinearColor)> OnPreview;
+				std::function<void(bool)> OnClose;
+			};
+			auto Construct(FArguments Args) -> void
+			{
+				const auto Initial = Args.Initial;
+				const bool Alpha = Args.ShowAlpha;
+				Preview = std::move(Args.OnPreview);
+				Close = std::move(Args.OnClose);
 				const std::weak_ptr Weak = std::static_pointer_cast<MColorPanel>(shared_from_this());
 				ShowAlpha = Alpha;
-				auto Body = std::make_shared<MVerticalBox>();
-				auto Planes = std::make_shared<MHorizontalBox>();
+				auto Body = MNew<MVerticalBox>({});
+				auto Planes = MNew<MHorizontalBox>({});
 				for (bool Hue : {false, true})
 				{
-					auto Plane = std::make_shared<MColorPlane>(Hue);
-					Plane->Changed = [Weak](FHSV Next) {
+					auto Plane = MNew<MColorPlane>({.bHue = Hue, .OnChanged = [Weak](FHSV Next) {
 						if (auto Self = Weak.lock()) Self->Change(Next.ToLinearColor(Self->Current.A), Next);
-					};
+					}});
 					Planes->AddChild(Plane, Hue ? FMonaBoxSize{} : FMonaBoxSize::Fill(), {.Padding = {.Left = Hue ? 10.f : 0.f}});
 					Fields[Hue] = Plane;
 				}
 				Body->AddChild(Planes, {}, {.Padding = {.Bottom = 10}});
-				auto Compare = std::make_shared<MHorizontalBox>();
+				auto Compare = MNew<MHorizontalBox>({});
 				for (bool New : {false, true})
 				{
-					auto Block = std::make_shared<MColorBlock>(Alpha);
+					auto Block = MNew<MColorBlock>({.ShowAlpha = Alpha});
 					Block->SetColor(Initial);
 					if (New) Sample = Block;
-					Compare->AddChild(std::make_shared<MLabel>(New ? "New" : "Old", &FMonaStyles::Caption),
+					Compare->AddChild(MNew<MLabel>({.Text = New ? "New" : "Old", .Role = &FMonaStyles::Caption}),
 						{}, {.Padding = {.Left = New ? 8.f : 0.f, .Right = 4}, .Vertical = EMonaAlign::Center});
 					Compare->AddChild(Block, FMonaBoxSize::Fill());
 				}
 				Body->AddChild(Compare, {}, {.Padding = {.Bottom = 6}});
-				auto RGB = std::make_shared<MHorizontalBox>();
+				auto RGB = MNew<MHorizontalBox>({});
 				Body->AddChild(RGB, {}, {.Padding = {.Top = 3}});
 				for (int I = 0; I < (Alpha ? 4 : 3); ++I)
 				{
 					const std::string Name(1, "RGBA"[I]);
-					auto Field = MNumericDrag::Create(FNumericValue(Initial.Component(I)),
-						{.Minimum = 0.f, .Maximum = I == 3 ? std::optional<FNumericValue>(1.f) : std::nullopt,
+					auto Field = MNew<MNumericDrag>({.Value = FNumericValue(Initial.Component(I)),
+						.Format = {.Minimum = 0.f, .Maximum = I == 3 ? std::optional<FNumericValue>(1.f) : std::nullopt,
 							.Step = 0.01f, .Precision = 3, .Caption = Name},
-						[Weak, I](EMonaEdit Phase, FNumericValue Number) -> std::optional<FNumericValue> {
+						.OnEdit = [Weak, I](EMonaEdit Phase, FNumericValue Number) -> std::optional<FNumericValue> {
 							auto Self = Weak.lock();
 							if (!Self) return {};
 							auto Next = Self->Current;
@@ -212,25 +224,25 @@ namespace Durin
 							Next.Component(I) = float(Number.AsDouble());
 							if (Phase != EMonaEdit::Begin && Phase != EMonaEdit::Commit && !Self->Change(Next)) return {};
 							return Number;
-						});
+						}});
 					Field->SetToolTipText(I == 3 ? "Alpha" : "Linear " + Name);
 					Numbers.push_back(Field);
 					if (I == 3) Body->AddChild(Field, {}, {.Padding = {.Top = 3}});
 					else RGB->AddChild(Field, FMonaBoxSize::Fill(), {.Padding = {.Left = I ? 3.f : 0.f}});
 				}
-				auto Row = std::make_shared<MHorizontalBox>();
-				Row->AddChild(std::make_shared<MLabel>("sRGB", &FMonaStyles::Caption), {}, {.Vertical = EMonaAlign::Center});
-				Hex = std::make_shared<MEditableText>("", [Weak](std::string_view Text, EMonaTextCommit) {
+				auto Row = MNew<MHorizontalBox>({});
+				Row->AddChild(MNew<MLabel>({.Text = "sRGB", .Role = &FMonaStyles::Caption}), {}, {.Vertical = EMonaAlign::Center});
+				Hex = MNew<MEditableText>({.Text = "", .OnCommit = [Weak](std::string_view Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
 					if (!Self) return false;
 					auto Next = MColorPicker::ParseHex(Text, Self->Current.A, Self->ShowAlpha);
 					return Next && Self->Change(*Next);
-				});
+				}});
 				Hex->SetName("ColorHex");
 				Hex->SetBubbleUnchangedEscape(true);
 				Row->AddChild(Hex, FMonaBoxSize::Fill(), {.Padding = {.Left = 6}});
 				Body->AddChild(Row, {}, {.Padding = {.Top = 5}});
-				auto Actions = std::make_shared<MHorizontalBox>();
+				auto Actions = MNew<MHorizontalBox>({});
 				for (bool Accept : {false, true})
 				{
 					auto Button = MNew<MButton>({.Caption = Accept ? "OK" : "Cancel", .OnClick = [Weak, Accept] {
@@ -239,19 +251,21 @@ namespace Durin
 					if (Accept) Button->SetStyleRole(&FMonaStyles::Primary);
 					Actions->AddChild(Button, FMonaBoxSize::Fill(), {.Padding = {.Left = Accept ? 6.f : 0.f}});
 				}
-				auto Scroll = std::make_shared<MScrollBox>();
+				auto Scroll = MNew<MScrollBox>({});
 				Scroll->AddChild(Body);
-				auto Panel = std::make_shared<MVerticalBox>();
+				auto Panel = MNew<MVerticalBox>({});
 				Panel->AddChild(Scroll, FMonaBoxSize::Fill());
 				Panel->AddChild(Actions, {}, {.Padding = {.Top = 8}});
-				SetContent(Panel, {.Padding = {10, 10, 10, 10}});
+				require(SetContent(Panel, {.Padding = {10, 10, 10, 10}}));
 				Current = Initial;
 				Change(Initial);
 			}
-
 			std::array<std::shared_ptr<MColorPlane>, 2> Fields;
 
 		private:
+			std::function<bool(FLinearColor)> Preview;
+			std::function<void(bool)> Close;
+
 			auto OnStyleChanged() -> void override
 			{
 				ApplyFrame(FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option.Frame);
@@ -286,16 +300,14 @@ namespace Durin
 		};
 	}
 
-	auto MColorPicker::Create(FLinearColor Initial, bool ShowAlpha, FEdit Edit) -> std::shared_ptr<MColorPicker>
+	auto MColorPicker::Construct(FArguments Args) -> void
 	{
-		auto Picker = std::make_shared<MColorPicker>();
-		Picker->ShowAlpha = ShowAlpha;
-		Picker->Edit = std::move(Edit);
-		Picker->Block = std::make_shared<MColorBlock>(ShowAlpha);
-		Picker->SetColor(Initial);
-		Picker->SetContent(Picker->Block, {.Padding = {3, 5, 3, 5}});
-		Picker->InitializeStyle({});
-		return Picker;
+		ShowAlpha = Args.ShowAlpha;
+		Edit = std::move(Args.OnEdit);
+		Block = MNew<MColorBlock>({.ShowAlpha = ShowAlpha});
+		SetColor(Args.Color);
+		require(SetContent(Block, {.Padding = {3, 5, 3, 5}}));
+		InitializeStyle({});
 	}
 
 	auto MColorPicker::SetColor(FLinearColor Value) -> void
@@ -308,22 +320,22 @@ namespace Durin
 	{
 		if (!Edit) return;
 		if (GetOpenPopup()) return DismissPopup();
-		auto Panel = std::make_shared<MColorPanel>();
 		const std::weak_ptr Weak = std::static_pointer_cast<MColorPicker>(shared_from_this());
-		Panel->Preview = [Weak](FLinearColor Value) {
+		auto Preview = [Weak](FLinearColor Value) {
 			auto Self = Weak.lock();
 			if (!Self || !Self->Original || !Self->Edit(EMonaEdit::Preview, Value)) return false;
 			Self->SetColor(Value);
 			return true;
 		};
-		Panel->Close = [Weak](bool Accept) {
+		auto Close = [Weak](bool Accept) {
 			auto Self = Weak.lock();
 			if (!Self || !Self->Original) return;
 			if (Accept && Self->Color != *Self->Original && Self->Edit(EMonaEdit::Commit, Self->Color))
 				Self->Original.reset();
 			Self->DismissPopup();
 		};
-		Panel->Initialize(Color, ShowAlpha);
+		auto Panel = MNew<MColorPanel>({.Initial = Color, .ShowAlpha = ShowAlpha,
+			.OnPreview = std::move(Preview), .OnClose = std::move(Close)});
 		if (ShowPopup(Panel, Panel->Fields[0])) Original = Color;
 	}
 

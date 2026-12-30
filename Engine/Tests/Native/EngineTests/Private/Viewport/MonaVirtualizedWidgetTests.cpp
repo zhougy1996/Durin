@@ -21,27 +21,27 @@ namespace
 	public:
 		auto Build(bool Tree) -> void
 		{
-			auto Box = std::make_shared<MHorizontalBox>();
-			if (Tree) Box->AddChild(std::make_shared<MTreeExpander>());
-			Box->AddChild(std::make_shared<MLabel>("+"));
+			auto Box = MNew<MHorizontalBox>({});
+			if (Tree) Box->AddChild(MNew<MTreeExpander>({}));
+			Box->AddChild(MNew<MLabel>({.Text = "+"}));
 			Box->AddChild(Name, FMonaBoxSize::Fill());
-			Box->AddChild(std::make_shared<MLabel>("Item"));
+			Box->AddChild(MNew<MLabel>({.Text = "Item"}));
 			SetContent(Box);
 		}
 
 		auto Bind(FMonaListItemId Item) -> void { Name->SetText(std::format("Row {:04}", Item.Value)); }
 
 	private:
-		std::shared_ptr<MLabel> Name = std::make_shared<MLabel>("");
+		std::shared_ptr<MLabel> Name = MNew<MLabel>({.Text = ""});
 	};
 
 	TEST(MonaVirtualizedWidgetTests, TabThroughRowsSkipsDisabledControlsOnFirstLayout)
 	{
-		auto List = std::make_shared<MListView>(32.f, [](int32 Index, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, std::shared_ptr<MWidget>) {
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(TAttribute<bool>::CreateLambda([Index] { return Index != 1; }));
 			return Button;
-		});
+		}});
 		List->SetTabThroughRows(true);
 		List->RefreshItems(4);
 		FMonaWidgetRoot Root;
@@ -63,11 +63,11 @@ namespace
 		std::vector<FMonaListItemId> Items;
 		for (uint64 I = 1; I <= 100003; ++I) Items.push_back({I});
 		int Generated = 0, Released = 0;
-		auto Tiles = MNew<MTileView>({80, 20}, {
+		auto Tiles = MNew<MTileView>({.ItemWidth = 80, .ItemHeight = 20,
 			.ListItemsSource = FMonaListItemsSource::Create(Items),
 			.OnGenerateTile = [&](FMonaListItemId, std::shared_ptr<MWidget> Recycled) {
 				++Generated;
-				return Recycled ? Recycled : std::make_shared<MTableRowBase>();
+				return Recycled ? Recycled : MNew<MTableRowBase>({});
 			},
 			.OnTileReleased = [&](const auto& Card) {
 				EXPECT_FALSE(Card->IsMounted());
@@ -75,7 +75,6 @@ namespace
 			},
 			.SelectionMode = EMonaSelectionMode::Multi
 		});
-		ASSERT_TRUE(Tiles);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({320, 40}, 1.25f) && Root.SetContent(Tiles));
 		Root.Update();
@@ -190,13 +189,13 @@ namespace
 	TEST(MonaVirtualizedWidgetTests, MeasuredRowsKeepHeightsByIdentityAndRespectExactEdges)
 	{
 		const FMonaListItemId Items[] = {{1}, {2}, {3}, {4}};
-		auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
-			[](FMonaListItemId Id, std::shared_ptr<MWidget>) {
-				auto Box = std::make_shared<MSizeBox>();
+		auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateRow = [](FMonaListItemId Id, std::shared_ptr<MWidget>) {
+				auto Box = MNew<MSizeBox>({});
 				Box->SetContent(std::make_shared<MLeafWidget>());
 				Box->SetConstraints({}, {.Override = Id.Value == 2 ? 60.f : 10.f});
 				return Box;
-			});
+			}});
 		List->EnableMeasuredRows();
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({300, 80}, 1) && Root.SetContent(List));
@@ -256,8 +255,8 @@ namespace
 				Row->Bind(Id);
 				return Row;
 			};
-			auto Tree = IsTree ? std::make_shared<MTreeView>(28.f, Forest, Generate) : nullptr;
-			std::shared_ptr<MListView> List = Tree ? Tree : std::make_shared<MListView>(28.f, All, Generate);
+			auto Tree = IsTree ? MNew<MTreeView>({.ItemHeight = 28, .TreeItemsSource = Forest, .OnGenerateRow = Generate}) : nullptr;
+			std::shared_ptr<MListView> List = Tree ? Tree : MNew<MListView>({.ItemHeight = 28, .ListItemsSource = All, .OnGenerateRow = Generate});
 			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
 			FMonaWidgetRoot Root;
 			ASSERT_TRUE(Root.SetSurface({480, 560}, 1));

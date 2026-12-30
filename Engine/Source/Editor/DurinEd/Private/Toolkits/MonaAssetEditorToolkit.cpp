@@ -74,7 +74,7 @@ namespace Durin
 	auto FMonaAssetEditorToolkit::TryOpenWorkspace(const FMountWindow& Mount) -> bool
 	{
 		if (Window || bOpenFailed || !IsEditorOpen() || IsClosing()) return false;
-		auto Panel = std::make_shared<MWindow>();
+		auto Panel = MNew<MWindow>({});
 		Panel->SetTitle(TAttribute<std::string>::CreateLambda([Weak = weak_from_this()] {
 			auto Owner = Weak.lock();
 			return Owner ? Owner->GetEditorDisplayName() : std::string{};
@@ -180,14 +180,14 @@ namespace Durin
 		class MViewportText final : public MLabel
 		{
 		public:
-			MViewportText() : MLabel("", &FMonaStyles::OverlayText) {}
+			MViewportText() : MLabel({.Text = "", .Role = &FMonaStyles::OverlayText}) {}
 			auto IsSelfHitTestVisible() const -> bool override { return false; }
 		};
-		auto Panel = std::make_shared<MVerticalBox>();
-		auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		auto Panel = MNew<MVerticalBox>({});
+		auto Toolbar = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
 		Toolbar->AddChild(Controls, FMonaBoxSize::Fill());
 		Panel->AddChild(Toolbar);
-		auto Overlay = std::make_shared<MOverlay>();
+		auto Overlay = MNew<MOverlay>({});
 		Overlay->AddChild(Viewport);
 		OverlayText = std::make_shared<MViewportText>();
 		Overlay->AddChild(OverlayText, 1, {.Padding = {8, 6, 8, 6}, .Horizontal = EMonaAlign::Start, .Vertical = EMonaAlign::Start});
@@ -205,17 +205,17 @@ namespace Durin
 			CreateInspector();
 			Inspector = DetailsView->AsWidget();
 		}
-		Root = std::make_shared<MVerticalBox>();
-		Root->AddChild(Tabs = MDocumentTabWell::Create(*this));
+		Root = MNew<MVerticalBox>({});
+		Root->AddChild(Tabs = MNew<MDocumentTabWell>({.Owner = *this}));
 		if (Panels.Toolbar)
 		{
-			auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			auto Toolbar = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
 			Toolbar->AddChild(Panels.Toolbar, FMonaBoxSize::Fill());
 			Root->AddChild(Toolbar);
 		}
 		if (Panels.Preview)
 		{
-			Splitter = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {
+			Splitter = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {
 				{Panels.Preview, 0.68f, 360}, {Inspector, 0.32f, 300}}});
 			Root->AddChild(Splitter, FMonaBoxSize::Fill());
 		}

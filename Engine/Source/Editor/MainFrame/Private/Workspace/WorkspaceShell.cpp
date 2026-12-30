@@ -29,7 +29,7 @@ namespace Durin::MainFrame
 	{
 		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content, float BottomInset) -> std::shared_ptr<MWidget>
 		{
-			auto Frame = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+			auto Frame = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
 			Frame->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {5, 0, 5, BottomInset}});
 			return Frame;
 		}
@@ -84,7 +84,7 @@ namespace Durin::MainFrame
 		if (!GlobalTabs || !GlobalTabs->BindChild(LevelKey, Level)) return false;
 		Toolkit = Owner;
 		Workspace = Session;
-		auto Overlay = std::make_shared<MOverlay>();
+		auto Overlay = MNew<MOverlay>({});
 		auto ToolkitHost = Owner->GetToolkitHost();
 		if (!ToolkitHost) return false;
 		auto StatusBar = MStatusBar::Create(ToolkitHost->GetStatusBarSource(), Owner->GetHistoryCommands().Actions);
@@ -141,18 +141,16 @@ namespace Durin::MainFrame
 		Overlay->AddChild(InsetWorkspace(Host->GetPrimaryArea(), 0));
 		if (Toasts)
 		{
-			auto Stack = std::make_shared<MSizeBox>();
-			Stack->SetConstraints({.Override = 420.f}, {});
-			Stack->SetContent(Toasts);
+			auto Stack = MNew<MSizeBox>({.Width = {.Override = 420}, .Content = Toasts});
 			Overlay->AddChild(Stack, 2, {.Padding = {12, 12, 12, 12}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
 		}
 		auto Primary = Windows.Primary;
-		auto Body = std::make_shared<MVerticalBox>();
+		auto Body = MNew<MVerticalBox>({});
 		Body->AddChild(Content.MenuBar);
 		Body->AddChild(Drawers, FMonaBoxSize::Fill());
 		Frame = Body;
-		Modal = std::make_shared<MModalLayer>();
-		auto Root = std::make_shared<MOverlay>();
+		Modal = MNew<MModalLayer>({});
+		auto Root = MNew<MOverlay>({});
 		Root->AddChild(Frame);
 		Root->AddChild(Modal, 1);
 		if (!Primary->SetContent(Root)) return false;
@@ -185,17 +183,15 @@ namespace Durin::MainFrame
 	auto FWorkspaceShell::MakeHostTabContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget>
 	{
 		if (Key != LevelKey) return {};
-		auto Row = std::make_shared<MHorizontalBox>();
+		auto Row = MNew<MHorizontalBox>({});
 		Row->AddChild(std::make_shared<MLevelTabIcon>(), {},
 			{.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
-		auto Label = std::make_shared<MEllipsisLabel>(TAttribute<std::string>::CreateLambda([Weak = Toolkit] {
+		auto Label = MNew<MEllipsisLabel>({.Text = TAttribute<std::string>::CreateLambda([Weak = Toolkit] {
 			auto Owner = Weak.lock();
 			return Owner ? Owner->GetEditorDisplayName() : std::string{};
-		}));
+		})});
 		Row->AddChild(Label, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		auto Title = std::make_shared<MSizeBox>();
-		Title->SetConstraints({.Limits = {.Max = 240.f}}, {});
-		Title->SetContent(Row);
+		auto Title = MNew<MSizeBox>({.Width = {.Limits = {.Max = 240}}, .Content = Row});
 		return Title;
 	}
 

@@ -288,11 +288,11 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	EXPECT_TRUE(Editor->CanTransact());
 	EXPECT_TRUE(Editor->GetStartupError().empty());
 
-	auto Widget = std::make_shared<MViewport>();
+	auto Widget = MNew<MViewport>({});
 	auto SceneViewport = FSceneViewport::CreateOffscreen(nullptr, Widget);
 	SceneViewport->SetSceneGeneration(17);
 	FEditorEngineTestAccess::SetStartupViewport(*Editor, SceneViewport);
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	FEditorEngineTestAccess::SetStartupWindow(*Editor, Window);
 	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	// Closing the last Mona window requests process exit, even for this offscreen host.
@@ -341,7 +341,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	Presented.Shell = Window.get();
 	EXPECT_EQ(EHostStartupState::Ready, Editor->QueryAutomationStartup(Error));
 	// The primary shell stays visible while the scene moves to another presenter.
-	auto Tools = std::make_shared<MWindow>();
+	auto Tools = MNew<MWindow>({});
 	FMonaWidgetRoot ToolsRoot;
 	ASSERT_TRUE(Window->SetContent(nullptr));
 	ASSERT_TRUE(Tools->SetContent(Widget));

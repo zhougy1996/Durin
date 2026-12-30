@@ -49,26 +49,29 @@ namespace Durin
 		struct FPane
 		{
 			std::shared_ptr<MWidget> Content;
-			std::optional<float> Share = 1.f;
+			FMonaOptionalSize Share = 1;
 			float Minimum = 0;
 		};
 		// When bound, the owner accepts a request by setting the shares. An
 		// unbound splitter commits the drag itself.
 		using FOnResizeRequested = std::function<void(size_t Before, float BeforeShare, size_t After, float AfterShare)>;
 
-		using FRequired = EMonaOrientation;
 		struct FArguments
 		{
+			EMonaOrientation Orientation = EMonaOrientation::Horizontal;
 			std::vector<FPane> Panes;
 			FOnResizeRequested OnResizeRequested;
 		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		// Restore owner state without committing a user gesture or replacing pane content.
 		MONA_API auto SetShare(size_t Index, float Share) -> bool;
-		auto GetShare(size_t Index) const -> std::optional<float> { return Index < PaneCount ? SlotAt(Index).Value.Share : std::nullopt; }
+		auto GetShare(size_t Index) const -> std::optional<float>
+		{
+			if (Index >= PaneCount || !SlotAt(Index).Value.Share.IsSet()) return {};
+			return SlotAt(Index).Value.Share.Get();
+		}
 
 	private:
-		friend struct FMonaBuilder;
-		MONA_API auto Construct(FArguments Args) -> bool;
 		class MHandle;
 		struct FLayout
 		{
@@ -94,7 +97,6 @@ namespace Durin
 			double InitialOffset;
 		};
 
-		explicit MSplitter(EMonaOrientation Axis) : Horizontal(Axis == EMonaOrientation::Horizontal) {}
 		auto Main(FVector2f Size) const -> float { return Horizontal ? Size.x : Size.y; }
 		auto Cross(FVector2f Size) const -> float { return Horizontal ? Size.y : Size.x; }
 		auto Point(float Along, float Across) const -> FVector2f

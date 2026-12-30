@@ -53,13 +53,13 @@ namespace Durin::ContentBrowser::Private
 		if (!Label)
 		{
 			auto MakeLabel = [&](FMonaLabelStyle FMonaStyles::* Role) {
-				if (Tile.Compact) return std::make_shared<MEllipsisLabel>("", Role);
-				return std::make_shared<MEllipsisLabel>("", Role, EMonaAlign::Start, Tile.LabelPadding);
+				if (Tile.Compact) return MNew<MEllipsisLabel>({.Text = "", .Role = Role});
+				return MNew<MEllipsisLabel>({.Text = "", .Role = Role, .Align = EMonaAlign::Start, .Padding = Tile.LabelPadding});
 			};
 			Label = MakeLabel(&FMonaStyles::Label);
 			if (Tile.ShowType)
 			{
-				auto Text = std::make_shared<MVerticalBox>();
+				auto Text = MNew<MVerticalBox>({});
 				Text->AddChild(Label);
 				Type = MakeLabel(&FMonaStyles::Caption);
 				Text->AddChild(Type);
@@ -176,18 +176,19 @@ namespace Durin::ContentBrowser::Private
 			for (float X : {0.f, 2.f, 4.f}) Mark(Palette.InfoMark, X, 0, 1);
 	}
 
-	MBrowserGrid::MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom)
-		: MTileView({Layout.ColumnWidth(), Layout.RowHeight()}, FMonaListItemsSource::Create({}),
-			[this](FId Id, std::shared_ptr<MWidget> Recycled) {
+	auto MBrowserGrid::Construct(FArguments Args) -> void
+	{
+		Tile = Args.Layout;
+		MTileView::Construct({.ItemWidth = Tile.ColumnWidth(), .ItemHeight = Tile.RowHeight(),
+			.OnGenerateTile = [this](FId Id, std::shared_ptr<MWidget> Recycled) {
 				auto Card = std::static_pointer_cast<MBrowserCard>(Recycled);
-				if (!Card) Card = std::make_shared<MBrowserCard>(weak_from_this(), Tile);
+				if (!Card) Card = MNew<MBrowserCard>({.Grid = weak_from_this(), .Layout = Tile});
 				Card->Bind(&Items[*GetItemsSource()->FindIndex(Id)]);
 				return Card;
-			}, Layout.CardPadding()), Tile(Layout), Resize(std::move(Zoom))
-	{
+			}, .SelectionMode = EMonaSelectionMode::Multi, .Padding = Tile.CardPadding()});
+		Resize = std::move(Args.OnZoom);
 		SetControlSpaceSelectionEnabled(false);
-		SetSelectionMode(EMonaSelectionMode::Multi);
-		SetOnSelectionIntent(std::move(Intent));
+		SetOnSelectionIntent(std::move(Args.OnSelectionIntent));
 	}
 
 	auto MBrowserGrid::FirstVisibleKey() const -> FContentBrowserItemKey

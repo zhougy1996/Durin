@@ -2048,8 +2048,8 @@ namespace
 		FMonaWidgetRoot Surface;
 		ASSERT_TRUE(Surface.SetSurface({680, 360}, 2));
 		auto Background = MNew<MButton>({.Caption = "Workspace", .OnClick = [] {}});
-		auto Layer = std::make_shared<MModalLayer>();
-		auto Overlay = std::make_shared<MOverlay>();
+		auto Layer = MNew<MModalLayer>({});
+		auto Overlay = MNew<MOverlay>({});
 		Overlay->AddChild(Background);
 		Overlay->AddChild(Layer, 1);
 		ASSERT_TRUE(Surface.SetContent(Overlay));

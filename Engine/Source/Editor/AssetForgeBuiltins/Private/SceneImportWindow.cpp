@@ -53,8 +53,8 @@ namespace Durin::AssetForge::Builtins
 			FAssetImportOptions Options;
 			FSceneImportDialogState Import;
 			std::shared_ptr<MWindow> Window;
-			std::shared_ptr<MBorder> Body = std::make_shared<MBorder>();
-			std::shared_ptr<MWrappedLabel> Status = std::make_shared<MWrappedLabel>("");
+			std::shared_ptr<MBorder> Body = MNew<MBorder>({});
+			std::shared_ptr<MWrappedLabel> Status = MNew<MWrappedLabel>({.Text = ""});
 			std::shared_ptr<MButton> Submit, Background, Retry, Browse;
 			std::shared_ptr<MEditableText> Path;
 
@@ -125,7 +125,7 @@ namespace Durin::AssetForge::Builtins
 					})));
 				Fields.AddChild(Preset, {}, {.Padding = {0, 8, 0, 6}});
 				if (Coordinates.GetPreset() != Model::EPreset::Custom) return;
-				auto Axes = std::make_shared<MHorizontalBox>();
+				auto Axes = MNew<MHorizontalBox>({});
 				auto Axis = [&](const char* Label, EStaticMeshImportAxis FStaticMeshImportSettings::* Member) {
 					auto Picker = MNew<MComboBox>(MComboBox::FArguments{}.Caption(Label).Options({std::begin(Model::AxisNames), std::end(Model::AxisNames)})
 						.Selection(size_t(Coordinates.GetSettings().*Member))
@@ -160,18 +160,18 @@ namespace Durin::AssetForge::Builtins
 					})));
 				Fields.AddChild(Layout);
 				auto Flag = [&](const char* Label, bool FAssetImportOptions::* Member) {
-					Fields.AddChild(MCheckBox::Create(Label, Options.*Member, Bind([Member](auto& Self, bool Value) {
+					Fields.AddChild(MNew<MCheckBox>({.Caption = Label, .IsChecked = Options.*Member, .OnChanged = Bind([Member](auto& Self, bool Value) {
 						Self.Options.*Member = Value;
 						if (Member == &FAssetImportOptions::bIncludeUnusedResources) Self.Options.SelectedMeshes.clear();
 						Self.ChangeOptions();
-					})));
+					})}));
 				};
 				Flag("Create mesh assets", &FAssetImportOptions::bCreateMeshes);
 				Flag("Create or map materials", &FAssetImportOptions::bCreateMaterials);
 				Flag("Create texture assets", &FAssetImportOptions::bCreateTextures);
 				Flag("Include unused resources", &FAssetImportOptions::bIncludeUnusedResources);
-				if (!Options.bCreateMaterials) Fields.AddChild(std::make_shared<MLabel>("Mesh slots use the unassigned fallback."));
-				if (!Options.bCreateTextures) Fields.AddChild(std::make_shared<MLabel>("Materials use untextured source factors."));
+				if (!Options.bCreateMaterials) Fields.AddChild(MNew<MLabel>({.Text = "Mesh slots use the unassigned fallback."}));
+				if (!Options.bCreateTextures) Fields.AddChild(MNew<MLabel>({.Text = "Materials use untextured source factors."}));
 				auto Scenes = Import.Session->GetSourceScenes();
 				if (!Scenes.empty())
 				{
@@ -195,7 +195,7 @@ namespace Durin::AssetForge::Builtins
 				for (const auto& Mesh : Import.Session->GetSourceMeshes())
 				{
 					auto Label = std::format("{} ({} primitives)", Mesh.Name.empty() ? std::format("Mesh {}", Mesh.Index) : Mesh.Name, Mesh.PrimitiveCount);
-					Fields.AddChild(MCheckBox::Create(Label, Mesh.bSelected, Bind([Id = Mesh.Index](auto& Self, bool Value) {
+					Fields.AddChild(MNew<MCheckBox>({.Caption = Label, .IsChecked = Mesh.bSelected, .OnChanged = Bind([Id = Mesh.Index](auto& Self, bool Value) {
 						if (!Self.Import.Session || Self.Import.Session->GetProgress().Phase != EAssetImportPhase::Ready) return;
 						std::vector<uint32> Selected;
 						for (const auto& Row : Self.Import.Session->GetSourceMeshes())
@@ -203,7 +203,7 @@ namespace Durin::AssetForge::Builtins
 						if (Selected.empty()) { Self.Refresh = true; return; }
 						Self.Options.SelectedMeshes = std::move(Selected);
 						Self.ChangeOptions();
-					})));
+					})}));
 				}
 			}
 
@@ -258,59 +258,59 @@ namespace Durin::AssetForge::Builtins
 						Self.Import.bPreviewDirty = true;
 					})));
 				Fields.AddChild(Picker);
-				if (Search->IsTruncated()) Fields.AddChild(std::make_shared<MLabel>("Filter materials to narrow the results."));
+				if (Search->IsTruncated()) Fields.AddChild(MNew<MLabel>({.Text = "Filter materials to narrow the results."}));
 			}
 
 			auto BuildMaterials(MVerticalBox& Fields) -> void
 			{
-				Fields.AddChild(std::make_shared<MLabel>("Materials", &FMonaStyles::Heading), {}, {.Padding = {0, 12, 0, 6}});
-				Fields.AddChild(std::make_shared<MLabel>("Filter material assets"));
-				Fields.AddChild(std::make_shared<MEditableText>(Filter, [Weak = weak_from_this()](const auto& Text, EMonaTextCommit) {
+				Fields.AddChild(MNew<MLabel>({.Text = "Materials", .Role = &FMonaStyles::Heading}), {}, {.Padding = {0, 12, 0, 6}});
+				Fields.AddChild(MNew<MLabel>({.Text = "Filter material assets"}));
+				Fields.AddChild(MNew<MEditableText>({.Text = Filter, .OnCommit = [Weak = weak_from_this()](const auto& Text, EMonaTextCommit) {
 					if (auto Self = Weak.lock()) { Self->Filter = Text; Self->Refresh = true; }
 					return true;
-				}));
+				}}));
 				BuildSelection(Fields, {});
 				for (const auto& Row : Import.OutputPreview.Materials)
 				{
-					Fields.AddChild(std::make_shared<MWrappedLabel>(Row.SourceName + "    " + Row.AssetPath.ToString() + "    " + Row.Message));
+					Fields.AddChild(MNew<MWrappedLabel>({.Text = Row.SourceName + "    " + Row.AssetPath.ToString() + "    " + Row.Message}));
 					if (Row.bPreserved) continue;
-					Fields.AddChild(MCheckBox::Create("Override default", Selection(Row.StableIdentity) != nullptr,
-						Bind([Id = Row.StableIdentity](auto& Self, bool Value) {
+					Fields.AddChild(MNew<MCheckBox>({.Caption = "Override default", .IsChecked = Selection(Row.StableIdentity) != nullptr,
+						.OnChanged = Bind([Id = Row.StableIdentity](auto& Self, bool Value) {
 							auto& Materials = Self.Import.MaterialOptions;
 							std::erase_if(Materials.Overrides, [&](const auto& Override) { return Override.StableIdentity == Id; });
 							if (Value) Materials.Overrides.push_back({Id, Materials.Default});
 							Self.Import.bPreviewDirty = true;
-						})));
+						})}));
 					BuildSelection(Fields, Row.StableIdentity);
 				}
 			}
 
 			auto BuildSceneOptions(MVerticalBox& Fields, bool Ready) -> void
 			{
-				Fields.AddChild(MCheckBox::Create("Import Into Level", IntoLevel(), Bind([](auto& Self, bool Enabled) {
+				Fields.AddChild(MNew<MCheckBox>({.Caption = "Import Into Level", .IsChecked = IntoLevel(), .OnChanged = Bind([](auto& Self, bool Enabled) {
 					Self.Options.MeshMode = Enabled ? EAssetImportMeshMode::Split : EAssetImportMeshMode::Combined;
 					Self.ChangeOptions();
-				})));
+				})}));
 				if (IntoLevel())
 				{
 					auto Picker = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mesh pivot").Options({"Source", "Bounds Center", "Bounds Bottom Center"})
 						.Selection(size_t(Pivot))
 						.OnSelect(Bind([](auto& Self, size_t I) { Self.Pivot = static_cast<ESceneMeshPivot>(I); Self.ChangeOptions(); })));
 					Fields.AddChild(Picker);
-					Fields.AddChild(MCheckBox::Create("Bake shared uniform scale into mesh", Bake,
-						Bind([](auto& Self, bool V) { Self.Bake = V; Self.ChangeOptions(); })));
-					Fields.AddChild(std::make_shared<MWrappedLabel>("One Actor per mesh instance. Undo removes Actors only."));
+					Fields.AddChild(MNew<MCheckBox>({.Caption = "Bake shared uniform scale into mesh", .IsChecked = Bake,
+						.OnChanged = Bind([](auto& Self, bool V) { Self.Bake = V; Self.ChangeOptions(); })}));
+					Fields.AddChild(MNew<MWrappedLabel>({.Text = "One Actor per mesh instance. Undo removes Actors only."}));
 					if (Ready && !Instances.empty())
-						Fields.AddChild(std::make_shared<MLabel>(std::format("Actors to place: {}", Instances.size())));
+						Fields.AddChild(MNew<MLabel>({.Text = std::format("Actors to place: {}", Instances.size())}));
 				}
-				else Fields.AddChild(std::make_shared<MWrappedLabel>("Combine all instances into one Static Mesh without placing Actors."));
-				Fields.AddChild(MCheckBox::Create("Bistro surface preset", Options.bBistroSurface,
-					Bind([](auto& Self, bool V) { Self.Options.bBistroSurface = V; Self.ChangeOptions(); })));
-				Fields.AddChild(MCheckBox::Create("Convert scene units to meters", Options.Geometry.bConvertSceneUnit,
-					Bind([](auto& Self, bool V) { Self.Options.Geometry.bConvertSceneUnit = V; Self.ChangeOptions(); })));
-				Fields.AddChild(MNumericDrag::Create(Options.Geometry.UniformScale,
-					{.Precision = 9, .Caption = "Import uniform scale", .AllowSpin = false},
-					[Weak = weak_from_this()](EMonaEdit Phase, FNumericValue V) -> std::optional<FNumericValue> {
+				else Fields.AddChild(MNew<MWrappedLabel>({.Text = "Combine all instances into one Static Mesh without placing Actors."}));
+				Fields.AddChild(MNew<MCheckBox>({.Caption = "Bistro surface preset", .IsChecked = Options.bBistroSurface,
+					.OnChanged = Bind([](auto& Self, bool V) { Self.Options.bBistroSurface = V; Self.ChangeOptions(); })}));
+				Fields.AddChild(MNew<MCheckBox>({.Caption = "Convert scene units to meters", .IsChecked = Options.Geometry.bConvertSceneUnit,
+					.OnChanged = Bind([](auto& Self, bool V) { Self.Options.Geometry.bConvertSceneUnit = V; Self.ChangeOptions(); })}));
+				Fields.AddChild(MNew<MNumericDrag>({.Value = Options.Geometry.UniformScale,
+					.Format = {.Precision = 9, .Caption = "Import uniform scale", .AllowSpin = false},
+					.OnEdit = [Weak = weak_from_this()](EMonaEdit Phase, FNumericValue V) -> std::optional<FNumericValue> {
 						auto Self = Weak.lock();
 						if (!Self || !V.IsFinite() || V.AsDouble() <= 0) return {};
 						if (Phase == EMonaEdit::Commit)
@@ -319,31 +319,31 @@ namespace Durin::AssetForge::Builtins
 							Self->ChangeOptions();
 						}
 						return V;
-					}));
+					}}));
 				if (Ready && Options.Geometry.bConvertSceneUnit)
 				{
 					auto Unit = Import.OutputPreview.SourceMetersPerUnit;
-					Fields.AddChild(std::make_shared<MWrappedLabel>(Unit
+					Fields.AddChild(MNew<MWrappedLabel>({.Text = Unit
 						? std::format("Source: {:.8g} m per unit. Scaled: {:.8g} m.", *Unit, *Unit * Options.Geometry.UniformScale)
-						: "No unit metadata. Assuming meters."));
+						: "No unit metadata. Assuming meters."}));
 				}
 			}
 
 			auto BuildForm(bool Ready) -> void
 			{
-				auto Fields = std::make_shared<MVerticalBox>();
-				Fields->AddChild(std::make_shared<MWrappedLabel>("One-time import. Source files stay in place. Choose an unoccupied destination for the new assets."));
-				auto Row = std::make_shared<MHorizontalBox>();
-				Row->AddChild(std::make_shared<MEllipsisLabel>(Source.empty() ? "Choose a source model" : Source),
+				auto Fields = MNew<MVerticalBox>({});
+				Fields->AddChild(MNew<MWrappedLabel>({.Text = "One-time import. Source files stay in place. Choose an unoccupied destination for the new assets."}));
+				auto Row = MNew<MHorizontalBox>({});
+				Row->AddChild(MNew<MEllipsisLabel>({.Text = Source.empty() ? "Choose a source model" : Source}),
 					FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				Browse = Button("Browse...", ERequest::Source);
 				Row->AddChild(Browse);
 				Fields->AddChild(Row, {}, {.Padding = {0, 10, 0, 2}});
 				BuildCoordinates(*Fields);
 				if (!Gltf) BuildSceneOptions(*Fields, Ready);
-				Fields->AddChild(std::make_shared<MLabel>("Output directory", &FMonaStyles::Heading));
-				auto Output = std::make_shared<MHorizontalBox>();
-				Path = std::make_shared<MEditableText>(std::string(Destination.GetPath()), [Weak = weak_from_this()](const auto& Text, EMonaTextCommit) {
+				Fields->AddChild(MNew<MLabel>({.Text = "Output directory", .Role = &FMonaStyles::Heading}));
+				auto Output = MNew<MHorizontalBox>({});
+				Path = MNew<MEditableText>({.Text = std::string(Destination.GetPath()), .OnCommit = [Weak = weak_from_this()](const auto& Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
 					if (!Self) return false;
 					if (!Self->Destination.SetPath(Text))
@@ -354,7 +354,7 @@ namespace Durin::AssetForge::Builtins
 					Self->Error.clear();
 					Self->Import.bPreviewDirty = true;
 					return true;
-				});
+				}});
 				Path->SetBubbleUnchangedEscape(true);
 				Output->AddChild(Path, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}});
 				Output->AddChild(Button("Choose...", ERequest::Directory));
@@ -363,13 +363,13 @@ namespace Durin::AssetForge::Builtins
 				{
 					if (Gltf) BuildOutputs(*Fields);
 					if (Options.bCreateMaterials) BuildMaterials(*Fields);
-					Fields->AddChild(std::make_shared<MLabel>("Planned assets", &FMonaStyles::Heading), {}, {.Padding = {0, 12, 0, 6}});
+					Fields->AddChild(MNew<MLabel>({.Text = "Planned assets", .Role = &FMonaStyles::Heading}), {}, {.Padding = {0, 12, 0, 6}});
 					constexpr const char* Labels[] = {"Create", "Update", "Preserve", "Conflict"};
 					for (const auto& Item : Import.OutputPreview.Outputs)
-						Fields->AddChild(std::make_shared<MWrappedLabel>(std::format("{} {}    {}",
-							Labels[size_t(Item.Disposition)], Item.Role, Item.AssetPath.ToString())));
+						Fields->AddChild(MNew<MWrappedLabel>({.Text = std::format("{} {}    {}",
+							Labels[size_t(Item.Disposition)], Item.Role, Item.AssetPath.ToString())}));
 					for (const auto& Item : Import.OutputPreview.Diagnostics)
-						Fields->AddChild(std::make_shared<MWrappedLabel>(Item.Message));
+						Fields->AddChild(MNew<MWrappedLabel>({.Text = Item.Message}));
 				}
 				Body->SetContent(Fields);
 				Refresh = false;
@@ -382,14 +382,14 @@ namespace Durin::AssetForge::Builtins
 				if (!Result.ImportedPackages.empty()) Callbacks.NotifyImportedDirectory(Destination.GetPath());
 				if (!Result && (!Closing || !Result.ImportedPackages.empty())) Report(Result.ImportedPackages.empty() ? Result.Message :
 					std::format("{} packages imported before stopping. {}", Result.ImportedPackages.size(), Result.Message));
-				auto Fields = std::make_shared<MVerticalBox>();
-				Fields->AddChild(std::make_shared<MWrappedLabel>(Result.Message));
-				for (const auto& Item : Result.Diagnostics) Fields->AddChild(std::make_shared<MWrappedLabel>(Item.Message));
+				auto Fields = MNew<MVerticalBox>({});
+				Fields->AddChild(MNew<MWrappedLabel>({.Text = Result.Message}));
+				for (const auto& Item : Result.Diagnostics) Fields->AddChild(MNew<MWrappedLabel>({.Text = Item.Message}));
 				constexpr const char* States[] = {"Unexecuted", "Imported", "Preserved", "Failed"};
 				for (const auto& Item : Result.Outputs)
 				{
 					const auto Asset = Item.AssetPath.ToString();
-					Fields->AddChild(std::make_shared<MWrappedLabel>(std::format("{}    {}", States[size_t(Item.State)], Asset)));
+					Fields->AddChild(MNew<MWrappedLabel>({.Text = std::format("{}    {}", States[size_t(Item.State)], Asset)}));
 					if (Item.State == EImportOutputState::Imported || Item.State == EImportOutputState::Preserved)
 						Fields->AddChild(MNew<MButton>({.Caption = "Show asset", .OnClick = Bind([Asset](auto& Self) { Self.Callbacks.NotifyAssetCreated(Asset); })}));
 				}
@@ -402,12 +402,12 @@ namespace Durin::AssetForge::Builtins
 			{
 				auto Root = std::make_shared<MSceneForm>();
 				Root->Cancel = Bind([](auto& Self) { Self.Request = ERequest::Cancel; });
-				auto Scroll = std::make_shared<MScrollBox>();
+				auto Scroll = MNew<MScrollBox>({});
 				Scroll->AddChild(Body);
 				Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 12, 16, 8}});
 				Root->AddChild(Progress, {}, {.Padding = {16, 4, 16, 4}});
 				Root->AddChild(Status, {}, {.Padding = {16, 4, 16, 8}});
-				auto Footer = std::make_shared<MHorizontalBox>();
+				auto Footer = MNew<MHorizontalBox>({});
 				Submit = Button(Gltf ? "Import glTF assets" : "Import scene", ERequest::Submit);
 				Submit->SetStyleRole(&FMonaStyles::Primary);
 				Retry = Button("Prepare again", ERequest::Retry);
@@ -418,7 +418,7 @@ namespace Durin::AssetForge::Builtins
 				Footer->AddChild(Button("Close", ERequest::Cancel), {}, {.Padding = {8, 0, 0, 0}});
 				Root->AddChild(Footer, {}, {.Padding = {16, 0, 16, 12}, .Horizontal = EMonaAlign::End});
 				BuildForm(false);
-				auto Panel = std::make_shared<MWindow>();
+				auto Panel = MNew<MWindow>({});
 				Panel->SetTitle(Gltf ? "Import glTF / GLB Assets" : "Import FBX Scene");
 				Panel->SetCloseRequestHandler(Root->Cancel);
 				if (!MountEditorWindow(Panel, Root, {720, 680}, {460, 340})) return false;

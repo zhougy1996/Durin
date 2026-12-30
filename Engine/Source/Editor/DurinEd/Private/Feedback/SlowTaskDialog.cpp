@@ -20,8 +20,8 @@ namespace Durin
 
 		auto Build() -> void
 		{
-			auto Scroll = std::make_shared<MScrollBox>();
-			auto Text = std::make_shared<MVerticalBox>();
+			auto Scroll = MNew<MScrollBox>({});
+			auto Text = MNew<MVerticalBox>({});
 			Text->AddChild(Title);
 			Text->AddChild(Message);
 			Text->AddChild(Details);
@@ -67,11 +67,11 @@ namespace Durin
 	private:
 		enum class ECancel { Hidden, Ready, Pending, Sent };
 		ECancel State = ECancel::Hidden;
-		std::shared_ptr<MWrappedLabel> Title = std::make_shared<MWrappedLabel>("", &FMonaStyles::Heading);
-		std::shared_ptr<MWrappedLabel> Message = std::make_shared<MWrappedLabel>("");
-		std::shared_ptr<MWrappedLabel> Details = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MWrappedLabel> Title = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Heading});
+		std::shared_ptr<MWrappedLabel> Message = MNew<MWrappedLabel>({.Text = ""});
+		std::shared_ptr<MWrappedLabel> Details = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		std::shared_ptr<MProgressTrack> Track = std::make_shared<MProgressTrack>();
-		std::shared_ptr<MLabel> Elapsed = std::make_shared<MLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MLabel> Elapsed = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
 			if (!Event.IsCancel()) return {};
@@ -110,7 +110,7 @@ namespace Durin
 			return Cancel && Task->bCanCancel && !Task->bCancelRequested;
 		}
 		if (!App.CanAddModalWindow() || App.GetActiveModalWindow()) return false;
-		auto Panel = std::make_shared<MWindow>();
+		auto Panel = MNew<MWindow>({});
 		Panel->SetTitle("Working");
 		auto Progress = std::make_shared<MSlowTaskProgress>();
 		Progress->Build();

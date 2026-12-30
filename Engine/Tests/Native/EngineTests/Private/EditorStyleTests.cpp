@@ -48,7 +48,7 @@ namespace Durin
 		std::vector<bool> Changes;
 		std::shared_ptr<SComboButton> Button;
 		auto Replacement = MNew<MButton>({.Caption = "Replacement"});
-		Button = SComboButton::Create("Add", [&] {
+		Button = MNew<SComboButton>({.Caption = "Add", .OnGetMenuContent = [&] {
 			FMenuBuilder Menu(true, {});
 			Menu.BeginSection("Empty", "Unused");
 			Menu.EndSection();
@@ -67,9 +67,9 @@ namespace Durin
 			});
 			Menu.EndSection();
 			return Menu.MakeWidget();
-		}, [&](bool Open) { Changes.push_back(Open); });
+		}, .OnMenuOpenChanged = [&](bool Open) { Changes.push_back(Open); }});
 		ASSERT_TRUE(Root.SetSurface({400, 240}, 1));
-		auto Strip = std::make_shared<MVerticalBox>();
+		auto Strip = MNew<MVerticalBox>({});
 		Strip->AddChild(Button);
 		ASSERT_TRUE(Root.SetContent(Strip));
 		Root.Update();
@@ -110,7 +110,7 @@ namespace Durin
 		Menus.RegisterMenu("Test.Child", "Test.Actions");
 		Menus.ExtendMenu("Test.Child")->FindOrAddSection("Main").AddMenuEntry("Extra", "Extra", {}, {}, {[&] { Calls += 10; }});
 		FMonaWidgetRoot Root;
-		auto Owner = std::make_shared<MVerticalBox>();
+		auto Owner = MNew<MVerticalBox>({});
 		ASSERT_TRUE(Root.SetSurface({320, 240}, 1));
 		ASSERT_TRUE(Root.SetContent(Owner));
 		Root.Update();
@@ -140,13 +140,13 @@ namespace Durin
 		ASSERT_TRUE(Theme.Publish({}));
 		FMonaWidgetRoot Root;
 		Root.SetStyleSource(Theme.GetSource());
-		auto Bar = std::make_shared<MClippingHorizontalBox>();
+		auto Bar = MNew<MClippingHorizontalBox>({});
 		auto First = MNew<MButton>({.Caption = "Save", .OnClick = [] {}});
 		auto Last = MNew<MButton>({.Caption = "Reimport from a different source file...", .OnClick = [] {}});
 		Bar->AddCommand(First);
 		Bar->AddCommand(Last);
 		int Uses = 0;
-		auto Menu = SMenuAnchor::CreateMenu("More", {{"Reimport", {[&] { ++Uses; }}, {}, "Ctrl+R"}});
+		auto Menu = MNew<SMenuAnchor>({.Caption = "More", .Entries = {{"Reimport", {[&] { ++Uses; }}, {}, "Ctrl+R"}}});
 		ASSERT_TRUE(Bar->SetOverflow(Menu));
 		ASSERT_TRUE(Root.SetContent(Bar));
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -190,8 +190,7 @@ namespace Durin
 		auto List = std::make_shared<FUICommandList>();
 		ASSERT_TRUE(List->TryMapAction(Command, {.Execute = [] {}}));
 		float Gap = 4;
-		auto Tool = MNew<MEditorTool>({FMenuEntryBlock::FromCommand(List, Command), EEditorIcon::Play},
-			MEditorTool::FArguments{}.Gap_Lambda([&] { return Gap; }));
+		auto Tool = MNew<MEditorTool>(MEditorTool::FArguments{}.Entry(FMenuEntryBlock::FromCommand(List, Command)).Icon(EEditorIcon::Play).Gap_Lambda([&] { return Gap; }));
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({300, 60}, 1));
 		ASSERT_TRUE(Root.SetContent(Tool));
@@ -214,8 +213,7 @@ namespace Durin
 			.CanExecute = [&] { return Enabled; },
 			.IsChecked = [&] { return Playing; },
 			.IsVisible = [&] { return Visible; }}));
-		auto Tool = MNew<MEditorTool>({FMenuEntryBlock::FromCommand(List, Command), EEditorIcon::Play},
-			MEditorTool::FArguments{}.CheckedIcon(EEditorIcon::Stop));
+		auto Tool = MNew<MEditorTool>(MEditorTool::FArguments{}.Entry(FMenuEntryBlock::FromCommand(List, Command)).Icon(EEditorIcon::Play).CheckedIcon(EEditorIcon::Stop));
 		FMonaWidgetRoot Root;
 		Root.SetSurface({200, 50}, 1);
 		ASSERT_TRUE(Root.SetContent(Tool));
@@ -271,12 +269,12 @@ namespace Durin
 		Primary.SetStyleSource(Publisher.GetSource());
 		Floating.SetStyleSource(Publisher.GetSource());
 		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Window").Options({"Viewport", "Details"}).OnSelect([](size_t) { ADD_FAILURE(); }));
-		auto Bar = std::make_shared<MVerticalBox>();
+		auto Bar = MNew<MVerticalBox>({});
 		Bar->AddChild(Combo);
-		auto Edit = std::make_shared<MEditableText>("Draft", [](const std::string&, EMonaTextCommit) {
+		auto Edit = MNew<MEditableText>({.Text = "Draft", .OnCommit = [](const std::string&, EMonaTextCommit) {
 			ADD_FAILURE();
 			return false;
-		});
+		}});
 		ASSERT_TRUE(Primary.SetContent(Bar));
 		ASSERT_TRUE(Floating.SetContent(Edit));
 		ASSERT_TRUE(Primary.SetFocus(Combo));
@@ -325,7 +323,7 @@ namespace Durin
 		FMonaWidgetRoot Late;
 		Late.SetSurface({160, 80}, 1);
 		Late.SetStyleSource(Publisher.GetSource());
-		auto Label = std::make_shared<MLabel>("Late");
+		auto Label = MNew<MLabel>({.Text = "Late"});
 		ASSERT_TRUE(Late.SetContent(Label));
 		ASSERT_FALSE(Late.Update()->empty());
 		EXPECT_EQ(Late.GetSnapshot()->back().Color, Theme.Foreground);

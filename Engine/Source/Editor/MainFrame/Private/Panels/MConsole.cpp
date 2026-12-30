@@ -64,7 +64,7 @@ namespace Durin::MainFrame
 	{
 	public:
 		explicit MCommandLine(std::weak_ptr<MConsole> View)
-			: MEditableText("", {}), Owner(std::move(View))
+			: MEditableText(FArguments{}), Owner(std::move(View))
 		{
 			SetKeepDraftOnFocusLoss(true);
 		}
@@ -173,25 +173,25 @@ namespace Durin::MainFrame
 					Level = Entry.Level;
 					if (Display.bShowTime)
 					{
-						Time = std::make_shared<MLabel>(FormatTime(Entry).data());
+						Time = MNew<MLabel>({.Text = FormatTime(Entry).data()});
 						AddChild(Time, {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Start});
 					}
-					LevelLabel = std::make_shared<MLabel>(LogLevelName(Level));
+					LevelLabel = MNew<MLabel>({.Text = LogLevelName(Level)});
 					AddChild(LevelLabel);
 					if (Display.bShowSource && !Entry.Module.empty())
 					{
-						auto Label = std::make_shared<MEllipsisLabel>(std::format("[{}]", Entry.Module));
+						auto Label = MNew<MEllipsisLabel>({.Text = std::format("[{}]", Entry.Module)});
 						Label->SetMiddleEllipsis(true);
 						Source = Label;
-						AddChild(Source, {.Limits = {.Max = 144.f}}, {.Padding = {2, 0, 4, 0}, .Vertical = EMonaAlign::Start});
+						AddChild(Source, {.Limits = {.Max = 144}}, {.Padding = {2, 0, 4, 0}, .Vertical = EMonaAlign::Start});
 					}
 				}
 				else if (Record.Type == EConsoleRecordType::Error) Level = ELogLevel::Error;
 				else if (Record.Type == EConsoleRecordType::Warning) Level = ELogLevel::Warn;
 
 				const auto& Text = Log ? Record.Log.Message : Record.Text;
-				if (Display.bWrapLines) Message = std::make_shared<MWrappedLabel>(Text);
-				else Message = std::make_shared<MEllipsisLabel>(Text);
+				if (Display.bWrapLines) Message = MNew<MWrappedLabel>({.Text = Text});
+				else Message = MNew<MEllipsisLabel>({.Text = Text});
 				AddChild(Message, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Start});
 				OnStyleChanged();
 			}
@@ -239,7 +239,7 @@ namespace Durin::MainFrame
 
 		auto ConsoleRow(const FConsoleRecord& Record, const FConsoleDisplayOptions& Display) -> std::shared_ptr<MWidget>
 		{
-			auto Row = std::make_shared<MTableRow>();
+			auto Row = MNew<MTableRow>({});
 			if (Record.Type == EConsoleRecordType::Log) Row->SetToolTipText(FormatConsoleMetadata(Record.Log));
 			auto Line = std::make_shared<MConsoleLine>();
 			Line->Initialize(Record, Display);
@@ -272,7 +272,7 @@ namespace Durin::MainFrame
 	{
 		const auto Weak = History;
 		const auto WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()));
-		auto Tools = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		auto Tools = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
 		auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 			.SearchIcon(EditorIcon(EEditorIcon::Search))
 			.ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -283,9 +283,7 @@ namespace Durin::MainFrame
 		SearchInput = Search->GetInput();
 		SearchInput->SetName("Search logs");
 		SearchInput->SetKeepDraftOnFocusLoss(true);
-		auto SearchSlot = std::make_shared<MSizeBox>();
-		SearchSlot->SetConstraints({.Override = 420.f}, {});
-		SearchSlot->SetContent(Search);
+		auto SearchSlot = MNew<MSizeBox>({.Width = {.Override = 420}, .Content = Search});
 		Tools->AddChild(SearchSlot, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {8, 4, 6, 4}});
 
 		std::vector<std::string> Levels;
@@ -310,19 +308,19 @@ namespace Durin::MainFrame
 			}));
 		Level->SetFitOptions(true);
 		Level->SetToolTipText("Show this log level and above");
-		Tools->AddChild(Level, {.Limits = {.Min = 92.f}}, {.Padding = {0, 4, 6, 4}});
+		Tools->AddChild(Level, {.Limits = {.Min = 92}}, {.Padding = {0, 4, 6, 4}});
 		auto Divider = [&] {
-			Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
+			Tools->AddChild(MNew<MSeparator>({}), {}, {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
 		};
 		Divider();
 		auto IssueButton = [&](EConsoleIssue Issue, const char* Hint, EEditorIcon Icon, MIconButton::FTint Tint) {
-			auto Button = MIconButton::Create(EditorIcon(Icon), Hint, [WeakView, Issue] {
+			auto Button = MNew<MIconButton>({.Icon = EditorIcon(Icon), .Name = Hint, .OnClick = [WeakView, Issue] {
 				if (auto View = WeakView.lock())
 				{
 					View->IssueFilter = View->IssueFilter == Issue ? EConsoleIssue::None : Issue;
 					View->RequestWidgetUpdate();
 				}
-			}, Tint);
+			}, .Tint = Tint});
 			Tools->AddChild(Button, {}, {.Padding = {2, 4, 2, 4}});
 			return Button;
 		};
@@ -330,28 +328,28 @@ namespace Durin::MainFrame
 		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
 		Tools->AddChild(std::make_shared<MLeafWidget>(), {.Rule = EMonaSizeRule::StretchContent});
 
-		Follow = MIconButton::Create(EditorIcon(EEditorIcon::Follow), "Follow new records",
-			[WeakView] {
+		Follow = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Follow), .Name = "Follow new records",
+			.OnClick = [WeakView] {
 				if (auto View = WeakView.lock()) View->ToggleFollow();
-			});
+			}});
 		Follow->SetChecked(TAttribute<bool>::CreateWeak(WeakView, [](auto& View) { return View.Following; }));
 		Follow->SetCaption("Follow");
 		Follow->SetName("Console follow");
 		Tools->AddChild(Follow, {}, {.Padding = {2, 4, 6, 4}});
 		Divider();
-		Clear = MIconButton::Create(EditorIcon(EEditorIcon::Trash), "Clear console", [Weak] {
+		Clear = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Trash), .Name = "Clear console", .OnClick = [Weak] {
 			if (auto S = Weak.lock()) S->Clear();
-		});
+		}});
 		Tools->AddChild(Clear, {}, {.Padding = {2, 4, 0, 4}});
 		AddChild(Tools);
-		Empty = std::make_shared<MLabel>("No console records.", &FMonaStyles::Caption);
+		Empty = MNew<MLabel>({.Text = "No console records.", .Role = &FMonaStyles::Caption});
 		AddChild(Empty, {}, {.Padding = {8, 6, 8, 0}});
-		List = MNew<MListView>(24.f, {.OnGenerateRow =
+		List = MNew<MListView>({.ItemHeight = 24, .OnGenerateRow =
 			[Weak, WeakView](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				const auto S = Weak.lock();
 				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
 				auto View = WeakView.lock();
-				if (!Record || !View) return std::make_shared<MLabel>("");
+				if (!Record || !View) return MNew<MLabel>({.Text = ""});
 				return ConsoleRow(*Record, View->Display);
 			}});
 		List->EnableMeasuredRows();
@@ -392,26 +390,26 @@ namespace Durin::MainFrame
 					}
 				},
 				.IsChecked = [WeakView, Field] { auto View = WeakView.lock(); return View && View->Display.*Field; }}});
-		auto Actions = SMenuAnchor::CreateMenu("⋯", std::move(Entries));
+		auto Actions = MNew<SMenuAnchor>({.Caption = "⋯", .Entries = std::move(Entries)});
 		Actions->SetName("Console actions");
 		Actions->SetToolTipText("Copy and display options");
-		Tools->AddChild(Actions, {.Limits = {.Min = 28.f}}, {.Padding = {4, 4, 8, 4}});
+		Tools->AddChild(Actions, {.Limits = {.Min = 28}}, {.Padding = {4, 4, 8, 4}});
 		AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill());
-		auto Input = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
-		Input->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Terminal),
+		auto Input = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+		Input->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Terminal}),
 			{}, {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 		Command = std::make_shared<MCommandLine>(WeakView);
 		Command->SetName("ConsoleInput");
 		Command->SetToolTipText("Enter to run, Tab to complete, Up and Down for history");
-		auto Prompt = std::make_shared<MOverlay>();
+		auto Prompt = MNew<MOverlay>({});
 		Prompt->AddChild(Command);
-		auto CommandHint = std::make_shared<MEditorFieldHint>("Enter command…");
+		auto CommandHint = MNew<MEditorFieldHint>({.Text = "Enter command…"});
 		CommandHint->SetCollapsed(TAttribute<bool>::CreateLambda([Field = Command] {
 			return !Field->GetCurrentText().empty();
 		}));
 		Prompt->AddChild(CommandHint, 1, {.Padding = {.Left = 8}, .Vertical = EMonaAlign::Center});
 		Input->AddChild(Prompt, FMonaBoxSize::Fill(), {.Padding = {0, 4, 8, 4}});
-		Count = std::make_shared<MLabel>("", &FMonaStyles::Caption);
+		Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		Input->AddChild(Count, {}, {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 		AddChild(Input);
 	}

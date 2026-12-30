@@ -9,10 +9,10 @@ namespace Durin
 		{
 			if (Tip.MakeContent) return Tip.MakeContent();
 			if (Tip.Text.empty()) return {};
-			auto Text = std::make_shared<MVerticalBox>();
-			Text->AddChild(std::make_shared<MWrappedLabel>(Tip.Text));
+			auto Text = MNew<MVerticalBox>({});
+			Text->AddChild(MNew<MWrappedLabel>({.Text = Tip.Text}));
 			if (!Tip.Shortcut.empty())
-				Text->AddChild(std::make_shared<MWrappedLabel>(Tip.Shortcut, &FMonaStyles::Shortcut));
+				Text->AddChild(MNew<MWrappedLabel>({.Text = Tip.Shortcut, .Role = &FMonaStyles::Shortcut}));
 			return Text;
 		}
 	}

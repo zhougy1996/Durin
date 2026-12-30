@@ -12,7 +12,12 @@ namespace Durin::PropertyEditor
 	class MReferencePreview final : public MLeafWidget
 	{
 	public:
-		MReferencePreview(float InSize, const DClass* Required);
+		struct FArguments
+		{
+			float Size = 40;
+			const DClass* Required = nullptr;
+		};
+		explicit MReferencePreview(FArguments Args);
 		auto Bind(std::string_view Path) -> void;
 
 	private:

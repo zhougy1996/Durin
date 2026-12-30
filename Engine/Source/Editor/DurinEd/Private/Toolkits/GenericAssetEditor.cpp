@@ -63,7 +63,7 @@ namespace Durin
 
 	auto FDetailsAssetToolkit::CreatePanels() -> FAssetEditorPanels
 	{
-		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Tools = MNew<MHorizontalBox>({});
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FDetailsAssetToolkit>(shared_from_this()));
 		auto Save = MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->CanSaveCurrent()) Self->SaveCurrent();
@@ -73,7 +73,7 @@ namespace Durin
 			return Self && Self->CanSaveCurrent();
 		}));
 		Tools->AddChild(Save, {}, {.Padding = {8, 4, 8, 4}});
-		auto Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+		auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Alert});
 		Issue->SetText(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
 			auto Self = Weak.lock();
 			if (!Self) return {};

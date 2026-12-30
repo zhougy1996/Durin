@@ -3,31 +3,20 @@
 
 namespace Durin
 {
-	MListView::MListView(float Height) : MTableViewBase(Height) {}
+	MListView::MListView() = default;
 
-	MListView::MListView(float InRowHeight, FGenerate InGenerate)
-		: MTableViewBase(InRowHeight), Generate(std::move(InGenerate))
+	auto MListView::Construct(FArguments Args) -> void
 	{
-	}
-
-	MListView::MListView(float InRowHeight, FSource Items, FGenerateItem InGenerate)
-		: MListView(InRowHeight, FGenerate{})
-	{
-		Generate = std::move(InGenerate);
-		BoundSource = Source = std::move(Items);
-	}
-
-	auto MListView::Construct(FArguments Args) -> bool
-	{
-		if (!std::visit([](const auto& Callback) { return bool(Callback); }, Args.OnGenerateRow)) return false;
+		require(std::visit([](const auto& Callback) { return bool(Callback); }, Args.OnGenerateRow));
+		LineHeight = std::isfinite(Args.ItemHeight) ? std::max(1.f, Args.ItemHeight) : 1.f;
 		if (std::holds_alternative<FGenerateItem>(Args.OnGenerateRow))
 			Source = BoundSource = Args.ListItemsSource ? std::move(Args.ListItemsSource) : FMonaListItemsSource::Create({});
-		else if (Args.ListItemsSource || Args.SelectionMode != EMonaSelectionMode::None || Args.OnSelectionChanged) return false;
+		else
+			require(!Args.ListItemsSource && Args.SelectionMode == EMonaSelectionMode::None && !Args.OnSelectionChanged);
 		Generate = std::move(Args.OnGenerateRow);
 		OnRowReleased = std::move(Args.OnRowReleased);
 		SetSelectionMode(Args.SelectionMode);
 		SetOnSelectionChanged(std::move(Args.OnSelectionChanged));
-		return true;
 	}
 
 	auto MListView::CaptureScrollAnchor() const -> FScrollAnchor

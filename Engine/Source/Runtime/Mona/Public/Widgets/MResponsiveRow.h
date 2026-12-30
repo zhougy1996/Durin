@@ -21,19 +21,19 @@ namespace Durin
 			std::vector<FChoice> Choices;
 			std::weak_ptr<MWidget> FallbackFocus;
 		};
-
-	private:
-		friend struct FMonaBuilder;
-		MResponsiveRow() = default;
-		auto Construct(FArguments Args) -> bool
+		auto Construct(FArguments Args) -> void
 		{
-			if (Args.Choices.empty() || (Args.Field && !AppendChild(Args.Field))) return false;
+			require(!Args.Choices.empty());
+			if (Args.Field) require(AppendChild(Args.Field));
 			for (const auto& Choice : Args.Choices)
-				if (!std::isfinite(Choice.FieldMinimum) || Choice.FieldMinimum < 0 || !AppendChild(Choice.Actions)) return false;
+			{
+				require(std::isfinite(Choice.FieldMinimum) && Choice.FieldMinimum >= 0);
+				require(AppendChild(Choice.Actions));
+			}
 			Slots = std::move(Args);
-			return true;
 		}
 
+	private:
 		static constexpr float Gap = 4;
 		FArguments Slots;
 		size_t Active = 0;

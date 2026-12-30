@@ -8,8 +8,12 @@ namespace Durin
 	class MEditorSlider final : public MLeafWidget
 	{
 	public:
-		MEditorSlider(float InMin, float InMax, float InStep)
-			: Min(InMin), Max(InMax), Step(InStep), Value(InMin)
+		struct FArguments
+		{
+			float Min = 0, Max = 1, Step = 1;
+		};
+		explicit MEditorSlider(FArguments Args)
+			: Min(Args.Min), Max(Args.Max), Step(Args.Step), Value(Args.Min)
 		{
 			require(Min < Max && Step > 0);
 		}

@@ -10,7 +10,8 @@ namespace Durin
 		class MTableScrollBar final : public TMonaStyled<MLeafWidget, &FMonaStyles::TableScrollBar>
 		{
 		public:
-			explicit MTableScrollBar(const std::shared_ptr<MTableViewBase>& InBody) : Body(InBody) {}
+			struct FArguments { std::shared_ptr<MTableViewBase> Body; };
+			explicit MTableScrollBar(FArguments Args) : Body(Args.Body) {}
 
 		private:
 			struct FThumb
@@ -95,14 +96,16 @@ namespace Durin
 		};
 	}
 
-	auto MTableView::Construct(FArguments Args) -> bool
+	auto MTableView::Construct(FArguments Args) -> void
 	{
-		if (!Args.Body || (Args.Header && !AppendChild(Args.Header)) || !AppendChild(Args.Body)) return false;
+		require(Args.Body);
+		if (Args.Header) require(AppendChild(Args.Header));
+		require(AppendChild(Args.Body));
 		Body = std::move(Args.Body);
 		Header = std::move(Args.Header);
 		Visibility = Args.Visibility;
-		ScrollBar = std::make_shared<MTableScrollBar>(Body);
-		return AppendChild(ScrollBar);
+		ScrollBar = MNew<MTableScrollBar>({.Body = Body});
+		require(AppendChild(ScrollBar));
 	}
 
 	auto MTableView::SetScrollBarVisibility(EMonaTableScrollBar Value) -> void

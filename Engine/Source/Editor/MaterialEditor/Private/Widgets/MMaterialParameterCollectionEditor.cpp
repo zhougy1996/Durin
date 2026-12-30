@@ -32,7 +32,7 @@ namespace Durin::MaterialEditor
 		auto Panels = FDetailsAssetToolkit::CreatePanels();
 		auto Row = std::make_shared<MCollectionToolbar>();
 		Row->AddChild(Panels.Toolbar);
-		auto Description = std::make_shared<MWrappedLabel>("");
+		auto Description = MNew<MWrappedLabel>({.Text = ""});
 		Row->AddChild(Description, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		Row->Revision.Assign(*Row, TAttribute<FRevision>::CreateLambda([Weak = weak_from_this()]() -> FRevision {
 			auto Self = Weak.lock();

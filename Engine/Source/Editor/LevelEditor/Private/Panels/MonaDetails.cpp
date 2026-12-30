@@ -78,7 +78,7 @@ namespace Durin::LevelEditor
 		public:
 			std::shared_ptr<FUICommandList> Commands;
 			static constexpr float RowHeight = MTreeRow::CompactHeight;
-			std::shared_ptr<MSizeBox> Box = std::make_shared<MSizeBox>();
+			std::shared_ptr<MSizeBox> Box = MNew<MSizeBox>({});
 			std::shared_ptr<MTreeView> Tree;
 			bool RestoreFocus = false;
 			float Share = 0;
@@ -638,23 +638,22 @@ namespace Durin::LevelEditor
 			}));
 		Search->GetInput()->SetName("Search Components");
 		Search->GetInput()->SetToolTipText("Filter components by name or type");
-		auto Empty = std::make_shared<MEllipsisLabel>("No matching components", &FMonaStyles::Caption);
+		auto Empty = MNew<MEllipsisLabel>({.Text = "No matching components", .Role = &FMonaStyles::Caption});
 		NoMatches = Empty;
 		const auto Weak = weak_from_this();
-		auto Tree = MNew<MTreeView>(MComponentTree::RowHeight, {.TreeItemsSource = ComponentSource(), .OnGenerateRow =
+		auto Tree = MNew<MTreeView>({.ItemHeight = MComponentTree::RowHeight, .TreeItemsSource = ComponentSource(), .OnGenerateRow =
 			[Weak, Parent = CurrentHeader](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
 				auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
 				if (!Row)
 				{
-					Row = std::make_shared<MTreeRow>();
-					Row->BuildRow([Weak, Parent, Item = std::weak_ptr(Row)](FMonaListItemId CurrentId, FVector2f Point) {
+					Row = MNew<MTreeRow>({.OnContextMenuOpening = [Weak, Parent](MTreeRow& Current,
+						FMonaListItemId CurrentId, FVector2f Point) {
 						auto Self = Weak.lock();
-						auto Current = Item.lock();
-						if (!Self || !Current || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
+						if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
 							|| !Self->CanEditComponents() || !Self->IsHeaderCurrent()) return;
 						auto Part = CurrentId.Value == 1 ? FPart{} : Self->Components.at(CurrentId.Value - 2).Key;
-						Self->OpenComponents(Part, false, Current->GetOwnerList(), Point);
-					});
+						Self->OpenComponents(Part, false, Current.GetOwnerList(), Point);
+					}});
 				}
 				if (auto Self = Weak.lock(); Self && Self->View && Parent.lock() == Self->CurrentHeader.lock())
 					Self->BindComponentLabel(*Row, Id);
@@ -679,15 +678,15 @@ namespace Durin::LevelEditor
 			Self->ComponentShare = Share;
 			if (Self->SaveComponentShare) Self->SaveComponentShare(Share);
 		};
-		auto Body = std::make_shared<MOverlay>();
+		auto Body = MNew<MOverlay>({});
 		Body->AddChild(MNew<MTableView>({.Body = Tree}));
 		Body->AddChild(Empty, 1, {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center});
 		Row->Box->SetContent(Body);
 		std::shared_ptr<MWidget> Filter = Search;
 		if (SelectedParts.size() > 1)
 		{
-			auto Count = std::make_shared<MLabel>(std::format("{} selected", SelectedParts.size()), &FMonaStyles::Caption);
-			auto Short = std::make_shared<MLabel>(std::to_string(SelectedParts.size()), &FMonaStyles::Caption);
+			auto Count = MNew<MLabel>({.Text = std::format("{} selected", SelectedParts.size()), .Role = &FMonaStyles::Caption});
+			auto Short = MNew<MLabel>({.Text = std::to_string(SelectedParts.size()), .Role = &FMonaStyles::Caption});
 			Short->SetToolTipText(Count->GetText());
 			Filter = MNew<MResponsiveRow>({.Field = Search, .Choices = {{Count, 120}, {Short, 48}}});
 		}
@@ -727,21 +726,20 @@ namespace Durin::LevelEditor
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		if (!Actor)
 		{
-			Header->AddChild(std::make_shared<MWrappedLabel>("Select an actor to inspect.", &FMonaStyles::Caption),
+			Header->AddChild(MNew<MWrappedLabel>({.Text = "Select an actor to inspect.", .Role = &FMonaStyles::Caption}),
 				{}, {.Padding = PropertyEditor::DetailSingleColumnPadding});
 			return {};
 		}
 
 		const auto Weak = weak_from_this();
 		ActorLabel = Selection.bMultiple ? std::format("{} actors selected", Selection.Actors.size()) : Actor->GetActorLabel();
-		auto Bar = std::make_shared<MHorizontalBox>();
-		Bar->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Actor)), {},
+		auto Bar = MNew<MHorizontalBox>({});
+		Bar->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Actor)}), {},
 			{.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
 		const FLevelRenameTarget Target{TObjectKey(Context.GetLevel()), Selection.Actor};
 		if (!Selection.bMultiple && !Selection.bReadOnly && Target.CurrentName(Context))
 		{
-			auto Name = std::make_shared<MActorTitle>(ActorLabel,
-				[Weak, Parent = CurrentHeader, Target](const std::string& Text, EMonaTextCommit) {
+			auto Name = MNew<MActorTitle>({.Text = ActorLabel, .OnCommit = [Weak, Parent = CurrentHeader, Target](const std::string& Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
 					if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
 						|| !Self->IsSelectionCurrent() || !Self->IsHeaderCurrent()) return false;
@@ -749,11 +747,11 @@ namespace Durin::LevelEditor
 					if (Error.empty()) return true;
 					Self->Editor.ReportEditError(std::move(Error));
 					return false;
-				});
+				}});
 			Name->SetName("ActorLabel");
 			Name->SetToolTipText(ActorLabel + " · Double-click or press F2 to rename");
-			auto Title = std::make_shared<MOverlay>();
-			auto Display = std::make_shared<MEllipsisLabel>(ActorLabel, &FMonaStyles::Label);
+			auto Title = MNew<MOverlay>({});
+			auto Display = MNew<MEllipsisLabel>({.Text = ActorLabel, .Role = &FMonaStyles::Label});
 			Display->SetVisibility(TAttribute<EMonaVisibility>::CreateLambda([Name] {
 				return Name->IsEditingText() ? EMonaVisibility::Collapsed : EMonaVisibility::HitTestInvisible;
 			}));
@@ -761,7 +759,7 @@ namespace Durin::LevelEditor
 			Title->AddChild(Display, 1, {.Vertical = EMonaAlign::Center});
 			Bar->AddChild(Title, FMonaBoxSize::Fill());
 		}
-		else Bar->AddChild(std::make_shared<MEllipsisLabel>(ActorLabel, &FMonaStyles::Heading),
+		else Bar->AddChild(MNew<MEllipsisLabel>({.Text = ActorLabel, .Role = &FMonaStyles::Heading}),
 			FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 
 		auto ToggleLock = [Weak, Parent = CurrentHeader] {
@@ -783,10 +781,10 @@ namespace Durin::LevelEditor
 				Self->OpenComponents(Self->Selection.Component, true, Anchor, {Bounds.Min.x, Bounds.Max.y});
 			}
 		};
-		auto Toolbar = std::make_shared<MSizeBox>();
+		auto Toolbar = MNew<MSizeBox>({});
 		Header->AddChild(Toolbar, {}, {.Padding = PanelToolbarPadding});
 		auto Search = Selection.bMultiple ? nullptr : BuildTree(*Actor, Header);
-		auto Buttons = std::make_shared<MHorizontalBox>();
+		auto Buttons = MNew<MHorizontalBox>({});
 		FMenuEntries Items;
 		if (Search)
 		{
@@ -797,14 +795,14 @@ namespace Durin::LevelEditor
 				if (Open) Search->GetInput()->RequestFocus();
 			};
 			auto Find = MNew<MButton>({.OnClick = Toggle});
-			Find->SetContent(std::make_shared<MEditorIcon>(EEditorIcon::Search), {.Padding = {5, 5, 5, 5}});
+			Find->SetContent(MNew<MEditorIcon>({.Icon = EEditorIcon::Search}), {.Padding = {5, 5, 5, 5}});
 			Find->SetStyleRole(&FMonaStyles::Tool);
 			Find->SetToolTipText("Toggle component search");
 			Buttons->AddChild(Find);
 			Items.push_back({"Search Components", {.Execute = Toggle, .IsChecked = [Search] { return !Search->IsCollapsed(); }}});
 		}
 		auto Lock = MNew<MButton>({.OnClick = ToggleLock});
-		Lock->SetContent(std::make_shared<MEditorIcon>(Locked ? EEditorIcon::Lock : EEditorIcon::Unlock),
+		Lock->SetContent(MNew<MEditorIcon>({.Icon = Locked ? EEditorIcon::Lock : EEditorIcon::Unlock}),
 			{.Padding = {5, 5, 5, 5}});
 		Lock->SetStyleRole(Locked ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
 		Lock->SetName(Locked ? "UnlockDetails" : "LockDetails");
@@ -820,7 +818,7 @@ namespace Durin::LevelEditor
 			Buttons->AddChild(Button);
 			Items.push_back({"Add Component", {Add}});
 		}
-		auto More = SMenuAnchor::CreateMenu("…", std::move(Items));
+		auto More = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 		More->SetToolTipText("Actor actions");
 		Toolbar->SetContent(MNew<MResponsiveRow>({.Field = Bar, .Choices = {{Buttons, 90, Lock}, {More, 44}}}));
 		ReplayScroll.reset();

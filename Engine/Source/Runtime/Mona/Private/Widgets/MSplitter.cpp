@@ -66,7 +66,8 @@ namespace Durin
 	class MSplitter::MHandle final : public MLeafWidget
 	{
 	public:
-		explicit MHandle(size_t Index) : Boundary(Index) {}
+		struct FArguments { size_t Boundary; };
+		explicit MHandle(FArguments Args) : Boundary(Args.Boundary) {}
 		FMonaRect Strip;
 		bool Resizable = false;
 
@@ -97,26 +98,27 @@ namespace Durin
 		size_t Boundary;
 	};
 
-	auto MSplitter::Construct(FArguments Args) -> bool
+	auto MSplitter::Construct(FArguments Args) -> void
 	{
+		Horizontal = Args.Orientation == EMonaOrientation::Horizontal;
 		PaneCount = Args.Panes.size();
 		OnResizeRequested = std::move(Args.OnResizeRequested);
 		std::vector<FSlotArguments> Slots;
 		for (auto& Pane : Args.Panes)
 		{
-			if (Pane.Share && (!std::isfinite(*Pane.Share) || *Pane.Share < 0)) return false;
-			if (!std::isfinite(Pane.Minimum) || Pane.Minimum < 0) return false;
+			require(Pane.Share.IsValid());
+			require(std::isfinite(Pane.Minimum) && Pane.Minimum >= 0);
 			Slots.push_back({std::move(Pane.Content), {Pane.Share, Pane.Minimum}});
 		}
 		// Pane order is keyboard order. Handles paint above the panes.
 		for (size_t I = 1; I < PaneCount; ++I)
-			Slots.push_back({std::make_shared<MHandle>(I - 1)});
-		return AttachSlots(std::move(Slots));
+			Slots.push_back({MNew<MHandle>({.Boundary = I - 1})});
+		require(AttachSlots(std::move(Slots)));
 	}
 
 	auto MSplitter::SetShare(size_t Index, float Share) -> bool
 	{
-		if (!CanChange() || Drag || Index >= PaneCount || !SlotAt(Index).Value.Share || !std::isfinite(Share) || Share < 0)
+		if (!CanChange() || Drag || Index >= PaneCount || !SlotAt(Index).Value.Share.IsSet() || !std::isfinite(Share) || Share < 0)
 			return false;
 		if (SlotAt(Index).Value.Share != Share)
 		{
@@ -171,7 +173,7 @@ namespace Durin
 			if (Children[I]->IsCollapsed()) continue;
 			Visible.push_back(I);
 			auto Track = SlotAt(I).Value;
-			if (!Track.Share) Track.Desired = std::max(Track.Minimum, Main(Children[I]->GetCachedDesiredSize()));
+			if (!Track.Share.IsSet()) Track.Desired = std::max(Track.Minimum, Main(Children[I]->GetCachedDesiredSize()));
 			Tracks.push_back(Track);
 		}
 		if (Tracks.empty()) return;
@@ -200,7 +202,7 @@ namespace Durin
 			Handle.Strip = Rect(End, Edge);
 			const auto& A = Tracks[I];
 			const auto& B = Tracks[I + 1];
-			Handle.Resizable = (Preview && Drag->Boundary == I) || (Fits && A.Share && B.Share
+			Handle.Resizable = (Preview && Drag->Boundary == I) || (Fits && A.Share.IsSet() && B.Share.IsSet()
 				&& (A.Unconstrained > 0 || B.Unconstrained > 0) && A.Length + B.Length > A.Minimum + B.Minimum);
 		}
 		if (Arrange.Query) return;
@@ -223,7 +225,7 @@ namespace Durin
 			for (size_t I = 0; I < Boundary; ++I)
 				Offset += double(Layout.Tracks[I].Length) - Layout.Tracks[I].Unconstrained;
 			Drag.emplace(FDrag{Layout, Boundary, Position,
-				*Layout.Tracks[Boundary].Share, *Layout.Tracks[Boundary + 1].Share, Offset});
+				Layout.Tracks[Boundary].Share.Get(), Layout.Tracks[Boundary + 1].Share.Get(), Offset});
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bCapture = true};
 		}
@@ -238,11 +240,11 @@ namespace Durin
 		const auto& A = Drag->Initial.Tracks[Boundary];
 		const auto& B = Drag->Initial.Tracks[Boundary + 1];
 		const float Delta = std::clamp(Position - Drag->Origin, A.Minimum - A.Length, B.Length - B.Minimum);
-		const double Total = double(*A.Share) + *B.Share;
+		const double Total = double(A.Share.Get()) + B.Share.Get();
 		const double PairLength = double(A.Unconstrained) + B.Unconstrained;
 		const double Ratio = std::clamp((Drag->InitialOffset + Delta) / PairLength, 0., 1.);
-		const float Left = Delta == 0 ? *A.Share : float(Total * Ratio);
-		const float Right = Delta == 0 ? *B.Share : float(Total * (1 - Ratio));
+		const float Left = Delta == 0 ? A.Share.Get() : float(Total * Ratio);
+		const float Right = Delta == 0 ? B.Share.Get() : float(Total * (1 - Ratio));
 		const bool Valid = std::isfinite(Left) && std::isfinite(Right);
 		if (Event.Type == EMonaInput::Move)
 		{
@@ -255,7 +257,7 @@ namespace Durin
 			return {.bHandled = true};
 		}
 
-		const bool Changed = Valid && (Left != *A.Share || Right != *B.Share);
+		const bool Changed = Valid && (Left != A.Share.Get() || Right != B.Share.Get());
 		Drag.reset();
 		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		if (Changed)

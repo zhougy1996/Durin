@@ -32,8 +32,13 @@ namespace Durin::ContentBrowser::Private
 	class MBrowserCard final : public TMonaStyled<MTableRowBase, &FMonaStyles::TableRow>
 	{
 	public:
-		MBrowserCard(std::weak_ptr<MWidget> InGrid, FBrowserTileLayout Layout)
-			: Grid(std::move(InGrid)), Tile(Layout) { InitializeStyle({}); }
+		struct FArguments
+		{
+			std::weak_ptr<MWidget> Grid;
+			FBrowserTileLayout Layout;
+		};
+		explicit MBrowserCard(FArguments Args)
+			: Grid(std::move(Args.Grid)), Tile(Args.Layout) { InitializeStyle({}); }
 		auto Bind(const FContentBrowserItem* Item) -> void;
 		auto ResetRow() -> void override { Bind(nullptr); }
 		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
@@ -63,7 +68,13 @@ namespace Durin::ContentBrowser::Private
 	{
 	public:
 		using FId = FMonaListItemId;
-		MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom);
+		struct FArguments
+		{
+			FBrowserTileLayout Layout{};
+			FSelectionIntent OnSelectionIntent;
+			std::function<void(float)> OnZoom;
+		};
+		auto Construct(FArguments Args) -> void;
 		auto SetItems(const FContentBrowserItemRange& Range, FSource Source, uint64 PresentationRevision) -> void;
 		auto FirstVisibleKey() const -> FContentBrowserItemKey;
 		auto IsCursorVisible() const -> bool;
@@ -73,9 +84,10 @@ namespace Durin::ContentBrowser::Private
 		std::function<void()> OnVisibleRowsChanged;
 		auto RequestThumbnails(FContentBrowserThumbnailReferences& References) -> void;
 		auto Present(const FContentBrowserThumbnailReferences& References) -> void;
-		const FBrowserTileLayout Tile;
+		auto GetTileLayout() const -> const FBrowserTileLayout& { return Tile; }
 
 	private:
+		FBrowserTileLayout Tile{};
 		auto BeginRowDrag(FId Item) -> std::shared_ptr<FMonaDragDropOperation> override
 		{
 			return BeginDrag ? BeginDrag(Item) : nullptr;

@@ -44,14 +44,14 @@ namespace Durin
 		auto Dialog = std::make_shared<FPrompt>();
 		Dialog->Title = Reload ? "Reload Packages" : "Delete Content";
 		auto Form = MWorkspaceDialogForm::Create(Dialog, 480.f, 280.f, MWorkspaceDialogForm::EKind::Warning);
-		Form->AddChild(std::make_shared<MWrappedLabel>(Reload
+		Form->AddChild(MNew<MWrappedLabel>({.Text = Reload
 			? "Discard unsaved changes and reload from disk?"
-			: "Delete the selected content?\nThis action cannot be undone.", &FMonaStyles::Alert),
+			: "Delete the selected content?\nThis action cannot be undone.", .Role = &FMonaStyles::Alert}),
 			{}, {.Padding = {16, 0, 16, 8}});
-		auto Scroll = std::make_shared<MScrollBox>();
-		auto Body = std::make_shared<MVerticalBox>();
+		auto Scroll = MNew<MScrollBox>({});
+		auto Body = MNew<MVerticalBox>({});
 		for (auto& Detail : Details)
-			Body->AddChild(std::make_shared<MWrappedLabel>(std::move(Detail)), {}, {.Padding = {0, 0, 0, 4}});
+			Body->AddChild(MNew<MWrappedLabel>({.Text = std::move(Detail)}), {}, {.Padding = {0, 0, 0, 4}});
 		Scroll->AddChild(Body);
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
 		auto Accept = MNew<MButton>({.Caption = Reload ? "Reload" : "Delete", .OnClick = [Weak = std::weak_ptr(Dialog)] {

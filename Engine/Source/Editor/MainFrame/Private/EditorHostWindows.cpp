@@ -31,7 +31,7 @@ namespace Durin::MainFrame
 		auto Focus = Mona::FSlateApplication::Get().GetFocusedWindow();
 		if (!Window)
 		{
-			auto Panel = std::make_shared<MWindow>();
+			auto Panel = MNew<MWindow>({});
 			Panel->SetTitle(Title);
 			if (!MountEditorWindow(Panel, Body, Desired, Minimum))
 			{
@@ -88,7 +88,7 @@ namespace Durin::MainFrame
 		Primary = std::move(Startup);
 		Primary->SetTitle(Title);
 		Primary->ReshapeWindow({60, 60}, {static_cast<float>(Settings.GetWindowWidth()), static_cast<float>(Settings.GetWindowHeight())});
-		auto Content = std::make_shared<MLabel>("Loading editor...");
+		auto Content = MNew<MLabel>({.Text = "Loading editor..."});
 		if (!Primary->SetContent(Content) || !App.AttachNativeSurface(Primary)) return false;
 		App.SetSurfaceStyleSource(Primary, FEditorStyle::Get().GetSource());
 		if (Settings.IsWindowMaximized()) Primary->MaximizeWindow();

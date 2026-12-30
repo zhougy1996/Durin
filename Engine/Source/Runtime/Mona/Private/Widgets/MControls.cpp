@@ -22,7 +22,7 @@ namespace Durin
 		const std::shared_ptr<MWidget>& Background, const std::shared_ptr<MWidget>& ReturnFocus) -> void
 	{
 		if (!Content || !Background || !InitialFocus || !ReturnFocus) return;
-		auto Card = std::make_shared<MBorder>();
+		auto Card = MNew<MBorder>({});
 		if (!Card->SetContent(Content, {.Padding = {8, 8, 8, 8}}) || !ReplaceContent(Card)) return;
 		PendingFocus = InitialFocus;
 		ReturnTarget = FMonaFocusReturn(ReturnFocus);
@@ -136,20 +136,19 @@ namespace Durin
 		PaintControl(Out, Bounds, Clip, Frame, *this, IsPressed() && IsHovered());
 	}
 
-	auto MButton::Construct(FArguments Args) -> bool
+	auto MButton::Construct(FArguments Args) -> void
 	{
-		if (Args.Caption && Args.Content) return false;
 		if (Args.Caption)
 		{
-			auto Label = std::make_shared<MLabel>(std::move(*Args.Caption));
+			require(!Args.Content);
+			auto Label = MNew<MLabel>({.Text = std::move(*Args.Caption)});
 			CaptionLabel = Label;
 			Args.Content = std::move(Label);
 		}
-		if (!SetContent(Args.Content, Args.Layout)) return false;
+		require(SetContent(Args.Content, Args.Layout));
 		Click = std::move(Args.OnClick);
 		HoverChanged = std::move(Args.OnHoverChanged);
 		InitializeStyle(std::move(Args.Style));
-		return true;
 	}
 
 	auto MButton::ApplyStyle(const FMonaButtonStyle& Style) -> void
@@ -205,6 +204,9 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
+		struct FArguments { std::optional<bool> Alternate = false; };
+		explicit MStateImage(FArguments Args) : Alternate(Args.Alternate) {}
+
 		auto SetStyle(const FMonaIconStyle& Value, const FMonaBrush& Mixed = {}) -> void
 		{
 			if (Style == Value && Undetermined == Mixed) return;
@@ -237,34 +239,24 @@ namespace Durin
 
 		FMonaIconStyle Style;
 		FMonaBrush Undetermined;
-		std::optional<bool> Alternate = false;
+		std::optional<bool> Alternate;
 	};
 
-	auto MCheckBox::Create(TAttribute<std::string> Caption, TAttribute<std::optional<bool>> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
-		-> std::shared_ptr<MCheckBox>
+	auto MCheckBox::Construct(FArguments Args) -> void
 	{
-		auto Label = std::make_shared<MLabel>(std::move(Caption));
-		auto Check = Create(Label, std::move(Initial), std::move(Change), std::move(Style));
-		if (Check)
+		if (Args.Caption)
 		{
-			Check->CaptionLabel = Label;
-			Check->OnStyleChanged();
+			require(!Args.Content);
+			Args.Content = MAssignNew(CaptionLabel, {.Text = std::move(*Args.Caption)});
 		}
-		return Check;
-	}
-
-	auto MCheckBox::Create(std::shared_ptr<MWidget> Content, TAttribute<std::optional<bool>> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
-		-> std::shared_ptr<MCheckBox>
-	{
-		if (!Content) return {};
-		auto Check = std::shared_ptr<MCheckBox>(new MCheckBox(std::move(Change)));
-		Check->Row = std::make_shared<MHorizontalBox>();
-		Check->Indicator = std::make_shared<MStateImage>();
-		Check->SetChecked(std::move(Initial));
-		Check->Row->AddChild(Check->Indicator);
-		if (!Check->Row->AddChild(Content, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center})) return {};
-		Check->InitializeStyle(std::move(Style));
-		return Check;
+		require(Args.Content);
+		Change = std::move(Args.OnChanged);
+		Indicator = MNew<MStateImage>({});
+		Row = MNew<MHorizontalBox>({.Slots = {
+			{Indicator}, {Args.Content, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center}}
+		}});
+		SetChecked(std::move(Args.IsChecked));
+		InitializeStyle(std::move(Args.Style));
 	}
 
 	auto MCheckBox::ApplyStyle(const FMonaCheckBoxStyle& Style) -> void
@@ -285,9 +277,9 @@ namespace Durin
 		});
 	}
 
-	auto MFilterButton::Construct(const FArguments& Args) -> bool
+	auto MFilterButton::Construct(const FArguments& Args) -> void
 	{
-		if (Args._Labels.empty()) return false;
+		require(!Args._Labels.empty());
 		Artwork = Args._Icon;
 		FilterCount = Args._Labels.size();
 		for (const auto& Label : Args._Labels) Options.push_back({Label});
@@ -296,10 +288,10 @@ namespace Durin
 		Select = [Count = FilterCount, Choose = Args._OnSelect](size_t Index) {
 			if (Choose) Choose(Index == Count ? std::nullopt : std::optional(Index));
 		};
-		Row = std::make_shared<MHorizontalBox>();
-		Image = std::make_shared<MImage>();
-		ValueLabel = std::make_shared<MEllipsisLabel>("");
-		Arrow = std::make_shared<MStateImage>();
+		Row = MNew<MHorizontalBox>({});
+		Image = MNew<MImage>({});
+		ValueLabel = MNew<MEllipsisLabel>({.Text = ""});
+		Arrow = MNew<MStateImage>({});
 		Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
 		Row->AddChild(ValueLabel, FMonaBoxSize::Fill(), {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
 		Row->AddChild(Arrow);
@@ -318,7 +310,6 @@ namespace Durin
 			OnStyleChanged();
 		});
 		Compact.Assign(*this, Args._Compact, [UpdateLabel](bool) { UpdateLabel(); });
-		return true;
 	}
 
 	auto MFilterButton::ApplyStyle(const FMonaComboStyle& Value) -> void
@@ -331,21 +322,20 @@ namespace Durin
 		Image->SetBrush(std::move(Brush));
 	}
 
-	auto MComboBox::Construct(FArguments Args) -> bool
+	auto MComboBox::Construct(FArguments Args) -> void
 	{
 		for (auto& Text : Args._Options) Options.push_back({std::move(Text)});
 		Select = std::move(Args._OnSelect);
-		Row = std::make_shared<MHorizontalBox>();
-		Caption = std::make_shared<MLabel>(std::move(Args._Caption));
-		ValueLabel = std::make_shared<MEllipsisLabel>("");
-		Arrow = std::make_shared<MStateImage>();
+		Row = MNew<MHorizontalBox>({});
+		Caption = MNew<MLabel>({.Text = std::move(Args._Caption)});
+		ValueLabel = MNew<MEllipsisLabel>({.Text = ""});
+		Arrow = MNew<MStateImage>({});
 		Caption->SetCollapsed(Caption->GetText().empty());
 		Row->AddChild(Caption);
 		Row->AddChild(ValueLabel, FMonaBoxSize::Fill());
 		Row->AddChild(Arrow);
 		InitializeStyle(std::move(Args._Style));
 		SetSelection(std::move(Args._Selection), std::move(Args._FallbackText));
-		return true;
 	}
 
 	auto MComboBox::SetFitOptions(bool Enabled) -> void
@@ -432,24 +422,15 @@ namespace Durin
 		return UsesCommandLabel() ? Command->GetLabel(Checked) : Label.Get();
 	}
 
-	auto SMenuAnchor::CreateMenu(std::string Text, FOnGetEntries Generate, FCapture Capture)
-		-> std::shared_ptr<SMenuAnchor>
+	auto SMenuAnchor::Construct(FArguments Args) -> void
 	{
-		auto Anchor = CreateMenu(std::move(Text), FMenuEntries{}, std::move(Capture));
-		Anchor->OnGetEntries = std::move(Generate);
-		return Anchor;
-	}
-
-	auto SMenuAnchor::CreateMenu(std::string Text, FMenuEntries Entries, FCapture Capture)
-		-> std::shared_ptr<SMenuAnchor>
-	{
-		auto Anchor = std::shared_ptr<SMenuAnchor>(new SMenuAnchor);
-		Anchor->Options = std::move(Entries);
-		Anchor->bCommandMenu = true;
-		Anchor->Caption = std::make_shared<MLabel>(std::move(Text));
-		Anchor->Capture = std::move(Capture);
-		Anchor->SetStyleRole(&FMonaStyles::Menu);
-		return Anchor;
+		require(!Args.OnGetEntries || Args.Entries.empty());
+		Options = std::move(Args.Entries);
+		OnGetEntries = std::move(Args.OnGetEntries);
+		bCommandMenu = true;
+		Caption = MNew<MLabel>({.Text = std::move(Args.Caption)});
+		Capture = std::move(Args.Capture);
+		SetStyleRole(&FMonaStyles::Menu);
 	}
 
 	class SMenuPanel final : public MScrollBox
@@ -464,7 +445,15 @@ namespace Durin
 		size_t Highlight = 0;
 		FMonaComboStyle Style;
 
-		auto Initialize(const std::shared_ptr<SMenuAnchor>& Anchor, const FMenuEntries& Entries, bool Commands = true) -> void;
+		struct FArguments
+		{
+			std::shared_ptr<SMenuAnchor> Anchor;
+			std::span<const FMenuEntryBlock> Entries;
+			bool bCommandMenu = true;
+			std::shared_ptr<const FUICommandList> Commands;
+			std::weak_ptr<SMenuEntryBlock> ParentOption;
+		};
+		auto Construct(FArguments Args) -> void;
 		auto ApplyStyle(const FMonaComboStyle& Value) -> void;
 		auto Advance(int Direction) -> void;
 		auto Choose(size_t Index, bool Hover = false) -> void;
@@ -517,26 +506,33 @@ namespace Durin
 			return false;
 		}
 
-		auto Initialize(const std::shared_ptr<SMenuPanel>& Anchor, size_t InIndex, const FMenuEntryBlock& InEntry, bool Commands) -> void
+		struct FArguments
 		{
-			Owner = Anchor;
-			Index = InIndex;
-			Entry = InEntry;
+			std::shared_ptr<SMenuPanel> Owner;
+			size_t Index;
+			FMenuEntryBlock Entry;
+			bool bCommandMenu;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			Owner = Args.Owner;
+			Index = Args.Index;
+			Entry = std::move(Args.Entry);
 			if (Entry.Type != EMultiBlockType::MenuEntry)
 			{
 				SetEnabled(false);
 				if (Entry.Type == EMultiBlockType::Heading)
-					AddChild(std::make_shared<MEllipsisLabel>(Entry.Label, &FMonaStyles::Caption), FMonaBoxSize::Fill(), {.Padding = {.Left = 8}});
+					AddChild(MNew<MEllipsisLabel>({.Text = Entry.Label, .Role = &FMonaStyles::Caption}), FMonaBoxSize::Fill(), {.Padding = {.Left = 8}});
 				return;
 			}
 			Branch = Entry.SubMenu.Get();
 			SetToolTipText(Entry.ToolTip.Get());
-			Label = std::make_shared<MEllipsisLabel>("", Anchor->Style.Option.Label);
+			Label = MNew<MEllipsisLabel>({.Text = "", .Style = Args.Owner->Style.Option.Label});
 			AddChild(Label, {.Rule = EMonaSizeRule::StretchContent});
-			if (Commands)
+			if (Args.bCommandMenu)
 			{
-				Hint = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Shortcut);
-				BranchIcon = std::make_shared<MStateImage>();
+				Hint = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Shortcut});
+				BranchIcon = MNew<MStateImage>({});
 				AddChild(BranchIcon, {}, {.Padding = {.Left = 12, .Right = 6}, .Vertical = EMonaAlign::Center});
 				AddChild(Hint, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center});
 				BranchIcon->SetCollapsed(!HasBranch());
@@ -717,21 +713,26 @@ namespace Durin
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
-	auto SMenuPanel::Initialize(const std::shared_ptr<SMenuAnchor>& Anchor, const FMenuEntries& Entries, bool Commands) -> void
+	auto SMenuPanel::Construct(FArguments Args) -> void
 	{
+		require(!Args.Entries.empty());
+		const auto& Anchor = Args.Anchor;
 		Host = Anchor;
+		ParentOption = std::move(Args.ParentOption);
+		Commands = std::move(Args.Commands);
+		if (Anchor && ParentOption.expired())
+		{
+			Selected = Anchor->Selected.Get();
+			Select = Anchor->Select;
+		}
 		if (Anchor && ParentOption.expired() && Anchor->Current)
 			TargetCurrent.Assign(*this, TAttribute<bool>::CreateLambda(Anchor->Current), [this](bool Valid) {
 				if (auto Menu = Host.lock(); !Valid && Menu) Menu->DismissPopup();
 			});
 		Style = Anchor ? Anchor->Style : FMonaStyleSet::Resolve(GetStyleSet()).Menu;
 		auto Self = std::static_pointer_cast<SMenuPanel>(shared_from_this());
-		for (size_t I = 0; I < Entries.size(); ++I)
-		{
-			auto Item = std::make_shared<SMenuEntryBlock>();
-			Item->Initialize(Self, I, Entries[I], Commands);
-			AddChild(Item);
-		}
+		for (size_t I = 0; I < Args.Entries.size(); ++I)
+			require(AddChild(MNew<SMenuEntryBlock>({Self, I, Args.Entries[I], Args.bCommandMenu})));
 		RefreshSections();
 		Highlight = Selected.value_or(0);
 		if (!Option(Highlight)->Available()) Advance(1);
@@ -769,10 +770,7 @@ namespace Durin
 			auto Model = Row->Branch;
 			if (Row->Entry.BuildSubMenu) Model = std::make_shared<const FMenuEntries>(Row->Entry.BuildSubMenu());
 			if (!Model || Model->empty() || !Row->IsCurrent()) return;
-			auto Child = std::make_shared<SMenuPanel>();
-			Child->ParentOption = Row;
-			Child->Initialize(Anchor, *Model);
-			Row->ShowPopup(Child);
+			Row->ShowPopup(MNew<SMenuPanel>({.Anchor = Anchor, .Entries = *Model, .ParentOption = Row}));
 		}
 		else if (!Hover)
 		{
@@ -841,12 +839,17 @@ namespace Durin
 	class SSearchableMenu final : public MVerticalBox
 	{
 	public:
-		auto Initialize(std::string Title, std::function<std::shared_ptr<MWidget>(std::string_view)> Build) -> void
+		struct FArguments
 		{
-			auto Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-			auto Results = std::make_shared<MSizeBox>();
+			std::string Title;
+			std::function<std::shared_ptr<MWidget>(std::string_view)> Build;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			auto Search = MNew<MEditableText>({.Text = "", .OnCommit = MEditableText::FCommit{}});
+			auto Results = MNew<MSizeBox>({});
 			auto Update = [Weak = std::weak_ptr(std::static_pointer_cast<SSearchableMenu>(shared_from_this())),
-				Results, Build = std::move(Build)](std::string_view Query) {
+				Results, Build = std::move(Args.Build)](std::string_view Query) {
 				if (auto Self = Weak.lock())
 				{
 					auto Content = Build(Query);
@@ -856,9 +859,9 @@ namespace Durin
 			};
 			Update({});
 			Search->SetOnTextChanged(std::move(Update));
-			AddChild(std::make_shared<MLabel>(std::move(Title), &FMonaStyles::Heading));
-			AddChild(Search);
-			AddChild(Results, FMonaBoxSize::Fill());
+			require(AddChild(MNew<MLabel>({.Text = std::move(Args.Title), .Role = &FMonaStyles::Heading})));
+			require(AddChild(Search));
+			require(AddChild(Results, FMonaBoxSize::Fill()));
 		}
 
 	private:
@@ -885,8 +888,7 @@ namespace Durin
 	{
 		if (!SearchTitle.empty())
 		{
-			auto Search = std::make_shared<SSearchableMenu>();
-			Search->Initialize(SearchTitle, [Source = *this](std::string_view Query) -> std::shared_ptr<MWidget> {
+			return MNew<SSearchableMenu>({.Title = SearchTitle, .Build = [Source = *this](std::string_view Query) -> std::shared_ptr<MWidget> {
 				FMenuBuilder Filtered(Source.bClose, Source.List, {}, Source.bSelfOnly);
 				if (Source.OnSearch) Source.OnSearch(Filtered, Query);
 				bool MatchSection = false;
@@ -898,36 +900,29 @@ namespace Durin
 						|| StringUtils::ContainsInsensitive(Entry.GetLabel(false), Query)) Filtered.AddMenuEntry(Entry);
 				}
 				if (auto Panel = Filtered.MakeWidget()) return Panel;
-				return std::make_shared<MLabel>(Source.EmptyMessage, &FMonaStyles::Caption);
-			});
-			return Search;
+				return MNew<MLabel>({.Text = Source.EmptyMessage, .Role = &FMonaStyles::Caption});
+			}});
 		}
 		if (std::ranges::none_of(Entries, [](const auto& Entry) {
 			return Entry.Type == EMultiBlockType::MenuEntry && Entry.GetState().bVisible;
 		})) return {};
-		auto Panel = std::make_shared<SMenuPanel>();
-		Panel->Commands = List;
-		Panel->Initialize({}, Entries);
-		return Panel;
+		return MNew<SMenuPanel>({.Entries = Entries, .Commands = List});
 	}
 
-	auto SComboButton::Create(std::string Text, FOnGetContent Content, FOnIsOpenChanged Changed) -> std::shared_ptr<SComboButton>
+	auto SComboButton::Construct(FArguments Args) -> void
 	{
-		return Create(std::make_shared<MLabel>(std::move(Text)), std::move(Content), std::move(Changed));
-	}
-
-	auto SComboButton::Create(const std::shared_ptr<MWidget>& ButtonContent, FOnGetContent Content, FOnIsOpenChanged Changed)
-		-> std::shared_ptr<SComboButton>
-	{
-		auto Button = std::make_shared<SComboButton>();
-		Button->Row = std::make_shared<MHorizontalBox>();
-		Button->Arrow = std::make_shared<MStateImage>();
-		Button->Row->AddChild(ButtonContent, {}, {.Vertical = EMonaAlign::Center});
-		Button->Row->AddChild(Button->Arrow);
-		Button->SetOnGetMenuContent(std::move(Content));
-		Button->SetOnMenuOpenChanged(std::move(Changed));
-		Button->InitializeStyle({});
-		return Button;
+		if (Args.Caption)
+		{
+			require(!Args.Content);
+			Args.Content = MNew<MLabel>({.Text = std::move(*Args.Caption)});
+		}
+		Arrow = MNew<MStateImage>({});
+		Row = MNew<MHorizontalBox>({.Slots = {
+			{Args.Content, {}, {.Vertical = EMonaAlign::Center}}, {Arrow}
+		}});
+		SetOnGetMenuContent(std::move(Args.OnGetMenuContent));
+		SetOnMenuOpenChanged(std::move(Args.OnMenuOpenChanged));
+		InitializeStyle({});
 	}
 
 	auto SMenuAnchor::SetIsOpen(bool Open, bool FocusMenu, int32 User) -> void
@@ -978,17 +973,10 @@ namespace Durin
 			return;
 		}
 		if (!HasMenuContent()) return;
-		auto List = std::make_shared<SMenuPanel>();
-		List->Selected = Selected.Get();
-		List->Select = Select;
-		auto Self = std::static_pointer_cast<SMenuAnchor>(shared_from_this());
-		if (OnGetEntries)
-		{
-			auto Entries = OnGetEntries();
-			if (Entries.empty() || (Current && !Current())) return;
-			List->Initialize(Self, Entries);
-		}
-		else List->Initialize(Self, Options, bCommandMenu);
+		auto Entries = OnGetEntries ? OnGetEntries() : FMenuEntries{};
+		if (OnGetEntries && (Entries.empty() || (Current && !Current()))) return;
+		auto List = MNew<SMenuPanel>({.Anchor = std::static_pointer_cast<SMenuAnchor>(shared_from_this()),
+			.Entries = OnGetEntries ? Entries : Options, .bCommandMenu = OnGetEntries || bCommandMenu});
 		ShowPopup(List, {}, User);
 	}
 
@@ -1065,8 +1053,8 @@ namespace Durin
 	class MNumericDrag::MNumberEditor final : public MTextEntry
 	{
 	public:
-		MNumberEditor(const std::shared_ptr<MNumericDrag>& Field)
-			: MTextEntry({}, {}), Owner(Field) {}
+		struct FArguments { std::weak_ptr<MNumericDrag> Owner; };
+		explicit MNumberEditor(FArguments Args) : MTextEntry({}, {}), Owner(std::move(Args.Owner)) {}
 
 		auto Start(std::string Text) -> void
 		{
@@ -1100,34 +1088,29 @@ namespace Durin
 		std::weak_ptr<MNumericDrag> Owner;
 	};
 
-	auto MNumericDrag::Create(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style)
-		-> std::shared_ptr<MNumericDrag>
+	auto MNumericDrag::Integer(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit,
+		std::optional<FMonaNumericStyle> Style) -> FArguments
 	{
-		return Create(std::move(Initial).Transform([](int32 N) { return FNumericValue(N); }),
+		return {std::move(Initial).Transform([](int32 N) { return FNumericValue(N); }),
 			FMonaNumber{.Minimum = Min, .Maximum = Max, .bInteger = true},
 			[Handler = std::move(OnEdit)](EMonaEdit Phase, FNumericValue Next) {
 				if (Handler) Handler(Phase, Next.AsInteger<int32>().value());
 				return Next;
-			}, std::move(Style));
+			}, std::move(Style)};
 	}
 
-	auto MNumericDrag::Create(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style)
-		-> std::shared_ptr<MNumericDrag>
+	auto MNumericDrag::Construct(FArguments Args) -> void
 	{
-		auto Field = std::shared_ptr<MNumericDrag>(new MNumericDrag);
-		Field->Caption = std::make_shared<MLabel>("");
-		Field->DisplayValue = std::make_shared<MEllipsisLabel>("");
-		Field->Units = std::make_shared<MLabel>("");
-		Field->Editor = std::make_shared<MNumberEditor>(Field);
-		Field->Editor->SetCollapsed(true);
-		Field->Row = std::make_shared<MHorizontalBox>();
-		Field->Row->AddChild(Field->Caption);
-		Field->Row->AddChild(Field->DisplayValue, FMonaBoxSize::Fill());
-		Field->Row->AddChild(Field->Editor, FMonaBoxSize::Fill());
-		Field->Row->AddChild(Field->Units);
-		Field->InitializeStyle(std::move(Style));
-		Field->RebindNumber(std::move(Initial), std::move(Format), std::move(OnEdit));
-		return Field;
+		Caption = MNew<MLabel>({});
+		DisplayValue = MNew<MEllipsisLabel>({});
+		Units = MNew<MLabel>({});
+		Editor = MNew<MNumberEditor>({.Owner = std::static_pointer_cast<MNumericDrag>(shared_from_this())});
+		Editor->SetCollapsed(true);
+		Row = MNew<MHorizontalBox>({.Slots = {
+			{Caption}, {DisplayValue, FMonaBoxSize::Fill()}, {Editor, FMonaBoxSize::Fill()}, {Units}
+		}});
+		InitializeStyle(std::move(Args.Style));
+		require(RebindNumber(std::move(Args.Value), std::move(Args.Format), std::move(Args.OnEdit)));
 	}
 
 	auto MNumericDrag::ApplyStyle(const FMonaNumericStyle& Value) -> void

@@ -10,7 +10,7 @@ namespace Durin::LevelEditor
 	struct FViewportContextMenu
 	{
 		std::weak_ptr<IMenu> Menu;
-		std::shared_ptr<MModalLayer> Layer = std::make_shared<MModalLayer>();
+		std::shared_ptr<MModalLayer> Layer = MNew<MModalLayer>({});
 		std::shared_ptr<const FOutlinerActorTargets> Targets;
 
 		auto Refresh(const FLevelEditorContext& Context, bool Visible) -> void

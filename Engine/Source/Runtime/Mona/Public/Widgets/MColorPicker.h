@@ -8,7 +8,8 @@ namespace Durin
 	class MColorBlock final : public MLeafWidget
 	{
 	public:
-		explicit MColorBlock(bool InShowAlpha = true) : ShowAlpha(InShowAlpha) {}
+		struct FArguments { bool ShowAlpha = true; };
+		explicit MColorBlock(FArguments Args) : ShowAlpha(Args.ShowAlpha) {}
 		MONA_API auto SetColor(FLinearColor Value) -> void;
 
 	private:
@@ -23,7 +24,13 @@ namespace Durin
 	{
 	public:
 		using FEdit = std::function<bool(EMonaEdit, FLinearColor)>;
-		MONA_API static auto Create(FLinearColor Initial, bool ShowAlpha, FEdit Edit) -> std::shared_ptr<MColorPicker>;
+		struct FArguments
+		{
+			FLinearColor Color;
+			bool ShowAlpha = true;
+			FEdit OnEdit;
+		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		MONA_API auto SetColor(FLinearColor Value) -> void;
 		MONA_API static auto FormatHex(FLinearColor Value, bool ShowAlpha) -> std::string;
 		MONA_API static auto ParseHex(std::string_view Text, float Alpha, bool ShowAlpha) -> std::optional<FLinearColor>;

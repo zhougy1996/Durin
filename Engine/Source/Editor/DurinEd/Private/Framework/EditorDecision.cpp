@@ -21,8 +21,8 @@ namespace Durin
 		Prompt->Title = std::move(Title);
 		auto Form = MWorkspaceDialogForm::Create(Prompt, 540, 260, Secondary.empty()
 			? MWorkspaceDialogForm::EKind::Info : MWorkspaceDialogForm::EKind::Warning);
-		auto Scroll = std::make_shared<MScrollBox>();
-		Scroll->AddChild(std::make_shared<MWrappedLabel>(std::move(Message)));
+		auto Scroll = MNew<MScrollBox>({});
+		Scroll->AddChild(MNew<MWrappedLabel>({.Text = std::move(Message)}));
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 10}});
 		auto Action = [Weak = std::weak_ptr(Prompt)](std::string Label, EEditorDecision Choice) -> std::shared_ptr<MButton> {
 			if (Label.empty()) return {};
@@ -33,7 +33,7 @@ namespace Durin
 		Form->AddActions(Action(std::move(Primary), EEditorDecision::Primary),
 			Action(std::move(Secondary), EEditorDecision::Secondary));
 
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetTitle(Prompt->Title);
 		if (!MountEditorWindow(Window, Prompt->Content, {540, 260}, {500, 180})) return EEditorDecision::Cancel;
 		auto Result = EEditorDecision::Cancel;

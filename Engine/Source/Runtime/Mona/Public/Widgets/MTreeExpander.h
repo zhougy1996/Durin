@@ -10,8 +10,16 @@ namespace Durin
 	class MTreeExpander final : public TMonaStyled<MLeafWidget, &FMonaStyles::TreeExpander>
 	{
 	public:
-		explicit MTreeExpander(float InIndent = 16.f, bool InGuides = false)
-			: Indent(std::isfinite(InIndent) ? std::max(0.f, InIndent) : 16.f), Guides(InGuides) { InitializeStyle({}); }
+		struct FArguments
+		{
+			float Indent = 16;
+			bool Guides = false;
+		};
+		explicit MTreeExpander(FArguments Args)
+			: Indent(std::isfinite(Args.Indent) ? std::max(0.f, Args.Indent) : 16.f), Guides(Args.Guides)
+		{
+			InitializeStyle({});
+		}
 
 	private:
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }

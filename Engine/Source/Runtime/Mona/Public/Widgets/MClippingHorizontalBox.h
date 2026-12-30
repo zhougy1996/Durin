@@ -11,7 +11,7 @@ namespace Durin
 	public:
 		auto AddCommand(const std::shared_ptr<MWidget>& Child, FMonaSlot Layout = {}) -> bool
 		{
-			auto Slot = std::make_shared<MSizeBox>();
+			auto Slot = MNew<MSizeBox>({});
 			if (Overflow || !Slot->SetContent(Child, Layout) || !AddChild(Slot)) return false;
 			Commands.push_back(Child);
 			return true;

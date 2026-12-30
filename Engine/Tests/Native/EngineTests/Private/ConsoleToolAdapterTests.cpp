@@ -302,9 +302,9 @@ namespace Durin::MainFrame
 		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 		TGuardValue<std::shared_ptr<FGenericApplication>> Restore(GApp, nullptr);
 		Testing::FModalTestHost::FSession Application;
-		auto Primary = std::make_shared<MWindow>();
+		auto Primary = MNew<MWindow>({});
 		Primary->SetNativeWindow(std::make_shared<Testing::FModalTestHost::FWindow>());
-		auto Area = MDrawerArea::Create(std::make_shared<MOverlay>(), std::make_shared<MLeafWidget>());
+		auto Area = MDrawerArea::Create(MNew<MOverlay>({}), std::make_shared<MLeafWidget>());
 		ASSERT_TRUE(Primary->SetContent(Area));
 		FMonaWidgetRoot Workspace;
 		ASSERT_TRUE(Workspace.SetSurface({1024, 800}, 1) && Workspace.SetContent(Primary));
@@ -325,7 +325,7 @@ namespace Durin::MainFrame
 			History->AddLogs(std::move(Batch));
 		};
 		Append(FConsoleHistory::MaxRecords);
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetNativeWindow(std::make_shared<Testing::FModalTestHost::FWindow>());
 		ASSERT_TRUE(Window->SetContent(Body));
 		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(Window));

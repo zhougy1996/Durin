@@ -2,13 +2,7 @@
 
 namespace Durin
 {
-	MTileView::MTileView(FVector2f Size) : MListView(Size.y), ItemWidth(Size.x) {}
-
-	MTileView::MTileView(FVector2f Size, FSource Items, FGenerateItem Generate, FMonaMargin Padding)
-		: MListView(Size.y, std::move(Items), std::move(Generate)), ItemWidth(Size.x)
-	{
-		ItemSlot.Padding = Padding;
-	}
+	MTileView::MTileView() = default;
 
 	auto MTileView::ResolveOffset(bool Reset) -> float
 	{

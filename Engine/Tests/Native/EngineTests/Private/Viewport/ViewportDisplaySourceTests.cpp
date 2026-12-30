@@ -58,8 +58,8 @@ TEST(FMonaControls, TransformedClipAndMixedDpiPickingShareTheSameCorners)
 	};
 	FMonaWidgetRoot Root;
 	auto Layer = std::make_shared<MLayer>();
-	auto Back = std::make_shared<MBox>(FVector2f{40, 40}, 1);
-	auto Front = std::make_shared<MClipped>(FVector2f{40, 40}, 2);
+	auto Back = MNew<MBox>({.Size = FVector2f{40, 40}, .Color = 1});
+	auto Front = MNew<MClipped>({.Size = {40, 40}, .Color = 2});
 	ASSERT_TRUE(Layer->AddChild(Back));
 	ASSERT_TRUE(Layer->AddChild(Front));
 	ASSERT_TRUE(Root.SetContent(Layer));
@@ -89,12 +89,12 @@ TEST(FMonaControls, ScrollRepairsRowsAndRetiresRemovedChildrenAtFractionalDpi)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Host = std::make_shared<MSizeBox>();
-	auto Scroll = std::make_shared<MScrollBox>();
+	auto Host = MNew<MSizeBox>({});
+	auto Scroll = MNew<MScrollBox>({});
 	std::vector<std::shared_ptr<MBox>> Rows;
 	for (uint32 I = 0; I < 8; ++I)
 	{
-		Rows.push_back(std::make_shared<MBox>(FVector2f{80, 20}, I + 1));
+		Rows.push_back(MNew<MBox>({.Size = FVector2f{80, 20}, .Color = static_cast<uint32>(I + 1)}));
 		ASSERT_TRUE(Scroll->AddChild(Rows.back()));
 	}
 	Host->SetContent(Scroll);
@@ -190,7 +190,7 @@ TEST(FMonaControls, FractionalDpiAnchorsMenusAndCaretToTransformedControls)
 	ASSERT_TRUE(Root.GetPopupLayer().Elements);
 	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, FVector2f(40, 30));
 
-	auto Edit = std::make_shared<MEditableText>("abc", MEditableText::FCommit{});
+	auto Edit = MNew<MEditableText>({.Text = "abc", .OnCommit = MEditableText::FCommit{}});
 	FMonaStyles Styles;
 	Styles.Editable.Caret.Tint = 0xff334455;
 	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
@@ -210,7 +210,7 @@ TEST(FMonaControls, WrappedDiagnosticsKeepOriginalTextAndReflowAtClusterBoundari
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	const std::string Full = "Import error\n目录目录目录目录目录目录目录目录目录目录.dasset";
-	auto Label = std::make_shared<MWrappedLabel>(Full);
+	auto Label = MNew<MWrappedLabel>({.Text = Full});
 	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
 	ASSERT_TRUE(Root.SetContent(Label));
 	Root.Update();
@@ -247,7 +247,7 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 	auto Measure = []() -> std::shared_ptr<const FMonaTextMask> {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({500, 100}, 1);
-		Root.SetContent(std::make_shared<MLabel>("Display 显示", FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}}));
+		Root.SetContent(MNew<MLabel>({.Text = "Display 显示", .Style = FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}}}));
 		auto List = Root.Update();
 		return List && List->size() == 1 ? List->front().GetText()->Mask : nullptr;
 	};
@@ -285,7 +285,7 @@ TEST(FMonaApplicationLifetimeTests, FeatureMayReleaseWindowAfterApplicationShutd
 	using namespace Durin;
 	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	Mona::FSlateApplication::Create();
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	Mona::FSlateApplication::Shutdown();
 	Window->RequestDestroyWindow();
 	EXPECT_FALSE(Mona::FSlateApplication::IsInitialized());
@@ -298,7 +298,7 @@ TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTarge
 	auto Render = [] {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({1024, 256}, 1);
-		auto Label = std::make_shared<MLabel>("X     8.888", FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}});
+		auto Label = MNew<MLabel>({.Text = "X     8.888", .Style = FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}}});
 		Root.SetContent(Label);
 		std::vector<std::shared_ptr<const FMonaTextMask>> Masks;
 		for (const auto& Text : {std::string("X     8.888"), std::string("X     1.111"),
@@ -346,12 +346,12 @@ TEST(FMonaControls, RecycledRowsRefreshGlyphsAndValues)
 	double Value = 0;
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 38}, 1);
-	auto List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget> Widget) {
+	auto List = MNew<MListView>({.ItemHeight = 38, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget> Widget) {
 		auto Row = std::static_pointer_cast<MNumericDrag>(Widget);
-		if (!Row) return MNumericDrag::Create(Value, MakeFormat(Index), MNumericDrag::FNumericEdit{});
+		if (!Row) return MNew<MNumericDrag>({.Value = Value, .Format = MakeFormat(Index), .OnEdit = MNumericDrag::FNumericEdit{}});
 		EXPECT_TRUE(Row->RebindNumber(Value, MakeFormat(Index), {}));
 		return Row;
-	});
+	}});
 	List->RefreshItems(10000);
 	Root.SetContent(List);
 	auto Show = [&](int32 Index) {
@@ -394,13 +394,13 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 			if (Index == 512) return "العربية X=";
 			return "位置 " + StringUtils::WideToUtf8(std::wstring(1, wchar_t(0x4e00 + Index))) + " X=";
 		};
-		auto List = std::make_shared<MListView>(Size.y, [&](int Index, std::shared_ptr<MWidget> Old) {
+		auto List = MNew<MListView>({.ItemHeight = Size.y, .OnGenerateRow = [&](int Index, std::shared_ptr<MWidget> Old) {
 			auto Row = std::static_pointer_cast<MNumericDrag>(Old);
 			FMonaNumber Format{.Precision = 3, .Caption = Caption(Index), .Units = " m"};
-			if (!Row) return MNumericDrag::Create(Index * 0.125, Format, MNumericDrag::FNumericEdit{}, FMonaNumericStyle{.Field = {.Label = Style}});
+			if (!Row) return MNew<MNumericDrag>({.Value = Index * 0.125, .Format = Format, .OnEdit = MNumericDrag::FNumericEdit{}, .Style = FMonaNumericStyle{.Field = {.Label = Style}}});
 			EXPECT_TRUE(Row->RebindNumber(Index * 0.125, Format, {}));
 			return Row;
-		});
+		}});
 		List->RefreshItems(1024);
 		Root.SetSurface(Size, 1);
 		Root.SetContent(List);
@@ -412,7 +412,7 @@ TEST(FMonaControls, ScrollingReleasesSupersededPagesAndPreservesInFlightGlyphs)
 		const auto Saved = First->at(1).GetText()->Mask->Pixels;
 		First.reset();
 
-		auto Label = std::make_shared<MLabel>("", FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}, .Padding = 2});
+		auto Label = MNew<MLabel>({.Text = "", .Style = FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}, .Padding = 2}});
 		Plain.SetContent(Label);
 		for (int Step = 1; Step <= 1024; ++Step)
 		{
@@ -521,7 +521,7 @@ TEST(FMonaControls, ToolTipContentIsLazyAndRecycledRowsCannotKeepItOpen)
 	FMonaToolTipPresenter Tips;
 	FMonaWidgetRoot Root;
 	Root.SetSurface({110, 80}, 1);
-	auto Label = std::make_shared<MEllipsisLabel>("Long filename for the current browser item");
+	auto Label = MNew<MEllipsisLabel>({.Text = "Long filename for the current browser item"});
 	ASSERT_TRUE(Root.SetContent(Label));
 	Root.Update();
 	ASSERT_TRUE(Label->GetToolTip());
@@ -530,7 +530,7 @@ TEST(FMonaControls, ToolTipContentIsLazyAndRecycledRowsCannotKeepItOpen)
 	std::weak_ptr<MWidget> Live;
 	Label->SetToolTip(std::make_shared<FMonaToolTip>(FMonaToolTip{.MakeContent = [&] {
 		++Created;
-		auto Content = std::make_shared<MBox>(FVector2f{80, 28}, 0xff223344);
+		auto Content = MNew<MBox>({.Size = FVector2f{80, 28}, .Color = 0xff223344});
 		Live = Content;
 		return Content;
 	}}));
@@ -546,7 +546,7 @@ TEST(FMonaControls, ToolTipContentIsLazyAndRecycledRowsCannotKeepItOpen)
 	EXPECT_EQ(Tips.Update(Root, .3), Visible);
 	FMonaWidgetRoot Other;
 	Other.SetSurface({150, 100}, 1);
-	auto OtherLabel = std::make_shared<MLabel>("Other window");
+	auto OtherLabel = MNew<MLabel>({.Text = "Other window"});
 	OtherLabel->SetToolTipText("Other tip");
 	ASSERT_TRUE(Other.SetContent(OtherLabel));
 	Other.Dispatch({EMonaInput::Move, {15, 15}});
@@ -584,7 +584,7 @@ TEST(FMonaControls, EllipsisUsesAllocatedWidthAndReplacesEqualWidthText)
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({48, 32}, Scale));
 		const FMonaLabelStyle Style{.Text = {.FontSize = 14}, .Padding = 0};
-		auto Label = std::make_shared<MEllipsisLabel>("位置位置位置位置", Style);
+		auto Label = MNew<MEllipsisLabel>({.Text = "位置位置位置位置", .Style = Style});
 		ASSERT_TRUE(Root.SetContent(Label));
 		const auto First = Root.Update();
 		ASSERT_EQ(First->size(), 1u);
@@ -599,10 +599,10 @@ TEST(FMonaControls, EllipsisUsesAllocatedWidthAndReplacesEqualWidthText)
 		EXPECT_EQ(Label->GetText(), "置位置位置位置位");
 		FMonaWidgetRoot Reference;
 		ASSERT_TRUE(Reference.SetSurface({256, 32}, Scale));
-		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置位…", Style)));
+		ASSERT_TRUE(Reference.SetContent(MNew<MLabel>({.Text = "置位…", .Style = Style})));
 		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Next)->Pixels);
 		Label->SetMiddleEllipsis(true);
-		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置…位", Style)));
+		ASSERT_TRUE(Reference.SetContent(MNew<MLabel>({.Text = "置…位", .Style = Style})));
 		// At 48 units a narrower ellipsis can leave room for two trailing clusters.
 		const auto Middle = Reference.Update();
 		ASSERT_TRUE(Root.SetSurface({Middle->front().GetText()->Size.x, 32}, Scale));
@@ -624,7 +624,7 @@ TEST(FMonaControls, ExplicitLineMetricsAndUnicodeEditsFollowDisplayScale)
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({42, 24}, Scale));
 		FMonaLabelStyle Style{.Text = {.FontSize = 14, .Weight = 600, .LineHeight = 20, .Baseline = 15}, .Padding = 0};
-		auto Label = std::make_shared<MLabel>("位置 X=88.25", Style);
+		auto Label = MNew<MLabel>({.Text = "位置 X=88.25", .Style = Style});
 		ASSERT_TRUE(Root.SetContent(Label));
 		const auto Original = Root.Update();
 		ASSERT_EQ(Original->size(), 1u);
@@ -643,7 +643,7 @@ TEST(FMonaControls, ExplicitLineMetricsAndUnicodeEditsFollowDisplayScale)
 		Label->SetStyle(Style);
 		EXPECT_EQ(Root.Update()->front().GetText()->Size.y, 22);
 
-		auto Edit = std::make_shared<MEditableText>("中A文", MEditableText::FCommit{}, FMonaEditableStyle{.Label = Style});
+		auto Edit = MNew<MEditableText>({.Text = "中A文", .OnCommit = MEditableText::FCommit{}, .Style = FMonaEditableStyle{.Label = Style}});
 		ASSERT_TRUE(Root.SetContent(Edit));
 		ASSERT_TRUE(Root.SetFocus(Edit));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Home}));
@@ -673,13 +673,13 @@ TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
 		A.SetSurface(Size, Scale);
 		B.SetSurface(Size, Scale);
 		Reference.SetSurface(Size, Scale);
-		A.SetContent(std::make_shared<MLabel>("位置 8.125 m"));
+		A.SetContent(MNew<MLabel>({.Text = "位置 8.125 m"}));
 		const auto Saved = LineMask(*A.Update());
 		std::weak_ptr<const FMonaTextMask> First = A.GetSnapshot()->front().GetText()->Mask;
 
 		// Vary the physical size so even a Latin-only installation fills the page.
 		const std::string Text = "MW0123456789.625";
-		auto Label = std::make_shared<MLabel>(Text);
+		auto Label = MNew<MLabel>({.Text = Text});
 		B.SetContent(Label);
 		for (int SizeIndex = 0; SizeIndex < 192; ++SizeIndex)
 		{
@@ -688,7 +688,7 @@ TEST(FMonaControls, FullAtlasRetriesTheEntireLayoutOnOneNewPage)
 			auto Paint = B.Update();
 			if (Paint->front().GetText()->Mask == First.lock()) continue;
 			Style.Text.bUseGlyphAtlas = false;
-			Reference.SetContent(std::make_shared<MLabel>(Text, Style));
+			Reference.SetContent(MNew<MLabel>({.Text = Text, .Style = Style}));
 			CheckAtlasCoverage(*Paint, *Reference.Update()->front().GetText()->Mask);
 			break;
 		}
@@ -714,9 +714,9 @@ TEST(FMonaControls, LargeGlyphRolloverPreservesRegularPageAcrossDisplays)
 		const FVector2f Size{800, 100};
 		FMonaWidgetRoot Body, Title;
 		Body.SetSurface(Size, 2.f);
-		Body.SetContent(std::make_shared<MLabel>("位置 8.125 m"));
+		Body.SetContent(MNew<MLabel>({.Text = "位置 8.125 m"}));
 		Regular = Body.Update()->front().GetText()->Mask;
-		auto Label = std::make_shared<MLabel>("MW0123456789", FMonaLabelStyle{.Text = {.FontSize = 48}});
+		auto Label = MNew<MLabel>({.Text = "MW0123456789", .Style = FMonaLabelStyle{.Text = {.FontSize = 48}}});
 		Title.SetContent(Label);
 		Title.SetSurface(Size, 1.5f);
 		EXPECT_EQ(Title.Update()->front().GetText()->Mask, Regular.lock());
@@ -755,10 +755,10 @@ TEST(FMonaControls, MixedDpiWindowsReleasePagesIndependently)
 	Mona::FSlateApplication::Create();
 	const FVector2f Size{400, 120};
 	auto Open = [&](FMonaWidgetRoot& Root, float FontSize, float Scale) {
-		auto Window = std::make_shared<MWindow>();
-		auto Form = std::make_shared<MScrollBox>();
+		auto Window = MNew<MWindow>({});
+		auto Form = MNew<MScrollBox>({});
 		for (float Font : {FontSize, FontSize * 1.25f})
-			Form->AddChild(std::make_shared<MLabel>("位置 X=12.375 m", FMonaLabelStyle{.Text = {.FontSize = Font}}));
+			Form->AddChild(MNew<MLabel>({.Text = "位置 X=12.375 m", .Style = FMonaLabelStyle{.Text = {.FontSize = Font}}}));
 		Window->SetContent(Form);
 		Root.SetContent(Window);
 		Root.SetSurface(Size, Scale);
@@ -807,9 +807,9 @@ TEST(FMonaControls, AtlasHonorsFontAndApplicationLifetime)
 	auto Measure = [](FMonaLabelStyle Style) {
 		FMonaWidgetRoot Root;
 		Root.SetSurface({380, 80}, 1);
-		Root.SetContent(MNumericDrag::Create(1.25,
-			FMonaNumber{.Precision = 3, .Caption = "Exposure", .Units = "EV"},
-			MNumericDrag::FNumericEdit{}, FMonaNumericStyle{.Field = {.Label = Style}}));
+		Root.SetContent(MNew<MNumericDrag>({.Value = 1.25,
+			.Format = FMonaNumber{.Precision = 3, .Caption = "Exposure", .Units = "EV"},
+			.OnEdit = MNumericDrag::FNumericEdit{}, .Style = FMonaNumericStyle{.Field = {.Label = Style}}}));
 		return Root.Update()->back().GetText()->Mask;
 	};
 	Mona::FSlateApplication::Create();
@@ -843,10 +843,10 @@ TEST(FMonaControls, AtlasGlyphsMatchDirectWriteAcrossScales)
 		SCOPED_TRACE(Text);
 		FMonaWidgetRoot Root, Plain;
 		FMonaLabelStyle Style{.Text = {.FontSize = Size}, .Padding = 0};
-		auto Label = std::make_shared<MLabel>(Text, Style);
+		auto Label = MNew<MLabel>({.Text = Text, .Style = Style});
 		Root.SetContent(Label);
 		Style.Text.bUseGlyphAtlas = false;
-		Plain.SetContent(std::make_shared<MLabel>(Text, Style));
+		Plain.SetContent(MNew<MLabel>({.Text = Text, .Style = Style}));
 		Plain.SetSurface({800, 120}, 1);
 		auto Initial = Plain.Update();
 		const auto Desired = Initial->front().GetText()->Size;
@@ -878,9 +878,9 @@ TEST(FMonaControls, PhysicalInkBoundsSelectAtlasOrWholeLineAcrossDisplays)
 	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root, Reference;
 	FMonaLabelStyle Style{.Text = {.FontSize = 64}};
-	auto Label = std::make_shared<MLabel>("", Style);
+	auto Label = MNew<MLabel>({.Text = "", .Style = Style});
 	Style.Text.bUseGlyphAtlas = false;
-	auto Plain = std::make_shared<MLabel>("", Style);
+	auto Plain = MNew<MLabel>({.Text = "", .Style = Style});
 	Root.SetContent(Label);
 	Reference.SetContent(Plain);
 	auto Check = [&](const char* Text, float Scale, bool ExpectAtlas) {
@@ -910,7 +910,7 @@ TEST(FMonaControls, AtlasFallsBackForUnsupportedRunsAndRecovers)
 	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root;
 	Root.SetSurface({4096, 1024}, 1);
-	auto Label = std::make_shared<MLabel>("ABC العربية", FMonaLabelStyle{.Text = {.FontSize = 32, .bUseGlyphAtlas = true}});
+	auto Label = MNew<MLabel>({.Text = "ABC العربية", .Style = FMonaLabelStyle{.Text = {.FontSize = 32, .bUseGlyphAtlas = true}}});
 	Root.SetContent(Label);
 	auto RTL = Root.Update();
 	Label->SetStyle({.Text = {.FontSize = 32, .bUseGlyphAtlas = false}});
@@ -951,7 +951,7 @@ TEST(FMonaControls, AtlasAppendsWithoutChangingPublishedGlyphs)
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 50}, 1);
 	FMonaLabelStyle Style{.Text = {.bUseGlyphAtlas = true}};
-	auto Label = std::make_shared<MLabel>("XY", Style);
+	auto Label = MNew<MLabel>({.Text = "XY", .Style = Style});
 	Root.SetContent(Label);
 	auto First = Root.Update();
 	Label->SetText("X");
@@ -980,7 +980,7 @@ TEST(FMonaControls, NumericRunsPreserveCaptionsAndUnitsAcrossRebinding)
 	ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
 	FMonaWidgetRoot Root;
 	Root.SetSurface({380, 80}, 1);
-	auto Drag = MNumericDrag::Create(0., FMonaNumber{}, MNumericDrag::FNumericEdit{});
+	auto Drag = MNew<MNumericDrag>({.Value = 0., .Format = FMonaNumber{}, .OnEdit = MNumericDrag::FNumericEdit{}});
 	Mona::FSlateApplication::Create();
 	auto Check = [&](std::string Caption, double Value, std::string Units) {
 		Root.SetContent({});
@@ -993,7 +993,7 @@ TEST(FMonaControls, NumericRunsPreserveCaptionsAndUnitsAcrossRebinding)
 			if (Run.empty()) continue;
 			FMonaWidgetRoot Plain;
 			Plain.SetSurface({380, 80}, 1);
-			Plain.SetContent(std::make_shared<MLabel>(Run, FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}}));
+			Plain.SetContent(MNew<MLabel>({.Text = Run, .Style = FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}}}));
 			while (It != Paint->end() && !It->GetText()) ++It;
 			ASSERT_NE(It, Paint->end());
 			CheckAtlasCoverage({*It++}, *Plain.Update()->front().GetText()->Mask);
@@ -1013,7 +1013,7 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	FMonaLabelStyle Style;
-	auto Label = std::make_shared<MLabel>("Display 显示");
+	auto Label = MNew<MLabel>({.Text = "Display 显示"});
 	ASSERT_TRUE(Root.SetSurface({500, 100}, 1));
 	ASSERT_TRUE(Root.SetContent(Label));
 	auto Paint = Root.Update();
@@ -1044,14 +1044,13 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 TEST(FMonaControls, TreeRowSearchPaintFollowsClustersAndClearsOnQueryChange)
 {
 	using namespace Durin;
-	auto Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight,
-		FMonaTreeItemsSource::Create(std::array{FMonaTreeItemsSource::FItem{{1}, {}}}),
-		[](FMonaListItemId, std::shared_ptr<MWidget>) {
-			auto Row = std::make_shared<MTreeRow>();
-			Row->BuildRow({});
+	auto Tree = MNew<MTreeView>({.ItemHeight = MTreeRow::RegularHeight,
+		.TreeItemsSource = FMonaTreeItemsSource::Create(std::array{FMonaTreeItemsSource::FItem{{1}, {}}}),
+		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+			auto Row = MNew<MTreeRow>({});
 			Row->SetItem({}, "Box位置BOX", "Camera");
 			return Row;
-		});
+		}});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({480, 80}, 1));
 	ASSERT_TRUE(Root.SetContent(Tree));
@@ -1075,17 +1074,16 @@ TEST(FMonaControls, HierarchyRowsDeferModifiedClicksAndResolveCurrentMenuTargets
 	using EGesture = FMonaTreeSelection::EGesture;
 	std::vector<FMonaTreeItemsSource::FItem> Nodes{{{4}, {}}, {{8}, {}}, {{2}, {}}};
 	FId Context;
-	auto Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight, FMonaTreeItemsSource::Create(Nodes),
-		[&](FId Id, std::shared_ptr<MWidget> Recycled) {
+	auto Tree = MNew<MTreeView>({.ItemHeight = MTreeRow::RegularHeight, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
+		.OnGenerateRow = [&](FId Id, std::shared_ptr<MWidget> Recycled) {
 			auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
 			if (!Row)
 			{
-				Row = std::make_shared<MTreeRow>();
-				Row->BuildRow([&](FId Current, FVector2f) { Context = Current; });
+				Row = MNew<MTreeRow>({.OnContextMenuOpening = [&](MTreeRow&, FId Current, FVector2f) { Context = Current; }});
 			}
 			Row->SetItem({}, std::to_string(Id.Value));
 			return Row;
-		});
+		}});
 	std::vector<EGesture> Seen;
 	ASSERT_TRUE(FMonaTreeSelection::Bind(*Tree, [&](EGesture Gesture, FId) {
 		Seen.push_back(Gesture);
@@ -1127,7 +1125,7 @@ TEST(FMonaControls, ContextMenuRequiresAnUnclaimedClickOrKeyboardInvocation)
 	using namespace Durin;
 	struct FTarget final : MBox
 	{
-		FTarget() : MBox({100, 80}, 1) {}
+		FTarget() : MBox({.Size = {100, 80}, .Color = 1}) {}
 		int Calls = 0;
 		EKeyModFlags Mods{};
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
@@ -1221,18 +1219,18 @@ TEST(FMonaControls, TreeExpanderUsesTheBoundColumnRowAndTracksReparenting)
 		std::shared_ptr<MTreeExpander> Arrow;
 		auto GenerateWidgetForColumn(FName, FId) -> std::shared_ptr<MWidget> override
 		{
-			auto Box = std::make_shared<MHorizontalBox>();
-			Arrow = std::make_shared<MTreeExpander>();
+			auto Box = MNew<MHorizontalBox>({});
+			Arrow = MNew<MTreeExpander>({});
 			Box->AddChild(Arrow);
-			Box->AddChild(std::make_shared<MBox>(FVector2f{60, 20}, 1), FMonaBoxSize::Fill());
+			Box->AddChild(MNew<MBox>({.Size = FVector2f{60, 20}, .Color = 1}), FMonaBoxSize::Fill());
 			return Box;
 		}
 	};
 	std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {1}}, {{3}, {2}}};
-	auto Tree = std::make_shared<MTreeView>(20.f, FMonaTreeItemsSource::Create(Nodes),
-		[](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<FRow>(); });
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : MNew<FRow>({}); }});
 	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Single));
-	auto Header = MHeaderRow::Create({{"Node", "Node"}});
+	auto Header = MNew<MHeaderRow>({.Columns = {{"Node", "Node"}}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({200, 180}, 1);
 	Root.SetContent(MNew<MTableView>({.Body = Tree, .Header = Header}));
@@ -1267,24 +1265,22 @@ TEST(FMonaControls, TableViewPinsHeaderAndSharesTheBodyWidthAndScrollState)
 	{
 		auto GenerateWidgetForColumn(FName Id, FId) -> std::shared_ptr<MWidget> override
 		{
-			return std::make_shared<MBox>(FVector2f{100, 20}, Id == "A" ? 1 : 2);
+			return MNew<MBox>({.Size = FVector2f{100, 20}, .Color = static_cast<uint32>(Id == "A" ? 1 : 2)});
 		}
 	};
-	auto Header = MHeaderRow::Create({{"A", "First"}, {"B", "Second"}});
+	auto Header = MNew<MHeaderRow>({.Columns = {{"A", "First"}, {"B", "Second"}}});
 	std::vector<FId> Items;
 	for (uint64 I = 1; I <= 10000; ++I) Items.push_back({I});
 	int Generated = 0;
-	auto Body = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
-		[&](FId, std::shared_ptr<MWidget> Row) {
+	auto Body = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
+		.OnGenerateRow = [&](FId, std::shared_ptr<MWidget> Row) {
 			++Generated;
 			return Row ? Row : std::make_shared<FRow>();
-		});
+		}});
 	ASSERT_TRUE(Body->SetSelectionMode(EMonaSelectionMode::Single));
 	auto Table = MNew<MTableView>({.Body = Body, .Header = Header});
-	ASSERT_TRUE(Table);
 	EXPECT_EQ(Table->GetBody(), Body);
 	EXPECT_EQ(Table->GetHeaderRow(), Header);
-	EXPECT_FALSE(MNew<MTableView>({.Body = Body}));
 	FMonaWidgetRoot Root;
 	FMonaStyles Styles;
 	Styles.TableScrollBar.Thickness = 20;
@@ -1344,14 +1340,13 @@ TEST(FMonaControls, MultiColumnRowsKeepCellsByNameAndRebindByItem)
 	using ESize = EMonaColumnSize;
 	struct FRow final : MMultiColumnTableRow
 	{
-		using MMultiColumnTableRow::MMultiColumnTableRow;
 		int Generated = 0;
 		auto GenerateWidgetForColumn(FName Id, FId Item) -> std::shared_ptr<MWidget> override
 		{
 			++Generated;
 			if (Id == "Gap") return {};
 			if (Id == "Editor") return MNew<MButton>({.Caption = std::to_string(Item.Value), .OnClick = [] {}});
-			return std::make_shared<MBox>(FVector2f{500, 20}, static_cast<uint32>(Item.Value));
+			return MNew<MBox>({.Size = FVector2f{500, 20}, .Color = static_cast<uint32>(Item.Value)});
 		}
 	};
 	MHeaderRow::FColumns Columns = {
@@ -1360,19 +1355,18 @@ TEST(FMonaControls, MultiColumnRowsKeepCellsByNameAndRebindByItem)
 		{"Editor", "Editable", ESize::Fill, 2},
 		{"Extra", "Extra", ESize::Fixed, 40, false}
 	};
-	auto Header = MHeaderRow::Create(Columns);
-	ASSERT_TRUE(Header);
+	auto Header = MNew<MHeaderRow>({.Columns = Columns});
 	EXPECT_FALSE(Header->SetColumns({Columns.front(), Columns.front()}));
 	EXPECT_FALSE(Header->SetColumns({{}}));
 	EXPECT_FALSE(Header->SetColumnWidth("Gap", 0));
 	EXPECT_FALSE(Header->SetColumnWidth("Name", std::numeric_limits<float>::infinity()));
 	EXPECT_EQ(Header->GetColumns(), Columns);
 	const FId Order[] = {{1}, {2}, {3}};
-	auto List = std::make_shared<MListView>(30.f, FMonaListItemsSource::Create(Order),
-		[Header](FId, std::shared_ptr<MWidget> Old) { return Old ? Old : std::make_shared<FRow>(Header); });
+	auto List = MNew<MListView>({.ItemHeight = 30, .ListItemsSource = FMonaListItemsSource::Create(Order),
+		.OnGenerateRow = [Header](FId, std::shared_ptr<MWidget> Old) { return Old ? Old : MNew<FRow>({.Header = Header}); }});
 	FMonaWidgetRoot Root;
-	auto Panel = std::make_shared<MVerticalBox>();
-	Panel->AddChild(Header, {.Limits = {30.f, 30.f}});
+	auto Panel = MNew<MVerticalBox>({});
+	Panel->AddChild(Header, {.Limits = {30, 30}});
 	Panel->AddChild(List, FMonaBoxSize::Fill());
 	Root.SetSurface({300, 90}, 1);
 	Root.SetContent(Panel);
@@ -1434,12 +1428,11 @@ TEST(FMonaControls, HeaderSortIsOwnerControlledAndManualWidthTracksThePointer)
 	using ESort = EMonaColumnSort;
 	using ESize = EMonaColumnSize;
 	std::vector<ESort> Requests;
-	auto Header = MHeaderRow::Create({{"Name", "Name", ESize::Manual, 100, true, ESort::Descending},
-		{"Detail", "Detail"}}, [&](FName Id, ESort Mode) {
+	auto Header = MNew<MHeaderRow>({.Columns = {{"Name", "Name", ESize::Manual, 100, true, ESort::Descending},
+		{"Detail", "Detail"}}, .OnSort = [&](FName Id, ESort Mode) {
 			EXPECT_EQ(Id, FName("Name"));
 			Requests.push_back(Mode);
-		});
-	ASSERT_TRUE(Header);
+		}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({250, 40}, 1);
 	Root.SetContent(Header);
@@ -1501,14 +1494,14 @@ TEST(FMonaControls, TableRowsPublishAfterBindingAndResetBeforeReuse)
 		}
 	};
 	const FId Order[] = {{1}, {2}, {3}};
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
-		[](FId, std::shared_ptr<MWidget> Recycled) {
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Order),
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Recycled) {
 			auto Row = std::static_pointer_cast<FRow>(Recycled);
 			if (!Row) Row = std::make_shared<FRow>();
 			EXPECT_EQ(Row->Begins, Row->Ends);
 			EXPECT_FALSE(Row->GetOwnerList());
 			return Row;
-		});
+		}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 40}, 1);
 	Root.SetContent(List);
@@ -1546,12 +1539,12 @@ TEST(FMonaControls, ReleasedRowsAdoptedByAnotherPanelCannotBeRebound)
 {
 	using namespace Durin;
 	using FId = FMonaListItemId;
-	auto Panel = std::make_shared<MPanel>();
-	auto List = MNew<MListView>(20.f, {
+	auto Panel = MNew<MPanel>({});
+	auto List = MNew<MListView>({.ItemHeight = 20,
 		.ListItemsSource = FMonaListItemsSource::Create(std::array{FId{1}}),
 		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) {
 			EXPECT_FALSE(Row && Row->GetParent());
-			return Row ? Row : std::make_shared<MTableRow>();
+			return Row ? Row : MNew<MTableRow>({});
 		},
 		.OnRowReleased = [&](const std::shared_ptr<MWidget>& Row) {
 			EXPECT_TRUE(Panel->AddChild(Row));
@@ -1573,8 +1566,8 @@ TEST(FMonaControls, RebuildReleasesUnusedTableRows)
 {
 	using namespace Durin;
 	using FId = FMonaListItemId;
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(std::array{FId{1}}),
-		[](FId, std::shared_ptr<MWidget>) { return std::make_shared<MTableRow>(); });
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(std::array{FId{1}}),
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget>) { return MNew<MTableRow>({}); }});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 20}, 1);
 	Root.SetContent(List);
@@ -1602,8 +1595,8 @@ TEST(FMonaControls, TableRowDefersCollapseUntilReleaseAndCancelsOnDragOrRefresh)
 		}
 	};
 	const FId Order[] = {{1}, {2}};
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
-		[](FId, std::shared_ptr<MWidget>) { return std::make_shared<FRow>(); });
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Order),
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget>) { return std::make_shared<FRow>(); }});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 40}, 1);
 	Root.SetContent(List);
@@ -1672,12 +1665,12 @@ TEST(FMonaControls, TableRowDropZonesPaintOverContentAndRevalidateAtRelease)
 		}
 	};
 	const FMonaListItemId Items[] = {{1}, {2}, {3}};
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
-		[](FMonaListItemId, std::shared_ptr<MWidget>) {
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
+		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
 			auto Row = std::make_shared<FRow>();
-			Row->SetContent(std::make_shared<MBox>(FVector2f{100, 20}, 0xff112233));
+			Row->SetContent(MNew<MBox>({.Size = FVector2f{100, 20}, .Color = 0xff112233}));
 			return Row;
-		});
+		}});
 	List->SetSelectionMode(EMonaSelectionMode::Single);
 	FMonaWidgetRoot Root;
 	FMonaStyles Styles;
@@ -1731,11 +1724,11 @@ TEST(FMonaControls, TableRowLeavesChildActivationAndCaptureToTheChild)
 	using namespace Durin;
 	int Clicks = 0;
 	auto Button = MNew<MButton>({.Caption = "Child", .OnClick = [&] { ++Clicks; }});
-	auto Row = std::make_shared<MTableRow>();
+	auto Row = MNew<MTableRow>({});
 	ASSERT_TRUE(Row->SetContent(Button));
 	const FMonaListItemId Order[] = {{1}};
-	auto List = std::make_shared<MListView>(40.f, FMonaListItemsSource::Create(Order),
-		[Row](FMonaListItemId, std::shared_ptr<MWidget>) { return Row; });
+	auto List = MNew<MListView>({.ItemHeight = 40, .ListItemsSource = FMonaListItemsSource::Create(Order),
+		.OnGenerateRow = [Row](FMonaListItemId, std::shared_ptr<MWidget>) { return Row; }});
 	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 40}, 1);
@@ -1756,8 +1749,8 @@ TEST(FMonaControls, TableRowStyleAndNavigationUseSnapshotEligibility)
 	const FId Excluded[] = {{1}, {3}, {5}};
 	const FId Unknown[] = {{6}};
 	EXPECT_FALSE(FMonaListItemsSource::Create(Order, Unknown));
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order, Excluded),
-		[](FId, std::shared_ptr<MWidget>) { return std::make_shared<MTableRow>(); });
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Order, Excluded),
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget>) { return MNew<MTableRow>({}); }});
 	FMonaWidgetRoot Root;
 	FMonaStyles Styles;
 	Styles.TableRow.Even = FMonaBrush::Solid(0xff123456);
@@ -1802,66 +1795,68 @@ TEST(FMonaControls, ListSelectionFollowsItemIdentityAndCurrentDisplayOrder)
 	using FItems = std::vector<FId>;
 	const FId Order[] = {{1}, {2}, {3}, {4}, {5}};
 	auto Source = FMonaListItemsSource::Create(Order);
-	MListView Anonymous(20, MListView::FGenerate{});
-	EXPECT_FALSE(Anonymous.SetSelectionMode(EMonaSelectionMode::Multi));
-	MListView List(20, Source, {});
-	MListView Other(20, Source, {});
-	const auto& State = List.GetSelection();
-	EXPECT_FALSE(List.SetSelection({2}));
-	ASSERT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Single));
+	auto Anonymous = MNew<MListView>({.ItemHeight = 20, .OnGenerateRow = [](int32, std::shared_ptr<MWidget> Row) { return Row; }});
+	EXPECT_FALSE(Anonymous->SetSelectionMode(EMonaSelectionMode::Multi));
+	MListView::FArguments Args{.ItemHeight = 20, .ListItemsSource = Source,
+		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) { return Row; }};
+	auto List = MNew<MListView>(Args);
+	auto Other = MNew<MListView>(Args);
+	const auto& State = List->GetSelection();
+	EXPECT_FALSE(List->SetSelection({2}));
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
 	std::vector<EMonaSelectInfo> Events;
-	List.SetOnSelectionChanged([&](const auto& Model, EMonaSelectInfo Info) {
+	List->SetOnSelectionChanged([&](const auto& Model, EMonaSelectInfo Info) {
 		EXPECT_EQ(&Model, &State);
 		Events.push_back(Info);
 	});
-	EXPECT_TRUE(List.SetSelection({4}));
-	ASSERT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Multi));
-	EXPECT_FALSE(List.SetSelection({4}));
-	EXPECT_FALSE(List.SetSelection({6}));
-	EXPECT_TRUE(List.SelectRange({2}));
-	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {3}, {4}}));
+	EXPECT_TRUE(List->SetSelection({4}));
+	ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+	EXPECT_FALSE(List->SetSelection({4}));
+	EXPECT_FALSE(List->SetSelection({6}));
+	EXPECT_TRUE(List->SelectRange({2}));
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{2}, {3}, {4}}));
 	EXPECT_EQ(State.GetRangeAnchor(), FId{4});
 	EXPECT_EQ(State.GetSelectorItem(), FId{2});
 	EXPECT_EQ(Events.size(), 2u);
-	EXPECT_EQ(Other.GetSelection().GetSelectedCount(), 0);
+	EXPECT_EQ(Other->GetSelection().GetSelectedCount(), 0);
 
 	const FId Sorted[] = {{3}, {2}, {5}, {4}, {1}};
-	ASSERT_TRUE(List.RefreshItems(FMonaListItemsSource::Create(Sorted)));
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Sorted)));
 	EXPECT_EQ(Events.size(), 2u);
-	EXPECT_TRUE(List.SelectRange({2}));
-	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {5}, {4}}));
-	EXPECT_TRUE(List.SelectRange({1}, true));
-	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {5}, {4}, {1}}));
+	EXPECT_TRUE(List->SelectRange({2}));
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{2}, {5}, {4}}));
+	EXPECT_TRUE(List->SelectRange({1}, true));
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{2}, {5}, {4}, {1}}));
 	const FId Filtered[] = {{5}, {2}};
-	ASSERT_TRUE(List.RefreshItems(FMonaListItemsSource::Create(Filtered)));
+	ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Filtered)));
 	EXPECT_EQ(Events.size(), 5u);
 	EXPECT_EQ(Events.back(), EMonaSelectInfo::Refresh);
 	EXPECT_FALSE(State.GetRangeAnchor());
 	EXPECT_FALSE(State.GetSelectorItem());
-	ASSERT_TRUE(List.RefreshItems(Source));
-	EXPECT_EQ(List.GetSelectedItems(), (FItems{{2}, {5}}));
-	EXPECT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Single));
+	ASSERT_TRUE(List->RefreshItems(Source));
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{2}, {5}}));
+	EXPECT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
 	EXPECT_EQ(State.GetSelectedCount(), 0);
-	EXPECT_TRUE(List.SetItemSelection({2}, true));
-	EXPECT_TRUE(List.SetItemSelection({5}, true));
-	EXPECT_FALSE(List.SelectAll());
-	EXPECT_FALSE(List.SelectRange({3}));
-	EXPECT_EQ(List.GetSelectedItems(), (FItems{{5}}));
-	EXPECT_TRUE(List.SetSelectionMode(EMonaSelectionMode::Multi));
-	EXPECT_TRUE(List.SetItemSelection({5}, false));
-	EXPECT_TRUE(List.SelectAll());
-	EXPECT_FALSE(List.SelectAll());
-	EXPECT_TRUE(List.ClearSelection());
-	EXPECT_FALSE(List.ClearSelection());
+	EXPECT_TRUE(List->SetItemSelection({2}, true));
+	EXPECT_TRUE(List->SetItemSelection({5}, true));
+	EXPECT_FALSE(List->SelectAll());
+	EXPECT_FALSE(List->SelectRange({3}));
+	EXPECT_EQ(List->GetSelectedItems(), (FItems{{5}}));
+	EXPECT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
+	EXPECT_TRUE(List->SetItemSelection({5}, false));
+	EXPECT_TRUE(List->SelectAll());
+	EXPECT_FALSE(List->SelectAll());
+	EXPECT_TRUE(List->ClearSelection());
+	EXPECT_FALSE(List->ClearSelection());
 	const FId BadBatch[] = {{1}, {9}};
-	EXPECT_FALSE(List.SetItemsSelection(BadBatch, true));
+	EXPECT_FALSE(List->SetItemsSelection(BadBatch, true));
 	EXPECT_EQ(State.GetSelectedCount(), 0);
 	const auto Before = Events.size();
-	EXPECT_TRUE(List.SetItemsSelection(Filtered, true));
+	EXPECT_TRUE(List->SetItemsSelection(Filtered, true));
 	EXPECT_EQ(Events.size(), Before + 1);
 	EXPECT_EQ(State.GetRangeAnchor(), FId{5});
 	EXPECT_EQ(State.GetSelectorItem(), FId{5});
-	EXPECT_TRUE(List.SetItemsSelection(Filtered, false));
+	EXPECT_TRUE(List->SetItemsSelection(Filtered, false));
 	EXPECT_EQ(State.GetSelectedCount(), 0);
 }
 
@@ -1874,11 +1869,11 @@ TEST(FMonaControls, ListSelectionSeparatesPointerRangesNavigationAndRecycledRows
 	FItems Order;
 	for (uint64 I = 1; I <= 10000; ++I) Order.push_back({I});
 	int Generated = 0;
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
-		[&](FId, std::shared_ptr<MWidget> Row) {
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Order),
+		.OnGenerateRow = [&](FId, std::shared_ptr<MWidget> Row) {
 			++Generated;
-			return Row ? Row : std::make_shared<MBox>(FVector2f{100, 20}, 1);
-		});
+			return Row ? Row : MNew<MBox>({.Size = FVector2f{100, 20}, .Color = 1});
+		}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 60}, 1);
 	Root.SetContent(List);
@@ -1937,8 +1932,8 @@ TEST(FMonaControls, SelectionCallbackCanReplaceSourceBeforeScroll)
 {
 	using namespace Durin;
 	const FMonaListItemId Order[] = {{1}, {2}, {3}};
-	auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Order),
-		[](FMonaListItemId, std::shared_ptr<MWidget>) { return std::make_shared<MBox>(FVector2f{100, 20}, 1); });
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Order),
+		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) { return MNew<MBox>({.Size = FVector2f{100, 20}, .Color = 1}); }});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 20}, 1);
 	Root.SetContent(List);
@@ -1982,14 +1977,14 @@ TEST(FMonaControls, KeyedListKeepsTheFocusedEditorAcrossSortAndFilter)
 	EXPECT_EQ(Sorted->FindIndex({2}), 9998);
 	EXPECT_FALSE(Initial->FindIndex({10001}));
 	int Commits = 0;
-	auto List = std::make_shared<MListView>(40.f, Initial, [&](FId Item, std::shared_ptr<MWidget> Recycled) {
+	auto List = MNew<MListView>({.ItemHeight = 40, .ListItemsSource = Initial, .OnGenerateRow = [&](FId Item, std::shared_ptr<MWidget> Recycled) {
 		auto Row = std::static_pointer_cast<MSizeBox>(Recycled);
-		if (!Row) Row = std::make_shared<MSizeBox>();
+		if (!Row) Row = MNew<MSizeBox>({});
 		else EXPECT_FALSE(Row->GetParent());
-		Row->SetContent(std::make_shared<MEditableText>(std::to_string(Item.Value),
-			[&](const std::string&, EMonaTextCommit) { ++Commits; return true; }));
+		Row->SetContent(MNew<MEditableText>({.Text = std::to_string(Item.Value),
+			.OnCommit = [&](const std::string&, EMonaTextCommit) { ++Commits; return true; }}));
 		return Row;
-	});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 120}, 1);
 	Root.SetContent(List);
@@ -2046,12 +2041,12 @@ TEST(FMonaControls, KeyedListRejectsInvalidSourcesAndSeparatesRefreshFromRebuild
 	EXPECT_FALSE(FMonaListItemsSource::Create(EmptyId));
 	auto Source = FMonaListItemsSource::Create(Valid);
 	ASSERT_TRUE(Source);
-	auto List = std::make_shared<MListView>(20.f, Source, [&](FId Item, std::shared_ptr<MWidget> Row) {
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = Source, .OnGenerateRow = [&](FId Item, std::shared_ptr<MWidget> Row) {
 		auto Button = std::static_pointer_cast<MButton>(Row);
 		if (!Button) Button = MNew<MButton>({.Caption = "", .OnClick = {}});
 		Button->SetText(std::to_string(Item.Value));
 		return Button;
-	});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({120, 40}, 1);
 	Root.SetContent(List);
@@ -2091,12 +2086,12 @@ TEST(FMonaControls, KeyedScrollResolvesLatestOrderAndDropsRemovedTargets)
 	auto Source = FMonaListItemsSource::Create(Initial);
 	auto Bind = [](FId Item, std::shared_ptr<MWidget> Row) {
 		auto Box = std::static_pointer_cast<MBox>(Row);
-		if (!Box) Box = std::make_shared<MBox>(FVector2f{80, 20}, 0);
+		if (!Box) Box = MNew<MBox>({.Size = FVector2f{80, 20}, .Color = 0});
 		Box->SetColor(static_cast<uint32>(Item.Value));
 		return Box;
 	};
-	auto List = std::make_shared<MListView>(20.f, Source, Bind);
-	auto Other = std::make_shared<MListView>(20.f, Source, Bind);
+	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = Source, .OnGenerateRow = Bind});
+	auto Other = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = Source, .OnGenerateRow = Bind});
 	FMonaWidgetRoot Root, Second;
 	Root.SetSurface({80, 40}, 1);
 	Root.SetContent(List);
@@ -2130,7 +2125,7 @@ TEST(FMonaControls, KeyedRemovalCancelsCaptureBeforeBindingAReplacement)
 	using FId = FMonaListItemId;
 	struct FRow final : MBox
 	{
-		FRow() : MBox({80, 20}, 1) {}
+		FRow() : MBox({.Size = {80, 20}, .Color = 1}) {}
 		FId Item;
 		std::function<void(FId)> Cancel;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
@@ -2147,8 +2142,8 @@ TEST(FMonaControls, KeyedRemovalCancelsCaptureBeforeBindingAReplacement)
 	const FId Final[] = {{6}, {7}};
 	std::shared_ptr<MListView> List;
 	std::vector<uint64> Bound, Cancelled;
-	List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Initial),
-		[&](FId Item, std::shared_ptr<MWidget> Old) {
+	List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Initial),
+		.OnGenerateRow = [&](FId Item, std::shared_ptr<MWidget> Old) {
 			auto Row = Old ? std::static_pointer_cast<FRow>(Old) : std::make_shared<FRow>();
 			EXPECT_FALSE(Row->GetParent());
 			Bound.push_back(Item.Value);
@@ -2158,7 +2153,7 @@ TEST(FMonaControls, KeyedRemovalCancelsCaptureBeforeBindingAReplacement)
 				EXPECT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Final)));
 			};
 			return Row;
-		});
+		}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 40}, 1);
 	Root.SetContent(List);
@@ -2187,18 +2182,18 @@ TEST(FMonaControls, FailedGenerationNeverMisbindsRowsAndReentrantReplacementWins
 	const FId Replacement[] = {{9}, {8}};
 	bool Fail = true;
 	std::shared_ptr<MListView> List;
-	List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Original),
-		[&](FId Item, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
+	List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Original),
+		.OnGenerateRow = [&](FId Item, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
 			if (Item.Value == 4)
 			{
 				if (Fail) return {};
 				EXPECT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Replacement)));
 			}
 			auto Box = std::static_pointer_cast<MBox>(Row);
-			if (!Box) Box = std::make_shared<MBox>(FVector2f{80, 20}, 0);
+			if (!Box) Box = MNew<MBox>({.Size = FVector2f{80, 20}, .Color = 0});
 			Box->SetColor(static_cast<uint32>(Item.Value));
 			return Box;
-		});
+		}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 60}, 1);
 	Root.SetContent(List);
@@ -2231,14 +2226,14 @@ TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 60}, 1);
-	auto Owner = std::make_shared<MPanel>();
-	auto Taken = std::make_shared<MBox>(FVector2f{80, 20}, 99);
+	auto Owner = MNew<MPanel>({});
+	auto Taken = MNew<MBox>({.Size = FVector2f{80, 20}, .Color = 99});
 	ASSERT_TRUE(Owner->AddChild(Taken));
 	int32 Reject = 1;
-	auto List = std::make_shared<MListView>(20.f, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+	auto List = MNew<MListView>({.ItemHeight = 20, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 		if (Index == Reject) return Index == 0 ? Taken : nullptr;
-		return std::make_shared<MBox>(FVector2f{80, 20}, Index);
-	});
+		return MNew<MBox>({.Size = FVector2f{80, 20}, .Color = static_cast<uint32>(Index)});
+	}});
 	List->RefreshItems(10);
 	Root.SetContent(List);
 	Root.Update();
@@ -2268,14 +2263,14 @@ TEST(FMonaControls, ListKeepsActualRowsWhenGenerationFails)
 TEST(FMonaControls, NestedListTracksClippingAndReattachment)
 {
 	using namespace Durin;
-	auto Inner = std::make_shared<MListView>(20.f, [](int32 Index, std::shared_ptr<MWidget>) {
-		return std::make_shared<MBox>(FVector2f{80, 20}, Index);
-	});
+	auto Inner = MNew<MListView>({.ItemHeight = 20, .OnGenerateRow = [](int32 Index, std::shared_ptr<MWidget>) {
+		return MNew<MBox>({.Size = FVector2f{80, 20}, .Color = static_cast<uint32>(Index)});
+	}});
 	Inner->RefreshItems(4);
-	auto Outer = std::make_shared<MListView>(40.f, [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+	auto Outer = MNew<MListView>({.ItemHeight = 40, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 		if (Index == 0) return Inner;
-		return std::make_shared<MBox>(FVector2f{80, 40}, 42);
-	});
+		return MNew<MBox>({.Size = FVector2f{80, 40}, .Color = 42});
+	}});
 	Outer->RefreshItems(2);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 40}, 1);
@@ -2299,12 +2294,12 @@ TEST(FMonaControls, ListReleasesHiddenRowsAndCancelsCaptureOnce)
 {
 	using namespace Durin;
 	int Cancels = 0;
-	auto List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget>) {
-		return MNumericDrag::Create(Index, 0, 100, [&](EMonaEdit Phase, int32) {
+	auto List = MNew<MListView>({.ItemHeight = 38, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget>) {
+		return MNew<MNumericDrag>(MNumericDrag::Integer(Index, 0, 100, [&](EMonaEdit Phase, int32) {
 			if (Phase == EMonaEdit::Cancel) ++Cancels;
-		});
-	});
-	auto Parent = std::make_shared<MPanel>();
+		}));
+	}});
+	auto Parent = MNew<MPanel>({});
 	Parent->AddChild(List);
 	FMonaWidgetRoot Root;
 	Root.SetContent(Parent);
@@ -2339,11 +2334,11 @@ TEST(FMonaControls, ListReleasesHiddenRowsAndCancelsCaptureOnce)
 TEST(FMonaControls, ListRealizesOnlyVisibleRowsAndPreservesOverlap)
 {
 	using namespace Durin;
-	auto List = std::make_shared<MListView>(20.f, [](int32 Index, std::shared_ptr<MWidget> Row) {
-		if (!Row) Row = std::make_shared<MBox>(FVector2f{80, 20}, 0);
+	auto List = MNew<MListView>({.ItemHeight = 20, .OnGenerateRow = [](int32 Index, std::shared_ptr<MWidget> Row) {
+		if (!Row) Row = MNew<MBox>({.Size = FVector2f{80, 20}, .Color = 0});
 		std::static_pointer_cast<MBox>(Row)->SetColor(Index);
 		return Row;
-	});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 200}, 1);
 	Root.SetContent(List);
@@ -2386,7 +2381,7 @@ TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
 	int Cancelled = -1, Committed = -1;
 	bool ClearOnCancel = false;
 	std::shared_ptr<MListView> List;
-	List = std::make_shared<MListView>(38.f, [&](int32 Index, std::shared_ptr<MWidget> Row) {
+	List = MNew<MListView>({.ItemHeight = 38, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget> Row) {
 		EXPECT_FALSE(ClearOnCancel);
 		auto Edit = [&, Index](EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 			if (Phase == EMonaEdit::Cancel)
@@ -2401,9 +2396,9 @@ TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
 		if (Drag)
 			EXPECT_TRUE(Drag->RebindNumber(Index, {}, Edit));
 		else
-			Drag = MNumericDrag::Create(Index, FMonaNumber{}, Edit);
+			Drag = MNew<MNumericDrag>({.Value = Index, .Format = FMonaNumber{}, .OnEdit = Edit});
 		return Drag;
-	});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({150, 76}, 1);
 	List->RefreshItems(10000);
@@ -2441,11 +2436,11 @@ TEST(FMonaControls, ListCancelsOldEditBeforeRebindingAndKeepsVisibleCapture)
 TEST(FMonaControls, ScrollClipsVariableRowsAfterEdits)
 {
 	using namespace Durin;
-	auto Stack = std::make_shared<MScrollBox>();
+	auto Stack = MNew<MScrollBox>({});
 	std::vector<std::shared_ptr<MBox>> Rows;
 	for (uint32 I = 0; I < 200; ++I)
 	{
-		Rows.push_back(std::make_shared<MBox>(FVector2f{80, I % 2 ? 30.f : 10.f}, I));
+		Rows.push_back(MNew<MBox>({.Size = FVector2f{80, I % 2 ? 30.f : 10.f}, .Color = static_cast<uint32>(I)}));
 		ASSERT_TRUE(Stack->AddChild(Rows.back()));
 	}
 	FMonaWidgetRoot Root;
@@ -2485,13 +2480,13 @@ TEST(FMonaControls, ScrollClipsVariableRowsAfterEdits)
 TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 {
 	using namespace Durin;
-	auto Outer = std::make_shared<MScrollBox>();
-	auto Inner = std::make_shared<MScrollBox>();
-	auto Label = std::make_shared<MLabel>("X");
+	auto Outer = MNew<MScrollBox>({});
+	auto Inner = MNew<MScrollBox>({});
+	auto Label = MNew<MLabel>({.Text = "X"});
 	Inner->AddChild(Label);
-	auto Bottom = std::make_shared<MBox>(FVector2f{80, 20}, 2);
+	auto Bottom = MNew<MBox>({.Size = FVector2f{80, 20}, .Color = 2});
 	Inner->AddChild(Bottom);
-	Outer->AddChild(std::make_shared<MBox>(FVector2f{80, 10}, 1));
+	Outer->AddChild(MNew<MBox>({.Size = FVector2f{80, 10}, .Color = 1}));
 	Outer->AddChild(Inner);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({80, 20}, 1);
@@ -2510,25 +2505,34 @@ TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
 }
 
-TEST(FMonaControls, TypedContentRejectsAmbiguousOwnershipAndBindsEventsAfterConstruction)
+TEST(FMonaConstructionDeathTest, RejectsInvalidArgumentsAndAmbiguousOwnership)
 {
 	using namespace Durin;
-	auto A = std::make_shared<MBox>(FVector2f{20, 10}, 1);
-	auto B = std::make_shared<MBox>(FVector2f{20, 10}, 2);
-	EXPECT_FALSE(MNew<MResponsiveToolbar>({.Leading = A, .Middle = B, .Trailing = A}));
-	EXPECT_FALSE(MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{A}, {A}}}));
-	EXPECT_FALSE(MNew<MButton>({.Caption = "Duplicate", .Content = A}));
-	EXPECT_FALSE(A->GetParent());
-	EXPECT_FALSE(B->GetParent());
+	auto A = MNew<MBox>({.Size = FVector2f{20, 10}, .Color = 1});
+	auto B = MNew<MBox>({.Size = FVector2f{20, 10}, .Color = 2});
+	EXPECT_DEATH(MNew<MResponsiveToolbar>({.Leading = A, .Middle = B, .Trailing = A}), "AttachChildren");
+	EXPECT_DEATH(MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{A}, {A}}}), "AttachSlots");
+	EXPECT_DEATH(MNew<MButton>({.Caption = "Duplicate", .Content = A}), "Args.Content");
+	EXPECT_DEATH(MNew<MCheckBox>({.Caption = "Duplicate", .Content = A}), "Args.Content");
+	EXPECT_DEATH(MNew<SComboButton>({.Caption = "Duplicate", .Content = B}), "Args.Content");
+	EXPECT_DEATH(MNew<SMenuAnchor>({.Entries = {{"Fixed"}}, .OnGetEntries = [] { return FMenuEntries{}; }}), "Args.OnGetEntries");
+	EXPECT_DEATH(MNew<MSizeBox>({.Width = {.Override = -2}, .Content = A}), "SetConstraints");
+	EXPECT_DEATH(MNew<MListView>({}), "OnGenerateRow");
+	auto Button = MNew<MButton>({.Content = A});
+	EXPECT_DEATH(MNew<MResponsiveToolbar>({.Leading = B, .Middle = Button, .Trailing = A}), "AttachChildren");
+	EXPECT_DEATH(MNew<MTreeRow>({.Leading = A}), "AddChild");
+	auto Body = MNew<MListView>({.OnGenerateRow = [](int32, std::shared_ptr<MWidget> Row) { return Row; }});
+	auto Table = MNew<MTableView>({.Body = Body});
+	EXPECT_DEATH(MNew<MTableView>({.Body = Body}), "AppendChild");
+}
 
+TEST(FMonaControls, TypedContentBindsEventsAfterConstruction)
+{
+	using namespace Durin;
+	auto Content = MNew<MBox>({.Size = FVector2f{20, 10}, .Color = 1});
 	int Clicks = 0;
-	auto Button = MNew<MButton>({.OnClick = [&] { ++Clicks; }, .Content = A});
-	ASSERT_TRUE(Button);
-	EXPECT_EQ(A->GetParent(), Button);
-	EXPECT_FALSE(MNew<MResponsiveToolbar>({.Leading = B, .Middle = Button, .Trailing = A}));
-	EXPECT_FALSE(B->GetParent());
-	EXPECT_FALSE(Button->GetParent());
-	ASSERT_EQ(A->GetParent(), Button);
+	auto Button = MNew<MButton>({.OnClick = [&] { ++Clicks; }, .Content = Content});
+	ASSERT_EQ(Content->GetParent(), Button);
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Button));
@@ -2542,10 +2546,10 @@ TEST(FMonaControls, SplitterLeavesBoundSharesUntilTheOwnerAccepts)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Left = std::make_shared<MSizeBox>();
-	auto Right = std::make_shared<MSizeBox>();
+	auto Left = MNew<MSizeBox>({});
+	auto Right = MNew<MSizeBox>({});
 	float Requested = 0;
-	auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{Left}, {Right}},
+	auto Split = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Left}, {Right}},
 		.OnResizeRequested = [&](size_t, float Share, size_t, float) { Requested = Share; }});
 	ASSERT_TRUE(Root.SetSurface({205, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Split));
@@ -2561,8 +2565,8 @@ TEST(FMonaControls, SplitterPreviewsTheCommittedLayoutWhenAnotherPaneBorrowsSpac
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Box = [] { return std::make_shared<MBox>(FVector2f{20, 40}, 0xffffffff); };
-	auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{Box()}, {Box()}, {Box(), 1.f, 150}}});
+	auto Box = [] { return MNew<MBox>({.Size = FVector2f{20, 40}, .Color = 0xffffffff}); };
+	auto Split = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Box()}, {Box()}, {Box(), 1.f, 150}}});
 	Root.SetSurface({310, 40}, 1);
 	Root.SetContent(Split);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
@@ -2581,10 +2585,10 @@ TEST(FMonaControls, VerticalSplitterSkipsCollapsedPanesAndKeepsContentFixed)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Box = [] { return std::make_shared<MBox>(FVector2f{20, 40}, 0xffffffff); };
+	auto Box = [] { return MNew<MBox>({.Size = FVector2f{20, 40}, .Color = 0xffffffff}); };
 	auto Hidden = Box();
 	Hidden->SetCollapsed(true);
-	auto Split = MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{Box(), std::nullopt}, {Box()}, {Hidden}, {Box()}, {Box()}}});
+	auto Split = MNew<MSplitter>({.Orientation = EMonaOrientation::Vertical, .Panes = {{Box(), -1}, {Box()}, {Hidden}, {Box()}, {Box()}}});
 	Root.SetSurface({50, 355}, 1);
 	ASSERT_TRUE(Root.SetContent(Split));
 	auto List = Root.Update();
@@ -2616,11 +2620,11 @@ TEST(FMonaControls, SplitterDiscardsStalePreviewsButKeepsPaletteChanges)
 	{
 		SCOPED_TRACE(int(Reason));
 		FMonaWidgetRoot Root;
-		auto Layers = std::make_shared<MOverlay>();
-		auto A = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
-		auto B = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
+		auto Layers = MNew<MOverlay>({});
+		auto A = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 0xffffffff});
+		auto B = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 0xffffffff});
 		int Finished = 0;
-		auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{A}, {B}},
+		auto Split = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{A}, {B}},
 			.OnResizeRequested = [&](size_t, float, size_t, float) { ++Finished; }});
 		ASSERT_TRUE(Layers->AddChild(Split));
 		Root.SetSurface({205, 40}, 1);
@@ -2662,11 +2666,11 @@ TEST(FMonaControls, NestedGridSharesScissorAndPreservesFractionalEdgesForPicking
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Grid = std::make_shared<MGridPanel>();
-	auto Row = std::make_shared<MHorizontalBox>();
-	auto A = std::make_shared<MBox>(FVector2f{10, 10}, 0xff000001);
-	auto B = std::make_shared<MBox>(FVector2f{10, 10}, 0xff000002);
-	auto C = std::make_shared<MBox>(FVector2f{10, 10}, 0xff000003);
+	auto Grid = MNew<MGridPanel>({});
+	auto Row = MNew<MHorizontalBox>({});
+	auto A = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 0xff000001});
+	auto B = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 0xff000002});
+	auto C = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 0xff000003});
 	ASSERT_TRUE(Row->AddChild(A, FMonaBoxSize::Fill()));
 	ASSERT_TRUE(Row->AddChild(B, FMonaBoxSize::Fill()));
 	ASSERT_TRUE(Grid->AddChild(Row));
@@ -2708,14 +2712,14 @@ TEST(FMonaControls, DirectionalSweepUsesClippedGridEdgesAndDefersToControls)
 		}
 	};
 	auto Scope = std::make_shared<FScope>();
-	auto Grid = std::make_shared<MGridPanel>();
+	auto Grid = MNew<MGridPanel>({});
 	Scope->AddChild(Grid);
 	auto Top = MNew<MButton>({.Caption = "Top", .OnClick = {}});
 	auto Left = MNew<MButton>({.Caption = "Left", .OnClick = {}});
 	auto Center = MNew<MButton>({.Caption = "Center", .OnClick = {}});
 	auto Right = MNew<MButton>({.Caption = "Right", .OnClick = {}});
-	auto Bottom = MNumericDrag::Create(5, 0, 10, {});
-	auto Layers = std::make_shared<MOverlay>();
+	auto Bottom = MNew<MNumericDrag>(MNumericDrag::Integer(5, 0, 10, {}));
+	auto Layers = MNew<MOverlay>({});
 	auto Lower = MNew<MButton>({.Caption = "Lower", .OnClick = {}});
 	Layers->AddChild(Right, 1);
 	Layers->AddChild(Lower, 0);
@@ -2779,7 +2783,7 @@ TEST(FMonaControls, NavigationBoundaryKeepsArrowsInsideTheModalBranch)
 			return {EMonaNavigationRule::Stop};
 		}
 	};
-	auto Layers = std::make_shared<MOverlay>();
+	auto Layers = MNew<MOverlay>({});
 	auto Behind = MNew<MButton>({.Caption = "Behind", .OnClick = {}});
 	auto Modal = std::make_shared<FModal>();
 	auto Inside = MNew<MButton>({.Caption = "Inside", .OnClick = {}});
@@ -2799,7 +2803,7 @@ TEST(FMonaControls, NavigationBoundaryKeepsArrowsInsideTheModalBranch)
 TEST(FMonaControls, DirectionalNavigationCrossesSplitHandlesAndSkipsClippedTargets)
 {
 	using namespace Durin;
-	auto Row = std::make_shared<MHorizontalBox>();
+	auto Row = MNew<MHorizontalBox>({});
 	auto A = MNew<MButton>({.Caption = "A", .OnClick = {}});
 	auto B = MNew<MButton>({.Caption = "B", .OnClick = {}});
 	auto C = MNew<MButton>({.Caption = "C", .OnClick = {}});
@@ -2807,7 +2811,7 @@ TEST(FMonaControls, DirectionalNavigationCrossesSplitHandlesAndSkipsClippedTarge
 	Row->AddChild(C);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({300, 60}, 1);
-	Root.SetContent(MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{A}, {Row}}}));
+	Root.SetContent(MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{A}, {Row}}}));
 	Root.Update();
 	ASSERT_TRUE(Root.SetFocus(A));
 	EXPECT_TRUE(Root.Navigate(EMonaNavigation::Right));
@@ -2825,7 +2829,7 @@ TEST(FMonaControls, OverlayZOrderLeavesTabOrderAndPopupLayerIntact)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Layers = std::make_shared<MOverlay>();
+	auto Layers = MNew<MOverlay>({});
 	auto First = MNew<MButton>({.Caption = "First", .OnClick = [] {}});
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"A", "B"}).OnSelect({}));
 	const FMonaSlot Top{.Vertical = EMonaAlign::Start};
@@ -2856,7 +2860,7 @@ TEST(FMonaControls, HoverMovesBetweenSiblingsWithoutLeavingParent)
 	using namespace Durin;
 	std::vector<bool> Changes;
 	FMonaWidgetRoot Root;
-	auto Row = std::make_shared<MHorizontalBox>();
+	auto Row = MNew<MHorizontalBox>({});
 	auto Left = MNew<MButton>({.OnClick = [] {}});
 	auto Right = MNew<MButton>({.OnClick = [] {}});
 	Left->SetOnHoverChanged([&](bool Inside) { Changes.push_back(Inside); });
@@ -2879,7 +2883,7 @@ TEST(FMonaControls, InteractionSeparatesHoverPressFocusAndDisabledState)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Parent = std::make_shared<MPanel>();
+	auto Parent = MNew<MPanel>({});
 	int Clicks = 0;
 	FMonaButtonStyle Style;
 	auto Button = MNew<MButton>({.Caption = "Apply", .OnClick = [&] { ++Clicks; }, .Style = Style});
@@ -2920,10 +2924,10 @@ TEST(FMonaControls, InteractionDisablesComposedControlsWithoutPublishing)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Stack = std::make_shared<MVerticalBox>();
+	auto Stack = MNew<MVerticalBox>({});
 	int Requests = 0;
-	auto Content = std::make_shared<MLabel>("Display");
-	auto Check = MCheckBox::Create(Content, false, [&](bool) { ++Requests; });
+	auto Content = MNew<MLabel>({.Text = "Display"});
+	auto Check = MNew<MCheckBox>({.Content = Content, .IsChecked = false, .OnChanged = [&](bool) { ++Requests; }});
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}).OnSelect([&](size_t) { ++Requests; }));
 	Combo->SetSelection({}, "Unknown");
 	Stack->AddChild(Check);
@@ -2960,7 +2964,7 @@ TEST(FMonaControls, InteractionDisablingCancelsNumericDragAndDraft)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	std::vector<EMonaEdit> Events;
-	auto Number = MNumericDrag::Create(3, 0, 20, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	auto Number = MNew<MNumericDrag>(MNumericDrag::Integer(3, 0, 20, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); }));
 	Root.SetSurface({180, 40}, 1);
 	Root.SetContent(Number);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
@@ -3009,12 +3013,12 @@ TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({360, 500}, 1));
-	auto Stack = std::make_shared<MVerticalBox>();
+	auto Stack = MNew<MVerticalBox>({});
 	int Changes = 0;
-	auto Check = MCheckBox::Create("Enabled", false, [&](bool Next) {
+	auto Check = MNew<MCheckBox>({.Caption = "Enabled", .IsChecked = false, .OnChanged = [&](bool Next) {
 		EXPECT_TRUE(Next);
 		++Changes;
-	});
+	}});
 	std::vector<size_t> Picks;
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("State").Options(std::vector<std::string>{"Same", "Same", "Third"})
 		.OnSelect([&](size_t Index) { Picks.push_back(Index); }));
@@ -3069,18 +3073,18 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Bar = std::make_shared<MMultiBoxWidget>();
+	auto Bar = MNew<MMultiBoxWidget>({});
 	auto Make = [](const char* Name) {
-		return SMenuAnchor::CreateMenu(Name, {{"Action"}});
+		return MNew<SMenuAnchor>({.Caption = Name, .Entries = {{"Action"}}});
 	};
 	auto File = Make("File"), Edit = Make("Edit"), Disabled = Make("Disabled"), Help = Make("Help");
 	auto Overflow = FMultiBoxBuilder::MakeOverflow({
 		{File, {"File"}}, {Edit, {"Edit"}}, {Disabled, {"Disabled"}}, {Help, {"Help"}}});
-	auto More = SMenuAnchor::CreateMenu("Commands", Overflow), Other = Make("Other");
+	auto More = MNew<SMenuAnchor>({.Caption = "Commands", .OnGetEntries = Overflow}), Other = Make("Other");
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(Edit) && Bar->AddMenu(Disabled) && Bar->AddMenu(Help));
 	ASSERT_TRUE(Bar->SetOverflow(More));
 	Disabled->SetEnabled(false);
-	auto Row = std::make_shared<MHorizontalBox>();
+	auto Row = MNew<MHorizontalBox>({});
 	Row->AddChild(Bar, FMonaBoxSize::Fill());
 	Row->AddChild(Other);
 	ASSERT_TRUE(Root.SetContent(Row));
@@ -3182,9 +3186,9 @@ TEST(FMonaControls, OpenMenuFollowsCommandAvailabilityAndVisibility)
 		if (SwitchTarget) ++Target;
 		return true;
 	});
-	auto Menu = SMenuAnchor::CreateMenu("Commands", {Toggle, {"Fallback", {[&] { Calls += 10; }}}},
-		[&] { return [&, Opened = Target] { return Target == Opened; }; });
-	auto Bar = std::make_shared<MVerticalBox>();
+	auto Menu = MNew<SMenuAnchor>({.Caption = "Commands", .Entries = {Toggle, {"Fallback", {[&] { Calls += 10; }}}},
+		.Capture = [&] { return [&, Opened = Target] { return Target == Opened; }; }});
+	auto Bar = MNew<MVerticalBox>({});
 	Bar->AddChild(Menu);
 	ASSERT_TRUE(Root.SetContent(Bar));
 	ASSERT_TRUE(Root.SetFocus(Menu));
@@ -3229,8 +3233,8 @@ TEST(FMonaControls, MenuStackNavigatesAndDismissesOneBranchAtATime)
 			{"Unavailable", {.CanExecute = [] { return false; }}}, {"Action", {[&] { ++Calls; }}}});
 		auto Branch = std::make_shared<const FMenuEntries>(FMenuEntries{
 			{"Tools", {.CanExecute = [&] { return Enabled; }}, Leaves}});
-		auto Anchor = SMenuAnchor::CreateMenu("Main", {{"Window", {}, Branch}});
-		auto Bar = std::make_shared<MVerticalBox>();
+		auto Anchor = MNew<SMenuAnchor>({.Caption = "Main", .Entries = {{"Window", {}, Branch}}});
+		auto Bar = MNew<MVerticalBox>({});
 		Bar->AddChild(Anchor);
 		ASSERT_TRUE(Root.SetContent(Bar));
 		ASSERT_TRUE(Root.SetFocus(Anchor));
@@ -3278,8 +3282,8 @@ TEST(FMonaControls, MenuStackReplacesHoveredSiblingAndGuardsTheWholeChain)
 			{"Long command title", {[&, I] { Chosen = I; }}}});
 		Entries.push_back({.Label = "Group", .SubMenu = Actions});
 	}
-	auto Anchor = SMenuAnchor::CreateMenu("Main", std::move(Entries),
-		[&] { return [&] { return Current; }; });
+	auto Anchor = MNew<SMenuAnchor>({.Caption = "Main", .Entries = std::move(Entries),
+		.Capture = [&] { return [&] { return Current; }; }});
 	ASSERT_TRUE(Root.SetContent(Anchor));
 	ASSERT_TRUE(Root.SetFocus(Anchor));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -3323,7 +3327,7 @@ TEST(FMonaControls, SubMenuIntentProtectsMatureBranchesInBothDirections)
 		Root.SetSurface({160, 60}, 1.5f);
 		Root.SetPopupWorkArea(FMonaRect{{-500, -400}, {Left ? 170.f : 700.f, 600}});
 		auto Model = std::make_shared<const FMenuEntries>(FMenuEntries{{"Long command title"}});
-		auto Anchor = SMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}, {"Group", {}, Model}});
+		auto Anchor = MNew<SMenuAnchor>({.Caption = "Main", .Entries = {{"Group", {}, Model}, {"Group", {}, Model}}});
 		ASSERT_TRUE(Root.SetContent(Anchor));
 		ASSERT_TRUE(Root.SetFocus(Anchor));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}, 0));
@@ -3365,7 +3369,7 @@ TEST(FMonaControls, PointMenusFollowScreenCoordinatesAndRetireChildrenBeforeThei
 	using namespace Durin;
 	FMonaHeadlessApplication App;
 	FMonaWidgetRoot Root(App);
-	auto Owner = std::make_shared<MVerticalBox>();
+	auto Owner = MNew<MVerticalBox>({});
 	auto Invoker = MNew<MButton>({.Caption = "Invoker"});
 	Owner->AddChild(Invoker);
 	ASSERT_TRUE(Root.SetSurface({300, 200}, 2));
@@ -3424,7 +3428,7 @@ TEST(FMonaControls, HostedMenuReturnsContentToItsHostAndClosesOnOwnerRemoval)
 		auto UsingApplicationMenuStack() const -> bool override { return true; }
 	};
 	FMonaWidgetRoot Root;
-	auto Owner = std::make_shared<MVerticalBox>();
+	auto Owner = MNew<MVerticalBox>({});
 	auto Content = MNew<MButton>({.Caption = "Hosted"});
 	auto Host = std::make_shared<FHost>();
 	ASSERT_TRUE(Root.SetSurface({150, 100}, 1));
@@ -3523,16 +3527,16 @@ TEST(FMonaControls, PopupTracksAnchorWithoutMovingRowsOrClickingThrough)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({240, 400}, 1));
-	auto Stack = std::make_shared<MVerticalBox>();
+	auto Stack = MNew<MVerticalBox>({});
 	int Clicks = 0;
 	auto First = MNew<MButton>({.Caption = "First", .OnClick = [&] { ++Clicks; }});
 	Stack->AddChild(First);
-	for (int I = 0; I < 3; ++I) Stack->AddChild(std::make_shared<MLabel>("Row"));
+	for (int I = 0; I < 3; ++I) Stack->AddChild(MNew<MLabel>({.Text = "Row"}));
 	std::vector<size_t> Picks;
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("State").Options(std::vector<std::string>(20, "Same"))
 		.OnSelect([&](size_t Index) {
 			Picks.push_back(Index);
-			Root.SetContent(std::make_shared<MLabel>("Replacement"));
+			Root.SetContent(MNew<MLabel>({.Text = "Replacement"}));
 		}));
 	Stack->AddChild(Combo);
 	auto Last = MNew<MButton>({.Caption = "Last", .OnClick = [&] { ++Clicks; }});
@@ -3588,8 +3592,8 @@ TEST(FMonaControls, PopupCanReopenAfterEditingAndClosesOnDetach)
 	Mona::FSlateApplication::Create();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({240, 200}, 1));
-	auto Stack = std::make_shared<MVerticalBox>();
-	auto Field = std::make_shared<MEditableText>("seed", MEditableText::FCommit{});
+	auto Stack = MNew<MVerticalBox>({});
+	auto Field = MNew<MEditableText>({.Text = "seed", .OnCommit = MEditableText::FCommit{}});
 	Stack->AddChild(Field);
 	ASSERT_TRUE(Root.SetContent(Stack));
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options(std::vector<std::string>{"A", "B", "C"}).OnSelect([](size_t) {}));
@@ -3625,9 +3629,9 @@ TEST(FMonaControls, CompoundButtonRoutesContentAndPaddingOnce)
 	Button = MNew<MButton>({.OnClick = [&] {
 		if (++Outer == 2) Button->SetContent(Nested);
 	}});
-	auto Row = std::make_shared<MHorizontalBox>();
-	auto Label = std::make_shared<MLabel>("Label", FMonaLabelStyle{.Padding = 0});
-	Row->AddChild(std::make_shared<MBox>(FVector2f{12, 12}, 1));
+	auto Row = MNew<MHorizontalBox>({});
+	auto Label = MNew<MLabel>({.Text = "Label", .Style = FMonaLabelStyle{.Padding = 0}});
+	Row->AddChild(MNew<MBox>({.Size = FVector2f{12, 12}, .Color = 1}));
 	Row->AddChild(Label, FMonaBoxSize::Fill());
 	ASSERT_TRUE(Button->SetContent(Row, {.Padding = {4, 4, 4, 4}}));
 	ASSERT_TRUE(Root.SetContent(Button));
@@ -3669,14 +3673,14 @@ namespace
 TEST(FMonaControls, ProjectsAnOffscreenSplitPaneBeforeScrollingItsRow)
 {
 	using namespace Durin;
-	auto Target = std::make_shared<FRevealTarget>(FVector2f{40, 20}, 1);
-	auto Grid = std::make_shared<MGridPanel>();
-	Grid->AddChild(std::make_shared<MBox>(FVector2f{40, 100}, 2));
+	auto Target = MNew<FRevealTarget>({.Size = {40, 20}, .Color = 1});
+	auto Grid = MNew<MGridPanel>({});
+	Grid->AddChild(MNew<MBox>({.Size = FVector2f{40, 100}, .Color = 2}));
 	Grid->AddChild(Target, {.Row = 1});
-	Grid->AddChild(std::make_shared<MBox>(FVector2f{40, 80}, 3), {.Row = 2});
-	auto Split = MNew<MSplitter>(EMonaOrientation::Horizontal, {.Panes = {{Grid, 1.f, 20}, {std::make_shared<MBox>(FVector2f{40, 10}, 4), 1.f, 20}}});
-	auto Stack = std::make_shared<MScrollBox>();
-	Stack->AddChild(std::make_shared<MBox>(FVector2f{100, 200}, 5));
+	Grid->AddChild(MNew<MBox>({.Size = FVector2f{40, 80}, .Color = 3}), {.Row = 2});
+	auto Split = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Grid, 1.f, 20}, {MNew<MBox>({.Size = FVector2f{40, 10}, .Color = 4}), 1.f, 20}}});
+	auto Stack = MNew<MScrollBox>({});
+	Stack->AddChild(MNew<MBox>({.Size = FVector2f{100, 200}, .Color = 5}));
 	Stack->AddChild(Split);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 40}, 1);
@@ -3697,19 +3701,19 @@ TEST(FMonaControls, RevealsClippedGridDescendantsInsideOutAndStopsWhenIdle)
 	{
 		auto ComputeDesiredSize() const -> FVector2f override { return {80, 50}; }
 	};
-	auto Outer = std::make_shared<MScrollBox>();
-	auto Inner = std::make_shared<MScrollBox>(100.f);
+	auto Outer = MNew<MScrollBox>({});
+	auto Inner = MNew<MScrollBox>({.RevealPadding = 100});
 	auto View = std::make_shared<FViewport>();
-	auto Grid = std::make_shared<MGridPanel>();
-	auto First = std::make_shared<FRevealTarget>(FVector2f{80, 10}, 1);
-	auto Last = std::make_shared<FRevealTarget>(FVector2f{80, 20}, 2);
-	auto Huge = std::make_shared<FRevealTarget>(FVector2f{80, 90}, 3);
-	Outer->AddChild(std::make_shared<MBox>(FVector2f{80, 100}, 0));
+	auto Grid = MNew<MGridPanel>({});
+	auto First = MNew<FRevealTarget>({.Size = {80, 10}, .Color = 1});
+	auto Last = MNew<FRevealTarget>({.Size = {80, 20}, .Color = 2});
+	auto Huge = MNew<FRevealTarget>({.Size = {80, 90}, .Color = 3});
+	Outer->AddChild(MNew<MBox>({.Size = FVector2f{80, 100}, .Color = 0}));
 	Outer->AddChild(View);
 	View->AddChild(Inner);
 	Inner->AddChild(Grid);
 	Grid->AddChild(First);
-	Grid->AddChild(std::make_shared<MBox>(FVector2f{80, 100}, 0), {.Row = 1});
+	Grid->AddChild(MNew<MBox>({.Size = FVector2f{80, 100}, .Color = 0}), {.Row = 1});
 	Grid->AddChild(Last, {.Row = 2});
 	Grid->AddChild(Huge, {.Row = 3});
 	FMonaWidgetRoot Root;
@@ -3745,15 +3749,15 @@ TEST(FMonaControls, VirtualNavigationCanMoveAnAncestorAndRevokesStaleRequests)
 		auto ComputeDesiredSize() const -> FVector2f override { return {80, 100}; }
 	};
 	FMonaWidgetRoot Root;
-	auto Stack = std::make_shared<MScrollBox>();
+	auto Stack = MNew<MScrollBox>({});
 	auto View = std::make_shared<FViewport>();
 	auto Redirect = MNew<MButton>({.Caption = "Other", .OnClick = {}});
 	std::function<void()> DuringBind;
-	auto List = std::make_shared<MListView>(20.f, [&](int32, std::shared_ptr<MWidget> Row) {
+	auto List = MNew<MListView>({.ItemHeight = 20, .OnGenerateRow = [&](int32, std::shared_ptr<MWidget> Row) {
 		if (auto Callback = std::exchange(DuringBind, {})) Callback();
 		if (Row) Row->SetEnabled(true);
 		return Row ? Row : MNew<MButton>({.Caption = "Row", .OnClick = {}});
-	});
+	}});
 	List->RefreshItems(10000);
 	View->AddChild(List);
 	Stack->AddChild(View);
@@ -3790,23 +3794,23 @@ TEST(FMonaControls, VirtualNavigationFollowsItemsAndHandlesInterruptedBinding)
 	using namespace Durin;
 	struct FTarget final : MBox
 	{
-		FTarget() : MBox({80, 20}, 1) {}
+		FTarget() : MBox({.Size = {80, 20}, .Color = 1}) {}
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 	};
 	FMonaWidgetRoot Root;
 	std::function<void()> DuringBind;
 	bool Fail = false;
-	auto List = std::make_shared<MListView>(20.f, [&](int32, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
+	auto List = MNew<MListView>({.ItemHeight = 20, .OnGenerateRow = [&](int32, std::shared_ptr<MWidget> Row) -> std::shared_ptr<MWidget> {
 		if (auto Callback = std::exchange(DuringBind, {})) Callback();
 		if (Fail) return {};
 		if (!Row)
 		{
-			auto Panel = std::make_shared<MPanel>();
+			auto Panel = MNew<MPanel>({});
 			Panel->AddChild(std::make_shared<FTarget>());
 			Row = Panel;
 		}
 		return Row;
-	});
+	}});
 	List->RefreshItems(10000);
 	Root.SetSurface({80, 40}, 1);
 	Root.SetContent(List);
@@ -3854,11 +3858,11 @@ TEST(FMonaControls, NavigatesClippedStackAndActivatesOnce)
 {
 	using namespace Durin;
 	int Clicks = 0;
-	auto Stack = std::make_shared<MScrollBox>();
+	auto Stack = MNew<MScrollBox>({});
 	auto First = MNew<MButton>({.Caption = "First", .OnClick = [&] { ++Clicks; }});
 	auto Last = MNew<MButton>({.Caption = "Last", .OnClick = [&] { ++Clicks; }});
 	Stack->AddChild(First);
-	Stack->AddChild(std::make_shared<MBox>(FVector2f{20, 100}, 0));
+	Stack->AddChild(MNew<MBox>({.Size = FVector2f{20, 100}, .Color = 0}));
 	Stack->AddChild(Last);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({200, 60}, 1);
@@ -3893,14 +3897,14 @@ TEST(FMonaControls, FractionalDragKeepsPrecisionAndReleasesOnRejection)
 {
 	using namespace Durin;
 	int Begins = 0, Commits = 0, Cancels = 0;
-	auto Drag = MNumericDrag::Create(-1.125, FMonaNumber{.Maximum = 1, .Step = 0.1, .Precision = 1},
-		[&](EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
+	auto Drag = MNew<MNumericDrag>({.Value = -1.125, .Format = FMonaNumber{.Maximum = 1, .Step = 0.1, .Precision = 1},
+		.OnEdit = [&](EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
 			if (Phase == EMonaEdit::Begin) ++Begins;
 			if (Phase == EMonaEdit::Commit) ++Commits;
 			if (Phase == EMonaEdit::Cancel) ++Cancels;
 			if (Phase == EMonaEdit::Preview && Value == 1) return {};
 			return Value;
-		});
+		}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({150, 40}, 1);
 	Root.SetContent(Drag);
@@ -3925,12 +3929,12 @@ TEST(FMonaControls, BoundCaptionAndCheckStateFollowTheModelWithoutPublishingInpu
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({240, 80}, 1));
 	std::optional<bool> State;
-	auto Check = MCheckBox::Create("Option", TAttribute<std::optional<bool>>::CreateLambda([&] { return State; }),
-		[](bool) { ADD_FAILURE(); });
+	auto Check = MNew<MCheckBox>({.Caption = "Option", .IsChecked = TAttribute<std::optional<bool>>::CreateLambda([&] { return State; }),
+		.OnChanged = [](bool) { ADD_FAILURE(); }});
 	auto Button = MNew<MButton>({.Caption = TAttribute<std::string>::CreateLambda([&] {
 		return State.value_or(false) ? "Disable" : "Enable";
 	}), .OnClick = {}});
-	auto Stack = std::make_shared<MVerticalBox>();
+	auto Stack = MNew<MVerticalBox>({});
 	Stack->AddChild(Check);
 	Stack->AddChild(Button);
 	ASSERT_TRUE(Root.SetContent(Stack));
@@ -3948,8 +3952,8 @@ TEST(FMonaControls, ResponsiveRowKeepsDraftAndRetiresHiddenMenus)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	auto Search = MNew<MSearchBox>({});
-	auto Options = SMenuAnchor::CreateMenu("Options", FMenuEntries{{"Action", {[] {}}}});
-	auto More = SMenuAnchor::CreateMenu("…", FMenuEntries{{"Action", {[] {}}}});
+	auto Options = MNew<SMenuAnchor>({.Caption = "Options", .Entries = FMenuEntries{{"Action", {[] {}}}}});
+	auto More = MNew<SMenuAnchor>({.Caption = "…", .Entries = FMenuEntries{{"Action", {[] {}}}}});
 	auto Row = MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 120}, {More, 48}}});
 	ASSERT_TRUE(Root.SetSurface({360, 80}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
@@ -3974,7 +3978,7 @@ TEST(FMonaControls, ShortcutRowReturnsAfterResizing)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Column = std::make_shared<MVerticalBox>();
+	auto Column = MNew<MVerticalBox>({});
 	auto Button = MNew<MButton>({.Caption = "Advanced"});
 	Column->AddChild(MNew<MResponsiveRow>({.Choices = {{Button}}}));
 	ASSERT_TRUE(Root.SetSurface({20, 80}, 1));
@@ -4043,11 +4047,11 @@ TEST(FMonaControls, LocalEditsPreserveSourcesAndExplicitAssignmentsReplaceThem)
 	Root.SetSurface({240, 80}, 1);
 	std::string Source = "before";
 	bool Locked = false;
-	auto Text = std::make_shared<MEditableText>(TAttribute<std::string>::CreateLambda([&] { return Source; }),
-		[&](const std::string& Value, EMonaTextCommit) {
+	auto Text = MNew<MEditableText>({.Text = TAttribute<std::string>::CreateLambda([&] { return Source; }),
+		.OnCommit = [&](const std::string& Value, EMonaTextCommit) {
 			Source = Value + "!";
 			return true;
-		});
+		}});
 	Text->SetReadOnly(TAttribute<bool>::CreateLambda([&] { return Locked; }));
 	ASSERT_TRUE(Root.SetContent(Text));
 	Root.Update();
@@ -4070,7 +4074,7 @@ TEST(FMonaControls, LocalEditsPreserveSourcesAndExplicitAssignmentsReplaceThem)
 	EXPECT_EQ(Text->GetText(), "x!");
 
 	int32 N = 4;
-	auto Number = MNumericDrag::Create(TAttribute<int32>::CreateLambda([&] { return N; }), 0, 10, {});
+	auto Number = MNew<MNumericDrag>(MNumericDrag::Integer(TAttribute<int32>::CreateLambda([&] { return N; }), 0, 10, {}));
 	ASSERT_TRUE(Root.SetContent(Number));
 	Root.Update();
 	ASSERT_EQ(Number->GetValue(), 4);
@@ -4093,7 +4097,7 @@ TEST(FMonaControls, OptionalNumberPreservesDraftUntilTheSourceChanges)
 	FMonaWidgetRoot Root;
 	Root.SetSurface({240, 80}, 1);
 	std::optional<FNumericValue> Source;
-	auto Field = MNumericDrag::Create(uint64(0), FMonaNumber{.bInteger = true}, {});
+	auto Field = MNew<MNumericDrag>({.Value = uint64(0), .Format = FMonaNumber{.bInteger = true}, .OnEdit = {}});
 	Field->SetOptionalNumber(TAttribute<std::optional<FNumericValue>>::CreateLambda([&] { return Source; }), "Mixed");
 	ASSERT_TRUE(Root.SetContent(Field));
 	Root.Update();
@@ -4124,11 +4128,11 @@ TEST(FMonaControls, SingleLineTextKeepsUnicodeDraftLocalUntilAccepted)
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({90, 42}, 1.5f));
 	std::vector<EMonaTextCommit> Commits;
-	auto Text = std::make_shared<MEditableText>("seed", [&](const std::string& Value, EMonaTextCommit Reason) {
+	auto Text = MNew<MEditableText>({.Text = "seed", .OnCommit = [&](const std::string& Value, EMonaTextCommit Reason) {
 		if (Value == "!") return false;
 		Commits.push_back(Reason);
 		return true;
-	});
+	}});
 	ASSERT_TRUE(Root.SetContent(Text));
 	ASSERT_TRUE(Root.SetFocus(Text));
 	auto Key = [&](EKey Code, EKeyModFlags Mods = EKeyModFlags::None) {
@@ -4199,7 +4203,7 @@ TEST(FMonaControls, SemanticSubmitAndBackPreserveNumericEditBoundaries)
 	FMonaWidgetRoot Root;
 	Root.SetSurface({200, 40}, 1);
 	std::vector<EMonaEdit> Events;
-	auto Number = MNumericDrag::Create(3, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	auto Number = MNew<MNumericDrag>(MNumericDrag::Integer(3, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); }));
 	Root.SetContent(Number);
 	ASSERT_TRUE(Root.SetFocus(Number));
 	auto Pad = [&](EMonaAction Action, bool Repeat = false) {
@@ -4230,8 +4234,8 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	ASSERT_TRUE(Root.SetSurface({200, 40}, 1));
 	std::vector<EMonaEdit> Events;
 	const double Original = 1.234567890123;
-	auto Number = MNumericDrag::Create(Original, FMonaNumber{.Precision = 1, .Caption = "Range", .Units = "m"},
-		[&](EMonaEdit Phase, FNumericValue Value) { Events.push_back(Phase); return std::optional(Value); });
+	auto Number = MNew<MNumericDrag>({.Value = Original, .Format = FMonaNumber{.Precision = 1, .Caption = "Range", .Units = "m"},
+		.OnEdit = [&](EMonaEdit Phase, FNumericValue Value) { Events.push_back(Phase); return std::optional(Value); }});
 	ASSERT_TRUE(Root.SetContent(Number));
 	ASSERT_TRUE(Root.SetFocus(Number));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -4259,7 +4263,7 @@ TEST(FMonaControls, NumericTextPreservesSourceAndRejectsPartialOrStaleDrafts)
 	ASSERT_TRUE(Key(EKey::Enter));
 	EXPECT_EQ(Number->GetNumber(), -1.25);
 	EXPECT_EQ(Events, (std::vector{EMonaEdit::Begin, EMonaEdit::PreviewText, EMonaEdit::Commit}));
-	auto Integer = MNumericDrag::Create(2, -10, 10, MNumericDrag::FEdit{});
+	auto Integer = MNew<MNumericDrag>(MNumericDrag::Integer(2, -10, 10, MNumericDrag::FEdit{}));
 	ASSERT_TRUE(Root.SetContent(Integer));
 	ASSERT_TRUE(Root.SetFocus(Integer));
 	ASSERT_TRUE(Key(EKey::Enter));
@@ -4287,7 +4291,7 @@ TEST(FMonaControls, NumericInputPreservesWideIntegersAndHonorsTextOnlyFields)
 		if (Phase == EMonaEdit::Commit) Commits.push_back(Next);
 		return std::optional(Next);
 	};
-	auto Number = MNumericDrag::Create(Max - 3, {.Step = 2, .bInteger = true}, Edit);
+	auto Number = MNew<MNumericDrag>({.Value = Max - 3, .Format = {.Step = 2, .bInteger = true}, .OnEdit = Edit});
 	ASSERT_TRUE(Root.SetContent(Number));
 	ASSERT_TRUE(Root.SetFocus(Number));
 	ASSERT_TRUE(Key(EKey::Right));
@@ -4302,14 +4306,14 @@ TEST(FMonaControls, NumericInputPreservesWideIntegersAndHonorsTextOnlyFields)
 	Type("9007199254740993");
 	EXPECT_EQ(Number->GetNumericValue().ToString(), "9007199254740993");
 	EXPECT_EQ(Commits.back(), 9007199254740993ull);
-	auto Signed = MNumericDrag::Create(int64(-1), {.Step = Max, .bInteger = true}, Edit);
+	auto Signed = MNew<MNumericDrag>({.Value = int64(-1), .Format = {.Step = Max, .bInteger = true}, .OnEdit = Edit});
 	ASSERT_TRUE(Root.SetContent(Signed));
 	ASSERT_TRUE(Root.SetFocus(Signed));
 	ASSERT_TRUE(Key(EKey::Left));
 	EXPECT_EQ(Signed->GetNumericValue(), std::numeric_limits<int64>::lowest());
 	ASSERT_TRUE(Key(EKey::Right));
 	EXPECT_EQ(Signed->GetNumericValue(), std::numeric_limits<int64>::max());
-	auto Typed = MNumericDrag::Create(1., {.Precision = 17, .AllowSpin = false}, Edit);
+	auto Typed = MNew<MNumericDrag>({.Value = 1., .Format = {.Precision = 17, .AllowSpin = false}, .OnEdit = Edit});
 	ASSERT_TRUE(Root.SetContent(Typed));
 	ASSERT_TRUE(Root.SetFocus(Typed));
 	Key(EKey::Right);
@@ -4322,13 +4326,13 @@ TEST(FMonaControls, NumericCompositionKeepsSiblingsAndOneTabStop)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Stack = std::make_shared<MScrollBox>();
+	auto Stack = MNew<MScrollBox>({});
 	int Commits = 0;
-	auto Number = MNumericDrag::Create(3., {.Caption = "Size", .Units = "cm"},
-		[&](EMonaEdit Phase, FNumericValue Value) {
+	auto Number = MNew<MNumericDrag>({.Value = 3., .Format = {.Caption = "Size", .Units = "cm"},
+		.OnEdit = [&](EMonaEdit Phase, FNumericValue Value) {
 			if (Phase == EMonaEdit::Commit) ++Commits;
 			return std::optional(Value);
-		});
+		}});
 	auto Next = MNew<MButton>({.Caption = "Next", .OnClick = [] {}});
 	Stack->AddChild(Number);
 	Stack->AddChild(Next);
@@ -4369,7 +4373,7 @@ TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 {
 	using namespace Durin;
 	std::vector<EMonaEdit> Events;
-	auto Drag = MNumericDrag::Create(5, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); });
+	auto Drag = MNew<MNumericDrag>(MNumericDrag::Integer(5, 0, 10, [&](EMonaEdit Phase, int32) { Events.push_back(Phase); }));
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 40}, 1);
 	Root.SetContent(Drag);
@@ -4404,8 +4408,8 @@ TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 TEST(FMonaWindowTests, ReplacementDetachesOldTreeAndPreservesWindowLookup)
 {
 	using namespace Durin;
-	auto Window = std::make_shared<MWindow>();
-	auto Panel = std::make_shared<MPanel>();
+	auto Window = MNew<MWindow>({});
+	auto Panel = MNew<MPanel>({});
 	auto Leaf = std::make_shared<MWidget>();
 	ASSERT_TRUE(Panel->AddChild(Leaf));
 	ASSERT_TRUE(Window->SetContent(Panel));
@@ -4465,7 +4469,7 @@ TEST(FMonaApplicationLifetimeTests, ClosesStartupWindowsWithoutRHIOrRenderAdmiss
 		~FRestoreApplication() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = PreviousExit; }
 	} Restore{PreviousExit};
 	Mona::FSlateApplication::Create();
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	auto Native = std::make_shared<FTestClientAreaWindow>();
 	std::weak_ptr<FTestClientAreaWindow> WeakNative = Native;
 	Window->SetNativeWindow(Native);
@@ -4522,15 +4526,15 @@ TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdopti
 	auto Renderer = std::make_unique<FRenderer>();
 	auto& Capture = *Renderer;
 	App.InitializeRenderer(std::move(Renderer));
-	auto Foreign = std::make_shared<MWindow>();
+	auto Foreign = MNew<MWindow>({});
 	Foreign->SetNativeWindow(std::make_shared<FForeignWindow>());
 	EXPECT_FALSE(App.AddNativeWindow(Foreign, false));
 	EXPECT_TRUE(App.GetWindows().empty());
 	for (int Index = 0; Index < 2; ++Index)
 	{
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetNativeWindow(std::make_shared<FVisibleWindow>());
-		ASSERT_TRUE(Window->SetContent(std::make_shared<MBox>(FVector2f{20, 20}, 1)));
+		ASSERT_TRUE(Window->SetContent(MNew<MBox>({.Size = FVector2f{20, 20}, .Color = 1})));
 		ASSERT_TRUE(App.AddNativeWindow(Window, false));
 		EXPECT_FALSE(Capture.HasViewport(*Window));
 		EXPECT_FALSE(Capture.IsWindowPresented(*Window));
@@ -4573,12 +4577,12 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 		auto IsVisible() const -> bool override { return !bMinimized; }
 		auto Focus() -> void override { ++FocusRequests; }
 	};
-	auto Host = std::make_shared<MWindow>();
+	auto Host = MNew<MWindow>({});
 	auto NativeHost = std::make_shared<FNativeWindow>();
 	Host->SetNativeWindow(NativeHost);
 	App.AddWindow(Host, false);
 	auto OpenCompanion = [&] {
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetNativeWindow(std::make_shared<FNativeWindow>());
 		EXPECT_TRUE(App.AddNativeWindow(Window, false));
 		Host->AddChildWindow(Window);
@@ -4616,11 +4620,11 @@ TEST(FMonaApplicationLifetimeTests, OwnedSurfaceFollowsApprovedHostDestruction)
 	};
 	std::weak_ptr<FBranchWindow> Closing;
 	{
-		auto Parent = std::make_shared<MWindow>();
+		auto Parent = MNew<MWindow>({});
 		auto NativeParent = std::make_shared<FBranchWindow>();
 		Closing = NativeParent;
 		Parent->SetNativeWindow(NativeParent);
-		auto Child = std::make_shared<MWindow>();
+		auto Child = MNew<MWindow>({});
 		Child->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 		NativeParent->Child = Child->GetNativeWindow();
 		Host->AddChildWindow(Parent);
@@ -4684,7 +4688,7 @@ TEST(FViewportPresentationTests, MissingNativeTargetDoesNotRegisterAViewport)
 TEST(FViewportPresentationTests, WindowPresentationQueryUsesOnlyTheCurrentWindowViewport)
 {
 	using namespace Durin;
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	MWindow OtherWindow;
 	Mona::FMonaRHIRenderer Renderer;
 	const Mona::FMonaRenderer& Query = Renderer;
@@ -4782,13 +4786,13 @@ TEST(FMonaSurfaceTests, MenuWindowsFollowPushLifetimeWhileHintsRemainReusable)
 		auto IsVisible() const -> bool override { return Visible; }
 		auto ReshapeWindow(int32, int32, int32, int32) -> void override { ++Reshapes; }
 	};
-	auto Owner = std::make_shared<MWindow>();
+	auto Owner = MNew<MWindow>({});
 	Mona::FPopupWindows Cache;
 	int Created = 0;
 	auto Create = [&](const std::shared_ptr<MWindow>& Parent) {
 		++Created;
 		auto Entry = std::make_shared<Mona::FPopupWindow>();
-		Entry->Window = std::make_shared<MWindow>();
+		Entry->Window = MNew<MWindow>({});
 		Entry->Window->SetNativeWindow(std::make_shared<FNative>());
 		Parent->AddChildWindow(Entry->Window);
 		return Entry;
@@ -4797,7 +4801,7 @@ TEST(FMonaSurfaceTests, MenuWindowsFollowPushLifetimeWhileHintsRemainReusable)
 	Root.SetSurface({320, 240}, 1);
 	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {1000, 800}});
 	auto Branch = std::make_shared<const FMenuEntries>(FMenuEntries{{"Leaf"}, {"Leaf"}});
-	auto Anchor = SMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}, {"Group", {}, Branch}});
+	auto Anchor = MNew<SMenuAnchor>({.Caption = "Commands", .Entries = {{"Group", {}, Branch}, {"Group", {}, Branch}}});
 	ASSERT_TRUE(Root.SetContent(Anchor));
 	ASSERT_TRUE(Root.SetFocus(Anchor));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -4884,7 +4888,7 @@ TEST(FMonaSurfaceTests, MenuWindowsFollowPushLifetimeWhileHintsRemainReusable)
 TEST(FViewportDisplaySourceTests, RetainedDrawReconcilesCachedFramebufferBeforeResize)
 {
 	using namespace Durin;
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetContent(Window));
 	Mona::FMonaRHIRenderer Renderer;
@@ -4920,14 +4924,14 @@ TEST(FMonaSurfaceTests, NativeDpiUnifiesLayoutTextClippingAndInput)
 	auto& App = Mona::FSlateApplication::Get();
 	auto* Handler = App.GetMessageHandler();
 	auto Native = std::make_shared<FWindow>();
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	Window->SetNativeWindow(Native);
-	auto Form = std::make_shared<MScrollBox>();
-	auto Drag = MNumericDrag::Create(0., FMonaNumber{.Caption = "位置 X="}, MNumericDrag::FNumericEdit{});
+	auto Form = MNew<MScrollBox>({});
+	auto Drag = MNew<MNumericDrag>({.Value = 0., .Format = FMonaNumber{.Caption = "位置 X="}, .OnEdit = MNumericDrag::FNumericEdit{}});
 	Form->AddChild(Drag);
 	// Separate the caption from later labels even when they share the mask page.
-	Form->AddChild(std::make_shared<MBox>(FVector2f{1, 1}, 0xffffffff));
-	for (int I = 0; I < 5; ++I) Form->AddChild(std::make_shared<MLabel>("Camera"));
+	Form->AddChild(MNew<MBox>({.Size = FVector2f{1, 1}, .Color = 0xffffffff}));
+	for (int I = 0; I < 5; ++I) Form->AddChild(MNew<MLabel>({.Text = "Camera"}));
 	Window->SetContent(Form);
 	Mona::FMonaSurfaceSubmission Last;
 	int Count = 0;
@@ -5020,15 +5024,15 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 	App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
 	auto* Input = App.GetMessageHandler();
 	auto Native = std::make_shared<FWindow>();
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	Window->SetNativeWindow(Native);
-	auto Stack = std::make_shared<MVerticalBox>();
-	auto Bar = std::make_shared<MMultiBoxWidget>();
+	auto Stack = MNew<MVerticalBox>({});
+	auto Bar = MNew<MMultiBoxWidget>({});
 	int Pick = -1;
 	auto Branch = std::make_shared<const FMenuEntries>(FMenuEntries{
 		{"Child", {[&] { Pick = 0; }}}, {"Child", {[&] { Pick = 1; }}}});
-	auto File = SMenuAnchor::CreateMenu("File", {{"Action"}});
-	auto More = SMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}});
+	auto File = MNew<SMenuAnchor>({.Caption = "File", .Entries = {{"Action"}}});
+	auto More = MNew<SMenuAnchor>({.Caption = "Commands", .Entries = {{"Group", {}, Branch}}});
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(More));
 	Stack->AddChild(Bar);
 	ASSERT_TRUE(Window->SetContent(Stack));
@@ -5098,7 +5102,7 @@ namespace
 		};
 		bool PreviousExit = GIsRequestingExit;
 		std::shared_ptr<FWindow> OwnerNative = std::make_shared<FWindow>();
-		std::shared_ptr<MWindow> Owner = std::make_shared<MWindow>();
+		std::shared_ptr<MWindow> Owner = MNew<MWindow>({});
 		std::shared_ptr<MButton> Original;
 		FRenderer* Renderer = nullptr;
 		int Activated = 0;
@@ -5134,7 +5138,7 @@ namespace
 	{
 		auto& App = Mona::FSlateApplication::Get();
 		auto Make = [] {
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetNativeWindow(std::make_shared<FWindow>());
 			return Window;
 		};
@@ -5159,13 +5163,13 @@ namespace
 	TEST_F(FMonaModalTests, ModalClockExcludesTheOwnerAndStopsCaretOnFocusTransfer)
 	{
 		auto& App = Mona::FSlateApplication::Get();
-		auto Dialog = std::make_shared<MWindow>();
+		auto Dialog = MNew<MWindow>({});
 		auto Native = std::make_shared<FWindow>();
 		Dialog->SetNativeWindow(Native);
-		auto Edit = std::make_shared<MEditableText>("text", [](const auto&, auto) { return true; });
+		auto Edit = MNew<MEditableText>({.Text = "text", .OnCommit = [](const auto&, auto) { return true; }});
 		auto Model = std::make_shared<const FMenuEntries>(FMenuEntries{{"Command"}});
-		auto Menu = SMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}});
-		auto Row = std::make_shared<MHorizontalBox>();
+		auto Menu = MNew<SMenuAnchor>({.Caption = "Main", .Entries = {{"Group", {}, Model}}});
+		auto Row = MNew<MHorizontalBox>({});
 		ASSERT_TRUE(Row->AddChild(Edit, FMonaBoxSize::Fill()));
 		ASSERT_TRUE(Row->AddChild(Menu, {}, {.Vertical = EMonaAlign::Start}));
 		ASSERT_TRUE(Dialog->SetContent(Row));
@@ -5198,22 +5202,22 @@ namespace
 	TEST_F(FMonaModalTests, NestedWindowsIsolateDispatchAndPreserveSuspendedSubmissions)
 	{
 		auto& App = Mona::FSlateApplication::Get();
-		auto Outer = std::make_shared<MWindow>();
+		auto Outer = MNew<MWindow>({});
 		auto Native = std::make_shared<FWindow>();
 		Outer->SetNativeWindow(Native);
 		int Closed = 0;
 		auto Button = MNew<MButton>({.Caption = "Close", .OnClick = [&] { ++Closed; Outer->RequestDestroyWindow(); }});
 		ASSERT_TRUE(Outer->SetContent(Button));
 		ASSERT_TRUE(App.AddNativeWindow(Outer, false));
-		auto Inner = std::make_shared<MWindow>();
+		auto Inner = MNew<MWindow>({});
 		Inner->SetNativeWindow(std::make_shared<FWindow>());
-		ASSERT_TRUE(Inner->SetContent(std::make_shared<MLabel>("Inner")));
+		ASSERT_TRUE(Inner->SetContent(MNew<MLabel>({.Text = "Inner"})));
 		int Pumps = 0;
 		auto* Input = App.GetMessageHandler();
 		OwnerNative->Pump = [&] {
 			++Pumps;
 			EXPECT_FALSE(App.CanAddModalWindow());
-			EXPECT_FALSE(App.AddModalWindow(std::make_shared<MWindow>()));
+			EXPECT_FALSE(App.AddModalWindow(MNew<MWindow>({})));
 			Input->OnWindowCloseRequested(OwnerNative);
 			Input->OnWindowFocus(OwnerNative, true);
 			Input->OnKeyDown(OwnerNative, EKey::Enter, {}, false);
@@ -5259,9 +5263,9 @@ namespace
 	TEST_F(FMonaModalTests, SlowTaskReturnsToItsOwnerAndOnlyTheTopWindowCanPump)
 	{
 		auto& App = Mona::FSlateApplication::Get();
-		auto Task = std::make_shared<MWindow>();
+		auto Task = MNew<MWindow>({});
 		Task->SetNativeWindow(std::make_shared<FWindow>());
-		ASSERT_TRUE(Task->SetContent(std::make_shared<MLabel>("Working")));
+		ASSERT_TRUE(Task->SetContent(MNew<MLabel>({.Text = "Working"})));
 		int Pumps = 0;
 		OwnerNative->Pump = [&] {
 			++Pumps;
@@ -5277,9 +5281,9 @@ namespace
 		EXPECT_EQ(Activated, 0);
 		EXPECT_EQ(Renderer->Drawn, (std::vector<MWindow*>{Task.get()}));
 
-		auto Nested = std::make_shared<MWindow>();
+		auto Nested = MNew<MWindow>({});
 		Nested->SetNativeWindow(std::make_shared<FWindow>());
-		ASSERT_TRUE(Nested->SetContent(std::make_shared<MLabel>("Confirm")));
+		ASSERT_TRUE(Nested->SetContent(MNew<MLabel>({.Text = "Confirm"})));
 		EXPECT_TRUE(App.AddModalWindow(Nested, {.OnTick = [&] {
 			App.TickModalWindow(Task);
 			EXPECT_EQ(Pumps, 1);
@@ -5298,9 +5302,9 @@ namespace
 	{
 		auto& App = Mona::FSlateApplication::Get();
 		auto Make = [] {
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetNativeWindow(std::make_shared<FWindow>());
-			Window->SetContent(std::make_shared<MLabel>("Modal"));
+			Window->SetContent(MNew<MLabel>({.Text = "Modal"}));
 			return Window;
 		};
 		Renderer->Fail = true;
@@ -5353,7 +5357,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	};
 	struct FProbe final : MBox
 	{
-		FProbe() : MBox({200, 120}, 1) {}
+		FProbe() : MBox({.Size = {200, 120}, .Color = 1}) {}
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		FMonaInput Last;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
@@ -5381,8 +5385,8 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	auto B = std::make_shared<FWindow>();
 	B->Origin = {-60, 40};
 	B->Scale = 2;
-	auto Parent = std::make_shared<MWindow>();
-	auto Child = std::make_shared<MWindow>();
+	auto Parent = MNew<MWindow>({});
+	auto Child = MNew<MWindow>({});
 	auto Left = std::make_shared<FProbe>();
 	auto Right = std::make_shared<FProbe>();
 	Parent->SetNativeWindow(A);
@@ -5443,7 +5447,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	EXPECT_EQ(Left->Last.Type, EMonaInput::Up);
 	EXPECT_FALSE(App.GetPointerCaptureWindow());
 
-	auto Blocker = std::make_shared<MWindow>();
+	auto Blocker = MNew<MWindow>({});
 	Blocker->SetNativeWindow(std::make_shared<FWindow>());
 	App.AddWindow(Blocker, false);
 	auto Blocked = App.FindPointerWindow(Overlap);
@@ -5477,7 +5481,7 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	};
 	struct FProbe final : MBox
 	{
-		FProbe() : MBox({160, 100}, 1) {}
+		FProbe() : MBox({.Size = {160, 100}, .Color = 1}) {}
 		std::shared_ptr<FOperation> Operation;
 		int Enters = 0, Leaves = 0, Overs = 0, Drops = 0;
 		FMonaInput Last;
@@ -5529,8 +5533,8 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	auto A = std::make_shared<FWindow>();
 	auto B = std::make_shared<FWindow>();
 	B->X = 0;
-	auto Source = std::make_shared<MWindow>();
-	auto Destination = std::make_shared<MWindow>();
+	auto Source = MNew<MWindow>({});
+	auto Destination = MNew<MWindow>({});
 	auto Left = std::make_shared<FProbe>();
 	auto Right = std::make_shared<FProbe>();
 	Source->SetNativeWindow(A);
@@ -5638,7 +5642,7 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 		auto IsVisible() const -> bool override { return bVisible; }
 	};
 	auto Native = std::make_shared<FStartupWindow>();
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	Window->SetNativeWindow(Native);
 	EXPECT_FALSE(App.AttachNativeSurface(Window));
 	App.AddWindow(Window, false);
@@ -5660,7 +5664,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	using namespace Durin;
 	struct FProbe final : MBox
 	{
-		FProbe() : MBox({100, 100}, 1) {}
+		FProbe() : MBox({.Size = {100, 100}, .Color = 1}) {}
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnStyleChanged() -> void override { SetColor(FMonaStyleSet::Resolve(GetStyleSet()).Label.Text.Foreground); }
 		int Begins = 0, Ends = 0, Losses = 0, Escapes = 0;
@@ -5746,7 +5750,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 		auto IsVisible() const -> bool override { return true; }
 	};
 	auto Native = std::make_shared<FVisibleWindow>();
-	auto Window = std::make_shared<MWindow>();
+	auto Window = MNew<MWindow>({});
 	Window->SetNativeWindow(Native);
 	auto Probe = std::make_shared<FProbe>();
 	ASSERT_TRUE(Window->SetContent(Probe));
@@ -5766,10 +5770,10 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	FMonaStyles Palette;
 	Palette.Label.Text.Foreground = 0xff020304;
 	ASSERT_TRUE(App.SetSurfaceStyleSet(Window, FMonaStyleSet::Create(Palette)));
-	auto OtherWindow = std::make_shared<MWindow>();
+	auto OtherWindow = MNew<MWindow>({});
 	OtherWindow->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	App.AddWindow(OtherWindow, false);
-	auto Direct = std::make_shared<MWindow>();
+	auto Direct = MNew<MWindow>({});
 	Direct->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	App.AddWindow(Direct, false);
 	EXPECT_FALSE(App.AddNativeWindow(Direct, false));
@@ -5883,7 +5887,7 @@ TEST(FMonaControls, DispatchDefersThemeChangesAndRecycledRowsForgetTheirHost)
 	Values.Numeric.Field.Frame.Hovered = FMonaBrush::Solid(0xff304050);
 	Values.Numeric.Field.Label.Padding = 12;
 	auto Theme = FMonaStyleSet::Create(Values);
-	auto Row = MNumericDrag::Create(5, 0, 10, [](EMonaEdit, int32) { ADD_FAILURE(); });
+	auto Row = MNew<MNumericDrag>(MNumericDrag::Integer(5, 0, 10, [](EMonaEdit, int32) { ADD_FAILURE(); }));
 	auto Button = MNew<MButton>({.Caption = "Switch", .OnClick = [&] {
 		const auto Before = Root.GetSnapshot();
 		Root.SetStyleSet(Theme);
@@ -5913,8 +5917,8 @@ TEST(FMonaControls, StateImagesChangeWithoutMovingHitTargets)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Stack = std::make_shared<MVerticalBox>();
-	auto Check = MCheckBox::Create("Check", false, [](bool) { ADD_FAILURE(); });
+	auto Stack = MNew<MVerticalBox>({});
+	auto Check = MNew<MCheckBox>({.Caption = "Check", .IsChecked = false, .OnChanged = [](bool) { ADD_FAILURE(); }});
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Pick").Options({"One", "Two"}).OnSelect([](size_t) { ADD_FAILURE(); }));
 	Stack->AddChild(Check);
 	Stack->AddChild(Combo);
@@ -5958,10 +5962,10 @@ TEST(FMonaControls, CaretBlinkUsesThePublicationClockAndStopsOnFocusLoss)
 	using namespace Durin;
 	FMonaStyles Styles;
 	Styles.Editable.Caret.Tint = 0xff123abc;
-	auto Edit = std::make_shared<MEditableText>("text", [](const auto&, auto) { return true; });
-	auto Row = std::make_shared<MHorizontalBox>();
+	auto Edit = MNew<MEditableText>({.Text = "text", .OnCommit = [](const auto&, auto) { return true; }});
+	auto Row = MNew<MHorizontalBox>({});
 	Row->AddChild(Edit, FMonaBoxSize::Fill());
-	Row->AddChild(std::make_shared<MBox>(FVector2f{30, 20}, 0xff123456));
+	Row->AddChild(MNew<MBox>({.Size = FVector2f{30, 20}, .Color = 0xff123456}));
 	double Now = 10.;
 	FMonaWidgetRoot Root([&] { return Now; });
 	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
@@ -5998,14 +6002,14 @@ TEST(FMonaControls, NumericDragUpdatesItsRangeEvenWhenTheLabelKeepsItsSize)
 	// Keep 22 and 23 the same width even when the system font uses proportional digits.
 	Style.Field.Label.Text.Family = "Courier New";
 	Style.Range = FMonaBrush::Solid(0xff345678, {0, 2});
-	auto Field = MNumericDrag::Create(22, 0, 100, {}, Style);
+	auto Field = MNew<MNumericDrag>(MNumericDrag::Integer(22, 0, 100, {}, Style));
 	auto RangeWidth = [&](const auto& Paint) {
 		const auto It = std::ranges::find(*Paint, Style.Range.Tint, &FMonaDrawElement::Color);
 		return It == Paint->end() ? -1.f : It->Bounds.Max.x - It->Bounds.Min.x;
 	};
-	auto Row = std::make_shared<MHorizontalBox>();
+	auto Row = MNew<MHorizontalBox>({});
 	Row->AddChild(Field, FMonaBoxSize::Fill());
-	Row->AddChild(std::make_shared<MBox>(FVector2f{30, 20}, 0xff123456));
+	Row->AddChild(MNew<MBox>({.Size = FVector2f{30, 20}, .Color = 0xff123456}));
 	FMonaWidgetRoot Root;
 	Root.SetSurface({230, 40}, 1);
 	Root.SetContent(Row);
@@ -6027,12 +6031,12 @@ TEST(FMonaControls, NumericDragUpdatesItsRangeEvenWhenTheLabelKeepsItsSize)
 TEST(FMonaControls, ScrollingUpdatesVisibleRowsAndPreservesStaticSiblings)
 {
 	using namespace Durin;
-	auto Scroll = std::make_shared<MScrollBox>();
+	auto Scroll = MNew<MScrollBox>({});
 	for (uint32 I = 0; I < 8; ++I)
-		Scroll->AddChild(std::make_shared<MBox>(FVector2f{80, 20}, 0xff220000 + I));
-	auto Row = std::make_shared<MHorizontalBox>();
+		Scroll->AddChild(MNew<MBox>({.Size = FVector2f{80, 20}, .Color = 0xff220000 + I}));
+	auto Row = MNew<MHorizontalBox>({});
 	Row->AddChild(Scroll, FMonaBoxSize::Fill());
-	Row->AddChild(std::make_shared<MBox>(FVector2f{20, 40}, 0xff123456));
+	Row->AddChild(MNew<MBox>({.Size = FVector2f{20, 40}, .Color = 0xff123456}));
 	FMonaWidgetRoot Root;
 	const FVector2f Size{100, 40};
 	Root.SetSurface(Size, 1);
@@ -6067,7 +6071,7 @@ TEST(FMonaControls, TextSelectionConsumesClipboardShortcutsWithoutPlatformServic
 	using namespace Durin;
 	ASSERT_FALSE(IsApplicationCoreInitialized());
 	FMonaWidgetRoot Root;
-	auto Field = std::make_shared<MEditableText>("文本", MEditableText::FCommit{});
+	auto Field = MNew<MEditableText>({.Text = "文本", .OnCommit = MEditableText::FCommit{}});
 	ASSERT_TRUE(Root.SetSurface({200, 40}, 1) && Root.SetContent(Field));
 	ASSERT_TRUE(Root.SetFocus(Field));
 	for (auto Key : {EKey::A, EKey::C, EKey::X, EKey::V})
@@ -6081,7 +6085,7 @@ TEST(FMonaControls, EditBrushesPreserveCaretScrollSelectionAndLocalUndo)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Text = std::make_shared<MEditableText>("WWWWWWWWWWWW", [](const auto&, auto) { return false; });
+	auto Text = MNew<MEditableText>({.Text = "WWWWWWWWWWWW", .OnCommit = [](const auto&, auto) { return false; }});
 	Root.SetSurface({80, 40}, 1);
 	Root.SetContent(Text);
 	ASSERT_TRUE(Root.SetFocus(Text));
@@ -6119,7 +6123,7 @@ TEST(FMonaControls, StandaloneLabelRasterizesCoverageAtDeviceScale)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Label = std::make_shared<MLabel>("Mona 显示", FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}});
+	auto Label = MNew<MLabel>({.Text = "Mona 显示", .Style = FMonaLabelStyle{.Text = {.bUseGlyphAtlas = false}}});
 	ASSERT_TRUE(Root.SetContent(Label));
 	FVector2f LogicalSize{};
 	for (float Scale : {1.f, 2.f})
@@ -6143,8 +6147,8 @@ TEST(FMonaControls, HostRolesCoalesceAndLocalOverridesSurviveReparenting)
 	FMonaWidgetRoot A, B;
 	A.SetSurface({240, 80}, 1);
 	B.SetSurface({240, 80}, 1);
-	auto Label = std::make_shared<MLabel>("Label");
-	auto Other = std::make_shared<MLabel>("Other");
+	auto Label = MNew<MLabel>({.Text = "Label"});
+	auto Other = MNew<MLabel>({.Text = "Other"});
 	ASSERT_TRUE(A.SetContent(Label));
 	ASSERT_TRUE(B.SetContent(Other));
 	const auto Plain = A.Update();
@@ -6226,12 +6230,12 @@ TEST(FMonaControls, HostChangesReachOpenOptionsAndPreserveDraftShaping)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"One", "Two"}).OnSelect([](size_t) { ADD_FAILURE(); }));
-	auto Stack = std::make_shared<MVerticalBox>();
-	auto Check = MCheckBox::Create("Check", false, [](bool) { ADD_FAILURE(); });
-	auto Edit = std::make_shared<MEditableText>("Draft", [](const std::string&, EMonaTextCommit) {
+	auto Stack = MNew<MVerticalBox>({});
+	auto Check = MNew<MCheckBox>({.Caption = "Check", .IsChecked = false, .OnChanged = [](bool) { ADD_FAILURE(); }});
+	auto Edit = MNew<MEditableText>({.Text = "Draft", .OnCommit = [](const std::string&, EMonaTextCommit) {
 		ADD_FAILURE();
 		return false;
-	});
+	}});
 	Stack->AddChild(Combo);
 	Stack->AddChild(Check);
 	Stack->AddChild(Edit);
@@ -6347,7 +6351,7 @@ TEST(FMonaControls, BoundBrushTracksPaintAndSizeUntilReplaced)
 	auto Brush = FMonaBrush::Solid(0xff112233, {10, 8});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
-	auto Leaf = std::make_shared<MImage>(TAttribute<FMonaBrush>::CreateLambda([&] { return Brush; }));
+	auto Leaf = MNew<MImage>({.Brush = TAttribute<FMonaBrush>::CreateLambda([&] { return Brush; })});
 	ASSERT_TRUE(Root.SetContent(Leaf));
 	auto Before = Root.Update();
 	ASSERT_EQ(Before->size(), 1u);
@@ -6372,8 +6376,8 @@ TEST(FMonaControls, ImageLeafAndFrameKeepPublishedArtIndependentOfTree)
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
 	FMonaBrush Brush{EMonaBrushDraw::Image, 0xffffffff, FMonaImageData::Create(1, 1, std::array<uint8, 4>{}), {10, 8}};
-	auto Leaf = std::make_shared<MImage>(Brush);
-	auto Border = std::make_shared<MBorder>(FMonaFrameStyle{.Background = Brush});
+	auto Leaf = MNew<MImage>({.Brush = Brush});
+	auto Border = MNew<MBorder>({.Style = FMonaFrameStyle{.Background = Brush}});
 	ASSERT_TRUE(Border->SetContent(Leaf, {.Padding = {2, 3, 4, 5}}));
 	ASSERT_TRUE(Root.SetContent(Border));
 	auto Before = Root.Update();
@@ -6404,15 +6408,15 @@ TEST(FMonaControls, MixedStateHoverAndKeyboardFocusPreserveHitGeometry)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Form = std::make_shared<MVerticalBox>();
+	auto Form = MNew<MVerticalBox>({});
 	std::optional<bool> Requested;
-	auto Check = MCheckBox::Create("Enabled", std::nullopt, [&](bool Next) { Requested = Next; });
+	auto Check = MNew<MCheckBox>({.Caption = "Enabled", .IsChecked = std::nullopt, .OnChanged = [&](bool Next) { Requested = Next; }});
 	Form->AddChild(Check);
 	Root.SetSurface({240, 80}, 1);
 	Root.SetContent(Form);
 	FMonaStyles Styles;
 	Styles.CheckBox.Undetermined = FMonaBrush::Solid(0xff123456, {20, 3});
-	Styles.CheckBox.Button.Label.HorizontalPadding = 6.f;
+	Styles.CheckBox.Button.Label.HorizontalPadding = 6;
 	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
 	Root.Update();
 	const auto Size = Check->GetCachedDesiredSize();
@@ -6448,7 +6452,7 @@ TEST(FMonaControls, KeyboardNavigationRevealsFocusedRows)
 	Mona::FSlateApplication::Create();
 	struct FRow final : MLabel
 	{
-		FRow() : MLabel("") {}
+		FRow() : MLabel(MLabel::FArguments{}) {}
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
@@ -6467,18 +6471,18 @@ TEST(FMonaControls, KeyboardNavigationRevealsFocusedRows)
 			return Row;
 		};
 		FMonaWidgetRoot Root;
-		auto Form = std::make_shared<MVerticalBox>();
+		auto Form = MNew<MVerticalBox>({});
 		Root.SetSurface({240, 400}, 1);
 		Root.SetContent(Form);
 		if (Recycle)
 		{
-			auto List = std::make_shared<MListView>(40.f, Generate);
+			auto List = MNew<MListView>({.ItemHeight = 40, .OnGenerateRow = Generate});
 			List->RefreshItems(10000);
 			Form->AddChild(List, FMonaBoxSize::Fill());
 		}
 		else
 		{
-			auto Stack = std::make_shared<MScrollBox>();
+			auto Stack = MNew<MScrollBox>({});
 			for (int I = 0; I < 10 + (Scroll ? Frames : 0); ++I) Stack->AddChild(Generate(I, {}));
 			Form->AddChild(Stack, FMonaBoxSize::Fill());
 		}

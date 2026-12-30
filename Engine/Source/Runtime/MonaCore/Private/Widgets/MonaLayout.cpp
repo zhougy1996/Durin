@@ -43,8 +43,8 @@ namespace Durin
 				{
 					if (Item.Frozen) continue;
 					const double Proposed = Item.Size + Delta * Weight(Item) / Total;
-					const double Next = std::clamp(Proposed, double(Item.Limits.Min.value_or(0)),
-						double(Item.Limits.Max.value_or(std::numeric_limits<float>::max())));
+					const double Next = std::clamp(Proposed, double(Item.Limits.Min.GetOr(0)),
+						double(Item.Limits.Max.GetOr(std::numeric_limits<float>::max())));
 					Item.Frozen = Next != Proposed;
 					Clamped |= Item.Frozen;
 					Consumed += Next - Item.Size;
@@ -104,13 +104,13 @@ namespace Durin
 	{
 		double Required = 0;
 		for (const auto& Track : Tracks)
-			Required += Track.Share ? Track.Minimum : Track.Desired;
+			Required += Track.Share.IsSet() ? Track.Minimum : Track.Desired;
 
 		Allocate(Tracks.size(), Available, [&](size_t I) -> FTrack {
 			const auto& Track = Tracks[I];
-			if (!Track.Share) return {Track.Desired};
-			if (*Track.Share == 0) return {};
-			return {0, 0, FMonaBoxSize::Fill(*Track.Share)};
+			if (!Track.Share.IsSet()) return {Track.Desired};
+			if (Track.Share.Get() == 0) return {};
+			return {0, 0, FMonaBoxSize::Fill(Track.Share.Get())};
 		}, [&](size_t I, double Size) { Tracks[I].Length = Tracks[I].Unconstrained = Logical(Size); });
 		if (Available < Required) return false;
 
@@ -119,7 +119,7 @@ namespace Durin
 		double Debt = 0;
 		auto Pay = [&](FMonaSplitTrack& Track)
 		{
-			if (!Track.Share) return;
+			if (!Track.Share.IsSet()) return;
 			const double Take = std::min(Debt, double(Track.Length) - Track.Minimum);
 			Track.Length = float(Track.Length - Take);
 			Debt -= Take;

@@ -14,7 +14,7 @@ namespace Durin::LevelEditor
 		class MCaption final : public MLabel
 		{
 		public:
-			MCaption() : MLabel("", &FMonaStyles::OverlayText) {}
+			MCaption() : MLabel({.Text = "", .Role = &FMonaStyles::OverlayText}) {}
 			auto IsSelfHitTestVisible() const -> bool override { return false; }
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{

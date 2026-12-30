@@ -50,7 +50,7 @@ TEST(FMonaControls, ThemeSwapsRetireAllButCurrentAndInFlightArtwork)
 		FMonaWidgetRoot Root;
 		const FVector2f Size{80, 40};
 		ASSERT_TRUE(Root.SetSurface(Size, 1));
-		ASSERT_TRUE(Root.SetContent(std::make_shared<MBorder>()));
+		ASSERT_TRUE(Root.SetContent(MNew<MBorder>({})));
 		int Uploads = 0;
 		auto Upload = [&](const FMonaImageData&) -> FTextureRHIRef {
 			++Uploads;
@@ -172,9 +172,9 @@ TEST(FMonaSurfaceTests, MultiScaleIconsRemainBoundedAcrossWindowsAndRevisions)
 		};
 		auto Brush = Load(1, Bytes);
 		FMonaWidgetRoot A, B;
-		auto Icon = std::make_shared<MImage>(Brush);
+		auto Icon = MNew<MImage>({.Brush = Brush});
 		ASSERT_TRUE(A.SetContent(Icon));
-		ASSERT_TRUE(B.SetContent(std::make_shared<MImage>(Brush)));
+		ASSERT_TRUE(B.SetContent(MNew<MImage>({.Brush = Brush})));
 		int Uploads = 0;
 		auto Upload = [&](const FMonaImageData&) -> FTextureRHIRef {
 			++Uploads;
@@ -251,7 +251,7 @@ TEST(FMonaSurfaceTests, RoundedShapesRemainIndependentOfClipResizeAndRetirement)
 	Mona::FMonaSurfaceSubmission InFlight;
 	{
 		FMonaWidgetRoot Root;
-		auto Border = std::make_shared<MBorder>();
+		auto Border = MNew<MBorder>({});
 		Root.SetSurface({40, 20}, 1.25f);
 		ASSERT_TRUE(Root.SetContent(Border));
 		FMonaFrameStyle Frame;
@@ -286,7 +286,7 @@ TEST(FMonaSurfaceTests, FrozenViewportMatchesIndependentFullRebuild)
 			Source->Texture = new FTestTexture();
 			Source->Receipt = std::make_shared<FViewportOutputReceipt>();
 			Source->Receipt->RecordProduced(7);
-			auto Widget = std::make_shared<MViewport>();
+			auto Widget = MNew<MViewport>({});
 			Widget->SetDisplaySource(Source);
 			Root.SetContent(Widget);
 			Root.SetSurface(Size, Scale);
@@ -465,9 +465,9 @@ TEST(FMonaSurfaceTests, SparseWidgetPhasesPreservePaintOrderAcrossSkippedFrames)
 	const FVector2f Logical{80, 40};
 	const auto Pixels = Logical * 1.25f;
 	auto Frame = std::make_shared<MFrame>();
-	auto Overlay = std::make_shared<MOverlay>();
+	auto Overlay = MNew<MOverlay>({});
 	auto Changing = std::make_shared<MOverflow>();
-	auto Sibling = std::make_shared<MBox>(Logical, 0x80000033);
+	auto Sibling = MNew<MBox>({.Size = Logical, .Color = 0x80000033});
 	ASSERT_TRUE(Overlay->AddChild(Changing, 0, {.Padding = {0, 0, 10, 0}}));
 	ASSERT_TRUE(Overlay->AddChild(Sibling, 1, {.Padding = {0, 0, 10, 0}}));
 	ASSERT_TRUE(Frame->AddChild(Overlay));
@@ -514,10 +514,10 @@ TEST(FMonaSurfaceTests, WidgetRangesSurviveMultipleEditsSkippedPublicationsAndCh
 		}
 	};
 	const FVector2f Size{100, 50};
-	auto Stack = std::make_shared<MOverlay>();
+	auto Stack = MNew<MOverlay>({});
 	auto Strip = std::make_shared<MStrip>();
-	auto Middle = std::make_shared<MBox>(Size, 0xff000020);
-	auto Last = std::make_shared<MBox>(Size, 0xff000030);
+	auto Middle = MNew<MBox>({.Size = Size, .Color = 0xff000020});
+	auto Last = MNew<MBox>({.Size = Size, .Color = 0xff000030});
 	ASSERT_TRUE(Stack->AddChild(Strip, 0));
 	ASSERT_TRUE(Stack->AddChild(Middle, 1));
 	ASSERT_TRUE(Stack->AddChild(Last, 2));
@@ -563,8 +563,8 @@ TEST(FMonaSurfaceTests, DisabledStateOnlyAffectsDescendants)
 			Out.push_back({Bounds, Clip, IsEffectivelyEnabled() ? 0xffffffffu : 0xff000000u});
 		}
 	};
-	auto Group = std::make_shared<MOverlay>();
-	auto Stack = std::make_shared<MOverlay>();
+	auto Group = MNew<MOverlay>({});
+	auto Stack = MNew<MOverlay>({});
 	ASSERT_TRUE(Group->AddChild(std::make_shared<MIndicator>(), 0));
 	ASSERT_TRUE(Group->AddChild(std::make_shared<MIndicator>(), 1));
 	ASSERT_TRUE(Stack->AddChild(Group, 0));
@@ -601,7 +601,7 @@ TEST(FMonaSurfaceTests, UnchangedWidgetFollowsArtworkPromotionToAnAtlas)
 		}
 	};
 	const FVector2f Size{40, 20};
-	auto Stack = std::make_shared<MOverlay>();
+	auto Stack = MNew<MOverlay>({});
 	auto A = std::make_shared<MIcon>(), B = std::make_shared<MIcon>();
 	A->Show(10);
 	ASSERT_TRUE(Stack->AddChild(A, 0));
@@ -705,7 +705,7 @@ TEST(FMonaSurfaceTests, FontReplacementInvalidatesGeometryAtConstantExtent)
 	FMonaWidgetRoot Root;
 	FMonaLabelStyle Style;
 	Style.Text.FontSize = 12;
-	auto Label = std::make_shared<MLabel>("Camera", Style);
+	auto Label = MNew<MLabel>({.Text = "Camera", .Style = Style});
 	ASSERT_TRUE(Root.SetContent(Label));
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
 	Mona::FMonaElementBatcher Batcher;
@@ -804,8 +804,8 @@ TEST(FMonaSurfaceTests, CachedImageRenewsDemandAndRetainsOnlySubmittedTextures)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto Stack = std::make_shared<MVerticalBox>();
-	auto View = std::make_shared<MViewport>();
+	auto Stack = MNew<MVerticalBox>({});
+	auto View = MNew<MViewport>({});
 	auto Source = std::make_shared<FTestDisplaySource>();
 	View->SetDisplaySource(Source);
 	View->SetDesiredSize({80, 60});
@@ -854,7 +854,7 @@ TEST(FViewportDisplaySourceTests, RebindingAndDensityChangesUseTheCurrentRetaine
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	auto View = std::make_shared<MViewport>();
+	auto View = MNew<MViewport>({});
 	auto A = std::make_shared<FTestDisplaySource>();
 	auto B = std::make_shared<FTestDisplaySource>();
 	A->Texture = new FTestTexture();

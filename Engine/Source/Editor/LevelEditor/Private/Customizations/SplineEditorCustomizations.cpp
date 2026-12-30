@@ -56,9 +56,9 @@ namespace Durin::LevelEditor
 			auto Prepare = [Current, Write = Context.PrepareWrite, &Editor]() -> FComponentElementSelection* {
 				return Current() && Write() && Current() ? Editor.GetMutableElementSelection() : nullptr;
 			};
-			auto Box = std::make_shared<MVerticalBox>();
+			auto Box = MNew<MVerticalBox>({});
 			auto Text = [&](std::string Label) {
-				Box->AddChild(std::make_shared<MWrappedLabel>(std::move(Label)));
+				Box->AddChild(MNew<MWrappedLabel>({.Text = std::move(Label)}));
 			};
 			auto Button = [&](std::string Label, auto Action) {
 				if (Context.bReadOnly) return;
@@ -69,8 +69,8 @@ namespace Durin::LevelEditor
 			auto Number = [&](std::string Label, double Initial, auto Commit) {
 				if (Context.bReadOnly) return Text(std::format("{}  {}", Label, Initial));
 				// Spline commands transact once on accepted input. The widget owns the draft until then.
-				Box->AddChild(MNumericDrag::Create(Initial, {.Precision = 4, .Caption = Label, .AllowSpin = false},
-					[Prepare, Commit, Current](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
+				Box->AddChild(MNew<MNumericDrag>({.Value = Initial, .Format = {.Precision = 4, .Caption = Label, .AllowSpin = false},
+					.OnEdit = [Prepare, Commit, Current](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
 						if (Phase == EMonaEdit::Begin && !Current()) return {};
 						if (Phase == EMonaEdit::PreviewText)
 						{
@@ -78,14 +78,14 @@ namespace Durin::LevelEditor
 							if (!Elements || !Commit(*Elements, Next.AsDouble())) return {};
 						}
 						return Next;
-					}));
+					}}));
 			};
 			Text(std::format("{} points  |  {} segments  |  {:.1f} units  |  {}", Component.GetNumSplinePoints(),
 				Component.GetNumSplineSegments(), Component.GetLocalSplineLength(), Component.IsClosedLoop() ? "Closed loop" : "Open curve"));
 			if (!Context.bReadOnly)
-				Box->AddChild(MCheckBox::Create("Closed Loop", Component.IsClosedLoop(), [Prepare, Spline](bool Closed) {
+				Box->AddChild(MNew<MCheckBox>({.Caption = "Closed Loop", .IsChecked = Component.IsClosedLoop(), .OnChanged = [Prepare, Spline](bool Closed) {
 					if (Prepare()) CommitSplineEdit(*Spline, true, "Toggle Spline Loop", [&] { Spline->SetClosedLoop(Closed); return true; });
-				}));
+				}}));
 			if (Component.IsClosedLoop() && Component.GetNumSplineSegments())
 				Number("Loop Key", Component.GetSplineCurve().GetLoopKey(), [Spline](auto&, double Key) {
 					return CommitSplineEdit(*Spline, true, "Edit Spline Loop Key", [&] { return Spline->SetClosedLoopAtPosition(Key); });
@@ -229,7 +229,7 @@ namespace Durin::LevelEditor
 				};
 				Builder.EditCategory("Diagnostics").AddCustomRow("Spline Path Generated Segments Diagnostics Edit")
 					.WholeRowContent([OutputText, EditSpline](const FDetailWidgetContext& Context) {
-						auto Box = std::make_shared<MVerticalBox>();
+						auto Box = MNew<MVerticalBox>({});
 						Box->AddChild(Context.ObjectText(OutputText));
 						Box->AddChild(Context.Button("Edit Spline", EditSpline));
 						return Box;

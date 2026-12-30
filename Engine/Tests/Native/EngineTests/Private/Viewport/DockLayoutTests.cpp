@@ -20,7 +20,7 @@ namespace Durin::Dock
 		TEST(DockLayout, TabOrderSurvivesActivationAndReopening)
 		{
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			const auto Initial = Manager->PersistLayout();
 			ASSERT_TRUE(Manager->MoveTab(B, A));
 			ASSERT_TRUE(Manager->MoveTab(C, B));
@@ -49,16 +49,16 @@ namespace Durin::Dock
 		TEST(DockLayout, LiveContentCannotBeClaimedByTwoStacks)
 		{
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);
-			auto Shared = std::make_shared<MSizeBox>();
+			auto Shared = MNew<MSizeBox>({});
 			EXPECT_FALSE(Manager->Mount({.Resolve = [&](const FKey&) { return Shared; }}));
 			EXPECT_FALSE(Shared->GetParent());
-			auto Foreign = std::make_shared<MSizeBox>();
+			auto Foreign = MNew<MSizeBox>({});
 			ASSERT_TRUE(Foreign->SetContent(Shared));
 			const FKey Document{"Test", "Doc", "1"};
 			const FKey Ancestor{"Test", "Doc", "2"};
 			ASSERT_TRUE(Manager->Mount({.Resolve = [&](const FKey& Key) -> std::shared_ptr<MWidget> {
 				if (Key == Ancestor) return Manager->GetPrimaryArea();
-				return Key == Document ? Shared : std::make_shared<MSizeBox>();
+				return Key == Document ? Shared : MNew<MSizeBox>({});
 			}}));
 			const auto Initial = Manager->PersistLayout();
 			EXPECT_FALSE(Manager->OpenTab(Ancestor, A));
@@ -72,7 +72,7 @@ namespace Durin::Dock
 		TEST(DockLayout, RejectedEditsPreserveLiveTabs)
 		{
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			const auto Initial = Manager->PersistLayout();
 			EXPECT_FALSE(Manager->OpenTab({"Other", "B"}));
 			EXPECT_FALSE(Manager->OpenTab({"Test", "Doc"}));
@@ -93,7 +93,7 @@ namespace Durin::Dock
 			auto Manager = std::make_shared<FTabManager>(Global, Env);
 			EXPECT_FALSE(Manager->RestoreFrom(Env, {.Areas = {{Stack(B)}}}));
 			EXPECT_FALSE(Manager->RestoreFrom(Env, {.Areas = {{Split(EKind::Vertical, .5, Stack(A), Stack(Tool))}}}));
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			ASSERT_TRUE(Manager->OpenTab(B));
 			ASSERT_TRUE(Manager->OpenTab(Tool));
 			const auto Before = Manager->PersistLayout();
@@ -122,13 +122,13 @@ namespace Durin::Dock
 			EXPECT_FALSE(Manager->RestoreFrom(Env, Saved));
 			Saved.Hidden = {{"Global", "A"}};
 			EXPECT_FALSE(Manager->RestoreFrom(Env, Saved));
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); },
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); },
 				.bDocumentTabs = true}));
 			EXPECT_FALSE(Manager->OpenTab({"Global", "A"}));
 			EXPECT_FALSE(Manager->OpenTab({"Test", "Tool"}));
 			ASSERT_TRUE(Manager->OpenTab(Shared, B));
 			auto Foreign = std::make_shared<FTabManager>(Local, Env);
-			ASSERT_TRUE(Foreign->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Foreign->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			ASSERT_TRUE(Foreign->OpenTab(Shared, B));
 			EXPECT_FALSE(Manager->CanDock(Shared, B, EPlacement::Split, Foreign.get()));
 			EXPECT_FALSE(Manager->CanDock(A, B, EPlacement::TabWell, Foreign.get()));
@@ -149,7 +149,7 @@ namespace Durin::Dock
 		TEST(DockLayout, SplitPreviewAndCommitRespectTheSameDepthLimit)
 		{
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			for (size_t Depth = 2; Depth < MaxDepth; ++Depth)
 				ASSERT_TRUE(Manager->PlaceNode({"Test", "Doc", std::to_string(Depth)}, A, EDockDirection::Left));
 			const auto Before = Manager->PersistLayout();
@@ -161,7 +161,7 @@ namespace Durin::Dock
 		TEST(DockLayout, LastOptionalPrimaryTabCannotLeave)
 		{
 			auto Manager = std::make_shared<FTabManager>(FProfile{"Test", 1, {{"B"}}, Stack(B)}, Env);
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			EXPECT_FALSE(Manager->CloseTab(B));
 			EXPECT_TRUE(Manager->FindArea(B));
 		}
@@ -171,7 +171,7 @@ namespace Durin::Dock
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);
 			bool AllowEdit = false;
 			ASSERT_TRUE(Manager->Mount({
-				.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); },
+				.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); },
 				.BeginEdit = [&](bool) { return [&] { return AllowEdit; }; }
 			}));
 			const auto Initial = Manager->PersistLayout();
@@ -197,7 +197,7 @@ namespace Durin::Dock
 		{
 			std::mt19937 Random(424242);
 			auto Manager = std::make_shared<FTabManager>(Profile, Env);
-			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }}));
 			std::array Keys{A, B, C};
 			for (int Step = 0; Step < 1000; ++Step)
 			{

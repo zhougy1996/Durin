@@ -58,7 +58,7 @@ namespace Durin::MaterialEditor
 	auto MMaterialStatistics::Create() -> std::shared_ptr<MMaterialStatistics>
 	{
 		auto View = std::make_shared<MMaterialStatistics>();
-		View->Summary = std::make_shared<MWrappedLabel>("");
+		View->Summary = MNew<MWrappedLabel>({.Text = ""});
 		View->AddChild(View->Summary);
 		return View;
 	}

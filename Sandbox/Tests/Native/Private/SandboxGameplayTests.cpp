@@ -335,10 +335,10 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	auto Layers = Host.Layers();
 	ASSERT_TRUE(Layers);
 	std::vector<EMonaTextCommit> Commits;
-	auto Field = std::make_shared<MEditableText>("abc", [&](const std::string&, EMonaTextCommit Reason) {
+	auto Field = MNew<MEditableText>({.Text = "abc", .OnCommit = [&](const std::string&, EMonaTextCommit Reason) {
 		Commits.push_back(Reason);
 		return true;
-	});
+	}});
 	ASSERT_TRUE(Layers->AddChild(Field, 3));
 	for (auto Arrow : {EKey::Right, EKey::Left, EKey::Down, EKey::Up})
 	{

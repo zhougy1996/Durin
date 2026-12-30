@@ -1024,7 +1024,7 @@ namespace Durin
 			}
 			const auto EditorViewport = GetMainSceneViewport();
 			InitializePlayWindowViewportClient(EditorViewport ? EditorViewport->GetViewportClient() : nullptr);
-			PlayWindow = std::make_shared<MWindow>();
+			PlayWindow = MNew<MWindow>({});
 			PlayWindow->SetTitle("Durin Play");
 			PlayWindow->ReshapeWindow({160.0f, 160.0f}, {1280.0f, 720.0f});
 			auto& Application = Mona::FSlateApplication::Get();

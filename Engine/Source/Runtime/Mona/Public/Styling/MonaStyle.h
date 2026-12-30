@@ -61,20 +61,20 @@ namespace Durin
 		FMonaTextStyle Text;
 		float Padding = 8;
 		uint32 Disabled = 0xff999999;
-		std::optional<float> HorizontalPadding;
-		auto Insets() const -> FVector2f { return {HorizontalPadding.value_or(Padding), Padding}; }
+		FMonaOptionalSize HorizontalPadding;
+		auto Insets() const -> FVector2f { return {HorizontalPadding.GetOr(Padding), Padding}; }
 		// Compound controls apply label padding once around the entire content slot.
 		auto TakePadding() -> FMonaMargin
 		{
 			const auto Pad = Insets();
-			HorizontalPadding.reset();
+			HorizontalPadding = {};
 			Padding = 0;
 			return {Pad.x, Pad.y, Pad.x, Pad.y};
 		}
 		auto IsValid() const -> bool
 		{
 			return Text.IsValid() && std::isfinite(Padding) && Padding >= 0
-				&& (!HorizontalPadding || (std::isfinite(*HorizontalPadding) && *HorizontalPadding >= 0));
+				&& HorizontalPadding.IsValid();
 		}
 		auto operator==(const FMonaLabelStyle&) const -> bool = default;
 	};
@@ -296,8 +296,9 @@ namespace Durin
 
 	protected:
 		using Base::Base;
-		auto InitializeStyle(std::optional<FStyle> Value) -> void
+		auto InitializeStyle(std::optional<FStyle> Value, FStyle FMonaStyles::* InitialRole = nullptr) -> void
 		{
+			if (InitialRole) SelectedRole = InitialRole;
 			if (Value && Value->IsValid()) Local = std::make_unique<FStyle>(std::move(*Value));
 			OnStyleChanged();
 		}

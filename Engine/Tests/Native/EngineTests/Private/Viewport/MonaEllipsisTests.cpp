@@ -15,7 +15,7 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 		const FMonaLabelStyle Style{.Text = {.FontSize = FontSize, .bUseGlyphAtlas = false}, .Padding = 0};
 		FMonaWidgetRoot Root, Reference;
 		ASSERT_TRUE(Reference.SetSurface({256, 40}, Scale));
-		auto Plain = std::make_shared<MLabel>("…", Style);
+		auto Plain = MNew<MLabel>({.Text = "…", .Style = Style});
 		ASSERT_TRUE(Reference.SetContent(Plain));
 		const float MarkerWidth = Reference.Update()->front().GetText()->Size.x;
 
@@ -39,7 +39,7 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 		Plain->SetText(Source);
 		const auto Full = Reference.Update();
 		const auto FullMask = Full->front().GetText()->Mask;
-		auto Label = std::make_shared<MEllipsisLabel>(Source, Style);
+		auto Label = MNew<MEllipsisLabel>({.Text = Source, .Style = Style});
 		Label->SetMiddleEllipsis(true, '_');
 		ASSERT_TRUE(Root.SetContent(Label));
 		for (int Width = 1; Width <= 130; ++Width)

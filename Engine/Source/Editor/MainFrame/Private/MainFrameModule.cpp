@@ -203,7 +203,7 @@ namespace Durin::MainFrame
 		auto PresentContentConfirmation(const std::shared_ptr<FContentConfirmation::FPrompt>& Prompt) -> bool
 		{
 			if (!CanWriteContent() || !Mona::FSlateApplication::IsInitialized() || !Mona::FSlateApplication::Get().CanAddModalWindow()) return false;
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetTitle(Prompt->Title);
 			if (!MountEditorWindow(Window, Prompt->Content, {520, 350}, {380, 220}))
 			{
@@ -488,10 +488,10 @@ namespace Durin::MainFrame
 			const auto Backend = GetActiveRHIBackend();
 			const auto Name = Backend == ERHIBackend::Metal ? "Metal"
 				: Backend == ERHIBackend::Vulkan ? "Vulkan" : "Unavailable";
-			auto Body = std::make_shared<MVerticalBox>();
-			Body->AddChild(std::make_shared<MLabel>("Durin Engine", &FMonaStyles::Heading), {}, {.Padding = {20, 16, 20, 12}});
-			Body->AddChild(std::make_shared<MLabel>(std::format("Version  {}", GetEngineVersionString())), {}, {.Padding = {20, 0, 20, 6}});
-			Body->AddChild(std::make_shared<MLabel>(std::format("RHI Backend  {}", Name)), {}, {.Padding = {20, 0, 20, 0}});
+			auto Body = MNew<MVerticalBox>({});
+			Body->AddChild(MNew<MLabel>({.Text = "Durin Engine", .Role = &FMonaStyles::Heading}), {}, {.Padding = {20, 16, 20, 12}});
+			Body->AddChild(MNew<MLabel>({.Text = std::format("Version  {}", GetEngineVersionString())}), {}, {.Padding = {20, 0, 20, 6}});
+			Body->AddChild(MNew<MLabel>({.Text = std::format("RHI Backend  {}", Name)}), {}, {.Padding = {20, 0, 20, 0}});
 			Body->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [&Host] { Host.RequestClose(); }}), FMonaBoxSize::Fill(),
 				{.Padding = {20, 12, 20, 16}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
 			return Body;

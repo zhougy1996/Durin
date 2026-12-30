@@ -14,7 +14,7 @@ namespace Durin::Testing
 		{
 			++Prompts;
 			EXPECT_EQ(Prompt->Title, Title);
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			if (!Mount(Window, Prompt->Content)) return false;
 			auto Dialog = Window->GetNativeWindow();
 			int Pumps = 0;

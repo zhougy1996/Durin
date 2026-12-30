@@ -29,8 +29,8 @@ namespace Durin::MainFrame
 
 		struct FWorkspace
 		{
-			std::shared_ptr<MWindow> Window = std::make_shared<MWindow>();
-			std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
+			std::shared_ptr<MWindow> Window = MNew<MWindow>({});
+			std::shared_ptr<MSizeBox> Body = MNew<MSizeBox>({});
 			std::shared_ptr<FTabManager> Host, Child;
 			std::vector<std::shared_ptr<FDockSpawners::FRegistration>> Tokens;
 			std::shared_ptr<FGlobalTabManager> Session;
@@ -47,7 +47,7 @@ namespace Durin::MainFrame
 				Tokens.push_back(Host->RegisterSpawner(Root.Panels.back(), [this](const FKey&) { return Body; }));
 				for (const auto& Panel : Local.Panels)
 					if (Panel.Role != ETabRole::Nomad)
-						Tokens.push_back(Child->RegisterSpawner(Panel, [](const FKey&) { return std::make_shared<MSizeBox>(); }));
+						Tokens.push_back(Child->RegisterSpawner(Panel, [](const FKey&) { return MNew<MSizeBox>({}); }));
 				return LoadDockWorkspace(Directory, *Session, Desktop);
 			}
 
@@ -85,7 +85,7 @@ namespace Durin::MainFrame
 
 		auto Mount(const std::shared_ptr<FTabManager>& Manager) -> bool
 		{
-			return Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }});
+			return Manager->Mount({.Resolve = [](const FKey&) { return MNew<MSizeBox>({}); }});
 		}
 
 		TEST_F(FDockProfileTests, UnmountDisconnectsSurvivingAreas)
@@ -134,7 +134,7 @@ namespace Durin::MainFrame
 			auto Application = std::make_shared<FUICommandList>();
 			ASSERT_TRUE(Application->TryMapAction(Drawer, {[&] { ++Requests; }}));
 			auto Commands = std::make_shared<FUICommandList>(Application);
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetCommandSource([Commands] { return Commands; });
 			FMonaWidgetRoot Root;
 			ASSERT_TRUE(Root.SetSurface({640, 360}, 2) && Root.SetContent(Window));
@@ -142,8 +142,8 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
 			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control, true});
 			EXPECT_EQ(Requests, 1);
-			auto List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create(std::array{FMonaListItemId{1}}),
-				[](FMonaListItemId, std::shared_ptr<MWidget>) { return std::make_shared<MBox>(FVector2f{24, 24}, 0xffffffff); });
+			auto List = MNew<MListView>({.ItemHeight = 24, .ListItemsSource = FMonaListItemsSource::Create(std::array{FMonaListItemId{1}}),
+				.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) { return MNew<MBox>({.Size = FVector2f{24, 24}, .Color = 0xffffffff}); }});
 			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
 			ASSERT_TRUE(Window->SetContent(List));
 			Root.Update();
@@ -402,7 +402,7 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(State.Host->OpenTab(Browser));
 			ASSERT_TRUE(State.Host->ActivateTab(Main));
 			const auto Before = State.Host->PersistLayout();
-			auto Foreign = std::make_shared<MSizeBox>();
+			auto Foreign = MNew<MSizeBox>({});
 			ASSERT_TRUE(Foreign->SetContent(State.Body));
 			EXPECT_FALSE(State.Child->MoveTab(Browser, Viewport));
 			EXPECT_EQ(State.Body->GetParent(), Foreign);
@@ -542,7 +542,7 @@ namespace Durin::MainFrame
 			FProfile Editor{"Editor", 1, {{"Panel"}, Host.Panels.back()}, Stack(Local)};
 			Editor.GlobalScope = Host.Scope;
 			auto Root = std::make_shared<FTabManager>(Host, Env);
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			auto Session = FGlobalTabManager::Create(Root, Window);
 			ASSERT_TRUE(Session);
 			auto Left = std::make_shared<FTabManager>(Editor, Env);
@@ -550,13 +550,13 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Session->BindChild(A, Left));
 			ASSERT_TRUE(Session->BindChild(B, Right));
 			EXPECT_FALSE(Session->BindChild(A, Right));
-			auto First = std::make_shared<MSizeBox>();
-			auto Second = std::make_shared<MSizeBox>();
+			auto First = MNew<MSizeBox>({});
+			auto Second = MNew<MSizeBox>({});
 			auto L = Left->RegisterSpawner(Editor.Panels.front(), [&](const FKey&) { return First; });
 			auto R = Right->RegisterSpawner(Editor.Panels.front(), [&](const FKey&) { return Second; });
 			auto MajorA = Root->RegisterSpawner(Host.Panels[0], [&](const FKey&) { return Left->GetPrimaryArea(); });
 			auto MajorB = Root->RegisterSpawner(Host.Panels[1], [&](const FKey&) { return Right->GetPrimaryArea(); });
-			auto Body = std::make_shared<MSizeBox>();
+			auto Body = MNew<MSizeBox>({});
 			auto Provider = Root->RegisterSpawner(Host.Panels[2], [&](const FKey&) {
 				EXPECT_FALSE(Left->InvokeTab(Tool));
 				return Body;
@@ -589,7 +589,7 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Stale);
 			Provider.reset();
 			EXPECT_FALSE(Left->InvokeTab(Tool));
-			Provider = Root->RegisterSpawner(Host.Panels[2], [](const FKey&) { return std::make_shared<MSizeBox>(); });
+			Provider = Root->RegisterSpawner(Host.Panels[2], [](const FKey&) { return MNew<MSizeBox>({}); });
 			ASSERT_TRUE(Provider);
 			EXPECT_FALSE(Stale());
 			EXPECT_FALSE(Left->InvokeTab(Tool));
@@ -606,10 +606,10 @@ namespace Durin::MainFrame
 		TEST_F(FDockProfileTests, RevokingAProviderDuringEditRejectsPublication)
 		{
 			auto Manager = std::make_shared<FTabManager>(Level, Env);
-			const auto Factory = [](const FKey&) { return std::make_shared<MSizeBox>(); };
+			const auto Factory = [](const FKey&) { return MNew<MSizeBox>({}); };
 			std::vector<std::shared_ptr<FDockSpawners::FRegistration>> Tokens;
 			for (const auto& Panel : Level.Panels) Tokens.push_back(Manager->RegisterSpawner(Panel, Factory));
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			auto Session = FGlobalTabManager::Create(Manager, Window);
 			ASSERT_TRUE(Session);
 			ASSERT_TRUE(Manager->Mount({.BeginEdit = [&](bool) -> FTabManager::FGuard {

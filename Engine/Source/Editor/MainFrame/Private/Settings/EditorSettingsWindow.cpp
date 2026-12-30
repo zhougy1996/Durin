@@ -140,16 +140,16 @@ namespace Durin::MainFrame
 			"Changes take effect immediately.", false,
 			[this, Save](ISettingsForm& Form) {
 				Form.Section("Color theme");
-				auto Cards = std::make_shared<MHorizontalBox>();
+				auto Cards = MNew<MHorizontalBox>({});
 				for (const auto Theme : {Dark, Light})
 				{
 					const bool Selected = Theme == Host.GetColorTheme();
 					const char* Name = Theme == Light ? "Light" : "Dark";
-					auto Card = std::make_shared<MVerticalBox>();
+					auto Card = MNew<MVerticalBox>({});
 					Card->AddChild(std::make_shared<MThemePreview>(Theme == Light));
-					auto Caption = std::make_shared<MHorizontalBox>();
-					Caption->AddChild(std::make_shared<MLabel>(Name), FMonaBoxSize::Fill());
-					if (Selected) Caption->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Checked), {},
+					auto Caption = MNew<MHorizontalBox>({});
+					Caption->AddChild(MNew<MLabel>({.Text = Name}), FMonaBoxSize::Fill());
+					if (Selected) Caption->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Checked}), {},
 						{.Vertical = EMonaAlign::Center});
 					Card->AddChild(Caption, {}, {.Padding = {4, 4, 4, 0}});
 					auto Button = MNew<MButton>({.OnClick = [Current = Guard(), Save, Theme] {
@@ -194,9 +194,9 @@ namespace Durin::MainFrame
 		if (!Root)
 		{
 			FEditorSettingsRegistry::Get().OnPagesChanged.AddSP(shared_from_this(), &FEditorSettingsWindow::RequestRebuild);
-			Root = std::make_shared<MVerticalBox>();
-			auto Panes = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-			auto Sidebar = std::make_shared<MVerticalBox>();
+			Root = MNew<MVerticalBox>({});
+			auto Panes = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+			auto Sidebar = MNew<MVerticalBox>({});
 			auto SearchBox = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -208,26 +208,26 @@ namespace Durin::MainFrame
 			Search->SetName("Search settings");
 			Search->SetKeepDraftOnFocusLoss(true);
 			Search->SetToolTipText("Filter pages by keyword. Use commas for alternatives and - to exclude a term.");
-			Sidebar->AddChild(SearchBox, {.Limits = {36.f}}, {.Padding = {12, 0, 12, 0}});
-			Categories = std::make_shared<MSizeBox>();
+			Sidebar->AddChild(SearchBox, {.Limits = {36}}, {.Padding = {12, 0, 12, 0}});
+			Categories = MNew<MSizeBox>({});
 			Sidebar->AddChild(Categories, FMonaBoxSize::Fill(), {.Padding = {8, 8, 8, 0}});
-			auto Rail = std::make_shared<MBorder>();
+			auto Rail = MNew<MBorder>({});
 			Rail->SetContent(Sidebar, {.Padding = {0, 14, 0, 10}});
-			Panes->AddChild(Rail, {.Limits = {220.f, 250.f}});
-			Scroll = std::make_shared<MScrollBox>();
-			Content = std::make_shared<MSizeBox>();
+			Panes->AddChild(Rail, {.Limits = {220, 250}});
+			Scroll = MNew<MScrollBox>({});
+			Content = MNew<MSizeBox>({});
 			Scroll->AddChild(Content);
 			Panes->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {18, 0, 18, 0}});
 			Root->AddChild(Panes, FMonaBoxSize::Fill());
-			Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
+			Error = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
 			Error->SetCollapsed(TAttribute<bool>::CreateWeak(std::weak_ptr(Error),
 				[](auto& Label) { return Label.GetText().empty(); }, true));
 			Root->AddChild(Error, {}, {.Padding = {16, 4, 16, 4}});
-			auto Footer = std::make_shared<MHorizontalBox>();
-			Root->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
-			Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+			auto Footer = MNew<MHorizontalBox>({});
+			Root->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+			Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 			Footer->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {14, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-			ActionSlot = std::make_shared<MSizeBox>();
+			ActionSlot = MNew<MSizeBox>({});
 			Footer->AddChild(ActionSlot, {}, {.Padding = {0, 10, 10, 10}});
 			Footer->AddChild(MakeActionButton(EEditorIcon::Close, "Close", std::move(Close)), {},
 				{.Padding = {0, 10, 16, 10}});
@@ -285,15 +285,15 @@ namespace Durin::MainFrame
 		// A search narrows navigation without activating a page or replacing its draft.
 		const auto Query = Search->GetCurrentText();
 		size_t Rows = 0;
-		auto List = std::make_shared<MScrollBox>();
-		auto Title = std::make_shared<MHorizontalBox>();
-		Title->AddChild(std::make_shared<MLabel>(IsProject() ? "PROJECT SETTINGS" : "EDITOR PREFERENCES", &FMonaStyles::Caption),
+		auto List = MNew<MScrollBox>({});
+		auto Title = MNew<MHorizontalBox>({});
+		Title->AddChild(MNew<MLabel>({.Text = IsProject() ? "PROJECT SETTINGS" : "EDITOR PREFERENCES", .Role = &FMonaStyles::Caption}),
 			{}, {.Padding = {8, 10, 0, 4}});
 		List->AddChild(Title);
 		for (const auto& Page : Pages)
 		{
 			if (Page.bProject != IsProject() || !Matches(Page, Query)) continue;
-			auto Label = std::make_shared<MEllipsisLabel>(Page.Label);
+			auto Label = MNew<MEllipsisLabel>({.Text = Page.Label});
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this(), Id = Page.Id, Token = Generation] {
 				Mona::FSlateApplication::Get().Defer([Weak, Id, Token] {
 					if (auto Self = Weak.lock(); Self && Self->Generation == Token) Self->SelectPage(Id);
@@ -307,23 +307,23 @@ namespace Durin::MainFrame
 			++Rows;
 			if (Selected) List->RevealRow(Rows);
 		}
-		if (Rows == 0) List->AddChild(std::make_shared<MWrappedLabel>("No matching pages. Try another keyword.", &FMonaStyles::Caption));
+		if (Rows == 0) List->AddChild(MNew<MWrappedLabel>({.Text = "No matching pages. Try another keyword.", .Role = &FMonaStyles::Caption}));
 		Categories->SetContent(List);
 	}
 
 	auto FEditorSettingsWindow::ProjectInfo() -> std::shared_ptr<MWidget>
 	{
-		auto Row = std::make_shared<MHorizontalBox>();
+		auto Row = MNew<MHorizontalBox>({});
 		const auto* Project = GetCurrentProject();
 		if (!Project) return Row;
 		const auto Path = GetProjectConfigPath(*Project).generic_string();
-		Row->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {},
+		Row->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), {},
 			{.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-		auto Info = std::make_shared<MVerticalBox>();
-		auto Name = std::make_shared<MEllipsisLabel>(Project->Name, &FMonaStyles::Heading);
+		auto Info = MNew<MVerticalBox>({});
+		auto Name = MNew<MEllipsisLabel>({.Text = Project->Name, .Role = &FMonaStyles::Heading});
 		Name->SetToolTipText(Project->ProjectFile);
 		Info->AddChild(Name);
-		auto File = std::make_shared<MEllipsisLabel>(Path, &FMonaStyles::Caption);
+		auto File = MNew<MEllipsisLabel>({.Text = Path, .Role = &FMonaStyles::Caption});
 		File->SetMiddleEllipsis(true, '/');
 		File->SetToolTipText(Path);
 		Info->AddChild(File);
@@ -339,16 +339,16 @@ namespace Durin::MainFrame
 
 	auto FEditorSettingsWindow::RebuildFields() -> void
 	{
-		Fields = std::make_shared<MVerticalBox>();
+		Fields = MNew<MVerticalBox>({});
 		Group.reset();
-		Buttons = std::make_shared<MHorizontalBox>();
+		Buttons = MNew<MHorizontalBox>({});
 		if (ActivePage->CanEdit)
 		{
 			auto CanEdit = [Current = Guard()] { return bool(Current()); };
 			Fields->SetEnabled(TAttribute<bool>::CreateLambda(CanEdit));
 			Buttons->SetEnabled(TAttribute<bool>::CreateLambda(CanEdit));
 		}
-		Fields->AddChild(std::make_shared<MWrappedLabel>(ActivePage->Label, &FMonaStyles::Heading), {},
+		Fields->AddChild(MNew<MWrappedLabel>({.Text = ActivePage->Label, .Role = &FMonaStyles::Heading}), {},
 			{.Padding = {0, 14, 0, 0}});
 		Note(ActivePage->Description);
 		ActivePage->Describe(*this);
@@ -375,9 +375,9 @@ namespace Durin::MainFrame
 		if (IsProject())
 		{
 			// Project information and copying its path stay available even during Play.
-			Body = std::make_shared<MVerticalBox>();
+			Body = MNew<MVerticalBox>({});
 			Body->AddChild(ProjectInfo(), {}, {.Padding = {0, 12, 0, 10}});
-			Body->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
+			Body->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
 			Body->AddChild(Fields);
 		}
 		Content->SetContent(Body, {.Padding = {0, 0, 0, 16}});
@@ -414,32 +414,32 @@ namespace Durin::MainFrame
 
 	auto FEditorSettingsWindow::Section(std::string Title) -> void
 	{
-		Fields->AddChild(std::make_shared<MLabel>(std::move(Title), &FMonaStyles::SecondaryText), {},
+		Fields->AddChild(MNew<MLabel>({.Text = std::move(Title), .Role = &FMonaStyles::SecondaryText}), {},
 			{.Padding = {0, 12, 0, 4}});
-		Group = std::make_shared<MVerticalBox>();
-		auto Panel = std::make_shared<MBorder>();
+		Group = MNew<MVerticalBox>({});
+		auto Panel = MNew<MBorder>({});
 		Panel->SetContent(Group, {.Padding = {0, 5, 0, 5}});
 		Fields->AddChild(Panel);
 	}
 
 	auto FEditorSettingsWindow::Note(std::string Text, std::string_view Tooltip) -> void
 	{
-		auto Label = std::make_shared<MWrappedLabel>(std::move(Text), &FMonaStyles::Caption);
+		auto Label = MNew<MWrappedLabel>({.Text = std::move(Text), .Role = &FMonaStyles::Caption});
 		if (!Tooltip.empty()) Label->SetToolTipText(Tooltip);
 		Add(Label);
 	}
 
 	auto FEditorSettingsWindow::Toggle(std::string Label, bool Value, std::function<bool(bool)> Save) -> void
 	{
-		Add(MCheckBox::Create(std::move(Label), Value, [Current = Guard(), Save](bool Next) {
+		Add(MNew<MCheckBox>({.Caption = std::move(Label), .IsChecked = Value, .OnChanged = [Current = Guard(), Save](bool Next) {
 			if (auto Self = Current()) Self->Finish(Save(Next));
-		}));
+		}}));
 	}
 
 	auto FEditorSettingsWindow::AddLabeled(const std::string& Label, const std::shared_ptr<MWidget>& Control) -> void
 	{
-		auto Row = std::make_shared<MHorizontalBox>();
-		Row->AddChild(std::make_shared<MWrappedLabel>(Label), FMonaBoxSize::Fill(3),
+		auto Row = MNew<MHorizontalBox>({});
+		Row->AddChild(MNew<MWrappedLabel>({.Text = Label}), FMonaBoxSize::Fill(3),
 			{.Padding = {0, 0, 10, 0}, .Vertical = EMonaAlign::Center});
 		Control->SetName(FName(Label));
 		Row->AddChild(Control, FMonaBoxSize::Fill(2), {.Vertical = EMonaAlign::Center});
@@ -451,7 +451,7 @@ namespace Durin::MainFrame
 	{
 		if (Options.size() == 2)
 		{
-			auto Choices = std::make_shared<MHorizontalBox>();
+			auto Choices = MNew<MHorizontalBox>({});
 			for (size_t I = 0; I < Options.size(); ++I)
 			{
 				auto Button = MNew<MButton>({.Caption = Options[I], .OnClick = [Current = Guard(), Save, I, Index] {
@@ -485,8 +485,8 @@ namespace Durin::MainFrame
 		std::shared_ptr<MEditorSlider> Slider;
 		if (Format.Slider)
 		{
-			Slider = std::make_shared<MEditorSlider>(static_cast<float>(Format.Min),
-				static_cast<float>(Format.Max), static_cast<float>(Format.Step));
+			Slider = MNew<MEditorSlider>({.Min = static_cast<float>(Format.Min),
+				.Max = static_cast<float>(Format.Max), .Step = static_cast<float>(Format.Step)});
 			Slider->SetValue(static_cast<float>(Value));
 		}
 		auto Submit = [Current = Guard(), Save = std::move(Save), Track = std::weak_ptr(Slider)](FNumericValue Next) {
@@ -497,12 +497,12 @@ namespace Durin::MainFrame
 			Self->Error->SetText("");
 			return true;
 		};
-		auto Input = MNumericDrag::Create(Numeric(Value), Spec,
-			[Submit, Min, Max](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
+		auto Input = MNew<MNumericDrag>({.Value = Numeric(Value), .Format = Spec,
+			.OnEdit = [Submit, Min, Max](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
 				if (Phase == EMonaEdit::PreviewText && (Next < Min || Next > Max)) return {};
 				if (Phase == EMonaEdit::Commit && !Submit(Next)) return {};
 				return std::clamp(Next, Min, Max);
-			});
+			}});
 		Input->SetToolTipText(std::format("Drag to adjust or click to enter a value from {} to {}.", Format.Min, Format.Max));
 		AddLabeled(Label, Input);
 		auto Set = [Input, Submit, Numeric](double Selection) {
@@ -515,7 +515,7 @@ namespace Durin::MainFrame
 			Add(Slider);
 		}
 		if (Format.Presets.empty()) return;
-		auto Presets = std::make_shared<MHorizontalBox>();
+		auto Presets = MNew<MHorizontalBox>({});
 		for (double Preset : Format.Presets)
 		{
 			auto Button = MNew<MButton>({.Caption = std::format("{}", Preset), .OnClick = [Set, Preset] { Set(Preset); }});

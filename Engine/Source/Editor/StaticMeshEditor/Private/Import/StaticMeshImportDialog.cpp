@@ -93,17 +93,17 @@ namespace Durin::StaticMeshEditor
 		Root->Cancel = [Weak] {
 			if (auto Self = Weak.lock(); Self && !Self->Operation) Self->bCloseRequested = true;
 		};
-		auto Scroll = std::make_shared<MScrollBox>(6.f);
+		auto Scroll = MNew<MScrollBox>({.RevealPadding = 6});
 		Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 12, 16, 6}});
-		auto Fields = std::make_shared<MVerticalBox>();
+		auto Fields = MNew<MVerticalBox>({});
 		Form = Fields;
 		Scroll->AddChild(Fields);
-		Fields->AddChild(std::make_shared<MLabel>("Source model    /    Geometry only", &FMonaStyles::Heading));
-		Fields->AddChild(std::make_shared<MWrappedLabel>("Use Scene Source to import a scene with materials and textures.", &FMonaStyles::Caption));
-		auto SourceRow = std::make_shared<MHorizontalBox>();
-		auto Source = std::make_shared<MEllipsisLabel>(TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) {
+		Fields->AddChild(MNew<MLabel>({.Text = "Source model    /    Geometry only", .Role = &FMonaStyles::Heading}));
+		Fields->AddChild(MNew<MWrappedLabel>({.Text = "Use Scene Source to import a scene with materials and textures.", .Role = &FMonaStyles::Caption}));
+		auto SourceRow = MNew<MHorizontalBox>({});
+		auto Source = MNew<MEllipsisLabel>({.Text = TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) {
 			return Self.SourcePath.empty() ? "Choose a model file..." : Self.SourcePath;
-		}));
+		})});
 		SourceRow->AddChild(Source, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 		SourceRow->AddChild(BrowseButton = MNew<MButton>({.Caption = "Browse...", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseSource;
@@ -111,7 +111,7 @@ namespace Durin::StaticMeshEditor
 		Fields->AddChild(SourceRow, {}, {.Padding = {0, 6, 0, 12}});
 
 		using Model = FMeshCoordinateImportModel;
-		Fields->AddChild(std::make_shared<MLabel>("Coordinate system", &FMonaStyles::Heading));
+		Fields->AddChild(MNew<MLabel>({.Text = "Coordinate system", .Role = &FMonaStyles::Heading}));
 		auto Preset = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Preset")
 			.Options({std::begin(Model::PresetNames), std::end(Model::PresetNames)})
 			.Selection_Weak(Weak, [](auto& Self) { return size_t(Self.Coordinates.GetPreset()); })
@@ -119,7 +119,7 @@ namespace Durin::StaticMeshEditor
 				if (auto Self = Weak.lock()) Self->Coordinates.SetPreset(static_cast<Model::EPreset>(Index));
 			}));
 		Fields->AddChild(Preset, {}, {.Padding = {0, 4, 0, 4}});
-		auto Row = std::make_shared<MHorizontalBox>();
+		auto Row = MNew<MHorizontalBox>({});
 		Row->SetCollapsed(TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
 			return Self.Coordinates.GetPreset() != Model::EPreset::Custom;
 		}, true));
@@ -136,19 +136,19 @@ namespace Durin::StaticMeshEditor
 		AddAxis("Right", &FStaticMeshImportSettings::RightAxis);
 		AddAxis("Up", &FStaticMeshImportSettings::UpAxis);
 		Fields->AddChild(Row);
-		Fields->AddChild(std::make_shared<MLabel>("Destination asset path (.dasset)"), {}, {.Padding = {0, 12, 0, 4}});
-		auto DestinationRow = std::make_shared<MHorizontalBox>();
+		Fields->AddChild(MNew<MLabel>({.Text = "Destination asset path (.dasset)"}), {}, {.Padding = {0, 12, 0, 4}});
+		auto DestinationRow = MNew<MHorizontalBox>({});
 		auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) { return std::string(Self.Destination.GetPath()); });
-		Path = std::make_shared<MEditableText>(std::move(BoundPath), [Weak](const std::string& Text, EMonaTextCommit) {
+		Path = MNew<MEditableText>({.Text = std::move(BoundPath), .OnCommit = [Weak](const std::string& Text, EMonaTextCommit) {
 			auto Self = Weak.lock();
 			return Self && Self->Destination.SetPath(Text);
-		});
+		}});
 		DestinationRow->AddChild(Path, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}});
 		DestinationRow->AddChild(MNew<MButton>({.Caption = "Choose...", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseDestination;
 		}}));
 		Fields->AddChild(DestinationRow);
-		Status = std::make_shared<MEllipsisLabel>("");
+		Status = MNew<MEllipsisLabel>({.Text = ""});
 		Root->AddChild(Status, {}, {.Padding = {16, 0, 16, 8}});
 		Submit = MNew<MButton>({.Caption = "Import Static Mesh", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::Import;
@@ -167,7 +167,7 @@ namespace Durin::StaticMeshEditor
 		if (bCloseRequested || Project != FPaths::ProjectFile()) return false;
 		if (!Window)
 		{
-			auto Panel = std::make_shared<MWindow>();
+			auto Panel = MNew<MWindow>({});
 			Panel->SetTitle("Import Static Mesh");
 			Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
 				if (auto Self = Weak.lock()) Self->bCloseRequested = !Self->Operation;

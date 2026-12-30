@@ -49,7 +49,7 @@ namespace Durin::LevelEditor
 				});
 			}
 
-			std::shared_ptr<MVerticalBox> Rows = std::make_shared<MVerticalBox>();
+			std::shared_ptr<MVerticalBox> Rows = MNew<MVerticalBox>({});
 
 			auto Add(const std::shared_ptr<MWidget>& Widget, const char* Name) -> void
 			{
@@ -59,7 +59,7 @@ namespace Durin::LevelEditor
 
 			auto Heading(const char* Text) -> void
 			{
-				Rows->AddChild(std::make_shared<MLabel>(Text, &FMonaStyles::Heading), {}, {.Padding = {2, 8, 2, 2}});
+				Rows->AddChild(MNew<MLabel>({.Text = Text, .Role = &FMonaStyles::Heading}), {}, {.Padding = {2, 8, 2, 2}});
 			}
 
 			auto Action(const char* Name, std::function<void(const Target&)> Run)
@@ -74,9 +74,9 @@ namespace Durin::LevelEditor
 			auto Toggle(const char* Name, std::function<bool(const Target&)> Read,
 				std::function<void(const Target&, bool)> Write, bool Enabled = true) -> void
 			{
-				auto Check = MCheckBox::Create(Name, Bind<std::optional<bool>>(Read), [Get = Current, Write](bool Value) {
+				auto Check = MNew<MCheckBox>({.Caption = Name, .IsChecked = Bind<std::optional<bool>>(Read), .OnChanged = [Get = Current, Write](bool Value) {
 					if (auto T = Get(); T.Client) Write(T, Value);
-				});
+				}});
 				Check->SetEnabled(Enabled);
 				Add(Check, Name);
 			}
@@ -139,7 +139,7 @@ namespace Durin::LevelEditor
 			{
 				Format.Caption = Name;
 				auto Source = Bind<FNumericValue>([Read](const Target& T) { return Read(T.Client->GetViewSettings()); });
-				auto Box = MNumericDrag::Create(std::move(Source), Format, [Get = Current, Write](EMonaEdit Phase, FNumericValue Value)
+				auto Box = MNew<MNumericDrag>({.Value = std::move(Source), .Format = Format, .OnEdit = [Get = Current, Write](EMonaEdit Phase, FNumericValue Value)
 					-> std::optional<FNumericValue> {
 					auto T = Get();
 					if (!T.Client) return {};
@@ -151,7 +151,7 @@ namespace Durin::LevelEditor
 					if (S.bVisualizeBuffer && S.BufferVisualizationRange.x >= S.BufferVisualizationRange.y) return {};
 					T.Client->SetViewSettings(S);
 					return Value;
-				});
+				}});
 				Add(Box, Name);
 			}
 
@@ -162,7 +162,7 @@ namespace Durin::LevelEditor
 			{
 				Format.Caption = Name;
 				auto Source = Bind<FNumericValue>([Read](const Target& T) { return Read(*T.Editor); });
-				auto Box = MNumericDrag::Create(std::move(Source), Format, [Get = Current, Read, Write](EMonaEdit Phase, FNumericValue Value)
+				auto Box = MNew<MNumericDrag>({.Value = std::move(Source), .Format = Format, .OnEdit = [Get = Current, Read, Write](EMonaEdit Phase, FNumericValue Value)
 					-> std::optional<FNumericValue> {
 					auto T = Get();
 					if (!T.Editor || !T.Access.bCanEditCamera || !std::isfinite(Value.AsDouble())) return {};
@@ -170,7 +170,7 @@ namespace Durin::LevelEditor
 					if (Phase != EMonaEdit::Commit) return Value;
 					Write(*T.Editor, static_cast<Scalar>(Value.AsDouble()));
 					return FNumericValue(Read(*T.Editor));
-				});
+				}});
 				Add(Box, Name);
 			}
 
@@ -191,7 +191,7 @@ namespace Durin::LevelEditor
 				Axis("Position Z", &FVector3::z);
 				CameraNumber<float>("Fly Speed", {.Minimum = .05, .Maximum = 10000., .Step = .25, .Precision = 2},
 					&FLevelEditorViewportClient::GetMovementSpeed, &FLevelEditorViewportClient::SetMovementSpeed);
-				auto Presets = std::make_shared<MHorizontalBox>();
+				auto Presets = MNew<MHorizontalBox>({});
 				for (float Speed : {1.f, 5.f, 25.f, 100.f})
 				{
 					auto Button = MNew<MButton>({.Caption = std::format("{:g}", Speed), .OnClick = [Get = Current, Speed] {
@@ -226,7 +226,7 @@ namespace Durin::LevelEditor
 				auto& Data = GetBufferVisualizationData();
 				if (!Data.Initialize())
 				{
-					Rows->AddChild(std::make_shared<MLabel>("Buffer visualization settings unavailable"));
+					Rows->AddChild(MNew<MLabel>({.Text = "Buffer visualization settings unavailable"}));
 					return {};
 				}
 				Data.IterateOverAvailableMaterials(Channels);
@@ -243,10 +243,10 @@ namespace Durin::LevelEditor
 					}));
 				Add(Combo, "Buffer Visualization");
 				auto Parent = Rows;
-				Rows = std::make_shared<MVerticalBox>();
+				Rows = MNew<MVerticalBox>({});
 				Parent->AddChild(Rows);
 				Action("Return to Scene", [](const Target& T) { T.Editor->ExitBufferVisualization(); });
-				Rows->AddChild(std::make_shared<MLabel>("Ctrl+click a pixel to inspect"));
+				Rows->AddChild(MNew<MLabel>({.Text = "Ctrl+click a pixel to inspect"}));
 				Number("Range minimum", {.Step = .01, .Precision = 3}, [](auto& S) { return S.BufferVisualizationRange.x; },
 					[](auto& S, float V) { S.BufferVisualizationRange.x = V; });
 				Number("Range maximum", {.Step = .01, .Precision = 3}, [](auto& S) { return S.BufferVisualizationRange.y; },
@@ -326,7 +326,7 @@ namespace Durin::LevelEditor
 			if (T.Client->GetViewSettings().bVisualizeBuffer) Form.Buffers();
 			else
 			{
-				auto Slot = std::make_shared<MSizeBox>();
+				auto Slot = MNew<MSizeBox>({});
 				Form.Rows->AddChild(Slot);
 				auto Expand = MNew<MButton>({.Caption = "Buffer Visualization...", .OnClick = [Weak = weak_from_this(),
 					Get = Form.Current, Box = std::weak_ptr(Slot), Focus = std::weak_ptr(Shading)] {
@@ -401,20 +401,18 @@ namespace Durin::LevelEditor
 		Form.Choice("Volumetric Clouds", [](auto& S) -> auto& { return S.VolumetricCloud.DebugMode; }, CloudDebugOptions);
 		Form.Action("Reset Debug Views", EditSettings(ResetDebugViews));
 		if (UpdateCapture) UpdateCapture(T);
-		auto Content = std::make_shared<MVerticalBox>();
-		Content->AddChild(std::make_shared<MLabel>(T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
-			&FMonaStyles::Heading));
-		auto Scroll = std::make_shared<MScrollBox>();
+		auto Content = MNew<MVerticalBox>({});
+		Content->AddChild(MNew<MLabel>({.Text = T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
+			.Role = &FMonaStyles::Heading}));
+		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddChild(Form.Rows);
 		Content->AddChild(Scroll, FMonaBoxSize::Fill());
 		Content->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [Weak = weak_from_this()] {
 			if (auto Self = Weak.lock())
 				if (auto Active = Self->Menu.lock()) Active->Dismiss();
 		}}));
-		auto Box = std::make_shared<MSizeBox>();
-		Box->SetConstraints({.Override = 416.f}, {.Override = 520.f});
-		Box->SetContent(Content);
-		auto Panel = std::make_shared<MBorder>();
+		auto Box = MNew<MSizeBox>({.Width = {.Override = 416}, .Height = {.Override = 520}, .Content = Content});
+		auto Panel = MNew<MBorder>({});
 		Panel->SetContent(Box, {.Padding = {8, 8, 8, 8}});
 		Scene->RequestFocus();
 		Menu = Scene->PushMenu(Panel, Scene->GetArrangedGeometry().Bounds.Min, FPopupTransitionEffect::TypeInPopup);

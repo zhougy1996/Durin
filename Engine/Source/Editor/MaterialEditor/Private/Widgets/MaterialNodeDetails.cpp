@@ -25,11 +25,11 @@ namespace Durin::MaterialEditor::Controls
 
 		auto TextField(MVerticalBox& Panel, std::string Label, std::string Value, std::function<bool(const std::string&)> Write) -> void
 		{
-			auto Row = std::make_shared<MHorizontalBox>();
-			Row->AddChild(std::make_shared<MLabel>(Label));
-			auto Input = std::make_shared<MEditableText>(Value, [Write = std::move(Write)](const std::string& Next, EMonaTextCommit) {
+			auto Row = MNew<MHorizontalBox>({});
+			Row->AddChild(MNew<MLabel>({.Text = Label}));
+			auto Input = MNew<MEditableText>({.Text = Value, .OnCommit = [Write = std::move(Write)](const std::string& Next, EMonaTextCommit) {
 				return Write(Next);
-			});
+			}});
 			Input->SetName(FName(Label));
 			Row->AddChild(Input, FMonaBoxSize::Fill());
 			Panel.AddChild(Row);
@@ -39,7 +39,7 @@ namespace Durin::MaterialEditor::Controls
 			std::function<bool(FMaterialProgramLiteral)> Submit) -> void
 		{
 			if (Type > EMaterialProgramValueType::Float4) return;
-			auto Row = std::make_shared<MHorizontalBox>();
+			auto Row = MNew<MHorizontalBox>({});
 			using L = FMaterialProgramLiteral;
 			constexpr std::array Members{&L::X, &L::Y, &L::Z, &L::W};
 			for (size_t Index = 0; Index <= size_t(Type); ++Index)
@@ -57,10 +57,10 @@ namespace Durin::MaterialEditor::Controls
 			std::function<bool(FMaterialFunctionPort)> Write) -> void
 		{
 			using Kind = EMaterialFunctionDefaultKind;
-			Panel.AddChild(MCheckBox::Create("Advanced", Port.bAdvanced, [=](bool Enabled) mutable {
+			Panel.AddChild(MNew<MCheckBox>({.Caption = "Advanced", .IsChecked = Port.bAdvanced, .OnChanged = [=](bool Enabled) mutable {
 				Port.bAdvanced = Enabled;
 				Write(Port);
-			}));
+			}}));
 			std::vector<std::pair<Kind, FGuid>> Options;
 			std::vector<std::string> Labels;
 			std::optional<size_t> Selected;
@@ -84,7 +84,7 @@ namespace Durin::MaterialEditor::Controls
 				for (const auto& Attribute : FMaterialAttributeDefinitionMap::GetDefinitions())
 				{
 					const auto Property = Attribute.Property;
-					Panel.AddChild(std::make_shared<MLabel>(std::string(Attribute.Name)));
+					Panel.AddChild(MNew<MLabel>({.Text = std::string(Attribute.Name)}));
 					Literal(Panel, GetMaterialSurfaceOutputType(Property), GetMaterialSurfaceOutputDefault(std::as_const(Port.Default.Surface), Property),
 						[=](auto Value) mutable {
 							GetMaterialSurfaceOutputDefault(Port.Default.Surface, Property) = Value;
@@ -125,24 +125,24 @@ namespace Durin::MaterialEditor::Controls
 			}
 			else if (Pin.PortId.IsValid())
 			{
-				Panel.AddChild(std::make_shared<MWrappedLabel>(Label + "  " + DescribeFunctionDefault(Pin.Default)));
+				Panel.AddChild(MNew<MWrappedLabel>({.Text = Label + "  " + DescribeFunctionDefault(Pin.Default)}));
 				return;
 			}
 			else if (Pin.MaterialProperty == EMaterialProperty::MP_Normal)
 			{
-				Panel.AddChild(std::make_shared<MLabel>("Default tangent-space normal (0, 0, 1)"));
+				Panel.AddChild(MNew<MLabel>({.Text = "Default tangent-space normal (0, 0, 1)"}));
 				return;
 			}
-			else if (View.Node.UsesMeshUV(Pin)) Panel.AddChild(std::make_shared<MLabel>("Mesh UV0"));
+			else if (View.Node.UsesMeshUV(Pin)) Panel.AddChild(MNew<MLabel>({.Text = "Mesh UV0"}));
 
 			if (!Pin.bActive) return;
 			const auto PinId = Target.GetId();
 			if (Pin.bSupportsConstant)
-				Panel.AddChild(MCheckBox::Create(Label + " constant", Pin.bUseConstant, [Edit, PinId](bool Use) {
+				Panel.AddChild(MNew<MCheckBox>({.Caption = Label + " constant", .IsChecked = Pin.bUseConstant, .OnChanged = [Edit, PinId](bool Use) {
 					Edit([&](auto& Node) { return Node.SetPinUseConstant(Node.FindPinById(PinId), Use); });
-				}));
+				}}));
 			if (Pin.InlineDefault.Kind != EMaterialInputDefaultKind::Literal || (Pin.bSupportsConstant && !Pin.bUseConstant)) return;
-			Panel.AddChild(std::make_shared<MLabel>(Label));
+			Panel.AddChild(MNew<MLabel>({.Text = Label}));
 			Literal(Panel, Pin.InlineDefault.Type, Pin.InlineDefault.Literal, [Edit, PinId, Default = Pin.InlineDefault](auto Value) mutable {
 				Default.Literal = Value;
 				return Edit([&](auto& Node) { return Node.PinDefaultValueChanged(Node.FindPinById(PinId), Default); });
@@ -227,7 +227,7 @@ namespace Durin::MaterialEditor::Controls
 					[Options, Write = Field(&D::Presentation)](size_t Index) { Write(Options[Index]); }));
 				if (Scalar)
 				{
-					Panel.AddChild(MCheckBox::Create("Limit range", Definition.bHasRange, Field(&D::bHasRange)));
+					Panel.AddChild(MNew<MCheckBox>({.Caption = "Limit range", .IsChecked = Definition.bHasRange, .OnChanged = Field(&D::bHasRange)}));
 					if (Definition.bHasRange)
 					{
 						Panel.AddChild(Number("Minimum", Definition.MinimumValue, Field(&D::MinimumValue)));
@@ -297,12 +297,12 @@ namespace Durin::MaterialEditor::Controls
 			if (auto* Mask = Cast<DMaterialExpressionComponentMask>(Expression))
 			{
 				auto Channels = Mask->GetChannels();
-				auto Row = std::make_shared<MHorizontalBox>();
+				auto Row = MNew<MHorizontalBox>({});
 				for (size_t Index = 0; Index < Channels.size(); ++Index)
-					Row->AddChild(MCheckBox::Create(std::string(1, "RGBA"[Index]), Channels[Index], [=](bool Enabled) mutable {
+					Row->AddChild(MNew<MCheckBox>({.Caption = std::string(1, "RGBA"[Index]), .IsChecked = Channels[Index], .OnChanged = [=](bool Enabled) mutable {
 						Channels[Index] = Enabled;
 						Edit([&](auto& Node) { return Node.SetComponentMask(Channels); });
-					}));
+					}}));
 				Panel.AddChild(Row);
 			}
 			if (auto* Param = Cast<DMaterialExpressionParameter>(Expression))
@@ -312,9 +312,9 @@ namespace Durin::MaterialEditor::Controls
 				TextField(Panel, "Name", Bool->Name.ToString(), [Edit, Value = Bool->DefaultValue](const auto& Text) {
 					return Edit([&](auto& Node) { return SetStaticBool(Node, FName(Text), Value); });
 				});
-				Panel.AddChild(MCheckBox::Create("Default value", Bool->DefaultValue, [Edit, Name = Bool->Name](bool Value) {
+				Panel.AddChild(MNew<MCheckBox>({.Caption = "Default value", .IsChecked = Bool->DefaultValue, .OnChanged = [Edit, Name = Bool->Name](bool Value) {
 					Edit([&](auto& Node) { return SetStaticBool(Node, Name, Value); });
-				}));
+				}}));
 			}
 			auto CustomData = [&](auto* Data) {
 				if (!Data) return;
@@ -348,19 +348,19 @@ namespace Durin::MaterialEditor::Controls
 					Edit([&](auto& Node) { return SetSceneInput(Node, EMaterialSceneTextureId(Index), Filtered); });
 				}));
 				if (IsValidMaterialSceneTextureRead(Id, EMaterialSceneTextureFilter::Linear))
-					Panel.AddChild(MCheckBox::Create("Linear filtering", Scene->bFiltered, [Edit, Id](bool Enabled) {
+					Panel.AddChild(MNew<MCheckBox>({.Caption = "Linear filtering", .IsChecked = Scene->bFiltered, .OnChanged = [Edit, Id](bool Enabled) {
 						Edit([&](auto& Node) { return SetSceneInput(Node, Id, Enabled); });
-					}));
-				else Panel.AddChild(std::make_shared<MLabel>("Point sampling only"));
-				if (Id == EMaterialSceneTextureId::SceneDepth) Panel.AddChild(std::make_shared<MLabel>("Positive view Z in world units"));
-				if (Id == EMaterialSceneTextureId::DeviceDepth) Panel.AddChild(std::make_shared<MLabel>("Raw device depth [0, 1]"));
+					}}));
+				else Panel.AddChild(MNew<MLabel>({.Text = "Point sampling only"}));
+				if (Id == EMaterialSceneTextureId::SceneDepth) Panel.AddChild(MNew<MLabel>({.Text = "Positive view Z in world units"}));
+				if (Id == EMaterialSceneTextureId::DeviceDepth) Panel.AddChild(MNew<MLabel>({.Text = "Raw device depth [0, 1]"}));
 			}
 			if (auto* Get = Cast<DMaterialExpressionGetMaterialAttributes>(Expression))
 				for (const auto& Attribute : FMaterialAttributeDefinitionMap::GetDefinitions())
-					Panel.AddChild(MCheckBox::Create(std::string(Attribute.Name), Get->IsSelected(Attribute.Property),
-						[Edit, Id = Attribute.AttributeID](bool Enabled) {
+					Panel.AddChild(MNew<MCheckBox>({.Caption = std::string(Attribute.Name), .IsChecked = Get->IsSelected(Attribute.Property),
+						.OnChanged = [Edit, Id = Attribute.AttributeID](bool Enabled) {
 							Edit([&](auto& Node) { return Node.SetAttributeOutputEnabled(Id, Enabled); });
-						}));
+						}}));
 		}
 	}
 

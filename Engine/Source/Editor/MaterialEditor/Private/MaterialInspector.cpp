@@ -36,7 +36,7 @@ namespace Durin::MaterialEditor
 					Config.Properties.*Member = static_cast<T>(Next);
 					return Submit(Config);
 				};
-				if constexpr (std::same_as<T, bool>) Panel.AddChild(MCheckBox::Create(Label, Value, Write));
+				if constexpr (std::same_as<T, bool>) Panel.AddChild(MNew<MCheckBox>({.Caption = Label, .IsChecked = Value, .OnChanged = Write}));
 				else if constexpr (std::is_enum_v<T>) Panel.AddChild(Controls::Choice(Label, Options, size_t(Value), Write));
 				else Panel.AddChild(Controls::Number(Label, Value, Write, nullptr, std::is_integral_v<T>));
 			};
@@ -79,14 +79,14 @@ namespace Durin::MaterialEditor
 		std::weak_ptr<FMaterialEditor> Owner;
 		std::weak_ptr<FMaterialGraphCanvas> View;
 		TMonaAttribute<std::optional<FSelection>, EMonaInvalidateWidgetReason::None> Selection;
-		std::shared_ptr<MSizeBox> Output = std::make_shared<MSizeBox>();
-		std::shared_ptr<MSizeBox> Details = std::make_shared<MSizeBox>();
+		std::shared_ptr<MSizeBox> Output = MNew<MSizeBox>({});
+		std::shared_ptr<MSizeBox> Details = MNew<MSizeBox>({});
 		struct FParameterRow
 		{
 			FMaterialParameterDefinition Definition;
 			std::shared_ptr<MSizeBox> Slot;
 		};
-		std::shared_ptr<MVerticalBox> Parameters = std::make_shared<MVerticalBox>();
+		std::shared_ptr<MVerticalBox> Parameters = MNew<MVerticalBox>({});
 		std::vector<FParameterRow> Rows;
 
 		auto ReadSelection() const -> std::optional<FSelection>
@@ -117,7 +117,7 @@ namespace Durin::MaterialEditor
 
 		auto RefreshOutput(FMaterialEditor& Editor) -> void
 		{
-			auto Panel = std::make_shared<MVerticalBox>();
+			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
 			const auto& Session = Editor.GetFunctionSession();
 			std::vector<std::string> Names;
@@ -139,9 +139,9 @@ namespace Durin::MaterialEditor
 		{
 			auto* Base = Cast<DMaterial>(Editor.GetWorkingObject());
 			auto* Selected = Canvas->ResolveSingleSelectedNode();
-			auto Panel = std::make_shared<MVerticalBox>();
+			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
-			auto Heading = [&](std::string Label) { Panel->AddChild(std::make_shared<MLabel>(Label, &FMonaStyles::Heading)); };
+			auto Heading = [&](std::string Label) { Panel->AddChild(MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Heading})); };
 			if (Base && (!Selected || Canvas->IsMaterialRootSelected()))
 			{
 				Heading("Material");
@@ -149,9 +149,9 @@ namespace Durin::MaterialEditor
 					auto C = Current();
 					return C && C->CheckCommand(MaterialEditing::SetConfiguration(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Value));
 				});
-				Panel->AddChild(MCheckBox::Create("Use material attributes", Base->UsesMaterialAttributes(), [Current](bool Use) {
+				Panel->AddChild(MNew<MCheckBox>({.Caption = "Use material attributes", .IsChecked = Base->UsesMaterialAttributes(), .OnChanged = [Current](bool Use) {
 					if (auto C = Current()) C->CheckCommand(MaterialEditing::SetUseMaterialAttributes(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Use));
-				}));
+				}}));
 			}
 			if (Selected)
 			{
@@ -187,7 +187,7 @@ namespace Durin::MaterialEditor
 				const auto& Definition = Definitions[Index];
 				if (Index == Rows.size())
 				{
-					Rows.push_back({Definition, std::make_shared<MSizeBox>()});
+					Rows.push_back({Definition, MNew<MSizeBox>({})});
 					Parameters->AddChild(Rows.back().Slot);
 				}
 				else
@@ -195,14 +195,14 @@ namespace Durin::MaterialEditor
 					if (Rows[Index].Definition == Definition) continue;
 					Rows[Index].Definition = Definition;
 				}
-				auto Panel = std::make_shared<MVerticalBox>();
+				auto Panel = MNew<MVerticalBox>({});
 				auto Current = Guard(Panel);
 				auto Id = Definition.Id;
-				auto Row = std::make_shared<MHorizontalBox>();
-				Row->AddChild(std::make_shared<MEditableText>(Definition.Name.ToString(), [Current, Id](const std::string& Text, EMonaTextCommit) {
+				auto Row = MNew<MHorizontalBox>({});
+				Row->AddChild(MNew<MEditableText>({.Text = Definition.Name.ToString(), .OnCommit = [Current, Id](const std::string& Text, EMonaTextCommit) {
 					auto C = Current();
 					return C && C->CheckCommand(MaterialEditing::RenameParameter(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, FName(Text)));
-				}), FMonaBoxSize::Fill());
+				}}), FMonaBoxSize::Fill());
 				Row->AddChild(MNew<MButton>({.Caption = "Find", .OnClick = [Current, Id] {
 					if (auto C = Current())
 						for (const auto& Node : C->EditorGraph->GetNodes())
@@ -231,7 +231,7 @@ namespace Durin::MaterialEditor
 			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
 			if (!Host->IsFunctionEditor())
 			{
-				Parameters->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
+				Parameters->AddChild(MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading}));
 				AddChild(Parameters);
 				Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
 			}

@@ -116,18 +116,18 @@ namespace Durin::MainFrame
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MExportForm>();
-			auto Header = std::make_shared<MHorizontalBox>();
-			Header->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {}, {.Vertical = EMonaAlign::Center});
-			Header->AddChild(std::make_shared<MLabel>("Export Game", &FMonaStyles::Heading), {}, {.Padding = {8, 0, 12, 0}});
+			auto Header = MNew<MHorizontalBox>({});
+			Header->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), {}, {.Vertical = EMonaAlign::Center});
+			Header->AddChild(MNew<MLabel>({.Text = "Export Game", .Role = &FMonaStyles::Heading}), {}, {.Padding = {8, 0, 12, 0}});
 			const auto Project = FilePathToUtf8(FilePathFromUtf8(FPaths::ProjectFile()).filename());
-			Header->AddChild(std::make_shared<MEllipsisLabel>(Project, &FMonaStyles::Caption), FMonaBoxSize::Fill());
+			Header->AddChild(MNew<MEllipsisLabel>({.Text = Project, .Role = &FMonaStyles::Caption}), FMonaBoxSize::Fill());
 			Root->AddChild(Header, {}, {.Padding = {18, 12, 18, 12}});
-			auto Panel = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
-			auto Form = std::make_shared<MVerticalBox>();
+			auto Panel = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+			auto Form = MNew<MVerticalBox>({});
 			Panel->AddChild(Form, FMonaBoxSize::Fill(), {.Padding = {18, 10, 18, 12}});
 			Root->AddChild(Panel);
-			auto Choices = std::make_shared<MHorizontalBox>();
-			Choices->AddChild(std::make_shared<MLabel>("Configuration"), {}, {.Vertical = EMonaAlign::Center});
+			auto Choices = MNew<MHorizontalBox>({});
+			Choices->AddChild(MNew<MLabel>({.Text = "Configuration"}), {}, {.Vertical = EMonaAlign::Center});
 			auto Configuration = MNew<MComboBox>(MComboBox::FArguments{}.Options({"Debug", "Release"})
 				.Selection_Weak(Weak, [](auto& V) { return V.Owner.Options.Configuration; })
 				.OnSelect([Weak](size_t Index) {
@@ -135,12 +135,12 @@ namespace Durin::MainFrame
 				}));
 			Choices->AddChild(Configuration, FMonaBoxSize::Fill(), {.Padding = {8, 0, 16, 0}});
 			auto Option = [Weak](const char* Label, bool FOptions::* Field) {
-				return MCheckBox::Create(Label, TAttribute<std::optional<bool>>::CreateLambda([Weak, Field] {
+				return MNew<MCheckBox>({.Caption = Label, .IsChecked = TAttribute<std::optional<bool>>::CreateLambda([Weak, Field] {
 					auto V = Weak.lock();
 					return V && V->Owner.Options.*Field;
-				}), [Weak, Field](bool Value) {
+				}), .OnChanged = [Weak, Field](bool Value) {
 					if (auto V = Weak.lock()) V->SetOption(V->Owner.Options.*Field, Value);
-				});
+				}});
 			};
 			auto Verify = Option("Verify startup", &FOptions::Verify);
 			auto Archive = Option("Create archive", &FOptions::Archive);
@@ -150,15 +150,15 @@ namespace Durin::MainFrame
 			Choices->AddChild(Archive, {}, {.Padding = {10, 0, 0, 0}});
 			Form->AddChild(Choices, {}, {.Padding = {0, 0, 0, 12}});
 
-			auto Path = std::make_shared<MHorizontalBox>();
-			Form->AddChild(std::make_shared<MLabel>("Export destination"), {}, {.Padding = {0, 0, 0, 4}});
+			auto Path = MNew<MHorizontalBox>({});
+			Form->AddChild(MNew<MLabel>({.Text = "Export destination"}), {}, {.Padding = {0, 0, 0, 4}});
 			auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& V) { return V.Owner.Options.Output; });
-			auto Output = std::make_shared<MEditableText>(std::move(BoundPath), [Weak](const std::string& Value, EMonaTextCommit) {
+			auto Output = MNew<MEditableText>({.Text = std::move(BoundPath), .OnCommit = [Weak](const std::string& Value, EMonaTextCommit) {
 				auto V = Weak.lock();
 				if (!V || V->Phase() != EPhase::Ready) return false;
 				V->SetOption(V->Owner.Options.Output, Value);
 				return true;
-			});
+			}});
 			Output->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Phase() != EPhase::Ready; }, true));
 			Output->SetName("Export destination");
 			Output->SetToolTipText("Enter an absolute path to a directory that does not exist yet.");
@@ -169,17 +169,17 @@ namespace Durin::MainFrame
 			Fresh->SetToolTipText("Suggest a fresh temporary directory without creating it.");
 			Path->AddChild(Fresh);
 			Form->AddChild(Path);
-			Form->AddChild(std::make_shared<MWrappedLabel>("Use an absolute path to a new directory. New path suggests a temporary location.",
-				&FMonaStyles::Caption), {}, {.Padding = {0, 4, 0, 0}});
+			Form->AddChild(MNew<MWrappedLabel>({.Text = "Use an absolute path to a new directory. New path suggests a temporary location.",
+				.Role = &FMonaStyles::Caption}), {}, {.Padding = {0, 4, 0, 0}});
 
-			auto Status = std::make_shared<MLabel>(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
+			auto Status = MNew<MLabel>({.Text = TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
 				auto V = Weak.lock();
 				if (!V) return {};
 				if (V->Confirming) return "Confirm destination";
 				return V->Phase() == EPhase::Cancelling ? "Cancelling..." : V->Owner.Status;
-			}), &FMonaStyles::Heading);
-			auto ResultRow = std::make_shared<MHorizontalBox>();
-			ResultRow->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Activity), {},
+			}), .Role = &FMonaStyles::Heading});
+			auto ResultRow = MNew<MHorizontalBox>({});
+			ResultRow->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Activity}), {},
 				{.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 			ResultRow->AddChild(Status, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 			Copy = MakeActionButton(EEditorIcon::List, "Copy details", [Weak] {
@@ -188,17 +188,17 @@ namespace Durin::MainFrame
 			Copy->SetStyleRole(&FMonaStyles::Tool);
 			ResultRow->AddChild(Copy);
 			Root->AddChild(ResultRow, {}, {.Padding = {18, 10, 18, 4}});
-			Details = std::make_shared<MScrollBox>();
-			Message = std::make_shared<MWrappedLabel>("");
+			Details = MNew<MScrollBox>({});
+			Message = MNew<MWrappedLabel>({.Text = ""});
 			ShowMessage();
 			Details->AddChild(Message);
 			Root->AddChild(Details, FMonaBoxSize::Fill(), {.Padding = {18, 0, 18, 10}});
 
-			Root->AddChild(std::make_shared<MSeparator>(), {.Limits = {1.f, 1.f}});
-			auto Warning = std::make_shared<MWrappedLabel>("Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.",
-				&FMonaStyles::Alert);
+			Root->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+			auto Warning = MNew<MWrappedLabel>({.Text = "Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.",
+				.Role = &FMonaStyles::Alert});
 			Root->AddChild(Warning, {}, {.Padding = {18, 8, 18, 0}});
-			auto Buttons = std::make_shared<MHorizontalBox>();
+			auto Buttons = MNew<MHorizontalBox>({});
 			auto Preview = MakeActionButton(EEditorIcon::Search, "Preview", [Weak] {
 				if (auto V = Weak.lock(); V && V->Phase() == EPhase::Ready && V->Validate()) V->Owner.Start(true);
 			});
@@ -206,9 +206,9 @@ namespace Durin::MainFrame
 				auto V = Weak.lock();
 				return V && V->Owner.CanSave();
 			});
-			auto Blocked = std::make_shared<MWrappedLabel>(CanSave.Transform([](bool Allowed) -> std::string {
+			auto Blocked = MNew<MWrappedLabel>({.Text = CanSave.Transform([](bool Allowed) -> std::string {
 				return Allowed ? "" : "Finish pending edits to export.";
-			}), &FMonaStyles::Alert);
+			}), .Role = &FMonaStyles::Alert});
 			Buttons->AddChild(Blocked, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 			Buttons->AddChild(Preview);
 			auto Export = MakeActionButton(EEditorIcon::Forward, "Export...", [Weak] {
@@ -221,7 +221,7 @@ namespace Durin::MainFrame
 			Export->SetEnabled(CanSave);
 			Export->SetStyleRole(&FMonaStyles::Primary);
 			Buttons->AddChild(Export, {}, {.Padding = {8, 0, 0, 0}});
-			auto Consent = std::make_shared<MHorizontalBox>();
+			auto Consent = MNew<MHorizontalBox>({});
 			auto Save = MakeActionButton(EEditorIcon::Save, "Save All and Export", [Weak] {
 				Mona::FSlateApplication::Get().Defer([Weak] {
 					if (auto V = Weak.lock()) V->ExportAfterSave();

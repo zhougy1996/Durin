@@ -22,8 +22,8 @@ namespace Durin::PropertyEditor
 	class MReferenceLine final : public MHorizontalBox
 	{
 	public:
-		std::shared_ptr<MSizeBox> Preview = std::make_shared<MSizeBox>();
-		std::shared_ptr<MHorizontalBox> Tools = std::make_shared<MHorizontalBox>();
+		std::shared_ptr<MSizeBox> Preview = MNew<MSizeBox>({});
+		std::shared_ptr<MHorizontalBox> Tools = MNew<MHorizontalBox>({});
 		std::shared_ptr<SMenuAnchor> Menu;
 		FMenuEntries Commands;
 		float CompactSize = 24.f;
@@ -51,7 +51,7 @@ namespace Durin::PropertyEditor
 		using MWidget::ShowPopup;
 		using MWidget::DismissPopup;
 		auto IsOpen() const -> bool { return bool(GetOpenPopup()); }
-		std::shared_ptr<MImage> Arrow = std::make_shared<MImage>();
+		std::shared_ptr<MImage> Arrow = MNew<MImage>({});
 	private:
 		auto ApplyStyle(const FMonaComboStyle& Style) -> void override
 		{
@@ -82,25 +82,25 @@ namespace Durin::PropertyEditor
 			return std::decay_t<decltype(Ref)>{};
 		}, Initial.Value);
 		const auto Weak = std::weak_ptr(Row);
-		if (!Label.empty()) Row->AddChild(std::make_shared<MEllipsisLabel>(Label));
+		if (!Label.empty()) Row->AddChild(MNew<MEllipsisLabel>({.Text = Label}));
 		auto Line = std::make_shared<MReferenceLine>();
 		Row->AddChild(Line);
 		Row->Value = std::make_shared<MReferenceField>([Weak] { if (auto Self = Weak.lock()) Self->Open(); });
-		auto Content = std::make_shared<MHorizontalBox>();
+		auto Content = MNew<MHorizontalBox>({});
 		const bool HasCaption = !Presentation.Caption.empty();
 		if (HasCaption) Line->CompactSize = 32.f;
 		const float Size = HasCaption ? 48.f : (Label.empty() ? 40.f : 24.f);
-		Row->Preview = std::make_shared<MReferencePreview>(Size, Required);
+		Row->Preview = MNew<MReferencePreview>({.Size = Size, .Required = Required});
 		Line->Preview->SetContent(Row->Preview);
 		Content->AddChild(Line->Preview, {}, {.Padding = {.Right = 5}, .Vertical = EMonaAlign::Center});
-		Row->NameLabel = std::make_shared<MEllipsisLabel>("");
+		Row->NameLabel = MNew<MEllipsisLabel>({.Text = ""});
 		Row->NameLabel->SetMiddleEllipsis(true, '_');
 		std::shared_ptr<MWidget> Text = Row->NameLabel;
 		if (HasCaption)
 		{
-			auto Stack = std::make_shared<MVerticalBox>();
+			auto Stack = MNew<MVerticalBox>({});
 			Stack->AddChild(Row->NameLabel);
-			Stack->AddChild(std::make_shared<MEllipsisLabel>(Presentation.Caption, &FMonaStyles::Caption));
+			Stack->AddChild(MNew<MEllipsisLabel>({.Text = Presentation.Caption, .Role = &FMonaStyles::Caption}));
 			Text = Stack;
 		}
 		Content->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
@@ -112,7 +112,7 @@ namespace Durin::PropertyEditor
 			auto Execute = [Weak, Action] { if (auto Self = Weak.lock()) Self->Execute(Action); };
 			Line->Commands.push_back({Hint, {.Execute = Execute}});
 			auto Button = MNew<MButton>({.OnClick = Execute,
-				.Content = std::make_shared<MImage>(EditorIcon(Icon)), .Layout = {.Padding = {4, 4, 4, 4}}});
+				.Content = MNew<MImage>({.Brush = EditorIcon(Icon)}), .Layout = {.Padding = {4, 4, 4, 4}}});
 			Button->SetStyleRole(&FMonaStyles::Tool);
 			Button->SetName(Hint);
 			Button->SetToolTipText(Action == EReferenceAction::UseSelected && !Actors
@@ -124,10 +124,10 @@ namespace Durin::PropertyEditor
 		if (Actors ? bool(Row->Actions.FocusActor) : bool(Row->Actions.RevealAsset))
 			Tool(EEditorIcon::Locate, Actors ? "Focus Actor" : "Browse to Target", EReferenceAction::Browse);
 
-		auto ActionsRow = Presentation.ResetLabel.empty() ? Line : std::make_shared<MHorizontalBox>();
+		auto ActionsRow = Presentation.ResetLabel.empty() ? Line : MNew<MHorizontalBox>({});
 		ActionsRow->AddChild(Line->Tools, {}, {.Vertical = EMonaAlign::Center});
 		Row->ResetLabel = std::move(Presentation.ResetLabel);
-		Row->Menu = SMenuAnchor::CreateMenu("…", [Weak, Host = std::weak_ptr(Line)] {
+		Row->Menu = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = [Weak, Host = std::weak_ptr(Line)] {
 			FMenuEntries Items;
 			auto Self = Weak.lock();
 			if (!Self) return Items;
@@ -150,7 +150,7 @@ namespace Durin::PropertyEditor
 			Add("Paste Reference", EReferenceAction::Paste);
 			if (Self->Actions.LockDetails) Add("Lock Details", EReferenceAction::Lock);
 			return Items;
-		});
+		}});
 		Line->Menu = Row->Menu;
 		Row->Menu->SetName("ReferenceActions");
 		Row->Menu->SetToolTipText("Reference actions");
@@ -162,7 +162,7 @@ namespace Durin::PropertyEditor
 				.Layout = {.Padding = {4, 2, 4, 2}}});
 			Row->Reset->SetStyleRole(&FMonaStyles::Tool);
 			Row->Reset->SetToolTipText(Row->ResetLabel);
-			auto Stack = std::make_shared<MVerticalBox>();
+			auto Stack = MNew<MVerticalBox>({});
 			Stack->AddChild(ActionsRow, {}, {.Padding = {.Top = 2}});
 			Stack->AddChild(Row->Reset, FMonaBoxSize::Fill(), {.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 			Line->AddChild(Stack);

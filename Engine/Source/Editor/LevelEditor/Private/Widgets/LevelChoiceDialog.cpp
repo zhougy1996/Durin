@@ -29,9 +29,9 @@ namespace Durin::LevelEditor
 			};
 
 			std::vector<FRow> Rows;
-			std::shared_ptr<MScrollBox> Scroll = std::make_shared<MScrollBox>();
-			std::shared_ptr<MLabel> Count = std::make_shared<MLabel>("", &FMonaStyles::Caption);
-			std::shared_ptr<MLabel> Empty = std::make_shared<MWrappedLabel>("No matches. Try another search.", &FMonaStyles::Caption);
+			std::shared_ptr<MScrollBox> Scroll = MNew<MScrollBox>({});
+			std::shared_ptr<MLabel> Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+			std::shared_ptr<MLabel> Empty = MNew<MWrappedLabel>({.Text = "No matches. Try another search.", .Role = &FMonaStyles::Caption});
 
 			auto Filter(std::string_view Query) -> void
 			{
@@ -50,18 +50,18 @@ namespace Durin::LevelEditor
 
 			auto Add(std::string Name, std::string Detail, bool Current, std::function<void()> Select) -> void
 			{
-				auto Content = std::make_shared<MHorizontalBox>();
-				auto Text = std::make_shared<MVerticalBox>();
-				Text->AddChild(std::make_shared<MEllipsisLabel>(Name));
+				auto Content = MNew<MHorizontalBox>({});
+				auto Text = MNew<MVerticalBox>({});
+				Text->AddChild(MNew<MEllipsisLabel>({.Text = Name}));
 				if (Detail == Name) Detail.clear();
 				if (!Detail.empty())
-					Text->AddChild(std::make_shared<MEllipsisLabel>(Detail, &FMonaStyles::Caption));
+					Text->AddChild(MNew<MEllipsisLabel>({.Text = Detail, .Role = &FMonaStyles::Caption}));
 				Content->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				if (Current)
 				{
-					Content->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Checked), {},
+					Content->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Checked}), {},
 						{.Padding = {12, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-					Content->AddChild(std::make_shared<MLabel>("Current"), {}, {.Vertical = EMonaAlign::Center});
+					Content->AddChild(MNew<MLabel>({.Text = "Current"}), {}, {.Vertical = EMonaAlign::Center});
 				}
 				auto Button = MNew<MButton>({.OnClick = std::move(Select), .Content = Content, .Layout = {.Padding = {12, 6, 12, 6}}});
 				Button->SetToolTipText(Detail.empty() ? Name : Name + "\n" + Detail);
@@ -83,11 +83,11 @@ namespace Durin::LevelEditor
 				Form->AddChild(Search, {}, {.Padding = {16, 0, 16, 10}});
 				if (!Warning.empty())
 				{
-					auto Notice = std::make_shared<MEllipsisLabel>(Warning, &FMonaStyles::Alert);
+					auto Notice = MNew<MEllipsisLabel>({.Text = Warning, .Role = &FMonaStyles::Alert});
 					Notice->SetToolTipText(Warning);
 					Form->AddChild(Notice, {}, {.Padding = {16, 0, 16, 6}});
 				}
-				auto List = std::make_shared<MVerticalBox>();
+				auto List = MNew<MVerticalBox>({});
 				for (const auto& Row : Dialog->Rows) List->AddChild(Row.Button, {}, {.Padding = {0, 0, 0, 4}});
 				Dialog->Scroll->AddChild(List);
 				Dialog->Scroll->AddChild(Dialog->Empty);

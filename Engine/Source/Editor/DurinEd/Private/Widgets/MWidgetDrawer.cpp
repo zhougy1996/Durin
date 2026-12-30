@@ -13,7 +13,7 @@ namespace Durin
 		public:
 			auto Initialize(const std::shared_ptr<MSizeBox>& Slot) -> void
 			{
-				auto Background = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+				auto Background = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
 				Background->AddChild(Slot, FMonaBoxSize::Fill());
 				ReplaceContent(Background);
 			}
@@ -35,7 +35,7 @@ namespace Durin
 	{
 		auto Area = std::make_shared<MDrawerArea>();
 		Area->StatusBar = InStatusBar;
-		Area->Slot = std::make_shared<MSizeBox>();
+		Area->Slot = MNew<MSizeBox>({});
 		auto Layer = std::make_shared<MDrawerLayer>();
 		Layer->Initialize(Area->Slot);
 		Layer->SetCollapsed(true);

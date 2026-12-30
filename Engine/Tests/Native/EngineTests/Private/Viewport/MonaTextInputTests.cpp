@@ -42,7 +42,7 @@ namespace Durin
 		Host->Window->Initialize(Definition);
 		auto Native = static_cast<HWND>(Host->Window->GetOSNativeWindowHandle());
 		ASSERT_TRUE(Native);
-		auto Field = std::make_shared<MEditableText>("中文", MEditableText::FCommit{});
+		auto Field = MNew<MEditableText>({.Text = "中文", .OnCommit = MEditableText::FCommit{}});
 		auto& Root = Host->Root;
 		ASSERT_TRUE(Root.SetSurface({240, 40}, 1) && Root.SetContent(Field) && Root.SetFocus(Field));
 		Root.Update();

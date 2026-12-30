@@ -186,9 +186,43 @@ namespace Durin
 			};
 			FKey Key;
 			FTabManager::FGuard Provider;
-			auto Initialize(const std::shared_ptr<MDockTabButton>& Select, const std::shared_ptr<MTabCloseButton>& Close) -> void
+			struct FArguments
 			{
-				Key = Select->Key;
+				FKey Key;
+				FTabManager::FGuard Provider;
+				std::weak_ptr<MWidget> Stack;
+				std::shared_ptr<MWidget> Caption;
+				bool bCanClose;
+				std::function<std::shared_ptr<FTabManager>(const MDockTab&)> ResolveManager;
+			};
+			auto Construct(FArguments Args) -> void
+			{
+				Key = std::move(Args.Key);
+				Provider = std::move(Args.Provider);
+				auto GetManager = [Weak = weak_from_this(), Resolve = std::move(Args.ResolveManager)] {
+					auto Row = std::static_pointer_cast<MDockTab>(Weak.lock());
+					return Row && (!Row->Provider || Row->Provider()) ? Resolve(*Row) : nullptr;
+				};
+				auto Select = MNew<MDockTabButton>({.OnSelect = [GetManager, Key = Key] {
+					Mona::FSlateApplication::Get().Defer([GetManager, Key] {
+						if (auto Tabs = GetManager()) Tabs->ActivateTab(Key);
+					});
+				}});
+				Select->Key = Key;
+				Select->Stack = std::move(Args.Stack);
+				Select->GetManager = GetManager;
+				if (!Args.Caption) Args.Caption = MNew<MLabel>({.Text = Key.Panel});
+				require(Select->SetContent(Args.Caption, {.Padding = {7, 1, 7, 1}, .Vertical = EMonaAlign::Center}));
+				std::shared_ptr<MTabCloseButton> Close;
+				if (Args.bCanClose)
+				{
+					Close = MNew<MTabCloseButton>({.OnClose = [GetManager, Key = Key] {
+						Mona::FSlateApplication::Get().Defer([GetManager, Key] {
+							if (auto Tabs = GetManager()) Tabs->CloseTab(Key);
+						});
+					}});
+					Close->SetName(FName(std::format("Close {}", Key.Panel)));
+				}
 				SetButtons(Select, Close);
 			}
 		};
@@ -254,20 +288,24 @@ namespace Durin
 			auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 
 		public:
-			std::shared_ptr<TTabWell<MDockTab>> Well = std::make_shared<TTabWell<MDockTab>>();
-			std::shared_ptr<MSizeBox> Content = std::make_shared<MSizeBox>();
+			std::shared_ptr<TTabWell<MDockTab>> Well = MNew<TTabWell<MDockTab>>({});
+			std::shared_ptr<MSizeBox> Content = MNew<MSizeBox>({});
 			std::shared_ptr<MWidget> Body;
 			std::weak_ptr<MDockingArea> DockArea;
 
-			auto Initialize(const std::weak_ptr<MDockingArea>& Area, bool Documents) -> void
+			struct FArguments
 			{
-				DockArea = Area;
-				bDocumentTabs = Documents;
-				auto Box = std::make_shared<MVerticalBox>();
-				Box->AddChild(Well);
-				Box->AddChild(Content, FMonaBoxSize::Fill());
-				ReplaceContent(Box);
+				std::weak_ptr<MDockingArea> Area;
+				bool bDocumentTabs;
+			};
+			auto Construct(FArguments Args) -> void
+			{
+				DockArea = std::move(Args.Area);
+				bDocumentTabs = Args.bDocumentTabs;
+				auto Box = MNew<MVerticalBox>({.Slots = {{Well}, {Content, FMonaBoxSize::Fill()}}});
+				require(ReplaceContent(Box));
 			}
+
 			using FTabs = std::vector<std::shared_ptr<MDockTab>>;
 
 			auto BringToFront(FDockTransfer& Tx, const std::shared_ptr<MDockTab>& Tab,
@@ -693,41 +731,21 @@ namespace Durin
 			if (!Manager) return {};
 			const auto& Profile = Manager->GetProfile();
 			if (!Profile.FindPanel(Key)) return {};
-			auto Tab = std::make_shared<MDockTab>();
 			// A queued action belongs to the registration that created the row.
-			Tab->Provider = Manager->CaptureRow(Key);
-			if (!Manager->Global.expired() && (!Tab->Provider || !Tab->Provider())) return {};
-			auto GetManager = [Owner = std::weak_ptr(Stack), Item = std::weak_ptr(Tab)]() -> std::shared_ptr<FTabManager> {
-				auto Parent = Owner.lock();
-				auto Row = Item.lock();
-				if (!Parent || !Row || (Row->Provider && !Row->Provider()) || Row->GetParent() != Parent->Well) return {};
-				auto Area = Parent->DockArea.lock();
-				if (!Area || Area->State->FindStack(Row->Key) != Parent) return {};
-				return Area->GetTabManager();
-			};
-			auto Button = std::make_shared<MDockTabButton>([GetManager, Key] {
-				Mona::FSlateApplication::Get().Defer([GetManager, Key] {
-					if (auto Tabs = GetManager()) Tabs->ActivateTab(Key);
-				});
-			});
-			Button->Key = Key;
-			if (!bDocumentTabs) Button->Stack = Stack;
-			Button->GetManager = GetManager;
+			auto Provider = Manager->CaptureRow(Key);
+			if (!Manager->Global.expired() && (!Provider || !Provider())) return {};
 			auto Caption = MakeTabContent ? MakeTabContent(Key) : nullptr;
-			if (!Caption) Caption = std::make_shared<MLabel>(Key.Panel);
-			if (!Button->SetContent(Caption, {.Padding = {7, 1, 7, 1}, .Vertical = EMonaAlign::Center})) return {};
-			std::shared_ptr<MTabCloseButton> Close;
-			if (Profile.Admit(Key, {EPlacement::Close}))
-			{
-				Close = std::make_shared<MTabCloseButton>([GetManager, Key] {
-					Mona::FSlateApplication::Get().Defer([GetManager, Key] {
-						if (auto Tabs = GetManager()) Tabs->CloseTab(Key);
-					});
-				});
-				Close->SetName(FName(std::format("Close {}", Key.Panel)));
-			}
-			Tab->Initialize(Button, Close);
-			return Tab;
+			if (Caption && !Caption->CanBeChild()) return {};
+			return MNew<MDockTab>({.Key = Key, .Provider = std::move(Provider),
+				.Stack = bDocumentTabs ? nullptr : Stack, .Caption = std::move(Caption),
+				.bCanClose = Profile.Admit(Key, {EPlacement::Close}) != nullptr,
+				.ResolveManager = [Owner = std::weak_ptr(Stack)](const MDockTab& Row) -> std::shared_ptr<FTabManager> {
+					auto Parent = Owner.lock();
+					if (!Parent || Row.GetParent() != Parent->Well) return {};
+					auto Area = Parent->DockArea.lock();
+					if (!Area || Area->State->FindStack(Row.Key) != Parent) return {};
+					return Area->GetTabManager();
+				}});
 		}
 
 		auto MakeSplit(FDockTransfer& Tx, EKind Kind, double First, FLink Left, FLink Right) -> FLink
@@ -738,11 +756,11 @@ namespace Durin
 			Branch->Children = {Left, Right};
 			for (size_t I = 0; I < 2; ++I)
 			{
-				Branch->Slots[I] = std::make_shared<MSizeBox>();
+				Branch->Slots[I] = MNew<MSizeBox>({});
 				Tx.Replace(*Branch->Slots[I], nullptr, Branch->Children[I]->Widget());
 			}
 			const auto Axis = Kind == EKind::Horizontal ? EMonaOrientation::Horizontal : EMonaOrientation::Vertical;
-			Branch->Split = MNew<MSplitter>(Axis, {.Panes = {{Branch->Slots[0], float(First), MinPaneSize}, {Branch->Slots[1], float(1 - First), MinPaneSize}},
+			Branch->Split = MNew<MSplitter>({.Orientation = Axis, .Panes = {{Branch->Slots[0], float(First), MinPaneSize}, {Branch->Slots[1], float(1 - First), MinPaneSize}},
 				.OnResizeRequested = [Area = DockArea, Owner = std::weak_ptr(Branch)](size_t A, float L, size_t B, float R) {
 					auto Tabs = ManagerOf(Area);
 					auto Parent = Owner.lock();
@@ -752,15 +770,14 @@ namespace Durin
 					Parent->Split->SetShare(B, R);
 					Tabs->RequestSavePersistentLayout();
 				}});
-			return Branch->Split ? Branch : nullptr;
+			return Branch;
 		}
 
 		auto MakeStack(FDockTransfer& Tx, std::span<const FKey> Keys, const FKey& Selected) -> FLink
 		{
 			auto Branch = std::make_shared<FBranch>();
 			auto& Stack = Branch->Stack;
-			Stack = std::make_shared<MDockStack>();
-			Stack->Initialize(DockArea, bDocumentTabs);
+			Stack = MNew<MDockStack>({.Area = DockArea, .bDocumentTabs = bDocumentTabs});
 			auto Tabs = Stack->Well->PrepareTabs(Keys, [&](const FKey& Key) { return MakeTab(Stack, Key); });
 			if (!Stack->SetTabs(Tx, std::move(Tabs), Selected, Resolve)) return {};
 			return Branch;
@@ -777,21 +794,18 @@ namespace Durin
 		}
 	};
 
-	MDockingArea::MDockingArea() : State(std::make_unique<FState>()) {}
+	MDockingArea::MDockingArea(FMountKey) : State(std::make_unique<FState>()) {}
 	MDockingArea::~MDockingArea() = default;
 
-	auto MDockingArea::Create(const std::shared_ptr<FTabManager>& Owner, const FTabManager::FMountArgs& Args,
-		const std::shared_ptr<MWindow>& Window, FBounds Bounds) -> std::shared_ptr<MDockingArea>
+	auto MDockingArea::Construct(FArguments Args) -> void
 	{
-		auto Area = std::shared_ptr<MDockingArea>(new MDockingArea());
-		Area->Manager = Owner;
-		Area->ManagedWindow = Window;
-		Area->Placement = std::move(Bounds);
-		Area->State->Resolve = Args.Resolve;
-		Area->State->MakeTabContent = Args.MakeTabContent;
-		Area->State->bDocumentTabs = Args.bDocumentTabs && !Window;
-		Area->State->DockArea = Area;
-		return Area;
+		Manager = std::move(Args.Manager);
+		ManagedWindow = Args.Window;
+		Placement = std::move(Args.Placement);
+		State->Resolve = Args.Mount.Resolve;
+		State->MakeTabContent = Args.Mount.MakeTabContent;
+		State->bDocumentTabs = Args.Mount.bDocumentTabs && !Args.Window;
+		State->DockArea = std::static_pointer_cast<MDockingArea>(shared_from_this());
 	}
 
 	auto MDockingArea::ShowWindow() -> void

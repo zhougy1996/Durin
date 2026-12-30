@@ -1230,13 +1230,13 @@ namespace Durin::LevelEditor
 			auto* Input = App.GetMessageHandler();
 			auto Native = std::make_shared<FPlatformWindow>();
 			auto Other = std::make_shared<FPlatformWindow>();
-			auto Companion = std::make_shared<MWindow>();
-			auto Field = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+			auto Companion = MNew<MWindow>({});
+			auto Field = MNew<MEditableText>({.Text = "", .OnCommit = MEditableText::FCommit{}});
 			Companion->SetNativeWindow(Other);
 			ASSERT_TRUE(Companion->SetContent(Field));
 			ASSERT_TRUE(App.AddNativeWindow(Companion, false));
 			ASSERT_TRUE(App.SetSurfaceDefaultFocus(Companion, Field));
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetNativeWindow(Native);
 			ASSERT_TRUE(App.AddNativeWindow(Window, false));
 			Companion->AddChildWindow(Window);

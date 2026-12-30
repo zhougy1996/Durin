@@ -20,12 +20,12 @@ namespace Durin::MaterialEditor::Controls
 			Format.Minimum = double(Definition->MinimumValue);
 			Format.Maximum = double(Definition->MaximumValue);
 		}
-		return MNumericDrag::Create(Value, Format, [Submit = std::move(Submit), Preview = std::move(Preview)](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
+		return MNew<MNumericDrag>({.Value = Value, .Format = Format, .OnEdit = [Submit = std::move(Submit), Preview = std::move(Preview)](EMonaEdit Phase, FNumericValue Next) -> std::optional<FNumericValue> {
 			if (Preview && Phase == EMonaEdit::Preview) Preview(Next.AsDouble());
 			if (Preview && (Phase == EMonaEdit::Commit || Phase == EMonaEdit::Cancel)) Preview({});
 			if (Phase == EMonaEdit::Commit && !Submit(Next.AsDouble())) return {};
 			return Next;
-		});
+		}});
 	}
 
 	inline auto Choice(std::string Label, std::vector<std::string> Options, size_t Selected, std::function<void(size_t)> Submit,
@@ -80,7 +80,7 @@ namespace Durin::MaterialEditor::Controls
 		else if (Control != Kind::Unsupported)
 		{
 			const bool Vector = Control == Kind::Vector || Control == Kind::Color;
-			auto Row = std::make_shared<MHorizontalBox>();
+			auto Row = MNew<MHorizontalBox>({});
 			for (int Index = 0; Index < (Vector ? 4 : 1); ++Index)
 			{
 				auto Label = Vector ? std::string(1, (Control == Kind::Color ? "RGBA" : "XYZW")[Index]) : "Value";
@@ -108,7 +108,7 @@ namespace Durin::MaterialEditor::Controls
 	template<class T>
 	auto Toolbar(const std::weak_ptr<T>& Weak) -> std::shared_ptr<MHorizontalBox>
 	{
-		auto Row = std::make_shared<MHorizontalBox>();
+		auto Row = MNew<MHorizontalBox>({});
 		Row->AddChild(MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->GetActiveAsset())
 				Self->SaveAsset(*Self->GetActiveAsset());

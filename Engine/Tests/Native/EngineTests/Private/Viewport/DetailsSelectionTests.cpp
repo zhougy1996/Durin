@@ -831,7 +831,7 @@ TEST(FDetailsPanelTargetingTests, DetailsRefreshFollowsMountedVisibleBranch)
 	}});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
-	auto Panel = std::make_shared<MVerticalBox>();
+	auto Panel = MNew<MVerticalBox>({});
 	Panel->AddChild(View->AsWidget());
 	ASSERT_TRUE(Root.SetContent(Panel));
 	Root.TickWidgets();
@@ -1050,9 +1050,9 @@ TEST(FWorldOutlinerHierarchyTests, EmptySearchAndLevelReplacementPublishOnce)
 	auto* B = Next->SpawnActor<AActor>("Twin");
 	ASSERT_TRUE(A && B);
 	FWorldOutlinerHierarchy Source;
-	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
-		return std::make_shared<MTableRowBase>();
-	});
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return MNew<MTableRowBase>({});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({120, 100}, 1);
 	Root.SetContent(Tree);
@@ -1235,9 +1235,9 @@ TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSib
 	FWorldOutlinerHierarchy Source;
 	Source.Refresh(Level);
 	const FMonaListItemId Parent{Source.FindId(A)}, Child{Source.FindId(B)};
-	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
-		return std::make_shared<MTableRowBase>();
-	});
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return MNew<MTableRowBase>({});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({120, 100}, 1);
 	Root.SetContent(Tree);
@@ -1300,9 +1300,9 @@ TEST(FWorldOutlinerHierarchyTests, ExpandAllPreservesIntentWhenALeafGainsChildre
 	FWorldOutlinerHierarchy Source;
 	Source.Refresh(Level);
 	const FMonaListItemId Parent{Source.FindId(A)}, Child{Source.FindId(B)};
-	auto Tree = std::make_shared<MTreeView>(20.f, nullptr, [](FMonaListItemId, std::shared_ptr<MWidget>) {
-		return std::make_shared<MTableRowBase>();
-	});
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		return MNew<MTableRowBase>({});
+	}});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({120, 100}, 1);
 	Root.SetContent(Tree);
@@ -1469,8 +1469,8 @@ TEST(FWorldOutlinerTreeSelectionTests, ProjectsEditorSelectionWithoutFeedingRefr
 	ASSERT_TRUE(Snapshot->IsBound());
 	ASSERT_TRUE(Snapshot->GetInfo(Second));
 	EXPECT_EQ(Snapshot->GetInfo(Second)->Parent, First);
-	auto Tree = std::make_shared<MTreeView>(20.f, Snapshot,
-		[](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; });
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Snapshot,
+		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; }});
 	Tree->SetSelectionMode(EMonaSelectionMode::Multi);
 	int Events = 0;
 	auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });

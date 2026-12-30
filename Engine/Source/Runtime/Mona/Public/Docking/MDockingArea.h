@@ -13,8 +13,10 @@ namespace Durin
 	class MDockingArea final : public MSizeBox
 	{
 		using MSizeBox::SetContent;
+		struct FMountKey { explicit FMountKey() = default; };
 
 	public:
+		explicit MDockingArea(FMountKey);
 		MONA_API ~MDockingArea() override;
 		DURIN_NONCOPYABLE(MDockingArea)
 
@@ -37,9 +39,14 @@ namespace Durin
 		auto Unbind() -> void;
 		auto RequestClose() -> void;
 		auto GatherPlacement(const Dock::FEnvironment* Env) const -> Dock::FBounds;
-		MDockingArea();
-		static auto Create(const std::shared_ptr<Dock::FTabManager>& Owner, const Dock::FTabManager::FMountArgs& Args,
-			const std::shared_ptr<MWindow>& Window, Dock::FBounds Bounds) -> std::shared_ptr<MDockingArea>;
+		struct FArguments
+		{
+			std::weak_ptr<Dock::FTabManager> Manager;
+			const Dock::FTabManager::FMountArgs& Mount;
+			std::shared_ptr<MWindow> Window;
+			Dock::FBounds Placement;
+		};
+		auto Construct(FArguments Args) -> void;
 		auto Restore(const Dock::FNode& Node) -> bool;
 		auto TabCount() const -> size_t;
 		auto CanSplitAt(const Dock::FKey& Target) -> bool;

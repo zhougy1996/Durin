@@ -17,15 +17,14 @@ namespace Durin
 			std::shared_ptr<MHeaderRow> Header;
 			EMonaTableScrollBar Visibility = EMonaTableScrollBar::Auto;
 		};
+		MONA_API MTableView();
+		MONA_API auto Construct(FArguments Args) -> void;
 		auto GetHeaderRow() const -> std::shared_ptr<MHeaderRow> { return Header; }
 		auto GetBody() const -> std::shared_ptr<MTableViewBase> { return Body; }
 		auto GetScrollBar() const -> std::shared_ptr<MWidget> { return ScrollBar; }
 		MONA_API auto SetScrollBarVisibility(EMonaTableScrollBar Value) -> void;
 
 	private:
-		friend struct FMonaBuilder;
-		MONA_API MTableView();
-		MONA_API auto Construct(FArguments Args) -> bool;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;

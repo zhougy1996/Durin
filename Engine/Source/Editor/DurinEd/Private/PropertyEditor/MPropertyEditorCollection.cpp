@@ -8,11 +8,11 @@ namespace Durin::PropertyEditor
 	auto FPropertyEditorFactory::MakeArrayRow(const std::shared_ptr<FCollectionPropertyEdit>& Binding,
 		const std::string& Label, const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>
 	{
-		auto Line = std::make_shared<MHorizontalBox>();
-		Line->AddChild(std::make_shared<MEllipsisLabel>(Label, &FMonaStyles::SecondaryText),
-			{.Limits = {32.f, 72.f}}, {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		auto Line = MNew<MHorizontalBox>({});
+		Line->AddChild(MNew<MEllipsisLabel>({.Text = Label, .Role = &FMonaStyles::SecondaryText}),
+			{.Limits = {32, 72}}, {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 		const bool ShowActions = Binding && !Context.bReadOnly && Binding->IsEditable();
-		Line->AddChild(Value ? Value : std::make_shared<MSizeBox>(), FMonaBoxSize::Fill(),
+		Line->AddChild(Value ? Value : MNew<MSizeBox>({}), FMonaBoxSize::Fill(),
 			{.Padding = {0, 1, ShowActions ? 0.f : DetailContentInset, 1}});
 		if (!ShowActions) return Line;
 
@@ -25,7 +25,7 @@ namespace Durin::PropertyEditor
 		if (Index > 0) Add("Move Up", Action::Up);
 		if (Index + 1 < Binding->Read()->Minimum) Add("Move Down", Action::Down);
 		Add("Remove", Action::Remove);
-		auto Actions = SMenuAnchor::CreateMenu("…", std::move(Items));
+		auto Actions = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 		Actions->SetName("ArrayElementActions");
 		Actions->SetToolTipText("Element actions " + Label);
 		Line->AddChild(Actions, {}, {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center});
@@ -40,14 +40,14 @@ namespace Durin::PropertyEditor
 		Rows.Bind(Binding->GetHandle(), [Binding, Value](bool) { return Binding->Read() == Value; });
 		if (Index && !Binding->IsMap()) return MakeArrayRow(Binding, Label, nullptr);
 
-		auto Actions = std::make_shared<MHorizontalBox>();
+		auto Actions = MNew<MHorizontalBox>({});
 		if (!Value || Context.bReadOnly || !Binding->IsEditable()) return Actions;
 		const auto Apply = Submit(Binding);
 		if (Index)
 		{
 			FMenuEntries Items;
 			Items.push_back({"Remove", {.Execute = [Apply] { Apply(Action::Remove); }}});
-			auto Menu = SMenuAnchor::CreateMenu("…", std::move(Items));
+			auto Menu = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 			Menu->SetName("MapEntryActions");
 			Menu->SetToolTipText("Entry actions " + Label);
 			return Menu;
@@ -62,7 +62,7 @@ namespace Durin::PropertyEditor
 
 		FMenuEntries Items;
 		Items.push_back({"Clear All", {.Execute = [Apply] { Apply(Action::Clear); }}});
-		auto More = SMenuAnchor::CreateMenu("…", std::move(Items));
+		auto More = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 		More->SetName("ArrayActions");
 		More->SetToolTipText("Array actions");
 		// Keep Add under the pointer when the first element appears.

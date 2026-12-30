@@ -21,34 +21,36 @@ namespace Durin
 	class MDocumentTab final : public MTab
 	{
 	public:
-		static auto Create(std::weak_ptr<FAssetEditorToolkit> Editor, DObject& Asset) -> std::shared_ptr<MDocumentTab>
+		struct FArguments
 		{
-			const FObjectKey Key(&Asset);
-			auto Row = std::make_shared<MDocumentTab>();
-			auto Button = std::make_shared<MTabButton>([Editor, Key] { Activate(Editor, Key); });
-			Row->Key = Key;
-			Button->SetName("Document");
-			auto Label = std::make_shared<MHorizontalBox>();
-			Row->Editor = Editor;
-			Row->Dirty = std::make_shared<MLabel>("*", &FMonaStyles::Alert);
-			Row->Dirty->SetCollapsed(true);
-			Label->AddChild(Row->Dirty);
-			Row->Locked = std::make_shared<MLabel>("Read-only", &FMonaStyles::Caption);
-			Row->Locked->SetCollapsed(true);
-			Label->AddChild(Row->Locked);
-			Row->Title = std::make_shared<MEllipsisLabel>(Asset.GetName());
-			Label->AddChild(Row->Title, FMonaBoxSize::Fill());
-			Button->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
-			auto Close = std::make_shared<MTabCloseButton>([Editor, Key] {
+			std::weak_ptr<FAssetEditorToolkit> Editor;
+			DObject& Asset;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			Key = FObjectKey(&Args.Asset);
+			Editor = std::move(Args.Editor);
+			auto Select = MNew<MTabButton>({.OnSelect = [Editor = Editor, Key = Key] { Activate(Editor, Key); }});
+			Select->SetName("Document");
+			auto Label = MNew<MHorizontalBox>({});
+			Dirty = MNew<MLabel>({.Text = "*", .Role = &FMonaStyles::Alert});
+			Dirty->SetCollapsed(true);
+			Label->AddChild(Dirty);
+			Locked = MNew<MLabel>({.Text = "Read-only", .Role = &FMonaStyles::Caption});
+			Locked->SetCollapsed(true);
+			Label->AddChild(Locked);
+			Title = MNew<MEllipsisLabel>({.Text = Args.Asset.GetName()});
+			Label->AddChild(Title, FMonaBoxSize::Fill());
+			Select->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
+			auto Close = MNew<MTabCloseButton>({.OnClose = [Editor = Editor, Key = Key] {
 				Mona::FSlateApplication::Get().Defer([Editor, Key] {
 					if (auto Owner = Editor.lock(); Owner && Owner->IsActiveEditor())
 						if (auto* Object = Key.ResolveObjectPtr()) Owner->RequestCloseAsset(*Object);
 				});
-			});
+			}});
 			Close->SetName("CloseDocument");
-			Row->SetButtons(Button, Close, FMonaBoxSize::Fill());
-			Row->SetEnabled(false);
-			return Row;
+			SetButtons(Select, Close, FMonaBoxSize::Fill());
+			SetEnabled(false);
 		}
 
 		using FKeyHash = FObjectKeyHash;
@@ -93,9 +95,18 @@ namespace Durin
 		TMonaAttribute<FPresentation, EMonaInvalidateWidgetReason::None> Presentation;
 	};
 
-	MDocumentTabWell::MDocumentTabWell(FAssetEditorToolkit& Owner)
-		: TTabWell(&FMonaStyles::MenuBar), Editor(Owner.weak_from_this())
+	auto MDocumentTabWell::Construct(FArguments Args) -> void
 	{
+		Editor = Args.Owner.weak_from_this();
+		Menu = MNew<SMenuAnchor>({.Caption = "Documents", .OnGetEntries = [Weak = weak_from_this()] {
+			auto Self = std::static_pointer_cast<MDocumentTabWell>(Weak.lock());
+			return Self ? Self->MakeMenu() : FMenuEntries{};
+		}, .Capture = [Weak = Editor] {
+			if (auto Owner = Weak.lock()) return Owner->CaptureCommandTarget();
+			return FUICommandList::FGuard([] { return false; });
+		}});
+		Menu->SetName("Documents");
+		AddChild(Menu, {}, {.Vertical = EMonaAlign::Center});
 		Active.Assign(*this, TAttribute<FObjectKey>::CreateLambda([Weak = Editor] {
 			auto Owner = Weak.lock();
 			auto* Asset = Owner ? Owner->GetActiveAsset() : nullptr;
@@ -104,29 +115,14 @@ namespace Durin
 			RestoreFocus |= HasFocusWithin() && !Menu->HasFocusWithin();
 			BringTabToFront(FindTab(Key));
 		});
-	}
-
-	auto MDocumentTabWell::Create(FAssetEditorToolkit& Owner) -> std::shared_ptr<MDocumentTabWell>
-	{
-		auto Well = std::shared_ptr<MDocumentTabWell>(new MDocumentTabWell(Owner));
-		Well->Menu = SMenuAnchor::CreateMenu("Documents", [Weak = std::weak_ptr(Well)] {
-			auto Self = Weak.lock();
-			return Self ? Self->MakeMenu() : FMenuEntries{};
-		}, [Weak = Well->Editor] {
-			if (auto Owner = Weak.lock()) return Owner->CaptureCommandTarget();
-			return FUICommandList::FGuard([] { return false; });
-		});
-		Well->Menu->SetName("Documents");
-		Well->AddChild(Well->Menu, {}, {.Vertical = EMonaAlign::Center});
-		Well->SetDocuments(Owner.GetEditingObjects());
-		return Well;
+		SetDocuments(Args.Owner.GetEditingObjects());
 	}
 
 	auto MDocumentTabWell::SetDocuments(std::span<DObject* const> Objects) -> void
 	{
 		// The subsystem publishes the ordered set after close and package replacement.
 		auto Next = PrepareTabs(Objects, [this](DObject* Object) {
-			return MDocumentTab::Create(Editor, *Object);
+			return MNew<MDocumentTab>({.Editor = Editor, .Asset = *Object});
 		}, [](DObject* Object) { return FObjectKey(Object); });
 		RestoreFocus |= SetTabs(std::move(Next), Menu);
 		BringTabToFront(FindTab(Active.Get()));

@@ -8,7 +8,7 @@ namespace Durin::PropertyEditor
 	auto MDetailsRows::InitializeTree() -> void
 	{
 		const auto Weak = WeakRows();
-		Tree = MNew<MTreeView>(24.f, {
+		Tree = MNew<MTreeView>({.ItemHeight = 24,
 			.OnGenerateRow = [Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) {
 				auto Self = Weak.lock();
 				return Self ? Self->Generate(Id) : nullptr;
@@ -71,9 +71,9 @@ namespace Durin::PropertyEditor
 			auto& Empty = Context.Add();
 			Empty.Id = ++NextId;
 			Empty.Custom = std::make_shared<FDetailRowInstance>();
-			Empty.Custom->Custom = std::make_shared<MWrappedLabel>(!Args.Filtering() ? "No properties."
+			Empty.Custom->Custom = MNew<MWrappedLabel>({.Text = !Args.Filtering() ? "No properties."
 				: Args.Filters.Favorites && !Args.Searching && !Args.Filters.Modified ? "No favorites yet."
-				: "No matches.", &FMonaStyles::Caption);
+				: "No matches.", .Role = &FMonaStyles::Caption});
 		}
 
 		Factory = std::move(Args.Factory);
@@ -120,7 +120,7 @@ namespace Durin::PropertyEditor
 			}
 			else
 			{
-				auto Box = std::make_shared<MSizeBox>();
+				auto Box = MNew<MSizeBox>({});
 				Box->SetContent(Instance->Custom, {.Padding = DetailSingleColumnPadding});
 				Widget = Box;
 			}

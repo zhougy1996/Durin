@@ -249,7 +249,7 @@ namespace Durin
 		};
 		for (const auto [Scale, Left] : {std::pair{2.f, 12.f}, std::pair{1.5f, 256.f}})
 		{
-			auto Host = std::make_shared<MSizeBox>();
+			auto Host = MNew<MSizeBox>({});
 			ASSERT_TRUE(Root.SetContent(Host));
 			ASSERT_TRUE(Root.SetSurface({640, 360}, Scale));
 			ASSERT_TRUE(Host->SetContent(Pane, {.Padding = {Left, 22, 8, 8}}));
@@ -598,7 +598,7 @@ namespace Durin
 		auto Panel = std::make_shared<FMonaRenderingDiagnostics>();
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({360, 620}, 1));
-		auto Body = std::make_shared<MVerticalBox>();
+		auto Body = MNew<MVerticalBox>({});
 		Panel->Build(*Body);
 		ASSERT_TRUE(Root.SetContent(Body));
 		Root.Update();
@@ -888,7 +888,7 @@ namespace Durin
 	TEST_F(FSceneViewportResourceTests, RetainedViewportExcludesToolbarAndConvertsPointersToPixels)
 	{
 		FMonaWidgetRoot Root;
-		auto Host = std::make_shared<MSizeBox>();
+		auto Host = MNew<MSizeBox>({});
 		auto Image = std::make_shared<LevelEditor::MLevelViewport>();
 		ASSERT_TRUE(Host->SetContent(Image, {.Padding = {10, 40, 10, 0}}));
 		ASSERT_TRUE(Root.SetSurface({640, 360}, 1.5f) && Root.SetContent(Host));
@@ -987,7 +987,7 @@ namespace Durin
 		auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Framed = Actor; });
 		FViewportContextMenu Menu;
 		auto View = std::make_shared<MLevelViewport>();
-		auto Stack = std::make_shared<MOverlay>();
+		auto Stack = MNew<MOverlay>({});
 		Stack->AddChild(View);
 		Stack->AddChild(Menu.Layer, 2);
 		FEditorStyle Publisher;
@@ -1071,7 +1071,7 @@ namespace Durin
 		Durin::Tests::FMonaTestDrag Gesture;
 		auto& Root = Gesture.Destination;
 		auto Image = std::make_shared<LevelEditor::MLevelViewport>();
-		auto Host = std::make_shared<MSizeBox>();
+		auto Host = MNew<MSizeBox>({});
 		ASSERT_TRUE(Host->SetContent(Image, {.Padding = {10, 40, 10, 0}}));
 		ASSERT_TRUE(Root.SetSurface({640, 360}, 1.5f) && Root.SetContent(Host));
 		Root.Update();
@@ -1152,7 +1152,7 @@ namespace Durin
 		auto MountViewport(const std::shared_ptr<FViewportHost>& Native,
 			const std::shared_ptr<LevelEditor::MLevelViewport>& View) -> bool
 		{
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetNativeWindow(Native);
 			return Window->SetContent(View) && Mona::FSlateApplication::Get().AddNativeWindow(Window, false);
 		}
@@ -1366,7 +1366,7 @@ namespace Durin
 
 		// Exercise the game-window route without asking the platform to create a window.
 		auto AddHost = [&](const std::shared_ptr<FViewportHost>& Host) {
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			Window->SetNativeWindow(Host);
 			return Application.AddWindow(Window, false) && Application.BindGameWindowInput(Window, Actions);
 		};
@@ -1425,8 +1425,8 @@ namespace Durin
 	TEST_F(FSceneViewportResourceTests, PresentationQuerySharesCurrentWindowReceiptsWithoutPreparingOrResizing)
 	{
 		ASSERT_FALSE(Mona::FSlateApplication::IsInitialized());
-		auto Window = std::make_shared<MWindow>();
-		auto Widget = std::make_shared<MViewport>();
+		auto Window = MNew<MWindow>({});
+		auto Widget = MNew<MViewport>({});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Window->SetContent(Widget));
 		ASSERT_TRUE(Root.SetContent(Window));
@@ -1538,9 +1538,9 @@ namespace Durin
 		};
 		Mona::FSlateApplication::Create();
 		auto& App = Mona::FSlateApplication::Get();
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetNativeWindow(std::make_shared<FWindow>());
-		ASSERT_TRUE(Window->SetContent(std::make_shared<MBox>(FVector2f{100, 100}, 1)));
+		ASSERT_TRUE(Window->SetContent(MNew<MBox>({.Size = FVector2f{100, 100}, .Color = 1})));
 		std::promise<void> Release;
 		auto Ready = Release.get_future().share();
 		auto Draws = std::make_shared<std::atomic<int>>(0);
@@ -1570,7 +1570,7 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, LateSceneFailureCannotPoisonRecreatedViewport)
 	{
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Mona::FMonaRHIRenderer Renderer;
 		auto Register = [&] {
 			auto Target = MakeRefCount<FPresentationTestViewport>();
@@ -1613,7 +1613,7 @@ namespace Durin
 			auto GetWindowSize() const -> FIntPoint override { return {640, 480}; }
 			auto GetViewportSize() const -> FIntPoint override { return GetWindowSize(); }
 		};
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetNativeWindow(std::make_shared<FWindow>());
 		{
 			Mona::FMonaRHIRenderer Renderer;
@@ -1640,7 +1640,7 @@ namespace Durin
 	TEST_F(FSceneViewportResourceTests, WindowBatchReleasesQueuedViewportReferencesBeforeNativeTeardown)
 	{
 		Mona::FMonaRHIRenderer Renderer;
-		const std::array Windows{std::make_shared<MWindow>(), std::make_shared<MWindow>()};
+		const std::array Windows{MNew<MWindow>({}), MNew<MWindow>({})};
 		struct FTrackedViewport final : FRHIViewport
 		{
 			std::shared_ptr<int> Lifetime;
@@ -1760,7 +1760,7 @@ namespace Durin
 		};
 		FViewportEngine Engine(Renderer);
 		LevelEditor::FLevelEditorViewportClient Client;
-		auto Widget = std::make_shared<MViewport>();
+		auto Widget = MNew<MViewport>({});
 		auto Viewport = FSceneViewport::CreateOffscreen(&Client, Widget);
 		Engine.SetMainSceneViewport(Viewport);
 		Engine.InstallWorld(17);
@@ -1848,7 +1848,7 @@ namespace Durin
 	TEST_F(FSceneViewportResourceTests, MonaResizeDrainsEarlierFramesBeforeReplacingTheTarget)
 	{
 		Mona::FMonaRHIRenderer Renderer;
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Mona::FMonaViewportTestAccess::Register(Renderer, *Window, MakeRefCount<FPresentationTestViewport>(), {1000, 680});
 		Renderer.RequestResize(Window, 800, 600);
 		Renderer.RequestResize(Window, 1000, 680);

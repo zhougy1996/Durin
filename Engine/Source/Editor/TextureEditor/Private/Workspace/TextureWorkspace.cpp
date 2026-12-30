@@ -29,7 +29,7 @@ namespace Durin::TextureEditor
 		};
 
 		auto Root = std::make_shared<MTextureToolbar>();
-		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Tools = MNew<MHorizontalBox>({});
 		auto Command = [Weak = Owner](auto Execute) {
 			return [Weak, Execute] {
 				auto Self = Weak.lock();
@@ -69,20 +69,20 @@ namespace Durin::TextureEditor
 						const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
 						return File && !File->Hint.empty();
 					}}});
-			SourceMenu = SMenuAnchor::CreateMenu("Source", std::move(Entries), [Weak = Owner] {
+			SourceMenu = MNew<SMenuAnchor>({.Caption = "Source", .Entries = std::move(Entries), .Capture = [Weak = Owner] {
 				if (auto Self = Weak.lock()) return Self->CaptureCommandTarget();
 				return FUICommandList::FGuard([] { return false; });
-			});
+			}});
 			Tools->AddChild(SourceMenu, {}, {.Vertical = EMonaAlign::Center});
 		}
-		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center});
+		Tools->AddChild(MNew<MSeparator>({}), {}, {.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center});
 		auto Reload = Add("Refresh", [](auto&, auto& Texture) { Texture.PostLoad(); });
 		auto Cancel = Add("Cancel Build", [](auto&, auto& Texture) {
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(Texture);
 		});
-		auto Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+		auto Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
 		Root->AddChild(Tools);
-		auto Error = std::make_shared<MLabel>("", &FMonaStyles::ErrorText);
+		auto Error = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
 		Root->AddChild(Error);
 		Root->Build.Assign(*Root, TAttribute<std::optional<FBuildState>>::CreateLambda([Weak = Owner]() -> std::optional<FBuildState> {
 			auto Self = Weak.lock();
@@ -108,7 +108,7 @@ namespace Durin::TextureEditor
 			Error->SetCollapsed(!State || State->Error.empty());
 			if (State && !State->Error.empty()) Error->SetText("Error: " + State->Error);
 		});
-		Controls = std::make_shared<MBorder>();
+		Controls = MNew<MBorder>({});
 		Viewport = std::make_shared<MTextureEditorViewport>();
 		auto Preview = Editor.MakeViewportPanel(Controls, Viewport, Caption);
 		return {Root, Preview, Status};

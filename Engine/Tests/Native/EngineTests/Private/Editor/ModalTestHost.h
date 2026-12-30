@@ -32,7 +32,7 @@ namespace Durin::Testing
 			~FSession() { Mona::FSlateApplication::Shutdown(); GIsRequestingExit = Exit; }
 		} Session;
 		Mona::FSlateApplication& App = Mona::FSlateApplication::Get();
-		std::shared_ptr<MWindow> Owner = std::make_shared<MWindow>();
+		std::shared_ptr<MWindow> Owner = MNew<MWindow>({});
 		std::shared_ptr<FWindow> Native = std::make_shared<FWindow>();
 
 		FModalTestHost()

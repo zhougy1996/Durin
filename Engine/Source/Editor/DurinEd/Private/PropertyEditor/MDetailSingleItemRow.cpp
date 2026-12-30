@@ -83,7 +83,7 @@ namespace Durin::PropertyEditor
 		if (Factory.ParentGroup && Caption.starts_with(Factory.ParentGroup->Label + " "))
 			Caption.erase(0, Factory.ParentGroup->Label.size() + 1);
 		if (Starred) Caption = "★ " + Caption;
-		auto Label = std::make_shared<MEllipsisLabel>(Caption);
+		auto Label = MNew<MEllipsisLabel>({.Text = Caption});
 		Label->SetToolTipText(Tip);
 		auto Columns = std::make_shared<MDetailColumns>(Size);
 		Columns->SetCells(Label, Content, Depth);

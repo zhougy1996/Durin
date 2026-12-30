@@ -60,7 +60,7 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MWidgetSwitcher> Switcher;
 		struct FMetricPage
 		{
-			std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
+			std::shared_ptr<MSizeBox> Body = MNew<MSizeBox>({});
 			struct FRow
 			{
 				std::string Label;

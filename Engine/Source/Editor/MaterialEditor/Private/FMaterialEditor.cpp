@@ -484,17 +484,17 @@ namespace Durin::MaterialEditor
 			});
 			Button("Preferences", [](auto& Editor) { FEditorSettingsRegistry::Get().RequestOpen(Editor.GetPreferencesPageId()); });
 		}
-		GraphSlot = std::make_shared<MSizeBox>();
-		PreviewSlot = std::make_shared<MSizeBox>();
-		InspectorSlot = std::make_shared<MSizeBox>();
-		Diagnostics = std::make_shared<MWrappedLabel>("");
-		auto Scroll = std::make_shared<MScrollBox>();
+		GraphSlot = MNew<MSizeBox>({});
+		PreviewSlot = MNew<MSizeBox>({});
+		InspectorSlot = MNew<MSizeBox>({});
+		Diagnostics = MNew<MWrappedLabel>({.Text = ""});
+		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddChild(Diagnostics);
-		Scroll->AddChild(DiagnosticLinks = std::make_shared<MSizeBox>());
+		Scroll->AddChild(DiagnosticLinks = MNew<MSizeBox>({}));
 		Scroll->AddChild(Statistics = MMaterialStatistics::Create());
 		Scroll->AddChild(InspectorSlot);
-		auto Side = MNew<MSplitter>(EMonaOrientation::Vertical, {.Panes = {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}}});
-		return {Bar, GraphSlot, Status = std::make_shared<MLabel>(""), Side};
+		auto Side = MNew<MSplitter>({.Orientation = EMonaOrientation::Vertical, .Panes = {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}}});
+		return {Bar, GraphSlot, Status = MNew<MLabel>({.Text = ""}), Side};
 	}
 
 	auto FMaterialEditor::SuspendPreview() -> void
@@ -538,7 +538,7 @@ namespace Durin::MaterialEditor
 			SuspendPreview();
 			MountedPreview = Preview;
 			if (Preview) PreviewSlot->SetContent(Preview->CreateWidget());
-			else PreviewSlot->SetContent(std::make_shared<MLabel>(ProfileSettings->bPreviewVisible ? "No preview output" : "Preview hidden"));
+			else PreviewSlot->SetContent(MNew<MLabel>({.Text = ProfileSettings->bPreviewVisible ? "No preview output" : "Preview hidden"}));
 		}
 		if (Preview) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Material) : Material);
 		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Material : nullptr, DeltaSeconds);
@@ -555,7 +555,7 @@ namespace Durin::MaterialEditor
 		if (Changed || !std::ranges::equal(ShownDiagnostics, Issues))
 		{
 			ShownDiagnostics.assign(Issues.begin(), Issues.end());
-			auto Links = std::make_shared<MVerticalBox>();
+			auto Links = MNew<MVerticalBox>({});
 			for (size_t I = 0; I < Issues.size(); ++I)
 			{
 				const auto& Issue = Issues[I];
@@ -582,8 +582,8 @@ namespace Durin::MaterialEditor
 		InspectorSlot->SetContent(CreateInspector(Canvas));
 		GraphWidget = std::make_shared<MMaterialGraph>(Canvas, IsReadOnly());
 		GraphWidget->SetName("MaterialGraph");
-		auto Column = std::make_shared<MVerticalBox>();
-		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Column = MNew<MVerticalBox>({});
+		auto Tools = MNew<MHorizontalBox>({});
 		if (!GraphCommands) GraphCommands = std::make_shared<FMaterialGraphCommands>();
 		auto Graph = GraphWidget->WithMenu(GraphCommands, GetHistoryCommands().Actions);
 		auto AddTool = [&, Actions = GraphWidget->GetCommandList()](const std::shared_ptr<const FUICommandInfo>& Command) {

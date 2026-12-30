@@ -126,18 +126,18 @@ namespace Durin::MainFrame
         if (View) return View->Root;
         View = std::make_shared<FView>(*this);
         const auto Weak = std::weak_ptr(View);
-        auto Root = View->Root = std::make_shared<MVerticalBox>();
-        Root->AddChild(std::make_shared<MLabel>("Run a trusted Python script in this editor.", &FMonaStyles::Heading),
+        auto Root = View->Root = MNew<MVerticalBox>({});
+        Root->AddChild(MNew<MLabel>({.Text = "Run a trusted Python script in this editor.", .Role = &FMonaStyles::Heading}),
             {}, {.Padding = {10, 10, 10, 4}});
-        auto Row = std::make_shared<MHorizontalBox>();
-        Row->AddChild(std::make_shared<MLabel>("Script path"), {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center});
+        auto Row = MNew<MHorizontalBox>({});
+        Row->AddChild(MNew<MLabel>({.Text = "Script path"}), {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center});
         auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& V) { return V.Owner.Path; });
-        View->Input = std::make_shared<MEditableText>(std::move(BoundPath), [Weak](const std::string& Value, EMonaTextCommit) {
+        View->Input = MNew<MEditableText>({.Text = std::move(BoundPath), .OnCommit = [Weak](const std::string& Value, EMonaTextCommit) {
             auto Current = Weak.lock();
             if (!Current || Current->Owner.IsBusy()) return false;
             Current->Owner.Path = Value;
             return true;
-        });
+        }});
         View->Input->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Owner.IsBusy(); }, true));
         View->Input->SetToolTipText("Absolute path or path relative to the project directory");
         Row->AddChild(View->Input, FMonaBoxSize::Fill());
@@ -151,11 +151,11 @@ namespace Durin::MainFrame
         }});
         Row->AddChild(View->Cancel);
         Root->AddChild(Row, {}, {.Padding = {10, 4, 10, 8}});
-        View->Notice = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
+        View->Notice = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
         Root->AddChild(View->Notice, {}, {.Padding = {10, 0, 10, 4}});
-        auto Header = std::make_shared<MHorizontalBox>();
-        Header->AddChild(std::make_shared<MLabel>("Output", &FMonaStyles::Heading));
-        View->Status = std::make_shared<MLabel>("", &FMonaStyles::Status);
+        auto Header = MNew<MHorizontalBox>({});
+        Header->AddChild(MNew<MLabel>({.Text = "Output", .Role = &FMonaStyles::Heading}));
+        View->Status = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Status});
         Header->AddChild(View->Status, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
         View->Copy = MNew<MButton>({.Caption = "Copy output", .OnClick = [Weak] {
             auto Current = Weak.lock();
@@ -167,12 +167,12 @@ namespace Durin::MainFrame
         }});
         Header->AddChild(View->Copy);
         Root->AddChild(Header, {}, {.Padding = {10, 4, 10, 6}});
-        View->List = MNew<MListView>(26.f, {.OnGenerateRow = [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+        View->List = MNew<MListView>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
             auto Current = Weak.lock();
             const auto I = static_cast<size_t>(Index);
-            if (!Current || I >= Current->Lines.size()) return std::make_shared<MLabel>("");
-            return std::make_shared<MEllipsisLabel>(Current->Lines[I],
-                I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label);
+            if (!Current || I >= Current->Lines.size()) return MNew<MLabel>({.Text = ""});
+            return MNew<MEllipsisLabel>({.Text = Current->Lines[I],
+                .Role = I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label});
         }});
         Root->AddChild(MNew<MTableView>({.Body = View->List}), FMonaBoxSize::Fill(), {.Padding = {10, 0, 10, 10}});
         View->Bind();

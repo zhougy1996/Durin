@@ -79,7 +79,8 @@ namespace Durin
 	class MImage : public MLeafWidget
 	{
 	public:
-		explicit MImage(TAttribute<FMonaBrush> Value = {}) { SetBrush(std::move(Value)); }
+		struct FArguments { TAttribute<FMonaBrush> Brush; };
+		explicit MImage(FArguments Args) { SetBrush(std::move(Args.Brush)); }
 		MONA_API auto SetBrush(TAttribute<FMonaBrush> Value) -> void;
 		auto GetAccessibleText() const -> std::string_view
 		{
@@ -87,6 +88,7 @@ namespace Durin
 		}
 
 	protected:
+		MImage() = default;
 		MONA_API auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override;
 		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override

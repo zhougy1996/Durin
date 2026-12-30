@@ -13,22 +13,20 @@ namespace Durin
 	public:
 		using FIconRole = FMonaIconStyle FMonaStyles::*;
 
-		static auto Create(float Indent = 16.f) -> std::shared_ptr<MIconTreeRow>
+		struct FArguments { float Indent = 16; };
+		auto Construct(FArguments Args) -> void
 		{
-			auto Row = std::shared_ptr<MIconTreeRow>(new MIconTreeRow);
-			Row->SetStyleRole(&FMonaStyles::TreeRow);
-			auto Line = std::make_shared<MHorizontalBox>();
-			Line->AddChild(std::make_shared<MTreeExpander>(Indent, true),
-				{.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 16.f}});
-			Line->AddChild(Row->Image, {}, {.Padding = {.Left = 2, .Right = 6}, .Vertical = EMonaAlign::Center});
-			// Give each label the same basis so long names cannot change the indentation.
-			auto Text = std::make_shared<MSizeBox>();
-			Text->SetConstraints({.Override = 42.f}, {});
-			Text->SetContent(Row->Label, {.Vertical = EMonaAlign::Center});
-			Line->AddChild(Text, {.Rule = EMonaSizeRule::StretchContent, .Shrink = 0});
-			Row->SetContent(Line, {.Padding = {8, 0, 8, 0}});
-			return Row;
+			SetStyleRole(&FMonaStyles::TreeRow);
+			auto Text = MNew<MSizeBox>({.Width = {.Override = 42}, .Content = Label, .Layout = {.Vertical = EMonaAlign::Center}});
+			auto Line = MNew<MHorizontalBox>({.Slots = {
+				{MNew<MTreeExpander>({.Indent = Args.Indent, .Guides = true}),
+					{.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 16}}},
+				{Image, {}, {.Padding = {.Left = 2, .Right = 6}, .Vertical = EMonaAlign::Center}},
+				{Text, {.Rule = EMonaSizeRule::StretchContent, .Shrink = 0}}
+			}});
+			require(SetContent(Line, {.Padding = {8, 0, 8, 0}}));
 		}
+
 		auto Bind(std::string Text, FIconRole Icon, bool Emphasize = false) -> void
 		{
 			Label->SetStyleRole(Emphasize ? &FMonaStyles::Heading : &FMonaStyles::Label);
@@ -39,9 +37,8 @@ namespace Durin
 		}
 
 	private:
-		MIconTreeRow() = default;
-		std::shared_ptr<MImage> Image = std::make_shared<MImage>();
-		std::shared_ptr<MEllipsisLabel> Label = std::make_shared<MEllipsisLabel>("");
+		std::shared_ptr<MImage> Image = MNew<MImage>({});
+		std::shared_ptr<MEllipsisLabel> Label = MNew<MEllipsisLabel>({.Text = ""});
 		FIconRole Role = nullptr;
 		bool Expanded = false;
 		auto RefreshIcon() -> void

@@ -94,8 +94,8 @@ namespace Durin::MainFrame
 		Mona::FSlateApplication::Create();
 		auto& App = Mona::FSlateApplication::Get();
 		FMainFrameExit Exit;
-		auto Primary = std::make_shared<MWindow>();
-		auto Asset = std::make_shared<MWindow>();
+		auto Primary = MNew<MWindow>({});
+		auto Asset = MNew<MWindow>({});
 		Primary->SetNativeWindow(std::make_shared<FGenericWindow>());
 		Asset->SetNativeWindow(std::make_shared<FGenericWindow>());
 		ASSERT_TRUE(App.AddWindow(Primary, false));

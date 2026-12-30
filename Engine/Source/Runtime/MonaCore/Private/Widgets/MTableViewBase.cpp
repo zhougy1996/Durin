@@ -2,11 +2,6 @@
 
 namespace Durin
 {
-	MTableViewBase::MTableViewBase(float InLineHeight)
-		: LineHeight(std::isfinite(InLineHeight) ? std::max(1.f, InLineHeight) : 1.f)
-	{
-	}
-
 	auto MTableViewBase::GetLineOffset(int32 Index) const -> float
 	{
 		Index = std::clamp(Index, 0, GetLineCount());

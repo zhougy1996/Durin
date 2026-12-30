@@ -19,12 +19,10 @@ namespace Durin
 			MONA_EVENT(MTextEntry::FTextChanged, OnTextChanged)
 			MONA_EVENT(std::function<void()>, OnEditFinished)
 		};
+		MONA_API auto Construct(const FArguments& Args) -> void;
 		auto GetInput() const -> const std::shared_ptr<MEditableText>& { return Input; }
 
 	private:
-		friend struct FMonaBuilder;
-		MSearchBox() = default;
-		MONA_API auto Construct(const FArguments& Args) -> bool;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;

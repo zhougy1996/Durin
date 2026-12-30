@@ -5,8 +5,8 @@ namespace Durin::PropertyEditor
 	auto FPropertyEditorFactory::MakeBool(const TEditor<FBoolPropertyEdit>& Editor) const -> std::shared_ptr<MWidget>
 	{
 		const auto State = Editor.Observe(Rows);
-		return MCheckBox::Create("", TAttribute<std::optional<bool>>::CreateLambda([State] { return State->Common(); }),
-			Submit(Editor.Binding));
+		return MNew<MCheckBox>({.Caption = "", .IsChecked = TAttribute<std::optional<bool>>::CreateLambda([State] { return State->Common(); }),
+			.OnChanged = Submit(Editor.Binding)});
 	}
 
 	auto FPropertyEditorFactory::MakeEnum(const TEditor<FEnumPropertyEdit>& Editor) const -> std::shared_ptr<MWidget>

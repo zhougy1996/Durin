@@ -26,8 +26,14 @@ namespace Durin
 		class MColumnGrip final : public MLeafWidget
 		{
 		public:
-			MColumnGrip(std::weak_ptr<MHeaderRow> InHeader, FName InId, bool Leading)
-				: Header(std::move(InHeader)), Id(InId), bLeading(Leading) {}
+			struct FArguments
+			{
+				std::weak_ptr<MHeaderRow> Header;
+				FName Id;
+				bool bLeading;
+			};
+			explicit MColumnGrip(FArguments Args)
+				: Header(std::move(Args.Header)), Id(Args.Id), bLeading(Args.bLeading) {}
 
 		private:
 			auto ComputeDesiredSize() const -> FVector2f override { return {GripWidth, 0}; }
@@ -98,8 +104,8 @@ namespace Durin
 				bManual = Manual;
 				bLeading = Leading;
 				LabelSlot = Slot;
-				auto Overlay = std::make_shared<MOverlay>();
-				Label = std::make_shared<MEllipsisLabel>(std::move(Text));
+				auto Overlay = MNew<MOverlay>({});
+				Label = MNew<MEllipsisLabel>({.Text = std::move(Text)});
 				Button.reset();
 				if (Sort)
 				{
@@ -108,7 +114,7 @@ namespace Durin
 				}
 				else Overlay->AddChild(Label, 0, Slot);
 				if (Manual)
-					Overlay->AddChild(std::make_shared<MColumnGrip>(Header, Column.Id, Leading), 1,
+					Overlay->AddChild(MNew<MColumnGrip>({.Header = Header, .Id = Column.Id, .bLeading = Leading}), 1,
 						{.Horizontal = Leading ? EMonaAlign::Start : EMonaAlign::End});
 				ReplaceContent(Overlay);
 			}
@@ -147,7 +153,7 @@ namespace Durin
 				auto& Cell = It->second;
 				if (NewCell)
 				{
-					Cell.Box = std::make_shared<MSizeBox>();
+					Cell.Box = MNew<MSizeBox>({});
 					AddChild(Cell.Box, ColumnSize(Column));
 				}
 				else SetSlot(Cell.Box, ColumnSize(Column));
@@ -177,14 +183,13 @@ namespace Durin
 		std::shared_ptr<const FColumns> Bound;
 	};
 
-	auto MHeaderRow::Create(FColumns Columns, FOnSort OnSort) -> std::shared_ptr<MHeaderRow>
+	auto MHeaderRow::Construct(FArguments Args) -> void
 	{
-		auto Result = std::shared_ptr<MHeaderRow>(new MHeaderRow(std::move(OnSort)));
-		if (!Result->SetColumns(std::move(Columns))) return {};
-		Result->Strip = std::make_shared<MColumnStrip>();
-		Result->ReplaceContent(Result->Strip);
-		Result->UpdateChildrenAfterLayout();
-		return Result;
+		OnSort = std::move(Args.OnSort);
+		require(SetColumns(std::move(Args.Columns)));
+		Strip = MNew<MColumnStrip>({});
+		require(ReplaceContent(Strip));
+		UpdateChildrenAfterLayout();
 	}
 
 	auto MHeaderRow::SetColumns(FColumns Value) -> bool
@@ -269,7 +274,7 @@ namespace Durin
 		const bool HasFill = RemainingFill != 0;
 		Strip->Sync(Columns, true, [&](const FColumn& Column, std::shared_ptr<MWidget> Existing) {
 			auto Cell = std::static_pointer_cast<MHeaderCell>(Existing);
-			if (!Cell) Cell = std::make_shared<MHeaderCell>();
+			if (!Cell) Cell = MNew<MHeaderCell>({});
 			auto Text = Column.Label;
 			if (SortedColumn == Column.Id) Text += SortMode == EMonaColumnSort::Ascending ? " ▲" : " ▼";
 			std::function<void()> Sort;
@@ -286,7 +291,7 @@ namespace Durin
 
 	auto MMultiColumnTableRow::InitializeRow() -> void
 	{
-		Strip = std::make_shared<MColumnStrip>();
+		Strip = MNew<MColumnStrip>({});
 		SetContent(Strip);
 		UpdateChildrenAfterLayout();
 	}

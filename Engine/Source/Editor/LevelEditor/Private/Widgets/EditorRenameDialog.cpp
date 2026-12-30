@@ -46,11 +46,11 @@ namespace Durin::LevelEditor
 		View->Original = *Name;
 		View->Field = std::make_shared<MNameField>(*Name);
 		View->InitialFocus = View->Field;
-		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
+		View->Error = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
 		auto Form = MWorkspaceDialogForm::Create(View, 440.f, 224.f, MWorkspaceDialogForm::EKind::Edit);
-		Form->AddChild(std::make_shared<MEllipsisLabel>("Current name: " + *Name, &FMonaStyles::Caption), {}, {.Padding = {16, 0, 16, 4}});
+		Form->AddChild(MNew<MEllipsisLabel>({.Text = "Current name: " + *Name, .Role = &FMonaStyles::Caption}), {}, {.Padding = {16, 0, 16, 4}});
 		Form->AddChild(View->Field, {}, {.Padding = {16, 0, 16, 8}});
-		auto Scroll = std::make_shared<MScrollBox>();
+		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddChild(View->Error);
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
 		auto Rename = MNew<MButton>({.Caption = "Rename", .OnClick = [Field = View->Field] { Field->bSubmitted = true; }});

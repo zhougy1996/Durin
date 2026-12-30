@@ -121,7 +121,7 @@ namespace Durin::MonaSample
 		auto Open(const std::shared_ptr<MWindow>& Owner, ESample Mode) -> std::shared_ptr<MWindow>
 		{
 			Sample = std::make_unique<FSample>();
-			auto Window = std::make_shared<MWindow>();
+			auto Window = MNew<MWindow>({});
 			std::shared_ptr<const FMonaStyleSet> Theme;
 			if (Mode == ESample::Controls)
 			{
@@ -134,18 +134,18 @@ namespace Durin::MonaSample
 			{
 				Window->SetTitle("Mona Native Surface");
 				Window->ReshapeWindow({90, 90}, {480, 408});
-				auto Stack = std::make_shared<MVerticalBox>();
+				auto Stack = MNew<MVerticalBox>({});
 				Stack->AddChild(std::make_shared<MValueBar>());
 				if (Mode == ESample::Scene)
 				{
-					auto View = std::make_shared<MViewport>();
+					auto View = MNew<MViewport>({});
 					View->SetDesiredSize({480, 240});
 					Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client, View);
 					GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
 					Stack->AddChild(View);
 				}
 				Sample->Image = std::make_shared<FCornerImage>();
-				auto Image = std::make_shared<MViewport>();
+				auto Image = MNew<MViewport>({});
 				Image->SetDesiredSize({480, 144});
 				Image->SetDisplaySource(Sample->Image);
 				Stack->AddChild(Image);
@@ -189,10 +189,10 @@ namespace Durin::MonaSample
 		DURIN_INFO(STR("Mona native-only presentation verified"));
 
 		// Verify a standalone retained present with no engine frame or immediate backend.
-		auto Modal = std::make_shared<MWindow>();
+		auto Modal = MNew<MWindow>({});
 		Modal->SetTitle("Mona Modal Surface");
 		Modal->ReshapeWindow({120, 120}, {360, 160});
-		Modal->SetContent(std::make_shared<MLabel>("Checking modal presentation"));
+		Modal->SetContent(MNew<MLabel>({.Text = "Checking modal presentation"}));
 		const auto Deadline = FTime::Seconds() + 5.;
 		const auto Before = GFrameCounter;
 		const auto RenderBefore = GRenderFrameCounter;

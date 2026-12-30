@@ -16,7 +16,7 @@ namespace Durin::MainFrame
 	class MWorkspaceToolbar final : public MEditorStrip
 	{
 	public:
-		MWorkspaceToolbar() : MEditorStrip(&FMonaStyles::ToolBar, true)
+		MWorkspaceToolbar() : MEditorStrip({.Role = &FMonaStyles::ToolBar, .SquareCorners = true})
 		{
 			Compact.Assign(*this, TAttribute<bool>::CreateLambda([this] { return GetSurfaceSize().x < 620; }));
 		}
@@ -30,8 +30,8 @@ namespace Durin::MainFrame
 	auto FWorkspaceShell::BuildPrimaryContent() -> FPrimaryContent
 	{
 		const auto Weak = weak_from_this();
-		auto Root = std::make_shared<MVerticalBox>();
-		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+		auto Root = MNew<MVerticalBox>({});
+		auto Menus = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
 		const auto Manager = LevelTabs();
 		auto Toolbar = std::make_shared<MWorkspaceToolbar>();
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
@@ -145,7 +145,7 @@ namespace Durin::MainFrame
 		});
 		auto Buttons = Tools.MakeToolBar([&](const FMenuEntryBlock& Entry) {
 			auto Tool = [&](EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
-				return MNew<MEditorTool>({Entry, Icon}, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
+				return MNew<MEditorTool>(MEditorTool::FArguments{}.Entry(Entry).Icon(Icon).CheckedIcon(Checked).Compact(Compact));
 			};
 			if (Entry.Command == Save.Command) return Tool(EEditorIcon::Save);
 			if (Entry.Command == Undo.Command) return Tool(EEditorIcon::Undo);

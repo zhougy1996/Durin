@@ -13,9 +13,9 @@ namespace Durin::PropertyEditor
 	auto MDetailColumns::WithResetSlot(const std::shared_ptr<MWidget>& Value, const std::shared_ptr<MButton>& Reset)
 		-> std::shared_ptr<MWidget>
 	{
-		auto Line = std::make_shared<MHorizontalBox>();
+		auto Line = MNew<MHorizontalBox>({});
 		Line->AddChild(Value, FMonaBoxSize::Fill());
-		auto Slot = std::make_shared<MSizeBox>();
+		auto Slot = MNew<MSizeBox>({});
 		if (Reset) Slot->SetContent(Reset);
 		constexpr float Width = ResetWidth;
 		Line->AddChild(Slot, {.Limits = {Width, Width}}, {.Vertical = EMonaAlign::Center});
@@ -38,7 +38,7 @@ namespace Durin::PropertyEditor
 	{
 		Title = Header;
 		Fields = Body;
-		Line = std::make_shared<MGridPanel>();
+		Line = MNew<MGridPanel>({});
 		Line->AddChild(Title, {}, {.Vertical = EMonaAlign::Center});
 		Line->AddChild(Fields, {1, 0});
 		ReplaceContent(Line);

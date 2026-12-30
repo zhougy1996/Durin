@@ -35,9 +35,7 @@ namespace Durin::Sandbox
 			static auto Wrap(const std::shared_ptr<MWidget>& Content, float Width, EMonaAlign Align)
 				-> std::shared_ptr<MGameInset>
 			{
-				auto Box = std::make_shared<MSizeBox>();
-				Box->SetConstraints({.Override = Width}, {});
-				Box->SetContent(Content);
+				auto Box = MNew<MSizeBox>({.Width = {.Override = Width}, .Content = Content});
 				auto Inset = std::make_shared<MGameInset>();
 				Inset->ReplaceContent(Box, {.Horizontal = Align, .Vertical = Align});
 				return Inset;
@@ -57,7 +55,7 @@ namespace Durin::Sandbox
 		{
 			std::shared_ptr<MOverlay> Layers;
 			std::shared_ptr<MGameInset> Hud, Menu;
-			std::shared_ptr<MBox> Shade = std::make_shared<MBox>(FVector2f{}, 0x920e0905);
+			std::shared_ptr<MBox> Shade = MNew<MBox>({.Size = FVector2f{}, .Color = 0x920e0905});
 			std::shared_ptr<MLabel> Position;
 			std::shared_ptr<MButton> Visibility;
 			bool bResume = false;
@@ -87,11 +85,11 @@ namespace Durin::Sandbox
 				Hud = MGameInset::Wrap(Card, 350, EMonaAlign::Start);
 				Menu = MGameInset::Wrap(Scroll, 360, EMonaAlign::Center);
 				MAssignNew(Layers, {.Slots = {{Hud, 0}, {Shade, 1}, {Menu, 2}}});
-				Card->AddChild(std::make_shared<MLabel>("SANDBOX     /     PLAYER POSITION", &FMonaStyles::Caption));
-				Position = std::make_shared<MLabel>("Waiting for player");
+				Card->AddChild(MNew<MLabel>({.Text = "SANDBOX     /     PLAYER POSITION", .Role = &FMonaStyles::Caption}));
+				Position = MNew<MLabel>({.Text = "Waiting for player"});
 				Card->AddChild(Position);
-				Card->AddChild(std::make_shared<MLabel>("F10   /   Start        Pause", &FMonaStyles::Caption));
-				Scroll->AddChild(std::make_shared<MLabel>("Paused", &FMonaStyles::Heading));
+				Card->AddChild(MNew<MLabel>({.Text = "F10   /   Start        Pause", .Role = &FMonaStyles::Caption}));
+				Scroll->AddChild(MNew<MLabel>({.Text = "Paused", .Role = &FMonaStyles::Heading}));
 				auto Resume = MNew<MButton>({.Caption = "Resume", .OnClick = [this] { bResume = true; }});
 				Resume->SetStyleRole(&FMonaStyles::Primary);
 				Scroll->AddChild(Resume);
@@ -101,7 +99,7 @@ namespace Durin::Sandbox
 					Visibility->SetText(bHide ? "Show HUD" : "Hide HUD");
 				}});
 				Scroll->AddChild(Visibility);
-				Scroll->AddChild(std::make_shared<MLabel>("Enter / A   Select       Esc / B   Back", &FMonaStyles::Caption));
+				Scroll->AddChild(MNew<MLabel>({.Text = "Enter / A   Select       Esc / B   Back", .Role = &FMonaStyles::Caption}));
 				ShowMenu(false);
 			}
 

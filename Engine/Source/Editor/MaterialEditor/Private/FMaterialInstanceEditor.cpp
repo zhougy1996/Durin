@@ -203,8 +203,8 @@ namespace Durin::MaterialEditor
 		};
 
 		std::weak_ptr<FMaterialInstanceEditor> Owner;
-		std::shared_ptr<MSizeBox> Details = std::make_shared<MSizeBox>();
-		std::shared_ptr<MSizeBox> Parameters = std::make_shared<MSizeBox>();
+		std::shared_ptr<MSizeBox> Details = MNew<MSizeBox>({});
+		std::shared_ptr<MSizeBox> Parameters = MNew<MSizeBox>({});
 		std::optional<FRendering> Rendering;
 		uint64 ContentRevision = 0;
 
@@ -225,7 +225,7 @@ namespace Durin::MaterialEditor
 
 		auto BuildRendering(DMaterialInstance& Instance, const FRendering& State) -> void
 		{
-			auto Panel = std::make_shared<MVerticalBox>();
+			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
 			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
 			Panel->AddChild(Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance.GetParent(), [Current](DObject* Parent) {
@@ -238,7 +238,7 @@ namespace Durin::MaterialEditor
 				return false;
 			}, Error));
 
-			Panel->AddChild(std::make_shared<MLabel>("Rendering overrides", &FMonaStyles::Heading));
+			Panel->AddChild(MNew<MLabel>({.Text = "Rendering overrides", .Role = &FMonaStyles::Heading}));
 			auto Overrides = State.Overrides;
 			auto Commit = [Current](FMaterialPropertyOverrides Next) {
 				auto Self = Current();
@@ -254,15 +254,15 @@ namespace Durin::MaterialEditor
 				Self->SetError(Handle->GetLastError());
 				return false;
 			};
-			if (!State.Error.empty()) Panel->AddChild(std::make_shared<MWrappedLabel>(State.Error));
+			if (!State.Error.empty()) Panel->AddChild(MNew<MWrappedLabel>({.Text = State.Error}));
 			auto Add = [&](size_t Index, std::string Label, auto Flag, auto Member, std::vector<std::string> Options = {}) {
 				using T = std::remove_cvref_t<decltype(Overrides.Values.*Member)>;
 				const T Value = (Overrides.*Flag || !State.Error.empty() ? Overrides.Values : State.Properties).*Member;
-				auto Row = std::make_shared<MHorizontalBox>();
-				auto Toggle = MCheckBox::Create(Label, Overrides.*Flag, [=](bool Enabled) mutable {
+				auto Row = MNew<MHorizontalBox>({});
+				auto Toggle = MNew<MCheckBox>({.Caption = Label, .IsChecked = Overrides.*Flag, .OnChanged = [=](bool Enabled) mutable {
 					Overrides.*Flag = Enabled;
 					Commit(Overrides);
-				});
+				}});
 				Toggle->SetName(FName("Override " + Label));
 				Row->AddChild(Toggle, FMonaBoxSize::Fill());
 				auto Write = [=](auto Next) mutable {
@@ -270,7 +270,7 @@ namespace Durin::MaterialEditor
 					return Commit(Overrides);
 				};
 				std::shared_ptr<MWidget> Field;
-				if constexpr (std::same_as<T, bool>) Field = MCheckBox::Create("Enabled", Value, Write);
+				if constexpr (std::same_as<T, bool>) Field = MNew<MCheckBox>({.Caption = "Enabled", .IsChecked = Value, .OnChanged = Write});
 				else if constexpr (std::is_enum_v<T>) Field = Controls::Choice(Label, Options, size_t(Value), Write);
 				else Field = Controls::Number("", Value, Write);
 				Field->SetEnabled(Overrides.*Flag);
@@ -278,7 +278,7 @@ namespace Durin::MaterialEditor
 				Panel->AddChild(Row);
 				if (State.Error.empty() && !(Overrides.*Flag))
 					if (auto* Source = State.Sources[Index].ResolveObjectPtr())
-						Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Source->GetName(), &FMonaStyles::Caption));
+						Panel->AddChild(MNew<MLabel>({.Text = "Inherited from " + Source->GetName(), .Role = &FMonaStyles::Caption}));
 			};
 			using O = FMaterialPropertyOverrides;
 			using V = decltype(Overrides.Values);
@@ -292,10 +292,10 @@ namespace Durin::MaterialEditor
 
 		auto BuildParameters(FMaterialInstanceEditor& Editor) -> void
 		{
-			auto Panel = std::make_shared<MVerticalBox>();
+			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
 			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
-			Panel->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
+			Panel->AddChild(MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading}));
 			const auto& Entries = Editor.Parameters->GetEntries();
 			FMaterialParameterGroup Root;
 			for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
@@ -310,14 +310,14 @@ namespace Durin::MaterialEditor
 				}
 				if (!Entry.Definition) return;
 				if (!Entry.Definition->DisplayName.empty()) Label = Entry.Definition->DisplayName;
-				auto Toggle = MCheckBox::Create(Label, Entry.bHasLocalOverride, [Current, Entry, Error](bool Enabled) {
+				auto Toggle = MNew<MCheckBox>({.Caption = Label, .IsChecked = Entry.bHasLocalOverride, .OnChanged = [Current, Entry, Error](bool Enabled) {
 					if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Error, Entry, Enabled);
-				});
+				}});
 				Toggle->SetEnabled(Entry.bCanOverride);
 				Panel->AddChild(Toggle);
 				if (!Entry.bHasLocalOverride && Entry.Source)
-					Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Entry.Source->GetName()));
-				auto Fields = std::make_shared<MVerticalBox>();
+					Panel->AddChild(MNew<MLabel>({.Text = "Inherited from " + Entry.Source->GetName()}));
+				auto Fields = MNew<MVerticalBox>({});
 				Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
 					auto Self = Current();
 					return Self && Self->Parameters->SubmitValueEdit(Error, Entry, Value);
@@ -326,7 +326,7 @@ namespace Durin::MaterialEditor
 				Panel->AddChild(Fields);
 			};
 			auto AddGroup = [&](auto& Visit, const FMaterialParameterGroup& Group) -> void {
-				if (!Group.Path.empty()) Panel->AddChild(std::make_shared<MLabel>(Group.Path, &FMonaStyles::Heading));
+				if (!Group.Path.empty()) Panel->AddChild(MNew<MLabel>({.Text = Group.Path, .Role = &FMonaStyles::Heading}));
 				for (const auto Index : Group.EntryIndices) AddEntry(Entries[Index]);
 				for (const auto& Child : Group.Children) Visit(Visit, Child);
 			};
@@ -389,8 +389,8 @@ namespace Durin::MaterialEditor
 	auto FMaterialInstanceEditor::CreatePanels() -> FAssetEditorPanels
 	{
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
-		auto Scroll = std::make_shared<MScrollBox>();
-		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
+		auto Scroll = MNew<MScrollBox>({});
+		Scroll->AddChild(Diagnostics = MNew<MWrappedLabel>({.Text = ""}));
 		Scroll->AddChild(Statistics = MMaterialStatistics::Create());
 		auto Panel = std::make_shared<MInspector>();
 		Panel->Initialize(Weak);
@@ -409,7 +409,7 @@ namespace Durin::MaterialEditor
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				FEditorSettingsRegistry::Get().RequestOpen(Self->GetPreferencesPageId());
 		}}));
-		return {Bar, PreviewSlot = std::make_shared<MSizeBox>(), Status = std::make_shared<MLabel>(""), Scroll};
+		return {Bar, PreviewSlot = MNew<MSizeBox>({}), Status = MNew<MLabel>({.Text = ""}), Scroll};
 	}
 
 	auto FMaterialInstanceEditor::Tick(float DeltaSeconds) -> void

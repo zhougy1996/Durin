@@ -30,7 +30,7 @@ namespace Durin
 			if (FiltersActive) Options->SetFrameStyle(FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool.Frame);
 			else Options->ClearFrameStyle();
 		}
-		std::shared_ptr<MSizeBox> ResultsSlot = std::make_shared<MSizeBox>();
+		std::shared_ptr<MSizeBox> ResultsSlot = MNew<MSizeBox>({});
 		using FToggle = bool PropertyEditor::FDetailFilters::*;
 		std::vector<std::pair<std::shared_ptr<MButton>, FToggle>> Toggles;
 		std::shared_ptr<PropertyEditor::MDetailsRows> Results;
@@ -78,7 +78,7 @@ namespace Durin
 		RequestRefresh();
 	}
 
-	auto MDetailsViewBase::Construct(FArguments InArgs) -> bool
+	auto MDetailsViewBase::Construct(FArguments InArgs) -> void
 	{
 		Args = std::move(InArgs);
 		const auto Weak = WeakView();
@@ -91,7 +91,6 @@ namespace Durin
 			if (auto Self = Weak.lock(); Self && Self->Form && Self->Form->Results)
 				Self->Form->Results->InvalidateProperty(Object);
 		});
-		return true;
 	}
 
 	auto MDetailsViewBase::Close() -> void
@@ -263,7 +262,7 @@ namespace Durin
 			if (bReadOnly)
 			{
 				Form->DisableHistory();
-				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption), {}, {.Padding = PropertyEditor::DetailSingleColumnPadding});
+				Form->AddChild(MNew<MLabel>({.Text = "Read only", .Role = &FMonaStyles::Caption}), {}, {.Padding = PropertyEditor::DetailSingleColumnPadding});
 			}
 			Form->Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
@@ -305,10 +304,10 @@ namespace Durin
 					Items.push_back({std::move(Item.Label), {std::move(Item.Execute)}});
 				return Items;
 			};
-			auto Tools = std::make_shared<MHorizontalBox>();
+			auto Tools = MNew<MHorizontalBox>({});
 			auto Toggle = [&](const char* Label, const char* Hint, EEditorIcon Icon, MDetailsForm::FToggle Flag) {
 				auto Button = MNew<MButton>({.OnClick = [Switch, Flag] { Switch(Flag); }});
-				Button->SetContent(std::make_shared<MEditorIcon>(Icon), {.Padding = {5, 5, 5, 5}});
+				Button->SetContent(MNew<MEditorIcon>({.Icon = Icon}), {.Padding = {5, 5, 5, 5}});
 				Button->SetName(Label);
 				Button->SetToolTipText(Hint);
 				Form->Toggles.emplace_back(Button, Flag);
@@ -317,10 +316,10 @@ namespace Durin
 			Toggle("Favorites", "Show only favorites. Right-click a property to add it.", EEditorIcon::Favorite, &FFilters::Favorites);
 			Toggle("Modified", "Show only properties different from their defaults", EEditorIcon::Modified, &FFilters::Modified);
 			Toggle("Advanced", "Show all advanced properties", EEditorIcon::Advanced, &FFilters::Advanced);
-			auto FullOptions = SMenuAnchor::CreateMenu("…", Menu);
+			auto FullOptions = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = Menu});
 			FullOptions->SetToolTipText("View Options");
 			Tools->AddChild(FullOptions);
-			Form->Options = SMenuAnchor::CreateMenu("…", std::move(Menu));
+			Form->Options = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = std::move(Menu)});
 			Form->Options->SetName("DetailsViewOptions");
 			Form->Options->SetToolTipText("View Options");
 			Form->AddChild(MNew<MResponsiveRow>({.Field = Form->Search,

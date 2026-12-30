@@ -2,7 +2,7 @@
 
 namespace Durin
 {
-	MTreeView::MTreeView(float Height) : MTreeView(Height, nullptr, {}) {}
+	MTreeView::MTreeView() = default;
 
 	namespace
 	{
@@ -175,17 +175,13 @@ namespace Durin
 		return Create(Items);
 	}
 
-	MTreeView::MTreeView(float RowHeight, FTreeSource Items, FGenerateItem Generate)
-		: MListView(RowHeight, nullptr, std::move(Generate)), Tree(Items ? std::move(Items) : FMonaTreeItemsSource::Create({}))
+	auto MTreeView::Construct(FArguments Args) -> void
 	{
-		PublishVisibleItems();
-	}
-
-	auto MTreeView::Construct(FArguments Args) -> bool
-	{
-		if (!MListView::Construct({GetItemsSource(), std::move(Args.OnGenerateRow), std::move(Args.OnRowReleased),
-			Args.SelectionMode, std::move(Args.OnSelectionChanged)})) return false;
-		return !Args.TreeItemsSource || RefreshTree(std::move(Args.TreeItemsSource));
+		MListView::Construct({.ItemHeight = Args.ItemHeight, .OnGenerateRow = std::move(Args.OnGenerateRow),
+			.OnRowReleased = std::move(Args.OnRowReleased), .SelectionMode = Args.SelectionMode,
+			.OnSelectionChanged = std::move(Args.OnSelectionChanged)});
+		if (!Args.TreeItemsSource || !RefreshTree(std::move(Args.TreeItemsSource)))
+			require(RefreshTree(FMonaTreeItemsSource::Create({})));
 	}
 
 	auto MTreeView::RefreshTree(FTreeSource Items) -> bool

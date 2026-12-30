@@ -48,45 +48,45 @@ namespace Durin::StaticMeshEditor
 	auto FStaticMeshEditor::CreatePanels() -> FAssetEditorPanels
 	{
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FStaticMeshEditor>(shared_from_this()));
-		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Tools = MNew<MHorizontalBox>({});
 		auto Frame = MNew<MButton>({.Caption = "Frame", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState(); State && State->Preview) State->Preview->ResetView();
 		}});
 		Frame->SetStyleRole(&FMonaStyles::Tool);
 		Tools->AddChild(Frame, {}, {.Padding = {2, 3, 0, 3}});
-		Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Vertical = EMonaAlign::Center});
-		auto Wireframe = MCheckBox::Create("Wireframe", TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
+		Tools->AddChild(MNew<MSeparator>({}), {}, {.Vertical = EMonaAlign::Center});
+		auto Wireframe = MNew<MCheckBox>({.Caption = "Wireframe", .IsChecked = TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
 			auto* State = Self.CurrentState();
 			return State && State->Preview && State->Preview->IsWireframe();
-		}), [Weak](bool Value) {
+		}), .OnChanged = [Weak](bool Value) {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState(); State && State->Preview)
 					State->Preview->SetWireframe(Value);
-		});
+		}});
 		Wireframe->SetName("MeshWireframe");
 		Tools->AddChild(Wireframe, {}, {.Padding = {10, 0, 10, 0}, .Vertical = EMonaAlign::Center});
-		auto ShowStats = MCheckBox::Create("Stats", TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
+		auto ShowStats = MNew<MCheckBox>({.Caption = "Stats", .IsChecked = TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
 			auto* State = Self.CurrentState();
 			return State && State->bShowStats;
-		}), [Weak](bool Value) {
+		}), .OnChanged = [Weak](bool Value) {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState())
 				{
 					State->bShowStats = Value;
 					Self->UpdateStatistics(*State, *static_cast<DStaticMesh*>(Self->GetActiveAsset()));
 				}
-		});
+		}});
 		ShowStats->SetName("MeshStats");
 		Tools->AddChild(ShowStats, {}, {.Vertical = EMonaAlign::Center});
-		Tools->AddChild(LODPicker = std::make_shared<MBorder>(), FMonaBoxSize::Fill());
+		Tools->AddChild(LODPicker = MNew<MBorder>({}), FMonaBoxSize::Fill());
 		FMenuEntries Tips;
 		for (auto Text : {"Left-drag to orbit", "Middle-drag to pan", "Wheel to zoom"})
 			Tips.push_back({Text, {.CanExecute = [] { return false; }}});
-		auto Help = SMenuAnchor::CreateMenu("?", std::move(Tips));
+		auto Help = MNew<SMenuAnchor>({.Caption = "?", .Entries = std::move(Tips)});
 		Tools->AddChild(Help);
-		Canvas = std::make_shared<MBorder>();
-		Message = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+		Canvas = MNew<MBorder>({});
+		Message = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
 		return {nullptr, MakeViewportPanel(Tools, Canvas, Statistics), Message};
 	}
 

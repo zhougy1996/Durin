@@ -13,6 +13,17 @@ namespace Durin
 			std::vector<MCompoundWidget::FArguments> Slots;
 			size_t WidgetIndex = 0;
 		};
+		auto Construct(FArguments Args) -> void
+		{
+			std::unordered_set<MWidget*> Unique;
+			for (const auto& Page : Args.Slots)
+			{
+				require(Page.Content && Page.Content->CanBeChild() && Page.Layout.IsValid());
+				require(Unique.insert(Page.Content.get()).second);
+			}
+			Pages = std::move(Args.Slots);
+			require(SetActiveWidgetIndex(Args.WidgetIndex));
+		}
 		auto SetActiveWidgetIndex(size_t Next) -> bool
 		{
 			if (Next >= Pages.size()) return false;
@@ -23,19 +34,6 @@ namespace Durin
 		}
 
 	private:
-		friend struct FMonaBuilder;
-		MWidgetSwitcher() = default;
-		auto Construct(FArguments Args) -> bool
-		{
-			std::unordered_set<MWidget*> Unique;
-			for (const auto& Page : Args.Slots)
-			{
-				if (!Page.Content || Page.Content->GetParent() || Page.Content->IsMounted() || Page.Content->IsWindow()
-					|| !Page.Layout.IsValid() || !Unique.insert(Page.Content.get()).second) return false;
-			}
-			Pages = std::move(Args.Slots);
-			return SetActiveWidgetIndex(Args.WidgetIndex);
-		}
 		std::vector<MCompoundWidget::FArguments> Pages;
 		size_t Index = std::numeric_limits<size_t>::max();
 	};

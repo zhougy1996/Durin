@@ -64,13 +64,13 @@ namespace Durin
 					{
 						if (!ColumnSize) ColumnSize = std::make_shared<PropertyEditor::FDetailColumnSizeData>();
 						auto Columns = std::make_shared<PropertyEditor::MDetailColumns>(ColumnSize);
-						auto Line = std::make_shared<MHorizontalBox>();
+						auto Line = MNew<MHorizontalBox>({});
 						Line->AddChild(Row.Value, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 						auto Copy = MNew<MButton>({.Caption = "Copy", .OnClick = [Text = Row.Value] { Clipboard::Copy(Text->GetText()); }});
 						Copy->SetName("CopyDetailValue");
 						Copy->SetStyleRole(&FMonaStyles::Tool);
 						Line->AddChild(Copy);
-						Columns->SetCells(std::make_shared<MEllipsisLabel>(Name), Line, GroupDepth);
+						Columns->SetCells(MNew<MEllipsisLabel>({.Text = Name}), Line, GroupDepth);
 						Row.Surface->ReplaceContent(Columns);
 						Row.Surface->Open = [Host = Menu, Copy, Text = Row.Value, Name](FVector2f Point) {
 							Host.Open(Point, Copy, {
@@ -96,10 +96,10 @@ namespace Durin
 				uint64 Seen = 0;
 				int32 Index = 0;
 				std::shared_ptr<PropertyEditor::MDetailRow> Surface = std::make_shared<PropertyEditor::MDetailRow>();
-				std::shared_ptr<MEllipsisLabel> Value = std::make_shared<MEllipsisLabel>("");
+				std::shared_ptr<MEllipsisLabel> Value = MNew<MEllipsisLabel>({.Text = ""});
 			};
 			std::string Filter;
-			std::shared_ptr<MGridPanel> Grid = std::make_shared<MGridPanel>();
+			std::shared_ptr<MGridPanel> Grid = MNew<MGridPanel>({});
 			std::unordered_map<std::string, FRow> Rows;
 		};
 	}

@@ -270,7 +270,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 			const auto Original = Definition->Value;
 			const auto Revision = Parent->GetMaterialContentRevision();
 			auto Preview = std::make_shared<FMaterialParameterPreview>(Parent);
-			auto Panel = std::make_shared<MVerticalBox>();
+			auto Panel = MNew<MVerticalBox>({});
 			std::vector<FMaterialParameterValue> Writes;
 			Controls::Parameter(*Panel, *Definition, Original, [&](auto Value) {
 				Writes.push_back(Value);

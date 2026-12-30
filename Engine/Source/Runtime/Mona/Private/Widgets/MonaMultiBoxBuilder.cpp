@@ -44,13 +44,13 @@ namespace Durin
 		-> std::shared_ptr<MClippingHorizontalBox>
 	{
 		if (!MakeTool) return {};
-		auto Bar = std::make_shared<MClippingHorizontalBox>();
+		auto Bar = MNew<MClippingHorizontalBox>({});
 		FOverflowItems Blocks;
 		for (const auto& Section : Sections)
 		{
 			auto Entries = MakeMenu(Section.Name);
 			if (Entries.empty()) continue;
-			if (!Blocks.empty()) Bar->AddCommand(std::make_shared<MSeparator>(),
+			if (!Blocks.empty()) Bar->AddCommand(MNew<MSeparator>({}),
 				{.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 			for (auto& Entry : Entries)
 			{
@@ -59,7 +59,7 @@ namespace Durin
 				Blocks.emplace_back(Tool, std::move(Entry));
 			}
 		}
-		Bar->SetOverflow(SMenuAnchor::CreateMenu("More", MakeOverflow(std::move(Blocks)), std::move(Capture)));
+		Bar->SetOverflow(MNew<SMenuAnchor>({.Caption = "More", .OnGetEntries = MakeOverflow(std::move(Blocks)), .Capture = std::move(Capture)}));
 		return Bar;
 	}
 
@@ -149,15 +149,15 @@ namespace Durin
 
 	auto FMenuBarBuilder::MakeWidget() const -> std::shared_ptr<MWidget>
 	{
-		auto Bar = std::make_shared<MMultiBoxWidget>();
+		auto Bar = MNew<MMultiBoxWidget>({});
 		FMultiBoxBuilder::FOverflowItems Overflow;
 		for (const auto& Heading : Headings)
 		{
-			auto Anchor = SMenuAnchor::CreateMenu(Heading.Label.Get(), Heading.BuildSubMenu, Capture);
+			auto Anchor = MNew<SMenuAnchor>({.Caption = Heading.Label.Get(), .OnGetEntries = Heading.BuildSubMenu, .Capture = Capture});
 			Anchor->SetToolTipText(Heading.ToolTip.Get());
 			if (Bar->AddMenu(Anchor)) Overflow.emplace_back(Anchor, Heading);
 		}
-		Bar->SetOverflow(SMenuAnchor::CreateMenu("Commands", FMultiBoxBuilder::MakeOverflow(std::move(Overflow)), Capture));
+		Bar->SetOverflow(MNew<SMenuAnchor>({.Caption = "Commands", .OnGetEntries = FMultiBoxBuilder::MakeOverflow(std::move(Overflow)), .Capture = Capture}));
 		return Bar;
 	}
 }

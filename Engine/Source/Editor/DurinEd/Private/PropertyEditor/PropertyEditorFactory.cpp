@@ -36,7 +36,7 @@ namespace Durin::PropertyEditor
 			Button->SetName("ResetToDefault");
 			Button->SetToolTipText("Reset " + Label + " to default");
 			Button->SetStyleRole(&FMonaStyles::Tool);
-			Button->SetContent(std::make_shared<MImage>(EditorIcon(EEditorIcon::Reset)),
+			Button->SetContent(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Reset)}),
 				{.Padding = {5, 5, 5, 5}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
 			return Button;
 		}
@@ -57,7 +57,7 @@ namespace Durin::PropertyEditor
 				auto Initial = Binding->ReadState();
 				if (!Initial.IsAvailable() || Context.bReadOnly || !Binding->IsEditable())
 				{
-					auto Label = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+					auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 					const bool Disabled = !Context.bReadOnly && Binding->GetHandle()
 						&& Binding->GetHandle()->GetEditState() == EPropertyEditState::ConditionDisabled;
 					Rows.Observe(Binding, std::move(Initial), [Label, Binding, Disabled, Prefix = Axis.empty() ? "" : Axis + "  "](const auto& State) {

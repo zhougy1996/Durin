@@ -11,7 +11,8 @@ namespace Durin
 	class MEditorIcon final : public TMonaStyled<MImage, &FMonaStyles::Label>
 	{
 	public:
-		explicit MEditorIcon(EEditorIcon Id) : Icon(Id) { InitializeStyle({}); }
+		struct FArguments { EEditorIcon Icon; };
+		explicit MEditorIcon(FArguments Args) : Icon(Args.Icon) { InitializeStyle({}); }
 
 	private:
 		EEditorIcon Icon;
@@ -24,7 +25,8 @@ namespace Durin
 	class MEditorFieldHint final : public MLabel
 	{
 	public:
-		explicit MEditorFieldHint(std::string Text) : MLabel(std::move(Text), &FMonaStyles::Caption) {}
+		struct FArguments { TAttribute<std::string> Text; };
+		explicit MEditorFieldHint(FArguments Args) : MLabel({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption}) {}
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 
@@ -33,7 +35,8 @@ namespace Durin
 	class MEditorDivider final : public TMonaStyled<MImage, &FMonaStyles::Separator>
 	{
 	public:
-		MEditorDivider() { InitializeStyle({}); }
+		struct FArguments { std::optional<FMonaBrush> Style; };
+		explicit MEditorDivider(FArguments Args) { InitializeStyle(std::move(Args.Style)); }
 
 	private:
 		auto ApplyStyle(const FMonaBrush& Style) -> void override
@@ -47,8 +50,13 @@ namespace Durin
 	class MEditorStrip : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
 	{
 	public:
-		explicit MEditorStrip(FMonaBrush FMonaStyles::* Role, bool SquareCorners = false)
-			: bSquareCorners(SquareCorners) { SetStyleRole(Role); }
+		struct FArguments
+		{
+			FMonaBrush FMonaStyles::* Role = &FMonaStyles::MenuBar;
+			bool SquareCorners = false;
+		};
+		explicit MEditorStrip(FArguments Args)
+			: bSquareCorners(Args.SquareCorners) { SetStyleRole(Args.Role); }
 	private:
 		bool bSquareCorners;
 		FMonaBrush Brush;
@@ -71,6 +79,8 @@ namespace Durin
 	public:
 		struct FArguments
 		{
+			MONA_ARGUMENT(FMenuEntryBlock, Entry)
+			MONA_ARGUMENT(EEditorIcon, Icon, EEditorIcon::Count)
 			MONA_ARGUMENT(EEditorIcon, CheckedIcon, EEditorIcon::Count)
 			MONA_ARGUMENT(std::string, Hint)
 			MONA_ARGUMENT(std::string, CheckedHint)
@@ -81,28 +91,19 @@ namespace Durin
 			MONA_ARGUMENT(FMonaLabelStyle FMonaStyles::*, LabelStyle)
 			MONA_ATTRIBUTE(float, Gap, 4.f)
 		};
-
-		struct FRequired
+		auto Construct(FArguments Args) -> void
 		{
-			FMenuEntryBlock Entry;
-			EEditorIcon Icon;
-		};
-
-	private:
-		friend struct FMonaBuilder;
-		explicit MEditorTool(FRequired Required)
-			: MIconButton([this] { Entry.Execute(); }), Entry(std::move(Required.Entry)), Icon(Required.Icon) {}
-
-		auto Construct(const FArguments& Args) -> bool
-		{
+			Entry = std::move(Args._Entry);
+			Icon = Args._Icon;
 			CheckedIcon = Args._CheckedIcon == EEditorIcon::Count ? Icon : Args._CheckedIcon;
 			bTabIndicator = Args._TabIndicator;
 			Hint = Args._Hint;
 			CheckedHint = Args._CheckedHint;
-			Initialize(Args._LabelStyle, Args._Gap);
+			Initialize([this] { Entry.Execute(); }, Args._LabelStyle, Args._Gap);
 			Bind(Args);
-			return true;
 		}
+
+	private:
 
 		auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
 		{

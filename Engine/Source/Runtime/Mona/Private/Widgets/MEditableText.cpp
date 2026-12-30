@@ -480,8 +480,8 @@ namespace Durin
 		}
 	}
 
-	MEditableText::MEditableText(TAttribute<std::string> Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style)
-		: MTextEntry(std::move(Initial).Transform(SingleLine), std::move(Style)), Commit(std::move(OnCommit)) {}
+	MEditableText::MEditableText(FArguments Args)
+		: MTextEntry(std::move(Args.Text).Transform(SingleLine), std::move(Args.Style)), Commit(std::move(Args.OnCommit)) {}
 
 	auto MEditableText::SetText(TAttribute<std::string> Value) -> void
 	{

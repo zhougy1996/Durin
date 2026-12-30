@@ -13,19 +13,16 @@ namespace Durin
 			std::shared_ptr<MWidget> Leading, Middle, Trailing;
 			float LeadingMinimum = 0, MiddleShrink = 0;
 		};
-
-	private:
-		friend struct FMonaBuilder;
-		auto Construct(FArguments Args) -> bool
+		auto Construct(FArguments Args) -> void
 		{
-			if (!std::isfinite(Args.LeadingMinimum) || Args.LeadingMinimum < 0
-				|| !std::isfinite(Args.MiddleShrink) || Args.MiddleShrink < 0) return false;
+			require(std::isfinite(Args.LeadingMinimum) && Args.LeadingMinimum >= 0);
+			require(std::isfinite(Args.MiddleShrink) && Args.MiddleShrink >= 0);
 			LeadingMinimum = Args.LeadingMinimum;
 			ShrinkBudget = Args.MiddleShrink;
-			return AttachChildren({Args.Leading, Args.Middle, Args.Trailing});
+			require(AttachChildren({Args.Leading, Args.Middle, Args.Trailing}));
 		}
 
-		MResponsiveToolbar() = default;
+	private:
 		auto MinimumMiddleWidth() const -> float
 		{
 			return std::max(0.f, GetChildren()[1]->GetCachedDesiredSize().x - ShrinkBudget);

@@ -19,10 +19,10 @@ namespace Durin::PropertyEditor
 		-> std::shared_ptr<MWidget>
 	{
 		const auto State = Editor.Observe(Rows);
-		auto Control = MNumericDrag::Create(Editor.Initial.Value, MakeMonaNumber(Axis, *Editor.Binding),
-			[Edit = EditNumber, Binding = Editor.Binding](EMonaEdit Phase, FNumericValue Next) {
+		auto Control = MNew<MNumericDrag>({.Value = Editor.Initial.Value, .Format = MakeMonaNumber(Axis, *Editor.Binding),
+			.OnEdit = [Edit = EditNumber, Binding = Editor.Binding](EMonaEdit Phase, FNumericValue Next) {
 				return Edit(Binding, Phase, Next);
-			});
+			}});
 		Control->SetOptionalNumber(TAttribute<std::optional<FNumericValue>>::CreateLambda([State] { return State->Common(); }),
 			Axis.empty() ? "Multiple Values" : "Mixed");
 		return Control;

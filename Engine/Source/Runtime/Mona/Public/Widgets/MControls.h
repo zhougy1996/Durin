@@ -20,7 +20,8 @@ namespace Durin
 		// Custom painters use the same font cache and scale as labels.
 		MONA_API static auto ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
 			-> std::shared_ptr<const FMonaTextLayout>;
-		explicit MTextBlock(TAttribute<std::string> Value) { MTextBlock::SetText(std::move(Value)); }
+		struct FArguments { TAttribute<std::string> Text; };
+		explicit MTextBlock(FArguments Args) { MTextBlock::SetText(std::move(Args.Text)); }
 		MONA_API virtual auto SetText(TAttribute<std::string> Value) -> void;
 		auto GetText() const -> const std::string& { return Text.Get(); }
 
@@ -47,10 +48,16 @@ namespace Durin
 	class MLabel : public TMonaStyled<MTextBlock, &FMonaStyles::Label>
 	{
 	public:
-		MLabel(TAttribute<std::string> Text, FMonaLabelStyle FMonaStyles::* Role)
-			: TMonaStyled(std::move(Text)) { SetStyleRole(Role); }
-		explicit MLabel(TAttribute<std::string> Text, std::optional<FMonaLabelStyle> Style = {})
-			: TMonaStyled(std::move(Text)) { InitializeStyle(std::move(Style)); }
+		struct FArguments
+		{
+			TAttribute<std::string> Text;
+			FMonaLabelStyle FMonaStyles::* Role = &FMonaStyles::Label;
+			std::optional<FMonaLabelStyle> Style;
+		};
+		explicit MLabel(FArguments Args) : TMonaStyled(MTextBlock::FArguments{std::move(Args.Text)})
+		{
+			InitializeStyle(std::move(Args.Style), Args.Role);
+		}
 
 	private:
 		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override { ApplyLabel(Value); }
@@ -75,11 +82,19 @@ namespace Durin
 	class MEllipsisLabel : public MLabel
 	{
 	public:
-		using MLabel::MLabel;
-		MEllipsisLabel(std::string Text, FMonaLabelStyle FMonaStyles::* Role, EMonaAlign Align, float Padding)
-			: MLabel(std::move(Text), Role), Alignment(Align), PaddingOverride(Padding)
+		struct FArguments
 		{
-			ApplyStyle(GetStyle());
+			TAttribute<std::string> Text;
+			FMonaLabelStyle FMonaStyles::* Role = &FMonaStyles::Label;
+			std::optional<FMonaLabelStyle> Style;
+			EMonaAlign Align = EMonaAlign::Start;
+			FMonaOptionalSize Padding;
+		};
+		explicit MEllipsisLabel(FArguments Args)
+			: MLabel(MLabel::FArguments{std::move(Args.Text), Args.Role, std::move(Args.Style)}),
+			  Alignment(Args.Align), PaddingOverride(Args.Padding)
+		{
+			if (PaddingOverride.IsSet()) ApplyStyle(GetStyle());
 		}
 		// An optional ASCII separator gives the final segment priority over the prefix.
 		MONA_API auto SetMiddleEllipsis(bool Enabled, char Separator = 0) -> void;
@@ -93,14 +108,14 @@ namespace Durin
 	private:
 		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override
 		{
-			if (!PaddingOverride) return ApplyLabel(Value);
+			if (!PaddingOverride.IsSet()) return ApplyLabel(Value);
 			auto Style = Value;
-			Style.Padding = *PaddingOverride;
-			Style.HorizontalPadding.reset();
+			Style.Padding = PaddingOverride.Get();
+			Style.HorizontalPadding = {};
 			ApplyLabel(Style);
 		}
 		EMonaAlign Alignment = EMonaAlign::Start;
-		std::optional<float> PaddingOverride;
+		FMonaOptionalSize PaddingOverride;
 		bool bMiddleEllipsis = false;
 		char TailSeparator = 0;
 		mutable std::shared_ptr<const FMonaToolTip> OverflowTip;
@@ -115,6 +130,11 @@ namespace Durin
 
 	class MSeparator final : public TMonaStyled<MLeafWidget, &FMonaStyles::Separator>
 	{
+	public:
+		struct FArguments { std::optional<FMonaBrush> Style; };
+		explicit MSeparator(FArguments Args) { InitializeStyle(std::move(Args.Style)); }
+
+	private:
 		FMonaBrush Brush;
 		auto ApplyStyle(const FMonaBrush& Next) -> void override
 		{
@@ -133,7 +153,7 @@ namespace Durin
 	class MTableRow : public TMonaStyled<MTableRowBase, &FMonaStyles::TableRow>
 	{
 	public:
-		explicit MTableRow(std::optional<FMonaTableRowStyle> Style = {}) { InitializeStyle(std::move(Style)); }
+		MTableRow() { InitializeStyle({}); }
 
 	protected:
 		MONA_API auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override;
@@ -149,8 +169,17 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
-		MBorder() = default;
-		explicit MBorder(FMonaFrameStyle Style) { SetFrameStyle(std::move(Style)); }
+		struct FArguments
+		{
+			std::optional<FMonaFrameStyle> Style;
+			std::shared_ptr<MWidget> Content;
+			FMonaSlot Layout;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			if (Args.Style) SetFrameStyle(std::move(*Args.Style));
+			require(SetContent(Args.Content, Args.Layout));
+		}
 		auto SetContent(const std::shared_ptr<MWidget>& Content, FMonaSlot Slot = {}) -> bool
 		{
 			return ReplaceContent(Content, Slot);
@@ -224,6 +253,7 @@ namespace Durin
 			FMonaSlot Layout;
 			std::function<void(bool)> OnHoverChanged;
 		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		MONA_API auto SetText(TAttribute<std::string> Caption) -> void;
 		auto SetOnHoverChanged(std::function<void(bool)> Handler) -> void { HoverChanged = std::move(Handler); }
 		auto GetCaption() const -> std::string
@@ -233,9 +263,6 @@ namespace Durin
 		}
 
 	private:
-		friend struct FMonaBuilder;
-		MButton() = default;
-		MONA_API auto Construct(FArguments Args) -> bool;
 		auto Activate(EMonaInputSource) -> void override { if (Click) Click(); }
 		MONA_API auto ApplyStyle(const FMonaButtonStyle& Style) -> void override;
 		auto OnHoverChanged(bool Inside) -> void override { if (HoverChanged) HoverChanged(Inside); }
@@ -249,17 +276,21 @@ namespace Durin
 	{
 	public:
 		using FChange = std::function<void(bool)>;
-		MONA_API static auto Create(TAttribute<std::string> Caption, TAttribute<std::optional<bool>> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style = {})
-			-> std::shared_ptr<MCheckBox>;
-		MONA_API static auto Create(std::shared_ptr<MWidget> Content, TAttribute<std::optional<bool>> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style = {})
-			-> std::shared_ptr<MCheckBox>;
+		struct FArguments
+		{
+			std::optional<TAttribute<std::string>> Caption;
+			std::shared_ptr<MWidget> Content;
+			TAttribute<std::optional<bool>> IsChecked = false;
+			FChange OnChanged;
+			std::optional<FMonaCheckBoxStyle> Style;
+		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		MONA_API auto SetChecked(TAttribute<std::optional<bool>> Value) -> void;
 		auto IsChecked() const -> bool { return Checked.Get() == true; }
 		auto IsUndetermined() const -> bool { return !Checked.Get().has_value(); }
 
 	private:
 		using MBorder::SetContent;
-		explicit MCheckBox(FChange Handler) : Change(std::move(Handler)) {}
 		auto Activate(EMonaInputSource) -> void override { if (Change) Change(Checked.Get() == false); }
 		MONA_API auto ApplyStyle(const FMonaCheckBoxStyle& Style) -> void override;
 		std::shared_ptr<MHorizontalBox> Row;
@@ -316,10 +347,14 @@ namespace Durin
 		using FSelect = std::function<void(size_t)>;
 		using FCapture = FUICommandList::FCapture;
 		using FOnGetEntries = std::function<FMenuEntries()>;
-		MONA_API static auto CreateMenu(std::string Caption, FOnGetEntries OnGetEntries, FCapture Capture = {})
-			-> std::shared_ptr<SMenuAnchor>;
-		MONA_API static auto CreateMenu(std::string Caption, FMenuEntries Entries, FCapture Capture = {})
-			-> std::shared_ptr<SMenuAnchor>;
+		struct FArguments
+		{
+			TAttribute<std::string> Caption;
+			FMenuEntries Entries;
+			FOnGetEntries OnGetEntries;
+			FCapture Capture;
+		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		using FOnGetContent = std::function<std::shared_ptr<MWidget>()>;
 		using FOnIsOpenChanged = std::function<void(bool)>;
 		auto SetOnGetMenuContent(FOnGetContent Get) -> void { OnGetMenuContent = std::move(Get); }
@@ -328,7 +363,6 @@ namespace Durin
 		auto IsOpen() const -> bool { return bool(GetOpenPopup()); }
 
 	protected:
-		SMenuAnchor() = default;
 		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		auto GetComboStyle() const -> const FMonaComboStyle& { return Style; }
 		using MBorder::SetContent;
@@ -372,10 +406,14 @@ namespace Durin
 	class SComboButton : public SMenuAnchor
 	{
 	public:
-		MONA_API static auto Create(const std::shared_ptr<MWidget>& ButtonContent, FOnGetContent Content, FOnIsOpenChanged Changed = {})
-			-> std::shared_ptr<SComboButton>;
-		MONA_API static auto Create(std::string Caption, FOnGetContent Content, FOnIsOpenChanged Changed = {})
-			-> std::shared_ptr<SComboButton>;
+		struct FArguments
+		{
+			std::optional<TAttribute<std::string>> Caption;
+			std::shared_ptr<MWidget> Content;
+			FOnGetContent OnGetMenuContent;
+			FOnIsOpenChanged OnMenuOpenChanged;
+		};
+		MONA_API auto Construct(FArguments Args) -> void;
 	};
 
 	// The first option represents an unfiltered view. An optional final command
@@ -395,10 +433,9 @@ namespace Durin
 			MONA_ATTRIBUTE(bool, Compact)
 			MONA_EVENT(FFilter, OnSelect)
 		};
+		MONA_API auto Construct(const FArguments& Args) -> void;
+
 	private:
-		friend struct FMonaBuilder;
-		MFilterButton() = default;
-		MONA_API auto Construct(const FArguments& Args) -> bool;
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> Compact;
 		FMonaBrush Artwork;
 		std::shared_ptr<MImage> Image;
@@ -418,15 +455,13 @@ namespace Durin
 			MONA_EVENT(FSelect, OnSelect)
 			MONA_ARGUMENT(std::optional<FMonaComboStyle>, Style)
 		};
+		MONA_API auto Construct(FArguments Args) -> void;
 		MONA_API auto SetSelection(TAttribute<std::optional<size_t>> Index, TAttribute<std::string> FallbackText = {}) -> void;
 		// Opt in for short, fixed option sets in auto-sized toolbars.
 		MONA_API auto SetFitOptions(bool Enabled) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected.Get(); }
 
 	private:
-		friend struct FMonaBuilder;
-		MComboBox() = default;
-		MONA_API auto Construct(FArguments Args) -> bool;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		struct FOptionMeasure
 		{
@@ -465,7 +500,7 @@ namespace Durin
 
 	protected:
 		MTextEntry(TAttribute<std::string> Text, std::optional<FMonaEditableStyle> Style)
-			: TMonaStyled(std::move(Text)) { InitializeStyle(std::move(Style)); }
+			: TMonaStyled(MTextBlock::FArguments{std::move(Text)}) { InitializeStyle(std::move(Style)); }
 		MONA_API auto ApplyStyle(const FMonaEditableStyle& Style) -> void override;
 		FMonaEditableStyle EditStyle;
 		FTextChanged OnTextChanged;
@@ -494,7 +529,13 @@ namespace Durin
 	public:
 		auto IsTextInputActive() const -> bool override { return !ReadOnly.Get(); }
 		using FCommit = std::function<bool(const std::string&, EMonaTextCommit)>;
-		MONA_API MEditableText(TAttribute<std::string> Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
+		struct FArguments
+		{
+			TAttribute<std::string> Text;
+			FCommit OnCommit;
+			std::optional<FMonaEditableStyle> Style;
+		};
+		MONA_API explicit MEditableText(FArguments Args);
 		MONA_API auto SetText(TAttribute<std::string> Value) -> void override;
 		MONA_API auto SetReadOnly(TAttribute<bool> ReadOnly) -> void;
 		// External resets must discard a draft even when the committed text is unchanged.
@@ -538,11 +579,17 @@ namespace Durin
 
 	public:
 		using FEdit = std::function<void(EMonaEdit, int32)>;
-		MONA_API static auto Create(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
-			-> std::shared_ptr<MNumericDrag>;
 		using FNumericEdit = std::function<std::optional<FNumericValue>(EMonaEdit, FNumericValue)>;
-		MONA_API static auto Create(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit, std::optional<FMonaNumericStyle> Style = {})
-			-> std::shared_ptr<MNumericDrag>;
+		struct FArguments
+		{
+			TAttribute<FNumericValue> Value;
+			FMonaNumber Format;
+			FNumericEdit OnEdit;
+			std::optional<FMonaNumericStyle> Style;
+		};
+		MONA_API auto Construct(FArguments Args) -> void;
+		MONA_API static auto Integer(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit,
+			std::optional<FMonaNumericStyle> Style = {}) -> FArguments;
 		// Only detached, idle controls may switch editing targets.
 		MONA_API auto RebindNumber(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
 		auto GetNumber() const -> double { return Value.AsDouble(); }
@@ -563,7 +610,6 @@ namespace Durin
 
 	private:
 		class MNumberEditor;
-		MNumericDrag() = default;
 		auto AcceptText(const std::string& Text) -> bool;
 		auto ShowEditor() -> void;
 		auto ShowDisplay(bool RestoreFocus) -> void;
@@ -594,12 +640,15 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 
 	public:
-		explicit MScrollBox(float Padding = 0) : RevealPadding(std::isfinite(Padding) ? std::max(0.f, Padding) : 0.f) {}
+		struct FArguments { float RevealPadding = 0; };
+		explicit MScrollBox(FArguments Args)
+			: RevealPadding(std::isfinite(Args.RevealPadding) ? std::max(0.f, Args.RevealPadding) : 0.f) {}
 		MONA_API auto RevealRow(size_t Index) -> void;
 		MONA_API auto ScrollBy(float Delta) -> void;
 		auto GetOffset() const -> float { return Offset; }
 
 	protected:
+		MScrollBox() : MScrollBox(FArguments{}) {}
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		auto IsVerticalScrollOwner() const -> bool override { return true; }

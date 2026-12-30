@@ -10,18 +10,21 @@ namespace Durin
 	{
 	public:
 		using FTint = FMonaBrush FMonaStyles::*;
-		explicit MIconButton(std::function<void()> InClick) : Click(std::move(InClick)) {}
 
-		static auto Create(FMonaBrush Icon, const char* Name, std::function<void()> OnClick, FTint Tint = nullptr)
-			-> std::shared_ptr<MIconButton>
+		struct FArguments
 		{
-			auto Button = std::make_shared<MIconButton>(std::move(OnClick));
-			Button->SetName(FName(Name));
-			Button->SetToolTipText(Name);
-			Button->Initialize();
-			Button->SetIcon(std::move(Icon), Tint);
-			Button->SetCaption("");
-			return Button;
+			FMonaBrush Icon;
+			const char* Name = "";
+			std::function<void()> OnClick;
+			FTint Tint = nullptr;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			SetName(FName(Args.Name));
+			SetToolTipText(Args.Name);
+			Initialize(std::move(Args.OnClick));
+			SetIcon(std::move(Args.Icon), Args.Tint);
+			SetCaption("");
 		}
 
 		auto GetCaption() const -> const std::string& { return Label->GetText(); }
@@ -46,8 +49,10 @@ namespace Durin
 		{
 			Label->SetCollapsed((Compact || GetCaption().empty()) && Icon.Draw != EMonaBrushDraw::None);
 		}
-		auto Initialize(FMonaLabelStyle FMonaStyles::* TextRole = nullptr, TAttribute<float> Gap = 4.f) -> void
+		auto Initialize(std::function<void()> OnClick, FMonaLabelStyle FMonaStyles::* TextRole = nullptr,
+			TAttribute<float> Gap = 4.f) -> void
 		{
+			Click = std::move(OnClick);
 			LabelRole = TextRole;
 			Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
 			auto CaptionSlot = std::move(Gap).Transform([](float Width) -> MHorizontalBox::FSlotSettings {
@@ -69,9 +74,9 @@ namespace Durin
 		FMonaBrush Icon;
 		FTint TintRole = nullptr;
 		FMonaLabelStyle FMonaStyles::* LabelRole = nullptr;
-		std::shared_ptr<MHorizontalBox> Row = std::make_shared<MHorizontalBox>();
-		std::shared_ptr<MImage> Image = std::make_shared<MImage>();
-		std::shared_ptr<MLabel> Label = std::make_shared<MLabel>("");
+		std::shared_ptr<MHorizontalBox> Row = MNew<MHorizontalBox>({});
+		std::shared_ptr<MImage> Image = MNew<MImage>({});
+		std::shared_ptr<MLabel> Label = MNew<MLabel>({.Text = ""});
 		auto Activate(EMonaInputSource) -> void override { if (Click) Click(); }
 		auto ApplyStyle(const FMonaButtonStyle& Style) -> void override
 		{

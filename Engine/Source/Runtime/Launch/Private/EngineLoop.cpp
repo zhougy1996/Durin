@@ -216,7 +216,7 @@ namespace Durin
 		}
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::RHIReady);
 
-		const auto StartupWindow = std::make_shared<MWindow>();
+		const auto StartupWindow = MNew<MWindow>({});
 #if DURIN_WITH_EDITOR
 		StartupWindow->SetTitle(GetCurrentProject()
 			? std::format("Durin Editor - {}", GetCurrentProject()->Name)

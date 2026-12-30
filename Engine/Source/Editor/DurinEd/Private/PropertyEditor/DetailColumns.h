@@ -111,7 +111,7 @@ namespace Durin::PropertyEditor
 
 		static constexpr float ResetWidth = 26.f;
 		std::shared_ptr<FDetailColumnSizeData> Size;
-		std::shared_ptr<MGridPanel> Grid = std::make_shared<MGridPanel>();
+		std::shared_ptr<MGridPanel> Grid = MNew<MGridPanel>({});
 		std::vector<std::shared_ptr<MWidget>> Values;
 		std::shared_ptr<MGridPanel> Line;
 		std::shared_ptr<MWidget> Title;

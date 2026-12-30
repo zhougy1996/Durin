@@ -173,13 +173,16 @@ namespace Durin::Dock
 			if (NewPanel && (Bounds.Width < NewPanel->MinWidth || Bounds.Height < NewPanel->MinHeight)) return {};
 			const FVector2f Point(float(Display->OriginX + Bounds.X * Display->Scale), float(Display->OriginY + Bounds.Y * Display->Scale));
 			const FVector2f Size(float(Bounds.Width), float(Bounds.Height));
-			Window = std::make_shared<MWindow>();
+			Window = MNew<MWindow>({});
 			Window->ReshapeWindow(Point, Size);
 			if (!Mona::FSlateApplication::Get().AddWindowAsNativeChild(Window, Parent, false)) return {};
 			Window->ReshapeWindow(Point, Size * float(Display->Scale));
 		}
 
-		auto Area = MDockingArea::Create(shared_from_this(), Args, Window, std::move(Bounds));
+		// Mounting is manager-only, so the area's construction arguments stay private.
+		auto Area = std::make_shared<MDockingArea>(MDockingArea::FMountKey{});
+		Area->Construct({.Manager = weak_from_this(), .Mount = Args,
+			.Window = Window, .Placement = std::move(Bounds)});
 		if (Window)
 		{
 			auto Content = Args.DecorateWindow ? Args.DecorateWindow(Area) : Area;

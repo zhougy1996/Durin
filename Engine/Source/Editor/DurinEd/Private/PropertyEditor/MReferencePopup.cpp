@@ -18,8 +18,8 @@ namespace Durin::PropertyEditor
 		return EditorIcon(EEditorIcon::File, 0xffb8b8b8);
 	}
 
-	MReferencePreview::MReferencePreview(float InSize, const DClass* Required)
-		: Size(InSize), Type(Required ? Required->GetQualifiedName().ToString() : ""), Icon(TypeIcon(Type)) {}
+	MReferencePreview::MReferencePreview(FArguments Args)
+		: Size(Args.Size), Type(Args.Required ? Args.Required->GetQualifiedName().ToString() : ""), Icon(TypeIcon(Type)) {}
 
 	auto MReferencePreview::Bind(std::string_view Text) -> void
 	{
@@ -104,20 +104,18 @@ namespace Durin::PropertyEditor
 			.OnTextChanged([Changed](std::string_view) { Changed(); }));
 		Input = Search->GetInput();
 		Input->SetKeepDraftOnFocusLoss(true);
-		Results = std::make_shared<MSizeBox>();
-		Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-		auto Body = std::make_shared<MVerticalBox>();
+		Results = MNew<MSizeBox>({});
+		Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		auto Body = MNew<MVerticalBox>({});
 		Body->AddChild(Search, {}, {.Padding = {6, 6, 6, 5}});
 		Body->AddChild(Results, FMonaBoxSize::Fill(), {.Padding = {3, 0, 3, 0}});
-		auto Divider = std::make_shared<MSizeBox>();
-		Divider->SetConstraints({}, {.Override = 1.f});
-		Divider->SetContent(std::make_shared<MSeparator>());
+		auto Divider = MNew<MSizeBox>({.Height = {.Override = 1}, .Content = MNew<MSeparator>({})});
 		Body->AddChild(Divider);
 		Body->AddChild(Status, {}, {.Padding = {7, 2, 7, 2}});
-		auto Frame = std::make_shared<MBorder>();
+		auto Frame = MNew<MBorder>({});
 		Frame->SetContent(Body);
 		SetContent(Frame);
-		SetConstraints({.Override = 384.f}, {.Limits = {.Min = 130.f, .Max = 414.f}});
+		SetConstraints({.Override = 384}, {.Limits = {.Min = 130, .Max = 414}});
 		Refresh();
 		return Input;
 	}
@@ -132,7 +130,7 @@ namespace Durin::PropertyEditor
 		const bool Actors = Picker->IsActorPicker();
 		const auto Current = FReferencePicker::ObjectPath(Owner->Current);
 		bClearRow = Clear;
-		List = std::make_shared<MScrollBox>();
+		List = MNew<MScrollBox>({});
 		Rows.clear();
 		Active = bClearRow && !Choices.empty() ? 1 : 0;
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<MReferencePopup>(shared_from_this()));
@@ -144,28 +142,28 @@ namespace Durin::PropertyEditor
 			List->AddChild(Row);
 			Rows.push_back({Row, std::move(Path)});
 		};
-		if (bClearRow) Add(std::make_shared<MLabel>(Owner->Reset ? Owner->ResetLabel : "None", &FMonaStyles::Caption));
+		if (bClearRow) Add(MNew<MLabel>({.Text = Owner->Reset ? Owner->ResetLabel : "None", .Role = &FMonaStyles::Caption}));
 		for (const auto& Choice : Choices)
 		{
-			auto Line = std::make_shared<MHorizontalBox>();
-			auto Preview = std::make_shared<MReferencePreview>(40.f, Owner->Required);
+			auto Line = MNew<MHorizontalBox>({});
+			auto Preview = MNew<MReferencePreview>({.Size = 40, .Required = Owner->Required});
 			if (!Actors) Preview->Bind(Choice.Path);
 			Line->AddChild(Preview, {}, {.Padding = {.Right = 8}, .Vertical = EMonaAlign::Center});
-			auto Text = std::make_shared<MVerticalBox>();
-			Text->AddChild(std::make_shared<MEllipsisLabel>(Choice.Name, &FMonaStyles::Label, EMonaAlign::Start, 1.f));
+			auto Text = MNew<MVerticalBox>({});
+			Text->AddChild(MNew<MEllipsisLabel>({.Text = Choice.Name, .Role = &FMonaStyles::Label, .Align = EMonaAlign::Start, .Padding = 1}));
 			const auto Path = Actors ? Choice.Path : Choice.Path.substr(0, Choice.Path.rfind('.'));
-			auto Location = std::make_shared<MEllipsisLabel>(Path, &FMonaStyles::Caption, EMonaAlign::Start, 1.f);
+			auto Location = MNew<MEllipsisLabel>({.Text = Path, .Role = &FMonaStyles::Caption, .Align = EMonaAlign::Start, .Padding = 1});
 			Location->SetMiddleEllipsis(true, '/');
 			Text->AddChild(Location);
 			Line->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 			if (Choice.Path == Current)
 			{
 				Active = Rows.size();
-				Line->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Checked)), {}, {.Vertical = EMonaAlign::Center});
+				Line->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Checked)}), {}, {.Vertical = EMonaAlign::Center});
 			}
 			Add(Line, Location);
 		}
-		if (Choices.empty()) List->AddChild(std::make_shared<MLabel>("No matches", &FMonaStyles::Caption));
+		if (Choices.empty()) List->AddChild(MNew<MLabel>({.Text = "No matches", .Role = &FMonaStyles::Caption}));
 		Results->SetContent(List);
 		Highlight(Active);
 		Status->SetStyleRole(&FMonaStyles::Caption);

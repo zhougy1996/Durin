@@ -79,7 +79,7 @@ namespace Durin
 		MONACORE_API auto ScrollAtEdge(FVector2f Position, float DeltaSeconds) -> bool;
 
 	protected:
-		MONACORE_API explicit MTableViewBase(float InLineHeight);
+		static constexpr float DefaultItemHeight = 20;
 		enum class ERowEdge { Start, End };
 		MONACORE_API auto InsertRow(ERowEdge Edge, std::shared_ptr<MWidget> Row) -> bool;
 		MONACORE_API auto RemoveRow(const std::shared_ptr<MWidget>& Row) -> bool;
@@ -103,7 +103,7 @@ namespace Durin
 		friend class MListView;
 		// Empty for uniform tables. Otherwise includes a trailing total-height sentinel.
 		std::vector<float> LineOffsets;
-		const float LineHeight;
+		float LineHeight = DefaultItemHeight;
 		float Offset = 0, PublishedOffset = 0;
 		uint64 Generation = 0;
 		bool bRefresh = false;
@@ -120,15 +120,17 @@ namespace Durin
 		using FGenerator = std::variant<FGenerate, FGenerateItem>;
 		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
 		using FRowReleased = std::function<void(const std::shared_ptr<MWidget>&)>;
-		using FRequired = float;
 		struct FArguments
 		{
+			float ItemHeight = DefaultItemHeight;
 			FSource ListItemsSource;
 			FGenerator OnGenerateRow;
 			FRowReleased OnRowReleased;
 			EMonaSelectionMode SelectionMode = EMonaSelectionMode::None;
 			FSelectionChanged OnSelectionChanged;
 		};
+		MONACORE_API MListView();
+		MONACORE_API auto Construct(FArguments Args) -> void;
 		// Stable IDs survive reorder. Owners that regenerate IDs remap Item before restoration.
 		struct FScrollAnchor
 		{
@@ -138,8 +140,6 @@ namespace Durin
 		};
 		MONACORE_API auto CaptureScrollAnchor() const -> FScrollAnchor;
 		MONACORE_API auto RestoreScrollAnchor(FScrollAnchor Anchor) -> void;
-		MONACORE_API MListView(float InRowHeight, FGenerate InGenerate);
-		MONACORE_API MListView(float InRowHeight, FSource Items, FGenerateItem InGenerate);
 		// Count refresh resets index bindings. Snapshot refresh retains rows by identity.
 		MONACORE_API auto RefreshItems(int32 Count) -> bool;
 		MONACORE_API virtual auto RefreshItems(FSource Items) -> bool;
@@ -197,9 +197,6 @@ namespace Durin
 		MONACORE_API auto GetItemId(const MWidget& Row) const -> std::optional<FMonaListItemId>;
 
 	protected:
-		friend struct FMonaBuilder;
-		MONACORE_API explicit MListView(float Height);
-		MONACORE_API auto Construct(FArguments Args) -> bool;
 		virtual auto IsTileView() const -> bool { return false; }
 		int32 ItemsPerLine = 1;
 		FMonaSlot ItemSlot{};

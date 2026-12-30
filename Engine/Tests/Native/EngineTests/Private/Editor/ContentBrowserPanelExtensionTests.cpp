@@ -724,7 +724,7 @@ namespace Durin::ContentBrowser::Private
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), 1u);
 		const auto Tile = FBrowserTileLayout::Fit(88, 0, FMonaStyleSet::Resolve(nullptr));
-		auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, Tile);
+		auto Card = MNew<MBrowserCard>({.Layout = Tile});
 		Card->Bind(&Items[0]);
 		ASSERT_TRUE(Card->GetToolTip());
 		EXPECT_EQ(Card->GetToolTip()->Text, Items[0].GetItemName());

@@ -103,11 +103,11 @@ namespace Durin::LevelEditor
 		auto Tip = std::make_shared<FMonaToolTip>();
 		Tip->Text = Text;
 		Tip->MakeContent = [Text = std::move(Text)] {
-			auto Body = std::make_shared<MVerticalBox>();
+			auto Body = MNew<MVerticalBox>({});
 			const auto Split = Text.find('\n');
-			Body->AddChild(std::make_shared<MWrappedLabel>(Text.substr(0, Split), &FMonaStyles::Heading));
+			Body->AddChild(MNew<MWrappedLabel>({.Text = Text.substr(0, Split), .Role = &FMonaStyles::Heading}));
 			if (Split != std::string::npos)
-				Body->AddChild(std::make_shared<MWrappedLabel>(Text.substr(Split + 1)), {}, {.Padding = {0, 4, 0, 0}});
+				Body->AddChild(MNew<MWrappedLabel>({.Text = Text.substr(Split + 1)}), {}, {.Padding = {0, 4, 0, 0}});
 			return Body;
 		};
 		return Tip;

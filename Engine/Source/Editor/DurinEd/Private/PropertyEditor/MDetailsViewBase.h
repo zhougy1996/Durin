@@ -16,6 +16,7 @@ namespace Durin
 	{
 	public:
 		using FArguments = FDetailsViewArgs;
+		auto Construct(FArguments InArgs) -> void;
 		auto SetObject(DObject* Object, bool bForceRefresh) -> void override;
 		auto SetObjects(std::span<DObject* const> Objects, bool bForceRefresh) -> void override;
 		auto ForceRefresh() -> void override;
@@ -31,8 +32,6 @@ namespace Durin
 		std::vector<std::shared_ptr<IDetailLayoutBuilder>> DetailLayouts;
 
 	private:
-		friend struct FMonaBuilder;
-		auto Construct(FArguments InArgs) -> bool;
 		auto CanTick() const -> bool override { return true; }
 		auto Tick(const FMonaGeometry&, double, float) -> void override;
 		auto WeakView() -> std::weak_ptr<MDetailsViewBase> { return std::static_pointer_cast<MDetailsViewBase>(shared_from_this()); }

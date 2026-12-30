@@ -53,7 +53,7 @@ namespace Durin
 	TEST_F(FEditorShellDesktopTests, CompactCommandPopupRoutesArrowsScrollAcceptAndEscape)
 	{
 		auto& App = Mona::FSlateApplication::Get();
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetTitle("Durin command menu test");
 		Window->ReshapeWindow({100, 100}, {360, 190});
 		std::vector<size_t> Calls;
@@ -62,8 +62,8 @@ namespace Durin
 			Entries.push_back({std::format("Action {}", I), {
 				.Execute = [&, I] { Calls.push_back(I); }, .CanExecute = [I] { return I != 1; },
 				.IsChecked = [I] { return I == 2; }}, {}, "F5"});
-		auto Menu = SMenuAnchor::CreateMenu("Commands", std::move(Entries));
-		auto Box = std::make_shared<MVerticalBox>();
+		auto Menu = MNew<SMenuAnchor>({.Caption = "Commands", .Entries = std::move(Entries)});
+		auto Box = MNew<MVerticalBox>({});
 		Box->AddChild(Menu);
 		ASSERT_TRUE(Window->SetContent(Box));
 		Mona::FMonaSurfaceSubmission Last{};
@@ -136,7 +136,7 @@ namespace Durin
 		};
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<FPopupRenderer>());
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetTitle("Durin point menu test");
 		Window->ReshapeWindow({100, 100}, {360, 190});
 		auto Owner = MNew<MButton>({.Caption = "Invoker"});
@@ -212,12 +212,12 @@ namespace Durin
 		});
 		if (Other == Displays.end()) GTEST_SKIP() << "Two displays at different scales required";
 		const auto Brush = EditorIcon(EEditorIcon::Search);
-		auto Icon = std::make_shared<MImage>(Brush);
-		auto Label = std::make_shared<MLabel>("Search 搜索");
-		auto Content = std::make_shared<MHorizontalBox>();
+		auto Icon = MNew<MImage>({.Brush = Brush});
+		auto Label = MNew<MLabel>({.Text = "Search 搜索"});
+		auto Content = MNew<MHorizontalBox>({});
 		Content->AddChild(Icon, {}, {.Vertical = EMonaAlign::Center});
 		Content->AddChild(Label);
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->SetTitle("Durin icon scale test");
 		Window->ReshapeWindow({100, 100}, {320, 160});
 		ASSERT_TRUE(Window->SetContent(Content));
@@ -277,7 +277,7 @@ namespace Durin
 		using namespace Dock;
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
-		auto Parent = std::make_shared<MWindow>();
+		auto Parent = MNew<MWindow>({});
 		Parent->ReshapeWindow({40, 80}, {720, 480});
 		ASSERT_TRUE(App.AddNativeWindow(Parent));
 		const auto Env = GetEnvironment(*Parent);
@@ -293,7 +293,7 @@ namespace Durin
 		FProfile Local{"Local", 1, {{"A"}, {"B"}}, Stack(A)};
 		auto Child = std::make_shared<FTabManager>(Local, Env);
 		ASSERT_TRUE(Session->BindChild(Owner, Child));
-		auto Factory = [](const FKey&) { return std::make_shared<MSizeBox>(); };
+		auto Factory = [](const FKey&) { return MNew<MSizeBox>({}); };
 		auto MainToken = Root->RegisterSpawner(Host.Panels[0], Factory);
 		auto OwnerToken = Root->RegisterSpawner(Host.Panels[1], [&](const FKey&) { return Child->GetPrimaryArea(); });
 		auto First = Child->RegisterSpawner(Local.Panels[0], Factory);
@@ -325,7 +325,7 @@ namespace Durin
 		using namespace Dock;
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
-		auto Parent = std::make_shared<MWindow>();
+		auto Parent = MNew<MWindow>({});
 		Parent->ReshapeWindow({40, 80}, {720, 480});
 		ASSERT_TRUE(App.AddNativeWindow(Parent));
 		const auto Env = GetEnvironment(*Parent);
@@ -340,15 +340,15 @@ namespace Durin
 		auto Session = FGlobalTabManager::Create(Root, Parent);
 		auto Child = std::make_shared<FTabManager>(Local, Env);
 		ASSERT_TRUE(Session->BindChild(Main, Child));
-		auto Body = std::make_shared<MSizeBox>();
+		auto Body = MNew<MSizeBox>({});
 		auto Owner = Root->RegisterSpawner(Host.Panels[0], [&](const FKey&) { return Child->GetPrimaryArea(); });
 		auto Provider = Root->RegisterSpawner(Host.Panels[1], [&](const FKey&) { return Body; });
-		auto Panel = Child->RegisterSpawner(Local.Panels.front(), [](const FKey&) { return std::make_shared<MSizeBox>(); });
+		auto Panel = Child->RegisterSpawner(Local.Panels.front(), [](const FKey&) { return MNew<MSizeBox>({}); });
 		bool Allow = true;
 		std::shared_ptr<MLabel> MainCaption, PanelCaption, ToolCaption;
 		auto Caption = [&](const FKey& Key) {
 			auto& Label = Key == Tool ? ToolCaption : Key == Main ? MainCaption : PanelCaption;
-			return Label = std::make_shared<MLabel>(Key.Panel);
+			return Label = MNew<MLabel>({.Text = Key.Panel});
 		};
 		ASSERT_TRUE(Child->Mount({.MakeTabContent = Caption,
 			.BeginEdit = [&](bool) -> FTabManager::FGuard { return [&] { return Allow; }; }}));
@@ -423,7 +423,7 @@ namespace Durin
 		auto Renderer = std::make_unique<FRenderer>();
 		auto* Output = Renderer.get();
 		App.InitializeRenderer(std::move(Renderer));
-		auto Parent = std::make_shared<MWindow>();
+		auto Parent = MNew<MWindow>({});
 		Parent->ReshapeWindow({50, 100}, {460, 360});
 		ASSERT_TRUE(App.AddNativeWindow(Parent));
 		const auto Env = GetEnvironment(*Parent);
@@ -435,11 +435,11 @@ namespace Durin
 		const FKey A{"Local", "Alpha"}, B{"Local", "Beta"};
 		FProfile Profile{"Local", 1, {{"Alpha"}, {.Id = "Beta", .FloatingSize = {260, 180}}}, Stack(A)};
 		auto Tabs = std::make_shared<FTabManager>(Profile, Env);
-		auto Body = std::make_shared<MSizeBox>();
+		auto Body = MNew<MSizeBox>({});
 		std::shared_ptr<MLabel> First, Second;
 		ASSERT_TRUE(Tabs->Mount({
-			.Resolve = [&](const FKey& Key) { return Key == B ? Body : std::make_shared<MSizeBox>(); },
-			.MakeTabContent = [&](const FKey& Key) { return (Key == A ? First : Second) = std::make_shared<MLabel>(Key.Panel); },
+			.Resolve = [&](const FKey& Key) { return Key == B ? Body : MNew<MSizeBox>({}); },
+			.MakeTabContent = [&](const FKey& Key) { return (Key == A ? First : Second) = MNew<MLabel>({.Text = Key.Panel}); },
 			.ParentWindow = Parent}));
 		ASSERT_TRUE(Parent->SetContent(Tabs->GetPrimaryArea()));
 		ASSERT_TRUE(Tabs->OpenTab(B));
@@ -523,7 +523,7 @@ namespace Durin
 		using namespace Dock;
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
-		auto Parent = std::make_shared<MWindow>();
+		auto Parent = MNew<MWindow>({});
 		Parent->ReshapeWindow({40, 80}, {480, 380});
 		ASSERT_TRUE(App.AddNativeWindow(Parent));
 		const auto Env = GetEnvironment(*Parent);
@@ -531,11 +531,11 @@ namespace Durin
 		const FKey A{"Local", "Alpha"}, B{"Local", "Beta"}, C{"Local", "Gamma"};
 		FProfile Profile{"Local", 1, {{"Alpha"}, {.Id = "Beta", .FloatingSize = {320, 260}}, {"Gamma"}}, Stack(A)};
 		auto Tabs = std::make_shared<FTabManager>(Profile, Env);
-		auto Beta = std::make_shared<MSizeBox>();
-		auto Gamma = std::make_shared<MSizeBox>();
+		auto Beta = MNew<MSizeBox>({});
+		auto Gamma = MNew<MSizeBox>({});
 		bool Allow = true;
 		ASSERT_TRUE(Tabs->Mount({
-			.Resolve = [&](const FKey& Key) { return Key == B ? Beta : Key == C ? Gamma : std::make_shared<MSizeBox>(); },
+			.Resolve = [&](const FKey& Key) { return Key == B ? Beta : Key == C ? Gamma : MNew<MSizeBox>({}); },
 			.ParentWindow = Parent,
 			.BeginEdit = [&](bool) -> FTabManager::FGuard { return [&] { return Allow; }; }}));
 		ASSERT_TRUE(Parent->SetContent(Tabs->GetPrimaryArea()));
@@ -604,14 +604,14 @@ namespace Durin
 		struct FView final : ContentBrowser::IRetainedBrowser
 		{
 			bool Pending = false;
-			std::shared_ptr<MEditableText> Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+			std::shared_ptr<MEditableText> Search = MNew<MEditableText>({.Text = "", .OnCommit = MEditableText::FCommit{}});
 			auto Content() const -> std::shared_ptr<MWidget> override { return Search; }
 			auto CanYield() const -> bool override { return !Pending; }
 			auto FocusSearch() -> void override { Search->RequestFocus(); }
 		};
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
-		auto Window = std::make_shared<MWindow>();
+		auto Window = MNew<MWindow>({});
 		Window->ReshapeWindow({40, 80}, {720, 480});
 		ASSERT_TRUE(App.AddNativeWindow(Window));
 		const auto Env = GetEnvironment(*Window);
@@ -620,8 +620,8 @@ namespace Durin
 		auto Child = std::make_shared<FTabManager>(MakeLevelDockProfile(), Env);
 		auto Session = FGlobalTabManager::Create(Host, Window);
 		ASSERT_TRUE(Session->BindChild(LevelKey, Child));
-		auto Overlay = std::make_shared<MOverlay>();
-		auto Drawers = MDrawerArea::Create(Overlay, std::make_shared<MSizeBox>());
+		auto Overlay = MNew<MOverlay>({});
+		auto Drawers = MDrawerArea::Create(Overlay, MNew<MSizeBox>({}));
 		auto View = std::make_shared<FView>();
 		auto Browser = FBrowserDock::Create(Session, Drawers, View);
 		ASSERT_TRUE(Browser);
@@ -632,7 +632,7 @@ namespace Durin
 			}));
 		for (const auto& Panel : Child->GetProfile().Panels)
 			if (Panel.Role != ETabRole::Nomad)
-				Tokens.push_back(Child->RegisterSpawner(Panel, [](const FKey&) { return std::make_shared<MSizeBox>(); }));
+				Tokens.push_back(Child->RegisterSpawner(Panel, [](const FKey&) { return MNew<MSizeBox>({}); }));
 		ASSERT_TRUE(LoadDockWorkspace(Directory, *Session, Env));
 		bool Allow = true;
 		FTabManager::FMountArgs Args{
@@ -729,7 +729,7 @@ namespace Durin
 		const FKey Details{LevelEditor::LevelRootKey, "Details"};
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
-		auto Parent = std::make_shared<MWindow>();
+		auto Parent = MNew<MWindow>({});
 		Parent->ReshapeWindow({40, 80}, {720, 480});
 		ASSERT_TRUE(App.AddNativeWindow(Parent));
 		const auto Desktop = Dock::GetEnvironment(*Parent);
@@ -737,8 +737,8 @@ namespace Durin
 		auto Host = std::make_shared<FTabManager>(MakeHostDockProfile(), Desktop);
 		auto Session = FGlobalTabManager::Create(Host, Parent);
 		auto Tabs = std::make_shared<FTabManager>(MakeLevelDockProfile(), Desktop);
-		auto Scene = std::make_shared<MSizeBox>();
-		auto Form = std::make_shared<MSizeBox>();
+		auto Scene = MNew<MSizeBox>({});
+		auto Form = MNew<MSizeBox>({});
 		bool AllowDetach = true;
 		ASSERT_TRUE(Session->BindChild(LevelKey, Tabs));
 		std::vector<std::shared_ptr<FDockSpawners::FRegistration>> Tokens;
@@ -747,7 +747,7 @@ namespace Durin
 		for (const auto& Panel : Tabs->GetProfile().Panels)
 			if (Panel.Role != ETabRole::Nomad)
 				Tokens.push_back(Tabs->RegisterSpawner(Panel, [&](const FKey& Key) {
-					return Key == Viewport ? Scene : Key == Details ? Form : std::make_shared<MSizeBox>();
+					return Key == Viewport ? Scene : Key == Details ? Form : MNew<MSizeBox>({});
 				}));
 		ASSERT_TRUE(LoadDockWorkspace(Directory, *Session, Desktop));
 		FTabManager::FMountArgs Args{

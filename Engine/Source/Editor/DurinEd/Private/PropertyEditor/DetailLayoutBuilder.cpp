@@ -98,7 +98,7 @@ namespace Durin
 		// Formatting may walk several objects. Only sample the edit epoch on idle frames.
 		struct MObjectLabel final : MLabel
 		{
-			MObjectLabel() : MLabel("") {}
+			MObjectLabel() : MLabel(MLabel::FArguments{}) {}
 			TMonaAttribute<uint64, EMonaInvalidateWidgetReason::None> Epoch{UINT64_MAX};
 		};
 		auto Label = std::make_shared<MObjectLabel>();
@@ -124,7 +124,7 @@ namespace Durin
 
 	auto FDetailWidgetContext::Button(std::string Label, std::function<void()> Execute) const -> std::shared_ptr<MWidget>
 	{
-		if (bReadOnly) return std::make_shared<MLabel>(Label + " (read only)");
+		if (bReadOnly) return MNew<MLabel>({.Text = Label + " (read only)"});
 		auto Button = MNew<MButton>({.Caption = Label, .OnClick = [Prepare = PrepareWrite, Execute = std::move(Execute)] {
 			if (Prepare && Prepare()) Execute();
 		}});
@@ -169,8 +169,8 @@ namespace Durin
 		auto Content = Build(Scoped);
 		if (Content && !Label.empty())
 		{
-			auto Line = std::make_shared<MHorizontalBox>();
-			Line->AddChild(std::make_shared<MLabel>(Label));
+			auto Line = MNew<MHorizontalBox>({});
+			Line->AddChild(MNew<MLabel>({.Text = Label}));
 			Line->AddChild(Content, FMonaBoxSize::Fill());
 			Content = Line;
 		}
