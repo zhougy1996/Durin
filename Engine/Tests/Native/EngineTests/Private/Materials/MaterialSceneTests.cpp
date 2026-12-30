@@ -211,6 +211,7 @@ TEST_F(FMaterialSceneTests, QualitySwitchPreparesMissingMapsAndFailedDrawsDoNotR
 	constexpr auto High = EMaterialQualityLevel::High;
 	constexpr auto Low = EMaterialQualityLevel::Low;
 	auto* Base = NewObject<DMaterial>();
+	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Testing::FMaterialTestGraph Graph;
 	auto* Switch = Graph.Add<DMaterialExpressionQualitySwitch>();
 	Switch->High = {Graph.Parameter("Fine")};
@@ -228,6 +229,8 @@ TEST_F(FMaterialSceneTests, QualitySwitchPreparesMissingMapsAndFailedDrawsDoNotR
 	ASSERT_TRUE(SetMaterialQualityLevel(High));
 	auto* Proxy = Leaf->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
+	EXPECT_FALSE(Leaf->GetMaterialResource(Level, High));
+	EXPECT_FALSE(Base->HasPendingCompilation());
 	Leaf->CacheResourceShadersForRendering(Level, High, EMaterialShaderPrecompileMode::Background);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Leaf);
 	EXPECT_TRUE(Base->HasPendingCompilation());

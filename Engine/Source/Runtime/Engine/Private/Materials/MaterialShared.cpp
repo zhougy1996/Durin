@@ -36,6 +36,7 @@ namespace Durin
 	FMaterial::~FMaterial()
 	{
 		check(PrecachedPSORequestIDs.empty());
+		check(BoundProxies.empty());
 	}
 
 	auto FMaterial::InvalidateShaders() -> void
@@ -50,7 +51,7 @@ namespace Durin
 
 	auto FMaterial::ClearShaderMap() -> void
 	{
-		SetGameThreadShaderMap(GetMaterialInterface(), {});
+		SetGameThreadShaderMap({});
 	}
 
 	auto FMaterial::RejectShaderMap(std::string Error) -> void
@@ -59,20 +60,20 @@ namespace Durin
 		Diagnostics = {{.Message = std::move(Error)}};
 	}
 
-	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map) -> void
+	auto FMaterial::SetGameThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map) -> void
 	{
 		if (ShaderMap == Map) return;
 		FMaterialPSORequestManager::Get().ReleaseMaterial(*this);
 		ShaderMap = std::move(Map);
-		if (!Owner) return;
+		if (!GetMaterialInterface()) return;
 		if (!IsRenderingThreadRunning())
 		{
 			RenderingThreadShaderMap = ShaderMap;
 			return;
 		}
 		EnqueueRenderCommand("SetMaterialShaderMap",
-			[Resource = shared_from_this(), Key = FObjectKey(Owner), Installed = ShaderMap](FRHICommandListImmediate&) mutable {
-				FMaterialRenderProxy::ShaderMapChanged_RenderThread(Key, Resource);
+			[Resource = shared_from_this(), Installed = ShaderMap](FRHICommandListImmediate&) mutable {
+				FMaterialRenderProxy::InvalidateResource_RenderThread(*Resource);
 				Resource->RenderingThreadShaderMap = std::move(Installed);
 			});
 	}
@@ -176,7 +177,7 @@ namespace Durin
 		Diagnostics.clear();
 		auto Registered = FMaterialShaderMapRegistry::RegisterCooked(std::move(Decoded->Map));
 		if (!Registered) return Fail("Cannot register cooked material shader map.");
-		SetGameThreadShaderMap(&Owner, std::move(Registered));
+		SetGameThreadShaderMap(std::move(Registered));
 		return true;
 	}
 
@@ -271,7 +272,7 @@ namespace Durin
 					return Fail(std::move(Current.error()));
 			}
 		}
-		SetGameThreadShaderMap(Owner, std::move(Map));
+		SetGameThreadShaderMap(std::move(Map));
 		if (Owner) MaterialReload::Track(shared_from_this());
 		return true;
 	}

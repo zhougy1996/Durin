@@ -20,8 +20,6 @@ namespace Durin
 	{
 		// Render thread only. One request covers every installed feature level.
 		std::unordered_set<FMaterialRenderProxy*> DeferredUniformExpressions;
-		// Includes proxies waiting for their first successful compilation.
-		std::unordered_set<FMaterialRenderProxy*> PublishedProxies;
 		bool ReleasingAllProxies = false;
 
 		auto FindOverride(const FMaterialProxyParameters* Node, const FUniformExpressionSet& Program,
@@ -142,9 +140,9 @@ namespace Durin
 #endif
 		}
 	}
-	void FMaterialRenderProxy::Update(FMaterialCompilationConfiguration Active, std::vector<FUpdate> Updates)
+	void FMaterialRenderProxy::Update(std::vector<FUpdate> Updates)
 	{
-		QueueMaterialUpdate([Active, Updates = std::move(Updates)](FRHICommandListImmediate&) mutable {
+		QueueMaterialUpdate([Updates = std::move(Updates)](FRHICommandListImmediate&) mutable {
 			std::vector<FMaterialRenderProxy*> Proxies;
 			Proxies.reserve(Updates.size());
 			for (const auto& Item : Updates) Proxies.push_back(Item.Proxy);
@@ -153,44 +151,45 @@ namespace Durin
 			{
 				auto& Proxy = *Item.Proxy;
 				if (Proxy.bOwnerReleased) continue;
-				PublishedProxies.insert(&Proxy);
-				Proxy.ShaderOwner = Item.Owner;
-				Proxy.Configuration = Active;
 				*Proxy.Parameters = std::move(Item.Parameters);
 				Proxy.Policy = Item.Policy;
 				for (size_t I = 0; I < Proxy.Levels.size(); ++I)
-				{
-					auto& Level = Proxy.Levels[I];
-					Level.Cache.ReleaseRHI();
-					Level.Material = std::move(Item.Bindings[I]);
-					Level.bEvaluationFailed = false;
-				}
+					Proxy.Bind(I, std::move(Item.Bindings[I]));
 				if (Proxy.bUniformsRequested) DeferredUniformExpressions.insert(&Proxy);
 			}
 		});
 	}
 
-	void FMaterialRenderProxy::ShaderMapChanged_RenderThread(FObjectKey Owner, const std::shared_ptr<FMaterial>& Resource)
+	void FMaterialRenderProxy::Bind(size_t Index, std::shared_ptr<FMaterial> Resource)
+	{
+		auto& Level = Levels[Index];
+		if (Level.Material != Resource)
+		{
+			if (Level.Material) Level.Material->BoundProxies.erase(this);
+			Level.Material = std::move(Resource);
+			if (Level.Material)
+			{
+				check(size_t(Level.Material->Configuration.FeatureLevel) == Index);
+				Level.Material->BoundProxies.insert(this);
+			}
+		}
+		Level.ResetUniforms();
+	}
+
+	void FMaterialRenderProxy::InvalidateResource_RenderThread(const FMaterial& Resource)
 	{
 		CheckRenderingThread();
-		const auto& Key = Resource->Configuration;
-		if (Owner.IsNull() || !IsSupportedMaterialFeatureLevel(Key.FeatureLevel)) return;
-		std::vector<FMaterialRenderProxy*> Changed;
-		for (auto* Proxy : PublishedProxies)
-			if (Proxy->ShaderOwner == Owner && Key.MatchesBackendAndQuality(Proxy->Configuration))
-				Changed.push_back(Proxy);
-		NotifyScenes(Changed, true, Key.FeatureLevel);
-		for (auto* Proxy : Changed)
+		const auto FeatureLevel = Resource.Configuration.FeatureLevel;
+		NotifyScenes(Resource.BoundProxies, true, FeatureLevel);
+		for (auto* Proxy : Resource.BoundProxies)
 		{
-			auto& Level = Proxy->Levels[size_t(Key.FeatureLevel)];
-			Level.Cache.ReleaseRHI();
-			Level.Material = Resource;
-			Level.bEvaluationFailed = false;
+			Proxy->Levels[size_t(FeatureLevel)].ResetUniforms();
 			if (Proxy->bUniformsRequested) DeferredUniformExpressions.insert(Proxy);
 		}
 	}
 
-	void FMaterialRenderProxy::NotifyScenes(std::span<FMaterialRenderProxy* const> Proxies, bool RetireDraws,
+	template<class TProxies>
+	void FMaterialRenderProxy::NotifyScenes(const TProxies& Proxies, bool RetireDraws,
 		std::optional<ERHIFeatureLevel> Level)
 	{
 		// Withdraw all commands borrowing the old uniforms before releasing any binding.
@@ -325,16 +324,11 @@ namespace Durin
 
 	void FMaterialRenderProxy::ReleaseOwner()
 	{
-		PublishedProxies.erase(this);
 		bOwnerReleased = true;
 		*Parameters = {};
 		if (IsInitialized()) ReleaseResource();
 		requiref(SceneReferences.empty(), "Remove primitive references before retiring their material proxy.");
 		CancelUniformExpressions();
-		for (auto& State : Levels)
-		{
-			State.Cache.InvalidateUniformExpressionCache();
-			State.Material.reset();
-		}
+		for (size_t I = 0; I < Levels.size(); ++I) Bind(I, {});
 	}
 }

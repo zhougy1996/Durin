@@ -83,9 +83,17 @@ namespace Durin
 		for (const auto& Resource : MaterialResources)
 			if (Resource->Configuration == Key) return Resource;
 		if (!Create) return {};
-		auto Resource = std::shared_ptr<FMaterialResource>(new FMaterialResource(Key, FObjectKey(this)), FMaterial::DeferredDelete);
+		auto Resource = AcquireResource(Key);
 		MaterialResources.push_back(Resource);
 		return Resource;
+	}
+
+	auto DMaterialInterface::AcquireResource(const FMaterialCompilationConfiguration& Key) const
+		-> std::shared_ptr<FMaterialResource>
+	{
+		auto& Slot = UnpreparedBindings[size_t(Key.FeatureLevel)];
+		if (auto Existing = Slot.lock(); Existing && Existing->Configuration == Key) return Existing;
+		return std::shared_ptr<FMaterialResource>(new FMaterialResource(Key, FObjectKey(this)), FMaterial::DeferredDelete);
 	}
 
 	auto DMaterialInterface::GetRenderingConfiguration() -> FMaterialCompilationConfiguration
@@ -215,20 +223,25 @@ namespace Durin
 			const auto& Properties = Material->GetStaticProperties();
 			auto& Update = Updates.emplace_back();
 			Update.Proxy = Proxy;
-			Update.Owner = FObjectKey(Owner);
 			Update.Parameters = std::move(Parameters);
 			Update.Policy = {Properties.DepthWritePolicy, Properties.bIsSky};
 			Proxy->bPublished_GameThread = true;
 			if (!Owner) continue;
-			for (const auto& Resource : Owner->MaterialResources)
+			for (const auto Level : SupportedMaterialFeatureLevels)
 			{
-				const auto& Key = Resource->Configuration;
-				if (Key.MatchesBackendAndQuality(*Active) && IsSupportedMaterialFeatureLevel(Key.FeatureLevel)
-					&& MatchesShaderProperties(Properties, *Resource))
-					Update.Bindings[size_t(Key.FeatureLevel)] = Resource;
+				if (Level > Active->FeatureLevel) continue;
+				const FMaterialCompilationConfiguration Key{Level, Active->Quality, Active->Backend};
+				auto Resource = Owner->GetCompilationResource(Key, false);
+				if (!Resource)
+				{
+					Resource = Owner->AcquireResource(Key);
+					Owner->UnpreparedBindings[size_t(Level)] = Resource;
+				}
+				if (!Resource->GetGameThreadShaderMap() || MatchesShaderProperties(Properties, *Resource))
+					Update.Bindings[size_t(Level)] = std::move(Resource);
 			}
 		}
-		if (!Updates.empty()) FMaterialRenderProxy::Update(*Active, std::move(Updates));
+		if (!Updates.empty()) FMaterialRenderProxy::Update(std::move(Updates));
 	}
 
 	auto DMaterialInterface::ReleaseCompilationResources() -> void
@@ -242,5 +255,6 @@ namespace Durin
 			Resource->Material.Reset();
 		}
 		MaterialResources.clear();
+		UnpreparedBindings = {};
 	}
 }

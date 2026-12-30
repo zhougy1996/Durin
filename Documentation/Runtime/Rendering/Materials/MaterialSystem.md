@@ -495,7 +495,8 @@ static permutation owner on a valid chain. A base material owns its program.
 An enabled static switch override or a change to canonical shader properties
 selects the instance instead. Depth-only and parameter-only children share
 the owner's resource and diagnostics for each configuration. They
-keep their own proxies. Missing configurations stay unallocated on lookup.
+keep their own proxies. A game-thread lookup returns only configurations
+registered for preparation. Binding a proxy creates no compilation request.
 
 Losing a permutation cancels its scheduled edits and pending dependencies,
 then detaches local resources. Queued updates and proxies retain the old
@@ -549,12 +550,19 @@ recreation. A depth override or reparenting can change a child's draw
 even if the old parent's PSO survives.
 
 `FMaterial` installs or clears its own map in render command order.
-Installing the same map again does nothing. A render-thread set includes
-published proxies waiting for a first map. A delivery matches the selected
-shader owner, backend and quality and updates only the affected feature
-level. It leaves local parameters, parent links and draw policy alone.
-Structural edits and quality selection update these bindings separately.
-Retirement removes the proxy from the set before deletion.
+Installing the same map again does nothing. Structural publication binds
+each proxy to its owner's resources for the selected backend and quality,
+including device-supported levels still waiting for their first map.
+The owner keeps weak references to these unprepared bindings. The first
+preparation request for a matching configuration takes ownership of that
+same resource. A missing map selects fallback until installation.
+
+The proxy retains its resources. Each resource tracks its bound proxies on
+the render thread. Before replacing the map, it withdraws affected scene
+draws and resets only that feature level's uniform caches. It queues fresh
+evaluation for proxies with outstanding demand. Map delivery never selects
+a resource or changes parameter inheritance. Rebinding and retirement remove
+the proxy from the old resource before releasing it.
 
 The compiler groups changed active shader owners for component PSO
 refresh. Resident hits and immediate failures can also change the selected
@@ -838,7 +846,7 @@ Device teardown can release the cache while leaving the owner live.
 A drain without a map consumes the queue entry and preserves demand.
 A later installation queues the binding again. Invalidation during publication
 queues work for the next drain. A live proxy can therefore be outside
-both the resource list and the queue while waiting for its first map.
+both the device teardown list and the queue while waiting for its first map.
 
 When GC clears hard references, [marking](../../ObjectSystem/GarbageCollection.md)
 reports changed owners before sweep. Materials follow the existing parent

@@ -60,6 +60,9 @@ namespace Durin
 		auto ClearShaderMap() -> void;
 		auto RejectShaderMap(std::string Error) -> void;
 		friend struct FMaterialResource;
+		friend class FMaterialRenderProxy;
+		// Render thread only. A proxy retains each resource until it unbinds.
+		std::unordered_set<FMaterialRenderProxy*> BoundProxies;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
 		friend class FMaterialPSORequestManager;
@@ -73,7 +76,7 @@ namespace Durin
 #endif
 		auto LoadCookedShaders(DMaterialInterface& Owner) -> bool;
 		static void PropagateShaderChanges(const std::unordered_set<DMaterialInterface*>& Owners);
-		auto SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map) -> void;
+		auto SetGameThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map) -> void;
 #if DURIN_WITH_EDITOR
 		auto InstallCompiledShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,
 			const FMaterialShaderMapId& ExpectedId) -> bool;

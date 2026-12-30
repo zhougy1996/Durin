@@ -147,7 +147,7 @@ namespace Durin
 			EMaterialQualityLevel Quality, EMaterialShaderPrecompileMode Mode = EMaterialShaderPrecompileMode::Default) -> void;
 		ENGINE_API auto GetMaterialResourceDiagnostics(ERHIFeatureLevel FeatureLevel,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> std::span<const FMaterialProgramDiagnostic>;
-		// Lookup publishes prepared resources only. Use CacheResourceShadersForRendering for explicit preparation.
+		// Proxy bindings may precede shader preparation. Only explicit requests start compilation.
 		ENGINE_API auto GetRenderProxy() const -> FMaterialRenderProxy*;
 		auto RefreshTextureBindings() const -> void;
 		ENGINE_API auto BeginDestroy() -> void override;
@@ -175,6 +175,8 @@ namespace Durin
 		} CompilationState;
 #endif
 		mutable std::vector<std::shared_ptr<FMaterialResource>> MaterialResources;
+		// Proxy-only bindings are not preparation requests. Reuse them on first preparation.
+		mutable std::array<std::weak_ptr<FMaterialResource>, SupportedMaterialFeatureLevels.size()> UnpreparedBindings;
 
 #if DURIN_WITH_EDITOR
 		void RebindMaterialParameters();
@@ -201,6 +203,7 @@ namespace Durin
 		auto GetDefaultCompilationResource(bool Create = false) const -> std::shared_ptr<FMaterialResource>
 		{ return GetCompilationResource(GetRenderingConfiguration(), Create); }
 		friend struct FMaterialPSOPrecacheParams;
+		auto AcquireResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
 		auto GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const -> std::shared_ptr<FMaterialResource>;
 		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
 		friend struct FMaterial;

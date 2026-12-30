@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "DObject/ObjectKey.h"
 #include "RHIFeatureLevel.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -61,19 +60,17 @@ namespace Durin
 		friend struct FMaterialRenderProxyDeleter;
 		friend class DMaterialInterface;
 		friend struct FMaterial;
-		using FBindings = std::array<std::shared_ptr<const FMaterial>, SupportedMaterialFeatureLevels.size()>;
+		using FBindings = std::array<std::shared_ptr<FMaterial>, SupportedMaterialFeatureLevels.size()>;
 		struct FUpdate
 		{
 			FMaterialRenderProxy* Proxy;
-			FObjectKey Owner;
 			FMaterialProxyParameters Parameters;
 			FBindings Bindings;
 			FMaterialDrawPolicy Policy;
 		};
-		static void Update(FMaterialCompilationConfiguration Active, std::vector<FUpdate> Updates);
-		static void ShaderMapChanged_RenderThread(FObjectKey Owner, const std::shared_ptr<FMaterial>& Resource);
-		FObjectKey ShaderOwner;
-		FMaterialCompilationConfiguration Configuration;
+		static void Update(std::vector<FUpdate> Updates);
+		static void InvalidateResource_RenderThread(const FMaterial& Resource);
+		void Bind(size_t Index, std::shared_ptr<FMaterial> Resource);
 		FMaterialRenderProxy() = default;
 		~FMaterialRenderProxy() override = default;
 		void ReleaseOwner();
@@ -85,14 +82,19 @@ namespace Durin
 		FMaterialDrawPolicy Policy;
 		struct FLevel
 		{
-			std::shared_ptr<const FMaterial> Material;
+			std::shared_ptr<FMaterial> Material;
 			mutable FUniformExpressionCache Cache;
 			bool bEvaluationFailed = false;
+			void ResetUniforms()
+			{
+				Cache.ReleaseRHI();
+				bEvaluationFailed = false;
+			}
 		};
 		std::array<FLevel, SupportedMaterialFeatureLevels.size()> Levels;
 		std::unordered_map<FSceneInterface*, uint32> SceneReferences;
 		auto Evaluate(const FLevel& State) const -> bool;
-		static void NotifyScenes(std::span<FMaterialRenderProxy* const> Proxies, bool RetireDraws,
+		template<class TProxies> static void NotifyScenes(const TProxies& Proxies, bool RetireDraws,
 			std::optional<ERHIFeatureLevel> Level = {});
 		void InvalidateParameters();
 		void RequestUniformExpressions() const;
