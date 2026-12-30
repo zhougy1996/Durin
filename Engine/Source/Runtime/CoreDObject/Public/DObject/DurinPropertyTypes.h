@@ -178,6 +178,9 @@ namespace Durin
 		}
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		DEnum* ReferencedEnum = nullptr;
 	};
 
@@ -211,6 +214,9 @@ namespace Durin
 		auto HasObjectValueWriter() const -> bool { return WriteObjectValue != nullptr; }
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		FReadObjectValue ReadObjectValue = nullptr;
 		FWriteObjectValue WriteObjectValue = nullptr;
 	};
@@ -244,6 +250,9 @@ namespace Durin
 		COREDOBJECT_API auto GetSoftObjectPtr(const void* Container, uint32 ArrayIndex = 0) const -> const FSoftObjectPtr*;
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		FMutableSoftValueAccessor MutableSoftValueAccessor = nullptr;
 		FConstSoftValueAccessor ConstSoftValueAccessor = nullptr;
 	};
@@ -270,6 +279,9 @@ namespace Durin
 		COREDOBJECT_API auto GetWeakObjectPtr(const void* Container, uint32 ArrayIndex = 0) const -> const FWeakObjectPtr*;
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		FMutableWeakValueAccessor MutableWeakValueAccessor = nullptr;
 		FConstWeakValueAccessor ConstWeakValueAccessor = nullptr;
 	};
@@ -294,6 +306,9 @@ namespace Durin
 		auto GetStruct() const -> DStruct* { return Struct; }
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		DStruct* Struct = nullptr;
 	};
 
@@ -339,6 +354,9 @@ namespace Durin
 		) const -> std::expected<void, FPropertyContainerError>;
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		FProperty* Inner = nullptr;
 		const FArrayOps* Ops = nullptr;
 	};
@@ -393,6 +411,9 @@ namespace Durin
 		COREDOBJECT_API auto Remove(void* Container, const void* Key, uint32 ArrayIndex = 0) const -> bool;
 
 	private:
+		friend class FProperty;
+		auto SerializeValue(Private::FPropertyItem& Item) -> void;
+
 		FProperty* KeyProp = nullptr;
 		FProperty* ValueProp = nullptr;
 		const FMapOps* Ops = nullptr;

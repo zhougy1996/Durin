@@ -31,6 +31,7 @@ namespace Durin
 
 	class FDefaultObjectGraphMap;
 	class FStructProperty;
+	namespace Private { struct FPropertyItem; }
 	// Describes one reflected field's storage, flags, referenced type, and value lifecycle.
 	class FProperty : public FField
 	{
@@ -140,6 +141,9 @@ namespace Durin
 			if (!IdenticalBulkDataValueFunction) return std::nullopt;
 			return IdenticalBulkDataValueFunction(Left, Right);
 		}
+
+		// Transfer one selected value. Field policy and fixed-array framing belong to the archive.
+		auto SerializeItem(Private::FPropertyItem Item) -> void;
 
 		COREDOBJECT_API auto InitializeValue(void* Memory) const -> std::expected<void, FPropertyValueError>;
 		COREDOBJECT_API auto DestroyValue(void* Memory) const -> void;

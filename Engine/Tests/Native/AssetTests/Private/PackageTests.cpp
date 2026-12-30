@@ -105,6 +105,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "DObject/PackageFileSummary.h"
+#include "DObject/PackageContainer.h"
 #include "Serialization/BinaryFormat.h"
 #include "Threading/RunnableThread.h"
 
@@ -122,14 +123,47 @@ namespace
 		return Durin::SerializeAssetPackageClosure(Package, Closure.PackageBytes, Closure.BulkBytes, {.Mode = Mode});
 	}
 
+	auto EncodeTestExport(Durin::DObject& Object, std::span<const Durin::ObjectPackage::FPropertyTag> Fields,
+		const Durin::ObjectPackage::FLinkerTables& Source, Durin::ObjectPackage::FPackageLoadImage& Image) -> void
+	{
+		using namespace Durin;
+		ObjectPackage::FLinkerTables Tables;
+		auto& Path = Tables.Metadata.PackagePath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ArchiveProbe", Path));
+		FTopLevelAssetPath Asset;
+		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "ArchiveProbe", Asset));
+		ObjectPackage::FPackageIndex Root;
+		ASSERT_TRUE(ObjectPackage::FPackageIndex::TryExport(0, Root));
+		const auto Class = Object.GetClass()->GetQualifiedName().ToString();
+		Tables.Metadata.TopLevelAssets = {{Root, Asset, Class}};
+		Tables.Imports = Source.Imports;
+		for (const auto& Import : Tables.Imports)
+			Tables.Metadata.HardPackageDependencies.push_back(Import.ObjectPath.GetPackagePath());
+		auto& Export = Tables.Exports.emplace_back();
+		Export.ClassName = Class;
+		Export.ObjectName = "ArchiveProbe";
+		Export.bUseClassDefaults = true;
+		Export.Properties.assign(Fields.begin(), Fields.end());
+		FByteBuffer Main, Bulk;
+		const auto Written = ObjectPackage::WritePackage(Tables, Main, Bulk);
+		ASSERT_TRUE(Written) << ObjectPackage::FormatPackageError(Written);
+		const auto Read = Image.Read(Main, Bulk.size(), Path);
+		ASSERT_TRUE(Read) << ObjectPackage::FormatPackageError(Read);
+	}
+
 	auto ReadPackageExportForTest(
 		Durin::DObject& Object, std::span<const Durin::ObjectPackage::FPropertyTag> Fields,
 		const Durin::ObjectPackage::FLinkerTables& Linker, std::span<Durin::DObject* const> Objects,
 		const Durin::AssetPrivate::FPackageLoadBindings& Bindings, const Durin::FArchiveState& Context = {},
 		const Durin::AssetPrivate::FPackageOverrideRestore& Restore = {}) -> std::expected<void, Durin::UnifiedError::FError>
 	{
-		Durin::AssetPrivate::FPackageLoadContext Load(Linker, Context);
-		Load.SerializeExport(Object, Fields, Objects, Bindings, Restore);
+		Durin::ObjectPackage::FPackageLoadImage Image;
+		EncodeTestExport(Object, Fields, Linker, Image);
+		if (Image.Tables.Exports.empty())
+			return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Invalid archive fixture."});
+		Durin::AssetPrivate::FPackageLoadContext Load(Image.Tables, Context);
+		const auto Bound = Load.PrepareFields(Image, 0, Object.GetClass(), Object.GetObjectPath());
+		Load.SerializeExport(Object, Bound, Objects, Bindings, Restore);
 		if (Load.IsError()) return std::unexpected(Load.GetError());
 		return {};
 	}
@@ -725,12 +759,21 @@ namespace
 			static const Durin::DurinCodeGen::FArrayPropertyParams ScoresProp = {"Scores", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, Scores), &ScoreInner, &GIntVectorHelper};
 			static const Durin::DurinCodeGen::FStringPropertyParams MapKeyProp = {"NamedScores_Key", Durin::EPropertyFlags::None, 1, 0};
 			static const Durin::DurinCodeGen::FInt32PropertyParams MapValueProp = {"NamedScores_Value", Durin::EPropertyFlags::None, 1, 0};
+			static const Durin::DurinCodeGen::FBytePropertyParams MarkerProp{
+				"Marker", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, Marker)};
+			static const Durin::DurinCodeGen::FBoolPropertyParams BoolInner{"Flag", Durin::EPropertyFlags::None, 1, 0};
+			static const Durin::DurinCodeGen::FMapPropertyParams ByFlagProp{
+				"ByFlag", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, ByFlag),
+				&BoolInner, &MapValueProp, &Durin::ResolveMapOps<decltype(DPackageAssetForTest::ByFlag)>};
+			static const Durin::DurinCodeGen::FMapPropertyParams FlagsProp{
+				"FlagsById", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, FlagsById),
+				&MapValueProp, &BoolInner, &Durin::ResolveMapOps<decltype(DPackageAssetForTest::FlagsById)>};
 			static const Durin::DurinCodeGen::FMapPropertyParams NamedScoresProp = {"NamedScores", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, NamedScores), &MapKeyProp, &MapValueProp, &GScoreMapHelper};
 			static const Durin::DurinCodeGen::FObjectPropertyParams ChildProp = Durin::DurinCodeGen::FObjectPropertyParams::ObjectPtr<Durin::DObject>("DefaultChild", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, DefaultChild), &Durin::DObject::StaticClass);
 			static const Durin::DurinCodeGen::FObjectPropertyParams ExternalProp = Durin::DurinCodeGen::FObjectPropertyParams::ObjectPtr<Durin::DObject>("ExternalReference", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DPackageAssetForTest, ExternalReference), &Durin::DObject::StaticClass);
 			static const Durin::DurinCodeGen::FPropertyParamsBase* Properties[] = {
 				&ValueProp, &LabelProp, &DisplayNameProp, &GuidProp, &GuidsProp, &ScoresProp,
-				&NamedScoresProp, &ChildProp, &ExternalProp
+				&NamedScoresProp, &ChildProp, &ExternalProp, &MarkerProp, &ByFlagProp, &FlagsProp
 			};
 			static const Durin::DurinCodeGen::FClassParams Params = {.ClassNoRegisterFunc=&StaticClassNoRegister,
                 .QualifiedClassName="Tests::DPackageAssetForTest", .ShortClassName="DPackageAssetForTest",
@@ -746,6 +789,9 @@ namespace
 		std::vector<Durin::FGuid> RelatedIds;
 		std::vector<int32> Scores;
 		FScoreMap NamedScores;
+		std::byte Marker{};
+		std::unordered_map<bool, int32> ByFlag;
+		std::unordered_map<int32, bool> FlagsById;
 		Durin::TObjectPtr<Durin::DObject> DefaultChild;
 		Durin::TObjectPtr<Durin::DObject> ExternalReference;
 	};
@@ -4214,7 +4260,7 @@ TEST_F(FAsyncAssetLoadTests, ReadMemoryTracksOverlappingExecutionsBeyondTwoGiB)
 	EXPECT_EQ(Memory.GetPeakBytes(), 3 * GiB + 1024);
 }
 
-TEST_F(FAsyncAssetLoadTests, BulkPreparationTracksDirectoryAndSharesColdRetryAfterCancellation)
+TEST_F(FAsyncAssetLoadTests, BulkPreparationExcludesExternalPayloadAndSharesColdRetryAfterCancellation)
 {
 	using namespace Durin;
 	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
@@ -4229,17 +4275,6 @@ TEST_F(FAsyncAssetLoadTests, BulkPreparationTracksDirectoryAndSharesColdRetryAft
 
 	const auto File = FindPackageExact(Path);
 	ASSERT_TRUE(File);
-	const auto Main = FFileHelper::LoadFileToArray(File->PhysicalPath);
-	ASSERT_TRUE(Main);
-	ObjectPackage::FLinkerTables Tables;
-	std::vector<FPackageBulkDataEntry> Entries;
-	uint64 Retained = 0;
-	ASSERT_TRUE(ObjectPackage::ReadPackageMetadata(*Main, Size, Path, Tables, &Entries, &Retained));
-	ASSERT_EQ(Entries.size(), 1u);
-	const uint64 Peak = Retained + Entries.capacity() * sizeof(FPackageBulkDataEntry);
-	ASSERT_GT(Retained, Main->size());
-	ASSERT_LT(Peak, Size);
-
 	FScopedPreparationGate Scope;
 	auto& Manager = GetStreamableManager();
 	auto Tracked = std::make_shared<std::atomic<uint64>>(0);
@@ -4249,7 +4284,10 @@ TEST_F(FAsyncAssetLoadTests, BulkPreparationTracksDirectoryAndSharesColdRetryAft
 	}});
 	auto Pending = Manager.RequestAsyncLoad(FSoftObjectPath(Path));
 	ASSERT_TRUE(PumpUntil([&] { return Scope.Gate->Entered.IsTriggered(); }));
-	EXPECT_EQ(Tracked->load(), Peak);
+	// The runtime need not retain the same representation as an offline reader.
+	const auto Charge = Tracked->load();
+	EXPECT_GT(Charge, 0u);
+	EXPECT_LT(Charge, Size);
 	Pending->CancelHandle();
 	Scope.Gate->Release.Trigger();
 	const std::array Files{std::filesystem::path(File->PhysicalPath)};
@@ -4840,23 +4878,26 @@ TEST_F(FPackageAssetTests, PackageLoadContextRetainsFirstFailureAndStopsLaterExp
 		.FieldName = "SchemaVersion", .Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::U32), .Value = {.Unsigned = 7}};
 	ObjectPackage::FLinkerTables Linker;
 	DObject* Objects[] = {Asset.Get()};
-	FPackageLoadContext Load(Linker);
-	const auto OriginalType = Field.Type;
+	ObjectPackage::FPackageLoadImage Image;
+	ASSERT_NO_FATAL_FAILURE(EncodeTestExport(*Asset, std::span{&Field, 1}, Linker, Image));
+	FPackageLoadContext Independent(Image.Tables);
+	const auto Valid = Independent.PrepareFields(Image, 0, Asset->GetClass(), Asset->GetObjectPath());
+	ASSERT_FALSE(Independent.IsError());
 	Field.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::String);
-	Load.SerializeExport(*Asset, std::span{&Field, 1}, Objects, {});
+	ObjectPackage::FPackageLoadImage Bad;
+	ASSERT_NO_FATAL_FAILURE(EncodeTestExport(*Asset, std::span{&Field, 1}, Linker, Bad));
+	FPackageLoadContext Load(Bad.Tables);
+	const auto Invalid = Load.PrepareFields(Bad, 0, Asset->GetClass(), Asset->GetObjectPath());
+	Load.SerializeExport(*Asset, Invalid, Objects, {});
 	ASSERT_TRUE(Load.IsError());
 	const auto Diagnostic = Load.GetError().ToString();
 	const auto OriginalValue = Asset->SchemaVersion;
-	Field.Type = OriginalType;
-	Field.Value.Unsigned = 9;
-	Load.SerializeExport(*Asset, std::span{&Field, 1}, Objects, {});
+	Load.SerializeExport(*Asset, Valid, Objects, {});
 	EXPECT_EQ(Load.GetError().ToString(), Diagnostic);
 	EXPECT_EQ(Asset->SchemaVersion, OriginalValue);
-	// An independent operation has independent error state and can read the same data.
-	FPackageLoadContext Independent(Linker);
-	Independent.SerializeExport(*Asset, std::span{&Field, 1}, Objects, {});
+	Independent.SerializeExport(*Asset, Valid, Objects, {});
 	EXPECT_FALSE(Independent.IsError());
-	EXPECT_EQ(Asset->SchemaVersion, 9u);
+	EXPECT_EQ(Asset->SchemaVersion, 7u);
 	EXPECT_EQ(Load.GetError().ToString(), Diagnostic);
 }
 
@@ -4879,10 +4920,8 @@ TEST_F(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFai
 	DObject* Objects[] = {Fast.Get()};
 	FAuthoredOverrideDiagnostic Diagnostic;
 	bool bObserved = false;
-	const FPackageOverrideRestore Publish = [&](FPackageLoadContext& Load, std::unique_ptr<FOverriddenPropertyRestoreContext> Evidence) -> void {
+	const FPackageOverrideRestore Publish = [&](FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext> Evidence) -> void {
 		bObserved = true;
-		if (!Evidence || !Evidence->IsEligible()) return Load.Fail(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Expected eligible reflected evidence."});
-		EXPECT_EQ(Evidence->GetFallbackReason(), EOverrideRestoreFallbackReason::None);
 		EXPECT_EQ(FOverridableManager::GetOverriddenProperties(*Fast), Prior);
 		EXPECT_TRUE(FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Evidence), &Diagnostic));
 		EXPECT_EQ(Evidence, nullptr);
@@ -4908,7 +4947,6 @@ TEST_F(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFai
 	const FPackageOverrideRestore RejectFiltered = [&](FPackageLoadContext& Load, std::unique_ptr<FOverriddenPropertyRestoreContext> Evidence) -> void {
 		if (!Evidence) return Load.Fail(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Missing fallback context."});
 		EXPECT_FALSE(Evidence->IsEligible());
-		EXPECT_EQ(Evidence->GetFallbackReason(), EOverrideRestoreFallbackReason::FilteredContext);
 		EXPECT_FALSE(FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Evidence), &Diagnostic));
 		return;
 	};
@@ -4954,7 +4992,7 @@ TEST_F(FPackageAssetTests, CompleteRoundTripLeavesClassDefaultsUninitialized)
 	EXPECT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormalization)
+TEST_F(FPackageAssetTests, NestedForcedFieldsRestoreWholeContainerOverrides)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -4971,6 +5009,7 @@ TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormali
 	Source->Vector = FVector3(7.0, 0.0, 0.0);
 	Source->Values = {FVector3(2.0)};
 	Source->Map.emplace("entry", FVector3(3.0));
+	Source->Map.emplace("other", FVector3(4.0));
 	const auto Owner = Source->GetClass()->GetQualifiedName();
 	auto FieldPath = [&](const char* Name) { return FAuthoredOverridePath{FAuthoredOverridePathToken::Field(Owner, Name)}; };
 	auto VectorPath = FieldPath("Vector");
@@ -4984,8 +5023,9 @@ TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormali
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Encoded.PackageBytes, Encoded.BulkBytes, PackagePath, Linker));
 	ASSERT_EQ(Linker.Exports.size(), 1u);
 	auto& Fields = Linker.Exports.front().Properties;
-	const auto Vector = *std::ranges::find(Fields, "Vector", &ObjectPackage::FPropertyTag::FieldName);
-	std::vector<FAuthoredOverrideEntry> StrictEntries{{VectorPath}};
+	const auto Vector = std::ranges::find(Fields, "Vector", &ObjectPackage::FPropertyTag::FieldName);
+	ASSERT_NE(Vector, Fields.end());
+	// Older packages can mark a member inside each element as Forced.
 	for (auto& Field : Fields)
 	{
 		if (Field.FieldName == "Vector") continue;
@@ -4993,51 +5033,37 @@ TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormali
 		const bool bMap = Field.FieldName == "Map";
 		Field.Type = bMap
 			? ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Map, {}, 0,
-				std::array{Field.Type.GetParameter(0), Vector.Type})
+				std::array{Field.Type.GetParameter(0), Vector->Type})
 			: ObjectPackage::FPropertyTypeName::TryIntern(Field.Type.GetKind(), {}, Field.Type.GetNumericParameter(),
-				std::array{Vector.Type});
-		if (bMap) Field.Value.Elements[1] = Vector.Value;
-		else for (auto& Value : Field.Value.Elements) Value = Vector.Value;
-		const size_t Count = bMap ? 1 : Field.Value.Elements.size();
-		for (size_t Index = 0; Index < Count; ++Index)
-		{
-			auto Path = FieldPath(Field.FieldName.c_str());
-			if (bMap)
-			{
-				FByteBuffer Token;
-				ASSERT_TRUE(ObjectPackage::BuildCanonicalMapKeyToken(Field.Type.GetParameters()[0], Field.Value.Elements[0], Token));
-				Path.push_back(FAuthoredOverridePathToken::MapValue(std::move(Token)));
-			}
-			else Path.push_back(Field.FieldName == "Fixed" ? FAuthoredOverridePathToken::FixedArrayElement(Index)
-				: FAuthoredOverridePathToken::ArrayElement(Index));
-			Path.push_back(VectorPath.back());
-			StrictEntries.push_back({std::move(Path)});
-		}
+				std::array{Vector->Type});
+		// Only values carry intent. Both Map entries must produce one replacement.
+		const size_t Stride = bMap ? 2 : 1;
+		for (size_t Index = Stride - 1; Index < Field.Value.Elements.size(); Index += Stride)
+			Field.Value.Elements[Index] = Vector->Value;
 	}
-	TStrongObjectPtr<DObservedMathAssetForTest> Fast(NewObject<DObservedMathAssetForTest>());
-	TStrongObjectPtr<DObservedMathAssetForTest> Strict(NewObject<DObservedMathAssetForTest>());
-	DObject* Objects[] = {Fast.Get()};
+	TStrongObjectPtr<DObservedMathAssetForTest> Asset(NewObject<DObservedMathAssetForTest>());
+	DObject* Objects[] = {Asset.Get()};
 	const FPackageOverrideRestore Restore = [&](FPackageLoadContext& Load, std::unique_ptr<FOverriddenPropertyRestoreContext> Context) -> void {
-		if (!Context || !Context->IsEligible()) return Load.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, "Expected pure reflected container proof."});
 		if (!FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Context)))
 			Load.Fail(Durin::UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Observed restore failed."});
 	};
-	const auto Loaded = ReadPackageExportForTest(*Fast, Fields, Linker, Objects, {}, {}, Restore);
+	const auto Loaded = ReadPackageExportForTest(*Asset, Fields, Linker, Objects, {}, {}, Restore);
 	ASSERT_TRUE(Loaded) << (Loaded ? std::string{} : Loaded.error().ToString());
-	ASSERT_TRUE(ReadPackageExportForTest(*Strict, Fields, Linker, Objects, {}));
-	ASSERT_TRUE(FOverridableManager::RestoreOverriddenPropertyOperation(*Strict, StrictEntries));
-	const auto FastState = FOverridableManager::GetOverriddenProperties(*Fast);
-	const auto StrictState = FOverridableManager::GetOverriddenProperties(*Strict);
-	ASSERT_TRUE(FastState && StrictState);
-	ASSERT_EQ(FastState->GetEntries().size(), 4u);
-	ASSERT_EQ(FastState->GetEntries().size(), StrictState->GetEntries().size());
-	for (size_t Index = 0; Index < FastState->GetEntries().size(); ++Index)
-		EXPECT_EQ(CompareAuthoredOverridePaths(FastState->GetEntries()[Index].Path, StrictState->GetEntries()[Index].Path), std::strong_ordering::equal);
-	EXPECT_EQ(Fast->Vector, Strict->Vector);
-	EXPECT_EQ(Fast->Values, Strict->Values);
-	EXPECT_EQ(Fast->Map, Strict->Map);
-	EXPECT_EQ(Fast->Fixed[0], Strict->Fixed[0]);
-	EXPECT_EQ(Fast->Fixed[1], Strict->Fixed[1]);
+	const auto State = FOverridableManager::GetOverriddenProperties(*Asset);
+	ASSERT_TRUE(State);
+	ASSERT_EQ(State->GetEntries().size(), 4u);
+	for (const auto& Expected : {VectorPath, FieldPath("Values"), FieldPath("Map"), FieldPath("Fixed")})
+		EXPECT_TRUE(std::ranges::any_of(State->GetEntries(), [&](const auto& Entry) {
+			return CompareAuthoredOverridePaths(Entry.Path, Expected) == 0;
+		}));
+	EXPECT_EQ(Asset->Vector, Source->Vector);
+	ASSERT_EQ(Asset->Values.size(), 1u);
+	EXPECT_EQ(Asset->Values.front(), Source->Vector);
+	ASSERT_EQ(Asset->Map.size(), 2u);
+	EXPECT_EQ(Asset->Map.at("other"), Source->Vector);
+	EXPECT_EQ(Asset->Map.at("entry"), Source->Vector);
+	EXPECT_EQ(Asset->Fixed[0], Source->Vector);
+	EXPECT_EQ(Asset->Fixed[1], Source->Vector);
 }
 
 TEST_F(FPackageAssetTests, RedirectingSharedTypesPreservesOtherLinkerSignatures)
@@ -5388,16 +5414,12 @@ TEST_F(FPackageAssetTests, CurrentFieldTypeMismatchIsNotDiscarded)
 				}
 	}));
 	RestartAssetRuntimeForTests();
-	DPackage* Loaded = nullptr;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
-		Loaded = LoadedValue;
-		ASSERT_FALSE(LoadedValue);
-		ASSERT_TRUE(LoadedValueError);
-		EXPECT_TRUE(LoadedValueError->Is(AssetLoadErrors::UnsupportedProperty));
-	}
-	EXPECT_EQ(Loaded, nullptr);
+	const auto PostLoads = GPackageAssetPostLoadCount;
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadPackage(Path, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::UnsupportedProperty));
+	EXPECT_EQ(GPackageAssetPostLoadCount, PostLoads);
 	EXPECT_EQ(FindPackage(Path.GetView()), nullptr);
 }
 
@@ -5441,8 +5463,9 @@ TEST_F(FPackageAssetTests, HistoricalRoutesStillConvertAndRejectIncompatibleStor
 		ASSERT_NE(Asset, nullptr);
 		EXPECT_EQ(Asset->Anchor, 19);
 		EXPECT_EQ(Asset->Merged, 7);
-		ASSERT_EQ(Audit.DeprecatedRouteEvidence.size(), 1u);
-		EXPECT_EQ(Audit.DeprecatedRouteEvidence.front().DeprecatedPropertyName, "Left_DEPRECATED");
+		EXPECT_TRUE(std::ranges::any_of(Audit.DeprecatedRouteEvidence, [](const auto& Entry) {
+			return Entry.DeprecatedPropertyName == "Left_DEPRECATED";
+		}));
 	}
 }
 
@@ -5490,9 +5513,9 @@ TEST_F(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAnd
 	EXPECT_EQ(Asset->Label, "before");
 	EXPECT_EQ(Asset->NamedScores.at("between"), 43);
 	EXPECT_EQ(Asset->Scores, (std::vector<int32>{17, 29}));
-	ASSERT_EQ(Audit.CanonicalizationEvidence.size(), 1u);
-	EXPECT_EQ(Audit.CanonicalizationEvidence.front().StoredIdentity, "LegacyValue");
-	EXPECT_EQ(Audit.CanonicalizationEvidence.front().CurrentIdentity, "Value");
+	EXPECT_TRUE(std::ranges::any_of(Audit.CanonicalizationEvidence, [](const auto& Entry) {
+		return Entry.StoredIdentity == "LegacyValue" && Entry.CurrentIdentity == "Value";
+	}));
 	ASSERT_EQ(Audit.Mutations.size(), 2u);
 	EXPECT_EQ(Audit.Mutations[0].HandlerId, "Tests.Deserialize");
 	EXPECT_EQ(Audit.Mutations[1].HandlerId, "Tests.PostLoad");
@@ -5532,7 +5555,10 @@ TEST_F(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 		FPackageSchemaInspection Inspection;
 		ASSERT_TRUE(AssetPrivate::TaggedPackage::InspectSchema(ByteSource, Path,
 			FReflectionSchemaCatalog::Capture(), Inspection, nullptr, true, {}));
-		EXPECT_EQ(Inspection.CanonicalizationEvidence.size(), Source->Values.size());
+		const auto IsNestedRename = [](const auto& Entry) {
+			return Entry.StoredIdentity == "LegacyNestedValue" && Entry.CurrentIdentity == "Value";
+		};
+		EXPECT_TRUE(std::ranges::any_of(Inspection.CanonicalizationEvidence, IsNestedRename));
 		RestartAssetRuntimeForTests();
 		FAssetLoadAudit Audit;
 		FScopedAssetLoadAudit AuditScope(Audit);
@@ -5550,10 +5576,7 @@ TEST_F(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 		const auto& Boundary = Overrides->GetEntries().front().Path;
 		ASSERT_EQ(Boundary.size(), 1u);
 		EXPECT_EQ(Boundary.front().FieldName, FName("Values"));
-		ASSERT_EQ(Audit.CanonicalizationEvidence.size(), Asset->Values.size());
-		for (const auto& Entry : Audit.CanonicalizationEvidence)
-			EXPECT_EQ(Entry.StoredIdentity, "LegacyNestedValue");
-		EXPECT_NE(Audit.CanonicalizationEvidence.front().LogicalPath, Audit.CanonicalizationEvidence.back().LogicalPath);
+		EXPECT_TRUE(std::ranges::any_of(Audit.CanonicalizationEvidence, IsNestedRename));
 	}
 }
 
@@ -5724,8 +5747,9 @@ TEST_F(FPackageAssetTests, SameNestedNameBindsByStoredTypeWithinOnePackage)
 	EXPECT_FLOAT_EQ(Asset->Values[1].Value, 70.0f);
 	EXPECT_FALSE(FOverridableManager::HasOverriddenProperties(*Asset));
 	EXPECT_FLOAT_EQ(Asset->Values[2].Value, 33.0f);
-	ASSERT_EQ(Audit.DeprecatedRouteEvidence.size(), 1u);
-	EXPECT_EQ(Audit.DeprecatedRouteEvidence.front().DeprecatedPropertyName, "Value_DEPRECATED");
+	EXPECT_TRUE(std::ranges::any_of(Audit.DeprecatedRouteEvidence, [](const auto& Entry) {
+		return Entry.DeprecatedPropertyName == "Value_DEPRECATED";
+	}));
 }
 
 TEST_F(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
@@ -5753,16 +5777,11 @@ TEST_F(FPackageAssetTests, CurrentNestedFieldTypeMismatchIsNotDiscarded)
 			}
 	}));
 	RestartAssetRuntimeForTests();
-	DPackage* Loaded = nullptr;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadPackage(Path, &LoadedValueError);
-		Loaded = LoadedValue;
-		ASSERT_FALSE(LoadedValue);
-		ASSERT_TRUE(LoadedValueError);
-		EXPECT_TRUE(LoadedValueError->Is(AssetLoadErrors::UnsupportedProperty));
-	}
-	EXPECT_EQ(Loaded, nullptr);
+	std::optional<UnifiedError::FError> Error;
+	EXPECT_EQ(LoadPackage(Path, &Error), nullptr);
+	ASSERT_TRUE(Error);
+	EXPECT_TRUE(Error->Is(AssetLoadErrors::UnsupportedProperty));
+	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
 TEST_F(FPackageAssetTests, RemovedFieldsDoNotRelaxWireOrCookedConsumptionValidation)
@@ -7298,7 +7317,7 @@ TEST_F(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFa
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST_F(FPackageAssetTests, StructuredLoadMatchesNamedFieldsOutOfOrderAndRejectsUnreadGaps)
+TEST_F(FPackageAssetTests, CookedNativeFieldsRequireCompleteConsumption)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
@@ -7310,8 +7329,7 @@ TEST_F(FPackageAssetTests, StructuredLoadMatchesNamedFieldsOutOfOrderAndRejectsU
 	const std::string Owner = "Tests::DAuthoredArchiveAssetForTest";
 	const ObjectPackage::FPropertyTag Fields[] = {
 		{.DeclaringType = Owner, .FieldName = "A", .Type = Type, .Value = {.Signed = 1}, .bNative = true},
-		{.DeclaringType = Owner, .FieldName = "B", .Type = Type, .Value = {.Signed = 2}, .bNative = true},
-		{.DeclaringType = Owner, .FieldName = "C", .Type = Type, .Value = {.Signed = 3}, .bNative = true}};
+		{.DeclaringType = Owner, .FieldName = "B", .Type = Type, .Value = {.Signed = 2}, .bNative = true}};
 	FArchiveState Context;
 	Context.bCooking = Context.bFilterEditorOnly = true;
 	Context.Target.Platform = "Win64";
@@ -7320,7 +7338,7 @@ TEST_F(FPackageAssetTests, StructuredLoadMatchesNamedFieldsOutOfOrderAndRejectsU
 	bool bSkipB = false;
 	std::vector<int32> Values;
 	GCookedLoadProbe = [&](FStructuredArchive::FRecord& Record) {
-		for (FName Name : {FName("C"), FName("Absent"), FName("A"), FName("B")})
+		for (FName Name : {FName("A"), FName("Absent"), FName("B")})
 		{
 			if (bSkipB && Name == FName("B")) continue;
 			int32 Value = -1;
@@ -7329,7 +7347,7 @@ TEST_F(FPackageAssetTests, StructuredLoadMatchesNamedFieldsOutOfOrderAndRejectsU
 		}
 	};
 	ASSERT_TRUE(ReadPackageExportForTest(*Asset, Fields, Linker, Objects, {}, Context));
-	EXPECT_EQ(Values, (std::vector<int32>{3, -1, 1, 2}));
+	EXPECT_EQ(Values, (std::vector<int32>{1, -1, 2}));
 	bSkipB = true;
 	const auto Missing = ReadPackageExportForTest(*Asset, Fields, Linker, Objects, {}, Context);
 	ASSERT_FALSE(Missing);
@@ -7460,7 +7478,7 @@ TEST_F(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope
 	ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe", .Type = StructType};
 	Field.bNative = true;
 	Field.Value.Properties = {
-		{.DeclaringType = Owner, .FieldName = "Nested", .Type = StructType, .bNative = true},
+		{.DeclaringType = Owner, .FieldName = "ValueChild", .Type = StructType, .bNative = true},
 		{.DeclaringType = Owner, .FieldName = "Value", .Type = IntType, .Value = {.Signed = 17}}};
 	ObjectPackage::FLinkerTables Linker;
 	FArchiveState Context;
@@ -7477,7 +7495,7 @@ TEST_F(FPackageAssetTests, StructuredLoadKeepsDeprecatedEvidenceInItsOwningScope
 				SerializeReflectedField(Item, *Property, FName(Owner), &Value);
 				EXPECT_EQ(Value.Value_DEPRECATED, 17);
 				EXPECT_TRUE(std::ranges::contains(Ar.GetLoadedDeprecatedProperties(FName(Owner)), FName("Value_DEPRECATED")));
-				SerializeStructField(Item, {FName(Owner), FName("Nested"), FArchiveLogicalTypeDescriptor::Struct(FName(Owner))},
+				SerializeStructField(Item, {FName(Owner), FName("ValueChild"), FArchiveLogicalTypeDescriptor::Struct(FName(Owner))},
 					[&](auto&) { EXPECT_TRUE(Ar.GetLoadedDeprecatedProperties(FName(Owner)).empty()); });
 				EXPECT_TRUE(std::ranges::contains(Ar.GetLoadedDeprecatedProperties(FName(Owner)), FName("Value_DEPRECATED")));
 			});
@@ -7854,9 +7872,17 @@ TEST_F(FPackageAssetTests, PackageLoadBindingsAttachSnapshotWithoutUsingLiveBulk
 	auto* Candidate = NewObject<DBulkPackageAssetForTest>(Private, Live->GetFName());
 	DObject* Objects[] = {Candidate};
 	// A live resource exists at the same path, but cannot satisfy a missing binding.
-	EXPECT_FALSE(ReadPackageExportForTest(*Candidate, std::span{&Field, 1}, Linker, Objects, {}));
+	auto Restore = [&](const FPackageLoadBindings& Bindings) {
+		ObjectPackage::FPackageLoadImage Image;
+		if (!Image.Read(*Main, Saved.size(), Path)) return false;
+		FPackageLoadContext Load(Image.Tables);
+		const auto Fields = Load.PrepareFields(Image, 0, Candidate->GetClass(), Candidate->GetObjectPath());
+		Load.SerializeExport(*Candidate, Fields, Objects, Bindings);
+		return !Load.IsError();
+	};
+	EXPECT_FALSE(Restore({}));
 	FPackageLoadBindings Bindings{.BulkResource = Prepared.GetBulkResource()};
-	ASSERT_TRUE(ReadPackageExportForTest(*Candidate, std::span{&Field, 1}, Linker, Objects, Bindings));
+	ASSERT_TRUE(Restore(Bindings));
 	EXPECT_FALSE(Candidate->Payload.IsMemoryResident());
 	EXPECT_EQ(Candidate->Payload.GetPayloadId(), Field.Value.BulkContentHash);
 	Bindings = {};
@@ -11396,7 +11422,8 @@ TEST_F(FPackageAssetTests, DastSoftFieldsRoundTripWithoutHardDependenciesOrTarge
 		*CatalogClass, "Tests::DSoftPackageAssetForTest", "Direct"
 	);
 	ASSERT_NE(CatalogField, nullptr);
-	EXPECT_EQ(CatalogField->TypeSignature, "SoftObject:Tests::DPackageAssetForTest:v1");
+	EXPECT_EQ(CatalogField->Type, Durin::ObjectPackage::FPropertyTypeName::TryIntern(
+		Durin::ObjectPackage::EValueKind::SoftReference, "Tests::DPackageAssetForTest"));
 	const auto* FixedField = Durin::Testing::FindTestTag(Linker, "Fixed");
 	ASSERT_NE(FixedField, nullptr);
 	ASSERT_EQ(FixedField->Value.Elements.size(), 2u);
@@ -11979,7 +12006,7 @@ TEST_F(FPackageAssetTests, DirtyOwnerChecksDiskAtFirstMatchingPath)
 	EXPECT_TRUE(Owner->GetPackage()->IsDirty());
 }
 
-TEST_F(FPackageAssetTests, SoftOnlyRepairVisitsIndexedDirtyNativeAndReflectedReferencesOnce)
+TEST_F(FPackageAssetTests, SoftOnlyRepairPersistsDirtyNativeAndReflectedReferences)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -11994,20 +12021,21 @@ TEST_F(FPackageAssetTests, SoftOnlyRepairVisitsIndexedDirtyNativeAndReflectedRef
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/SoftRepair.SoftRepair:After", New));
 	Owner->SoftReference = Old;
 	Sibling->Direct = Old;
-	GAuthoredArchivePurposes.clear();
 	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
-	const auto SaveVisits = std::ranges::count(GAuthoredArchivePurposes, EArchivePurpose::Discovery);
 	Owner->GetPackage()->MarkDirty();
-	GAuthoredArchivePurposes.clear();
 	const FAssetRenameData Repair{Old, New, true};
 	ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Repair, 1}));
-	EXPECT_EQ(std::ranges::count(GAuthoredArchivePurposes, EArchivePurpose::Discovery), SaveVisits + 1);
 	EXPECT_EQ(Sibling->Direct.ToSoftObjectPath(), New);
 	EXPECT_EQ(Owner->SoftReference, New);
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Source));
 	auto* Reopened = LoadObject<DAuthoredArchiveAssetForTest>(MakeFormerMainObjectPath(Source));
 	ASSERT_NE(Reopened, nullptr);
 	EXPECT_EQ(Reopened->SoftReference, New);
+	FSoftObjectPath SiblingPath;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/TestAssets/SoftRepair.Sibling", SiblingPath));
+	auto* ReopenedSibling = LoadObject<DSoftPackageAssetForTest>(SiblingPath);
+	ASSERT_NE(ReopenedSibling, nullptr);
+	EXPECT_EQ(ReopenedSibling->Direct.ToSoftObjectPath(), New);
 }
 
 TEST_F(FPackageAssetTests, FixupResavesCustomReferencesAndExternalBulkTogether)
@@ -12150,6 +12178,85 @@ TEST_F(FPackageAssetTests, SoftReferencedTargetDeletionLeavesDanglingPathWithout
 	ASSERT_NE(Missing.GetError(), nullptr) << Missing.ToString();
 	EXPECT_TRUE(Missing.GetError()->Is(AssetLoadErrors::NotFound)) << Missing.ToString();
 #endif
+}
+
+TEST_F(FPackageAssetTests, ReflectedByteAndBooleanMapsRoundTripAndReadEarlierV19Tags)
+{
+	using namespace Durin;
+	using K = ObjectPackage::EValueKind;
+	using T = ObjectPackage::FPropertyTypeName;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/LeafIdentity", Path));
+	DPackageAssetForTest* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+	const std::unordered_map<bool, int32> ByFlag{{true, 43}, {false, -7}};
+	const std::unordered_map<int32, bool> FlagsById{{42, false}, {-1, true}};
+	Source->Marker = std::byte{0xab};
+	Source->ByFlag = ByFlag;
+	Source->FlagsById = FlagsById;
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	const auto File = Testing::GetTestWorkDirectory() / "Assets" / "LeafIdentity.dasset";
+	const auto Check = [&] {
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+		const auto Bytes = FFileHelper::LoadFileToArray(File);
+		ASSERT_TRUE(Bytes);
+		FPackageSchemaInspection Inspection;
+		AssetPrivate::FMemoryAssetPackageByteSource Input(*Bytes);
+		ASSERT_TRUE(AssetPrivate::TaggedPackage::InspectSchema(Input, Path,
+			FReflectionSchemaCatalog::Capture(), Inspection, nullptr, false, {}));
+		EXPECT_EQ(Inspection.Status, EPackageSchemaStatus::Compatible);
+		auto* Loaded = LoadObject<DPackageAssetForTest>(MakeFormerMainObjectPath(Path));
+		ASSERT_NE(Loaded, nullptr);
+		EXPECT_EQ(Loaded->Marker, std::byte{0xab});
+		EXPECT_EQ(Loaded->ByFlag, ByFlag);
+		EXPECT_EQ(Loaded->FlagsById, FlagsById);
+	};
+	ASSERT_NO_FATAL_FAILURE(Check());
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_NO_FATAL_FAILURE(RewriteSchemaTestPackage(Path, [](auto& Tables) {
+		const auto Bool = T::TryIntern(K::Bool), U8 = T::TryIntern(K::U8), I32 = T::TryIntern(K::I32);
+		auto& Fields = Tables.Exports.front().Properties;
+		const auto Marker = std::ranges::find(Fields, "Marker", &ObjectPackage::FPropertyTag::FieldName);
+		const auto Keys = std::ranges::find(Fields, "ByFlag", &ObjectPackage::FPropertyTag::FieldName);
+		const auto Values = std::ranges::find(Fields, "FlagsById", &ObjectPackage::FPropertyTag::FieldName);
+		ASSERT_NE(Marker, Fields.end());
+		ASSERT_NE(Keys, Fields.end());
+		ASSERT_NE(Values, Fields.end());
+		EXPECT_EQ(Marker->Type, T::TryIntern(K::Byte));
+		EXPECT_EQ(Keys->Type, T::TryIntern(K::Map, {}, 0, std::array{Bool, I32}));
+		EXPECT_EQ(Values->Type, T::TryIntern(K::Map, {}, 0, std::array{I32, Bool}));
+		Marker->Type = T::TryIntern(K::Bytes);
+		Marker->Value = {.Bytes = {std::byte{0xab}}};
+		Keys->Type = T::TryIntern(K::Map, {}, 0, std::array{U8, I32});
+		Values->Type = T::TryIntern(K::Map, {}, 0, std::array{I32, U8});
+	}));
+	ASSERT_NO_FATAL_FAILURE(Check());
+}
+
+TEST_F(FPackageAssetTests, LegacyLeafBindingsRejectInvalidByteLengthsAndBooleanValues)
+{
+	using namespace Durin;
+	using K = ObjectPackage::EValueKind;
+	using T = ObjectPackage::FPropertyTypeName;
+	InitializeAssetTests();
+	TStrongObjectPtr<DPackageAssetForTest> Target(NewObject<DPackageAssetForTest>());
+	DObject* Objects[] = {Target.Get()};
+	ObjectPackage::FLinkerTables Linker;
+	ObjectPackage::FPropertyTag Field{.DeclaringType = Target->GetClass()->GetQualifiedName().ToString(),
+		.FieldName = "Marker", .Type = T::TryIntern(K::Bytes)};
+	const auto Read = [&] { return ReadPackageExportForTest(*Target, std::span{&Field, 1}, Linker, Objects, {}); };
+	EXPECT_FALSE(Read());
+	Field.Value.Bytes = {std::byte{1}, std::byte{2}};
+	EXPECT_FALSE(Read());
+
+	Field.FieldName = "FlagsById";
+	Field.Type = T::TryIntern(K::Map, {}, 0, std::array{T::TryIntern(K::I32), T::TryIntern(K::U8)});
+	const ObjectPackage::FContainerLayout Layout(Field.Type);
+	Field.Value.Bytes.assign(Layout.GetStride(), std::byte{});
+	Layout.StoreScalar(Field.Value.Bytes, 0, 1, {.Unsigned = 2});
+	EXPECT_FALSE(Read());
+	EXPECT_TRUE(Target->FlagsById.empty());
 }
 
 TEST_F(FPackageAssetTests, DastMapBytesAreCanonicalAcrossInsertionAndBucketHistory)

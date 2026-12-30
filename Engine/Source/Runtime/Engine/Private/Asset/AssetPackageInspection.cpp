@@ -73,9 +73,7 @@ namespace Durin
 		const FPackagePath& PackagePath, FByteView BulkBytes)
 		-> std::expected<void, Durin::UnifiedError::FError>
 	{
-		ObjectPackage::FLinkerTables Linker;
-		return AssetPrivate::TaggedPackage::ReadLinker({Bytes, BulkBytes, PackagePath}, Linker,
-			ObjectPackage::EExternalBulkPolicy::ValidateOnly);
+		return AssetPrivate::TaggedPackage::ValidateBytes({Bytes, BulkBytes, PackagePath});
 	}
 
 	namespace

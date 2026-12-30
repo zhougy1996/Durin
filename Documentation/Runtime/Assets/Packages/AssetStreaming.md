@@ -3,7 +3,7 @@
 Summary: GameThread request ownership, batch results and completion over the shared asset loader.
 Modules: Engine
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Managers and requests
 
@@ -202,14 +202,13 @@ are diagnostic only. Background and synchronous loads use the same per-file
 DAST limits and reject main files that grow beyond their catalog size.
 The outstanding read slots still limit concurrent work.
 
-Start with the catalog main-file size. After releasing the main buffer,
-replace it with the capacity estimate from
-[metadata decoding](AssetPackages.md#linker-tables-and-canonical-values).
-During `Asset.BindBulkMetadata`, include the temporary bulk directory
-capacity. Drop that contribution after binding and release the table
-estimate after publication or teardown. Transient decode allocations,
-allocator overhead and live objects fall outside this estimate. Background
-application never falls back to reading main files on the owner thread.
+Account for the catalog main-file size at read admission. After preparation,
+charge the estimated retained load data, including any owned encoded bytes
+or decoded values. Include temporary bulk directory storage while binding.
+Release each charge when its owner retires. External payloads left on disk,
+transient decode allocations, allocator overhead and live objects fall
+outside this estimate. Background application never falls back to reading
+main files on the owner thread.
 
 A synchronous caller submits at highest priority and flushes its request ID.
 Demand raises the priority of required imports, including shared reads

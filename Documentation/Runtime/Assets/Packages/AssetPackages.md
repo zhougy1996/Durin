@@ -298,11 +298,13 @@ or inherit a collector. The scope owns
 no asset references and is not a completion or residency mechanism.
 
 Compatibility processing and canonical-resave recommendations always run.
-Without an audit collector, the linker counts changes without constructing detailed
-evidence records or their logical paths. Successful per-package application emits
-its optional evidence; mutation callbacks observed before a later root failure
-remain in the audit. Construct-free maintenance inspection retains its own explicit
-audit output and does not require live loading. CanonicalResave checks its scoped
+Detailed evidence is opt-in. Reports identify the stored and current
+identities of a rename and the deprecated property selected for migration.
+Repeated uses may share an entry. Logical paths help locate a change and
+do not establish element identity. Successful package application contributes
+its evidence to the active audit. Mutation callbacks observed before a later
+root failure remain in the audit. Construct-free maintenance inspection
+retains its own explicit output. CanonicalResave checks its scoped
 audit for non-upgrade mutations before saving.
 
 Read errors retain their category and diagnostic text. Resource registration and
@@ -648,8 +650,11 @@ The estimate describes the original decode. It excludes the main image,
 external payloads and the optional bulk directory. Engine applies the
 [streaming budget](AssetStreaming.md) separately.
 
-Ordinary loose loads use this metadata path. They check layout and bind a
-resource, then verify each requested field against its stored hash. Unread
+Ordinary loose loads share the wire checks and external bulk policy of
+metadata reads. They own the input needed for restoration across worker
+handoff and scheduling yields. Detached reader outputs and runtime load
+storage may have different representations. Loose loads check layout and bind
+a resource, then verify each requested field against its stored hash. Unread
 fields, padding and the whole segment digest remain unchecked until a full
 audit. Explicit catalog admission, prepared reloads and Cook verification
 retain complete closure checks.
@@ -731,7 +736,7 @@ for Dirty state, snapshot lifetime and failure recovery.
 | Boundary | Input and owned state | Failure responsibility |
 | --- | --- | --- |
 | `AssetPackageInspection.cpp` | Package and companion bytes with mounted identity. | Validate bytes or return metadata, export identities, bulk descriptors and reference edges without constructing objects. |
-| `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings. | Own Archive traversal and consumption checks. Graph construction and rollback belong to the caller. |
+| `AssetPackageLoadArchive.cpp` | Export data and load bindings valid through archive completion. | Own Archive traversal and consumption checks. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |
 | `AssetPackageLinkerSchema.cpp` | Name fixups and direct property queries against Engine-owned linker tables. | Normalize visited identities and reject alias collisions. Linker admission and the load Archive share one property-matching rule. |
 
@@ -743,9 +748,10 @@ publication and rollback to the loader.
 The linker resolves aliases for owners, names and types of visited tags.
 It records original identities and rejects collisions within a tag sequence.
 [Schema admission](ObjectLoading.md#binding-ownership) stops at removed authored
-fields. Stored descendants still undergo structural decoding. Redirects replace handles along
+fields. Stored descendants still require wire validation. Redirects replace handles along
 changed type paths while other linkers retain their original types. Inspection
-and loading share the stored type signature formatter. `ResolveTag` uses current
+and loading compare the same [property type identities](../../ObjectSystem/PackagePersistence.md#property-type-identity).
+The linker uses current
 reflection and the stored property tag for admission, application, dependency
 filtering and override restoration. A failed name fixup requires discarding
 the partially normalized linker candidate.
@@ -757,15 +763,14 @@ Archive manifest consumption. The load service owns request diagnostics and
 callback mutations; the linker transfers only its own compatibility evidence,
 without copying or replacing the complete request report.
 
-The load Archive reads property tags and recursive values directly from those
-tables through ordinary `Serialize` or `SerializeCooked` dispatch. It owns only
-traversal and consumption state; it neither re-encodes values into temporary
-field payloads nor copies nested field records. Primitive and text reads use
+The load Archive applies validated fields through ordinary `Serialize` or
+`SerializeCooked` dispatch. Primitive and text reads use
 Core Archive logical read hooks. Raw reads are limited to explicit opaque Bytes
 and Byte values. Enum reads preserve canonical unsigned storage bits at the
 declared underlying width, including signed C++ enums. Native boolean reads accept
-only zero or one in their U8 scalar descriptor; reflected booleans retain Bool
-storage. Other primitive kind/width mismatches are rejected without coercion.
+only zero or one in their U8 scalar descriptor. Reflected fields use their
+declared leaf types subject to the v19 compatibility rules above.
+Other primitive kind/width mismatches are rejected without coercion.
 Container scopes check indices, duplicate visits and complete
 consumption; stored struct fields must be consumed or explicitly removable under
 authored compatibility policy. Reference resolution and external BulkData use
@@ -774,12 +779,9 @@ the supplied load bindings.
 The owning loader's `Preload(Object)` clears per-export NeedLoad and routes explicit
 `Ar.Preload(Object)` requests; see [object preload](ObjectLoading.md#object-preload).
 `FPackageLoadContext::SerializeExport` serves both authored and cooked field dispatch.
-Property lookup uses each descriptor's declaring type. Consumption records actual reads;
-removable authored fields are skipped by compatibility policy, not premarked
-as consumed. Deprecated-field evidence belongs to the active Struct scope, so
+Field matching follows the [serialization contract](../../ObjectSystem/Serialization.md).
+Deprecated-field evidence belongs to the active Struct scope, so
 nested instances of the same type cannot clear or inherit each other's evidence.
-Indexed containers retain child visitation masks because the Archive API permits
-indexed traversal rather than requiring a sequential formatter cursor.
 
 Synchronous `SavePackage` returns `bool`. Callers that need diagnostics or commit
 effects use `SavePackageDetailed`, which returns `FSavePackageResult` by value.
@@ -1044,8 +1046,10 @@ publication belong to [Asset Cooking and Publication](../Build/Cooking.md).
 ## Compatibility And Canonical Resave
 
 Schema evolution follows the [Archive version policy](../../ObjectSystem/Versioning.md#archive-version-context)
-and the load rules above. Wire validation checks the entire package before
-applying that policy; malformed bytes are not excused by an unknown field name.
+and the load rules above. Schema filtering cannot excuse malformed bytes
+in any stored field. See [binding ownership](ObjectLoading.md#binding-ownership)
+for dependency selection and [failure ownership](ObjectLoading.md#loading-failure-ownership)
+for the consequences of a late field error.
 
 Discarded fields are omitted from live values and authored override ledgers.
 The package recommends canonical resave without becoming Dirty.

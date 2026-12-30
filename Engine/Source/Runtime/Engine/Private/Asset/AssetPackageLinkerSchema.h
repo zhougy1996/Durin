@@ -21,8 +21,16 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	// One compatibility rule shared by linker admission and the load Archive.
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
+	auto MatchesReflectedType(ObjectPackage::FPropertyTypeName Expected, ObjectPackage::FPropertyTypeName Stored) -> bool;
 	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, ObjectPackage::FPropertyTypeName Type) -> bool;
 	auto TypeKind(ObjectPackage::FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
+
+	struct FBoundTag
+	{
+		std::string DeclaringType, FieldName;
+		ObjectPackage::FPropertyTypeName Type;
+		FPropertyLoadBinding Binding;
+	};
 
 	// One package application owns the bindings. Native descriptors remain specific to each Serialize call.
 	using FBoundTypes = std::unordered_map<FName, DStructBase*>;
@@ -31,16 +39,16 @@ namespace Durin::AssetPrivate::LinkerSchema
 	public:
 		auto BindTypes() -> FBoundTypes& { return Types ? *Types : Types.emplace(); }
 		auto FindOwner(FName Name) -> DStructBase*;
-		auto Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
+		// Package-local name ids identify a stored schema before redirects.
+		// Nodes stay stable across recursive preload and worker handoff.
+		using FKey = std::tuple<uint32, uint32, ObjectPackage::FPropertyTypeName, bool, DClass*>;
+		std::map<FKey, FBoundTag> Bindings;
 	private:
 		// Standalone archive reads have no linker. Linked reads use only owner-bound identities.
 		std::optional<FBoundTypes> Types;
 		// Adjacent native fields and repeated struct elements usually share an owner.
 		FName LastOwnerName;
 		DStructBase* LastOwner = nullptr;
-
-		using FKey = std::tuple<std::string, std::string, ObjectPackage::FPropertyTypeName>;
-		std::map<FKey, FPropertyLoadBinding, std::less<>> Bindings;
 	};
 
 	// Temporary lookup caches for one owner-thread slice. Bound types survive yields.
@@ -50,7 +58,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		FIdentityNormalizer(FLoadSchema& Schema, const FPackagePath& Package, uint64& Count, FAssetLoadAudit* Audit)
 			: Bound(Schema.BindTypes()), Package(Package), Count(Count), Audit(Audit) {}
 		auto ExportClass(std::string& Name, size_t Index) -> DClass*;
-		auto NormalizeTag(ObjectPackage::FPropertyTag& Tag, const std::string& Path) -> DClass*;
+		auto NormalizeTag(ObjectPackage::FPropertyTag& Tag, const std::string* FieldPath) -> DClass*;
 		auto Finish(ObjectPackage::FLinkerTables& Linker) -> void;
 	private:
 		auto Class(std::string& Name) -> DClass*;
@@ -68,12 +76,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 		uint64& Count;
 		FAssetLoadAudit* Audit;
 	};
-
-	// DAST orders both names by unsigned bytes. Redirects can change either name.
-	inline auto TagKey(const ObjectPackage::FPropertyTag& Tag) -> std::pair<std::string_view, std::string_view>
-	{
-		return {Tag.DeclaringType, Tag.FieldName};
-	}
 
 	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string;
 
@@ -99,6 +101,5 @@ namespace Durin::AssetPrivate::LinkerSchema
 			Type.GetNumericParameter(), Changed.empty() ? Parameters : std::span<const ObjectPackage::FPropertyTypeName>(Changed));
 	}
 
-	auto TypeWidth(ObjectPackage::EValueKind Kind) -> uint64;
 	auto IntrinsicName(uint64 Layout) -> std::string_view;
 }

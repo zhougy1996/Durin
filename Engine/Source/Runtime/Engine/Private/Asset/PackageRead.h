@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/AssetPath.h"
-#include "DObject/PackageLinker.h"
+#include "DObject/PackageLoadImage.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/UnifiedError.h"
 #include "Threading/ThreadEvent.h"
@@ -54,7 +54,7 @@ namespace Durin
 	};
 
 	// Only the worker writes the detached payload. Done transfers exclusive
-	// ownership of the tables to the owner thread. No live object crosses lanes.
+	// ownership of the load image to the owner thread. No live object crosses lanes.
 	struct FPackagePreparation final : Private::FQueuedWorkNode
 	{
 		FPackagePreparation(std::shared_ptr<FPackageReadMemory> Memory, std::string File)
@@ -84,7 +84,7 @@ namespace Durin
 		std::shared_ptr<FPackageFileAccess> Lease;
 		std::optional<AssetPrivate::FLoosePackageBinding> Bulk;
 		FXxHash128 Digest{};
-		std::unique_ptr<ObjectPackage::FLinkerTables> Tables;
+		std::unique_ptr<ObjectPackage::FPackageLoadImage> Image;
 		FResult Result;
 		FThreadEvent Done;
 		std::atomic_bool Canceled = false;

@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetPackageTaggedCodec.h"
+#include "AssetPackageLinkerSchema.h"
 #include "AssetPackageByteSource.h"
 
 #include "DObject/Class.h"
@@ -23,8 +24,7 @@ namespace Durin
 					.DeclaringType = DeclaringType,
 					.DeprecatedPropertyName = Property->NamePrivate.ToString(),
 					.StoredName = Deprecation->HistoricalName.ToString(),
-					.Kind = PackagePrivate::GetSerializedKind(*Property),
-					.TypeSignature = PackagePrivate::GetSerializedTypeSignature(Property)};
+					.Type = PackagePrivate::MakePackageType(*Property)};
 				Result.DeprecatedPropertyRoutes.push_back(std::move(Route));
 			}
 			if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct)
@@ -75,8 +75,7 @@ namespace Durin
 					Entry.Fields.push_back({
 						.DeclaringType = Declaring->GetQualifiedName().ToString(),
 						.Name = Property->NamePrivate.ToString(),
-						.Kind = PackagePrivate::GetSerializedKind(*Property),
-						.TypeSignature = PackagePrivate::GetSerializedTypeSignature(Property)});
+						.Type = PackagePrivate::MakePackageType(*Property)});
 				}, EPropertyScope::DeclaredOnly);
 			}
 			std::ranges::sort(Entry.Ancestry);
@@ -87,25 +86,25 @@ namespace Durin
 		}
 		std::ranges::sort(Result.Classes, {}, &FReflectionSchemaClass::QualifiedName);
 		std::ranges::sort(Result.DeprecatedPropertyRoutes, [](const auto& Left, const auto& Right) {
-			return std::tie(Left.DeclaringType, Left.StoredName, Left.TypeSignature)
-				< std::tie(Right.DeclaringType, Right.StoredName, Right.TypeSignature);
+			return std::tie(Left.DeclaringType, Left.StoredName, Left.Type)
+				< std::tie(Right.DeclaringType, Right.StoredName, Right.Type);
 		});
 		return Result;
 	}
 
 	auto FReflectionSchemaCatalog::FindDeprecatedPropertyRoute(
 		std::string_view DeclaringType, std::string_view StoredName,
-		DurinCodeGen::EPropertyGenFlags Kind, std::string_view TypeSignature) const
+		ObjectPackage::FPropertyTypeName Type) const
 		-> const FReflectionDeprecatedPropertyRoute*
 	{
 		if (const FReflectionSchemaClass* Class = FindClass(DeclaringType))
 			if (const FReflectionSchemaField* Field = FindField(*Class, DeclaringType, StoredName);
-				Field && Field->Kind == Kind && Field->TypeSignature == TypeSignature) return nullptr;
+				Field && AssetPrivate::LinkerSchema::MatchesReflectedType(Field->Type, Type)) return nullptr;
 		const FReflectionDeprecatedPropertyRoute* Match = nullptr;
 		for (const FReflectionDeprecatedPropertyRoute& Route : DeprecatedPropertyRoutes)
 		{
 			if (Route.DeclaringType != DeclaringType || Route.StoredName != StoredName
-				|| Route.Kind != Kind || Route.TypeSignature != TypeSignature) continue;
+				|| !AssetPrivate::LinkerSchema::MatchesReflectedType(Route.Type, Type)) continue;
 			if (Match) return nullptr;
 			Match = &Route;
 		}

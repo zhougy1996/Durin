@@ -3,7 +3,7 @@
 Summary: Define immutable per-object replacement intent, manager queries, traversal lifetimes, and validated restoration.
 Modules: CoreDObject, Engine
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-30
 
 ## State and operations
 
@@ -81,38 +81,34 @@ destruction invalidates it; durable conversion then returns `StaleTraversal`.
 Spans obtained from a view have the same borrowed lifetime. Reflected and native
 field segments store the declaring type and field name. They hold no type
 tree or reflection pointer. Metadata replacement cannot leave a dangling
-property pointer in the path. `ToDurablePath` explicitly copies canonical tokens. Map keys themselves
-cannot represent replacement routes. Map values require a notified canonical key.
-A saving visitor stores the notification in the next depth slot. The matching
-key and value reuse that slot, so a nested Map cannot overwrite its enclosing
-value's token. Loading attaches a token inside the active value scope.
-Reflected package capture resolves overrides at the container field and skips
-these notifications for individual entries.
-Container positions are transient and do not establish persistent element identity.
+property pointer in the path.
+
+An explicit durable Map-value selector needs a canonical key for each Map
+it crosses. `ToDurablePath` copies available tokens and reports an unavailable
+key if the requested path cannot be represented. Map keys cannot own intent.
+Package capture and restoration operate at the owning container field.
+A historical Forced member inside a container restores that whole container,
+even across nested Maps. Loading need not construct durable element paths.
 
 ## Restricted load restoration
 
 General callers always use strict validation. Unfiltered authored package
-loading stages Forced boundaries in a single `FOverriddenPropertyRestoreContext`
-during field consumption. Only current reflected paths contribute candidates.
+loading stages Forced boundaries from current reflected paths only.
 A Forced field shadows its children. Map keys, native-only fields and deprecated
-routes carry no replacement intent. Neither path rescans the serialized tree.
+routes carry no replacement intent.
 
-The manager can publish without resolving live paths when the concrete object
-inherits `DObject::Serialize`, nested schemas are complete, metadata identities
-match and there is no custom Struct serializer or PostDeserialize callback.
-`InternalConstructor<T>` records the compiled proof and RTTI must match the
-concrete object. Otherwise the manager validates candidates against live values
+Published replacement boundaries must be valid on the deserialized object.
+If observations cannot establish a boundary, validate it against live values
 after deserialization. Filtered contexts cannot publish observations. Cooked
 loading skips intent restoration.
 
-The context is consumed once in the synchronous validated-load callback while
-the archive is alive. Its weak traversal lease expires on archive destruction or
-chain mutation. Escaping the callback cannot preserve a reusable validation
+When used, `FOverriddenPropertyRestoreContext` is single-use and valid only
+inside the synchronous validated-load callback. Archive destruction or chain
+mutation invalidates it. Escaping the callback cannot preserve a reusable validation
 capability. The manager normalizes and atomically publishes the validated paths.
 It exposes no trust/skip-validation flag or unchecked
 path setter. The callback must not mutate values or reflection before consuming
-the evidence. The Engine loader consumes the context directly in the callback.
+the evidence.
 
 Restoration follows value application and Struct callbacks, before graph validation
 and PostLoad. Later migration-owned changes remain authoritative. Failure, callback

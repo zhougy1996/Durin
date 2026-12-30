@@ -4,7 +4,7 @@ Summary: Define canonical byte archives, object-aware logical serialization, dup
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Archive And Object Serialization
 
@@ -121,7 +121,7 @@ Payloads retain owned decoded containers, not borrowed input views. A live
 replacement operation owns its detached candidate and publishes it only after
 complete decode and validation; serialization does not add another candidate.
 These rules do not relax transactional Blob, bounded-sequence,
-BulkData, reflected-Struct, or package-loading contracts.
+BulkData, or package-loading contracts.
 
 Stored extents and decoded allocation counts are independently bounded before
 growth. Families preserve structured Archive failures through internal calls;
@@ -181,9 +181,8 @@ validating table indices and Outer topology.
 type tags, sortable signed and unsigned integers, zero-normalized IEEE floating
 values, strings, names, GUIDs, enum storage, and Struct field framing. Both the
 live reflected-property entry and construct-free decoded values use this
-writer. Canonical traversal borrows key and value addresses for one pass.
-The ordered key set owns a contiguous token buffer and records each token's
-offset, length and original visitation index. Sorting compares unsigned bytes.
+writer. Canonical traversal preserves key/value associations and orders tokens
+by unsigned bytes, independent of iteration order.
 A failed token build leaves the caller's prior output unchanged. The live reflected APIs return
 `std::expected<void, FReflectedMapKeyError>`, with typed failure reasons, owned property identities,
 array bounds, and an outer-to-inner property/index route. The detached package
@@ -213,14 +212,21 @@ or specialized slot operation. Obtain purpose, versions, preload access
 and failure reporting through `Record.GetArchive()`. Independent payload
 codecs keep their byte archive signatures.
 
+For reflected fields, the archive selects the field and source, opens the
+slot and frames fixed arrays. Within CoreDObject, `FProperty::SerializeItem`
+transfers one selected value using its container and index so generated
+accessors remain effective. Structs and dynamic containers own their nested
+value transfers and commit rules. They reuse the active archive for nested
+fields, elements and references. Snapshots use the same value operations.
+
 Missing or duplicate base calls and unbalanced scopes fail. Package
 serializers cannot enter another export. Except for Duplicate, repeated
 declaring type and field name pairs fail within a record. Closing that
 record releases its sibling identities. Container slots advance in order.
 Each reflected Map entry holds a typed key followed by its value. Writers
-that require canonical order build unique keys once. A numeric bulk transfer
-consumes the same element count and uses the same layout as individual
-visits. Duplicate retains paths for diagnostics and replays positional
+that require canonical order reject duplicate canonical keys. A numeric bulk
+transfer preserves the values, order and logical limits of individual visits.
+Duplicate retains paths for diagnostics and replays positional
 bytes. The serializer remains responsible for matching order and meaning.
 
 The active chain identifies fields by declaring type and name. The next
@@ -278,27 +284,33 @@ provisional compatibility candidates; the exact cooked Archive manifest and
 complete field consumption validate them before publication. Cooked loads do
 not restore authored-override intent.
 
-Package loading accepts named fields in serializer order. Export and nested
-Struct tags are unique and sorted by declaring type and field name. After
-resolving legacy names, the loader restores that order only where needed
-and rejects collisions before creating objects. The archive checks the first
-unread tag, then uses binary search for a later key. Only a successful
-out-of-order read needs a bitmap. Missing fields leave the cursor unchanged.
-Unread tags must resolve to removed fields in authored packages. Cooked
-packages require every tag to be consumed.
+Package loading matches reflected fields by owner, name and compatible type.
+Serializers must not rely on arbitrary lookup order or revisiting earlier
+fields. A missing optional field leaves its destination at the applicable
+baseline. Consume each admitted field once. Only removed fields may remain
+unread in authored packages. Cooked packages require full consumption.
 
-Each package load shares reflected bindings across schema validation,
-dependency traversal, object serialization and override restoration. A binding
-uses the normalized declaring type, stored field name and interned property
-type. The same name can select a current property in one array element and
+A tagged reader can drive reflected transfer from the stored properties.
+The same filters and `SerializeItem` apply on both traversal paths.
+Declaration traversal remains available for omitted-member callbacks,
+inherited reference checks and positional intrinsic layouts. Explicit native
+visits match the declared name and logical type within the active record.
+
+Dependency selection, object serialization and override restoration must
+agree on the route for a normalized declaring type, field name and stored
+type. Reject collisions between admitted identities and incompatible types
+before PostLoad or publication. The loader may resolve a field when it is
+consumed if its identity was not needed earlier for dependency selection.
+The same name can select a current property in one array element and
 a historical conversion in another. The loader compares type parameters
 directly, including nested Array and Map types. Native fields still supply
 their descriptors on each call. Native Array and Map parameters must match
-stored Struct versions even for empty containers. Text signatures serve
-schema inspection and catalog output only.
+stored Struct versions even for empty containers. The reflection catalog
+uses the same type identities and compatibility rules as loading. Text
+signatures are derived for diagnostics and Cook dependency records.
 
-`FArchiveLogicalTypeDescriptor` describes fixed-width scalars, enums, String,
-Name, Guid, bytes, hard and soft objects, structs, Array, Map, and fixed arrays
+`FArchiveLogicalTypeDescriptor` describes Bool, Byte, fixed-width numbers,
+enums, String, Name, Guid, Bytes, hard and soft objects, structs, Array, Map, and fixed arrays
 without using C++ layout. There is no generic `sizeof(T)` serialization
 fallback. `FArchiveFieldDescriptor` combines that recursive logical type with
 the stable declaring type, field name, array dimension, and property flags;
@@ -341,8 +353,13 @@ no supported recovery boundary at which partially applied state can resume.
 Unsupported capabilities and types, malformed or truncated
 payloads, invalid references and paths, unsupported versions, serializer
 contract violations, and scope errors therefore abort the owning operation at
-a stable path. A consumer owns construction, publication, rollback, and
-destruction; those lifecycle steps are never hidden inside `Serialize`.
+a stable path. The consumer owns construction, publication and cleanup.
+A failed read can leave partial writes inside the current Struct, Array or Map,
+including when a nested value or `PostDeserialize` fails. Storage must remain
+safe to destroy. Callers must discard or restore the affected value before
+using it. Package loading discards failed private candidates and protects
+existing residents under
+[loading failure ownership](../Assets/Packages/ObjectLoading.md#loading-failure-ownership).
 
 The semantic reflected-value layer is shared by duplication,
 property snapshots, editable copying, and authored-package Archives. Hard
@@ -420,14 +437,16 @@ keep their enclosing values present. Signed enum capture retains the underlying
 signedness, so negative and positive enum changes participate in delta comparison.
 
 DAST v19 carries an export baseline byte and a baseline byte before each Struct
-value. Mode 0 is complete and uses constructor-initialized temporary storage;
-mode 1 patches the initialized parent value; mode 2 copies the registered Struct
-type default into managed temporary storage before applying present fields.
+value. Mode 0 starts from constructor defaults and requires complete data.
+Mode 1 patches the initialized parent value. Mode 2 starts from the registered
+Struct type default and applies present fields.
 Complete saving emits all selected fields and skips the registered type default.
 Type defaults can be nonzero and differ from the paired parent value.
 Missing eligible defaults fail. Each present field retains its own name,
-type, provenance and value. The reader validates tag identity, shape and
-canonical order before object construction.
+type, provenance and value. All stored fields, including removed fields,
+must pass wire identity, shape and canonical ordering checks. Validate bounds
+before accessing data. A wire failure rejects the package even if the
+affected field has no live destination.
 
 An omitted type-relative field follows later changes to the registered default.
 Complete saving or a whole-container Forced replacement pins
@@ -462,8 +481,9 @@ Capture preserves any previously published linker on failure.
 `CapturePackage` selects Delta only for authored saves without
 per-save substitutions or omissions. `EPackageSaveMode::Complete`, cooking and
 nonempty save overrides bypass default pairing and comparison.
-All modes collect tags, imports and versions during one serialization
-of each retained export. A filtered Cook starts with all eligible top-level
+All modes collect tags, imports and versions for the same retained exports.
+The [export callback contract](PackagePersistence.md#ownership-and-entry-points)
+applies across modes. A filtered Cook starts with all eligible top-level
 assets. A local reference schedules its target and any missing Outers.
 Scheduled objects have stable indices even in cycles. Retaining editor data
 includes every selected candidate. Only serialized objects contribute
@@ -505,16 +525,15 @@ Forced complete-field intent and Complete emission remain distinct.
 Structs use the shared reflected save-selected field walk by default. A declared
 `FDStructOps::Serialize(FArchive&, void*)` callback replaces that complete walk
 once per value for purposes that admit a custom codec. Package capture
-requires complete reflected Struct fields and rejects custom byte codecs. Loading decodes into managed storage initialized according to the explicit
-Struct baseline described above. After the complete field walk
+requires complete reflected Struct fields and rejects custom byte codecs.
+Loading honors the selected Struct baseline. After the complete field walk
 or custom serializer succeeds, an optional `PostDeserialize` callback receives
 the Archive purpose and source format version and returns `std::expected<void, FObjectValidationError>`.
 The context has no error-text slot or text rejection helper. `FDStructOps` version 2
 requires this typed callback signature. Failures retain the Struct identity,
-source version and module-owned cause through Archive/snapshot results. Only successful repair is
-copy-assigned into the live destination, so truncation, missing capabilities,
-or `PostDeserializeRejected` leaves the prior value unchanged. Hidden GC
-references remain the separate responsibility of `CollectReferences`. A custom
+source version and module-owned cause through Archive/snapshot results.
+Rejection fails the read. Hidden GC references remain the separate
+responsibility of `CollectReferences`. A custom
 Struct serializer whose reflected schema contains an `EditorOnly` field cannot
 claim automatic editor-only filtering; a filtering Archive rejects that bypass
 until the serializer honors `IsFilterEditorOnly()` itself or the Struct returns
@@ -639,13 +658,10 @@ overrides; it never edits the live object to manufacture a before snapshot.
 onto initialized parent storage when omitted fields must survive promotion.
 Ordinary snapshot callers keep the default complete baseline. Transaction parent
 baselines preserve matching Array elements and Map values before loading selected
-Struct fields, so excluded fields are not accidentally reset by detached storage.
-Transaction object capture rejects arrays without reversible load operations or
-CopyAssign and maps without reversible load operations or Lookup. This prevents
-capturing a state whose detached restore would silently reset omitted fields.
-Container overlay uses the non-consuming `PreservesContainerParentValues` query;
-`GetStructBaseline` is called only at a Struct boundary because package readers
-consume a baseline marker there.
+Struct fields. Transaction capture rejects container shapes that cannot restore
+the selected fields while preserving omitted values. Checking whether to
+preserve parent elements must not consume a Struct baseline marker. Package
+readers consume that marker only at the corresponding Struct boundary.
 
 Property snapshot capture/restore APIs return `std::expected<void, FPropertySnapshotError>`, with
 owned validation context, operation and array indices, exact reference-table
@@ -653,20 +669,26 @@ failure reasons/counts, and Archive code/path context. The Archive retains its f
 retain its owned typed value cause when available; opaque archive text is copied
 only when there is no typed cause. `ToString` formats these operation-specific
 causes at presentation boundaries. The legacy Archive string adapter remains
-available to consumers requiring text. Capture
-publishes its payload only on success; restore retains the existing detached
-Struct/container commit and hard-reference resolution rules. Shared property
-error records live in `DObject/PropertyDiagnostic.h`.
+available to consumers requiring text. Shared property error records live in
+`DObject/PropertyDiagnostic.h`.
+
+Capture publishes its payload only on success. `RestorePropertyValue` and
+`RestorePropertyValuePayload` validate the target and snapshot type before
+decoding into the supplied storage. Unresolved hard references fail restoration.
+Even a complete decode can fail the final trailing-byte check after writing
+the target. A caller that needs the old value must isolate the read or provide
+its own recovery.
 
 `InitializeObjectFromDefaults` and `CopyEditableObjectProperties` return
 `std::expected<void, FObjectPropertyCopyError>`, without string error outputs. They retain owned
 source/destination types and identities, nested reference routes, and typed
-property-value, snapshot, container and Archive causes. Default initialization
-still delegates graph rollback to its caller. Editable copying restores earlier
-fields on failure, retains the original failure plus the first rollback failure,
-and marks the destination dirty only on success. The first rollback failure
-remains a separate optional snapshot outcome. Engine/editor callers
-format explicitly with `ToString`.
+property-value, snapshot, container and Archive causes. The caller owns graph
+rollback for default initialization. Editable copy saves each destination
+value before writing it. On failure it attempts to restore affected values
+in reverse order, including a value whose read failed. The original error
+retains the first recovery failure in `RollbackCause`. In that case the
+destination may be partially restored. Only successful copying marks the
+destination dirty.
 
 Property snapshots and editable copies operate on selected values rather than
 pretending to serialize a complete object; snapshots root their captured hard

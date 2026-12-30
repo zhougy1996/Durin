@@ -4,7 +4,7 @@ Summary: Define reflected property authoring, registration, value access, contai
 
 Modules: CoreDObject
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-30
 
 For type ownership and registration, see [Reflection system](ReflectionSystem.md).
 Struct value capabilities are defined by [Reflected struct operations](StructOperations.md).
@@ -192,11 +192,8 @@ Neither form supplies value construction, destruction, copying, size, or
 alignment. The intrinsic struct's own `FStructParams` and `FDStructOps` remain
 the authority for those facts.
 
-Transactional struct loading also supports an accessor-backed struct field.
-It constructs a temporary offset-zero property using the same `DStruct`, loads
-and repairs that detached value, then copy-assigns through the original field's
-accessor. This keeps matrix-column loading atomic without pretending that a GLM
-column has a portable byte offset.
+Struct loading resolves accessor-backed fields through their accessors.
+This supports matrix columns without assuming a portable GLM column offset.
 
 ## Byte And Blob Properties
 
@@ -276,12 +273,10 @@ The `FProperty` copy boundary reports thrown copy callbacks as failure; failed
 construction leaves value storage non-live. The strong assignment guarantee
 belongs to these container adapters, not arbitrary user-defined struct assignment.
 
-Array/Map loading uses `FDetachedContainerStorage`: input is decoded into a
-managed temporary container, counts are bounded before allocation, duplicate
-logical Map keys are rejected, and the destination is committed only after all
-nested values and post-deserialize work succeed. Failure leaves the destination
-logically unchanged. GC, runtime Archive, snapshots, Engine, and editor
-property access all use the same checked operations.
+Array and Map loads bound counts before allocation, reject duplicate logical
+Map keys and propagate nested failures. The copy adapter guarantee does not
+extend to [Archive reads](Serialization.md). A failed load may leave partially
+decoded elements in the destination.
 
 Containers may be nested up to `MAX_CONTAINER_PROPERTY_DEPTH` in DurinHeaderTool, currently 4. For example:
 

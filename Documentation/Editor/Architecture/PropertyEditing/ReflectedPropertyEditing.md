@@ -193,9 +193,10 @@ Target validation and path resolution return `FPropertyEditPathError` with
 owned location and nested failure context. Failed resolution leaves its output
 unchanged. `FPropertyValueDraft` returns `FPropertyValueDraftError`, preserving
 initialization, storage, snapshot, and path causes without formatting. Invalid
-drafts keep their initialization cause; failed restore remains retryable and
-never publishes to the live object. Successful retries do not alter errors
-already returned to callers.
+drafts keep their initialization cause. A rejected draft never publishes to
+the live object. A type mismatch permits retry with a compatible payload.
+After a decode failure discard the partial draft. Returned errors own their
+context across retries.
 
 ## Generic Mutation
 
@@ -208,7 +209,11 @@ while its target remains live. Retiring the target in a proposal or dirty notifi
 rejects publication.
 Canceling the recording discards its undo entry. A request to finish a gesture
 during a property write is settled after publication. A failed write returns its
-diagnostic. Same-target nested writes from a proposal hook are rejected.
+diagnostic. Publishing a single draft restores a snapshot into live storage.
+A restore or subsequent readback failure can leave that storage changed.
+Undo and redo follow the [replay fault policy](../Transactions/Transactors.md#replay-outcomes).
+
+Same-target nested writes from a proposal hook are rejected.
 Subsequent writes compare against live storage, including corrections made by
 post-edit hooks.
 
@@ -243,7 +248,9 @@ each object's original value for cancellation and undo.
 A typed write prepares each owner's draft from its own live root. Validation
 and normalization finish for the whole selection before publication. Nested
 metadata bounds apply to the leaf resolved after the owner normalizes the draft. Each
-changed owner participates in the same transaction. Post-change notifications
+changed owner participates in the same transaction. If applying a selected
+value fails, the handle attempts to restore the affected owners, including
+the failing owner, and reports any recovery failure. Post-change notifications
 follow publication so listeners can read the complete selection. A reset
 resolves each owner's own default. A preview retains every owner and captures
 each original leaf before the first update. Cancellation restores those leaves

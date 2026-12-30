@@ -39,7 +39,7 @@ namespace Durin
 
 	auto FPackagePreparation::ReleaseStorage() -> void
 	{
-		Tables.reset();
+		Image.reset();
 		Bulk.reset();
 		// A completed work node can outlive publication and an immediate resave.
 		Lease.reset();
@@ -82,19 +82,19 @@ namespace Durin
 			if (Canceled.load()) return {};
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.DecodePackage");
 			Digest = FXxHash128::HashBuffer(*Loaded);
-			Tables = std::make_unique<ObjectPackage::FLinkerTables>();
+			Image = std::make_unique<ObjectPackage::FPackageLoadImage>();
 			const FAssetPackageReadContext Context{.PackageBytes = *Loaded, .PackagePath = Path,
 				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true,
 				.PhysicalPath = File, .OutBulkEntries = BulkStamp.Size ? &DecodedEntries : nullptr,
 				.OutRetainedBytes = &Retained};
-			if (auto Result = TaggedPackage::DecodeLinker(Context, *Tables); !Result) return Result;
+			if (auto Result = TaggedPackage::ReadLoadImage(Context, *Image); !Result) return Result;
 		}
 		if (Canceled.load()) return {};
 		if (BulkStamp.Size)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.BindBulkMetadata");
 			const auto Entries = std::move(DecodedEntries);
-			const auto& Summary = Tables->Metadata.Summary;
+			const auto& Summary = Image->Tables.Metadata.Summary;
 			Memory->Update(Charge, Retained + Entries.capacity() * sizeof(FPackageBulkDataEntry));
 			auto Binding = FLoosePackageBinding::Prepare(File,
 				{.Extent = Summary.BulkDataSize, .Digest = Summary.BulkDataHash, .bCooked = Summary.bCooked}, Entries, Lease);

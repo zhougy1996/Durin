@@ -69,7 +69,9 @@ its cook enums and concrete redirector objects at this boundary. Bulk capture
 consumes immutable archive buffers and generic descriptors; family compilation,
 source-data preparation and asset dependency policy remain in Engine.
 
-Delta, Complete and Cook each serialize a retained export once.
+Delta, Complete and Cook invoke the object's serialization entry point
+once per retained export. Internal traversal and validation may use multiple
+passes without repeating user callbacks.
 Capture assigns local indices. Consumers resolve them through the returned
 linker, including Outer and top-level asset links. The format writer orders
 imports and exports by serialized path, remaps indices and assigns physical
@@ -79,10 +81,11 @@ provides detached read-back.
 ## Property type identity
 
 CoreDObject interns immutable property types. Each `FPropertyTypeName` is a
-four-byte process-local handle. Zero denotes an empty handle. Capture maps
-archive descriptors directly to tag types, preserving declared enum signedness,
-native Struct versions and fixed dimensions. Reflected Bool uses its own
-tag. A native Boolean with an unsigned eight-bit descriptor uses U8 and
+process-local handle with a distinct empty state. Capture, schema inspection
+and loading derive the same identity from the logical field descriptor,
+preserving declared enum signedness, native Struct versions and fixed
+dimensions. Reflected Bool and Byte keep distinct tags at every nesting
+level. A native Boolean with an unsigned eight-bit descriptor uses U8 and
 accepts only zero or one. Struct types identify
 their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
 scalar metadata and ordered child handles. Published entries stay stable.
@@ -91,6 +94,12 @@ The [v19 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
 writes descriptions inline, with no process-local indices. Both export and
 Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
 can decode sparse fields directly without a separate schema table.
+
+Earlier v19 captures used Bytes for a reflected Byte and U8 for a reflected
+Bool directly in a Map key or value. When binding those fields, loading
+accepts exactly one byte for the former and only zero or one for the latter.
+These legacy tags cannot distinguish an old one-byte Blob or numeric Map
+entry with the same representation. New saves emit the declared leaf types.
 
 The logical Archive keeps weak and owning references distinct. Both use the
 same typed object index in v19. The package schema maps either wrapper to
@@ -109,7 +118,9 @@ field order. Missing entries produce a null index. See the
 
 ### Detached container storage
 
-`DObject/PackageContainer.h` defines `FContainerLayout`. The interned type
+The following storage rules are local to `FContainerLayout` in
+`DObject/PackageContainer.h`. Consumers should use its logical row accessors
+when they do not need raw storage. The interned type
 selects one storage form for every Array, FixedArray or Map. A row is one
 element or one key followed by its value. When every part is Bool, Byte,
 a fixed-width integer, a float or an Enum, `FSerializedValue::Bytes` stores
@@ -124,11 +135,8 @@ bitwise numeric identity, including signed zero and NaN payload differences.
 Property diagnostics identify the first differing index.
 
 During capture, object policy selects fields, defaults, provenance and
-dependencies. Tagged output holds the selected values and container layout.
-The formatter may transfer a contiguous numeric array or borrow numeric Map
-rows in canonical order. A declined transfer falls back to visiting elements
-in the same order. Both paths must agree on stored bytes and rejection
-behavior.
+dependencies. Bulk and element-wise transfers must agree on logical values,
+canonical output and rejection behavior.
 
 The DAST v19 codec still emits typed values with variable-length integers,
 canonical floating-point bits and canonical Map order. The packed memory

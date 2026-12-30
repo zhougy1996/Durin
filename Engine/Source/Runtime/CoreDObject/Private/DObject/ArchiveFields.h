@@ -4,15 +4,25 @@
 
 namespace Durin
 {
-	class FMapProperty;
+	enum class EPropertyScope : uint8;
 }
 
 namespace Durin::Private
 {
-	struct FCanonicalMapEntries;
-	struct FCanonicalMapKeys;
+	// Borrows the active slot and storage for the duration of SerializeItem.
+	struct FPropertyItem
+	{
+		FObjectArchive& Ar;
+		FStructuredArchive::FSlot&& Slot;
+		void* Container;
+		uint32 ArrayIndex;
+		bool bIncludeRawObjectReferences;
+	};
 
-	auto BuildUniqueMapKeys(FArchive& Ar, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys*;
+	auto IncludeProperty(FObjectArchive& Ar, FProperty& Property, bool bIncludeRawObjectReferences) -> bool;
+	auto SerializeReflectedFields(FObjectArchive& Ar, FStructuredArchive::FRecord& Record, const DStructBase& Type,
+		FName Owner, void* Container, EPropertyScope Scope, bool bIncludeRawObjectReferences,
+		std::vector<FName>* OmittedProperties = nullptr) -> void;
 
 	// Persisted field keys use display spelling and lexical numeric suffixes.
 	// Borrow the pooled text for ordinary names instead of formatting every comparison.

@@ -20,6 +20,7 @@ namespace Durin { struct FCookSource; }
 namespace Durin::ObjectPackage
 {
 	class FLinkerTables;
+	class FPackageLoadImage;
 }
 
 namespace Durin::AssetPrivate
@@ -42,9 +43,9 @@ namespace Durin::AssetPrivate
 	{
 		auto ReadCookSource(const FAssetPackageReadContext& Context, FCookSource& Out)
 			-> std::expected<void, UnifiedError::FError>;
-		auto DecodeLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
-			ObjectPackage::EExternalBulkPolicy Policy = ObjectPackage::EExternalBulkPolicy::Load)
+		auto ReadLoadImage(const FAssetPackageReadContext& Context, ObjectPackage::FPackageLoadImage& Out)
 			-> std::expected<void, UnifiedError::FError>;
+		auto ValidateBytes(const FAssetPackageReadContext& Context) -> std::expected<void, UnifiedError::FError>;
 		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
 			ObjectPackage::EExternalBulkPolicy Policy = ObjectPackage::EExternalBulkPolicy::Load)
 			-> std::expected<void, UnifiedError::FError>;

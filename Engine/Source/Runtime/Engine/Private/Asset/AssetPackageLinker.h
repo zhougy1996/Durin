@@ -17,7 +17,7 @@
 #include "Asset/PackageResource.h"
 #include "Asset/Load.h"
 #include "Asset/PackageGraphPreparationError.h"
-#include "DObject/PackageFormat.h"
+#include "DObject/PackageLoadImage.h"
 #include "DObject/AssetPath.h"
 
 namespace Durin::AssetPrivate
@@ -111,7 +111,7 @@ namespace Durin::AssetPrivate
 	// work from CreateExports through publication or rollback.
 	struct FLinkerEvents;
 	using FLinkerResult = std::expected<void, UnifiedError::FError>;
-	auto PrepareLinker(ObjectPackage::FLinkerTables&& Tables, FArchiveState Options) -> std::shared_ptr<FLinkerEvents>;
+	auto PrepareLinker(ObjectPackage::FPackageLoadImage&& Image, FArchiveState Options) -> std::shared_ptr<FLinkerEvents>;
 	auto ValidateSummary(FLinkerEvents& Events, FLinkerImports& Imports,
 		std::chrono::steady_clock::time_point Deadline) -> FLinkerResult;
 	using FBoundImports = std::unordered_map<FSoftObjectPath, DObject*>;

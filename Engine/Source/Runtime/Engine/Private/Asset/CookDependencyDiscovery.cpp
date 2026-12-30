@@ -7,6 +7,7 @@
 #include "Misc/PackageWriter.h"
 #include "PackageLoadTransaction.h"
 #include "CookDependencyDiscovery.h"
+#include "AssetPackageLinkerSchema.h"
 #include "CookMemoryBudget.h"
 #include "Engine/AssetManager.h"
 #include "DObject/DObjectArray.h"
@@ -617,7 +618,14 @@ namespace Durin::AssetPrivate
 		std::vector<const FReflectionDeprecatedPropertyRoute*> Routes;
 		for (const auto& Route : Schema.GetDeprecatedPropertyRoutes()) if (SeenTypes.contains(Route.DeclaringType)) Routes.push_back(&Route);
 		Writer.WriteU32(static_cast<uint32>(Routes.size()));
-		for (const auto* Route : Routes) { Writer.WriteString(Route->DeclaringType); Writer.WriteString(Route->StoredName); Writer.WriteString(Route->DeprecatedPropertyName); Writer.WriteU32(static_cast<uint32>(Route->Kind)); Writer.WriteString(Route->TypeSignature); }
+		for (const auto* Route : Routes)
+		{
+			Writer.WriteString(Route->DeclaringType);
+			Writer.WriteString(Route->StoredName);
+			Writer.WriteString(Route->DeprecatedPropertyName);
+			Writer.WriteU32(static_cast<uint32>(LinkerSchema::TypeKind(Route->Type)));
+			Writer.WriteString(LinkerSchema::TypeSignature(Route->Type));
+		}
 		if (SchemaFailure.Error != ECookInputError::None) return Fail(std::move(SchemaFailure));
 		if (Writer.HasError()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaEncoding,
 			.Package = Path, .Name = Name, .Actual = Writer.Tell(), .Maximum = MaximumCookDependencyValueBytes, .Expected = 4096});

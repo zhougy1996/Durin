@@ -30,7 +30,7 @@ namespace Durin
 		enum class EKind : uint8
 		{
 			Scalar, Enum, String, Name, Guid, Bytes, BulkData, Object, SoftObject, WeakObject,
-			Struct, Array, Map, FixedArray
+			Struct, Array, Map, FixedArray, Bool, Byte
 		};
 
 		EKind Kind = EKind::Bytes;

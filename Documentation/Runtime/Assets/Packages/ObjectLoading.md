@@ -3,30 +3,37 @@
 Summary: Define object preload ownership and bindings, tag-based property resolution, override restoration ordering, and diagnostics.
 Modules: Engine, CoreDObject
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Binding ownership
 
-Engine normalizes serialized names for the fields it admits. Admission and preload
-share a package-local schema binding for each declaring owner, field name and
-stored type. A binding selects a current, deprecated, removed or incompatible
-route. Instance cursors own field consumption and container positions.
+Engine resolves each admitted field by normalized owner, name and stored
+type. Dependency selection, preload and override restoration must agree on
+the current, deprecated, removed or incompatible route. Field consumption
+and container positions are local to the instance.
 
-Name fixup binds canonical types on the owner. Worker serializers use the
-package schema without consulting the global reflection registry.
+The owner binds canonical types and any reflection data needed by worker
+serializers. Workers cannot query the global reflection registry. Owner and
+worker archives use the same package identity, versions, purpose,
+capabilities, editor filtering and target.
 
-At admission the load context binds the package tables, DAST and custom
-versions, purpose, capabilities, editor filtering and target. Owner and worker
-archives start from these same facts. Each export retains its own cursor.
+A package shares resolved field identities across exports. The lookup
+distinguishes stored owner, name, full type, native ownership and the target
+class for root fields. Each occurrence keeps its own payload offset and
+provenance. The owner checks sibling collisions after redirects and applies
+removal and deprecation policy at each use. Native serializers still supply
+their own descriptors when reading named fields.
 
-The linker prepares one export at a time. In a single walk of verified
-records it normalizes each tag before checking its binding, collects active
-imports and records deprecated routes. It skips scalar container sides.
-A time slice can end between exports. The next slice resumes at the first
-unprepared export with the same bound types and property bindings.
+The reader verifies dependency entries against the encoded references before
+handoff. For authored packages the owner checks the reflected fields on each
+import route, stopping at a removed ancestor. Cooked entries identify targets
+directly. A yield or recursive preload must preserve the input, binding
+decisions and consumption state without repeating callbacks.
 
-Canonicalization evidence uses stored positions before sorting renamed
-fields. After identifying a removed authored field, the linker skips its
+Only stored identities contribute compatibility evidence. An audit can
+summarize repeated uses of the same identity change. Container positions,
+traversal order and the number of matching elements are incidental.
+After identifying a removed authored field, the linker skips its
 value subtree. Descendant aliases produce no load evidence and cannot cause
 identity collisions. The discarded field still recommends a canonical resave.
 This does not relax wire validation or collisions within a visited sequence.
@@ -38,12 +45,12 @@ inside a container. A native field contributes its own references regardless
 of reflected names. A shared target remains live if any admitted use survives.
 Private preparation and ordinary loading use the same admitted paths.
 Cooked loading rejects removed fields and requires the cooked projection.
-Load audit evidence covers visited tags, including reused exports.
+Load audits include compatibility changes on reused exports.
 PostLoad sees the deprecated fields actually consumed
 by the object's archive.
 
-The file worker holds a package lease while reading, hashing and decoding
-detached tables. For loose bulk it checks companion extent and descriptor
+The file worker holds a package lease while reading and verifying the
+main image. For loose bulk it checks companion extent and descriptor
 metadata, retaining the same lease in the binding. The owner checks map
 class metadata and registers the resource before constructing objects.
 Serializers or PostLoad may demand verified fields. Otherwise loading and
@@ -54,18 +61,20 @@ Later load failure retains ordinary resource-retirement ownership.
 ## Package event graph
 
 Requests subscribe to roots in one CoreDObject graph. Each package owns
-the decoded linker, exact import paths and resolved package edges for its
+the load data, exact import paths and resolved package edges for its
 execution. The graph indexes the resolved logical name by `FPackageId` and
 checks path equality before joining. An ID collision fails the conflicting
 request or importer and leaves the original execution intact. Predictions
-are optional and cannot force a join. Authored summaries admit the schema
-and resolve redirects before adding required dependencies. Cooked packages
-link required edges from the registry at read admission. The owner can
+are optional and cannot force a join. Authored summaries resolve redirects
+and filter inactive uses before adding required dependencies. Cooked
+packages link required edges from the registry at read admission. The owner can
 start child reads while the parent is decoding. A reading package remains
 outside the setup barrier and cycle search until its summary completes.
 Unknown or newer unsupported custom versions fail before construction.
-Property identity collisions must prevent PostLoad and publication of the
-affected package. Callers cannot assume that no private object was constructed.
+Field identity collisions, incompatible admitted types and malformed
+values must prevent graph validation, PostLoad and publication of the
+affected package. A private constructor or serializer may already have run.
+Construct-free inspection remains a separate operation.
 Cooked summary processing still verifies the main image against the manifest
 and rejects disagreement between resolved import packages and scheduled
 edges before construction. Exact object paths remain necessary for binding.
@@ -74,8 +83,8 @@ A package can start creating exports once its required closure has completed
 setup. Binding needs the target skeletons. An import can resolve an exact
 private object through its dependency edge while ordinary lookup remains
 empty. Serializers start when the required bindings are in place. The linker
-retains the decoded exports and their pins across yields. A pointer needs
-only identity. Use [Preload](#object-preload) for a
+keeps the necessary export data and object pins alive across yields.
+A pointer needs only identity. Use [Preload](#object-preload) for a
 specific value read.
 
 Validation waits for dependency serialization. PostLoad waits for validation,
@@ -192,17 +201,11 @@ needs PostLoad.
 
 ## Loading failure ownership
 
-Each `FPackageLinkerLoader` owns its package tables, export records, object table,
-load bindings, schema bindings, compatibility evidence and one
-`FPackageLoadContext`. The enclosing operation pins the managed objects. Linker validation,
-export skeleton construction, preload field application and
-authored-override restoration record the first owned failure in that context.
-These internal phases return void. `SerializeExport` invokes `Serialize` or
-`SerializeCooked` through `FPackageLoadArchive`; archive failures are captured
-before the archive is destroyed. Restoration callbacks run only after successful
-field consumption and report rejection through the same context. Failed contexts
-skip subsequent export reads and callbacks. Separate or nested package operations
-have separate contexts; no global last-error state is used.
+Each package operation owns its input, bindings and first failure. The
+enclosing operation pins the managed objects. Preserve Archive diagnostics
+past the lifetime of the Archive. Restore authored intent only after successful
+field consumption. Once a failure is recorded, stop subsequent export reads
+and callbacks in that context. Independent operations keep independent errors.
 
 Archive diagnostics retain the original failure identity, object path, field route
 and archive code. Resolver failures retain their dependency context. Export
@@ -220,8 +223,13 @@ private batch preparation returns its existing reason and owned cause.
 Preload restores object values and authored intent; graph validation and PostLoad
 remain separate. Phase boundaries stop on failure before graph validation,
 notification or publication. The loader retires failed ordinary candidates and
-private candidate ownership discards incomplete prepared graphs. Serializer
-writes are not individually rolled back. The serializer/restoration callback
+private candidate ownership discards incomplete prepared graphs. When completing a partially loaded package,
+the load scope pins the pre-existing objects. The linker checks their stored
+fields without reapplying defaults or serialized values. Failure retires only
+new objects in that package. Serializer writes to new objects may be partial.
+Array and Map replacement can populate cleared storage directly. Parent Struct
+patches use the existing baseline. Complete Struct reads still need constructor
+defaults for members absent from older assets. The serializer/restoration callback
 boundary catches exceptions once, retains the original message and object identity,
 and returns through normal failure cleanup. An existing Archive failure takes
 precedence over a later serializer exception. Once a first failure is retained,
@@ -247,8 +255,8 @@ entry point. The loader owns the package application and its fixed field and
 authored-override restoration behavior. It has no configurable preload/restore
 callbacks or separately borrowed application object. Native class metadata is
 already available; it requires no dynamic class-export preload. Skeletons,
-template/default initialization, custom versions and schema bindings are ready
-before the component binds imports and enters export traversal.
+template/default initialization and required version checks precede value
+restoration. Bind imports before serializers can use them.
 
 One temporary object annotation records the owning loader and export index. Both
 ordinary component loading and private preparation use this same binding, without
@@ -329,8 +337,9 @@ Tracy zones are described in [CPU profiling](../../../Development/Build/Profilin
 
 `ObjectLoadPhase` retains loading landmarks including `CreateExports`, `Preload`,
 `SerializeExports`, `ResolveImports`, `ResolveReferences` and `PostLoad`, plus
-schema, initialization and `ApplyOverrideLedger`. Migration evidence collection
-is part of `ValidateSchema`. Candidate collection runs during serialization.
+schema, initialization and `ApplyOverrideLedger`. `ValidateSchema` covers export
+and dependency admission. Field migration evidence is collected when preparing
+the fields for preload. Candidate collection runs during serialization.
 The synchronous restore callback is a child of serialization.
 
 `inclusive_ms` includes children; `dependency_ms` includes nested other-package

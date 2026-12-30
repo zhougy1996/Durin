@@ -3,6 +3,7 @@
 #include "Serialization/StructuredArchiveFormatter.h"
 #include "Containers/InlineAllocator.h"
 #include "DObject/PackageContainer.h"
+#include "DObject/PackageTypeSignature.h"
 #include "PackageDefaults.h"
 #include "PropertyIdentityPrivate.h"
 #include "DObject/OverridableManager.h"
@@ -20,6 +21,108 @@
 
 namespace Durin::PackagePrivate
 {
+	auto MakePackageType(const FArchiveLogicalTypeDescriptor& Type)
+		-> std::expected<ObjectPackage::FPropertyTypeName, EPackageCaptureReason>
+	{
+		using K = FArchiveLogicalTypeDescriptor::EKind;
+		using V = ObjectPackage::EValueKind;
+		using T = ObjectPackage::FPropertyTypeName;
+		const auto Invalid = std::unexpected(EPackageCaptureReason::InvalidFieldType);
+		V Kind;
+		std::string Name;
+		uint64 Parameter = 0;
+		std::array<T, 2> Children;
+		size_t Count = 0;
+		switch (Type.Kind)
+		{
+		case K::Bool: Kind = V::Bool; break;
+		case K::Byte: Kind = V::Byte; break;
+		case K::Scalar:
+		case K::Enum:
+			if (Type.bFloating)
+			{
+				if (Type.Kind == K::Enum || (Type.BitWidth != 32 && Type.BitWidth != 64)) return Invalid;
+				Kind = Type.BitWidth == 32 ? V::F32 : V::F64;
+			}
+			else
+			{
+				switch (Type.BitWidth)
+				{
+				case 8: Kind = Type.bSigned ? V::I8 : V::U8; break;
+				case 16: Kind = Type.bSigned ? V::I16 : V::U16; break;
+				case 32: Kind = Type.bSigned ? V::I32 : V::U32; break;
+				case 64: Kind = Type.bSigned ? V::I64 : V::U64; break;
+				default: return Invalid;
+				}
+				if (Type.Kind == K::Enum)
+				{
+					Parameter = static_cast<uint64>(Kind);
+					Kind = V::Enum;
+					Name = Type.QualifiedType.ToString();
+				}
+			}
+			break;
+		case K::String: Kind = V::String; break;
+		case K::Name: Kind = V::Name; break;
+		case K::Guid: Kind = V::Guid; break;
+		case K::Bytes: Kind = V::Bytes; break;
+		case K::BulkData: Kind = V::BulkData; break;
+		case K::Object: case K::WeakObject: case K::SoftObject:
+			Kind = Type.Kind == K::SoftObject ? V::SoftReference : V::HardReference;
+			Name = Type.QualifiedType.ToString();
+			break;
+		case K::Struct:
+			Kind = V::Struct;
+			Parameter = Type.NativeFieldVersion;
+			Name = Type.QualifiedType.ToString();
+			break;
+		case K::Array: case K::FixedArray: case K::Map:
+		{
+			const bool Map = Type.Kind == K::Map;
+			Kind = Map ? V::Map : Type.Kind == K::Array ? V::Array : V::FixedArray;
+			if (Kind == V::FixedArray) Parameter = Type.FixedArrayDimension;
+			const FArchiveLogicalTypeDescriptor* Parts[] = {
+				Map ? Type.KeyType.get() : Type.ElementType.get(), Type.ValueType.get()};
+			Count = Map ? 2 : 1;
+			for (size_t I = 0; I < Count; ++I)
+			{
+				if (!Parts[I]) return std::unexpected(EPackageCaptureReason::MissingChildType);
+				const auto Child = MakePackageType(*Parts[I]);
+				if (!Child) return std::unexpected(Child.error());
+				Children[I] = *Child;
+			}
+			break;
+		}
+		default: return Invalid;
+		}
+		const auto Result = T::TryIntern(Kind, Name, Parameter, std::span(Children).first(Count));
+		if (Result.IsEmpty()) return Invalid;
+		return Result;
+	}
+
+	auto MakePackageType(FProperty& Property) -> ObjectPackage::FPropertyTypeName
+	{
+		using G = DurinCodeGen::EPropertyGenFlags;
+		const auto CanBind = [](this auto&& Self, FProperty* Field) -> bool {
+			if (!Field) return false;
+			switch (Field->GetKind())
+			{
+			case G::Object: return Field->IsObjectPtrWrapper();
+			case G::Array: return Self(static_cast<FArrayProperty*>(Field)->GetInner());
+			case G::Map:
+			{
+				auto* Map = static_cast<FMapProperty*>(Field);
+				return Self(Map->GetKeyProp()) && Self(Map->GetValueProp());
+			}
+			case G::None: return false;
+			default: return true;
+			}
+		};
+		if (!CanBind(&Property)) return {};
+		const FArchiveFieldView Field{.Property = &Property};
+		return MakePackageType(Field.MakeDescriptor().LogicalType).value_or(ObjectPackage::FPropertyTypeName{});
+	}
+
 	// Retain the identity of every discovered object, including filtered subtrees.
 	// An unrelated package or lazy default construction can advance the array revision.
 	class FCaptureGraph
@@ -308,74 +411,6 @@ namespace Durin::PackagePrivate
 			return Owner ? Owner->FindPropertyByName(Field.Name, EPropertyScope::DeclaredOnly) : nullptr;
 		}
 
-		auto AdaptLinkerType(const FArchiveLogicalTypeDescriptor& Input,
-			ObjectPackage::FPropertyTypeName& OutType, FPackageCaptureError& OutError, bool bReflectedBool = false) -> bool
-		{
-			using O = ObjectPackage::EValueKind;
-			O Kind{};
-			std::string Name;
-			uint64 Parameter = 0;
-			std::array<ObjectPackage::FPropertyTypeName, 2> Children;
-			size_t Count = 0;
-			switch (Input.Kind)
-			{
-			case K::Scalar:
-				if (bReflectedBool) Kind = O::Bool;
-				else if (Input.bFloating) Kind = Input.BitWidth == 32 ? O::F32 : O::F64;
-				else if (Input.bSigned) Kind = Input.BitWidth == 8 ? O::I8
-					: Input.BitWidth == 16 ? O::I16 : Input.BitWidth == 32 ? O::I32 : O::I64;
-				else Kind = Input.BitWidth == 8 ? O::U8
-					: Input.BitWidth == 16 ? O::U16 : Input.BitWidth == 32 ? O::U32 : O::U64;
-				break;
-			case K::Enum:
-				Kind = O::Enum;
-				Name = Input.QualifiedType.ToString();
-				Parameter = Input.bSigned
-					? static_cast<uint64>(Input.BitWidth == 8 ? O::I8
-						: Input.BitWidth == 16 ? O::I16 : Input.BitWidth == 32 ? O::I32 : O::I64)
-					: static_cast<uint64>(Input.BitWidth == 8 ? O::U8
-					: Input.BitWidth == 16 ? O::U16 : Input.BitWidth == 32 ? O::U32 : O::U64);
-				break;
-			case K::String: Kind = O::String; break;
-			case K::Name: Kind = O::Name; break;
-			case K::Guid: Kind = O::Guid; break;
-			case K::Bytes: Kind = O::Bytes; break;
-			case K::BulkData: Kind = O::BulkData; break;
-			case K::Object:
-			case K::WeakObject:
-				Kind = O::HardReference; Name = Input.QualifiedType.ToString(); break;
-			case K::SoftObject:
-				Kind = O::SoftReference; Name = Input.QualifiedType.ToString(); break;
-			case K::Struct:
-				Kind = O::Struct;
-				Parameter = Input.NativeFieldVersion;
-				Name = Input.QualifiedType.ToString();
-				break;
-			case K::Array: case K::FixedArray:
-			{
-				if (!Input.ElementType) { OutError = {.Reason = EPackageCaptureReason::MissingChildType}; return false; }
-				if (!AdaptLinkerType(*Input.ElementType, Children[0], OutError, bReflectedBool)) return false;
-				Kind = Input.Kind == K::Array ? O::Array : O::FixedArray;
-				Parameter = Input.Kind == K::FixedArray ? Input.FixedArrayDimension : 0;
-				Count = 1;
-				break;
-			}
-			case K::Map:
-			{
-				if (!Input.KeyType || !Input.ValueType) { OutError = {.Reason = EPackageCaptureReason::MissingChildType}; return false; }
-				if (!AdaptLinkerType(*Input.KeyType, Children[0], OutError)
-					|| !AdaptLinkerType(*Input.ValueType, Children[1], OutError)) return false;
-				Kind = O::Map;
-				Count = 2;
-				break;
-			}
-			}
-			OutType = ObjectPackage::FPropertyTypeName::TryIntern(Kind, Name, Parameter, std::span(Children).first(Count));
-			if (!OutType.IsEmpty()) return true;
-			OutError = {.Reason = EPackageCaptureReason::InvalidFieldType};
-			return false;
-		}
-
 		using EProvenance = ObjectPackage::EPropertyProvenance;
 
 		enum class EFieldAction : uint8 { Emit, Visit, Exclude };
@@ -408,7 +443,6 @@ namespace Durin::PackagePrivate
 				size_t PathLength;
 				bool bField = false;
 				bool bEditorOnly = false;
-				bool bReflectedBool = false;
 				bool ContainsRequired = false;
 				bool bAssigned = false;
 				ObjectPackage::FSerializedValue* Output = nullptr;
@@ -434,13 +468,15 @@ namespace Durin::PackagePrivate
 				Tag.DeclaringType = Field.DeclaringType.ToString();
 				Tag.FieldName = Field.Name.ToString();
 				Tag.Provenance = Provenance;
-				if (!AdaptLinkerType(Scope.Type, Tag.Type, CaptureFailure, Scope.bReflectedBool))
+				const auto Type = MakePackageType(Scope.Type);
+				if (!Type)
 				{
+					CaptureFailure.Reason = Type.error();
 					CaptureFailure.SchemaName = Tag.DeclaringType;
 					CaptureFailure.FieldName = Tag.FieldName;
 					return false;
 				}
-				Scope.LinkerType = Tag.Type;
+				Scope.LinkerType = Tag.Type = *Type;
 				Scope.Output = &Tag.Value;
 				return true;
 			}
@@ -531,6 +567,14 @@ namespace Durin::PackagePrivate
 			{
 				if (IsError()) return;
 				auto* Scope = Output.CurrentScope();
+				if (Scope && Scope->Type.Kind == K::Byte)
+				{
+					if (Bytes.size() != 1) return InvalidValue();
+					if (!Assign(K::Byte)) return;
+					if (!Scope->PackedTarget.empty()) Scope->PackedTarget.front() = Bytes.front();
+					else if (Scope->Output) Scope->Output->Unsigned = std::to_integer<uint8>(Bytes.front());
+					return;
+				}
 				if (!Scope || Scope->Type.Kind != K::Bytes)
 					return FailCapture(EPackageCaptureReason::RawOutsideField, EArchiveFailureCode::MalformedSerializer);
 				if (Scope->Output) Scope->Output->Bytes.insert(Scope->Output->Bytes.end(), Bytes.begin(), Bytes.end());
@@ -806,7 +850,6 @@ namespace Durin::PackagePrivate
 				Scope.bField = true;
 				Scope.bEditorOnly = (Parent && Parent->bEditorOnly)
 					|| (Field.Property && EnumHasAnyFlags(Descriptor.PropertyFlags, EPropertyFlags::EditorOnly));
-				Scope.bReflectedBool = Field.Property && Field.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool;
 				Scope.Children = Selection.Children;
 				Scope.ContainsRequired = EnumHasAnyFlags(Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize);
 				if (Selection.Action == EFieldAction::Emit && (!Parent || Parent->Output))
@@ -994,7 +1037,7 @@ namespace Durin::PackagePrivate
 					if (Scope.Expected != Scope.Cursor) return InvalidValue();
 					break;
 				case K::String: case K::Name: case K::Guid:
-				case K::Enum: case K::Scalar:
+				case K::Enum: case K::Scalar: case K::Bool: case K::Byte:
 				case K::Object: case K::WeakObject: case K::SoftObject: case K::BulkData:
 					if (!Scope.bAssigned) return InvalidValue();
 					break;
@@ -1160,11 +1203,17 @@ namespace Durin::PackagePrivate
 					if constexpr (std::is_floating_point_v<T>)
 						Out->FloatingBits = std::bit_cast<std::conditional_t<sizeof(T) == 4, uint32, uint64>>(Value);
 					else if constexpr (std::is_signed_v<T>) Out->Signed = Value;
-					else if (Scope->bReflectedBool) Out->Bool = Value != 0;
 					else Out->Unsigned = Value;
 				}
 			}
-			auto Serialize(bool& Value) -> void override { Number(Value); }
+			auto Serialize(bool& Value) -> void override
+			{
+				auto* Scope = Context.Output.CurrentScope();
+				if (Scope && Scope->Type.Kind == K::Scalar) return Number(Value);
+				if (!Context.Assign(K::Bool)) return;
+				if (!Scope->PackedTarget.empty()) Scope->PackedTarget.front() = static_cast<std::byte>(Value);
+				else if (Scope->Output) Scope->Output->Bool = Value;
+			}
 			auto Serialize(int8& Value) -> void override { Number(Value); }
 			auto Serialize(int16& Value) -> void override { Number(Value); }
 			auto Serialize(int32& Value) -> void override { Number(Value); }

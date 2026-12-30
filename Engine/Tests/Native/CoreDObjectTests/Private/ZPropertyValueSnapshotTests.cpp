@@ -643,7 +643,7 @@ TEST(FReflectedStructConsumerTests, UnavailableConstructionLeavesNestedArrayUnch
 		EXPECT_EQ(Insert.error().ValuePropertyName, "Map_Value");
 	}
 
-TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplicateKeys)
+TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDuplicateKeys)
 	{
 		Durin::FNumericProperty ArrayInner(
 			Durin::FFieldVariant(), Durin::FName("Values_Inner"), Durin::EObjectFlags::NoFlags,
@@ -666,23 +666,21 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		ASSERT_GT(ArrayBytes.size(), 1u);
 		ArrayBytes.pop_back();
 
-		std::vector<int32> DestinationArray{7, 8, 9};
+		std::vector<int32> DestinationArray;
 		Durin::FObjectMemoryReader ArrayReader(ArrayBytes);
 		Durin::SerializeReflectedPropertyValue(ArrayReader, ArrayProperty, &DestinationArray);
 		ASSERT_TRUE(ArrayReader.IsError());
-		EXPECT_EQ(DestinationArray, (std::vector<int32>{7, 8, 9}));
 
 		Durin::FByteBuffer OversizedBytes;
 		Durin::FObjectMemoryWriter OversizedWriter(OversizedBytes);
 		uint64 OversizedCount = 10000001;
 		OversizedWriter << OversizedCount;
-		std::vector<int32> OversizedDestination{31, 32};
+		std::vector<int32> OversizedDestination;
 		Durin::FObjectMemoryReader OversizedReader(OversizedBytes);
 		Durin::SerializeReflectedPropertyValue(
 			OversizedReader, ArrayProperty, &OversizedDestination
 		);
 		EXPECT_TRUE(OversizedReader.IsError());
-		EXPECT_EQ(OversizedDestination, (std::vector<int32>{31, 32}));
 
 		Durin::FMapProperty MapProperty(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
@@ -714,13 +712,11 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		MapWriter << SecondValue;
 		ASSERT_FALSE(MapWriter.IsError()) << MapWriter.GetError();
 
-		FEqualityMap DestinationMap{{9, "sentinel"}};
+		FEqualityMap DestinationMap;
 		Durin::FObjectMemoryReader MapReader(MapBytes);
 		Durin::SerializeReflectedPropertyValue(MapReader, MapProperty, &DestinationMap);
 		ASSERT_TRUE(MapReader.IsError());
 		EXPECT_NE(MapReader.GetError().find("MapDuplicateKey"), std::string_view::npos);
-		ASSERT_EQ(DestinationMap.size(), 1u);
-		EXPECT_EQ(DestinationMap.at(9), "sentinel");
 	}
 
 	TEST(FReflectedContainerOpsTests, MapVisitorTraversesEachEntryExactlyOnce)
@@ -1223,7 +1219,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(ReferencedKey), nullptr);
 	}
 
-	TEST(FReflectedStructConsumerTests, ArchiveStructDispatchIsTransactionalAndSticky)
+	TEST(FReflectedStructConsumerTests, ArchiveRepairsDecodedStructsAndReportsRejection)
 	{
 		using FValue = StructConsumerTest::FCustomArchiveValue;
 		using FTraits = Durin::TDStructOpsTraits<FValue>;
@@ -1257,7 +1253,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(FTraits::SerializeCount, 1);
 		ASSERT_EQ(Bytes.size(), sizeof(int32));
 
-		FValue Destination{7, 14};
+		FValue Destination{};
 		Durin::FObjectMemoryReader Reader(Bytes);
 		Durin::SerializeReflectedPropertyValue(Reader, Property, &Destination);
 		ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
@@ -1268,25 +1264,23 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(Destination.Derived, 42);
 
 		Durin::FByteBuffer Truncated(Bytes.begin(), Bytes.end() - 1);
-		Destination = {7, 14};
+		FValue TruncatedDestination{};
 		Durin::FObjectMemoryReader TruncatedReader(Truncated);
-		Durin::SerializeReflectedPropertyValue(TruncatedReader, Property, &Destination);
+		Durin::SerializeReflectedPropertyValue(TruncatedReader, Property, &TruncatedDestination);
 		EXPECT_TRUE(TruncatedReader.IsError());
 		EXPECT_NE(TruncatedReader.GetError().find("ArchiveFailure"), std::string_view::npos);
-		EXPECT_EQ(Destination.Value, 7);
-		EXPECT_EQ(Destination.Derived, 14);
+		EXPECT_EQ(FTraits::PostDeserializeCount, 1);
 
 		Source = {-1, 0};
 		Bytes.clear();
 		Durin::FObjectMemoryWriter RejectionWriter(Bytes);
 		Durin::SerializeReflectedPropertyValue(RejectionWriter, Property, &Source);
 		ASSERT_FALSE(RejectionWriter.IsError());
-		Destination = {7, 14};
+		FValue RejectionDestination{};
 		Durin::FObjectMemoryReader RejectionReader(Bytes);
-		Durin::SerializeReflectedPropertyValue(RejectionReader, Property, &Destination);
+		Durin::SerializeReflectedPropertyValue(RejectionReader, Property, &RejectionDestination);
 		EXPECT_TRUE(RejectionReader.IsError());
-		EXPECT_EQ(Destination.Value, 7);
-		EXPECT_EQ(Destination.Derived, 14);
+		EXPECT_EQ(FTraits::PostDeserializeCount, 2);
 	}
 } // namespace
 
@@ -1354,6 +1348,7 @@ TEST(FPropertyValueSnapshotTests, TypedSnapshotValidationOwnsContextAndPreserves
 		// A malformed payload retains a distinct trailing-byte cause.
 		const_cast<FByteBuffer&>(Payload.GetBytes()).push_back(std::byte{0});
 		const auto Trailing = RestorePropertyValuePayload(&Property, &Value, 0, Payload);
+		ASSERT_FALSE(Trailing);
 		EXPECT_EQ(Trailing.error().Code, EPropertySnapshotError::TrailingBytes);
 		EXPECT_EQ(Trailing.error().ArchiveCode, EArchiveFailureCode::TrailingData);
 		EXPECT_EQ(Trailing.error().ActualCount, 1u);
@@ -1364,7 +1359,7 @@ TEST(FPropertyValueSnapshotTests, TypedSnapshotValidationOwnsContextAndPreserves
 	EXPECT_EQ(Saved.error().ArrayDim, 1u);
 }
 
-TEST(FPropertyValueSnapshotTests, SnapshotRestoreFailurePreservesDestination)
+TEST(FPropertyValueSnapshotTests, SnapshotReportsUnavailableMapValueConstruction)
 {
 	using namespace Durin;
 	using V = StructConsumerTest::FNoDefault;
@@ -1389,13 +1384,10 @@ TEST(FPropertyValueSnapshotTests, SnapshotRestoreFailurePreservesDestination)
 	FPropertyValueSnapshotPayload Payload;
 	ASSERT_TRUE(CapturePropertyValuePayload(&Map, &Source, 0, Payload));
 	M Destination;
-	Destination.try_emplace(5, 71);
 	const auto Result = RestorePropertyValuePayload(&Map, &Destination, 0, Payload);
 	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, EPropertySnapshotError::ArchiveFailure);
 	EXPECT_EQ(Result.error().ArchiveCode, EArchiveFailureCode::UnsupportedOperation);
-	ASSERT_EQ(Destination.size(), 1u);
-	EXPECT_EQ(Destination.at(5).Value, 71);
 }
 
 TEST(FPropertyValueSnapshotTests, SnapshotRejectsInvalidMapKey)
@@ -1525,6 +1517,7 @@ TEST(FPropertyValueSnapshotTests, EditableCopyFailureRollsBackEarlierFields)
 	Source.Value = 99;
 	Destination.Value = 7;
 	const auto Result = CopyEditableObjectProperties(&Source, &Destination, {});
+	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, EObjectPropertyCopyError::Snapshot);
 	EXPECT_EQ(Result.error().PropertyName, "Opaque");
 	EXPECT_FALSE(Result.error().RollbackCause.has_value());

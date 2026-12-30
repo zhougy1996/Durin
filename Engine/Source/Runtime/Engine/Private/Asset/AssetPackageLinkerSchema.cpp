@@ -23,6 +23,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 	auto TypeKind(ObjectPackage::FPropertyTypeName Type)
 		-> DurinCodeGen::EPropertyGenFlags
 	{
+		if (Type.IsEmpty()) return G::None;
 		Type = ElementType(Type);
 		switch (Type.GetKind())
 		{
@@ -47,7 +48,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		case ObjectPackage::EValueKind::Map: return G::Map;
 		case ObjectPackage::EValueKind::HardReference: return G::Object;
 		case ObjectPackage::EValueKind::SoftReference: return G::SoftObject;
-		case ObjectPackage::EValueKind::Byte:
+		case ObjectPackage::EValueKind::Byte: return G::Byte;
 		case ObjectPackage::EValueKind::Bytes: return G::Blob;
 		case ObjectPackage::EValueKind::BulkData: return G::BulkData;
 		case ObjectPackage::EValueKind::FixedArray: break;
@@ -87,6 +88,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string
 	{
+		if (Type.IsEmpty()) return "Invalid";
 		Type = ElementType(Type);
 		switch (Type.GetKind())
 		{
@@ -106,7 +108,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		case ObjectPackage::EValueKind::String: return std::format("{}:v1", uint32(G::String));
 		case ObjectPackage::EValueKind::Name: return std::format("{}:v1", uint32(G::Name));
 		case ObjectPackage::EValueKind::Guid: return std::format("{}:v1", uint32(G::Guid));
-		case ObjectPackage::EValueKind::Byte:
+		case ObjectPackage::EValueKind::Byte: return std::format("{}:v1", uint32(G::Byte));
 		case ObjectPackage::EValueKind::Bytes: return std::format("{}:v1", uint32(G::Blob));
 		case ObjectPackage::EValueKind::BulkData: return std::format("{}:v1", uint32(G::BulkData));
 		default: return std::format("{}:{}", uint32(TypeKind(Type)), TypeWidth(Type.GetKind()));
@@ -119,91 +121,62 @@ namespace Durin::AssetPrivate::LinkerSchema
 			return Name.HasNumber() ? Name.ToString() == Stored : Name.GetPlainNameView() == Stored;
 		}
 
-		auto MatchesClass(FName Name, FType Type) -> bool
-		{
-			const std::string_view Stored = Type.GetQualifiedName().empty() ? "DObject" : std::string_view(Type.GetQualifiedName());
-			return Name.IsNone() ? Stored == "DObject" : MatchesName(Name, Stored);
-		}
+		enum class EBinding { Native, Reflected, ReflectedMapPart };
 
-		auto MatchesStruct(FName Name, FType Type) -> bool
+		auto MatchesType(FType Expected, FType Stored, EBinding Binding) -> bool
 		{
-			return MatchesName(Name, Type.GetKind() == K::Intrinsic
-				? IntrinsicName(Type.GetNumericParameter()) : std::string_view(Type.GetQualifiedName()));
-		}
-
-		// Match the serialized identity, not the property's in-memory C++ representation.
-		auto MatchesProperty(FProperty* Property, FType Type) -> bool
-		{
-			if (!Property) return false;
-			// Packed numeric arrays have no per-element value objects.
-			const bool Fixed = Type.GetKind() == K::FixedArray;
-			if (Property->GetArrayDim() != (Fixed ? Type.GetNumericParameter() : 1)) return false;
-			if (Fixed) Type = Type.GetParameter(0);
-			const auto Kind = PackagePrivate::GetSerializedKind(*Property);
-			if (Kind != TypeKind(Type)) return false;
+			if (Expected.IsEmpty() || Stored.IsEmpty()) return false;
+			if (Expected == Stored) return true;
+			const K Kind = Expected.GetKind();
+			const K Actual = Stored.GetKind();
+			if (Kind != Actual)
+			{
+				if (Kind == K::Struct && Actual == K::Intrinsic)
+					return Expected.GetQualifiedName() == IntrinsicName(Stored.GetNumericParameter());
+				// Earlier v19 writers erased these reflected leaf identities. The load
+				// archive still requires exactly one byte or a zero-or-one Boolean.
+				return (Binding != EBinding::Native && Kind == K::Byte && Actual == K::Bytes)
+					|| (Binding == EBinding::ReflectedMapPart && Kind == K::Bool && Actual == K::U8);
+			}
 			switch (Kind)
 			{
-			case G::Array:
-				return MatchesProperty(static_cast<FArrayProperty*>(Property)->GetInner(), Type.GetParameter(0));
-			case G::Map:
+			case K::FixedArray:
+				if (Expected.GetNumericParameter() != Stored.GetNumericParameter()) return false;
+				[[fallthrough]];
+			case K::Array: case K::Map:
 			{
-				auto* Map = static_cast<FMapProperty*>(Property);
-				return MatchesProperty(Map->GetKeyProp(), Type.GetParameter(0))
-					&& MatchesProperty(Map->GetValueProp(), Type.GetParameter(1));
+				const auto Child = Binding == EBinding::Native ? EBinding::Native
+					: Kind == K::Map ? EBinding::ReflectedMapPart : EBinding::Reflected;
+				for (int32 I = 0; I < Expected.GetParameterCount(); ++I)
+					if (!MatchesType(Expected.GetParameter(I), Stored.GetParameter(I), Child)) return false;
+				return true;
 			}
-			case G::Object:
-			case G::SoftObject:
-			{
-				if (Kind == G::Object && Property->GetKind() != G::WeakObject && !Property->IsObjectPtrWrapper()) return false;
-				const auto* Class = Property->GetReferencedClass();
-				return MatchesClass(Class ? Class->GetQualifiedName() : FName{}, Type);
-			}
-			case G::Enum:
-			{
-				const auto* Enum = static_cast<FEnumProperty*>(Property)->GetEnum();
-				return Enum && MatchesName(Enum->GetQualifiedName(), Type.GetQualifiedName())
-					&& Property->GetElementSize() == TypeWidth(static_cast<K>(Type.GetNumericParameter()));
-			}
-			case G::Struct:
-			{
-				const auto* Struct = static_cast<FStructProperty*>(Property)->GetStruct();
-				return Struct && MatchesStruct(Struct->GetQualifiedName(), Type);
-			}
-			default:
-				const auto Width = TypeWidth(Type.GetKind());
-				return !Width || Width == Property->GetElementSize();
+			case K::HardReference: case K::SoftReference:
+				return (Expected.GetQualifiedName().empty() || Expected.GetQualifiedName() == "DObject")
+					&& (Stored.GetQualifiedName().empty() || Stored.GetQualifiedName() == "DObject");
+			default: return false;
 			}
 		}
+
+		auto MatchesProperty(FProperty* Property, FType Type) -> bool
+		{
+			return MatchesReflectedType(PackagePrivate::MakePackageType(*Property), Type);
+		}
+	}
+
+	auto MatchesReflectedType(FType Expected, FType Stored) -> bool
+	{
+		return MatchesType(Expected, Stored, EBinding::Reflected);
 	}
 
 	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, FType Type) -> bool
 	{
-		const auto& Native = PackagePrivate::UnwrapFixed(Input);
-		Type = ElementType(Type);
-		if (PackagePrivate::GetNativeKind(Native) != TypeKind(Type)) return false;
-		// Child types have no independent field entry at which to check their version.
-		auto MatchesParameter = [&](const auto& Child, int32 Index) {
-			if (!Child) return false;
-			const auto Parameter = Type.GetParameter(Index);
-			if (Parameter.GetKind() == K::Struct && Parameter.GetNumericParameter() != Child->NativeFieldVersion)
-				return false;
-			return MatchesNativeType(*Child, Parameter);
-		};
-		using E = FArchiveLogicalTypeDescriptor::EKind;
-		switch (Native.Kind)
-		{
-		case E::Array: return MatchesParameter(Native.ElementType, 0);
-		case E::Map: return MatchesParameter(Native.KeyType, 0) && MatchesParameter(Native.ValueType, 1);
-		case E::WeakObject:
-		case E::Object:
-		case E::SoftObject: return MatchesClass(Native.QualifiedType, Type);
-		case E::Struct: return MatchesStruct(Native.QualifiedType, Type);
-		case E::Enum:
-			return MatchesName(Native.QualifiedType, Type.GetQualifiedName())
-				&& Native.BitWidth == 8 * TypeWidth(static_cast<K>(Type.GetNumericParameter()));
-		case E::Scalar: return Native.BitWidth == 8 * TypeWidth(Type.GetKind());
-		default: return true;
-		}
+		const auto Expected = PackagePrivate::MakePackageType(Input);
+		if (!Expected || Type.IsEmpty()) return false;
+		// Unversioned top-level native structs predate explicit version checks.
+		if (Type.GetKind() == K::Struct && Expected->GetKind() == K::Struct && !Type.GetNumericParameter())
+			return Expected->GetQualifiedName() == Type.GetQualifiedName();
+		return MatchesType(*Expected, Type, EBinding::Native);
 	}
 
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
@@ -243,16 +216,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 			if (!LastOwner) LastOwner = FindStructByQualifiedName(Name);
 		}
 		return LastOwner;
-	}
-
-	auto FLoadSchema::Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
-	{
-		if (Tag.bNative) return {EPropertyLoadRoute::Native};
-		const auto Key = std::tie(Tag.DeclaringType, Tag.FieldName, Tag.Type);
-		if (const auto It = Bindings.find(Key); It != Bindings.end()) return It->second;
-		auto* Owner = FindOwner(FName(Tag.DeclaringType));
-		if (!Owner) return {};
-		return Bindings.emplace(Key, ResolvePropertyForLoad(Owner, Tag)).first->second;
 	}
 
 	auto FIdentityNormalizer::Class(std::string& Name) -> DClass*
@@ -309,23 +272,23 @@ namespace Durin::AssetPrivate::LinkerSchema
 		return Result;
 	}
 
-	auto FIdentityNormalizer::NormalizeTag(ObjectPackage::FPropertyTag& Tag, const std::string& Path) -> DClass*
+	auto FIdentityNormalizer::NormalizeTag(ObjectPackage::FPropertyTag& Tag, const std::string* FieldPath) -> DClass*
 	{
 		auto Stored = Tag.DeclaringType;
 		auto* DeclaringClass = Class(Tag.DeclaringType);
 		DStructBase* Owner = DeclaringClass ? static_cast<DStructBase*>(DeclaringClass) : Struct(Tag.DeclaringType);
-		Record(Stored, Tag.DeclaringType,
-			DeclaringClass ? EAssetReflectedIdentityKind::Class : EAssetReflectedIdentityKind::Struct, EAssetSerializedIdentityLocation::Schema, Path);
+		if (FieldPath) Record(Stored, Tag.DeclaringType,
+			DeclaringClass ? EAssetReflectedIdentityKind::Class : EAssetReflectedIdentityKind::Struct, EAssetSerializedIdentityLocation::Schema, *FieldPath);
 		Stored = Tag.FieldName;
 		if (!Tag.bNative) Field(Owner, Tag.FieldName);
-		Record(Stored, Tag.FieldName, EAssetReflectedIdentityKind::Property, EAssetSerializedIdentityLocation::Schema, Path);
+		if (FieldPath) Record(Stored, Tag.FieldName, EAssetReflectedIdentityKind::Property, EAssetSerializedIdentityLocation::Schema, *FieldPath);
 		Tag.Type = RemapType(Tag.Type, [&](K Kind, std::string& Name) {
 			const auto Original = Name;
 			if (Kind == K::Enum) Enum(Name);
 			else if (Kind == K::Struct) Struct(Name);
 			else Class(Name);
-			Record(Original, Name, Kind == K::Enum ? EAssetReflectedIdentityKind::Enum : Kind == K::Struct
-				? EAssetReflectedIdentityKind::Struct : EAssetReflectedIdentityKind::Class, EAssetSerializedIdentityLocation::TypeDescriptor, Path);
+			if (FieldPath) Record(Original, Name, Kind == K::Enum ? EAssetReflectedIdentityKind::Enum : Kind == K::Struct
+				? EAssetReflectedIdentityKind::Struct : EAssetReflectedIdentityKind::Class, EAssetSerializedIdentityLocation::TypeDescriptor, *FieldPath);
 		});
 		return DeclaringClass;
 	}
@@ -334,9 +297,5 @@ namespace Durin::AssetPrivate::LinkerSchema
 	{
 		for (auto& Asset : Linker.Metadata.TopLevelAssets) Class(Asset.AssetClassName);
 		for (auto& Import : Linker.Imports) Class(Import.ClassName);
-		if (Audit) std::ranges::sort(Audit->CanonicalizationEvidence, [](const auto& Left, const auto& Right) {
-			return std::tie(Left.Location, Left.LogicalPath, Left.Kind, Left.StoredIdentity, Left.CurrentIdentity)
-				< std::tie(Right.Location, Right.LogicalPath, Right.Kind, Right.StoredIdentity, Right.CurrentIdentity);
-		});
 	}
 }

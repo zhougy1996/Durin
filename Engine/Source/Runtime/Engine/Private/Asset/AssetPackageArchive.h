@@ -10,6 +10,7 @@
 #include "AssetPackageLinkerSchema.h"
 #include "DObject/Archive.h"
 #include "DObject/PackageLinker.h"
+#include "DObject/PackageLoadImage.h"
 #include "DObject/DObjectGlobals.h"
 
 namespace Durin::AssetPrivate
@@ -22,6 +23,45 @@ namespace Durin::AssetPrivate
 		FPackageResourceHandle BulkResource;
 		std::function<std::expected<void, Durin::UnifiedError::FError>(const FSoftObjectPath&, DObject*&)> ResolveExternalObject;
 	};
+	// Each occurrence borrows its immutable schema from the load context.
+	// Offsets and replacement intent belong to this instance alone.
+	struct FLoadField
+	{
+		const LinkerSchema::FBoundTag* Schema;
+		uint32 Offset;
+		ObjectPackage::EPropertyProvenance Provenance;
+
+		auto Key() const -> std::pair<std::string_view, std::string_view> { return {Schema->DeclaringType, Schema->FieldName}; }
+	};
+
+	struct FExportFields
+	{
+		ObjectPackage::FExportData Data;
+		std::vector<FLoadField> Fields;
+		std::vector<uint32> RecordStarts;
+
+		auto Root() const -> std::span<const FLoadField> { return std::span(Fields).first(Data.PropertyCount); }
+		auto Members(uint32 Offset) const -> std::span<const FLoadField>
+		{
+			const auto It = std::ranges::lower_bound(Data.Records, Offset, {}, &ObjectPackage::FExportData::FRecord::Offset);
+			if (It == Data.Records.end() || It->Offset != Offset) return {};
+			return std::span(Fields).subspan(RecordStarts[It - Data.Records.begin()], It->Count);
+		}
+	};
+
+	// Runtime decisions use counts. Detailed records exist only under an audit scope.
+	struct FLinkerCompatibilityEvidence
+	{
+		uint64 CanonicalizedIdentityCount = 0;
+		uint64 DeprecatedFieldRouteCount = 0;
+		uint64 DiscardedFieldCount = 0;
+		std::optional<FAssetLoadAudit> Details;
+		FLinkerCompatibilityEvidence();
+		auto RecordDeprecated(const FPackagePath& Package, const std::string& ObjectPath,
+			const LinkerSchema::FBoundTag& Tag, FName Property) -> void;
+		auto TransferAudit() -> void;
+	};
+
 	class FPackageLoadContext;
 	class FPackageExportRead;
 	using FPackageOverrideRestore = std::function<void(FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext>)>;
@@ -36,7 +76,9 @@ namespace Durin::AssetPrivate
 		const FArchiveState State;
 		const FArchiveVersionContext Versions;
 		LinkerSchema::FLoadSchema Schema;
-		uint64 DiscardedFieldCount = 0;
+		FLinkerCompatibilityEvidence Compatibility;
+		ENGINE_API auto PrepareFields(ObjectPackage::FPackageLoadImage& Image, size_t Index,
+			DClass* Class, const std::string& Path) -> FExportFields;
 		auto IsError() const -> bool { return Failure.has_value(); }
 		auto GetError() const -> const UnifiedError::FError& { require(Failure); return *Failure; }
 		ENGINE_API auto Fail(UnifiedError::FError Error, std::string_view ObjectPath = {}) -> void;
@@ -47,15 +89,12 @@ namespace Durin::AssetPrivate
 		// the loader. Failed contexts do no further work. Serializer writes are in-place.
 		// OnValidatedValues consumes restoration evidence while the archive is alive;
 		// escaped evidence expires. Callback failures use this same context.
-		ENGINE_API auto SerializeExport(
-			DObject& Object,
-			std::span<const ObjectPackage::FPropertyTag> Fields,
-			std::span<DObject* const> Objects,
-			const FPackageLoadBindings& Bindings,
+		ENGINE_API auto SerializeExport(DObject& Object, const FExportFields& Fields,
+			std::span<DObject* const> Objects, const FPackageLoadBindings& Bindings,
 			const FPackageOverrideRestore& OnValidatedValues = {}) -> void;
 
 		// Begin and finish retain the archive and override traversal on the owner.
-		auto BeginExport(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
+		auto BeginExport(DObject& Object, const FExportFields& Fields,
 			std::span<DObject* const> Objects,
 			const FPackageLoadBindings& Bindings, FPackageOverrideRestore Restore)
 			-> std::shared_ptr<FPackageExportRead>;

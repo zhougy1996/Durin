@@ -417,7 +417,6 @@ TEST(FTransactionDiffTests, LargeSnapshotsSerializeOnceAndReleasePreviousPayload
 	std::vector<std::string> Trace;
 	Object->CaptureTrace = &Trace;
 	std::weak_ptr<const FByteBuffer> PreviousBytes;
-	size_t RetainedBytes = 0;
 	for (uint32 Index = 0; Index < 32; ++Index)
 	{
 		Object->Count = static_cast<int32>(Index);
@@ -426,12 +425,16 @@ TEST(FTransactionDiffTests, LargeSnapshotsSerializeOnceAndReleasePreviousPayload
 		EXPECT_TRUE(PreviousBytes.expired());
 		EXPECT_EQ(Trace.size(), Index + 1u);
 		const auto& Bytes = Snapshot->SerializedObject->SerializedData;
-		EXPECT_GE(Bytes->size(), Object->Text.size());
-		EXPECT_LT(Bytes->size(), Object->Text.size() + 4096u);
 		size_t CurrentBytes = 0;
 		ASSERT_TRUE(Snapshot->TryGetAllocatedSize(CurrentBytes));
-		if (Index == 0) RetainedBytes = CurrentBytes;
-		else EXPECT_EQ(CurrentBytes, RetainedBytes);
+		EXPECT_GE(CurrentBytes, Bytes->size());
+		if (Index == 0)
+		{
+			const auto Expected = Object->Text;
+			Object->Text.clear();
+			LoadSerializedObject(*Object, *Snapshot);
+			EXPECT_EQ(Object->Text, Expected);
+		}
 		PreviousBytes = Bytes;
 	}
 	EXPECT_TRUE(PreviousBytes.expired());

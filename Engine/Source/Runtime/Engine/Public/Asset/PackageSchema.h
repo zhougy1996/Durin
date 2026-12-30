@@ -7,6 +7,7 @@
 
 #include "AssetRegistry/Catalog.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/PropertyTypeName.h"
 
 #include "EngineAPI.h"
 
@@ -32,8 +33,7 @@ namespace Durin
 	{
 		std::string DeclaringType;
 		std::string Name;
-		DurinCodeGen::EPropertyGenFlags Kind = DurinCodeGen::EPropertyGenFlags::None;
-		std::string TypeSignature;
+		ObjectPackage::FPropertyTypeName Type;
 		auto operator==(const FReflectionSchemaField&) const -> bool = default;
 	};
 
@@ -67,8 +67,7 @@ namespace Durin
 		std::string DeclaringType;
 		std::string DeprecatedPropertyName;
 		std::string StoredName;
-		DurinCodeGen::EPropertyGenFlags Kind = DurinCodeGen::EPropertyGenFlags::None;
-		std::string TypeSignature;
+		ObjectPackage::FPropertyTypeName Type;
 		auto operator==(const FReflectionDeprecatedPropertyRoute&) const -> bool = default;
 	};
 
@@ -90,8 +89,7 @@ namespace Durin
 		auto GetSerializedPropertyAliases() const -> const std::vector<FReflectionSerializedPropertyAlias>&
 			{ return SerializedPropertyAliases; }
 		ENGINE_API auto FindDeprecatedPropertyRoute(std::string_view DeclaringType,
-			std::string_view StoredName, DurinCodeGen::EPropertyGenFlags Kind,
-			std::string_view TypeSignature) const
+			std::string_view StoredName, ObjectPackage::FPropertyTypeName Type) const
 			-> const FReflectionDeprecatedPropertyRoute*;
 		auto GetDeprecatedPropertyRoutes() const -> const std::vector<FReflectionDeprecatedPropertyRoute>&
 			{ return DeprecatedPropertyRoutes; }

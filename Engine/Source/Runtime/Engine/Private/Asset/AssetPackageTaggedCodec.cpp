@@ -9,7 +9,7 @@
 #include "AssetPackageByteSource.h"
 
 #include "AssetRegistry/Catalog.h"
-#include "DObject/PackageFormat.h"
+#include "DObject/PackageLoadImage.h"
 #include "Hash/XxHash.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPaths.h"
@@ -29,6 +29,25 @@ namespace Durin::AssetPrivate::TaggedPackage
 			return Error(Diagnostic.Reason == ObjectPackage::EPackageReaderReason::UnsupportedVersion
 				? PackageReadErrors::UnsupportedVersion : PackageReadErrors::CorruptFile,
 				std::format("DAST package validation failed: {}", ObjectPackage::FormatPackageError(Diagnostic)));
+		}
+
+		auto CheckAssets(const FAssetPackageReadContext& Context, const ObjectPackage::FPackageMetadata& Metadata)
+			-> std::expected<void, UnifiedError::FError>
+		{
+			if (!Context.PhysicalPath.empty() && ((!Metadata.Summary.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
+				|| !MatchesPackageExtension(Context.PhysicalPath, Metadata.Summary.PackageFlags)))
+				return Error(PackageReadErrors::CorruptFile, "Conflicting package filename or package flags.");
+			if (!ArePackageAssetsValid(Metadata.TopLevelAssets, Context.PackagePath,
+				Metadata.Summary.ExportCount, Metadata.HardPackageDependencies))
+				return Error(PackageReadErrors::CorruptFile, "Invalid top-level package assets.");
+			return {};
+		}
+
+		auto CheckMapExports(const ObjectPackage::FPackageMetadata& Metadata) -> std::expected<void, UnifiedError::FError>
+		{
+			if (!ValidateMapExports(Metadata.Summary.PackageFlags, Metadata.TopLevelAssets).value_or(true))
+				return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
+			return {};
 		}
 	}
 
@@ -63,21 +82,23 @@ namespace Durin::AssetPrivate::TaggedPackage
 		return {};
 	}
 
+	auto ValidateBytes(const FAssetPackageReadContext& Context) -> std::expected<void, UnifiedError::FError>
+	{
+		if (!Context.PackagePath.IsValid())
+			return Error(Durin::AssetLoadErrors::InvalidPath, "DAST requires the mounted package identity.");
+		ObjectPackage::FPackageMetadata Metadata;
+		if (auto Read = ObjectPackage::ValidatePackage(Context.PackageBytes, Context.BulkBytes, Context.PackagePath, Metadata); !Read)
+			return ReaderError(Read);
+		if (auto Check = CheckAssets(Context, Metadata); !Check) return Check;
+		return CheckMapExports(Metadata);
+	}
+
 	auto ReadLinker(const FAssetPackageReadContext& Context,
 		ObjectPackage::FLinkerTables& Out, ObjectPackage::EExternalBulkPolicy Policy)
 		-> std::expected<void, Durin::UnifiedError::FError>
 	{
 		if (!Context.PackagePath.IsValid())
 			return Error(Durin::AssetLoadErrors::InvalidPath, "DAST requires the mounted package identity.");
-		if (auto Read = DecodeLinker(Context, Out, Policy); !Read) return Read;
-		if (!ValidateMapExports(Out.Metadata.Summary.PackageFlags, Out.Metadata.TopLevelAssets).value_or(true))
-			return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
-		return {};
-	}
-
-	auto DecodeLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
-		ObjectPackage::EExternalBulkPolicy Policy) -> std::expected<void, UnifiedError::FError>
-	{
 		const auto Diagnostic = Context.bResourceBackedBulk
 			? ObjectPackage::ReadPackageMetadata(Context.PackageBytes,
 				Context.PhysicalBulkBytes, Context.PackagePath, Out, Context.OutBulkEntries, Context.OutRetainedBytes)
@@ -85,13 +106,16 @@ namespace Durin::AssetPrivate::TaggedPackage
 				Context.PackagePath, Out, Policy, Context.OutBulkEntries);
 		if (!Diagnostic)
 			return ReaderError(Diagnostic);
-		if (!Context.PhysicalPath.empty() && ((!Out.Metadata.Summary.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
-			|| !MatchesPackageExtension(Context.PhysicalPath, Out.Metadata.Summary.PackageFlags)))
-			return Error(PackageReadErrors::CorruptFile, "Conflicting package filename or package flags.");
-		if (!ArePackageAssetsValid(Out.Metadata.TopLevelAssets, Context.PackagePath,
-			Out.Exports.size(), Out.Metadata.HardPackageDependencies))
-			return Error(PackageReadErrors::CorruptFile, "Invalid top-level package assets.");
-		return {};
+		if (auto Check = CheckAssets(Context, Out.Metadata); !Check) return Check;
+		return CheckMapExports(Out.Metadata);
+	}
+
+	auto ReadLoadImage(const FAssetPackageReadContext& Context, ObjectPackage::FPackageLoadImage& Out)
+		-> std::expected<void, UnifiedError::FError>
+	{
+		if (auto Read = Out.Read(Context.PackageBytes, Context.PhysicalBulkBytes, Context.PackagePath,
+			Context.OutBulkEntries, Context.OutRetainedBytes); !Read) return ReaderError(Read);
+		return CheckAssets(Context, Out.Tables.Metadata);
 	}
 
 	namespace
@@ -199,7 +223,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 							EAssetReflectedIdentityKind::Property, EAssetSerializedIdentityLocation::Schema, FieldPath});
 					const auto Type = CanonicalizeInspectionType(Tag.Type, Catalog, Path, FieldPath, Record.CanonicalizationEvidence);
 					const auto& Name = Alias ? Alias->CurrentName : Tag.FieldName;
-					if (const auto* Route = Catalog.FindDeprecatedPropertyRoute(Tag.DeclaringType, Name, TypeKind(Type), TypeSignature(Type)))
+					if (const auto* Route = Catalog.FindDeprecatedPropertyRoute(Tag.DeclaringType, Name, Type))
 						Record.DeprecatedRouteEvidence.push_back({Path, ObjectPath, Tag.DeclaringType,
 							Tag.FieldName, Route->DeprecatedPropertyName});
 					Self(Self, Tag.Value, FieldPath);
@@ -214,14 +238,11 @@ namespace Durin::AssetPrivate::TaggedPackage
 					if (bIncludeNestedMigrationEvidence) InspectTags(InspectTags, Property.Value, ObjectPath + "." + Property.FieldName);
 					continue;
 				}
-				const auto Kind = TypeKind(Property.Type);
-				const std::string Signature = TypeSignature(Property.Type);
 				const auto CanonicalType = CanonicalizeInspectionType(Property.Type, Catalog, Path,
 					std::format("{}.{}", ObjectPath, Property.FieldName),
 					Record.CanonicalizationEvidence);
 				if (CanonicalType.IsEmpty())
 					return Error(Durin::PackageReadErrors::CorruptFile, "Cannot resolve stored type.");
-				const std::string CanonicalSignature = TypeSignature(CanonicalType);
 				const auto* Alias = Catalog.FindSerializedPropertyAlias(Property.DeclaringType, Property.FieldName);
 				const std::string& FieldName = Alias ? Alias->CurrentName : Property.FieldName;
 				if (Alias)
@@ -234,7 +255,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 					*Class, Property.DeclaringType, FieldName);
 				const bool bKnownOwner = std::ranges::binary_search(Class->Ancestry, Property.DeclaringType);
 				if (bKnownOwner)
-					if (const auto* Route = Catalog.FindDeprecatedPropertyRoute(Property.DeclaringType, FieldName, Kind, CanonicalSignature))
+					if (const auto* Route = Catalog.FindDeprecatedPropertyRoute(Property.DeclaringType, FieldName, CanonicalType))
 					{
 						Record.DeprecatedRouteEvidence.push_back({Path, ObjectPath, Property.DeclaringType,
 							Property.FieldName, Route->DeprecatedPropertyName});
@@ -245,8 +266,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 						&& (Route.StoredName == FieldName || Route.DeprecatedPropertyName == FieldName); });
 				const bool bRemoved = !Expected && !bKnownHistoricalName
 					&& !Alias && bKnownOwner;
-				if (!Expected || Expected->Kind != Kind
-					|| Expected->TypeSignature != CanonicalSignature)
+				if (!Expected || !LinkerSchema::MatchesReflectedType(Expected->Type, CanonicalType))
 				{
 					if (!bRemoved && Record.Status == EPackageSchemaStatus::Compatible)
 						Record.Status = EPackageSchemaStatus::Incompatible;
@@ -258,11 +278,11 @@ namespace Durin::AssetPrivate::TaggedPackage
 						.ClassIdentity = Export.ClassName,
 						.DeclaringType = Property.DeclaringType,
 						.FieldName = Property.FieldName,
-						.StoredKind = Kind,
-						.StoredTypeSignature = Signature,
-						.ExpectedKind = Expected ? Expected->Kind
+						.StoredKind = TypeKind(Property.Type),
+						.StoredTypeSignature = TypeSignature(Property.Type),
+						.ExpectedKind = Expected ? TypeKind(Expected->Type)
 							: DurinCodeGen::EPropertyGenFlags::None,
-						.ExpectedTypeSignature = Expected ? Expected->TypeSignature : std::string{},
+						.ExpectedTypeSignature = Expected ? TypeSignature(Expected->Type) : std::string{},
 						.Diagnostic = Expected
 							? "Serialized field signature differs from the current reflection catalog."
 							: bRemoved ? "Removed authored field will be discarded on load and omitted on save."

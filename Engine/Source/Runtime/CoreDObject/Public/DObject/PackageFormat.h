@@ -265,6 +265,10 @@ namespace Durin::ObjectPackage
 	COREDOBJECT_API auto ReadPackageDirectory(FByteView Prefix, uint64 PhysicalSize,
 		uint64 BulkSize, const FPackagePath& Path, FPackageDirectory& Out) -> FPackageReaderResult;
 
+	// Validate the full package and companion. Publish registry metadata only on success.
+	COREDOBJECT_API auto ValidatePackage(FByteView PackageBytes, FByteView BulkBytes,
+		const FPackagePath& PackagePath, FPackageMetadata& OutMetadata) -> FPackageReaderResult;
+
 	// Optional bulk entries follow serialized value order, including nested fields.
 	// Both readers replace the caller's entries only on success.
 	COREDOBJECT_API auto ReadPackage(

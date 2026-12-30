@@ -481,13 +481,13 @@ namespace Durin
 					return Error(AssetLoadErrors::StaleData, "Package closure changed. Reload the full package.");
 				return Work.Result;
 			}
-			if (!Work.Tables) return Error(AssetLoadErrors::StaleData, "Prepared package was retired.");
-			const auto& Metadata = Work.Tables->Metadata;
+			if (!Work.Image) return Error(AssetLoadErrors::StaleData, "Prepared package was retired.");
+			const auto& Metadata = Work.Image->Tables.Metadata;
 			if (!ValidateMapExports(Metadata.Summary.PackageFlags, Metadata.TopLevelAssets).value_or(true))
 				return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
-			Flight.Linker = PrepareLinker(std::move(*Work.Tables),
+			Flight.Linker = PrepareLinker(std::move(*Work.Image),
 				{.bCooking = bCooked, .Target = bCooked ? CookedArchiveTarget(RuntimeConfiguration) : FArchiveTarget{}});
-			Work.Tables.reset();
+			Work.Image.reset();
 		}
 		FLinkerImports Imports;
 		if (auto Result = ValidateSummary(*Flight.Linker, Imports, Deadline); !Result) return Result;
