@@ -4,7 +4,7 @@ Summary: Define engine release, Archive, authored package, custom-version, and c
 
 Modules: Core, CoreDObject, Engine, AssetRegistry, AssetMaintenance
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 Durin's engine release version is defined once in `Engine/Engine.version`.
 CMake validates that file, exposes the numeric core as the workspace project
@@ -152,10 +152,9 @@ little-endian uint32 and rejects unknown or session bits before narrowing.
 The header digest covers this field. Asset tags have no package flag semantics.
 
 DAST v20 uses sized, terminated records and absolute export ranges.
-The projection is independent of package flags. During the
-[package transition](../../Plans/PackageSerialization.md), tracked packages
-remain v19. Use converted copies with this reader until corpus cutover.
-Rebuild derived Cook outputs with the current writer.
+The projection is independent of package flags. Tracked authored packages
+and cooked texture fixtures use v20. Rebuild derived Cook outputs with the
+current writer.
 
 Each asset stores its tags after its primary ID and bundles. Exports
 carry persistent flags and the Linker stores custom versions.

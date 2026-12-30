@@ -1,12 +1,28 @@
 # Texture Cooked Base-State Fixtures
 
-`CookedPackages/Game/` contains the corresponding source-free Win64 Game packages.
-Their native `PlatformData` identities remain declared by the concrete family.
-The Volume TXPL payload is external while the smaller 2D and Cube payloads are
-inline. The packages use DAST v19 and TXPL schema 3 with a 76-byte header.
-All three use the cooked projection with zero package flags and public
-exports. The native stream owns `PlatformData`. The conversion preserved
-pixel bytes, mip ranges, formats, dimensions and raw external data.
+`CookedPackages/Game/` contains three source-free DAST v20 Win64 Game packages.
+Each concrete texture class declares its native `PlatformData`. The 2×1
+Texture2D and six 1×1 cube faces store their payloads inline. The 65³ R8
+volume uses an external `VolumeTexture.dbulk` file.
 
-Tests copy these read-only inputs into their process sandbox before loading
-them. Regenerate them only when intentionally changing the cooked wire format.
+## Regeneration
+
+The opt-in [generator](../../Private/Texture/TextureCookedBaseStateTests.cpp)
+constructs the sources in memory and publishes them through the engine Cook
+path. Run it from the repository root in PowerShell.
+
+```powershell
+$env:GTEST_ALSO_RUN_DISABLED_TESTS = '1'
+$env:DURIN_TEST_KEEP_WORK = '1'
+try {
+    .\DevTool.bat test TextureTests TextureFixtureGeneration.DISABLED_CookBaseState
+} finally {
+    Remove-Item Env:GTEST_ALSO_RUN_DISABLED_TESTS, Env:DURIN_TEST_KEEP_WORK
+}
+```
+
+After a passing run, open `TextureCookedBaseState/Cooked/Content/Game/` under
+the retained work directory printed by the runner. Copy the three `.dasset`
+files and `VolumeTexture.dbulk` together into `CookedPackages/Game/`. The
+consumer tests create their own manifest. Verify the deployed copies with
+`.\DevTool.bat test TextureTests FTextureCookedBaseStateTests.*`.

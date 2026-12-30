@@ -16,7 +16,9 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Texture/TextureCube.h"
+#include "Texture/TextureCubeData.h"
 #include "Texture/VolumeTexture.h"
+#include "Misc/MountPathTestSupport.h"
 
 namespace
 {
@@ -86,6 +88,61 @@ namespace
 		Offline->CachePlatformData();
 		EXPECT_TRUE(Offline->HasPlatformData());
 	}
+}
+
+// Opt-in authoring utility. See Data/TextureCookedBaseState for the publication steps.
+TEST(TextureFixtureGeneration, DISABLED_CookBaseState)
+{
+	using namespace Durin;
+	const auto Root = Testing::GetTestWorkDirectory() / FixtureDirectory;
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Source").generic_string());
+	auto MakePackage = [](std::string_view Name) {
+		FPackagePath Path;
+		EXPECT_TRUE(FPackagePath::TryCreate(std::format("/Game/{}", Name), Path));
+		return CreatePackage(Path);
+	};
+
+	auto Pixels = Image::FImage::TryCreate({.Width = 2, .Height = 1,
+		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(8, std::byte{0xff}));
+	ASSERT_TRUE(Pixels);
+	FTextureSource Source;
+	ASSERT_TRUE(Source.Init2D(Pixels->GetView(), 4));
+	auto* Texture = NewObject<DTexture2D>(MakePackage("Texture2D"), "Texture2D");
+	Texture->SetSource(std::move(Source));
+
+	auto Face = Image::FImage::TryCreate({.Width = 1, .Height = 1,
+		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4, std::byte{0xff}));
+	ASSERT_TRUE(Face);
+	FTextureCubeFaceImages Faces;
+	Faces.SourceChannelCount = 4;
+	Faces.Faces.fill(*Face);
+	FTextureSource CubeSource;
+	ASSERT_TRUE(CubeSource.InitCube(Faces));
+	auto* Cube = NewObject<DTextureCube>(MakePackage("TextureCube"), "TextureCube");
+	Cube->SetSource(std::move(CubeSource));
+	Cube->SetBuildSettings(ETextureCubeSourceLayout::SixFaces, 4, 0, 1, 1, true);
+
+	FVolumeTextureSourceData Voxels;
+	constexpr uint32 Side = 65;
+	Voxels.Width = Voxels.Height = Voxels.Depth = Side;
+	ASSERT_TRUE(Voxels.Voxels.UpdatePayload(FByteBuffer(Side * Side * Side, std::byte{0x7f})));
+	auto VolumeSource = PrepareVolumeTextureSource(Voxels);
+	ASSERT_TRUE(VolumeSource);
+	auto* Volume = NewObject<DVolumeTexture>(MakePackage("VolumeTexture"), "VolumeTexture");
+	Volume->SetSource(std::move(*VolumeSource));
+
+	FCookContext Cook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	for (auto* Package : {Texture->GetPackage(), Cube->GetPackage(), Volume->GetPackage()})
+	{
+		const auto Result = Cook.AddPackage(Package);
+		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+	}
+	ASSERT_TRUE(Testing::PublishCookFixture(Cook, Root / "Cooked"));
+	const auto Game = Root / "Cooked/Content/Game";
+	EXPECT_TRUE(std::filesystem::exists(Game / "VolumeTexture.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(Game / "Texture2D.dbulk"));
+	EXPECT_FALSE(std::filesystem::exists(Game / "TextureCube.dbulk"));
 }
 
 TEST_F(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentities)

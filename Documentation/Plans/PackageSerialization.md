@@ -12,9 +12,10 @@ Completed:
 **Stage 2 in progress.** [Core memory archives](#core-foundations-for-the-paired-linkers)
 now share positioning and encoding. Both binary wrappers are removed.
 Core now reconstructs exact names from plain UTF-8 bytes and internal numbers.
-This development revision reads and writes v20 only. Keep the v19 editor
-at `d42bc556fe` for the tracked corpus until cutover. No tracked asset
-changed. Cook implementation remains paused until Stage 4.
+This development revision reads and writes v20 only. Authored packages
+switched in `5d95e93330`. The Stage 4 texture fixture refresh is complete.
+All 58 tracked package headers now read DAST v20. The remaining Cook
+integration and migration checks are still open.
 
 Ordinary saves now assign final slots once after harvest. The validated
 load image keeps export views and import uses. Restoration follows sized
@@ -271,8 +272,10 @@ alone add 8420 bytes. Measure nested records and final sizes independently.
    `/NestedSurface/` and `/TexturedSurface/`. A normal DurinAssetTool
    resave needs a readable catalog and can bake in newer defaults.
    The [three source-free texture fixtures](../../Engine/Tests/Native/EngineTests/Data/TextureCookedBaseState/README.md)
-   require explicit cooked conversion. Preserve TXPL bytes and inline versus
-   external placement. Rebuild ordinary generated Cook products instead.
+   exercise loading and lazy installation, with no dependency on historical
+   pixels. Reconstruct deterministic inputs and recook them with the current
+   writer. Preserve dimensions, inline versus external placement and native
+   PlatformData ownership. Rebuild ordinary generated Cook products too.
 3. Compare decoded logical contents by object path and field identity across
    versions. Compare payload bytes independently of physical offsets. Reopen
    in fresh processes and compare defaults, material overrides, redirects
@@ -281,7 +284,7 @@ alone add 8420 bytes. Measure nested records and final sizes independently.
    sets under exclusive access. On interruption restore the entire manifest
    before mounting. A rerun verifies already converted outputs and rejects
    mixed or unknown inputs outside recovery.
-4. Switch readers, tools, tracked packages and fixtures together. Invalidate
+4. Verify readers and tools against the updated packages and fixtures. Invalidate
    AssetRegistry caches through DAST, bump Cook package and map serializers
    (currently 9 and 10), invalidate source projections and rebuild registry,
    manifests and generated cells. Keep unrelated family DDC versions.
@@ -821,6 +824,12 @@ permanent benchmark. Switch the deployment once in Stage 4.
 
 ### Stage 4: Integrate Cook, verify Game loading and switch formats
 
+- [x] Rebuild the [three cooked textures](../../Engine/Tests/Native/EngineTests/Data/TextureCookedBaseState/README.md)
+  from synthetic sources. On `3bd1437a1d` plus the fixture changes,
+  two Win64-Debug-DurinEditor runs of `TextureFixtureGeneration.DISABLED_CookBaseState`
+  produced identical SHA-256 hashes for all four files. Both
+  `TextureTests FTextureCookedBaseStateTests.*` cases passed with the deployed
+  copies. This covers fixture loading and shutdown only.
 - [ ] Reassess generated export registration, redirect resolution, prepared
   data lifetime and source discovery against the selected architecture.
   Plan any required Cook changes before enabling the new output by default.
