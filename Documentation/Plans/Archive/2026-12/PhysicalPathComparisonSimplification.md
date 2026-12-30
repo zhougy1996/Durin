@@ -4,7 +4,7 @@ Summary: Centralize physical path comparison in Core and align mount classificat
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -19,9 +19,9 @@ Keep filesystem resolution at the boundaries that require it.
 
 | Boundary | Stage 0 divergence | Selected change |
 | --- | --- | --- |
-| Core | [Mounts](../../Engine/Source/Runtime/Core/Private/Misc/Paths.cpp) fold ASCII and later call `lexically_relative`. [Lexical paths](../../Engine/Source/Runtime/Core/Private/Misc/LexicalPath.cpp) compare wide characters on Windows. | Share the platform rule and produce the suffix during the successful component match. |
-| Ownership | [Registry](../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryState.cpp) folds Windows keys. [Deletion](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp) compares raw selected paths before excluding their owners. | Use the same key for exact index operations and selected companion uniqueness. |
-| Publication | [PackageWriter](../../Engine/Source/Runtime/Core/Private/Misc/PackageWriter.cpp) deduplicates lexical destinations differently from resolved lock keys. | Reject duplicate lexical outputs at staging and converging resolved outputs before publishing. |
+| Core | [Mounts](../../../../Engine/Source/Runtime/Core/Private/Misc/Paths.cpp) fold ASCII and later call `lexically_relative`. [Lexical paths](../../../../Engine/Source/Runtime/Core/Private/Misc/LexicalPath.cpp) compare wide characters on Windows. | Share the platform rule and produce the suffix during the successful component match. |
+| Ownership | [Registry](../../../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryState.cpp) folds Windows keys. [Deletion](../../../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp) compares raw selected paths before excluding their owners. | Use the same key for exact index operations and selected companion uniqueness. |
+| Publication | [PackageWriter](../../../../Engine/Source/Runtime/Core/Private/Misc/PackageWriter.cpp) deduplicates lexical destinations differently from resolved lock keys. | Reject duplicate lexical outputs at staging and converging resolved outputs before publishing. |
 
 In local UE 5.8.2 (CL 56702186), Core `FPaths::IsSamePath` applies
 platform case rules. `FPathViews::TryMakeChildPathRelativeTo` combines
@@ -41,7 +41,7 @@ even though UE's `FPathViews::Equals` ignores case.
   parent segments before resolving a link can change the destination.
 - Keep file equality, inclusive root membership and strict descent distinct.
   Preserve rejection of invalid inputs. Keep package extension derivation in
-  `PackageFiles` and logical identity in [Paths and Mounts](../Runtime/Assets/Packages/AssetPackages.md#paths-and-mounts).
+  `PackageFiles` and logical identity in [Paths and Mounts](../../../Runtime/Assets/Packages/AssetPackages.md#paths-and-mounts).
   Leave virtual names, serialized paths, cache formats and global snapshots
   unchanged. Introduce no path wrapper, global cache or new lock service.
 
@@ -128,7 +128,7 @@ remain independent. Engine and Sandbox searches found no direct Sandbox
 calls to the shared key or lexical relative operation.
 
 Temporary EditorOperationTests counters on 1653f1730 reproduced the
-[deletion baseline](Archive/2026-12/AssetDeletionContractSimplification.md#stage-6-evidence)
+[deletion baseline](AssetDeletionContractSimplification.md#stage-6-evidence)
 with real selected packages and unrelated synthetic records at 1k, 10k
 and 100k registered packages. Each selection ran one scan and one accepted
 deletion per size. All 15 runs matched every baseline phase for index visits,
@@ -150,7 +150,7 @@ Stages run in order. Each depends on the preceding exit checks.
 
 ### Stage 0: Characterize comparison and admission boundaries
 
-- [x] Trace callers in Engine and Sandbox from [the workspace](../../Durin.dworkspace).
+- [x] Trace callers in Engine and Sandbox from [the workspace](../../../../Durin.dworkspace).
   Separate physical equality from exact spelling checks. Identify where
   relative or missing paths become absolute and how errors propagate.
 - [x] Exercise case variants, non-ASCII names, separators, dot segments,
@@ -166,11 +166,11 @@ Stages run in order. Each depends on the preceding exit checks.
 
 ### Stage 1: Share the Core comparison rule
 
-- [x] Implement the key in [FPaths](../../Engine/Source/Runtime/Core/Public/Misc/Paths.h)
+- [x] Implement the key in [FPaths](../../../../Engine/Source/Runtime/Core/Public/Misc/Paths.h)
   and its lexical implementation. Share the platform primitive without
   allocating full path keys for every component. Keep the existing
   `TryMakeLexicalRelativePath` and `IsLexicalDescendantPath` interfaces.
-- [x] Exit when [lexical tests](../../Engine/Tests/Native/CoreTests/Private/LexicalPathTests.cpp)
+- [x] Exit when [lexical tests](../../../../Engine/Tests/Native/CoreTests/Private/LexicalPathTests.cpp)
   show equal normalized file inputs work interchangeably in hashed lookups,
   unequal inputs stay distinct, suffix spelling survives and missing files
   need no disk lookup. Preserve rejection of relative and parent traversal
@@ -183,7 +183,7 @@ Stages run in order. Each depends on the preceding exit checks.
   the second `lexically_relative` pass. Keep virtual-root folding separate.
 - [x] Preserve canonical containment, missing suffix handling, overlap
   rejection, longest matching root and existing error reporting.
-- [x] Exit when [mount tests](../../Engine/Tests/Native/CoreTests/Private/PathsTests.cpp)
+- [x] Exit when [mount tests](../../../../Engine/Tests/Native/CoreTests/Private/PathsTests.cpp)
   cover mixed-case input, the mount root itself, adjacent directory names,
   a missing leaf and link escape. A successful classification must produce
   the expected relative path without parent traversal.
@@ -213,7 +213,7 @@ Stages run in order. Each depends on the preceding exit checks.
 - [x] Exit when lexical duplicates and resolved aliases cannot publish any
   member, destinations remain unchanged and reservations are released.
   Cover missing destinations, hard links, aliasing parents, competing readers,
-  rollback and valid main/bulk writes under [physical file admission](../Runtime/ObjectSystem/PackagePersistence.md#physical-file-admission).
+  rollback and valid main/bulk writes under [physical file admission](../../../Runtime/ObjectSystem/PackagePersistence.md#physical-file-admission).
 
 ### Stage 5: Verify consumers and retire redundant work
 
@@ -224,14 +224,14 @@ Stages run in order. Each depends on the preceding exit checks.
   bulk, partial and mixed selections. Verify visits scale with requested
   files and matched aliases. Record candidate copies, header inspections
   and hash passes. Explain any change before closing the stage.
-- [x] Update [Core file I/O](../Runtime/Core/FileIO.md#physical-path-contract),
-  mount, writer and [asset mutation](../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
+- [x] Update [Core file I/O](../../../Runtime/Core/FileIO.md#physical-path-contract),
+  mount, writer and [asset mutation](../../../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
   contracts where behavior changed. Exit with the final evidence below and
-  all applicable [documentation checks](../Agents/Documentation.md#validate-changes) passing.
+  all applicable [documentation checks](../../../Agents/Documentation.md#validate-changes) passing.
 
 ## Verification and handoff
 
-Follow the [build](../Agents/BuildAndRun.md) and [test selection](../Agents/Testing.md#choose-execution)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test selection](../../../Agents/Testing.md#choose-execution)
 workflows. Start with CoreFileSystemTests for lexical, mount and file transaction
 behavior. Cover writer admission with PackagePersistenceTests and AssetPackageTests.
 Use AssetMetadataQueryTests, PackageRegistryContractTests, EditorOperationTests

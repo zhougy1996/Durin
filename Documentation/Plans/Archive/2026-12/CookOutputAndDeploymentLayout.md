@@ -4,7 +4,7 @@ Summary: Separate disposable Cook work, committed content and deployment evidenc
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -83,7 +83,7 @@ the evidence retained the original manifest. See `Build/CookLayout/review-*.log`
 ### Stage 3 Win64 qualification
 
 Tested Sandbox Debug x64 at `d256c75e15` with Water enabled and disabled.
-The [receipt qualification](GameReceiptSimplification.md#stage-4-win64-results)
+The [receipt qualification](../../GameReceiptSimplification.md#stage-4-win64-results)
 records the shared Editor tests. AssetCookTests covered the Äpfel → äpfel
 package and bulk rename. One Cook and three cache symlink tests skipped
 for missing privileges. Separately, Stage rejected a real NTFS junction
@@ -97,7 +97,7 @@ at `/Game/Levels/WaterBodiesDemo` and `/Engine/Materials/DefaultMaterial`.
 **Revised Win64 acceptance.** CDB recorded a Windows activation context
 failure and a driver failure in nvoglv64.dll on long executable paths.
 The temporary junctions and second process tested in `4ca413fd0` have
-been retired. The [deployment limit](../Runtime/Application/GameDeployment.md#startup-modes)
+been retired. The [deployment limit](../../../Runtime/Application/GameDeployment.md#startup-modes)
 supersedes the earlier long executable path probes.
 
 Tested the replacement over `4ca413fd0` on Win64 x64 Debug. Source export
@@ -150,8 +150,8 @@ No new macOS run was performed.
 
 Make it possible to clean a Cook without losing reusable cache data, inspect
 exactly what ships and relocate a delivery without a build tree. Keep the
-[Cook transaction](../Runtime/Assets/Build/Cooking.md#output-transaction)
-and [Game export workflow](../Editor/Guides/ExportingGames.md) authoritative.
+[Cook transaction](../../../Runtime/Assets/Build/Cooking.md#output-transaction)
+and [Game export workflow](../../../Editor/Guides/ExportingGames.md) authoritative.
 
 ## UE 5.8.4 comparison
 
@@ -206,7 +206,7 @@ delivery, evidence and phase outputs. Both use one path resolver with explicit
 target and override inputs. Before an automatic build, use the selected Game
 product for preflight. Validate required target inputs before opening Cook
 logs or caches. Direct Cook validates a receipt only when explicitly supplied.
-[Cook compatibility migration](CookCompatibilityRemoval.md) preserves both
+[Cook compatibility migration](../../CookCompatibilityRemoval.md) preserves both
 manifest layouts and defers product binding to Stage.
 
 GameExport owns Stage and archive projection. Keep `Delivery/Runtime.json`,
@@ -247,10 +247,10 @@ the source inputs, tool versions, target and receipt for each side.
 
 | Concurrent owner | Interface to preserve | Condition for proceeding |
 | --- | --- | --- |
-| UI and [Game Export Pipeline](GameExportPipeline.md) | Editor actions, progress, worker protocol and destination selection | Exercise existing direct and DevTool clients. Leave Editor acceptance to that plan. |
-| Renderer and [Metal cooked libraries](MetalCookedLibrariesAndLoadPreparation.md) | Shader library bytes, logical relative path, loading and readiness | Use an existing library as opaque input. Wait for changes to the same path consumers to land. |
-| Import and [texture work](Archive/2026-12/TextureFormatAndDDSImport.md) | Source discovery, package formats, registry semantics, DDC keys and providers | Change host root selection only after checking cache ownership. Defer overlapping Cook publication changes. |
-| [Crash symbolication](MacOSNativeCrashSymbolication.md) | Mach-O inspection, UUIDs, symbol receipts and evidence | Integrate the current GameExport changes before editing shared staging code. Preserve symbol evidence and its distribution policy. |
+| UI and [Game Export Pipeline](../../GameExportPipeline.md) | Editor actions, progress, worker protocol and destination selection | Exercise existing direct and DevTool clients. Leave Editor acceptance to that plan. |
+| Renderer and [Metal cooked libraries](../../MetalCookedLibrariesAndLoadPreparation.md) | Shader library bytes, logical relative path, loading and readiness | Use an existing library as opaque input. Wait for changes to the same path consumers to land. |
+| Import and [texture work](TextureFormatAndDDSImport.md) | Source discovery, package formats, registry semantics, DDC keys and providers | Change host root selection only after checking cache ownership. Defer overlapping Cook publication changes. |
+| [Crash symbolication](../../MacOSNativeCrashSymbolication.md) | Mach-O inspection, UUIDs, symbol receipts and evidence | Integrate the current GameExport changes before editing shared staging code. Preserve symbol evidence and its distribution policy. |
 
 Before each implementation stage compare the intended files and contracts
 with current integration changes and active work on the other machines.

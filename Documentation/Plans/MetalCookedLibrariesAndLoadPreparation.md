@@ -17,7 +17,7 @@ barrier. MacOS package, workspace and functional correctness gates have passed.
 The plan remains Active for the complete phase baseline/numeric latency and RSS
 qualification and the unavailable Windows Vulkan receipt; these are not waived.
 
-The [Metal architecture comparison](MetalRHIArchitectureAlignment.md#stage-7-evidence)
+The [Metal architecture comparison](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7-evidence)
 repeated the warm 96×64 cooked scene on Apple M4. Prepared and demand pixels
 matched, and the repeated draws recorded no shader creation. Those samples
 cover command encoding only. Loading latency and RSS still need separate runs.

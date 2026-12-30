@@ -4,7 +4,7 @@ Summary: Simplify RHI tests and transfer contracts, then align Metal recording, 
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -14,10 +14,10 @@ and render pass recording invalidated the original performance baseline.
 The remaining quiet-run requirement is withdrawn without follow-up. Earlier
 measurements apply only to the revisions tested.
 
-The [Win64 validation runs](RHIValidationArchitecture.md#current-status)
+The [Win64 validation runs](../../RHIValidationArchitecture.md#current-status)
 at `085966766` on a GTX 1060 passed all 15 Vulkan queue cases, including
 hardware split barriers, and 178 Vulkan integration cases with RHI validation
-both on and off. The [Stage 6 consumer run](RenderPassAuthoringRefactor.md#stage-6-evidence-2026-12-30)
+both on and off. The [Stage 6 consumer run](../../RenderPassAuthoringRefactor.md#stage-6-evidence-2026-12-30)
 on an RTX 3090 passed the Win64 Debug Editor all build and 27 native targets,
 including Vulkan queue, material, static mesh and directional shadow coverage.
 These runs cover the shared upload and submission paths after Stage 7J.
@@ -64,7 +64,7 @@ The [ownership trace](#stage-4-ownership-trace) and [Stage 4 evidence](#stage-4-
 cover recording, cancellation and GPU retirement.
 [Stage 3 evidence](#stage-3-evidence) covers buffer capacity, retirement and
 texture ordering, including the [Stage 0 mixed requests](#stage-0-evidence).
-[macOS Vulkan retirement](MacOSVulkanRetirement.md#stage-4-evidence)
+[macOS Vulkan retirement](../../MacOSVulkanRetirement.md#stage-4-evidence)
 supersedes the Stage 2 MoltenVK follow-up and the macOS SwiftShader scene checks.
 
 ## Goal
@@ -96,12 +96,12 @@ Use concrete private components. Add no parallel backend interface hierarchy.
 | Metal transfer code and readback pool | Encode native copies and own staging leases | `MetalTexture.cpp`, `MetalRenderTarget.cpp`, `MetalRHIStagingBuffer.cpp` |
 | Metal submission state and completion payload | Own submission order, cancellation and GPU retirement | `MetalSubmission.cpp`, `MetalCommandQueue.cpp` |
 
-[Metal RHI Parity](MetalRHIParity.md) owns device qualification, heap policy,
+[Metal RHI Parity](../../MetalRHIParity.md) owns device qualification, heap policy,
 queue scheduling and cross-platform performance gates. This plan covers encoder
-reuse within a command buffer. [Metal cooked preparation](MetalCookedLibrariesAndLoadPreparation.md)
+reuse within a command buffer. [Metal cooked preparation](../../MetalCookedLibrariesAndLoadPreparation.md)
 owns loading, prewarming and source-free execution. Preserve its observations.
-Coordinate shared validation changes with [RHI validation](RHIValidationArchitecture.md)
-and view semantics with [RHI resource views](Archive/2026-12/RHIResourceViews.md). Record
+Coordinate shared validation changes with [RHI validation](../../RHIValidationArchitecture.md)
+and view semantics with [RHI resource views](RHIResourceViews.md). Record
 affected evidence in the owning plans. No existing acceptance gate is waived.
 
 ## Implementation Stages
@@ -118,7 +118,7 @@ affected evidence in the owning plans. No existing acceptance gate is waived.
 - [x] Capture representative repeated draws, consecutive dispatches and blits,
   a cooked scene and a mixed transfer workload. Record device, preset, replay
   mode, validation, workload inputs and comparison thresholds before tuning.
-  Use the [rendering baseline](../Development/Build/RenderingPerformanceBaseline.md).
+  Use the [rendering baseline](../../../Development/Build/RenderingPerformanceBaseline.md).
 
 #### Stage 0 evidence
 
@@ -272,7 +272,7 @@ to the shared scene frame and does not change runtime inputs. Reports below
 are under `Build/MetalArch/`. Engine and Sandbox searches found no remaining
 old context overrides or raw forwarding calls. The public raw recording
 entries remain. RDG uses one packed recording entry. Vulkan now stages
-directly in its command context. See the [transfer contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md).
+directly in its command context. See the [transfer contract](../../../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md).
 
 - `s2-build.log` passed the full non-test build after the virtual interface
   change. `s2-consumers-fixed.log` built MaterialRenderingVulkanTests,
@@ -305,7 +305,7 @@ directly in its command context. See the [transfer contract](../Runtime/Renderin
   capacity and return. Preserve the Stage 0 mixed-order fix.
   Transfer a move-only lease to completion. Return it once outside the
   cancellation lock and prevent failed submitted copies from entering cache.
-- [x] Preserve the [transfer contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
+- [x] Preserve the [transfer contract](../../../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
   of eight buffer requests and 64 MiB in flight, with at most eight buffers
   and 16 MiB cached. Test byte and count pressure independently, reuse of a
   larger allocation, cancellation, GPU failure and recovery without idle waits.
@@ -509,8 +509,8 @@ evaluated skipping unchanged setters.
   criteria with identical output. Record a decision to retain simpler behavior
   when benefit is absent. Remove experimental switches and temporary probes.
 - [x] Reconcile final evidence with the linked plans and update the owning
-  [command execution](../Runtime/Rendering/RHI/RHICommandExecution.md),
-  [binding](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md) and transfer
+  [command execution](../../../Runtime/Rendering/RHI/RHICommandExecution.md),
+  [binding](../../../Runtime/Rendering/RHI/GraphicsStateAndBindings.md) and transfer
   documents for implemented behavior. Remove superseded contracts and tests.
 - [x] Repeat the Release comparison on the final Stage 7A implementation
   with separate controls for compute and blit reuse.
@@ -536,7 +536,7 @@ timing comparison or scheduling change is implied.
 to AUTO. Threaded Metal replay, warm resources, RHI validation, diagnostics
 and Metal API validation off, one CTest job. Authority is diagnostic.
 Browser activity was visible in every run's process samples. The
-[quiet lane requirement](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
+[quiet lane requirement](../../../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
 prevents accepting these timings or setting a new threshold.
 
 Three A/A pairs preceded independent compute, blit and dirty binding trials.
@@ -645,7 +645,7 @@ logs are under `Build/MetalArch/`.
   The nested timing test verified both uploads around the opening marker
   and checked interval ordering. The suites also covered alias handoff,
   cancellation, balanced labels, presentation and readback ordering.
-- The [execution contract](../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions)
+- The [execution contract](../../../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions)
   owns the final switch policy. Render passes close explicitly. Changing
   compute pipelines resets logical coverage without forcing an encoder
   switch. No dirty submission path or runtime switch was added.
@@ -962,7 +962,7 @@ locks the timeline and publishes completion. No extra worker, idle wait
 or deferred queue is needed. Replay still pins placed wrappers through
 GPU use. Independent native handles still pin ranges.
 
-The [readback pool](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
+The [readback pool](../../../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
 shares eight idle slots and 16 MiB across both sources. Only buffer copies
 reserve in-flight capacity. Texture copies take exact sizes. Larger buffer
 reuse charges actual capacity. A texture cannot inflate a later smaller
@@ -1458,7 +1458,7 @@ The full `VulkanQueueQualificationTests` passed 15/15 in both configurations
 on SwiftShader Device (LLVM 10.0.0), API 1.3.0, driver `0x1400000`, one
 graphics/compute/transfer family with one queue (`swift-debug.xml`,
 `swift-release.xml`). The task-local manifest and library match the
-[recorded SwiftShader hashes](Archive/2026-10/RdgRhiMultiQueueExecution.md)
+[recorded SwiftShader hashes](../2026-10/RdgRhiMultiQueueExecution.md)
 (`icd.sha256`, `device.txt`). This covers native event semantics in software.
 Hardware native events and Windows coverage remain open. Restored
 Release Tracy to AUTO.
@@ -1875,7 +1875,7 @@ Native and replay owners still retire before completion publication.
 Vulkan keeps its FIFO watermark and coalesced signals. A discarded payload
 returns command buffers and descriptor pools and releases allocations before
 canceling all its signals under one lock. A failed queue retains its failure
-outcome. See the [shared contract](../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions).
+outcome. See the [shared contract](../../../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions).
 
 **Coverage.** Migrate the three-value out-of-order watermark case from
 the application-hosted Vulkan fixture into shared RHI tests. Cover an
@@ -1973,7 +1973,7 @@ intact and separate those gates from queue and direct-fallback coverage.
 
 ## Validation and handoff
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Select affected suites per change and combine compatible targets.
 Use `MetalBindingPlanTests`, `MetalRHIHeadlessTests`, `MetalCookedScenePreparationTests`,
 `MetalSceneQualificationTests` and `MetalSkyLightingTests` for the relevant
@@ -1984,7 +1984,7 @@ Distinguish native Metal validation from the RHI decorator.
 For shared interfaces include RHI command and validation tests, affected test
 doubles and native Vulkan transfer coverage on a supported host. A Mac Metal
 pass cannot close an outstanding Vulkan gate. Reuse applicable passing results
-under the [result reuse policy](../Agents/Testing.md#choose-execution).
+under the [result reuse policy](../../../Agents/Testing.md#choose-execution).
 Record revision, selection, environment, outcomes, artifact locations and
 remaining gaps with each stage. Keep raw reports and timing samples under
 ignored `Build/` or in retrievable CI artifacts.

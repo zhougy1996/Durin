@@ -114,7 +114,7 @@ detect, a reason it must fail earlier and platform feasibility evidence.
 - [x] Trace all consumers in Engine and Sandbox, including DBT commands,
   schemas, fixtures, plugins, component bundling and direct clients. Reconcile
   the old preservation requirement in [Game Export Pipeline](GameExportPipeline.md)
-  and the manifest boundary in [Cook Output and Deployment Layout](CookOutputAndDeploymentLayout.md).
+  and the manifest boundary in [Cook Output and Deployment Layout](Archive/2026-12/CookOutputAndDeploymentLayout.md).
   Preserve historical evidence. Update conflicting active gates before cutover.
 - [x] Map every cooked reader to its owning constant, supported range,
   registration time and test. Audit native defaults, nested serializers,
@@ -154,7 +154,7 @@ receipt, runtime dependency and receipt-input Python tests. The older
 GameExportPipeline preservation note records a v1 projection fix. Retain the
 history and verify selected product identity and provenance at Stage.
 Keep the two v4 manifest layouts and Stage's verified single-manifest read
-from [Cook output layout](CookOutputAndDeploymentLayout.md). Schema changes
+from [Cook output layout](Archive/2026-12/CookOutputAndDeploymentLayout.md). Schema changes
 inside evidence do not require new layout magic.
 
 #### Reader audit at the tested revision
@@ -335,7 +335,7 @@ This does not qualify clean-machine startup.
 
 #### Stage 1 baseline and target inputs
 
-- [x] Scope the receipt-first rule in [Cook output layout](CookOutputAndDeploymentLayout.md)
+- [x] Scope the receipt-first rule in [Cook output layout](Archive/2026-12/CookOutputAndDeploymentLayout.md)
   and the projection and recook checks in [Game Export Pipeline](GameExportPipeline.md)
   to today's formats. Keep preflight, product provenance and both v4 layouts.
 - [x] Trace receipt fields and distinguish inputs already available to Cook

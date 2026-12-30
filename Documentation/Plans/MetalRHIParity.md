@@ -1469,10 +1469,10 @@ tuned for production. Receipts and detail logs are under `Build/MetalS6/`.
   completion. The full budget denied another root until completion and
   deferred release. Ordered copies preserved 17 and 29. This measures a
   single chain. See the [map comparison](#standalone-map-memory-comparison)
-  for whole-device allocation peaks. The [Stage 7A Release follow-up](MetalRHIArchitectureAlignment.md#stage-7a-release-comparison)
+  for whole-device allocation peaks. The [Stage 7A Release follow-up](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7a-release-comparison)
   on `b3d97fe20` reproduced intermittent late placement expiry after the
   resource flush with blit reuse both enabled and disabled. Ordered output
-  remained correct. [Stage 7B](MetalRHIArchitectureAlignment.md#stage-7b-evidence)
+  remained correct. [Stage 7B](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7b-evidence)
   moved recorded resource lifetime to the submission and verified 400
   gated handoffs without a late release.
 - `RendererRDGAllocatorTests` covers a refused root with no alias factory
@@ -1777,12 +1777,12 @@ placement and the ordinary fallback. Local receipts and probes are in
 
 Requires Stages 4–6. Outcome is a justified shipping policy per device class.
 
-[Metal architecture Stage 7A](MetalRHIArchitectureAlignment.md#stage-7a-evidence)
+[Metal architecture Stage 7A](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7a-evidence)
 shares compute and blit encoders within a command buffer and retains full
-binding submission. [Paired Release measurements](MetalRHIArchitectureAlignment.md#stage-7a-release-comparison)
+binding submission. [Paired Release measurements](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7a-release-comparison)
 confirmed lower CPU encoding cost for independent compute writes and mixed
 readbacks. Neither policy showed a repeatable cooked scene benefit.
-[Stage 7B diagnostics](MetalRHIArchitectureAlignment.md#stage-7b-release-comparison)
+[Stage 7B diagnostics](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7b-release-comparison)
 found similar reuse trends with replay ownership and more CPU work in
 the completion callback. Browser contention prevents timing acceptance. Queue
 scheduling and device-class qualification remain open here.

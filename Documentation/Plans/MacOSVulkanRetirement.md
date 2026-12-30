@@ -14,7 +14,7 @@ headless devices. Win64 retains Vulkan. Interactive Cocoa and fresh Win64
 acceptance remain outstanding. Stage 3 source changes are in place.
 Migration of shared machine settings and clean delivery verification are deferred.
 
-The [Stage 7J baseline](MetalRHIArchitectureAlignment.md#stage-7j-swiftshader-baseline)
+The [Stage 7J baseline](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7j-swiftshader-baseline)
 reproduced the same SwiftShader failures before and after the shared RHI
 change. Software line facing, cube filtering and indirect draw support
 make that driver unsuitable as a general Metal reference. MoltenVK passed

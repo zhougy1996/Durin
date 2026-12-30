@@ -34,7 +34,7 @@ passed without skips. Reports and case logs use
   The RHI DLL lacked the switch, FValidationRHI, FValidationContext,
   FValidationCommandBatch and invalid uniform range strings found in Debug.
 
-The [Stage 7J results](MetalRHIArchitectureAlignment.md#stage-7j-evidence)
+The [Stage 7J results](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7j-evidence)
 cover native signal publication and retirement. The
 [macOS Stage 4 run](MacOSVulkanRetirement.md#stage-4-evidence) covers the
 context vtable change. Since `0d7cac84a`, the Metal translator, shader format,
