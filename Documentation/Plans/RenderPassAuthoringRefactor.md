@@ -15,6 +15,13 @@ remains pending, so the plan stays active. The design review compared Durin
 Queue resolution now serves both recording and capture
 directly from the immutable declaration, eliminating the scheduled queue copy.
 
+The [Windows correctness refresh](RDGDependencySimplification.md#windows-correctness-refresh-2026-12-30)
+revalidated the Stage 6 targets after the scene visibility changes. The
+GBuffer fixture compares five attachments and checks that the second view
+preserves the first. It no longer matches capture field paths or pass names.
+RenderCore tests cover attachment actions. Mesh range tests supply widths
+directly so Auto policy tuning stays internal to Renderer.
+
 ### Stage 6 evidence (2026-12-30)
 
 - Tested `1f5b99619` plus Stage 6, Engine tree
@@ -500,10 +507,10 @@ auto SimpleResult = AddSimpleMeshPass(Graph, Name, Type, View.ViewRect, P, Dynam
   declaration, call, forwarder and obsolete example. Check active contracts,
   shader macros, diagnostics, tests and both project trees. Keep historical
   records intact. Review remaining raw callbacks for genuinely custom work.
-- [ ] Verify all affected owner and consumer targets, including LevelEditor
-  and platform-only consumers on their supported hosts. Run
-  `RDGQualificationTests` and affected Vulkan and Metal queue/recording
-  cases for the changed execution paths. Record unavailable required backend
+- [x] Verify Windows owner and consumer targets, including LevelEditor.
+  Run `RDGQualificationTests` and affected Vulkan queue and recording cases.
+- [ ] Verify macOS consumers and Metal queue and recording cases for
+  the changed execution paths. Record unavailable required backend
   coverage as pending. Use broad builds only where the shared header or ABI
   change leaves consumer coverage uncertain.
 - [x] Confirm the final rendering evidence covers the same inputs and

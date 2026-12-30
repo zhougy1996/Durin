@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "RDG/RDG.h"
 #include "RHICommandList.h"
-#include "RendererAPI.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -13,7 +12,7 @@ namespace Durin::RendererPrivate
 {
 	enum class EMeshRecordingPolicy : uint8 { Auto, Serial, Parallel };
 	auto GetMeshRecordingPolicy() -> EMeshRecordingPolicy;
-	RENDERER_API auto MeshRecordingWidth(EMeshRecordingPolicy Policy, uint32 Estimate) -> uint32;
+	auto MeshRecordingWidth(EMeshRecordingPolicy Policy, uint32 Estimate) -> uint32;
 
 	struct FMeshDrawRanges
 	{

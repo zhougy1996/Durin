@@ -17,7 +17,6 @@
 #include "RendererModule.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
-#include "Tasks/TaskScheduler.h"
 #include "Renderers/SceneOcclusion.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
@@ -79,11 +78,8 @@ TEST(FMeshRecordingTests, CompactedRangesCoverEveryDrawOnceAndKeepTranslucencyTo
 {
 	using namespace Durin;
 	using namespace RendererPrivate;
-	for (const auto Policy : {EMeshRecordingPolicy::Auto, EMeshRecordingPolicy::Serial, EMeshRecordingPolicy::Parallel})
+	for (const uint32 Width : {1u, 2u, 8u})
 	{
-		const uint32 Width = MeshRecordingWidth(Policy, 512);
-		if (Policy != EMeshRecordingPolicy::Serial && GetTaskSchedulerWorkerCount() > 1)
-			EXPECT_GT(Width, 1u);
 		for (const uint32 Count : {0u, 1u, 3u, 129u, 512u})
 			for (const uint32 Tail : {0u, Count / 2, Count})
 			{
@@ -98,7 +94,7 @@ TEST(FMeshRecordingTests, CompactedRangesCoverEveryDrawOnceAndKeepTranslucencyTo
 					if (Cursor < Count) EXPECT_LE(Cursor, Count - Tail);
 				}
 				EXPECT_EQ(Cursor, Count);
-				if (Policy == EMeshRecordingPolicy::Serial || Tail == Count)
+				if (Width == 1 || Tail == Count)
 					EXPECT_LE(Plan.NumRanges(), 1u);
 			}
 	}
@@ -342,13 +338,12 @@ namespace Durin
 					{
 						Graph.AddPass("Independent", Graph.AllocParameters<FRenderTargetBindingSlots>(),
 							ERDGPassFlags::Copy | ERDGPassFlags::NeverCull, [&](FRHICommandListImmediate&) {
-								EXPECT_TRUE(Pass.HasPendingSetup());
+								EXPECT_FALSE(Generated.load());
 								EXPECT_EQ(Pass.GetMaxNumDraws(), 2u);
 								Gate.Trigger();
 							});
 						Graph.Execute(Executor.GetImmediateCommandList());
 						Passes.WaitForPendingSetupTasks();
-						EXPECT_FALSE(Pass.HasPendingSetup());
 						EXPECT_EQ(Pass.GetMaxNumDraws(), 0u);
 					}
 					else Gate.Trigger();

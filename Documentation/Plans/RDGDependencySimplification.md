@@ -16,6 +16,34 @@ supersedes the CPU recording edge introduced by
 [Render Pass Authoring Refactor](RenderPassAuthoringRefactor.md).
 Keep that plan's historical evidence and outstanding backend gates separate.
 
+### Windows correctness refresh (2026-12-30)
+
+Tested `9a4e0ed962` plus the fixture and Renderer export changes in this
+commit on GTX 1060 6 GB, driver 582.66, Vulkan 1.4.312. Performance
+acceptance was deferred. Native Metal still requires a Mac.
+
+- `Win64-Debug-DurinEditor` built `all` (`Build/rdg-all.log`). With
+  `DURIN_MESH_DRAW_RECORDING=auto`, 28 of 29 targets passed in
+  `Build/rdg-auto.xml`. The selection was the 27 targets in
+  [Stage 6](RenderPassAuthoringRefactor.md#stage-6-evidence-2026-12-30)
+  plus `RHICommandListTests` and `VulkanRHIIntegrationTests`.
+  The GBuffer fixture attempted to restart asset compilation after terminal
+  shutdown. Only that fixture changed before its passing rerun
+  (`Build/rdg-gbuffer.xml`), so the other 28 results still apply.
+- Both `serial` and `parallel` passed the eight Stage 6 override targets plus
+  `EditorRenderingTests` and `GBufferQualificationTests`
+  (`Build/rdg-serial.xml`, `Build/rdg-parallel.xml`). These are target-level
+  results. Queue coverage depends on the device and selected Vulkan policy.
+- `Win64-Release-DurinEditor` with Tracy off and auto recording passed
+  `GBufferQualificationTests` and `GrayboxSceneQualificationTests`
+  (`Build/rdg-release.xml`).
+- The fixture shares one scene lifetime across attachment, HZB and lighting
+  checks. With consecutive submissions, the stationary camera reuses a
+  completed result and the moved camera rejects it. A separate missing
+  submission tests the sequence gap. The fixture no longer blocks draw
+  recording on a later pass, which could deadlock inline fallback.
+  Stage 1 retains the overlap observation.
+
 ### Stage 1 evidence (2026-12-30)
 
 Validated the changes on parent `b5a547ecd` with Engine tree
@@ -377,12 +405,13 @@ Keep temporary timing probes and generated reports outside shipped APIs.
   Cover the editor, LevelEditor and Sandbox with an `all` build. Combine
   affected native targets separately. Reuse applicable stage results under
   the [result reuse policy](../Agents/Testing.md#choose-execution).
-- [ ] On Win64 Vulkan, cover the preceding targets plus
+- [x] On Win64 Vulkan, cover the preceding targets plus
   `VulkanQueueQualificationTests`, `VulkanAsyncComputeQualificationTests`
-  and `GrayboxSceneQualificationTests`. On macOS, build the affected
-  consumers and run native Metal buffer readback, mesh recording and
+  and `GrayboxSceneQualificationTests`. Exercise the changed RDG copy path.
+- [ ] On macOS, build the affected consumers and run native Metal
+  buffer readback, mesh recording and
   culling coverage, including applicable `MetalShaderQualificationTests`.
-  Exercise the changed RDG copy path on each backend. A shader-only result
+  Exercise the changed RDG copy path on Metal. A shader-only result
   cannot establish command-list lifetime correctness. Record unavailable
   host coverage as pending.
 - [x] Compare `0fbc07420` and the final revision with identical hardware,

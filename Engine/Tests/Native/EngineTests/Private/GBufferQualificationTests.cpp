@@ -9,7 +9,6 @@
 #include "Renderers/ViewInfo.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Scene.h"
-#include "Tasks/TaskScheduler.h"
 #include "SceneViewExtension.h"
 
 static Durin::Testing::FSandboxSceneEnvironments Environments;
@@ -43,7 +42,6 @@ namespace Durin::Tests
 				Scene.Renderer.BeginFrame_RenderThread(Commands);
 				FSceneViewFamily Family;
 				Family.Scene = Scene.Scene;
-				Family.bCaptureGraph = true;
 				Family.Options.bEnableDynamicInstancing = false;
 				Family.Options.bEnableIndirectDraws = Indirect;
 				Family.AddViewExtension(Snapshots);
@@ -59,25 +57,6 @@ namespace Durin::Tests
 				Commands.BlockUntilGPUIdle();
 				Commands.PollReadbacks();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				ASSERT_TRUE(Result.GraphCapture);
-				uint32 View = 0;
-				for (const auto& Pass : Result.GraphCapture->Passes)
-				{
-					if (!Pass.Name.ends_with("Scene.GBuffer")) continue;
-					uint32 Attachments = 0;
-					for (const auto& Field : Result.GraphCapture->Parameters)
-					{
-						if (!Field.bPresent || Field.PassDeclarationIndex != Pass.DeclarationIndex
-							|| !Field.FieldPath.contains("RenderTargets")) continue;
-						const bool Load = View || Field.FieldPath.ends_with("Output[3]") || Field.FieldPath.ends_with("DepthStencil");
-						EXPECT_EQ(Field.LoadAction, Load ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear);
-						EXPECT_EQ(Field.StoreAction, ERHIRenderTargetStoreAction::Store);
-						++Attachments;
-					}
-					EXPECT_EQ(Attachments, 6u);
-					++View;
-				}
-				EXPECT_EQ(View, 2u);
 			});
 			FlushRenderingCommands();
 		};
@@ -135,8 +114,10 @@ namespace Durin::Tests
 					.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource)}, "Depth");
 			};
 
-			struct FCase { uint32 Count; bool ViewFailed = false; bool FamilyFailed = false; };
-			for (const auto [Count, ViewFailed, FamilyFailed] : {FCase{3}, FCase{2}, FCase{0}, FCase{3, true}, FCase{3, false, true}, FCase{3}})
+			struct FCase { uint32 Count; bool ViewFailed = false; bool FamilyFailed = false; bool MoveCamera = false; };
+			for (const auto [Count, ViewFailed, FamilyFailed, MoveCamera] :
+				{FCase{3}, FCase{2}, FCase{0}, FCase{.Count = 3, .ViewFailed = true},
+				 FCase{.Count = 3, .FamilyFailed = true}, FCase{3}, FCase{.Count = 3, .MoveCamera = true}})
 			{
 				FRDGBuilder Graph;
 				auto Depth = MakeDepth(Graph);
@@ -146,11 +127,8 @@ namespace Durin::Tests
 				FViewInfo RenderView;
 				RenderView.ViewState = &State;
 				auto& Result = RenderView.MeshPasses.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
-				Tasks::FTaskEvent Gate("DelayedDraw");
-				const bool Delay = Count && Commands.CanDispatchToRHIThread() && GetTaskSchedulerWorkerCount() >= 2;
 				const auto Draw = Graph.AddDispatchPass("Draw", P, ERDGPassFlags::Raster,
 					[&](FRDGDispatchPassBuilder& Builder, const FRenderTargetBindingSlots&) {
-						if (Delay) Builder.AddPrerequisite(Gate);
 						Result.DispatchRanges(Builder, {Count, 2, 0},
 							[Count](FRHICommandList&, uint32 First, uint32) { return Count != 2 || First != 0; });
 					});
@@ -164,18 +142,8 @@ namespace Durin::Tests
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 					Request = Submit(Graph, Depth);
 				}
-				if (!Delay || !Request) Gate.Trigger();
 				ASSERT_TRUE(Request);
 				EXPECT_FALSE(Request->bValid);
-				if (Delay)
-					Graph.AddPass("Release", Graph.AllocParameters<FRenderTargetBindingSlots>(),
-						ERDGPassFlags::Copy | ERDGPassFlags::NeverCull, [&](FRHICommandListImmediate&) {
-							const auto CopyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-							while (!Request->Readback.IsInFlight() && std::chrono::steady_clock::now() < CopyDeadline)
-								std::this_thread::yield();
-							EXPECT_TRUE(Request->Readback.IsInFlight());
-							Gate.Trigger();
-						});
 				Graph.Execute(Commands, &Allocator);
 				EXPECT_FALSE(Graph.IsPassCulled(Draw));
 				EXPECT_TRUE(Graph.IsPassCulled(Unused));
@@ -189,9 +157,11 @@ namespace Durin::Tests
 				Commands.PollReadbacks();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				ASSERT_TRUE(Request->Readback.IsReady());
+				// Move before consuming the completed submission, without a gap in history.
+				if (MoveCamera) View.ViewLocation.x += 20000;
 				Snapshot = Begin();
 				ASSERT_TRUE(Snapshot);
-				const bool Valid = Count == 3 && !ViewFailed && !FamilyFailed;
+				const bool Valid = Count == 3 && !ViewFailed && !FamilyFailed && !MoveCamera;
 				EXPECT_EQ(bool(Snapshot->Previous), Valid);
 				if (Valid) EXPECT_EQ(Snapshot->Values, (std::vector<uint32>{1}));
 				if (Number == 2)
@@ -201,10 +171,6 @@ namespace Durin::Tests
 					EXPECT_FALSE(Snapshot->Previous);
 				}
 			}
-			View.ViewLocation.x += 20000;
-			Snapshot = Begin();
-			ASSERT_TRUE(Snapshot);
-			EXPECT_FALSE(Snapshot->Previous);
 
 			// Keep three real RHI requests pending without relying on GPU timing.
 			const auto Source = GDynamicRHI->RHICreateBuffer(Commands,
@@ -251,16 +217,10 @@ namespace Durin::Tests
 		});
 		FlushRenderingCommands();
 	}
-}
 
-TEST(FGBufferQualificationTests, GBufferRecordingAndLighting)
-{
-	using namespace Durin;
-	Tests::WithBoxScene(640, 360, [](Tests::FBoxScene& Scene) {
-		FByteBuffer Lit, Hidden, Dim, Restored;
-		ASSERT_NO_FATAL_FAILURE(Scene.Capture(Lit));
-		ASSERT_NO_FATAL_FAILURE(Tests::CompareAttachments(Scene));
-		ASSERT_NO_FATAL_FAILURE(Tests::CheckOcclusionReadback(Scene));
+	static void CheckLightingAndContactShadows(FBoxScene& Scene, const FByteBuffer& Lit)
+	{
+		FByteBuffer Hidden, Dim, Restored;
 		Scene.CenterBox.SetActorHiddenInGame(true);
 		ASSERT_NO_FATAL_FAILURE(Scene.Capture(Hidden));
 		EXPECT_NE(Lit, Hidden);
@@ -288,5 +248,24 @@ TEST(FGBufferQualificationTests, GBufferRecordingAndLighting)
 		Settings.bAllowContactShadows = false;
 		ASSERT_NO_FATAL_FAILURE(Scene.Capture(Restored, &Route));
 		EXPECT_EQ(Route, EContactShadowExecutionRoute::None);
+	}
+}
+
+TEST(FGBufferQualificationTests, GBufferRecordingAndLighting)
+{
+	using namespace Durin;
+	// Asset compilation has a single lifetime in this process.
+	Tests::WithBoxScene(640, 360, [](Tests::FBoxScene& Scene) {
+		FByteBuffer Lit;
+		ASSERT_NO_FATAL_FAILURE(Scene.Capture(Lit));
+		{
+			SCOPED_TRACE("Split-view attachments across recording modes");
+			Tests::CompareAttachments(Scene);
+		}
+		{
+			SCOPED_TRACE("Occlusion history and readback lifetime");
+			Tests::CheckOcclusionReadback(Scene);
+		}
+		Tests::CheckLightingAndContactShadows(Scene, Lit);
 	});
 }
