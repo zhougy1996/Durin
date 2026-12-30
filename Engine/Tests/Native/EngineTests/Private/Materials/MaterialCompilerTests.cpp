@@ -182,7 +182,6 @@ TEST(FMaterialShaderStageTests, MeshPassSelectsVariantsAndBindsEachFactory)
 	EXPECT_FALSE(LowMap->TryGetShaders(Types, &A, Shaders));
 	ASSERT_TRUE(Types.SelectMeshPass(A, Forward));
 	EXPECT_TRUE(LowMap->TryGetShaders(Types, &A, Shaders));
-	EXPECT_EQ(Material->GetMaterialResourceStatus(Level, Low).State, EMaterialResourceState::Failed);
 	EXPECT_FALSE(Material->GetMaterialResourceDiagnostics(Level, Low).empty());
 	EXPECT_EQ(Material->GetGameThreadShaderMap(Level, EMaterialQualityLevel::High), Map);
 }

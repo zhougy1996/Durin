@@ -491,7 +491,6 @@ namespace Durin::MaterialEditor
 		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddChild(Diagnostics);
 		Scroll->AddChild(DiagnosticLinks = MNew<MSizeBox>({}));
-		Scroll->AddChild(Statistics = MMaterialStatistics::Create());
 		Scroll->AddChild(InspectorSlot);
 		auto Side = MNew<MSplitter>({.Orientation = EMonaOrientation::Vertical, .Panes = {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}}});
 		return {Bar, GraphSlot, Status = MNew<MLabel>({.Text = ""}), Side};
@@ -541,12 +540,12 @@ namespace Durin::MaterialEditor
 			else PreviewSlot->SetContent(MNew<MLabel>({.Text = ProfileSettings->bPreviewVisible ? "No preview output" : "Preview hidden"}));
 		}
 		if (Preview) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Material) : Material);
-		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Material : nullptr, DeltaSeconds);
 		std::string State = HasUnappliedChanges() ? "Draft needs Apply" : (EditorSession.IsDirty(Asset) ? "Unsaved changes" : "Saved");
 		std::span<const FMaterialProgramDiagnostic> Issues;
 		if (Material)
 		{
-			if (Material->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Material->HasScheduledEdits()) State += "   Compiling";
+			if (Material->HasPendingCompilation()) State += "   Compiling";
+			else if (const auto* Owner = Material->ResolveShaderResourceOwner(); Owner && Owner->HasScheduledEdits()) State += "   Compile scheduled";
 			Issues = Material->GetMaterialResourceDiagnostics();
 			for (const auto& Diagnostic : Issues) Message += Diagnostic.Message + "\n";
 			if (auto* Source = Cast<DMaterial>(Asset))

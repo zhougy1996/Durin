@@ -65,7 +65,6 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 	EXPECT_FALSE(Leaf->GetMaterialResource(Level, Low));
 	ASSERT_TRUE(RequestMaterialRecompile(*Leaf));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Leaf);
-	ASSERT_TRUE(Base->GetMaterialResourceStatus(Level, High).IsReady());
 	ASSERT_TRUE(Testing::CompileForRendering(*Leaf, Low, Level));
 	auto CheckOwners = [&](DMaterialInterface* Expected) {
 		for (const auto Quality : {High, Low})
@@ -203,9 +202,7 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 	ASSERT_TRUE(LowView);
 	EXPECT_EQ(&HighView->Proxy, Leaf->GetRenderProxy());
 	EXPECT_EQ(&LowView->Proxy, Leaf->GetRenderProxy());
-	EXPECT_EQ(Leaf->GetMaterialResourceStatus(Level, Low).State, EMaterialResourceState::Unrequested);
 	Leaf->CacheResourceShadersForRendering(Level, High, EMaterialShaderPrecompileMode::Background);
-	EXPECT_EQ(Leaf->GetMaterialResourceStatus(Level, High).State, EMaterialResourceState::Preparing);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Leaf);
 	EXPECT_TRUE(Base->HasPendingCompilation());
 	auto CheckView = [Level](FMaterialRenderBinding* View, FName Input) {
@@ -224,7 +221,6 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 	CheckView(HighView, {});
 	ASSERT_TRUE(Testing::CompileForRendering(*Leaf, High, Level));
 	EXPECT_FALSE(Testing::CompileForRendering(*Leaf, Low, Level));
-	EXPECT_EQ(Leaf->GetMaterialResourceStatus(Level, Low).State, EMaterialResourceState::Failed);
 	EXPECT_FALSE(Leaf->GetMaterialResourceDiagnostics(Level, Low).empty());
 	CheckView(LowView, {});
 	CheckView(HighView, "Fine");
@@ -233,7 +229,7 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 	EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level, High));
 	EXPECT_FALSE(Leaf->GetMaterialResourceDiagnostics(Level, High).empty());
 	CheckView(HighView, {});
-	EXPECT_TRUE(Base->GetMaterialResourceStatus(Level, High).IsReady());
+	EXPECT_TRUE(Base->GetGameThreadShaderMap(Level, High));
 
 	auto* Replacement = NewObject<DMaterial>();
 	Testing::FMaterialTestGraph Valid;
@@ -296,15 +292,15 @@ TEST_F(FMaterialSceneTests, DefaultAndPinnedViewDemandFollowsReparentAndUnbind)
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::All);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_TRUE(Second->GetMaterialResourceStatus(Level, Low).IsReady());
-	EXPECT_TRUE(Second->GetMaterialResourceStatus(Level, High).IsReady());
+	EXPECT_TRUE(Second->GetGameThreadShaderMap(Level, Low));
+	EXPECT_TRUE(Second->GetGameThreadShaderMap(Level, High));
 	Second->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
 	FMaterialPropertyOverrides Local;
 	Local.bOverrideTwoSided = true;
 	Local.Values.bTwoSided = !Second->GetStaticProperties().bTwoSided;
 	ASSERT_TRUE(Child->SetPropertyOverrides(Local));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Child);
-	EXPECT_TRUE(Child->GetMaterialResourceStatus(Level, Low).IsReady());
+	EXPECT_TRUE(Child->GetGameThreadShaderMap(Level, Low));
 	ASSERT_TRUE(Child->SetPropertyOverrides({}));
 	Second->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	PinnedView.SetViewSettings({});
@@ -314,7 +310,7 @@ TEST_F(FMaterialSceneTests, DefaultAndPinnedViewDemandFollowsReparentAndUnbind)
 	ASSERT_TRUE(RequestMaterialRecompile(*Second));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Second);
 	EXPECT_FALSE(Second->GetGameThreadShaderMap(Level, Low));
-	EXPECT_TRUE(Second->GetMaterialResourceStatus(Level, High).IsReady());
+	EXPECT_TRUE(Second->GetGameThreadShaderMap(Level, High));
 	EXPECT_EQ(Selected(DefaultView), Child->GetRenderBinding(Level, High));
 }
 

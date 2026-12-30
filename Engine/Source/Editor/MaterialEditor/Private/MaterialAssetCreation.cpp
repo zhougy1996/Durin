@@ -24,7 +24,7 @@ namespace Durin
 		if (RequestMaterialRecompile(Material))
 		{
 			(void)FAssetCompilingManager::Get().FinishCompilationForObject(Material);
-			if (Material.GetGameThreadShaderMap()) return true;
+			if (const auto* Resource = Material.GetMaterialResource(); Resource && Resource->HasCurrentShaderMap()) return true;
 		}
 
 		const std::span Diagnostics = Material.GetMaterialResourceDiagnostics();

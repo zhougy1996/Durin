@@ -129,7 +129,6 @@ namespace Durin
 		FShaderTargetIdentity Target;
 #if DURIN_WITH_EDITOR
 		std::vector<FMaterialCompilerDependency> Dependencies;
-		float CompileTime = 0;
 #endif
 		FMaterialShaderMap(const FMaterialShaderMap&) = delete;
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;

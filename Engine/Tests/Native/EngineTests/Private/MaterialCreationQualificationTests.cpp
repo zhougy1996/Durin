@@ -132,11 +132,9 @@ namespace Durin
 				.ShadingModel=EMaterialShadingModel::Unlit, .bTwoSided=true}));
 			ASSERT_TRUE(Life.Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), SurfaceColor));
 			ASSERT_TRUE(Life.Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::EmissiveName(), SurfaceColor));
-			if (Life.Material->GetMaterialResourceStatus().State == EMaterialResourceState::Unrequested)
-				ASSERT_TRUE(RequestMaterialRecompile(*Life.Material));
+			ASSERT_TRUE(RequestMaterialRecompile(*Life.Material));
 			DObject* Object = Life.Material;
 			FAssetCompilingManager::Get().FinishCompilationForObjects(std::span<DObject* const>(&Object, 1));
-			ASSERT_TRUE(Life.Material->GetMaterialResourceStatus().IsReady());
 			const auto Program = Life.Material->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
 			if (Round == 0)

@@ -753,7 +753,6 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	EXPECT_TRUE(FThumbnailManagerTestAccess::GetDiagnostic(*Context).empty());
 
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-	ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	ASSERT_EQ(Extension.PrepareDraw(Mesh, *Context), false);
 	std::expected<bool, std::string> Ready = false;
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -806,7 +805,7 @@ TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)
 	ASSERT_TRUE(SavePackage(Uncompiled->GetPackage()));
 	Mesh->SetMaterialSlotDefaultMaterial(0, Uncompiled);
 	ASSERT_TRUE(RequestMaterialRecompile(*Uncompiled));
-	ASSERT_FALSE(Uncompiled->GetMaterialResourceStatus().IsReady());
+	ASSERT_TRUE(Uncompiled->HasPendingCompilation());
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Uncompiled);
 	ASSERT_FALSE(Uncompiled->GetGameThreadShaderMap());
 

@@ -29,43 +29,6 @@ namespace Durin
 		Automatic,
 		Manual,
 	};
-#endif
-	enum class EMaterialResourceState : uint8 { Unrequested, Preparing, Ready, Failed };
-
-	enum class EMaterialResourceFailure : uint8
-	{
-		None,
-		UnsupportedConfiguration,
-		MissingPayload,
-		PayloadRead,
-		InvalidPayload,
-		IncompatibleAsset,
-		MissingCollection,
-#if DURIN_WITH_EDITOR
-		Compilation,
-#endif
-	};
-
-	struct FMaterialResourceStatus
-	{
-		EMaterialResourceState State = EMaterialResourceState::Unrequested;
-		EMaterialResourceFailure Failure = EMaterialResourceFailure::None;
-		auto IsReady() const -> bool { return State == EMaterialResourceState::Ready; }
-	};
-
-#if DURIN_WITH_EDITOR
-	// Detached facts derived from one owner's currently accepted program. This is
-	// a value snapshot: it never retains the material or compiler result.
-	struct FMaterialProgramStatistics
-	{
-		uint64 TextureCount = 0;
-		uint64 PreshaderInstructionCount = 0;
-		uint64 UniformPayloadBytes = 0;
-		uint64 CompiledShaderCount = 0;
-		uint64 CompiledCodeBytes = 0;
-		float CompileTime = 0;
-		bool bSizeOverflow = false;
-	};
 
 	ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
 

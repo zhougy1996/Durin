@@ -36,13 +36,12 @@ namespace Durin::MaterialEditor
 		bool bPreviewVisible = true;
 		bool bDetailsVisible = true;
 		bool bParametersVisible = true;
-		bool bDiagnosticsVisible = false;
 
-		auto Preferences() const -> std::array<bool, 5> { return {bAutoCompile, bPreviewVisible, bDetailsVisible, bParametersVisible, bDiagnosticsVisible}; }
+		auto Preferences() const -> std::array<bool, 4> { return {bAutoCompile, bPreviewVisible, bDetailsVisible, bParametersVisible}; }
 
 	private:
 		std::string FileName;
-		mutable std::array<bool, 5> SavedPreferences{true, true, true, true, false};
+		mutable std::array<bool, 4> SavedPreferences{true, true, true, true};
 		mutable std::unordered_set<std::string> DirtyViewports;
 		std::unordered_map<std::string, FMaterialGraphViewportState> Viewports;
 	};

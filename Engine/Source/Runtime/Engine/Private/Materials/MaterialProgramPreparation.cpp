@@ -89,10 +89,10 @@ namespace Durin
 		return Config;
 	}
 
-	auto FMaterial::RetireProgram(EMaterialResourceFailure Reason, FObjectCacheContext* Context) -> void
+	auto FMaterial::RetireProgram(FObjectCacheContext* Context) -> void
 	{
 		ClearAcceptedProgram();
-		Failure = Reason;
+		bPreparationFailed = true;
 		if (auto* Owner = GetMaterialInterface()) Owner->UpdateMaterialStructure(Context);
 	}
 
@@ -104,25 +104,21 @@ namespace Durin
 			ReleasePSOPrecacheData();
 			this->ShaderMap = std::move(ShaderMap);
 		}
-		Failure = EMaterialResourceFailure::None;
+		bPreparationFailed = false;
 		if (!Owner) return;
 
 		Owner->UpdateMaterialStructure(Context);
 	}
 
-	auto FMaterial::GetResourceStatus() const -> FMaterialResourceStatus
+	auto FMaterial::HasCurrentShaderMap() const -> bool
 	{
 		CheckGameThread();
+		if (!ShaderMap || !ShaderMap->IsComplete()) return false;
 #if DURIN_WITH_EDITOR
-		if (HasPendingPreparation()) return {EMaterialResourceState::Preparing};
+		if (!bForCooking && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			return MaterialReload::AreCurrent(ShaderMap->Target, ShaderMap->Dependencies);
 #endif
-		if (Failure != EMaterialResourceFailure::None) return {EMaterialResourceState::Failed, Failure};
-		if (!ShaderMap || !ShaderMap->IsComplete()) return {};
-#if DURIN_WITH_EDITOR
-		if (!bForCooking && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
-			&& !MaterialReload::AreCurrent(ShaderMap->Target, ShaderMap->Dependencies)) return {};
-#endif
-		return {EMaterialResourceState::Ready};
+		return true;
 	}
 
 	auto DMaterialInterface::CacheResourceShadersForRendering(EMaterialShaderPrecompileMode Mode) -> void
@@ -158,7 +154,7 @@ namespace Durin
 			CancelCompilation();
 #endif
 			Diagnostics = {{.Message = "Material feature level exceeds RHI capability."}};
-			RetireProgram(EMaterialResourceFailure::UnsupportedConfiguration, Context);
+			RetireProgram(Context);
 			return false;
 		}
 #if DURIN_WITH_EDITOR
@@ -171,24 +167,24 @@ namespace Durin
 	auto FMaterial::LoadCookedShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool
 	{
 		if (ShaderMap) return true;
-		const auto Fail = [&](EMaterialResourceFailure Reason, std::string Message) {
+		const auto Fail = [&](std::string Message) {
 			Diagnostics = {{.Message = std::move(Message)}};
-			RetireProgram(Reason, Context);
+			RetireProgram(Context);
 			return false;
 		};
-		if (!Owner.CookedProgramData.HasData()) return Fail(EMaterialResourceFailure::MissingPayload, "Cooked material programs are unavailable.");
+		if (!Owner.CookedProgramData.HasData()) return Fail("Cooked material programs are unavailable.");
 		auto Read = Owner.CookedProgramData.AcquireRead();
-		if (!Read) return Fail(EMaterialResourceFailure::PayloadRead, Read.error().Message);
+		if (!Read) return Fail(Read.error().Message);
 		auto Program = FMaterialCookedMapCodec::Open(Read->GetBytes(), GetAssetRuntimeConfiguration().GetCookTargetPlatform());
-		if (!Program) return Fail(EMaterialResourceFailure::InvalidPayload, std::move(Program.error()));
+		if (!Program) return Fail(std::move(Program.error()));
 		auto Decoded = Program->Decode(Configuration.FeatureLevel, Configuration.Quality);
-		if (!Decoded) return Fail(EMaterialResourceFailure::InvalidPayload, std::move(Decoded.error()));
+		if (!Decoded) return Fail(std::move(Decoded.error()));
 
 		const auto& Map = *Decoded->Map;
 		FResolvedMaterialProperties Resolved;
 		if (!ResolveMaterialProperties(Owner, Resolved) || !Map.HasCompatibleParameters(Owner)
 			|| Map.GetCompilationOutput().StaticProperties != CanonicalizeMaterialShaderProperties(Resolved.Properties))
-			return Fail(EMaterialResourceFailure::IncompatibleAsset, "Cooked material properties or parameters do not match the asset.");
+			return Fail("Cooked material properties or parameters do not match the asset.");
 
 		// Decode already verified the target, permutation and ordered collection layouts.
 		for (const auto& Collection : Decoded->Collections)
@@ -196,16 +192,16 @@ namespace Durin
 			FSoftObjectPath Path;
 			auto* Asset = FSoftObjectPath::TryCreate(Collection.AssetPath, Path) ? LoadObject<DMaterialParameterCollection>(Path) : nullptr;
 			if (!Asset || Asset->GetCollectionId() != Collection.CollectionId)
-				return Fail(EMaterialResourceFailure::MissingCollection, "Missing cooked material parameter collection.");
+				return Fail("Missing cooked material parameter collection.");
 			auto Current = Asset->BuildLayout();
 			if (!Current || !Collection.HasCompatibleSchema(*Current))
-				return Fail(EMaterialResourceFailure::IncompatibleAsset, "Cooked material parameter collection schema differs from the shader map.");
+				return Fail("Cooked material parameter collection schema differs from the shader map.");
 			if (std::ranges::none_of(Owner.CookedCollections, [Asset](const auto& Item) { return Item.Get() == Asset; }))
 				Owner.CookedCollections.emplace_back(Asset);
 		}
 		Diagnostics.clear();
 		auto Registered = FMaterialShaderMapRegistry::RegisterCooked(std::move(Decoded->Map));
-		if (!Registered) return Fail(EMaterialResourceFailure::InvalidPayload, "Cannot register cooked material shader map.");
+		if (!Registered) return Fail("Cannot register cooked material shader map.");
 		SetGameThreadShaderMap(&Owner, std::move(Registered), Context);
 		return true;
 	}
@@ -243,16 +239,9 @@ namespace Durin
 		{
 			// A broken chain can expose its local failure, never a detached preview map.
 			const auto Local = GetCompilationResource(Key, false);
-			return Local && Local->Failure != EMaterialResourceFailure::None ? Local : nullptr;
+			return Local && Local->DidPreparationFail() && !Local->GetGameThreadShaderMap() ? Local : nullptr;
 		}
 		return Source->GetCompilationResource(Key, false);
-	}
-	auto DMaterialInterface::GetMaterialResourceStatus(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialResourceStatus
-	{
-		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality))
-			return {EMaterialResourceState::Failed, EMaterialResourceFailure::UnsupportedConfiguration};
-		const auto* Resource = GetMaterialResource(Level, Quality);
-		return Resource ? Resource->GetResourceStatus() : FMaterialResourceStatus{};
 	}
 
 	auto DMaterialInterface::GetMaterialResourceDiagnostics(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const
@@ -300,7 +289,10 @@ namespace Durin
 		if (Source && !Source->IsPendingKill())
 		{
 			const auto Resource = Source->GetCompilationResource(Level, Quality, true);
-			if (Resource->GetResourceStatus().State == EMaterialResourceState::Unrequested)
+#if DURIN_WITH_EDITOR
+			if (Resource->HasPendingCompilation()) return GetRenderBinding(Level, Quality);
+#endif
+			if (!Resource->DidPreparationFail() && !Resource->HasCurrentShaderMap())
 				Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Default);
 		}
 		return GetRenderBinding(Level, Quality);
@@ -361,7 +353,7 @@ namespace Durin
 			if (Resource->ShaderMap && !Resource->ShaderMap->HasCompatibleParameters(*this))
 			{
 				Resource->ClearAcceptedProgram();
-				Resource->Failure = EMaterialResourceFailure::IncompatibleAsset;
+				Resource->bPreparationFailed = true;
 				Resource->Diagnostics = {{.Message = "Material parameters no longer match the compiled shader map."}};
 			}
 			if (Backend == Resource->Configuration.Backend) Updates.AddResource(Resource);

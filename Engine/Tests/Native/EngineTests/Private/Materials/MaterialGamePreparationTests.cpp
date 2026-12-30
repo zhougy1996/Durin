@@ -18,22 +18,16 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_FALSE(Material->GetMaterialResource());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Unrequested);
 	EXPECT_TRUE(Material->GetMaterialResourceDiagnostics().empty());
 	EXPECT_FALSE(Material->GetMaterialResource());
 
 	const auto Level = ERHIFeatureLevel::ES3_1;
 	Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_TRUE(Material->GetMaterialResource(Level));
-	EXPECT_EQ(Material->GetMaterialResourceStatus(Level).State, EMaterialResourceState::Failed);
 	EXPECT_FALSE(Material->GetGameThreadShaderMap(Level));
 	const auto Errors = Material->GetMaterialResourceDiagnostics(Level);
 	ASSERT_FALSE(Errors.empty());
 	EXPECT_FALSE(Errors.front().Message.empty());
-	EXPECT_EQ(Material->GetMaterialResourceStatus(Level).Failure, EMaterialResourceFailure::MissingPayload);
-	Material->CacheResourceShadersForRendering(Level);
-	EXPECT_EQ(Material->GetMaterialResourceStatus(Level).Failure, EMaterialResourceFailure::MissingPayload);
-	EXPECT_FALSE(Material->GetGameThreadShaderMap(Level));
 
 	auto* Instance = DMaterialInstanceDynamic::Create(Material);
 	ASSERT_TRUE(Instance);

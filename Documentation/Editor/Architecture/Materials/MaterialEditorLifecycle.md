@@ -141,12 +141,6 @@ working copy; they reach the source and its scene dependents only through Apply.
 
 ## Parameter views
 
-The Diagnostics panel reads the current installed map without submitting jobs.
-It shows texture-sampler pairs, Preshader instruction count, uniform bytes,
-shader count, compiled code bytes and compile time. Uniform bytes include
-the reserved header. Loads and constants do not count as instructions.
-See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation).
-
 Instance Parameters lists typed declarations, including disconnected nodes
 and inactive branches. Parent changes, undo and redo refresh inherited values from the
 authored declarations even when the material has no compiled shader map.
@@ -240,7 +234,7 @@ dependencies on release. A working function reaches source callers on Apply.
 Base materials and static permutations follow their compile policy, including
 the automatic 400 ms delay. Parameter-only and depth-only instances
 use the nearest shader permutation owner's resource. Preview requests and
-`GetMaterialResourceStatus` follow that owner for the selected configuration.
+diagnostics follow that owner for the selected configuration.
 Clearing the last permutation override detaches obsolete local requests.
 Local parameter overrides remain on the instance proxy.
 Both paths leave the source package

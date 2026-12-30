@@ -221,9 +221,9 @@ namespace Durin
 							Reason::TexturePreparation, {.ObjectPath = Object->GetObjectPath()});
 						return false;
 					}
-					if (auto* Material = Cast<DMaterialInterface>(Object);
-						GDynamicRHI && Material
-						&& Material->GetMaterialResourceStatus().State == EMaterialResourceState::Failed)
+					auto* Material = Cast<DMaterialInterface>(Object);
+					if (const auto* Resource = GDynamicRHI && Material ? Material->GetMaterialResource() : nullptr;
+						Resource && Resource->DidPreparationFail())
 					{
 						OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
 							Stage::PrepareRuntimeProducts, {},

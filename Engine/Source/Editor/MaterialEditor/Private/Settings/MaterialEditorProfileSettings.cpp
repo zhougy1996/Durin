@@ -30,7 +30,6 @@ namespace Durin::MaterialEditor
 		bPreviewVisible = Layout.GetView("PreviewVisible").GetBool(true);
 		bDetailsVisible = Layout.GetView("DetailsVisible").GetBool(true);
 		bParametersVisible = Layout.GetView("ParametersVisible").GetBool(true);
-		bDiagnosticsVisible = Layout.GetView("DiagnosticsVisible").GetBool(false);
 
 		SavedPreferences = Preferences();
 		const FYamlNodeView Entries = Root.GetView("GraphViewports");
@@ -58,8 +57,8 @@ namespace Durin::MaterialEditor
 		if (!Stored.Load()) return false;
 		const bool Missing = !std::filesystem::exists(FPaths::LaunchConfigsDir() + FileName);
 		const auto Current = Preferences();
-		const std::array<bool*, 5> Fields{&Stored.bAutoCompile, &Stored.bPreviewVisible,
-			&Stored.bDetailsVisible, &Stored.bParametersVisible, &Stored.bDiagnosticsVisible};
+		const std::array<bool*, 4> Fields{&Stored.bAutoCompile, &Stored.bPreviewVisible,
+			&Stored.bDetailsVisible, &Stored.bParametersVisible};
 		for (size_t I = 0; I < Fields.size(); ++I)
 			if (Missing || bReplacePreferences || Current[I] != SavedPreferences[I]) *Fields[I] = Current[I];
 		for (const auto& Resource : DirtyViewports)
@@ -74,7 +73,6 @@ namespace Durin::MaterialEditor
 		Layout.SetChildValue("PreviewVisible", Stored.bPreviewVisible);
 		Layout.SetChildValue("DetailsVisible", Stored.bDetailsVisible);
 		Layout.SetChildValue("ParametersVisible", Stored.bParametersVisible);
-		Layout.SetChildValue("DiagnosticsVisible", Stored.bDiagnosticsVisible);
 
 		FYamlNodeRef Entries = Root.AddSequence("GraphViewports");
 		std::vector<std::string> ResourceIds;

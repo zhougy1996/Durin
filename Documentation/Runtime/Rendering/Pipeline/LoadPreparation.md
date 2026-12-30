@@ -11,9 +11,8 @@ Last reviewed: 2026-12-30
 Asset completion means object readiness, not completed Shader/PSO work. Cooked
 materials request `CacheResourceShadersForRendering` in PostLoad.
 The nearest shader permutation owner supplies the resource for the requested
-backend, feature level and quality. Consumers inspect `GetMaterialResourceStatus`
-and diagnostics for that configuration. Program getters neither submit work
-nor wait. Cooked preparation admits existing shader data. Game cannot compile
+backend, feature level and quality. Program getters neither submit work nor
+wait. Cooked preparation admits existing shader data. Game cannot compile
 missing stages. Stale owner, content or configuration results cannot publish.
 Full program validation happens at admission, not again for each draw or cascade.
 See [material program lifecycle](../Materials/MaterialSystem.md).

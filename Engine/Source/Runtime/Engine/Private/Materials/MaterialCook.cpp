@@ -110,8 +110,7 @@ namespace Durin
 				return;
 			}
 			auto& Resource = Work->Resources.emplace_back(std::make_shared<FMaterialResource>(Configuration));
-			Resource->BeginCompileShaderMap(*this, std::move(*Built), nullptr);
-			if (Resource->GetResourceStatus().State == EMaterialResourceState::Failed)
+			if (!Resource->BeginCompileShaderMap(*this, std::move(*Built), nullptr))
 			{
 				Preparation.Result = {EObjectCookError::Preparation,
 					FormatMaterialProgramDiagnostics(Resource->GetResourceDiagnostics(), "Material Cook submission failed.")};

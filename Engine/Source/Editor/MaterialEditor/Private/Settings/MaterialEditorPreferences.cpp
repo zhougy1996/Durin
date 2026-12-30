@@ -16,12 +16,11 @@ namespace Durin::MaterialEditor
 			bool bPreview = true;
 			bool bDetails = true;
 			bool bParameters = true;
-			bool bDiagnostics = false;
 		};
 		auto Capture(const FMaterialEditorProfileSettings& Settings) -> FMaterialPreferences
 		{
 			return {Settings.bAutoCompile, Settings.bPreviewVisible, Settings.bDetailsVisible,
-				Settings.bParametersVisible, Settings.bDiagnosticsVisible};
+				Settings.bParametersVisible};
 		}
 		auto Apply(FMaterialEditorProfileSettings& Settings, const FMaterialPreferences& Values) -> void
 		{
@@ -29,7 +28,6 @@ namespace Durin::MaterialEditor
 			Settings.bPreviewVisible = Values.bPreview;
 			Settings.bDetailsVisible = Values.bDetails;
 			Settings.bParametersVisible = Values.bParameters;
-			Settings.bDiagnosticsVisible = Values.bDiagnostics;
 		}
 	}
 
@@ -71,7 +69,6 @@ namespace Durin::MaterialEditor
 		Toggle("Show preview", &FMaterialEditorProfileSettings::bPreviewVisible);
 		Toggle("Show details", &FMaterialEditorProfileSettings::bDetailsVisible);
 		Toggle("Show parameters", &FMaterialEditorProfileSettings::bParametersVisible);
-		Toggle("Show diagnostics", &FMaterialEditorProfileSettings::bDiagnosticsVisible);
 	}
 
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, bool ResetCompilation) -> bool

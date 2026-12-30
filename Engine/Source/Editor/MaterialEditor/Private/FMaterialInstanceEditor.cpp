@@ -393,7 +393,6 @@ namespace Durin::MaterialEditor
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
 		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddChild(Diagnostics = MNew<MWrappedLabel>({.Text = ""}));
-		Scroll->AddChild(Statistics = MMaterialStatistics::Create());
 		auto Panel = std::make_shared<MInspector>();
 		Panel->Initialize(Weak);
 		Inspector = Panel;
@@ -435,12 +434,12 @@ namespace Durin::MaterialEditor
 		if (ProfileSettings->bPreviewVisible) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Instance) : Instance);
 		else if (Preview) Preview->SetVisible(false);
 		std::string Message;
-		Statistics->Observe(ProfileSettings->bDiagnosticsVisible ? Instance : nullptr, DeltaSeconds);
 		for (const auto& Diagnostic : Instance->GetMaterialResourceDiagnostics()) Message += Diagnostic.Message + "\n";
 		Diagnostics->SetText(Message);
 		Diagnostics->SetCollapsed(Message.empty());
 		std::string State = OnIsAssetDirty(*Asset) ? "Unsaved changes" : "Saved";
-		if (Instance->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Instance->HasScheduledEdits()) State += "   Compiling";
+		if (Instance->HasPendingCompilation()) State += "   Compiling";
+		else if (const auto* Owner = Instance->ResolveShaderResourceOwner(); Owner && Owner->HasScheduledEdits()) State += "   Compile scheduled";
 		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
 	}
 }

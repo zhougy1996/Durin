@@ -103,8 +103,8 @@ namespace Durin::MaterialEditor
 		const bool bSemantic = Draft.Change == EMaterialDraftChange::Semantic;
 		if (bSemantic)
 		{
-			const auto Status = Working->GetMaterialResourceStatus();
-			if (Working->HasUnsubmittedEdits() || (!Status.IsReady() && !Working->HasPendingCompilation()))
+			const auto* Preview = Working->GetMaterialResource();
+			if (Working->HasUnsubmittedEdits() || !Preview || (!Preview->HasPendingCompilation() && !Preview->HasCurrentShaderMap()))
 				Working->CompileEdits();
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Working);
 			if (!CheckSource(Error)) return false;
@@ -113,7 +113,7 @@ namespace Durin::MaterialEditor
 				Error = "The draft changed while Apply was compiling it. Apply the latest edits again.";
 				return false;
 			}
-			if (!Working->GetMaterialResourceStatus().IsReady())
+			if (const auto* Result = Working->GetMaterialResource(); !Result || !Result->HasCurrentShaderMap())
 			{
 				Error = "Apply requires a successful compilation of the current preview. Compile the latest edits and retry.";
 				return false;

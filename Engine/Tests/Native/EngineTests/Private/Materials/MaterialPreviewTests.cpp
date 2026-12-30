@@ -688,7 +688,7 @@ TEST_F(FMaterialSceneTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
 		const auto Level = View->GetFeatureLevel();
 		const auto Quality = *View->MaterialQualityOverride;
 		Effect->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
-		ASSERT_TRUE(Effect->GetMaterialResourceStatus(Level, Quality).IsReady())
+		ASSERT_TRUE(Effect->GetGameThreadShaderMap(Level, Quality))
 			<< FormatMaterialProgramDiagnostics(Effect->GetMaterialResourceDiagnostics(Level, Quality));
 	}
 	for (const auto* View : {&Preview, &LowPreview})

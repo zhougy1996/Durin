@@ -255,9 +255,7 @@ presented asset. The native host never iterates panels to refresh them.
 Texture controls invalidate the preview on input. Authored build revisions and
 platform data replacement cover asynchronous changes. Mesh controls apply
 changes directly and resource readiness drives preview attachment. Material
-function edits invalidate output configuration. Material statistics sample
-loaded owners once per second while idle, with immediate updates on local
-compile state transitions and explicit measurement. Inspector structure depends
+function edits invalidate output configuration. Inspector structure depends
 on the selected object, layout inputs and relevant data revisions.
 Window command lists guard the active document and reject edits in View mode.
 The asset editor subsystem owns activation. Each toolkit owns its close policy.

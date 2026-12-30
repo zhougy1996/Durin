@@ -170,9 +170,9 @@ Engine resolves material inputs on the game thread. Consumers with the same
 shader map ID can share a compilation. Each consumer can detach independently.
 The last detachment cancels unfinished work while submitted jobs drain.
 
-Workers publish complete maps. The game thread checks freshness before
-installing each result. Selected finish waits for that work and delivers the
-requested result. Shutdown stops admission and drains outstanding work.
+The game thread checks freshness and can install validated stages while
+compilation continues. Selected finish waits for the requested result.
+Shutdown stops admission and drains outstanding work.
 Cooked runtime uses installed maps. See [material compilation](../../Rendering/Materials/MaterialShaderStages.md#independent-stage-products).
 
 Texture compilation is Engine-owned. One `FTextureCompilingManager` owns

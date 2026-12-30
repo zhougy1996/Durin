@@ -536,7 +536,7 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 			auto& Output = Data.Outputs[Row];
 			auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
 			if (auto* Base = Cast<DMaterial>(Material)) Base->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
-			if (!Material->GetMaterialResourceStatus().IsReady())
+			if (const auto* Resource = Material->GetMaterialResource(); !Resource || !Resource->HasCurrentShaderMap())
 			{
 				const auto Diagnostics = Material->GetMaterialResourceDiagnostics();
 				Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile",

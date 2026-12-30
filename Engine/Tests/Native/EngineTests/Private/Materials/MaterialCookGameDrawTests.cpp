@@ -169,9 +169,6 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* Snapshot, ECo
 		}
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
 		ShaderScope.CheckRuntimeModules();
-		const auto Rejection = Leaf->GetMaterialResourceStatus(Level);
-		EXPECT_EQ(Rejection.State, EMaterialResourceState::Failed);
-		EXPECT_EQ(Rejection.Failure, EMaterialResourceFailure::InvalidPayload);
 		ASSERT_FALSE(Leaf->GetMaterialResourceDiagnostics(Level).empty());
 
 		// Restore the complete library and retry on the same assets.
@@ -182,13 +179,12 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* Snapshot, ECo
 		for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 			Material->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High);
 		EXPECT_TRUE(Leaf->GetMaterialResourceDiagnostics(Level).empty());
-		EXPECT_EQ(Leaf->GetMaterialResourceStatus(Level).Failure, EMaterialResourceFailure::None);
 	}
 
 	if (Variant == ECookedInstanceVariant::Inherited)
 	{
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::Low, EMaterialShaderPrecompileMode::Synchronous);
-		ASSERT_TRUE(Leaf->GetMaterialResourceStatus(Level, EMaterialQualityLevel::Low).IsReady());
+		ASSERT_TRUE(Leaf->GetGameThreadShaderMap(Level, EMaterialQualityLevel::Low));
 	}
 
 	if (bDepthWriteOverride)
@@ -199,8 +195,6 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* Snapshot, ECo
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
-		ASSERT_TRUE(Material->GetMaterialResourceStatus(Level).IsReady())
-			<< FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(Level));
 		const auto Program = Material->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Program);
 		EXPECT_TRUE(Program->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "HalfRoughness"}));
@@ -344,8 +338,6 @@ TEST_F(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDep
 	for (auto Quality : {EMaterialQualityLevel::Low, EMaterialQualityLevel::High})
 	{
 		Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, Quality);
-		ASSERT_TRUE(Material->GetMaterialResourceStatus(ERHIFeatureLevel::ES3_1, Quality).IsReady())
-			<< FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(ERHIFeatureLevel::ES3_1, Quality));
 		ASSERT_TRUE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, Quality));
 	}
 #if DURIN_WITH_EDITOR

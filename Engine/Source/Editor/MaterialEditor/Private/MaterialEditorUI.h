@@ -1,18 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Shader/MaterialShaderIdentity.h"
-#include "DObject/ObjectKey.h"
-#include "Widgets/MControls.h"
 
 namespace Durin
 {
-	enum class EMaterialResourceState : uint8;
 	class ISettingsForm;
-	class DMaterial;
-	class DMaterialInterface;
 	class FAssetEditorToolkit;
-	struct FMaterialProgramDiagnostic;
 }
 
 namespace Durin::MaterialEditor
@@ -32,19 +25,6 @@ namespace Durin::MaterialEditor
 	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
 		std::function<void(bool)> OnCompileChanged = {}) -> void;
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, bool ResetCompilation) -> bool;
-	class MMaterialStatistics final : public MVerticalBox
-	{
-	public:
-		static auto Create() -> std::shared_ptr<MMaterialStatistics>;
-		auto Observe(DMaterialInterface* Material, float DeltaSeconds) -> void;
-
-	private:
-		auto Describe(const DMaterialInterface& Material) -> std::string;
-		std::shared_ptr<MWrappedLabel> Summary;
-		FObjectKey Target;
-		EMaterialResourceState State{};
-		float UntilSample = 0;
-	};
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool;
 	auto NavigateToFunctionNode(FAssetEditorToolkit& From, std::string_view Resource, const FGuid& NodeId) -> bool;
 }

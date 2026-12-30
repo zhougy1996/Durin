@@ -114,12 +114,7 @@ namespace Durin
 						if (Entry->Replacement && !Cast<DTexture>(Entry->Replacement))
 							return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 						if (Data == Material->CachedExpressionData)
-						{
 							Data = std::make_shared<FMaterialCachedExpressionData>(*Data);
-#if DURIN_WITH_EDITOR
-							Data->Captures.clear();
-#endif
-						}
 						auto& Value = Data->Parameters[Index].Value.GetTexture();
 						Value.Texture = Cast<DTexture>(Entry->Replacement);
 						if (!Value.IsValid()) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});

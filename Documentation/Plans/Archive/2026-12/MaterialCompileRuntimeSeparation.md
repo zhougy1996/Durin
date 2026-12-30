@@ -10,8 +10,7 @@ Completed: 2026-12-28
 ## Current Status
 
 All seven stages are complete. The [material lifecycle](../../../Runtime/Rendering/Materials/MaterialSystem.md#compile-lifecycle)
-and [build audit](../../../Development/Build/BuildSystem.md#material-boundary-audit)
-own the lasting contracts.
+owns the lasting contracts.
 
 ### Stage 7 result and decisions
 

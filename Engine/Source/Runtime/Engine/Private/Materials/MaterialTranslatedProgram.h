@@ -63,7 +63,6 @@ namespace Durin
 		FShaderTargetIdentity Target;
 		FMaterialShaderMapLayoutPtr Selection;
 		std::vector<FMaterialCompilerDependency> Dependencies;
-		float CompileTime = 0;
 	};
 
 	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,

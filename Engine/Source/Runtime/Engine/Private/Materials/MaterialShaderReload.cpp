@@ -27,7 +27,7 @@ namespace Durin
 		EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void
 	{
 		if (IsTemplateObject()) return;
-		if (Scope == EMaterialShaderReloadScope::Changed && !Resource->HasPendingPreparation())
+		if (Scope == EMaterialShaderReloadScope::Changed && !Resource->HasPendingCompilation())
 		{
 			const auto It = RenderDemand.find(Resource->Configuration);
 			if (It == RenderDemand.end() || !It->second->load(std::memory_order_relaxed)

@@ -523,7 +523,6 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::DObject* ReloadedParentCompilationObject = ReloadedParentMaterial;
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 		std::span<Durin::DObject* const>(&ReloadedParentCompilationObject, 1));
-	ASSERT_TRUE(ReloadedParentMaterial->GetMaterialResourceStatus().IsReady());
 
 	Durin::EnqueueRenderCommand("BeginSceneImportFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
@@ -552,8 +551,6 @@ TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), ImportedFactor));
 	const std::array<Durin::DObject*, 2> Controls{TextureOnly, FactorOnly};
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(Controls);
-	for (auto* Object : Controls)
-		ASSERT_TRUE(Durin::Cast<Durin::DMaterialInstance>(Object)->GetMaterialResourceStatus().IsReady());
 
 	Durin::FlushRenderingCommands();
 

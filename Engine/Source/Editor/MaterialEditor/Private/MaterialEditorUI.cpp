@@ -3,8 +3,6 @@
 #include "Asset/Load.h"
 #include "DObject/Class.h"
 #include "FMaterialEditor.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialExpression.h"
 #include "Materials/MaterialFunction.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
@@ -53,44 +51,6 @@ namespace Durin::MaterialEditor
 			Begin = End + 1;
 		}
 		Group->EntryIndices.push_back(EntryIndex);
-	}
-
-	auto MMaterialStatistics::Create() -> std::shared_ptr<MMaterialStatistics>
-	{
-		auto View = std::make_shared<MMaterialStatistics>();
-		View->Summary = MNew<MWrappedLabel>({.Text = ""});
-		View->AddChild(View->Summary);
-		return View;
-	}
-
-	auto MMaterialStatistics::Observe(DMaterialInterface* Material, float DeltaSeconds) -> void
-	{
-		SetCollapsed(!Material);
-		if (!Material)
-		{
-			UntilSample = 0;
-			return;
-		}
-		const auto Current = Material->GetMaterialResourceStatus().State;
-		// Other loaded owners may change independently. Sample those totals at most once
-		// per second while idle, but report local compile transitions immediately.
-		UntilSample -= DeltaSeconds;
-		if (UntilSample > 0 && Target == FObjectKey(Material) && State == Current) return;
-		Target = FObjectKey(Material);
-		State = Current;
-		UntilSample = 1.f;
-		Summary->SetText(Describe(*Material));
-	}
-
-	auto MMaterialStatistics::Describe(const DMaterialInterface& Material) -> std::string
-	{
-		const auto Stats = GetMaterialProgramStatistics(Material);
-		if (!Stats) return "No current program";
-		return std::format("{} texture-sampler pairs, {} Preshader instructions, {} B uniforms\n"
-			"{} shaders, {} B code{}, {:.2f} ms",
-			Stats->TextureCount, Stats->PreshaderInstructionCount, Stats->UniformPayloadBytes,
-			Stats->CompiledShaderCount, Stats->CompiledCodeBytes, Stats->bSizeOverflow ? " (overflow)" : "",
-			double(Stats->CompileTime) * 1000);
 	}
 
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool

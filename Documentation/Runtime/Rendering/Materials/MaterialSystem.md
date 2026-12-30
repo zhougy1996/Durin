@@ -302,10 +302,6 @@ payload policy. Editor can replay cooked packages without starting authored
 work. Global shader sets use the independently initialized shader data
 domain. Both material paths install accepted maps through the same resource
 and proxy publication code.
-Use the [binary audit](../../../Development/Build/BuildSystem.md#material-boundary-audit)
-to verify capability changes across variants. Pair it with a fresh
-`MaterialCookTests` export and separate Editor and Game runs of
-`MaterialCookGameDrawTests` using the same `DURIN_MATERIAL_GAME_CORPUS_DIR`.
 
 Engine owns compilation, scheduling and reuse. Dynamic parameter overrides
 affect subsequent draws without requiring shader compilation. Callers select
@@ -408,27 +404,17 @@ owns working-copy scheduling and Compile / Apply / Save.
 
 ### Results and diagnostics
 
-On the game thread, `GetMaterialResourceStatus` and
-`GetMaterialResourceDiagnostics` select the same resource as
-`GetMaterialResource`, including inherited programs. These queries never
-create a resource or begin preparation. A preview or Cook handle exposes
-`GetResourceStatus` and `GetResourceDiagnostics` directly.
-
-- `Unrequested` means no active request or current final result. A canceled
-  compilation may leave usable passes installed. A new request can retry.
-- `Preparing` covers Editor compilation through final delivery. Individual
-  passes may already draw from an immutable snapshot.
-- `Ready` means the requested shader set is installed on the game thread.
-  Render commands, PSO completion and texture residency progress independently.
-- `Failed` carries a failure category. Check individual passes for draw availability.
-  Game loads cooked programs synchronously and never submits source jobs.
+`HasPendingCompilation` reports outstanding compilation. An installed map
+can supply individual passes during compilation or after a stage failure.
+Use `TryGetShaders` for a draw. Apply and import require a current, complete
+map. `GetMaterialResourceDiagnostics` reads the selected owner's diagnostics
+without submitting work.
 
 Diagnostics are borrowed until the next edit, request, result or release.
 Game retains messages. Editor also records available expression node IDs,
 function asset paths and output attribute GUIDs for navigation.
 See [expression validation and publication](MaterialExpressionBuilding.md#validation-and-publication)
-for location contracts. `GetMaterialProgramStatistics` reads the installed map
-without submitting jobs.
+for location contracts.
 
 ### Cook and compatibility
 
@@ -529,7 +515,7 @@ the selected compile mode. Explicit preparation, Cook and drawing all select the
 static permutation owner on a valid chain. A base material owns its program.
 An enabled static switch override or a change to canonical shader properties
 selects the instance instead. Depth-only and parameter-only children share
-the owner's resource, status and diagnostics for each configuration. They
+the owner's resource and diagnostics for each configuration. They
 keep their own proxies. Missing configurations stay unallocated on lookup.
 
 Losing a permutation cancels its scheduled edits and pending dependencies,

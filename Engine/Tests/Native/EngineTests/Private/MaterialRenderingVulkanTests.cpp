@@ -127,7 +127,6 @@ TEST_F(FMaterialRenderingVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		const std::array<DMaterialExpression*, 3> Expressions{Sample.Get(), Brightness.Get(), Product.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
 		ASSERT_TRUE(Parent->SetParentEditorOnly(Material.Get()));
 		TStrongObjectPtr<DMaterialInstanceDynamic> Instance(DMaterialInstanceDynamic::Create(Parent.Get()));
@@ -217,7 +216,6 @@ TEST_F(FMaterialRenderingVulkanTests, MaterialTimeChangesPixels)
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		Tests::FMaterialPreviewWorld Preview;
 		ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Material.Get()));
 		auto* Owner = Preview.World->GetRenderScene();
@@ -431,7 +429,6 @@ TEST_F(FMaterialRenderingVulkanTests, SamplerChangesAffectTextureFiltering)
 		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Sample.Get()}, Outputs));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 
 		FTextureSource Source;
 		if (Cube)
@@ -539,7 +536,6 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,4>{Sample.Get(),Direction.Get(),XYZ.Get(),Mip.Get()}, Outputs));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Instance);
 		Tests::FMaterialPreviewWorld Preview;
@@ -703,7 +699,6 @@ TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallbac
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
 	ASSERT_FALSE(Front->GetGameThreadShaderMap(Level));
 	Base->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
-	ASSERT_TRUE(Front->GetMaterialResourceStatus(Level).IsReady());
 	ASSERT_EQ(Front->GetGameThreadShaderMap(Level), Base->GetGameThreadShaderMap(Level));
 	auto* Actor = Preview.World->SpawnActor<AStaticMeshActor>();
 	ASSERT_TRUE(Actor);
@@ -793,7 +788,6 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 			for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
-			ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 			ASSERT_TRUE(Instance);
 			Tests::FMaterialPreviewWorld Preview;
@@ -802,7 +796,6 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 			auto* Depth = GetBufferVisualizationData().GetMaterial("DeviceDepth");
 			ASSERT_TRUE(Depth);
 			Depth->CacheResourceShadersForRendering(Scene->GetFeatureLevel(), EMaterialShaderPrecompileMode::Synchronous);
-			ASSERT_TRUE(Depth->GetMaterialResourceStatus().IsReady());
 			for (const uint32 Level : {0u,1u})
 			for (const double T : {0.,1.})
 			{
@@ -857,7 +850,6 @@ TEST_F(FMaterialRenderingVulkanTests, LitMaterialOverridesChangeAndRestoreTheIma
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Root));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Instance);
 		Tests::FMaterialPreviewWorld Preview;
@@ -1023,7 +1015,6 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 		ASSERT_TRUE(Material);
 		Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
 		for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
-		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	}
 	auto View = Tests::Inspection::MakeView(64, 64);
 	View.MaterialTimeSeconds = 0;
@@ -1104,7 +1095,6 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	ASSERT_TRUE(Chart->SetMaterialExpressions({}, Root));
 	ASSERT_TRUE(RequestMaterialRecompile(*Chart));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Chart);
-	ASSERT_TRUE(Chart->GetMaterialResourceStatus().IsReady());
 	ASSERT_TRUE(Fixture.Right->SetMaterial(Chart.Get()));
 	Fixture.World->SendAllEndOfFrameUpdates();
 	ASSERT_NO_FATAL_FAILURE(Capture("ShadingModel", Model));
@@ -1279,7 +1269,6 @@ r.ShowTest: false
 		auto* Material = Data.GetMaterial(Name);
 		ASSERT_TRUE(Material) << Name;
 		Material->CacheResourceShadersForRendering(Fixture.Scene->GetFeatureLevel(), EMaterialShaderPrecompileMode::Synchronous);
-		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady()) << Name;
 	}
 	FSceneView Snapshot;
 	Snapshot.FeatureLevel = Fixture.Scene->GetFeatureLevel();

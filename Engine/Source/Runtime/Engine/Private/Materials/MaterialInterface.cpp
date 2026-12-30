@@ -264,37 +264,6 @@ namespace Durin
 		return {};
 	}
 
-#if DURIN_WITH_EDITOR
-	auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
-		-> std::optional<FMaterialProgramStatistics>
-	{
-		CheckMaterialQueryThread();
-		const auto* Resource = Material.GetMaterialResource();
-		if (!Resource || !Resource->GetResourceStatus().IsReady()) return {};
-		const auto& Program = Resource->GetGameThreadShaderMap();
-		FMaterialProgramStatistics Result;
-		const auto& Uniforms = Program->GetUniformExpressionSet();
-		Result.TextureCount = Uniforms.TextureParameters.size();
-		Result.PreshaderInstructionCount = Uniforms.Preshader.Instructions.size();
-		Result.UniformPayloadBytes = Uniforms.Layout.UniformPayloadSize;
-		const auto Stages = Program->GetResource()->GetStages();
-		Result.CompiledShaderCount = Stages.size();
-		Result.CompileTime = Program->CompileTime;
-		for (const auto& Shader : Stages)
-		{
-			const uint64 Bytes = Shader.GetCode().size();
-			if (Bytes > std::numeric_limits<uint64>::max() - Result.CompiledCodeBytes)
-			{
-				Result.CompiledCodeBytes = std::numeric_limits<uint64>::max();
-				Result.bSizeOverflow = true;
-				break;
-			}
-			Result.CompiledCodeBytes += Bytes;
-		}
-		return Result;
-	}
-#endif
-
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialInterface::GetAssetRegistryTags(FAssetRegistryTagsContext Context) const -> void
 	{
@@ -512,12 +481,6 @@ namespace Durin
 	}
 #endif
 
-	auto DMaterialInterface::GetMaterialResourceStatus() const -> FMaterialResourceStatus
-	{
-		const auto Config = GetRenderingConfiguration();
-		return GetMaterialResourceStatus(Config.FeatureLevel, Config.Quality);
-	}
-
 	auto DMaterialInterface::GetUsedTextures(std::vector<DTexture*>& OutTextures) const -> void
 	{
 		CheckMaterialQueryThread();
@@ -577,7 +540,7 @@ namespace Durin
 			for (const auto& Resource : Owner->MaterialResources)
 			{
 				Resource->ClearAcceptedProgram();
-				Resource->Failure = EMaterialResourceFailure::IncompatibleAsset;
+				Resource->bPreparationFailed = true;
 				Resource->Diagnostics = {{.Message = Error.error()}};
 			}
 			Owner->UpdateMaterialStructure(&Context);

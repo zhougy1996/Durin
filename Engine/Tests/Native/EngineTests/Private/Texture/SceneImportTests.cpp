@@ -253,7 +253,6 @@ TEST(FSceneImportTests, ReopensSavedScenesFromPreviousProcess)
 			{
 				auto* Owner = Material->ResolveShaderResourceOwner();
 				ASSERT_NE(Owner, nullptr);
-				EXPECT_TRUE(Owner->GetMaterialResourceStatus().IsReady());
 				EXPECT_TRUE(Material->GetGameThreadShaderMap());
 				if (auto* Instance = Cast<DMaterialInstance>(Asset)) EXPECT_NE(Instance->GetParent(), nullptr);
 			}
@@ -1216,7 +1215,6 @@ TEST(FSceneImportTests, AssetForgePublishesHeterogeneousGraph)
 			EXPECT_GT(Source->ByteCount, 0u);
 			EXPECT_EQ(std::ranges::count_if(Parent->GetExpressionCollection().Expressions,
 				[](const auto& Expression) { return Durin::Cast<Durin::DMaterialExpressionTextureSampleParameter2D>(Expression.Get()) != nullptr; }), 1);
-			EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 			EXPECT_TRUE(Material->GetGameThreadShaderMap());
 
 		}
@@ -2322,7 +2320,6 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 		ASSERT_NE(Instance, nullptr);
 		EXPECT_EQ(Instance->GetParent(), Parent);
 		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = FName("NormalUVScale")}));
-		EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
 		EXPECT_EQ(Instance->GetStaticProperties().BlendMode, bTranslucent ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Masked);
 		FMaterialParameterMetadata Value;
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, Instance->FindParameterDefinition(UVScaleId)->GetParameterInfo(), Value));

@@ -436,7 +436,7 @@ Depends on Stages 1–4. Reuse passing evidence for unchanged inputs.
   repeated updates, shutdown and retained command lifetimes.
 - [x] Build Win64 Debug Editor and Game separately with full coverage because
   shared Engine and Renderer interfaces cross module ABI boundaries. Include
-  Sandbox consumers and run the [material boundary audit](../Development/Build/BuildSystem.md#material-boundary-audit)
+  Sandbox consumers and run the then-current material boundary audit
   to verify Game remains free of shader production. Check affected consumer
   suites and MaterialCompileShutdownTests.
 - [x] Export a fresh MaterialCookTests corpus. Replay MaterialCookGameDrawTests

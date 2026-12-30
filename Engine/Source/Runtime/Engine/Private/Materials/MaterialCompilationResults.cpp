@@ -75,7 +75,7 @@ namespace Durin
 	auto FShaderCompilingManager::RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource) -> uint64
 	{
 		CheckMaterialCompileGameThread();
-		if (!Resource->HasPendingPreparation()) return 0;
+		if (!Resource->HasPendingCompilation()) return 0;
 		uint64 OrphanId = 0;
 		{
 			std::scoped_lock Lock(FMaterialShaderMapRegistry::Mutex);

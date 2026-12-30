@@ -547,7 +547,6 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	Edit(*Draft, 0.37f);
 	ASSERT_TRUE(Draft->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	ASSERT_TRUE(Draft->GetMaterialResourceStatus().IsReady());
 	ASSERT_TRUE(Draft->GetGameThreadShaderMap());
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_EQ(Child->GetMaterialContentRevision(), ChildRevision);
@@ -580,7 +579,7 @@ TEST_F(FMaterialEditingSessionTests, WorkingCopyDefersFirstCompileUntilSessionIn
 	ASSERT_TRUE(Session.Graph->GetRootNode());
 	EXPECT_EQ(Preview->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
-	EXPECT_TRUE(Preview->GetMaterialResourceStatus().IsReady());
+	EXPECT_TRUE(Preview->GetGameThreadShaderMap());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 }
 
@@ -712,7 +711,6 @@ TEST_F(FMaterialEditingSessionTests, FailedSourcePublicationLeavesDraftDirtyAndS
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	ASSERT_TRUE(Draft->GetMaterialResourceStatus().IsReady());
 
 	// Introduce an invalid retained link after preview compilation.
 	const auto Original = Source->CaptureRootInputs();
@@ -784,7 +782,7 @@ TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticP
 		{
 			EXPECT_FALSE(Draft.HasScheduledEdits());
 			FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
-			EXPECT_TRUE(Draft.GetMaterialResourceStatus().IsReady());
+			EXPECT_TRUE(Draft.GetGameThreadShaderMap());
 		}
 		EXPECT_FALSE(Connect());
 	}

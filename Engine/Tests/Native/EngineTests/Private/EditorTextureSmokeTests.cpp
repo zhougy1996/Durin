@@ -52,9 +52,7 @@ namespace Durin
 		{
 			auto FinishMaterialCompilation(DMaterial& Material) -> void
 			{
-				if (Material.GetMaterialResourceStatus().State
-					== EMaterialResourceState::Unrequested)
-					ASSERT_TRUE(RequestMaterialRecompile(Material));
+				ASSERT_TRUE(RequestMaterialRecompile(Material));
 				DObject* Object = &Material;
 				FAssetCompilingManager::Get().FinishCompilationForObjects(
 					std::span<DObject* const>(&Object, 1));

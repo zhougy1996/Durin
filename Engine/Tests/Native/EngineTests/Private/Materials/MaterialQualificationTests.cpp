@@ -152,7 +152,7 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 	TStrongObjectPtr<DMaterial> Base(Fixture.LoadBase());
 	ASSERT_TRUE(Base);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
-	ASSERT_TRUE(Base->GetMaterialResourceStatus().IsReady())
+	ASSERT_TRUE(Base->GetGameThreadShaderMap())
 		<< FormatMaterialProgramDiagnostics(Base->GetMaterialResourceDiagnostics());
 	std::vector<const FMaterialParameterMetadata*> Numeric;
 	for (const auto& Definition : Base->GetParameterDefinitions())

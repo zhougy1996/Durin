@@ -62,7 +62,6 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<FMaterialParameterPanelModel> Parameters;
 		class MInspector;
 		std::weak_ptr<MInspector> Inspector;
-		std::shared_ptr<MMaterialStatistics> Statistics;
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<FMaterialPreview> Preview;
 		std::unique_ptr<FMaterialEditorProfileSettings> ProfileSettings;

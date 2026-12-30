@@ -9,34 +9,17 @@ namespace Durin
 	auto QueryMaterialThumbnailReadiness(
 		DMaterialInterface& Asset) -> std::expected<std::optional<FThumbnailMaterialSnapshot>, std::string>
 	{
-		DMaterialInterface* Current = &Asset;
-		DMaterial* BaseMaterial = nullptr;
-		std::unordered_set<DMaterialInterface*> Visited;
-		while (Current != nullptr && Visited.insert(Current).second)
-		{
-			if ((BaseMaterial = Cast<DMaterial>(Current)) != nullptr) break;
-			Current = Current->GetParent();
-		}
-		if (BaseMaterial == nullptr)
-		{
-			return std::unexpected(Current == nullptr
-				? "The material instance has no valid parent."
-				: "The material instance parent chain contains a cycle.");
-		}
+		const auto* Owner = Asset.ResolveShaderResourceOwner();
+		if (!Owner) return std::unexpected("The material has no valid shader owner.");
 		const auto* Resource = Asset.GetMaterialResource();
-		const auto* ShaderOwner = Asset.ResolveShaderResourceOwner();
-		const auto Status = Resource ? Resource->GetResourceStatus() : FMaterialResourceStatus{};
-		if (!Status.IsReady())
-		{
-			if (Status.State == EMaterialResourceState::Preparing || (ShaderOwner && ShaderOwner->HasScheduledEdits()))
-				return std::nullopt;
-			const auto Diagnostics = Resource ? Resource->GetResourceDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
-			return std::unexpected(!Diagnostics.empty() && !Diagnostics.front().Message.empty()
-				? Diagnostics.front().Message
-				: "The material has no current compiled program.");
-		}
-		FThumbnailMaterialSnapshot Snapshot{Resource->GetGameThreadShaderMap(),
-			Asset.GetMaterialRenderParameters(), Asset.ResolveDrawPolicy(*Resource).Apply(Resource->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties)};
+		// A persisted thumbnail must not capture fallback while its material is changing.
+		if (Owner->HasScheduledEdits() || (Resource && Resource->HasPendingCompilation())) return std::nullopt;
+		if (!Resource || !Resource->HasCurrentShaderMap())
+			return std::unexpected(FormatMaterialProgramDiagnostics(Asset.GetMaterialResourceDiagnostics(),
+				"The material has no current compiled program."));
+		const auto& Map = Resource->GetGameThreadShaderMap();
+		FThumbnailMaterialSnapshot Snapshot{Map, Asset.GetMaterialRenderParameters(),
+			Asset.ResolveDrawPolicy(*Resource).Apply(Map->GetCompilationOutput().StaticProperties)};
 		for (const auto& Definition : Asset.GetParameterDefinitions())
 		{
 			if (Definition.GetType() != EMaterialParameterType::Texture) continue;

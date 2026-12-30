@@ -102,7 +102,7 @@ namespace Durin
 				auto* Material = LoadObject<DMaterialInterface>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 				ASSERT_TRUE(Material);
 				Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
-				ASSERT_TRUE(Material->GetMaterialResourceStatus(Level).IsReady())
+				ASSERT_TRUE(Material->GetGameThreadShaderMap(Level))
 					<< FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(Level));
 				Programs.push_back(Material->GetGameThreadShaderMap(Level));
 				ASSERT_TRUE(Programs.back());

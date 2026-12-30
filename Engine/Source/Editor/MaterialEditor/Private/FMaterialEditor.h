@@ -92,7 +92,6 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<FMaterialGraphCommands> GraphCommands;
 		std::shared_ptr<class MMaterialGraph> GraphWidget;
 		std::weak_ptr<FMaterialGraphCanvas> MountedCanvas;
-		std::shared_ptr<MMaterialStatistics> Statistics;
 		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<MSizeBox> DiagnosticLinks;
 		std::vector<FMaterialProgramDiagnostic> ShownDiagnostics;

@@ -112,33 +112,6 @@ Important helper APIs:
 - `add_durin_module(...)`
 - `durin_add_native_test(...)`
 
-### Material boundary audit
-
-Use `.\DevTool.bat build MaterialBoundaryAudit` from the default Win64
-Debug Editor preset after building the matching Editor and Game variants
-from the same checkout. Build Debug Editor and Debug Game `all`, include
-Sandbox, SandboxPluginBuild and DurinAssetTool on Editor, then build Debug
-and Release Game `SandboxGameReceipt` and Shipping Game `all`. The explicit
-target inspects these existing builds without running nested builds.
-
-[MSVC evidence collection](../../../Engine/Scripts/Build/msvc_evidence.py)
-reads the CMake cache, compile database and Ninja link inputs. It checks
-input timestamps and COFF tables. Active compiler flags and forced includes
-drive public header probes with PCH use disabled. Missing inputs, wrong
-variants and incomplete symbol evidence fail the audit. Before enabling
-LTO, add equivalent link map or debug evidence.
-
-[Material policy](../../../Engine/Scripts/Build/verify_material_boundary.py)
-checks generated registration, definitions, unresolved references, imports
-and exports against [material capabilities](../../Runtime/Rendering/Materials/MaterialSystem.md#compile-lifecycle).
-Editor provides positive controls. Game checks every linked DurinGame
-module, including ShaderFormat and runtime plugins. Debug and Release
-recompute complete Sandbox receipts in temporary output, including product
-and input hashes and plugin selection. Only deployed modules and products
-determine runtime dependencies. Build fingerprints can include build tools.
-Shipping evidence ends at the linked images. Rendering requires separate
-execution of the Cook and replay suites.
-
 ## Windows Process Manifests
 
 `durin_target_enable_windows_long_paths(...)` applies the repository-owned

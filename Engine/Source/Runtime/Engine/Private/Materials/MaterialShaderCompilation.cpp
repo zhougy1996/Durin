@@ -94,7 +94,6 @@ namespace Durin
 		std::shared_ptr<FMaterialShaderMapCompilation> Compilation;
 		IShaderBuildModule* Backend;
 		std::vector<FGeneratedShaderCompileRequest> Inputs;
-		std::chrono::steady_clock::time_point Begin;
 		std::mutex Mutex;
 		size_t Next = 0, Active = 0;
 		bool Dispatching = false;
@@ -146,7 +145,6 @@ namespace Durin
 				}
 			}
 			if (Active) { Dispatching = false; return; }
-			Compilation->Translation.CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
 			Compilation->Complete();
 		}
 	};
@@ -186,7 +184,6 @@ namespace Durin
 		auto Built = BuildMaterialCompilationOutput(Translation, *Prepared, Environment);
 		if (!Built) return Fail(std::move(Built.error()));
 		if (Canceled) return Complete();
-		const auto Begin = std::chrono::steady_clock::now();
 		auto Pending = PrepareMaterialShaderJobs(Translation, Input.IR, Prepared->Evaluation);
 		if (!Pending || Pending->empty()) return Fail(Pending ? "Empty material shader job set." : Pending.error());
 		auto* Backend = IShaderBuildModule::Get();
@@ -196,7 +193,6 @@ namespace Durin
 		Jobs->Compilation = shared_from_this();
 		Jobs->Backend = Backend;
 		Jobs->Inputs = std::move(*Pending);
-		Jobs->Begin = Begin;
 		Code.resize(Jobs->Inputs.size());
 		Jobs->Dispatch();
 	}
@@ -278,7 +274,6 @@ namespace Durin
 		Map->CompilationOutput = Final ? std::move(Translation.Output) : Translation.Output;
 		Map->Dependencies = Final ? std::move(Translation.Dependencies) : Translation.Dependencies;
 		Map->Target = Translation.Target;
-		if (Final) Map->CompileTime = Translation.CompileTime;
 		if (auto Built = Map->Finalize(std::move(Shaders), std::move(Stages), nullptr); !Built)
 		{
 			if (Final) Diagnostics.push_back({.Message = std::move(Built.error())});

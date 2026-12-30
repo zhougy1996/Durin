@@ -358,9 +358,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
 	}));
 	// Only the material owns compilation. The non-static instance observes its parent's shader map.
-	const auto Pending = Material->GetMaterialResourceStatus();
 	EXPECT_TRUE(Material->HasUnsubmittedEdits());
-	EXPECT_FALSE(Pending.IsReady());
 	EXPECT_FALSE(Material->HasScheduledEdits());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
@@ -369,9 +367,8 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	EXPECT_FALSE(Material->HasUnsubmittedEdits());
-	EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
+	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
 	EXPECT_FALSE(Instance->HasUnsubmittedEdits());
 	const FObjectKey PreviousFunction(Function);
 	auto Repeated = ReloadPackages({.Packages = {Function->GetPackage()}});
