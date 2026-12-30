@@ -120,12 +120,17 @@ namespace Durin
 
 	namespace
 	{
+		auto IsValidStreamer(const DWorld& Host, const DLevelStreaming* Entry) -> bool
+		{
+			if (!IsValid(Entry) || Entry->GetOuter() != &Host) return false;
+			const auto& Path = Entry->GetWorldAsset().ToSoftObjectPath();
+			return Path.IsTopLevelAsset() && Path.ToString() != Host.GetObjectPath();
+		}
+
 		auto IsValidPlacement(const DWorld& Host, const DLevelPlacement* Entry) -> bool
 		{
-			if (!IsValid(Entry) || Entry->GetOuter() != &Host || !Entry->GetInstanceId().IsValid()) return false;
-			const auto& Path = Entry->GetWorldAsset().ToSoftObjectPath();
-			if (!Path.IsTopLevelAsset() || Path.ToString() == Host.GetObjectPath()) return false;
-			return Entry->GetInitialTarget() <= ELevelPlacementTarget::VisibleAtStartup;
+			return IsValidStreamer(Host, Entry) && Entry->GetInstanceId().IsValid()
+				&& Entry->GetInitialTarget() <= ELevelPlacementTarget::VisibleAtStartup;
 		}
 	}
 
@@ -155,10 +160,9 @@ namespace Durin
 			for (const auto& Cell : Hash->GetRuntimeCells())
 			{
 				auto* Streamer = IsValid(Cell.Get()) ? Cell->GetLevelStreaming() : nullptr;
-				if (!IsValid(Streamer) || Streamer->GetOuter() != this || Cell->GetOuter() != Hash
+				if (!IsValidStreamer(*this, Streamer) || Cell->GetOuter() != Hash
 					|| !Cell->GetCellId().IsValid() || !CellIds.insert(Cell->GetCellId()).second
-					|| !Streamers.insert(Streamer).second || !Streamer->GetWorldAsset().ToSoftObjectPath().IsTopLevelAsset()
-					|| Streamer->GetWorldAsset().ToSoftObjectPath().ToString() == GetObjectPath())
+					|| !Streamers.insert(Streamer).second)
 					return RejectLoadedObjectGraph(Hash->GetObjectPath(), "Invalid runtime cell identity, source or streaming ownership.");
 			}
 		}

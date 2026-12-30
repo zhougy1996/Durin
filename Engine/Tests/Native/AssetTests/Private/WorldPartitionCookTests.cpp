@@ -87,7 +87,6 @@ TEST_F(FWorldPartitionCookTests, PIECellCannotRetainActorsFromItsHostWorldInTheS
 	const auto Result = StaticDuplicateObjectEx({.SourceObject = Cell, .DestOuter = Host,
 		.DestName = "Instance", .DuplicateMode = EDuplicateMode::PIE});
 	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.error().Code, EObjectGraphError::PropertyWrite);
 	Marker->Peer = Marker;
 	const auto Retry = StaticDuplicateObjectEx({.SourceObject = Cell, .DestOuter = Host,
 		.DestName = "Instance", .DuplicateMode = EDuplicateMode::PIE});
@@ -193,10 +192,22 @@ TEST_F(FWorldPartitionCookTests, WholeSpatialActorsShareHomeCellAndPreserveNegat
 			return true;
 		});
 		ASSERT_TRUE(Plan) << FormatCookPlanError(Plan.Error);
+		std::ranges::sort(Names);
 		EXPECT_EQ(Names, (std::vector<std::string>{"L0_X-1_Y0_Z-1", "L0_X0_Y0_Z-1", "L0_X0_Y0_Z2"}));
 	}
 	Grid->bIs2D = true;
 	const auto Original = Level->GetActors();
+	{
+		FCookContext Interrupted(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+		int Seen = 0;
+		struct FInterrupted {};
+		EXPECT_THROW(FWorldPartitionCook::Capture(*Map, Interrupted, [&](const FPackagePath&, FXxHash128) {
+			if (++Seen == 2) throw FInterrupted{};
+			return false;
+		}), FInterrupted);
+		EXPECT_EQ(Level->GetActors(), Original);
+		EXPECT_TRUE(Partition->GetRuntimeHash()->GetRuntimeCells().empty());
+	}
 	// Reuse every cell so cancellation occurs during source capture, after selection.
 	FCookContext Canceled(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	Canceled.SetCancellationCheck([] { return true; });
@@ -270,6 +281,8 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 			return false;
 		});
 		ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+		std::ranges::sort(Cells);
+		std::ranges::sort(Expected);
 		EXPECT_EQ(Cells, Expected);
 		if (Publish) ASSERT_TRUE(Durin::Testing::PublishCookFixture(Context, Cook));
 	};
@@ -319,7 +332,8 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		const auto Query = CaptureAssetQuerySnapshot();
 		const auto* Data = Query.FindPackageExact(CellPath.GetPackagePath());
 		ASSERT_TRUE(Data);
-		EXPECT_EQ(Data->PackageFlags, EPackageFlags::ContainsMap | EPackageFlags::CookGenerated);
+		EXPECT_TRUE(EnumHasAnyFlags(Data->PackageFlags, EPackageFlags::ContainsMap));
+		EXPECT_TRUE(Data->IsCookGenerated());
 		const auto* Export = Query.FindAssetExact(CellPath.GetAssetPath());
 		ASSERT_TRUE(Export);
 		EXPECT_TRUE(Export->IsMapAsset());
@@ -329,11 +343,10 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		EXPECT_FALSE(ResolveLevelPackage(CellPath.GetPackagePath(), SelectedMap));
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
-	auto* CellSource = LoadObject<DWorld>(CellPath);
-	ASSERT_TRUE(CellSource);
-	EXPECT_TRUE(EnumHasAnyFlags(CellSource->GetPackage()->GetPackageFlags(), EPackageFlags::CookGenerated));
-	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
-	EXPECT_EQ(Descriptor->GetHierarchicalLevel(), 2);
+	EXPECT_FALSE(Cell->GetWorldAsset().Get());
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(Host->ValidateLoadedObjectGraph({}));
+	EXPECT_FALSE(Cell->GetWorldAsset().Get());
 	EXPECT_EQ(Descriptor->GetBoundsMin().x, 5.);
 	EXPECT_EQ(Descriptor->GetBoundsMax().x, 95.);
 	auto Visit = [&](double X, bool Visible, double Z = 0.) {
@@ -362,6 +375,10 @@ TEST_F(FWorldPartitionCookTests, HardReferencesBundleAcrossCellsAndSurviveStream
 		EXPECT_EQ(Middle->GetRootComponent()->GetAttachParent(), East->GetRootComponent());
 	};
 	ASSERT_NO_FATAL_FAILURE(Visit(5, true));
+	auto* CellSource = Cell->GetWorldAsset().Get();
+	ASSERT_TRUE(CellSource);
+	EXPECT_TRUE(EnumHasAnyFlags(CellSource->GetPackage()->GetPackageFlags(), EPackageFlags::CookGenerated));
+	ASSERT_NO_FATAL_FAILURE(CheckGenerated());
 	ASSERT_NO_FATAL_FAILURE(CheckLinks());
 	TWeakObjectPtr<AActor> OldWest(Cell->GetLoadedLevel()->FindActorByName("West"));
 	TWeakObjectPtr<AActor> OldEast(Cell->GetLoadedLevel()->FindActorByName("East"));

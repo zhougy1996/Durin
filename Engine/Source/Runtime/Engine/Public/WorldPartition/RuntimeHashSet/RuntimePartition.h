@@ -32,7 +32,6 @@ namespace Durin
 			std::vector<DObject*> Actors;
 		};
 
-		// Level and coordinate order also break streaming ties.
 		struct FCellCoord
 		{
 			int32 Level;

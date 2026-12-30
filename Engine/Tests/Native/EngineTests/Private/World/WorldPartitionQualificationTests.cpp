@@ -41,10 +41,10 @@ namespace
 		Source.bForce2D = Project;
 		const bool IgnoreZ = Project || Hash.GetMainPartition()->GetGrid().bIs2D;
 		const auto& Entries = Hash.GetRuntimeCells();
-		std::vector<FGuid> Hits, Expected;
+		std::vector<const DWorldPartitionRuntimeCell*> Hits, Expected;
 		Hits.reserve(Entries.size());
 		const DWorldPartitionRuntimeHash::FVisitCell Visit = [&](DWorldPartitionRuntimeCell& Cell, EStreamingSourceTargetState, double) {
-			Hits.push_back(Cell.GetCellId());
+			Hits.push_back(&Cell);
 		};
 		auto Query = [&] { Hash.ForEachStreamingCellsSources(std::span(&Source, 1), Visit); };
 		const auto First = FClock::now();
@@ -73,7 +73,7 @@ namespace
 					const double D = std::max({0., Cell->GetBoundsMin()[Axis] - P, P - Cell->GetBoundsMax()[Axis]});
 					Squared += D * D;
 				}
-				if (Squared <= Radius * Radius) Expected.push_back(Cell->GetCellId());
+				if (Squared <= Radius * Radius) Expected.push_back(Cell);
 			}
 			std::ranges::sort(Hits);
 			std::ranges::sort(Expected);

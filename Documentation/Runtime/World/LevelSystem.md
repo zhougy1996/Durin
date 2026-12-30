@@ -85,8 +85,6 @@ which remains intact. Other placements keep their own instances.
 `GetCurrentState()`, `IsLevelLoaded()`, `IsLevelVisible()` and the loaded, shown,
 hidden and unloaded delegates expose completion. A failed request reports the map
 path and cause through `GetLastError()`. Set the load target again to retry.
-Direct child maps are supported. A source map containing streaming entries is
-rejected before activation.
 
 ## Startup Levels
 
@@ -449,24 +447,20 @@ Cook and PIE identify cells by level and coordinates, for example
 `L0_X-1_Y0` or `L2_X0_Y0_Z1`. Rebuild cooked partition maps and their
 generated packages together when switching from the old cell names.
 
-Cook and PIE call `WorldPartition::GenerateStreaming` to select persistent
-actors in Level order and group spatial actors by hard references.
-`DRuntimePartitionGrid::GenerateStreaming` places each group in one cell and
-returns descriptors in level and coordinate order. Both paths use the same cell names
-and actor GUID order. The generated package path determines cell identity.
-Actor GUIDs enter the Cook fingerprint without a second actor list in the
-runtime cell. PIE builds cells under the private play hash, attaches a transient
-source World snapshot to each streamer and validates the graph before publication.
+Authored maps store actors, placements and partition settings. Cook and PIE
+share the grouping and placement rules in `WorldPartition::GenerateStreaming`.
+Each spatial group belongs to one cell. The generated package path determines
+the cell ID. Query the hash by bounds independently of placement or catalog order.
 
-Cook temporarily populates the source hash, substitutes the persistent actor
-list and hides spatial subtrees. It restores the list and flags and releases
-the temporary catalog and index on success, failure or cancellation. Authored
-placements remain unchanged. The cooked map persists cells and streamers.
-Each streamer's soft World reference points to a separate generated package.
-Requests, instance Worlds, policy and spatial index stay transient.
+PIE captures unsaved edits in a private play graph. Only resident actors
+remain in its persistent Level. Failed generation leaves the editor and
+published Worlds unchanged. Cook restores the authored graph on success,
+failure or cancellation. The cooked map retains the cell catalog and streamers.
+Each streamer references its [generated package](../Assets/Build/Cooking.md#primary-asset-policy-and-cooked-discovery)
+through a soft World path. Loading the catalog leaves payloads unloaded until
+demand. Requests, live instances, PIE snapshots and spatial indexes stay transient.
 
-Cook and PIE copy all actors in a cell with one object identity map. Each
-streamed Level instance resolves hard references to its own actors and components.
+Each streamed Level instance resolves hard references to its own actors and components.
 Unloading retires the instance together. Reloading creates new objects and
 restores their internal references. Runtime code retaining an observation across
 eviction can use a weak pointer to detect retirement.
@@ -497,9 +491,7 @@ enabled or disabled at runtime. Custom providers implement
 sources in `GetStreamingSources`. Pair `RegisterStreamingSourceProvider` with
 `UnregisterStreamingSourceProvider` before destroying a native provider.
 
-PIE duplicates the authored partition settings. The runtime hash indexes
-generated cell content bounds independently of placement order. Regenerate
-cells to change their membership or bounds.
+Regenerate cells to change their membership or content bounds.
 
 In 2D, the source disk intersects the cell's XY rectangle. In 3D, the source
 sphere intersects its XYZ box. Touching counts in both modes. Set `bForce2D`
@@ -508,19 +500,12 @@ Nonfinite positions and nonfinite or negative radii are ignored.
 
 `DWorldPartitionRuntimeHash::ForEachStreamingCellsSources` reports each
 matching cell, target state and distance once per source.
-For each `DWorld::UpdateLevelStreaming()` pass, a private
-`FWorldPartitionStreamingPolicy` merges the hits, writes the WP streamer
-targets and orders pending work. World samples demand and WP limits before
-advancing ordinary placements. Source changes in level callbacks take effect
-at the next sample. World advances both kinds of entries through the
-`DLevelStreaming` state machine and asks the policy for permission when a
-cell is ready to start loading or activation.
-
-World keeps one transient set of participating WP streamers. It includes
-unadmitted requests, hidden residents and withdrawals still in progress.
-A streamer leaves after demand ends and it reaches Unloaded. Shutdown retires
-these participants and ordinary placements. The hash retains the generated
-cells and their streamers independently of participation.
+Streaming policy merges demand, prioritizes work and controls admission.
+Source changes in level callbacks take effect at the next sample.
+`DWorld::UpdateLevelStreaming()` advances placements and participating cells
+through the same `DLevelStreaming` state machine. World tracks pending demand,
+hidden residents and unfinished withdrawals until retirement. The hash keeps
+cells and their streamers available for queries and renewed demand after eviction.
 
 One activated source makes the cell visible. If only preload sources remain,
 the same Level stays resident and becomes hidden. With no sources in range,
@@ -671,7 +656,7 @@ work have returned. It runs these synchronous steps in order.
 | Call | Effect |
 |---|---|
 | `BeginTearingDown()` | Close admission. This can happen earlier when the host receives a shutdown request. |
-| `FlushLevelStreamingForShutdown()` | Cancel pending loads and retire streaming entries in reverse placement order, including partial visibility changes. |
+| `FlushLevelStreamingForShutdown()` | Cancel pending loads and retire participating cells and placements, including partial visibility changes. |
 | `EndPlay(Reason)` | End remaining gameplay and notify World subsystems. Streaming residency stays unchanged. |
 | `CleanupWorld()` | Reset World timers, detach the persistent level, release subsystems and the render scene, and remove the World context. |
 

@@ -5,6 +5,8 @@
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "Engine/World.h"
+#include "Actors/PlayerStart.h"
+#include "WorldPartition/WorldPartition.h"
 #include "Tasks/TaskScheduler.h"
 #include "TargetPlatform.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
@@ -312,6 +314,23 @@ TEST_F(FCookFunctionalTests, PrimaryMapAndDataAssetCookDiscoverAndReleaseWithout
 	ASSERT_EQ(Result.Packages.size(), 3u);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
+	// Simulate an intact cache entry from the former mixed streaming graph.
+	const auto StateFile = Request.OutputRoot / "Metadata/CookState.bin";
+	auto StateBytes = FFileHelper::LoadFileToArray(StateFile);
+	const auto Manifest = FFileHelper::LoadFileToArray(Request.OutputRoot / "CookManifest.bin");
+	ASSERT_TRUE(StateBytes && Manifest);
+	const auto Digest = FXxHash128::HashBuffer(*Manifest);
+	FCookState State;
+	ASSERT_TRUE(DecodeCookState(*StateBytes, Digest, State));
+	const auto Parent = std::ranges::find(State.Entries, MapPath.ToString(), &FCookStateEntry::VirtualPackagePath);
+	ASSERT_NE(Parent, State.Entries.end());
+	Parent->SerializerVersion = 9;
+	ASSERT_TRUE(EncodeCookState(State, Digest, *StateBytes));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(*StateBytes, StateFile));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	const auto Recooked = std::ranges::find(Result.Packages, MapPath, &FCookPackageResult::PackagePath);
+	ASSERT_NE(Recooked, Result.Packages.end());
+	EXPECT_EQ(Recooked->Status, ECookPackageStatus::Captured);
 	EXPECT_TRUE(std::filesystem::exists(Request.OutputRoot / "Content/CookPrimary/Map.dmap"));
 	EXPECT_FALSE(std::filesystem::exists(Request.OutputRoot / "Content/CookPrimary/Map.dasset"));
 	EXPECT_EQ(Inventory(Fixture / "Content"), Before);
@@ -612,6 +631,56 @@ TEST_F(FCookFunctionalTests, ObjectHooksPrepareEveryExportAndWarmReuseSkipsConst
 	ASSERT_EQ(Result.Packages.size(), 1u); EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::CookHit);
 	EXPECT_EQ(DCookReferenceFixture::Constructions, Constructions);
 	EXPECT_EQ(DCookReferenceFixture::Begins, 2u); EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
+}
+
+TEST_F(FCookFunctionalTests, PartitionReusesOnlyUnchangedCellPayloads)
+{
+	const auto Fixture = Testing::CreateTestFixtureDirectory("PartitionReuse");
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Partition", Path));
+	auto* Package = CreatePackage(Path);
+	auto* Map = NewObject<DWorld>(Package, "Partition");
+	Map->CreateWorldPartition();
+	auto* Level = Map->GetPersistentLevel();
+	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("Start"));
+	for (const auto& [Name, X] : {std::pair{"Near", 5.}, std::pair{"Far", 805.}})
+	{
+		auto* Marker = Level->SpawnActor<APlayerStart>(Name);
+		ASSERT_TRUE(Marker && Marker->SetActorLocation({X, 0., 0.}));
+		Marker->SetIsSpatiallyLoaded(true);
+	}
+	ASSERT_TRUE(SavePackage(Package));
+	ASSERT_TRUE(UnloadPackage(Path));
+	FCookRequest Request{.OutputRoot = Fixture / "Output", .TargetPlatform = ECookTargetPlatform::Win64,
+		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Path}};
+	auto Cook = [&](int ExpectedHits) {
+		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+		FCookRunResult Result;
+		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+		int Hits = 0, Captures = 0;
+		for (const auto& Output : Result.Packages)
+		{
+			if (Output.PackagePath == Path) continue;
+			Hits += Output.Status == ECookPackageStatus::CookHit;
+			Captures += Output.Status == ECookPackageStatus::Captured;
+		}
+		EXPECT_EQ(Hits, ExpectedHits);
+		EXPECT_EQ(Captures, 2 - ExpectedHits);
+	};
+	ASSERT_NO_FATAL_FAILURE(Cook(0));
+	ASSERT_NO_FATAL_FAILURE(Cook(2));
+	Package = LoadPackage(Path);
+	ASSERT_TRUE(Package);
+	Map = Cast<DWorld>(Package->GetMapAsset());
+	ASSERT_TRUE(Map && Map->GetWorldPartition());
+	EXPECT_TRUE(Map->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells().empty());
+	auto* Near = Map->GetPersistentLevel()->FindActorByName("Near");
+	ASSERT_TRUE(Near && Near->SetActorLocation({8., 0., 0.}));
+	ASSERT_TRUE(SavePackage(Package));
+	ASSERT_TRUE(UnloadPackage(Path));
+	ASSERT_NO_FATAL_FAILURE(Cook(1));
 }
 
 TEST_F(FCookFunctionalTests, ReusesIntactOutputsAndRepairsCorruptRegistryAndPackages)

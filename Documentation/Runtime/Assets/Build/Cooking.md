@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Coordinator and input ownership
 
@@ -196,13 +196,12 @@ fingerprints together before reflected default construction. Missing or corrupt
 index data fails bootstrap before publication. The loader checks package bytes
 against the committed digest when loading from storage. External bulk retains
 its generation check at resource registration. Cook emits DAST v19 packages. Cook capture skips generic Registry tags.
-Cook serializer version 9 invalidates older reuse records. Validate the projected top-level
+Validate the projected top-level
 classes against the summary before publication. Unresolved classes fail Cook.
-Authored maps use `.dmap`. Generated partition cells use `.dasset`. World Partition creates each generated package with `CookGenerated` before
-registration. Capture writes that flag into the first DAST summary.
-Only World Partition defines
-which generated outputs are cells. Record the selected `EPackageExtension`
-in the save plan and preserve it on warm reuse.
+Authored maps use `.dmap`. [World Partition](../../World/LevelSystem.md#hierarchical-grid-placement)
+binds each cell's soft World path before parent capture and marks its
+generated `.dasset` package `CookGenerated` before registration. Preserve that
+flag in the summary and registry, and the extension in the save plan on reuse.
 Current byte inputs with editor tags require re-encoding, even
 without redirects or relocation. Reuse requires the current summary version and matching digests.
 Primary IDs, bundles and dependencies remain available at runtime.
@@ -480,6 +479,13 @@ becomes a safe miss without legacy migration readers. Cook never repairs or resa
 authored inputs; authored package compatibility remains independent of CookState.
 
 The manifest records published file sizes, digests and extensions.
+Map serializer version 10 invalidates cached parent maps with the old streaming
+graph, including ordinary maps. Other packages and generated cell payloads
+use version 9. Partition Cook evaluates each cell independently. Its fingerprint
+uses the generated path, ordered actor GUIDs and serialized cell content and
+bulk in place of the parent source bytes. Target, schema and external dependencies
+still apply, so editing one cell can leave other payloads reusable.
+
 Each ordinary package and generated cell computes its own dependency fingerprint
 once and uses it for the reuse decision and any fresh state entry. Reuse requires exactly one main file for the virtual path
 (`.dasset` or `.dmap`). The coordinator verifies the main and optional bulk files

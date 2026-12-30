@@ -1044,9 +1044,11 @@ TEST(FLevelAssetTests, PostProcessSettingsAndVolumeBoundsSurviveReopen)
 	EXPECT_TRUE(UnloadPackage(Path));
 }
 
-TEST(FWorldTests, PartitionRejectsGridOutsideTheRuntimeHash)
+TEST(FWorldTests, PartitionRejectsForeignGridAndStreamer)
 {
 	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Ownership/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	TStrongObjectPtr<DWorld> World(CreateWorld(nullptr, EWorldType::PIE));
 	auto* Partition = World->CreateWorldPartition();
 	ASSERT_EQ(Partition, World->CreateWorldPartition());
@@ -1056,6 +1058,11 @@ TEST(FWorldTests, PartitionRejectsGridOutsideTheRuntimeHash)
 	ASSERT_TRUE(Grid->Rename("MovedLayer", Partition));
 	EXPECT_FALSE(World->ValidateLoadedObjectGraph({}));
 	ASSERT_TRUE(Grid->Rename("MainLayer", Partition->GetRuntimeHash()));
+	auto* Streamer = Partition->GetRuntimeHash()->CreateRuntimeCell("Cell", "/Ownership/Cell", {}, {})->GetLevelStreaming();
+	ASSERT_TRUE(World->ValidateLoadedObjectGraph({}));
+	ASSERT_TRUE(Streamer->Rename("Foreign", Partition));
+	EXPECT_FALSE(World->ValidateLoadedObjectGraph({}));
+	ASSERT_TRUE(Streamer->Rename("Owned", World.Get()));
 	ASSERT_TRUE(World->ValidateLoadedObjectGraph({}));
 
 	World->UpdateLevelStreaming();

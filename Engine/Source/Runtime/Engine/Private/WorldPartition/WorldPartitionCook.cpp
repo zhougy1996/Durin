@@ -16,6 +16,13 @@ namespace Durin
 {
 	namespace
 	{
+		auto CreateCellStreamer(DWorldPartitionRuntimeHash& Hash, const std::string& MapPath,
+			const DRuntimePartition::FCellDesc& Cell, int32 Level) -> DWorldPartitionLevelStreaming*
+		{
+			return Hash.CreateRuntimeCell(Cell.Name, MapPath + "_Cells/" + Cell.Name,
+				Cell.Bounds.Min, Cell.Bounds.Max, Level)->GetLevelStreaming();
+		}
+
 		void PopulateCell(DLevel& Destination, const DRuntimePartition::FCellDesc& Cell, EDuplicateMode Mode)
 		{
 			std::unordered_map<DObject*, DObject*> Copies;
@@ -56,8 +63,7 @@ namespace Durin
 		const std::string Prefix = Package && Package->IsAssetPackage() ? Package->GetPackagePath() : "/Temp/PlayWorld";
 		for (const auto& [Coord, Cell] : Cells)
 		{
-			auto* Entry = Hash.CreateRuntimeCell(Cell.Name, Prefix + "_Cells/" + Cell.Name,
-				Cell.Bounds.Min, Cell.Bounds.Max, Coord.Level)->GetLevelStreaming();
+			auto* Entry = CreateCellStreamer(Hash, Prefix, Cell, Coord.Level);
 			Entry->PlayCellSource = NewObject<DWorld>(Entry, "CellWorld");
 			PopulateCell(*Entry->PlayCellSource->InitializePersistentLevel(), Cell, EDuplicateMode::PIE);
 		}
@@ -98,12 +104,11 @@ namespace Durin
 		} ReleaseCatalog{Hash};
 		for (const auto& [Coord, Cell] : Cells)
 		{
-			const auto Name = Source->GetPackagePath() + "_Cells/" + Cell.Name;
-			FPackagePath Path;
-			if (!FPackagePath::TryCreate(Name, Path))
-				throw std::runtime_error("Invalid generated cell path: " + Name);
-			auto* Entry = Hash.CreateRuntimeCell(Cell.Name, Name, Cell.Bounds.Min, Cell.Bounds.Max, Coord.Level)->GetLevelStreaming();
-			Context.GeneratedExports.emplace(Path, std::pair{Entry->GetWorldAsset().ToSoftObjectPath(), DWorld::StaticClass()});
+			const auto* Entry = CreateCellStreamer(Hash, Source->GetPackagePath(), Cell, Coord.Level);
+			const auto& Asset = Entry->GetWorldAsset().ToSoftObjectPath();
+			const auto& Path = Asset.GetPackagePath();
+			const auto Name = Path.ToString();
+			Context.GeneratedExports.emplace(Path, std::pair{Asset, DWorld::StaticClass()});
 			if (FindPackage(Name)) throw std::runtime_error("Generated cell package collision: " + Name);
 			auto* Package = CreatePackage(Path, EPackageFlags::CookGenerated);
 			if (!Package) throw std::runtime_error("Cannot create " + Name);

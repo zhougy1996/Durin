@@ -9,7 +9,7 @@ Completed: 2026-12-29
 
 ## Current Status
 
-The [World Partition object model plan](../../UE58WorldPartitionObjectModel.md)
+The [World Partition object model plan](UE58WorldPartitionObjectModel.md)
 continues the streaming work after Stage 4. It changes ownership of generated
 cells while preserving the renderer publication boundary verified here.
 

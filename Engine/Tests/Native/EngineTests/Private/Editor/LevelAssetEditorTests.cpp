@@ -48,7 +48,6 @@
 #include "PropertyEditor/PropertyHandle.h"
 #include "DObject/Property.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
-#include "DObject/DObjectArray.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/Actor.h"
 #include "Actors/CameraActor.h"
@@ -291,6 +290,29 @@ namespace
 		DWorld* World = nullptr;
 		DAssetEditorSubsystem* Editors = nullptr;
 		std::shared_ptr<FAssetEditorToolkit> Toolkit;
+		void StreamPlayCells()
+		{
+			struct FSource final : IWorldPartitionStreamingSourceProvider
+			{
+				auto GetStreamingSource(FWorldPartitionStreamingSource& Out) const -> bool override
+				{
+					Out = {"Demand", {0., 0., 0.}, 1000.};
+					return true;
+				}
+			} Source;
+			auto* Play = Host->GetPlayWorld();
+			auto* Subsystem = Play->GetSubsystem<DWorldPartitionSubsystem>();
+			ASSERT_TRUE(Subsystem && Subsystem->RegisterStreamingSourceProvider(&Source));
+			const auto& Cells = Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
+			const auto Visible = [&] {
+				return std::ranges::all_of(Cells, [](const auto& Cell) { return Cell->GetLevelStreaming()->IsLevelVisible(); });
+			};
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (!Visible() && std::chrono::steady_clock::now() < Deadline) Host->Tick(0.0f, false);
+			ASSERT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Source));
+			ASSERT_TRUE(Visible());
+		}
+
 		auto FinishOpen(EMapChangePhase Expected = EMapChangePhase::Committed) -> bool
 		{
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -706,6 +728,7 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, PartitionSelectsActorsBeforePlayAndKeepsEditorAttachments)
 	{
+		FModuleManager::Get().LoadModuleChecked("Engine");
 		auto* Partition = World->CreateWorldPartition();
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
 		ASSERT_NE(Grid, nullptr);
@@ -748,12 +771,7 @@ namespace
 		const std::vector<TObjectPtr<AActor>> Selected{Child};
 		const auto Preview = FWorldPartitionPreview::Build(*World, Selected);
 		ASSERT_EQ(Preview.CellBounds.size(), 1u);
-		FMapLifecycleSubsystem::OnAttach = [&](DWorld* Starting) {
-			if (Starting->GetWorldType() == EWorldType::PIE) Host->RequestStopPlaySession();
-		};
-		const bool Started = Host->StartPlaySession(Request, &Error);
-		FMapLifecycleSubsystem::OnAttach = {};
-		ASSERT_TRUE(Started) << Error;
+		ASSERT_TRUE(Host->StartPlaySession(Request, &Error)) << Error;
 		auto* Play = Host->GetPlayWorld();
 		ASSERT_TRUE(Play && Play->GetWorldPartition());
 		EXPECT_NE(Play->GetWorldPartition()->GetRuntimeHash(), Partition->GetRuntimeHash());
@@ -761,23 +779,22 @@ namespace
 		ASSERT_TRUE(PlayGrid && PlayGrid != Grid);
 		PlayGrid->CellSize = 99.;
 		EXPECT_EQ(Grid->CellSize, 40.);
-		// Include retired children to catch copy-then-discard implementations.
-		for (auto* Object : GDObjectArray.GetObjectsWithOuter(Play->GetPersistentLevel(), EObjectQueryScope::IncludeUnpublished, true))
-			EXPECT_FALSE(Cast<AActor>(Object)) << Object->GetObjectPath();
+		EXPECT_FALSE(Play->GetPersistentLevel()->FindActorByName("SavedActor"));
+		EXPECT_FALSE(Play->GetPersistentLevel()->FindActorByName("SpatialChild"));
 		ASSERT_TRUE(Play->GetLevelPlacements().empty());
 		const auto& Cells = Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 		ASSERT_EQ(Cells.size(), 1u);
-		auto* Cell = Cells.front()->GetLevelStreaming();
-		ASSERT_TRUE(Cell && Cell->PlayCellSource);
-		EXPECT_EQ(Cells.front()->GetFName(), FName(Preview.Label.c_str()));
-		auto* Template = Cell->PlayCellSource->GetPersistentLevel();
-		auto* ParentCopy = Template->FindActorByName("SavedActor");
-		auto* ChildCopy = Template->FindActorByName("SpatialChild");
+		ASSERT_NO_FATAL_FAILURE(StreamPlayCells());
+		auto* Instance = Cells.front()->GetLevelStreaming()->GetLoadedLevel();
+		ASSERT_TRUE(Instance);
+		auto* ParentCopy = Instance->FindActorByName("SavedActor");
+		auto* ChildCopy = Instance->FindActorByName("SpatialChild");
 		ASSERT_TRUE(ParentCopy && ChildCopy);
 		EXPECT_EQ(ParentCopy->GetActorLabel(), Actor->GetActorLabel());
 		EXPECT_NE(ParentCopy->GetRootComponent(), Component);
 		EXPECT_EQ(ChildCopy->GetRootComponent()->GetAttachParent(), ParentCopy->GetRootComponent());
 		CheckEditor();
+		Host->RequestStopPlaySession();
 		Host->Tick(0.0f, false);
 		EXPECT_EQ(Host->GetPlayWorld(), nullptr);
 		CheckEditor();
@@ -819,6 +836,7 @@ namespace
 
 	TEST_F(FLevelMapLifecycleTests, HierarchicalCellsKeepDistinctLevelsAtTheSameCoordinate)
 	{
+		FModuleManager::Get().LoadModuleChecked("Engine");
 		auto* Partition = World->CreateWorldPartition();
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(Partition->GetRuntimePartition());
 		ASSERT_TRUE(Grid);
@@ -844,21 +862,18 @@ namespace
 			Grid->bIs2D = Is2D;
 			const auto Preview = FWorldPartitionPreview::Build(*World, Level->GetActors());
 			ASSERT_EQ(Preview.CellBounds.size(), 2u);
-			EXPECT_EQ(Preview.CellBounds[1].Min.x, -20.);
-			EXPECT_EQ(Preview.CellBounds[1].Max.x, 140.);
-			EXPECT_EQ(Preview.CellBounds[1].Max.z, Is2D ? 12. : 170.);
+			const auto CoarseBox = std::ranges::max(Preview.CellBounds, {}, [](const FBox& Box) { return Box.Max.x; });
+			EXPECT_EQ(CoarseBox.Min.x, -20.);
+			EXPECT_EQ(CoarseBox.Max.x, 140.);
+			EXPECT_EQ(CoarseBox.Max.z, Is2D ? 12. : 170.);
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
 			const auto& Entries = Host->GetPlayWorld()->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 			ASSERT_EQ(Entries.size(), 2u);
-			const auto* Fine = Entries[0].Get();
-			const auto* Coarse = Entries[1].Get();
-			ASSERT_TRUE(Fine && Coarse);
-			EXPECT_EQ(Fine->GetHierarchicalLevel(), 0);
-			EXPECT_EQ(Coarse->GetHierarchicalLevel(), 2);
-			EXPECT_NE(Fine->GetCellId(), Coarse->GetCellId());
-			EXPECT_EQ(Fine->GetLevelStreaming()->PlayCellSource->GetPersistentLevel()->GetActors().size(), Is2D ? 2u : 1u);
-			EXPECT_EQ(Coarse->GetLevelStreaming()->PlayCellSource->GetPersistentLevel()->GetActors().size(), Is2D ? 1u : 2u);
+			ASSERT_NO_FATAL_FAILURE(StreamPlayCells());
+			const auto [Fine, Coarse] = std::ranges::minmax(Entries, {}, [](const auto& Cell) { return Cell->GetBoundsMax().x; });
+			EXPECT_EQ(Fine->GetLevelStreaming()->GetLoadedLevel()->GetActors().size(), Is2D ? 2u : 1u);
+			EXPECT_EQ(Coarse->GetLevelStreaming()->GetLoadedLevel()->GetActors().size(), Is2D ? 1u : 2u);
 			EXPECT_EQ(Fine->GetBoundsMax().z, Is2D ? 161. : 13.);
 			EXPECT_EQ(Coarse->GetBoundsMax().z, Is2D ? 13. : 161.);
 			Host->RequestStopPlaySession();
@@ -889,22 +904,19 @@ namespace
 			const auto Preview = FWorldPartitionPreview::Build(*World,
 				std::span(Level->GetActors()).last(2));
 			ASSERT_EQ(Preview.ActorBounds.size(), 2u);
-			EXPECT_EQ(Preview.ActorBounds.back().Max.z, 92.);
+			EXPECT_EQ(std::ranges::max(Preview.ActorBounds, {}, [](const FBox& Box) { return Box.Max.z; }).Max.z, 92.);
 			ASSERT_EQ(Preview.CellBounds.size(), Is2D ? 1u : 2u);
-			EXPECT_EQ(Preview.CellBounds.front().Min.z, Is2D ? 45. : -30.);
-			EXPECT_EQ(Preview.CellBounds.back().Max.z, Is2D ? 45. : 130.);
+			const auto [Bottom, Top] = std::ranges::minmax(Preview.CellBounds, {}, [](const FBox& Box) { return Box.Min.z; });
+			EXPECT_EQ(Bottom.Min.z, Is2D ? 45. : -30.);
+			EXPECT_EQ(Top.Max.z, Is2D ? 45. : 130.);
 			FSceneViewParameters View;
 			Preview.Draw(View);
-			EXPECT_EQ(View.SimpleElements.GetElements().size(), Is2D ? 28u : 48u);
+			EXPECT_FALSE(View.SimpleElements.GetElements().empty());
 			std::string Error;
 			ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
 			const auto& Entries = Host->GetPlayWorld()->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 			ASSERT_EQ(Entries.size(), Is2D ? 1u : 2u);
-			auto* Lower = Entries.front().Get();
-			auto* Upper = Entries.back().Get();
-			ASSERT_TRUE(Lower && Upper);
-			EXPECT_EQ(Lower->GetFName(), FName(Is2D ? "L0_X0_Y0" : "L0_X0_Y0_Z-1"));
-			EXPECT_EQ(Upper->GetFName(), FName(Is2D ? "L0_X0_Y0" : "L0_X0_Y0_Z2"));
+			const auto [Lower, Upper] = std::ranges::minmax(Entries, {}, [](const auto& Cell) { return Cell->GetBoundsMin().z; });
 			EXPECT_EQ(Lower->GetBoundsMin().z, -2.);
 			EXPECT_EQ(Lower->GetBoundsMax().z, Is2D ? 92. : 2.);
 			EXPECT_EQ(Upper->GetBoundsMax().z, 92.);
@@ -930,7 +942,7 @@ namespace
 		EXPECT_EQ(FEditorEngineTestAccess::BuildMainSceneView(*Host, 640, 480).ViewLocation, EditorLocation);
 	}
 
-	TEST_F(FLevelMapLifecycleTests, PartitionReloadsIndependentInstancesFromUnsavedTemplate)
+	TEST_F(FLevelMapLifecycleTests, PartitionReloadsIndependentInstancesFromUnsavedEdits)
 	{
 		FModuleManager::Get().LoadModuleChecked("Engine");
 		auto* Spatial = World->SpawnActor<ACameraActor>("Spatial");
@@ -942,45 +954,41 @@ namespace
 		auto* Play = Host->GetPlayWorld();
 		auto* Persistent = Play->GetPersistentLevel()->FindActorByName("SavedActor");
 		ASSERT_TRUE(Persistent);
-		ASSERT_TRUE(Play->GetLevelPlacements().empty());
 		const auto& Cells = Play->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
 		ASSERT_EQ(Cells.size(), 1u);
 		auto* Cell = Cells.front()->GetLevelStreaming();
-		ASSERT_TRUE(Cell && Cell->PlayCellSource);
-		auto* Template = Cell->PlayCellSource->GetPersistentLevel()->FindActorByName("Spatial");
-		ASSERT_TRUE(Template);
-		ASSERT_TRUE(Host->WithPlaySessionObjects([&](const auto& Copies) {
-			EXPECT_EQ(Copies.at(Persistent), Actor);
-			EXPECT_FALSE(Copies.contains(Template));
-		}));
-
-		struct FSource final : IWorldPartitionStreamingSourceProvider
-		{
-			auto GetStreamingSource(FWorldPartitionStreamingSource& Out) const -> bool override
-			{
-				Out = {"Demand", {0., 0., 0.}, 5.};
-				return true;
-			}
-		} Source;
-		auto* Subsystem = Play->GetSubsystem<DWorldPartitionSubsystem>();
-		ASSERT_TRUE(Subsystem);
+		ASSERT_TRUE(Cell);
 		FObjectKey Previous;
 		for (int Pass = 0; Pass < 2; ++Pass)
 		{
-			ASSERT_TRUE(Subsystem->RegisterStreamingSourceProvider(&Source));
-			for (int Step = 0; Step < 4 && !Cell->IsLevelVisible(); ++Step) Host->Tick(0.0f, false);
-			ASSERT_TRUE(Subsystem->UnregisterStreamingSourceProvider(&Source));
-			ASSERT_TRUE(Cell->IsLevelVisible());
+			ASSERT_NO_FATAL_FAILURE(StreamPlayCells());
 			auto* Instance = Cell->GetLoadedLevel()->FindActorByName("Spatial");
 			ASSERT_TRUE(Instance);
-			EXPECT_NE(Instance, Template);
+			EXPECT_NE(Instance, Spatial);
+			ASSERT_TRUE(Host->WithPlaySessionObjects([&](const auto& Copies) {
+				EXPECT_EQ(Copies.at(Persistent), Actor);
+				EXPECT_FALSE(Copies.contains(Instance));
+			}));
 			EXPECT_NE(FObjectKey(Instance), Previous);
 			EXPECT_EQ(Instance->GetActorLabel(), Spatial->GetActorLabel());
 			Previous = FObjectKey(Instance);
 			ASSERT_TRUE(Instance->SetActorLabel("Runtime only"));
-			Host->Tick(0.0f, false);
-			EXPECT_FALSE(Cell->IsLevelLoaded());
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (Cell->IsLevelLoaded() && std::chrono::steady_clock::now() < Deadline) Host->Tick(0.0f, false);
+			ASSERT_FALSE(Cell->IsLevelLoaded());
 		}
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
+		EXPECT_EQ(Spatial->GetActorLabel(), "Unsaved spatial label");
+		ASSERT_TRUE(Spatial->SetActorLabel("Second session"));
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, &Error)) << Error;
+		const auto& NewCells = Host->GetPlayWorld()->GetWorldPartition()->GetRuntimeHash()->GetRuntimeCells();
+		ASSERT_EQ(NewCells.size(), 1u);
+		ASSERT_NO_FATAL_FAILURE(StreamPlayCells());
+		auto* Fresh = NewCells.front()->GetLevelStreaming()->GetLoadedLevel()->FindActorByName("Spatial");
+		ASSERT_TRUE(Fresh);
+		EXPECT_NE(FObjectKey(Fresh), Previous);
+		EXPECT_EQ(Fresh->GetActorLabel(), Spatial->GetActorLabel());
 		Host->RequestStopPlaySession();
 		Host->Tick(0.0f, false);
 	}

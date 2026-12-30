@@ -4,17 +4,50 @@ Summary: Give Runtime Hash ownership of generated cells, separate level streamin
 
 Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
 
-Stages 1 and 2 are complete. Stage 3 is next. World owns the transient
+All four stages are complete. World owns the transient
 participating streamers and advances all level transitions. Runtime Hash
 still owns the generated catalog. With no cross-pass tracking left in Policy,
 Durin uses a private per-pass `FWorldPartitionStreamingPolicy` and removes the
 reflected policy object. The World activation count survives repeated passes
 within a tick. Load allowance and source sampling belong to one pass.
+
+Stage 4 audited Engine and Sandbox against the pre-migration API in the
+parent of `8285c73318`. No mixed-array callers, saved actor ID lists, legacy
+readers or second persistent demand owner remain. PIE and Cook share cell
+binding. World validates both streamer types through the same ownership
+and source checks. Cell ID and hierarchy remain in the map layout. The
+[Level System](../../../Runtime/World/LevelSystem.md) and
+[Cooking](../../../Runtime/Assets/Build/Cooking.md) contracts cover the final graph.
+
+On `c50bf0fab` plus Stage 4, Win64-Debug-DurinEditor passed `WorldTests`,
+`EditorHostToolTests`, `AssetPackageTests`, `CookFunctionalTests`,
+`WorldPartitionQualificationTests` and `WorldPartitionLifecycleQualificationTests`.
+Win64-Debug-DurinGame passed the temporary `AssetPackageTests` consumer
+`FPackageAssetTests.StageFourGame` against the fresh two-cell incremental Cook.
+Both payloads stayed unresolved through GC and streamed at their expected
+locations. The local consumer was removed. GPU qualification was outside
+the migration gates. No required coverage remains open.
+
+Stage 3 passed on `8b42d5195` plus the Stage 3 tests. Win64-Debug-DurinEditor
+passed `WorldTests`, `EditorHostToolTests`, `AssetPackageTests`, `CookFunctionalTests`
+and `WorldPartitionLifecycleQualificationTests`. The tests cover separate PIE
+sessions and reloads, invalid streamer ownership, interruption during cell
+capture, cancellation during parent capture and GC before demand. An ordinary
+map with a simulated version 9 cache entry was recaptured. A two-cell map
+reused both payloads on a warm Cook and one after a spatial actor moved
+within its cell. Spatial qualification passed on `5c1d8a60bf` plus the earlier
+test cleanup. Its inputs did not change.
+
+A temporary `AssetPackageTests` case on Win64-Debug-DurinGame loaded that
+last Cook output with editor code and editor-only data disabled. After GC
+both soft references remained unresolved. Moving the pawn streamed the
+edited actor at X=8 and the unchanged actor at X=805. The local fixture
+path and consumer were removed after verification.
 
 Stage 2 validation used `050b7b442` plus the Stage 2 changes on
 Win64-Debug-DurinEditor. `WorldTests`, `WorldPartitionLifecycleQualificationTests`,
@@ -35,12 +68,12 @@ and `StaticMeshRenderPreparationVulkanTests` passed. Coverage includes
 independent ID scopes, same-size Cook regeneration, nested map rejection,
 mixed demand, spatial query comparison and 4096-cell PIE retirement.
 `DirectionalShadowBaselineVulkanTests` compiled after fixture migration.
-GPU qualification was not run. Non-editor cooked loading remains a Stage 3 gate.
+GPU qualification was not run.
 
-Continue the [level scene integration work](Archive/2026-12/UE58LevelSceneIntegration.md)
-without reopening its completed gates. Preserve [incremental streaming work](../Runtime/World/LevelSystem.md#incremental-streaming-work),
-[source demand and admission](../Runtime/World/LevelSystem.md#world-partition-streaming-sources)
-and [actor reference grouping](../Runtime/World/LevelSystem.md#world-partition-actor-references).
+Continue the [level scene integration work](UE58LevelSceneIntegration.md)
+without reopening its completed gates. Preserve [incremental streaming work](../../../Runtime/World/LevelSystem.md#incremental-streaming-work),
+[source demand and admission](../../../Runtime/World/LevelSystem.md#world-partition-streaming-sources)
+and [actor reference grouping](../../../Runtime/World/LevelSystem.md#world-partition-actor-references).
 The Level System document tracks the implemented object graph.
 
 ## Goal
@@ -63,6 +96,8 @@ Checked against local UE 5.8.2 (CL 56702186). Paths below are relative to
 
 | UE source | Decision for Durin |
 | --- | --- |
+| `Private/WorldPartition/HLOD/HLODRuntimeSubsystem.cpp`, `Private/WorldPartition/WorldPartitionRuntimeCellData.cpp` | UE uses cell GUIDs for HLOD associations and hierarchy for priority. Durin has neither consumer today. Keep the current map layout during isolation testing. Test grouping through streamed content and bounds. |
+| `Private/WorldPartition/WorldPartitionSubsystem.cpp`, `Private/WorldPartition/WorldPartitionStreamingPolicy.cpp` | UE counts pending loads and shares the remaining allowance across activation and preload. Preserve Durin's admission limits without assuming a completion frame. |
 | `Public/WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h`, `RuntimeStreamingData` | Store generated cells in Runtime Hash. Build the spatial index from its own catalog. |
 | `Public/WorldPartition/WorldPartitionRuntimeLevelStreamingCell.h`, `LevelStreaming` | A cell holds a reflected strong reference to a separate streaming object. |
 | `Private/WorldPartition/WorldPartitionRuntimeLevelStreamingCell.cpp`, `PrepareCellForCook`, `GetOrCreateLevelStreaming`, `GetCurrentState` | Precreate ordinary cooked streamers, bind to the owning World and derive actual state from the streamer. UE permits lazy editor creation. Durin keeps eager PIE snapshots for unsaved content and isolated reloads. |
@@ -165,7 +200,7 @@ the parent map. Scope generated data to the cooking hash and filter streamed
 actors during capture. Leave authored placements untouched. Restore the source
 graph and invalidate temporary indexes on success, cancellation and failure.
 Keep generated packages out of travel destinations and preserve the
-[Cook package rules](../Runtime/Assets/Build/Cooking.md).
+[Cook package rules](../../../Runtime/Assets/Build/Cooking.md).
 
 On cold load, resolve reflected cell and streamer references within the map,
 validate their owning World and rebuild the index. Resolve the payload only
@@ -216,27 +251,30 @@ temporary legacy graph.
 
 ### Stage 3: Verify PIE and cooked graph isolation
 
-- [ ] On the Stage 2 execution path, verify unsaved edits, grouped reference
+- [x] Verify grouping and attachment remapping on streamed PIE instances
+  independently of snapshot construction, catalog order and preview tessellation.
+- [x] On the Stage 2 execution path, verify unsaved edits, grouped reference
   remapping, independent play sessions and fresh reloads. Reject editor or
   host actor leaks and verify failed generation cannot publish partial data.
-- [ ] Round-trip authored and cooked maps. Inspect saved references and Outer
+- [x] Round-trip authored and cooked maps. Inspect saved references and Outer
   bindings, force GC before demand and verify payloads stay unloaded until
-  requested. Check malformed graphs and Cook rollback at each exit.
-- [ ] Verify cold Cook, warm reuse, invalidation of old parent graph outputs,
+  requested. Check malformed graphs and Cook rollback after partial cell
+  generation and during parent capture, including cancellation.
+- [x] Verify cold Cook, warm reuse, invalidation of old parent graph outputs,
   changed cell content and generated package registry flags. Exercise cooked
   loading without editor-only objects or PIE fallback.
 
 ### Stage 4: Close migration and document contracts
 
-- [ ] After Stages 1–3, audit Engine and Sandbox for legacy symbols, fallback
+- [x] After Stages 1–3, audit Engine and Sandbox for legacy symbols, fallback
   readers, duplicate state and tests tied to the mixed graph. Replace structural
   assumptions with coverage of ownership, isolation and observable behavior.
-- [ ] Update Level System and Cooking contracts, record tested revisions,
+- [x] Update Level System and Cooking contracts, record tested revisions,
   presets, target results and remaining gaps here, then close only passed gates.
 
 ## Validation
 
-Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
 workflows. Select affected consumers from the workspace audit. Use editor
 `WorldTests` for progression, `EditorHostToolTests` for placement and PIE,
 `AssetPackageTests` for Cook and serialization, and
