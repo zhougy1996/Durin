@@ -64,7 +64,11 @@ namespace Durin
 				bool bHue;
 				std::function<void(FHSV)> OnChanged;
 			};
-			explicit MColorPlane(FArguments Args) : Changed(std::move(Args.OnChanged)), bHue(Args.bHue) {}
+			auto Construct(FArguments Args) -> void
+			{
+				Changed = std::move(Args.OnChanged);
+				bHue = Args.bHue;
+			}
 			auto Set(FHSV Next) -> void
 			{
 				Value = Next;
@@ -75,14 +79,37 @@ namespace Durin
 			std::function<void(FHSV)> Changed;
 			auto ComputeDesiredSize() const -> FVector2f override { return {bHue ? 18.f : 214.f, 116}; }
 			auto SupportsKeyboardFocus() const -> bool override { return true; }
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
-				if (Event.Type == EMonaInput::CaptureLost) Dragging = false;
-				const bool Start = Event.Type == EMonaInput::Down;
-				if (!Start && !(Dragging && (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up))) return {};
-				Dragging = Event.Type != EMonaInput::Up;
-				const auto P = Event.Geometry.SurfaceToLocal(Event.Position);
-				const auto Size = Event.Geometry.GetLocalSize();
+				return OnMouseButtonDown(Geometry, Event);
+			}
+
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				Pick(Geometry, Event);
+				return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+			}
+
+			auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				Pick(Geometry, Event);
+				return FMonaReply::Handled();
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				Pick(Geometry, Event);
+				return FMonaReply::Handled().ReleaseMouseCapture();
+			}
+
+			auto Pick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> void
+			{
+				const auto P = Geometry.SurfaceToLocal(Event.Position);
+				const auto Size = Geometry.GetLocalSize();
 				auto Next = Value;
 				const float Y = std::clamp(P.y / std::max(1.f, Size.y), 0.f, 1.f);
 				if (bHue) Next.H = Y;
@@ -92,7 +119,6 @@ namespace Durin
 					Next.V = 1 - Y;
 				}
 				Changed(Next);
-				return {.bHandled = true, .bFocus = Start, .bCapture = Start, .bRelease = !Dragging};
 			}
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
@@ -114,7 +140,7 @@ namespace Durin
 				Out.push_back({.Bounds = {Center - Radius, Center + Radius}, .Clip = Clip, .Color = 0xff000000,
 					.Shape = {bHue ? 1.f : 5.f, 1.5f, 0xffffffff}});
 			}
-			bool bHue, Dragging = false;
+			bool bHue;
 			FHSV Value;
 		};
 	}
@@ -193,23 +219,22 @@ namespace Durin
 					auto Plane = MNew<MColorPlane>({.bHue = Hue, .OnChanged = [Weak](FHSV Next) {
 						if (auto Self = Weak.lock()) Self->Change(Next.ToLinearColor(Self->Current.A), Next);
 					}});
-					Planes->AddChild(Plane, Hue ? FMonaBoxSize{} : FMonaBoxSize::Fill(), {.Padding = {.Left = Hue ? 10.f : 0.f}});
+					Planes->AddSlot({.Content = Plane, .Placement = Hue ? FMonaBoxSize{} : FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = Hue ? 10.f : 0.f}}});
 					Fields[Hue] = Plane;
 				}
-				Body->AddChild(Planes, {}, {.Padding = {.Bottom = 10}});
+				Body->AddSlot({.Content = Planes, .Layout = {.Padding = {.Bottom = 10}}});
 				auto Compare = MNew<MHorizontalBox>({});
 				for (bool New : {false, true})
 				{
 					auto Block = MNew<MColorBlock>({.ShowAlpha = Alpha});
 					Block->SetColor(Initial);
 					if (New) Sample = Block;
-					Compare->AddChild(MNew<MLabel>({.Text = New ? "New" : "Old", .Role = &FMonaStyles::Caption}),
-						{}, {.Padding = {.Left = New ? 8.f : 0.f, .Right = 4}, .Vertical = EMonaAlign::Center});
-					Compare->AddChild(Block, FMonaBoxSize::Fill());
+					Compare->AddSlot({.Content = MNew<MLabel>({.Text = New ? "New" : "Old", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {.Left = New ? 8.f : 0.f, .Right = 4}, .Vertical = EMonaAlign::Center}});
+					Compare->AddSlot({.Content = Block, .Placement = FMonaBoxSize::Fill()});
 				}
-				Body->AddChild(Compare, {}, {.Padding = {.Bottom = 6}});
+				Body->AddSlot({.Content = Compare, .Layout = {.Padding = {.Bottom = 6}}});
 				auto RGB = MNew<MHorizontalBox>({});
-				Body->AddChild(RGB, {}, {.Padding = {.Top = 3}});
+				Body->AddSlot({.Content = RGB, .Layout = {.Padding = {.Top = 3}}});
 				for (int I = 0; I < (Alpha ? 4 : 3); ++I)
 				{
 					const std::string Name(1, "RGBA"[I]);
@@ -227,11 +252,11 @@ namespace Durin
 						}});
 					Field->SetToolTipText(I == 3 ? "Alpha" : "Linear " + Name);
 					Numbers.push_back(Field);
-					if (I == 3) Body->AddChild(Field, {}, {.Padding = {.Top = 3}});
-					else RGB->AddChild(Field, FMonaBoxSize::Fill(), {.Padding = {.Left = I ? 3.f : 0.f}});
+					if (I == 3) Body->AddSlot({.Content = Field, .Layout = {.Padding = {.Top = 3}}});
+					else RGB->AddSlot({.Content = Field, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = I ? 3.f : 0.f}}});
 				}
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddChild(MNew<MLabel>({.Text = "sRGB", .Role = &FMonaStyles::Caption}), {}, {.Vertical = EMonaAlign::Center});
+				Row->AddSlot({.Content = MNew<MLabel>({.Text = "sRGB", .Role = &FMonaStyles::Caption}), .Layout = {.Vertical = EMonaAlign::Center}});
 				Hex = MNew<MEditableText>({.Text = "", .OnCommit = [Weak](std::string_view Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
 					if (!Self) return false;
@@ -240,8 +265,8 @@ namespace Durin
 				}});
 				Hex->SetName("ColorHex");
 				Hex->SetBubbleUnchangedEscape(true);
-				Row->AddChild(Hex, FMonaBoxSize::Fill(), {.Padding = {.Left = 6}});
-				Body->AddChild(Row, {}, {.Padding = {.Top = 5}});
+				Row->AddSlot({.Content = Hex, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = 6}}});
+				Body->AddSlot({.Content = Row, .Layout = {.Padding = {.Top = 5}}});
 				auto Actions = MNew<MHorizontalBox>({});
 				for (bool Accept : {false, true})
 				{
@@ -249,13 +274,13 @@ namespace Durin
 						if (auto Self = Weak.lock()) Self->Close(Accept);
 					}});
 					if (Accept) Button->SetStyleRole(&FMonaStyles::Primary);
-					Actions->AddChild(Button, FMonaBoxSize::Fill(), {.Padding = {.Left = Accept ? 6.f : 0.f}});
+					Actions->AddSlot({.Content = Button, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = Accept ? 6.f : 0.f}}});
 				}
 				auto Scroll = MNew<MScrollBox>({});
-				Scroll->AddChild(Body);
+				Scroll->AddSlot({.Content = Body});
 				auto Panel = MNew<MVerticalBox>({});
-				Panel->AddChild(Scroll, FMonaBoxSize::Fill());
-				Panel->AddChild(Actions, {}, {.Padding = {.Top = 8}});
+				Panel->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill()});
+				Panel->AddSlot({.Content = Actions, .Layout = {.Padding = {.Top = 8}}});
 				require(SetContent(Panel, {.Padding = {10, 10, 10, 10}}));
 				Current = Initial;
 				Change(Initial);
@@ -271,11 +296,11 @@ namespace Durin
 				ApplyFrame(FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option.Frame);
 			}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 			{
-				if (!Event.IsCancel()) return {};
+				if (!Event.IsCancel()) return FMonaReply::Unhandled();
 				Close(false);
-				return {.bHandled = true};
+				return FMonaReply::Handled();
 			}
 
 			auto Change(FLinearColor Next, std::optional<FHSV> Source = {}) -> bool

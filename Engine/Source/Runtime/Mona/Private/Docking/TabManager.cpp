@@ -179,9 +179,7 @@ namespace Durin::Dock
 			Window->ReshapeWindow(Point, Size * float(Display->Scale));
 		}
 
-		// Mounting is manager-only, so the area's construction arguments stay private.
-		auto Area = std::make_shared<MDockingArea>(MDockingArea::FMountKey{});
-		Area->Construct({.Manager = weak_from_this(), .Mount = Args,
+		auto Area = MNew<MDockingArea>({.Manager = weak_from_this(), .Mount = Args,
 			.Window = Window, .Placement = std::move(Bounds)});
 		if (Window)
 		{

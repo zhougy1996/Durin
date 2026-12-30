@@ -248,7 +248,7 @@ namespace Durin::MaterialEditor
 			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
 			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
-			Panel->AddChild(Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance.GetParent(), [Current](DObject* Parent) {
+			Panel->AddSlot({.Content = Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance.GetParent(), [Current](DObject* Parent) {
 				auto Self = Current();
 				if (!Self) return false;
 				auto* Target = Self->Source.Get();
@@ -256,9 +256,9 @@ namespace Durin::MaterialEditor
 				if (Handle->SetValue(FObjectKey(Parent)) == PropertyEditor::FPropertyAccess::Success) return true;
 				Self->SetError(Handle->GetLastError());
 				return false;
-			}, Error));
+			}, Error)});
 
-			Panel->AddChild(MNew<MLabel>({.Text = "Rendering overrides", .Role = &FMonaStyles::Heading}));
+			Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Rendering overrides", .Role = &FMonaStyles::Heading})});
 			auto Overrides = State.Overrides;
 			auto Commit = [Current](FMaterialPropertyOverrides Next) {
 				auto Self = Current();
@@ -274,7 +274,7 @@ namespace Durin::MaterialEditor
 				Self->SetError(Handle->GetLastError());
 				return false;
 			};
-			if (!State.Error.empty()) Panel->AddChild(MNew<MWrappedLabel>({.Text = State.Error}));
+			if (!State.Error.empty()) Panel->AddSlot({.Content = MNew<MWrappedLabel>({.Text = State.Error})});
 			auto Add = [&](size_t Index, std::string Label, auto Flag, auto Member, std::vector<std::string> Options = {}) {
 				using T = std::remove_cvref_t<decltype(Overrides.Values.*Member)>;
 				const T Value = (Overrides.*Flag || !State.Error.empty() ? Overrides.Values : State.Properties).*Member;
@@ -284,7 +284,7 @@ namespace Durin::MaterialEditor
 					Commit(Overrides);
 				}});
 				Toggle->SetName(FName("Override " + Label));
-				Row->AddChild(Toggle, FMonaBoxSize::Fill());
+				Row->AddSlot({.Content = Toggle, .Placement = FMonaBoxSize::Fill()});
 				auto Write = [=](auto Next) mutable {
 					Overrides.Values.*Member = static_cast<T>(Next);
 					return Commit(Overrides);
@@ -294,11 +294,11 @@ namespace Durin::MaterialEditor
 				else if constexpr (std::is_enum_v<T>) Field = Controls::Choice(Label, Options, size_t(Value), Write);
 				else Field = Controls::Number("", Value, Write);
 				Field->SetEnabled(Overrides.*Flag);
-				Row->AddChild(Field, FMonaBoxSize::Fill());
-				Panel->AddChild(Row);
+				Row->AddSlot({.Content = Field, .Placement = FMonaBoxSize::Fill()});
+				Panel->AddSlot({.Content = Row});
 				if (State.Error.empty() && !(Overrides.*Flag))
 					if (auto* Source = State.Sources[Index].ResolveObjectPtr())
-						Panel->AddChild(MNew<MLabel>({.Text = "Inherited from " + Source->GetName(), .Role = &FMonaStyles::Caption}));
+						Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Inherited from " + Source->GetName(), .Role = &FMonaStyles::Caption})});
 			};
 			using O = FMaterialPropertyOverrides;
 			using V = decltype(Overrides.Values);
@@ -315,7 +315,7 @@ namespace Durin::MaterialEditor
 			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
 			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
-			Panel->AddChild(MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading}));
+			Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading})});
 			const auto& Entries = Editor.Parameters->GetEntries();
 			FMaterialParameterGroup Root;
 			for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
@@ -323,9 +323,9 @@ namespace Durin::MaterialEditor
 				auto Label = Entry.ParameterInfo.Name.ToString();
 				if (Entry.bOrphan)
 				{
-					Panel->AddChild(MNew<MButton>({.Caption = "Remove orphan " + Label, .OnClick = [Current, Entry, Error] {
+					Panel->AddSlot({.Content = MNew<MButton>({.Caption = "Remove orphan " + Label, .OnClick = [Current, Entry, Error] {
 						if (auto Self = Current()) Self->Parameters->RemoveOrphan(Error, Entry);
-					}}));
+					}})});
 					return;
 				}
 				if (!Entry.Definition) return;
@@ -334,21 +334,21 @@ namespace Durin::MaterialEditor
 					if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Error, Entry, Enabled);
 				}});
 				Toggle->SetEnabled(Entry.bCanOverride);
-				Panel->AddChild(Toggle);
+				Panel->AddSlot({.Content = Toggle});
 				if (Entry.Definition && !Entry.Definition->DeclarationPath.empty())
-					Panel->AddChild(MNew<MLabel>({.Text = "Declared in " + Entry.Definition->DeclarationPath}));
+					Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Declared in " + Entry.Definition->DeclarationPath})});
 				if (!Entry.bHasLocalOverride && Entry.Source)
-					Panel->AddChild(MNew<MLabel>({.Text = "Inherited from " + Entry.Source->GetName()}));
+					Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Inherited from " + Entry.Source->GetName()})});
 				auto Fields = MNew<MVerticalBox>({});
 				Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
 					auto Self = Current();
 					return Self && Self->Parameters->SubmitValueEdit(Error, Entry, Value);
 				}, Error, Editor.ParameterPreview);
 				Fields->SetEnabled(Entry.bHasLocalOverride);
-				Panel->AddChild(Fields);
+				Panel->AddSlot({.Content = Fields});
 			};
 			auto AddGroup = [&](auto& Visit, const FMaterialParameterGroup& Group) -> void {
-				if (!Group.Path.empty()) Panel->AddChild(MNew<MLabel>({.Text = Group.Path, .Role = &FMonaStyles::Heading}));
+				if (!Group.Path.empty()) Panel->AddSlot({.Content = MNew<MLabel>({.Text = Group.Path, .Role = &FMonaStyles::Heading})});
 				for (const auto Index : Group.EntryIndices) AddEntry(Entries[Index]);
 				for (const auto& Child : Group.Children) Visit(Visit, Child);
 			};
@@ -400,8 +400,8 @@ namespace Durin::MaterialEditor
 			SetEnabled(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return E && !E->IsReadOnly(); }));
 			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
 			Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
-			AddChild(Details);
-			AddChild(Parameters);
+			AddSlot({.Content = Details});
+			AddSlot({.Content = Parameters});
 		}
 	};
 
@@ -409,24 +409,24 @@ namespace Durin::MaterialEditor
 	{
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
 		auto Scroll = MNew<MScrollBox>({});
-		Scroll->AddChild(Diagnostics = MNew<MWrappedLabel>({.Text = ""}));
+		Scroll->AddSlot({.Content = Diagnostics = MNew<MWrappedLabel>({.Text = ""})});
 		auto Panel = std::make_shared<MInspector>();
 		Panel->Initialize(Weak);
 		Inspector = Panel;
-		Scroll->AddChild(Panel);
+		Scroll->AddSlot({.Content = Panel});
 		auto Bar = Controls::Toolbar(Weak);
-		Bar->AddChild(MNew<MButton>({.Caption = "Compile", .OnClick = [Weak] {
+		Bar->AddSlot({.Content = MNew<MButton>({.Caption = "Compile", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
 				RequestMaterialRecompile(*Self->Source);
-		}}));
-		Bar->AddChild(MNew<MButton>({.Caption = "Cancel compile", .OnClick = [Weak] {
+		}})});
+		Bar->AddSlot({.Content = MNew<MButton>({.Caption = "Cancel compile", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
 				Self->Source->CancelEditCompilation();
-		}}));
-		Bar->AddChild(MNew<MButton>({.Caption = "Preferences", .OnClick = [Weak] {
+		}})});
+		Bar->AddSlot({.Content = MNew<MButton>({.Caption = "Preferences", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				FEditorSettingsRegistry::Get().RequestOpen(Self->GetPreferencesPageId());
-		}}));
+		}})});
 		return {Bar, PreviewSlot = MNew<MSizeBox>({}), Status = MNew<MLabel>({.Text = ""}), Scroll};
 	}
 

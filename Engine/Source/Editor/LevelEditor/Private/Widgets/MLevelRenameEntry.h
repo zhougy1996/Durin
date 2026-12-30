@@ -9,7 +9,8 @@ namespace Durin::LevelEditor
 	class MLevelRenameEntry final : public MTextEntry
 	{
 	public:
-		MLevelRenameEntry() : MTextEntry({}, {}) {}
+		struct FArguments {};
+		auto Construct(FArguments) -> void { MTextEntry::Construct({}, {}); }
 		FLevelRenameTarget Target;
 		std::string Original;
 		std::function<bool(const std::string&)> Commit;

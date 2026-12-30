@@ -458,9 +458,9 @@ namespace Durin::MaterialEditor
 		auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialEditor>(shared_from_this()));
 		auto Bar = Controls::Toolbar(Weak);
 		auto Button = [&](std::string Label, auto Action) {
-			Bar->AddChild(MNew<MButton>({.Caption = Label, .OnClick = [Weak, Action] {
+			Bar->AddSlot({.Content = MNew<MButton>({.Caption = Label, .OnClick = [Weak, Action] {
 				if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->GetWorkingObject()) Action(*Self);
-			}}));
+			}})});
 		};
 		if (!IsReadOnly())
 		{
@@ -489,9 +489,9 @@ namespace Durin::MaterialEditor
 		InspectorSlot = MNew<MSizeBox>({});
 		Diagnostics = MNew<MWrappedLabel>({.Text = ""});
 		auto Scroll = MNew<MScrollBox>({});
-		Scroll->AddChild(Diagnostics);
-		Scroll->AddChild(DiagnosticLinks = MNew<MSizeBox>({}));
-		Scroll->AddChild(InspectorSlot);
+		Scroll->AddSlot({.Content = Diagnostics});
+		Scroll->AddSlot({.Content = DiagnosticLinks = MNew<MSizeBox>({})});
+		Scroll->AddSlot({.Content = InspectorSlot});
 		auto Side = MNew<MSplitter>({.Orientation = EMonaOrientation::Vertical, .Panes = {{PreviewSlot, .44f, 120}, {Scroll, .56f, 100}}});
 		return {Bar, GraphSlot, Status = MNew<MLabel>({.Text = ""}), Side};
 	}
@@ -559,14 +559,14 @@ namespace Durin::MaterialEditor
 			{
 				const auto& Issue = Issues[I];
 				if (!Issue.NodeId.IsValid() && !Issue.AttributeID.IsValid() && Issue.FunctionAssetPath.empty()) continue;
-				Links->AddChild(MNew<MButton>({.Caption = std::format("Go to diagnostic {}", I + 1),
+				Links->AddSlot({.Content = MNew<MButton>({.Caption = std::format("Go to diagnostic {}", I + 1),
 					.OnClick = [Weak = weak_from_this(), Target = std::weak_ptr(Canvas), Issue] {
 						auto Editor = Weak.lock();
 						auto C = Target.lock();
 						if (!Editor || !Editor->IsActiveEditor() || !C) return;
 						if (!Issue.FunctionAssetPath.empty()) NavigateToFunctionNode(*Editor, Issue.FunctionAssetPath, Issue.NodeId);
 						else C->SelectAndFrameDiagnostic(Issue);
-					}}));
+					}})});
 			}
 			DiagnosticLinks->SetContent(Links);
 		}
@@ -586,7 +586,7 @@ namespace Durin::MaterialEditor
 		if (!GraphCommands) GraphCommands = std::make_shared<FMaterialGraphCommands>();
 		auto Graph = GraphWidget->WithMenu(GraphCommands, GetHistoryCommands().Actions);
 		auto AddTool = [&, Actions = GraphWidget->GetCommandList()](const std::shared_ptr<const FUICommandInfo>& Command) {
-			Tools->AddChild(MNew<MButton>({.Caption = Command->GetLabel(), .OnClick = [Actions, Command] { Actions->TryExecuteAction(Command); }}));
+			Tools->AddSlot({.Content = MNew<MButton>({.Caption = Command->GetLabel(), .OnClick = [Actions, Command] { Actions->TryExecuteAction(Command); }})});
 		};
 		if (!IsReadOnly())
 		{
@@ -594,8 +594,8 @@ namespace Durin::MaterialEditor
 			AddTool(GraphCommands->Layout);
 		}
 		AddTool(GraphCommands->Frame);
-		Column->AddChild(Tools);
-		Column->AddChild(Graph, FMonaBoxSize::Fill());
+		Column->AddSlot({.Content = Tools});
+		Column->AddSlot({.Content = Graph, .Placement = FMonaBoxSize::Fill()});
 		GraphSlot->SetContent(Column);
 	}
 }

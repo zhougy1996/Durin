@@ -17,7 +17,7 @@ namespace Durin::PropertyEditor
 			float Size = 40;
 			const DClass* Required = nullptr;
 		};
-		explicit MReferencePreview(FArguments Args);
+		auto Construct(FArguments Args) -> void;
 		auto Bind(std::string_view Path) -> void;
 
 	private:
@@ -45,7 +45,7 @@ namespace Durin::PropertyEditor
 		auto Refresh() -> void;
 		auto Highlight(size_t Index) -> void;
 		auto Choose(size_t Index) -> void;
-		auto OnPreviewInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnPreviewKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 		auto OnWidgetUpdate() -> void override { Refresh(); }
 
 		std::weak_ptr<MObjectReference> Field;

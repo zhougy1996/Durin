@@ -14,11 +14,11 @@ namespace Durin::PropertyEditor
 		-> std::shared_ptr<MWidget>
 	{
 		auto Line = MNew<MHorizontalBox>({});
-		Line->AddChild(Value, FMonaBoxSize::Fill());
+		Line->AddSlot({.Content = Value, .Placement = FMonaBoxSize::Fill()});
 		auto Slot = MNew<MSizeBox>({});
 		if (Reset) Slot->SetContent(Reset);
 		constexpr float Width = ResetWidth;
-		Line->AddChild(Slot, {.Limits = {Width, Width}}, {.Vertical = EMonaAlign::Center});
+		Line->AddSlot({.Content = Slot, .Placement = {.Limits = {Width, Width}}, .Layout = {.Vertical = EMonaAlign::Center}});
 		return Line;
 	}
 
@@ -26,10 +26,10 @@ namespace Durin::PropertyEditor
 	{
 		NameInset = DetailNameInset(Depth);
 		Label = std::move(InLabel);
-		Grid->AddChild(Label);
+		Grid->AddSlot({.Content = Label});
 		Handle = std::make_shared<MDetailColumnHandle>(Size);
-		Grid->AddChild(Handle, {1, 0});
-		Grid->AddChild(Value);
+		Grid->AddSlot({.Content = Handle, .Placement = {1, 0}});
+		Grid->AddSlot({.Content = Value});
 		Values.push_back(Value);
 		ReplaceContent(Grid);
 	}
@@ -39,15 +39,15 @@ namespace Durin::PropertyEditor
 		Title = Header;
 		Fields = Body;
 		Line = MNew<MGridPanel>({});
-		Line->AddChild(Title, {}, {.Vertical = EMonaAlign::Center});
-		Line->AddChild(Fields, {1, 0});
+		Line->AddSlot({.Content = Title, .Layout = {.Vertical = EMonaAlign::Center}});
+		Line->AddSlot({.Content = Fields, .Placement = {1, 0}});
 		ReplaceContent(Line);
 	}
 
 	auto MDetailColumns::AddComponent(const std::shared_ptr<MWidget>& Control, const std::shared_ptr<MButton>& Reset) -> void
 	{
-		if (Values.empty()) Fields->AddChild(WithResetSlot(Grid, Reset));
-		Grid->AddChild(Control);
+		if (Values.empty()) Fields->AddSlot({.Content = WithResetSlot(Grid, Reset)});
+		Grid->AddSlot({.Content = Control});
 		Values.push_back(Control);
 	}
 
@@ -74,9 +74,9 @@ namespace Durin::PropertyEditor
 			if (InlineTitle != Inline)
 			{
 				InlineTitle = Inline;
-				Line->SetSlot(Title, {0, 0, Inline ? 1 : 2}, {.Vertical = EMonaAlign::Center});
-				Line->SetSlot(Fields, Inline ? FMonaGridCell{1, 0} : FMonaGridCell{0, 1, 2},
-					{.Padding = Inline ? FMonaMargin{} : DetailHorizontalPadding});
+				Line->SetSlot({.Content = Title, .Placement = {0, 0, Inline ? 1 : 2}, .Layout = {.Vertical = EMonaAlign::Center}});
+				Line->SetSlot({.Content = Fields, .Placement = Inline ? FMonaGridCell{1, 0} : FMonaGridCell{0, 1, 2},
+					.Layout = {.Padding = Inline ? FMonaMargin{} : DetailHorizontalPadding}});
 				Reflow = true;
 			}
 			Stack = !Inline && Width < Required + 2 * DetailContentInset;
@@ -92,8 +92,8 @@ namespace Durin::PropertyEditor
 		if (Label)
 		{
 			Handle->SetCollapsed(Stack);
-			Grid->SetSlot(Label, {}, {.Padding = Stack ? DetailHorizontalPadding : FMonaMargin{.Left = NameInset, .Right = 1},
-				.Vertical = EMonaAlign::Center});
+			Grid->SetSlot({.Content = Label, .Layout = {.Padding = Stack ? DetailHorizontalPadding : FMonaMargin{.Left = NameInset, .Right = 1},
+				.Vertical = EMonaAlign::Center}});
 			if (Stack) Grid->SetColumnFill(0, 1);
 		}
 		for (int32 I = 0; I < int32(Values.size()); ++I)
@@ -109,8 +109,8 @@ namespace Durin::PropertyEditor
 					if (Stack || I + 1 == int32(Values.size())) Padding.Right = 0;
 				}
 			}
-			Grid->SetSlot(Values[I], Stack ? FMonaGridCell{0, I + (Label ? 1 : 0)} : FMonaGridCell{Label ? 2 : I, 0},
-				{.Padding = Padding, .Vertical = EMonaAlign::Center});
+			Grid->SetSlot({.Content = Values[I], .Placement = Stack ? FMonaGridCell{0, I + (Label ? 1 : 0)} : FMonaGridCell{Label ? 2 : I, 0},
+				.Layout = {.Padding = Padding, .Vertical = EMonaAlign::Center}});
 		}
 		return true;
 	}

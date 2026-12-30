@@ -10,8 +10,11 @@ namespace Durin
 	{
 	public:
 		struct FArguments { std::function<void()> OnSelect; };
-		explicit MTabButton(FArguments Args)
-			: Select(std::move(Args.OnSelect)) { OnStyleChanged(); }
+		auto Construct(FArguments Args) -> void
+		{
+			Select = std::move(Args.OnSelect);
+			OnStyleChanged();
+		}
 		std::weak_ptr<MWidget> Stack;
 		auto IsForeground() const -> bool { return bForeground; }
 		auto SetForeground(bool Value) -> void
@@ -74,7 +77,11 @@ namespace Durin
 	public:
 		std::weak_ptr<MTabButton> Tab;
 		struct FArguments { std::function<void()> OnClose; };
-		explicit MTabCloseButton(FArguments Args) : Close(std::move(Args.OnClose)) { OnStyleChanged(); }
+		auto Construct(FArguments Args) -> void
+		{
+			Close = std::move(Args.OnClose);
+			OnStyleChanged();
+		}
 	private:
 		FMonaBrush Icon;
 		std::function<void()> Close;

@@ -5,7 +5,7 @@
 namespace Durin
 {
 	// One generated child per item. Only scrolling and clipping use line indices.
-	class MTileView : public MListView
+	class MTileView : public MListView<FMonaListItemId>
 	{
 	public:
 		struct FArguments

@@ -43,31 +43,54 @@ namespace Durin::MonaSample
 				Out.push_back({Bounds, Clip, 0xd0c69524});
 			}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
-				if (Event.Type == EMonaInput::Down)
-				{
-					Original = Value;
-					if (auto Window = Mona::FSlateApplication::FindWidgetWindow(shared_from_this()))
-						Width = Window->GetWindowSize().x;
-					return {.bHandled = true, .bFocus = true, .bCapture = true};
-				}
-				if (!Original) return {};
-				if (Event.Type == EMonaInput::Move)
-				{
-					Value = std::clamp(Event.Position.x / std::max(1.f, Width), 0.f, 1.f);
-					Invalidate(EMonaInvalidateWidgetReason::Paint);
-					return {.bHandled = true};
-				}
-				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
-					|| Event.IsCancel())
-				{
-					Value = *Original;
-					Invalidate(EMonaInvalidateWidgetReason::Paint);
-				}
-				else if (Event.Type != EMonaInput::Up) return {};
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				Original = Value;
+				if (auto Window = Mona::FSlateApplication::FindWidgetWindow(shared_from_this()))
+					Width = Window->GetWindowSize().x;
+				return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+			}
+
+			auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!Original) return FMonaReply::Unhandled();
+				Value = std::clamp(Event.Position.x / std::max(1.f, Width), 0.f, 1.f);
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+				return FMonaReply::Handled();
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!HasCapture()) return FMonaReply::Unhandled();
 				Original.reset();
-				return {.bHandled = true, .bRelease = true};
+				return FMonaReply::Handled().ReleaseMouseCapture();
+			}
+
+			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+			{
+				if (!Original || !Event.IsCancel()) return FMonaReply::Unhandled();
+				CancelDrag();
+				return FMonaReply::Handled().ReleaseMouseCapture();
+			}
+
+			auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+			{
+				CancelDrag();
+			}
+
+			auto OnFocusLost(const FMonaFocusEvent& Event) -> void override
+			{
+				CancelDrag();
+			}
+
+			auto CancelDrag() -> void
+			{
+				if (!Original) return;
+				Value = *Original;
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+				Original.reset();
 			}
 		};
 
@@ -135,20 +158,20 @@ namespace Durin::MonaSample
 				Window->SetTitle("Mona Native Surface");
 				Window->ReshapeWindow({90, 90}, {480, 408});
 				auto Stack = MNew<MVerticalBox>({});
-				Stack->AddChild(std::make_shared<MValueBar>());
+				Stack->AddSlot({.Content = std::make_shared<MValueBar>()});
 				if (Mode == ESample::Scene)
 				{
 					auto View = MNew<MViewport>({});
 					View->SetDesiredSize({480, 240});
 					Sample->Scene = FSceneViewport::CreateOffscreen(&Sample->Client, View);
 					GEngine->RegisterAuxiliarySceneViewport(Sample->Scene);
-					Stack->AddChild(View);
+					Stack->AddSlot({.Content = View});
 				}
 				Sample->Image = std::make_shared<FCornerImage>();
 				auto Image = MNew<MViewport>({});
 				Image->SetDesiredSize({480, 144});
 				Image->SetDisplaySource(Sample->Image);
-				Stack->AddChild(Image);
+				Stack->AddSlot({.Content = Image});
 				Window->SetContent(Stack);
 			}
 			if (!Mona::FSlateApplication::Get().AddNativeWindow(Window))

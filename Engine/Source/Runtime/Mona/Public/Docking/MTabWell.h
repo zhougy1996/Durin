@@ -22,11 +22,11 @@ namespace Durin
 			FMonaBoxSize Size = {}) -> void
 		{
 			Button = std::move(Select);
-			AddChild(Button, Size);
+			AddSlot({.Content = Button, .Placement = Size});
 			if (Close)
 			{
 				Close->Tab = Button;
-				AddChild(Close, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+				AddSlot({.Content = Close, .Layout = {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 			}
 		}
 
@@ -92,7 +92,7 @@ namespace Durin
 				this->RemoveChild(Tab);
 			}
 			for (const auto& Tab : Next)
-				if (!Tab->GetParent()) this->AddChild(Tab);
+				if (!Tab->GetParent()) this->AddSlot({.Content = Tab});
 			Tabs = std::move(Next);
 			std::vector<std::shared_ptr<MWidget>> Order(Tabs.begin(), Tabs.end());
 			if (Trailing) Order.push_back(Trailing);

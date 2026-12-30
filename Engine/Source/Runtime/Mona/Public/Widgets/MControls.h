@@ -18,7 +18,7 @@ namespace Durin
 
 	public:
 		struct FArguments { TAttribute<std::string> Text; };
-		explicit MTextBlock(FArguments Args) { MTextBlock::SetText(std::move(Args.Text)); }
+		auto Construct(FArguments Args) -> void { MTextBlock::SetText(std::move(Args.Text)); }
 		MONA_API virtual auto SetText(TAttribute<std::string> Value) -> void;
 		auto GetText() const -> const std::string& { return Text.Get(); }
 
@@ -35,7 +35,7 @@ namespace Durin
 		auto GetTextLayout() const -> const Mona::FShapedGlyphSequencePtr& { return Layout; }
 
 	private:
-		TMonaAttribute<std::string> Text;
+		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::MeasureLeaf> Text;
 		FMonaLabelStyle Style;
 		mutable Mona::FShapedGlyphSequencePtr Layout;
 	};
@@ -49,8 +49,9 @@ namespace Durin
 			FMonaLabelStyle FMonaStyles::* Role = &FMonaStyles::Label;
 			std::optional<FMonaLabelStyle> Style;
 		};
-		explicit MLabel(FArguments Args) : TMonaStyled(MTextBlock::FArguments{std::move(Args.Text)})
+		auto Construct(FArguments Args) -> void
 		{
+			MTextBlock::Construct({std::move(Args.Text)});
 			InitializeStyle(std::move(Args.Style), Args.Role);
 		}
 
@@ -61,9 +62,6 @@ namespace Durin
 	// Wrap long unbroken diagnostics at shaped cluster boundaries, retaining the original text for copy.
 	class MWrappedLabel final : public MLabel
 	{
-	public:
-		using MLabel::MLabel;
-
 	private:
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
@@ -85,11 +83,11 @@ namespace Durin
 			EMonaAlign Align = EMonaAlign::Start;
 			FMonaOptionalSize Padding;
 		};
-		explicit MEllipsisLabel(FArguments Args)
-			: MLabel(MLabel::FArguments{std::move(Args.Text), Args.Role, std::move(Args.Style)}),
-			  Alignment(Args.Align), PaddingOverride(Args.Padding)
+		auto Construct(FArguments Args) -> void
 		{
-			if (PaddingOverride.IsSet()) ApplyStyle(GetStyle());
+			Alignment = Args.Align;
+			PaddingOverride = Args.Padding;
+			MLabel::Construct({std::move(Args.Text), Args.Role, std::move(Args.Style)});
 		}
 		// An optional ASCII separator gives the final segment priority over the prefix.
 		MONA_API auto SetMiddleEllipsis(bool Enabled, char Separator = 0) -> void;
@@ -125,7 +123,7 @@ namespace Durin
 	{
 	public:
 		struct FArguments { std::optional<FMonaBrush> Style; };
-		explicit MSeparator(FArguments Args) { InitializeStyle(std::move(Args.Style)); }
+		auto Construct(FArguments Args) -> void { InitializeStyle(std::move(Args.Style)); }
 
 	private:
 		FMonaBrush Brush;
@@ -211,7 +209,14 @@ namespace Durin
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		MONA_API auto OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		auto OnNavigation(EMonaNavigation, EMonaInputSource) const -> FMonaNavigationReply override
 		{
 			return {EMonaNavigationRule::WrapSequential};
@@ -228,7 +233,17 @@ namespace Durin
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto IsPressed() const -> bool override { return bPressed; }
 		virtual auto Activate(EMonaInputSource Source) -> void = 0;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		MONA_API auto OnFocusLost(const FMonaFocusEvent& Event) -> void override;
+		auto CancelPress() -> void;
 
 	private:
 		bool bPressed = false;
@@ -382,7 +397,10 @@ namespace Durin
 		auto HasMenuContent() const -> bool { return OnGetMenuContent || OnGetEntries || !Options.empty(); }
 		auto SupportsKeyboardFocus() const -> bool override { return HasMenuContent(); }
 		MONA_API auto Activate(EMonaInputSource Source) -> void override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 		auto OpenMenu(bool FocusMenu = true, int32 User = -1) -> void;
 		MONA_API auto OnPopupOpened() -> void override;
 		auto GetMenu() const -> std::shared_ptr<SMenuPanel>;
@@ -487,8 +505,11 @@ namespace Durin
 		MONA_API auto HasValidationError() const -> bool;
 
 	protected:
-		MTextEntry(TAttribute<std::string> Text, std::optional<FMonaEditableStyle> Style)
-			: TMonaStyled(MTextBlock::FArguments{std::move(Text)}) { InitializeStyle(std::move(Style)); }
+		auto Construct(TAttribute<std::string> Text, std::optional<FMonaEditableStyle> Style) -> void
+		{
+			MTextBlock::Construct({std::move(Text)});
+			InitializeStyle(std::move(Style));
+		}
 		MONA_API auto ApplyStyle(const FMonaEditableStyle& Style) -> void override;
 		FMonaEditableStyle EditStyle;
 		FTextChanged OnTextChanged;
@@ -499,7 +520,21 @@ namespace Durin
 		virtual auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool = 0;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnFocusReceived(const FMonaGeometry& Geometry, const FMonaFocusEvent& Event) -> FMonaReply override;
+		MONA_API auto OnFocusLost(const FMonaFocusEvent& Event) -> void override;
+		MONA_API auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		MONA_API auto OnKeyChar(const FMonaGeometry& Geometry, const FMonaTextEvent& Event) -> FMonaReply override;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto PlaceCaret(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> void;
+		auto CommitDraft(EMonaTextCommit Reason) -> void;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
@@ -523,7 +558,7 @@ namespace Durin
 			FCommit OnCommit;
 			std::optional<FMonaEditableStyle> Style;
 		};
-		MONA_API explicit MEditableText(FArguments Args);
+		MONA_API auto Construct(FArguments Args) -> void;
 		MONA_API auto SetText(TAttribute<std::string> Value) -> void override;
 		MONA_API auto SetReadOnly(TAttribute<bool> ReadOnly) -> void;
 		// External resets must discard a draft even when the committed text is unchanged.
@@ -534,7 +569,10 @@ namespace Durin
 
 	protected:
 		auto SupportsKeyboardFocus() const -> bool override { return !ReadOnly.Get(); }
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnFocusReceived(const FMonaGeometry& Geometry, const FMonaFocusEvent& Event) -> FMonaReply override;
+		MONA_API auto OnKeyChar(const FMonaGeometry& Geometry, const FMonaTextEvent& Event) -> FMonaReply override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool override;
 
@@ -578,8 +616,6 @@ namespace Durin
 		MONA_API auto Construct(FArguments Args) -> void;
 		MONA_API static auto Integer(TAttribute<int32> Initial, int32 Min, int32 Max, FEdit OnEdit,
 			std::optional<FMonaNumericStyle> Style = {}) -> FArguments;
-		// Only detached, idle controls may switch editing targets.
-		MONA_API auto RebindNumber(TAttribute<FNumericValue> Initial, FMonaNumber Format, FNumericEdit OnEdit) -> bool;
 		auto GetNumber() const -> double { return Value.AsDouble(); }
 		auto GetNumericValue() const -> FNumericValue { return Value; }
 		MONA_API auto SetNumber(TAttribute<FNumericValue> NewValue) -> void;
@@ -593,7 +629,18 @@ namespace Durin
 
 	protected:
 		auto SupportsKeyboardFocus() const -> bool override { return !IsEditingText(); }
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnFocusLost(const FMonaFocusEvent& Event) -> void override;
+		MONA_API auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		auto UpdateSpin(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> double;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
@@ -629,23 +676,24 @@ namespace Durin
 
 	public:
 		struct FArguments { float RevealPadding = 0; };
-		explicit MScrollBox(FArguments Args)
-			: RevealPadding(std::isfinite(Args.RevealPadding) ? std::max(0.f, Args.RevealPadding) : 0.f) {}
+		auto Construct(FArguments Args) -> void
+		{
+			RevealPadding = std::isfinite(Args.RevealPadding) ? std::max(0.f, Args.RevealPadding) : 0.f;
+		}
 		MONA_API auto RevealRow(size_t Index) -> void;
 		MONA_API auto ScrollBy(float Delta) -> void;
 		auto GetOffset() const -> float { return Offset; }
 
 	protected:
-		MScrollBox() : MScrollBox(FArguments{}) {}
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		auto IsVerticalScrollOwner() const -> bool override { return true; }
 		MONA_API auto RevealRect(FMonaRect Target) -> float override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 
 	private:
 		mutable float Offset = 0;
-		float RevealPadding;
+		float RevealPadding = 0;
 		mutable std::vector<float> RowEnds;
 		mutable std::optional<size_t> RequestedRow;
 	};

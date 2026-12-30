@@ -62,7 +62,7 @@ Collapsing a branch hides its highlights and preserves the inspected objects.
 For commands issued from this tree, Details associates the selection before
 and after a component edit with its transaction ID. Successful undo restores
 the previous selection and scroll anchor. Redo selects the resulting objects.
-Both restore the primary component and Shift anchor when still valid. Replay
+Both restore the primary component when still valid. Replay
 only updates a panel inspecting the same single Actor. A locked panel keeps
 its selection local. Closing Details clears these snapshots. They use object
 keys and never match a new component by name or row number.
@@ -86,8 +86,7 @@ Duplicate, Detach and Delete. Right-clicking outside the group targets that
 row alone. Deletion requires an instance. Duplication
 also excludes the root. Camera, light and mesh rows have class icons.
 
-The component tree uses the same [row, menu and selection controls](../../../Runtime/Application/MonaWidgets.md#owner-controlled-selection) as the Outliner. It defers clicks until release because changing inspection can rebuild the tree before a drag begins. Ctrl-click toggles a component. Shift-click selects a range in visible tree
-order. Ctrl+Shift adds that range and Ctrl+A selects visible editable rows.
+The component tree uses the same [row, menu and selection controls](../../../Runtime/Application/MonaWidgets.md#owner-controlled-selection) as the Outliner. The view keeps its range anchor when the inspector rebuilds for another component in the same hierarchy. It reports selection on release or before dragging. Ctrl-click toggles a component. Shift-click adds a visible range. Shift navigation replaces the range. Ctrl+A selects visible editable rows.
 The inspector shows common properties, retaining one primary component for
 the level selection or panel lock. Selecting **(Self)** clears the group.
 Generated components remain individually inspectable. Rename and Make Root

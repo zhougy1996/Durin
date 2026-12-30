@@ -2,19 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Widgets/MWidget.h"
+#include "Widgets/MonaWidgetPath.h"
 #include "Framework/Application/IMenu.h"
 
 namespace Durin
 {
-	// Pinned for one route. Weak paths store only widget identity.
-	struct FMonaArrangedWidget
-	{
-		std::shared_ptr<MWidget> Widget;
-		FMonaGeometry Geometry;
-	};
-
-	using FWidgetPath = std::vector<FMonaArrangedWidget>;
-
 	// Bounds are owner-local. Draw elements are relative to the popup client origin.
 	struct FMonaPopupLayer
 	{
@@ -53,6 +45,9 @@ namespace Durin
 		MONACORE_API auto DismissMenuByWidget(const std::shared_ptr<MWidget>& Widget) -> void;
 		auto GetOwner() const -> FMonaWidgetRoot* { return Owner; }
 		MONACORE_API auto Dismiss(uint64 MenuId = 0) -> bool;
+		MONACORE_API auto OnWindowCreated(uint64 MenuId, const std::shared_ptr<MWindow>& Window,
+			const std::shared_ptr<MWindow>& Parent) -> bool;
+		MONACORE_API auto OnWindowCreationFailed(uint64 MenuId) -> void;
 	private:
 		struct FMenu final : IMenu, std::enable_shared_from_this<FMenu>
 		{
@@ -62,15 +57,17 @@ namespace Durin
 			bool bHosted = false;
 			bool bAttached = false;
 			bool bCollapsedByParent = true;
-			std::optional<EPopupMethod> RequestedMethod;
-			EPopupMethod Method = EPopupMethod::UseCurrentWindow;
 			FPopupTransitionEffect Effect = FPopupTransitionEffect::TopMenu;
 			struct FSummon { FVector2d Location, Size; };
 			std::optional<FSummon> Summon;
 			FOnMenuDismissed OnDismissed;
 			FMonaFocusReturn Restore;
 			FMonaInputId User;
-			auto GetPopupMethod() const -> EPopupMethod override { return Method; }
+			auto GetPopupMethod() const -> EPopupMethod override
+			{
+				return Stack && bAttached && !bHosted && Stack->NativeArea
+					? EPopupMethod::CreateNewWindow : EPopupMethod::UseCurrentWindow;
+			}
 			auto GetParentWindow() const -> std::shared_ptr<MWindow> override { return ParentWindow.lock(); }
 			auto GetOwnedWindow() const -> std::shared_ptr<MWindow> override
 			{
@@ -94,6 +91,11 @@ namespace Durin
 		std::vector<std::shared_ptr<FMenu>> Stack;
 		FMonaWidgetRoot* Owner = nullptr;
 		uint64 LastMenuId = 0;
+		// A root push selects the policy. Monitor changes only update its available geometry.
+		EPopupMethod ActiveMethod = EPopupMethod::UseCurrentWindow;
+		std::optional<FMonaRect> NativeArea;
+		auto ResolvePresentation() -> void;
+		auto GetPopupBounds(const FMenu& Menu, FMonaRect Anchor, FVector2f Desired) const -> FMonaRect;
 		auto DismissOutside(FMonaWidgetRoot& Root, std::span<const FMonaArrangedWidget> Path, FVector2f Position) -> bool;
 		auto OwnerRemoved(FMonaWidgetRoot& Root, const MWidget* Subtree) -> void;
 		std::weak_ptr<MWidget> PendingRow;
@@ -110,9 +112,9 @@ namespace Durin
 		auto IsPeer(const std::shared_ptr<MWidget>& Candidate) const -> bool;
 		auto InsertionIndex(const std::shared_ptr<MWidget>& Anchor) const -> std::optional<size_t>;
 		auto Open(const FWidgetPath& Path, const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<FMenu>& Menu,
-			const std::shared_ptr<MWidget>& InitialFocus, int32 FocusUserIndex) -> std::shared_ptr<IMenu>;
+			const std::shared_ptr<MWidget>& InitialFocus, int32 FocusUserIndex, EPopupMethod Method = EPopupMethod::CreateNewWindow) -> std::shared_ptr<IMenu>;
 		auto Attach(FMonaWidgetRoot& Root, const std::shared_ptr<FMenu>& Menu, const std::shared_ptr<MWidget>& Anchor,
-			const std::shared_ptr<MWidget>& InitialFocus, const std::shared_ptr<IMenu>& Parent) -> bool;
+			const std::shared_ptr<MWidget>& InitialFocus, const std::shared_ptr<IMenu>& Parent, EPopupMethod Method) -> bool;
 		auto ParentOf(const std::shared_ptr<MWidget>& Widget) const -> std::shared_ptr<IMenu>;
 		auto DismissFrom(FMonaWidgetRoot& Root, size_t Depth) -> void;
 		auto DismissAll(FMonaWidgetRoot& Root) -> void { DismissFrom(Root, 0); }

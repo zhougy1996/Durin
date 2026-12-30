@@ -27,7 +27,7 @@ namespace Durin
 						return CanExecuteEditorFunction(Policy, Request) == EEditorFunctionError::None;
 					});
 				}));
-				Box->AddChild(Control);
+				Box->AddSlot({.Content = Control});
 			}
 			return Box;
 		};

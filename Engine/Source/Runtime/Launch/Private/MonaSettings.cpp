@@ -21,8 +21,8 @@ namespace Durin::MonaSample
 	{
 		auto Form = MNew<MScrollBox>({});
 
-		Form->AddChild(MNew<MLabel>({.Text = "文字设置   Typography", .Role = &FMonaStyles::Heading}));
-		Form->AddChild(MNew<MLabel>({.Text = "拖动或按 ← → 调整    Tab 切换控件", .Role = &FMonaStyles::Caption}));
+		Form->AddSlot({.Content = MNew<MLabel>({.Text = "文字设置   Typography", .Role = &FMonaStyles::Heading})});
+		Form->AddSlot({.Content = MNew<MLabel>({.Text = "拖动或按 ← → 调整    Tab 切换控件", .Role = &FMonaStyles::Caption})});
 		auto Preview = MNew<MLabel>({.Text = "山间日出   Sunrise 06:30", .Role = &FMonaStyles::Heading});
 		struct FSettings
 		{
@@ -63,10 +63,10 @@ namespace Durin::MonaSample
 				Refresh();
 			}});
 		Reset->SetStyleRole(&FMonaStyles::Primary);
-		Form->AddChild(Fields);
-		Form->AddChild(MNew<MBox>({.Size = FVector2f{1, 16}, .Color = 0}));
-		Form->AddChild(Reset);
-		Form->AddChild(MNew<MLabel>({.Text = "Esc 取消拖动   •   Enter 确认按钮", .Role = &FMonaStyles::Caption}));
+		Form->AddSlot({.Content = Fields});
+		Form->AddSlot({.Content = MNew<MBox>({.Size = FVector2f{1, 16}, .Color = 0})});
+		Form->AddSlot({.Content = Reset});
+		Form->AddSlot({.Content = MNew<MLabel>({.Text = "Esc 取消拖动   •   Enter 确认按钮", .Role = &FMonaStyles::Caption})});
 		return MNew<MSplitter>({.Orientation = EMonaOrientation::Vertical, .Panes = {{Form, 3.f, 120}, {Preview, 1.f, 48}}});
 	}
 }

@@ -45,11 +45,17 @@ namespace Durin::LevelEditor
 
 		private:
 			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
-				if (!Item || Event.Type != EMonaInput::Down) return {};
+				return OnMouseButtonDown(Geometry, Event);
+			}
+
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!Item) return FMonaReply::Unhandled();
 				Toggle(*Item);
-				return {true};
+				return FMonaReply::Handled();
 			}
 		};
 
@@ -170,7 +176,7 @@ namespace Durin::LevelEditor
 		bool RulesEditable = false;
 		std::optional<FLevelRenameTarget> PendingRename;
 		std::weak_ptr<MOutlinerRow> EditingRow;
-		std::shared_ptr<MLevelRenameEntry> Entry = std::make_shared<MLevelRenameEntry>();
+		std::shared_ptr<MLevelRenameEntry> Entry = MNew<MLevelRenameEntry>({});
 		std::string RenameError;
 		std::shared_ptr<MLabel> Empty = MNew<MEllipsisLabel>({.Text = ""});
 		std::string LevelName;
@@ -348,23 +354,19 @@ namespace Durin::LevelEditor
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
-			Tree = MNew<MTreeView>({.ItemHeight = MTreeRow::RegularHeight, .OnGenerateRow = [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
+			Tree = MNew<MTreeView>({.ItemHeight = MTreeRow::RegularHeight, .OnGenerateRow = [Weak, &Owner](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&)
 				-> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();
 				if (!Self) return {};
-				auto Row = std::static_pointer_cast<MOutlinerRow>(Recycled);
-				if (!Row)
-				{
-					Row = MNew<MOutlinerRow>({.OnToggle = [Weak, &Owner](FMonaListItemId Item) {
-						auto View = Weak.lock();
-						auto Set = Owner.Commands.lock();
-						if (!View || !Set || !View->Selection->Current(*View->Tree, Owner.Context)) return;
-						if (auto* Actor = View->Hierarchy.Resolve(Item.Value))
-							Set->ToggleActorVisibility(Owner.Context, *Actor);
-					}, .OnContextMenuOpening = [Weak, &Owner](MTreeRow&, FMonaListItemId Item, FVector2f Point) {
-						if (auto View = Weak.lock()) View->OpenMenu(Owner, Item, Point);
-					}});
-				}
+				auto Row = MNew<MOutlinerRow>({.OnToggle = [Weak, &Owner](FMonaListItemId Item) {
+					auto View = Weak.lock();
+					auto Set = Owner.Commands.lock();
+					if (!View || !Set || !View->Selection->Current(*View->Tree, Owner.Context)) return;
+					if (auto* Actor = View->Hierarchy.Resolve(Item.Value))
+						Set->ToggleActorVisibility(Owner.Context, *Actor);
+				}, .OnContextMenuOpening = [Weak, &Owner](MTreeRow&, FMonaListItemId Item, FVector2f Point) {
+					if (auto View = Weak.lock()) View->OpenMenu(Owner, Item, Point);
+				}});
 				Row->Bind(Self->Hierarchy, Id, Self->LevelName);
 				return Row;
 			}});
@@ -467,10 +469,9 @@ namespace Durin::LevelEditor
 			auto Options = MNew<SMenuAnchor>({.Caption = "Options", .Entries = Items});
 			auto More = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 			for (auto& Button : {Options, More}) Button->SetToolTipText("Outliner options");
-			Root->AddChild(MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 112}, {More, MSearchBox::MinWidth}}}),
-				{}, {.Padding = PanelToolbarPadding});
-			Root->AddChild(Empty, {}, {.Padding = {8, 0, 8, 0}});
-			Root->AddChild(MNew<MTableView>({.Body = Tree}), FMonaBoxSize::Fill());
+			Root->AddSlot({.Content = MNew<MResponsiveRow>({.Field = Search, .Choices = {{Options, 112}, {More, MSearchBox::MinWidth}}}), .Layout = {.Padding = PanelToolbarPadding}});
+			Root->AddSlot({.Content = Empty, .Layout = {.Padding = {8, 0, 8, 0}}});
+			Root->AddSlot({.Content = MNew<MTableView>({.Body = Tree}), .Placement = FMonaBoxSize::Fill()});
 			for (const auto& Command : {Commands.ToggleVisibility, Commands.ShowAll})
 			{
 				auto CanExecute = [Weak, &Owner, Command] {
@@ -496,18 +497,17 @@ namespace Durin::LevelEditor
 			ToggleIcon->SetStyleRole(&FMonaStyles::Tool);
 			auto Footer = [](auto Text, auto Action) {
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-				Row->AddChild(Action, {}, {.Padding = {4, 0, 0, 0}});
+				Row->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
+				Row->AddSlot({.Content = Action, .Layout = {.Padding = {4, 0, 0, 0}}});
 				return Row;
 			};
 			auto Minimal = MNew<MSizeBox>({.Width = {.Override = 0}, .Content = Count});
-			Root->AddChild(MNew<MResponsiveRow>({.Choices = {
+			Root->AddSlot({.Content = MNew<MResponsiveRow>({.Choices = {
 				{Footer(Status, ToggleVisibility), 0, ToggleVisibility},
-				{Footer(Summary, ToggleIcon), 0, ToggleIcon}, {Minimal, 0, More}}}),
-				{}, {.Padding = {6, 2, 6, 2}});
+				{Footer(Summary, ToggleIcon), 0, ToggleIcon}, {Minimal, 0, More}}}), .Layout = {.Padding = {6, 2, 6, 2}}});
 			auto Overlay = std::make_shared<MSurface>(Weak, Owner);
-			Overlay->AddChild(Root);
-			Overlay->AddChild(Menu, 1);
+			Overlay->AddSlot({.Content = Root});
+			Overlay->AddSlot({.Content = Menu, .Placement = 1});
 			return Overlay;
 		}
 
@@ -521,14 +521,11 @@ namespace Durin::LevelEditor
 			}
 			auto* Level = Context.GetLevel();
 			const auto Change = Hierarchy.Refresh(Level);
-			Hierarchy.RequestTreeRefresh(*Tree);
 			const auto Source = Hierarchy.GetTreeSource();
 			auto Name = LevelDisplayName(Level);
 			const bool SourceChanged = Previous.lock() != Source;
 			const bool Rebind = SourceChanged || Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
 			LevelName = std::move(Name);
-			Selection->PreserveScroll(*Tree);
-			Selection->SynchronizeIfNeeded(*Tree);
 			if (Rebind)
 			{
 				for (const auto& Widget : Tree->GetRealizedRows())
@@ -537,6 +534,8 @@ namespace Durin::LevelEditor
 					if (auto Id = Row.GetItemId()) Row.Bind(Hierarchy, *Id, LevelName);
 				}
 			}
+			Hierarchy.RequestTreeRefresh(*Tree);
+			Selection->Update(*Tree);
 			if (SourceChanged)
 			{
 				Previous = Source;

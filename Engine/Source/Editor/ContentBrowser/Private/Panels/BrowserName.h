@@ -7,18 +7,24 @@ namespace Durin::ContentBrowser::Private
 	class MBrowserName final : public MTextEntry
 	{
 	public:
-		explicit MBrowserName(std::string Initial) : MTextEntry(std::move(Initial), {}) {}
+		struct FArguments { std::string Text; };
+		auto Construct(FArguments Args) -> void { MTextEntry::Construct(std::move(Args.Text), {}); }
 		std::function<void()> Submit;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			if (Event.IsCancel()) return {};
-			if (Event.Type == EMonaInput::FocusReceived) BeginText(GetText(), true);
+			if (Event.IsCancel()) return FMonaReply::Unhandled();
 			if (Event.IsSubmit())
 			{
 				Submit();
-				return {true};
+				return FMonaReply::Handled();
 			}
-			return MTextEntry::OnInput(Event);
+			return MTextEntry::OnKeyDown(Geometry, Event);
+		}
+
+		auto OnFocusReceived(const FMonaGeometry& Geometry, const FMonaFocusEvent& Event) -> FMonaReply override
+		{
+			BeginText(GetText(), true);
+			return MTextEntry::OnFocusReceived(Geometry, Event);
 		}
 		auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override
 		{

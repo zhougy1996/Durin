@@ -11,7 +11,10 @@ namespace Durin
 		{
 		public:
 			struct FArguments { std::shared_ptr<MTableViewBase> Body; };
-			explicit MTableScrollBar(FArguments Args) : Body(Args.Body) {}
+			auto Construct(FArguments Args) -> void
+			{
+				Body = Args.Body;
+			}
 
 		private:
 			struct FThumb
@@ -60,33 +63,52 @@ namespace Durin
 					&& Thumb(PressTrack, View->GetScrollMetrics()).Travel == PressTravel;
 			}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
+				return OnMouseButtonDown(Geometry, Event);
+			}
+
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 				auto View = Body.lock();
-				if (!View || !View->IsEffectivelyEnabled()) return {};
+				if (!View || !View->IsEffectivelyEnabled()) return FMonaReply::Unhandled();
 				const auto Metrics = View->GetScrollMetrics();
-				if (Metrics.MaxOffset() <= 0) return {};
-				if (Event.Type == EMonaInput::Down)
+				if (Metrics.MaxOffset() <= 0) return FMonaReply::Unhandled();
+				const auto Track = Geometry.Bounds;
+				const auto Handle = Thumb(Track, Metrics);
+				const auto Point = Geometry.Inverse.Point(Event.Position);
+				if (!Handle.Bounds.Contains(Point))
 				{
-					const auto Track = Event.Geometry.Bounds;
-					const auto Handle = Thumb(Track, Metrics);
-					const auto Point = Event.Geometry.Inverse.Point(Event.Position);
-					if (!Handle.Bounds.Contains(Point))
-					{
-						View->ScrollBy(Point.y < Handle.Bounds.Min.y ? -Metrics.Viewport : Metrics.Viewport);
-						return {true};
-					}
-					if (Handle.Travel <= 0) return {};
-					PressTrack = Track;
-					PressTravel = Handle.Travel;
-					PressContent = Metrics.Content;
-					Grab = Point.y - Handle.Bounds.Min.y;
-					return {.bHandled = true, .bCapture = true};
+					View->ScrollBy(Point.y < Handle.Bounds.Min.y ? -Metrics.Viewport : Metrics.Viewport);
+					return FMonaReply::Handled();
 				}
-				if (!HasCapture() || (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up)) return {};
-				const float Position = (Event.Geometry.SurfaceToLocal(Event.Position).y - Grab) / PressTravel;
+				if (Handle.Travel <= 0) return FMonaReply::Unhandled();
+				PressTrack = Track;
+				PressTravel = Handle.Travel;
+				PressContent = Metrics.Content;
+				Grab = Point.y - Handle.Bounds.Min.y;
+				return FMonaReply::Handled().CaptureMouse(shared_from_this());
+			}
+
+			auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				auto View = Body.lock();
+				if (!View || !View->IsEffectivelyEnabled()) return FMonaReply::Unhandled();
+				const auto Metrics = View->GetScrollMetrics();
+				if (Metrics.MaxOffset() <= 0) return FMonaReply::Unhandled();
+				const float Position = (Geometry.SurfaceToLocal(Event.Position).y - Grab) / PressTravel;
 				View->SetScrollOffset(std::clamp(Position, 0.f, 1.f) * Metrics.MaxOffset());
-				return {.bHandled = true, .bRelease = Event.Type == EMonaInput::Up};
+				return FMonaReply::Handled();
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				OnMouseMove(Geometry, Event);
+				return FMonaReply::Handled().ReleaseMouseCapture();
 			}
 
 			std::weak_ptr<MTableViewBase> Body;
@@ -136,9 +158,9 @@ namespace Durin
 		if (Show) Arrange(*ScrollBar, {{Bounds.Max.x, Bounds.Min.y}, {Right, Bounds.Max.y}});
 	}
 
-	auto MTableView::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTableView::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type != EMonaInput::Wheel || Body->IsHovered() || Body->IsCollapsed() || !Body->IsEnabled()) return {};
-		return {Body->ScrollBy(-Event.WheelDelta * Body->GetLineHeight())};
+		if (Body->IsHovered() || Body->IsCollapsed() || !Body->IsEnabled()) return FMonaReply::Unhandled();
+		return Body->ScrollBy(-Event.WheelDelta * Body->GetLineHeight()) ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 }

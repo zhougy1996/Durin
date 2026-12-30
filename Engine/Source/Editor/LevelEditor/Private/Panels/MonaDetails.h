@@ -6,7 +6,7 @@
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "LevelDetailCustomization.h"
-#include "Widgets/MTreeSelection.h"
+#include "Widgets/MTreeView.h"
 #include "Widgets/MonaTreeSearch.h"
 
 namespace Durin
@@ -52,7 +52,7 @@ namespace Durin::LevelEditor
 		struct MSurface;
 		auto UpdateSelection() -> void;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
-		auto ChooseComponent(MTreeView& Tree, FMonaListItemId Id, FMonaTreeSelection::EGesture Gesture) -> bool;
+		auto OnComponentSelectionChanged(MTreeView& Tree, FMonaListItemId Primary) -> void;
 		auto IsSelectionCurrent() const -> bool { return Selection == Selected(); }
 		auto IsHeaderCurrent() -> bool;
 		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader;
@@ -75,6 +75,7 @@ namespace Durin::LevelEditor
 			FMonaTreeSearch::EMatch Match = FMonaTreeSearch::EMatch::None;
 		};
 		std::vector<FComponentOption> Components;
+		std::shared_ptr<MOverlay> ComponentBody;
 		std::weak_ptr<MTreeView> ComponentTree;
 		std::weak_ptr<MTreeRow> EditingRow;
 		std::shared_ptr<MLevelRenameEntry> RenameEntry;
@@ -108,23 +109,19 @@ namespace Durin::LevelEditor
 		std::string ComponentFilter;
 		float ComponentShare = 0;
 		std::function<void(float)> SaveComponentShare;
-		bool RestoringBranches = false;
 		FTreeScroll FilterScroll;
+		std::optional<MListViewBase::FScrollAnchor> PendingAnchor;
+		FMonaListItemId PendingReveal;
 		auto ComponentSource() -> MTreeView::FTreeSource;
 		auto BindComponentLabel(MTreeRow& Row, FMonaListItemId Id) const -> void;
 		auto SetComponentFilter(std::string_view Query) -> void;
 		auto RestoreBranches(MTreeView& Tree, FTreeScroll Scroll) -> void;
 		auto RestoreTree(MTreeView& Tree, FMonaListItemId SelectedId) -> void;
 		auto CaptureScroll() const -> FTreeScroll;
-		struct FPartSelection
-		{
-			std::vector<FPart> Parts;
-			FPart Anchor;
-		};
 		struct FPartEdit
 		{
 			TObjectKey<AActor> Actor;
-			FPartSelection Before, After;
+			std::vector<FPart> Before, After;
 			FTreeScroll Scroll;
 		};
 		TWeakObjectPtr<DTransactor> Transactions;
@@ -133,15 +130,14 @@ namespace Durin::LevelEditor
 		std::optional<FTreeScroll> ReplayScroll;
 		bool RevealPart = false;
 		auto UndoId() const -> FTransactionId;
-		auto RecordEdit(FTransactionId Previous, FPartSelection Before) -> void;
+		auto RecordEdit(FTransactionId Previous, std::vector<FPart> Before) -> void;
 		auto ReplayEdit(FTransactionId Id, bool Forward) -> void;
 		enum class EPartAction { Add, Rename, Copy, Paste, Duplicate, Delete, Reparent, MakeRoot };
 		auto CanEditComponents() -> bool;
 		// The primary component follows the editor selection. Additional rows belong to this inspector.
 		std::vector<FPart> SelectedParts;
-		FPart RangeAnchor;
 		bool PartsChanged = false;
-		auto SelectParts(std::vector<FPart> Parts, FPart Anchor = {}, bool Focus = true) -> void;
+		auto SelectParts(std::vector<FPart> Parts, bool Focus = true) -> void;
 		auto PartTargets(FPart Part) const -> std::vector<DActorComponent*>;
 		auto BindPartCommands(FPart Part, std::weak_ptr<MWidget> Restore, std::optional<FVector2f> Point = {})
 			-> std::shared_ptr<FUICommandList>;

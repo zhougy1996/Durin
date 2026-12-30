@@ -6,7 +6,7 @@ namespace Durin
 	{
 		const auto& Snapshot = CachedElements.Snapshot;
 		const auto PopupStart = Root.Arrangement.PopupStart;
-		Root.bTraversing = true;
+		const auto Traversing = Root.Traverse();
 		auto Output = std::make_shared<FMonaWindowElementList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
 
@@ -113,7 +113,7 @@ namespace Durin
 			if (Menu.bHosted) continue;
 			const auto End = I + 1 < Root.GetMenuCount() ? Root.Menus.Stack[I + 1]->Start : Entries.size();
 			Menu.Layer = {};
-			if (!Root.GetPopupWorkArea())
+			if (Menu.GetPopupMethod() == EPopupMethod::UseCurrentWindow)
 			{
 				PaintTree(PaintTree, Menu.Start, End, *Output, true);
 				continue;
@@ -125,7 +125,7 @@ namespace Durin
 			Menu.Layer = {Bounds, std::move(Layer), Menu.Id};
 		}
 		const auto FeedbackStart = Output->size();
-		if (auto Handler = Root.DragHandler.lock())
+		if (auto Handler = Root.IsDragDropping() ? Root.Session.Drag->Handler.lock() : nullptr)
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();
 			const auto Clip = Geometry.Inverse.BoundsOf(Geometry.Clip);
@@ -134,11 +134,12 @@ namespace Durin
 			MapElements(Geometry, Geometry.Inverse.BoundsOf(Geometry.PaintClip));
 			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
 		}
-		if (Root.IsDragDropping() && Root.Pointers[Root.Session.Event.Pointer.Id].PointerPixels)
+		auto* Sample = Root.IsDragDropping() ? Root.FindSample(Root.Session.Drag->Event.Pointer.Id) : nullptr;
+		if (Sample && Sample->PointerPixels)
 		{
 			const auto Start = Output->size();
 			Scratch.Reset(Root.Surface.Clip);
-			Root.Session.Event.Operation->OnPaint(Scratch, Root.Session.Event.Pointer.Position, Root.Surface.Clip);
+			Root.Session.Drag->Event.Operation->OnPaint(Scratch, Root.Session.Drag->Event.Pointer.Position, Root.Surface.Clip);
 			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
 			if (Start < Output->size()) (*Output)[Start].bStartsLayerGroup = true;
 		}
@@ -147,8 +148,6 @@ namespace Durin
 		HasViewport = std::ranges::any_of(*Output, [](const auto& Item) { return Item.GetViewport() != nullptr; });
 		Next.Snapshot = std::move(Output);
 		CachedElements = std::move(Next);
-		Root.bTraversing = false;
-		Root.FlushEdits();
 		return Snapshot;
 	}
 }

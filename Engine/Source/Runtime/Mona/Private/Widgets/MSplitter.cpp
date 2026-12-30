@@ -31,43 +31,91 @@ namespace Durin
 		return Drag && !IsCollapsed() && GetArrangedGeometry().IsArranged() && GetRange().Extent == Drag->Range.Extent;
 	}
 
-	auto MSplitterHandle::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MSplitterHandle::OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		const auto Point = Event.Geometry.Inverse.Point(Event.Position);
+		if (Event.Button != EMouseButton::Left || Drag || !ResetShare()) return OnMouseButtonDown(Geometry, Event);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		return FMonaReply::Handled();
+	}
+
+	auto MSplitterHandle::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		const auto Point = Geometry.Inverse.Point(Event.Position);
 		const float Position = Horizontal ? Point.x : Point.y;
-		if (Event.Type == EMonaInput::Down && !Drag && std::isfinite(Position))
+		if (Drag || !std::isfinite(Position)) return FMonaReply::Unhandled();
+		const auto Range = GetRange();
+		if (Range.Extent <= 0 || Range.Minimum >= Range.Maximum) return FMonaReply::Unhandled();
+		Drag = FDrag{Position, Range};
+		Drag->Range.Current = std::clamp(Range.Current, Range.Minimum, Range.Maximum);
+		// Moving focus after the first release would invalidate the root's double-click candidate.
+		return FMonaReply::Handled().CaptureMouse(shared_from_this());
+	}
+
+	auto MSplitterHandle::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		const auto Point = Geometry.Inverse.Point(Event.Position);
+		const float Position = Horizontal ? Point.x : Point.y;
+		return UpdateShare(Position, false);
+	}
+
+	auto MSplitterHandle::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		const auto Point = Geometry.Inverse.Point(Event.Position);
+		const float Position = Horizontal ? Point.x : Point.y;
+		return UpdateShare(Position, true);
+	}
+
+	auto MSplitterHandle::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (!Event.IsCancel() || !Drag) return FMonaReply::Unhandled();
+		CancelShare();
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MSplitterHandle::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		CancelShare();
+	}
+
+	auto MSplitterHandle::CancelShare() -> void
+	{
+		if (!Drag) return;
+		const auto Preference = Drag->Range.Preference;
+		Drag.reset();
+		ChangeShare(Preference, EChange::Cancel);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+	}
+
+	auto MSplitterHandle::UpdateShare(float Position, bool Done) -> FMonaReply
+	{
+		if (!Drag) return FMonaReply::Unhandled();
+		if (!std::isfinite(Position))
 		{
-			if (Event.bDoubleClick && ResetShare())
-			{
-				Invalidate(EMonaInvalidateWidgetReason::Arrange);
-				return {.bHandled = true};
-			}
-			const auto Range = GetRange();
-			if (Range.Extent <= 0 || Range.Minimum >= Range.Maximum) return {};
-			Drag = FDrag{Position, Range};
-			Drag->Range.Current = std::clamp(Range.Current, Range.Minimum, Range.Maximum);
-			// Moving focus after the first release would invalidate the root's double-click candidate.
-			return {.bHandled = true, .bCapture = true};
+			CancelShare();
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
-		if (!Drag) return {};
-		const bool Cancel = Event.Type == EMonaInput::CaptureLost || Event.IsCancel() || !std::isfinite(Position);
-		if (!Cancel && Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
 		const auto Range = Drag->Range;
 		const float Delta = Position - Drag->Origin;
-		const float Share = Cancel || Delta == 0 ? Range.Preference
+		const float Share = Delta == 0 ? Range.Preference
 			: std::clamp(Range.Current + Delta, Range.Minimum, Range.Maximum) / Range.Extent;
-		const bool Done = Cancel || Event.Type == EMonaInput::Up;
 		if (Done) Drag.reset();
-		ChangeShare(Share, Cancel ? EChange::Cancel : Done ? EChange::Commit : EChange::Preview);
+		ChangeShare(Share, Done ? EChange::Commit : EChange::Preview);
 		Invalidate(EMonaInvalidateWidgetReason::Arrange);
-		return {.bHandled = true, .bFocus = !Done && Delta != 0 && SupportsKeyboardFocus(), .bRelease = Done};
+		if (Done) return FMonaReply::Handled().ReleaseMouseCapture();
+		if (Delta != 0 && SupportsKeyboardFocus()) return FMonaReply::Handled().SetUserFocus(shared_from_this());
+		return FMonaReply::Handled();
 	}
 
 	class MSplitter::MHandle final : public MLeafWidget
 	{
 	public:
 		struct FArguments { size_t Boundary; };
-		explicit MHandle(FArguments Args) : Boundary(Args.Boundary) {}
+		auto Construct(FArguments Args) -> void
+		{
+			Boundary = Args.Boundary;
+		}
 		FMonaRect Strip;
 		bool Resizable = false;
 
@@ -89,10 +137,27 @@ namespace Durin
 			Brush.Paint(Out, Strip, Clip);
 		}
 
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (!Resizable && Event.Type != EMonaInput::CaptureLost) return {};
-			return std::static_pointer_cast<MSplitter>(GetParent())->Resize(Boundary, Event);
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!Resizable || !std::static_pointer_cast<MSplitter>(GetParent())->BeginResize(Boundary, Event.Position)) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return std::static_pointer_cast<MSplitter>(GetParent())->Resize(Boundary, Event.Position, false);
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return std::static_pointer_cast<MSplitter>(GetParent())->Resize(Boundary, Event.Position, true);
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			std::static_pointer_cast<MSplitter>(GetParent())->CancelResize(Boundary);
 		}
 
 		size_t Boundary;
@@ -214,29 +279,38 @@ namespace Durin
 		}
 	}
 
-	auto MSplitter::Resize(size_t Boundary, const FMonaInput& Event) -> FMonaReply
+	auto MSplitter::BeginResize(size_t Boundary, FVector2f Point) -> bool
 	{
-		const float Position = Main(GetArrangedGeometry().Inverse.Point(Event.Position));
-		if (Event.Type == EMonaInput::Down && !Drag && std::isfinite(Position))
-		{
-			// Express the pressed edge relative to the pair's proportional origin.
-			// Earlier panes can already have lent or borrowed space at this point.
-			double Offset = Layout.Tracks[Boundary].Length;
-			for (size_t I = 0; I < Boundary; ++I)
-				Offset += double(Layout.Tracks[I].Length) - Layout.Tracks[I].Unconstrained;
-			Drag.emplace(FDrag{Layout, Boundary, Position,
-				Layout.Tracks[Boundary].Share.Get(), Layout.Tracks[Boundary + 1].Share.Get(), Offset});
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-			return {.bHandled = true, .bCapture = true};
-		}
-		if (!Drag || Drag->Boundary != Boundary) return {};
-		if (Event.Type == EMonaInput::CaptureLost || !std::isfinite(Position))
+		const float Position = Main(GetArrangedGeometry().Inverse.Point(Point));
+		if (Drag || !std::isfinite(Position)) return false;
+		// Express the pressed edge relative to the pair's proportional origin.
+		// Earlier panes can already have lent or borrowed space at this point.
+		double Offset = Layout.Tracks[Boundary].Length;
+		for (size_t I = 0; I < Boundary; ++I)
+			Offset += double(Layout.Tracks[I].Length) - Layout.Tracks[I].Unconstrained;
+		Drag.emplace(FDrag{Layout, Boundary, Position,
+			Layout.Tracks[Boundary].Share.Get(), Layout.Tracks[Boundary + 1].Share.Get(), Offset});
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		return true;
+	}
+
+	auto MSplitter::CancelResize(size_t Boundary) -> void
+	{
+		if (!Drag || Drag->Boundary != Boundary) return;
+		Drag.reset();
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+	}
+
+	auto MSplitter::Resize(size_t Boundary, FVector2f Point, bool Commit) -> FMonaReply
+	{
+		const float Position = Main(GetArrangedGeometry().Inverse.Point(Point));
+		if (!Drag || Drag->Boundary != Boundary) return FMonaReply::Unhandled();
+		if (!std::isfinite(Position))
 		{
 			Drag.reset();
 			Invalidate(EMonaInvalidateWidgetReason::Arrange);
-			return {.bHandled = true, .bRelease = true};
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
-		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
 		const auto& A = Drag->Initial.Tracks[Boundary];
 		const auto& B = Drag->Initial.Tracks[Boundary + 1];
 		const float Delta = std::clamp(Position - Drag->Origin, A.Minimum - A.Length, B.Length - B.Minimum);
@@ -246,7 +320,7 @@ namespace Durin
 		const float Left = Delta == 0 ? A.Share.Get() : float(Total * Ratio);
 		const float Right = Delta == 0 ? B.Share.Get() : float(Total * (1 - Ratio));
 		const bool Valid = std::isfinite(Left) && std::isfinite(Right);
-		if (Event.Type == EMonaInput::Move)
+		if (!Commit)
 		{
 			if (Valid && (Drag->Left != Left || Drag->Right != Right))
 			{
@@ -254,7 +328,7 @@ namespace Durin
 				Drag->Right = Right;
 				Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			}
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
 
 		const bool Changed = Valid && (Left != A.Share.Get() || Right != B.Share.Get());
@@ -270,6 +344,6 @@ namespace Durin
 				SlotAt(After).Value.Share = Right;
 			}
 		}
-		return {.bHandled = true, .bRelease = true};
+		return FMonaReply::Handled().ReleaseMouseCapture();
 	}
 }

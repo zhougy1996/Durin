@@ -5,99 +5,125 @@ namespace Durin
 {
 	auto FMonaWidgetRoot::FArrangement::Arrange(FMonaWidgetRoot& Root) -> void
 	{
-		while (Root.Invalidation.NeedsLayout())
+		auto ArrangeViewport = [&] {
+			bPendingReflow = false;
+			if (Root.Invalidation.NeedsLayout()) UpdateGeometry(Root);
+			UpdateDynamicChildren(Root);
+			if (!Root.Invalidation.NeedsLayout()) return;
+
+			// Give newly realized rows their measured geometry before correcting the visible range.
+			UpdateGeometry(Root);
+			UpdateDynamicChildren(Root);
+			if (!Root.Invalidation.NeedsLayout()) return;
+
+			// Publish only geometry for the corrected tree. Further producer work belongs to the next tick.
+			UpdateGeometry(Root);
+			bPendingReflow = true;
+		};
+		ArrangeViewport();
+		// Scroll owners consume one request each. A clipped viewport waits for the next layout.
+		auto PendingReveals = std::exchange(Reveals, {});
+		for (const auto& [Index, Requests] : PendingReveals)
 		{
-			Root.bTraversing = true;
-			const auto Work = Root.Invalidation.ProcessLayout();
-			if (Work.bMeasure)
+			FInputScope Scope(Root, {Index});
+			bool Moved = false, Clipped = false;
+			for (const auto& Request : Requests)
 			{
-				if (Root.Content) Root.Content->Measure();
-				for (auto& Menu : Root.MenuEntries()) if (!Menu->bHosted) Menu->Content->Measure();
+				auto Owner = Request.Owner.Pin(), Target = Request.Target.Pin();
+				if (!Owner || !Target || Root.User().FocusVersion != Request.Version) break;
+				if (!Owner->GetArrangedGeometry().IsArranged()) Clipped = true;
+				else Moved |= Owner->ScrollDescendantIntoView(Target) != 0;
 			}
-			if (!Work.bArrange && Work.Repairs.empty())
-			{
-				Root.bTraversing = false;
-				Root.FlushEdits();
-				continue;
-			}
-
-			auto& Widgets = Root.Invalidation.Widgets;
-			auto& Entries = Widgets.Proxies;
-
-			bool Complete = Work.bArrange || Root.GetMenuCount();
-			size_t End = 0;
-			for (auto Start : Work.Repairs)
-			{
-				if (Complete) break;
-				if (Start < End) continue;
-				End = Entries[Start].SubtreeEnd;
-				Complete = !Widgets.Repair(Start, Root.Surface, [&](size_t Index, FMonaRect Old, FMonaRect New) {
-					HitGrid.Move(Index, Old, New);
-				});
-			}
-			if (Complete)
-			{
-				// A clip or scroll can change proxy membership. Restore old indices for paint reuse.
-				if (!Work.Repairs.empty())
-					for (size_t I = 0; I < Entries.size(); ++I)
-						if (auto Widget = Entries[I].Widget.lock()) Widget->ArrangementIndex = {I};
-				Widgets.BeginArrangement(Work.bPreservePaint);
-				if (Root.Content) Widgets.Arrange(*Root.Content, {Root.Surface});
-				PopupStart = Entries.size();
-				for (auto& Entry : Root.MenuEntries())
+			if (Moved && Clipped && Root.GetFocus() && Root.User().FocusVersion == Requests.front().Version)
+				Root.GetFocus()->RequestRevealFocus();
+		}
+		if (Root.Invalidation.NeedsLayout()) ArrangeViewport();
+		// A reflow can temporarily clip the anchor while its scroll owner catches up.
+		if (!Root.Invalidation.NeedsLayout())
+			for (size_t I = 0; I < Root.GetMenuCount(); ++I)
+				if (Root.Menus.Stack[I]->bHosted ? Root.Menus.Stack[I]->Host.expired() : !Root.Menus.Stack[I]->Content->GetArrangedGeometry().IsArranged())
 				{
-					auto& Menu = *Entry;
-					Menu.Start = Entries.size();
-					if (Menu.bHosted) continue;
-					auto Owner = Menu.Anchor.lock();
-					if (!Owner || !Owner->GetArrangedGeometry().IsArranged()) continue;
-					auto Anchor = Owner->GetArrangedClip();
-					if (Menu.Summon)
-					{
-						Anchor.Min = FVector2f(Menu.Summon->Location - Root.DesktopOrigin) / Root.DesktopScale;
-						Anchor.Max = Anchor.Min + FVector2f(Menu.Summon->Size) / Root.DesktopScale;
-					}
-					Menu.Method = Root.GetPopupWorkArea() ? EPopupMethod::CreateNewWindow : EPopupMethod::UseCurrentWindow;
-					if (!Root.GetPopupWorkArea()) Menu.OwnedWindow.reset();
-					const auto Bounds = CalculatePopupWindowPosition(Anchor, Menu.Content->Desired,
-						Root.GetPopupWorkArea().value_or(Root.Surface.Clip), Menu.Effect.SlideDirection);
-					Widgets.Arrange(*Menu.Content, {{Bounds, Bounds, Root.Surface.PixelScale}});
+					Root.Menus.DismissFrom(Root, I);
+					break;
 				}
-				Widgets.EndArrangement();
-				HitGrid.Rebuild(Root.Surface.GetLocalSize(), std::span(Entries).first(PopupStart));
-			}
-			Root.bRefreshHover = true;
-			Root.bTraversing = false;
-			for (auto& [Id, State] : Root.Pointers)
-			{
-				FInputScope Scope(Root, Id);
-				if (auto Captor = State.Capture.Leaf(); Captor && !Captor->IsCaptureGeometryValid()) Root.LoseCapture();
-			}
+	}
 
-			// Virtual rows mount after the frame's attribute pass. Sample them before
-			// their first measurement without polling surviving controls twice.
-			FUpdateDriver::FAttributeWidgets Mounted;
+	auto FMonaWidgetRoot::FArrangement::UpdateGeometry(FMonaWidgetRoot& Root) -> void
+	{
+		const auto Traversing = Root.Traverse();
+		const auto Work = Root.Invalidation.ProcessLayout();
+		if (Work.bMeasure)
+		{
+			if (Root.Content) Root.Content->Measure();
+			for (auto& Menu : Root.MenuEntries()) if (!Menu->bHosted) Menu->Content->Measure();
+		}
+		if (!Work.bArrange && Work.Repairs.empty()) return;
+
+		auto& Widgets = Root.Invalidation.Widgets;
+		auto& Entries = Widgets.Proxies;
+
+		bool Complete = Work.bArrange || Root.GetMenuCount();
+		size_t End = 0;
+		for (auto Start : Work.Repairs)
+		{
+			if (Complete) break;
+			if (Start < End) continue;
+			End = Entries[Start].SubtreeEnd;
+			Complete = !Widgets.Repair(Start, Root.Surface, [&](size_t Index, FMonaRect Old, FMonaRect New) {
+				HitGrid.Move(Index, Old, New);
+			});
+		}
+		if (Complete)
+		{
+			// A clip or scroll can change proxy membership. Restore old indices for paint reuse.
+			if (!Work.Repairs.empty())
+				for (size_t I = 0; I < Entries.size(); ++I)
+					if (auto Widget = Entries[I].Widget.lock()) Widget->ArrangementIndex = {I};
+			Widgets.BeginArrangement(Work.bPreservePaint);
+			if (Root.Content) Widgets.Arrange(*Root.Content, {Root.Surface});
+			const auto NextPopupStart = Entries.size();
+			for (auto& Entry : Root.MenuEntries())
 			{
-				const TGuardValue Collect(Root.Driver.Mounts, &Mounted);
-				Root.bFlushing = true;
+				auto& Menu = *Entry;
+				Menu.Start = Entries.size();
+				if (Menu.bHosted) continue;
+				auto Owner = Menu.Anchor.lock();
+				if (!Owner || !Owner->GetArrangedGeometry().IsArranged()) continue;
+				auto Anchor = Owner->GetArrangedClip();
+				const auto Bounds = Root.Menus.GetPopupBounds(Menu, Anchor, Menu.Content->Desired);
+				Widgets.Arrange(*Menu.Content, {{Bounds, Bounds, Root.Surface.PixelScale}});
+			}
+			Widgets.EndArrangement();
+			PopupStart = NextPopupStart;
+			PublishedCount = Entries.size();
+			PublishedSurface = Root.Surface;
+			HitGrid.Rebuild(Root.Surface.GetLocalSize(), std::span(Entries).first(PopupStart));
+		}
+		Root.QueueSyntheticMoves();
+	}
+
+	auto FMonaWidgetRoot::FArrangement::UpdateDynamicChildren(FMonaWidgetRoot& Root) -> void
+	{
+		Root.ForEachPointer([&](FMonaInputId Id, const auto&) {
+			FInputScope Scope(Root, Id);
+			if (auto Captor = Root.GetCapture(); Captor && !Captor->IsCaptureGeometryValid()) Root.LoseCapture();
+		});
+
+		// Virtual rows mount after the frame's attribute pass. Sample them before
+		// their first measurement without polling surviving controls twice.
+		FUpdateDriver::FAttributeWidgets Mounted;
+		{
+			const TGuardValue Collect(Root.Driver.Mounts, &Mounted);
+			{
+				const TGuardValue Updating(Root.bFlushing, true);
 				// Updating one parent can detach other dynamic parents.
 				const auto Parents = DynamicParents;
 				for (const auto& Entry : Parents)
 					if (auto Parent = Entry.Pin()) Parent->UpdateChildrenAfterLayout();
-				Root.bFlushing = false;
-				Root.FlushEdits();
 			}
-			FUpdateDriver::EvaluateAttributes(Mounted);
-			if (Root.User().RevealBudget) Root.RevealFocus(Root.FocusPath());
-			// A reflow can temporarily clip the anchor while its scroll owner catches up.
-			if (!Root.Invalidation.NeedsLayout())
-				for (size_t I = 0; I < Root.GetMenuCount(); ++I)
-					if (Root.Menus.Stack[I]->bHosted ? Root.Menus.Stack[I]->Host.expired() : !Root.Menus.Stack[I]->Content->GetArrangedGeometry().IsArranged())
-					{
-						Root.Menus.DismissFrom(Root, I);
-						break;
-					}
+			Root.FlushEdits();
 		}
+		FUpdateDriver::EvaluateAttributes(Mounted);
 	}
 
 	namespace
@@ -162,24 +188,29 @@ namespace Durin
 
 	auto FMonaWidgetRoot::FArrangement::Hit(const FMonaWidgetRoot& Root, FVector2f Position) const -> std::shared_ptr<MWidget>
 	{
-		const auto& Entries = Root.Invalidation.Widgets.Proxies;
-		// Popup entries may have negative coordinates and never index the owner grid.
+		const auto Entries = Root.Invalidation.Widgets.Published().first(PublishedCount);
+		auto Test = [&](const FMonaWidgetProxy& Entry) -> std::shared_ptr<MWidget> {
+			if (!Entry.Geometry.ChildrenHitTestable || !Entry.Geometry.Contains(Position)) return {};
+			auto Widget = Entry.Widget.lock();
+			if (!Widget || Widget->MountGeneration != Entry.MountGeneration || Widget->Root != &Root
+				|| Widget->GetVisibility() != EMonaVisibility::Visible || !Widget->IsSelfHitTestVisible()) return {};
+			for (auto Parent = Widget->GetParent(); Parent; Parent = Parent->GetParent())
+				if (!Parent->IsVisible() || Parent->GetVisibility() == EMonaVisibility::HitTestInvisible) return {};
+			return Widget;
+		};
 		for (size_t I = Entries.size(); I > PopupStart; --I)
-			if (Entries[I - 1].Geometry.ChildrenHitTestable && Entries[I - 1].Geometry.Contains(Position))
-				if (auto Widget = Entries[I - 1].Widget.lock(); Widget && Widget->GetVisibility() == EMonaVisibility::Visible && Widget->IsSelfHitTestVisible()) return Widget;
-		if (!Root.Surface.Clip.Contains(Position)) return {};
+			if (auto Widget = Test(Entries[I - 1])) return Widget;
+		if (!PublishedSurface.Clip.Contains(Position)) return {};
 		if (!HitGrid.Cells.empty())
 		{
 			const auto& Bucket = HitGrid.Cells[HitGrid.Cell(Position)];
 			for (auto It = Bucket.rbegin(); It != Bucket.rend(); ++It)
-				if (Entries[*It].Geometry.ChildrenHitTestable && Entries[*It].Geometry.Contains(Position))
-					if (auto Widget = Entries[*It].Widget.lock(); Widget && Widget->GetVisibility() == EMonaVisibility::Visible && Widget->IsSelfHitTestVisible()) return Widget;
+				if (auto Widget = Test(Entries[*It])) return Widget;
 		}
 		else
 		{
-			for (auto It = std::make_reverse_iterator(Entries.begin() + PopupStart); It != Entries.rend(); ++It)
-				if (It->Geometry.ChildrenHitTestable && It->Geometry.Contains(Position))
-					if (auto Widget = It->Widget.lock(); Widget && Widget->GetVisibility() == EMonaVisibility::Visible && Widget->IsSelfHitTestVisible()) return Widget;
+			for (size_t I = PopupStart; I > 0; --I)
+				if (auto Widget = Test(Entries[I - 1])) return Widget;
 		}
 		return {};
 	}

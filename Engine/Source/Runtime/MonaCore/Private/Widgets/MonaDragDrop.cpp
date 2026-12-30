@@ -5,15 +5,16 @@ namespace Durin
 {
 	auto MWidget::IsDragOverHandler() const -> bool
 	{
-		return Root && Root->DragHandler.lock().get() == this;
+		return Root && Root->IsDragDropping() && Root->Session.Drag->Handler.lock().get() == this;
 	}
 
 	auto FMonaWidgetRoot::StartDragTimer() -> void
 	{
 		// Drag ownership can survive recycling of the originating row.
 		DragTimer = AddTimer(nullptr, 0, GetCurrentTime(), [this](double, float Elapsed) {
-			FInputScope Scope(*this, Session.Event.Pointer.Id);
+			FInputScope Scope(*this, Session.Drag->Event.Pointer.Id);
 			RefreshLayout();
+			if (Pointer().bSyntheticMove) RefreshPointer();
 			if (IsDragDropping()) UpdateDrag(DragDelta < 0 ? Elapsed : DragDelta);
 			return IsDragDropping() ? EMonaActiveTimerReturn::Continue : EMonaActiveTimerReturn::Stop;
 		});
@@ -22,62 +23,66 @@ namespace Durin
 	auto FMonaWidgetRoot::UpdateDrag(float DeltaSeconds) -> void
 	{
 		// A stationary drag may outlive the source tree or its published snapshot.
-		if (!Session.Event.Operation->IsSourceCurrent()) return CancelDragDrop();
+		if (!Session.Drag->Event.Operation->IsSourceCurrent()) return CancelDragDrop();
 		if (!Pointer().PointerPixels) return;
 		auto RefreshFeedback = [this] {
 			if (!IsDragDropping() || !bDragOverDirty || !Pointer().PointerPixels) return;
-			Session.Event.Pointer.Type = EMonaInput::Move;
-			RouteDrag(Session.Event.Pointer);
+			RouteDrag(false);
 			RefreshLayout();
 		};
 		// A model refresh can change the target before the tick. Scrolling can change it again.
 		RefreshFeedback();
-		auto Handler = DragHandler.lock();
+		if (!IsDragDropping()) return;
+		auto Handler = Session.Drag->Handler.lock();
 		if (!Handler || !std::isfinite(DeltaSeconds) || DeltaSeconds <= 0) return;
-		bDispatch = true;
-		Handler->OnDragAutoScroll(Session.Event.ForWidget(Handler->GetArrangedGeometry()), std::min(DeltaSeconds, 0.1f));
-		bDispatch = false;
+		{
+			const auto ScopeGuard = Notify();
+			Handler->OnDragAutoScroll(Session.Drag->Event, std::min(DeltaSeconds, 0.1f));
+		}
 		FlushEdits();
 		RefreshLayout();
+		if (Pointer().bSyntheticMove) RefreshPointer();
 		RefreshFeedback();
 	}
 
-	auto FMonaWidgetRoot::DetectDrag(const FMonaInput& Event) -> bool
+	auto FMonaWidgetRoot::DetectDrag(const FMonaPointerEvent& Event) -> bool
 	{
 		if (Session.IsDragDropping()) return false;
-		const auto Delta = Event.Position - *Pointer().DragOrigin;
+		const auto Delta = Event.Position - Pointer().DragDetection->Origin;
 		if (Delta.x * Delta.x + Delta.y * Delta.y < DragTriggerDistance * DragTriggerDistance) return false;
 		Pointer().Click = {};
-		Pointer().DragOrigin.reset();
-		auto Source = GetCapture();
-		if (!Source) return false;
-
-		bDispatch = true;
-		auto Detected = Event.ForWidget(Source->GetArrangedGeometry());
-		Detected.Type = EMonaInput::DragDetected;
-		const auto Host = HostVersion, Focus = User().FocusVersion, Capture = Pointer().CaptureVersion;
-		auto Reply = Source->OnInput(Detected);
-		FMonaEventRouter::ProcessReply(*this, Detected, Source, Reply, Focus, Capture, Host);
+		auto Source = Pointer().DragDetection->Target.Pin();
+		auto Trigger = Event;
+		Trigger.Button = Pointer().DragDetection->Button;
+		Pointer().DragDetection.reset();
+		if (!Source || BuildPath(Source, EPathPurpose::Capture).empty()) return false;
+		const FMonaEventRouter::FReplyContext Context(*this, Event.Source);
+		auto Reply = FMonaReply::Unhandled();
+		{
+			const auto Notifying = Notify();
+			Reply = Source->OnDragDetected(Source->GetArrangedGeometry(), Trigger);
+		}
+		FMonaEventRouter::ProcessReply(Context, Source, Reply, &Trigger);
 		// A desktop host re-routes the threshold sample to the window under the pointer.
 		if (IsDragDropping() && LocalSession != nullptr)
 		{
 			RefreshLayout();
-			if (IsDragDropping()) RouteDrag(Event);
+			if (IsDragDropping()) RefreshPointer();
+			if (IsDragDropping()) RouteDrag(false);
 		}
-		return Reply.bHandled || GetCapture() != Source;
+		return Reply.IsEventHandled() || !Context.CanCapture();
 	}
 
 	auto FMonaWidgetRoot::TransferDragTo(FMonaWidgetRoot& Destination, FMonaInput Leaving) -> bool
 	{
-		if (!IsDragDropping() || &Destination.Session != &Session || bDispatch || bTraversing
-			|| Destination.bDispatch || Destination.bTraversing) return false;
-		if (Leaving.Id != Session.Event.Pointer.Id) return false;
+		if (!IsDragDropping() || &Destination.Session != &Session || DefersEdits()
+			|| Destination.DefersEdits()) return false;
+		if (Leaving.Id != Session.Drag->Event.Pointer.Id) return false;
 		FInputScope Scope(*this, Leaving.Id);
 		if (this == &Destination) return true;
 		const auto Host = Destination.HostVersion;
 		Leaving.Position = Surface.PixelsToSurface(Leaving.Position);
-		Leaving.Geometry = Surface;
-		Session.Event.Pointer = Leaving;
+		Session.Drag->Event.Pointer = Leaving.AsPointer();
 		PointerLeave();
 		if (!IsDragDropping()) return false;
 		if (Destination.HostVersion != Host || !Destination.Content)
@@ -87,30 +92,39 @@ namespace Durin
 		}
 		DragTimer.Cancel();
 		// The destination may lose its host before its first local sample.
-		Destination.Pointers.try_emplace(Leaving.Id);
-		Session.Target = &Destination;
+		Session.Drag->Surface = &Destination;
 		Destination.StartDragTimer();
-		Destination.bRefreshHover = Destination.bDragPaintDirty = true;
+		Device().Samples[&Destination].bSyntheticMove = Destination.bDragPaintDirty = true;
 		return true;
 	}
 
-	auto FMonaWidgetRoot::RouteDrag(const FMonaInput& Event) -> void
+	auto FMonaEventRouter::RouteDrag(FMonaWidgetRoot& Root, FPath Path, const FMonaDragDropEvent& Event) -> std::shared_ptr<MWidget>
 	{
-		if (Event.IsCancel()) return CancelDragDrop();
-		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return;
-		bDispatch = true;
-		if (Event.Type == EMonaInput::Up) FinishDrag(false);
-		else
+		const FReplyContext Context(Root, Event.Pointer.Source);
+		auto Reply = FMonaReply::Unhandled();
+		auto Target = Bubble(Path, [&](const FMonaArrangedWidget& Node) {
+			Reply = Event.bDropping ? Node.Widget->OnDrop(Node.Geometry, Event) : Node.Widget->OnDragOver(Node.Geometry, Event);
+			return Reply.IsEventHandled();
+		});
+		if (Target) ProcessReply(Context, Target, Reply);
+		return Target;
+	}
+
+	auto FMonaWidgetRoot::RouteDrag(bool Dropping) -> void
+	{
+		Session.Drag->Event.bDropping = Dropping;
 		{
-			bDragOverDirty = false;
-			auto Target = FMonaEventRouter::Bubble(DragTarget.Pin(), Session.Event, [](MWidget& Node, const FMonaDragDropEvent& Routed) {
-				return Node.OnDragOver(Routed);
-			});
-			DragHandler = Target;
-			Session.Event.Operation->OnDragged(Event, Target != nullptr);
-			bDragPaintDirty = true;
+			const auto ScopeGuard = Notify();
+			if (Dropping) FinishDrag(false);
+			else
+			{
+				bDragOverDirty = false;
+				auto Target = FMonaEventRouter::RouteDrag(*this, Session.Drag->Path.Pin(), Session.Drag->Event);
+				Session.Drag->Handler = Target;
+				Session.Drag->Event.Operation->OnDragged(Surface, Session.Drag->Event.Pointer, Target != nullptr);
+				bDragPaintDirty = true;
+			}
 		}
-		bDispatch = false;
 		FlushEdits();
 	}
 
@@ -118,36 +132,36 @@ namespace Durin
 	{
 		// Unpublish before calling user code so cancellation and teardown cannot finish twice.
 		DragTimer.Cancel();
-		Session.Target = nullptr;
-		auto Completed = std::exchange(Session.Event, FMonaDragDropEvent{});
-		auto Path = DragTarget.Pin();
-		DragTarget.Assign({});
-		DragHandler.reset();
+		auto Drag = std::exchange(*Session.Drag, {});
+		Session.Drag = nullptr;
+		auto& Completed = Drag.Event;
+		auto Path = Drag.Path.Pin();
 		bDragOverDirty = false;
-		bRefreshHover = bDragPaintDirty = true;
+		Pointer().bSyntheticMove = bDragPaintDirty = true;
 		auto Result = EMonaDropResult::Cancelled;
 		if (!Cancelled)
 		{
-			auto Target = FMonaEventRouter::Bubble(Path, Completed, [](MWidget& Node, const FMonaDragDropEvent& Routed) {
-				return Node.OnDrop(Routed);
-			});
+			auto Target = FMonaEventRouter::RouteDrag(*this, Path, Completed);
 			Result = Target ? EMonaDropResult::Accepted : EMonaDropResult::Rejected;
 		}
-		for (const auto& Node : Path) Node.Widget->OnDragLeave(Completed.ForWidget(Node.Geometry));
+		for (const auto& Node : Path) Node.Widget->OnDragLeave(Completed);
 		Completed.Operation->OnDrop(Result, Completed.Pointer);
 	}
 
 	auto FMonaWidgetRoot::CancelDragDrop() -> void
 	{
-		if (!IsDragDropping() || bTraversing) return;
-		if (bDispatch)
+		if (!IsDragDropping()) return;
+		if (DefersEdits())
 		{
-			Pending.emplace_back([this] { CancelDragDrop(); });
+			PendingLosses.emplace_back([this, Operation = Session.Drag->Event.Operation] {
+				if (IsDragDropping() && Session.Drag->Event.Operation == Operation) CancelDragDrop();
+			});
 			return;
 		}
-		bDispatch = true;
-		FinishDrag(true);
-		bDispatch = false;
+		{
+			const auto ScopeGuard = Notify();
+			FinishDrag(true);
+		}
 		FlushEdits();
 	}
 }

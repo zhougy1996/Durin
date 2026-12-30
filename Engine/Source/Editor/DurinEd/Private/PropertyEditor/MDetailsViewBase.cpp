@@ -282,7 +282,7 @@ namespace Durin
 			if (bReadOnly)
 			{
 				Form->DisableHistory();
-				Form->AddChild(MNew<MLabel>({.Text = "Read only", .Role = &FMonaStyles::Caption}), {}, {.Padding = PropertyEditor::DetailSingleColumnPadding});
+				Form->AddSlot({.Content = MNew<MLabel>({.Text = "Read only", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = PropertyEditor::DetailSingleColumnPadding}});
 			}
 			Form->Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
@@ -331,21 +331,20 @@ namespace Durin
 				Button->SetName(Label);
 				Button->SetToolTipText(Hint);
 				Form->Toggles.emplace_back(Button, Flag);
-				Tools->AddChild(Button);
+				Tools->AddSlot({.Content = Button});
 			};
 			Toggle("Favorites", "Show only favorites. Right-click a property to add it.", EEditorIcon::Favorite, &FFilters::Favorites);
 			Toggle("Modified", "Show only properties different from their defaults", EEditorIcon::Modified, &FFilters::Modified);
 			Toggle("Advanced", "Show all advanced properties", EEditorIcon::Advanced, &FFilters::Advanced);
 			auto FullOptions = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = Menu});
 			FullOptions->SetToolTipText("View Options");
-			Tools->AddChild(FullOptions);
+			Tools->AddSlot({.Content = FullOptions});
 			Form->Options = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = std::move(Menu)});
 			Form->Options->SetName("DetailsViewOptions");
 			Form->Options->SetToolTipText("View Options");
-			Form->AddChild(MNew<MResponsiveRow>({.Field = Form->Search,
-				.Choices = {{Tools, 96, FullOptions}, {Form->Options, MSearchBox::MinWidth}}}),
-				{}, {.Padding = {6, 3, 6, 3}});
-			Form->AddChild(Form->ResultsSlot, FMonaBoxSize::Fill());
+			Form->AddSlot({.Content = MNew<MResponsiveRow>({.Field = Form->Search,
+				.Choices = {{Tools, 96, FullOptions}, {Form->Options, MSearchBox::MinWidth}}}), .Layout = {.Padding = {6, 3, 6, 3}}});
+			Form->AddSlot({.Content = Form->ResultsSlot, .Placement = FMonaBoxSize::Fill()});
 			MenuHost = {Form, Form->Search->GetInput()};
 			ConstructTreeView();
 			Form->ResultsSlot->SetContent(DetailTree);

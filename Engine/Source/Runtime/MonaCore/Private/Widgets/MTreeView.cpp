@@ -8,8 +8,8 @@ namespace Durin
 	{
 		using FId = FMonaListItemId;
 
-		// Explicit stack keeps validation, recursive expansion and projection safe for deep trees.
-		auto WalkTree(const FMonaTreeItemsSource& Tree, std::span<const FId> Roots, auto Visit) -> void
+		// Snapshot validation and moves need the stored node and sibling metadata.
+		auto WalkSnapshot(const FMonaTreeItemsSource& Tree, std::span<const FId> Roots, auto Visit) -> void
 		{
 			std::vector<FId> Pending(Roots.rbegin(), Roots.rend());
 			while (!Pending.empty())
@@ -23,19 +23,20 @@ namespace Durin
 		}
 
 		// The model supplies row metadata with each child, avoiding a second lookup per visible row.
-		auto WalkModel(const FMonaTreeItemsSource& Tree, std::span<const FId> Roots, auto Visit) -> bool
+		auto WalkItems(const MTreeView& View, std::span<const FId> Roots, auto Visit) -> bool
 		{
+			const auto Tree = View.GetTreeItemsSource();
 			using FChild = FMonaTreeItemsSource::FChild;
 			struct FEntry { FChild Item; int32 Depth; };
 			std::vector<FEntry> Pending;
 			for (auto Id : Roots | std::views::reverse)
 			{
-				const auto Info = Tree.GetInfo(Id);
+				const auto Info = Tree->GetInfo(Id);
 				if (!Info) return false;
 				Pending.push_back({{Id, Info->bSelectable, Info->bHasChildren}, 0});
 			}
 			std::vector<FChild> Children;
-			size_t Remaining = Tree.GetItemLimit();
+			size_t Remaining = Tree->GetItemLimit();
 			while (!Pending.empty())
 			{
 				const auto [Item, Depth] = Pending.back();
@@ -43,11 +44,11 @@ namespace Durin
 				if (!Remaining || !Item.Id.Value) return false;
 				--Remaining;
 				if (!Visit(Item, Depth) || !Item.bHasChildren) continue;
-				Tree.GetChildren(Item.Id, Children);
+				View.GetChildrenForItem(Item.Id, Children);
 				if (Pending.size() + Children.size() > Remaining) return false;
 				for (auto Child : Children | std::views::reverse) Pending.push_back({Child, Depth + 1});
 			}
-			return Tree.IsCurrent();
+			return Tree->IsCurrent();
 		}
 	}
 
@@ -120,7 +121,7 @@ namespace Durin
 		}
 		// With a unique parent per node, any component unreachable from roots contains a cycle.
 		size_t Visited = 0;
-		WalkTree(*Result, Result->Roots, [&](FId, const FNode& Node) {
+		WalkSnapshot(*Result, Result->Roots, [&](FId, const FNode& Node) {
 			++Visited;
 			for (auto Child : Node.Children) Nodes[Result->Indices.Find(Child)].Depth = Node.Depth + 1;
 			return true;
@@ -165,7 +166,7 @@ namespace Durin
 		std::vector<FItem> Items;
 		Items.reserve(Nodes.size());
 		const FItem Moved{Move.Item, Move.Parent, Find(Move.Item)->bSelectable};
-		WalkTree(*this, Roots, [&](FId Id, const FNode& Node) {
+		WalkSnapshot(*this, Roots, [&](FId Id, const FNode& Node) {
 			if (Id == Move.Target && Move.Zone == EMonaItemDropZone::AboveItem) Items.push_back(Moved);
 			if (Id != Move.Item) Items.push_back({Id, Node.Parent, Node.bSelectable});
 			if (Id == Move.Target && Move.Zone == EMonaItemDropZone::BelowItem) Items.push_back(Moved);
@@ -177,72 +178,68 @@ namespace Durin
 
 	auto MTreeView::Construct(FArguments Args) -> void
 	{
-		MListView::Construct({.ItemHeight = Args.ItemHeight, .OnGenerateRow = std::move(Args.OnGenerateRow),
-			.OnRowReleased = std::move(Args.OnRowReleased), .SelectionMode = Args.SelectionMode,
-			.OnSelectionChanged = std::move(Args.OnSelectionChanged)});
-		if (!Args.TreeItemsSource || !RefreshTree(std::move(Args.TreeItemsSource)))
-			require(RefreshTree(FMonaTreeItemsSource::Create({})));
+		Generate = std::move(Args.OnGenerateRow);
+		require(Generate);
+		ConstructList(Args.ItemHeight, std::move(Args.OnRowReleased), Args.SelectionMode, std::move(Args.OnSelectionChanged));
+		Tree = Args.TreeItemsSource && Args.TreeItemsSource->IsCurrent()
+			? std::move(Args.TreeItemsSource) : FMonaTreeItemsSource::Create({});
+		PublishVisibleItems();
 	}
 
-	auto MTreeView::RefreshTree(FTreeSource Items) -> bool
+	auto MTreeView::SetTreeItemsSource(FTreeSource Items) -> bool
 	{
 		if (!CanChange() || !Items || !Items->IsCurrent()) return false;
-		PendingTree.reset();
-		PendingExpansion.reset();
-		return ReplaceTree(std::move(Items), {});
-	}
-
-	auto MTreeView::RequestTreeRefresh(FTreeSource Items, FExpansion Restore) -> bool
-	{
-		if (!CanChange() || !Items || !Items->IsCurrent()) return false;
-		if (!Restore && !PendingTree && Tree == Items) return true;
-		CancelRowPress();
+		if (Items == (PendingTree ? PendingTree : Tree)) return true;
 		PendingTree = std::move(Items);
-		PendingExpansion = std::move(Restore);
-		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		PendingExpansion.reset();
+		RequestTreeRefresh();
 		return true;
+	}
+
+	auto MTreeView::SetExpandedItems(std::vector<FId> Items) -> void
+	{
+		if (!CanChange()) return;
+		PendingExpansion = std::move(Items);
+		RequestTreeRefresh();
+	}
+
+	auto MTreeView::RequestListRefresh() -> void
+	{
+		if (!CanChange()) return;
+		if (!PendingTree) PendingTree = Tree;
+		MTableViewBase::RequestListRefresh();
 	}
 
 	auto MTreeView::UpdateChildrenAfterLayout() -> void
 	{
-		// Consume first. A selection callback can schedule another refresh during publication.
-		auto Restore = std::exchange(PendingExpansion, {});
-		if (auto Next = std::exchange(PendingTree, {}); Next && Next->IsCurrent())
+		auto Next = std::exchange(PendingTree, {});
+		if (Next || !Tree->IsCurrent())
 		{
-			if (Restore)
+			Tree = Next && Next->IsCurrent() ? std::move(Next) : FMonaTreeItemsSource::Create({});
+			if (auto Restore = std::exchange(PendingExpansion, {}))
 			{
-				Tree = std::move(Next);
 				Expanded.clear();
-				for (auto Id : *Restore)
-					if (const auto Info = Tree->GetInfo(Id); Info && Info->bHasChildren) Expanded.insert(Id.Value);
-				PublishVisibleItems();
+				for (auto Id : *Restore) Expanded.insert(Id.Value);
 			}
-			else ReplaceTree(std::move(Next), {});
+			PruneExpansion();
+			PublishVisibleItems();
+			if (PendingTree) return;
 		}
-		if (!Tree->IsCurrent()) ReplaceTree(FMonaTreeItemsSource::Create({}), {});
 		MTableViewBase::UpdateChildrenAfterLayout();
 	}
 
-	auto MTreeView::ReplaceTree(FTreeSource Items, FId Expand) -> bool
+	auto MTreeView::PruneExpansion() -> void
 	{
-		if (!CanChange() || !Items || !Items->IsCurrent()) return false;
-		if (Tree == Items) return true;
-		CancelRowPress();
-		Tree = std::move(Items);
 		std::erase_if(Expanded, [this](uint64 Value) {
 			const auto Info = Tree->GetInfo({Value});
 			return !Info || !Info->bHasChildren;
 		});
-		// Expand before projection so the moved subtree never transiently loses selection.
-		if (!Expand.Value || !SetItemExpansion(Expand, true)) PublishVisibleItems();
-		return true;
 	}
 
 	auto MTreeView::GetRowInfo(FId Id) const -> std::optional<FRowInfo>
 	{
 		if (!Tree->IsCurrent()) return {};
-		if (const auto* Node = Tree->Find(Id)) return FRowInfo{Node->Depth, !Node->Children.empty()};
-		const auto Index = GetItemsSource()->FindIndex(Id);
+		const auto Index = IndexOfItem(Id);
 		if (!Index || static_cast<size_t>(*Index) >= VisibleRows.size()) return {};
 		return VisibleRows[*Index];
 	}
@@ -251,30 +248,22 @@ namespace Durin
 	{
 		std::vector<FId> Visible, Excluded;
 		VisibleRows.clear();
-		if (Tree->IsBound())
-		{
-			const bool Complete = WalkModel(*Tree, Tree->GetRoots(), [&](const auto& Info, int32 Depth) {
-				const auto Id = Info.Id;
-				Visible.push_back(Id);
-				VisibleRows.push_back({Depth, Info.bHasChildren});
-				if (!Info.bSelectable) Excluded.push_back(Id);
-				return IsItemExpanded(Id);
-			});
-			if (!Complete)
-			{
-				Visible.clear();
-				Excluded.clear();
-				VisibleRows.clear();
-			}
-		}
-		else WalkTree(*Tree, Tree->GetRoots(), [&](FId Id, const auto& Node) {
+		const bool Complete = WalkItems(*this, GetRootItems(), [&](const auto& Info, int32 Depth) {
+			const auto Id = Info.Id;
 			Visible.push_back(Id);
-			if (!Node.bSelectable) Excluded.push_back(Id);
-			return !Node.Children.empty() && IsItemExpanded(Id);
+			VisibleRows.push_back({Depth, Info.bHasChildren});
+			if (!Info.bSelectable) Excluded.push_back(Id);
+			return IsItemExpanded(Id);
 		});
+		if (!Complete)
+		{
+			Visible.clear();
+			Excluded.clear();
+			VisibleRows.clear();
+		}
 		// Hidden edits and depth-only moves need fresh expander geometry, but no new list index.
 		const auto Before = Tree;
-		if (const auto Current = GetItemsSource(); Current && std::ranges::equal(Current->GetItems(), Visible)
+		if (const auto Current = GetItemOrder(); std::ranges::equal(Current->GetItems(), Visible)
 			&& Current->Excluded.size() == Excluded.size()
 			&& std::ranges::all_of(Excluded, [&](FId Id) { return Current->Excluded.contains(Id.Value); }))
 			Invalidate(EMonaInvalidateWidgetReason::Arrange);
@@ -286,9 +275,9 @@ namespace Durin
 				VisibleRows.clear();
 				Order = FMonaListItemsSource::Create({});
 			}
-			MListView::RefreshItems(std::move(Order));
+			SetItemOrder(std::move(Order));
 		}
-		if (Tree == Before)
+		if (!PendingTree && Tree == Before)
 			if (auto Callback = OnItemsProjected) Callback();
 	}
 
@@ -316,7 +305,7 @@ namespace Durin
 		if (Changed.empty()) return false;
 		const auto Before = Tree;
 		PublishVisibleItems();
-		if (Tree == Before) NotifyExpansion(Changed, Expand);
+		if (!PendingTree && Tree == Before) NotifyExpansion(Changed, Expand);
 		return true;
 	}
 
@@ -338,17 +327,10 @@ namespace Durin
 		if (!CanChange() || !Branch || !Branch->bHasChildren) return false;
 		if (!Recursive) return ChangeExpansion(std::span(&Item, 1), Expand);
 		std::vector<FId> Branches;
-		if (Tree->IsBound())
-		{
-			if (!WalkModel(*Tree, std::span(&Item, 1), [&](const auto& Info, int32) {
-				if (Info.bHasChildren) Branches.push_back(Info.Id);
-				return true;
-			})) return false;
-		}
-		else WalkTree(*Tree, std::span(&Item, 1), [&](FId Id, const auto& Node) {
-			if (!Node.Children.empty()) Branches.push_back(Id);
+		if (!WalkItems(*this, std::span(&Item, 1), [&](const auto& Info, int32) {
+			if (Info.bHasChildren) Branches.push_back(Info.Id);
 			return true;
-		});
+		})) return false;
 		return ChangeExpansion(Branches, Expand);
 	}
 
@@ -409,7 +391,7 @@ namespace Durin
 			{
 				auto Move = Source->ResolveMove(Drag->Item, Target, Zone);
 				if (!Move || (CanDrop && !CanDrop(*Move))) return false;
-				if (Event.Pointer.Type == EMonaInput::Up) Drag->Approved = Move;
+				if (Event.bDropping) Drag->Approved = Move;
 				return true;
 			}
 			// A custom row may override zone resolution. Only use the move validated on release.
@@ -419,7 +401,10 @@ namespace Durin
 			if (!Next || !Accept(*Move, Next)) return false;
 			if (PendingTree) return PendingTree == Next;
 			if (Tree != Source) return Tree == Next;
-			return ReplaceTree(std::move(Next), Zone == EMonaItemDropZone::OntoItem ? Target : FId{});
+			Tree = std::move(Next);
+			PruneExpansion();
+			if (Zone != EMonaItemDropZone::OntoItem || !SetItemExpansion(Target, true)) PublishVisibleItems();
+			return true;
 		}, HoverSeconds);
 	}
 
@@ -442,11 +427,11 @@ namespace Durin
 	{
 		if (!ReceiveDrop || PendingTree || !Tree->IsCurrent() || !Event.Operation || !Event.Operation->IsSourceCurrent()) return false;
 		const auto Snapshot = Tree;
-		const auto Visible = GetItemsSource();
+		const auto Visible = GetItemOrder();
 		const auto Revision = DragPolicyRevision;
 		auto Validate = ReceiveDrop;
 		return Validate(Event, Tree, Target, Zone, EDropPhase::Validate) && Revision == DragPolicyRevision
-			&& !PendingTree && Tree == Snapshot && Tree->IsCurrent() && Visible == GetItemsSource() && Event.Operation->IsSourceCurrent();
+			&& !PendingTree && Tree == Snapshot && Tree->IsCurrent() && Visible == GetItemOrder() && Event.Operation->IsSourceCurrent();
 	}
 
 	auto MTreeView::UpdateRowHover(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FId Target, float Seconds) -> void
@@ -464,16 +449,16 @@ namespace Durin
 			&& Commit(Event, Tree, Target, Zone, EDropPhase::Drop);
 	}
 
-	auto MTreeView::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTreeView::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
 	{
-		if (!Tree->IsCurrent()) return {};
+		if (!Tree->IsCurrent()) return FMonaReply::Unhandled();
 		const auto Selector = GetSelection().GetSelectorItem();
-		if (!HasFocus() || !Selector || Event.Type != EMonaInput::KeyDown
+		if (!HasFocus() || !Selector
 			|| Event.Has(EKeyModFlags::Alt | EKeyModFlags::Super) || (Event.Key != EKey::Left && Event.Key != EKey::Right))
-			return MListView::OnInput(Event);
+			return MListViewBase::OnKeyDown(Geometry, Event);
 
 		auto Node = Tree->GetInfo(*Selector);
-		if (!Node) return {};
+		if (!Node) return FMonaReply::Unhandled();
 		const bool Right = Event.Key == EKey::Right;
 		const bool Recursive = Event.Has(EKeyModFlags::Shift);
 		if (Node->bHasChildren && (Recursive || Right != IsItemExpanded(*Selector)))
@@ -481,7 +466,7 @@ namespace Durin
 		else if (Right)
 		{
 			std::vector<FMonaTreeItemsSource::FChild> Children;
-			Tree->GetChildren(*Selector, Children);
+			GetChildrenForItem(*Selector, Children);
 			for (auto Child : Children)
 			{
 				if (!Child.bSelectable) continue;
@@ -502,6 +487,6 @@ namespace Durin
 				break;
 			}
 		}
-		return {true};
+		return FMonaReply::Handled();
 	}
 }

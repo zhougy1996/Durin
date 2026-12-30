@@ -45,7 +45,7 @@ namespace Durin::TextureEditor
 			auto Button = MNew<MButton>({.Caption = Label, .OnClick = Command(Execute)});
 			Button->SetName(Label);
 			Button->SetStyleRole(&FMonaStyles::Tool);
-			Tools->AddChild(Button, {}, {.Padding = {2, 3, 2, 3}});
+			Tools->AddSlot({.Content = Button, .Layout = {.Padding = {2, 3, 2, 3}}});
 			return Button;
 		};
 		auto Save = Add("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
@@ -73,17 +73,17 @@ namespace Durin::TextureEditor
 				if (auto Self = Weak.lock()) return Self->CaptureCommandTarget();
 				return FUICommandList::FGuard([] { return false; });
 			}});
-			Tools->AddChild(SourceMenu, {}, {.Vertical = EMonaAlign::Center});
+			Tools->AddSlot({.Content = SourceMenu, .Layout = {.Vertical = EMonaAlign::Center}});
 		}
-		Tools->AddChild(MNew<MSeparator>({}), {}, {.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center});
+		Tools->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center}});
 		auto Reload = Add("Refresh", [](auto&, auto& Texture) { Texture.PostLoad(); });
 		auto Cancel = Add("Cancel Build", [](auto&, auto& Texture) {
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(Texture);
 		});
 		auto Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
-		Root->AddChild(Tools);
+		Root->AddSlot({.Content = Tools});
 		auto Error = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
-		Root->AddChild(Error);
+		Root->AddSlot({.Content = Error});
 		Root->Build.Assign(*Root, TAttribute<std::optional<FBuildState>>::CreateLambda([Weak = Owner]() -> std::optional<FBuildState> {
 			auto Self = Weak.lock();
 			auto* Texture = Self ? Self->GetActiveTexture() : nullptr;

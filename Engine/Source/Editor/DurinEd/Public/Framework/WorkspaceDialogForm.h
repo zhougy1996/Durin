@@ -15,8 +15,13 @@ namespace Durin
 	{
 	public:
 		enum class EKind { Info, Warning, Edit, Search };
-		DURINED_API static auto Create(const std::shared_ptr<FWorkspaceDialog>& Owner, float Width, float Height,
-			EKind Kind = EKind::Info) -> std::shared_ptr<MWorkspaceDialogForm>;
+		struct FArguments
+		{
+			std::shared_ptr<FWorkspaceDialog> Owner;
+			float Width, Height;
+			EKind Kind = EKind::Info;
+		};
+		DURINED_API auto Construct(FArguments Args) -> void;
 
 		// Set InitialFocus before adding actions to focus an input. Otherwise Cancel is the safe default.
 		DURINED_API auto AddActions(const std::shared_ptr<MButton>& Primary = {},
@@ -24,11 +29,11 @@ namespace Durin
 
 	private:
 		std::weak_ptr<FWorkspaceDialog> Dialog;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			if (!Event.IsCancel()) return {};
+			if (!Event.IsCancel()) return FMonaReply::Unhandled();
 			if (auto Owner = Dialog.lock()) Owner->bCancelled = true;
-			return {true};
+			return FMonaReply::Handled();
 		}
 	};
 }

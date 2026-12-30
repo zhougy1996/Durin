@@ -9,7 +9,6 @@ namespace Durin
 		class MTreeLabel final : public MEllipsisLabel
 		{
 		public:
-			using MEllipsisLabel::MEllipsisLabel;
 			auto SetHighlight(std::string_view Value) -> void
 			{
 				if (Highlight == Value) return;
@@ -71,12 +70,12 @@ namespace Durin
 		Columns = MNew<MColumns>({});
 		Columns->Leading = std::move(Args.Leading);
 		Columns->ColumnWidth = Args.ColumnWidth;
-		if (Columns->Leading) require(Columns->AddChild(Columns->Leading));
-		Columns->AddChild(Columns->Expander);
-		Columns->AddChild(Columns->Mark, {}, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
+		if (Columns->Leading) require(Columns->AddSlot({.Content = Columns->Leading}));
+		Columns->AddSlot({.Content = Columns->Expander});
+		Columns->AddSlot({.Content = Columns->Mark, .Layout = {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center}});
 		Columns->NameCell->SetContent(Columns->Name);
-		Columns->AddChild(Columns->NameCell, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		Columns->AddChild(Columns->Caption, {}, {.Vertical = EMonaAlign::Center});
+		Columns->AddSlot({.Content = Columns->NameCell, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
+		Columns->AddSlot({.Content = Columns->Caption, .Layout = {.Vertical = EMonaAlign::Center}});
 		require(SetContent(Columns, {.Padding = {4, 0, 4, 0}}));
 	}
 
@@ -114,16 +113,19 @@ namespace Durin
 		});
 	}
 
-	auto MTreeRow::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTreeRow::OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::ContextMenu && OnContextMenuOpening)
-		{
-			if (auto Id = GetItemId()) OnContextMenuOpening(*this, *Id, Event.Position);
-			return {true};
-		}
-		auto Reply = MTableRow::OnInput(Event);
+		if (!OnContextMenuOpening) return FMonaReply::Unhandled();
+		if (auto Id = GetItemId()) OnContextMenuOpening(*this, *Id, Event.Position);
+		return FMonaReply::Handled();
+	}
+
+	auto MTreeRow::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		auto Reply = MTableRow::OnMouseButtonUp(Geometry, Event);
 		// Reveal only after release, so a drag starts at the original row position.
-		if (Event.Type == EMonaInput::Up && Reply.bHandled && IsHovered() && IsItemSelected())
+		if (Reply.IsEventHandled() && IsHovered() && IsItemSelected())
 			if (auto List = GetOwnerList())
 				if (auto Id = GetItemId()) List->RequestScrollIntoView(*Id);
 		return Reply;

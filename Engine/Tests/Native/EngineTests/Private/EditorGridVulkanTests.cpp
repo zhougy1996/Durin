@@ -563,7 +563,7 @@ namespace Durin
 			MNew<MButton>({.Caption = "Apply", .OnClick = [] {}}),
 			MNew<MCheckBox>({.Caption = "Enabled", .IsChecked = true, .OnChanged = [](bool) {}})
 		};
-		for (const auto& Row : Rows) ASSERT_TRUE(Stack->AddChild(Row, FMonaBoxSize::Fill()));
+		for (const auto& Row : Rows) ASSERT_TRUE(Stack->AddSlot({.Content = Row, .Placement = FMonaBoxSize::Fill()}));
 		ASSERT_TRUE(Root.SetContent(Stack));
 		Mona::FMonaElementBatcher Batcher;
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -681,7 +681,7 @@ namespace Durin
 
 		struct FDropRow final : MTableRow
 		{
-			auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+			auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation> override
 			{
 				return std::make_shared<FMonaDragDropOperation>();
 			}
@@ -689,8 +689,8 @@ namespace Durin
 				-> std::optional<EMonaItemDropZone> override { return Zone; }
 		};
 		const FMonaListItemId Items[] = {{1}};
-		auto List = MNew<MListView>({.ItemHeight = Cell.y, .ListItemsSource = FMonaListItemsSource::Create(Items),
-			.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = Cell.y, .ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 				auto Row = std::make_shared<FDropRow>();
 				Row->SetContent(MNew<MLabel>({.Text = "Camera"}));
 				return Row;

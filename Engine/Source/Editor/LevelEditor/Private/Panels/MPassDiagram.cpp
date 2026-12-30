@@ -105,9 +105,9 @@ namespace Durin::LevelEditor
 		Tip->MakeContent = [Text = std::move(Text)] {
 			auto Body = MNew<MVerticalBox>({});
 			const auto Split = Text.find('\n');
-			Body->AddChild(MNew<MWrappedLabel>({.Text = Text.substr(0, Split), .Role = &FMonaStyles::Heading}));
+			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Text.substr(0, Split), .Role = &FMonaStyles::Heading})});
 			if (Split != std::string::npos)
-				Body->AddChild(MNew<MWrappedLabel>({.Text = Text.substr(Split + 1)}), {}, {.Padding = {0, 4, 0, 0}});
+				Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Text.substr(Split + 1)}), .Layout = {.Padding = {0, 4, 0, 0}}});
 			return Body;
 		};
 		return Tip;
@@ -335,85 +335,164 @@ namespace Durin::LevelEditor
 		if (!Inside) Hover({}, {});
 	}
 
-	auto MPassDiagram::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MPassDiagram::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
 	{
-		const auto Type = Event.Type;
-		if (Type == EMonaInput::CaptureLost || Type == EMonaInput::FocusLost || Event.IsCancel())
+		if (Panning || MapDrag) CancelPan();
+	}
+
+	auto MPassDiagram::OnFocusLost(const FMonaFocusEvent& Event) -> void
+	{
+		CancelPan();
+	}
+
+	auto MPassDiagram::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (!Event.IsCancel() || (!Panning && !MapDrag)) return FMonaReply::Unhandled();
+		CancelPan();
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MPassDiagram::CancelPan() -> void
+	{
+		Panning = MapDrag = false;
+		BackgroundClick.reset();
+		Hover({}, {});
+	}
+
+	auto MPassDiagram::OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		auto Reply = OnMouseButtonDown(Geometry, Event);
+		if (Reply.IsEventHandled() && Hovered)
 		{
-			Panning = MapDrag = false;
-			BackgroundClick.reset();
-			Hover({}, {});
-			return {.bRelease = true};
+			if (!Focus && OnFocusRequested) OnFocusRequested();
+			Fit();
 		}
-		const auto Local = Event.GetLocalPosition();
-		if (!Local) return {};
+		return Reply;
+	}
+
+	auto MPassDiagram::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button == EMouseButton::Right) return FMonaReply::Unhandled();
+		const auto Local = Geometry.SurfaceToLocal(Event.Position);
 		const auto Bounds = GetArrangedBounds();
 		auto Size = Bounds.Max - Bounds.Min;
 		const float Strip = MapHeight(Size);
 		Size.y -= Strip;
 		const auto View = Camera(Size);
-		if (!Panning && Strip && (MapDrag || Local->y >= Size.y))
+		Pointer = Local;
+		if (Event.Button == EMouseButton::Left && Strip && Local.y >= Size.y)
 		{
 			Hover({}, {});
-			if (Type == EMonaInput::Down || MapDrag)
-			{
-				const auto X = std::clamp((Local->x - MapInset) / (Size.x - 2 * MapInset), 0.f, 1.f);
-				const auto Y = std::clamp((Local->y - Size.y - MapInset) / (Strip - 2 * MapInset), 0.f, 1.f);
-				const float Zoom = std::max(1.f, View.Zoom);
-				auto Center = [Zoom](float Position, float Span, float Screen) {
-					const float Margin = std::min(Span, (Screen - 36) / Zoom) * .5f;
-					return std::clamp(Position * Span, Margin, Span - Margin);
-				};
-				Manual = FCamera{{Center(X, Extent.x, Size.x), Center(Y, Extent.y, Size.y)}, Zoom};
-				MapDrag = Type != EMonaInput::Up;
-				Repaint();
-				return {.bHandled = true, .bCapture = Type == EMonaInput::Down, .bRelease = !MapDrag};
-			}
-			return {.bHandled = true};
+			MapDrag = true;
+			MoveMap(Local, Size, Strip);
+			return FMonaReply::Handled().CaptureMouse(shared_from_this());
 		}
-		const auto Delta = *Local - Size * .5f;
+		const auto Delta = Local - Size * .5f;
 		const auto World = View.Center + Delta / View.Zoom;
-		const auto Previous = std::exchange(Pointer, *Local);
-		if (Type == EMonaInput::Wheel && !Centers.empty())
-		{
-			const float Minimum = std::min({.25f, Size.x / Extent.x, Size.y / (BottomEdge - TopEdge)});
-			const float Zoom = std::clamp(View.Zoom * std::pow(1.2f, Event.WheelDelta), Minimum * .5f, 2.f);
-			Manual = FCamera{World - Delta / Zoom, Zoom};
-			Hover({}, {});
-			Repaint();
-			return {.bHandled = true};
-		}
-		if (Panning && (Type == EMonaInput::Move || Type == EMonaInput::MiddleUp || Type == EMonaInput::Up))
-		{
-			Manual = FCamera{View.Center - (*Local - Previous) / View.Zoom, View.Zoom};
-			if (BackgroundClick && glm::distance(*Local, *BackgroundClick) > 3) BackgroundClick.reset();
-			Panning = Type == EMonaInput::Move;
-			if (!Panning && BackgroundClick && Resource && OnPassSelected) OnPassSelected();
-			Repaint();
-			return {.bHandled = true, .bRelease = !Panning};
-		}
-		if (Type != EMonaInput::Down && Type != EMonaInput::MiddleDown && Type != EMonaInput::Move) return {};
-		if (Type != EMonaInput::MiddleDown)
+		if (Event.Button == EMouseButton::Left)
 		{
 			for (auto I : VisibleRows)
 			{
 				const auto P = Centers[I];
 				if (!FMonaRect{P - Half, P + Half}.Contains(World)) continue;
 				Hover(I, {});
-				if (Type == EMonaInput::Down)
-				{
-					Select(I);
-					if (Event.bDoubleClick)
-					{
-						if (!Focus && OnFocusRequested) OnFocusRequested();
-						Fit();
-					}
-				}
-				return {.bHandled = true, .bFocus = Type == EMonaInput::Down};
+				Select(I);
+				return FMonaReply::Handled().SetUserFocus(shared_from_this());
 			}
 		}
+		Panning = true;
+		BackgroundClick = Event.Button == EMouseButton::Left && !NearestPath(World, View.Zoom) ? std::optional(Local) : std::nullopt;
+		Hover({}, {});
+		return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+	}
+
+	auto MPassDiagram::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		const auto Local = Geometry.SurfaceToLocal(Event.Position);
+		const auto Bounds = GetArrangedBounds();
+		auto Size = Bounds.Max - Bounds.Min;
+		const float Strip = MapHeight(Size);
+		Size.y -= Strip;
+		const auto View = Camera(Size);
+		const auto Previous = std::exchange(Pointer, Local);
+		if (MapDrag)
+		{
+			if (Strip) MoveMap(Local, Size, Strip);
+			return FMonaReply::Handled();
+		}
+		if (Panning)
+		{
+			Manual = FCamera{View.Center - (Local - Previous) / View.Zoom, View.Zoom};
+			if (BackgroundClick && glm::distance(Local, *BackgroundClick) > 3) BackgroundClick.reset();
+			Repaint();
+			return FMonaReply::Handled();
+		}
+		if (Strip && Local.y >= Size.y)
+		{
+			Hover({}, {});
+			return FMonaReply::Handled();
+		}
+		const auto Delta = Local - Size * .5f;
+		const auto World = View.Center + Delta / View.Zoom;
+		for (auto I : VisibleRows)
+		{
+			const auto P = Centers[I];
+			if (!FMonaRect{P - Half, P + Half}.Contains(World)) continue;
+			Hover(I, {});
+			return FMonaReply::Handled();
+		}
+		Hover({}, NearestPath(World, View.Zoom));
+		return FMonaReply::Handled();
+	}
+
+	auto MPassDiagram::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!HasCapture() || Event.Button == EMouseButton::Right) return FMonaReply::Unhandled();
+		if (!MapDrag && !Panning) return FMonaReply::Handled().ReleaseMouseCapture();
+		OnMouseMove(Geometry, Event);
+		Panning = MapDrag = false;
+		if (std::exchange(BackgroundClick, {}) && Resource && OnPassSelected) OnPassSelected();
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MPassDiagram::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Centers.empty()) return FMonaReply::Unhandled();
+		const auto Local = Geometry.SurfaceToLocal(Event.Position);
+		const auto Bounds = GetArrangedBounds();
+		auto Size = Bounds.Max - Bounds.Min;
+		const float Strip = MapHeight(Size);
+		Size.y -= Strip;
+		const auto View = Camera(Size);
+		if (Local.y >= Size.y) return FMonaReply::Handled();
+		const auto Delta = Local - Size * .5f;
+		const auto World = View.Center + Delta / View.Zoom;
+		const float Minimum = std::min({.25f, Size.x / Extent.x, Size.y / (BottomEdge - TopEdge)});
+		const float Zoom = std::clamp(View.Zoom * std::pow(1.2f, Event.WheelDelta), Minimum * .5f, 2.f);
+		Manual = FCamera{World - Delta / Zoom, Zoom};
+		Hover({}, {});
+		Repaint();
+		return FMonaReply::Handled();
+	}
+
+	auto MPassDiagram::MoveMap(FVector2f Local, FVector2f Size, float Strip) -> void
+	{
+		const auto View = Camera(Size);
+		const auto X = std::clamp((Local.x - MapInset) / (Size.x - 2 * MapInset), 0.f, 1.f);
+		const auto Y = std::clamp((Local.y - Size.y - MapInset) / (Strip - 2 * MapInset), 0.f, 1.f);
+		const float Zoom = std::max(1.f, View.Zoom);
+		auto Center = [Zoom](float Position, float Span, float Screen) {
+			const float Margin = std::min(Span, (Screen - 36) / Zoom) * .5f;
+			return std::clamp(Position * Span, Margin, Span - Margin);
+		};
+		Manual = FCamera{{Center(X, Extent.x, Size.x), Center(Y, Extent.y, Size.y)}, Zoom};
+		Repaint();
+	}
+
+	auto MPassDiagram::NearestPath(FVector2f World, float Zoom) const -> std::optional<size_t>
+	{
 		std::optional<size_t> Nearest;
-		float Best = 25.f / (View.Zoom * View.Zoom);
+		float Best = 25.f / (Zoom * Zoom);
 		for (size_t I = 0; I < Paths.size(); ++I)
 			for (size_t J = 1; J < Paths[I].size(); ++J)
 			{
@@ -424,15 +503,7 @@ namespace Durin::LevelEditor
 					Nearest = I;
 				}
 			}
-		if (Type != EMonaInput::Move)
-		{
-			Panning = true;
-			BackgroundClick = Type == EMonaInput::Down && !Nearest ? Local : std::nullopt;
-			Hover({}, {});
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
-		}
-		Hover({}, Nearest);
-		return {.bHandled = true};
+		return Nearest;
 	}
 
 	auto MPassDiagram::PaintMap(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, FCamera View) const -> void

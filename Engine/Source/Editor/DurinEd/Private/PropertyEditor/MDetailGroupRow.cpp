@@ -22,9 +22,9 @@ namespace Durin::PropertyEditor
 		}
 	};
 
-	auto MDetailGroupRow::Initialize(const FDetailGroup& Group, size_t Depth, TAttribute<bool> Expanded, std::function<void(bool)> InSave,
-		bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void
+	auto MDetailGroupRow::Construct(FArguments Args) -> void
 	{
+		auto& [Group, Depth, Expanded, InSave, Favorite, Size] = Args;
 		Band = std::make_shared<MDetailHeader>(Group.bInlineComponents);
 		bFavorite = Favorite;
 		Save = std::move(InSave);
@@ -39,7 +39,7 @@ namespace Durin::PropertyEditor
 		if (Save)
 		{
 			Arrow = MNew<MImage>({});
-			Header->AddChild(Arrow);
+			Header->AddSlot({.Content = Arrow});
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
 				{
@@ -53,15 +53,15 @@ namespace Durin::PropertyEditor
 			});
 			Title = Button;
 		}
-		Header->AddChild(Caption, FMonaBoxSize::Fill());
+		Header->AddSlot({.Content = Caption, .Placement = FMonaBoxSize::Fill()});
 		OnStyleChanged();
 		if (Group.bInlineComponents) Band->ReplaceContent(Title);
 		else if (Depth)
 		{
 			auto Line = MNew<MHorizontalBox>({});
-			Line->AddChild(Title, FMonaBoxSize::Fill());
+			Line->AddSlot({.Content = Title, .Placement = FMonaBoxSize::Fill()});
 			ActionSlot = MNew<MSizeBox>({});
-			Line->AddChild(ActionSlot, {}, {.Padding = {.Right = DetailContentInset}});
+			Line->AddSlot({.Content = ActionSlot, .Layout = {.Padding = {.Right = DetailContentInset}}});
 			Band->ReplaceContent(Line, {.Padding = {0, 0, 0, 1}});
 		}
 		else Band->ReplaceContent(Title, {.Padding = {0, 0, 0, 1}});
@@ -71,10 +71,10 @@ namespace Durin::PropertyEditor
 			Body->SetCollapsed(!IsExpanded.Get());
 			Components = std::make_shared<MDetailColumns>(Size);
 			Components->SetComponents(Band, Body);
-			AddChild(Components, {}, {.Padding = {0, 1, 0, 1}});
+			AddSlot({.Content = Components, .Layout = {.Padding = {0, 1, 0, 1}}});
 			return;
 		}
-		AddChild(Band, {}, {.Padding = {0, Depth ? 0.f : 3.f, 0, 0}});
+		AddSlot({.Content = Band, .Layout = {.Padding = {0, Depth ? 0.f : 3.f, 0, 0}}});
 	}
 
 	auto MDetailGroupRow::UpdateChildrenAfterLayout() -> void
@@ -85,8 +85,8 @@ namespace Durin::PropertyEditor
 		const float Inset = IsWide ? DetailNameInset(DetailGroupLevel(GroupDepth), bool(Arrow))
 			: DetailCompactInset(GroupDepth, bool(Arrow), bFavorite);
 		if (Arrow)
-			Header->SetSlot(Arrow, {}, {.Padding = {Inset, 0, DetailArrowGap, 0}, .Vertical = EMonaAlign::Center});
-		else Header->SetSlot(Caption, FMonaBoxSize::Fill(), {.Padding = {.Left = Inset}});
+			Header->SetSlot({.Content = Arrow, .Layout = {.Padding = {Inset, 0, DetailArrowGap, 0}, .Vertical = EMonaAlign::Center}});
+		else Header->SetSlot({.Content = Caption, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = Inset}}});
 	}
 
 	auto MDetailGroupRow::OnStyleChanged() -> void

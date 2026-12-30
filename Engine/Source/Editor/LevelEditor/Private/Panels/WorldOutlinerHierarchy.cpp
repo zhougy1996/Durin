@@ -249,7 +249,8 @@ namespace Durin::LevelEditor
 			for (const auto& [Folder, Id] : FolderIds)
 				if (Model.IsExpanded(Folder)) Expanded.push_back({Id});
 		}
-		if (!Tree.RequestTreeRefresh(std::move(Source), std::move(Expanded))) return false;
+		if (!Tree.SetTreeItemsSource(std::move(Source))) return false;
+		Tree.SetExpandedItems(std::move(Expanded));
 		bRestoreExpansion = false;
 		return true;
 	}

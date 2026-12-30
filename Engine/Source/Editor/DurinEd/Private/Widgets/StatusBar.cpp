@@ -119,30 +119,32 @@ namespace Durin
 		}
 
 	public:
-		static auto Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FUICommandList> Actions)
-			-> std::shared_ptr<MStatusMessage>
+		struct FArguments
 		{
-			auto Row = std::make_shared<MStatusMessage>();
-			Row->Source = std::move(Source);
-			Row->Actions = std::move(Actions);
-			const auto Weak = std::weak_ptr(Row);
+			std::weak_ptr<const FStatusBarSource> Source;
+			std::weak_ptr<FUICommandList> Actions;
+		};
+		auto Construct(FArguments Args) -> void
+		{
+			Source = std::move(Args.Source);
+			Actions = std::move(Args.Actions);
+			const auto Weak = std::weak_ptr(std::static_pointer_cast<MStatusMessage>(shared_from_this()));
 			auto Indicator = std::make_shared<MStatusIndicator>();
 			auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-			auto Task = MNew<MButton>({.Caption = "", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Execute(); }});
-			Row->Task = Task;
+			Task = MNew<MButton>({.Caption = "", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Execute(); }});
 			Task->SetName("StatusAction");
 			Task->SetStyleRole(&FMonaStyles::Tool);
 			Task->SetCollapsed(true);
 			Indicator->SetCollapsed(true);
-			Row->AddChild(Indicator, {}, {.Padding = {3, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-			Row->AddChild(Label, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
-			Row->AddChild(Task, {}, {.Vertical = EMonaAlign::Center});
-			Row->Message.Assign(*Row, TAttribute<FMessage>::CreateLambda([Self = Row.get()] {
+			AddSlot({.Content = Indicator, .Layout = {.Padding = {3, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
+			AddSlot({.Content = Label, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center}});
+			AddSlot({.Content = Task, .Layout = {.Vertical = EMonaAlign::Center}});
+			Message.Assign(*this, TAttribute<FMessage>::CreateLambda([Self = this] {
 				auto Next = Self->Read();
 				// A held press belongs to its original target until release.
 				if (Self->Task->HasCapture() && Next.Target != Self->Message.Get().Target) return Self->Message.Get();
 				return Next;
-			}), [Source = Row->Source, Indicator, Label, Task](const FMessage& Value) {
+			}), [Source = Source, Indicator, Label, Task = Task](const FMessage& Value) {
 				auto Host = Source.lock();
 				auto* Manager = Value.Notification && Host ? Host->Notifications.Get() : nullptr;
 				const auto* Status = Manager ? Manager->GetStatusNotification() : nullptr;
@@ -172,25 +174,16 @@ namespace Durin
 				auto Self = Weak.lock();
 				return Self && Self->CanExecute();
 			}));
-			return Row;
 		}
 	};
 
-	auto MStatusBar::Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FUICommandList> Actions,
-		std::shared_ptr<MWidget> Document) -> std::shared_ptr<MStatusBar>
+	auto MStatusBar::Construct(FArguments Args) -> void
 	{
-		auto Bar = std::make_shared<MStatusBar>();
-		Bar->Source = std::move(Source);
-		Bar->Actions = std::move(Actions);
-		Bar->Initialize(std::move(Document));
-		return Bar;
-	}
-
-	auto MStatusBar::Initialize(std::shared_ptr<MWidget> Document) -> void
-	{
+		Source = std::move(Args.Source);
+		Actions = std::move(Args.Actions);
 		SetName("StatusBar");
 		auto Row = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
-		AddChild(Row, {.Limits = {26}});
+		AddSlot({.Content = Row, .Placement = {.Limits = {26}}});
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<MStatusBar>(shared_from_this()));
 		auto Badge = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Status});
 		Counts.Assign(*this, TAttribute<FCounts>::CreateLambda([this] {
@@ -237,7 +230,7 @@ namespace Durin
 					return Self && Self->GetSurfaceSize().x < 340;
 				});
 			auto Button = MNew<MEditorTool>(std::move(Args));
-			Row->AddChild(Button, {}, {.Padding = {4, 0, 4, 0}});
+			Row->AddSlot({.Content = Button, .Layout = {.Padding = {4, 0, 4, 0}}});
 		};
 		Add(&FStatusBarSource::ContentDrawer, EEditorIcon::Folder);
 		Add(&FStatusBarSource::Console, EEditorIcon::Terminal);
@@ -246,7 +239,7 @@ namespace Durin
 			auto Self = Weak.lock();
 			return !Self || !Self->IsCompact() || !Self->Counts.Get().Unread;
 		}));
-		Row->AddChild(Badge, {}, {.Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = Badge, .Layout = {.Vertical = EMonaAlign::Center}});
 		auto Overflow = MNew<SMenuAnchor>({.Caption = "More", .Entries = {Entry(&FStatusBarSource::Console), Entry(&FStatusBarSource::Activity)},
 			.Capture = [Commands = Actions] {
 				auto List = Commands.lock();
@@ -256,13 +249,13 @@ namespace Durin
 			auto Self = Weak.lock();
 			return !Self || !Self->IsBound() || !Self->IsCompact();
 		}));
-		Row->AddChild(Overflow, {}, {.Padding = {3, 0, 3, 0}, .Vertical = EMonaAlign::Center});
-		if (Document)
+		Row->AddSlot({.Content = Overflow, .Layout = {.Padding = {3, 0, 3, 0}, .Vertical = EMonaAlign::Center}});
+		if (Args.Document)
 		{
-			Row->AddChild(MNew<MEditorDivider>({}), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-			Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
+			Row->AddSlot({.Content = MNew<MEditorDivider>({}), .Layout = {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
+			Row->AddSlot({.Content = Args.Document, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center}});
 		}
-		else Row->AddChild(MStatusMessage::Create(Source, Actions), FMonaBoxSize::Fill(),
-			{.Padding = {8, 0, 4, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
+		else Row->AddSlot({.Content = MNew<MStatusMessage>({Source, Actions}), .Placement = FMonaBoxSize::Fill(),
+			.Layout = {.Padding = {8, 0, 4, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center}});
 	}
 }

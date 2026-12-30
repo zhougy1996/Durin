@@ -366,7 +366,7 @@ TEST(FEditorStatusBarTests, MountedBarTracksNotificationsAndUnreadRecordsWithout
 	auto Actions = std::make_shared<FUICommandList>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 40}, 1));
-	ASSERT_TRUE(Root.SetContent(MStatusBar::Create(Source, Actions)));
+	ASSERT_TRUE(Root.SetContent(MNew<MStatusBar>({Source, Actions})));
 	const auto Ready = Root.Update();
 	Unread = 2;
 	const auto Badge = Root.Update();

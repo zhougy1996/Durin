@@ -26,7 +26,6 @@
 #include "Editor/PlayWorldCommands.h"
 #include "Panels/WorldOutlinerHierarchy.h"
 #include "Panels/WorldOutlinerRowSelection.h"
-#include "Panels/WorldOutlinerTreeSelection.h"
 #include "Actors/SceneOutlinerDropTarget.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
 #include "DObject/Package.h"
@@ -975,7 +974,7 @@ TEST(FDetailsPanelTargetingTests, DetailsRefreshFollowsMountedVisibleBranch)
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 600}, 1));
 	auto Panel = MNew<MVerticalBox>({});
-	Panel->AddChild(View->AsWidget());
+	Panel->AddSlot({.Content = View->AsWidget()});
 	ASSERT_TRUE(Root.SetContent(Panel));
 	Root.TickWidgets();
 	EXPECT_EQ(Builds, 1);
@@ -1193,7 +1192,7 @@ TEST(FWorldOutlinerHierarchyTests, EmptySearchAndLevelReplacementPublishOnce)
 	auto* B = Next->SpawnActor<AActor>("Twin");
 	ASSERT_TRUE(A && B);
 	FWorldOutlinerHierarchy Source;
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 		return MNew<MTableRowBase>({});
 	}});
 	FMonaWidgetRoot Root;
@@ -1204,7 +1203,7 @@ TEST(FWorldOutlinerHierarchyTests, EmptySearchAndLevelReplacementPublishOnce)
 		Source.SetFilter(Filter);
 		ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 		Root.Update();
-		ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), ExpectedRows);
+		ASSERT_EQ(Tree->GetItems().size(), ExpectedRows);
 		EXPECT_EQ(Source.Refresh(Current), FWorldOutlinerHierarchy::ERefresh::None);
 		Source.SetFilter(Filter);
 		EXPECT_TRUE(Source.RequestTreeRefresh(*Tree));
@@ -1212,17 +1211,17 @@ TEST(FWorldOutlinerHierarchyTests, EmptySearchAndLevelReplacementPublishOnce)
 	};
 	Publish(Level, {}, 2);
 	const FMonaListItemId Old{Source.FindId(A)};
-	EXPECT_EQ(Tree->GetItemsSource()->FindIndex(Old), 1);
+	EXPECT_EQ(Tree->IndexOfItem(Old), 1);
 	Publish(Level, "no matching actor", 1);
-	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Old));
+	EXPECT_FALSE(Tree->IndexOfItem(Old));
 	Publish(Level, {}, 2);
-	EXPECT_EQ(Tree->GetItemsSource()->FindIndex(Old), 1);
+	EXPECT_EQ(Tree->IndexOfItem(Old), 1);
 	auto Snapshot = Source.GetTreeSource();
 	Publish(Next, {}, 2);
 	EXPECT_FALSE(Snapshot->IsCurrent());
 	EXPECT_EQ(Source.Resolve(Old.Value), nullptr);
-	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Old));
-	EXPECT_EQ(Tree->GetItemsSource()->FindIndex({Source.FindId(B)}), 1);
+	EXPECT_FALSE(Tree->IndexOfItem(Old));
+	EXPECT_EQ(Tree->IndexOfItem({Source.FindId(B)}), 1);
 	Publish(nullptr, {}, 0);
 	EXPECT_TRUE(Tree->GetTreeItemsSource()->GetRoots().empty());
 }
@@ -1378,7 +1377,7 @@ TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSib
 	FWorldOutlinerHierarchy Source;
 	Source.Refresh(Level);
 	const FMonaListItemId Parent{Source.FindId(A)}, Child{Source.FindId(B)};
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 		return MNew<MTableRowBase>({});
 	}});
 	FMonaWidgetRoot Root;
@@ -1391,7 +1390,7 @@ TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSib
 	Root.Update();
 	auto First = Tree->GetTreeItemsSource();
 	EXPECT_FALSE(Tree->IsItemExpanded(Parent));
-	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Child));
+	EXPECT_FALSE(Tree->IndexOfItem(Child));
 	ASSERT_TRUE(A->SetActorLabel("Alpha 2"));
 	EXPECT_FALSE(Source.RequestTreeRefresh(*Tree));
 	EXPECT_EQ(Source.Refresh(Level), ERefresh::Presentation);
@@ -1406,17 +1405,17 @@ TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSib
 	EXPECT_FALSE(Tree->RequestRevealItem(Child));
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 	Root.Update();
-	EXPECT_EQ(Tree->GetItemsSource()->FindIndex(Parent), 2);
+	EXPECT_EQ(Tree->IndexOfItem(Parent), 2);
 	Source.SetFilter("target");
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 	Root.Update();
 	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
-	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+	EXPECT_TRUE(Tree->IndexOfItem(Child));
 	Source.SetFilter({});
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 	Root.Update();
 	EXPECT_FALSE(Tree->IsItemExpanded(Parent));
-	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Child));
+	EXPECT_FALSE(Tree->IndexOfItem(Child));
 	ASSERT_TRUE(Tree->SetItemExpansion(Parent, true));
 	Source.SetFilter("target");
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
@@ -1426,7 +1425,7 @@ TEST(FWorldOutlinerHierarchyTests, PublishesSearchExpansionAndReusesUnchangedSib
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 	Root.Update();
 	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
-	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+	EXPECT_TRUE(Tree->IndexOfItem(Child));
 }
 
 TEST(FWorldOutlinerHierarchyTests, ExpandAllPreservesIntentWhenALeafGainsChildren)
@@ -1443,7 +1442,7 @@ TEST(FWorldOutlinerHierarchyTests, ExpandAllPreservesIntentWhenALeafGainsChildre
 	FWorldOutlinerHierarchy Source;
 	Source.Refresh(Level);
 	const FMonaListItemId Parent{Source.FindId(A)}, Child{Source.FindId(B)};
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 		return MNew<MTableRowBase>({});
 	}});
 	FMonaWidgetRoot Root;
@@ -1458,11 +1457,11 @@ TEST(FWorldOutlinerHierarchyTests, ExpandAllPreservesIntentWhenALeafGainsChildre
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 	Root.Update();
 	EXPECT_TRUE(Tree->IsItemExpanded(Parent));
-	EXPECT_TRUE(Tree->GetItemsSource()->FindIndex(Child));
+	EXPECT_TRUE(Tree->IndexOfItem(Child));
 	Source.SetExpanded(Parent.Value, false);
 	ASSERT_TRUE(Source.RequestTreeRefresh(*Tree));
 	Root.Update();
-	EXPECT_FALSE(Tree->GetItemsSource()->FindIndex(Child));
+	EXPECT_FALSE(Tree->IndexOfItem(Child));
 }
 
 TEST(FSceneOutlinerDropTargetTests, ParseAndRevalidateWithoutATreeOrCachedApproval)
@@ -1581,97 +1580,6 @@ TEST(FSceneOutlinerDropTargetTests, HierarchyRejectsChangedSelectionAndRetiredLe
 	Context.SynchronizeWorld(nullptr);
 	EXPECT_EQ(Target.Drop(Drag).Result, EResult::WrongLevel);
 	EXPECT_FALSE(Child->GetAttachParentActor());
-}
-
-TEST(FWorldOutlinerTreeSelectionTests, ProjectsEditorSelectionWithoutFeedingRefreshBack)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using EGesture = FWorldOutlinerTreeSelection::EGesture;
-	auto* World = NewObject<DWorld>(GetTransientPackage(), "OutlinerSelectionWorld");
-	World->InitWorld();
-	auto* Level = World->GetPersistentLevel();
-	auto* A = Level->SpawnActor<AActor>("First");
-	auto* B = Level->SpawnActor<AActor>("Second");
-	auto* C = Level->SpawnActor<AActor>("Third");
-	ASSERT_TRUE(A && B && C);
-	FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	auto& Selection = Context.GetMutableSelectionSet();
-	FWorldOutlinerHierarchy Source;
-	Source.Refresh(Level);
-	FWorldOutlinerTreeSelection Bridge(Selection, Source);
-	const FMonaListItemId First{Source.FindId(A)}, Second{Source.FindId(B)}, Third{Source.FindId(C)};
-	ASSERT_TRUE(A->AddInstanceComponent(DSceneComponent::StaticClass(), "RootA"));
-	ASSERT_TRUE(B->AddInstanceComponent(DSceneComponent::StaticClass(), "RootB"));
-	ASSERT_TRUE(B->AttachToActor(A));
-	ASSERT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::Incremental);
-	const auto Snapshot = Source.GetTreeSource();
-	ASSERT_TRUE(Snapshot);
-	ASSERT_EQ(Snapshot->GetRoots().size(), 1u);
-	ASSERT_TRUE(Snapshot->IsBound());
-	ASSERT_TRUE(Snapshot->GetInfo(Second));
-	EXPECT_EQ(Snapshot->GetInfo(Second)->Parent, First);
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Snapshot,
-		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; }});
-	Tree->SetSelectionMode(EMonaSelectionMode::Multi);
-	int Events = 0;
-	auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
-	Tree->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo Info) {
-		if (Info == EMonaSelectInfo::Direct) EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Clear));
-	});
-	Selection.SelectActor(B);
-	Bridge.Synchronize(*Tree);
-	EXPECT_TRUE(Tree->IsItemExpanded(First));
-	EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
-	Tree->SetItemExpansion(First, false);
-	Bridge.Synchronize(*Tree);
-	EXPECT_FALSE(Tree->IsItemExpanded(First));
-	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
-	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 0);
-	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Replace, Second));
-	Tree->SetItemExpansion(First, true);
-	Bridge.Synchronize(*Tree);
-	EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
-	EXPECT_EQ(Events, 1);
-	EXPECT_EQ(Source.Refresh(Level), FWorldOutlinerHierarchy::ERefresh::None);
-	EXPECT_EQ(Source.GetTreeSource(), Snapshot);
-	Source.SetFilter("Third");
-	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Clear));
-	ASSERT_TRUE(Tree->RefreshTree(Source.GetTreeSource()));
-	Bridge.Synchronize(*Tree);
-	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
-	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 0);
-	Source.SetFilter({});
-	ASSERT_TRUE(Tree->RefreshTree(Source.GetTreeSource()));
-	Tree->SetItemExpansion(First, true);
-	Bridge.Synchronize(*Tree);
-	EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
-	Bridge.Apply(*Tree, EGesture::Toggle, Second);
-	Bridge.Apply(*Tree, EGesture::Range, Third);
-	Bridge.Synchronize(*Tree);
-	EXPECT_EQ(Events, 3);
-	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
-	EXPECT_TRUE(Selection.IsActorSelected(B));
-	EXPECT_FALSE(Selection.IsActorSelected(A));
-	Tree->SetItemExpansion(First, false);
-	Bridge.Apply(*Tree, EGesture::SelectAll);
-	EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
-	EXPECT_FALSE(Selection.IsActorSelected(B));
-	Selection.SetSelectedActors({C, A, C, nullptr}, A);
-	EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
-	EXPECT_EQ(Selection.GetSelectedActors().front().Get(), C);
-	ASSERT_TRUE(Level->RemoveActor(A));
-	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::SelectAll));
-	Context.SynchronizeWorld(World);
-	Source.Refresh(Level);
-	ASSERT_TRUE(Tree->RefreshTree(Source.GetTreeSource()));
-	Bridge.Synchronize(*Tree);
-	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 1);
-	EXPECT_TRUE(Tree->GetSelection().IsSelected(Third));
-	EXPECT_FALSE(Bridge.Apply(*Tree, EGesture::Replace, First));
-	EXPECT_EQ(Events, 5);
-	Selection.OnActorSelectionApplied.Remove(Handle);
 }
 
 TEST(FWorldOutlinerRowSelectionTests, ReplacesLocalRowsAndClearsThemWhenSharedSelectionChanges)

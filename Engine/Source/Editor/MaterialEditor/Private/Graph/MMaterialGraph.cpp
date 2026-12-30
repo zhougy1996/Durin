@@ -156,108 +156,159 @@ namespace Durin::MaterialEditor
 		Menu = PushMenu(Builder.MakeWidget(), Anchor);
 	}
 
-	auto MMaterialGraph::OnDragOver(const FMonaDragDropEvent& Event) -> bool
+	auto MMaterialGraph::OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply
 	{
 		auto Asset = Event.GetOperationAs<FAssetDragDropOp>();
-		return !ReadOnly && !Canvas.expired() && Asset && Asset->IsCurrent();
+		return !ReadOnly && !Canvas.expired() && Asset && Asset->IsCurrent() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
-	auto MMaterialGraph::OnDrop(const FMonaDragDropEvent& Event) -> bool
+	auto MMaterialGraph::OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply
 	{
-		if (!OnDragOver(Event)) return false;
+		if (!OnDragOver(Geometry, Event).IsEventHandled()) return FMonaReply::Unhandled();
 		auto C = Canvas.lock();
-		if (!C) return false;
+		if (!C) return FMonaReply::Unhandled();
 		auto Op = Event.GetOperationAs<FAssetDragDropOp>();
-		const auto Position = C->ScreenToGraph(Event.Pointer.Geometry.SurfaceToLocal(Event.Pointer.Position), {});
+		const auto Position = C->ScreenToGraph(Geometry.SurfaceToLocal(Event.Pointer.Position), {});
 		auto* Asset = LoadObject<DObject>(Op->Path);
-		if (!Asset || !Op->IsCurrent() || !IsMounted()) return false;
-		if (!C->DropAsset(*Asset, Position)) return false;
+		if (!Asset || !Op->IsCurrent() || !IsMounted()) return FMonaReply::Unhandled();
+		if (!C->DropAsset(*Asset, Position)) return FMonaReply::Unhandled();
 		Repaint();
-		return true;
+		return FMonaReply::Handled();
 	}
 
-	auto MMaterialGraph::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MMaterialGraph::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (!Event.IsCancel()) return FMonaReply::Unhandled();
+		CancelGesture();
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MMaterialGraph::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		if (auto C = Canvas.lock(); Panning || (C && !C->IsIdle())) CancelGesture();
+	}
+
+	auto MMaterialGraph::OnFocusLost(const FMonaFocusEvent& Event) -> void
+	{
+		CancelGesture();
+	}
+
+	auto MMaterialGraph::CancelGesture() -> void
+	{
+		Panning = false;
+		if (auto C = Canvas.lock()) C->ResetInteraction();
+		Repaint();
+	}
+
+	auto MMaterialGraph::OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (auto C = Canvas.lock(); C && Event.Button == EMouseButton::Left && !Event.Has(EKeyModFlags::Alt))
+		{
+			const auto Hit = C->HitTest(Geometry.GetLocalSize(), Geometry.SurfaceToLocal(Event.Position));
+			if (!Hit.bPinExpansion && !Hit.Pin && Hit.Node && C->OpenNode(*Hit.Node)) return FMonaReply::Handled();
+		}
+		return OnMouseButtonDown(Geometry, Event);
+	}
+
+	auto MMaterialGraph::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
 		auto C = Canvas.lock();
-		if (!C) return {};
-		const auto Type = Event.Type;
-		if (Type == EMonaInput::CaptureLost || Type == EMonaInput::FocusLost || Event.IsCancel())
-		{
-			Panning = false;
-			C->ResetInteraction();
-			Repaint();
-			return {.bHandled = Event.IsCancel(), .bRelease = true};
-		}
-		auto Local = Event.GetLocalPosition();
-		if (!Local) return {};
-		const FVector2f Mouse = *Local;
-		const auto Previous = std::exchange(Pointer, Mouse);
-		if (Type == EMonaInput::Wheel)
-		{
-			C->ZoomAt(Mouse, Event.WheelDelta);
-			Repaint();
-			return {.bHandled = true};
-		}
-		if (Type == EMonaInput::MiddleDown)
+		if (!C) return FMonaReply::Unhandled();
+		const auto Mouse = Geometry.SurfaceToLocal(Event.Position);
+		Pointer = Mouse;
+		if (Event.Button == EMouseButton::Middle)
 		{
 			Panning = true;
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
 		}
-		if (Panning)
-		{
-			C->PanBy(Mouse - Previous);
-			Panning = Type != EMonaInput::MiddleUp;
-			Repaint();
-			return {.bHandled = true, .bRelease = !Panning};
-		}
-		if (Type == EMonaInput::Move)
-		{
-			if (C->IsIdle()) return {};
-			C->UpdateMove(Mouse, false);
-			Repaint();
-			return {.bHandled = true};
-		}
-		if (Type != EMonaInput::ContextMenu && Type != EMonaInput::Down && Type != EMonaInput::Up) return {};
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 		const auto Hit = C->HitTest(GetArrangedGeometry().GetLocalSize(), Mouse);
 		const bool Shift = Event.Has(EKeyModFlags::Shift);
-		if (Type == EMonaInput::ContextMenu)
+		if (Event.Has(EKeyModFlags::Alt))
 		{
-			if (!C->IsIdle())
-			{
-				C->ResetInteraction();
-				Repaint();
-				return {.bHandled = true, .bRelease = true};
-			}
-			if (Hit.Node) C->SelectNode(*Hit.Node);
-			OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), Hit.Pin, !Hit.Node);
+			if (!ReadOnly && Hit.Pin) C->CheckCommand(C->EditorGraph->GetSchema().BreakPinLinks(Hit.Pin));
 			Repaint();
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
-		if (Type == EMonaInput::Down)
+		if (Hit.bPinExpansion) C->ToggleNodePins(Hit.Node->GetView().Node.Id);
+		else if (!ReadOnly && Hit.Pin) C->BeginLink(*Hit.Pin, Mouse);
+		else if (Hit.Node)
 		{
-			if (Event.Has(EKeyModFlags::Alt))
-			{
-				if (!ReadOnly && Hit.Pin) C->CheckCommand(C->EditorGraph->GetSchema().BreakPinLinks(Hit.Pin));
-				Repaint();
-				return {.bHandled = true};
-			}
-			if (Hit.bPinExpansion) C->ToggleNodePins(Hit.Node->GetView().Node.Id);
-			else if (!ReadOnly && Hit.Pin) C->BeginLink(*Hit.Pin, Mouse);
-			else if (Hit.Node)
-			{
-				if (Event.bDoubleClick && C->OpenNode(*Hit.Node)) return {.bHandled = true};
-				const bool Toggle = Shift || Event.Has(EKeyModFlags::Control | EKeyModFlags::Super);
-				if (C->SelectNode(*Hit.Node, Toggle) && !ReadOnly) C->BeginMove(Mouse);
-			}
-			else C->BeginMarquee(Mouse, Shift);
-			Repaint();
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
+			const bool Toggle = Shift || Event.Has(EKeyModFlags::Control | EKeyModFlags::Super);
+			if (C->SelectNode(*Hit.Node, Toggle) && !ReadOnly) C->BeginMove(Mouse);
 		}
+		else C->BeginMarquee(Mouse, Shift);
+		Repaint();
+		return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+	}
+
+	auto MMaterialGraph::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!HasCapture() || Event.Button == EMouseButton::Right) return FMonaReply::Unhandled();
+		auto C = Canvas.lock();
+		if (!C) return FMonaReply::Handled().ReleaseMouseCapture();
+		const auto Mouse = Geometry.SurfaceToLocal(Event.Position);
+		if (Event.Button == EMouseButton::Middle && Panning)
+		{
+			C->PanBy(Mouse - Pointer);
+			Panning = false;
+			Repaint();
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+		if (Panning) return FMonaReply::Unhandled();
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Handled().ReleaseMouseCapture();
+		const auto Hit = C->HitTest(GetArrangedGeometry().GetLocalSize(), Mouse);
+		const bool Shift = Event.Has(EKeyModFlags::Shift);
 		const auto* From = C->FinishDrag(Mouse, Hit.Pin, Shift);
-		if (From && !Hit.Node && !Event.bPointerOccluded && Event.Geometry.Contains(Event.Position))
+		if (From && !Hit.Node && !Event.bPointerOccluded && Geometry.Contains(Event.Position))
 			OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), From, true);
 		Repaint();
-		return {.bHandled = true, .bRelease = true};
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MMaterialGraph::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		auto C = Canvas.lock();
+		if (!C) return FMonaReply::Unhandled();
+		const auto Mouse = Geometry.SurfaceToLocal(Event.Position);
+		const auto Previous = std::exchange(Pointer, Mouse);
+		if (Panning) C->PanBy(Mouse - Previous);
+		else
+		{
+			if (C->IsIdle()) return FMonaReply::Unhandled();
+			C->UpdateMove(Mouse, false);
+		}
+		Repaint();
+		return FMonaReply::Handled();
+	}
+
+	auto MMaterialGraph::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		auto C = Canvas.lock();
+		if (!C) return FMonaReply::Unhandled();
+		const auto Mouse = Geometry.SurfaceToLocal(Event.Position);
+		Pointer = Mouse;
+		C->ZoomAt(Mouse, Event.WheelDelta);
+		Repaint();
+		return FMonaReply::Handled();
+	}
+
+	auto MMaterialGraph::OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		auto C = Canvas.lock();
+		if (!C) return FMonaReply::Unhandled();
+		const auto Mouse = Geometry.SurfaceToLocal(Event.Position);
+		const auto Hit = C->HitTest(GetArrangedGeometry().GetLocalSize(), Mouse);
+		if (!C->IsIdle())
+		{
+			C->ResetInteraction();
+			Repaint();
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+		if (Hit.Node) C->SelectNode(*Hit.Node);
+		OpenMenu(Event.Position, C->ScreenToGraph(Mouse, {}), Hit.Pin, !Hit.Node);
+		Repaint();
+		return FMonaReply::Handled();
 	}
 
 	auto MMaterialGraph::PaintPreview(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,

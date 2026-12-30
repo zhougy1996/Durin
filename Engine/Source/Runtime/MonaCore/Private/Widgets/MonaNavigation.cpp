@@ -3,10 +3,9 @@
 
 namespace Durin
 {
-	auto FMonaInput::GetNavigation() const -> EMonaNavigation
+	auto FMonaKeyEvent::GetNavigation() const -> EMonaNavigation
 	{
-		if (Type == EMonaInput::Action) return Direction;
-		return Type == EMonaInput::KeyDown ? FMonaNavigationConfig{}.Direction(Key, Mods) : EMonaNavigation::None;
+		return Direction != EMonaNavigation::None ? Direction : FMonaNavigationConfig{}.Direction(Key, Mods);
 	}
 
 	auto FMonaNavigationConfig::Direction(EKey Key, EKeyModFlags Mods) const -> EMonaNavigation
@@ -26,10 +25,9 @@ namespace Durin
 		}
 	}
 
-	auto FMonaInput::GetAction() const -> EMonaAction
+	auto FMonaKeyEvent::GetAction() const -> EMonaAction
 	{
-		if (Type == EMonaInput::Action) return Action;
-		return Type == EMonaInput::KeyDown ? FMonaNavigationConfig{}.Action(Key, Mods) : EMonaAction::None;
+		return Action != EMonaAction::None ? Action : FMonaNavigationConfig{}.Action(Key, Mods);
 	}
 
 	auto FMonaNavigationConfig::Action(EKey Key, EKeyModFlags Mods) const -> EMonaAction
@@ -147,11 +145,10 @@ namespace Durin
 
 			// A one-row viewport can recycle the source itself. The owner must
 			// survive layout, and no other transfer may intervene.
-			Requester = Path[I].Widget;
-			const auto Before = User().FocusVersion;
+			const FMonaWidgetAttachment Requester(*Path[I].Widget);
+			const auto Host = HostVersion, Before = User().FocusVersion;
 			RefreshLayout();
-			const bool Live = !Requester.expired();
-			Requester.reset();
+			const bool Live = Host == HostVersion && Requester.Pin();
 			const bool LostSource = User().FocusVersion == Before + 1 && !GetFocus()
 				&& User().FocusCause == EMonaFocusCause::Cancel;
 			if (!Live || GetCapture() || (User().FocusVersion != Before && !LostSource)) return true;
@@ -175,7 +172,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Navigate(EMonaNavigation Direction, EMonaInputSource Source) -> bool
 	{
-		if (Direction == EMonaNavigation::None || bDispatch || bTraversing || bFlushing || IsDragDropping() || GetCapture()) return false;
+		if (Direction == EMonaNavigation::None || DefersEdits() || bFlushing || IsDragDropping() || GetCapture()) return false;
 		const auto Version = User().FocusVersion;
 		RefreshLayout();
 		if (!Content || GetCapture() || (Version != User().FocusVersion && GetFocus())) return false;
@@ -185,13 +182,18 @@ namespace Durin
 
 		auto* Scope = Content.get();
 		FMonaNavigationReply Reply;
-		bTraversing = true;
-		auto Boundary = FMonaEventRouter::Bubble(Path, [&](const FMonaArrangedWidget& Node) {
-			Reply = Node.Widget->OnNavigation(Direction, Source);
-			return Reply.Rule != EMonaNavigationRule::Escape;
-		});
-		if (Boundary) Scope = Boundary.get();
-		bTraversing = false;
+		const auto Host = HostVersion;
+		{
+			const auto ScopeGuard = Notify();
+			auto Boundary = FMonaEventRouter::Bubble(Path, [&](const FMonaArrangedWidget& Node) {
+				Reply = Node.Widget->OnNavigation(Direction, Source);
+				return Reply.Rule != EMonaNavigationRule::Escape;
+			});
+			if (Boundary) Scope = Boundary.get();
+		}
+		FlushEdits();
+		if (Host != HostVersion || Version != User().FocusVersion || GetCapture() || IsDragDropping()) return true;
+		if (Scope != Content.get() && Scope->Root != this) return false;
 		const bool Linear = Reply.Rule == EMonaNavigationRule::WrapSequential;
 		const bool Wrap = Linear || Reply.Rule == EMonaNavigationRule::Wrap;
 		std::shared_ptr<MWidget> Destination;
@@ -222,9 +224,7 @@ namespace Durin
 			Destination = Found->shared_from_this();
 		}
 		Path.clear();
-		bDispatch = true;
-		const bool Accepted = ChangeFocus(Destination, EMonaFocusCause::Navigation, Source);
-		bDispatch = false;
+		const bool Accepted = User().ChangeFocus(*this, Destination, EMonaFocusCause::Navigation, Source);
 		FlushEdits();
 		return Accepted;
 	}

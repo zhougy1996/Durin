@@ -25,6 +25,6 @@ namespace Durin
 				}
 			}
 		}
-		return MListView::ResolveOffset(Reset);
+		return MListViewBase::ResolveOffset(Reset);
 	}
 }

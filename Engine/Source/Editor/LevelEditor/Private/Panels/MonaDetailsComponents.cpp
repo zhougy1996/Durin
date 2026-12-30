@@ -38,7 +38,6 @@ namespace Durin::LevelEditor
 		class MShortcutLabel final : public MLabel
 		{
 		public:
-			using MLabel::MLabel;
 			auto IsSelfHitTestVisible() const -> bool override { return false; }
 		};
 
@@ -156,7 +155,7 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FComponentCreation> Creation;
 		std::vector<FPart> Created;
 		const auto Previous = UndoId();
-		FPartSelection Before{SelectedParts, RangeAnchor};
+		auto Before = SelectedParts;
 		bool Applied = false;
 		switch (Action)
 		{

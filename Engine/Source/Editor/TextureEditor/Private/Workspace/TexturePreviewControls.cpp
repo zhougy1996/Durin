@@ -40,11 +40,11 @@ namespace Durin::TextureEditor
 		Viewport->OnZoom = Zoom;
 		auto Box = MNew<MVerticalBox>({});
 		auto Line = MNew<MHorizontalBox>({});
-		Line->AddChild(MNew<MButton>({.Caption = "Fit", .OnClick = [Zoom, Weak = std::weak_ptr(Viewport)] {
+		Line->AddSlot({.Content = MNew<MButton>({.Caption = "Fit", .OnClick = [Zoom, Weak = std::weak_ptr(Viewport)] {
 			if (auto Canvas = Weak.lock()) Canvas->ResetPan();
 			Zoom(0);
-		}}));
-		Line->AddChild(MNew<MButton>({.Caption = "1:1", .OnClick = [Zoom] { Zoom(1); }}));
+		}})});
+		Line->AddSlot({.Content = MNew<MButton>({.Caption = "1:1", .OnClick = [Zoom] { Zoom(1); }})});
 		auto Channel = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Channel").Options({"RGBA", "Red", "Green", "Blue", "Alpha"})
 			.Selection(ReadSelection([](auto& Self, const auto& Id) {
 				return size_t(Self.Mode == ETextureEditorMode::Volume
@@ -59,7 +59,7 @@ namespace Durin::TextureEditor
 					else Self->PreviewStates.at(Id).SelectedChannel = Value;
 				}
 			}));
-		Line->AddChild(Channel, FMonaBoxSize::Fill());
+		Line->AddSlot({.Content = Channel, .Placement = FMonaBoxSize::Fill()});
 		if (Cast<DTexture2D>(&Texture))
 		{
 			auto Source = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Data").Options({"Built", "Source"})
@@ -73,7 +73,7 @@ namespace Durin::TextureEditor
 				auto Self = ResolvePreviewTarget(Weak, Key, false);
 				return Self && Self->WorkspaceView->bCanSwitchSource;
 			}));
-			Line->AddChild(Source, FMonaBoxSize::Fill());
+			Line->AddSlot({.Content = Source, .Placement = FMonaBoxSize::Fill()});
 			auto Interpretation = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Display").Options({"Auto", "Raw", "Normal"})
 				.Selection(ReadSelection([](auto& Self, const auto& Id) {
 					return size_t(Self.PreviewStates.at(Id).Interpretation);
@@ -82,7 +82,7 @@ namespace Durin::TextureEditor
 					if (auto Self = Active()) Self->PreviewStates.at(Self->GetActiveTexture()->GetObjectPath()).Interpretation =
 						static_cast<ETexturePreviewInterpretation>(Index);
 				}));
-			Line->AddChild(Interpretation, FMonaBoxSize::Fill());
+			Line->AddSlot({.Content = Interpretation, .Placement = FMonaBoxSize::Fill()});
 		}
 		else
 		{
@@ -98,14 +98,14 @@ namespace Durin::TextureEditor
 						State.Slice = 0;
 					}
 				}));
-			Line->AddChild(Axis, FMonaBoxSize::Fill());
+			Line->AddSlot({.Content = Axis, .Placement = FMonaBoxSize::Fill()});
 		}
-		Box->AddChild(Line);
+		Box->AddSlot({.Content = Line});
 		auto Range = MNew<MHorizontalBox>({});
 		MipLimit = SliceLimit = 0;
-		Range->AddChild(Mip = MNew<MBorder>({}), FMonaBoxSize::Fill());
+		Range->AddSlot({.Content = Mip = MNew<MBorder>({}), .Placement = FMonaBoxSize::Fill()});
 		if (Cast<DVolumeTexture>(&Texture))
-			Range->AddChild(Slice = MNew<MBorder>({}), FMonaBoxSize::Fill());
+			Range->AddSlot({.Content = Slice = MNew<MBorder>({}), .Placement = FMonaBoxSize::Fill()});
 		else
 		{
 			auto ShowChecker = TAttribute<std::optional<bool>>::CreateLambda([Weak = Owner, Key = Target] {
@@ -115,9 +115,9 @@ namespace Durin::TextureEditor
 			auto Checker = MNew<MCheckBox>({.Caption = "Checkerboard", .IsChecked = std::move(ShowChecker), .OnChanged = [Active](bool Show) {
 				if (auto Self = Active()) Self->PreviewStates.at(Self->GetActiveTexture()->GetObjectPath()).bShowCheckerboard = Show;
 			}});
-			Range->AddChild(Checker);
+			Range->AddSlot({.Content = Checker});
 		}
-		Box->AddChild(Range);
+		Box->AddSlot({.Content = Range});
 		Controls->SetContent(Box);
 	}
 
@@ -128,7 +128,7 @@ namespace Durin::TextureEditor
 		if (Count < 2 || Limit == Count) return;
 		Limit = Count;
 		auto Line = MNew<MHorizontalBox>({});
-		Line->AddChild(MNew<MLabel>({.Text = Slot == Mip ? "Mip" : "Slice"}));
+		Line->AddSlot({.Content = MNew<MLabel>({.Text = Slot == Mip ? "Mip" : "Slice"})});
 		auto Value = TAttribute<int32>::CreateLambda([Weak = Owner, Key = Target, IsMip = Slot == Mip]() -> int32 {
 			auto Self = ResolvePreviewTarget(Weak, Key, false);
 			if (!Self) return 0;
@@ -141,7 +141,7 @@ namespace Durin::TextureEditor
 			[Apply = std::move(Apply)](EMonaEdit Phase, int32 Next) {
 				if (Phase != EMonaEdit::Begin) Apply(uint32(Next));
 			}));
-		Line->AddChild(Number, FMonaBoxSize::Fill());
+		Line->AddSlot({.Content = Number, .Placement = FMonaBoxSize::Fill()});
 		Slot->SetContent(Line);
 	}
 }

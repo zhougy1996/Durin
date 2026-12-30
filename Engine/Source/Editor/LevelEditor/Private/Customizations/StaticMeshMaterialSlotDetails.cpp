@@ -58,19 +58,18 @@ namespace Durin::LevelEditor
 		class MMaterialsHeader final : public MHorizontalBox
 		{
 		public:
-			static auto Create(std::string Title) -> std::shared_ptr<MMaterialsHeader>
+			struct FArguments { std::string Title; };
+			auto Construct(FArguments Args) -> void
 			{
-				auto Header = std::make_shared<MMaterialsHeader>();
-				Header->AddChild(MNew<MEllipsisLabel>({.Text = Title}), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-				return Header;
+				AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::move(Args.Title)}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 			}
 
 			auto AddReset(std::function<void()> Execute) -> std::shared_ptr<MButton>
 			{
 				auto Content = MNew<MHorizontalBox>({});
-				Content->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Reset)}), {}, {.Vertical = EMonaAlign::Center});
+				Content->AddSlot({.Content = MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Reset)}), .Layout = {.Vertical = EMonaAlign::Center}});
 				Caption = MNew<MLabel>({.Text = "Reset All", .Role = &FMonaStyles::Caption});
-				Content->AddChild(Caption, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+				Content->AddSlot({.Content = Caption, .Layout = {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center}});
 				auto Button = MNew<MButton>({.OnClick = std::move(Execute), .Content = Content,
 					.Layout = {.Padding = {4, 1, 4, 1}}, .OnHoverChanged = [Label = Caption](bool Hovered) {
 						Label->SetStyleRole(Hovered ? &FMonaStyles::Status : &FMonaStyles::Caption);
@@ -78,7 +77,7 @@ namespace Durin::LevelEditor
 				Button->SetStyleRole(&FMonaStyles::Tool);
 				Button->SetName("ClearMaterialOverrides");
 				Button->SetToolTipText("Clear All Material Overrides");
-				AddChild(Button, {}, {.Vertical = EMonaAlign::Center});
+				AddSlot({.Content = Button, .Layout = {.Vertical = EMonaAlign::Center}});
 				return Button;
 			}
 
@@ -167,13 +166,13 @@ namespace Durin::LevelEditor
 						Box->SetContent(MNew<MEllipsisLabel>({.Text = "No material overrides"}));
 						return;
 					}
-					auto Header = MMaterialsHeader::Create("Materials");
+					auto Header = MNew<MMaterialsHeader>({"Materials"});
 					if (!Context.bReadOnly && Handle->IsEditable())
 						Header->AddReset([Array, Prepare = Context.PrepareWrite, Error = Context.ReportError] {
 							if (!Prepare || !Prepare()) return;
 							if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
 						});
-					else Header->AddChild(MNew<MLabel>({.Text = "Overrides (read only)", .Role = &FMonaStyles::Caption}));
+					else Header->AddSlot({.Content = MNew<MLabel>({.Text = "Overrides (read only)", .Role = &FMonaStyles::Caption})});
 					Box->SetContent(Header);
 				});
 				return Host;
@@ -205,13 +204,13 @@ namespace Durin::LevelEditor
 						Clear.reset();
 						Displayed = std::make_shared<FMaterialInputs>(Inputs);
 						auto Box = MNew<MVerticalBox>({});
-						auto Header = MMaterialsHeader::Create(std::format("Materials ({})", Entries.size()));
-						Box->AddChild(Header);
+						auto Header = MNew<MMaterialsHeader>({std::format("Materials ({})", Entries.size())});
+						Box->AddSlot({.Content = Header});
 						auto Slots = MNew<MVerticalBox>({});
-						Box->AddChild(Slots);
+						Box->AddSlot({.Content = Slots});
 						if (Entries.empty())
-							Slots->AddChild(MNew<MWrappedLabel>({.Text = Model.HasMesh() ? "The assigned static mesh has no available material slots."
-								: "Assign a static mesh to edit its material slots."}));
+							Slots->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Model.HasMesh() ? "The assigned static mesh has no available material slots."
+								: "Assign a static mesh to edit its material slots."})});
 						const TWeakObjectPtr<DStaticMeshComponent> Weak(&Component);
 						auto Current = [Weak, State = std::weak_ptr(Displayed), Valid = Context.IsCurrent] {
 							auto Snapshot = State.lock();
@@ -226,19 +225,19 @@ namespace Durin::LevelEditor
 						{
 							auto& Row = Rows.emplace_back();
 							if (Entry.SlotIndex != 0)
-								Slots->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+								Slots->AddSlot({.Content = MNew<MSeparator>({}), .Placement = {.Limits = {1, 1}}});
 							const FName Slot = Component.GetStaticMesh()->GetMaterialSlot(Entry.SlotIndex)->Name;
 							auto Caption = Slot.IsNone() || Slot == FName("GenericMaterial")
 								? std::format("Slot {}", Entry.SlotIndex) : Slot.ToString();
 							if (Context.bReadOnly)
 							{
 								Row.ReadOnlyLabel = MNew<MEllipsisLabel>({.Text = ""});
-								Slots->AddChild(Row.ReadOnlyLabel);
-								Slots->AddChild(MNew<MEllipsisLabel>({.Text = Caption, .Role = &FMonaStyles::Caption}));
+								Slots->AddSlot({.Content = Row.ReadOnlyLabel});
+								Slots->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Caption, .Role = &FMonaStyles::Caption})});
 								continue;
 							}
-							Row.Picker = MObjectReference::Create("", DMaterialInterface::StaticClass(), {FObjectKey{}},
-								[Submit, Index = Entry.SlotIndex](FReferenceValue Next) {
+							Row.Picker = MNew<MObjectReference>({.Required = DMaterialInterface::StaticClass(), .Initial = {FObjectKey{}},
+								.Assign = [Submit, Index = Entry.SlotIndex](FReferenceValue Next) {
 									const auto* Key = std::get_if<FObjectKey>(&Next);
 									if (!Key) return false;
 									return Submit([&](const auto& Live, const auto& Report) {
@@ -246,9 +245,11 @@ namespace Durin::LevelEditor
 										if (Key->IsNull()) return Live.ResetOverride(Report, Slot);
 										return Live.AssignMaterial(Report, Slot, Cast<DMaterialInterface>(Key->ResolveObjectPtr()));
 									});
-								}, {}, Context.ReportError, {}, Current, Context.ReferenceActions, {},
-								{.Caption = std::move(Caption), .ResetLabel = "Reset Override"});
-							Slots->AddChild(Row.Picker, {}, {.Padding = DetailListItemPadding});
+								},
+								.Error = Context.ReportError,
+								.IsCurrent = Current, .Actions = Context.ReferenceActions,
+								.Presentation = {.Caption = std::move(Caption), .ResetLabel = "Reset Override"}});
+							Slots->AddSlot({.Content = Row.Picker, .Layout = {.Padding = DetailListItemPadding}});
 						}
 						if (!Context.bReadOnly)
 						{

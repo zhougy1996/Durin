@@ -198,8 +198,7 @@ namespace Durin
 		const bool Favorite = AllowFavorites && IsFavoriteGroup();
 		if (Category)
 		{
-			auto Header = std::make_shared<MDetailCategoryHeader>();
-			Header->Initialize(Group, Info->Depth, Expanded, Save, Favorite, Owner->ColumnSize);
+			auto Header = MNew<MDetailCategoryHeader>({Group, Info->Depth, Expanded, Save, Favorite, Owner->ColumnSize});
 			if (Save) Header->SetMenu(Owner->MenuHost, [Weak = View] {
 				if (auto Self = Weak.lock()) return Self->CategoryActions();
 				return std::vector<FDetailMenuItem>{};
@@ -208,8 +207,7 @@ namespace Durin
 		}
 		else
 		{
-			Row->Header = std::make_shared<MDetailGroupRow>();
-			Row->Header->Initialize(Group, Info->Depth, Expanded, std::move(Save), Favorite, Owner->ColumnSize);
+			Row->Header = MNew<MDetailGroupRow>({Group, Info->Depth, Expanded, std::move(Save), Favorite, Owner->ColumnSize});
 		}
 		for (const auto& Child : Children)
 		{

@@ -37,20 +37,22 @@ namespace Durin
 
 	auto FMonaApplicationBase::GetUserFocusedWidget(uint32 Index) const -> std::shared_ptr<MWidget>
 	{
-		auto* Owner = FocusRoot(Index);
-		return Owner ? Owner->GetUserFocus(Index) : nullptr;
+		auto It = Users.find(Index);
+		return It == Users.end() ? nullptr : It->second.Focus.Leaf();
 	}
 
 	auto FMonaApplicationBase::FocusRoot(uint32 Index) const -> FMonaWidgetRoot*
 	{
 		auto It = Users.find(Index);
-		return It == Users.end() ? nullptr : It->second.FocusOwner;
+		return It == Users.end() ? nullptr : It->second.FocusRoot();
 	}
 
 	auto FMonaApplicationBase::CaptureRoot(FMonaInputId Id) const -> FMonaWidgetRoot*
 	{
-		auto It = Captors.find(Id);
-		return It == Captors.end() ? nullptr : It->second;
+		auto User = Users.find(Id.User);
+		if (User == Users.end()) return nullptr;
+		auto It = User->second.Pointers.find(Id);
+		return It == User->second.Pointers.end() ? nullptr : It->second.CaptureRoot();
 	}
 
 }

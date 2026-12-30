@@ -104,7 +104,7 @@ The controller schedules a single Mona update for model publications and user ch
 Mounting reads the current state. Arrangement handles responsive widths and visible rows.
 
 The [panel controller](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanel.h)
-owns the query, model, selection anchor, pending reveal, preferences and thumbnail
+owns the query, model, selected item keys, pending reveal, preferences and thumbnail
 references. Its [Mona view](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp)
 owns input, drag and modal state. Reopening preserves history and query state.
 A reveal is consumed once after the target projection settles. Removing the
@@ -201,14 +201,16 @@ Mona defers browser commands until input routing finishes.
 A failed transfer restores the previous projection. Search takes keyboard focus
 on explicit open. A pending reveal waits for publication and list geometry.
 Directory revisions invalidate the tree after asynchronous publication.
-The controller owns source-aware selection across list refreshes. Row IDs
-are local to one published order. A stale input cannot select a replacement
-item through an index from the previous order.
+The controller keeps source-aware selection across filters and view switches.
+Repair keys against the full directory snapshot after move and removal updates.
+Only the active list or grid translates user selection into keys. Restore visible
+members with a single Direct operation. Each view owns its cursor and range
+anchor. Record IDs follow the published snapshot through sorting and filtering.
 
 Grid and list share the same double-click handler. Both presses must resolve
 to the same `FContentBrowserItemKey` in one publication. The item must be
-the sole selection before the second press and at release. Waiting for
-release lets a drag cancel activation. The handler invokes the existing
+the sole selection when the second press arrives. The typed double-click
+callback opens the item on that press. The handler invokes the existing
 `EBrowserCommand::Open` route once, so current provider permissions still
 apply. Enter keeps its selection-based behavior.
 

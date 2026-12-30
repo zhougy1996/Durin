@@ -75,19 +75,11 @@ namespace Durin
 			Current.Leading = false;
 		}
 
-		auto Command(const FMonaInput& Event) -> bool
+		auto Command(const FMonaKeyEvent& Event) -> bool
 		{
 			auto& [Text, Anchor, Caret, Leading] = Current;
 			const auto Key = Event.Key;
 			const bool Shift = Event.Has(EKeyModFlags::Shift);
-			if (Event.Type == EMonaInput::Character)
-			{
-				const auto Code = Event.Codepoint;
-				if (Code < 32 || (Code >= 127 && Code <= 159) || Code == 0x2028 || Code == 0x2029) return true;
-				Replace(StringUtils::CodepointToUtf8(Code));
-				return true;
-			}
-			if (Event.Type != EMonaInput::KeyDown) return false;
 			if (Event.Has(EKeyModFlags::Control | EKeyModFlags::Super))
 			{
 				if (Key == EKey::A)
@@ -344,76 +336,124 @@ namespace Durin
 		return Size;
 	}
 
-	auto MTextEntry::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTextEntry::OnFocusReceived(const FMonaGeometry& Geometry, const FMonaFocusEvent& Event) -> FMonaReply
 	{
-		if (!Draft) return {};
+		if (!Draft) return FMonaReply::Unhandled();
+		RestartBlink();
+		return FMonaReply::Handled();
+	}
+
+	auto MTextEntry::OnFocusLost(const FMonaFocusEvent& Event) -> void
+	{
+		if (!Draft) return;
+		if (Draft->BeforeComposition) CancelComposition();
+		Draft->Selecting = false;
+		if (bKeepDraftOnFocusLoss) Blink.Cancel();
+		else if (Event.FocusCause == EMonaFocusCause::Cancel) CancelText();
+		else CommitDraft(EMonaTextCommit::FocusTransfer);
+	}
+
+	auto MTextEntry::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		if (!Draft || !Draft->Selecting) return;
+		Draft->Selecting = false;
+		if (!bKeepDraftOnFocusLoss) CancelText();
+		else if (HasFocus()) RestartBlink();
+	}
+
+	auto MTextEntry::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (!Draft) return FMonaReply::Unhandled();
 		if (Draft->BeforeComposition)
 		{
-			if (Event.IsCancel()) { CancelComposition(); return {.bHandled = true}; }
-			if (Event.Type == EMonaInput::KeyDown || Event.Type == EMonaInput::Character || Event.IsSubmit())
-				return {.bHandled = true};
-			if (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::Down)
-				CancelComposition();
+			if (Event.IsCancel()) CancelComposition();
+			return FMonaReply::Handled();
 		}
-		if (Event.Type == EMonaInput::FocusReceived) RestartBlink();
-		auto& State = Draft->Current;
-		if (bKeepDraftOnFocusLoss && (Event.Type == EMonaInput::FocusLost || Event.Type == EMonaInput::CaptureLost))
-		{
-			Draft->Selecting = false;
-			if (Event.Type == EMonaInput::FocusLost) Blink.Cancel();
-			else if (HasFocus()) RestartBlink();
-			return {.bHandled = true, .bRelease = true};
-		}
-		if (Event.Type == EMonaInput::CaptureLost || Event.IsCancel()
-			|| (Event.Type == EMonaInput::FocusLost && Event.FocusCause == EMonaFocusCause::Cancel))
+		if (Event.IsCancel())
 		{
 			CancelText();
-			return {.bHandled = true, .bRelease = true};
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
-		const bool Transfer = Event.Type == EMonaInput::FocusLost;
-		if (Transfer || Event.IsSubmit())
+		if (Event.IsSubmit())
 		{
-			auto Editing = Draft;
-			const auto Reason = Transfer ? EMonaTextCommit::FocusTransfer
-				: Event.Type == EMonaInput::Action ? EMonaTextCommit::Accept : EMonaTextCommit::Enter;
-			const bool Accepted = State.Text == Editing->Baseline || AcceptText(State.Text, Reason);
-			if (Editing == Draft)
-			{
-				if (Accepted || Transfer) CancelText();
-				else
-				{
-					Draft->Invalid = true;
-					RestartBlink();
-					Invalidate(EMonaInvalidateWidgetReason::Paint);
-				}
-			}
-			return {.bHandled = true, .bRelease = true};
+			CommitDraft(Event.Action == EMonaAction::Accept ? EMonaTextCommit::Accept : EMonaTextCommit::Enter);
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 		Draft->Measure(EditStyle);
-		if (Event.Type == EMonaInput::Down || (Draft->Selecting && (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)))
-		{
-			const auto Local = Event.GetLocalPosition();
-			if (!Local)
-			{
-				Draft->Selecting = false;
-				return {.bHandled = true, .bRelease = true};
-			}
-			const auto X = Local->x - GetStyle().Insets().x + Draft->Scroll;
-			const auto Hit = Draft->Line.Run->HitTest(X);
-			State.Caret = Hit.Byte;
-			State.Leading = Hit.Leading;
-			const bool Down = Event.Type == EMonaInput::Down;
-			if (Down) State.Anchor = State.Caret;
-			Draft->Selecting = Event.Type != EMonaInput::Up;
-			RestartBlink();
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-			return {.bHandled = true, .bFocus = Down, .bCapture = Down, .bRelease = !Draft->Selecting};
-		}
-		if (Event.Type != EMonaInput::KeyDown && Event.Type != EMonaInput::Character) return {};
+		auto& State = Draft->Current;
 		const auto Before = State.Text;
-		if (!Draft->Command(Event)) return {};
+		if (!Draft->Command(Event)) return FMonaReply::Unhandled();
 		FinishEdit(Before != State.Text);
-		return {.bHandled = true};
+		return FMonaReply::Handled();
+	}
+
+	auto MTextEntry::OnKeyChar(const FMonaGeometry& Geometry, const FMonaTextEvent& Event) -> FMonaReply
+	{
+		if (!Draft) return FMonaReply::Unhandled();
+		if (Draft->BeforeComposition) return FMonaReply::Handled();
+		const auto Code = Event.Codepoint;
+		if (Code < 32 || (Code >= 127 && Code <= 159) || Code == 0x2028 || Code == 0x2029) return FMonaReply::Handled();
+		const auto Before = Draft->Current.Text;
+		Draft->Replace(StringUtils::CodepointToUtf8(Code));
+		FinishEdit(Before != Draft->Current.Text);
+		return FMonaReply::Handled();
+	}
+
+	auto MTextEntry::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (!Draft) return FMonaReply::Unhandled();
+		if (Draft->BeforeComposition) CancelComposition();
+		PlaceCaret(Geometry, Event);
+		Draft->Current.Anchor = Draft->Current.Caret;
+		Draft->Selecting = true;
+		return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+	}
+
+	auto MTextEntry::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!Draft || !Draft->Selecting) return FMonaReply::Unhandled();
+		PlaceCaret(Geometry, Event);
+		return FMonaReply::Handled();
+	}
+
+	auto MTextEntry::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left || !HasCapture()) return FMonaReply::Unhandled();
+		if (!Draft || !Draft->Selecting) return FMonaReply::Handled().ReleaseMouseCapture();
+		PlaceCaret(Geometry, Event);
+		Draft->Selecting = false;
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MTextEntry::PlaceCaret(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> void
+	{
+		Draft->Measure(EditStyle);
+		auto& State = Draft->Current;
+		const auto Local = Geometry.SurfaceToLocal(Event.Position);
+		const auto X = Local.x - GetStyle().Insets().x + Draft->Scroll;
+		const auto Hit = Draft->Line.Run->HitTest(X);
+		State.Caret = Hit.Byte;
+		State.Leading = Hit.Leading;
+		RestartBlink();
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+	}
+
+	auto MTextEntry::CommitDraft(EMonaTextCommit Reason) -> void
+	{
+		auto Editing = Draft;
+		const auto& State = Editing->Current;
+		const bool Accepted = State.Text == Editing->Baseline || AcceptText(State.Text, Reason);
+		if (Editing == Draft)
+		{
+			if (Accepted || Reason == EMonaTextCommit::FocusTransfer) CancelText();
+			else
+			{
+				Draft->Invalid = true;
+				RestartBlink();
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+			}
+		}
 	}
 
 	auto MTextEntry::FinishEdit(bool Changed) -> void
@@ -476,8 +516,11 @@ namespace Durin
 		}
 	}
 
-	MEditableText::MEditableText(FArguments Args)
-		: MTextEntry(std::move(Args.Text).Transform(SingleLine), std::move(Args.Style)), Commit(std::move(Args.OnCommit)) {}
+	auto MEditableText::Construct(FArguments Args) -> void
+	{
+		MTextEntry::Construct(std::move(Args.Text).Transform(SingleLine), std::move(Args.Style));
+		Commit = std::move(Args.OnCommit);
+	}
 
 	auto MEditableText::SetText(TAttribute<std::string> Value) -> void
 	{
@@ -505,18 +548,37 @@ namespace Durin
 		});
 	}
 
-	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MEditableText::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
 	{
-		if (ReadOnly.Get()) return {};
-		if (bBubbleUnchangedEscape && Event.IsCancel() && !GetMarkedRange() && !HasCapture() && GetCurrentText() == GetText()) return {};
-		if (!IsEditingText() && (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
-			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
-			|| (Event.Type == EMonaInput::Action && Event.IsSubmit())))
-			BeginText(GetText(), false);
-		auto Reply = MTextEntry::OnInput(Event);
-		if (Reply.bHandled && (Event.IsSubmit() || Event.IsCancel()) && !IsEditingText() && OnEditFinished)
+		if (ReadOnly.Get()) return FMonaReply::Unhandled();
+		if (bBubbleUnchangedEscape && Event.IsCancel() && !GetMarkedRange() && !HasCapture() && GetCurrentText() == GetText()) return FMonaReply::Unhandled();
+		if (!IsEditingText() && !Event.IsCancel()) BeginText(GetText(), false);
+		auto Reply = MTextEntry::OnKeyDown(Geometry, Event);
+		if (Reply.IsEventHandled() && (Event.IsSubmit() || Event.IsCancel()) && !IsEditingText() && OnEditFinished)
 			OnEditFinished();
 		return Reply;
+	}
+
+	auto MEditableText::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (ReadOnly.Get()) return FMonaReply::Unhandled();
+		if (!IsEditingText()) BeginText(GetText(), false);
+		return MTextEntry::OnMouseButtonDown(Geometry, Event);
+	}
+
+	auto MEditableText::OnFocusReceived(const FMonaGeometry& Geometry, const FMonaFocusEvent& Event) -> FMonaReply
+	{
+		if (ReadOnly.Get()) return FMonaReply::Unhandled();
+		if (!IsEditingText()) BeginText(GetText(), false);
+		return MTextEntry::OnFocusReceived(Geometry, Event);
+	}
+
+	auto MEditableText::OnKeyChar(const FMonaGeometry& Geometry, const FMonaTextEvent& Event) -> FMonaReply
+	{
+		if (ReadOnly.Get()) return FMonaReply::Unhandled();
+		if (!IsEditingText()) BeginText(GetText(), false);
+		return MTextEntry::OnKeyChar(Geometry, Event);
 	}
 
 	auto MEditableText::AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool

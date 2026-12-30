@@ -12,12 +12,12 @@ namespace Durin
 	{
 		auto Weak = WeakView();
 		DetailTree = MNew<MTreeView>({.ItemHeight = 24,
-			.OnGenerateRow = [Weak](FId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+			.OnGenerateRow = [Weak](FId Id, const std::shared_ptr<MTableViewBase>& Owner) -> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();
 				if (!Self) return {};
 				auto It = Self->Nodes.find(Id.Value);
 				if (It == Self->Nodes.end()) return {};
-				return Self->OnGenerateRowForDetailTree(It->second, Self->DetailTree);
+				return Self->OnGenerateRowForDetailTree(It->second, std::static_pointer_cast<MTreeView>(Owner));
 			},
 			.OnRowReleased = [Weak](const auto& Widget) {
 				if (auto Self = Weak.lock())
@@ -31,13 +31,6 @@ namespace Durin
 		DetailTree->SetOnItemsProjected([Weak] {
 			auto Self = Weak.lock();
 			if (!Self || !Self->DetailTree || Self->DetailTree->IsTreeRefreshPending()) return;
-			for (const auto& Widget : Self->DetailTree->GetRealizedRows())
-			{
-				auto& Row = static_cast<MDetailTableRowBase&>(*Widget);
-				auto It = Self->Nodes.find(Row.NodeId);
-				if (Row.Header && It != Self->Nodes.end())
-					Row.Header->RefreshHeader(It->second->GetGroup(), It->second->IsFavoriteGroup());
-			}
 			if (!Self->Anchor) return;
 			Self->DetailTree->RestoreScrollAnchor(*Self->Anchor);
 			Self->Anchor.reset();
@@ -87,6 +80,7 @@ namespace Durin
 				const bool Expandable = !Node->FilteredChildren.empty() || (Group.bInlineComponents && !Node->ExpansionPath.empty());
 				if (Row && (Row->Bindings.NeedsRebuild() || (Row->Header && Row->Header->CanExpand() != Expandable)))
 					Node->ItemId = 0;
+				else if (Row && Row->Header) Row->Header->RefreshHeader(Group, Node->IsFavoriteGroup());
 			}
 			if (!Node->ItemId) Node->ItemId = ++NextId;
 			require(Nodes.emplace(Node->ItemId, Node).second);
@@ -114,13 +108,15 @@ namespace Durin
 			if (auto Self = Weak.lock()) Self->OnGetChildrenForDetailTree(Id, Out);
 		};
 		auto Source = FMonaTreeItemsSource::Bind(Roots, Provider, Nodes.size());
-		if (!Source || !DetailTree->RequestTreeRefresh(Source, std::move(Expanded)))
+		if (!Source || !DetailTree->SetTreeItemsSource(Source))
 		{
 			Provider.reset();
 			Nodes.clear();
 			Anchor.reset();
 			Filters.Dirty = true;
+			return;
 		}
+		DetailTree->SetExpandedItems(std::move(Expanded));
 	}
 
 	auto MDetailsViewBase::OnGetChildrenForDetailTree(FId Parent, std::vector<FMonaTreeItemsSource::FChild>& Out) const -> void
@@ -185,7 +181,7 @@ namespace Durin
 				}
 				if (Next) Expanded.push_back(Id);
 			}
-			Tree->RequestTreeRefresh(Tree->GetTreeItemsSource(), std::move(Expanded));
+			Tree->SetExpandedItems(std::move(Expanded));
 		};
 		return {{"Expand All Categories", [Set] { Set(true); }}, {"Collapse All Categories", [Set] { Set(false); }}};
 	}

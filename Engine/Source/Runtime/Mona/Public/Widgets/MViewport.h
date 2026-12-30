@@ -19,7 +19,11 @@ namespace Durin
 			FVector2f DesiredSize = {640, 360};
 			std::shared_ptr<IViewportDisplaySource> DisplaySource;
 		};
-		explicit MViewport(FArguments Args) : DesiredSize(Args.DesiredSize), DisplaySource(Args.DisplaySource) {}
+		auto Construct(FArguments Args) -> void
+		{
+			DesiredSize = Args.DesiredSize;
+			DisplaySource = Args.DisplaySource;
+		}
 		MONA_API auto SetDesiredSize(const FVector2f& InDesiredSize) -> void;
 
 		MONA_API auto SetDisplaySource(const std::shared_ptr<IViewportDisplaySource>& InDisplaySource) -> void;
@@ -27,7 +31,6 @@ namespace Durin
 		MONA_API auto GetDisplaySource() const -> std::shared_ptr<IViewportDisplaySource>;
 
 	protected:
-		MViewport() : MViewport(FArguments{}) {}
 		auto ComputeDesiredSize() const -> FVector2f override { return DesiredSize; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
@@ -36,7 +39,7 @@ namespace Durin
 
 	private:
 		// Logical widget size requested from the layout system.
-		FVector2f DesiredSize;
+		FVector2f DesiredSize = FArguments{}.DesiredSize;
 
 		// The widget observes the source without extending its producer lifetime.
 		std::weak_ptr<IViewportDisplaySource> DisplaySource;

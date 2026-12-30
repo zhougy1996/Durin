@@ -54,12 +54,12 @@ namespace Durin::LevelEditor
 			auto Add(const std::shared_ptr<MWidget>& Widget, const char* Name) -> void
 			{
 				Widget->SetName(FName(Name));
-				Rows->AddChild(Widget, {}, {.Padding = {2, 2, 6, 2}});
+				Rows->AddSlot({.Content = Widget, .Layout = {.Padding = {2, 2, 6, 2}}});
 			}
 
 			auto Heading(const char* Text) -> void
 			{
-				Rows->AddChild(MNew<MLabel>({.Text = Text, .Role = &FMonaStyles::Heading}), {}, {.Padding = {2, 8, 2, 2}});
+				Rows->AddSlot({.Content = MNew<MLabel>({.Text = Text, .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {2, 8, 2, 2}}});
 			}
 
 			auto Action(const char* Name, std::function<void(const Target&)> Run)
@@ -197,7 +197,7 @@ namespace Durin::LevelEditor
 					auto Button = MNew<MButton>({.Caption = std::format("{:g}", Speed), .OnClick = [Get = Current, Speed] {
 						if (auto T = Get(); T.Editor && T.Access.bCanEditCamera) T.Editor->SetMovementSpeed(Speed);
 					}});
-					Presets->AddChild(Button, FMonaBoxSize::Fill());
+					Presets->AddSlot({.Content = Button, .Placement = FMonaBoxSize::Fill()});
 				}
 				Add(Presets, "Speed Presets");
 				CameraNumber<float>("Near Clip", {.Minimum = .001, .Step = .01, .Precision = 3},
@@ -226,7 +226,7 @@ namespace Durin::LevelEditor
 				auto& Data = GetBufferVisualizationData();
 				if (!Data.Initialize())
 				{
-					Rows->AddChild(MNew<MLabel>({.Text = "Buffer visualization settings unavailable"}));
+					Rows->AddSlot({.Content = MNew<MLabel>({.Text = "Buffer visualization settings unavailable"})});
 					return {};
 				}
 				Data.IterateOverAvailableMaterials(Channels);
@@ -244,9 +244,9 @@ namespace Durin::LevelEditor
 				Add(Combo, "Buffer Visualization");
 				auto Parent = Rows;
 				Rows = MNew<MVerticalBox>({});
-				Parent->AddChild(Rows);
+				Parent->AddSlot({.Content = Rows});
 				Action("Return to Scene", [](const Target& T) { T.Editor->ExitBufferVisualization(); });
-				Rows->AddChild(MNew<MLabel>({.Text = "Ctrl+click a pixel to inspect"}));
+				Rows->AddSlot({.Content = MNew<MLabel>({.Text = "Ctrl+click a pixel to inspect"})});
 				Number("Range minimum", {.Step = .01, .Precision = 3}, [](auto& S) { return S.BufferVisualizationRange.x; },
 					[](auto& S, float V) { S.BufferVisualizationRange.x = V; });
 				Number("Range maximum", {.Step = .01, .Precision = 3}, [](auto& S) { return S.BufferVisualizationRange.y; },
@@ -280,7 +280,7 @@ namespace Durin::LevelEditor
 		}});
 		Button->SetName("RenderOptions");
 		Button->SetStyleRole(&FMonaStyles::Tool);
-		Bar->AddChild(Button, {}, {.Padding = {0, 0, 2, 0}});
+		Bar->AddSlot({.Content = Button, .Layout = {.Padding = {0, 0, 2, 0}}});
 	}
 
 	auto FViewportRenderOptions::Refresh(bool Visible, bool Compact) -> void
@@ -327,7 +327,7 @@ namespace Durin::LevelEditor
 			else
 			{
 				auto Slot = MNew<MSizeBox>({});
-				Form.Rows->AddChild(Slot);
+				Form.Rows->AddSlot({.Content = Slot});
 				auto Expand = MNew<MButton>({.Caption = "Buffer Visualization...", .OnClick = [Weak = weak_from_this(),
 					Get = Form.Current, Box = std::weak_ptr(Slot), Focus = std::weak_ptr(Shading)] {
 					auto Self = Weak.lock();
@@ -402,15 +402,15 @@ namespace Durin::LevelEditor
 		Form.Action("Reset Debug Views", EditSettings(ResetDebugViews));
 		if (UpdateCapture) UpdateCapture(T);
 		auto Content = MNew<MVerticalBox>({});
-		Content->AddChild(MNew<MLabel>({.Text = T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
-			.Role = &FMonaStyles::Heading}));
+		Content->AddSlot({.Content = MNew<MLabel>({.Text = T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
+			.Role = &FMonaStyles::Heading})});
 		auto Scroll = MNew<MScrollBox>({});
-		Scroll->AddChild(Form.Rows);
-		Content->AddChild(Scroll, FMonaBoxSize::Fill());
-		Content->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [Weak = weak_from_this()] {
+		Scroll->AddSlot({.Content = Form.Rows});
+		Content->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill()});
+		Content->AddSlot({.Content = MNew<MButton>({.Caption = "Close", .OnClick = [Weak = weak_from_this()] {
 			if (auto Self = Weak.lock())
 				if (auto Active = Self->Menu.lock()) Active->Dismiss();
-		}}));
+		}})});
 		auto Box = MNew<MSizeBox>({.Width = {.Override = 416}, .Height = {.Override = 520}, .Content = Content});
 		auto Panel = MNew<MBorder>({});
 		Panel->SetContent(Box, {.Padding = {8, 8, 8, 8}});

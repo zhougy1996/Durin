@@ -11,7 +11,8 @@ namespace Durin::MainFrame
 	class MActivityToasts final : public MVerticalBox
 	{
 	public:
-		static auto Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityToasts>;
+		struct FArguments { DEditorEngine& Editor; };
+		auto Construct(FArguments Args) -> void;
 		static auto VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>;
 
 	private:
@@ -24,16 +25,16 @@ namespace Durin::MainFrame
 	class MActivityHistory final : public MVerticalBox
 	{
 	public:
-		static auto Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityHistory>;
+		struct FArguments { DEditorEngine& Editor; };
+		auto Construct(FArguments Args) -> void;
 
 	private:
 		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
 		auto OnWidgetUpdate() -> void override;
-		auto Construct(DEditorEngine& Editor) -> void;
 		TWeakObjectPtr<DEditorEngine> Host;
 		std::shared_ptr<MButton> Clear;
 		std::shared_ptr<MLabel> Summary;
-		std::shared_ptr<MListView> List;
+		std::shared_ptr<MListView<int32>> List;
 		uint64 Newest = 0;
 		size_t Count = 0;
 	};

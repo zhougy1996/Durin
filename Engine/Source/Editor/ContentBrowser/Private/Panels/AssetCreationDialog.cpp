@@ -37,7 +37,7 @@ namespace Durin::ContentBrowser::Private
 			if (!Parent) Parent = App.GetActiveTopLevelWindow();
 			auto Prompt = std::make_shared<FCreationPrompt>();
 			Prompt->Title = "Create " + Descriptor->Label;
-			auto Name = std::make_shared<MBrowserName>(Descriptor->DefaultName);
+			auto Name = MNew<MBrowserName>({Descriptor->DefaultName});
 			Descriptor.reset();
 			Name->SetOnTextChanged([Weak = std::weak_ptr(Prompt)](std::string_view) {
 				if (auto P = Weak.lock()) P->bNameChanged = true;
@@ -45,20 +45,20 @@ namespace Durin::ContentBrowser::Private
 			Name->Submit = [Weak = std::weak_ptr(Prompt)] { if (auto P = Weak.lock()) P->bSubmit = true; };
 			std::string Directory = Invocation.Context.VirtualDirectory;
 			if (!Directory.ends_with('/')) Directory += '/';
-			auto Form = MWorkspaceDialogForm::Create(Prompt, 460, 240, MWorkspaceDialogForm::EKind::Edit);
+			auto Form = MNew<MWorkspaceDialogForm>({Prompt, 460, 240, MWorkspaceDialogForm::EKind::Edit});
 			const auto Folder = Directory == "/" ? Directory : Directory.substr(0, Directory.size() - 1);
 			auto Location = MNew<MEllipsisLabel>({.Text = "Folder: " + Folder, .Role = &FMonaStyles::Caption});
 			Location->SetMiddleEllipsis(true, '/');
-			Form->AddChild(Location, {}, {.Padding = {16, 0, 16, 4}});
+			Form->AddSlot({.Content = Location, .Layout = {.Padding = {16, 0, 16, 4}}});
 			Name->SetName("Asset name");
 			auto Field = MNew<MHorizontalBox>({});
-			Field->AddChild(MNew<MLabel>({.Text = "Name"}), {}, {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-			Field->AddChild(Name, FMonaBoxSize::Fill());
-			Form->AddChild(Field, {}, {.Padding = {16, 0, 16, 6}});
+			Field->AddSlot({.Content = MNew<MLabel>({.Text = "Name"}), .Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
+			Field->AddSlot({.Content = Name, .Placement = FMonaBoxSize::Fill()});
+			Form->AddSlot({.Content = Field, .Layout = {.Padding = {16, 0, 16, 6}}});
 			auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
 			auto Scroll = MNew<MScrollBox>({});
-			Scroll->AddChild(Issue);
-			Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
+			Scroll->AddSlot({.Content = Issue});
+			Form->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 0, 16, 8}}});
 			auto Create = MNew<MButton>({.Caption = "Create", .OnClick = Name->Submit});
 			Prompt->InitialFocus = Name;
 			Form->AddActions(Create);

@@ -81,25 +81,25 @@ namespace Durin::Sandbox
 			FSandboxLayer()
 			{
 				auto Card = std::make_shared<MCard>();
-				auto Scroll = std::make_shared<MPauseMenu>();
+				auto Scroll = MNew<MPauseMenu>({});
 				Hud = MGameInset::Wrap(Card, 350, EMonaAlign::Start);
 				Menu = MGameInset::Wrap(Scroll, 360, EMonaAlign::Center);
 				MAssignNew(Layers, {.Slots = {{Hud, 0}, {Shade, 1}, {Menu, 2}}});
-				Card->AddChild(MNew<MLabel>({.Text = "SANDBOX     /     PLAYER POSITION", .Role = &FMonaStyles::Caption}));
+				Card->AddSlot({.Content = MNew<MLabel>({.Text = "SANDBOX     /     PLAYER POSITION", .Role = &FMonaStyles::Caption})});
 				Position = MNew<MLabel>({.Text = "Waiting for player"});
-				Card->AddChild(Position);
-				Card->AddChild(MNew<MLabel>({.Text = "F10   /   Start        Pause", .Role = &FMonaStyles::Caption}));
-				Scroll->AddChild(MNew<MLabel>({.Text = "Paused", .Role = &FMonaStyles::Heading}));
+				Card->AddSlot({.Content = Position});
+				Card->AddSlot({.Content = MNew<MLabel>({.Text = "F10   /   Start        Pause", .Role = &FMonaStyles::Caption})});
+				Scroll->AddSlot({.Content = MNew<MLabel>({.Text = "Paused", .Role = &FMonaStyles::Heading})});
 				auto Resume = MNew<MButton>({.Caption = "Resume", .OnClick = [this] { bResume = true; }});
 				Resume->SetStyleRole(&FMonaStyles::Primary);
-				Scroll->AddChild(Resume);
+				Scroll->AddSlot({.Content = Resume});
 				MAssignNew(Visibility, {.Caption = "Hide HUD", .OnClick = [this] {
 					const bool bHide = !Hud->IsCollapsed();
 					Hud->SetCollapsed(bHide);
 					Visibility->SetText(bHide ? "Show HUD" : "Hide HUD");
 				}});
-				Scroll->AddChild(Visibility);
-				Scroll->AddChild(MNew<MLabel>({.Text = "Enter / A   Select       Esc / B   Back", .Role = &FMonaStyles::Caption}));
+				Scroll->AddSlot({.Content = Visibility});
+				Scroll->AddSlot({.Content = MNew<MLabel>({.Text = "Enter / A   Select       Esc / B   Back", .Role = &FMonaStyles::Caption})});
 				ShowMenu(false);
 			}
 

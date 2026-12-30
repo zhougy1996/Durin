@@ -17,9 +17,9 @@ namespace Durin
 	auto MWidget::SetToolTip(std::shared_ptr<const FMonaToolTip> Value) -> void
 	{
 		if (Value && !Value->MakeContent && Value->Text.empty()) Value.reset();
-		if (!CanChange() || ToolTip == Value) return;
+		if (ToolTip == Value) return;
 		ToolTip = std::move(Value);
-		if (Root && Root->DesktopUser().TipOwner == Root) Root->bRefreshHover = true;
+		if (Root && Root->DesktopUser().TipOwner == Root) Root->QueueSyntheticMoves();
 	}
 
 	auto FMonaWidgetRoot::GetToolTipTarget() const -> std::optional<FToolTipTarget>
@@ -34,6 +34,8 @@ namespace Durin
 	{
 		LoseOwnership(nullptr);
 		if (Content) Content->SetRoot(nullptr);
+		for (auto& [Index, State] : Session.Users)
+			for (auto& [Id, PointerState] : State.Pointers) PointerState.Samples.erase(this);
 	}
 
 	auto CalculatePopupWindowPosition(FMonaRect Anchor, FVector2f Desired, FMonaRect Area, FPopupTransitionEffect::ESlideDirection Type) -> FMonaRect
@@ -74,38 +76,37 @@ namespace Durin
 		if (GetSummonLocation()) Invalidation.Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
 
-	auto FMonaWidgetRoot::SetMenuWindow(size_t Depth, const std::shared_ptr<MWindow>& Window) -> void
-	{
-		if (Depth >= GetMenuCount()) return;
-		auto& Menu = *Menus.Stack[Depth];
-		Menu.OwnedWindow = Window;
-		Menu.ParentWindow = Depth ? Menus.Stack[Depth - 1]->OwnedWindow : HostWindow;
-	}
-
 	auto FMonaWidgetRoot::SetPopupWorkArea(std::optional<FMonaRect> Area) -> void
 	{
 		if (PopupWorkArea == Area) return;
 		PopupWorkArea = Area;
-		if (GetMenuCount()) Invalidation.Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		if (Menus.Owner == this) Menus.ResolvePresentation();
 	}
 
 	auto FMonaWidgetRoot::SetContent(std::shared_ptr<MWidget> Widget) -> bool
 	{
-		if (bTraversing || bDispatch)
-		{
-			Pending.emplace_back([this, Widget] { SetContent(Widget); });
-			return true;
-		}
 		if (Widget == Content) return true;
 		if (Widget && (Widget->Root || Widget->GetParent())) return false;
-		// Reserve the incoming subtree before notifying callbacks on the outgoing tree.
-		if (Widget) Widget->SetRoot(this);
-		LoseOwnership(nullptr);
-		Invalidation.Widgets.BeginArrangement(false);
-		Arrangement.PopupStart = 0;
-		if (Content) Content->SetRoot(nullptr);
-		Content = std::move(Widget);
-		RequestFullRebuild();
+		if (DefersEdits())
+		{
+			Pending.emplace_back([this, Widget, Mount = Widget ? Widget->MountGeneration : 0] {
+				if (!Widget || Widget->MountGeneration == Mount) SetContent(Widget);
+			});
+			return true;
+		}
+		{
+			const auto Changing = Notify();
+			++HostVersion;
+			// Reserve the incoming subtree before notifying callbacks on the outgoing tree.
+			if (Widget) Widget->SetRoot(this);
+			LoseOwnership(nullptr);
+			Invalidation.Widgets.Proxies.clear();
+			Arrangement.HitGrid.Cells.clear();
+			Arrangement.PublishedCount = Arrangement.PopupStart = 0;
+			if (Content) Content->SetRoot(nullptr);
+			Content = std::move(Widget);
+			RequestFullRebuild();
+		}
 		FlushEdits();
 		return true;
 	}
@@ -118,7 +119,7 @@ namespace Durin
 		if (Surface.GetLocalSize() != LogicalExtent || Surface.PixelScale != PixelScale)
 		{
 			Requests.Add(EMonaWakeReason::Geometry);
-			for (auto& [Id, State] : Pointers) State.Click = {};
+			ForEachPointer([](FMonaInputId, auto& State) { State.Click = {}; });
 			ClearToolTipTarget();
 			Invalidation.Invalidate(Surface.PixelScale != PixelScale
 				? EMonaInvalidateWidgetReason::Scale : EMonaInvalidateWidgetReason::Arrange);
@@ -128,34 +129,44 @@ namespace Durin
 		return true;
 	}
 
-	auto FMonaWidgetRoot::RefreshLayout() -> void
+	auto FMonaWidgetRoot::RefreshLayout(bool ServiceReflow) -> void
 	{
-		if (!Pending.empty()) FlushEdits();
+		if (DefersEdits() || bFlushing) return;
 		for (const auto& Request : DeferredInvalidations)
 			if (auto Widget = Request.Widget.Pin())
 				Invalidation.Invalidate(Request.Reason, Widget.get());
 		DeferredInvalidations.clear();
-		do
+		if (Style != RequestedStyle())
 		{
-			if (Style != RequestedStyle())
-			{
-				Style = RequestedStyle();
-				if (Content) Content->RefreshStyle();
-				for (auto& Menu : MenuEntries()) if (!Menu->bHosted) Menu->Content->RefreshStyle();
-			}
-			Arrangement.Arrange(*this);
-			if (!std::exchange(bRefreshHover, false)) return;
-			for (auto& [Id, State] : Pointers)
-			{
-				FInputScope Scope(*this, Id);
-				RefreshPointer();
-			}
-		} while (Invalidation.NeedsLayout() || bRefreshHover || Style != RequestedStyle());
+			Style = RequestedStyle();
+			std::vector<FMonaWidgetAttachment> Trees;
+			if (Content) Trees.emplace_back(*Content);
+			for (auto& Menu : MenuEntries()) if (!Menu->bHosted) Trees.emplace_back(*Menu->Content);
+			for (const auto& Entry : Trees)
+				if (auto Tree = Entry.Pin()) Tree->RefreshStyle();
+		}
+		if (Invalidation.NeedsLayout() || !Arrangement.Reveals.empty() || (ServiceReflow && Arrangement.bPendingReflow)) Arrangement.Arrange(*this);
+		FlushLosses();
+	}
+
+	auto FMonaWidgetRoot::QueueSyntheticMoves() -> void
+	{
+		ForEachPointer([](FMonaInputId, auto& State) {
+			if (State.PointerPixels) State.bSyntheticMove = true;
+		});
+	}
+
+	auto FMonaWidgetRoot::HasSyntheticMoves() const -> bool
+	{
+		bool PendingMove = false;
+		ForEachPointer([&](FMonaInputId, const auto& State) { PendingMove |= State.bSyntheticMove; });
+		return PendingMove;
 	}
 
 	auto FMonaWidgetRoot::RefreshPointer() -> void
 	{
-		const bool Dragging = IsDragDropping() && Session.Event.Pointer.Id == ActiveId;
+		Pointer().bSyntheticMove = false;
+		const bool Dragging = IsDragDropping() && Session.Drag->Event.Pointer.Id == ActiveId;
 		// A covered captor still receives motion, but must withdraw the previous drop path.
 		std::shared_ptr<MWidget> Leaf;
 		if (Pointer().PointerPixels)
@@ -163,8 +174,7 @@ namespace Durin
 			const auto Position = Surface.PixelsToSurface(*Pointer().PointerPixels);
 			if (Dragging)
 			{
-				Session.Event.Pointer.Position = Position;
-				Session.Event.Pointer.Geometry = Surface;
+				Session.Drag->Event.Pointer.Position = Position;
 			}
 			Leaf = Arrangement.Hit(*this, Position);
 		}
@@ -182,13 +192,14 @@ namespace Durin
 		auto Target = BuildPath(Leaf, EPathPurpose::Hit);
 		if (Captor && Captor != Leaf && !Target.empty())
 		{
-			const auto Shared = FMonaEventRouter::CommonLength(Target, Pointer().Capture.Pin());
+			const auto Shared = FMonaEventRouter::CommonLength(Target, Device().Capture.Pin());
 			Target.erase(Target.begin(), Target.end() - Shared);
 		}
-		bDispatch = true;
-		if (Dragging) ChangeDragTarget(Target);
-		else ChangeHover(Target);
-		bDispatch = false;
+		{
+			const auto ScopeGuard = Notify();
+			if (Dragging) ChangeDragTarget(Target);
+			else ChangeHover(Target);
+		}
 		FlushEdits();
 	}
 
@@ -208,70 +219,74 @@ namespace Durin
 
 	auto MWidget::RequestRevealFocus() -> void
 	{
-		if (HasFocusWithin()) Root->RequestRevealFocus(Root->FocusPath());
+		if (!HasFocusWithin()) return;
+		const auto Path = Root->FocusPath();
+		const auto Id = Root->ActiveId.User;
+		auto& Queue = Root->Arrangement.Reveals;
+		Queue.erase(Id);
+		for (const auto& Entry : Path)
+			if (Entry.Widget->IsVerticalScrollOwner())
+				Queue[Id].emplace_back(*Entry.Widget, *Path.front().Widget, Root->User().FocusVersion);
 	}
 
-	auto FMonaWidgetRoot::RequestRevealFocus(const FWidgetPath& Path) -> void
+	auto MWidget::ScrollDescendantIntoView(const std::shared_ptr<MWidget>& Target) -> float
 	{
-		User().RevealVersion = User().FocusVersion;
-		User().RevealBudget = 2 * std::ranges::count_if(Path, [](const auto& Node) {
-			return Node.Widget->IsVerticalScrollOwner();
-		});
-		if (User().RevealBudget) RevealFocus(Path);
-	}
-
-	auto FMonaWidgetRoot::RevealFocus(const FWidgetPath& Path) -> void
-	{
-		if (Path.empty() || User().RevealVersion != User().FocusVersion || !User().RevealBudget)
+		auto Bounds = GetArrangedGeometry().Bounds;
 		{
-			User().RevealBudget = 0;
-			return;
-		}
-		if (Invalidation.NeedsLayout()) return;
-		--User().RevealBudget;
-
-		// Project from the nearest arranged ancestor when the leaf is clipped.
-		size_t First = 0;
-		while (First < Path.size() && !Path[First].Geometry.IsArranged())
-			++First;
-		if (First < Path.size())
-		{
-			auto Bounds = Path[First].Geometry.Bounds;
-			bTraversing = true;
-			for (size_t I = First; I; --I)
+			const auto Traversing = Root->Traverse();
+			std::vector<std::shared_ptr<MWidget>> Branch;
+			for (auto Node = Target; Node.get() != this; Node = Node->GetParent())
 			{
-				// An unarranged inner viewport needs a real layout before it can scroll.
-				if (I != First && Path[I].Widget->IsVerticalScrollOwner()) break;
-				std::optional<FMonaRect> ChildBounds;
-				Path[I].Widget->OnArrangeChildren(Bounds, {[&](MWidget&, FMonaRect Rect) {
-					ChildBounds = Rect;
-				}, Path[I - 1].Widget.get()});
-				if (!ChildBounds) break;
-				Bounds = *ChildBounds;
+				if (!Node) return 0;
+				Branch.push_back(Node);
 			}
-			bTraversing = false;
-			if (RevealPath(Path, std::max(size_t{1}, First), Bounds)) return;
+			auto* Parent = this;
+			for (auto& Child : Branch | std::views::reverse)
+			{
+				std::optional<FMonaRect> ChildBounds;
+				Parent->OnArrangeChildren(Bounds, {[&](MWidget&, FMonaRect Rect) { ChildBounds = Rect; }, Child.get()});
+				if (!ChildBounds) return 0;
+				Bounds = *ChildBounds;
+				if (Child->IsVerticalScrollOwner() && !Child->GetArrangedGeometry().IsArranged()) break;
+				Parent = Child.get();
+			}
 		}
-		User().RevealBudget = 0;
+		return RevealRect(Bounds);
 	}
 
 	auto FMonaWidgetRoot::GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>
 	{
-		return BuildPath(Pick(Pixels), EPathPurpose::Hit);
+		auto Path = BuildPath(Pick(Pixels), EPathPurpose::Hit);
+		if (bTraversing && (Invalidation.Widgets.Published().data() != Invalidation.Widgets.Proxies.data()
+			|| Arrangement.PublishedCount != Invalidation.Widgets.Proxies.size()))
+		{
+			const auto Entries = Invalidation.Widgets.Published().first(Arrangement.PublishedCount);
+			for (auto& Node : Path)
+			{
+				auto It = std::ranges::find_if(Entries, [&](const auto& Entry) { return Entry.Widget.lock() == Node.Widget; });
+				Node.Geometry = It == Entries.end() ? FMonaGeometry{} : It->Geometry;
+			}
+		}
+		return Path;
 	}
 
 	auto FMonaWidgetRoot::Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>
 	{
-		if (bTraversing || bDispatch) return {};
-		RefreshLayout();
-		return Arrangement.Hit(*this, Surface.PixelsToSurface(Pixels));
+		if (!InputDepth && !DefersEdits() && !bFlushing)
+		{
+			RefreshLayout();
+			if (Invalidation.NeedsLayout()) return {};
+		}
+		return Arrangement.Hit(*this, Arrangement.PublishedSurface.PixelsToSurface(Pixels));
 	}
 
 	auto FMonaWidgetRoot::FlushEdits() -> void
 	{
-		if (bFlushing) return;
-		bFlushing = true;
-		while (!Pending.empty())
+		if (bFlushing || DefersEdits()) return;
+		const TGuardValue Committing(bFlushing, true);
+		FlushLosses();
+		// Keep the unprocessed entries visible to ownership cancellation. New edits wait for another boundary.
+		for (auto Remaining = Pending.size(); Remaining > 0; --Remaining)
 		{
 			auto Edit = std::move(Pending.front());
 			Pending.pop_front();
@@ -283,84 +298,60 @@ namespace Durin
 				if (auto Target = Request.Target.Pin()) SetFocus(Target);
 			}
 		}
-		bFlushing = false;
+		FlushLosses();
 	}
 
 	auto FMonaWidgetRoot::LoseOwnership(const MWidget* Subtree) -> void
 	{
-		if (!Subtree) ++HostVersion;
 		Menus.OwnerRemoved(*this, Subtree);
-		// Focus can exist before a user's first pointer sample.
-		for (const auto& [Index, State] : Users)
-			if (State.Focus.Leaf()) Pointers.try_emplace(FMonaInputId{Index});
-		Pointers.try_emplace(FMonaInputId{});
-		for (auto& [Id, State] : Pointers)
-		{
+		const auto Notifying = Notify();
+		auto Take = [Subtree](std::weak_ptr<MWidget>& Owner) {
+			if (Subtree && !Subtree->ContainsWidget(Owner.lock())) return false;
+			Owner.reset();
+			return true;
+		};
+		if (DesktopUser().TipOwner == this && Take(DesktopUser().ToolTipTarget)) ClearToolTipTarget();
+		ForEachPointer([&](FMonaInputId Id, auto& State) {
 			FInputScope Scope(*this, Id);
-			LoseCurrentOwnership(Subtree);
+			Take(State.Click.Target);
+			Take(State.ContextPress.Target);
+			if (IsDragDropping() && Session.Drag->Event.Pointer.Id == Id)
+			{
+				if (!Subtree) FinishDrag(true);
+				else if (Session.Drag->Path.Contains(Subtree)) ChangeDragTarget(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
+			}
+			if (!Subtree) ChangeHover({});
+			else if (State.Hover.Contains(Subtree)) ChangeHover(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
+			if (GetCapture() && (!Subtree || Device().Capture.Contains(Subtree))) ReleaseCapture();
+		});
+		for (auto& [Index, State] : Session.Users)
+		{
+			if (State.FocusRoot() != this || (Subtree && !State.Focus.Contains(Subtree))) continue;
+			FInputScope Scope(*this, {Index});
+			State.ChangeFocus(*this, {}, EMonaFocusCause::Cancel);
 		}
+		for (auto& Edit : Pending)
+			if (auto* Request = std::get_if<FFocusRequest>(&Edit)) Take(Request->Target.Weak);
 	}
 
 	auto FMonaWidgetRoot::ReleaseInvisibleCaptures(const MWidget& Widget) -> void
 	{
-		for (const auto& [Id, State] : Pointers)
+		ForEachPointer([&](FMonaInputId Id, const auto&) {
+			FInputScope Scope(*this, Id);
 			if (Widget.GetVisibility() == EMonaVisibility::HitTestInvisible
-				? State.Capture.Contains(&Widget) : Widget.GetVisibility() == EMonaVisibility::SelfHitTestInvisible && State.Capture.Leaf().get() == &Widget)
-				ReleasePointer(Id);
-	}
-
-	auto FMonaWidgetRoot::LoseCurrentOwnership(const MWidget* Subtree) -> void
-	{
-		auto Take = [Subtree](std::weak_ptr<MWidget>& Owner) -> std::shared_ptr<MWidget> {
-			auto Target = Owner.lock();
-			if (Subtree && !Subtree->ContainsWidget(Target)) return {};
-			Owner.reset();
-			return Target;
-		};
-		Take(Requester);
-		if (ActiveId == FMonaInputId{} && (!Subtree || Take(DesktopUser().ToolTipTarget))) ClearToolTipTarget();
-		Take(Pointer().Click.Target);
-		Take(Pointer().ContextPress.Target);
-		auto Captor = Pointer().Capture.Take(Subtree);
-		auto Focused = ActiveId.Device == 0 && ActiveId.Pointer == 0 ? User().Focus.Take(Subtree) : nullptr;
-		if (Focused)
-		{
-			Session.Users[ActiveId.User].FocusOwner = nullptr;
-			++User().FocusVersion;
-			User().FocusCause = EMonaFocusCause::Cancel;
-			Invalidation.RequestFullPaint();
-		}
-		bDispatch = true;
-		if (Captor)
-		{
-			SetCapturePath({});
-			Pointer().DragOrigin.reset();
-		}
-		if (IsDragDropping() && Session.Event.Pointer.Id == ActiveId)
-		{
-			if (!Subtree) FinishDrag(true);
-			else if (DragTarget.Contains(Subtree)) ChangeDragTarget(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
-		}
-		if (!Subtree) ChangeHover({});
-		else if (Pointer().Hover.Contains(Subtree)) ChangeHover(BuildPath(Subtree->GetParent(), EPathPurpose::Hit));
-		if (Captor) CaptureChanged(Captor);
-		if (Captor) Captor->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Captor->GetArrangedGeometry(), .Id = ActiveId});
-		if (!Subtree)
-			for (auto Widget = Focused; Widget; Widget = Widget->GetParent())
-				Widget->OnFocusChanging(Focused, {});
-		if (Focused) Focused->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = EMonaFocusCause::Cancel,
-			.Geometry = Focused->GetArrangedGeometry(), .Id = ActiveId});
-		for (auto& Edit : Pending)
-			if (auto* Request = std::get_if<FFocusRequest>(&Edit)) Take(Request->Target.Weak);
-		bDispatch = false;
+				? Device().Capture.Contains(&Widget) : Widget.GetVisibility() == EMonaVisibility::SelfHitTestInvisible && GetCapture().get() == &Widget)
+				LoseCapture();
+		});
 	}
 
 	auto FMonaWidgetRoot::PointerLeave() -> void
 	{
-		if (bTraversing) return;
-		if (bDispatch)
+		if (DefersEdits())
 		{
-			Pending.emplace_back([this] { PointerLeave(); });
+			PendingLosses.emplace_back([this, Id = ActiveId] {
+				FInputScope Scope(*this, Id);
+				PointerLeave();
+			});
 			return;
 		}
 		Pointer().PointerPixels.reset();
@@ -373,126 +364,105 @@ namespace Durin
 		Pointer().PressedButtons = 0;
 		Pointer().Click = {};
 		Pointer().ContextPress = {};
-		bDispatch = true;
-		ChangeHover({});
-		if (IsDragDropping() && ActiveId == Session.Event.Pointer.Id) ChangeDragTarget({});
-		bDispatch = false;
+		{
+			const auto ScopeGuard = Notify();
+			ChangeHover({});
+			if (IsDragDropping() && ActiveId == Session.Drag->Event.Pointer.Id) ChangeDragTarget({});
+		}
 		FlushEdits();
 	}
 
 	auto FMonaWidgetRoot::CaptureChanged(const std::shared_ptr<MWidget>& Previous) -> void
 	{
-		bRefreshHover = true;
+		Pointer().bSyntheticMove = Pointer().PointerPixels.has_value();
 		if (Previous && Previous->Root == this) Previous->Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
 		if (auto Current = GetCapture()) Current->Invalidate(EMonaInvalidateWidgetReason::PaintSelf);
 	}
 
 	auto FMonaWidgetRoot::LoseCapture() -> void
 	{
-		if (bTraversing) return;
-		if (bDispatch)
+		if (DefersEdits())
 		{
-			Pending.emplace_back([this, Id = ActiveId] { ReleasePointer(Id); });
+			PendingLosses.emplace_back([this, Id = ActiveId, Version = Device().CaptureVersion] {
+				FInputScope Scope(*this, Id);
+				if (Device().CaptureVersion == Version) LoseCapture();
+			});
 			return;
 		}
 		Pointer().Click = {};
 		Pointer().ContextPress = {};
 		ClearToolTipTarget();
 		Pointer().PressedButtons = 0;
-		if (IsDragDropping() && ActiveId == Session.Event.Pointer.Id) return CancelDragDrop();
-		Pointer().DragOrigin.reset();
-		auto Captor = GetCapture();
-		SetCapturePath({});
-		if (!Captor) return;
-		CaptureChanged(Captor);
-		bDispatch = true;
-		Captor->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Captor->GetArrangedGeometry(), .Id = ActiveId});
-		bDispatch = false;
+		if (IsDragDropping() && ActiveId == Session.Drag->Event.Pointer.Id) return CancelDragDrop();
+		Pointer().DragDetection.reset();
+		ReleaseCapture();
 		FlushEdits();
+	}
+
+	auto FMonaWidgetRoot::ReleaseCapture() -> void
+	{
+		auto Captor = GetCapture();
+		if (!Captor) return;
+		Device().SetCapture(*this, {});
+		CaptureChanged(Captor);
+		const auto Notifying = Notify();
+		Captor->OnMouseCaptureLost({ActiveId});
 	}
 
 	auto FMonaWidgetRoot::CancelInteraction() -> void
 	{
-		if (bTraversing) return;
-		if (bDispatch)
+		++HostVersion;
+		bCancelPending = true;
+		FlushEdits();
+	}
+
+	auto FMonaWidgetRoot::FlushLosses() -> void
+	{
+		if (DefersEdits() || (!bCancelPending && PendingLosses.empty())) return;
+		const TGuardValue Committing(bFlushing, true);
+		auto Losses = std::exchange(PendingLosses, {});
+		for (auto& Loss : Losses)
 		{
-			Pending.emplace_back([this] { CancelInteraction(); });
-			return;
+			if (bCancelPending) break;
+			Loss();
 		}
-		for (auto& [Id, State] : Pointers)
-		{
+		if (!bCancelPending) return;
+		ForEachPointer([](FMonaInputId, auto& State) {
 			State.PointerPixels.reset();
 			State.PressedButtons = 0;
-		}
+		});
 		LoseOwnership(nullptr);
-		FlushEdits();
+		bCancelPending = false;
 	}
 
 	auto MWidget::RequestFocus() -> void
 	{
-		if (!Root || !CanChange()) return;
-		if (Root->bDispatch) Root->Pending.emplace_back(FMonaWidgetRoot::FFocusRequest{Root->ActiveId, FMonaWidgetRoot::FAttachment(*this)});
+		if (!Root) return;
+		if (Root->DefersEdits()) Root->Pending.emplace_back(FMonaWidgetRoot::FFocusRequest{Root->ActiveId, FMonaWidgetAttachment(*this)});
 		else Root->SetFocus(shared_from_this());
 	}
 
 	auto MWidget::ReleaseFocus() -> void
 	{
-		if (!HasFocus() || !CanChange()) return;
-		if (Root->bDispatch)
-			Root->Pending.emplace_back([Self = shared_from_this(), Owner = Root, Id = Root->ActiveId] {
+		if (!HasFocus()) return;
+		if (Root->DefersEdits())
+			Root->Pending.emplace_back([Mount = FMonaWidgetAttachment(*this), Owner = Root, Id = Root->ActiveId, Version = Root->User().FocusVersion] {
 				FMonaWidgetRoot::FInputScope Scope(*Owner, Id);
-				if (Self->Root == Owner) Self->ReleaseFocus();
+				if (Owner->User().FocusVersion == Version && Mount.Pin()) Owner->SetFocus({});
 			});
 		else Root->SetFocus({});
 	}
 
 	auto FMonaWidgetRoot::SetFocus(const std::shared_ptr<MWidget>& Target) -> bool
 	{
-		if (bTraversing || bDispatch) return false;
-		bDispatch = true;
-		const bool Accepted = ChangeFocus(Target, EMonaFocusCause::Direct);
-		bDispatch = false;
+		if (DefersEdits()) return false;
+		const bool Accepted = User().ChangeFocus(*this, Target, EMonaFocusCause::Direct);
 		FlushEdits();
 		return Accepted && Target == GetFocus();
 	}
 
-	auto FMonaWidgetRoot::ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
-		EMonaInputSource Source) -> bool
+	auto FMonaWidgetRoot::DismissMenusOnFocusChange(const std::shared_ptr<MWidget>& Previous, const std::shared_ptr<MWidget>& Next) -> void
 	{
-		auto NextPath = BuildPath(Next, EPathPurpose::Focus);
-		if (Next && !NextPath.empty())
-		{
-			if (auto* Other = Session.FocusRoot(ActiveId.User); Other && Other != this)
-			{
-				const FAttachment Mount(*Next);
-				if (!Other->SetUserFocus(ActiveId.User, {}) || Session.FocusRoot(ActiveId.User) || !Mount.Pin()) return false;
-				NextPath = BuildPath(Next, EPathPurpose::Focus);
-			}
-		}
-		if (Next && NextPath.empty()) return false;
-		auto Previous = GetFocus();
-		if (Previous == Next)
-		{
-			// Clicking a keyboard-focused control changes its focus cue without a focus transfer.
-			if (Next && Cause == EMonaFocusCause::Pointer && User().FocusCause != Cause)
-			{
-				User().FocusCause = Cause;
-				Invalidation.RequestFullPaint();
-			}
-			return true;
-		}
-		for (auto& [Id, State] : Pointers)
-			if (Id.User == ActiveId.User && (State.Click.Released || State.Click.Double)) State.Click = {};
-		const auto Version = ++User().FocusVersion;
-		User().FocusCause = Cause;
-		const auto PreviousPath = User().Focus.Pin();
-		Session.Users[ActiveId.User].FocusOwner = Next ? this : nullptr;
-		User().Focus.Assign(NextPath);
-		const auto Common = FMonaEventRouter::CommonLength(PreviousPath, NextPath);
-		for (size_t I = 0; I < PreviousPath.size() - Common; ++I)
-			PreviousPath[I].Widget->OnFocusChanging(Previous, Next);
-		for (const auto& Entry : NextPath) Entry.Widget->OnFocusChanging(Previous, Next);
-		Invalidation.RequestFullPaint();
 		if (auto Anchor = GetPopupAnchor(); Anchor && Previous)
 		{
 			if (auto Active = Menus.ParentOf(Next))
@@ -507,23 +477,5 @@ namespace Durin
 			}
 			else if (Previous == Anchor || Menus.ParentOf(Previous)) Menus.DismissAll();
 		}
-		if (Previous) Previous->OnInput({.Type = EMonaInput::FocusLost, .FocusCause = Cause, .Source = Source,
-			.Geometry = Previous->GetArrangedGeometry(), .Id = ActiveId});
-		if (!Next) return true;
-		// Loss handlers may remove the new target before it receives focus.
-		Pending.emplace_back([this, Cause, Version, Source, Id = ActiveId] {
-			FInputScope Scope(*this, Id);
-			if (User().FocusVersion != Version) return;
-			const auto Path = FocusPath();
-			bDispatch = true;
-			if (Path.empty()) ChangeFocus({}, EMonaFocusCause::Cancel);
-			else
-			{
-				if (Cause != EMonaFocusCause::Pointer) RequestRevealFocus(Path);
-				Path.front().Widget->OnInput({.Type = EMonaInput::FocusReceived, .FocusCause = Cause, .Source = Source, .Geometry = Path.front().Geometry, .Id = ActiveId});
-			}
-			bDispatch = false;
-		});
-		return true;
 	}
 }

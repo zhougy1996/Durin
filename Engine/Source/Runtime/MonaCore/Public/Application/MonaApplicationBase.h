@@ -14,7 +14,7 @@ namespace Durin
 	public:
 		MONACORE_API FMonaApplicationBase();
 		DURIN_NONCOPYABLE(FMonaApplicationBase)
-		auto IsDragDropping() const -> bool { return Event.Operation != nullptr; }
+		auto IsDragDropping() const -> bool { return Drag != nullptr; }
 		virtual ~FMonaApplicationBase() = default;
 		virtual auto GetMenuStack() -> FMenuStack& = 0;
 		MONACORE_API auto PushMenu(const std::shared_ptr<MWidget>& ParentWidget, const FWidgetPath& OwnerPath,
@@ -42,12 +42,9 @@ namespace Durin
 		friend class FMonaWidgetRoot;
 		friend struct FMonaEventRouter;
 		friend class MWidget;
-		friend class FMenuStack;
 		std::shared_ptr<Mona::FMonaFontContext> FontContext;
 		std::map<uint32, FMonaUser> Users;
-		std::map<FMonaInputId, FMonaWidgetRoot*> Captors;
-		FMonaDragDropEvent Event;
-		const FMonaWidgetRoot* Target = nullptr; // Identity only. Never dereferenced.
+		FMonaUser::FDragState* Drag = nullptr;
 	};
 
 }

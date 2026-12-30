@@ -3,14 +3,59 @@
 
 namespace Durin
 {
+	auto FMenuStack::ResolvePresentation() -> void
+	{
+		const auto Area = ActiveMethod == EPopupMethod::CreateNewWindow ? Owner->PopupWorkArea : std::nullopt;
+		if (Area == NativeArea) return;
+		NativeArea = Area;
+		if (!NativeArea)
+		{
+			for (auto& Menu : Stack)
+			{
+				Menu->Layer = {};
+				Menu->OwnedWindow.reset();
+				Menu->ParentWindow = Owner->HostWindow;
+			}
+		}
+		Owner->Invalidation.Invalidate(EMonaInvalidateWidgetReason::Arrange);
+	}
+
+	auto FMenuStack::GetPopupBounds(const FMenu& Menu, FMonaRect Anchor, FVector2f Desired) const -> FMonaRect
+	{
+		if (Menu.Summon)
+		{
+			Anchor.Min = FVector2f(Menu.Summon->Location - Owner->DesktopOrigin) / Owner->DesktopScale;
+			Anchor.Max = Anchor.Min + FVector2f(Menu.Summon->Size) / Owner->DesktopScale;
+		}
+		return CalculatePopupWindowPosition(Anchor, Desired, NativeArea.value_or(Owner->Surface.Clip), Menu.Effect.SlideDirection);
+	}
+
+	auto FMenuStack::OnWindowCreated(uint64 MenuId, const std::shared_ptr<MWindow>& Window,
+		const std::shared_ptr<MWindow>& Parent) -> bool
+	{
+		auto It = std::ranges::find(Stack, MenuId, &FMenu::Id);
+		if (It == Stack.end() || (*It)->GetPopupMethod() != EPopupMethod::CreateNewWindow) return false;
+		(*It)->OwnedWindow = Window;
+		(*It)->ParentWindow = Parent;
+		return true;
+	}
+
+	auto FMenuStack::OnWindowCreationFailed(uint64 MenuId) -> void
+	{
+		// A platform callback may have replaced the branch while creating its window.
+		if (!std::ranges::contains(Stack, MenuId, &FMenu::Id)) return;
+		ActiveMethod = EPopupMethod::UseCurrentWindow;
+		ResolvePresentation();
+	}
+
 	auto FMenuStack::Dismiss(uint64 MenuId) -> bool
 	{
-		if (!Owner || Owner->bTraversing) return false;
+		if (!Owner) return false;
 		auto* Root = Owner;
 		const auto Id = MenuId ? MenuId : Stack.front()->Id;
 		auto It = std::ranges::find(Stack, Id, &FMenu::Id);
 		if (It == Stack.end()) return false;
-		if (Root->bDispatch)
+		if (Root->DefersEdits())
 		{
 			Root->Pending.emplace_back([this, Id] { Dismiss(Id); });
 			return true;
@@ -82,9 +127,9 @@ namespace Durin
 		Menu->Content = Content;
 		Menu->Effect = Effect;
 		Menu->bCollapsedByParent = CollapsedByParent;
-		Menu->RequestedMethod = Method;
 		Menu->Summon = FMenu::FSummon{SummonLocation, SummonLocationSize};
-		return Open(OwnerPath, {}, Menu, FocusImmediately ? FindFocus(Content) : nullptr, FocusUserIndex);
+		return Open(OwnerPath, {}, Menu, FocusImmediately ? FindFocus(Content) : nullptr, FocusUserIndex,
+			Method.value_or(EPopupMethod::CreateNewWindow));
 	}
 
 	auto FMenuStack::Push(const std::shared_ptr<IMenu>& Parent, const std::shared_ptr<MWidget>& Content, FVector2d SummonLocation,
@@ -146,7 +191,6 @@ namespace Durin
 		bool FocusImmediately, FVector2d SummonLocationSize, std::optional<EPopupMethod> Method,
 		bool CollapsedByParent, int32 FocusUserIndex) -> std::shared_ptr<IMenu>
 	{
-		if (!ParentWidget || (!OwnerPath.empty() && OwnerPath.front().Widget != ParentWidget)) return {};
 		return GetMenuStack().Push(OwnerPath.empty() ? FWidgetPath{{ParentWidget, {}}} : OwnerPath, Content, SummonLocation, Effect,
 			FocusImmediately, SummonLocationSize, Method, CollapsedByParent, false, FocusUserIndex);
 	}
@@ -165,7 +209,6 @@ namespace Durin
 		EShouldThrottle ShouldThrottle, bool CollapsedByParent) -> std::shared_ptr<IMenu>
 	{
 		OutWrappedContent.reset();
-		if (!ParentWidget || (!OwnerPath.empty() && OwnerPath.front().Widget != ParentWidget)) return {};
 		return GetMenuStack().PushHosted(OwnerPath.empty() ? FWidgetPath{{ParentWidget, {}}} : OwnerPath, Host, Content, OutWrappedContent, Effect,
 			ShouldThrottle, CollapsedByParent);
 	}
@@ -220,7 +263,7 @@ namespace Durin
 
 	auto FMenuStack::Open(const FWidgetPath& Path, const std::shared_ptr<IMenu>& ExplicitParent,
 		const std::shared_ptr<FMenu>& Menu, const std::shared_ptr<MWidget>& InitialFocus,
-		int32 FocusUserIndex) -> std::shared_ptr<IMenu>
+		int32 FocusUserIndex, EPopupMethod Method) -> std::shared_ptr<IMenu>
 	{
 		const auto& Content = Menu->Content;
 		if (!Content || Content->Root || Content->GetParent() || Content->IsWindow() || FocusUserIndex < -1) return {};
@@ -241,8 +284,7 @@ namespace Durin
 		auto& Root = *Anchor->Root;
 		if (&Root.Menus != this) return {};
 		auto Current = Root.BuildPath(Anchor, FMonaWidgetRoot::EPathPurpose::Hit);
-		if (Current.empty() || Current.front().Widget != Anchor) return {};
-		if (Path.size() > 1 && !std::ranges::equal(Current, Path, {}, &FMonaArrangedWidget::Widget, &FMonaArrangedWidget::Widget)) return {};
+		if (Current.empty()) return {};
 		auto Parent = ExplicitParent ? ExplicitParent : ParentOf(Anchor);
 		if (!Menu->Summon && !Menu->bHosted && !InsertionIndex(Anchor) && FocusUserIndex < 0) return {};
 		Menu->User = Root.ActiveId;
@@ -250,22 +292,22 @@ namespace Durin
 		Menu->Anchor = Anchor;
 		Menu->Stack = this;
 		Menu->Id = ++LastMenuId;
-		FMonaWidgetRoot::FWeakWidgetPath Mount;
+		FWeakWidgetPath Mount;
 		Mount.Assign(Current);
-		auto Commit = [this, &Root, Mount = std::move(Mount), Menu, InitialFocus, Parent, Version = Root.HostVersion] {
+		auto Commit = [this, &Root, Mount = std::move(Mount), Menu, InitialFocus, Parent, Method, Version = Root.HostVersion] {
 			FMonaWidgetRoot::FInputScope Scope(Root, Menu->User);
 			auto Live = Mount.Pin();
 			if (Menu->Stack && (Version != Root.HostVersion || Live.empty()
-				|| !Attach(Root, Menu, Live.front().Widget, InitialFocus, Parent))) Menu->Retire();
+				|| !Attach(Root, Menu, Live.front().Widget, InitialFocus, Parent, Method))) Menu->Retire();
 		};
-		if (Root.bDispatch) Root.Pending.emplace_back(std::move(Commit));
+		if (Root.DefersEdits()) Root.Pending.emplace_back(std::move(Commit));
 		else Commit();
 		return Menu->Stack ? Menu : nullptr;
 	}
 
 	auto FMenuStack::Attach(FMonaWidgetRoot& Root, const std::shared_ptr<FMenu>& Menu,
 		const std::shared_ptr<MWidget>& Anchor, const std::shared_ptr<MWidget>& InitialFocus,
-		const std::shared_ptr<IMenu>& Parent) -> bool
+		const std::shared_ptr<IMenu>& Parent, EPopupMethod Method) -> bool
 	{
 		const auto& Content = Menu->Content;
 		const bool Anchored = !Menu->Summon && !Menu->bHosted;
@@ -297,9 +339,11 @@ namespace Durin
 		Menu->bFocusable = bool(InitialFocus);
 		Menu->HoverOpenedAt = HoverOpenTime;
 		Menu->ParentWindow = Depth && Parent->GetOwnedWindow() ? Parent->GetOwnedWindow() : Root.HostWindow.lock();
-		if (Depth) Menu->RequestedMethod = Stack.front()->RequestedMethod;
-		if (Menu->bHosted) Menu->RequestedMethod = EPopupMethod::UseCurrentWindow;
-		Menu->Method = Menu->RequestedMethod.value_or(Root.PopupWorkArea ? EPopupMethod::CreateNewWindow : EPopupMethod::UseCurrentWindow);
+		if (!Depth)
+		{
+			ActiveMethod = Menu->bHosted ? EPopupMethod::UseCurrentWindow : Method;
+			ResolvePresentation();
+		}
 		Stack.push_back(Menu);
 		if (Menu->bHosted)
 		{
@@ -322,7 +366,11 @@ namespace Durin
 		{
 			auto Old = std::move(Stack.back());
 			Stack.pop_back();
-			if (Stack.empty()) Owner = nullptr;
+			if (Stack.empty())
+			{
+				NativeArea.reset();
+				Owner = nullptr;
+			}
 			FMonaWidgetRoot::FInputScope Scope(Root, Old->User);
 			const bool Restore = Old->Content->ContainsWidget(Root.GetFocus()) || (!Root.GetFocus() && Stack.size() == Depth);
 			Root.ClearToolTipTarget();
@@ -332,12 +380,11 @@ namespace Durin
 				Old->Content->Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
 				Old->Content->SetRoot(nullptr);
 			}
-			Root.bDispatch = true;
+			const auto Notifying = Root.Notify();
 			if (!Old->Summon && !Old->bHosted)
 				if (auto Anchor = Old->Anchor.lock()) Anchor->OnPopupDismissed();
 			if (Restore) Old->Restore.Restore();
 			Old->Retire();
-			Root.bDispatch = false;
 		}
 	}
 
@@ -371,14 +418,16 @@ namespace Durin
 	{
 		// Reflow may have moved or recycled the candidate since the last pointer event.
 		Root.RefreshLayout();
+		if (Root.Pointer().bSyntheticMove) Root.RefreshPointer();
 		auto Row = PendingRow.lock();
 		CancelPending();
 		if (Owner != &Root || !Row || Row->Root != &Root || !Row->IsHovered() || !Row->IsEffectivelyEnabled()
 			|| Root.GetCapture() || Root.IsDragDropping()) return;
 		HoverOpenTime = Now;
-		Root.bDispatch = true;
-		Row->OnSubMenuToggle();
-		Root.bDispatch = false;
+		{
+			const auto ScopeGuard = Root.Notify();
+			Row->OnSubMenuToggle();
+		}
 		Root.FlushEdits();
 		HoverOpenTime.reset();
 	}
@@ -432,7 +481,7 @@ namespace Durin
 				if (Owner->HostVersion == Version) Run();
 			});
 		};
-		if (Root->bDispatch) Root->Pending.emplace_back(std::move(Finish));
+		if (Root->DefersEdits()) Root->Pending.emplace_back(std::move(Finish));
 		else
 		{
 			auto* Owner = Root;

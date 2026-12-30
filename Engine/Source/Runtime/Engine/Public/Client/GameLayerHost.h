@@ -27,6 +27,8 @@ namespace Durin
 		ENGINE_API auto Keyboard(FMonaInput Event) -> bool;
 		ENGINE_API auto Navigate(EMenuAction Action) -> void;
 		ENGINE_API auto Pointer(EMonaInput Type, FVector2d Position, float WheelDelta = 0, EKeyModFlags Mods = EKeyModFlags::None) -> void;
+		auto PointerLeave() -> void { Root.PointerLeave(); }
+		auto LoseCapture() -> void { Root.LoseCapture(); }
 		ENGINE_API auto FocusLost() -> void;
 		auto IsModal() const -> bool { return bMenu; }
 

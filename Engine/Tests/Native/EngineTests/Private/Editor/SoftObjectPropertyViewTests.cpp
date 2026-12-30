@@ -54,13 +54,13 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 	TStrongObjectPtr<DPropertyViewHostTestObject> Owner(NewObject<DPropertyViewHostTestObject>());
 	FObjectPropertyEdit Binding(MakePropertyHandle(*Owner.Get(), "SoftValues", 0), *Reflection.SoftProperty);
 	std::string Error, Text, Revealed;
-	auto Row = MObjectReference::Create("Reference", DObject::StaticClass(), *Binding.Read(),
-		[&](FReferenceValue Next) { return Binding.Submit(Next, Error); }, {},
-		[&](std::string Message) { Error = std::move(Message); }, {}, {}, {
+	auto Row = MNew<MObjectReference>({.Label = "Reference", .Required = DObject::StaticClass(), .Initial = *Binding.Read(),
+		.Assign = [&](FReferenceValue Next) { return Binding.Submit(Next, Error); },
+		.Error = [&](std::string Message) { Error = std::move(Message); }, .Actions = {
 			.SelectedAssets = [&] { return std::vector{Path.GetAssetPath()}; },
 			.RevealAsset = [&](std::string_view Value) { Revealed = Value; return true; },
 			.Copy = [&](const std::string& Value) { Text = Value; return true; },
-			.Paste = [&] { return std::optional{Text}; }});
+			.Paste = [&] { return std::optional{Text}; }}});
 	Durin::Tests::FMonaTestDrag Gesture;
 	auto& Root = Gesture.Destination;
 	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
@@ -166,10 +166,9 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	FObjectPropertyEdit Binding(MakePropertyHandle(*Owner.Get(), "SoftValues", 0), *Reflection.SoftProperty);
 	ASSERT_TRUE(Binding.Read());
 	std::string Error;
-	auto Row = MObjectReference::Create("Soft", Reflection.SoftProperty->GetExpectedClass(), *Binding.Read(),
-		[&](FReferenceValue Next) { return Binding.Submit(Next, Error); },
-		[&] { EXPECT_TRUE(Binding.Load(Error)) << Error; },
-		[](std::string Message) { ADD_FAILURE() << Message; });
+	auto Row = MNew<MObjectReference>({.Label = "Soft", .Required = Reflection.SoftProperty->GetExpectedClass(), .Initial = *Binding.Read(),
+		.Assign = [&](FReferenceValue Next) { return Binding.Submit(Next, Error); }, .Load = [&] { EXPECT_TRUE(Binding.Load(Error)) << Error; },
+		.Error = [](std::string Message) { ADD_FAILURE() << Message; }});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
@@ -245,9 +244,10 @@ TEST(FSoftObjectPropertyViewTests, WeakPickerChecksCurrentRowBeforeLoadingAndCom
 	ASSERT_TRUE(Binding.Read());
 	bool Current = false;
 	std::string Error;
-	auto Row = MObjectReference::Create("Weak", DObject::StaticClass(), *Binding.Read(),
-		[&](FReferenceValue Next) { return Binding.Submit(Next, Error); }, {},
-		[](std::string Message) { ADD_FAILURE() << Message; }, {}, [&] { return Current; });
+	auto Row = MNew<MObjectReference>({.Label = "Weak", .Required = DObject::StaticClass(), .Initial = *Binding.Read(),
+		.Assign = [&](FReferenceValue Next) { return Binding.Submit(Next, Error); },
+		.Error = [](std::string Message) { ADD_FAILURE() << Message; },
+		.IsCurrent = [&] { return Current; }});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
@@ -306,9 +306,9 @@ TEST(FSoftObjectPropertyViewTests, RemovedCatalogEntryCannotCommitFromAnOpenSoft
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Package));
 	std::string Error;
-	auto Row = MObjectReference::Create("Soft", DObject::StaticClass(), {FSoftObjectPath{}, "None"},
-		[](FReferenceValue) { ADD_FAILURE() << "Stale selection reached the property"; return false; }, {},
-		[&](std::string Message) { Error = std::move(Message); });
+	auto Row = MNew<MObjectReference>({.Label = "Soft", .Required = DObject::StaticClass(), .Initial = {FSoftObjectPath{}, "None"},
+		.Assign = [](FReferenceValue) { ADD_FAILURE() << "Stale selection reached the property"; return false; },
+		.Error = [&](std::string Message) { Error = std::move(Message); }});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
@@ -333,9 +333,9 @@ TEST(FSoftObjectPropertyViewTests, ActorChoicesPreserveHardIdentityAndSoftSubobj
 	auto* Target = World->GetPersistentLevel()->SpawnActor<AActor>("PickedActor");
 	ASSERT_TRUE(Owner && Target);
 	auto Pick = [&](FReferenceValue& Value) {
-		auto Row = MObjectReference::Create("Actor", AActor::StaticClass(), {Value, "None"},
-			[&](FReferenceValue Next) { Value = Next; return true; }, {},
-			[](std::string Message) { ADD_FAILURE() << Message; }, TObjectKey<AActor>(Owner));
+		auto Row = MNew<MObjectReference>({.Label = "Actor", .Required = AActor::StaticClass(), .Initial = {Value, "None"},
+			.Assign = [&](FReferenceValue Next) { Value = Next; return true; },
+			.Error = [](std::string Message) { ADD_FAILURE() << Message; }, .ContextActor = TObjectKey<AActor>(Owner)});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 		ASSERT_TRUE(Root.SetContent(Row));

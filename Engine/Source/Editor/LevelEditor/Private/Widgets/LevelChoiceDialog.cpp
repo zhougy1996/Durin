@@ -52,16 +52,16 @@ namespace Durin::LevelEditor
 			{
 				auto Content = MNew<MHorizontalBox>({});
 				auto Text = MNew<MVerticalBox>({});
-				Text->AddChild(MNew<MEllipsisLabel>({.Text = Name}));
+				Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Name})});
 				if (Detail == Name) Detail.clear();
 				if (!Detail.empty())
-					Text->AddChild(MNew<MEllipsisLabel>({.Text = Detail, .Role = &FMonaStyles::Caption}));
-				Content->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+					Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Detail, .Role = &FMonaStyles::Caption})});
+				Content->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 				if (Current)
 				{
-					Content->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Checked}), {},
-						{.Padding = {12, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-					Content->AddChild(MNew<MLabel>({.Text = "Current"}), {}, {.Vertical = EMonaAlign::Center});
+					Content->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Checked}),
+						.Layout = {.Padding = {12, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
+					Content->AddSlot({.Content = MNew<MLabel>({.Text = "Current"}), .Layout = {.Vertical = EMonaAlign::Center}});
 				}
 				auto Button = MNew<MButton>({.OnClick = std::move(Select), .Content = Content, .Layout = {.Padding = {12, 6, 12, 6}}});
 				Button->SetToolTipText(Detail.empty() ? Name : Name + "\n" + Detail);
@@ -71,7 +71,7 @@ namespace Durin::LevelEditor
 
 			static auto Build(const std::shared_ptr<FLevelChoiceDialog>& Dialog, std::string Hint, std::string Warning) -> void
 			{
-				auto Form = MWorkspaceDialogForm::Create(Dialog, 560.f, 360.f, MWorkspaceDialogForm::EKind::Search);
+				auto Form = MNew<MWorkspaceDialogForm>({Dialog, 560.f, 360.f, MWorkspaceDialogForm::EKind::Search});
 				const auto Weak = std::weak_ptr(Dialog);
 				auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 					.SearchIcon(EditorIcon(EEditorIcon::Search)).ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -80,18 +80,18 @@ namespace Durin::LevelEditor
 					}));
 				Search->GetInput()->SetKeepDraftOnFocusLoss(true);
 				Dialog->InitialFocus = Search->GetInput();
-				Form->AddChild(Search, {}, {.Padding = {16, 0, 16, 10}});
+				Form->AddSlot({.Content = Search, .Layout = {.Padding = {16, 0, 16, 10}}});
 				if (!Warning.empty())
 				{
 					auto Notice = MNew<MEllipsisLabel>({.Text = Warning, .Role = &FMonaStyles::Alert});
 					Notice->SetToolTipText(Warning);
-					Form->AddChild(Notice, {}, {.Padding = {16, 0, 16, 6}});
+					Form->AddSlot({.Content = Notice, .Layout = {.Padding = {16, 0, 16, 6}}});
 				}
 				auto List = MNew<MVerticalBox>({});
-				for (const auto& Row : Dialog->Rows) List->AddChild(Row.Button, {}, {.Padding = {0, 0, 0, 4}});
-				Dialog->Scroll->AddChild(List);
-				Dialog->Scroll->AddChild(Dialog->Empty);
-				Form->AddChild(Dialog->Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
+				for (const auto& Row : Dialog->Rows) List->AddSlot({.Content = Row.Button, .Layout = {.Padding = {0, 0, 0, 4}}});
+				Dialog->Scroll->AddSlot({.Content = List});
+				Dialog->Scroll->AddSlot({.Content = Dialog->Empty});
+				Form->AddSlot({.Content = Dialog->Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 0, 16, 8}}});
 				Form->AddActions({}, Dialog->Count);
 				Dialog->Filter({});
 			}

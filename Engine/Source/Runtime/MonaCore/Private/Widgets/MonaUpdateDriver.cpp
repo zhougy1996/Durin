@@ -1,4 +1,5 @@
 #include "Widgets/MonaWidgetRoot.h"
+#include "MonaEventRouter.h"
 #include "Misc/Time.h"
 #include "Templates/GuardValue.h"
 
@@ -90,7 +91,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::PumpActiveTimers(double Now) -> void
 	{
-		if (!bWindowVisible || bTraversing || bDispatch || Driver.bTicking || Driver.bUpdatingWidgets) return;
+		if (!bWindowVisible || DefersEdits() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets) return;
 		const TGuardValue Updating(Driver.bUpdatingWidgets, true);
 		RunTimers(Now, true);
 	}
@@ -128,8 +129,8 @@ namespace Durin
 		using enum EMonaWakeReason;
 		if (!bWindowVisible) return {};
 		auto Work = Requests;
-		if (!Pending.empty() || !DeferredInvalidations.empty() || !Driver.RefreshRequests.empty()) Work.Add(Request);
-		if (bDragPaintDirty || bRefreshHover || this->Invalidation.NeedsPaint() || Style != RequestedStyle())
+		if (Arrangement.bPendingReflow || !Arrangement.Reveals.empty() || !Pending.empty() || !PendingLosses.empty() || bCancelPending || !DeferredInvalidations.empty() || !Driver.RefreshRequests.empty()) Work.Add(Request);
+		if (bDragPaintDirty || HasSyntheticMoves() || this->Invalidation.NeedsPaint() || Style != RequestedStyle())
 			Work.Add(EMonaWakeReason::Invalidation);
 		if (Publisher.HasViewport) Work.Add(Viewport);
 		for (const auto& Entry : Driver.Timers)
@@ -162,7 +163,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::TickWidgets() -> void
 	{
-		if (bWindowVisible && !bDispatch && !bTraversing && !Driver.bUpdatingWidgets) Driver.Tick(GetCurrentTime());
+		if (bWindowVisible && !InputDepth && !DefersEdits() && !bFlushing && !Driver.bUpdatingWidgets) Driver.Tick(GetCurrentTime());
 	}
 
 	auto FMonaWidgetRoot::FUpdateDriver::Tick(double Now) -> void
@@ -221,21 +222,36 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
-		const auto& Snapshot = Publisher.CachedElements.Snapshot;
-		if (!bWindowVisible || bTraversing || bDispatch || Driver.bTicking || Driver.bUpdatingWidgets) return Snapshot;
-		const double Now = TimeSeconds ? *TimeSeconds : GetCurrentTime();
-		Requests = {};
+		if (!bWindowVisible || DefersEdits() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets)
+			return Publisher.CachedElements.Snapshot;
+		return Driver.Update(*this, DeltaSeconds, TimeSeconds ? *TimeSeconds : GetCurrentTime());
+	}
+
+	auto FMonaWidgetRoot::FUpdateDriver::Update(FMonaWidgetRoot& Root, float DeltaSeconds, double Now)
+		-> std::shared_ptr<const FMonaWindowElementList>
+	{
+		const TGuardValue Updating(bUpdatingWidgets, true);
+		Root.Requests = {};
+		Root.FlushEdits();
+		Evaluate();
+		Root.DragDelta = DeltaSeconds;
+		Root.RunTimers(Now, false);
+		Root.RefreshLayout(true);
+
+		// A hover callback may dirty geometry again. Leave that movement for the next tick.
+		if (!Root.Invalidation.NeedsLayout() && Root.HasSyntheticMoves())
 		{
-			const TGuardValue Updating(Driver.bUpdatingWidgets, true);
-			Driver.Evaluate();
-			DragDelta = DeltaSeconds;
-			RunTimers(Now, false);
+			Root.ForEachPointer([&](FMonaInputId Id, auto& State) {
+				if (!State.bSyntheticMove || Root.Invalidation.NeedsLayout()) return;
+				FInputScope Scope(Root, Id);
+				FMonaEventRouter::SynthesizeMove(Root);
+				if (Root.Invalidation.NeedsLayout()) Root.RefreshLayout();
+			});
 		}
-		if (Pending.empty() && DeferredInvalidations.empty()
-			&& !bDragPaintDirty && !Invalidation.NeedsPaint()
-			&& !bRefreshHover && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
-		RefreshLayout();
-		if (!std::exchange(bDragPaintDirty, false) && !Invalidation.NeedsPaint()) return Snapshot;
-		return Publisher.Publish(*this);
+		if (Root.Invalidation.NeedsLayout() || (!std::exchange(Root.bDragPaintDirty, false) && !Root.Invalidation.NeedsPaint()))
+			return Root.Publisher.CachedElements.Snapshot;
+		auto Snapshot = Root.Publisher.Publish(Root);
+		Root.FlushLosses();
+		return Snapshot;
 	}
 }

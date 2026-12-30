@@ -2,7 +2,7 @@
 
 namespace Durin
 {
-	auto MTableRowBase::GetOwnerList() const -> std::shared_ptr<MListView>
+	auto MTableRowBase::GetOwnerList() const -> std::shared_ptr<MListViewBase>
 	{
 		auto List = Owner.lock();
 		if (!List || List->GetVisibleRow(Index).get() != this) return {};
@@ -24,7 +24,7 @@ namespace Durin
 	auto MTableRowBase::IsItemSelected() const -> bool
 	{
 		auto List = GetOwnerList();
-		return List && (List->GetSelection().IsSelected(Item) || List->LocalHighlight == Item);
+		return List && (List->GetSelection().IsSelected(Item) || List->HighlightedItems.contains(Item.Value));
 	}
 
 	auto MTableRowBase::IsItemSelectable() const -> bool
@@ -44,7 +44,7 @@ namespace Durin
 		return IsDragOverHandler() && GetOwnerList() ? DropZone : std::nullopt;
 	}
 
-	auto MTableRowBase::OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation>
+	auto MTableRowBase::CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation>
 	{
 		auto List = GetOwnerList();
 		return List ? List->BeginRowDrag(Item) : nullptr;
@@ -64,10 +64,9 @@ namespace Durin
 		return List && List->DropOnRow(Event, Zone, Id);
 	}
 
-	auto MTableRowBase::ResolveDropZone(const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>
+	auto MTableRowBase::ResolveDropZone(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>
 	{
 		const auto Id = GetItemId();
-		const auto& Geometry = Event.Pointer.Geometry;
 		if (!Id || !Geometry.Contains(Event.Pointer.Position)) return {};
 		const float Height = Geometry.GetLocalSize().y;
 		const float Y = Geometry.SurfaceToLocal(Event.Pointer.Position).y;
@@ -80,18 +79,18 @@ namespace Durin
 		return GetItemId() == Id ? Zone : std::nullopt;
 	}
 
-	auto MTableRowBase::OnDragOver(const FMonaDragDropEvent& Event) -> bool
+	auto MTableRowBase::OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply
 	{
-		const auto Zone = ResolveDropZone(Event);
+		const auto Zone = ResolveDropZone(Geometry, Event);
 		if (DropZone != Zone) HoverSeconds = 0;
 		DropZone = Zone;
-		return DropZone.has_value();
+		return DropZone.has_value() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
-	auto MTableRowBase::OnDrop(const FMonaDragDropEvent& Event) -> bool
+	auto MTableRowBase::OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply
 	{
-		const auto Zone = ResolveDropZone(Event);
-		return Zone && OnAcceptDrop(Event, *Zone, Item);
+		const auto Zone = ResolveDropZone(Geometry, Event);
+		return Zone && OnAcceptDrop(Event, *Zone, Item) ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
 	auto MTableRowBase::OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void
@@ -111,56 +110,73 @@ namespace Durin
 		return List && List->RowInteractionRevision == PressRevision && GetArrangedGeometry().Contains(PressPosition);
 	}
 
-	auto MTableRowBase::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTableRowBase::OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
 		auto List = GetOwnerList();
-		if (!List) return {};
+		if (!List || Event.Button != EMouseButton::Left || (!List->OnItemClicked && !IsItemSelectable()))
+			return FMonaReply::Unhandled();
+		List->NotifyDoubleClick(Item);
+		return FMonaReply::Handled();
+	}
+
+	auto MTableRowBase::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		auto List = GetOwnerList();
+		if (!List) return FMonaReply::Unhandled();
+		const bool Selectable = IsItemSelectable();
+		if (!Selectable && !List->OnItemClicked) return FMonaReply::Unhandled();
+		// Dragging a selected group preserves its membership. Notify after the click or before drag creation.
 		const auto& Selection = List->GetSelection();
-		if (Event.Type == EMonaInput::Down)
+		const bool Modified = Selection.GetMode() == EMonaSelectionMode::Multi
+			&& Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift);
+		bDragDetected = false;
+		bChangedSelectionOnMouseDown = Selectable && (Modified || !Selection.IsSelected(Item));
+		if (bChangedSelectionOnMouseDown) List->SelectOnClick(Item, Event.Mods, true);
+		PressPosition = Event.Position;
+		PressRevision = List->RowInteractionRevision;
+		return FMonaReply::Handled().SetUserFocus(List)
+			.CaptureMouse(shared_from_this()).DetectDrag(shared_from_this(), EMouseButton::Left);
+	}
+
+	auto MTableRowBase::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!HasCapture()) return FMonaReply::Unhandled();
+		auto List = GetOwnerList();
+		if (!List || PressRevision != List->RowInteractionRevision) return FMonaReply::Handled().ReleaseMouseCapture();
+		return FMonaReply::Handled();
+	}
+
+	auto MTableRowBase::OnDragDetected(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!HasCapture()) return FMonaReply::Unhandled();
+		auto List = GetOwnerList();
+		if (!List || PressRevision != List->RowInteractionRevision) return FMonaReply::Handled().ReleaseMouseCapture();
+		bDragDetected = true;
+		if (bChangedSelectionOnMouseDown) List->SignalSelectionChanged(EMonaSelectInfo::MouseClick);
+		if (!GetOwnerList() || PressRevision != List->RowInteractionRevision) return FMonaReply::Handled().ReleaseMouseCapture();
+		return FMonaReply::Handled().BeginDragDrop(CreateDragOperation(Event));
+	}
+
+	auto MTableRowBase::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (!HasCapture()) return FMonaReply::Unhandled();
+		auto List = GetOwnerList();
+		if (!List || PressRevision != List->RowInteractionRevision) return FMonaReply::Handled().ReleaseMouseCapture();
+		if (bDragDetected) return FMonaReply::Handled().ReleaseMouseCapture();
+		const auto& Selection = List->GetSelection();
+		if (bChangedSelectionOnMouseDown)
+			List->SignalSelectionChanged(EMonaSelectInfo::MouseClick);
+		else if (IsHovered() && Selection.IsSelected(Item))
 		{
-			if (auto Intent = List->OnSelectionIntent)
-			{
-				List->RequestFocus();
-				const auto Result = Intent(MListView::ESelectionIntent::Press, Item, Event.Mods);
-				if (Result == MListView::EPressResult::Reject || !GetOwnerList()) return {true};
-				bDeferred = Result == MListView::EPressResult::Defer;
-			}
-			else if (IsItemSelectable())
-			{
-				// Preserve a selected group until release so it can be dragged together.
-				bDeferred = Selection.IsSelected(Item) && (Selection.GetMode() == EMonaSelectionMode::SingleToggle
-					|| (Selection.GetMode() == EMonaSelectionMode::Multi && Selection.GetSelectedCount() > 1
-						&& !Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift)));
-				List->RequestFocus();
-				if (!bDeferred) List->SelectOnClick(Item, Event.Mods);
-			}
-			else return {};
-			PressPosition = Event.Position;
-			PressRevision = List->RowInteractionRevision;
-			return {.bHandled = true, .bDetectDrag = true};
+			if (Selection.GetMode() == EMonaSelectionMode::SingleToggle)
+				List->SetItemSelection(Item, false, EMonaSelectInfo::MouseClick);
+			else if (Selection.GetMode() == EMonaSelectionMode::Multi && !Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift))
+				List->SetSelection(Item, EMonaSelectInfo::MouseClick);
 		}
-		if (!HasCapture()) return {};
-		// Programmatic changes can invalidate a deferred click without a layout pass.
-		if (PressRevision != List->RowInteractionRevision)
-			return {.bHandled = true, .bRelease = true};
-		if (Event.Type == EMonaInput::DragDetected)
-		{
-			bDeferred = false;
-			return {.bHandled = true, .DragDrop = OnDragDetected(Event)};
-		}
-		if (Event.Type == EMonaInput::Move) return {true};
-		if (Event.Type == EMonaInput::Up)
-		{
-			if (bDeferred && IsHovered())
-			{
-				if (auto Intent = List->OnSelectionIntent) Intent(MListView::ESelectionIntent::Release, Item, Event.Mods);
-				else if (Selection.IsSelected(Item)) List->SelectOnClick(Item, EKeyModFlags::None);
-			}
-			// Owners can accept local rows (for example folders) outside the selectable range.
-			if (Event.bDoubleClick && GetOwnerList() == List && (List->OnSelectionIntent || IsItemSelectable()))
-				List->NotifyDoubleClick(Item);
-			return {.bHandled = true, .bRelease = true};
-		}
-		return {};
+		if (IsHovered() && GetOwnerList())
+			if (auto Click = List->OnItemClicked) Click(Item);
+		return FMonaReply::Handled().ReleaseMouseCapture();
 	}
 }

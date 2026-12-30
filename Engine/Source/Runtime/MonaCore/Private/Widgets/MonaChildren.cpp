@@ -10,9 +10,10 @@ namespace Durin
 		return true;
 	}
 
-	auto MContainerWidget::Attach(FSlots Batch, bool Prepend) -> bool
+	auto MContainerWidget::Attach(FSlots Batch) -> bool
 	{
 		if (Batch.empty()) return true;
+		if (Root && Root->DefersEdits()) return false;
 		std::unordered_set<MWidget*> Seen;
 		for (const auto& Slot : Batch)
 			if (!Slot->IsValid() || !CanAttach(Slot->Content)
@@ -24,7 +25,7 @@ namespace Durin
 			Slot->Owner = weak_from_this();
 			Slot->Content->Incoming = Slot;
 		}
-		Slots.insert(Prepend ? Slots.begin() : Slots.end(), Batch.begin(), Batch.end());
+		Slots.insert(Slots.end(), Batch.begin(), Batch.end());
 		for (const auto& Slot : Batch)
 		{
 			BindSlot(Slot);
@@ -36,28 +37,27 @@ namespace Durin
 
 	auto MContainerWidget::Edit(EEdit Operation, std::shared_ptr<FMonaChildSlot> Slot) -> bool
 	{
-		if (Operation != EEdit::Remove && !Slot->IsValid()) return false;
+		if (Operation == EEdit::Replace && !Slot->IsValid()) return false;
 		auto& Child = Slot->Content;
-		const bool TargetsSlot = Operation == EEdit::Remove || Operation == EEdit::Configure;
+		const bool TargetsSlot = Operation == EEdit::Remove;
 		if (TargetsSlot && (!Child || Child->GetParent().get() != this)) return false;
-		if (Root && (Root->bDispatch || Root->bTraversing))
+		if (Root && Root->DefersEdits())
 		{
-			auto Expected = TargetsSlot ? Child->Incoming : std::weak_ptr<FMonaChildSlot>{};
-			auto Self = std::static_pointer_cast<MContainerWidget>(shared_from_this());
-			Root->Pending.emplace_back([Self, Operation, Slot, Expected, TargetsSlot] {
-				if (!TargetsSlot || (!Expected.expired() && Expected.lock() == Slot->Content->Incoming.lock()))
-					Self->Edit(Operation, Slot);
+			const bool Existing = TargetsSlot || (Operation == EEdit::Replace && Child && Child->GetParent().get() == this);
+			if (!Existing && Child && !CanAttach(Child)) return false;
+			auto Expected = Existing ? Child->Incoming : std::weak_ptr<FMonaChildSlot>{};
+			DeferEdit([this, Operation, Slot, Expected, Existing, Mount = Child ? Child->MountGeneration : 0] {
+				if (Slot->Content && Slot->Content->MountGeneration != Mount) return;
+				if (Existing && (Expected.expired() || Expected.lock() != Slot->Content->Incoming.lock())) return;
+				Edit(Operation, Slot);
 			});
 			return true;
 		}
-		if (Operation == EEdit::Append || Operation == EEdit::Prepend)
-			return Attach({Slot}, Operation == EEdit::Prepend);
-		if (Operation == EEdit::Configure || (Operation == EEdit::Replace && Child && Child->GetParent().get() == this))
+		if (Operation == EEdit::Append) return Attach({Slot});
+		if (Operation == EEdit::Replace && Child && Child->GetParent().get() == this)
 		{
 			auto Live = Child->Incoming.lock();
-			const auto Reason = Live->Update(*Slot);
-			BindSlot(Live);
-			SlotChanged(Reason);
+			SlotChanged(Live->ApplyLayout(Slot->Layout));
 			return true;
 		}
 
@@ -92,14 +92,7 @@ namespace Durin
 
 	auto MContainerWidget::SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool
 	{
-		if (Root && (Root->bDispatch || Root->bTraversing))
-		{
-			auto Self = std::static_pointer_cast<MContainerWidget>(shared_from_this());
-			Root->Pending.emplace_back([Self, Order = std::move(Order)]() mutable {
-				Self->SetChildOrder(std::move(Order));
-			});
-			return true;
-		}
+		if (Root && Root->DefersEdits()) return false;
 		if (std::ranges::equal(View, Order)) return true;
 		if (Slots.size() != Order.size()) return false;
 		std::unordered_set<MWidget*> Seen;

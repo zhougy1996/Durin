@@ -464,7 +464,7 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.ClearFilters();
-		RepairSelection();
+		RequestViewUpdate();
 		bFocusSearch = true;
 	}
 
@@ -472,7 +472,7 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.SetSearch(Text);
-		RepairSelection();
+		RequestViewUpdate();
 	}
 
 	auto FContentBrowserPanel::SetFilter(EContentBrowserTypeFilter Filter, std::vector<std::string> Category) -> void
@@ -480,14 +480,14 @@ namespace Durin::ContentBrowser::Private
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		if (Category.empty()) Model.SetTypeFilter(Filter);
 		else Model.SetCategoryPath(std::move(Category));
-		RepairSelection();
+		RequestViewUpdate();
 	}
 
 	auto FContentBrowserPanel::SetShowRedirectors(bool Show) -> void
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.SetShowRedirectors(Show);
-		RepairSelection();
+		RequestViewUpdate();
 	}
 
 	auto FContentBrowserPanel::SetSort(EContentBrowserSortColumn Column, bool Ascending) -> void
@@ -510,14 +510,15 @@ namespace Durin::ContentBrowser::Private
 		// publishes its move/delete events. Keep old keys until migration runs.
 		if (auto* Data = GetDataSubsystem(); Data && Data->HasPendingItemDataUpdates()) { bSelectionRepairDeferred = true; return; }
 		bSelectionRepairDeferred = false;
-		if (!Model.IsLoading()) SelectionState.Repair(Model.GetItems());
+		if (!Model.IsLoading()) SelectionState.Repair(Model.GetItemsSnapshot());
 	}
 
-	auto FContentBrowserPanel::SelectItem(size_t Index, bool Extend, bool Toggle) -> void
+	auto FContentBrowserPanel::SetSelection(FContentBrowserItemKeySet Keys) -> void
 	{
+		if (AdmissionState != EAdmissionState::Accepting || SelectionState.Selected == Keys) return;
+		SelectionState.Selected = std::move(Keys);
+		PendingReveal = {};
 		RequestViewUpdate();
-		if (AdmissionState != EAdmissionState::Accepting) return;
-		SelectionState.Select(Model.GetItems(), Index, Extend, Toggle);
 	}
 
 	auto FContentBrowserPanel::OpenItem(const FContentBrowserItem& Item) -> void
@@ -796,7 +797,6 @@ namespace Durin::ContentBrowser::Private
 		}
 		ClearSelection();
 		SelectionState.Selected.insert(It->GetItemKey());
-		SelectionState.Anchor = It->GetItemKey();
 		if (Action.bDelete) DeleteSelection();
 		else Execute(EBrowserCommand::Rename, &*It);
 	}

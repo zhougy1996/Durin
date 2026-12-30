@@ -82,12 +82,12 @@ namespace Durin
 		auto OnMouseLeave(const std::shared_ptr<FGenericWindow>& Window) -> void override
 		{
 			if (IsTarget(Window) && GEngine->GameSurface)
-				GEngine->GameSurface->Pointer(EMonaInput::PointerLeave, {});
+				GEngine->GameSurface->PointerLeave();
 		}
 		auto OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void override
 		{
 			if (IsTarget(Window) && GEngine->GameSurface)
-				GEngine->GameSurface->Pointer(EMonaInput::CaptureLost, {});
+				GEngine->GameSurface->LoseCapture();
 		}
 		auto OnMouseMove(const std::shared_ptr<FGenericWindow>& Window, FVector2d Position) -> bool override
 		{

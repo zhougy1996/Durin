@@ -70,7 +70,7 @@ namespace Durin
 		}, .OnMenuOpenChanged = [&](bool Open) { Changes.push_back(Open); }});
 		ASSERT_TRUE(Root.SetSurface({400, 240}, 1));
 		auto Strip = MNew<MVerticalBox>({});
-		Strip->AddChild(Button);
+		Strip->AddSlot({.Content = Button});
 		ASSERT_TRUE(Root.SetContent(Strip));
 		Root.Update();
 		ASSERT_TRUE(Button->GetArrangedGeometry().IsArranged());
@@ -270,7 +270,7 @@ namespace Durin
 		Floating.SetStyleSource(Publisher.GetSource());
 		auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Window").Options({"Viewport", "Details"}).OnSelect([](size_t) { ADD_FAILURE(); }));
 		auto Bar = MNew<MVerticalBox>({});
-		Bar->AddChild(Combo);
+		Bar->AddSlot({.Content = Combo});
 		auto Edit = MNew<MEditableText>({.Text = "Draft", .OnCommit = [](const std::string&, EMonaTextCommit) {
 			ADD_FAILURE();
 			return false;

@@ -62,52 +62,50 @@ namespace Durin::PropertyEditor
 		std::function<void()> Open;
 	};
 
-	auto MObjectReference::Create(std::string Label, const DClass* Required, const FReferenceDisplay& Initial,
-		FAssign Assign, std::function<void()> OnLoad, std::function<void(std::string)> Error,
-		TObjectKey<AActor> ContextActor, std::function<bool()> IsCurrent, FReferenceActions Actions,
-		FReferenceAssetFilter Filter, FReferencePresentation Presentation) -> std::shared_ptr<MObjectReference>
+	auto MObjectReference::Construct(FArguments Args) -> void
 	{
-		auto Row = std::make_shared<MObjectReference>();
-		Row->Required = Required;
-		Row->Filter = std::move(Filter);
-		Row->ContextActor = ContextActor;
-		Row->IsCurrent = std::move(IsCurrent);
+		auto& Label = Args.Label;
+		auto& Presentation = Args.Presentation;
+		Required = Args.Required;
+		Filter = std::move(Args.Filter);
+		ContextActor = Args.ContextActor;
+		IsCurrent = std::move(Args.IsCurrent);
+		Actions = std::move(Args.Actions);
 		if (!Actions.Copy) Actions.Copy = Clipboard::Copy;
 		if (!Actions.Paste) Actions.Paste = Clipboard::Paste;
-		Row->Actions = std::move(Actions);
-		Row->Assign = std::move(Assign);
-		Row->Error = std::move(Error);
-		Row->Load = std::move(OnLoad);
-		Row->Empty = std::visit([](const auto& Ref) -> FReferenceValue {
+		Assign = std::move(Args.Assign);
+		Error = std::move(Args.Error);
+		Load = std::move(Args.Load);
+		Empty = std::visit([](const auto& Ref) -> FReferenceValue {
 			return std::decay_t<decltype(Ref)>{};
-		}, Initial.Value);
-		const auto Weak = std::weak_ptr(Row);
-		if (!Label.empty()) Row->AddChild(MNew<MEllipsisLabel>({.Text = Label}));
+		}, Args.Initial.Value);
+		const auto Weak = std::weak_ptr(std::static_pointer_cast<MObjectReference>(shared_from_this()));
+		if (!Label.empty()) AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Label})});
 		auto Line = std::make_shared<MReferenceLine>();
-		Row->AddChild(Line);
-		Row->Value = std::make_shared<MReferenceField>([Weak] { if (auto Self = Weak.lock()) Self->Open(); });
+		AddSlot({.Content = Line});
+		Value = std::make_shared<MReferenceField>([Weak] { if (auto Self = Weak.lock()) Self->Open(); });
 		auto Content = MNew<MHorizontalBox>({});
 		const bool HasCaption = !Presentation.Caption.empty();
 		if (HasCaption) Line->CompactSize = 32.f;
 		const float Size = HasCaption ? 48.f : (Label.empty() ? 40.f : 24.f);
-		Row->Preview = MNew<MReferencePreview>({.Size = Size, .Required = Required});
-		Line->Preview->SetContent(Row->Preview);
-		Content->AddChild(Line->Preview, {}, {.Padding = {.Right = 5}, .Vertical = EMonaAlign::Center});
-		Row->NameLabel = MNew<MEllipsisLabel>({.Text = ""});
-		Row->NameLabel->SetMiddleEllipsis(true, '_');
-		std::shared_ptr<MWidget> Text = Row->NameLabel;
+		Preview = MNew<MReferencePreview>({.Size = Size, .Required = Required});
+		Line->Preview->SetContent(Preview);
+		Content->AddSlot({.Content = Line->Preview, .Layout = {.Padding = {.Right = 5}, .Vertical = EMonaAlign::Center}});
+		NameLabel = MNew<MEllipsisLabel>({.Text = ""});
+		NameLabel->SetMiddleEllipsis(true, '_');
+		std::shared_ptr<MWidget> Text = NameLabel;
 		if (HasCaption)
 		{
 			auto Stack = MNew<MVerticalBox>({});
-			Stack->AddChild(Row->NameLabel);
-			Stack->AddChild(MNew<MEllipsisLabel>({.Text = Presentation.Caption, .Role = &FMonaStyles::Caption}));
+			Stack->AddSlot({.Content = NameLabel});
+			Stack->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Presentation.Caption, .Role = &FMonaStyles::Caption})});
 			Text = Stack;
 		}
-		Content->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		Content->AddChild(Row->Value->Arrow, {}, {.Padding = {3, 0, 5, 0}, .Vertical = EMonaAlign::Center});
-		Row->Value->SetContent(Content, {.Padding = {2, 2, 2, 2}});
-		Line->AddChild(Row->Value, FMonaBoxSize::Fill());
-		const bool Actors = FReferencePicker(Required, Row->Empty, ContextActor, Row->Filter).IsActorPicker();
+		Content->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
+		Content->AddSlot({.Content = Value->Arrow, .Layout = {.Padding = {3, 0, 5, 0}, .Vertical = EMonaAlign::Center}});
+		Value->SetContent(Content, {.Padding = {2, 2, 2, 2}});
+		Line->AddSlot({.Content = Value, .Placement = FMonaBoxSize::Fill()});
+		const bool Actors = FReferencePicker(Required, Empty, ContextActor, Filter).IsActorPicker();
 		auto Tool = [&](EEditorIcon Icon, const char* Hint, EReferenceAction Action) {
 			auto Execute = [Weak, Action] { if (auto Self = Weak.lock()) Self->Execute(Action); };
 			Line->Commands.push_back({Hint, {.Execute = Execute}});
@@ -117,17 +115,17 @@ namespace Durin::PropertyEditor
 			Button->SetName(Hint);
 			Button->SetToolTipText(Action == EReferenceAction::UseSelected && !Actors
 				? "Use the first compatible asset selected in the Content Browser" : Hint);
-			Line->Tools->AddChild(Button);
+			Line->Tools->AddSlot({.Content = Button});
 		};
-		if (Actors ? bool(Row->Actions.SelectedActor) : bool(Row->Actions.SelectedAssets))
+		if (Actors ? bool(Actions.SelectedActor) : bool(Actions.SelectedAssets))
 			Tool(EEditorIcon::Back, "Use Selected", EReferenceAction::UseSelected);
-		if (Actors ? bool(Row->Actions.FocusActor) : bool(Row->Actions.RevealAsset))
+		if (Actors ? bool(Actions.FocusActor) : bool(Actions.RevealAsset))
 			Tool(EEditorIcon::Locate, Actors ? "Focus Actor" : "Browse to Target", EReferenceAction::Browse);
 
 		auto ActionsRow = Presentation.ResetLabel.empty() ? Line : MNew<MHorizontalBox>({});
-		ActionsRow->AddChild(Line->Tools, {}, {.Vertical = EMonaAlign::Center});
-		Row->ResetLabel = std::move(Presentation.ResetLabel);
-		Row->Menu = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = [Weak, Host = std::weak_ptr(Line)] {
+		ActionsRow->AddSlot({.Content = Line->Tools, .Layout = {.Vertical = EMonaAlign::Center}});
+		ResetLabel = std::move(Presentation.ResetLabel);
+		Menu = MNew<SMenuAnchor>({.Caption = "…", .OnGetEntries = [Weak, Host = std::weak_ptr(Line)] {
 			FMenuEntries Items;
 			auto Self = Weak.lock();
 			if (!Self) return Items;
@@ -151,24 +149,23 @@ namespace Durin::PropertyEditor
 			if (Self->Actions.LockDetails) Add("Lock Details", EReferenceAction::Lock);
 			return Items;
 		}});
-		Line->Menu = Row->Menu;
-		Row->Menu->SetName("ReferenceActions");
-		Row->Menu->SetToolTipText("Reference actions");
-		ActionsRow->AddChild(Row->Menu, {}, {.Vertical = EMonaAlign::Center});
-		if (!Row->ResetLabel.empty())
+		Line->Menu = Menu;
+		Menu->SetName("ReferenceActions");
+		Menu->SetToolTipText("Reference actions");
+		ActionsRow->AddSlot({.Content = Menu, .Layout = {.Vertical = EMonaAlign::Center}});
+		if (!ResetLabel.empty())
 		{
-			Row->Reset = MNew<MButton>({.OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Clear(); },
+			Reset = MNew<MButton>({.OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Clear(); },
 				.Content = std::make_shared<MReferenceResetIcon>(),
 				.Layout = {.Padding = {4, 2, 4, 2}}});
-			Row->Reset->SetStyleRole(&FMonaStyles::Tool);
-			Row->Reset->SetToolTipText(Row->ResetLabel);
+			Reset->SetStyleRole(&FMonaStyles::Tool);
+			Reset->SetToolTipText(ResetLabel);
 			auto Stack = MNew<MVerticalBox>({});
-			Stack->AddChild(ActionsRow, {}, {.Padding = {.Top = 2}});
-			Stack->AddChild(Row->Reset, FMonaBoxSize::Fill(), {.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
-			Line->AddChild(Stack);
+			Stack->AddSlot({.Content = ActionsRow, .Layout = {.Padding = {.Top = 2}}});
+			Stack->AddSlot({.Content = Reset, .Placement = FMonaBoxSize::Fill(), .Layout = {.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center}});
+			Line->AddSlot({.Content = Stack});
 		}
-		Row->Display(Initial);
-		return Row;
+		Display(Args.Initial);
 	}
 
 	auto MObjectReference::Display(const FReferenceDisplay& State, std::string_view Hint) -> void
@@ -219,29 +216,29 @@ namespace Durin::PropertyEditor
 		if (!Picker.Execute(Action, Actions, Current, Request) && !Request.Error.empty()) Error(std::move(Request.Error));
 	}
 
-	auto MObjectReference::OnDragOver(const FMonaDragDropEvent& Event) -> bool
+	auto MObjectReference::OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply
 	{
-		return (!IsCurrent || IsCurrent()) && FReferencePicker(Required, Empty, ContextActor, Filter).Drop(Event, nullptr);
+		return (!IsCurrent || IsCurrent()) && FReferencePicker(Required, Empty, ContextActor, Filter).Drop(Event, nullptr) ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
-	auto MObjectReference::OnDrop(const FMonaDragDropEvent& Event) -> bool
+	auto MObjectReference::OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply
 	{
-		if (IsCurrent && !IsCurrent()) return false;
+		if (IsCurrent && !IsCurrent()) return FMonaReply::Unhandled();
 		FReferenceAssignment Request{Assign};
 		const bool Applied = FReferencePicker(Required, Empty, ContextActor, Filter).Drop(Event, &Request);
 		if (Applied && Value->IsOpen()) Close();
 		if (!Request.Error.empty()) Error(std::move(Request.Error));
-		return Applied;
+		return Applied ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
-	auto MObjectReference::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MObjectReference::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::KeyDown && Event.Has(EKeyModFlags::Control | EKeyModFlags::Super)
+		if (Event.Has(EKeyModFlags::Control | EKeyModFlags::Super)
 			&& (Event.Key == EKey::C || Event.Key == EKey::V) && !Value->IsOpen() && !Menu->IsOpen())
 		{
 			if (!Event.bRepeat) Execute(Event.Key == EKey::C ? EReferenceAction::Copy : EReferenceAction::Paste);
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
-		return {};
+		return FMonaReply::Unhandled();
 	}
 }

@@ -148,7 +148,8 @@ namespace Durin
 	auto FGameLayerHost::Dispatch(FMonaInput Event) -> void
 	{
 		const bool Handled = Root.Dispatch(Event);
-		if (Layer->TakeResumeRequest() || (!Handled && !Event.bRepeat && Event.GetAction() == EMonaAction::Back))
+		if (Layer->TakeResumeRequest() || (!Handled && !Event.bRepeat
+			&& (Event.Type == EMonaInput::Action || Event.Type == EMonaInput::KeyDown) && Event.AsKey().GetAction() == EMonaAction::Back))
 			Toggle(Event.Source);
 	}
 
@@ -168,12 +169,6 @@ namespace Durin
 
 	auto FGameLayerHost::Pointer(EMonaInput Type, FVector2d Position, float WheelDelta, EKeyModFlags Mods) -> void
 	{
-		if (Type == EMonaInput::PointerLeave) return Root.PointerLeave();
-		if (Type == EMonaInput::CaptureLost)
-		{
-			Root.LoseCapture();
-			return;
-		}
 		auto Native = Window.lock();
 		if (bMenu && Native && Native->IsFocused() && IsCurrent()) Dispatch({Type, FVector2f(Position), EKey::None, WheelDelta, Mods});
 	}

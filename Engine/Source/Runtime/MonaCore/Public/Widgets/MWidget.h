@@ -200,7 +200,7 @@ namespace Durin
 		auto operator==(const FMonaGridCell&) const -> bool = default;
 	};
 
-	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, PointerLeave, CaptureLost, FocusLost, FocusReceived, Action, DragDetected, ContextMenu, MiddleDown, MiddleUp, RightDown, RightUp };
+	enum class EMonaInput { Down, Move, Up, KeyDown, KeyUp, Character, Wheel, Action, MiddleDown, MiddleUp, RightDown, RightUp };
 	enum class EMonaInputSource { Direct, Keyboard, Pointer, Gamepad };
 	enum class EMonaFocusCause { Direct, Pointer, Navigation, Cancel };
 	enum class EMonaNavigation { None, Next, Previous, Left, Right, Up, Down };
@@ -237,6 +237,10 @@ namespace Durin
 		MONACORE_API auto Action(EKey Key, EKeyModFlags Mods) const -> EMonaAction;
 	};
 
+	struct FMonaKeyEvent;
+	struct FMonaPointerEvent;
+
+	// Platform ingress only. Widget callbacks receive the specific event and arranged geometry.
 	struct FMonaInput
 	{
 		EMonaInput Type{};
@@ -246,30 +250,13 @@ namespace Durin
 		EKeyModFlags Mods = EKeyModFlags::None;
 		bool bRepeat = false;
 		uint32 Codepoint = 0;
-		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
 		EMonaInputSource Source = DefaultSource(Type);
 		EMonaAction Action = EMonaAction::None;
-		FMonaGeometry Geometry{}; // Snapshot of the current routing recipient.
 		std::optional<FVector2d> DesktopPosition; // Native pointer samples only, in platform screen units.
-		// Primary press and matching release only. Consumers may defer activation until release.
-		bool bDoubleClick = false;
 		bool bPointerOccluded = false; // Capture still receives coordinates, but this root cannot be hit.
 
 		FMonaInputId Id{};
 		EMonaNavigation Direction = EMonaNavigation::None;
-
-		auto GetLocalPosition() const -> std::optional<FVector2f>
-		{
-			if (!Geometry.IsArranged() || DefaultSource(Type) != EMonaInputSource::Pointer) return {};
-			return Geometry.SurfaceToLocal(Position);
-		}
-
-		auto ForWidget(const FMonaGeometry& Recipient) const -> FMonaInput
-		{
-			auto Routed = *this;
-			Routed.Geometry = Recipient;
-			return Routed;
-		}
 
 		static constexpr auto DefaultSource(EMonaInput Kind) -> EMonaInputSource
 		{
@@ -282,62 +269,89 @@ namespace Durin
 			case EMonaInput::MiddleUp:
 			case EMonaInput::RightDown:
 			case EMonaInput::RightUp:
-			case EMonaInput::ContextMenu:
-			case EMonaInput::DragDetected:
 			case EMonaInput::Down:
 			case EMonaInput::Move:
 			case EMonaInput::Up:
-			case EMonaInput::Wheel:
-			case EMonaInput::PointerLeave: return EMonaInputSource::Pointer;
+			case EMonaInput::Wheel: return EMonaInputSource::Pointer;
 			default: return EMonaInputSource::Direct;
 			}
 		}
-
-		// Editors reserve Space for text and retain their raw Enter/Escape shortcuts.
-		auto IsSubmit() const -> bool
-		{
-			return Type == EMonaInput::Action ? Action == EMonaAction::Accept : Type == EMonaInput::KeyDown && Key == EKey::Enter;
-		}
-		auto IsCancel() const -> bool
-		{
-			return Type == EMonaInput::Action ? Action == EMonaAction::Back : Type == EMonaInput::KeyDown && Key == EKey::Escape;
-		}
 		auto Has(EKeyModFlags Flag) const -> bool { return (Mods & Flag) != EKeyModFlags::None; }
+		auto AsKey() const -> FMonaKeyEvent;
+		auto AsPointer() const -> FMonaPointerEvent;
+	};
+
+	struct FMonaKeyEvent
+	{
+		EKey Key;
+		EKeyModFlags Mods;
+		bool bRepeat;
+		FMonaInputId Id;
+		EMonaInputSource Source;
+		EMonaAction Action;
+		EMonaNavigation Direction;
+
+		auto Has(EKeyModFlags Flag) const -> bool { return (Mods & Flag) != EKeyModFlags::None; }
+		auto IsSubmit() const -> bool { return Key == EKey::Enter || Action == EMonaAction::Accept; }
+		auto IsCancel() const -> bool { return Key == EKey::Escape || Action == EMonaAction::Back; }
 		MONACORE_API auto GetNavigation() const -> EMonaNavigation;
 		MONACORE_API auto GetAction() const -> EMonaAction;
 	};
 
-	// Native adapters only supply fields belonging to the originating device.
-	struct FMonaKeyEvent
-	{
-		EKey Key;
-		EKeyModFlags Mods{};
-		bool Repeat = false, Released = false;
-		auto Input() const -> FMonaInput { return {Released ? EMonaInput::KeyUp : EMonaInput::KeyDown, {}, Key, 0, Mods, Repeat}; }
-	};
 	struct FMonaTextEvent
 	{
 		uint32 Codepoint;
-		auto Input() const -> FMonaInput { return {.Type = EMonaInput::Character, .Codepoint = Codepoint}; }
+		EKeyModFlags Mods{};
+		FMonaInputId Id{};
 	};
+
+	struct FMonaFocusEvent
+	{
+		EMonaFocusCause FocusCause;
+		EMonaInputSource Source;
+		FMonaInputId Id;
+	};
+
+	struct FMonaCaptureLostEvent
+	{
+		FMonaInputId Id;
+	};
+
 	struct FMonaPointerEvent
 	{
-		EMonaInput Type;
-		FVector2f Pixels{};
+		FVector2f Position{};
+		std::optional<EMouseButton> Button;
 		EKeyModFlags Mods{};
-		float Wheel = 0;
-		auto Input() const -> FMonaInput { return {Type, Pixels, EKey::None, Wheel, Mods}; }
+		float WheelDelta = 0;
+		std::optional<FVector2d> DesktopPosition;
+		bool bPointerOccluded = false;
+		FMonaInputId Id{};
+		EMonaInputSource Source = EMonaInputSource::Pointer;
+
+		auto Has(EKeyModFlags Flag) const -> bool { return (Mods & Flag) != EKeyModFlags::None; }
 	};
-	struct FMonaNavigationEvent
+
+	inline auto FMonaInput::AsKey() const -> FMonaKeyEvent
 	{
-		EMonaNavigation Direction;
-		EMonaAction Action = EMonaAction::None;
-		auto Input() const -> FMonaInput
+		if (Type == EMonaInput::Action) return {EKey::None, Mods, bRepeat, Id, Source, Action, Direction};
+		return {Key, Mods, bRepeat, Id, Source, EMonaAction::None, EMonaNavigation::None};
+	}
+
+	inline auto FMonaInput::AsPointer() const -> FMonaPointerEvent
+	{
+		std::optional<EMouseButton> Button;
+		switch (Type)
 		{
-			return {.Type = EMonaInput::Action, .Source = EMonaInputSource::Gamepad, .Action = Action, .Direction = Direction};
+		case EMonaInput::Down:
+		case EMonaInput::Up: Button = EMouseButton::Left; break;
+		case EMonaInput::MiddleDown:
+		case EMonaInput::MiddleUp: Button = EMouseButton::Middle; break;
+		case EMonaInput::RightDown:
+		case EMonaInput::RightUp: Button = EMouseButton::Right; break;
+		default: break;
 		}
-	};
-	using FMonaInputPayload = std::variant<FMonaKeyEvent, FMonaTextEvent, FMonaPointerEvent, FMonaNavigationEvent>;
+		return {Position, Button, Mods, WheelDelta, DesktopPosition, bPointerOccluded, Id, Source};
+	}
 
 	enum class EMonaDropResult { Accepted, Rejected, Cancelled };
 
@@ -347,8 +361,8 @@ namespace Durin
 	public:
 		virtual ~FMonaDragDropOperation() = default;
 		auto IsSourceCurrent() const -> bool { return !SourceGuard || SourceGuard(); }
-		virtual auto OnDragged(const FMonaInput& Pointer, bool Handled) -> void {}
-		virtual auto OnDrop(EMonaDropResult Result, const FMonaInput& Pointer) -> void {}
+		virtual auto OnDragged(const FMonaGeometry& Geometry, const FMonaPointerEvent& Pointer, bool Handled) -> void {}
+		virtual auto OnDrop(EMonaDropResult Result, const FMonaPointerEvent& Pointer) -> void {}
 		virtual auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void {}
 
 	private:
@@ -358,29 +372,72 @@ namespace Durin
 
 	struct FMonaDragDropEvent
 	{
-		FMonaInput Pointer;
+		FMonaPointerEvent Pointer;
 		std::shared_ptr<FMonaDragDropOperation> Operation;
-
-		auto ForWidget(const FMonaGeometry& Recipient) const -> FMonaDragDropEvent
-		{
-			return {Pointer.ForWidget(Recipient), Operation};
-		}
+		bool bDropping = false;
 
 		template<typename T>
 		auto GetOperationAs() const -> std::shared_ptr<T> { return std::dynamic_pointer_cast<T>(Operation); }
 	};
 
-	struct FMonaReply
+	class FMonaReply
 	{
-		bool bHandled = false;
-		bool bFocus = false;
-		bool bCapture = false;
-		bool bRelease = false;
-		EMonaNavigation Navigation = EMonaNavigation::None;
-		bool bDetectDrag = false; // Handled Down. Requests capture and one DragDetected event.
-		std::shared_ptr<FMonaDragDropOperation> DragDrop; // Handled DragDetected only.
+	public:
+		static auto Handled() -> FMonaReply { return FMonaReply(true); }
+		static auto Unhandled() -> FMonaReply { return FMonaReply(false); }
+		auto IsEventHandled() const -> bool { return bHandled; }
+
+		auto SetUserFocus(const std::shared_ptr<MWidget>& Target) -> FMonaReply&
+		{
+			FocusTarget = Target;
+			return *this;
+		}
+		auto CaptureMouse(const std::shared_ptr<MWidget>& Target) -> FMonaReply&
+		{
+			Capture = Target;
+			return *this;
+		}
+		auto ReleaseMouseCapture() -> FMonaReply&
+		{
+			Capture = FRelease{};
+			return *this;
+		}
+		auto DetectDrag(const std::shared_ptr<MWidget>& Target, EMouseButton Button) -> FMonaReply&
+		{
+			Drag = FDetectDrag{Target, Button};
+			return *this;
+		}
+		auto BeginDragDrop(std::shared_ptr<FMonaDragDropOperation> Operation) -> FMonaReply&
+		{
+			Drag = std::move(Operation);
+			return *this;
+		}
+		auto EndDragDrop() -> FMonaReply&
+		{
+			Drag = FEndDrag{};
+			return *this;
+		}
+		auto SetNavigation(EMonaNavigation Direction) -> FMonaReply&
+		{
+			Navigation = Direction;
+			return *this;
+		}
+
+	private:
+		friend struct FMonaEventRouter;
+		explicit FMonaReply(bool Handled) : bHandled(Handled) {}
+		struct FRelease {};
+		struct FEndDrag {};
+		struct FDetectDrag
+		{
+			std::shared_ptr<MWidget> Target;
+			EMouseButton Button;
+		};
+		bool bHandled;
 		std::shared_ptr<MWidget> FocusTarget;
-		std::shared_ptr<MWidget> CaptureTarget;
+		std::variant<std::monostate, FRelease, std::shared_ptr<MWidget>> Capture;
+		std::variant<std::monostate, FDetectDrag, FEndDrag, std::shared_ptr<FMonaDragDropOperation>> Drag;
+		EMonaNavigation Navigation = EMonaNavigation::None;
 	};
 
 	// Local to one arrangement. Validate widget identity before following a saved index.
@@ -399,7 +456,6 @@ namespace Durin
 		std::weak_ptr<MWidget> Owner;
 
 		virtual auto IsValid() const -> bool { return Layout.IsValid(); }
-		virtual auto Update(FMonaChildSlot& Proposal) -> EMonaInvalidateWidgetReason { return ApplyLayout(Proposal.Layout); }
 		auto ApplyLayout(FMonaSlot Next) -> EMonaInvalidateWidgetReason
 		{
 			if (Layout == Next) return EMonaInvalidateWidgetReason::None;
@@ -523,6 +579,7 @@ namespace Durin
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
 		MONACORE_API auto CanChange() const -> bool;
+		MONACORE_API auto DeferEdit(std::function<void()> Apply) -> void;
 		MONACORE_API virtual auto GetChildren() const -> const FMonaChildView&;
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
 		virtual auto ComputeDesiredSize() const -> FVector2f { return {}; }
@@ -543,13 +600,26 @@ namespace Durin
 		// Each phase appends to its own list. Invalidate the parent when its decoration changes.
 		virtual auto OnPaint(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnPaintAfterChildren(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
-		virtual auto OnPreviewInput(const FMonaInput&) -> FMonaReply { return {}; }
-		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
+		virtual auto OnMouseButtonDown(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnMouseButtonUp(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnMouseMove(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnMouseWheel(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnMouseButtonDoubleClick(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnContextMenu(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnDragDetected(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnKeyDown(const FMonaGeometry&, const FMonaKeyEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnKeyUp(const FMonaGeometry&, const FMonaKeyEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnKeyChar(const FMonaGeometry&, const FMonaTextEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnFocusReceived(const FMonaGeometry&, const FMonaFocusEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnFocusLost(const FMonaFocusEvent&) -> void {}
+		virtual auto OnMouseCaptureLost(const FMonaCaptureLostEvent&) -> void {}
+		virtual auto OnPreviewKeyDown(const FMonaGeometry&, const FMonaKeyEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnPreviewMouseButtonDown(const FMonaGeometry&, const FMonaPointerEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
 		virtual auto GetCommandList() const -> std::shared_ptr<const FUICommandList> { return {}; }
-		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}
+		virtual auto OnDragEnter(const FMonaGeometry& Geometry, const FMonaDragDropEvent&) -> void {}
 		virtual auto OnDragLeave(const FMonaDragDropEvent&) -> void {}
-		virtual auto OnDragOver(const FMonaDragDropEvent&) -> bool { return false; }
-		virtual auto OnDrop(const FMonaDragDropEvent&) -> bool { return false; }
+		virtual auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
+		virtual auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent&) -> FMonaReply { return FMonaReply::Unhandled(); }
 		// Only the current drag-over handler receives frame updates and foreground paint.
 		virtual auto OnDragAutoScroll(const FMonaDragDropEvent&, float DeltaSeconds) -> void {}
 		virtual auto OnPaintDragOver(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
@@ -559,10 +629,10 @@ namespace Durin
 
 		// Editable controls can update the same storage locally without replacing its source.
 		// Apply owns validation, equality and invalidation for both literals and samples.
-		template<typename T, typename F>
-		auto AssignAttribute(const void* Member, TAttribute<T> Source, F Apply) -> void
+		template<typename Field, typename T, typename F>
+		auto AssignAttribute(Field& Member, TAttribute<T> Source, F Apply) -> void
 		{
-			AssignSource(Member, std::move(Source), [Apply = std::move(Apply)](T Next, const FMonaAttributeDefinition&) mutable {
+			AssignSource(&Member, std::move(Source), [Apply = std::move(Apply)](T Next, const FMonaAttributeDefinition&) mutable {
 				Apply(std::move(Next));
 			}, {});
 		}
@@ -571,9 +641,20 @@ namespace Durin
 		template<typename T, typename F>
 		auto AssignSource(const void* Member, TAttribute<T> Source, F Apply, FMonaAttributeDefinition Definition) -> void
 		{
-			if (!CanChange()) return;
-			if (Definition.Name.empty())
-				if (const auto* Registered = GetAttributeDescriptor().Find(*this, Member)) Definition = *Registered;
+			if (!CanChange())
+			{
+				DeferEdit([this, Member, Source = std::move(Source), Apply = std::move(Apply), Definition]() mutable {
+					AssignSource(Member, std::move(Source), std::move(Apply), Definition);
+				});
+				return;
+			}
+			if (const auto* Registered = GetAttributeDescriptor().Find(*this, Member)) Definition = *Registered;
+			InstallSource(Member, std::move(Source), std::move(Apply), Definition);
+		}
+
+		template<typename T, typename F>
+		auto InstallSource(const void* Member, TAttribute<T> Source, F Apply, FMonaAttributeDefinition Definition) -> void
+		{
 			if (!Source.IsBound())
 			{
 				if (Attributes) UnbindAttribute(Member);
@@ -591,6 +672,7 @@ namespace Durin
 
 		friend class FMonaWidgetRoot;
 		friend struct FMonaEventRouter;
+		friend struct FMonaWidgetAttachment;
 		friend class FMonaInvalidationWidgetList;
 		friend class FMonaInvalidationRoot;
 		friend class MContainerWidget;
@@ -598,6 +680,7 @@ namespace Durin
 		friend class FMonaUser;
 		friend class FMonaFocusReturn;
 		template<typename> friend class TMonaSlotPanel;
+		auto ScrollDescendantIntoView(const std::shared_ptr<MWidget>& Target) -> float;
 		auto SetRoot(FMonaWidgetRoot* Owner) -> void;
 		auto RefreshStyle() -> void;
 		auto Measure() -> void;
@@ -623,10 +706,10 @@ namespace Durin
 		uint64 MountGeneration = 0;
 		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};
-		TMonaAttribute<EMonaVisibility> Visibility;
+		TMonaAttribute<EMonaVisibility, EMonaInvalidateWidgetReason::Visibility> Visibility;
 		FMonaTransform RenderTransform;
 		FVector2f RenderPivot{.5f, .5f};
-		TMonaAttribute<bool> EnabledAttribute{true};
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Paint> EnabledAttribute{true};
 		bool bHovered = false;
 	};
 
@@ -636,7 +719,7 @@ namespace Durin
 	{
 		if (Compare{}(Value, Next)) return false;
 		Value = std::move(Next);
-		if (Definition.Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Definition.Reason);
+		if constexpr (Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Reason);
 		if (Definition.OnChanged) Definition.OnChanged(Owner);
 		return true;
 	}
@@ -645,7 +728,7 @@ namespace Durin
 	auto TMonaAttribute<T, Reason, Visibility, Compare>::SetLocal(MWidget& Owner, T Next) -> bool
 	{
 		const auto* Entry = Owner.GetAttributeDescriptor().Find(Owner, this);
-		return Owner.CanChange() && Store(Owner, std::move(Next), Entry ? *Entry : FMonaAttributeDefinition{.Reason = Reason});
+		return Owner.CanChange() && Store(Owner, std::move(Next), Entry ? *Entry : FMonaAttributeDefinition{});
 	}
 
 	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
@@ -654,23 +737,17 @@ namespace Durin
 	{
 		Owner.AssignSource(this, std::move(Source),
 			[this, &Owner, Changed = std::move(Changed)](T Next, const FMonaAttributeDefinition& Definition) mutable {
-				if (Store(Owner, std::move(Next), Definition)) Changed(Value);
-			}, {.Reason = Reason, .AffectsVisibility = Visibility});
+				if (Store(Owner, std::move(Next), Definition) && !Definition.OnChanged) Changed(Value);
+			}, {.AffectsVisibility = Visibility});
 	}
 
 	// Construct runs once under shared ownership, before the widget is published.
 	template<typename T>
 	auto MNew(typename T::FArguments Args) -> std::shared_ptr<T>
 	{
-		if constexpr (std::constructible_from<T, typename T::FArguments>)
-			return std::make_shared<T>(std::move(Args));
-		else
-		{
-			auto Result = std::make_shared<T>();
-			static_assert(std::same_as<decltype(Result->Construct(std::move(Args))), void>);
-			Result->Construct(std::move(Args));
-			return Result;
-		}
+		auto Result = std::make_shared<T>();
+		Result->Construct(std::move(Args));
+		return Result;
 	}
 
 	template<typename T>
@@ -688,9 +765,9 @@ namespace Durin
 		using FSlots = std::vector<std::shared_ptr<FMonaChildSlot>>;
 		FSlots Slots;
 		FMonaChildView View{std::as_const(Slots), {}};
-		enum class EEdit { Append, Prepend, Replace, Remove, Configure };
+		enum class EEdit { Append, Replace, Remove };
 		MONACORE_API auto Edit(EEdit Operation, std::shared_ptr<FMonaChildSlot> Slot) -> bool;
-		MONACORE_API auto Attach(FSlots Batch, bool Prepend = false) -> bool;
+		MONACORE_API auto Attach(FSlots Batch) -> bool;
 		MONACORE_API auto CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool;
 		auto Remove(const std::shared_ptr<MWidget>& Child) -> bool
 		{
@@ -737,10 +814,6 @@ namespace Durin
 		{
 			return Edit(EEdit::Append, std::make_shared<FMonaChildSlot>(Child));
 		}
-		auto PrependChild(const std::shared_ptr<MWidget>& Child) -> bool
-		{
-			return Edit(EEdit::Prepend, std::make_shared<FMonaChildSlot>(Child));
-		}
 		auto DetachChild(const std::shared_ptr<MWidget>& Child) -> bool
 		{
 			return Remove(Child);
@@ -756,15 +829,6 @@ namespace Durin
 			for (const auto& Child : Children) Batch.push_back(std::make_shared<FMonaChildSlot>(Child));
 			return Attach(std::move(Batch));
 		}
-	};
-
-	class MPanel : public MFixedPanel
-	{
-	public:
-		struct FArguments { std::vector<std::shared_ptr<MWidget>> Children; };
-		auto Construct(FArguments Args) -> void { require(AttachChildren(Args.Children)); }
-		auto AddChild(const std::shared_ptr<MWidget>& Child) -> bool { return AppendChild(Child); }
-		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return DetachChild(Child); }
 	};
 
 	class MSizeBox : public MCompoundWidget
@@ -794,67 +858,36 @@ namespace Durin
 	};
 
 	// The panel type fixes which placement data may be submitted with a child.
-	template<typename Placement>
+	template<typename PlacementType>
 	class TMonaSlotPanel : public MContainerWidget
 	{
 	protected:
 		struct FSlotSettings
 		{
-			Placement Value{};
+			PlacementType Value{};
 			FMonaSlot Layout{};
 		};
-		using FGetSlot = std::optional<TAttribute<FSlotSettings>>;
 		struct FSlotArguments
 		{
 			std::shared_ptr<MWidget> Content;
-			Placement Value{};
+			PlacementType Placement{};
 			FMonaSlot Layout{};
-			FGetSlot Binding;
+			std::optional<TAttribute<FSlotSettings>> Binding;
 		};
 		struct FArguments { std::vector<FSlotArguments> Slots; };
 		auto Construct(FArguments Args) -> void { require(AttachSlots(std::move(Args.Slots))); }
 
-		// A callback bound to a removed slot cannot edit a later attachment of the same child.
-		class FSlotHandle
-		{
-			friend class TMonaSlotPanel;
-			std::weak_ptr<FMonaChildSlot> Slot;
-
-		public:
-			auto Set(Placement Value, FMonaSlot Layout = {}) const -> bool
-			{
-				auto Live = Slot.lock();
-				auto Owner = Live ? Live->Owner.lock() : nullptr;
-				return Owner && static_cast<TMonaSlotPanel&>(*Owner).SetSlot(Live->Content, std::move(Value), Layout);
-			}
-			auto IsValid() const -> bool
-			{
-				auto Live = Slot.lock();
-				return Live && !Live->Owner.expired();
-			}
-		};
-
-		auto GetSlotHandle(const std::shared_ptr<MWidget>& Child) const -> FSlotHandle
-		{
-			FSlotHandle Handle;
-			if (Child && Child->GetParent().get() == this) Handle.Slot = Child->Incoming;
-			return Handle;
-		}
 		auto AddSlot(FSlotArguments Args) -> bool
 		{
 			return Edit(EEdit::Append, std::make_shared<FSlot>(std::move(Args)));
 		}
-		auto AddChild(const std::shared_ptr<MWidget>& Child, Placement Value = {}, FMonaSlot Layout = {}) -> bool
-		{
-			return AddSlot({Child, std::move(Value), Layout});
-		}
 		auto SetSlot(FSlotArguments Args) -> bool
 		{
-			return Edit(EEdit::Configure, std::make_shared<FSlot>(std::move(Args)));
-		}
-		auto SetSlot(const std::shared_ptr<MWidget>& Child, Placement Value, FMonaSlot Layout = {}) -> bool
-		{
-			return SetSlot({Child, std::move(Value), Layout});
+			if (!Args.Content || Args.Content->GetParent().get() != this) return false;
+			auto Slot = std::static_pointer_cast<FSlot>(Args.Content->Incoming.lock());
+			if (Args.Binding) SetSettings(Slot, std::move(*Args.Binding));
+			else SetSettings(Slot, FSlotSettings{std::move(Args.Placement), Args.Layout});
+			return true;
 		}
 		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool
 		{
@@ -865,7 +898,7 @@ namespace Durin
 		struct FSlot final : FMonaChildSlot
 		{
 			explicit FSlot(FSlotArguments Args)
-				: FMonaChildSlot(std::move(Args.Content), Args.Layout), Value(std::move(Args.Value))
+				: FMonaChildSlot(std::move(Args.Content), Args.Layout), Value(std::move(Args.Placement))
 			{
 				if (Args.Binding && Args.Binding->IsBound())
 					Binding = std::make_unique<TAttribute<FSlotSettings>>(std::move(*Args.Binding));
@@ -876,28 +909,21 @@ namespace Durin
 					Layout = Initial.Layout;
 				}
 			}
-			Placement Value;
+			PlacementType Value;
 			std::unique_ptr<TAttribute<FSlotSettings>> Binding;
 
-			auto IsValid() const -> bool override
+			static auto Valid(const PlacementType& Item, const FMonaSlot& Layout) -> bool
 			{
-				if constexpr (requires { Value.IsValid(); })
-					if (!Value.IsValid()) return false;
+				if constexpr (requires { Item.IsValid(); })
+					if (!Item.IsValid()) return false;
 				return Layout.IsValid();
 			}
-			auto Update(FMonaChildSlot& Proposal) -> EMonaInvalidateWidgetReason override
-			{
-				auto& Next = static_cast<FSlot&>(Proposal);
-				Binding = std::move(Next.Binding);
-				return Apply({std::move(Next.Value), Next.Layout});
-			}
+			auto IsValid() const -> bool override { return Valid(Value, Layout); }
 			auto Apply(FSlotSettings Next) -> EMonaInvalidateWidgetReason
 			{
-				if (!Next.Layout.IsValid()) return EMonaInvalidateWidgetReason::None;
-				if constexpr (requires { Next.Value.IsValid(); })
-					if (!Next.Value.IsValid()) return EMonaInvalidateWidgetReason::None;
+				if (!Valid(Next.Value, Next.Layout)) return EMonaInvalidateWidgetReason::None;
 				auto Reason = ApplyLayout(Next.Layout);
-				if constexpr (std::equality_comparable<Placement>)
+				if constexpr (std::equality_comparable<PlacementType>)
 					if (Value == Next.Value) return Reason;
 				bool Measure = true;
 				if constexpr (requires { Value.NeedsMeasure(Next.Value); }) Measure = Value.NeedsMeasure(Next.Value);
@@ -931,12 +957,23 @@ namespace Durin
 		auto BindSlot(const std::shared_ptr<FMonaChildSlot>& BaseSlot) -> void final
 		{
 			auto Slot = std::static_pointer_cast<FSlot>(BaseSlot);
-			if (!Slot->Binding) return UnbindAttribute(Slot.get());
-			AssignSource(Slot.get(), std::move(*Slot->Binding),
+			if (Slot->Binding) SetSettings(Slot, std::move(*Slot->Binding));
+			Slot->Binding.reset();
+		}
+		auto SetSettings(const std::shared_ptr<FSlot>& Slot, TAttribute<FSlotSettings> Settings) -> void
+		{
+			if (!CanChange())
+			{
+				DeferEdit([this, Weak = std::weak_ptr(Slot), Settings = std::move(Settings)]() mutable {
+					if (auto Live = Weak.lock(); Live && Live->Owner.lock().get() == this)
+						SetSettings(Live, std::move(Settings));
+				});
+				return;
+			}
+			InstallSource(Slot.get(), std::move(Settings),
 				[this, Weak = std::weak_ptr(Slot)](FSlotSettings Sample, const FMonaAttributeDefinition&) {
 					if (auto Live = Weak.lock()) SlotChanged(Live->Apply(std::move(Sample)));
 				}, {.Name = "Slot", .Order = std::numeric_limits<size_t>::max()});
-			Slot->Binding.reset();
 		}
 	};
 
@@ -949,13 +986,12 @@ namespace Durin
 		using Base::Construct;
 		using typename Base::FSlotArguments;
 		using typename Base::FSlotSettings;
-		using typename Base::FSlotHandle;
-		using Base::GetSlotHandle;
 		using Base::AddSlot;
-		using Base::AddChild;
 		using Base::SetSlot;
 		using Base::RemoveChild;
 	};
+
+	class MPanel : public TMonaPanel<std::monostate> {};
 
 	class MOverlay : public TMonaPanel<int32>
 	{
@@ -1030,7 +1066,11 @@ namespace Durin
 			FVector2f Size{};
 			uint32 Color = 0;
 		};
-		explicit MBox(FArguments Args) : Color(Args.Color) { SetSize(Args.Size); }
+		auto Construct(FArguments Args) -> void
+		{
+			Color = Args.Color;
+			SetSize(Args.Size);
+		}
 		MONACORE_API auto SetSize(FVector2f Value) -> void;
 		MONACORE_API auto SetColor(uint32 Value) -> void;
 
@@ -1043,6 +1083,6 @@ namespace Durin
 
 	private:
 		FVector2f Size{};
-		uint32 Color;
+		uint32 Color = 0;
 	};
 }

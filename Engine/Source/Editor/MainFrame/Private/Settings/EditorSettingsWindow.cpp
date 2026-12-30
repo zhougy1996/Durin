@@ -146,19 +146,19 @@ namespace Durin::MainFrame
 					const bool Selected = Theme == Host.GetColorTheme();
 					const char* Name = Theme == Light ? "Light" : "Dark";
 					auto Card = MNew<MVerticalBox>({});
-					Card->AddChild(std::make_shared<MThemePreview>(Theme == Light));
+					Card->AddSlot({.Content = std::make_shared<MThemePreview>(Theme == Light)});
 					auto Caption = MNew<MHorizontalBox>({});
-					Caption->AddChild(MNew<MLabel>({.Text = Name}), FMonaBoxSize::Fill());
-					if (Selected) Caption->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Checked}), {},
-						{.Vertical = EMonaAlign::Center});
-					Card->AddChild(Caption, {}, {.Padding = {4, 4, 4, 0}});
+					Caption->AddSlot({.Content = MNew<MLabel>({.Text = Name}), .Placement = FMonaBoxSize::Fill()});
+					if (Selected) Caption->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Checked}),
+						.Layout = {.Vertical = EMonaAlign::Center}});
+					Card->AddSlot({.Content = Caption, .Layout = {.Padding = {4, 4, 4, 0}}});
 					auto Button = MNew<MButton>({.OnClick = [Current = Guard(), Save, Theme] {
 						if (auto Self = Current(); Self && Self->Host.GetColorTheme() != Theme)
 							Self->Finish(Save(Theme, Self->Host.GetUIScale()));
 					}, .Content = Card, .Layout = {.Padding = {6, 6, 6, 2}}});
 					Button->SetName(Name);
 					if (Selected) Button->SetStyleRole(&FMonaStyles::Primary);
-					Cards->AddChild(Button, FMonaBoxSize::Fill(), {.Padding = {2, 0, 2, 0}});
+					Cards->AddSlot({.Content = Button, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {2, 0, 2, 0}}});
 				}
 				Add(Cards);
 				Form.Section("Interface");
@@ -208,30 +208,30 @@ namespace Durin::MainFrame
 			Search->SetName("Search settings");
 			Search->SetKeepDraftOnFocusLoss(true);
 			Search->SetToolTipText("Filter pages by keyword. Use commas for alternatives and - to exclude a term.");
-			Sidebar->AddChild(SearchBox, {.Limits = {36}}, {.Padding = {12, 0, 12, 0}});
+			Sidebar->AddSlot({.Content = SearchBox, .Placement = {.Limits = {36}}, .Layout = {.Padding = {12, 0, 12, 0}}});
 			Categories = MNew<MSizeBox>({});
-			Sidebar->AddChild(Categories, FMonaBoxSize::Fill(), {.Padding = {8, 8, 8, 0}});
+			Sidebar->AddSlot({.Content = Categories, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 8, 8, 0}}});
 			auto Rail = MNew<MBorder>({});
 			Rail->SetContent(Sidebar, {.Padding = {0, 14, 0, 10}});
-			Panes->AddChild(Rail, {.Limits = {220, 250}});
+			Panes->AddSlot({.Content = Rail, .Placement = {.Limits = {220, 250}}});
 			Scroll = MNew<MScrollBox>({});
 			Content = MNew<MSizeBox>({});
-			Scroll->AddChild(Content);
-			Panes->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {18, 0, 18, 0}});
-			Root->AddChild(Panes, FMonaBoxSize::Fill());
+			Scroll->AddSlot({.Content = Content});
+			Panes->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {18, 0, 18, 0}}});
+			Root->AddSlot({.Content = Panes, .Placement = FMonaBoxSize::Fill()});
 			Error = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
 			Error->SetCollapsed(TAttribute<bool>::CreateWeak(std::weak_ptr(Error),
 				[](auto& Label) { return Label.GetText().empty(); }, true));
-			Root->AddChild(Error, {}, {.Padding = {16, 4, 16, 4}});
+			Root->AddSlot({.Content = Error, .Layout = {.Padding = {16, 4, 16, 4}}});
 			auto Footer = MNew<MHorizontalBox>({});
-			Root->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+			Root->AddSlot({.Content = MNew<MSeparator>({}), .Placement = {.Limits = {1, 1}}});
 			Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-			Footer->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {14, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+			Footer->AddSlot({.Content = Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {14, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
 			ActionSlot = MNew<MSizeBox>({});
-			Footer->AddChild(ActionSlot, {}, {.Padding = {0, 10, 10, 10}});
-			Footer->AddChild(MakeActionButton(EEditorIcon::Close, "Close", std::move(Close)), {},
-				{.Padding = {0, 10, 16, 10}});
-			Root->AddChild(Footer);
+			Footer->AddSlot({.Content = ActionSlot, .Layout = {.Padding = {0, 10, 10, 10}}});
+			Footer->AddSlot({.Content = MakeActionButton(EEditorIcon::Close, "Close", std::move(Close)),
+				.Layout = {.Padding = {0, 10, 16, 10}}});
+			Root->AddSlot({.Content = Footer});
 		}
 		if (!SelectPage(Page)) return {};
 		Search->ResetText("");
@@ -287,9 +287,8 @@ namespace Durin::MainFrame
 		size_t Rows = 0;
 		auto List = MNew<MScrollBox>({});
 		auto Title = MNew<MHorizontalBox>({});
-		Title->AddChild(MNew<MLabel>({.Text = IsProject() ? "PROJECT SETTINGS" : "EDITOR PREFERENCES", .Role = &FMonaStyles::Caption}),
-			{}, {.Padding = {8, 10, 0, 4}});
-		List->AddChild(Title);
+		Title->AddSlot({.Content = MNew<MLabel>({.Text = IsProject() ? "PROJECT SETTINGS" : "EDITOR PREFERENCES", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {8, 10, 0, 4}}});
+		List->AddSlot({.Content = Title});
 		for (const auto& Page : Pages)
 		{
 			if (Page.bProject != IsProject() || !Matches(Page, Query)) continue;
@@ -303,11 +302,11 @@ namespace Durin::MainFrame
 			Button->SetToolTipText(Page.Label + "\n" + Page.Description);
 			const bool Selected = Page.Id == SelectedPage;
 			Button->SetStyleRole(Selected ? &FMonaStyles::Primary : &FMonaStyles::Tool);
-			List->AddChild(Button);
+			List->AddSlot({.Content = Button});
 			++Rows;
 			if (Selected) List->RevealRow(Rows);
 		}
-		if (Rows == 0) List->AddChild(MNew<MWrappedLabel>({.Text = "No matching pages. Try another keyword.", .Role = &FMonaStyles::Caption}));
+		if (Rows == 0) List->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "No matching pages. Try another keyword.", .Role = &FMonaStyles::Caption})});
 		Categories->SetContent(List);
 	}
 
@@ -317,23 +316,23 @@ namespace Durin::MainFrame
 		const auto* Project = GetCurrentProject();
 		if (!Project) return Row;
 		const auto Path = GetProjectConfigPath(*Project).generic_string();
-		Row->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), {},
-			{.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}),
+			.Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
 		auto Info = MNew<MVerticalBox>({});
 		auto Name = MNew<MEllipsisLabel>({.Text = Project->Name, .Role = &FMonaStyles::Heading});
 		Name->SetToolTipText(Project->ProjectFile);
-		Info->AddChild(Name);
+		Info->AddSlot({.Content = Name});
 		auto File = MNew<MEllipsisLabel>({.Text = Path, .Role = &FMonaStyles::Caption});
 		File->SetMiddleEllipsis(true, '/');
 		File->SetToolTipText(Path);
-		Info->AddChild(File);
-		Row->AddChild(Info, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Info->AddSlot({.Content = File});
+		Row->AddSlot({.Content = Info, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 		auto Copy = MNew<MButton>({.Caption = "Copy path", .OnClick = [Weak = weak_from_this(), Path] {
 			if (auto Self = Weak.lock(); Self && !Clipboard::Copy(Path))
 				Self->Error->SetText("Could not copy the project configuration path.");
 		}});
 		Copy->SetToolTipText("Copy the project configuration file path");
-		Row->AddChild(Copy, {}, {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = Copy, .Layout = {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
 		return Row;
 	}
 
@@ -348,8 +347,8 @@ namespace Durin::MainFrame
 			Fields->SetEnabled(TAttribute<bool>::CreateLambda(CanEdit));
 			Buttons->SetEnabled(TAttribute<bool>::CreateLambda(CanEdit));
 		}
-		Fields->AddChild(MNew<MWrappedLabel>({.Text = ActivePage->Label, .Role = &FMonaStyles::Heading}), {},
-			{.Padding = {0, 14, 0, 0}});
+		Fields->AddSlot({.Content = MNew<MWrappedLabel>({.Text = ActivePage->Label, .Role = &FMonaStyles::Heading}),
+			.Layout = {.Padding = {0, 14, 0, 0}}});
 		Note(ActivePage->Description);
 		ActivePage->Describe(*this);
 		if (ActivePage->Reset)
@@ -376,9 +375,9 @@ namespace Durin::MainFrame
 		{
 			// Project information and copying its path stay available even during Play.
 			Body = MNew<MVerticalBox>({});
-			Body->AddChild(ProjectInfo(), {}, {.Padding = {0, 12, 0, 10}});
-			Body->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
-			Body->AddChild(Fields);
+			Body->AddSlot({.Content = ProjectInfo(), .Layout = {.Padding = {0, 12, 0, 10}}});
+			Body->AddSlot({.Content = MNew<MSeparator>({}), .Placement = {.Limits = {1, 1}}});
+			Body->AddSlot({.Content = Fields});
 		}
 		Content->SetContent(Body, {.Padding = {0, 0, 0, 16}});
 	}
@@ -408,18 +407,18 @@ namespace Durin::MainFrame
 
 	auto FEditorSettingsWindow::Add(const std::shared_ptr<MWidget>& Widget) -> void
 	{
-		if (Group) Group->AddChild(Widget, {}, {.Padding = {12, 5, 12, 5}});
-		else Fields->AddChild(Widget, {}, {.Padding = {0, 2, 0, 2}});
+		if (Group) Group->AddSlot({.Content = Widget, .Layout = {.Padding = {12, 5, 12, 5}}});
+		else Fields->AddSlot({.Content = Widget, .Layout = {.Padding = {0, 2, 0, 2}}});
 	}
 
 	auto FEditorSettingsWindow::Section(std::string Title) -> void
 	{
-		Fields->AddChild(MNew<MLabel>({.Text = std::move(Title), .Role = &FMonaStyles::SecondaryText}), {},
-			{.Padding = {0, 12, 0, 4}});
+		Fields->AddSlot({.Content = MNew<MLabel>({.Text = std::move(Title), .Role = &FMonaStyles::SecondaryText}),
+			.Layout = {.Padding = {0, 12, 0, 4}}});
 		Group = MNew<MVerticalBox>({});
 		auto Panel = MNew<MBorder>({});
 		Panel->SetContent(Group, {.Padding = {0, 5, 0, 5}});
-		Fields->AddChild(Panel);
+		Fields->AddSlot({.Content = Panel});
 	}
 
 	auto FEditorSettingsWindow::Note(std::string Text, std::string_view Tooltip) -> void
@@ -439,10 +438,10 @@ namespace Durin::MainFrame
 	auto FEditorSettingsWindow::AddLabeled(const std::string& Label, const std::shared_ptr<MWidget>& Control) -> void
 	{
 		auto Row = MNew<MHorizontalBox>({});
-		Row->AddChild(MNew<MWrappedLabel>({.Text = Label}), FMonaBoxSize::Fill(3),
-			{.Padding = {0, 0, 10, 0}, .Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Label}), .Placement = FMonaBoxSize::Fill(3),
+			.Layout = {.Padding = {0, 0, 10, 0}, .Vertical = EMonaAlign::Center}});
 		Control->SetName(FName(Label));
-		Row->AddChild(Control, FMonaBoxSize::Fill(2), {.Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = Control, .Placement = FMonaBoxSize::Fill(2), .Layout = {.Vertical = EMonaAlign::Center}});
 		Add(Row);
 	}
 
@@ -458,7 +457,7 @@ namespace Durin::MainFrame
 					if (auto Self = Current(); Self && Index != I) Self->Finish(Save(I));
 				}});
 				if (Index == I) Button->SetStyleRole(&FMonaStyles::Primary);
-				Choices->AddChild(Button, FMonaBoxSize::Fill(), {.Padding = {2, 0, 2, 0}});
+				Choices->AddSlot({.Content = Button, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {2, 0, 2, 0}}});
 			}
 			AddLabeled(Label, Choices);
 			return;
@@ -519,7 +518,7 @@ namespace Durin::MainFrame
 		for (double Preset : Format.Presets)
 		{
 			auto Button = MNew<MButton>({.Caption = std::format("{}", Preset), .OnClick = [Set, Preset] { Set(Preset); }});
-			Presets->AddChild(Button, FMonaBoxSize::Fill(), {.Padding = {2, 0, 2, 0}});
+			Presets->AddSlot({.Content = Button, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {2, 0, 2, 0}}});
 		}
 		Add(Presets);
 	}
@@ -530,15 +529,17 @@ namespace Durin::MainFrame
 		using namespace PropertyEditor;
 		if (!Mount.empty() && !Mount.ends_with('/')) Mount += '/';
 		auto Current = Guard();
-		auto Picker = MObjectReference::Create(std::move(Label), ExactClass,
-			{Value, Value.IsValid() ? Value.ToString() : "None", false, Value.IsValid()},
-			[Current, Assign](FReferenceValue Next) {
+		auto Picker = MNew<MObjectReference>({.Label = std::move(Label), .Required = ExactClass,
+			.Initial = {Value, Value.IsValid() ? Value.ToString() : "None", false, Value.IsValid()},
+			.Assign = [Current, Assign](FReferenceValue Next) {
 				auto Self = Current();
 				return Self && Self->Finish(Assign(std::get<FSoftObjectPath>(Next)));
-			}, {}, [Current](std::string Message) {
+			},
+			.Error = [Current](std::string Message) {
 				if (auto Self = Current()) Self->Error->SetText(std::move(Message));
-			}, {}, [Current] { return bool(Current()); }, Actions, {true, std::move(Mount)},
-			{.Caption = Value.IsValid() ? std::string(Value.GetPackagePath().GetView()) : std::string{}});
+			},
+			.IsCurrent = [Current] { return bool(Current()); }, .Actions = Actions, .Filter = {true, std::move(Mount)},
+			.Presentation = {.Caption = Value.IsValid() ? std::string(Value.GetPackagePath().GetView()) : std::string{}}});
 		Add(Picker);
 	}
 
@@ -555,6 +556,6 @@ namespace Durin::MainFrame
 			});
 		Button->SetEnabled(Enabled);
 		Button->SetStyleRole(Primary ? &FMonaStyles::Primary : &FMonaStyles::Tool);
-		Buttons->AddChild(Button, {}, {.Padding = {8, 0, 0, 0}});
+		Buttons->AddSlot({.Content = Button, .Layout = {.Padding = {8, 0, 0, 0}}});
 	}
 }

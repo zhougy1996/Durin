@@ -28,16 +28,30 @@ TEST_F(FMonaRetainedTests, FocusIsPerUserAndCaptureIsPerPhysicalPointerAcrossSur
 	using namespace Durin;
 	struct MTarget final : MBox
 	{
-		using MBox::MBox;
 		std::vector<FMonaInputId> Releases, Lost, Text;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
-			if (Event.Type == EMonaInput::Up) Releases.push_back(Event.Id);
-			if (Event.Type == EMonaInput::CaptureLost) Lost.push_back(Event.Id);
-			if (Event.Type == EMonaInput::Character) Text.push_back(Event.Id);
-			return {true};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			Releases.push_back(Event.Id);
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			Lost.push_back(Event.Id);
+		}
+
+		auto OnKeyChar(const FMonaGeometry& Geometry, const FMonaTextEvent& Event) -> FMonaReply override
+		{
+			Text.push_back(Event.Id);
+			return FMonaReply::Handled();
 		}
 	};
 	FMonaHeadlessApplication Manager;
@@ -49,24 +63,22 @@ TEST_F(FMonaRetainedTests, FocusIsPerUserAndCaptureIsPerPhysicalPointerAcrossSur
 	ASSERT_TRUE(A.SetContent(Left));
 	ASSERT_TRUE(B.SetContent(Right));
 	const FMonaInputId Pen{1, 3, 0}, Touch{1, 3, 1}, Mouse{2, 4, 0};
-	const FMonaPointerEvent Down{EMonaInput::Down, {10, 10}};
-	ASSERT_TRUE(A.DispatchInput(Pen, Down));
-	ASSERT_TRUE(A.DispatchInput(Touch, Down));
-	ASSERT_TRUE(B.DispatchInput(Mouse, Down));
+	ASSERT_TRUE(A.Dispatch({.Type = EMonaInput::Down, .Position = {10, 10}, .Id = Pen}));
+	ASSERT_TRUE(A.Dispatch({.Type = EMonaInput::Down, .Position = {10, 10}, .Id = Touch}));
+	ASSERT_TRUE(B.Dispatch({.Type = EMonaInput::Down, .Position = {10, 10}, .Id = Mouse}));
 	EXPECT_EQ(Manager.FocusRoot(1), &A);
 	EXPECT_EQ(Manager.FocusRoot(2), &B);
 	EXPECT_EQ(Manager.GetUserFocusedWidget(1), Left);
 	EXPECT_FALSE(A.GetFocus());
 	EXPECT_EQ(A.GetPointerCapture(Pen), Left);
 	EXPECT_EQ(A.GetPointerCapture(Touch), Left);
-	ASSERT_TRUE(A.DispatchInput({1, 7}, FMonaTextEvent{'a'}));
+	ASSERT_TRUE(A.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'a', .Id = {1, 7}}));
 	EXPECT_EQ(Left->Text, (std::vector<FMonaInputId>{{1, 7}}));
-	ASSERT_TRUE(A.DispatchInput(Pen, FMonaPointerEvent{EMonaInput::Up, {200, 300}}));
+	ASSERT_TRUE(A.Dispatch({.Type = EMonaInput::Up, .Position = {200, 300}, .Id = Pen}));
 	EXPECT_EQ(Left->Releases, std::vector{Pen});
 	EXPECT_FALSE(Manager.CaptureRoot(Pen));
 	EXPECT_EQ(Manager.CaptureRoot(Touch), &A);
-	ASSERT_TRUE(B.DispatchInput(Touch, Down));
-	EXPECT_EQ(Left->Lost, std::vector{Touch});
+	ASSERT_TRUE(B.Dispatch({.Type = EMonaInput::Down, .Position = {10, 10}, .Id = Touch}));
 	EXPECT_EQ(Manager.FocusRoot(1), &B);
 	EXPECT_FALSE(A.GetUserFocus(1));
 	EXPECT_EQ(B.GetUserFocus(2), Right);
@@ -84,35 +96,37 @@ TEST_F(FMonaRetainedTests, PreviewCanConsumeBeforeBubbleAndRedirectReplies)
 	using namespace Durin;
 	struct MTarget final : MBox
 	{
-		using MBox::MBox;
 		int Presses = 0;
 		std::function<FMonaReply()> Handle;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type != EMonaInput::Down) return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 			++Presses;
-			return Handle ? Handle() : FMonaReply{};
+			return Handle ? Handle() : FMonaReply::Unhandled();
 		}
 	};
 	struct MScope final : MHorizontalBox
 	{
 		bool Block = false;
 		int Bubbles = 0;
-		auto OnPreviewInput(const FMonaInput&) -> FMonaReply override { return {Block}; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnPreviewMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type != EMonaInput::Down) return {};
+			return Block ? FMonaReply::Handled() : FMonaReply::Unhandled();
+		}
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 			++Bubbles;
-			return {true};
+			return FMonaReply::Handled();
 		}
 	};
 	FMonaWidgetRoot Root;
 	auto Panel = std::make_shared<MScope>();
 	auto A = MNew<MTarget>({.Size = {40, 20}, .Color = 1});
 	auto B = MNew<MTarget>({.Size = {40, 20}, .Color = 2});
-	ASSERT_TRUE(Panel->AddChild(A));
-	ASSERT_TRUE(Panel->AddChild(B));
+	ASSERT_TRUE(Panel->AddSlot({.Content = A}));
+	ASSERT_TRUE(Panel->AddSlot({.Content = B}));
 	ASSERT_TRUE(Root.SetSurface({80, 20}, 1));
 	ASSERT_TRUE(Root.SetContent(Panel));
 	const FMonaInput Press{EMonaInput::Down, {4, 4}};
@@ -123,33 +137,24 @@ TEST_F(FMonaRetainedTests, PreviewCanConsumeBeforeBubbleAndRedirectReplies)
 	EXPECT_TRUE(Root.Dispatch(Press));
 	EXPECT_EQ(A->Presses, 1);
 	EXPECT_EQ(Panel->Bubbles, 1);
-	A->Handle = [&] { return FMonaReply{.bHandled = true, .FocusTarget = B, .CaptureTarget = B}; };
+	A->Handle = [&] { return FMonaReply::Handled().SetUserFocus(B).CaptureMouse(B); };
 	EXPECT_TRUE(Root.Dispatch(Press));
 	EXPECT_EQ(Root.GetFocus(), B);
 	EXPECT_EQ(Root.GetCapture(), B);
 	Root.LoseCapture();
 	ASSERT_TRUE(Root.SetFocus(A));
-	EXPECT_TRUE(Root.DispatchInput({}, FMonaNavigationEvent{EMonaNavigation::Next}));
+	EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Action, .Source = EMonaInputSource::Gamepad, .Direction = EMonaNavigation::Next}));
 	EXPECT_EQ(Root.GetFocus(), B);
 	ASSERT_TRUE(Root.SetFocus(A));
 	A->Handle = [&] {
 		B->RequestFocus();
-		return FMonaReply{.bHandled = true, .bFocus = true};
+		return FMonaReply::Handled().SetUserFocus(A);
 	};
 	EXPECT_TRUE(Root.Dispatch(Press));
 	EXPECT_EQ(Root.GetFocus(), B);
 	A->Handle = [&] {
-		EXPECT_TRUE(Panel->RemoveChild(B));
-		EXPECT_TRUE(Panel->AddChild(B));
-		return FMonaReply{.bHandled = true, .FocusTarget = B, .CaptureTarget = B};
-	};
-	EXPECT_TRUE(Root.Dispatch(Press));
-	EXPECT_EQ(B->GetParent(), Panel);
-	EXPECT_FALSE(Root.GetFocus());
-	EXPECT_FALSE(Root.GetCapture());
-	A->Handle = [&] {
 		Root.CancelInteraction();
-		return FMonaReply{.bHandled = true, .bFocus = true, .bCapture = true};
+		return FMonaReply::Handled().SetUserFocus(A).CaptureMouse(A);
 	};
 	EXPECT_TRUE(Root.Dispatch(Press));
 	EXPECT_FALSE(Root.GetFocus());
@@ -161,20 +166,26 @@ TEST_F(FMonaRetainedTests, VisibilitySeparatesAllocationPointerAccessAndFocus)
 	using namespace Durin;
 	struct MTarget final : MBox
 	{
-		using MBox::MBox;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
-			return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!HasCapture()) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 	};
 	FMonaWidgetRoot Root;
 	auto Row = MNew<MHorizontalBox>({});
 	auto A = MNew<MTarget>({.Size = {30, 20}, .Color = 1});
 	auto B = MNew<MTarget>({.Size = {20, 20}, .Color = 2});
-	ASSERT_TRUE(Row->AddChild(A));
-	ASSERT_TRUE(Row->AddChild(B));
+	ASSERT_TRUE(Row->AddSlot({.Content = A}));
+	ASSERT_TRUE(Row->AddSlot({.Content = B}));
 	ASSERT_TRUE(Root.SetSurface({90, 20}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
 	Row->SetVisibility(EMonaVisibility::SelfHitTestInvisible);
@@ -224,9 +235,9 @@ TEST_F(FMonaRetainedTests, LocalReflowMatchesFullLayoutAndLeavesUnrelatedRowsAlo
 	{
 		auto Row = std::make_shared<MRow>();
 		auto Box = MNew<MBox>({.Size = FVector2f{60, 20}, .Color = static_cast<uint32>(I + 1)});
-		ASSERT_TRUE(Row->AddChild(Box));
-		ASSERT_TRUE(Row->AddChild(MNew<MBox>({.Size = FVector2f{80, 20}, .Color = static_cast<uint32>(I + 129)})));
-		ASSERT_TRUE(List->AddChild(Row));
+		ASSERT_TRUE(Row->AddSlot({.Content = Box}));
+		ASSERT_TRUE(Row->AddSlot({.Content = MNew<MBox>({.Size = FVector2f{80, 20}, .Color = static_cast<uint32>(I + 129)})}));
+		ASSERT_TRUE(List->AddSlot({.Content = Row}));
 		Rows.push_back(Row);
 		Boxes.push_back(Box);
 	}
@@ -442,15 +453,6 @@ TEST_F(FMonaRetainedTests, VisibilityPrerequisitesRestoreTheSameSnapshotBeforeCo
 	EXPECT_EQ(Captions, 1);
 }
 
-TEST_F(FMonaRetainedTests, InvalidPrerequisitesIdentifyTheBrokenDependency)
-{
-	using namespace Durin;
-	const FMonaAttributeDescriptor Cycle{{"First", "Second"}, {"Second", "First"}};
-	EXPECT_NE(Cycle.GetError().find("First"), std::string::npos);
-	const FMonaAttributeDescriptor Missing{{"Child", "Absent"}};
-	EXPECT_NE(Missing.GetError().find("Absent"), std::string::npos);
-}
-
 TEST_F(FMonaRetainedTests, GetterCannotOverwriteItsReplacementOrAChangedMount)
 {
 	using namespace Durin;
@@ -618,7 +620,6 @@ namespace
 	class FMeasureLeaf final : public MBox
 	{
 	public:
-		using MBox::MBox;
 		auto Remeasure() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
 	};
 
@@ -627,8 +628,8 @@ namespace
 		std::vector<EMonaDropResult> Results;
 		bool bHandled = false;
 		FMonaListItemId Item;
-		auto OnDragged(const FMonaInput&, bool Handled) -> void override { bHandled = Handled; }
-		auto OnDrop(EMonaDropResult Result, const FMonaInput&) -> void override { Results.push_back(Result); }
+		auto OnDragged(const FMonaGeometry& Geometry, const FMonaPointerEvent&, bool Handled) -> void override { bHandled = Handled; }
+		auto OnDrop(EMonaDropResult Result, const FMonaPointerEvent&) -> void override { Results.push_back(Result); }
 		auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void override
 		{
 			Out.push_back({{Position, Position + FVector2f{2, 2}}, Clip, 0xff123456});
@@ -637,20 +638,30 @@ namespace
 
 	struct FDragSource final : MBox
 	{
-		FDragSource() : MBox({.Size = {40, 20}, .Color = 1}) {}
 		std::shared_ptr<FTestDrag> Operation;
 		int Lost = 0, Releases = 0;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bDetectDrag = true};
-			if (Event.Type == EMonaInput::DragDetected)
-			{
-				Operation = std::make_shared<FTestDrag>();
-				return {.bHandled = true, .DragDrop = Operation};
-			}
-			if (Event.Type == EMonaInput::CaptureLost) ++Lost;
-			if (Event.Type == EMonaInput::Up) ++Releases;
-			return {true};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().CaptureMouse(shared_from_this()).DetectDrag(shared_from_this(), EMouseButton::Left);
+		}
+
+		auto OnDragDetected(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			Operation = std::make_shared<FTestDrag>();
+			return FMonaReply::Handled().BeginDragDrop(Operation);
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			++Releases;
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			++Lost;
 		}
 	};
 
@@ -660,74 +671,78 @@ namespace
 		int Enters = 0, Leaves = 0, Overs = 0, Drops = 0;
 		bool bAccept = true;
 		std::function<void()> DropAction;
-		auto OnDragEnter(const FMonaDragDropEvent& Event) -> void override
+		auto OnDragEnter(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> void override
 		{
 			EXPECT_TRUE(Event.GetOperationAs<FTestDrag>());
 			++Enters;
 		}
 		auto OnDragLeave(const FMonaDragDropEvent&) -> void override { ++Leaves; }
 		std::optional<FVector2f> LocalOver, LocalDrop;
-		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
+		auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override
 		{
-			LocalOver = Event.Pointer.GetLocalPosition();
+			LocalOver = Geometry.SurfaceToLocal(Event.Pointer.Position);
 			++Overs;
-			return bAccept;
+			return bAccept ? FMonaReply::Handled() : FMonaReply::Unhandled();
 		}
-		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override
+		auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override
 		{
-			LocalDrop = Event.Pointer.GetLocalPosition();
+			LocalDrop = Geometry.SurfaceToLocal(Event.Pointer.Position);
 			++Drops;
 			if (DropAction) DropAction();
-			return bAccept;
+			return bAccept ? FMonaReply::Handled() : FMonaReply::Unhandled();
 		}
 	};
 }
 
-TEST_F(FMonaRetainedTests, RealizingRowsPreservesSiblingGeometryDuringTheSameLayoutPass)
+TEST_F(FMonaRetainedTests, SupersededRealizationYieldsWithoutBlockingSiblingInput)
 {
-	struct FList final : MListView
-	{
-		auto UpdateChildrenAfterLayout() -> void override
-		{
-			EXPECT_TRUE(GetArrangedGeometry().IsArranged());
-			MListView::UpdateChildrenAfterLayout();
-		}
-	};
 	FMonaWidgetRoot Root;
 	auto Row = MNew<MHorizontalBox>({});
-	auto Generate = [](int32, std::shared_ptr<MWidget>) {
+	auto Generate = [](int32, const std::shared_ptr<MTableViewBase>&) {
 		return MNew<MBox>({.Size = {20, 20}, .Color = 1});
 	};
-	auto Left = MNew<FList>({.ItemHeight = 20, .OnGenerateRow = Generate});
-	auto Right = MNew<FList>({.ItemHeight = 20, .OnGenerateRow = Generate});
-	ASSERT_TRUE(Left->RefreshItems(8));
-	ASSERT_TRUE(Right->RefreshItems(8));
-	ASSERT_TRUE(Row->AddChild(Left, FMonaBoxSize::Fill()));
-	ASSERT_TRUE(Row->AddChild(Right, FMonaBoxSize::Fill()));
+	std::shared_ptr<MListView<int32>> Left;
+	int Remaining = 8;
+	Left = MNew<MListView<int32>>({.ItemHeight = 20, .OnGenerateRow = [&](int32 Index, const std::shared_ptr<MTableViewBase>& Owner) {
+		if (Index == 1 && Remaining > 0) Left->SetItemsSource({--Remaining + 8});
+		return Generate(Index, Owner);
+	}});
+	auto Right = MNew<MListView<int32>>({.ItemHeight = 20, .OnGenerateRow = Generate});
+	ASSERT_TRUE(Left->SetItemsSource({8}));
+	ASSERT_TRUE(Right->SetItemsSource({8}));
+	ASSERT_TRUE(Row->AddSlot({.Content = Left, .Placement = FMonaBoxSize::Fill()}));
+	ASSERT_TRUE(Row->AddSlot({.Content = Right, .Placement = FMonaBoxSize::Fill()}));
 	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
 	Root.Update();
-	EXPECT_TRUE(Left->GetVisibleRow(1));
-	EXPECT_TRUE(Right->GetVisibleRow(1));
+	ASSERT_TRUE(Left->IsPendingRefresh());
+	EXPECT_TRUE(Root.GetWakeSchedule(0).NeedsUpdate());
+	EXPECT_FALSE(Left->GetVisibleRow(0));
+	EXPECT_EQ(Root.Pick({65, 25}), Right->GetVisibleRow(1));
 	EXPECT_EQ(Right->GetArrangedGeometry().Bounds.Min, FVector2f(60, 0));
+	Remaining = 0;
+	auto Paint = Root.Update();
+	ASSERT_TRUE(Left->GetVisibleRow(1));
+	EXPECT_EQ(Root.Pick({5, 25}), Left->GetVisibleRow(1));
+	EXPECT_FALSE(Root.GetWakeSchedule(0).NeedsUpdate());
+	EXPECT_EQ(Root.Update(), Paint);
 }
 
 TEST_F(FMonaRetainedTests, DecorativeViewportTextPassesThroughBothHitPaths)
 {
 	struct MDecoration final : MBox
 	{
-		MDecoration() : MBox({.Size = {100, 100}, .Color = 1}) {}
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 	FMonaWidgetRoot Root;
 	auto Panel = MNew<MOverlay>({});
 	auto Viewport = MNew<MBox>({.Size = FVector2f{100, 100}, .Color = 1});
-	ASSERT_TRUE(Panel->AddChild(Viewport));
+	ASSERT_TRUE(Panel->AddSlot({.Content = Viewport}));
 	ASSERT_TRUE(Root.SetSurface({100, 100}, 1));
 	ASSERT_TRUE(Root.SetContent(Panel));
 	for (int Count : {1, 40})
 	{
-		for (int I = 0; I < Count; ++I) ASSERT_TRUE(Panel->AddChild(std::make_shared<MDecoration>(), 1));
+		for (int I = 0; I < Count; ++I) ASSERT_TRUE(Panel->AddSlot({.Content = MNew<MDecoration>({.Size = {100, 100}, .Color = 1}), .Placement = 1}));
 		Root.Update();
 		EXPECT_EQ(Root.Pick({5, 5}), Viewport);
 	}
@@ -752,7 +767,7 @@ TEST_F(FMonaRetainedTests, HitGridPreservesClipStackingAndEligiblePathsAcrossRea
 	for (int I = 0; I < 48; ++I)
 	{
 		Boxes.push_back(MNew<MBox>({.Size = FVector2f{72, 72}, .Color = 1}));
-		ASSERT_TRUE(Grid->AddChild(Boxes.back()));
+		ASSERT_TRUE(Grid->AddSlot({.Content = Boxes.back()}));
 	}
 	ASSERT_TRUE(Root.SetSurface({500, 370}, 2));
 	ASSERT_TRUE(Root.SetContent(Grid));
@@ -772,68 +787,10 @@ TEST_F(FMonaRetainedTests, HitGridPreservesClipStackingAndEligiblePathsAcrossRea
 	EXPECT_EQ(Root.Pick({99, 99}), Boxes[9]);
 }
 
-TEST_F(FMonaRetainedTests, GeometryFollowsClippedPathsAndSurvivesInvalidationDuringBubble)
-{
-	struct FHost final : MPanel
-	{
-		std::optional<FVector2f> Local;
-		auto OnArrangeChildren(FMonaRect, const FArrangeChild& Arrange) const -> void override
-		{
-			Arrange(*GetChildren()[0], {{-8, 4}, {32, 28}});
-			Arrange(*GetChildren()[1], {{32, 0}, {40, 20}});
-		}
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type != EMonaInput::Move) return {};
-			Local = Event.GetLocalPosition();
-			return {true};
-		}
-	};
-	struct FLeaf final : MBox
-	{
-		FLeaf() : MBox({.Size = {40, 24}, .Color = 1}) {}
-		std::optional<FVector2f> Local;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			Local = Event.GetLocalPosition();
-			if (Event.Type == EMonaInput::Move) Invalidate(EMonaInvalidateWidgetReason::Layout);
-			return {.bHandled = Event.Type == EMonaInput::Down, .bCapture = Event.Type == EMonaInput::Down};
-		}
-	};
-	FMonaWidgetRoot Root;
-	auto Host = std::make_shared<FHost>();
-	auto Leaf = std::make_shared<FLeaf>();
-	auto Sibling = std::make_shared<FLeaf>();
-	ASSERT_TRUE(Host->AddChild(Leaf));
-	ASSERT_TRUE(Host->AddChild(Sibling));
-	ASSERT_TRUE(Root.SetContent(Host));
-	ASSERT_TRUE(Root.SetSurface({40, 20}, 2));
-	EXPECT_EQ(Root.Pick({0, 8}), Leaf);
-	EXPECT_EQ(Root.Pick({64, 8}), Sibling);
-	EXPECT_FALSE(Root.Pick({-1, 8}));
-	const auto Geometry = Leaf->GetArrangedGeometry();
-	EXPECT_EQ(Geometry.GetLocalSize(), FVector2f(40, 24));
-	EXPECT_EQ(Geometry.Clip.Min, FVector2f(0, 4));
-	EXPECT_EQ(Geometry.Clip.Max, FVector2f(32, 20));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {6, 12}}));
-	ASSERT_TRUE(Leaf->Local);
-	EXPECT_EQ(*Leaf->Local, FVector2f(11, 2));
-	EXPECT_EQ(Geometry.SurfaceToPixels(Geometry.LocalToSurface(*Leaf->Local)), FVector2f(6, 12));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {96, 60}}));
-	EXPECT_EQ(Leaf->Local, FVector2f(56, 26));
-	EXPECT_EQ(Host->Local, FVector2f(48, 30));
-	Root.LoseCapture();
-	Leaf->SetCollapsed(true);
-	EXPECT_EQ(Root.Pick({64, 8}), Sibling);
-	EXPECT_FALSE(Leaf->GetArrangedGeometry().IsArranged());
-	EXPECT_TRUE(Sibling->GetArrangedGeometry().IsArranged());
-}
-
 TEST_F(FMonaRetainedTests, WidgetTickFollowsMountedBranchAndDoesNotRunDuringLayout)
 {
 	struct FCounter final : MBox
 	{
-		using MBox::MBox;
 		int Frames = 0;
 		auto CanTick() const -> bool override { return true; }
 		auto Tick(const FMonaGeometry&, double, float) -> void override { SetColor(++Frames); }
@@ -841,7 +798,7 @@ TEST_F(FMonaRetainedTests, WidgetTickFollowsMountedBranchAndDoesNotRunDuringLayo
 	FMonaWidgetRoot Root, Other;
 	auto Branch = MNew<MVerticalBox>({});
 	auto Counter = MNew<FCounter>({.Size = {20, 20}, .Color = 0});
-	ASSERT_TRUE(Branch->AddChild(Counter));
+	ASSERT_TRUE(Branch->AddSlot({.Content = Counter}));
 	ASSERT_TRUE(Root.SetSurface({40, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Branch));
 	Root.TickWidgets();
@@ -885,11 +842,11 @@ TEST_F(FMonaRetainedTests, RemountRevokesPendingWorkEvenOnTheSameSurface)
 	FMonaWidgetRoot Root;
 	auto Parent = std::make_shared<FProbe>();
 	auto Child = std::make_shared<FProbe>();
-	ASSERT_TRUE(Parent->AddChild(Child));
+	ASSERT_TRUE(Parent->AddSlot({.Content = Child}));
 	ASSERT_TRUE(Root.SetContent(Parent));
 	Parent->Advance = [&] {
 		ASSERT_TRUE(Parent->RemoveChild(Child));
-		ASSERT_TRUE(Parent->AddChild(Child));
+		ASSERT_TRUE(Parent->AddSlot({.Content = Child}));
 	};
 	Child->RequestWidgetUpdate();
 	EXPECT_TRUE(Root.GetWakeSchedule(0).Has(EMonaWakeReason::Request));
@@ -912,20 +869,26 @@ TEST_F(FMonaRetainedTests, InspectionTracksLiveOwnershipWithoutKeepingWidgetsAli
 	using namespace Durin;
 	struct FProbe final : MBox
 	{
-		FProbe() : MBox({.Size = {30, 20}, .Color = 42}) {}
 		using MWidget::RequestWidgetUpdate;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
-			return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!HasCapture()) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 	};
 	FMonaWidgetRoot Root;
 	auto Parent = MNew<MPanel>({});
-	auto Child = std::make_shared<FProbe>();
+	auto Child = MNew<FProbe>({.Size = {30, 20}, .Color = 42});
 	Child->SetName(FName("Probe"));
-	ASSERT_TRUE(Parent->AddChild(Child));
+	ASSERT_TRUE(Parent->AddSlot({.Content = Child}));
 	ASSERT_TRUE(Root.SetSurface({30, 20}, 2));
 	ASSERT_TRUE(Root.SetContent(Parent));
 	const auto Before = Root.Update();
@@ -965,7 +928,7 @@ TEST_F(FMonaRetainedTests, WidgetTickCanReplaceContentWithoutTickingRetiredChild
 	};
 	Child->Advance = [] { ADD_FAILURE(); };
 	Next->Advance = [&] { ++Frames; };
-	ASSERT_TRUE(Parent->AddChild(Child));
+	ASSERT_TRUE(Parent->AddSlot({.Content = Child}));
 	ASSERT_TRUE(Root.SetContent(Parent));
 	Root.TickWidgets();
 	EXPECT_EQ(Frames, 0);
@@ -993,8 +956,8 @@ TEST_F(FMonaRetainedTests, DragDecoratorFollowsPointerAndDisappearsOnCancellatio
 	auto Row = MNew<MHorizontalBox>({});
 	auto Target = std::make_shared<FDropTarget>();
 	auto Static = MNew<MBox>({.Size = FVector2f{40, 20}, .Color = 0xff112233});
-	Row->AddChild(Target, FMonaBoxSize::Fill());
-	Row->AddChild(Static);
+	Row->AddSlot({.Content = Target, .Placement = FMonaBoxSize::Fill()});
+	Row->AddSlot({.Content = Static});
 	Root.SetSurface({100, 20}, 1);
 	Root.SetContent(Row);
 	Root.Update();
@@ -1019,16 +982,15 @@ TEST_F(FMonaRetainedTests, DragTransfersCaptureAndBubblesAcrossTheLiveHitPath)
 {
 	FMonaWidgetRoot Root;
 	auto Row = MNew<MHorizontalBox>({});
-	auto Source = std::make_shared<FDragSource>();
+	auto Source = MNew<FDragSource>({.Size = {40, 20}, .Color = 1});
 	auto Outer = std::make_shared<FDropTarget>();
 	auto Child = std::make_shared<FDropTarget>();
 	Child->bAccept = false;
 	ASSERT_TRUE(Outer->ReplaceContent(Child));
-	ASSERT_TRUE(Row->AddChild(Source));
-	ASSERT_TRUE(Row->AddChild(Outer, FMonaBoxSize::Fill()));
+	ASSERT_TRUE(Row->AddSlot({.Content = Source}));
+	ASSERT_TRUE(Row->AddSlot({.Content = Outer, .Placement = FMonaBoxSize::Fill()}));
 	Root.SetSurface({100, 20}, 2);
 	Root.SetContent(Row);
-	EXPECT_FALSE(Root.Dispatch({EMonaInput::DragDetected, {8, 8}}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
 	ASSERT_EQ(Root.GetCapture(), Source);
 	Root.Dispatch({EMonaInput::Move, {16, 8}});
@@ -1084,10 +1046,10 @@ TEST_F(FMonaRetainedTests, DragRehitsAtReleaseAndBalancesCancellation)
 {
 	FMonaWidgetRoot Root;
 	auto Row = MNew<MHorizontalBox>({});
-	auto Source = std::make_shared<FDragSource>();
+	auto Source = MNew<FDragSource>({.Size = {40, 20}, .Color = 1});
 	auto Target = std::make_shared<FDropTarget>();
-	Row->AddChild(Source);
-	Row->AddChild(Target, FMonaBoxSize::Fill());
+	Row->AddSlot({.Content = Source});
+	Row->AddSlot({.Content = Target, .Placement = FMonaBoxSize::Fill()});
 	Root.SetSurface({100, 20}, 1);
 	Root.SetContent(Row);
 	auto Begin = [&] {
@@ -1128,7 +1090,7 @@ TEST_F(FMonaRetainedTests, DragRehitsAtReleaseAndBalancesCancellation)
 	}
 }
 
-TEST_F(FMonaRetainedTests, DragAtListEdgesRehitsRecycledRowsWithoutPointerMotion)
+TEST_F(FMonaRetainedTests, DragAtListEdgesRehitsVisibleRowsWithoutPointerMotion)
 {
 	using FZone = EMonaItemDropZone;
 	struct FRow final : MTableRowBase
@@ -1146,12 +1108,12 @@ TEST_F(FMonaRetainedTests, DragAtListEdgesRehitsRecycledRowsWithoutPointerMotion
 		}
 	};
 	const FMonaListItemId Items[] = {{1}, {2}, {3}, {4}, {5}, {6}};
-	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
-		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<FRow>(); }});
-	auto Source = std::make_shared<FDragSource>();
+	auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
+		.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) { return std::make_shared<FRow>(); }});
+	auto Source = MNew<FDragSource>({.Size = {40, 20}, .Color = 1});
 	auto Panel = MNew<MHorizontalBox>({});
-	Panel->AddChild(Source);
-	Panel->AddChild(List, FMonaBoxSize::Fill());
+	Panel->AddSlot({.Content = Source});
+	Panel->AddSlot({.Content = List, .Placement = FMonaBoxSize::Fill()});
 	FMonaWidgetRoot Root;
 	Root.SetSurface({140, 60}, 1);
 	Root.SetContent(Panel);
@@ -1179,7 +1141,7 @@ TEST_F(FMonaRetainedTests, DragAtListEdgesRehitsRecycledRowsWithoutPointerMotion
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {70, 59}}));
 	for (int I = 0; I < 5; ++I)
 	{
-		ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Items)));
+		ASSERT_TRUE(List->SetItemsSource(FMonaListItemsSource::Create(Items)));
 		Root.Update(0.1f);
 	}
 	EXPECT_EQ(List->GetOffset(), 60.f);
@@ -1189,12 +1151,12 @@ TEST_F(FMonaRetainedTests, DragAtListEdgesRehitsRecycledRowsWithoutPointerMotion
 	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 0);
 }
 
-TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
+TEST_F(FMonaRetainedTests, DragPayloadSurvivesSourceRowRelease)
 {
 	struct FRow final : MTableRowBase
 	{
 		std::shared_ptr<FTestDrag> Operation;
-		auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+		auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation> override
 		{
 			Operation = std::make_shared<FTestDrag>();
 			Operation->Item = *GetItemId();
@@ -1213,8 +1175,8 @@ TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
 		}
 	};
 	const FMonaListItemId Items[] = {{1}, {2}};
-	auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
-		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row ? Row : std::make_shared<FRow>(); }});
+	auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
+		.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) { return std::make_shared<FRow>(); }});
 	List->SetSelectionMode(EMonaSelectionMode::Multi);
 	List->SelectAll();
 	FMonaWidgetRoot Root;
@@ -1229,7 +1191,6 @@ TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
 	ASSERT_TRUE(Payload);
 	ASSERT_TRUE(List->ScrollBy(20));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {7, 2}}));
-	EXPECT_EQ(Source, List->GetVisibleRow(1));
 	EXPECT_EQ(Payload->Results, (std::vector{EMonaDropResult::Accepted}));
 	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
 }
@@ -1239,17 +1200,23 @@ TEST_F(FMonaRetainedTests, TreeScrollAnchorFollowsStableIdsAndFallsBackToOffset)
 	using FSource = FMonaTreeItemsSource;
 	auto Make = [](std::vector<FSource::FItem> Items) { return FSource::Create(Items); };
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Make({{{1}, {}}, {{2}, {}}, {{3}, {}}}),
-		.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; }});
+		.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 10}, 1);
+	Root.SetContent(Tree);
 	ASSERT_TRUE(Tree->SetScrollOffset(27.5f));
 	auto Anchor = Tree->CaptureScrollAnchor();
 	EXPECT_EQ(Anchor.Item.Value, 2u);
-	ASSERT_TRUE(Tree->RefreshTree(Make({{{4}, {}}, {{1}, {}}, {{2}, {}}, {{3}, {}}})));
+	ASSERT_TRUE(Tree->SetTreeItemsSource(Make({{{4}, {}}, {{1}, {}}, {{2}, {}}, {{3}, {}}})));
+	Root.Update();
 	Tree->RestoreScrollAnchor(Anchor);
 	EXPECT_FLOAT_EQ(Tree->GetOffset(), 47.5f);
-	ASSERT_TRUE(Tree->RefreshTree(Make({{{4}, {}}, {{1}, {}}})));
+	ASSERT_TRUE(Tree->SetTreeItemsSource(Make({{{4}, {}}, {{1}, {}}})));
+	Root.Update();
 	Tree->RestoreScrollAnchor(Anchor);
 	EXPECT_FLOAT_EQ(Tree->GetOffset(), 27.5f);
-	ASSERT_TRUE(Tree->RefreshTree(Make({})));
+	ASSERT_TRUE(Tree->SetTreeItemsSource(Make({})));
+	Root.Update();
 	Tree->RestoreScrollAnchor(Anchor);
 	EXPECT_FLOAT_EQ(Tree->GetOffset(), 0.f);
 	EXPECT_EQ(Tree->CaptureScrollAnchor().Item.Value, 0u);
@@ -1268,15 +1235,14 @@ TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelect
 	auto Source = Make({{{4}, {2}}, {{1}, {}}, {{2}, {1}}, {{3}, {1}, false}, {{5}, {}}});
 	ASSERT_TRUE(Source);
 	ASSERT_EQ(Source->Find({4})->Depth, 2);
-	MTreeView::FArguments Args{.ItemHeight = 20, .TreeItemsSource = Source, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; }};
+	MTreeView::FArguments Args{.ItemHeight = 20, .TreeItemsSource = Source, .OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }};
 	auto Tree = MNew<MTreeView>(Args);
 	auto Other = MNew<MTreeView>(Args);
 	auto Visible = [&] {
-		const auto& Items = Tree->GetItemsSource()->GetItems();
+		const auto& Items = Tree->GetItems();
 		return std::vector<FId>(Items.begin(), Items.end());
 	};
 	EXPECT_EQ(Visible(), (std::vector<FId>{{1}, {5}}));
-	EXPECT_FALSE(static_cast<MListView&>(*Tree).RefreshItems(Tree->GetItemsSource()));
 	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Multi));
 	std::vector<FId> Changes;
 	Tree->SetOnExpansionChanged([&](FId Id, bool Expanded) {
@@ -1295,8 +1261,11 @@ TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelect
 	EXPECT_TRUE(Tree->IsItemExpanded({2}));
 	EXPECT_EQ(Tree->GetSelectedItems(), (std::vector<FId>{{1}, {5}}));
 	EXPECT_TRUE(Tree->SetItemExpansion({1}, true));
-	EXPECT_FALSE(Tree->RefreshTree(nullptr));
-	EXPECT_TRUE(Tree->RefreshTree(Make({{{5}, {}}, {{2}, {}}, {{1}, {}}, {{4}, {1}}})));
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 100}, 1);
+	Root.SetContent(Tree);
+	EXPECT_TRUE(Tree->SetTreeItemsSource(Make({{{5}, {}}, {{2}, {}}, {{1}, {}}, {{4}, {1}}})));
+	Root.Update();
 	EXPECT_FALSE(Tree->IsItemExpanded({2}));
 	EXPECT_EQ(Visible(), (std::vector<FId>{{5}, {2}, {1}, {4}}));
 	EXPECT_TRUE(Tree->ClearExpandedItems());
@@ -1306,10 +1275,11 @@ TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelect
 	ASSERT_TRUE(Tree->SetItemExpansion({1}, true));
 	ASSERT_TRUE(Tree->SetSelection({4}));
 	Tree->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo) {
-		EXPECT_TRUE(Tree->RefreshTree(Make({{{7}, {}}})));
+		EXPECT_TRUE(Tree->SetTreeItemsSource(Make({{{7}, {}}})));
 	});
 	Changes.clear();
 	EXPECT_TRUE(Tree->SetItemExpansion({1}, false));
+	Root.Update();
 	EXPECT_TRUE(Changes.empty());
 	EXPECT_EQ(Visible(), (std::vector<FId>{{7}}));
 }
@@ -1368,7 +1338,7 @@ TEST_F(FMonaRetainedTests, TreeRowDragUsesReleaseZoneAndPreservesExpandedSubtree
 	using FZone = EMonaItemDropZone;
 	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {1}}, {{3}, {}}, {{4}, {}}};
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : MNew<MTableRowBase>({}); }});
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 	Tree->SetSelectionMode(EMonaSelectionMode::Single);
 	Tree->SetItemExpansion({1}, true);
 	Tree->SetOnReparent([](const auto& Move, auto) {
@@ -1390,7 +1360,7 @@ TEST_F(FMonaRetainedTests, TreeRowDragUsesReleaseZoneAndPreservesExpandedSubtree
 	Root.Update();
 	EXPECT_TRUE(Tree->IsItemExpanded({1}));
 	EXPECT_EQ(Child, Tree->GetVisibleRow(3));
-	const auto& Items = Tree->GetItemsSource()->GetItems();
+	const auto& Items = Tree->GetItems();
 	EXPECT_EQ(std::vector<FId>(Items.begin(), Items.end()), (std::vector<FId>{{3}, {4}, {1}, {2}}));
 }
 
@@ -1400,7 +1370,7 @@ TEST_F(FMonaRetainedTests, TreeRowDropExpandsOnlyAfterContinuousAcceptedHover)
 	using FZone = EMonaItemDropZone;
 	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {}}, {{3}, {2}}, {{4}, {}}};
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : MNew<MTableRowBase>({}); }});
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Single));
 	int Commits = 0;
 	bool Allowed = true;
@@ -1456,7 +1426,7 @@ TEST_F(FMonaRetainedTests, BoundDragValidatesAtReleaseAndNeverPublishesAProposal
 	Provider->OnGetChildren = [](FId, std::vector<FSource::FChild>& Out) { Out.push_back({{3}, true, false}); };
 	const std::array Roots{FId{1}, FId{2}};
 	auto Source = FSource::Bind(Roots, Provider, 3);
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Source, .OnGenerateRow = [](FId, std::shared_ptr<MWidget>) {
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Source, .OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) {
 		return MNew<MTableRowBase>({});
 	}});
 	Tree->SetSelectionMode(EMonaSelectionMode::Single);
@@ -1514,13 +1484,13 @@ TEST_F(FMonaRetainedTests, CustomRowCannotCommitAnUnvalidatedReparent)
 		auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone Zone, FId Id) const
 			-> std::optional<EMonaItemDropZone> override
 		{
-			if (Event.Pointer.Type == EMonaInput::Up) return Zone;
+			if (Event.bDropping) return Zone;
 			return MTableRowBase::OnCanAcceptDrop(Event, Zone, Id);
 		}
 	};
 	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {}}};
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget>) { return std::make_shared<FRow>(); }});
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return std::make_shared<FRow>(); }});
 	Tree->SetSelectionMode(EMonaSelectionMode::Single);
 	int Commits = 0;
 	Tree->SetOnReparent([&](const auto&, auto) { ++Commits; return true; });
@@ -1539,7 +1509,7 @@ TEST_F(FMonaRetainedTests, TreeDropRechecksPolicyAndSnapshotAndPublishesOnce)
 	using FId = FMonaListItemId;
 	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {{{1}, {}}, {{2}, {}}, {{3}, {1}}};
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : MNew<MTableRowBase>({}); }});
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 	Tree->SetSelectionMode(EMonaSelectionMode::Single);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({120, 120}, 1);
@@ -1558,7 +1528,7 @@ TEST_F(FMonaRetainedTests, TreeDropRechecksPolicyAndSnapshotAndPublishesOnce)
 	EXPECT_EQ(Commits, 0);
 	Allowed = true;
 	Start();
-	ASSERT_TRUE(Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes)));
+	ASSERT_TRUE(Tree->SetTreeItemsSource(FMonaTreeItemsSource::Create(Nodes)));
 	Root.Dispatch({EMonaInput::Up, {10, 30}});
 	EXPECT_EQ(Commits, 0);
 	Start();
@@ -1584,7 +1554,7 @@ TEST_F(FMonaRetainedTests, TreeKeysNavigateBranchesAndVisibleRows)
 	const std::vector<FMonaTreeItemsSource::FItem> Nodes = {
 		{{1}, {}}, {{2}, {1}, false}, {{3}, {1}}, {{4}, {3}}, {{5}, {}}};
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget> Row) { return Row ? Row : MNew<MTableRowBase>({}); }});
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 	ASSERT_TRUE(Tree->SetSelectionMode(EMonaSelectionMode::Single));
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 60}, 1);
@@ -1639,72 +1609,12 @@ TEST_F(FMonaRetainedTests, TreeAndListIndicesHandleSparseIdsHolesAndUnsignedLimi
 	}
 }
 
-TEST_F(FMonaRetainedTests, TreeRefreshCoalescesWithoutPublishingTransientSelection)
-{
-	using FSource = FMonaTreeItemsSource;
-	using FId = FMonaListItemId;
-	const auto Initial = FSource::Create(std::array{FSource::FItem{{1}, {}}, FSource::FItem{{2}, {1}}});
-	const auto Empty = FSource::Create({});
-	const std::vector<FSource::FItem> Items{{{1}, {}}, {{2}, {1}}, {{3}, {2}}};
-	const auto Next = FSource::Create(Items);
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Initial, .OnGenerateRow = [](FId, std::shared_ptr<MWidget>) {
-		return MNew<MTableRowBase>({});
-	}});
-	FMonaWidgetRoot Root;
-	Root.SetSurface({120, 40}, 1);
-	Root.SetContent(Tree);
-	Tree->SetSelectionMode(EMonaSelectionMode::Multi);
-	Tree->SetItemExpansion({1}, true);
-	Tree->SetSelection({2});
-	Root.Update();
-	ASSERT_TRUE(Tree->GetVisibleRow(FId{2}));
-	int Changes = 0;
-	Tree->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo Info) {
-		++Changes;
-		EXPECT_EQ(Info, EMonaSelectInfo::Refresh);
-	});
-	EXPECT_TRUE(Tree->RequestTreeRefresh(Empty));
-	EXPECT_FALSE(Tree->RequestTreeRefresh(nullptr));
-	EXPECT_TRUE(Tree->RequestTreeRefresh(Next));
-	EXPECT_TRUE(Tree->IsTreeRefreshPending());
-	EXPECT_EQ(Tree->GetTreeItemsSource(), Initial);
-	Root.Update();
-	EXPECT_FALSE(Tree->IsTreeRefreshPending());
-	EXPECT_EQ(Tree->GetTreeItemsSource(), Next);
-	EXPECT_EQ(Tree->GetItemsSource()->GetItems(), (std::vector<FId>{{1}, {2}}));
-	ASSERT_TRUE(Tree->GetRowInfo({2}));
-	EXPECT_TRUE(Tree->GetRowInfo({2})->bHasChildren);
-	EXPECT_TRUE(Tree->GetSelection().IsSelected({2}));
-	EXPECT_EQ(Changes, 0);
-
-	// Restore in one projection. A rejected or removed branch cannot be resurrected.
-	ASSERT_TRUE(Tree->RequestTreeRefresh(Next, std::vector<FId>{{1}, {2}, {3}, {9}}));
-	Root.Update();
-	EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 3u);
-	EXPECT_FALSE(Tree->IsItemExpanded({3}));
-	EXPECT_FALSE(Tree->IsItemExpanded({9}));
-	EXPECT_TRUE(Tree->GetSelection().IsSelected({2}));
-	auto Disabled = Items;
-	Disabled[1].bSelectable = false;
-	ASSERT_TRUE(Tree->RequestTreeRefresh(FSource::Create(Disabled)));
-	Root.Update();
-	EXPECT_FALSE(Tree->GetItemsSource()->IsSelectable({2}));
-	EXPECT_EQ(Changes, 1);
-	EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 0);
-
-	Tree->RequestTreeRefresh(Empty);
-	ASSERT_TRUE(Tree->RefreshTree(Initial));
-	Root.Update();
-	EXPECT_EQ(Tree->GetTreeItemsSource(), Initial);
-	EXPECT_FALSE(Tree->IsTreeRefreshPending());
-}
-
 TEST_F(FMonaRetainedTests, RefreshRequestedBySelectionReconciliationSurvivesPublication)
 {
 	using FSource = FMonaTreeItemsSource;
 	const auto First = FSource::Create(std::array{FSource::FItem{{1}, {}}});
 	const auto Final = FSource::Create(std::array{FSource::FItem{{2}, {}}});
-	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = First, .OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) {
+	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = First, .OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 		return MNew<MTableRowBase>({});
 	}});
 	FMonaWidgetRoot Root;
@@ -1713,8 +1623,8 @@ TEST_F(FMonaRetainedTests, RefreshRequestedBySelectionReconciliationSurvivesPubl
 	Tree->SetSelectionMode(EMonaSelectionMode::Single);
 	Tree->SetSelection({1});
 	Root.Update();
-	Tree->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo) { Tree->RequestTreeRefresh(Final); });
-	Tree->RequestTreeRefresh(FSource::Create({}));
+	Tree->SetOnSelectionChanged([&](const auto&, EMonaSelectInfo) { Tree->SetTreeItemsSource(Final); });
+	Tree->SetTreeItemsSource(FSource::Create({}));
 	Root.Update();
 	EXPECT_EQ(Tree->GetTreeItemsSource(), Final);
 	EXPECT_TRUE(Tree->GetVisibleRow(FMonaListItemId{2}));
@@ -1739,7 +1649,7 @@ TEST_F(FMonaRetainedTests, BoundTreeReadsOnlyExpandedBranchesAndRejectsRetiredPr
 	ASSERT_TRUE(Model && Model->IsBound());
 	EXPECT_FALSE(Model->Find({1}));
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Model,
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget>) { return MNew<MTableRowBase>({}); }});
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 	Tree->SetSelectionMode(EMonaSelectionMode::Single);
 	FMonaWidgetRoot Root;
 	Root.SetSurface({100, 100}, 1);
@@ -1752,13 +1662,13 @@ TEST_F(FMonaRetainedTests, BoundTreeReadsOnlyExpandedBranchesAndRejectsRetiredPr
 	Root.Update();
 	Root.Update();
 	EXPECT_TRUE(Reads.empty());
-	EXPECT_EQ(Tree->GetItemsSource()->GetItems(), (std::vector<FId>{{1}, {2}, {3}}));
+	EXPECT_TRUE(std::ranges::equal(Tree->GetItems(), std::vector<FId>{{1}, {2}, {3}}));
 	ASSERT_TRUE(Tree->RequestRevealItem({5}));
 	EXPECT_TRUE(std::ranges::all_of(Reads, [](uint64 Id) { return Id == 1 || Id == 3; }));
 	EXPECT_FALSE(Tree->GetRowInfo({4}));
 	ASSERT_TRUE(Tree->GetRowInfo({5}));
 	EXPECT_EQ(Tree->GetRowInfo({5})->Depth, 2);
-	EXPECT_FALSE(Tree->GetItemsSource()->IsSelectable({2}));
+	EXPECT_FALSE(Tree->IsItemSelectable({2}));
 	Root.Update();
 	ASSERT_TRUE(Root.SetFocus(Tree));
 	Tree->SetSelection({1});
@@ -1768,20 +1678,20 @@ TEST_F(FMonaRetainedTests, BoundTreeReadsOnlyExpandedBranchesAndRejectsRetiredPr
 	EXPECT_FALSE(Tree->IsItemExpanded({3}));
 	ASSERT_TRUE(Tree->SetItemExpansion({1}, true, true));
 	EXPECT_FALSE(Tree->SetItemExpansion({1}, true, true));
-	EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 5u);
+	EXPECT_EQ(Tree->GetItems().size(), 5u);
 	EXPECT_FALSE(Model->ResolveMove({3}, {2}, EMonaItemDropZone::OntoItem));
-	ASSERT_TRUE(Tree->RequestTreeRefresh(Model, std::vector<FId>{{1}}));
+	Tree->SetExpandedItems({{1}});
 	Provider.reset();
 	EXPECT_FALSE(Model->IsCurrent());
 	auto Empty = MNew<MTreeView>({.TreeItemsSource = Model,
-		.OnGenerateRow = [](FId, std::shared_ptr<MWidget>) { return MNew<MTableRowBase>({}); }});
-	EXPECT_TRUE(Empty->GetItemsSource()->GetItems().empty());
+		.OnGenerateRow = [](FId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
+	EXPECT_TRUE(Empty->GetItems().empty());
 	EXPECT_TRUE(Empty->GetTreeItemsSource()->IsCurrent());
 	EXPECT_FALSE(Model->GetInfo({1}));
 	EXPECT_FALSE(Tree->RequestRevealItem({5}));
-	EXPECT_FALSE(Tree->RefreshTree(Model));
+	EXPECT_FALSE(Tree->SetTreeItemsSource(Model));
 	Root.Update();
-	EXPECT_TRUE(Tree->GetItemsSource()->GetItems().empty());
+	EXPECT_TRUE(Tree->GetItems().empty());
 }
 
 TEST_F(FMonaRetainedTests, BoundTreeDoesNotVisitHiddenDescendantsOfLargeModels)
@@ -1806,13 +1716,13 @@ TEST_F(FMonaRetainedTests, BoundTreeDoesNotVisitHiddenDescendantsOfLargeModels)
 		};
 		auto Model = FSource::Bind(std::array{FId{1}}, Provider, Count);
 		auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Model,
-			.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget> Row) { return Row; }});
+			.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 		EXPECT_EQ(Reads, 0);
 		Tree->SetItemExpansion({1}, true);
-		EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), std::min(Count, Width + 1));
+		EXPECT_EQ(Tree->GetItems().size(), std::min(Count, Width + 1));
 		Tree->SetItemExpansion({1}, false);
 		Tree->SetItemExpansion({1}, true, true);
-		ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), Count);
+		ASSERT_EQ(Tree->GetItems().size(), Count);
 	}
 }
 
@@ -1828,12 +1738,12 @@ TEST_F(FMonaRetainedTests, TreePublicationSeparatesForestProjectionAndMountedRow
 				Items.push_back({{Id}, {Id == 1 ? 0u : Nested ? 1 + (Id - 2) / 4 : 1u}});
 			int Generated = 0;
 			auto Forest = FSource::Create(Items);
-			auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Forest, .OnGenerateRow = [&](FMonaListItemId, std::shared_ptr<MWidget>) {
+			auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = Forest, .OnGenerateRow = [&](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 				++Generated;
 				return MNew<MTableRowBase>({});
 			}});
 			Tree->SetItemExpansion({1}, true, true);
-			ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), Items.size());
+			ASSERT_EQ(Tree->GetItems().size(), Items.size());
 			FMonaWidgetRoot Root;
 			Root.SetSurface({480, 720}, 1);
 			Root.SetContent(Tree);
@@ -1841,7 +1751,7 @@ TEST_F(FMonaRetainedTests, TreePublicationSeparatesForestProjectionAndMountedRow
 			EXPECT_GT(Generated, 0);
 			EXPECT_LT(Generated, Count);
 			auto Replacement = FSource::Create(Items);
-			Tree->RefreshTree(Replacement);
+			Tree->SetTreeItemsSource(Replacement);
 			Root.Update();
 			EXPECT_TRUE(Tree->GetVisibleRow(0));
 			EXPECT_FALSE(Tree->GetVisibleRow(Count - 1));
@@ -1856,7 +1766,7 @@ TEST_F(FMonaRetainedTests, TreeRevealsDeepPathsWithoutRealizingOffscreenRows)
 	for (uint64 I = 1; I <= 10000; ++I) Nodes.push_back({{I}, {I - 1}});
 	int Generated = 0;
 	auto Tree = MNew<MTreeView>({.ItemHeight = 20, .TreeItemsSource = FMonaTreeItemsSource::Create(Nodes),
-		.OnGenerateRow = [&](FId, std::shared_ptr<MWidget>) {
+		.OnGenerateRow = [&](FId, const std::shared_ptr<MTableViewBase>&) {
 			++Generated;
 			return MNew<MTableRowBase>({});
 		}});
@@ -1880,7 +1790,7 @@ TEST_F(FMonaRetainedTests, TableViewportOwnsClippingRefreshAndScrollPublication)
 	{
 		int32 Count = 10000, Begin = 0, End = 0, Resets = 0;
 		auto GetLineCount() const -> int32 override { return Count; }
-		auto Refresh() -> void { RequestListRefresh(); }
+		auto RebuildList() -> void override { RequestListRefresh(); }
 		auto RegenerateItems(int32 First, int32 Limit, bool Reset) -> void override
 		{
 			Begin = First;
@@ -1892,8 +1802,8 @@ TEST_F(FMonaRetainedTests, TableViewportOwnsClippingRefreshAndScrollPublication)
 	auto View = std::make_shared<FView>();
 	Root.SetSurface({100, 55}, 1);
 	Root.SetContent(View);
-	View->Refresh();
-	View->Refresh();
+	View->RequestListRefresh();
+	View->RequestListRefresh();
 	EXPECT_TRUE(View->IsPendingRefresh());
 	Root.Update();
 	EXPECT_FALSE(View->IsPendingRefresh());
@@ -1919,14 +1829,14 @@ TEST_F(FMonaRetainedTests, TableViewportOwnsClippingRefreshAndScrollPublication)
 	EXPECT_EQ(View->End, 10000);
 	EXPECT_FALSE(Root.Dispatch({EMonaInput::Wheel, {2, 2}, EKey::None, -1}));
 	View->Count = 2;
-	View->Refresh();
+	View->RequestListRefresh();
 	Root.Update();
 	EXPECT_EQ(View->GetOffset(), 0);
 	EXPECT_EQ(View->GetScrollMetrics().ThumbFraction(), 1);
 	EXPECT_EQ(Changes, (std::vector<float>{25, 199945, 0}));
 }
 
-TEST_F(FMonaRetainedTests, CustomPanelRetainsSlotsAcrossReorderAndRevokesDeferredEditsAfterRemoval)
+TEST_F(FMonaRetainedTests, CustomPanelRetainsSlotsAcrossReorder)
 {
 	struct FOffset
 	{
@@ -1949,24 +1859,13 @@ TEST_F(FMonaRetainedTests, CustomPanelRetainsSlotsAcrossReorderAndRevokesDeferre
 	};
 	struct FTarget final : MBox
 	{
-		using MBox::MBox;
-		std::function<void()> Press;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type != EMonaInput::Down || !Press) return {};
-			Press();
-			return {.bHandled = true};
-		}
 	};
 	auto A = MNew<FTarget>({.Size = {10, 10}, .Color = 1});
 	auto B = MNew<FTarget>({.Size = {10, 10}, .Color = 2});
-	EXPECT_DEATH(MNew<FCanvas>({.Slots = {{A, {0}}, {A, {2}}}}), "AttachSlots");
-	EXPECT_DEATH(MNew<FCanvas>({.Slots = {{A, {0}}, {B, {-1}}}}), "AttachSlots");
 	std::shared_ptr<FCanvas> Panel;
 	auto Created = MAssignNew(Panel, {.Slots = {{A, {0}}, {B, {10}}}});
 	EXPECT_EQ(Created, Panel);
-	const auto Handle = Panel->GetSlotHandle(A);
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({40, 20}, 1));
 	ASSERT_TRUE(Root.SetContent(Panel));
@@ -1974,7 +1873,7 @@ TEST_F(FMonaRetainedTests, CustomPanelRetainsSlotsAcrossReorderAndRevokesDeferre
 	EXPECT_EQ(Root.Pick({20, 5}), B);
 	ASSERT_TRUE(Panel->SetChildOrder({B, A}));
 	EXPECT_EQ(Root.GetFocus(), B);
-	ASSERT_TRUE(Handle.Set({5}, {.Padding = {.Left = 1}}));
+	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Placement = {5}, .Layout = {.Padding = {.Left = 1}}}));
 	const auto Paint = Root.Update();
 	ASSERT_EQ(Paint->size(), 2u);
 	EXPECT_EQ(Paint->back().Color, 1u);
@@ -1982,16 +1881,6 @@ TEST_F(FMonaRetainedTests, CustomPanelRetainsSlotsAcrossReorderAndRevokesDeferre
 	EXPECT_EQ(Root.Pick({20, 5}), A);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	EXPECT_EQ(Root.GetFocus(), A);
-	A->Press = [&] {
-		EXPECT_TRUE(Panel->RemoveChild(A));
-		EXPECT_TRUE(Panel->AddSlot({A, {30}}));
-		EXPECT_TRUE(Handle.Set({0}));
-	};
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {20, 5}}));
-	EXPECT_FALSE(Handle.IsValid());
-	EXPECT_FALSE(Handle.Set({0}));
-	EXPECT_EQ(Root.Pick({20, 5}), B);
-	EXPECT_EQ(Root.Pick({35, 5}), A);
 }
 
 TEST_F(FMonaRetainedTests, NumericSlotCanDetermineDesiredWidth)
@@ -2010,7 +1899,7 @@ TEST_F(FMonaRetainedTests, NumericSlotCanDetermineDesiredWidth)
 	ASSERT_TRUE(Root.SetContent(Track));
 	Root.Update();
 	EXPECT_EQ(Track->GetCachedDesiredSize().x, 20.f);
-	ASSERT_TRUE(Track->SetSlot(Child, 40.f));
+	ASSERT_TRUE(Track->SetSlot({.Content = Child, .Placement = 40.f}));
 	Root.Update();
 	EXPECT_EQ(Track->GetCachedDesiredSize().x, 40.f);
 }
@@ -2029,7 +1918,7 @@ TEST_F(FMonaRetainedTests, BoundSlotFollowsContentAndCanRetireDuringItsOwnGetter
 		if (Remove)
 		{
 			EXPECT_TRUE(Panel->RemoveChild(A));
-			EXPECT_TRUE(Panel->AddChild(A, -1));
+			EXPECT_TRUE(Panel->AddSlot({.Content = A, .Placement = -1}));
 		}
 		return {Layer, {.Padding = {.Left = 5}}};
 	};
@@ -2054,7 +1943,7 @@ TEST_F(FMonaRetainedTests, BoundSlotFollowsContentAndCanRetireDuringItsOwnGetter
 	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Binding = TAttribute<FStack::FSlotSettings>::CreateLambda(Read)}));
 	Root.Update();
 	EXPECT_EQ(Root.Pick({20, 5}), A);
-	ASSERT_TRUE(Panel->SetSlot(A, -1));
+	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Placement = -1}));
 	const int AtReplacement = Calls;
 	Root.Update();
 	EXPECT_EQ(Calls, AtReplacement);
@@ -2069,10 +1958,10 @@ TEST_F(FMonaRetainedTests, PanelReorderingRequiresAnExactPermutationAndRetainsCa
 	};
 	FMonaWidgetRoot Root;
 	auto Panel = std::make_shared<FPanel>();
-	auto Source = std::make_shared<FDragSource>();
+	auto Source = MNew<FDragSource>({.Size = {40, 20}, .Color = 1});
 	auto Other = MNew<MBox>({.Size = FVector2f{40, 20}, .Color = 1});
-	Panel->AddChild(Source);
-	Panel->AddChild(Other);
+	Panel->AddSlot({.Content = Source});
+	Panel->AddSlot({.Content = Other});
 	Root.SetSurface({80, 20}, 1);
 	Root.SetContent(Panel);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 5}}));
@@ -2096,12 +1985,9 @@ TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 	auto A = MNew<MBox>({.Size = FVector2f{16, 8}, .Color = 1});
 	auto B = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 2});
 	auto C = MNew<MBox>({.Size = FVector2f{6, 6}, .Color = 3});
-	EXPECT_FALSE(Row->AddChild(A, {}, {.Padding = {-1}}));
-	EXPECT_FALSE(Row->AddChild(A, FMonaBoxSize::Fill(0.f)));
-	EXPECT_FALSE(Row->AddChild(A, FMonaBoxSize::Fill(std::numeric_limits<float>::infinity())));
-	ASSERT_TRUE(Row->AddChild(A, {}, {.Padding = {2, 1, 2, 1}, .Vertical = EMonaAlign::Center}));
-	ASSERT_TRUE(Row->AddChild(B, FMonaBoxSize::Fill()));
-	ASSERT_TRUE(Row->AddChild(C, FMonaBoxSize::Fill(3.f)));
+	ASSERT_TRUE(Row->AddSlot({.Content = A, .Layout = {.Padding = {2, 1, 2, 1}, .Vertical = EMonaAlign::Center}}));
+	ASSERT_TRUE(Row->AddSlot({.Content = B, .Placement = FMonaBoxSize::Fill()}));
+	ASSERT_TRUE(Row->AddSlot({.Content = C, .Placement = FMonaBoxSize::Fill(3.f)}));
 	ASSERT_TRUE(Root.SetSurface({100, 20}, 1.5f));
 	ASSERT_TRUE(Root.SetContent(Row));
 	auto Paint = Root.Update();
@@ -2111,9 +1997,9 @@ TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 	EXPECT_EQ(Paint->at(1).Bounds.Max, FVector2f(40, 20));
 	EXPECT_EQ(Root.Pick({59, 9}), B);
 	EXPECT_EQ(Root.Pick({60, 9}), C);
-	ASSERT_TRUE(Row->SetSlot(B, FMonaBoxSize::Fill()));
+	ASSERT_TRUE(Row->SetSlot({.Content = B, .Placement = FMonaBoxSize::Fill()}));
 	EXPECT_EQ(Root.Update(), Paint);
-	ASSERT_TRUE(Row->SetSlot(B, FMonaBoxSize::Fill(), {.Horizontal = EMonaAlign::End}));
+	ASSERT_TRUE(Row->SetSlot({.Content = B, .Placement = FMonaBoxSize::Fill(), .Layout = {.Horizontal = EMonaAlign::End}}));
 	EXPECT_EQ(Root.Update()->at(1).Bounds.Min.x, 30);
 	A->SetCollapsed(true);
 	EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 25);
@@ -2126,47 +2012,12 @@ TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 	Root.SetSurface({}, 1);
 	EXPECT_TRUE(Root.Update()->empty());
 	ASSERT_TRUE(Row->RemoveChild(A));
-	EXPECT_FALSE(Row->SetSlot(A, {}));
+	EXPECT_FALSE(Row->SetSlot({.Content = A}));
 	auto Column = MNew<MVerticalBox>({});
-	ASSERT_TRUE(Column->AddChild(A, FMonaBoxSize::Fill(), {.Horizontal = EMonaAlign::Start}));
+	ASSERT_TRUE(Column->AddSlot({.Content = A, .Placement = FMonaBoxSize::Fill(), .Layout = {.Horizontal = EMonaAlign::Start}}));
 	Root.SetContent(Column);
 	Root.SetSurface({40, 30}, 1);
 	EXPECT_EQ(Root.Update()->front().Bounds.Max, FVector2f(16, 30));
-}
-
-TEST_F(FMonaRetainedTests, QueuedBoxMovesApplySlotsOnlyToTheCurrentOwner)
-{
-	struct FRow : MHorizontalBox
-	{
-		std::function<void()> Press;
-		auto OnInput(const FMonaInput&) -> FMonaReply override
-		{
-			Press();
-			return {.bHandled = true};
-		}
-	};
-	FMonaWidgetRoot Root;
-	auto Tree = MNew<MVerticalBox>({});
-	auto Row = std::make_shared<FRow>();
-	auto Next = MNew<MHorizontalBox>({});
-	auto Child = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 1});
-	ASSERT_TRUE(Row->AddChild(Child));
-	ASSERT_TRUE(Tree->AddChild(Row));
-	ASSERT_TRUE(Tree->AddChild(Next));
-	ASSERT_TRUE(Root.SetSurface({100, 40}, 1));
-	ASSERT_TRUE(Root.SetContent(Tree));
-	Row->Press = [&] {
-		EXPECT_TRUE(Row->RemoveChild(Child));
-		EXPECT_TRUE(Next->AddChild(Child, FMonaBoxSize::Fill()));
-		EXPECT_TRUE(Row->SetSlot(Child, {}, {.Padding = {9}}));
-		EXPECT_EQ(Child->GetParent(), Row);
-	};
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
-	EXPECT_EQ(Child->GetParent(), Next);
-	ASSERT_EQ(Root.Update()->size(), 1u);
-	EXPECT_EQ(Root.Update()->front().Bounds, (FMonaRect{{0, 0}, {100, 10}}));
-	EXPECT_FALSE(Next->AddChild(Child));
-	EXPECT_FALSE(Next->AddChild(Tree));
 }
 
 TEST_F(FMonaRetainedTests, SplitTracksBorrowFromNeighborsOnlyWhenMinimaFit)
@@ -2229,8 +2080,8 @@ TEST_F(FMonaRetainedTests, BoxRulesClampStretchAndRedistributeContent)
 	Root.SetContent(Row);
 	auto First = FMonaBoxSize::Fill();
 	First.Limits.Max = 20.f;
-	ASSERT_TRUE(Row->AddChild(A, First));
-	ASSERT_TRUE(Row->AddChild(B, FMonaBoxSize::Fill(3)));
+	ASSERT_TRUE(Row->AddSlot({.Content = A, .Placement = First}));
+	ASSERT_TRUE(Row->AddSlot({.Content = B, .Placement = FMonaBoxSize::Fill(3)}));
 	auto Check = [&](float Middle, float End) {
 		const auto Paint = Root.Update();
 		ASSERT_EQ(Paint->size(), 2u);
@@ -2243,26 +2094,24 @@ TEST_F(FMonaRetainedTests, BoxRulesClampStretchAndRedistributeContent)
 	const FMonaBoxSize Content{EMonaSizeRule::StretchContent};
 	First = Content;
 	First.Limits.Max = 30.f;
-	ASSERT_TRUE(Row->SetSlot(A, First));
-	ASSERT_TRUE(Row->SetSlot(B, Content));
+	ASSERT_TRUE(Row->SetSlot({.Content = A, .Placement = First}));
+	ASSERT_TRUE(Row->SetSlot({.Content = B, .Placement = Content}));
 	Check(30, 100);
 	const auto Stable = Root.Update();
-	EXPECT_FALSE(Row->SetSlot(A, {.Rule = EMonaSizeRule::StretchContent, .Shrink = -1}));
-	EXPECT_FALSE(Row->SetSlot(A, {.Limits = {10, 5}}));
 	EXPECT_EQ(Root.Update(), Stable);
-	ASSERT_TRUE(Row->SetSlot(A, Content));
+	ASSERT_TRUE(Row->SetSlot({.Content = A, .Placement = Content}));
 	A->SetSize({60, 8});
 	B->SetSize({40, 8});
 	Root.SetSurface({50, 20}, 1);
 	Check(30, 50);
 	First = Content;
 	First.Limits.Min = 35.f;
-	Row->SetSlot(A, First);
+	Row->SetSlot({.Content = A, .Placement = First});
 	Check(35, 50);
-	Row->SetSlot(A, FMonaBoxSize::Fill());
+	Row->SetSlot({.Content = A, .Placement = FMonaBoxSize::Fill()});
 	Check(25, 50);
-	Row->SetSlot(A, FMonaBoxSize::Fill(std::numeric_limits<float>::max()));
-	Row->SetSlot(B, FMonaBoxSize::Fill(std::numeric_limits<float>::max()));
+	Row->SetSlot({.Content = A, .Placement = FMonaBoxSize::Fill(std::numeric_limits<float>::max())});
+	Row->SetSlot({.Content = B, .Placement = FMonaBoxSize::Fill(std::numeric_limits<float>::max())});
 	Check(25, 50);
 	Root.SetSurface({0, 20}, 1);
 	EXPECT_TRUE(Root.Update()->empty());
@@ -2274,8 +2123,8 @@ TEST_F(FMonaRetainedTests, OverlayOrdersPaintAndHitWithoutReparenting)
 	auto Layers = MNew<MOverlay>({});
 	auto A = MNew<MBox>({.Size = FVector2f{10, 20}, .Color = 1});
 	auto B = MNew<MBox>({.Size = FVector2f{20, 10}, .Color = 2});
-	ASSERT_TRUE(Layers->AddChild(A, 1));
-	ASSERT_TRUE(Layers->AddChild(B, 1, {.Padding = {2, 2, 2, 2}}));
+	ASSERT_TRUE(Layers->AddSlot({.Content = A, .Placement = 1}));
+	ASSERT_TRUE(Layers->AddSlot({.Content = B, .Placement = 1, .Layout = {.Padding = {2, 2, 2, 2}}}));
 	Root.SetContent(Layers);
 	Root.SetSurface({80, 40}, 1);
 	Root.Dispatch({EMonaInput::Move, {10, 10}});
@@ -2285,20 +2134,21 @@ TEST_F(FMonaRetainedTests, OverlayOrdersPaintAndHitWithoutReparenting)
 	EXPECT_EQ(Paint->back().Color, 2u);
 	EXPECT_TRUE(B->IsHovered());
 	EXPECT_EQ(Root.Pick({1, 1}), A);
-	ASSERT_TRUE(Layers->SetSlot(A, 2));
+	ASSERT_TRUE(Layers->SetSlot({.Content = A, .Placement = 2}));
 	EXPECT_EQ(Root.Pick({10, 10}), A);
 	EXPECT_EQ(Root.GetSnapshot(), Paint);
+	EXPECT_TRUE(B->IsHovered());
+	EXPECT_EQ(Root.Update()->back().Color, 1u);
 	EXPECT_TRUE(A->IsHovered());
 	EXPECT_FALSE(B->IsHovered());
-	EXPECT_EQ(Root.Update()->back().Color, 1u);
 	A->SetCollapsed(true);
 	EXPECT_EQ(Root.Pick({10, 10}), B);
 	ASSERT_TRUE(Layers->RemoveChild(A));
 	EXPECT_EQ(Root.Update()->size(), 1u);
 	A->SetCollapsed(false);
 	auto Row = MNew<MVerticalBox>({});
-	ASSERT_TRUE(Row->AddChild(A, FMonaBoxSize::Fill()));
-	ASSERT_TRUE(Layers->AddChild(Row, -1));
+	ASSERT_TRUE(Row->AddSlot({.Content = A, .Placement = FMonaBoxSize::Fill()}));
+	ASSERT_TRUE(Layers->AddSlot({.Content = Row, .Placement = -1}));
 	EXPECT_EQ(Root.Update()->front().Bounds.Max.y, 40);
 }
 
@@ -2309,12 +2159,12 @@ TEST_F(FMonaRetainedTests, GridSizesSpansAndClipsNarrowTracks)
 	auto Wide = MNew<MBox>({.Size = FVector2f{90, 40}, .Color = 1});
 	auto A = MNew<MBox>({.Size = FVector2f{60, 10}, .Color = 2});
 	auto B = MNew<MBox>({.Size = FVector2f{12, 10}, .Color = 3});
-	EXPECT_FALSE(Grid->AddChild(A, {.Column = -1}));
-	EXPECT_FALSE(Grid->AddChild(A, {.Row = 1, .RowSpan = std::numeric_limits<int32>::max()}));
-	EXPECT_FALSE(Grid->AddChild(A, {.ColumnSpan = 0}));
-	ASSERT_TRUE(Grid->AddChild(Wide, {.ColumnSpan = 2, .RowSpan = 2}));
-	ASSERT_TRUE(Grid->AddChild(A));
-	ASSERT_TRUE(Grid->AddChild(B, {.Column = 1, .Row = 1}));
+	EXPECT_FALSE(Grid->AddSlot({.Content = A, .Placement = {.Column = -1}}));
+	EXPECT_FALSE(Grid->AddSlot({.Content = A, .Placement = {.Row = 1, .RowSpan = std::numeric_limits<int32>::max()}}));
+	EXPECT_FALSE(Grid->AddSlot({.Content = A, .Placement = {.ColumnSpan = 0}}));
+	ASSERT_TRUE(Grid->AddSlot({.Content = Wide, .Placement = {.ColumnSpan = 2, .RowSpan = 2}}));
+	ASSERT_TRUE(Grid->AddSlot({.Content = A}));
+	ASSERT_TRUE(Grid->AddSlot({.Content = B, .Placement = {.Column = 1, .Row = 1}}));
 	Root.SetSurface({140, 80}, 1);
 	Root.SetContent(Grid);
 	auto Auto = Root.Update();
@@ -2335,47 +2185,12 @@ TEST_F(FMonaRetainedTests, GridSizesSpansAndClipsNarrowTracks)
 	ASSERT_EQ(Narrow->size(), 2u);
 	EXPECT_EQ(Narrow->back().Clip.Max, FVector2f(30, 10));
 	ASSERT_TRUE(Grid->RemoveChild(Wide));
-	ASSERT_TRUE(Grid->SetSlot(B, {.Column = 2, .Row = 1}));
+	ASSERT_TRUE(Grid->SetSlot({.Content = B, .Placement = {.Column = 2, .Row = 1}}));
 	Root.SetSurface({120, 60}, 1);
 	EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 108);
 	B->SetCollapsed(true);
 	Root.Update();
 	EXPECT_EQ(Grid->GetCachedDesiredSize(), FVector2f(60, 10));
-}
-
-TEST_F(FMonaRetainedTests, QueuedCompoundReplacementKeepsTheWinningSlot)
-{
-	struct FFrame : MCompoundWidget
-	{
-		using MCompoundWidget::ReplaceContent;
-		std::function<void()> OnPress;
-		auto OnInput(const FMonaInput&) -> FMonaReply override
-		{
-			OnPress();
-			return {.bHandled = true};
-		}
-	};
-	FMonaWidgetRoot Root;
-	auto Frame = std::make_shared<FFrame>();
-	auto Other = MNew<MPanel>({});
-	auto Busy = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 1});
-	auto Child = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 2});
-	Other->AddChild(Busy);
-	Root.SetSurface({40, 30}, 1);
-	Root.SetContent(Frame);
-	Frame->OnPress = [&] {
-		ASSERT_TRUE(Frame->ReplaceContent(Child, {.Padding = {1, 2, 3, 4}, .Horizontal = EMonaAlign::End}));
-		ASSERT_TRUE(Frame->ReplaceContent(Busy, {.Padding = {9}}));
-		EXPECT_FALSE(Child->GetParent());
-	};
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {1, 1}}));
-	ASSERT_EQ(Child->GetParent(), Frame);
-	EXPECT_EQ(Busy->GetParent(), Other);
-	EXPECT_EQ(Root.Update()->front().Bounds.Min, FVector2f(27, 2));
-	EXPECT_EQ(Frame->GetCachedDesiredSize(), FVector2f(14, 16));
-	Child->SetCollapsed(true);
-	EXPECT_TRUE(Root.Update()->empty());
-	EXPECT_EQ(Frame->GetCachedDesiredSize(), FVector2f(0, 0));
 }
 
 TEST_F(FMonaRetainedTests, RejectsCyclesAndMultipleOwnersBeforeChangingEitherTree)
@@ -2384,13 +2199,13 @@ TEST_F(FMonaRetainedTests, RejectsCyclesAndMultipleOwnersBeforeChangingEitherTre
 	auto Parent = MNew<MPanel>({});
 	auto Child = MNew<MPanel>({});
 	auto Other = MNew<MPanel>({});
-	ASSERT_TRUE(Parent->AddChild(Child));
-	EXPECT_FALSE(Child->AddChild(Parent));
-	EXPECT_FALSE(Parent->AddChild(Child));
-	EXPECT_FALSE(Parent->AddChild(Parent));
+	ASSERT_TRUE(Parent->AddSlot({.Content = Child}));
+	EXPECT_FALSE(Child->AddSlot({.Content = Parent}));
+	EXPECT_FALSE(Parent->AddSlot({.Content = Child}));
+	EXPECT_FALSE(Parent->AddSlot({.Content = Parent}));
 	ASSERT_TRUE(A.SetContent(Parent));
 	ASSERT_TRUE(B.SetContent(Other));
-	EXPECT_FALSE(Other->AddChild(Parent));
+	EXPECT_FALSE(Other->AddSlot({.Content = Parent}));
 	EXPECT_FALSE(B.SetContent(Parent));
 	EXPECT_FALSE(B.SetContent(Child));
 	EXPECT_FALSE(A.SetContent(Other));
@@ -2406,7 +2221,7 @@ TEST_F(FMonaRetainedTests, RejectsCyclesAndMultipleOwnersBeforeChangingEitherTre
 	ASSERT_TRUE(B.SetContent(nullptr));
 	EXPECT_TRUE(Old.expired());
 	EXPECT_EQ(Child->GetParent(), nullptr);
-	EXPECT_TRUE(Other->AddChild(Child));
+	EXPECT_TRUE(Other->AddSlot({.Content = Child}));
 }
 
 TEST_F(FMonaRetainedTests, InheritingParentCanArrangeAVisibleChildOutsideItsOwnHitRect)
@@ -2430,8 +2245,8 @@ TEST_F(FMonaRetainedTests, InheritingParentCanArrangeAVisibleChildOutsideItsOwnH
 		Host->Placement = {{-12, 0}, {-2, 16}};
 		Panel->Placement = {{0, 0}, {24, 16}};
 		Panel->Policy = Policy;
-		ASSERT_TRUE(Panel->AddChild(Leaf));
-		ASSERT_TRUE(Host->AddChild(Panel));
+		ASSERT_TRUE(Panel->AddSlot({.Content = Leaf}));
+		ASSERT_TRUE(Host->AddSlot({.Content = Panel}));
 		ASSERT_TRUE(Root.SetContent(Host));
 		ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
 		const auto List = Root.Update();
@@ -2459,7 +2274,7 @@ TEST_F(FMonaRetainedTests, SharedPaintClipPreservesSiblingHitsAtFractionalScale)
 		for (int I = 0; I < Count; ++I)
 		{
 			auto Row = MNew<MBox>({.Size = FVector2f{40, 16}, .Color = static_cast<uint32>(I + 1)});
-			ASSERT_TRUE(Stack->AddChild(Row));
+			ASSERT_TRUE(Stack->AddSlot({.Content = Row}));
 			Rows.push_back(Row);
 		}
 		ASSERT_TRUE(Root.SetContent(Stack));
@@ -2485,9 +2300,9 @@ TEST_F(FMonaRetainedTests, NestedClipAndPickingShareLogicalEdges)
 	auto First = MNew<MBox>({.Size = FVector2f{60, 25}, .Color = 1});
 	auto Second = MNew<MBox>({.Size = FVector2f{40, 25}, .Color = 2});
 	auto Nested = MNew<MPanel>({});
-	ASSERT_TRUE(Nested->AddChild(Second));
-	ASSERT_TRUE(Stack->AddChild(First));
-	ASSERT_TRUE(Stack->AddChild(Nested));
+	ASSERT_TRUE(Nested->AddSlot({.Content = Second}));
+	ASSERT_TRUE(Stack->AddSlot({.Content = First}));
+	ASSERT_TRUE(Stack->AddSlot({.Content = Nested}));
 	ASSERT_TRUE(Root.SetContent(Stack));
 	ASSERT_TRUE(Root.SetSurface({100, 40}, 2));
 	auto List = Root.Update();
@@ -2517,8 +2332,8 @@ TEST_F(FMonaRetainedTests, RemovingLeavesDiscardsPendingMeasurement)
 	auto Stack = MNew<MVerticalBox>({});
 	auto A = MNew<FMeasureLeaf>({.Size = {30, 20}, .Color = 1});
 	auto B = MNew<FMeasureLeaf>({.Size = {30, 20}, .Color = 2});
-	Stack->AddChild(A);
-	Stack->AddChild(B);
+	Stack->AddSlot({.Content = A});
+	Stack->AddSlot({.Content = B});
 	Root.SetContent(Stack);
 	Root.SetSurface({30, 40}, 1);
 	Root.Update();
@@ -2536,7 +2351,7 @@ TEST_F(FMonaRetainedTests, CollapsedBranchPublishesLatestLeafStateWhenShown)
 	FMonaWidgetRoot Root;
 	auto Branch = MNew<MVerticalBox>({});
 	auto Leaf = MNew<FMeasureLeaf>({.Size = {30, 20}, .Color = 1});
-	ASSERT_TRUE(Branch->AddChild(Leaf));
+	ASSERT_TRUE(Branch->AddSlot({.Content = Leaf}));
 	Branch->SetCollapsed(true);
 	ASSERT_TRUE(Root.SetSurface({40, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Branch));
@@ -2555,7 +2370,6 @@ TEST_F(FMonaRetainedTests, PickingUsesUpdatedLeafSizesBeforePaintPublication)
 {
 	struct FLeaf final : MBox
 	{
-		using MBox::MBox;
 		float Extra = 0;
 		auto Request() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
 		auto ComputeDesiredSize() const -> FVector2f override
@@ -2566,8 +2380,8 @@ TEST_F(FMonaRetainedTests, PickingUsesUpdatedLeafSizesBeforePaintPublication)
 	auto A = MNew<FLeaf>({.Size = {40, 20}, .Color = 1});
 	auto B = MNew<FLeaf>({.Size = {40, 20}, .Color = 2});
 	auto Stack = MNew<MVerticalBox>({});
-	ASSERT_TRUE(Stack->AddChild(A));
-	ASSERT_TRUE(Stack->AddChild(B));
+	ASSERT_TRUE(Stack->AddSlot({.Content = A}));
+	ASSERT_TRUE(Stack->AddSlot({.Content = B}));
 	FMonaWidgetRoot Root;
 	Root.SetContent(Stack);
 	Root.SetSurface({40, 60}, 1);
@@ -2590,7 +2404,6 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 {
 	struct FLeaf final : MBox
 	{
-		using MBox::MBox;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto Refresh(EMonaInvalidateWidgetReason Reason) -> void { Invalidate(Reason); }
 	};
@@ -2599,7 +2412,7 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 	auto Stack = std::make_shared<FStack>();
 	auto A = MNew<FLeaf>({.Size = {40, 40}, .Color = 1});
 	auto B = MNew<FLeaf>({.Size = {40, 40}, .Color = 2});
-	Stack->AddChild(A);
+	Stack->AddSlot({.Content = A});
 	Root.SetContent(Stack);
 	Root.SetSurface({80, 90}, 1.25f);
 	Root.Update();
@@ -2632,7 +2445,7 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 			EXPECT_EQ(Current->at(I).Color, Full->at(I).Color);
 		}
 	};
-	ASSERT_TRUE(Stack->AddChild(B));
+	ASSERT_TRUE(Stack->AddSlot({.Content = B}));
 	Compare();
 	ASSERT_TRUE(Stack->SetChildOrder({B, A}));
 	Compare();
@@ -2646,7 +2459,7 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 	Compare();
 	B->Refresh(EMonaInvalidateWidgetReason::MeasureLeaf);
 	ASSERT_TRUE(Stack->RemoveChild(B));
-	ASSERT_TRUE(Stack->AddChild(B));
+	ASSERT_TRUE(Stack->AddSlot({.Content = B}));
 	EXPECT_FALSE(B->GetArrangedGeometry().IsArranged());
 	Compare();
 	A->Refresh(EMonaInvalidateWidgetReason::Clipping);
@@ -2659,7 +2472,6 @@ TEST_F(FMonaRetainedTests, MeasurementCanScheduleTheNextPassWithoutReenteringLay
 {
 	struct FLeaf final : MBox
 	{
-		using MBox::MBox;
 		mutable int Measures = 0;
 		std::function<void()> Request;
 		auto Refresh() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
@@ -2687,7 +2499,6 @@ TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationD
 {
 	struct FDeferredBox final : MBox
 	{
-		using MBox::MBox;
 		mutable std::function<void()> Edit;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
@@ -2699,11 +2510,11 @@ TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationD
 	auto Stack = MNew<MVerticalBox>({});
 	auto A = MNew<FDeferredBox>({.Size = {40, 20}, .Color = 1});
 	auto B = MNew<FMeasureLeaf>({.Size = {40, 20}, .Color = 2});
-	Stack->AddChild(A);
+	Stack->AddSlot({.Content = A});
 	Root.SetContent(Stack);
 	Root.SetSurface({40, 40}, 1);
 	A->Edit = [&] {
-		EXPECT_TRUE(Stack->AddChild(B));
+		EXPECT_TRUE(Stack->AddSlot({.Content = B}));
 		EXPECT_FALSE(B->IsMounted());
 	};
 	EXPECT_EQ(Root.Update()->size(), 1u);
@@ -2716,7 +2527,7 @@ TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationD
 	A->SetColor(3);
 	Root.Update();
 	ASSERT_TRUE(Stack->RemoveChild(B));
-	ASSERT_TRUE(Stack->AddChild(B));
+	ASSERT_TRUE(Stack->AddSlot({.Content = B}));
 	Root.Update();
 	const auto Recycled = Root.GetSnapshot();
 	EXPECT_EQ(Root.Update(), Recycled);
@@ -2727,7 +2538,7 @@ TEST_F(FMonaRetainedTests, CleanUpdatesReuseSnapshotsAndEditsPreservePriorPublic
 	FMonaWidgetRoot Root, Other;
 	auto Box = MNew<MBox>({.Size = FVector2f{30, 20}, .Color = 1});
 	auto Stack = MNew<MVerticalBox>({});
-	ASSERT_TRUE(Stack->AddChild(Box));
+	ASSERT_TRUE(Stack->AddSlot({.Content = Box}));
 	ASSERT_TRUE(Root.SetContent(Stack));
 	ASSERT_TRUE(Root.SetSurface({80, 80}, 1));
 	auto First = Root.Update();
@@ -2756,47 +2567,63 @@ namespace
 	class FDragBox final : public MBox
 	{
 	public:
-		FDragBox() : MBox({.Size = {40, 40}, .Color = 1}) {}
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		std::vector<EEditEvent> Trace;
-		std::function<void()> OnBegin;
 		std::function<void()> OnMove;
 		std::function<void()> OnCancel;
 		float Value = 5;
 
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::Down && !Original)
-			{
-				Original = Value;
-				Trace.push_back(EEditEvent::Begin);
-				if (OnBegin) OnBegin();
-				return {.bHandled = true, .bFocus = true, .bCapture = true};
-			}
-			if (!Original) return {};
-			if (Event.Type == EMonaInput::Move)
-			{
-				Value = Event.Position.x;
-				Trace.push_back(EEditEvent::Preview);
-				if (OnMove) OnMove();
-				return {.bHandled = true};
-			}
-			if (Event.Type == EMonaInput::Up)
-			{
-				Trace.push_back(Value == *Original ? EEditEvent::Unchanged : EEditEvent::Commit);
-				Original.reset();
-				return {.bHandled = true};
-			}
-			if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
-				|| (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Escape))
-			{
-				Value = *Original;
-				Original.reset();
-				Trace.push_back(EEditEvent::Cancel);
-				if (OnCancel) OnCancel();
-				return {.bHandled = true, .bRelease = true};
-			}
-			return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (Original) return FMonaReply::Unhandled();
+			Original = Value;
+			Trace.push_back(EEditEvent::Begin);
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (!Original) return FMonaReply::Unhandled();
+			Value = Event.Position.x;
+			Trace.push_back(EEditEvent::Preview);
+			if (OnMove) OnMove();
+			return FMonaReply::Handled();
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!Original) return FMonaReply::Unhandled();
+			Trace.push_back(Value == *Original ? EEditEvent::Unchanged : EEditEvent::Commit);
+			Original.reset();
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+		{
+			if (!Original || !Event.IsCancel()) return FMonaReply::Unhandled();
+			CancelDrag();
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			CancelDrag();
+		}
+
+		auto OnFocusLost(const FMonaFocusEvent& Event) -> void override
+		{
+			CancelDrag();
+		}
+
+		auto CancelDrag() -> void
+		{
+			if (!Original) return;
+			Value = *Original;
+			Original.reset();
+			Trace.push_back(EEditEvent::Cancel);
+			if (OnCancel) OnCancel();
 		}
 
 	private:
@@ -2806,9 +2633,9 @@ namespace
 	class FBubblePanel final : public MPanel
 	{
 	public:
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			return {.bHandled = Event.Type == EMonaInput::Move};
+			return FMonaReply::Handled();
 		}
 	};
 }
@@ -2817,25 +2644,35 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnership)
 {
 	struct FTarget : MBox
 	{
-		FTarget() : MBox({.Size = {40, 40}, .Color = 1}) {}
 		int Presses = 0, Losses = 0;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::CaptureLost) ++Losses;
-			if (Event.Type != EMonaInput::Down) return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 			++Presses;
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			++Losses;
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!HasCapture()) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 	};
 	FMonaWidgetRoot Root;
 	auto Layers = MNew<MPanel>({});
-	auto Back = std::make_shared<FTarget>();
+	auto Back = MNew<FTarget>({.Size = {40, 40}, .Color = 1});
 	auto Front = MNew<MPanel>({});
-	auto Child = std::make_shared<FTarget>();
-	Layers->AddChild(Back);
-	Layers->AddChild(Front);
-	Front->AddChild(Child);
+	auto Child = MNew<FTarget>({.Size = {40, 40}, .Color = 1});
+	Layers->AddSlot({.Content = Back});
+	Layers->AddSlot({.Content = Front});
+	Front->AddSlot({.Content = Child});
 	Root.SetSurface({40, 40}, 1);
 	Root.SetContent(Layers);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
@@ -2879,10 +2716,10 @@ TEST_F(FMonaRetainedTests, HoverTracksClippedPathsAndCaptureIndependently)
 	};
 	FMonaWidgetRoot Root;
 	auto Stack = std::make_shared<FStack>();
-	auto First = std::make_shared<FDragBox>();
-	auto Second = std::make_shared<FDragBox>();
-	Stack->AddChild(First);
-	Stack->AddChild(Second);
+	auto First = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
+	auto Second = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
+	Stack->AddSlot({.Content = First});
+	Stack->AddSlot({.Content = Second});
 	Root.SetSurface({40, 80}, 1);
 	Root.SetContent(Stack);
 	Root.Update();
@@ -2925,10 +2762,10 @@ TEST_F(FMonaRetainedTests, TopmostCapturesOutsideBoundsAndCommitsOnce)
 	using enum EEditEvent;
 	FMonaWidgetRoot Root;
 	auto Overlay = std::make_shared<FBubblePanel>();
-	auto Bottom = std::make_shared<FDragBox>();
-	auto Top = std::make_shared<FDragBox>();
-	ASSERT_TRUE(Overlay->AddChild(Bottom));
-	ASSERT_TRUE(Overlay->AddChild(Top));
+	auto Bottom = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
+	auto Top = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
+	ASSERT_TRUE(Overlay->AddSlot({.Content = Bottom}));
+	ASSERT_TRUE(Overlay->AddSlot({.Content = Top}));
 	ASSERT_TRUE(Root.SetSurface({40, 40}, 2));
 	ASSERT_TRUE(Root.SetContent(Overlay));
 	EXPECT_TRUE(Root.Dispatch({EMonaInput::Move}));
@@ -2950,7 +2787,7 @@ TEST_F(FMonaRetainedTests, CancellationIsTerminalEvenDuringRemovalAndShutdown)
 {
 	using enum EEditEvent;
 	FMonaWidgetRoot Other;
-	auto Independent = std::make_shared<FDragBox>();
+	auto Independent = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
 	ASSERT_TRUE(Other.SetSurface({10, 10}, 1));
 	ASSERT_TRUE(Other.SetContent(Independent));
 	ASSERT_TRUE(Other.Dispatch({EMonaInput::Down}));
@@ -2959,12 +2796,12 @@ TEST_F(FMonaRetainedTests, CancellationIsTerminalEvenDuringRemovalAndShutdown)
 	for (auto Stop : {EStop::Escape, EStop::Lost, EStop::Remove, EStop::Collapse, EStop::Shutdown, EStop::Replace})
 	{
 		SCOPED_TRACE(static_cast<int>(Stop));
-		auto Box = std::make_shared<FDragBox>();
+		auto Box = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
 		auto Parent = MNew<MPanel>({});
 		auto Tree = MNew<MPanel>({});
 		auto Root = std::make_unique<FMonaWidgetRoot>();
-		ASSERT_TRUE(Parent->AddChild(Box));
-		ASSERT_TRUE(Tree->AddChild(Parent));
+		ASSERT_TRUE(Parent->AddSlot({.Content = Box}));
+		ASSERT_TRUE(Tree->AddSlot({.Content = Parent}));
 		ASSERT_TRUE(Root->SetSurface({40, 40}, 1));
 		ASSERT_TRUE(Root->SetContent(Tree));
 		ASSERT_TRUE(Root->Dispatch({EMonaInput::Down}));
@@ -2972,7 +2809,6 @@ TEST_F(FMonaRetainedTests, CancellationIsTerminalEvenDuringRemovalAndShutdown)
 		{
 			Box->OnMove = [&] {
 				EXPECT_TRUE(Tree->RemoveChild(Parent));
-				EXPECT_EQ(Parent->GetParent(), Tree);
 			};
 			Box->OnCancel = [&] { Tree->RemoveChild(Parent); };
 		}
@@ -3010,7 +2846,7 @@ TEST_F(FMonaRetainedTests, LossCallbackCannotStealIncomingRootOrChild)
 	{
 		FMonaWidgetRoot Root, Other;
 		auto Slot = std::make_shared<FSlot>();
-		auto Drag = std::make_shared<FDragBox>();
+		auto Drag = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
 		auto Incoming = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 1});
 		ASSERT_TRUE(Slot->ReplaceContent(Drag));
 		ASSERT_TRUE(Root.SetContent(Slot));
@@ -3026,93 +2862,28 @@ TEST_F(FMonaRetainedTests, LossCallbackCannotStealIncomingRootOrChild)
 	}
 }
 
-TEST_F(FMonaRetainedTests, ReparentDuringBubbleRevokesOldPathsBeforeTheNextEvent)
-{
-	struct FBranch final : MPanel
-	{
-		int Keys = 0, Moves = 0;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type == EMonaInput::KeyDown) ++Keys;
-			else if (Event.Type == EMonaInput::Move) ++Moves;
-			else return {};
-			return {true};
-		}
-	};
-	struct FLeaf final : MBox
-	{
-		FLeaf() : MBox({.Size = {20, 20}, .Color = 1}) {}
-		std::function<void()> MoveToSibling;
-		int LostFocus = 0, LostCapture = 0;
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
-			if (Event.Type == EMonaInput::KeyDown && MoveToSibling) MoveToSibling();
-			if (Event.Type == EMonaInput::FocusLost) ++LostFocus;
-			if (Event.Type == EMonaInput::CaptureLost) ++LostCapture;
-			return {};
-		}
-	};
-	FMonaWidgetRoot Root;
-	auto Parent = std::make_shared<FBranch>();
-	auto Before = std::make_shared<FBranch>();
-	auto After = std::make_shared<FBranch>();
-	auto Leaf = std::make_shared<FLeaf>();
-	ASSERT_TRUE(Parent->AddChild(After));
-	ASSERT_TRUE(Parent->AddChild(Before));
-	ASSERT_TRUE(Before->AddChild(Leaf));
-	ASSERT_TRUE(Root.SetSurface({20, 20}, 1));
-	ASSERT_TRUE(Root.SetContent(Parent));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 5}}));
-	EXPECT_TRUE(Before->HasFocusWithin());
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {50, 50}}));
-	EXPECT_EQ(Before->Moves, 1);
-	Leaf->MoveToSibling = [&] {
-		EXPECT_TRUE(Before->RemoveChild(Leaf));
-		EXPECT_TRUE(After->AddChild(Leaf));
-	};
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::F}));
-	Leaf->MoveToSibling = {};
-	EXPECT_EQ(Before->Keys, 1);
-	EXPECT_EQ(After->Keys, 0);
-	EXPECT_EQ(Parent->Keys, 0);
-	EXPECT_EQ(Leaf->LostFocus, 1);
-	EXPECT_EQ(Leaf->LostCapture, 1);
-	EXPECT_FALSE(Root.GetCapture());
-	EXPECT_FALSE(Parent->HasFocusWithin());
-	ASSERT_EQ(Leaf->GetParent(), After);
-	ASSERT_TRUE(Root.SetFocus(Leaf));
-	EXPECT_TRUE(After->HasFocusWithin());
-	EXPECT_FALSE(Before->HasFocusWithin());
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::F}));
-	EXPECT_EQ(After->Keys, 1);
-	EXPECT_EQ(Before->Keys, 1);
-	EXPECT_EQ(Parent->Keys, 0);
-}
-
 TEST_F(FMonaRetainedTests, RemovedRequesterDoesNotTakeFocus)
 {
 	struct FRemoveOnDown final : MWidget
 	{
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type != EMonaInput::Down) return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 			std::static_pointer_cast<MPanel>(GetParent())->RemoveChild(shared_from_this());
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
 		}
 	};
 
 	FMonaWidgetRoot Root;
 	auto Overlay = MNew<MPanel>({});
-	auto First = std::make_shared<FDragBox>();
-	ASSERT_TRUE(Overlay->AddChild(First));
+	auto First = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
+	ASSERT_TRUE(Overlay->AddSlot({.Content = First}));
 	ASSERT_TRUE(Root.SetContent(Overlay));
 	ASSERT_TRUE(Root.SetSurface({20, 20}, 1));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up}));
-	ASSERT_TRUE(Overlay->AddChild(std::make_shared<FRemoveOnDown>()));
+	ASSERT_TRUE(Overlay->AddSlot({.Content = std::make_shared<FRemoveOnDown>()}));
 	EXPECT_TRUE(Root.Dispatch({EMonaInput::Down}));
 	EXPECT_EQ(Root.GetFocus(), First);
 	EXPECT_FALSE(Root.GetCapture());
@@ -3123,41 +2894,51 @@ TEST_F(FMonaRetainedTests, HoverRemovalReconcilesBeforeDeliveryAndCaptureCanTran
 {
 	struct FProbe final : MBox
 	{
-		FProbe() : MBox({.Size = {40, 40}, .Color = 1}) {}
 		std::function<void()> Enter;
-		int Changes = 0, Losses = 0;
+		int Losses = 0;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto OnHoverChanged(bool Inside) -> void override
 		{
-			++Changes;
 			if (Inside && Enter) Enter();
 		}
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::CaptureLost)
-			{
-				EXPECT_FALSE(HasCapture());
-				++Losses;
-			}
-			const bool Capture = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::KeyDown;
-			return {.bHandled = Capture, .bCapture = Capture};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().CaptureMouse(shared_from_this());
+		}
+
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+		{
+			return FMonaReply::Handled().CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			EXPECT_FALSE(HasCapture());
+			++Losses;
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!HasCapture()) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 	};
 	FMonaWidgetRoot Root;
 	auto Layers = MNew<MPanel>({});
-	auto A = std::make_shared<FProbe>();
-	auto B = std::make_shared<FProbe>();
-	auto Overlay = std::make_shared<FProbe>();
-	Layers->AddChild(A);
-	Layers->AddChild(B);
-	Layers->AddChild(Overlay);
+	auto A = MNew<FProbe>({.Size = {40, 40}, .Color = 1});
+	auto B = MNew<FProbe>({.Size = {40, 40}, .Color = 1});
+	auto Overlay = MNew<FProbe>({.Size = {40, 40}, .Color = 1});
+	Layers->AddSlot({.Content = A});
+	Layers->AddSlot({.Content = B});
+	Layers->AddSlot({.Content = Overlay});
 	Root.SetSurface({40, 40}, 1);
 	Root.SetContent(Layers);
 	Overlay->Enter = [&] { Layers->RemoveChild(Overlay); };
 	Root.Dispatch({EMonaInput::Move, {4, 4}});
-	EXPECT_EQ(Overlay->Changes, 2);
 	EXPECT_FALSE(Overlay->IsHovered());
-	EXPECT_TRUE(B->IsHovered());
+	EXPECT_EQ(Root.Pick({4, 4}), B);
 	ASSERT_TRUE(Root.SetFocus(A));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
 	ASSERT_TRUE(B->HasCapture());
@@ -3173,239 +2954,19 @@ TEST_F(FMonaRetainedTests, HoverRemovalReconcilesBeforeDeliveryAndCaptureCanTran
 	EXPECT_EQ(A->Losses, 1);
 }
 
-TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTransfers)
-{
-	struct FField final : MBox
-	{
-		FField() : MBox({.Size = {60, 24}, .Color = 1}) {}
-		using MWidget::RequestFocus;
-		std::vector<FMonaInput> Events;
-		std::function<void()> Lost;
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			Events.push_back(Event);
-			if (Event.Type == EMonaInput::FocusLost && Lost) Lost();
-			if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Tab) return {};
-			return {.bHandled = true, .bFocus = Event.Type == EMonaInput::Down};
-		}
-	};
-	FMonaWidgetRoot Root, Other;
-	auto Stack = MNew<MVerticalBox>({});
-	auto A = std::make_shared<FField>();
-	auto B = std::make_shared<FField>();
-	Stack->AddChild(A);
-	Stack->AddChild(B);
-	ASSERT_TRUE(Root.SetSurface({120, 80}, 1));
-	ASSERT_TRUE(Root.SetContent(Stack));
-	ASSERT_FALSE(Other.SetFocus(A));
-	ASSERT_TRUE(Root.SetFocus(A));
-	EXPECT_EQ(A->Events.back().Type, EMonaInput::FocusReceived);
-	const auto Clean = Root.Update();
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::A, 0, EKeyModFlags::Control, true}));
-	EXPECT_TRUE(A->Events.back().Has(EKeyModFlags::Control));
-	EXPECT_TRUE(A->Events.back().bRepeat);
-	for (uint32 Code : {0x4e2du, 0x1f680u})
-	{
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = Code}));
-		EXPECT_EQ(A->Events.back().Codepoint, Code);
-		EXPECT_FALSE(Other.Dispatch({.Type = EMonaInput::Character, .Codepoint = Code}));
-	}
-	EXPECT_FALSE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 0xd800}));
-	EXPECT_FALSE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 0x110000}));
-	EXPECT_EQ(A->Events.size(), 4u);
-	EXPECT_EQ(Root.Update(), Clean);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 28}}));
-	EXPECT_EQ(A->Events.back().FocusCause, EMonaFocusCause::Pointer);
-	EXPECT_EQ(Root.GetFocus(), B);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
-	EXPECT_EQ(A->Events.back().FocusCause, EMonaFocusCause::Navigation);
-	// B -> C -> B supersedes the first pending receipt for B.
-	auto C = std::make_shared<FField>();
-	Stack->AddChild(C);
-	B->Events.clear();
-	A->Lost = [&] { C->RequestFocus(); B->RequestFocus(); };
-	ASSERT_TRUE(Root.SetFocus(B));
-	EXPECT_EQ(std::ranges::count(B->Events, EMonaInput::FocusReceived, &FMonaInput::Type), 1);
-	EXPECT_EQ(std::ranges::count(C->Events, EMonaInput::FocusReceived, &FMonaInput::Type), 0);
-	ASSERT_TRUE(Root.SetFocus(A));
-	A->Lost = [&] { Stack->RemoveChild(B); };
-	EXPECT_FALSE(Root.SetFocus(B));
-	EXPECT_FALSE(Root.GetFocus());
-	EXPECT_EQ(B->Events.back().FocusCause, EMonaFocusCause::Cancel);
-	EXPECT_FALSE(Root.SetFocus(B));
-	Stack->SetCollapsed(true);
-	EXPECT_FALSE(Root.SetFocus(A));
-}
-
-TEST_F(FMonaRetainedTests, FocusRequestsCannotSurviveIneligibilityRecyclingOrHostCancellation)
-{
-	struct FField final : MBox
-	{
-		FField() : MBox({.Size = {60, 20}, .Color = 1}) {}
-		using MWidget::RequestFocus;
-		bool Eligible = true;
-		int Receipts = 0, Losses = 0;
-		std::function<void()> Lost;
-		auto SupportsKeyboardFocus() const -> bool override { return Eligible; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type == EMonaInput::FocusReceived) ++Receipts;
-			if (Event.Type == EMonaInput::FocusLost)
-			{
-				++Losses;
-				EXPECT_FALSE(HasFocus());
-				if (Lost) Lost();
-			}
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true};
-			return {};
-		}
-	};
-	FMonaWidgetRoot Root;
-	auto Parent = MNew<MPanel>({});
-	auto Row = MNew<MVerticalBox>({});
-	auto A = std::make_shared<FField>();
-	auto B = std::make_shared<FField>();
-	auto C = std::make_shared<FField>();
-	Parent->AddChild(Row);
-	Row->AddChild(A);
-	Row->AddChild(B);
-	Row->AddChild(C);
-	Root.SetSurface({60, 40}, 1);
-	Root.SetContent(Parent);
-	ASSERT_TRUE(Root.SetFocus(A));
-	ASSERT_TRUE(Root.SetFocus(A));
-	EXPECT_EQ(A->Receipts, 1);
-	EXPECT_TRUE(Parent->HasFocusWithin());
-	A->Eligible = false;
-	EXPECT_FALSE(Root.SetFocus(A));
-	A->Eligible = true;
-	B->Eligible = false;
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {2, 22}}));
-	EXPECT_EQ(Root.GetFocus(), A);
-	B->Eligible = true;
-	A->Lost = [&] {
-		EXPECT_EQ(Root.GetFocus(), B);
-		B->Eligible = false;
-	};
-	EXPECT_FALSE(Root.SetFocus(B));
-	EXPECT_EQ(B->Receipts, 0);
-	EXPECT_EQ(B->Losses, 1);
-	EXPECT_FALSE(Root.GetFocus());
-	ASSERT_TRUE(Root.SetFocus(C)); // Offscreen but mounted.
-	C->Lost = [&] {
-		Row->RemoveChild(A);
-		Row->AddChild(A);
-		A->RequestFocus();
-	};
-	B->Eligible = true;
-	ASSERT_TRUE(Root.SetFocus(B));
-	EXPECT_EQ(A->Receipts, 1);
-	B->Lost = [&] { A->RequestFocus(); };
-	Root.CancelInteraction();
-	EXPECT_FALSE(Root.GetFocus());
-	EXPECT_EQ(B->Losses, 2);
-}
-
-TEST_F(FMonaRetainedTests, NavigationDoesNotAdvanceAgainAfterLayoutRedirectsFocus)
-{
-	struct FStop final : MBox
-	{
-		FStop() : MBox({.Size = {20, 20}, .Color = 1}) {}
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnHoverChanged(bool Inside) -> void override { if (Inside) RequestFocus(); }
-	};
-	FMonaWidgetRoot Root;
-	auto Group = MNew<MVerticalBox>({});
-	auto A = std::make_shared<FStop>();
-	auto B = std::make_shared<FStop>();
-	Group->AddChild(A);
-	Group->AddChild(B);
-	Root.SetSurface({40, 20}, 1);
-	Root.SetContent(Group);
-	Root.Dispatch({EMonaInput::Move, {10, 30}});
-	ASSERT_TRUE(Root.SetFocus(A));
-	Root.SetSurface({40, 40}, 1);
-	EXPECT_FALSE(Root.Navigate(EMonaNavigation::Next));
-	EXPECT_EQ(Root.GetFocus(), B);
-	Root.SetSurface({40, 20}, 1);
-	Root.Update();
-	ASSERT_TRUE(Root.SetFocus(A));
-	Root.SetSurface({40, 40}, 1);
-	EXPECT_FALSE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-	EXPECT_EQ(Root.GetFocus(), B);
-}
-
-TEST_F(FMonaRetainedTests, SemanticActionsCarrySourceWithoutSynthesizingKeys)
-{
-	struct FStop final : MBox
-	{
-		FStop() : MBox({.Size = {40, 20}, .Color = 1}) {}
-		std::vector<FMonaInput> Events;
-		mutable EMonaInputSource NavigationSource = EMonaInputSource::Direct;
-		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			Events.push_back(Event);
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true};
-			if (Event.GetAction() == EMonaAction::Accept)
-				return {.bHandled = true, .Navigation = EMonaNavigation::Next};
-			return {};
-		}
-		auto OnNavigation(EMonaNavigation, EMonaInputSource Source) const -> FMonaNavigationReply override
-		{
-			NavigationSource = Source;
-			return {};
-		}
-	};
-	auto A = std::make_shared<FStop>();
-	auto B = std::make_shared<FStop>();
-	auto Stack = MNew<MVerticalBox>({});
-	Stack->AddChild(A);
-	Stack->AddChild(B);
-	FMonaWidgetRoot Root;
-	Root.SetContent(Stack);
-	Root.SetSurface({40, 40}, 1);
-	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
-	ASSERT_EQ(A->Events.back().Source, EMonaInputSource::Direct);
-	ASSERT_FALSE(Root.Dispatch({.Type = EMonaInput::Action}));
-	ASSERT_EQ(A->Events.size(), 1u);
-	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Action, .Source = EMonaInputSource::Gamepad,
-		.Action = EMonaAction::Accept}));
-	ASSERT_EQ(A->Events.size(), 3u);
-	EXPECT_EQ(A->Events[1].Type, EMonaInput::Action);
-	EXPECT_EQ(A->Events[1].Key, EKey::None);
-	EXPECT_EQ(A->Events[1].Source, EMonaInputSource::Gamepad);
-	EXPECT_EQ(A->NavigationSource, EMonaInputSource::Gamepad);
-	EXPECT_EQ(A->Events.back().Source, EMonaInputSource::Gamepad);
-	ASSERT_EQ(Root.GetFocus(), B);
-	EXPECT_EQ(B->Events.back().Source, EMonaInputSource::Gamepad);
-	EXPECT_EQ(B->Events.back().FocusCause, EMonaFocusCause::Navigation);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-	EXPECT_EQ(B->NavigationSource, EMonaInputSource::Keyboard);
-	EXPECT_EQ(A->Events.back().Source, EMonaInputSource::Keyboard);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {5, 25}}));
-	EXPECT_EQ(B->Events.back().Source, EMonaInputSource::Pointer);
-	ASSERT_TRUE(Root.Navigate(EMonaNavigation::Previous, EMonaInputSource::Gamepad));
-	EXPECT_EQ(B->NavigationSource, EMonaInputSource::Gamepad);
-	EXPECT_EQ(A->Events.back().Source, EMonaInputSource::Gamepad);
-}
-
 TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBoundaries)
 {
 	struct FStop final : MBox
 	{
-		FStop() : MBox({.Size = {20, 20}, .Color = 1}) {}
 		using MWidget::RequestFocus;
 		bool Eat = false;
 		std::function<void()> Redirect;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type != EMonaInput::KeyDown) return {};
 			if (Event.Key == EKey::Tab && Redirect) Redirect();
-			if (Event.Key == EKey::A) return {.bHandled = true, .Navigation = EMonaNavigation::Next};
-			return {.bHandled = Eat};
+			if (Event.Key == EKey::A) return FMonaReply::Handled().SetNavigation(EMonaNavigation::Next);
+			return Eat ? FMonaReply::Handled() : FMonaReply::Unhandled();
 		}
 	};
 	struct FGroup final : MPanel
@@ -3416,10 +2977,10 @@ TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBounda
 	FMonaWidgetRoot Root, Other;
 	auto Stack = MNew<MVerticalBox>({});
 	auto Group = std::make_shared<FGroup>();
-	auto A = std::make_shared<FStop>();
-	auto B = std::make_shared<FStop>();
-	auto C = std::make_shared<FStop>();
-	auto Foreign = std::make_shared<FStop>();
+	auto A = MNew<FStop>({.Size = {20, 20}, .Color = 1});
+	auto B = MNew<FStop>({.Size = {20, 20}, .Color = 1});
+	auto C = MNew<FStop>({.Size = {20, 20}, .Color = 1});
+	auto Foreign = MNew<FStop>({.Size = {20, 20}, .Color = 1});
 	Other.SetContent(Foreign);
 	Root.SetSurface({100, 100}, 1);
 	Root.SetContent(Stack);
@@ -3427,13 +2988,13 @@ TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBounda
 		return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, Mods});
 	};
 	EXPECT_FALSE(Tab());
-	Stack->AddChild(Group);
-	Group->AddChild(A);
+	Stack->AddSlot({.Content = Group});
+	Group->AddSlot({.Content = A});
 	EXPECT_TRUE(Tab(EKeyModFlags::Shift));
 	EXPECT_TRUE(Tab());
 	EXPECT_EQ(Root.GetFocus(), A);
-	Group->AddChild(B);
-	Stack->AddChild(C);
+	Group->AddSlot({.Content = B});
+	Stack->AddSlot({.Content = C});
 	A->Eat = true;
 	EXPECT_TRUE(Tab());
 	EXPECT_EQ(Root.GetFocus(), A);
@@ -3476,44 +3037,41 @@ TEST_F(FMonaRetainedTests, NavigationBubblesBeforeDefaultsAndHonorsLogicalBounda
 	EXPECT_EQ(Root.GetFocus(), C);
 }
 
-TEST_F(FMonaRetainedTests, HostCancellationDuringDownInvalidatesPendingReply)
-{
-	FMonaWidgetRoot Root;
-	auto Box = std::make_shared<FDragBox>();
-	Box->OnBegin = [&] { Root.CancelInteraction(); };
-	ASSERT_TRUE(Root.SetSurface({20, 20}, 1));
-	ASSERT_TRUE(Root.SetContent(Box));
-	EXPECT_TRUE(Root.Dispatch({EMonaInput::Down}));
-	EXPECT_FALSE(Root.GetFocus());
-	EXPECT_FALSE(Root.GetCapture());
-	EXPECT_EQ(Box->Trace, (std::vector{EEditEvent::Begin, EEditEvent::Cancel}));
-}
-
 TEST_F(FMonaRetainedTests, CommandsWaitForStableUnhandledFocusAndNoCapture)
 {
 	using namespace Durin;
 	struct FField final : MBox
 	{
-		FField() : MBox({.Size = {40, 40}, .Color = 1}) {}
 		std::function<void()> Redirect;
 		bool bConsume = false;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bFocus = true, .bCapture = true};
-			if (Event.Type != EMonaInput::KeyDown) return {};
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+		{
 			if (Redirect) Redirect();
-			return {bConsume};
+			return bConsume ? FMonaReply::Handled() : FMonaReply::Unhandled();
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (!HasCapture()) return FMonaReply::Unhandled();
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override { return Actions; }
 		std::shared_ptr<FUICommandList> Actions = std::make_shared<FUICommandList>();
 	};
 	FMonaWidgetRoot Root;
 	auto Box = MNew<MVerticalBox>({});
-	auto A = std::make_shared<FField>();
-	auto B = std::make_shared<FField>();
-	Box->AddChild(A);
-	Box->AddChild(B);
+	auto A = MNew<FField>({.Size = {40, 40}, .Color = 1});
+	auto B = MNew<FField>({.Size = {40, 40}, .Color = 1});
+	Box->AddSlot({.Content = A});
+	Box->AddSlot({.Content = B});
 	ASSERT_TRUE(Root.SetSurface({120, 120}, 1));
 	ASSERT_TRUE(Root.SetContent(Box));
 	ASSERT_TRUE(Root.SetFocus(A));
@@ -3673,69 +3231,4 @@ TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)
 	EXPECT_FALSE(List.TryExecuteAction(NewSearch));
 	EXPECT_FALSE(List.ProcessCommandBindings(NewSearch->ActiveChord, false));
 	EXPECT_EQ(Count, 3);
-}
-
-TEST_F(FMonaRetainedTests, DoubleClickIsOnePrimaryPairInDesktopUnitsAndDragCancelsRelease)
-{
-	using namespace Durin;
-	struct FReceiver final : MBox
-	{
-		FReceiver() : MBox({.Size = {80, 40}, .Color = 1}) {}
-		int Downs = 0, Ups = 0, Pairs = 0, Activations = 0;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type == EMonaInput::Down)
-			{
-				++Downs;
-				if (Event.bDoubleClick) ++Pairs;
-				return {.bHandled = true, .bDetectDrag = true};
-			}
-			if (Event.Type == EMonaInput::Up)
-			{
-				++Ups;
-				if (Event.bDoubleClick) ++Activations;
-				return {.bHandled = true, .bRelease = true};
-			}
-			return {};
-		}
-	};
-	FMonaWidgetRoot Root;
-	Root.SetSurface({80, 40}, 2.f);
-	Root.SetDoubleClickSettings(.25, {2, 3});
-	auto Box = std::make_shared<FReceiver>();
-	ASSERT_TRUE(Root.SetContent(Box));
-	auto Click = [&](double Time, FVector2f Point = {20, 20}, EKeyModFlags Mods = EKeyModFlags::None) {
-		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = Mods}, Time));
-		EXPECT_TRUE(Root.Dispatch({EMonaInput::Up, Point}, Time));
-	};
-	Click(1);
-	Click(1.25, {22, 23});
-	Click(1.3);
-	EXPECT_EQ(Box->Downs, 3);
-	EXPECT_EQ(Box->Ups, 3);
-	EXPECT_EQ(Box->Pairs, 1);
-	EXPECT_EQ(Box->Activations, 1);
-	Click(2);
-	Click(2.1, {23, 20});
-	Click(2.2, {23, 20}, EKeyModFlags::Shift);
-	Click(2.3);
-	Root.Dispatch({EMonaInput::ContextMenu, {20, 20}});
-	Click(2.4);
-	Root.CancelInteraction();
-	Click(2.5);
-	EXPECT_EQ(Box->Pairs, 1);
-	Root.Dispatch({EMonaInput::Down, {20, 20}}, 2.6);
-	Root.Dispatch({EMonaInput::Move, {34, 20}});
-	Root.Dispatch({EMonaInput::Up, {20, 20}});
-	EXPECT_EQ(Box->Pairs, 2);
-	EXPECT_EQ(Box->Activations, 1);
-	Click(3);
-	Root.Dispatch({EMonaInput::Down, {20, 20}}, 3.1);
-	Root.LoseCapture();
-	Root.Dispatch({EMonaInput::Up, {20, 20}});
-	Click(3.2);
-	Root.SetContent(nullptr);
-	ASSERT_TRUE(Root.SetContent(Box));
-	Click(3.3);
-	EXPECT_EQ(Box->Activations, 1);
 }

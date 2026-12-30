@@ -17,11 +17,11 @@ namespace Durin
 		auto SetRejection(std::string Text) -> void { if (Rejection.empty()) Rejection = std::move(Text); }
 		auto GetToolTip() const -> const std::string& { return Feedback.empty() ? DefaultText : Feedback; }
 		std::function<void()> OnFinished;
-		auto OnDrop(EMonaDropResult, const FMonaInput&) -> void override
+		auto OnDrop(EMonaDropResult, const FMonaPointerEvent&) -> void override
 		{
 			if (auto Finish = std::exchange(OnFinished, {})) Finish();
 		}
-		MONA_API auto OnDragged(const FMonaInput& Pointer, bool Handled) -> void override;
+		MONA_API auto OnDragged(const FMonaGeometry& Geometry, const FMonaPointerEvent& Pointer, bool Handled) -> void override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void override;
 
 	private:

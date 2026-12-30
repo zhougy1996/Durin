@@ -77,7 +77,7 @@ namespace Durin::ContentBrowser::Private
 		auto TakeRevealIndex() -> std::optional<int32>;
 		auto NavigateToPhysical(std::string_view PhysicalPath, bool bAddHistory = true) -> bool;
 		auto NavigateHistory(int32 Delta) -> void;
-		auto SelectItem(size_t Index, bool Extend, bool Toggle) -> void;
+		auto SetSelection(FContentBrowserItemKeySet Keys) -> void;
 		auto ClearSelection() -> void;
 		auto ClearFilters() -> void;
 		auto SetSearch(std::string_view Text) -> void;

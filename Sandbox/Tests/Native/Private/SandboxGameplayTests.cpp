@@ -303,10 +303,10 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	const auto Hovered = Host.Paint(Size);
 	EXPECT_NE(Hovered, Menu);
 	EXPECT_EQ(Host.Paint(Size), Hovered);
-	Host.Pointer(EMonaInput::PointerLeave, {});
+	Host.PointerLeave();
 	EXPECT_NE(Host.Paint(Size), Hovered);
 	Host.Pointer(EMonaInput::Down, Center);
-	Host.Pointer(EMonaInput::CaptureLost, {});
+	Host.LoseCapture();
 	Host.Pointer(EMonaInput::Up, Center);
 	ASSERT_TRUE(Host.IsModal());
 	Host.Paint(Size);
@@ -339,7 +339,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 		Commits.push_back(Reason);
 		return true;
 	}});
-	ASSERT_TRUE(Layers->AddChild(Field, 3));
+	ASSERT_TRUE(Layers->AddSlot({.Content = Field, .Placement = 3}));
 	for (auto Arrow : {EKey::Right, EKey::Left, EKey::Down, EKey::Up})
 	{
 		SCOPED_TRACE(static_cast<int>(Arrow));
@@ -376,7 +376,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	int Selections = 0;
 	auto Combo = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Mode").Options({"A", "B"}).OnSelect([&](size_t) { ++Selections; }));
 	Combo->SetSelection(0);
-	ASSERT_TRUE(Layers->AddChild(Combo, 3, {.Vertical = EMonaAlign::Start}));
+	ASSERT_TRUE(Layers->AddSlot({.Content = Combo, .Placement = 3, .Layout = {.Vertical = EMonaAlign::Start}}));
 	Host.Paint(Size);
 	Host.Pointer(EMonaInput::Down, {10, 10});
 	Host.Pointer(EMonaInput::Up, {10, 10});

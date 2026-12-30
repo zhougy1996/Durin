@@ -22,25 +22,25 @@ namespace Durin::LevelEditor
 	{
 		const auto& Actors = Targets.Actors;
 		auto Box = MNew<MVerticalBox>({});
-		Box->AddChild(MNew<MLabel>({.Text = std::format("Delete {} actor(s)?", Actors.size()), .Role = &FMonaStyles::Heading}));
+		Box->AddSlot({.Content = MNew<MLabel>({.Text = std::format("Delete {} actor(s)?", Actors.size()), .Role = &FMonaStyles::Heading})});
 		auto Names = MNew<MScrollBox>({});
 		for (size_t I = 0; I < std::min<size_t>(Actors.size(), 5); ++I)
-			Names->AddChild(MNew<MLabel>({.Text = Actors[I].ResolveObjectPtr()->GetActorLabel()}));
-		if (Actors.size() > 5) Names->AddChild(MNew<MLabel>({.Text = std::format("... and {} more", Actors.size() - 5)}));
-		Box->AddChild(Names, FMonaBoxSize::Fill());
-		Box->AddChild(MNew<MLabel>({.Text = "This action can be undone."}));
+			Names->AddSlot({.Content = MNew<MLabel>({.Text = Actors[I].ResolveObjectPtr()->GetActorLabel()})});
+		if (Actors.size() > 5) Names->AddSlot({.Content = MNew<MLabel>({.Text = std::format("... and {} more", Actors.size() - 5)})});
+		Box->AddSlot({.Content = Names, .Placement = FMonaBoxSize::Fill()});
+		Box->AddSlot({.Content = MNew<MLabel>({.Text = "This action can be undone."})});
 		auto Actions = MNew<MHorizontalBox>({});
 		auto Weak = std::weak_ptr(Layer);
 		auto Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] { if (auto Host = Weak.lock()) Host->Close(); }});
-		Actions->AddChild(Cancel, FMonaBoxSize::Fill());
-		Actions->AddChild(MNew<MButton>({.Caption = "Delete", .OnClick = [Weak, Confirm = std::move(Confirm)] {
+		Actions->AddSlot({.Content = Cancel, .Placement = FMonaBoxSize::Fill()});
+		Actions->AddSlot({.Content = MNew<MButton>({.Caption = "Delete", .OnClick = [Weak, Confirm = std::move(Confirm)] {
 			if (auto Host = Weak.lock())
 			{
 				Host->Close();
 				Confirm();
 			}
-		}}), FMonaBoxSize::Fill());
-		Box->AddChild(Actions);
+		}}), .Placement = FMonaBoxSize::Fill()});
+		Box->AddSlot({.Content = Actions});
 		Layer->Open(Box, Cancel, Background, Restore);
 	}
 }

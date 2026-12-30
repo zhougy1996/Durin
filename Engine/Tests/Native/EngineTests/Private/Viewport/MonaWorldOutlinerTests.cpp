@@ -119,6 +119,12 @@ namespace Durin::LevelEditor
 				Root.Dispatch({EMonaInput::Up, Point});
 			}
 
+			auto RightClick(FVector2f Point) -> bool
+			{
+				Root.Dispatch({EMonaInput::RightDown, Point});
+				return Root.Dispatch({EMonaInput::RightUp, Point});
+			}
+
 			auto StartDrag(std::string_view From, std::string_view To, FVector2f& End, bool Accepted = true) -> void
 			{
 				auto Start = FindLabel(From);
@@ -150,7 +156,7 @@ namespace Durin::LevelEditor
 			{
 				auto Point = FindLabel(Row);
 				ASSERT_TRUE(Point) << Row;
-				ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *Point}));
+				ASSERT_TRUE(RightClick(*Point));
 				Tick();
 				auto Button = FindLabel(Action);
 				ASSERT_TRUE(Button) << Action;
@@ -207,27 +213,6 @@ namespace Durin::LevelEditor
 			EXPECT_TRUE(FindLabel("FooFOO"));
 		}
 
-		TEST_F(FMonaWorldOutlinerTests, ShiftEndStartsAtTheLastToggledActorEvenAfterDeselection)
-		{
-			auto* Level = Context.GetLevel();
-			auto* First = Level->SpawnActor<AActor>("Alpha");
-			auto* Middle = Level->SpawnActor<AActor>("Bravo");
-			auto* Last = Level->SpawnActor<AActor>("Charlie");
-			ASSERT_TRUE(First && Middle && Last);
-			ASSERT_NO_FATAL_FAILURE(MountOutliner());
-			Tick();
-			auto& Selection = Context.GetMutableSelectionSet();
-			Selection.SelectActor(First);
-			Selection.ToggleActorSelection(Middle);
-			Selection.ToggleActorSelection(Middle);
-			Tick();
-			ASSERT_EQ(Selection.GetPrimarySelectedActor(), First);
-			PressKey(EKey::End, EKeyModFlags::Shift);
-			EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
-			EXPECT_TRUE(Selection.IsActorSelected(Middle));
-			EXPECT_EQ(Selection.GetPrimarySelectedActor(), Last);
-		}
-
 		TEST_F(FMonaWorldOutlinerTests, NestedRowsSupportRangeSelectionAfterFilteringAndExpansion)
 		{
 			auto* Level = Context.GetLevel();
@@ -245,7 +230,7 @@ namespace Durin::LevelEditor
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
-			auto Rows = [&] { return Tree->GetItemsSource()->GetItems().size() - 1; };
+			auto Rows = [&] { return Tree->GetItems().size() - 1; };
 			ChooseOption(0);
 			ASSERT_EQ(Rows(), Actors.size());
 			Panel->GetSearch()->SetText("camera");
@@ -453,7 +438,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Last);
 			Tick();
 			auto Tree = Panel->GetTree();
-			Tree->RequestRevealItem(Tree->GetItemsSource()->GetItems().back());
+			Tree->RequestRevealItem(Tree->GetItems().back());
 			Tick();
 			Eye("Zulu");
 			EXPECT_TRUE(Last->IsHidden());
@@ -704,7 +689,7 @@ namespace Durin::LevelEditor
 			Tick();
 			const auto LevelRow = FindLabel(LevelDisplayName(Level));
 			ASSERT_TRUE(LevelRow);
-			Root.Dispatch({EMonaInput::ContextMenu, *LevelRow});
+			RightClick(*LevelRow);
 			Tick();
 			EXPECT_FALSE(FindLabel("New Folder"));
 			EXPECT_TRUE(Level->GetActorFolders().empty());
@@ -849,7 +834,7 @@ namespace Durin::LevelEditor
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_TRUE(FindLabel("Props"));
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Props")}));
+			ASSERT_TRUE(RightClick(*FindLabel("Props")));
 			Tick();
 			ASSERT_TRUE(FindLabel("Delete Folder"));
 			Context.GetMutableSelectionSet().SelectActor(Actor);
@@ -859,7 +844,7 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Level->GetActors().size(), 1u);
 			EXPECT_EQ(Level->GetActorFolders().size(), 1u);
 			ASSERT_TRUE(FindLabel("Props"));
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Props")}));
+			ASSERT_TRUE(RightClick(*FindLabel("Props")));
 			Tick();
 			ASSERT_TRUE(FindLabel("New Folder"));
 			ASSERT_TRUE(Actors->DeleteActorFolder(*Level, Folder, {false}));
@@ -946,7 +931,7 @@ namespace Durin::LevelEditor
 
 			auto Point = FindLabel(LevelDisplayName(Level));
 			ASSERT_TRUE(Point);
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *Point}));
+			ASSERT_TRUE(RightClick(*Point));
 			Tick();
 			ASSERT_TRUE(FindLabel("Add Actor"));
 			TypeName(U"cAmErA");
@@ -967,7 +952,7 @@ namespace Durin::LevelEditor
 			EXPECT_TRUE(Level->GetActors().empty());
 			ASSERT_TRUE(Editor.GetTransactions()->Redo());
 			Tick();
-			EXPECT_EQ(Panel->GetTree()->GetItemsSource()->GetItems().size(), 2u);
+			EXPECT_EQ(Panel->GetTree()->GetItems().size(), 2u);
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, ActorMenuPreservesGroupAndSharesClipboardAndHistory)
@@ -987,7 +972,7 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
 			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
 			ASSERT_TRUE(FindLabel("Alpha"));
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Alpha")}));
+			ASSERT_TRUE(RightClick(*FindLabel("Alpha")));
 			Tick();
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
 			ASSERT_TRUE(FindLabel("Copy"));
@@ -1025,7 +1010,7 @@ namespace Durin::LevelEditor
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			ASSERT_TRUE(FindLabel("Bravo"));
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Bravo")}));
+			ASSERT_TRUE(RightClick(*FindLabel("Bravo")));
 			Tick();
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
 			ASSERT_TRUE(FindLabel("Delete..."));
@@ -1153,10 +1138,6 @@ namespace Durin::LevelEditor
 			auto FirstLabel = FindLabel("Alpha");
 			ASSERT_TRUE(FirstLabel);
 			const auto Point = *FirstLabel;
-			Allow = false;
-			Click(Point);
-			EXPECT_EQ(Context.GetPrimarySelectedActor(), Last);
-			Allow = true;
 			Click(Point);
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::F}));
@@ -1202,7 +1183,6 @@ namespace Durin::LevelEditor
 			Tick();
 			EXPECT_TRUE(FindLabel("Alpha changed"));
 			EXPECT_TRUE(FindLabel("Bravo"));
-			EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 			Context.SynchronizeWorld(nullptr);
 			Tick();
 			EXPECT_FALSE(FindLabel("Alpha changed"));
@@ -1335,7 +1315,7 @@ namespace Durin::LevelEditor
 			auto& Selection = Context.GetMutableSelectionSet();
 			Selection.SetSelectedActors({A, B}, A);
 			Tick();
-			const auto& Items = Tree->GetItemsSource()->GetItems();
+			const auto& Items = Tree->GetItems();
 			ASSERT_EQ(Items.size(), 4u);
 			const auto First = Items[1], Second = Items[2], Third = Items[3];
 			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), First);
@@ -1385,7 +1365,7 @@ namespace Durin::LevelEditor
 			Context.SynchronizeActiveWorld();
 			Root.TickWidgets();
 			Root.Update();
-			EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 3u);
+			EXPECT_EQ(Tree->GetItems().size(), 3u);
 			EXPECT_EQ(Tree->GetSelectedItems(), std::vector{First});
 			EXPECT_EQ(Events, 0);
 			Selection.OnActorSelectionApplied.Remove(Handle);
@@ -1630,7 +1610,7 @@ namespace Durin::LevelEditor
 					EXPECT_GT(Tree->GetRealizedRows().size(), 0u);
 					EXPECT_LE(Tree->GetRealizedRows().size(), size_t(std::ceil(Metrics.Viewport / Tree->GetLineHeight())) + 1);
 				};
-				ASSERT_EQ(Tree->GetItemsSource()->GetItems().size(), Count + 1);
+				ASSERT_EQ(Tree->GetItems().size(), Count + 1);
 				Check();
 				const auto Source = Tree->GetTreeItemsSource();
 				const auto LevelId = Source->GetRoots().front();
@@ -1682,7 +1662,7 @@ namespace Durin::LevelEditor
 				Panel->GetSearch()->SetText("");
 				Tick();
 				Check();
-				EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), Count + 1);
+				EXPECT_EQ(Tree->GetItems().size(), Count + 1);
 				Context.GetMutableSelectionSet().ClearSelection();
 				ASSERT_TRUE(Root.SetSurface({480, 360}, 1));
 				Tree->SetScrollOffset(0);

@@ -221,7 +221,7 @@ namespace Durin::Mona
 		} User;
 		std::set<std::weak_ptr<FGenericWindow>, std::owner_less<>> RetiredWindows;
 		auto RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void;
-		auto RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source, FVector2d Client, FMonaPointerEvent Pointer) -> bool;
+		auto RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source, FVector2d Client, FMonaInput Event) -> bool;
 		auto NotifyFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused, uint64 Version) -> void;
 
 		// Destruction is deferred until event dispatch and drawing are complete.
@@ -239,7 +239,10 @@ namespace Durin::Mona
 		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
 		auto PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
-			const FMonaPopupLayer& Layer, FVector2f Origin, float Scale, size_t Depth = 0) -> bool;
+			FMonaPopupLayer Layer, FVector2f Origin, float Scale, size_t Depth = 0) -> bool;
+		auto CancelSurfaceInput(FNativeSurface& Surface) -> void;
+		auto PreparePopups(const std::shared_ptr<MWindow>& Window, FNativeSurface& Surface,
+			double Now, FMonaToolTipPresenter::FSnapshot& Paint) -> void;
 		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, bool bRegister) -> bool;
 
 		struct FGameWindowInput

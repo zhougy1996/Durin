@@ -19,18 +19,17 @@ namespace Durin
 
 		// Prefer committed text for keyboard layouts. Some hosts send only key
 		// events, so fall back on release if no character accompanied the press.
-		auto Read(const FMonaInput& Event) -> uint32
+		auto Read(const FMonaTextEvent& Event) -> uint32
 		{
-			if (Event.Type == EMonaInput::KeyDown)
-			{
+			Pending = EKey::None;
+			return Event.Codepoint >= 32 && Event.Codepoint != 127 ? Event.Codepoint : 0;
+		}
+
+		auto Read(const FMonaKeyEvent& Event, bool Released) -> uint32
+		{
+			if (!Released)
 				Pending = Event.Mods == EKeyModFlags::None || Event.Mods == EKeyModFlags::Shift ? Event.Key : EKey::None;
-			}
-			else if (Event.Type == EMonaInput::Character)
-			{
-				Pending = EKey::None;
-				if (Event.Codepoint >= 32 && Event.Codepoint != 127) return Event.Codepoint;
-			}
-			else if (Event.Type == EMonaInput::KeyUp && Event.Key == Pending)
+			else if (Event.Key == Pending)
 			{
 				Pending = EKey::None;
 				if (Event.Key >= EKey::A && Event.Key <= EKey::Z) return uint32(Event.Key);
@@ -39,23 +38,22 @@ namespace Durin
 			return 0;
 		}
 
-		auto Match(const MListView& List, uint32 Codepoint, auto Label) -> FMonaListItemId
+		auto Match(const MListViewBase& List, uint32 Codepoint, auto Label) -> FMonaListItemId
 		{
-			const auto Source = List.GetItemsSource();
-			if (!Source || Source->GetItems().empty()) return {};
+			const auto Items = List.GetItems();
+			if (Items.empty()) return {};
 			const auto Now = std::chrono::steady_clock::now();
 			const auto Key = StringUtils::FoldAscii(StringUtils::CodepointToUtf8(Codepoint));
 			if (Now - Last > std::chrono::milliseconds(850) || Prefix == Key) Reset();
 			Last = Now;
-			const auto& Items = Source->GetItems();
 			const auto Cursor = List.GetSelection().GetSelectorItem();
-			const auto Index = Cursor ? Source->FindIndex(*Cursor) : std::nullopt;
+			const auto Index = Cursor ? List.IndexOfItem(*Cursor) : std::nullopt;
 			auto Find = [&](std::string_view Query, bool Continue) -> FMonaListItemId {
 				const size_t Start = Index ? size_t(*Index) + (Continue ? 0 : 1) : 0;
 				for (size_t I = 0; I < Items.size(); ++I)
 				{
 					const auto Id = Items[(Start + I) % Items.size()];
-					if (Source->IsSelectable(Id) && StringUtils::FoldAscii(Label(Id)).starts_with(Query)) return Id;
+					if (List.IsItemSelectable(Id) && StringUtils::FoldAscii(Label(Id)).starts_with(Query)) return Id;
 				}
 				return {};
 			};

@@ -62,7 +62,7 @@ namespace Durin
 		FDetailNodeList RootTreeNodes;
 		std::unordered_map<uint64, std::shared_ptr<FDetailTreeNode>> Nodes;
 		std::shared_ptr<FMonaTreeItemsSource::FProvider> Provider;
-		std::optional<MListView::FScrollAnchor> Anchor;
+		std::optional<MListViewBase::FScrollAnchor> Anchor;
 		uint64 NextId = 0;
 		float PreviousWidth = 0;
 		PropertyEditor::FDetailMenuHost MenuHost;

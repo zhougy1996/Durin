@@ -65,11 +65,11 @@ namespace Durin::PropertyEditor
 		std::function<void(FVector2f)> Open;
 
 	private:
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
-			if (!Open || Event.Type != EMonaInput::ContextMenu) return {};
+			if (!Open) return FMonaReply::Unhandled();
 			Open(Event.Position);
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
 		auto OnStyleChanged() -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override

@@ -17,8 +17,10 @@ namespace Durin::PropertyEditor
 			std::string Error;
 			if (!Binding->Load(Error)) Report(std::move(Error));
 		};
-		auto Control = MObjectReference::Create("", Editor.Binding->GetLeaf()->GetReferencedClass(), Editor.Initial.Value,
-			Submit(Editor.Binding), std::move(Load), Context.ReportError, ContextActor, Context.IsCurrent, std::move(Actions));
+		auto Control = MNew<MObjectReference>({.Required = Editor.Binding->GetLeaf()->GetReferencedClass(), .Initial = Editor.Initial.Value,
+			.Assign = Submit(Editor.Binding), .Load = std::move(Load),
+			.Error = Context.ReportError, .ContextActor = ContextActor,
+			.IsCurrent = Context.IsCurrent, .Actions = std::move(Actions)});
 		Editor.Observe(Rows, [Control](const auto& State) {
 			Control->Display(State.Value);
 		});

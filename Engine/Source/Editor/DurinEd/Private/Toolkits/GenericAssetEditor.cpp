@@ -72,7 +72,7 @@ namespace Durin
 			auto Self = Weak.lock();
 			return Self && Self->CanSaveCurrent();
 		}));
-		Tools->AddChild(Save, {}, {.Padding = {8, 4, 8, 4}});
+		Tools->AddSlot({.Content = Save, .Layout = {.Padding = {8, 4, 8, 4}}});
 		auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Alert});
 		Issue->SetText(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
 			auto Self = Weak.lock();

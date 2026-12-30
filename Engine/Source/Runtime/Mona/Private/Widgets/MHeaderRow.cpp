@@ -32,8 +32,12 @@ namespace Durin
 				FName Id;
 				bool bLeading;
 			};
-			explicit MColumnGrip(FArguments Args)
-				: Header(std::move(Args.Header)), Id(Args.Id), bLeading(Args.bLeading) {}
+			auto Construct(FArguments Args) -> void
+			{
+				Header = std::move(Args.Header);
+				Id = Args.Id;
+				bLeading = Args.bLeading;
+			}
 
 		private:
 			auto ComputeDesiredSize() const -> FVector2f override { return {GripWidth, 0}; }
@@ -49,36 +53,56 @@ namespace Durin
 				Brush.Paint(Out, Bounds, Clip);
 			}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 				auto Owner = Header.lock();
-				if (!Owner) return {};
+				if (!Owner) return FMonaReply::Unhandled();
 				const auto& Columns = Owner->GetColumns();
 				const auto It = std::ranges::find(Columns, Id, &FColumn::Id);
-				if (It == Columns.end() || It->Size != EMonaColumnSize::Manual || !It->bVisible) return {};
-				if (Event.Type == EMonaInput::Down)
-				{
-					Origin = Event.Geometry.Inverse.Point(Event.Position).x;
-					Initial = Preview = It->Width;
-					return {.bHandled = true, .bCapture = true};
-				}
-				if (!HasCapture() && Event.Type != EMonaInput::CaptureLost) return {};
-				if (It->Width != Preview) return {.bHandled = true, .bRelease = true};
-				if (Event.Type == EMonaInput::CaptureLost)
-				{
-					Owner->SetColumnWidth(Id, Initial);
-					return {true};
-				}
-				if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
+				if (It == Columns.end() || It->Size != EMonaColumnSize::Manual || !It->bVisible) return FMonaReply::Unhandled();
+				Origin = Geometry.Inverse.Point(Event.Position).x;
+				Initial = Preview = It->Width;
+				return FMonaReply::Handled().CaptureMouse(shared_from_this());
+			}
+
+			auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				auto Owner = Header.lock();
+				if (!Owner) return FMonaReply::Unhandled();
+				const auto& Columns = Owner->GetColumns();
+				const auto It = std::ranges::find(Columns, Id, &FColumn::Id);
+				if (It == Columns.end() || It->Size != EMonaColumnSize::Manual || !It->bVisible) return FMonaReply::Unhandled();
+				if (It->Width != Preview) return FMonaReply::Handled().ReleaseMouseCapture();
 				float Available = Owner->GetArrangedGeometry().GetLocalSize().x;
 				for (const auto& Other : Columns)
 					if (Other.bVisible && Other.Id != Id)
 						Available -= Other.Size == EMonaColumnSize::Fill ? Other.MinWidth : Other.Width;
-				const float X = Event.Geometry.Inverse.Point(Event.Position).x;
+				const float X = Geometry.Inverse.Point(Event.Position).x;
 				const float Delta = bLeading ? Origin - X : X - Origin;
 				Preview = std::clamp(Initial + Delta, std::max(GripWidth, It->MinWidth), std::max(Initial, Available));
 				Owner->SetColumnWidth(Id, Preview);
-				return {.bHandled = true, .bRelease = Event.Type == EMonaInput::Up};
+				return FMonaReply::Handled();
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				OnMouseMove(Geometry, Event);
+				Initial = Preview;
+				return FMonaReply::Handled().ReleaseMouseCapture();
+			}
+
+			auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+			{
+				auto Owner = Header.lock();
+				if (!Owner) return;
+				const auto& Columns = Owner->GetColumns();
+				const auto It = std::ranges::find(Columns, Id, &FColumn::Id);
+				if (It == Columns.end() || It->Size != EMonaColumnSize::Manual || !It->bVisible) return;
+				if (It->Width == Preview && Initial != Preview) Owner->SetColumnWidth(Id, Initial);
 			}
 
 			std::weak_ptr<MHeaderRow> Header;
@@ -110,12 +134,12 @@ namespace Durin
 				if (Sort)
 				{
 					MAssignNew(Button, {.OnClick = std::move(Sort), .Content = Label, .Layout = Slot});
-					Overlay->AddChild(Button);
+					Overlay->AddSlot({.Content = Button});
 				}
-				else Overlay->AddChild(Label, 0, Slot);
+				else Overlay->AddSlot({.Content = Label, .Placement = 0, .Layout = Slot});
 				if (Manual)
-					Overlay->AddChild(MNew<MColumnGrip>({.Header = Header, .Id = Column.Id, .bLeading = Leading}), 1,
-						{.Horizontal = Leading ? EMonaAlign::Start : EMonaAlign::End});
+					Overlay->AddSlot({.Content = MNew<MColumnGrip>({.Header = Header, .Id = Column.Id, .bLeading = Leading}), .Placement = 1,
+						.Layout = {.Horizontal = Leading ? EMonaAlign::Start : EMonaAlign::End}});
 				ReplaceContent(Overlay);
 			}
 
@@ -154,9 +178,9 @@ namespace Durin
 				if (NewCell)
 				{
 					Cell.Box = MNew<MSizeBox>({});
-					AddChild(Cell.Box, ColumnSize(Column));
+					AddSlot({.Content = Cell.Box, .Placement = ColumnSize(Column)});
 				}
-				else SetSlot(Cell.Box, ColumnSize(Column));
+				else SetSlot({.Content = Cell.Box, .Placement = ColumnSize(Column)});
 				if (IsHeader || NewCell) Cell.Content = Generate(Column, Cell.Content);
 				if (!Cell.Box->SetContent(Cell.Content, IsHeader ? FMonaSlot{} : Column.CellSlot))
 					Cell.Content.reset();

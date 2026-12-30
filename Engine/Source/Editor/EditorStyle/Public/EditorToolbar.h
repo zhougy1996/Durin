@@ -12,7 +12,11 @@ namespace Durin
 	{
 	public:
 		struct FArguments { EEditorIcon Icon; };
-		explicit MEditorIcon(FArguments Args) : Icon(Args.Icon) { InitializeStyle({}); }
+		auto Construct(FArguments Args) -> void
+		{
+			Icon = Args.Icon;
+			InitializeStyle({});
+		}
 
 	private:
 		EEditorIcon Icon;
@@ -26,7 +30,10 @@ namespace Durin
 	{
 	public:
 		struct FArguments { TAttribute<std::string> Text; };
-		explicit MEditorFieldHint(FArguments Args) : MLabel({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption}) {}
+		auto Construct(FArguments Args) -> void
+		{
+			MLabel::Construct({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption});
+		}
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 
@@ -36,7 +43,7 @@ namespace Durin
 	{
 	public:
 		struct FArguments { std::optional<FMonaBrush> Style; };
-		explicit MEditorDivider(FArguments Args) { InitializeStyle(std::move(Args.Style)); }
+		auto Construct(FArguments Args) -> void { InitializeStyle(std::move(Args.Style)); }
 
 	private:
 		auto ApplyStyle(const FMonaBrush& Style) -> void override
@@ -55,8 +62,11 @@ namespace Durin
 			FMonaBrush FMonaStyles::* Role = &FMonaStyles::MenuBar;
 			bool SquareCorners = false;
 		};
-		explicit MEditorStrip(FArguments Args)
-			: bSquareCorners(Args.SquareCorners) { SetStyleRole(Args.Role); }
+		auto Construct(FArguments Args) -> void
+		{
+			bSquareCorners = Args.SquareCorners;
+			SetStyleRole(Args.Role);
+		}
 	private:
 		bool bSquareCorners;
 		FMonaBrush Brush;

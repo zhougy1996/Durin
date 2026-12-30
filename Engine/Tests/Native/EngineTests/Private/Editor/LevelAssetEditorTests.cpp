@@ -2058,8 +2058,8 @@ namespace
 		auto Background = MNew<MButton>({.Caption = "Workspace", .OnClick = [] {}});
 		auto Layer = MNew<MModalLayer>({});
 		auto Overlay = MNew<MOverlay>({});
-		Overlay->AddChild(Background);
-		Overlay->AddChild(Layer, 1);
+		Overlay->AddSlot({.Content = Background});
+		Overlay->AddSlot({.Content = Layer, .Placement = 1});
 		ASSERT_TRUE(Surface.SetContent(Overlay));
 		Surface.Update();
 		auto Present = [&] {

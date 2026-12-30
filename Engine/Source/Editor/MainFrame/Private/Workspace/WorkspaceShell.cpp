@@ -30,7 +30,7 @@ namespace Durin::MainFrame
 		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content, float BottomInset) -> std::shared_ptr<MWidget>
 		{
 			auto Frame = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
-			Frame->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {5, 0, 5, BottomInset}});
+			Frame->AddSlot({.Content = Content, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {5, 0, 5, BottomInset}}});
 			return Frame;
 		}
 
@@ -87,8 +87,8 @@ namespace Durin::MainFrame
 		auto Overlay = MNew<MOverlay>({});
 		auto ToolkitHost = Owner->GetToolkitHost();
 		if (!ToolkitHost) return false;
-		auto StatusBar = MStatusBar::Create(ToolkitHost->GetStatusBarSource(), Owner->GetHistoryCommands().Actions);
-		Drawers = MDrawerArea::Create(Overlay, StatusBar);
+		auto StatusBar = MNew<MStatusBar>({ToolkitHost->GetStatusBarSource(), Owner->GetHistoryCommands().Actions});
+		Drawers = MNew<MDrawerArea>({Overlay, StatusBar});
 		Browser = FBrowserDock::Create(GlobalTabs, Drawers, std::move(InBrowser));
 		if (!Browser) return false;
 		const auto Weak = weak_from_this();
@@ -138,21 +138,21 @@ namespace Durin::MainFrame
 		Args.MakeTabContent = [this](const Dock::FKey& Key) { return MakeHostTabContent(Key); };
 		Args.bDocumentTabs = true;
 		if (!Host->Mount(std::move(Args))) return false;
-		Overlay->AddChild(InsetWorkspace(Host->GetPrimaryArea(), 0));
+		Overlay->AddSlot({.Content = InsetWorkspace(Host->GetPrimaryArea(), 0)});
 		if (Toasts)
 		{
 			auto Stack = MNew<MSizeBox>({.Width = {.Override = 420}, .Content = Toasts});
-			Overlay->AddChild(Stack, 2, {.Padding = {12, 12, 12, 12}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
+			Overlay->AddSlot({.Content = Stack, .Placement = 2, .Layout = {.Padding = {12, 12, 12, 12}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End}});
 		}
 		auto Primary = Windows.Primary;
 		auto Body = MNew<MVerticalBox>({});
-		Body->AddChild(Content.MenuBar);
-		Body->AddChild(Drawers, FMonaBoxSize::Fill());
+		Body->AddSlot({.Content = Content.MenuBar});
+		Body->AddSlot({.Content = Drawers, .Placement = FMonaBoxSize::Fill()});
 		Frame = Body;
 		Modal = MNew<MModalLayer>({});
 		auto Root = MNew<MOverlay>({});
-		Root->AddChild(Frame);
-		Root->AddChild(Modal, 1);
+		Root->AddSlot({.Content = Frame});
+		Root->AddSlot({.Content = Modal, .Placement = 1});
 		if (!Primary->SetContent(Root)) return false;
 		Primary->SetActivationHandler([Weak] {
 			auto Self = Weak.lock();
@@ -184,13 +184,13 @@ namespace Durin::MainFrame
 	{
 		if (Key != LevelKey) return {};
 		auto Row = MNew<MHorizontalBox>({});
-		Row->AddChild(std::make_shared<MLevelTabIcon>(), {},
-			{.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = std::make_shared<MLevelTabIcon>(),
+			.Layout = {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center}});
 		auto Label = MNew<MEllipsisLabel>({.Text = TAttribute<std::string>::CreateLambda([Weak = Toolkit] {
 			auto Owner = Weak.lock();
 			return Owner ? Owner->GetEditorDisplayName() : std::string{};
 		})});
-		Row->AddChild(Label, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Row->AddSlot({.Content = Label, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 		auto Title = MNew<MSizeBox>({.Width = {.Limits = {.Max = 240}}, .Content = Row});
 		return Title;
 	}
@@ -198,15 +198,15 @@ namespace Durin::MainFrame
 	auto FWorkspaceShell::InitializeTools(std::shared_ptr<MConsole> InConsole, DEditorEngine& Editor) -> void
 	{
 		Console = std::move(InConsole);
-		ConsoleBody = std::make_shared<MWidgetDrawer>([Weak = weak_from_this()] {
+		ConsoleBody = MNew<MWidgetDrawer>({[Weak = weak_from_this()] {
 			auto Self = Weak.lock();
 			if (!Self) return false;
 			if (!Self->ConsoleWindow.IsOpen()) return Self->Drawers->RequestDismiss(Self->ConsoleBody);
 			Self->ConsoleWindow.RequestClose();
 			return true;
-		});
-		ConsoleBody->AddChild(Console, FMonaBoxSize::Fill());
-		Toasts = MActivityToasts::Create(Editor);
+		}});
+		ConsoleBody->AddSlot({.Content = Console, .Placement = FMonaBoxSize::Fill()});
+		Toasts = MNew<MActivityToasts>({Editor});
 	}
 
 	auto FWorkspaceShell::ToggleBrowserDrawer() -> void

@@ -295,7 +295,7 @@ namespace Durin::MainFrame
 		{
 			auto* Owner = Editor.Get();
 			if (!Owner || Owner->IsShutdownRequested()) return;
-			if (!ActivityHistory) ActivityHistory = MActivityHistory::Create(*Owner);
+			if (!ActivityHistory) ActivityHistory = MNew<MActivityHistory>({*Owner});
 			if (!HistoryWindow.Open("Durin - Activity Log", ActivityHistory))
 				Owner->GetNotificationManager().Post({.Type = ENotificationType::Warning,
 					.Message = "Could not open Activity Log.", .bRecordInHistory = false});
@@ -475,7 +475,7 @@ namespace Durin::MainFrame
 			auto Shell = std::make_shared<FWorkspaceShell>(Context.Windows);
 			auto Browser = Context.ContentBrowserTool->CreateRetainedBrowser();
 			if (!Browser) return false;
-			Shell->InitializeTools(MConsole::Create(Context.ConsoleHistory, Context.ConsoleTools), *Context.Editor.Get());
+			Shell->InitializeTools(MNew<MConsole>({Context.ConsoleHistory, Context.ConsoleTools}), *Context.Editor.Get());
 			if (!Shell->Mount(std::move(Browser), Owner)) return false;
 			Context.Shell = std::move(Shell);
 			GetDefaultThumbnailManager().GetSharedPool();
@@ -489,11 +489,11 @@ namespace Durin::MainFrame
 			const auto Name = Backend == ERHIBackend::Metal ? "Metal"
 				: Backend == ERHIBackend::Vulkan ? "Vulkan" : "Unavailable";
 			auto Body = MNew<MVerticalBox>({});
-			Body->AddChild(MNew<MLabel>({.Text = "Durin Engine", .Role = &FMonaStyles::Heading}), {}, {.Padding = {20, 16, 20, 12}});
-			Body->AddChild(MNew<MLabel>({.Text = std::format("Version  {}", GetEngineVersionString())}), {}, {.Padding = {20, 0, 20, 6}});
-			Body->AddChild(MNew<MLabel>({.Text = std::format("RHI Backend  {}", Name)}), {}, {.Padding = {20, 0, 20, 0}});
-			Body->AddChild(MNew<MButton>({.Caption = "Close", .OnClick = [&Host] { Host.RequestClose(); }}), FMonaBoxSize::Fill(),
-				{.Padding = {20, 12, 20, 16}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
+			Body->AddSlot({.Content = MNew<MLabel>({.Text = "Durin Engine", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {20, 16, 20, 12}}});
+			Body->AddSlot({.Content = MNew<MLabel>({.Text = std::format("Version  {}", GetEngineVersionString())}), .Layout = {.Padding = {20, 0, 20, 6}}});
+			Body->AddSlot({.Content = MNew<MLabel>({.Text = std::format("RHI Backend  {}", Name)}), .Layout = {.Padding = {20, 0, 20, 0}}});
+			Body->AddSlot({.Content = MNew<MButton>({.Caption = "Close", .OnClick = [&Host] { Host.RequestClose(); }}), .Placement = FMonaBoxSize::Fill(),
+				.Layout = {.Padding = {20, 12, 20, 16}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End}});
 			return Body;
 		}
 

@@ -504,7 +504,7 @@ namespace Durin::LevelEditor
 		if (Key.Panel == "Viewport") return SceneViewportPanel->Content();
 		if (Key.Panel == DiagnosticsPanel)
 		{
-			if (!RenderingDiagnosticsPanel) RenderingDiagnosticsPanel = MRenderingDiagnosticsPanel::Create(SceneViewportPanel);
+			if (!RenderingDiagnosticsPanel) RenderingDiagnosticsPanel = MNew<MRenderingDiagnosticsPanel>({SceneViewportPanel});
 			return RenderingDiagnosticsPanel;
 		}
 		if (Key.Panel == "Outliner") return EnsureOutliner().Content();

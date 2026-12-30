@@ -180,18 +180,18 @@ namespace Durin
 		class MViewportText final : public MLabel
 		{
 		public:
-			MViewportText() : MLabel({.Text = "", .Role = &FMonaStyles::OverlayText}) {}
+
 			auto IsSelfHitTestVisible() const -> bool override { return false; }
 		};
 		auto Panel = MNew<MVerticalBox>({});
 		auto Toolbar = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
-		Toolbar->AddChild(Controls, FMonaBoxSize::Fill());
-		Panel->AddChild(Toolbar);
+		Toolbar->AddSlot({.Content = Controls, .Placement = FMonaBoxSize::Fill()});
+		Panel->AddSlot({.Content = Toolbar});
 		auto Overlay = MNew<MOverlay>({});
-		Overlay->AddChild(Viewport);
-		OverlayText = std::make_shared<MViewportText>();
-		Overlay->AddChild(OverlayText, 1, {.Padding = {8, 6, 8, 6}, .Horizontal = EMonaAlign::Start, .Vertical = EMonaAlign::Start});
-		Panel->AddChild(Overlay, FMonaBoxSize::Fill());
+		Overlay->AddSlot({.Content = Viewport});
+		OverlayText = MNew<MViewportText>({.Role = &FMonaStyles::OverlayText});
+		Overlay->AddSlot({.Content = OverlayText, .Placement = 1, .Layout = {.Padding = {8, 6, 8, 6}, .Horizontal = EMonaAlign::Start, .Vertical = EMonaAlign::Start}});
+		Panel->AddSlot({.Content = Overlay, .Placement = FMonaBoxSize::Fill()});
 		return Panel;
 	}
 
@@ -206,25 +206,25 @@ namespace Durin
 			Inspector = DetailsView->AsWidget();
 		}
 		Root = MNew<MVerticalBox>({});
-		Root->AddChild(Tabs = MNew<MDocumentTabWell>({.Owner = *this}));
+		Root->AddSlot({.Content = Tabs = MNew<MDocumentTabWell>({.Owner = *this})});
 		if (Panels.Toolbar)
 		{
 			auto Toolbar = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
-			Toolbar->AddChild(Panels.Toolbar, FMonaBoxSize::Fill());
-			Root->AddChild(Toolbar);
+			Toolbar->AddSlot({.Content = Panels.Toolbar, .Placement = FMonaBoxSize::Fill()});
+			Root->AddSlot({.Content = Toolbar});
 		}
 		if (Panels.Preview)
 		{
 			Splitter = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {
 				{Panels.Preview, 0.68f, 360}, {Inspector, 0.32f, 300}}});
-			Root->AddChild(Splitter, FMonaBoxSize::Fill());
+			Root->AddSlot({.Content = Splitter, .Placement = FMonaBoxSize::Fill()});
 		}
-		else Root->AddChild(Inspector, FMonaBoxSize::Fill());
+		else Root->AddSlot({.Content = Inspector, .Placement = FMonaBoxSize::Fill()});
 		if (Panels.DocumentStatus)
 		{
 			auto Host = GetToolkitHost();
 			auto Source = Host ? Host->GetStatusBarSource() : std::weak_ptr<const FStatusBarSource>{};
-			Root->AddChild(MStatusBar::Create(Source, GetHistoryCommands().Actions, std::move(Panels.DocumentStatus)));
+			Root->AddSlot({.Content = MNew<MStatusBar>({Source, GetHistoryCommands().Actions, std::move(Panels.DocumentStatus)})});
 		}
 		return Root;
 	}

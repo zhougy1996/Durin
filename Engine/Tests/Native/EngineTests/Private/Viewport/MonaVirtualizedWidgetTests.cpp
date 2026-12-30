@@ -22,10 +22,10 @@ namespace
 		auto Build(bool Tree) -> void
 		{
 			auto Box = MNew<MHorizontalBox>({});
-			if (Tree) Box->AddChild(MNew<MTreeExpander>({}));
-			Box->AddChild(MNew<MLabel>({.Text = "+"}));
-			Box->AddChild(Name, FMonaBoxSize::Fill());
-			Box->AddChild(MNew<MLabel>({.Text = "Item"}));
+			if (Tree) Box->AddSlot({.Content = MNew<MTreeExpander>({})});
+			Box->AddSlot({.Content = MNew<MLabel>({.Text = "+"})});
+			Box->AddSlot({.Content = Name, .Placement = FMonaBoxSize::Fill()});
+			Box->AddSlot({.Content = MNew<MLabel>({.Text = "Item"})});
 			SetContent(Box);
 		}
 
@@ -37,13 +37,13 @@ namespace
 
 	TEST(MonaVirtualizedWidgetTests, TabThroughRowsSkipsDisabledControlsOnFirstLayout)
 	{
-		auto List = MNew<MListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView<int32>>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, const std::shared_ptr<MTableViewBase>&) {
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(TAttribute<bool>::CreateLambda([Index] { return Index != 1; }));
 			return Button;
 		}});
 		List->SetTabThroughRows(true);
-		List->RefreshItems(4);
+		List->SetItemsSource({4});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({120, 64}, 1));
 		ASSERT_TRUE(Root.SetContent(List));
@@ -60,18 +60,18 @@ namespace
 
 	TEST(MonaVirtualizedWidgetTests, TabCrossesNonFocusablePagesAndExitsAtTheBoundary)
 	{
-		auto List = MNew<MListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+		auto List = MNew<MListView<int32>>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 			if (Index == 2) return MNew<MLabel>({.Text = "Read only"});
 			if (Index == 3 || Index == 5) return MNew<MSizeBox>({});
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(Index != 1);
 			return Button;
 		}});
-		ASSERT_TRUE(List->RefreshItems(6));
+		ASSERT_TRUE(List->SetItemsSource({6}));
 		auto Form = MNew<MVerticalBox>({});
 		auto After = MNew<MButton>({.Caption = "After"});
-		Form->AddChild(List, {.Limits = {32, 32}});
-		Form->AddChild(After);
+		Form->AddSlot({.Content = List, .Placement = {.Limits = {32, 32}}});
+		Form->AddSlot({.Content = After});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({160, 96}, 1));
 		ASSERT_TRUE(Root.SetContent(Form));
@@ -97,18 +97,18 @@ namespace
 	{
 		FMonaWidgetRoot Root;
 		std::function<void()> Interrupt;
-		auto List = MNew<MListView>({.ItemHeight = 32, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView<int32>>({.ItemHeight = 32, .OnGenerateRow = [&](int32 Index, const std::shared_ptr<MTableViewBase>&) {
 			if (Index == 2 && Interrupt) std::exchange(Interrupt, {})();
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(Index != 1);
 			return Button;
 		}});
 		List->SetTabThroughRows(true);
-		ASSERT_TRUE(List->RefreshItems(4));
+		ASSERT_TRUE(List->SetItemsSource({4}));
 		auto Form = MNew<MVerticalBox>({});
 		auto Other = MNew<MButton>({.Caption = "Other"});
-		Form->AddChild(List, {.Limits = {32, 32}});
-		Form->AddChild(Other);
+		Form->AddSlot({.Content = List, .Placement = {.Limits = {32, 32}}});
+		Form->AddSlot({.Content = Other});
 		ASSERT_TRUE(Root.SetSurface({160, 96}, 1) && Root.SetContent(Form));
 		Root.Update();
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
@@ -123,7 +123,7 @@ namespace
 		List->SetScrollOffset(0);
 		Root.Update();
 		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
-		Interrupt = [&] { List->RefreshItems(1); };
+		Interrupt = [&] { List->SetItemsSource({1}); };
 		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
 		Root.Update();
 		EXPECT_FALSE(Root.GetFocus());
@@ -137,9 +137,9 @@ namespace
 		int Generated = 0, Released = 0;
 		auto Tiles = MNew<MTileView>({.ItemWidth = 80, .ItemHeight = 20,
 			.ListItemsSource = FMonaListItemsSource::Create(Items),
-			.OnGenerateTile = [&](FMonaListItemId, std::shared_ptr<MWidget> Recycled) {
+			.OnGenerateTile = [&](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
 				++Generated;
-				return Recycled ? Recycled : MNew<MTableRowBase>({});
+				return MNew<MTableRowBase>({});
 			},
 			.OnTileReleased = [&](const auto& Card) {
 				EXPECT_FALSE(Card->IsMounted());
@@ -262,8 +262,8 @@ namespace
 	{
 		const FMonaListItemId Items[] = {{1}, {2}};
 		const std::string Text = "A label wide enough to wrap across several lines";
-		auto List = MNew<MListView>({.ItemHeight = 12, .ListItemsSource = FMonaListItemsSource::Create(Items),
-			.OnGenerateRow = [&](FMonaListItemId Id, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 12, .ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateRow = [&](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&) {
 				auto Caption = Id.Value == 1 ? TAttribute<std::string>::CreateLambda([&] { return Text; })
 					: TAttribute<std::string>(Text);
 				return MNew<MWrappedLabel>({.Text = std::move(Caption)});
@@ -280,8 +280,8 @@ namespace
 	TEST(MonaVirtualizedWidgetTests, MeasuredRowsKeepHeightsByIdentityAndRespectExactEdges)
 	{
 		const FMonaListItemId Items[] = {{1}, {2}, {3}, {4}};
-		auto List = MNew<MListView>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
-			.OnGenerateRow = [](FMonaListItemId Id, std::shared_ptr<MWidget>) {
+		auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 20, .ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateRow = [](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&) {
 				auto Box = MNew<MSizeBox>({});
 				Box->SetContent(std::make_shared<MLeafWidget>());
 				Box->SetConstraints({}, {.Override = Id.Value == 2 ? 60.f : 10.f});
@@ -296,7 +296,7 @@ namespace
 		EXPECT_EQ(List->GetLineAtOffset(79), 1);
 		EXPECT_EQ(List->GetLineAtOffset(80), 2);
 		const FMonaListItemId Reordered[] = {{2}, {4}, {1}};
-		ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Reordered)));
+		ASSERT_TRUE(List->SetItemsSource(FMonaListItemsSource::Create(Reordered)));
 		EXPECT_FLOAT_EQ(List->GetLineOffset(1), 60.f);
 		ASSERT_TRUE(List->RequestScrollIntoView({1}));
 		Root.Update();
@@ -336,23 +336,21 @@ namespace
 		{
 			const auto* View = IsTree ? "tree" : "list";
 			SCOPED_TRACE(View);
-			auto Generate = [&](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
-				auto Row = std::static_pointer_cast<MLifecycleRow>(Recycled);
-				if (!Row)
-				{
-					Row = std::make_shared<MLifecycleRow>();
-					Row->Build(IsTree);
-				}
+			auto Generate = [&](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&) {
+				auto Row = std::make_shared<MLifecycleRow>();
+				Row->Build(IsTree);
 				Row->Bind(Id);
 				return Row;
 			};
 			auto Tree = IsTree ? MNew<MTreeView>({.ItemHeight = 28, .TreeItemsSource = Forest, .OnGenerateRow = Generate}) : nullptr;
-			std::shared_ptr<MListView> List = Tree ? Tree : MNew<MListView>({.ItemHeight = 28, .ListItemsSource = All, .OnGenerateRow = Generate});
+			auto Flat = IsTree ? nullptr : MNew<MListView<FMonaListItemId>>({.ItemHeight = 28, .ListItemsSource = All, .OnGenerateRow = Generate});
+			std::shared_ptr<MListViewBase> List = Flat;
+			if (Tree) List = Tree;
 			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Single));
 			FMonaWidgetRoot Root;
 			ASSERT_TRUE(Root.SetSurface({480, 560}, 1));
 			ASSERT_TRUE(Root.SetContent(MNew<MTableView>({.Body = List})));
-			if (Tree) ASSERT_TRUE(Tree->RequestTreeRefresh(Forest, Branches));
+			if (Tree) Tree->SetExpandedItems(Branches);
 			Root.Update();
 			ASSERT_TRUE(List->GetVisibleRow(0));
 
@@ -368,14 +366,19 @@ namespace
 				Step("paint", 20, [&] { return List->SetSelection({1}); });
 				Step("scroll", 25, [&] { return List->SetScrollOffset(5 * 28.f); });
 				Step("back", 20, [&] { return List->SetScrollOffset(0); });
-				Step("narrow", 1, [&] { return Tree ? Tree->RequestTreeRefresh(Single) : List->RefreshItems(One); });
-				Step("restore", 20, [&] { return Tree ? Tree->RequestTreeRefresh(Forest, Branches) : List->RefreshItems(All); });
+				Step("narrow", 1, [&] { return Tree ? Tree->SetTreeItemsSource(Single) : Flat->SetItemsSource(One); });
+				Step("restore", 20, [&] {
+					if (!Tree) return Flat->SetItemsSource(All);
+					if (!Tree->SetTreeItemsSource(Forest)) return false;
+					Tree->SetExpandedItems(Branches);
+					return true;
+				});
 				if (Tree)
 				{
-					Step("collapse", 1, [&] { return Tree->RequestTreeRefresh(Forest, std::vector<FMonaListItemId>{}); });
-					Step("expand", 20, [&] { return Tree->RequestTreeRefresh(Forest, Branches); });
+					Step("collapse", 1, [&] { return Tree->ClearExpandedItems(); });
+					Step("expand", 20, [&] { return Tree->SetItemExpansion({1}, true, true); });
 				}
-				EXPECT_EQ(List->GetItemsSource()->GetItems().size(), Items.size());
+				EXPECT_EQ(List->GetItems().size(), Items.size());
 				EXPECT_TRUE(List->GetSelection().IsSelected({1}));
 				List->ClearSelection();
 				Root.Update();

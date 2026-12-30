@@ -63,9 +63,11 @@ namespace Durin::MainFrame
 	class MConsole::MCommandLine final : public MEditableText
 	{
 	public:
-		explicit MCommandLine(std::weak_ptr<MConsole> View)
-			: MEditableText(FArguments{}), Owner(std::move(View))
+		struct FArguments { std::weak_ptr<MConsole> View; };
+		auto Construct(FArguments Args) -> void
 		{
+			MEditableText::Construct({});
+			Owner = std::move(Args.View);
 			SetKeepDraftOnFocusLoss(true);
 		}
 
@@ -119,36 +121,36 @@ namespace Durin::MainFrame
 			if (Prefix != Input) ReplaceDraft(std::move(Prefix));
 		}
 
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			if (Event.IsCancel() && !HasCapture()) return {};
+			if (Event.IsCancel() && !HasCapture()) return FMonaReply::Unhandled();
 			if (Event.IsSubmit())
 			{
 				if (!Event.bRepeat) Submit();
-				return {.bHandled = true, .bRelease = true};
+				return FMonaReply::Handled().ReleaseMouseCapture();
 			}
-			if (Event.Type == EMonaInput::KeyDown && Event.Mods == EKeyModFlags::None)
+			if (Event.Mods == EKeyModFlags::None)
 			{
 				switch (Event.Key)
 				{
 				case EKey::Tab:
-					if (GetCurrentText().empty()) return {};
+					if (GetCurrentText().empty()) return FMonaReply::Unhandled();
 					Complete();
-					return {.bHandled = true};
+					return FMonaReply::Handled();
 				case EKey::Up:
 					if (RecallDepth < Recall.size()) ReplaceDraft(Recall[RecallDepth++]);
-					return {.bHandled = true};
+					return FMonaReply::Handled();
 				case EKey::Down:
 					if (RecallDepth)
 					{
 						--RecallDepth;
 						ReplaceDraft(RecallDepth ? Recall[RecallDepth - 1] : std::string{});
 					}
-					return {.bHandled = true};
+					return FMonaReply::Handled();
 				default: break;
 				}
 			}
-			return MEditableText::OnInput(Event);
+			return MEditableText::OnKeyDown(Geometry, Event);
 		}
 	};
 
@@ -164,8 +166,10 @@ namespace Durin::MainFrame
 		class MConsoleLine final : public MHorizontalBox
 		{
 		public:
-			auto Initialize(const FConsoleRecord& Record, const FConsoleDisplayOptions& Display) -> void
+			struct FArguments { const FConsoleRecord& Record; const FConsoleDisplayOptions& Display; };
+			auto Construct(FArguments Args) -> void
 			{
+				const auto& [Record, Display] = Args;
 				const bool Log = Record.Type == EConsoleRecordType::Log;
 				if (Log)
 				{
@@ -174,16 +178,16 @@ namespace Durin::MainFrame
 					if (Display.bShowTime)
 					{
 						Time = MNew<MLabel>({.Text = FormatTime(Entry).data()});
-						AddChild(Time, {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Start});
+						AddSlot({.Content = Time, .Layout = {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Start}});
 					}
 					LevelLabel = MNew<MLabel>({.Text = LogLevelName(Level)});
-					AddChild(LevelLabel);
+					AddSlot({.Content = LevelLabel});
 					if (Display.bShowSource && !Entry.Module.empty())
 					{
 						auto Label = MNew<MEllipsisLabel>({.Text = std::format("[{}]", Entry.Module)});
 						Label->SetMiddleEllipsis(true);
 						Source = Label;
-						AddChild(Source, {.Limits = {.Max = 144}}, {.Padding = {2, 0, 4, 0}, .Vertical = EMonaAlign::Start});
+						AddSlot({.Content = Source, .Placement = {.Limits = {.Max = 144}}, .Layout = {.Padding = {2, 0, 4, 0}, .Vertical = EMonaAlign::Start}});
 					}
 				}
 				else if (Record.Type == EConsoleRecordType::Error) Level = ELogLevel::Error;
@@ -192,7 +196,7 @@ namespace Durin::MainFrame
 				const auto& Text = Log ? Record.Log.Message : Record.Text;
 				if (Display.bWrapLines) Message = MNew<MWrappedLabel>({.Text = Text});
 				else Message = MNew<MEllipsisLabel>({.Text = Text});
-				AddChild(Message, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Start});
+				AddSlot({.Content = Message, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Start}});
 				OnStyleChanged();
 			}
 
@@ -232,7 +236,7 @@ namespace Durin::MainFrame
 					Text.Text.Weight = Level == ELogLevel::Fatal ? 900 : 600;
 					LevelLabel->SetStyle(Text);
 					const float Width = 56.f * Text.Text.FontSize / 13.f;
-					SetSlot(LevelLabel, {.Limits = {Width, Width}}, {.Vertical = EMonaAlign::Start});
+					SetSlot({.Content = LevelLabel, .Placement = {.Limits = {Width, Width}}, .Layout = {.Vertical = EMonaAlign::Start}});
 				}
 			}
 		};
@@ -241,35 +245,16 @@ namespace Durin::MainFrame
 		{
 			auto Row = MNew<MTableRow>({});
 			if (Record.Type == EConsoleRecordType::Log) Row->SetToolTipText(FormatConsoleMetadata(Record.Log));
-			auto Line = std::make_shared<MConsoleLine>();
-			Line->Initialize(Record, Display);
+			auto Line = MNew<MConsoleLine>({Record, Display});
 			Row->SetContent(Line, {.Padding = {6, 0, 8, 0}});
 			return Row;
 		}
 	}
 
-	auto MConsole::Create(const std::shared_ptr<FConsoleHistory>& History,
-		const std::shared_ptr<FConsoleToolAdapter>& Tools) -> std::shared_ptr<MConsole>
+	auto MConsole::Construct(FArguments Args) -> void
 	{
-		auto View = std::make_shared<MConsole>();
-		View->History = History;
-		View->ToolAdapter = Tools;
-		View->Construct();
-		History->OnChanged.AddSP(View->shared_from_this(), &MConsole::RequestWidgetUpdate);
-		View->List->SetOnScrolled([Weak = std::weak_ptr(View)](FMonaTableScrollMetrics Metrics) {
-			if (auto Self = Weak.lock())
-			{
-				const bool AtEnd = Metrics.Offset >= Metrics.MaxOffset() - 2.f;
-				if (!AtEnd || Self->Away) Self->Following = AtEnd;
-				Self->Away = !AtEnd;
-				Self->UpdateFollow();
-			}
-		});
-		return View;
-	}
-
-	auto MConsole::Construct() -> void
-	{
+		History = Args.History;
+		ToolAdapter = Args.Tools;
 		const auto Weak = History;
 		const auto WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()));
 		auto Tools = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
@@ -284,7 +269,7 @@ namespace Durin::MainFrame
 		SearchInput->SetName("Search logs");
 		SearchInput->SetKeepDraftOnFocusLoss(true);
 		auto SearchSlot = MNew<MSizeBox>({.Width = {.Override = 420}, .Content = Search});
-		Tools->AddChild(SearchSlot, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {8, 4, 6, 4}});
+		Tools->AddSlot({.Content = SearchSlot, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, .Layout = {.Padding = {8, 4, 6, 4}}});
 
 		std::vector<std::string> Levels;
 		for (size_t I = 0; I <= static_cast<size_t>(ELogLevel::Fatal); ++I)
@@ -308,9 +293,9 @@ namespace Durin::MainFrame
 			}));
 		Level->SetFitOptions(true);
 		Level->SetToolTipText("Show this log level and above");
-		Tools->AddChild(Level, {.Limits = {.Min = 92}}, {.Padding = {0, 4, 6, 4}});
+		Tools->AddSlot({.Content = Level, .Placement = {.Limits = {.Min = 92}}, .Layout = {.Padding = {0, 4, 6, 4}}});
 		auto Divider = [&] {
-			Tools->AddChild(MNew<MSeparator>({}), {}, {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
+			Tools->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center}});
 		};
 		Divider();
 		auto IssueButton = [&](EConsoleIssue Issue, const char* Hint, EEditorIcon Icon, MIconButton::FTint Tint) {
@@ -321,12 +306,12 @@ namespace Durin::MainFrame
 					View->RequestWidgetUpdate();
 				}
 			}, .Tint = Tint});
-			Tools->AddChild(Button, {}, {.Padding = {2, 4, 2, 4}});
+			Tools->AddSlot({.Content = Button, .Layout = {.Padding = {2, 4, 2, 4}}});
 			return Button;
 		};
 		Warnings = IssueButton(EConsoleIssue::Warning, "Show only warnings", EEditorIcon::Warning, &FMonaStyles::WarningMark);
 		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
-		Tools->AddChild(std::make_shared<MLeafWidget>(), {.Rule = EMonaSizeRule::StretchContent});
+		Tools->AddSlot({.Content = std::make_shared<MLeafWidget>(), .Placement = {.Rule = EMonaSizeRule::StretchContent}});
 
 		Follow = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Follow), .Name = "Follow new records",
 			.OnClick = [WeakView] {
@@ -335,17 +320,17 @@ namespace Durin::MainFrame
 		Follow->SetChecked(TAttribute<bool>::CreateWeak(WeakView, [](auto& View) { return View.Following; }));
 		Follow->SetCaption("Follow");
 		Follow->SetName("Console follow");
-		Tools->AddChild(Follow, {}, {.Padding = {2, 4, 6, 4}});
+		Tools->AddSlot({.Content = Follow, .Layout = {.Padding = {2, 4, 6, 4}}});
 		Divider();
 		Clear = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Trash), .Name = "Clear console", .OnClick = [Weak] {
 			if (auto S = Weak.lock()) S->Clear();
 		}});
-		Tools->AddChild(Clear, {}, {.Padding = {2, 4, 0, 4}});
-		AddChild(Tools);
+		Tools->AddSlot({.Content = Clear, .Layout = {.Padding = {2, 4, 0, 4}}});
+		AddSlot({.Content = Tools});
 		Empty = MNew<MLabel>({.Text = "No console records.", .Role = &FMonaStyles::Caption});
-		AddChild(Empty, {}, {.Padding = {8, 6, 8, 0}});
-		List = MNew<MListView>({.ItemHeight = 24, .OnGenerateRow =
-			[Weak, WeakView](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+		AddSlot({.Content = Empty, .Layout = {.Padding = {8, 6, 8, 0}}});
+		List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 24, .OnGenerateRow =
+			[Weak, WeakView](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 				const auto S = Weak.lock();
 				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
 				auto View = WeakView.lock();
@@ -378,7 +363,7 @@ namespace Durin::MainFrame
 			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetSelectedItems().empty(); }}});
 		Entries.push_back({"Copy visible", {
 			.Execute = [WeakView] { if (auto View = WeakView.lock()) Clipboard::Copy(View->CopyText()); },
-			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetItemsSource()->GetItems().empty(); }}});
+			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetItems().empty(); }}});
 		for (auto [Label, Field] : Options)
 			Entries.push_back({Label, {
 				.Execute = [WeakView, Field] {
@@ -393,25 +378,34 @@ namespace Durin::MainFrame
 		auto Actions = MNew<SMenuAnchor>({.Caption = "⋯", .Entries = std::move(Entries)});
 		Actions->SetName("Console actions");
 		Actions->SetToolTipText("Copy and display options");
-		Tools->AddChild(Actions, {.Limits = {.Min = 28}}, {.Padding = {4, 4, 8, 4}});
-		AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill());
+		Tools->AddSlot({.Content = Actions, .Placement = {.Limits = {.Min = 28}}, .Layout = {.Padding = {4, 4, 8, 4}}});
+		AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill()});
 		auto Input = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
-		Input->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Terminal}),
-			{}, {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Command = std::make_shared<MCommandLine>(WeakView);
+		Input->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Terminal}), .Layout = {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
+		Command = MNew<MCommandLine>({WeakView});
 		Command->SetName("ConsoleInput");
 		Command->SetToolTipText("Enter to run, Tab to complete, Up and Down for history");
 		auto Prompt = MNew<MOverlay>({});
-		Prompt->AddChild(Command);
+		Prompt->AddSlot({.Content = Command});
 		auto CommandHint = MNew<MEditorFieldHint>({.Text = "Enter command…"});
 		CommandHint->SetCollapsed(TAttribute<bool>::CreateLambda([Field = Command] {
 			return !Field->GetCurrentText().empty();
 		}));
-		Prompt->AddChild(CommandHint, 1, {.Padding = {.Left = 8}, .Vertical = EMonaAlign::Center});
-		Input->AddChild(Prompt, FMonaBoxSize::Fill(), {.Padding = {0, 4, 8, 4}});
+		Prompt->AddSlot({.Content = CommandHint, .Placement = 1, .Layout = {.Padding = {.Left = 8}, .Vertical = EMonaAlign::Center}});
+		Input->AddSlot({.Content = Prompt, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 4, 8, 4}}});
 		Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		Input->AddChild(Count, {}, {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-		AddChild(Input);
+		Input->AddSlot({.Content = Count, .Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
+		AddSlot({.Content = Input});
+		Args.History->OnChanged.AddSP(shared_from_this(), &MConsole::RequestWidgetUpdate);
+		List->SetOnScrolled([WeakView](FMonaTableScrollMetrics Metrics) {
+			if (auto Self = WeakView.lock())
+			{
+				const bool AtEnd = Metrics.Offset >= Metrics.MaxOffset() - 2.f;
+				if (!AtEnd || Self->Away) Self->Following = AtEnd;
+				Self->Away = !AtEnd;
+				Self->UpdateFollow();
+			}
+		});
 	}
 
 	auto MConsole::FocusInput() -> void
@@ -460,7 +454,7 @@ namespace Durin::MainFrame
 		std::string Text;
 		if (auto Output = History.lock())
 		{
-			for (auto Item : List->GetItemsSource()->GetItems())
+			for (auto Item : List->GetItems())
 				if (const auto* Row = FindRecord(*Output, Item.Value))
 					Text += FormatConsoleRecord(*Row) + '\n';
 		}
@@ -473,7 +467,7 @@ namespace Durin::MainFrame
 		if (Following)
 		{
 			Away = false;
-			const auto& Items = List->GetItemsSource()->GetItems();
+			const auto Items = List->GetItems();
 			if (!Items.empty()) List->RequestScrollIntoView(Items.back());
 		}
 		UpdateFollow();
@@ -489,7 +483,7 @@ namespace Durin::MainFrame
 
 	auto MConsole::UpdateFollow() -> void
 	{
-		const auto& Items = List->GetItemsSource()->GetItems();
+		const auto Items = List->GetItems();
 		if (Following && !Items.empty()) LastSeen = Items.back().Value;
 		Follow->SetToolTipText(Away ? "Jump to latest and resume following" :
 			Following ? "Pause following new records" : "Follow new records");
@@ -510,7 +504,7 @@ namespace Durin::MainFrame
 		const auto& Records = S->GetRecords();
 		Clear->SetEnabled(!Records.empty());
 		const auto Items = BuildVisibleItems(Records);
-		List->RefreshItems(FMonaListItemsSource::Create(Items));
+		List->SetItemsSource(FMonaListItemsSource::Create(Items));
 		const auto Total = Records.size();
 		Count->SetText(Items.size() == Total ? std::format("{} record{}", Total, Total == 1 ? "" : "s")
 			: std::format("{} of {}", Items.size(), Total));
@@ -520,9 +514,9 @@ namespace Durin::MainFrame
 		UpdateFollow();
 		if (Items.empty()) return;
 		if (Following) List->RequestScrollIntoView(Items.back());
-		else if (static_cast<size_t>(Index) < Old->GetItems().size())
+		else if (static_cast<size_t>(Index) < Old->Num())
 		{
-			const auto Next = List->GetItemsSource()->FindIndex(Old->GetItems()[Index]);
+			const auto Next = List->IndexOfItem(Old->ItemAt(Index));
 			List->SetScrollOffset(Next ? List->GetLineOffset(*Next) + Within : 0.f);
 		}
 	}

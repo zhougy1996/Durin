@@ -13,8 +13,8 @@ namespace Durin
 
 	auto FMonaInvalidationWidgetList::BeginArrangement(bool Preserve) -> void
 	{
-		if (Preserve) Previous.swap(Proxies);
-		else Proxies.clear();
+		Previous.swap(Proxies);
+		bReusePaint = Preserve;
 	}
 
 	auto FMonaInvalidationWidgetList::Arrange(MWidget& Widget, FMonaInvalidationContext Context) -> void
@@ -47,8 +47,8 @@ namespace Durin
 		{
 			const auto Old = Widget.ArrangementIndex.Value;
 			Widget.ArrangementIndex = {Proxies.size()};
-			auto& Proxy = Proxies.emplace_back(FMonaWidgetProxy{Widget.weak_from_this(), Geometry, Parent});
-			if (!Previous.empty())
+			auto& Proxy = Proxies.emplace_back(FMonaWidgetProxy{Widget.weak_from_this(), Geometry, Parent, Widget.MountGeneration});
+			if (bReusePaint)
 			{
 				Proxy.Work = EMonaWidgetUpdateFlags::Paint;
 				if (Old < Previous.size() && Previous[Old].Widget.lock().get() == &Widget)

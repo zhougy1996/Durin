@@ -11,12 +11,13 @@ namespace Durin
 	class MWidgetDrawer final : public MVerticalBox
 	{
 	public:
-		explicit MWidgetDrawer(std::function<bool()> InDismiss) : Dismiss(std::move(InDismiss)) {}
+		struct FArguments { std::function<bool()> OnDismiss; };
+		auto Construct(FArguments Args) -> void { Dismiss = std::move(Args.OnDismiss); }
 
 	private:
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			return {.bHandled = Event.IsCancel() && !Event.bRepeat && Dismiss()};
+			return Event.IsCancel() && !Event.bRepeat && Dismiss() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 		}
 		std::function<bool()> Dismiss;
 	};
@@ -24,8 +25,8 @@ namespace Durin
 	class MDrawerArea final : public MVerticalBox
 	{
 	public:
-		DURINED_API static auto Create(const std::shared_ptr<MOverlay>& Workspace,
-			const std::shared_ptr<MWidget>& InStatusBar) -> std::shared_ptr<MDrawerArea>;
+		struct FArguments { std::shared_ptr<MOverlay> Workspace; std::shared_ptr<MWidget> StatusBar; };
+		DURINED_API auto Construct(FArguments Args) -> void;
 		DURINED_API auto OpenDrawer(const std::shared_ptr<MWidgetDrawer>& Content,
 			std::function<bool()> CanYield = {}) -> bool;
 		DURINED_API auto DismissDrawer(bool RestoreFocus = true) -> bool;
@@ -33,7 +34,7 @@ namespace Durin
 		auto IsOpen(const std::shared_ptr<MWidgetDrawer>& Content) const -> bool { return Active && Active == Content; }
 
 	private:
-		auto OnFocusChanging(const std::shared_ptr<MWidget>& Previous, const std::shared_ptr<MWidget>& Next) -> void override;
+		DURINED_API auto OnFocusChanging(const std::shared_ptr<MWidget>& Previous, const std::shared_ptr<MWidget>& Next) -> void override;
 		std::shared_ptr<MWidget> StatusBar, Layer;
 		std::shared_ptr<MSizeBox> Slot;
 		std::shared_ptr<MWidgetDrawer> Active;

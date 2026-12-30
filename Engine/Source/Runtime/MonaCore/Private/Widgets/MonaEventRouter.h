@@ -4,18 +4,33 @@
 
 namespace Durin
 {
-	// Paths are leaf first. The root defers edits until routing has finished.
+	// Paths pin recipients leaf first. A handler can retire the path during routing.
 	struct FMonaEventRouter
 	{
 		static auto Route(FMonaWidgetRoot& Root, FMonaInput Event, std::optional<double> TimeSeconds) -> bool;
-		static auto ProcessReply(FMonaWidgetRoot& Root, const FMonaInput& Event, const std::shared_ptr<MWidget>& Handler,
-			const FMonaReply& Reply, uint64 FocusVersion, uint64 CaptureVersion, uint64 Host) -> void;
+		static auto SynthesizeMove(FMonaWidgetRoot& Root) -> void;
+		enum class EDelivery { Input, ButtonPress, FocusReceived };
+		struct FReplyContext
+		{
+			FReplyContext(FMonaWidgetRoot& Root, EMonaInputSource Source, EDelivery Delivery = EDelivery::Input)
+				: Root(Root), Source(Source), Delivery(Delivery), Host(Root.HostVersion), Focus(Root.User().FocusVersion),
+				  Capture(Root.User().CaptureVersion(Root.ActiveId)) {}
+			auto CanFocus() const -> bool { return Host == Root.HostVersion && Focus == Root.User().FocusVersion; }
+			auto CanCapture() const -> bool { return Host == Root.HostVersion && Capture == Root.User().CaptureVersion(Root.ActiveId); }
+			FMonaWidgetRoot& Root;
+			EMonaInputSource Source;
+			EDelivery Delivery;
+			uint64 Host, Focus, Capture;
+			EMonaNavigation Fallback = EMonaNavigation::None;
+		};
+		static auto ProcessReply(const FReplyContext& Context, const std::shared_ptr<MWidget>& Handler,
+			const FMonaReply& Reply, const FMonaPointerEvent* Pointer = nullptr) -> bool;
 		using FPath = std::span<const FMonaArrangedWidget>;
 
-		static auto Tunnel(FPath Path, const FMonaInput& Event, auto&& Handle) -> std::shared_ptr<MWidget>
+		static auto Tunnel(FPath Path, auto&& Handle) -> std::shared_ptr<MWidget>
 		{
 			for (auto It = Path.rbegin(); It != Path.rend(); ++It)
-				if (Handle(*It->Widget, Event.ForWidget(It->Geometry))) return It->Widget;
+				if (Handle(*It)) return It->Widget;
 			return {};
 		}
 
@@ -26,14 +41,7 @@ namespace Durin
 			return {};
 		}
 
-		// Bind the original surface event independently for each recipient.
-		// A child cannot change the coordinates that its ancestors will see.
-		static auto Bubble(FPath Path, const auto& Event, auto&& Handle) -> std::shared_ptr<MWidget>
-		{
-			return Bubble(Path, [&](const FMonaArrangedWidget& Node) {
-				return Handle(*Node.Widget, Event.ForWidget(Node.Geometry));
-			});
-		}
+		static auto RouteDrag(FMonaWidgetRoot& Root, FPath Path, const FMonaDragDropEvent& Event) -> std::shared_ptr<MWidget>;
 
 		static auto CommonLength(FPath A, FPath B) -> size_t
 		{

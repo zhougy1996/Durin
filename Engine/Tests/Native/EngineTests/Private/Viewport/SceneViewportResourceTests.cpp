@@ -506,7 +506,7 @@ namespace Durin
 		Canvas->Fit();
 		const float Y = Hover(465, "Lighting");
 		ASSERT_GT(Y, 0);
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {465, Y}, .bDoubleClick = true}));
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = {465, Y}}));
 		Root.Dispatch({EMonaInput::Up, {465, Y}});
 		EXPECT_EQ(Canvas->Selection(), 1u);
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {465, Y}, .WheelDelta = 2}));
@@ -985,8 +985,8 @@ namespace Durin
 		FViewportContextMenu Menu;
 		auto View = std::make_shared<MLevelViewport>();
 		auto Stack = MNew<MOverlay>({});
-		Stack->AddChild(View);
-		Stack->AddChild(Menu.Layer, 2);
+		Stack->AddSlot({.Content = View});
+		Stack->AddSlot({.Content = Menu.Layer, .Placement = 2});
 		FEditorStyle Publisher;
 		FEditorTheme Theme;
 		ASSERT_TRUE(Publisher.Publish(Theme));

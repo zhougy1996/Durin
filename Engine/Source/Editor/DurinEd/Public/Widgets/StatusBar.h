@@ -23,8 +23,13 @@ namespace Durin
 	class MStatusBar final : public MVerticalBox
 	{
 	public:
-		DURINED_API static auto Create(std::weak_ptr<const FStatusBarSource> Source, std::weak_ptr<FUICommandList> Actions,
-			std::shared_ptr<MWidget> Document = {}) -> std::shared_ptr<MStatusBar>;
+		struct FArguments
+		{
+			std::weak_ptr<const FStatusBarSource> Source;
+			std::weak_ptr<FUICommandList> Actions;
+			std::shared_ptr<MWidget> Document;
+		};
+		DURINED_API auto Construct(FArguments Args) -> void;
 
 	private:
 		struct FCounts
@@ -33,7 +38,6 @@ namespace Durin
 			size_t Active = 0;
 			auto operator==(const FCounts&) const -> bool = default;
 		};
-		auto Initialize(std::shared_ptr<MWidget> Document) -> void;
 		auto IsBound() const -> bool { return !Source.expired() && !Actions.expired(); }
 		auto IsCompact() const -> bool { return GetSurfaceSize().x < 560; }
 		std::weak_ptr<const FStatusBarSource> Source;

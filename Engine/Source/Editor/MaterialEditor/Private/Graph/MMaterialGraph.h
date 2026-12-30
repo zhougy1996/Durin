@@ -24,9 +24,18 @@ namespace Durin::MaterialEditor
 		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override { return Actions; }
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
-		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
-		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override;
+		auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override;
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		auto OnFocusLost(const FMonaFocusEvent& Event) -> void override;
+		auto CancelGesture() -> void;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:

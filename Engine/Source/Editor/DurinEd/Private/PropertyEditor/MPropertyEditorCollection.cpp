@@ -9,11 +9,11 @@ namespace Durin::PropertyEditor
 		TAttribute<std::string> Label, const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>
 	{
 		auto Line = MNew<MHorizontalBox>({});
-		Line->AddChild(MNew<MEllipsisLabel>({.Text = Label, .Role = &FMonaStyles::SecondaryText}),
-			{.Limits = {32, 72}}, {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Label, .Role = &FMonaStyles::SecondaryText}),
+			.Placement = {.Limits = {32, 72}}, .Layout = {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 		const bool ShowActions = Binding && !Context.bReadOnly && Binding->IsEditable();
-		Line->AddChild(Value ? Value : MNew<MSizeBox>({}), FMonaBoxSize::Fill(),
-			{.Padding = {0, 1, ShowActions ? 0.f : DetailContentInset, 1}});
+		Line->AddSlot({.Content = Value ? Value : MNew<MSizeBox>({}), .Placement = FMonaBoxSize::Fill(),
+			.Layout = {.Padding = {0, 1, ShowActions ? 0.f : DetailContentInset, 1}}});
 		if (!ShowActions) return Line;
 
 		const auto Index = *Binding->GetIndex();
@@ -28,7 +28,7 @@ namespace Durin::PropertyEditor
 		auto Actions = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 		Actions->SetName("ArrayElementActions");
 		Actions->SetToolTipText("Element actions " + Label.Get());
-		Line->AddChild(Actions, {}, {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center});
+		Line->AddSlot({.Content = Actions, .Layout = {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center}});
 		return Line;
 	}
 
@@ -57,7 +57,7 @@ namespace Durin::PropertyEditor
 		Add->SetName(Binding->IsMap() ? "MapAdd" : "ArrayAdd");
 		Add->SetStyleRole(&FMonaStyles::Tool);
 		Add->SetToolTipText(Binding->IsMap() ? "Add entry" : "Add element");
-		Actions->AddChild(Add);
+		Actions->AddSlot({.Content = Add});
 		if (Binding->IsMap()) return Actions;
 
 		FMenuEntries Items;
@@ -67,7 +67,7 @@ namespace Durin::PropertyEditor
 		More->SetToolTipText("Array actions");
 		// Keep Add under the pointer when the first element appears.
 		if (!Value->Maximum) More->SetVisibility(EMonaVisibility::Hidden);
-		Actions->AddChild(More);
+		Actions->AddSlot({.Content = More});
 		return Actions;
 	}
 }

@@ -50,7 +50,7 @@ namespace Durin
 				if (!Grid->GetParent())
 				{
 					Grid->SetColumnFill(0, 1);
-					AddChild(Grid);
+					AddSlot({.Content = Grid});
 				}
 				int32 Index = 0;
 				for (const auto& [Name, Value] : Source.Fields)
@@ -65,11 +65,11 @@ namespace Durin
 						if (!ColumnSize) ColumnSize = std::make_shared<PropertyEditor::FDetailColumnSizeData>();
 						auto Columns = std::make_shared<PropertyEditor::MDetailColumns>(ColumnSize);
 						auto Line = MNew<MHorizontalBox>({});
-						Line->AddChild(Row.Value, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+						Line->AddSlot({.Content = Row.Value, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 						auto Copy = MNew<MButton>({.Caption = "Copy", .OnClick = [Text = Row.Value] { Clipboard::Copy(Text->GetText()); }});
 						Copy->SetName("CopyDetailValue");
 						Copy->SetStyleRole(&FMonaStyles::Tool);
-						Line->AddChild(Copy);
+						Line->AddSlot({.Content = Copy});
 						Columns->SetCells(MNew<MEllipsisLabel>({.Text = Name}), Line, GroupDepth);
 						Row.Surface->ReplaceContent(Columns);
 						Row.Surface->Open = [Host = Menu, Copy, Text = Row.Value, Name](FVector2f Point) {
@@ -78,9 +78,9 @@ namespace Durin
 								{"Copy Display Name", [Name] { Clipboard::Copy(Name); }}
 							});
 						};
-						Grid->AddChild(Row.Surface, {0, Index});
+						Grid->AddSlot({.Content = Row.Surface, .Placement = {0, Index}});
 					}
-					else if (Row.Index != Index) Grid->SetSlot(Row.Surface, {0, Index});
+					else if (Row.Index != Index) Grid->SetSlot({.Content = Row.Surface, .Placement = {0, Index}});
 					Row.Index = Index++;
 					Row.Value->SetText(Value);
 				}

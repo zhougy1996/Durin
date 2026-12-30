@@ -78,7 +78,7 @@ namespace Durin
 		std::vector<FNode> Nodes;
 	};
 
-	class MTreeView final : public MListView
+	class MTreeView final : public MListViewBase
 	{
 	public:
 		using FTreeSource = std::shared_ptr<const FMonaTreeItemsSource>;
@@ -105,10 +105,15 @@ namespace Durin
 		MONACORE_API MTreeView();
 		MONACORE_API auto Construct(FArguments Args) -> void;
 		auto GetTreeItemsSource() const -> FTreeSource { return Tree; }
-		MONACORE_API auto RefreshTree(FTreeSource Items) -> bool;
-		// Defer publication until the table update. The latest request wins, including its expansion policy.
-		using FExpansion = std::optional<std::vector<FMonaListItemId>>;
-		MONACORE_API auto RequestTreeRefresh(FTreeSource Items, FExpansion Restore = {}) -> bool;
+		auto GetRootItems() const -> std::span<const FMonaListItemId> { return Tree->GetRoots(); }
+		auto GetChildrenForItem(FMonaListItemId Id, std::vector<FMonaTreeItemsSource::FChild>& Out) const -> void
+		{
+			Tree->GetChildren(Id, Out);
+		}
+		MONACORE_API auto SetTreeItemsSource(FTreeSource Items) -> bool;
+		MONACORE_API auto SetExpandedItems(std::vector<FMonaListItemId> Items) -> void;
+		MONACORE_API auto RequestListRefresh() -> void override;
+		auto RequestTreeRefresh() -> void { RequestListRefresh(); }
 		auto IsTreeRefreshPending() const -> bool { return PendingTree != nullptr; }
 		struct FRowInfo { int32 Depth; bool bHasChildren; };
 		MONACORE_API auto GetRowInfo(FMonaListItemId Id) const -> std::optional<FRowInfo>;
@@ -131,17 +136,20 @@ namespace Durin
 		MONACORE_API auto CanDropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) const -> bool override;
 		MONACORE_API auto DropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId) -> bool override;
 		MONACORE_API auto UpdateRowHover(const FMonaDragDropEvent&, EMonaItemDropZone, FMonaListItemId, float) -> void override;
-		auto ReplaceTree(FTreeSource Items, FMonaListItemId Expand) -> bool;
+		auto PruneExpansion() -> void;
 		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
 		FTreeSource PendingTree;
-		FExpansion PendingExpansion;
+		std::optional<std::vector<FMonaListItemId>> PendingExpansion;
 		FOnBeginDrag OnBeginDrag;
 		FDropHandler ReceiveDrop;
 		uint64 DragPolicyRevision = 0;
 		float HoverDelay = 0.5f;
-		// Only the tree projection can publish the inherited list's display order.
-		auto RefreshItems(FSource) -> bool override { return false; }
-		MONACORE_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		FGenerateItem Generate;
+		auto GenerateRow(int32 Index, const std::shared_ptr<MTableViewBase>& Owner) -> std::shared_ptr<MWidget> final
+		{
+			return Generate(GetItemOrder()->ItemAt(Index), Owner);
+		}
+		MONACORE_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 		auto PublishVisibleItems() -> void;
 		auto NotifyExpansion(std::span<const FMonaListItemId> Changed, bool Expand) -> void;
 		auto ChangeExpansion(std::span<const FMonaListItemId> Items, bool Expand) -> bool;

@@ -19,11 +19,11 @@ namespace Durin
 		struct FDecision : FWorkspaceDialog { std::optional<EEditorDecision> Choice; };
 		auto Prompt = std::make_shared<FDecision>();
 		Prompt->Title = std::move(Title);
-		auto Form = MWorkspaceDialogForm::Create(Prompt, 540, 260, Secondary.empty()
-			? MWorkspaceDialogForm::EKind::Info : MWorkspaceDialogForm::EKind::Warning);
+		auto Form = MNew<MWorkspaceDialogForm>({Prompt, 540, 260, Secondary.empty()
+			? MWorkspaceDialogForm::EKind::Info : MWorkspaceDialogForm::EKind::Warning});
 		auto Scroll = MNew<MScrollBox>({});
-		Scroll->AddChild(MNew<MWrappedLabel>({.Text = std::move(Message)}));
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 10}});
+		Scroll->AddSlot({.Content = MNew<MWrappedLabel>({.Text = std::move(Message)})});
+		Form->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 0, 16, 10}}});
 		auto Action = [Weak = std::weak_ptr(Prompt)](std::string Label, EEditorDecision Choice) -> std::shared_ptr<MButton> {
 			if (Label.empty()) return {};
 			return MNew<MButton>({.Caption = std::move(Label), .OnClick = [Weak, Choice] {

@@ -25,6 +25,13 @@ namespace Durin
 		return true;
 	}
 
+	auto FMonaListItemsSource::CreateIndices(int32 Count) -> std::shared_ptr<const FMonaListItemsSource>
+	{
+		auto Result = std::shared_ptr<FMonaListItemsSource>(new FMonaListItemsSource);
+		Result->IndexCount = std::max(0, Count);
+		return Result;
+	}
+
 	auto FMonaListItemsSource::Create(std::span<const FMonaListItemId> Items,
 		std::span<const FMonaListItemId> NonSelectable) -> std::shared_ptr<const FMonaListItemsSource>
 	{
@@ -38,6 +45,11 @@ namespace Durin
 
 	auto FMonaListItemsSource::FindIndex(FMonaListItemId Item) const -> std::optional<int32>
 	{
+		if (IndexCount)
+		{
+			if (!Item.Value || Item.Value > IndexCount) return {};
+			return static_cast<int32>(Item.Value - 1);
+		}
 		const int32 Index = Indices.Find(Item);
 		if (Index < 0) return {};
 		return Index;
@@ -66,18 +78,23 @@ namespace Durin
 		return std::erase_if(Selected, [&](uint64 Value) { return !Source.IsSelectable({Value}); }) != 0;
 	}
 
-	auto FMonaListSelectionModel::ApplyBatch(const FMonaListItemsSource& Source, std::span<const FMonaListItemId> Items, bool Select) -> bool
+	auto FMonaListSelectionModel::Replace(const FMonaListItemsSource& Source, std::span<const FMonaListItemId> Items) -> bool
 	{
-		if (Mode != EMonaSelectionMode::Multi) return false;
-		for (auto Id : Items)
-			if (!Source.IsSelectable(Id)) return false;
-		const auto Before = Selected.size();
+		std::unordered_set<uint64> Next;
+		std::optional<FMonaListItemId> Primary;
 		for (auto Id : Items)
 		{
-			if (Select) Selected.insert(Id.Value);
-			else Selected.erase(Id.Value);
+			if (!Source.IsSelectable(Id)) continue;
+			if (!Primary) Primary = Id;
+			Next.insert(Id.Value);
+			if (Mode != EMonaSelectionMode::Multi) break;
 		}
-		return Selected.size() != Before;
+		// A Ctrl toggle leaves the cursor on a valid deselected row. A removed row has no cursor.
+		const bool Changed = Selected != Next;
+		if (Selector != Primary && (Changed || !Selector || IsSelected(*Selector))) Selector = Anchor = Primary;
+		if (!Changed) return false;
+		Selected = std::move(Next);
+		return true;
 	}
 
 	auto FMonaListSelectionModel::Apply(const FMonaListItemsSource& Source, EOperation Operation, FMonaListItemId Item, EMonaSelectInfo Info) -> bool
@@ -107,7 +124,7 @@ namespace Durin
 			if (!Anchor) Anchor = *std::ranges::find_if(Items, [&](auto Id) { return Source.IsSelectable(Id); });
 			Selector = Item;
 			const int32 Start = *Source.FindIndex(*Anchor);
-			const auto Range = std::span(Items).subspan(std::min(Start, *Index), std::abs(Start - *Index) + 1);
+			const auto Range = Source.GetItems(std::min(Start, *Index), std::abs(Start - *Index) + 1);
 			const auto Before = Selected.size();
 			if (Operation == EOperation::Range)
 				std::erase_if(Selected, [&](uint64 Value) {

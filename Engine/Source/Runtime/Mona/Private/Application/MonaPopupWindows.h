@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Rendering/MonaElementBatcher.h"
-#include "Widgets/MonaWidgetRoot.h"
+#include "Framework/Application/MenuStack.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::Mona
@@ -36,26 +36,6 @@ namespace Durin::Mona
 		std::shared_ptr<FPopupWindow> ToolTip;
 		std::vector<std::shared_ptr<FPopupWindow>> Menus;
 
-		template<class FCreate>
-		auto Acquire(const std::shared_ptr<MWindow>& Owner, uint64 MenuId, size_t Depth, FCreate&& Create)
-			-> std::shared_ptr<FPopupWindow>
-		{
-			if (!MenuId)
-			{
-				if (!ToolTip) ToolTip = Create(Owner);
-				return ToolTip;
-			}
-			if (Depth < Menus.size()) return Menus[Depth]->MenuId == MenuId ? Menus[Depth] : nullptr;
-			if (Depth != Menus.size()) return {};
-			auto Child = Create(Depth ? Menus.back()->Window : Owner);
-			if (Child)
-			{
-				Child->MenuId = MenuId;
-				Menus.push_back(Child);
-			}
-			return Child;
-		}
-
 		// Remove the branch before requesting destruction. Its native children
 		// follow the first removed window through the normal hierarchy queue.
 		auto DetachFrom(size_t Depth) -> std::shared_ptr<MWindow>
@@ -69,13 +49,6 @@ namespace Durin::Mona
 				Old->Hide();
 			}
 			return First;
-		}
-
-		auto DetachObsolete(const FMonaWidgetRoot& Root) -> std::shared_ptr<MWindow>
-		{
-			size_t Keep = 0;
-			while (Keep < Menus.size() && Menus[Keep]->MenuId == Root.GetPopupLayer(Keep).MenuId) ++Keep;
-			return DetachFrom(Keep);
 		}
 
 		auto DetachMenu(const std::shared_ptr<MWindow>& Window) -> uint64

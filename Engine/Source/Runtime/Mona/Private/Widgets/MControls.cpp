@@ -66,15 +66,24 @@ namespace Durin
 		}
 	}
 
-	auto MModalLayer::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MModalLayer::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		const bool Press = Event.Type == EMonaInput::Down || Event.Type == EMonaInput::ContextMenu;
-		if (Event.IsCancel() || (Press && !GetChildren().front()->GetArrangedGeometry().Contains(Event.Position)))
-		{
-			Close();
-			return {true};
-		}
-		return {Press};
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (!GetChildren().front()->GetArrangedGeometry().Contains(Event.Position)) Close();
+		return FMonaReply::Handled();
+	}
+
+	auto MModalLayer::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (!Event.IsCancel()) return FMonaReply::Unhandled();
+		Close();
+		return FMonaReply::Handled();
+	}
+
+	auto MModalLayer::OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!GetChildren().front()->GetArrangedGeometry().Contains(Event.Position)) Close();
+		return FMonaReply::Handled();
 	}
 
 	auto MTableRow::ApplyStyle(const FMonaTableRowStyle& Value) -> void
@@ -167,35 +176,51 @@ namespace Durin
 		if (auto Label = CaptionLabel.lock()) Label->SetText(std::move(Caption));
 	}
 
-	static auto HandlePress(const FMonaInput& Event, bool& bPressed, bool Inside, auto Activate) -> FMonaReply
+	auto MPressable::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::Down)
-		{
-			bPressed = true;
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
-		}
-		if (bPressed && (Event.Type == EMonaInput::Up || Event.Type == EMonaInput::CaptureLost
-			|| Event.Type == EMonaInput::FocusLost || Event.IsCancel()))
-		{
-			bPressed = false;
-			if (Event.Type == EMonaInput::Up && Inside) Activate();
-			return {.bHandled = true, .bRelease = true};
-		}
-		if (Event.GetAction() == EMonaAction::Accept)
-		{
-			if (!Event.bRepeat && !bPressed) Activate();
-			return {.bHandled = true};
-		}
-		return {};
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		bPressed = true;
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
 	}
 
-	auto MPressable::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MPressable::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		auto Reply = HandlePress(Event, bPressed, Event.Geometry.Contains(Event.Position), [&] {
-			Activate(Event.Source);
-		});
-		if (Reply.bHandled) Invalidate(EMonaInvalidateWidgetReason::Paint);
-		return Reply;
+		if (Event.Button != EMouseButton::Left || !HasCapture()) return FMonaReply::Unhandled();
+		if (!bPressed) return FMonaReply::Handled().ReleaseMouseCapture();
+		bPressed = false;
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		if (Geometry.Contains(Event.Position)) Activate(Event.Source);
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MPressable::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (bPressed && Event.IsCancel())
+		{
+			CancelPress();
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+		if (Event.GetAction() != EMonaAction::Accept) return FMonaReply::Unhandled();
+		if (!Event.bRepeat && !bPressed) Activate(Event.Source);
+		return FMonaReply::Handled();
+	}
+
+	auto MPressable::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		CancelPress();
+	}
+
+	auto MPressable::OnFocusLost(const FMonaFocusEvent& Event) -> void
+	{
+		CancelPress();
+	}
+
+	auto MPressable::CancelPress() -> void
+	{
+		if (!bPressed) return;
+		bPressed = false;
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	// Reserve the largest state so even an undetermined mark only repaints.
@@ -205,7 +230,10 @@ namespace Durin
 
 	public:
 		struct FArguments { std::optional<bool> Alternate = false; };
-		explicit MStateImage(FArguments Args) : Alternate(Args.Alternate) {}
+		auto Construct(FArguments Args) -> void
+		{
+			Alternate = Args.Alternate;
+		}
 
 		auto SetStyle(const FMonaIconStyle& Value, const FMonaBrush& Mixed = {}) -> void
 		{
@@ -266,7 +294,7 @@ namespace Durin
 		auto Text = Style.Button.Label;
 		const auto Pad = Text.TakePadding();
 		if (CaptionLabel) CaptionLabel->SetStyle(std::move(Text));
-		Row->SetSlot(Indicator, {}, {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center});
+		Row->SetSlot({.Content = Indicator, .Layout = {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center}});
 		SetContent(Row, {.Padding = Pad});
 	}
 
@@ -292,9 +320,9 @@ namespace Durin
 		Image = MNew<MImage>({});
 		ValueLabel = MNew<MEllipsisLabel>({.Text = ""});
 		Arrow = MNew<MStateImage>({});
-		Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
-		Row->AddChild(ValueLabel, FMonaBoxSize::Fill(), {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
-		Row->AddChild(Arrow);
+		Row->AddSlot({.Content = Image, .Layout = {.Vertical = EMonaAlign::Center}});
+		Row->AddSlot({.Content = ValueLabel, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center}});
+		Row->AddSlot({.Content = Arrow});
 		auto UpdateLabel = [this] {
 			ValueLabel->SetCollapsed(Compact.Get() || !Selected.Get().value_or(0));
 		};
@@ -331,9 +359,9 @@ namespace Durin
 		ValueLabel = MNew<MEllipsisLabel>({.Text = ""});
 		Arrow = MNew<MStateImage>({});
 		Caption->SetCollapsed(Caption->GetText().empty());
-		Row->AddChild(Caption);
-		Row->AddChild(ValueLabel, FMonaBoxSize::Fill());
-		Row->AddChild(Arrow);
+		Row->AddSlot({.Content = Caption});
+		Row->AddSlot({.Content = ValueLabel, .Placement = FMonaBoxSize::Fill()});
+		Row->AddSlot({.Content = Arrow});
 		InitializeStyle(std::move(Args._Style));
 		SetSelection(std::move(Args._Selection), std::move(Args._FallbackText));
 	}
@@ -455,7 +483,7 @@ namespace Durin
 		auto Deepest() -> std::shared_ptr<SMenuPanel>;
 		auto RefreshSections() -> void;
 		auto SupportsKeyboardFocus() const -> bool override { return ParentOption.expired(); }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 		auto OnStyleChanged() -> void override
 		{
 			if (Host.expired()) ApplyStyle(FMonaStyleSet::Resolve(GetStyleSet()).Menu);
@@ -516,19 +544,19 @@ namespace Durin
 			{
 				SetEnabled(false);
 				if (Entry.Type == EMultiBlockType::Heading)
-					AddChild(MNew<MEllipsisLabel>({.Text = Entry.Label, .Role = &FMonaStyles::Caption}), FMonaBoxSize::Fill(), {.Padding = {.Left = 8}});
+					AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Entry.Label, .Role = &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = 8}}});
 				return;
 			}
 			Branch = Entry.SubMenu.Get();
 			SetToolTipText(Entry.ToolTip.Get());
 			Label = MNew<MEllipsisLabel>({.Text = "", .Style = Args.Owner->Style.Option.Label});
-			AddChild(Label, {.Rule = EMonaSizeRule::StretchContent});
+			AddSlot({.Content = Label, .Placement = {.Rule = EMonaSizeRule::StretchContent}});
 			if (Args.bCommandMenu)
 			{
 				Hint = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Shortcut});
 				BranchIcon = MNew<MStateImage>({});
-				AddChild(BranchIcon, {}, {.Padding = {.Left = 12, .Right = 6}, .Vertical = EMonaAlign::Center});
-				AddChild(Hint, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center});
+				AddSlot({.Content = BranchIcon, .Layout = {.Padding = {.Left = 12, .Right = 6}, .Vertical = EMonaAlign::Center}});
+				AddSlot({.Content = Hint, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, .Layout = {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center}});
 				BranchIcon->SetCollapsed(!HasBranch());
 				Hint->SetCollapsed(true);
 				auto SetHint = [this](const std::string& Text) {
@@ -578,7 +606,7 @@ namespace Durin
 			const auto& Next = Styles.CheckBox.Indicator.Alternate;
 			if (Mark == Next) return;
 			Mark = Next;
-			SetSlot(Label, {.Rule = EMonaSizeRule::StretchContent}, {.Padding = {.Left = Mark.Size.x + 4}});
+			SetSlot({.Content = Label, .Placement = {.Rule = EMonaSizeRule::StretchContent}, .Layout = {.Padding = {.Left = Mark.Size.x + 4}}});
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		auto ComputeDesiredSize() const -> FVector2f override
@@ -626,22 +654,62 @@ namespace Durin
 			}
 		}
 
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			if (Owner.expired()) return FMonaReply::Unhandled();
+			Pressed = true;
+			return FMonaReply::Handled().CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left || !HasCapture()) return FMonaReply::Unhandled();
+			if (!Pressed) return FMonaReply::Handled().ReleaseMouseCapture();
+			Pressed = false;
+			if (auto Combo = Owner.lock(); Combo && Geometry.Contains(Event.Position)) Combo->Choose(Index);
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
 			auto Combo = Owner.lock();
-			if (!Combo) return {};
-			const bool Inside = Event.Geometry.Contains(Event.Position);
-			if (Inside && Event.Type == EMonaInput::Move && !Pressed)
+			if (!Combo) return FMonaReply::Unhandled();
+			const bool Inside = Geometry.Contains(Event.Position);
+			if (Inside && !Pressed)
 			{
 				if (HasBranch() || Combo->Option(Combo->Highlight)->Child())
 					RequestSubMenuToggle();
 				else Combo->Choose(Index, true);
 			}
-			if (Event.Type == EMonaInput::CaptureLost)
-				FinishMenuAction(false, {});
-			auto Reply = HandlePress(Event, Pressed, Inside, [&] { Combo->Choose(Index); });
-			Reply.bFocus = false;
-			return Reply;
+			return FMonaReply::Unhandled();
+		}
+
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+		{
+			if (Pressed && Event.IsCancel())
+			{
+				Pressed = false;
+				return FMonaReply::Handled().ReleaseMouseCapture();
+			}
+			if (Event.GetAction() != EMonaAction::Accept) return FMonaReply::Unhandled();
+			if (auto Combo = Owner.lock(); Combo && !Event.bRepeat && !Pressed) Combo->Choose(Index);
+			return FMonaReply::Handled();
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			if (std::exchange(Pressed, false)) FinishMenuAction(false, {});
+		}
+
+		auto OnFocusLost(const FMonaFocusEvent& Event) -> void override
+		{
+			Pressed = false;
 		}
 
 		auto OnHoverChanged(bool Hovered) -> void override
@@ -676,8 +744,8 @@ namespace Durin
 		}
 		if (ValueLabel) ValueLabel->SetStyle(Text);
 		Arrow->SetStyle(Style.Arrow);
-		if (Caption) Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center});
-		Row->SetSlot(Arrow, {}, {.Padding = {.Left = Pad.Left}, .Vertical = EMonaAlign::Center});
+		if (Caption) Row->SetSlot({.Content = Caption, .Layout = {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center}});
+		Row->SetSlot({.Content = Arrow, .Layout = {.Padding = {.Left = Pad.Left}, .Vertical = EMonaAlign::Center}});
 		SetContent(Row, {.Padding = Pad});
 	}
 
@@ -726,7 +794,7 @@ namespace Durin
 		Style = Anchor ? Anchor->Style : FMonaStyleSet::Resolve(GetStyleSet()).Menu;
 		auto Self = std::static_pointer_cast<SMenuPanel>(shared_from_this());
 		for (size_t I = 0; I < Args.Entries.size(); ++I)
-			require(AddChild(MNew<SMenuEntryBlock>({Self, I, Args.Entries[I], Args.bCommandMenu})));
+			require(AddSlot({.Content = MNew<SMenuEntryBlock>({Self, I, Args.Entries[I], Args.bCommandMenu})}));
 		RefreshSections();
 		Highlight = Selected.value_or(0);
 		if (!Option(Highlight)->Available()) Advance(1);
@@ -812,11 +880,11 @@ namespace Durin
 		if (Separator) Separator->SetCollapsed(true);
 	}
 
-	auto SMenuPanel::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto SMenuPanel::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
 	{
 		const auto Direction = Event.GetNavigation();
 		const auto Action = Event.GetAction();
-		if (Direction == EMonaNavigation::None && Action == EMonaAction::None) return MScrollBox::OnInput(Event);
+		if (Direction == EMonaNavigation::None && Action == EMonaAction::None) return FMonaReply::Unhandled();
 		auto Level = Deepest();
 		if (Action == EMonaAction::Back || Direction == EMonaNavigation::Left)
 		{
@@ -827,7 +895,7 @@ namespace Durin
 			Level->Advance(Direction == EMonaNavigation::Down ? 1 : -1);
 		else if (Action == EMonaAction::Accept || (Direction == EMonaNavigation::Right && Level->Option(Level->Highlight)->HasBranch()))
 			Level->Choose(Level->Highlight);
-		return {.bHandled = true};
+		return FMonaReply::Handled();
 	}
 
 	class SSearchableMenu final : public MVerticalBox
@@ -853,9 +921,9 @@ namespace Durin
 			};
 			Update({});
 			Search->SetOnTextChanged(std::move(Update));
-			require(AddChild(MNew<MLabel>({.Text = std::move(Args.Title), .Role = &FMonaStyles::Heading})));
-			require(AddChild(Search));
-			require(AddChild(Results, FMonaBoxSize::Fill()));
+			require(AddSlot({.Content = MNew<MLabel>({.Text = std::move(Args.Title), .Role = &FMonaStyles::Heading})}));
+			require(AddSlot({.Content = Search}));
+			require(AddSlot({.Content = Results, .Placement = FMonaBoxSize::Fill()}));
 		}
 
 	private:
@@ -864,17 +932,17 @@ namespace Durin
 		{
 			FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option.Frame.Background.Paint(Out, Bounds, Clip);
 		}
-		auto OnPreviewInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnPreviewKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
 			if (Event.IsCancel())
 			{
 				FinishMenuAction(false, {});
-				return {true};
+				return FMonaReply::Handled();
 			}
 			const auto Direction = Event.GetNavigation();
-			if (!Event.IsSubmit() && Direction != EMonaNavigation::Down && Direction != EMonaNavigation::Up) return {};
-			if (auto List = Panel.lock()) return List->OnInput(Event);
-			return {true};
+			if (!Event.IsSubmit() && Direction != EMonaNavigation::Down && Direction != EMonaNavigation::Up) return FMonaReply::Unhandled();
+			if (auto List = Panel.lock()) return List->OnKeyDown(Geometry, Event);
+			return FMonaReply::Handled();
 		}
 	};
 
@@ -1000,55 +1068,74 @@ namespace Durin
 		Active->Choose(Active->Highlight);
 	}
 
-	auto SMenuAnchor::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto SMenuAnchor::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (!HasMenuContent()) return {};
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (!HasMenuContent()) return FMonaReply::Unhandled();
+		return MPressable::OnMouseButtonDown(Geometry, Event);
+	}
+
+	auto SMenuAnchor::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!HasMenuContent()) return FMonaReply::Unhandled();
 		auto List = GetMenu();
-		const auto Direction = Event.GetNavigation();
-		if (!List && Event.Type == EMonaInput::Move && IsHovered() && !IsPressed())
+		if (!List && IsHovered() && !IsPressed())
 		{
 			if (auto Bar = MenuOwner.lock(); Bar && Bar->GetOpenMenu())
 			{
 				OpenMenu();
 				bOpenedByHover = true;
-				return {.bHandled = true};
+				return FMonaReply::Handled();
 			}
 		}
-		if (List && Event.Type == EMonaInput::CaptureLost)
-		{
-			MPressable::OnInput(Event);
-			DismissPopup();
-			return {.bHandled = true, .bRelease = true};
-		}
+		return FMonaReply::Unhandled();
+	}
+
+	auto SMenuAnchor::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		const bool Cancel = IsPressed();
+		MPressable::OnMouseCaptureLost(Event);
+		if (Cancel && GetMenu()) DismissPopup();
+	}
+
+	auto SMenuAnchor::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		if (!HasMenuContent()) return FMonaReply::Unhandled();
+		auto List = GetMenu();
+		const auto Direction = Event.GetNavigation();
 		if (List && (Event.GetAction() == EMonaAction::Back || Direction == EMonaNavigation::Left))
 		{
 			if (auto Parent = List->Deepest()->ParentOption.lock()) Parent->DismissPopup();
 			else if (auto Bar = MenuOwner.lock(); Direction == EMonaNavigation::Left && Bar)
 				Bar->SwitchAdjacent(*this, -1);
 			else DismissPopup();
-			return {.bHandled = true, .bRelease = true};
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
 		if (List && Direction == EMonaNavigation::Right)
 		{
 			auto Active = List->Deepest();
 			if (Active->Option(Active->Highlight)->HasBranch()) Active->Choose(Active->Highlight);
 			else if (auto Bar = MenuOwner.lock()) Bar->SwitchAdjacent(*this, 1);
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
 		if (!IsPressed() && (Direction == EMonaNavigation::Down || Direction == EMonaNavigation::Up))
 		{
 			if (List) List->Deepest()->Advance(Direction == EMonaNavigation::Down ? 1 : -1);
 			else OpenMenu();
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
-		return MPressable::OnInput(Event);
+		return MPressable::OnKeyDown(Geometry, Event);
 	}
 
 	class MNumericDrag::MNumberEditor final : public MTextEntry
 	{
 	public:
 		struct FArguments { std::weak_ptr<MNumericDrag> Owner; };
-		explicit MNumberEditor(FArguments Args) : MTextEntry({}, {}), Owner(std::move(Args.Owner)) {}
+		auto Construct(FArguments Args) -> void
+		{
+			MTextEntry::Construct({}, {});
+			Owner = std::move(Args.Owner);
+		}
 
 		auto Start(std::string Text) -> void
 		{
@@ -1070,13 +1157,29 @@ namespace Durin
 			return Field && Field->AcceptText(Text);
 		}
 
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
 			const bool Editing = IsEditingText();
-			auto Reply = MTextEntry::OnInput(Event);
+			auto Reply = MTextEntry::OnKeyDown(Geometry, Event);
 			if (Editing && !IsEditingText())
 				if (auto Field = Owner.lock()) Field->ShowDisplay(HasFocus());
 			return Reply;
+		}
+
+		auto OnFocusLost(const FMonaFocusEvent& Event) -> void override
+		{
+			const bool Editing = IsEditingText();
+			MTextEntry::OnFocusLost(Event);
+			if (Editing && !IsEditingText())
+				if (auto Field = Owner.lock()) Field->ShowDisplay(HasFocus());
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			const bool Editing = IsEditingText();
+			MTextEntry::OnMouseCaptureLost(Event);
+			if (Editing && !IsEditingText())
+				if (auto Field = Owner.lock()) Field->ShowDisplay(HasFocus());
 		}
 
 		std::weak_ptr<MNumericDrag> Owner;
@@ -1104,7 +1207,29 @@ namespace Durin
 			{Caption}, {DisplayValue, FMonaBoxSize::Fill()}, {Editor, FMonaBoxSize::Fill()}, {Units}
 		}});
 		InitializeStyle(std::move(Args.Style));
-		require(RebindNumber(std::move(Args.Value), std::move(Args.Format), std::move(Args.OnEdit)));
+		Format = std::move(Args.Format);
+		Caption->SetText(Format.Caption);
+		Caption->SetCollapsed(Format.Caption.empty());
+		Units->SetText(Format.Units);
+		Units->SetCollapsed(Format.Units.empty());
+		Edit = std::move(Args.OnEdit);
+		if (Format.Minimum && !Format.Minimum->IsFinite()) Format.Minimum.reset();
+		if (Format.Maximum && !Format.Maximum->IsFinite()) Format.Maximum.reset();
+		if (Format.Minimum && Format.Maximum && *Format.Minimum > *Format.Maximum)
+			std::swap(Format.Minimum, Format.Maximum);
+		if (!Format.Step.IsFinite() || Format.Step <= 0 || (Format.bInteger && !Format.Step.AsInteger<uint64>())) Format.Step = 1;
+		Format.Precision = std::clamp(Format.Precision, 0, 17);
+		if (Args.Value.IsBound())
+		{
+			Display(Format.bInteger ? FNumericValue(0) : FNumericValue{});
+			SetNumber(std::move(Args.Value));
+		}
+		else
+		{
+			AssignAttribute(Value, std::move(Args.Value), [this](FNumericValue Next) {
+				Display(Next.IsFinite() ? Next : FNumericValue{});
+			});
+		}
 	}
 
 	auto MNumericDrag::ApplyStyle(const FMonaNumericStyle& Value) -> void
@@ -1116,8 +1241,8 @@ namespace Durin
 		const auto Pad = Text.Label.TakePadding();
 		for (auto& Label : {Caption, DisplayValue, Units}) Label->SetStyle(Text.Label);
 		Editor->SetStyle(std::move(Text));
-		Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad.Right}});
-		Row->SetSlot(Units, {}, {.Padding = {.Left = Pad.Left}});
+		Row->SetSlot({.Content = Caption, .Layout = {.Padding = {.Right = Pad.Right}}});
+		Row->SetSlot({.Content = Units, .Layout = {.Padding = {.Left = Pad.Left}}});
 		ReplaceContent(Row, {.Padding = Pad});
 	}
 
@@ -1137,36 +1262,6 @@ namespace Durin
 		if (RestoreFocus) RequestFocus();
 	}
 
-	auto MNumericDrag::RebindNumber(TAttribute<FNumericValue> Initial, FMonaNumber InFormat, FNumericEdit OnEdit) -> bool
-	{
-		if (IsMounted() || bEditing || IsEditingText()) return false;
-		Undetermined.clear();
-		Format = std::move(InFormat);
-		Caption->SetText(Format.Caption);
-		Caption->SetCollapsed(Format.Caption.empty());
-		Units->SetText(Format.Units);
-		Units->SetCollapsed(Format.Units.empty());
-		Edit = std::move(OnEdit);
-		if (Format.Minimum && !Format.Minimum->IsFinite()) Format.Minimum.reset();
-		if (Format.Maximum && !Format.Maximum->IsFinite()) Format.Maximum.reset();
-		if (Format.Minimum && Format.Maximum && *Format.Minimum > *Format.Maximum)
-			std::swap(Format.Minimum, Format.Maximum);
-		if (!Format.Step.IsFinite() || Format.Step <= 0 || (Format.bInteger && !Format.Step.AsInteger<uint64>())) Format.Step = 1;
-		Format.Precision = std::clamp(Format.Precision, 0, 17);
-		if (Initial.IsBound())
-		{
-			Display(Format.bInteger ? FNumericValue(0) : FNumericValue{});
-			SetNumber(std::move(Initial));
-		}
-		else
-		{
-			AssignAttribute(&Value, std::move(Initial), [this](FNumericValue Next) {
-				Display(Next.IsFinite() ? Next : FNumericValue{});
-			});
-		}
-		return true;
-	}
-
 	auto MNumericDrag::GetValue() const -> int32
 	{
 		return static_cast<int32>(std::clamp<double>(Value.AsDouble(), std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()));
@@ -1176,7 +1271,7 @@ namespace Durin
 
 	auto MNumericDrag::SetNumber(TAttribute<FNumericValue> NewValue) -> void
 	{
-		if (!bEditing) AssignAttribute(&Value, std::move(NewValue), [this](FNumericValue Next) { ApplyNumber(Next); });
+		if (!bEditing) AssignAttribute(Value, std::move(NewValue), [this](FNumericValue Next) { ApplyNumber(Next); });
 	}
 
 	auto MNumericDrag::ApplyNumber(FNumericValue Next) -> void
@@ -1196,7 +1291,7 @@ namespace Durin
 	auto MNumericDrag::SetOptionalNumber(TAttribute<std::optional<FNumericValue>> Source, std::string MixedLabel) -> void
 	{
 		if (bEditing || MixedLabel.empty()) return;
-		AssignAttribute(&Value, std::move(Source), [this, Label = std::move(MixedLabel)](std::optional<FNumericValue> Next) {
+		AssignAttribute(Value, std::move(Source), [this, Label = std::move(MixedLabel)](std::optional<FNumericValue> Next) {
 			if (Next) return ApplyNumber(*Next);
 			if (bEditing || Undetermined == Label) return;
 			if (IsEditingText()) ShowDisplay(true);
@@ -1287,53 +1382,79 @@ namespace Durin
 		});
 	}
 
-	auto MNumericDrag::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MNumericDrag::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
 	{
-		if (IsEditingText()) return {};
+		if (IsEditingText()) return FMonaReply::Unhandled();
 		if (!bEditing && Event.IsSubmit() && !Event.bRepeat)
 		{
 			ShowEditor();
-			return {.bHandled = true};
-		}
-		if (!bEditing && Event.Type == EMonaInput::Down)
-		{
-			Proposed = Original = Value;
-			Origin = Event.Geometry.Inverse.Point(Event.Position).x;
-			bEditing = true;
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
+			return FMonaReply::Handled();
 		}
 		if (bEditing)
 		{
-			if (Event.Type == EMonaInput::Move || Event.Type == EMonaInput::Up)
-			{
-				const double Delta = std::round((double(Event.Geometry.Inverse.Point(Event.Position).x) - Origin) / 4.0);
-				if (Undetermined.empty() && Format.AllowSpin) Preview(Stepped(Delta));
-				if (bEditing && Event.Type == EMonaInput::Up)
-				{
-					const bool Click = !bChanged && Delta == 0 && Event.Geometry.Contains(Event.Position);
-					Finish(true);
-					if (Click) ShowEditor();
-				}
-				return {.bHandled = true, .bRelease = !bEditing};
-			}
-			if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
-				|| Event.IsCancel())
-			{
-				Finish(false);
-				return {.bHandled = true, .bRelease = true};
-			}
-			return {};
+			if (!Event.IsCancel()) return FMonaReply::Unhandled();
+			Finish(false);
+			return FMonaReply::Handled().ReleaseMouseCapture();
 		}
-		if (Undetermined.empty() && Format.AllowSpin && Event.Type == EMonaInput::KeyDown && (Event.Key == EKey::Left || Event.Key == EKey::Right))
+		if (Undetermined.empty() && Format.AllowSpin && (Event.Key == EKey::Left || Event.Key == EKey::Right))
 		{
 			Proposed = Original = Value;
 			bEditing = true;
 			Preview(Stepped(Event.Key == EKey::Left ? -1 : 1));
 			if (bEditing) Finish(true);
-			return {.bHandled = true};
+			return FMonaReply::Handled();
 		}
-		return {};
+		return FMonaReply::Unhandled();
+	}
+
+	auto MNumericDrag::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (IsEditingText() || bEditing) return FMonaReply::Unhandled();
+		Proposed = Original = Value;
+		Origin = Geometry.Inverse.Point(Event.Position).x;
+		bEditing = true;
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+	}
+
+	auto MNumericDrag::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!bEditing) return FMonaReply::Unhandled();
+		UpdateSpin(Geometry, Event);
+		if (!bEditing) return FMonaReply::Handled().ReleaseMouseCapture();
+		return FMonaReply::Handled();
+	}
+
+	auto MNumericDrag::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Left || !HasCapture()) return FMonaReply::Unhandled();
+		if (!bEditing) return FMonaReply::Handled().ReleaseMouseCapture();
+		const auto Delta = UpdateSpin(Geometry, Event);
+		if (bEditing)
+		{
+			const bool Click = !bChanged && Delta == 0 && Geometry.Contains(Event.Position);
+			Finish(true);
+			if (Click) ShowEditor();
+		}
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MNumericDrag::OnFocusLost(const FMonaFocusEvent& Event) -> void
+	{
+		if (bEditing) Finish(false);
+	}
+
+	auto MNumericDrag::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		if (bEditing) Finish(false);
+	}
+
+	auto MNumericDrag::UpdateSpin(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> double
+	{
+		const double Delta = std::round((double(Geometry.Inverse.Point(Event.Position).x) - Origin) / 4.0);
+		if (Undetermined.empty() && Format.AllowSpin) Preview(Stepped(Delta));
+		return Delta;
 	}
 
 	auto MNumericDrag::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
@@ -1426,11 +1547,10 @@ namespace Durin
 		return Offset - Before;
 	}
 
-	auto MScrollBox::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MScrollBox::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type != EMonaInput::Wheel) return {};
 		const float Before = Offset;
 		ScrollBy(-Event.WheelDelta * 36);
-		return {.bHandled = Offset != Before};
+		return Offset != Before ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 }

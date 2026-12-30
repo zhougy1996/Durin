@@ -117,14 +117,15 @@ namespace Durin::Mona
 		MWindow& Window; // Owned by Root.
 		FMonaWidgetRoot Root;
 		bool bNativePopups = false;
+		bool bHintFailed = false;
 		FPopupWindows Popups;
 
 		auto PopupWorkArea() const -> std::optional<FMonaRect>
 		{
-			if (!bNativePopups || !Root.AllowsNativeMenus()) return {};
+			if (!bNativePopups) return {};
 			FVector2f Point;
 			if (auto Anchor = Root.GetPopupAnchor()) Point = Anchor->GetArrangedGeometry().Clip.Min;
-			else if (auto Tip = Root.GetToolTipTarget()) Point = Tip->Position;
+			else if (auto Tip = Root.GetToolTipTarget(); Tip && !bHintFailed) Point = Tip->Position;
 			else return {};
 			const auto Origin = Window.GetScreenPosition();
 			FIntPoint Min, Max;
@@ -229,15 +230,19 @@ namespace Durin::Mona
 		}
 		const auto Native = Window->GetNativeWindow();
 		auto Previous = GetFocusedWindow();
-		FMonaFocusReturn Restore;
-		if (auto Surface = FindSurface(Previous)) Restore = FMonaFocusReturn(Surface->Root.GetFocus());
 		if (Parent) Parent->AddChildWindow(Window);
-		Modals.push_back({Window, Previous, Restore, Args.bSlowTaskWindow});
+		Modals.push_back({Window, Previous, {}, Args.bSlowTaskWindow});
 		std::exception_ptr Failure;
 		try
 		{
 			CancelDragDrop();
 			User.CloseToolTip();
+			// A menu can belong to a different surface than the focused window.
+			DismissAllMenus();
+			if (auto Surface = FindSurface(Previous)) Modals.back().ReturnFocus = FMonaFocusReturn(Surface->Root.GetFocus());
+			for (auto Hosts = Windows; const auto& Host : Hosts)
+				if (auto It = Surfaces.find(Host.get()); It != Surfaces.end() && IsBlockedByModal(Host->GetNativeWindow()))
+					RequestDestroyWindow(It->second->Popups.DetachFrom(0));
 			if (Previous) OnWindowFocus(Previous, false);
 			if (Args.InitialFocus) SetSurfaceDefaultFocus(Window, Args.InitialFocus);
 			if (Surfaces.contains(Window.get()))
@@ -416,7 +421,7 @@ namespace Durin::Mona
 	auto FSlateApplication::SetDragPreview(FMonaPopupLayer Layer, FVector2f Desktop, float Scale) -> bool
 	{
 		auto Surface = User.PointerSurface.lock();
-		if (!Layer.Elements || Layer.MenuId || !IsDragDropping() || !Surface || !Surface->bNativePopups)
+		if (!Layer.Elements || Layer.MenuId || !IsDragDropping() || !Surface || !Surface->bNativePopups || Surface->bHintFailed)
 		{
 			if (User.DragPreview.Elements) User.CloseToolTip();
 			User.DragPreview = {};
@@ -429,7 +434,7 @@ namespace Durin::Mona
 	}
 
 	auto FSlateApplication::PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
-		const FMonaPopupLayer& Layer, FVector2f Origin, float Scale, size_t Depth) -> bool
+		FMonaPopupLayer Layer, FVector2f Origin, float Scale, size_t Depth) -> bool
 	{
 		auto& Popups = Surface.Popups;
 		if (!Layer.Elements) return false;
@@ -439,11 +444,17 @@ namespace Durin::Mona
 		const auto Start = Origin + Layer.Bounds.Min * Scale;
 		const FVector2f Position{std::round(Start.x), std::round(Start.y)};
 		const bool IsToolTip = !Layer.MenuId;
-		auto Popup = Popups.Acquire(Owner, Layer.MenuId, Depth, [&](const std::shared_ptr<MWindow>& Parent) -> std::shared_ptr<FPopupWindow> {
+		if (!IsToolTip && Depth < Popups.Menus.size() && Popups.Menus[Depth]->MenuId != Layer.MenuId)
+			RequestDestroyWindow(Popups.DetachFrom(Depth));
+		auto Popup = IsToolTip ? Popups.ToolTip : Depth < Popups.Menus.size() ? Popups.Menus[Depth] : nullptr;
+		if (!Popup)
+		{
 			// Only a cache miss needs a new native handle. Complete the previous
 			// branch before the platform can allocate its replacement.
 			FlushPendingWindowDestroys();
-			if (!Surfaces.contains(Owner.get())) return {};
+			if (!Surfaces.contains(Owner.get())) return false;
+			if (Depth && Popups.Menus.size() != Depth) return false;
+			const auto Parent = Depth ? Popups.Menus.back()->Window : Owner;
 			uint64 NativeUs = 0;
 			FScopedMicrosecondTimer Timer(NativeUs);
 			auto Child = MNew<MWindow>({});
@@ -455,24 +466,32 @@ namespace Durin::Mona
 			if (!AddWindow(Child, false))
 			{
 				Parent->RemoveChildWindow(Child);
-				return {};
+				return false;
 			}
 			Timer.Stop();
 			if (!Renderer->CreateSurfaceViewport(Child))
 			{
 				RequestDestroyWindow(Child);
-				return {};
+				return false;
 			}
 			DURIN_TRACE("Popup created owner={} window={} type={} depth={} menu={} nativeUs={} platform={}",
 				static_cast<void*>(Owner.get()), static_cast<void*>(Child.get()), IsToolTip ? "tooltip" : "menu", Depth, Layer.MenuId,
 				NativeUs, static_cast<void*>(Child->GetNativeWindow().get()));
-			auto Entry = std::make_shared<FPopupWindow>();
-			Entry->Window = Child;
-			return Entry;
-		});
-		if (!Popup) return false;
+			Popup = std::make_shared<FPopupWindow>();
+			Popup->Window = Child;
+			Popup->MenuId = Layer.MenuId;
+			if (IsToolTip) Popups.ToolTip = Popup;
+			else
+			{
+				if (!GetMenuStack().OnWindowCreated(Layer.MenuId, Child, Parent))
+				{
+					RequestDestroyWindow(Child);
+					return false;
+				}
+				Popups.Menus.push_back(Popup);
+			}
+		}
 		if (IsToolTip) User.ActiveToolTipWindow = Popup;
-		else Surface.Root.SetMenuWindow(Depth, Popup->Window);
 		Popup->Present(Layer, Logical, Position, Pixels);
 		return true;
 	}
@@ -540,6 +559,77 @@ namespace Durin::Mona
 		return Work;
 	}
 
+	auto FSlateApplication::CancelSurfaceInput(FNativeSurface& Surface) -> void
+	{
+		if (User.PointerSurface.lock().get() == &Surface) User.CloseToolTip();
+		RequestDestroyWindow(Surface.Popups.DetachFrom(0));
+		Surface.Root.CancelInteraction();
+	}
+
+	auto FSlateApplication::PreparePopups(const std::shared_ptr<MWindow>& Window, FNativeSurface& Surface,
+		double Now, FMonaToolTipPresenter::FSnapshot& Paint) -> void
+	{
+		auto& Root = Surface.Root;
+		auto& Popups = Surface.Popups;
+		// Native resources follow the layers actually published by the menu stack.
+		size_t Depth = 0;
+		for (size_t I = 0; I < Root.GetMenuCount(); ++I)
+		{
+			const auto Layer = Root.GetPopupLayer(I);
+			if (!Layer.MenuId) continue;
+			if (!PresentPopup(Window, Surface, Layer, Window->GetScreenPosition(), Surface.DesktopScale, Depth))
+			{
+				if (!Surfaces.contains(Window.get())) return;
+				GetMenuStack().OnWindowCreationFailed(Layer.MenuId);
+				RequestDestroyWindow(Popups.DetachFrom(0));
+				Paint = Root.Update();
+				break;
+			}
+			++Depth;
+		}
+		RequestDestroyWindow(Popups.DetachFrom(Depth));
+		if (!Surfaces.contains(Window.get())) return;
+
+		if (!IsDragDropping() && !Root.GetToolTipTarget()) Surface.bHintFailed = false;
+		if (User.PointerSurface.lock().get() == &Surface)
+		{
+			if (IsDragDropping() && User.DragPreview.Elements)
+			{
+				User.ToolTips.Close();
+				if (!Surface.bHintFailed && PresentPopup(Window, Surface, User.DragPreview, User.PreviewPosition, User.PreviewScale)) return;
+				if (!Surfaces.contains(Window.get()) || !User.DragPreview.Elements) return;
+				Surface.bHintFailed = true;
+				// The current drag already skipped inline paint when it requested a native preview.
+				auto Combined = std::make_shared<FMonaWindowElementList>(*Paint);
+				const auto Offset = (User.PreviewPosition - Window->GetScreenPosition()) / Surface.DesktopScale;
+				for (auto Element : *User.DragPreview.Elements)
+				{
+					Element.TranslateOutput(Offset);
+					Combined->push_back(std::move(Element));
+				}
+				Paint = std::move(Combined);
+			}
+			else
+			{
+				const auto Native = Window->GetNativeWindow();
+				if (Native && Native->IsVisible() && Native->GetCursorMode() == ECursorMode::Free && !IsDragDropping())
+					Paint = User.ToolTips.Update(Root, Now);
+				else User.CloseToolTip();
+				if (!Surfaces.contains(Window.get())) return;
+				auto Layer = User.ToolTips.GetPopupLayer();
+				if (Layer.Elements)
+				{
+					if (PresentPopup(Window, Surface, Layer, Window->GetScreenPosition(), Surface.DesktopScale)) return;
+					if (!Surfaces.contains(Window.get())) return;
+					Surface.bHintFailed = true;
+					Root.SetPopupWorkArea({});
+					Paint = User.ToolTips.Update(Root, Now);
+				}
+			}
+		}
+		if (Popups.ToolTip) Popups.ToolTip->Hide();
+	}
+
 	auto FSlateApplication::PrepareSurfaces() -> void
 	{
 		const TGuardValue Updating(bModalEntryBlocked, true);
@@ -564,9 +654,7 @@ namespace Durin::Mona
 			if (!Visible)
 			{
 				if (Window->IsMinimized()) OnWindowFocus(Window->GetNativeWindow(), false);
-				if (User.PointerSurface.lock() == Surface) User.CloseToolTip();
-				RequestDestroyWindow(Surface->Popups.DetachFrom(0));
-				Surface->Root.CancelInteraction();
+				CancelSurfaceInput(*Surface);
 				continue;
 			}
 			Surface->SyncGeometry();
@@ -579,50 +667,7 @@ namespace Durin::Mona
 			// A clean viewport still needs a submission to resolve this frame's scene output.
 			auto Paint = Work.NeedsUpdate() ? Root.Update(-1.f, Now) : Root.GetSnapshot();
 			if (!Surfaces.contains(Window.get())) continue;
-			auto PreparePopup = [&] {
-				if (!Surfaces.contains(Window.get())) return true;
-				if (User.PointerSurface.lock() == Surface)
-				{
-					if (IsDragDropping() && User.DragPreview.Elements && Surface->bNativePopups)
-					{
-						User.ToolTips.Close();
-						return PresentPopup(Window, *Surface, User.DragPreview, User.PreviewPosition, User.PreviewScale);
-					}
-					const auto Native = Window->GetNativeWindow();
-					if (Native && Native->IsVisible() && Native->GetCursorMode() == ECursorMode::Free && !IsDragDropping())
-						Paint = User.ToolTips.Update(Root, Now);
-					else User.CloseToolTip();
-					if (!Surfaces.contains(Window.get())) return true;
-					if (User.ToolTips.GetPopupLayer().Elements)
-					{
-						RequestDestroyWindow(Surface->Popups.DetachFrom(0));
-						return PresentPopup(Window, *Surface, User.ToolTips.GetPopupLayer(), Window->GetScreenPosition(), Surface->DesktopScale);
-					}
-				}
-				const size_t Count = Root.GetPopupWorkArea() ? Root.GetMenuCount() : 0;
-				if (Surface->Popups.ToolTip) Surface->Popups.ToolTip->Hide();
-				RequestDestroyWindow(Surface->Popups.DetachObsolete(Root));
-				for (size_t I = 0; I < Count; ++I)
-					if (!PresentPopup(Window, *Surface, Root.GetPopupLayer(I), Window->GetScreenPosition(), Surface->DesktopScale, I)) return false;
-				return true;
-			};
-			if (!PreparePopup())
-			{
-				// Creation failed. Reflow against client bounds before publishing this frame.
-				Surface->bNativePopups = false;
-				// Inline fallback lasts for this host. Retire native resources without
-				// dismissing the logical menu that will be painted inline.
-				auto Retired = std::exchange(Surface->Popups, {});
-				if (Retired.ToolTip)
-				{
-					Retired.ToolTip->Hide();
-					RequestDestroyWindow(Retired.ToolTip->Window);
-				}
-				RequestDestroyWindow(Retired.DetachFrom(0));
-				Root.SetPopupWorkArea({});
-				Paint = Root.Update();
-				PreparePopup();
-			}
+			PreparePopups(Window, *Surface, Now, Paint);
 			if (!Surfaces.contains(Window.get())) continue;
 			Surface->Submission = Surface->Batcher.AddCachedElements(Paint, Surface->Logical, Pixels, &Root);
 			if (const auto* Style = Surface->Root.GetPublishedStyle())
@@ -1080,9 +1125,7 @@ namespace Durin::Mona
 			if (bFocused) Surface->Activate();
 			else
 			{
-				if (User.PointerSurface.lock() == Surface) User.CloseToolTip();
-				RequestDestroyWindow(Surface->Popups.DetachFrom(0));
-				Surface->Root.CancelInteraction();
+				CancelSurfaceInput(*Surface);
 			}
 		}
 		if (Modals.empty() && bFocused && Version == User.FocusVersion && GameEventHandler)
@@ -1275,7 +1318,7 @@ namespace Durin::Mona
 				if (!IsRepeat) Route->Keys[Key] = FGameWindowInput::EOwner::Editor;
 				else if (Route->Keys.contains(Key) && Route->Keys.at(Key) != FGameWindowInput::EOwner::Editor) return true;
 			}
-			Surface->Dispatch(FMonaKeyEvent{Key, Mods, IsRepeat}.Input());
+			Surface->Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods, .bRepeat = IsRepeat});
 			return true;
 		}
 		const auto Owner = InputOwner(InPlatformWindow);
@@ -1324,7 +1367,7 @@ namespace Durin::Mona
 					if (GameEventHandler && Modals.empty()) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 					return true;
 				case FGameWindowInput::EOwner::Editor:
-					if (Surface && User.HasFocus(InPlatformWindow)) Surface->Dispatch(FMonaKeyEvent{Key, Mods, false, true}.Input());
+					if (Surface && User.HasFocus(InPlatformWindow)) Surface->Dispatch({.Type = EMonaInput::KeyUp, .Key = Key, .Mods = Mods});
 					return true;
 				}
 			}
@@ -1334,7 +1377,7 @@ namespace Durin::Mona
 		}
 		if (Surface && Owner != EInputOwner::Game)
 		{
-			if (!IsDragDropping() && User.HasFocus(InPlatformWindow)) Surface->Dispatch(FMonaKeyEvent{Key, Mods, false, true}.Input());
+			if (!IsDragDropping() && User.HasFocus(InPlatformWindow)) Surface->Dispatch({.Type = EMonaInput::KeyUp, .Key = Key, .Mods = Mods});
 			if (Modals.empty() && GameEventHandler) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 			return true;
 		}
@@ -1360,7 +1403,7 @@ namespace Durin::Mona
 		if (auto Surface = FindSurface(InPlatformWindow); Surface && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
 			if (IsDragDropping()) return true;
-			Surface->Dispatch(FMonaTextEvent{Codepoint}.Input());
+			Surface->Dispatch({.Type = EMonaInput::Character, .Codepoint = Codepoint});
 			return true;
 		}
 		return DispatchInput(InputOwner(InPlatformWindow), [&](FMonaGameEventHandler& Target) { return Target.OnKeyChar(InPlatformWindow, Codepoint); });
@@ -1397,9 +1440,8 @@ namespace Durin::Mona
 	}
 
 	auto FSlateApplication::RouteSurfacePointer(const std::shared_ptr<FGenericWindow>& Source,
-		FVector2d Client, FMonaPointerEvent Pointer) -> bool
+		FVector2d Client, FMonaInput Event) -> bool
 	{
-		auto Event = Pointer.Input();
 		if (!Source || RetiredWindows.contains(Source) || InputOwner(Source) == EInputOwner::Game) return false;
 		if (IsBlockedByModal(Source)) return true;
 		if (Surfaces.empty()) return false;
@@ -1466,7 +1508,8 @@ namespace Durin::Mona
 
 	auto FSlateApplication::RouteDesktopDrag(FVector2d Desktop, FMonaInput Event) -> void
 	{
-		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return;
+		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up
+			&& Event.Type != EMonaInput::MiddleUp && Event.Type != EMonaInput::RightUp) return;
 		// Native capture stays with the focused source. Only the hit root owns a drop path.
 		auto Previous = User.PointerSurface.lock();
 		if (!Previous) return;
@@ -1549,9 +1592,9 @@ namespace Durin::Mona
 		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
-			if (Button == EMouseButton::Middle) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::MiddleDown, {}, Mods});
-			if (Button == EMouseButton::Left) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::Down, {}, Mods});
-			if (Button == EMouseButton::Right) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::RightDown, {}, Mods});
+			if (Button == EMouseButton::Middle) RouteSurfacePointer(InPlatformWindow, CursorPos, {.Type = EMonaInput::MiddleDown, .Mods = Mods});
+			if (Button == EMouseButton::Left) RouteSurfacePointer(InPlatformWindow, CursorPos, {.Type = EMonaInput::Down, .Mods = Mods});
+			if (Button == EMouseButton::Right) RouteSurfacePointer(InPlatformWindow, CursorPos, {.Type = EMonaInput::RightDown, .Mods = Mods});
 			return true;
 		}
 		const auto Owner = InputOwner(InPlatformWindow);
@@ -1592,7 +1635,7 @@ namespace Durin::Mona
 		if (FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
 			RouteSurfacePointer(InPlatformWindow, InPlatformWindow->GetCursorPosition(),
-				{EMonaInput::Wheel, {}, {}, static_cast<float>(DeltaY)});
+				{.Type = EMonaInput::Wheel, .WheelDelta = static_cast<float>(DeltaY)});
 			return true;
 		}
 		return DispatchInput(InputOwner(InPlatformWindow), [&](FMonaGameEventHandler& Target) { return Target.OnMouseWheel(InPlatformWindow, DeltaX, DeltaY); });

@@ -54,7 +54,7 @@ namespace Durin
 		{
 			Click = std::move(OnClick);
 			LabelRole = TextRole;
-			Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
+			Row->AddSlot({.Content = Image, .Layout = {.Vertical = EMonaAlign::Center}});
 			auto CaptionSlot = std::move(Gap).Transform([](float Width) -> MHorizontalBox::FSlotSettings {
 				return {{}, {.Padding = {.Left = Width}, .Vertical = EMonaAlign::Center}};
 			});

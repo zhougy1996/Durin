@@ -27,7 +27,7 @@ namespace Durin
 	private:
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		std::shared_ptr<MTableViewBase> Body;
 		std::shared_ptr<MHeaderRow> Header;
 		std::shared_ptr<MWidget> ScrollBar;

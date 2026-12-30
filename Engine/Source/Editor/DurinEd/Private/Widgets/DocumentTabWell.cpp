@@ -35,12 +35,12 @@ namespace Durin
 			auto Label = MNew<MHorizontalBox>({});
 			Dirty = MNew<MLabel>({.Text = "*", .Role = &FMonaStyles::Alert});
 			Dirty->SetCollapsed(true);
-			Label->AddChild(Dirty);
+			Label->AddSlot({.Content = Dirty});
 			Locked = MNew<MLabel>({.Text = "Read-only", .Role = &FMonaStyles::Caption});
 			Locked->SetCollapsed(true);
-			Label->AddChild(Locked);
+			Label->AddSlot({.Content = Locked});
 			Title = MNew<MEllipsisLabel>({.Text = Args.Asset.GetName()});
-			Label->AddChild(Title, FMonaBoxSize::Fill());
+			Label->AddSlot({.Content = Title, .Placement = FMonaBoxSize::Fill()});
 			Select->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
 			auto Close = MNew<MTabCloseButton>({.OnClose = [Editor = Editor, Key = Key] {
 				Mona::FSlateApplication::Get().Defer([Editor, Key] {
@@ -97,6 +97,7 @@ namespace Durin
 
 	auto MDocumentTabWell::Construct(FArguments Args) -> void
 	{
+		MEditorStrip::Construct({});
 		Editor = Args.Owner.weak_from_this();
 		Menu = MNew<SMenuAnchor>({.Caption = "Documents", .OnGetEntries = [Weak = weak_from_this()] {
 			auto Self = std::static_pointer_cast<MDocumentTabWell>(Weak.lock());
@@ -106,7 +107,7 @@ namespace Durin
 			return FUICommandList::FGuard([] { return false; });
 		}});
 		Menu->SetName("Documents");
-		AddChild(Menu, {}, {.Vertical = EMonaAlign::Center});
+		AddSlot({.Content = Menu, .Layout = {.Vertical = EMonaAlign::Center}});
 		Active.Assign(*this, TAttribute<FObjectKey>::CreateLambda([Weak = Editor] {
 			auto Owner = Weak.lock();
 			auto* Asset = Owner ? Owner->GetActiveAsset() : nullptr;

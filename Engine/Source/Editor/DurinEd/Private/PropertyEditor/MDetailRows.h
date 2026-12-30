@@ -10,8 +10,16 @@ namespace Durin::PropertyEditor
 	class MDetailGroupRow : public MVerticalBox
 	{
 	public:
-		auto Initialize(const FDetailGroup& Group, size_t Depth, TAttribute<bool> Expanded, std::function<void(bool)> InSave,
-			bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void;
+		struct FArguments
+		{
+			const FDetailGroup& Group;
+			int32 Depth;
+			TAttribute<bool> Expanded;
+			std::function<void(bool)> Save;
+			bool Favorite;
+			std::shared_ptr<FDetailColumnSizeData> Size;
+		};
+		auto Construct(FArguments Args) -> void;
 		auto RefreshHeader(const FDetailGroup& Group, bool Favorite) -> void;
 		auto CanExpand() const -> bool { return bool(Save); }
 		auto AddCell(const std::shared_ptr<MWidget>& Cell) -> void;
@@ -27,7 +35,7 @@ namespace Durin::PropertyEditor
 		TAttribute<bool> IsExpanded;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		auto UpdateChildrenAfterLayout() -> void override;
-		size_t GroupDepth = 0;
+		int32 GroupDepth = 0;
 		std::optional<bool> Wide;
 		std::shared_ptr<MHorizontalBox> Header;
 		std::shared_ptr<MEllipsisLabel> Caption;

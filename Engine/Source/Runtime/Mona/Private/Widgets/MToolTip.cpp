@@ -10,9 +10,9 @@ namespace Durin
 			if (Tip.MakeContent) return Tip.MakeContent();
 			if (Tip.Text.empty()) return {};
 			auto Text = MNew<MVerticalBox>({});
-			Text->AddChild(MNew<MWrappedLabel>({.Text = Tip.Text}));
+			Text->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Tip.Text})});
 			if (!Tip.Shortcut.empty())
-				Text->AddChild(MNew<MWrappedLabel>({.Text = Tip.Shortcut, .Role = &FMonaStyles::Shortcut}));
+				Text->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Tip.Shortcut, .Role = &FMonaStyles::Shortcut})});
 			return Text;
 		}
 	}

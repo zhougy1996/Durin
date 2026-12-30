@@ -37,8 +37,12 @@ namespace Durin::ContentBrowser::Private
 			std::weak_ptr<MWidget> Grid;
 			FBrowserTileLayout Layout;
 		};
-		explicit MBrowserCard(FArguments Args)
-			: Grid(std::move(Args.Grid)), Tile(Args.Layout) { InitializeStyle({}); }
+		auto Construct(FArguments Args) -> void
+		{
+			Grid = std::move(Args.Grid);
+			Tile = Args.Layout;
+			InitializeStyle({});
+		}
 		auto Bind(const FContentBrowserItem* Item) -> void;
 		auto ResetRow() -> void override { Bind(nullptr); }
 		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
@@ -51,7 +55,7 @@ namespace Durin::ContentBrowser::Private
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		std::weak_ptr<MWidget> Grid;
-		const FBrowserTileLayout Tile;
+		FBrowserTileLayout Tile;
 		FMonaTableRowStyle Style;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
@@ -71,7 +75,6 @@ namespace Durin::ContentBrowser::Private
 		struct FArguments
 		{
 			FBrowserTileLayout Layout{};
-			FSelectionIntent OnSelectionIntent;
 			std::function<void(float)> OnZoom;
 		};
 		auto Construct(FArguments Args) -> void;
@@ -93,7 +96,7 @@ namespace Durin::ContentBrowser::Private
 			return BeginDrag ? BeginDrag(Item) : nullptr;
 		}
 		auto UpdateChildrenAfterLayout() -> void override;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		size_t FirstRow = 0, RowCount = 0, RequestedColumns = 0;
 		std::function<void(float)> Resize;
 		FContentBrowserItemRange Items;

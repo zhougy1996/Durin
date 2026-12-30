@@ -19,15 +19,18 @@ namespace Durin::MainFrame
 	class MConsole final : public MVerticalBox
 	{
 	public:
-		static auto Create(const std::shared_ptr<FConsoleHistory>& History,
-			const std::shared_ptr<FConsoleToolAdapter>& Tools) -> std::shared_ptr<MConsole>;
+		struct FArguments
+		{
+			std::shared_ptr<FConsoleHistory> History;
+			std::shared_ptr<FConsoleToolAdapter> Tools;
+		};
+		auto Construct(FArguments Args) -> void;
 		auto FocusInput() -> void;
 
 		auto CopyText() const -> std::string;
 
 	private:
 		class MCommandLine;
-		auto Construct() -> void;
 		std::weak_ptr<FConsoleHistory> History;
 		std::weak_ptr<FConsoleToolAdapter> ToolAdapter;
 		std::shared_ptr<MCommandLine> Command;
@@ -38,7 +41,7 @@ namespace Durin::MainFrame
 		auto BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<FMonaListItemId>;
 		auto JumpToLatest() -> void;
 		std::shared_ptr<MIconButton> Warnings, Errors, Follow, Clear;
-		std::shared_ptr<MListView> List;
+		std::shared_ptr<MListView<FMonaListItemId>> List;
 		std::shared_ptr<MLabel> Empty, Count;
 		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
 		auto OnWidgetUpdate() -> void override;

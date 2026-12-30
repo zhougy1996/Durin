@@ -92,10 +92,10 @@ namespace Durin
 		// Formatting may walk several objects. Only sample the edit epoch on idle frames.
 		struct MObjectLabel final : MLabel
 		{
-			MObjectLabel() : MLabel(MLabel::FArguments{}) {}
+
 			TMonaAttribute<uint64, EMonaInvalidateWidgetReason::None> Epoch{UINT64_MAX};
 		};
-		auto Label = std::make_shared<MObjectLabel>();
+		auto Label = MNew<MObjectLabel>({});
 		Label->Epoch.Assign(*Label, TAttribute<uint64>::CreateLambda([] { return GetPropertyEditStateEpoch(); }),
 			[Self = Label.get(), Objects = Objects, Read = std::move(Read)](uint64) {
 				std::string Output;
@@ -165,8 +165,8 @@ namespace Durin
 		if (Content && !Label.empty())
 		{
 			auto Line = MNew<MHorizontalBox>({});
-			Line->AddChild(MNew<MLabel>({.Text = Label}));
-			Line->AddChild(Content, FMonaBoxSize::Fill());
+			Line->AddSlot({.Content = MNew<MLabel>({.Text = Label})});
+			Line->AddSlot({.Content = Content, .Placement = FMonaBoxSize::Fill()});
 			Content = Line;
 		}
 		return Content;

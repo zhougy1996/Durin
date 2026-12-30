@@ -8,7 +8,11 @@ namespace Durin
 		{
 		public:
 			struct FArguments { FMonaBrush Artwork; };
-			explicit MSearchIcon(FArguments Args) : Artwork(std::move(Args.Artwork)) { InitializeStyle({}); }
+			auto Construct(FArguments Args) -> void
+			{
+				Artwork = std::move(Args.Artwork);
+				InitializeStyle({});
+			}
 		private:
 			FMonaBrush Artwork;
 			auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
@@ -27,8 +31,11 @@ namespace Durin
 				TAttribute<std::string> Text;
 				std::shared_ptr<MEditableText> Input;
 			};
-			explicit MSearchHint(FArguments Args)
-				: MLabel({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption}), Input(std::move(Args.Input)) {}
+			auto Construct(FArguments Args) -> void
+			{
+				MLabel::Construct({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption});
+				Input = std::move(Args.Input);
+			}
 		private:
 			std::shared_ptr<MEditableText> Input;
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
@@ -44,7 +51,10 @@ namespace Durin
 		{
 		public:
 			struct FArguments { std::shared_ptr<MEditableText> Input; };
-			explicit MClearSearch(FArguments Args) : Search(std::move(Args.Input)) {}
+			auto Construct(FArguments Args) -> void
+			{
+				Search = std::move(Args.Input);
+			}
 		private:
 			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
 			auto SupportsKeyboardFocus() const -> bool override { return IsPressed(); }
@@ -60,21 +70,21 @@ namespace Durin
 	auto MSearchBox::Construct(const FArguments& Args) -> void
 	{
 		Magnifier = MNew<MSearchIcon>({.Artwork = Args._SearchIcon});
-		AddChild(Magnifier, {},
-			{.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+		AddSlot({.Content = Magnifier,
+			.Layout = {.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
 		auto Field = MNew<MOverlay>({});
 		Input = MNew<MEditableText>({.Text = Args._InitialText, .OnCommit = MEditableText::FCommit{}});
 		Input->SetBubbleUnchangedEscape(true);
-		Field->AddChild(Input);
+		Field->AddSlot({.Content = Input});
 		auto Hint = MNew<MSearchHint>({.Text = Args._HintText, .Input = Input});
-		Field->AddChild(Hint, 1, {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center});
-		AddChild(Field, FMonaBoxSize::Fill());
+		Field->AddSlot({.Content = Hint, .Placement = 1, .Layout = {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center}});
+		AddSlot({.Content = Field, .Placement = FMonaBoxSize::Fill()});
 		auto Clear = MNew<MClearSearch>({.Input = Input});
 		Clear->SetName("Clear filter");
 		Clear->SetToolTipText("Clear search");
 		Clear->SetContent(MNew<MSearchIcon>({.Artwork = Args._ClearIcon}), {.Padding = {5, 5, 5, 5}});
 		ClearButton = Clear;
-		AddChild(Clear);
+		AddSlot({.Content = Clear});
 		Hint->SetCollapsed(TAttribute<bool>::CreateLambda([Input = Input] { return !Input->GetCurrentText().empty(); }));
 		Clear->SetCollapsed(Args._InitialText.empty());
 		Input->SetOnTextChanged(Args._OnTextChanged);
@@ -91,17 +101,18 @@ namespace Durin
 		ClearButton->SetCollapsed(Input->GetCurrentText().empty() || Width < MinWidth + 26);
 	}
 
-	auto MSearchBox::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MSearchBox::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::Down)
-		{
-			Input->RequestFocus();
-			return {.bHandled = true};
-		}
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		return FMonaReply::Handled().SetUserFocus(Input);
+	}
+
+	auto MSearchBox::OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
+	{
 		// The field handles reverting a draft first. An empty search lets its host handle Escape.
-		if (!Event.IsCancel() || !Input->HasFocus() || Input->GetCurrentText().empty()) return {};
+		if (!Event.IsCancel() || !Input->HasFocus() || Input->GetCurrentText().empty()) return FMonaReply::Unhandled();
 		Input->ResetText("");
-		return {.bHandled = true};
+		return FMonaReply::Handled();
 	}
 
 	auto MSearchBox::OnStyleChanged() -> void

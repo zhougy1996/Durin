@@ -79,31 +79,23 @@ namespace Durin
 		return Offset - Before;
 	}
 
-	auto MTableViewBase::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTableViewBase::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		return {Event.Type == EMonaInput::Wheel && ScrollBy(-Event.WheelDelta * LineHeight)};
+		return ScrollBy(-Event.WheelDelta * LineHeight) ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
 	auto MTableViewBase::RequestListRefresh() -> void
 	{
 		if (!CanChange()) return;
 		++Generation;
+		++RowInteractionRevision;
 		bRefresh = true;
 		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
 
-	auto MTableViewBase::InsertRow(ERowEdge Edge, std::shared_ptr<MWidget> Row) -> bool
-	{
-		return Edge == ERowEdge::Start ? PrependChild(Row) : AppendChild(Row);
-	}
-
-	auto MTableViewBase::RemoveRow(const std::shared_ptr<MWidget>& Row) -> bool
-	{
-		return DetachChild(Row);
-	}
-
 	auto MTableViewBase::UpdateChildrenAfterLayout() -> void
 	{
+		if (bRefreshDeferred) return;
 		const bool Reset = std::exchange(bRefresh, false);
 		ApplyOffset(ResolveOffset(Reset));
 		const auto Geometry = GetArrangedGeometry();
@@ -119,7 +111,14 @@ namespace Durin
 		}
 		const float Applied = Offset;
 		RegenerateItems(Begin, End, Reset);
-		if (bRefresh || Applied != Offset || PublishedOffset == Offset) return;
+		if (bRefresh)
+		{
+			// A replacement source superseded this realization. Let sibling views finish this frame.
+			bRefreshDeferred = true;
+			RequestWidgetUpdate();
+			return;
+		}
+		if (Applied != Offset || PublishedOffset == Offset) return;
 		PublishedOffset = Offset;
 		if (auto Callback = OnScrolled) Callback(GetScrollMetrics());
 	}

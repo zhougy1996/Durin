@@ -8,14 +8,11 @@
 
 namespace Durin::LevelEditor
 {
-	auto MRenderingDiagnosticsPanel::Create(const std::shared_ptr<FSceneViewportPanel>& Viewport)
-		-> std::shared_ptr<MRenderingDiagnosticsPanel>
+	auto MRenderingDiagnosticsPanel::Construct(FArguments Args) -> void
 	{
-		auto Panel = std::make_shared<MRenderingDiagnosticsPanel>();
-		Panel->ViewportPanel = Viewport;
-		Panel->View = std::make_shared<FMonaRenderingDiagnostics>();
-		Panel->View->Build(*Panel);
-		return Panel;
+		ViewportPanel = std::move(Args.Viewport);
+		View = std::make_shared<FMonaRenderingDiagnostics>();
+		View->Build(*this);
 	}
 
 	auto MRenderingDiagnosticsPanel::Tick(const FMonaGeometry& Geometry, double Now, float) -> void

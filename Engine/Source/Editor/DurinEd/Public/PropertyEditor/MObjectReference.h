@@ -30,11 +30,21 @@ namespace Durin::PropertyEditor
 	{
 	public:
 		using FAssign = std::function<bool(FReferenceValue)>;
-		DURINED_API static auto Create(std::string Label, const DClass* Required, const FReferenceDisplay& Initial,
-			FAssign Assign, std::function<void()> Load, std::function<void(std::string)> Error,
-			TObjectKey<AActor> ContextActor = {}, std::function<bool()> IsCurrent = {},
-			FReferenceActions Actions = {}, FReferenceAssetFilter Filter = {},
-			FReferencePresentation Presentation = {}) -> std::shared_ptr<MObjectReference>;
+		struct FArguments
+		{
+			std::string Label;
+			const DClass* Required;
+			FReferenceDisplay Initial;
+			FAssign Assign;
+			std::function<void()> Load;
+			std::function<void(std::string)> Error;
+			TObjectKey<AActor> ContextActor;
+			std::function<bool()> IsCurrent;
+			FReferenceActions Actions;
+			FReferenceAssetFilter Filter;
+			FReferencePresentation Presentation;
+		};
+		DURINED_API auto Construct(FArguments Args) -> void;
 		DURINED_API auto Display(const FReferenceDisplay& State, std::string_view Hint = {}) -> void;
 
 	private:
@@ -42,9 +52,9 @@ namespace Durin::PropertyEditor
 		auto Open() -> void;
 		auto Close() -> void;
 		auto Clear() -> void;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
-		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override;
-		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
+		DURINED_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		DURINED_API auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override;
+		DURINED_API auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override;
 		auto Execute(EReferenceAction Action) -> void;
 		FReferenceActions Actions;
 		FReferenceAssetFilter Filter;

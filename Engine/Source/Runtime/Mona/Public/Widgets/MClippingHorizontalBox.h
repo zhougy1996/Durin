@@ -12,7 +12,7 @@ namespace Durin
 		auto AddCommand(const std::shared_ptr<MWidget>& Child, FMonaSlot Layout = {}) -> bool
 		{
 			auto Slot = MNew<MSizeBox>({});
-			if (Overflow || !Slot->SetContent(Child, Layout) || !AddChild(Slot)) return false;
+			if (Overflow || !Slot->SetContent(Child, Layout) || !AddSlot({.Content = Slot})) return false;
 			Commands.push_back(Child);
 			return true;
 		}
@@ -28,7 +28,7 @@ namespace Durin
 		auto GetCommands() const -> const std::vector<std::shared_ptr<MWidget>>& { return Commands; }
 
 	private:
-		using MHorizontalBox::AddChild;
+		using MHorizontalBox::AddSlot;
 		using MHorizontalBox::RemoveChild;
 		auto ComputeDesiredSize() const -> FVector2f override
 		{

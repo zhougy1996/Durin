@@ -27,8 +27,6 @@ namespace Durin::ContentBrowser::Private
 	namespace
 	{
 		using FId = FMonaListItemId;
-		using FIntent = MListView::ESelectionIntent;
-		using FResult = MListView::EPressResult;
 
 		using ESort = EContentBrowserSortColumn;
 		using EOrder = EMonaColumnSort;
@@ -73,11 +71,32 @@ namespace Durin::ContentBrowser::Private
 			auto HasDynamicChildren() const -> bool override { return true; }
 			auto UpdateChildrenAfterLayout() -> void override;
 			auto Styles() const -> const FMonaStyles& { return FMonaStyleSet::Resolve(GetStyleSet()); }
-			std::function<bool(const FMonaInput&)> Handle;
+			std::function<bool(const FMonaPointerEvent&)> Context;
+			std::function<bool(const FMonaKeyEvent&, bool)> Key;
+			std::function<bool(const FMonaTextEvent&)> Character;
 			std::function<bool(const FMonaDragDropEvent&, bool)> Receive;
-			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override { return Receive(Event, false); }
-			auto OnDrop(const FMonaDragDropEvent& Event) -> bool override { return Receive(Event, true); }
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override { return {Handle(Event)}; }
+			auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override { return Receive(Event, false) ? FMonaReply::Handled() : FMonaReply::Unhandled(); }
+			auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override { return Receive(Event, true) ? FMonaReply::Handled() : FMonaReply::Unhandled(); }
+			auto OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				return Context(Event) ? FMonaReply::Handled() : FMonaReply::Unhandled();
+			}
+
+			auto OnPreviewKeyDown(const FMonaGeometry&, const FMonaKeyEvent& Event) -> FMonaReply override;
+			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+			{
+				return Key(Event, false) ? FMonaReply::Handled() : FMonaReply::Unhandled();
+			}
+
+			auto OnKeyUp(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+			{
+				return Key(Event, true) ? FMonaReply::Handled() : FMonaReply::Unhandled();
+			}
+
+			auto OnKeyChar(const FMonaGeometry& Geometry, const FMonaTextEvent& Event) -> FMonaReply override
+			{
+				return Character(Event) ? FMonaReply::Handled() : FMonaReply::Unhandled();
+			}
 		};
 
 		class MBrowserRow final : public MMultiColumnTableRow
@@ -85,7 +104,7 @@ namespace Durin::ContentBrowser::Private
 		public:
 			std::shared_ptr<const FContentBrowserItem> Record;
 			std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
-			auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
+			auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation> override
 			{
 				return BeginDrag ? BeginDrag(GetItemId().value_or(FId{})) : nullptr;
 			}
@@ -96,8 +115,8 @@ namespace Durin::ContentBrowser::Private
 				if (Column == "Name")
 				{
 					auto Line = MNew<MHorizontalBox>({});
-					Line->AddChild(MNew<MEditorIcon>({.Icon = ItemIcon(Item)}), {}, {.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
-					Line->AddChild(MNew<MEllipsisLabel>({.Text = Item.GetItemName()}), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+					Line->AddSlot({.Content = MNew<MEditorIcon>({.Icon = ItemIcon(Item)}), .Layout = {.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center}});
+					Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Item.GetItemName()}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 					return Line;
 				}
 				if (Column == "Type")
@@ -126,11 +145,19 @@ namespace Durin::ContentBrowser::Private
 			Modal->OnClosed = [Weak] {
 				if (auto V = Weak.lock()) V->ResetModal();
 			};
-			Surface->AddChild(Root, 0);
-			Surface->AddChild(Modal, 1);
-			Root->Handle = [Weak](const FMonaInput& Event) {
+			Surface->AddSlot({.Content = Root, .Placement = 0});
+			Surface->AddSlot({.Content = Modal, .Placement = 1});
+			Root->Context = [Weak](const FMonaPointerEvent& Event) {
 				auto V = Weak.lock();
-				return V && V->Live() && V->Input(Event);
+				return V && V->Live() && V->OpenContext(Event);
+			};
+			Root->Key = [Weak](const FMonaKeyEvent& Event, bool Released) {
+				auto V = Weak.lock();
+				return V && V->Live() && V->OnKey(Event, Released);
+			};
+			Root->Character = [Weak](const FMonaTextEvent& Event) {
+				auto V = Weak.lock();
+				return V && V->Live() && V->Tree->HasFocusWithin() && V->FindFolder(V->TypeAhead.Read(Event));
 			};
 			Root->Receive = [Weak](const FMonaDragDropEvent& Event, bool Commit) {
 				auto V = Weak.lock();
@@ -145,12 +172,11 @@ namespace Durin::ContentBrowser::Private
 				auto Generate = [Weak, Menu]() -> std::shared_ptr<MWidget> {
 					auto V = Weak.lock();
 					if (!V || !V->Live()) return {};
-					return V->GetItemContextMenu(Menu == EBrowserMenu::Context ? V->Cursor : FId{}, {}, Menu);
+					return V->GetItemContextMenu(Menu == EBrowserMenu::Context ? V->Cursor() : FId{}, {}, Menu);
 				};
 				if (Menu == EBrowserMenu::Create) return MNew<SComboButton>({.Caption = Label, .OnGetMenuContent = Generate});
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddChild(MNew<MEditorIcon>({.Icon = Menu == EBrowserMenu::Import ? EEditorIcon::Import : EEditorIcon::More}),
-					{}, {.Vertical = EMonaAlign::Center});
+				Row->AddSlot({.Content = MNew<MEditorIcon>({.Icon = Menu == EBrowserMenu::Import ? EEditorIcon::Import : EEditorIcon::More}), .Layout = {.Vertical = EMonaAlign::Center}});
 				if (Menu == EBrowserMenu::Import)
 				{
 					auto Text = MNew<MLabel>({.Text = Label});
@@ -158,32 +184,32 @@ namespace Durin::ContentBrowser::Private
 						auto V = Weak.lock();
 						return !V || V->Root->GetArrangedGeometry().GetLocalSize().x < 760;
 					}));
-					Row->AddChild(Text, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+					Row->AddSlot({.Content = Text, .Layout = {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center}});
 				}
 				auto Button = MNew<SComboButton>({.Content = Row, .OnGetMenuContent = Generate});
 				Button->SetToolTipText(Label);
 				return Button;
 			};
 			auto Add = MenuButton("+ Add", EBrowserMenu::Create);
-			Navigation->AddChild(Add, {}, {.Padding = {6, 4, 4, 4}});
+			Navigation->AddSlot({.Content = Add, .Layout = {.Padding = {6, 4, 4, 4}}});
 			auto Import = MenuButton("Import", EBrowserMenu::Import);
-			Navigation->AddChild(Import, {}, {.Padding = {0, 4, 6, 4}});
-			Navigation->AddChild(MNew<MSeparator>({}), {}, {.Padding = {.Right = 4}, .Vertical = EMonaAlign::Center});
+			Navigation->AddSlot({.Content = Import, .Layout = {.Padding = {0, 4, 6, 4}}});
+			Navigation->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Padding = {.Right = 4}, .Vertical = EMonaAlign::Center}});
 			auto History = [&](const char* Label, EEditorIcon Icon, int32 Delta) {
-				Navigation->AddChild(MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(Icon).Compact(true).Entry({Label, {
+				Navigation->AddSlot({.Content = MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(Icon).Compact(true).Entry({Label, {
 					.Execute = [Weak, Delta] { if (auto V = Weak.lock(); V && V->Live()) V->Browser.NavigateHistory(Delta); },
 					.CanExecute = [Weak, Delta] {
 						auto V = Weak.lock();
 						return V && V->Live() && V->Browser.Model.CanNavigateHistory(Delta);
-					}}})));
+					}}}))});
 			};
 			History("Back", EEditorIcon::Back, -1);
 			History("Forward", EEditorIcon::Forward, 1);
-			Navigation->AddChild(MNew<MSeparator>({}), {}, {.Vertical = EMonaAlign::Center});
-			Navigation->AddChild(Crumbs, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 0}});
+			Navigation->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Vertical = EMonaAlign::Center}});
+			Navigation->AddSlot({.Content = Crumbs, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {4, 0, 4, 0}}});
 			auto Bar = MNew<MHorizontalBox>({});
 			auto ModeButton = [&](const char* Label, EEditorIcon Icon, EContentBrowserViewMode Mode) {
-				Bar->AddChild(MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(Icon).Compact(true).Entry({Label, {
+				Bar->AddSlot({.Content = MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(Icon).Compact(true).Entry({Label, {
 					.Execute = [Weak, Mode] {
 						if (auto V = Weak.lock(); V && V->Live())
 						{
@@ -194,7 +220,7 @@ namespace Durin::ContentBrowser::Private
 					.IsChecked = [Weak, Mode] {
 						auto V = Weak.lock();
 						return V && V->Live() && V->Browser.ViewMode == Mode;
-					}}})));
+					}}}))});
 			};
 			ModeButton("Grid", EEditorIcon::Grid, EContentBrowserViewMode::Grid);
 			ModeButton("List", EEditorIcon::List, EContentBrowserViewMode::Details);
@@ -234,17 +260,17 @@ namespace Durin::ContentBrowser::Private
 					}
 				}));
 			Filter->SetName("Filter");
-			Options->AddChild(Filter, {}, {.Padding = {6, 4, 6, 4}});
-			Options->AddChild(Search, FMonaBoxSize::Fill(), {.Padding = {0, 4, 6, 4}});
+			Options->AddSlot({.Content = Filter, .Layout = {.Padding = {6, 4, 6, 4}}});
+			Options->AddSlot({.Content = Search, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 4, 6, 4}}});
 			auto Actions = MenuButton("Actions", EBrowserMenu::Context);
-			Bar->AddChild(Actions, {}, {.Padding = {.Left = 4}});
-			Options->AddChild(Bar, {}, {.Padding = {0, 4, 6, 4}});
-			Root->AddChild(Navigation);
+			Bar->AddSlot({.Content = Actions, .Layout = {.Padding = {.Left = 4}}});
+			Options->AddSlot({.Content = Bar, .Layout = {.Padding = {0, 4, 6, 4}}});
+			Root->AddSlot({.Content = Navigation});
 
-			Tree = MNew<MTreeView>({.ItemHeight = 26, .OnGenerateRow = [Weak](FId Id, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget> {
+			Tree = MNew<MTreeView>({.ItemHeight = 26, .OnGenerateRow = [Weak](FId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
 				if (!V || V->Lifetime.expired() || !Id.Value) return {};
-				auto Row = Recycled ? std::static_pointer_cast<MIconTreeRow>(Recycled) : MNew<MIconTreeRow>({.Indent = 14});
+				auto Row = MNew<MIconTreeRow>({.Indent = 14});
 				if (Id == FavoritesGroup)
 				{
 					Row->SetToolTipText("Favorite folders");
@@ -274,32 +300,22 @@ namespace Durin::ContentBrowser::Private
 			});
 			Tree->SetControlSpaceSelectionEnabled(false);
 			Tree->SetSelectionMode(EMonaSelectionMode::Single);
-			Tree->SetOnSelectionChanged([Weak](const FMonaListSelectionModel& Selection, EMonaSelectInfo Info) {
-				if (Info == EMonaSelectInfo::Direct || Info == EMonaSelectInfo::Refresh) return;
+			Tree->SetOnSelectionChanged([Weak](FId Id, EMonaSelectInfo Info) {
+				if (Info == EMonaSelectInfo::Direct) return;
 				auto V = Weak.lock();
-				const auto Id = Selection.GetSelectorItem();
-				if (V && V->Live() && Id) V->OpenFolder(*Id);
+				if (V && V->Live() && Id.Value) V->OpenFolder(Id);
 			});
-			List = MNew<MListView>({.ItemHeight = 24, .OnGenerateRow =
-				[Weak](FId Id, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget> {
+			List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 24, .OnGenerateRow =
+				[Weak](FId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 					auto V = Weak.lock();
 					if (!V || V->Lifetime.expired() || !Id.Value || !V->Records || Id.Value > V->Records->Items.size()) return {};
-					auto Row = std::static_pointer_cast<MBrowserRow>(Recycled);
-					if (!Row) Row = MNew<MBrowserRow>({});
+					auto Row = MNew<MBrowserRow>({});
 					Row->Record = V->Records->Items[Id.Value - 1];
 					Row->BeginDrag = V->StartDrag;
 					return Row;
 				}, .SelectionMode = EMonaSelectionMode::Multi});
 			List->SetControlSpaceSelectionEnabled(false);
-			IntentHandler = [Weak](FIntent Intent, FId Id, EKeyModFlags Mods) {
-				auto V = Weak.lock();
-				return V && V->Live() ? V->Select(Intent, V->Position(Id), Mods) : FResult::Reject;
-			};
-			List->SetOnSelectionIntent(IntentHandler);
-			DoubleClickHandler = [Weak](FId Id) {
-				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(V->Position(Id));
-			};
-			List->SetOnMouseButtonDoubleClick(DoubleClickHandler);
+			BindResults(*List);
 			using ESize = EMonaColumnSize;
 			MHeaderRow::FColumns Columns{
 				{"Name", "Name", ESize::Fill, 1, true, EOrder::Ascending, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center}, 160},
@@ -351,11 +367,11 @@ namespace Durin::ContentBrowser::Private
 				}));
 			FolderSearch->GetInput()->SetName("Search folders");
 			FolderSearch->GetInput()->SetToolTipText("Filter loaded folders by name");
-			Sidebar->AddChild(FolderSearch, {}, {.Padding = {6, 4, 6, 4}});
-			Sidebar->AddChild(MNew<MTableView>({.Body = Tree}), FMonaBoxSize::Fill(), {.Padding = {.Bottom = 4}});
+			Sidebar->AddSlot({.Content = FolderSearch, .Layout = {.Padding = {6, 4, 6, 4}}});
+			Sidebar->AddSlot({.Content = MNew<MTableView>({.Body = Tree}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Bottom = 4}}});
 			auto Results = std::make_shared<MBrowserResults>();
-			Results->AddChild(Options);
-			Results->AddChild(Body, FMonaBoxSize::Fill());
+			Results->AddSlot({.Content = Options});
+			Results->AddSlot({.Content = Body, .Placement = FMonaBoxSize::Fill()});
 			Panes = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Sidebar, Ratio, 112.f}, {Results, 1.f - Ratio, 216.f}},
 				.OnResizeRequested = [Weak](size_t, float Left, size_t, float Right) {
 					if (auto V = Weak.lock(); V && V->Live() && Left + Right > 0)
@@ -365,7 +381,7 @@ namespace Durin::ContentBrowser::Private
 					}
 				}});
 			Panes->SetStyleRole(&FMonaStyles::TreeSplitter);
-			Root->AddChild(Panes, FMonaBoxSize::Fill());
+			Root->AddSlot({.Content = Panes, .Placement = FMonaBoxSize::Fill()});
 			auto Footer = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
 			auto FavoriteButton = MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(EEditorIcon::Favorite).Compact(true).Entry({"Favorite current folder", {
 				.Execute = [Weak] {
@@ -404,21 +420,21 @@ namespace Durin::ContentBrowser::Private
 					V->Tree->RequestFocus();
 				}
 			}}}));
-			Navigation->AddChild(FavoriteButton, {}, {.Padding = {4, 4, 6, 4}});
-			Footer->AddChild(Locate);
-			Footer->AddChild(Collapse);
-			Footer->AddChild(MNew<MSeparator>({}), {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
-			Footer->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {7, 1, 7, 1}});
-			Footer->AddChild(Sort);
+			Navigation->AddSlot({.Content = FavoriteButton, .Layout = {.Padding = {4, 4, 6, 4}}});
+			Footer->AddSlot({.Content = Locate});
+			Footer->AddSlot({.Content = Collapse});
+			Footer->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center}});
+			Footer->AddSlot({.Content = Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {7, 1, 7, 1}}});
+			Footer->AddSlot({.Content = Sort});
 			auto ZoomButton = [&](const char* Label, EEditorIcon Icon, float Delta) {
-				Footer->AddChild(MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(Icon).Compact(true).Entry({Label, {
+				Footer->AddSlot({.Content = MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(Icon).Compact(true).Entry({Label, {
 					.Execute = [Weak, Delta] { if (auto V = Weak.lock()) V->Zoom(Delta); },
 					.CanExecute = [Weak, Delta] { auto V = Weak.lock(); return V && V->CanZoom(Delta); },
 					.IsVisible = [Weak] {
 						auto V = Weak.lock();
 						return V && V->Live() && V->Grid && !V->Grid->GetTileLayout().Compact
 							&& V->Root->GetArrangedGeometry().GetLocalSize().x >= 480;
-					}}})));
+					}}}))});
 			};
 			ZoomButton("Smaller thumbnails", EEditorIcon::ZoomOut, -1);
 			ZoomTrack->SetName("Thumbnail size");
@@ -435,9 +451,9 @@ namespace Durin::ContentBrowser::Private
 				return !V || !V->Live() || !V->Grid || V->Grid->GetTileLayout().Compact || V->Browser.bIconSizeLocked
 					|| V->Root->GetArrangedGeometry().GetLocalSize().x < 620;
 			}));
-			Footer->AddChild(ZoomTrack, {}, {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+			Footer->AddSlot({.Content = ZoomTrack, .Layout = {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 			ZoomButton("Larger thumbnails", EEditorIcon::ZoomIn, 1);
-			Root->AddChild(Footer);
+			Root->AddSlot({.Content = Footer});
 		}
 
 		auto FocusSearch() -> void override
@@ -477,15 +493,11 @@ namespace Durin::ContentBrowser::Private
 			{
 				// A new projection invalidates positional gestures.
 				PressedKey.reset();
-				FContentBrowserItemKey Previous;
-				if (Cursor.Value && Cursor.Value <= Items.size()) Previous = Items[Cursor.Value - 1].GetItemKey();
 				Items = Model.GetItems();
 				Indices.clear();
 				Indices.reserve(Items.size());
 				for (size_t I = 0; I < Items.size(); ++I) Indices.emplace(Items[I].GetItemKey(), FId{I + 1});
 				DetailsDirty = true;
-				auto Found = Indices.find(Previous);
-				Cursor = Found == Indices.end() ? FId{} : Found->second;
 			}
 			if (DetailsDirty || RowPresentation != Browser.PresentationRevision)
 			{
@@ -497,18 +509,18 @@ namespace Durin::ContentBrowser::Private
 				std::vector<FId> Order;
 				Order.reserve(Items.size());
 				for (auto Index : Items.GetIndices()) Order.push_back({Index + 1});
-				List->RefreshItems(FMonaListItemsSource::Create(Order));
+				List->SetItemsSource(FMonaListItemsSource::Create(Order));
 				if (Rebind) List->RebuildList();
 				DetailsDirty = false;
 			}
-			ProjectSelection();
 			UpdateBody(Changed);
+			RestoreSelection();
 			ZoomTrack->SetValue(Browser.IconSize);
 			PresentThumbnails();
 			const auto Count = Browser.SelectionState.Selected.size();
 			std::string Message = std::format("{} {}", Items.size(), Items.size() == 1 ? "item" : "items");
 			if (Count) Message += std::format("    ·    {} selected", Count);
-			if (const auto* Item = Primary(Cursor); Count == 1 && Item && Browser.SelectionState.Selected.contains(Item->GetItemKey()))
+			if (const auto* Item = Primary(Cursor()); Count == 1 && Item && Browser.SelectionState.Selected.contains(Item->GetItemKey()))
 				Message += "    ·    " + Item->GetItemName();
 			if (Model.IsLoading()) Message = "Loading content...";
 			else if (!Model.GetEnumerationDiagnostics().empty()) Message = Model.GetEnumerationDiagnostics().front().Message;
@@ -541,11 +553,22 @@ namespace Durin::ContentBrowser::Private
 			if (Live() && Grid) Grid->Present(*Browser.ThumbnailReferences);
 		}
 
+		auto ActivateResult(const FMonaKeyEvent& Event) -> bool
+		{
+			if (!Live() || Event.Mods != EKeyModFlags::None || Event.GetAction() != EMonaAction::Accept
+				|| !Results()->HasFocus()) return false;
+			if (!Event.bRepeat && Items.begin() == Browser.Model.GetItems().begin())
+				if (const auto* Item = Primary(Cursor())) Browser.Execute(EBrowserCommand::Open, Item);
+			return true;
+		}
+
 		auto AfterLayout() -> void
 		{
 			if (!Live()) return;
 			UpdateSplitter();
+			const auto Previous = Results();
 			UpdateBody(false);
+			if (Previous != Results()) RestoreSelection();
 		}
 
 		auto ResetTypeAhead(const std::shared_ptr<MWidget>& Next) -> void
@@ -567,21 +590,20 @@ namespace Durin::ContentBrowser::Private
 			Picker->Submit = std::move(Submit);
 			const auto Weak = std::weak_ptr(Picker);
 			auto Box = MNew<MVerticalBox>({});
-			Box->AddChild(MNew<MLabel>({.Text = Duplicate ? "Duplicate Asset To" : "Move Selection To", .Role = &FMonaStyles::Heading}),
-				{}, {.Padding = {12, 8, 12, 6}});
+			Box->AddSlot({.Content = MNew<MLabel>({.Text = Duplicate ? "Duplicate Asset To" : "Move Selection To", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {12, 8, 12, 6}}});
 			auto Header = MNew<MHorizontalBox>({});
 			Picker->Up = MNew<MButton>({.Caption = "Up", .OnClick = [Weak] {
 				if (auto P = Weak.lock()) P->Navigate(P->Parent);
 			}});
-			Header->AddChild(Picker->Up);
-			Header->AddChild(Picker->Path, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-			Box->AddChild(Header, {}, {.Padding = {12, 0, 12, 6}});
-			Box->AddChild(Picker->Body, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 6}});
+			Header->AddSlot({.Content = Picker->Up});
+			Header->AddSlot({.Content = Picker->Path, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
+			Box->AddSlot({.Content = Header, .Layout = {.Padding = {12, 0, 12, 6}}});
+			Box->AddSlot({.Content = Picker->Body, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {12, 0, 12, 6}}});
 			auto Buttons = MNew<MHorizontalBox>({});
 			Picker->Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Owner = weak_from_this()] {
 				if (auto V = Owner.lock()) V->Dismiss();
 			}});
-			Buttons->AddChild(Picker->Cancel);
+			Buttons->AddSlot({.Content = Picker->Cancel});
 			Picker->Accept = MNew<MButton>({.Caption = Duplicate ? "Duplicate" : "Move", .OnClick = [Weak, Owner = weak_from_this()] {
 				if (auto V = Owner.lock()) V->Defer([Weak, Owner] {
 					auto P = Weak.lock();
@@ -592,8 +614,8 @@ namespace Durin::ContentBrowser::Private
 				});
 			}});
 			Picker->Accept->SetStyleRole(&FMonaStyles::Primary);
-			Buttons->AddChild(Picker->Accept, {}, {.Padding = {8, 0, 0, 0}});
-			Box->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+			Buttons->AddSlot({.Content = Picker->Accept, .Layout = {.Padding = {8, 0, 0, 0}}});
+			Box->AddSlot({.Content = Buttons, .Layout = {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End}});
 			auto Card = MNew<MSizeBox>({.Width = {.Override = 420}, .Height = {.Override = 300}, .Content = Box});
 			Picker->Navigate = [Weak, Owner = weak_from_this()](std::string Path) {
 				if (auto P = Weak.lock()) P->Next = std::move(Path);
@@ -670,7 +692,7 @@ namespace Durin::ContentBrowser::Private
 					if (auto State = Weak.lock()) State->Navigate(Path);
 				}});
 				Button->SetStyleRole(&FMonaStyles::Tool);
-				Rows->AddChild(Button);
+				Rows->AddSlot({.Content = Button});
 			};
 			if (P.Children)
 			{
@@ -683,10 +705,10 @@ namespace Durin::ContentBrowser::Private
 			}
 			else for (const auto& Mount : Model.GetMounts())
 				if (Mount.bContentWritable) Add(Mount.VirtualRoot, Mount.PhysicalRoot);
-			if (Empty) Rows->AddChild(MNew<MLabel>({
-				.Text = P.Children ? "No subfolders" : "No writable content roots"}));
+			if (Empty) Rows->AddSlot({.Content = MNew<MLabel>({
+				.Text = P.Children ? "No subfolders" : "No writable content roots"})});
 			auto Scroll = MNew<MScrollBox>({});
-			Scroll->AddChild(Rows);
+			Scroll->AddSlot({.Content = Rows});
 			if (P.Body->HasFocusWithin()) P.Cancel->RequestFocus();
 			P.Body->SetContent(Scroll);
 		}
@@ -715,20 +737,20 @@ namespace Durin::ContentBrowser::Private
 			Issue.reset();
 		}
 
-		auto Results() const -> std::shared_ptr<MListView> { return Grid ? Grid : List; }
+		auto Results() const -> std::shared_ptr<MListView<FMonaListItemId>> { return Grid ? Grid : List; }
 
 		auto ShowInfo() -> void
 		{
 			auto Rows = MNew<MScrollBox>({});
-			Rows->AddChild(MNew<MLabel>({.Text = "Selection Details"}));
+			Rows->AddSlot({.Content = MNew<MLabel>({.Text = "Selection Details"})});
 			for (const auto& Row : Browser.SelectionDetails())
-				Rows->AddChild(MNew<MEllipsisLabel>({.Text = Row.Label + "    " + Row.Value}));
+				Rows->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Row.Label + "    " + Row.Value})});
 			auto Cancel = MNew<MButton>({.Caption = "Close", .OnClick = [Weak = weak_from_this()] {
 				if (auto V = Weak.lock()) V->Modal->Close();
 			}});
 			auto Box = MNew<MVerticalBox>({});
-			Box->AddChild(Rows, FMonaBoxSize::Fill());
-			Box->AddChild(Cancel);
+			Box->AddSlot({.Content = Rows, .Placement = FMonaBoxSize::Fill()});
+			Box->AddSlot({.Content = Cancel});
 			auto Size = MNew<MSizeBox>({.Width = {.Override = 340}, .Height = {.Override = 320}, .Content = Box});
 			Modal->Open(Size, Cancel, Root, Results());
 		}
@@ -736,13 +758,13 @@ namespace Durin::ContentBrowser::Private
 		// Both views use record IDs. Browser commands address the current display order.
 		auto Position(FId Record) const -> FId
 		{
-			auto Index = List->GetItemsSource()->FindIndex(Record);
+			auto Index = List->IndexOfItem(Record);
 			return Index ? FId{uint64(*Index) + 1} : FId{};
 		}
 
 		auto RecordId(FId Position) const -> FId
 		{
-			const auto& Order = List->GetItemsSource()->GetItems();
+			const auto Order = List->GetItems();
 			return Position.Value && Position.Value <= Order.size() ? Order[Position.Value - 1] : FId{};
 		}
 
@@ -804,7 +826,7 @@ namespace Durin::ContentBrowser::Private
 			return GenerateMenu("ContentBrowser.AssetContextMenu", std::move(Actions));
 		}
 
-		static auto Hit(const MListView& View, FVector2f Point) -> FId
+		static auto Hit(const MListViewBase& View, FVector2f Point) -> FId
 		{
 			for (const auto& Row : View.GetRealizedRows())
 				if (Row->GetArrangedGeometry().Clip.Contains(Point)) return View.GetItemId(*Row).value_or(FId{});
@@ -884,55 +906,62 @@ namespace Durin::ContentBrowser::Private
 			return true;
 		}
 
-		auto Input(const FMonaInput& Event) -> bool
+		auto OpenContext(const FMonaPointerEvent& Event) -> bool
 		{
-			if (Event.Type == EMonaInput::ContextMenu)
+			const bool Keyboard = Event.Source == EMonaInputSource::Keyboard;
+			const auto Point = Event.Position;
+			if (Keyboard ? Tree->HasFocusWithin() : Tree->GetArrangedGeometry().Clip.Contains(Point))
 			{
-				const bool Keyboard = Event.Source == EMonaInputSource::Keyboard;
-				const auto Point = Event.Position;
-				if (Keyboard ? Tree->HasFocusWithin() : Tree->GetArrangedGeometry().Clip.Contains(Point))
+				const auto Id = Keyboard ? Tree->GetSelection().GetSelectorItem().value_or(FId{}) : Hit(*Tree, Point);
+				if (Id == FavoritesGroup) return true;
+				std::string Path = Browser.Model.GetCurrentPhysicalPath();
+				if (const auto* Favorite = FavoritePath(Id))
 				{
-					const auto Id = Keyboard ? Tree->GetSelection().GetSelectorItem().value_or(FId{}) : Hit(*Tree, Point);
-					if (Id == FavoritesGroup) return true;
-					std::string Path = Browser.Model.GetCurrentPhysicalPath();
-					if (const auto* Favorite = FavoritePath(Id))
-					{
-						const auto Resolved = FMountPaths::ResolveAssetPath(*Favorite);
-						if (!Resolved) return true;
-						Path = Resolved->PhysicalPath.generic_string();
-					}
-					else if (Id.Value && Id.Value <= Paths.size()) Path = Paths[Id.Value - 1];
-					Root->PushMenu(GetItemContextMenu({}, Path, EBrowserMenu::Context, Point), Point);
+					const auto Resolved = FMountPaths::ResolveAssetPath(*Favorite);
+					if (!Resolved) return true;
+					Path = Resolved->PhysicalPath.generic_string();
 				}
-				else if (Keyboard ? Results()->HasFocusWithin() : Body->GetArrangedGeometry().Clip.Contains(Point))
-				{
-					auto Id = Keyboard ? Cursor : Position(Grid ? Grid->Hit(Point) : Hit(*List, Point));
-					const auto* Item = Primary(Id);
-					const bool Create = Event.Has(EKeyModFlags::Control);
-					if (!Create && (!Item || !Browser.SelectionState.Selected.contains(Item->GetItemKey())))
-						Select(Item ? FIntent::Press : FIntent::Clear, Id, EKeyModFlags::None);
-					Root->PushMenu(GetItemContextMenu(Create ? FId{} : Id, {}, Create ? EBrowserMenu::Create : EBrowserMenu::Context, Point), Point);
-				}
-				else return false;
-				return true;
+				else if (Id.Value && Id.Value <= Paths.size()) Path = Paths[Id.Value - 1];
+				Root->PushMenu(GetItemContextMenu({}, Path, EBrowserMenu::Context, Point), Point);
 			}
-			if (const auto Codepoint = Tree->HasFocusWithin() ? TypeAhead.Read(Event) : 0)
+			else if (Keyboard ? Results()->HasFocusWithin() : Body->GetArrangedGeometry().Clip.Contains(Point))
 			{
-				auto Match = TypeAhead.Match(*Tree, Codepoint, [this](FId Id) {
-					if (const auto* Favorite = FavoritePath(Id)) return FolderName(*Favorite);
-					const auto& Path = Paths.at(Id.Value - 1);
-					auto Virtual = Id.Value <= RootCount ? Browser.PhysicalToVirtualDirectory(Path) : std::string{};
-					return FolderName(Virtual.empty() ? Path : Virtual);
-				});
-				if (Match.Value)
+				auto Id = Keyboard ? Cursor() : Position(Grid ? Grid->Hit(Point) : Hit(*List, Point));
+				const auto* Item = Primary(Id);
+				const bool Create = Event.Has(EKeyModFlags::Control);
+				if (!Create && (!Item || !Browser.SelectionState.Selected.contains(Item->GetItemKey())))
 				{
-					Tree->SetSelection(Match);
-					Tree->RequestScrollIntoView(Match);
-					OpenFolder(Match);
+					if (Item) Results()->SetSelection(RecordId(Id), EMonaSelectInfo::MouseClick);
+					else Browser.ClearSelection();
 				}
-				return true;
+				Root->PushMenu(GetItemContextMenu(Create ? FId{} : Id, {}, Create ? EBrowserMenu::Create : EBrowserMenu::Context, Point), Point);
 			}
-			if (Event.Type != EMonaInput::KeyDown || Search->HasFocusWithin() || FolderSearch->HasFocusWithin()) return false;
+			else return false;
+			return true;
+		}
+
+		auto FindFolder(uint32 Codepoint) -> bool
+		{
+			if (!Codepoint) return false;
+			auto Match = TypeAhead.Match(*Tree, Codepoint, [this](FId Id) {
+				if (const auto* Favorite = FavoritePath(Id)) return FolderName(*Favorite);
+				const auto& Path = Paths.at(Id.Value - 1);
+				auto Virtual = Id.Value <= RootCount ? Browser.PhysicalToVirtualDirectory(Path) : std::string{};
+				return FolderName(Virtual.empty() ? Path : Virtual);
+			});
+			if (Match.Value)
+			{
+				Tree->SetSelection(Match);
+				Tree->RequestScrollIntoView(Match);
+				OpenFolder(Match);
+			}
+			return true;
+		}
+
+		auto OnKey(const FMonaKeyEvent& Event, bool Released) -> bool
+		{
+			if (Tree->HasFocusWithin() && FindFolder(TypeAhead.Read(Event, Released))) return true;
+			if (Released || Search->HasFocusWithin() || FolderSearch->HasFocusWithin()) return false;
 			using enum EBrowserCommand;
 			std::optional<EBrowserCommand> Command;
 			if (Event.Mods == EKeyModFlags::None)
@@ -980,18 +1009,18 @@ namespace Durin::ContentBrowser::Private
 			if (!Name && (Browser.PendingFolder || Browser.RenameTarget.IsValid()))
 			{
 				auto Box = MNew<MVerticalBox>({});
-				Box->AddChild(MNew<MLabel>({.Text = Browser.PendingFolder ? "New Folder" : "Rename"}));
-				Name = std::make_shared<MBrowserName>(Browser.RenameBuffer.data());
+				Box->AddSlot({.Content = MNew<MLabel>({.Text = Browser.PendingFolder ? "New Folder" : "Rename"})});
+				Name = MNew<MBrowserName>({Browser.RenameBuffer.data()});
 				Name->Submit = [Weak = weak_from_this()] {
 					if (auto V = Weak.lock()) V->Defer([Self = V.get()] { Self->SubmitName(); });
 				};
-				Box->AddChild(Name);
+				Box->AddSlot({.Content = Name});
 				Issue = MNew<MEllipsisLabel>({.Text = ""});
-				Box->AddChild(Issue);
-				Box->AddChild(MNew<MButton>({.Caption = "Confirm", .OnClick = Name->Submit}));
-				Box->AddChild(MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = weak_from_this()] {
+				Box->AddSlot({.Content = Issue});
+				Box->AddSlot({.Content = MNew<MButton>({.Caption = "Confirm", .OnClick = Name->Submit})});
+				Box->AddSlot({.Content = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = weak_from_this()] {
 					if (auto V = Weak.lock()) V->Modal->Close();
-				}}));
+				}})});
 				auto Size = MNew<MSizeBox>({.Width = {.Override = 340}, .Content = Box});
 				Modal->Open(Size, Name, Root, Results());
 			}
@@ -1086,13 +1115,13 @@ namespace Durin::ContentBrowser::Private
 			const auto Layout = Grid && !Geometry.IsArranged() ? Grid->GetTileLayout() : TileLayout(Geometry);
 			const bool Replace = Tiles ? !Grid || Grid->GetTileLayout() != Layout : !Details->GetParent();
 			const bool Reflow = Tiles && (Replace || Grid->GetItemsSource() != List->GetItemsSource());
-			FId Target = Replace || Changed ? Cursor : FId{};
+			FId Target = Replace || Changed ? Cursor() : FId{};
 			FId Anchor;
 			if (Reflow && Grid)
 			{
 				// Restore the first visible item by key. Only follow a cursor that was on screen.
 				if (const auto It = Indices.find(Grid->FirstVisibleKey()); It != Indices.end()) Anchor = It->second;
-				Target = Grid->IsCursorVisible() ? Cursor : FId{};
+				Target = Grid->IsCursorVisible() ? Cursor() : FId{};
 			}
 			if (Replace)
 			{
@@ -1100,7 +1129,7 @@ namespace Durin::ContentBrowser::Private
 				if (Tiles)
 				{
 					if (Grid) Grid->ReleaseImages();
-					Grid = MNew<MBrowserGrid>({.Layout = Layout, .OnSelectionIntent = IntentHandler,
+					Grid = MNew<MBrowserGrid>({.Layout = Layout,
 						.OnZoom = [Weak = weak_from_this()](float Delta) {
 							if (auto V = Weak.lock()) V->Zoom(Delta);
 						}});
@@ -1111,7 +1140,7 @@ namespace Durin::ContentBrowser::Private
 							V->PresentThumbnails();
 						}
 					};
-					Grid->SetOnMouseButtonDoubleClick(DoubleClickHandler);
+					BindResults(*Grid);
 					Grid->BeginDrag = StartDrag;
 					Body->SetContent(MNew<MTableView>({.Body = Grid, .Visibility = EMonaTableScrollBar::Always}));
 				}
@@ -1120,12 +1149,11 @@ namespace Durin::ContentBrowser::Private
 					ReleaseGrid();
 					Body->SetContent(Details);
 				}
-				if (Focused) (Grid ? std::static_pointer_cast<MListView>(Grid) : List)->RequestFocus();
+				if (Focused) (Grid ? std::static_pointer_cast<MListView<FMonaListItemId>>(Grid) : List)->RequestFocus();
 			}
 			if (Reflow)
 			{
 				Grid->SetItems(Items, List->GetItemsSource(), RowPresentation);
-				Grid->SetSelectionProjection(List->GetSelectedItems(), RecordId(Cursor));
 				if (Anchor.Value) Grid->RestoreScrollAnchor({RecordId(Anchor)});
 			}
 			if (!Items.empty() && !Browser.Model.IsLoading() && Geometry.IsArranged())
@@ -1145,65 +1173,54 @@ namespace Durin::ContentBrowser::Private
 		auto OnItemDoubleClicked(FId Id) -> void
 		{
 			const auto* Item = Primary(Id);
-			if (!Item || Items.begin() != Browser.Model.GetItems().begin() || !RepeatedPress
+			if (!Item || Items.begin() != Browser.Model.GetItems().begin()
 				|| PressedKey != Item->GetItemKey() || Browser.SelectionState.Selected.size() != 1
 				|| !Browser.SelectionState.Selected.contains(*PressedKey)) return;
 			PressedKey.reset();
 			Browser.Execute(EBrowserCommand::Open, Item);
 		}
 
-		auto Select(FIntent Intent, FId Id, EKeyModFlags Mods) -> FResult
+		auto BindResults(MListViewBase& View) -> void
 		{
-			if (Items.begin() != Browser.Model.GetItems().begin()) return FResult::Reject;
-			if (Intent == FIntent::Press)
-			{
-				const auto* Item = Primary(Id);
-				if (!Item) return FResult::Reject;
-				const auto Key = Item->GetItemKey();
-				const auto& Selected = Browser.SelectionState.Selected;
-				RepeatedPress = PressedKey == Key && Selected.size() == 1 && Selected.contains(Key);
-				PressedKey = Key;
-				if (Mods == EKeyModFlags::None && Selected.size() > 1 && Selected.contains(Key)) return FResult::Defer;
-			}
-			if (Intent == FIntent::Release) Mods = EKeyModFlags::None;
-			if (Intent == FIntent::Clear) Browser.ClearSelection();
-			else if (Intent == FIntent::SelectAll)
-			{
-				Browser.ClearSelection();
-				if (!Items.empty())
-				{
-					Browser.SelectItem(0, false, false);
-					Browser.SelectItem(Items.size() - 1, true, false);
-				}
-			}
-			else
-			{
-				if (!Id.Value || Id.Value > Items.size()) return FResult::Reject;
-				if (Intent == FIntent::Activate && Mods == EKeyModFlags::None)
-				{
-					Browser.Execute(EBrowserCommand::Open, &Items[Id.Value - 1]);
-					return FResult::Handle;
-				}
-				Browser.SelectItem(Id.Value - 1, (Mods & EKeyModFlags::Shift) != EKeyModFlags::None,
-					(Mods & EKeyModFlags::Control) != EKeyModFlags::None);
-			}
-			Cursor = Id;
-			ProjectSelection();
-			return FResult::Handle;
+			const auto Weak = weak_from_this();
+			View.SetOnSelectionChanged([Weak, &View](FId, EMonaSelectInfo Info) {
+				if (Info == EMonaSelectInfo::Direct) return;
+				auto V = Weak.lock();
+				if (!V || !V->Live() || V->Results().get() != &View || V->Items.begin() != V->Browser.Model.GetItems().begin()) return;
+				FContentBrowserItemKeySet Keys;
+				for (auto Id : View.GetSelectedItems())
+					if (const auto* Item = V->Primary(V->Position(Id))) Keys.insert(Item->GetItemKey());
+				V->Browser.SetSelection(std::move(Keys));
+			});
+			View.SetOnItemClicked([Weak](FId Id) {
+				if (auto V = Weak.lock(); V && V->Live())
+					if (const auto* Item = V->Primary(V->Position(Id))) V->PressedKey = Item->GetItemKey();
+			});
+			View.SetOnMouseButtonDoubleClick([Weak](FId Id) {
+				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(V->Position(Id));
+			});
 		}
 
-		auto ProjectSelection() -> void
+		auto RestoreSelection() -> void
 		{
+			auto View = Results();
+			const auto& Selection = View->GetSelection();
 			std::vector<FId> Visible;
+			bool Changed = false;
 			for (const auto& Key : Browser.SelectionState.Selected)
-				if (auto It = Indices.find(Key); It != Indices.end()) Visible.push_back(It->second);
-			if (Visible.empty()) Cursor = {};
-			else if (!std::ranges::contains(Visible, Cursor)) Cursor = Visible.front();
-			if (DetailsDirty) return;
-			for (auto& Id : Visible) Id = RecordId(Id);
-			List->SetSelectionProjection(Visible, RecordId(Cursor));
-			if (Grid && Grid->GetItemsSource() == List->GetItemsSource())
-				Grid->SetSelectionProjection(Visible, RecordId(Cursor));
+			{
+				auto It = Indices.find(Key);
+				if (It == Indices.end()) continue;
+				const auto Id = RecordId(It->second);
+				Visible.push_back(Id);
+				Changed |= !Selection.IsSelected(Id);
+			}
+			if (Changed || Visible.size() != size_t(Selection.GetSelectedCount())) View->SetSelection(Visible);
+		}
+
+		auto Cursor() const -> FId
+		{
+			return Position(Results()->GetSelection().GetSelectorItem().value_or(FId{}));
 		}
 
 		auto BuildPath() -> void
@@ -1228,19 +1245,19 @@ namespace Durin::ContentBrowser::Private
 					auto Button = MNew<MButton>({.Caption = Part.generic_string(), .OnClick = std::move(Open)});
 					Button->SetStyleRole(&FMonaStyles::Tool);
 					auto Group = MNew<MHorizontalBox>({});
-					Group->AddChild(Button);
-					Group->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Expand}), {}, {.Vertical = EMonaAlign::Center});
+					Group->AddSlot({.Content = Button});
+					Group->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Expand}), .Layout = {.Vertical = EMonaAlign::Center}});
 					Parents->AddCommand(Group);
 				}
 				auto Menu = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Destinations)});
 				Menu->SetToolTipText("Parent folders");
 				Parents->SetOverflow(Menu);
-				Line->AddChild(Parents, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 32}});
+				Line->AddSlot({.Content = Parents, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 32}}});
 			}
 			auto Current = MNew<MEllipsisLabel>({.Text = CurrentPath.filename().generic_string(), .Role = &FMonaStyles::Heading});
 			Current->SetToolTipText(Directory);
-			Line->AddChild(Current, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Shrink = .1f, .Limits = {.Min = 48}},
-				{.Padding = {4, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+			Line->AddSlot({.Content = Current, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Shrink = .1f, .Limits = {.Min = 48}},
+				.Layout = {.Padding = {4, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
 			Crumbs->SetContent(Line);
 		}
 
@@ -1355,21 +1372,38 @@ namespace Durin::ContentBrowser::Private
 					for (size_t I = 0; I < Favorites.size(); ++I)
 						Nodes.push_back({{FavoritesGroup.Value + I + 1}, FavoritesGroup});
 				}
-				Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes));
-				Tree->RebuildList();
+				std::vector<FId> Open;
 				if (AppliedFilter.empty())
 				{
-					if (!Favorites.empty()) Tree->SetItemExpansion(FavoritesGroup, ExpandFavorites);
+					if (!Favorites.empty() && ExpandFavorites) Open.push_back(FavoritesGroup);
 					for (size_t I = 0; I < Paths.size(); ++I)
-						Tree->SetItemExpansion({I + 1}, Expanded.contains(Paths[I]));
+						if (Expanded.contains(Paths[I])) Open.push_back({I + 1});
 				}
+				Tree->SetTreeItemsSource(FMonaTreeItemsSource::Create(Nodes));
+				Tree->SetExpandedItems(std::move(Open));
+				Tree->RebuildList();
 			}
+			if (Tree->IsTreeRefreshPending())
+			{
+				Tree->SetOnItemsProjected([Weak = weak_from_this(), Selected, FavoritesChanged] {
+					if (auto V = Weak.lock())
+					{
+						V->Tree->SetOnItemsProjected({});
+						V->RestoreFolderSelection(Selected, FavoritesChanged);
+					}
+				});
+			}
+			else RestoreFolderSelection(Selected, FavoritesChanged);
+		}
+
+		auto RestoreFolderSelection(FId Selected, bool FavoritesChanged) -> void
+		{
 			if (Selected.Value && RevealFolder && AppliedFilter.empty())
 			{
 				Tree->RequestRevealItem(Selected);
 				RevealFolder = false;
 			}
-			if (Selected.Value && Tree->GetItemsSource()->FindIndex(Selected)) Tree->SetSelection(Selected);
+			if (Selected.Value && Tree->IndexOfItem(Selected)) Tree->SetSelection(Selected);
 			if (FavoritesChanged && !Favorites.empty() && AppliedFilter.empty()) Tree->RequestScrollIntoView(FavoritesGroup);
 		}
 
@@ -1389,10 +1423,7 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<MEditorSlider> ZoomTrack = MNew<MEditorSlider>({
 			.Min = FPresentationSettings::MinimumIconSize, .Max = FPresentationSettings::MaximumIconSize, .Step = 1});
 		std::shared_ptr<MBrowserGrid> Grid;
-		MListView::FSelectionIntent IntentHandler;
-		MListView::FOnMouseButtonDoubleClick DoubleClickHandler;
 		std::optional<FContentBrowserItemKey> PressedKey;
-		bool RepeatedPress = false;
 		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> StartDrag;
 		FContentBrowserItemRange DragOrder;
 		std::shared_ptr<FDragSnapshot> Drag;
@@ -1407,7 +1438,7 @@ namespace Durin::ContentBrowser::Private
 		FMonaTypeAhead TypeAhead;
 		std::vector<std::string> Favorites;
 		size_t RootCount = 0;
-		std::shared_ptr<MListView> List;
+		std::shared_ptr<MListView<FMonaListItemId>> List;
 		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
 		std::string Directory, Notice;
 		uint64 DirectoryRevision = 0;
@@ -1419,13 +1450,18 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserItemRange Items;
 		std::unordered_map<FContentBrowserItemKey, FId, FContentBrowserItemKeyHash> Indices;
 		std::weak_ptr<MWidget> OpenMenu;
-		FId Cursor;
 	};
 
 	auto MBrowserRoot::OnRootChanged() -> void
 	{
 		if (IsMounted()) RequestWidgetUpdate();
 		else if (auto V = View.lock()) V->Suspend();
+	}
+
+	auto MBrowserRoot::OnPreviewKeyDown(const FMonaGeometry&, const FMonaKeyEvent& Event) -> FMonaReply
+	{
+		auto V = View.lock();
+		return V && V->ActivateResult(Event) ? FMonaReply::Handled() : FMonaReply::Unhandled();
 	}
 
 	auto MBrowserRoot::OnWidgetUpdate() -> void

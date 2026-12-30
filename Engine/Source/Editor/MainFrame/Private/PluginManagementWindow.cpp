@@ -57,9 +57,9 @@ namespace Durin::MainFrame
         const auto Weak = weak_from_this();
         auto Root = MNew<MVerticalBox>({});
         auto Header = MNew<MHorizontalBox>({});
-        Header->AddChild(MNew<MLabel>({.Text = "Plugins", .Role = &FMonaStyles::Heading}), {}, {.Vertical = EMonaAlign::Center});
+        Header->AddSlot({.Content = MNew<MLabel>({.Text = "Plugins", .Role = &FMonaStyles::Heading}), .Layout = {.Vertical = EMonaAlign::Center}});
         Summary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-        Header->AddChild(Summary, FMonaBoxSize::Fill(), {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+        Header->AddSlot({.Content = Summary, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
         auto SearchBox = MNew<MSearchBox>(MSearchBox::FArguments{}
             .SearchIcon(EditorIcon(EEditorIcon::Search)).ClearIcon(EditorIcon(EEditorIcon::Close))
             .HintText("Search plugins")
@@ -70,22 +70,22 @@ namespace Durin::MainFrame
         Search->SetName("Search plugins");
         Search->SetKeepDraftOnFocusLoss(true);
         Search->SetToolTipText("Search by name, ID, version, dependency or platform");
-        Header->AddChild(SearchBox, {.Limits = {240, 320}}, {.Padding = {0, 0, 8, 0}});
-        Header->AddChild(MakeActionButton(EEditorIcon::Reset, "Refresh", [Weak] {
+        Header->AddSlot({.Content = SearchBox, .Placement = {.Limits = {240, 320}}, .Layout = {.Padding = {0, 0, 8, 0}}});
+        Header->AddSlot({.Content = MakeActionButton(EEditorIcon::Reset, "Refresh", [Weak] {
             Mona::FSlateApplication::Get().Defer([Weak] {
                 if (auto View = Weak.lock(); View && View->ConfirmLeave()) View->Reload();
             });
-        }));
-        Root->AddChild(Header, {}, {.Padding = {16, 12, 16, 12}});
+        })});
+        Root->AddSlot({.Content = Header, .Layout = {.Padding = {16, 12, 16, 12}}});
 
         auto Panes = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
         auto Sidebar = MNew<MVerticalBox>({});
-        Sidebar->AddChild(MNew<MLabel>({.Text = "Filters", .Role = &FMonaStyles::Caption}), {}, {.Padding = {10, 2, 0, 8}});
+        Sidebar->AddSlot({.Content = MNew<MLabel>({.Text = "Filters", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {10, 2, 0, 8}}});
         const auto AddFilter = [&](const char* Name, bool (*Matches)(const FPluginManagementRow&)) {
             auto Content = MNew<MHorizontalBox>({});
-            Content->AddChild(MNew<MLabel>({.Text = Name}), FMonaBoxSize::Fill());
+            Content->AddSlot({.Content = MNew<MLabel>({.Text = Name}), .Placement = FMonaBoxSize::Fill()});
             auto Count = MNew<MLabel>({.Text = "0"});
-            Content->AddChild(Count);
+            Content->AddSlot({.Content = Count});
             auto Button = MNew<MButton>({.OnClick = [Weak, Index = Filters.size()] {
                 if (auto View = Weak.lock())
                 {
@@ -94,7 +94,7 @@ namespace Durin::MainFrame
                 }
             }, .Content = Content, .Layout = {.Padding = {10, 4, 10, 4}}});
             Button->SetName(FName(Name));
-            Sidebar->AddChild(Button, {}, {.Padding = {0, 0, 0, 3}});
+            Sidebar->AddSlot({.Content = Button, .Layout = {.Padding = {0, 0, 0, 3}}});
             Filters.push_back({Button, Count, Matches});
         };
         Filters.clear();
@@ -105,25 +105,25 @@ namespace Durin::MainFrame
         AddFilter("Issues", HasIssue);
         auto Rail = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar, .SquareCorners = true});
         auto FilterScroll = MNew<MScrollBox>({});
-        FilterScroll->AddChild(Sidebar);
-        Rail->AddChild(FilterScroll, FMonaBoxSize::Fill(), {.Padding = {8, 12, 8, 8}});
-        Panes->AddChild(Rail, {.Limits = {194, 210}});
+        FilterScroll->AddSlot({.Content = Sidebar});
+        Rail->AddSlot({.Content = FilterScroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 12, 8, 8}}});
+        Panes->AddSlot({.Content = Rail, .Placement = {.Limits = {194, 210}}});
         List = MNew<MSizeBox>({});
-        Panes->AddChild(List, FMonaBoxSize::Fill(), {.Padding = {12, 12, 12, 6}});
-        Root->AddChild(Panes, FMonaBoxSize::Fill());
-        Root->AddChild(MNew<MSeparator>({}), {.Limits = {1, 1}});
+        Panes->AddSlot({.Content = List, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {12, 12, 12, 6}}});
+        Root->AddSlot({.Content = Panes, .Placement = FMonaBoxSize::Fill()});
+        Root->AddSlot({.Content = MNew<MSeparator>({}), .Placement = {.Limits = {1, 1}}});
         auto Message = MNew<MHorizontalBox>({});
         Notice = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
-        Message->AddChild(Notice, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+        Message->AddSlot({.Content = Notice, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
         Copy = MNew<MButton>({.Caption = "Copy diagnostic", .OnClick = [Weak] {
             if (auto View = Weak.lock()) Clipboard::Copy(View->Diagnostic);
         }});
-        Message->AddChild(Copy);
-        Root->AddChild(Message, {}, {.Padding = {12, 4, 12, 0}});
+        Message->AddSlot({.Content = Copy});
+        Root->AddSlot({.Content = Message, .Layout = {.Padding = {12, 4, 12, 0}}});
 
         auto Actions = MNew<MHorizontalBox>({});
         Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
-        Actions->AddChild(Status, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+        Actions->AddSlot({.Content = Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
         Revert = MakeActionButton(EEditorIcon::Undo, "Revert Changes", [Weak] {
             if (auto View = Weak.lock(); View && View->Session)
             {
@@ -138,10 +138,10 @@ namespace Durin::MainFrame
             if (auto View = Weak.lock())
                 if (auto Project = View->CheckRestartReady()) RequestRestart(std::move(*Project));
         });
-        Actions->AddChild(Revert);
-        Actions->AddChild(Save, {}, {.Padding = {6, 0, 6, 0}});
-        Actions->AddChild(Restart);
-        Root->AddChild(Actions, {}, {.Padding = {16, 8, 16, 12}});
+        Actions->AddSlot({.Content = Revert});
+        Actions->AddSlot({.Content = Save, .Layout = {.Padding = {6, 0, 6, 0}}});
+        Actions->AddSlot({.Content = Restart});
+        Root->AddSlot({.Content = Actions, .Layout = {.Padding = {16, 8, 16, 12}}});
         Reload();
         return Root;
     }
@@ -174,29 +174,29 @@ namespace Durin::MainFrame
             Rows.clear();
             Scroll = MNew<MScrollBox>({});
             auto Cards = MNew<MVerticalBox>({});
-            Scroll->AddChild(Cards);
+            Scroll->AddSlot({.Content = Cards});
             for (const auto& Row : Session->GetRows())
             {
                 auto Text = MNew<MVerticalBox>({});
                 const auto Details = PluginDetails(Row.Info);
-                Text->AddChild(MNew<MEllipsisLabel>({.Text = Row.Info.DisplayName, .Role = &FMonaStyles::Heading}));
-                Text->AddChild(MNew<MEllipsisLabel>({.Text = Details, .Role = &FMonaStyles::Caption}));
-                if (Row.bRequired) Text->AddChild(MNew<MLabel>({.Text = "Required by project", .Role = &FMonaStyles::Status}));
+                Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Row.Info.DisplayName, .Role = &FMonaStyles::Heading})});
+                Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Details, .Role = &FMonaStyles::Caption})});
+                if (Row.bRequired) Text->AddSlot({.Content = MNew<MLabel>({.Text = "Required by project", .Role = &FMonaStyles::Status})});
                 auto States = MNew<MVerticalBox>({});
-                States->AddChild(MNew<MLabel>({.Text = Row.bActive ? "Running" : "Not running",
-                    .Role = Row.bActive ? &FMonaStyles::Label : &FMonaStyles::Caption}));
+                States->AddSlot({.Content = MNew<MLabel>({.Text = Row.bActive ? "Running" : "Not running",
+                    .Role = Row.bActive ? &FMonaStyles::Label : &FMonaStyles::Caption})});
                 auto Next = MNew<MHorizontalBox>({});
                 auto Warning = MNew<MEditorIcon>({.Icon = EEditorIcon::Warning});
                 Warning->SetStyleRole(&FMonaStyles::Alert);
-                Next->AddChild(Warning, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+                Next->AddSlot({.Content = Warning, .Layout = {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
                 auto State = MNew<MWrappedLabel>({.Text = ""});
-                Next->AddChild(State, FMonaBoxSize::Fill());
-                States->AddChild(Next);
+                Next->AddSlot({.Content = State, .Placement = FMonaBoxSize::Fill()});
+                States->AddSlot({.Content = Next});
                 auto Content = MNew<MHorizontalBox>({});
-                Content->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Grid}), {},
-                    {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center});
-                Content->AddChild(Text, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-                Content->AddChild(States, {.Limits = {182, 210}}, {.Vertical = EMonaAlign::Center});
+                Content->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Grid}),
+                    .Layout = {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center}});
+                Content->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
+                Content->AddSlot({.Content = States, .Placement = {.Limits = {182, 210}}, .Layout = {.Vertical = EMonaAlign::Center}});
                 auto Requested = TAttribute<std::optional<bool>>::CreateWeak(weak_from_this(),
                     [Index = Rows.size()](auto& View) -> std::optional<bool> {
                         if (!View.Session || Index >= View.Session->GetRows().size()) return {};
@@ -212,11 +212,11 @@ namespace Durin::MainFrame
                 Check->SetEnabled(!Row.bRequired);
                 auto Card = MNew<MBorder>({});
                 Card->SetContent(Check, {.Padding = {10, 9, 10, 9}});
-                Cards->AddChild(Card, {}, {.Padding = {0, 0, 0, 6}});
+                Cards->AddSlot({.Content = Card, .Layout = {.Padding = {0, 0, 0, 6}}});
                 Rows.push_back({Card, Warning, State, StringUtils::FoldAscii(Row.Info.DisplayName + " " + Details)});
             }
             Empty = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Status});
-            Scroll->AddChild(Empty);
+            Scroll->AddSlot({.Content = Empty});
             List->SetContent(Scroll);
         }
         Update();

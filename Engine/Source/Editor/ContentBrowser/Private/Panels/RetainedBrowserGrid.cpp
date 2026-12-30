@@ -60,9 +60,9 @@ namespace Durin::ContentBrowser::Private
 			if (Tile.ShowType)
 			{
 				auto Text = MNew<MVerticalBox>({});
-				Text->AddChild(Label);
+				Text->AddSlot({.Content = Label});
 				Type = MakeLabel(&FMonaStyles::Caption);
-				Text->AddChild(Type);
+				Text->AddSlot({.Content = Type});
 				ReplaceContent(Text, Tile.TextSlot());
 			}
 			else ReplaceContent(Label, Tile.TextSlot());
@@ -180,20 +180,18 @@ namespace Durin::ContentBrowser::Private
 	{
 		Tile = Args.Layout;
 		MTileView::Construct({.ItemWidth = Tile.ColumnWidth(), .ItemHeight = Tile.RowHeight(),
-			.OnGenerateTile = [this](FId Id, std::shared_ptr<MWidget> Recycled) {
-				auto Card = std::static_pointer_cast<MBrowserCard>(Recycled);
-				if (!Card) Card = MNew<MBrowserCard>({.Grid = weak_from_this(), .Layout = Tile});
-				Card->Bind(&Items[*GetItemsSource()->FindIndex(Id)]);
+			.OnGenerateTile = [this](FId Id, const std::shared_ptr<MTableViewBase>&) {
+				auto Card = MNew<MBrowserCard>({.Grid = weak_from_this(), .Layout = Tile});
+				Card->Bind(&Items[*IndexOfItem(Id)]);
 				return Card;
 			}, .SelectionMode = EMonaSelectionMode::Multi, .Padding = Tile.CardPadding()});
 		Resize = std::move(Args.OnZoom);
 		SetControlSpaceSelectionEnabled(false);
-		SetOnSelectionIntent(std::move(Args.OnSelectionIntent));
 	}
 
 	auto MBrowserGrid::FirstVisibleKey() const -> FContentBrowserItemKey
 	{
-		const auto Index = GetItemsSource()->FindIndex(CaptureScrollAnchor().Item);
+		const auto Index = IndexOfItem(CaptureScrollAnchor().Item);
 		return Index ? Items[*Index].GetItemKey() : FContentBrowserItemKey{};
 	}
 
@@ -208,7 +206,7 @@ namespace Durin::ContentBrowser::Private
 		const bool Rebind = Items.GetRecords() != Range.GetRecords() || Revision != PresentationRevision;
 		Revision = PresentationRevision;
 		Items = Range;
-		RefreshItems(std::move(Source));
+		SetItemsSource(std::move(Source));
 		if (Rebind) RebuildList();
 		RequestedColumns = 0;
 	}
@@ -221,7 +219,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto MBrowserGrid::UpdateChildrenAfterLayout() -> void
 	{
-		MListView::UpdateChildrenAfterLayout();
+		MListViewBase::UpdateChildrenAfterLayout();
 		const auto& Cards = GetRealizedRows();
 		const size_t Columns = GetNumItemsPerLine();
 		const auto First = Cards.empty() ? 0 : *static_cast<MBrowserCard&>(*Cards.front()).GetIndexInList() / Columns;
@@ -257,13 +255,13 @@ namespace Durin::ContentBrowser::Private
 		return {};
 	}
 
-	auto MBrowserGrid::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MBrowserGrid::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::Wheel && Event.Has(EKeyModFlags::Control))
+		if (Event.Has(EKeyModFlags::Control))
 		{
 			Resize(Event.WheelDelta);
-			return {true};
+			return FMonaReply::Handled();
 		}
-		return MListView::OnInput(Event);
+		return MListViewBase::OnMouseWheel(Geometry, Event);
 	}
 }

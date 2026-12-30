@@ -35,11 +35,11 @@ namespace Durin::StaticMeshEditor
 		{
 		public:
 			std::function<void()> Cancel;
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 			{
-				if (!Event.IsCancel()) return {};
+				if (!Event.IsCancel()) return FMonaReply::Unhandled();
 				Cancel();
-				return {true};
+				return FMonaReply::Handled();
 			}
 		};
 
@@ -94,31 +94,31 @@ namespace Durin::StaticMeshEditor
 			if (auto Self = Weak.lock(); Self && !Self->Operation) Self->bCloseRequested = true;
 		};
 		auto Scroll = MNew<MScrollBox>({.RevealPadding = 6});
-		Root->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 12, 16, 6}});
+		Root->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 12, 16, 6}}});
 		auto Fields = MNew<MVerticalBox>({});
 		Form = Fields;
-		Scroll->AddChild(Fields);
-		Fields->AddChild(MNew<MLabel>({.Text = "Source model    /    Geometry only", .Role = &FMonaStyles::Heading}));
-		Fields->AddChild(MNew<MWrappedLabel>({.Text = "Use Scene Source to import a scene with materials and textures.", .Role = &FMonaStyles::Caption}));
+		Scroll->AddSlot({.Content = Fields});
+		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Source model    /    Geometry only", .Role = &FMonaStyles::Heading})});
+		Fields->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "Use Scene Source to import a scene with materials and textures.", .Role = &FMonaStyles::Caption})});
 		auto SourceRow = MNew<MHorizontalBox>({});
 		auto Source = MNew<MEllipsisLabel>({.Text = TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) {
 			return Self.SourcePath.empty() ? "Choose a model file..." : Self.SourcePath;
 		})});
-		SourceRow->AddChild(Source, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		SourceRow->AddChild(BrowseButton = MNew<MButton>({.Caption = "Browse...", .OnClick = [Weak] {
+		SourceRow->AddSlot({.Content = Source, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
+		SourceRow->AddSlot({.Content = BrowseButton = MNew<MButton>({.Caption = "Browse...", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseSource;
-		}}));
-		Fields->AddChild(SourceRow, {}, {.Padding = {0, 6, 0, 12}});
+		}})});
+		Fields->AddSlot({.Content = SourceRow, .Layout = {.Padding = {0, 6, 0, 12}}});
 
 		using Model = FMeshCoordinateImportModel;
-		Fields->AddChild(MNew<MLabel>({.Text = "Coordinate system", .Role = &FMonaStyles::Heading}));
+		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Coordinate system", .Role = &FMonaStyles::Heading})});
 		auto Preset = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Preset")
 			.Options({std::begin(Model::PresetNames), std::end(Model::PresetNames)})
 			.Selection_Weak(Weak, [](auto& Self) { return size_t(Self.Coordinates.GetPreset()); })
 			.OnSelect([Weak](size_t Index) {
 				if (auto Self = Weak.lock()) Self->Coordinates.SetPreset(static_cast<Model::EPreset>(Index));
 			}));
-		Fields->AddChild(Preset, {}, {.Padding = {0, 4, 0, 4}});
+		Fields->AddSlot({.Content = Preset, .Layout = {.Padding = {0, 4, 0, 4}}});
 		auto Row = MNew<MHorizontalBox>({});
 		Row->SetCollapsed(TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
 			return Self.Coordinates.GetPreset() != Model::EPreset::Custom;
@@ -130,26 +130,26 @@ namespace Durin::StaticMeshEditor
 				.OnSelect([Weak, Member](size_t Value) {
 					if (auto Self = Weak.lock()) Self->Coordinates.GetSettings().*Member = static_cast<EStaticMeshImportAxis>(Value);
 				}));
-			Row->AddChild(Axis, FMonaBoxSize::Fill(), {.Padding = {6, 0, 12, 0}});
+			Row->AddSlot({.Content = Axis, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {6, 0, 12, 0}}});
 		};
 		AddAxis("Forward", &FStaticMeshImportSettings::ForwardAxis);
 		AddAxis("Right", &FStaticMeshImportSettings::RightAxis);
 		AddAxis("Up", &FStaticMeshImportSettings::UpAxis);
-		Fields->AddChild(Row);
-		Fields->AddChild(MNew<MLabel>({.Text = "Destination asset path (.dasset)"}), {}, {.Padding = {0, 12, 0, 4}});
+		Fields->AddSlot({.Content = Row});
+		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Destination asset path (.dasset)"}), .Layout = {.Padding = {0, 12, 0, 4}}});
 		auto DestinationRow = MNew<MHorizontalBox>({});
 		auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) { return std::string(Self.Destination.GetPath()); });
 		Path = MNew<MEditableText>({.Text = std::move(BoundPath), .OnCommit = [Weak](const std::string& Text, EMonaTextCommit) {
 			auto Self = Weak.lock();
 			return Self && Self->Destination.SetPath(Text);
 		}});
-		DestinationRow->AddChild(Path, FMonaBoxSize::Fill(), {.Padding = {0, 0, 8, 0}});
-		DestinationRow->AddChild(MNew<MButton>({.Caption = "Choose...", .OnClick = [Weak] {
+		DestinationRow->AddSlot({.Content = Path, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 0, 8, 0}}});
+		DestinationRow->AddSlot({.Content = MNew<MButton>({.Caption = "Choose...", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::BrowseDestination;
-		}}));
-		Fields->AddChild(DestinationRow);
+		}})});
+		Fields->AddSlot({.Content = DestinationRow});
 		Status = MNew<MEllipsisLabel>({.Text = ""});
-		Root->AddChild(Status, {}, {.Padding = {16, 0, 16, 8}});
+		Root->AddSlot({.Content = Status, .Layout = {.Padding = {16, 0, 16, 8}}});
 		Submit = MNew<MButton>({.Caption = "Import Static Mesh", .OnClick = [Weak] {
 			if (auto Self = Weak.lock()) Self->Request = ERequest::Import;
 		}});

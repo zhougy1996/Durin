@@ -18,8 +18,12 @@ namespace Durin::PropertyEditor
 		return EditorIcon(EEditorIcon::File, 0xffb8b8b8);
 	}
 
-	MReferencePreview::MReferencePreview(FArguments Args)
-		: Size(Args.Size), Type(Args.Required ? Args.Required->GetQualifiedName().ToString() : ""), Icon(TypeIcon(Type)) {}
+	auto MReferencePreview::Construct(FArguments Args) -> void
+	{
+		Size = Args.Size;
+		Type = Args.Required ? Args.Required->GetQualifiedName().ToString() : "";
+		Icon = TypeIcon(Type);
+	}
 
 	auto MReferencePreview::Bind(std::string_view Text) -> void
 	{
@@ -107,11 +111,11 @@ namespace Durin::PropertyEditor
 		Results = MNew<MSizeBox>({});
 		Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		auto Body = MNew<MVerticalBox>({});
-		Body->AddChild(Search, {}, {.Padding = {6, 6, 6, 5}});
-		Body->AddChild(Results, FMonaBoxSize::Fill(), {.Padding = {3, 0, 3, 0}});
+		Body->AddSlot({.Content = Search, .Layout = {.Padding = {6, 6, 6, 5}}});
+		Body->AddSlot({.Content = Results, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {3, 0, 3, 0}}});
 		auto Divider = MNew<MSizeBox>({.Height = {.Override = 1}, .Content = MNew<MSeparator>({})});
-		Body->AddChild(Divider);
-		Body->AddChild(Status, {}, {.Padding = {7, 2, 7, 2}});
+		Body->AddSlot({.Content = Divider});
+		Body->AddSlot({.Content = Status, .Layout = {.Padding = {7, 2, 7, 2}}});
 		auto Frame = MNew<MBorder>({});
 		Frame->SetContent(Body);
 		SetContent(Frame);
@@ -139,7 +143,7 @@ namespace Durin::PropertyEditor
 				if (auto Self = Weak.lock(); Self && Source.lock() == Self->List) Self->Choose(Index);
 			}, .Content = Content, .Layout = {.Padding = {6, 3, 6, 3}}});
 			Row->SetStyleRole(&FMonaStyles::Tool);
-			List->AddChild(Row);
+			List->AddSlot({.Content = Row});
 			Rows.push_back({Row, std::move(Path)});
 		};
 		if (bClearRow) Add(MNew<MLabel>({.Text = Owner->Reset ? Owner->ResetLabel : "None", .Role = &FMonaStyles::Caption}));
@@ -148,22 +152,22 @@ namespace Durin::PropertyEditor
 			auto Line = MNew<MHorizontalBox>({});
 			auto Preview = MNew<MReferencePreview>({.Size = 40, .Required = Owner->Required});
 			if (!Actors) Preview->Bind(Choice.Path);
-			Line->AddChild(Preview, {}, {.Padding = {.Right = 8}, .Vertical = EMonaAlign::Center});
+			Line->AddSlot({.Content = Preview, .Layout = {.Padding = {.Right = 8}, .Vertical = EMonaAlign::Center}});
 			auto Text = MNew<MVerticalBox>({});
-			Text->AddChild(MNew<MEllipsisLabel>({.Text = Choice.Name, .Role = &FMonaStyles::Label, .Align = EMonaAlign::Start, .Padding = 1}));
+			Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Choice.Name, .Role = &FMonaStyles::Label, .Align = EMonaAlign::Start, .Padding = 1})});
 			const auto Path = Actors ? Choice.Path : Choice.Path.substr(0, Choice.Path.rfind('.'));
 			auto Location = MNew<MEllipsisLabel>({.Text = Path, .Role = &FMonaStyles::Caption, .Align = EMonaAlign::Start, .Padding = 1});
 			Location->SetMiddleEllipsis(true, '/');
-			Text->AddChild(Location);
-			Line->AddChild(Text, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+			Text->AddSlot({.Content = Location});
+			Line->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 			if (Choice.Path == Current)
 			{
 				Active = Rows.size();
-				Line->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Checked)}), {}, {.Vertical = EMonaAlign::Center});
+				Line->AddSlot({.Content = MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Checked)}), .Layout = {.Vertical = EMonaAlign::Center}});
 			}
 			Add(Line, Location);
 		}
-		if (Choices.empty()) List->AddChild(MNew<MLabel>({.Text = "No matches", .Role = &FMonaStyles::Caption}));
+		if (Choices.empty()) List->AddSlot({.Content = MNew<MLabel>({.Text = "No matches", .Role = &FMonaStyles::Caption})});
 		Results->SetContent(List);
 		Highlight(Active);
 		Status->SetStyleRole(&FMonaStyles::Caption);
@@ -203,9 +207,9 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	auto MReferencePopup::OnPreviewInput(const FMonaInput& Event) -> FMonaReply
+	auto MReferencePopup::OnPreviewKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply
 	{
-		if (Event.IsCancel() || (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::Tab))
+		if (Event.IsCancel() || (Event.Key == EKey::Tab))
 		{
 			if (auto Owner = Field.lock()) Owner->Close();
 		}
@@ -213,12 +217,12 @@ namespace Durin::PropertyEditor
 		{
 			if (!Event.bRepeat) Choose(Active);
 		}
-		else if (Event.Type == EMonaInput::KeyDown && (Event.Key == EKey::Down || Event.Key == EKey::Up))
+		else if ((Event.Key == EKey::Down || Event.Key == EKey::Up))
 		{
 			if (Event.Key == EKey::Down) Highlight(Active + 1);
 			else if (Active) Highlight(Active - 1);
 		}
-		else return {};
-		return {.bHandled = true};
+		else return FMonaReply::Unhandled();
+		return FMonaReply::Handled();
 	}
 }

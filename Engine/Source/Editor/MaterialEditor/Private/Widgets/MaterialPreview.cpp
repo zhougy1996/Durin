@@ -140,22 +140,22 @@ namespace Durin::MaterialEditor
 					}
 				}));
 			MeshPicker->SetEnabled(TAttribute<bool>::CreateWeak(Weak, [](auto& Self) { return !Self.bWaterInput; }));
-			Row->AddChild(MeshPicker, FMonaBoxSize::Fill());
-			Row->AddChild(MNew<MButton>({.Caption = "Frame", .OnClick = [Weak] {
+			Row->AddSlot({.Content = MeshPicker, .Placement = FMonaBoxSize::Fill()});
+			Row->AddSlot({.Content = MNew<MButton>({.Caption = "Frame", .OnClick = [Weak] {
 				if (auto Self = Weak.lock()) Self->ViewportClient->GetController().Reset();
-			}}));
+			}})});
 			auto BloomEnabled = TAttribute<bool>::CreateWeak(Weak, [](auto& Self) {
 				return Self.ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
 			});
-			Row->AddChild(MNew<MCheckBox>({.Caption = "Bloom", .IsChecked = BloomEnabled.Transform([](bool Enabled) { return std::optional(Enabled); }), .OnChanged = [Weak](bool Enabled) {
+			Row->AddSlot({.Content = MNew<MCheckBox>({.Caption = "Bloom", .IsChecked = BloomEnabled.Transform([](bool Enabled) { return std::optional(Enabled); }), .OnChanged = [Weak](bool Enabled) {
 				if (auto Self = Weak.lock())
 				{
 					auto View = Self->ViewportClient->GetViewSettings();
 					View.PostProcess.bEnableBloom = Enabled;
 					Self->ViewportClient->SetViewSettings(View);
 				}
-			}}));
-			Panel->AddChild(Row);
+			}})});
+			Panel->AddSlot({.Content = Row});
 			Row = MNew<MHorizontalBox>({});
 			std::vector<std::string> Options;
 			std::vector<ERHIFeatureLevel> Levels;
@@ -172,7 +172,7 @@ namespace Durin::MaterialEditor
 				.OnSelect([Weak, Levels](size_t Index) {
 					if (auto Self = Weak.lock()) Self->SetPreviewFeatureLevel(Levels[Index]);
 				}));
-			Row->AddChild(FeaturePicker, FMonaBoxSize::Fill());
+			Row->AddSlot({.Content = FeaturePicker, .Placement = FMonaBoxSize::Fill()});
 			auto Resolution = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Bloom").Options({"Half", "Quarter"})
 				.Selection_Weak(Weak, [](auto& Self) {
 					return Self.ViewportClient->GetViewSettings().PostProcess.BloomResolution == EBloomResolution::Quarter ? 1 : 0;
@@ -186,13 +186,13 @@ namespace Durin::MaterialEditor
 					}
 				}));
 			Resolution->SetEnabled(std::move(BloomEnabled));
-			Row->AddChild(Resolution, FMonaBoxSize::Fill());
-			Panel->AddChild(Row);
+			Row->AddSlot({.Content = Resolution, .Placement = FMonaBoxSize::Fill()});
+			Panel->AddSlot({.Content = Row});
 			Message = MNew<MLabel>({.Text = ""});
-			Panel->AddChild(Message);
+			Panel->AddSlot({.Content = Message});
 			Viewport = MNew<MSizeBox>({});
 			MountViewport();
-			Panel->AddChild(Viewport, FMonaBoxSize::Fill());
+			Panel->AddSlot({.Content = Viewport, .Placement = FMonaBoxSize::Fill()});
 			return Panel;
 		}
 

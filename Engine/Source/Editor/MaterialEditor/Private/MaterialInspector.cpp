@@ -19,7 +19,7 @@ namespace Durin::MaterialEditor
 			std::function<bool(FMaterialConfiguration)> Submit) -> void
 		{
 			FMaterialConfiguration Config{Base.GetDomain(), Base.GetStaticProperties()};
-			Panel.AddChild(Controls::Choice("Domain", {"Surface", "Post process"}, size_t(Config.Domain), [=](size_t Index) mutable {
+			Panel.AddSlot({.Content = Controls::Choice("Domain", {"Surface", "Post process"}, size_t(Config.Domain), [=](size_t Index) mutable {
 				Config.Domain = EMaterialDomain(Index);
 				if (Config.Domain == EMaterialDomain::PostProcess)
 				{
@@ -29,7 +29,7 @@ namespace Durin::MaterialEditor
 					Config.Properties.bIsSky = false;
 				}
 				Submit(Config);
-			}));
+			})});
 			using P = decltype(Config.Properties);
 			auto Field = [&](std::string Label, auto Member, std::vector<std::string> Options = {}) {
 				const auto Value = Config.Properties.*Member;
@@ -38,9 +38,9 @@ namespace Durin::MaterialEditor
 					Config.Properties.*Member = static_cast<T>(Next);
 					return Submit(Config);
 				};
-				if constexpr (std::same_as<T, bool>) Panel.AddChild(MNew<MCheckBox>({.Caption = Label, .IsChecked = Value, .OnChanged = Write}));
-				else if constexpr (std::is_enum_v<T>) Panel.AddChild(Controls::Choice(Label, Options, size_t(Value), Write));
-				else Panel.AddChild(Controls::Number(Label, Value, Write, nullptr, std::is_integral_v<T>));
+				if constexpr (std::same_as<T, bool>) Panel.AddSlot({.Content = MNew<MCheckBox>({.Caption = Label, .IsChecked = Value, .OnChanged = Write})});
+				else if constexpr (std::is_enum_v<T>) Panel.AddSlot({.Content = Controls::Choice(Label, Options, size_t(Value), Write)});
+				else Panel.AddSlot({.Content = Controls::Number(Label, Value, Write, nullptr, std::is_integral_v<T>)});
 			};
 			if (Config.Domain == EMaterialDomain::Surface)
 			{
@@ -55,11 +55,11 @@ namespace Durin::MaterialEditor
 			{
 				using L = EBlendableLocation;
 				const std::array Locations{L::BL_SceneColorBeforeBloom, L::BL_ReplacingTonemapper, L::BL_SceneColorAfterTonemapping};
-				Panel.AddChild(Controls::Choice("Pass", {"Before bloom", "Replacing tonemapper", "After tonemapping"},
+				Panel.AddSlot({.Content = Controls::Choice("Pass", {"Before bloom", "Replacing tonemapper", "After tonemapping"},
 					std::ranges::find(Locations, Config.Properties.BlendableLocation) - Locations.begin(), [=](size_t Index) mutable {
 						Config.Properties.BlendableLocation = Locations[Index];
 						Submit(Config);
-					}));
+					})});
 				Field("Priority", &P::BlendablePriority);
 				Field("Blendable", &P::bIsBlendable);
 				Field("Output alpha", &P::bBlendableOutputAlpha);
@@ -130,10 +130,10 @@ namespace Durin::MaterialEditor
 				Ids.push_back(Port.Id);
 			}
 			if (!Ids.empty())
-				Panel->AddChild(Controls::Choice("Preview output", Names,
+				Panel->AddSlot({.Content = Controls::Choice("Preview output", Names,
 					std::ranges::find(Ids, Session->Preview.GetOutput()) - Ids.begin(), [Current, Weak = std::weak_ptr(Session), Ids](size_t Index) {
 						if (auto Draft = Weak.lock(); Draft && Current()) Draft->Preview.SelectOutput(Ids[Index]);
-					}));
+					})});
 			Output->SetContent(Panel);
 		}
 
@@ -143,7 +143,7 @@ namespace Durin::MaterialEditor
 			auto* Selected = Canvas->ResolveSingleSelectedNode();
 			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
-			auto Heading = [&](std::string Label) { Panel->AddChild(MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Heading})); };
+			auto Heading = [&](std::string Label) { Panel->AddSlot({.Content = MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Heading})}); };
 			if (Base && (!Selected || Canvas->IsMaterialRootSelected()))
 			{
 				Heading("Material");
@@ -151,9 +151,9 @@ namespace Durin::MaterialEditor
 					auto C = Current();
 					return C && C->CheckCommand(MaterialEditing::SetConfiguration(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Value));
 				});
-				Panel->AddChild(MNew<MCheckBox>({.Caption = "Use material attributes", .IsChecked = Base->UsesMaterialAttributes(), .OnChanged = [Current](bool Use) {
+				Panel->AddSlot({.Content = MNew<MCheckBox>({.Caption = "Use material attributes", .IsChecked = Base->UsesMaterialAttributes(), .OnChanged = [Current](bool Use) {
 					if (auto C = Current()) C->CheckCommand(MaterialEditing::SetUseMaterialAttributes(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Use));
-				}}));
+				}})});
 			}
 			if (Selected)
 			{
@@ -168,10 +168,10 @@ namespace Durin::MaterialEditor
 					[Current](FGuid Id) { if (auto C = Current()) C->SelectAndFrame(Id); },
 					[Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, Editor.ParameterPreview);
 				if (!NodeView.FunctionPath.empty())
-					Panel->AddChild(MNew<MButton>({.Caption = "Open function", .OnClick = [Current, Id = NodeView.Node.Id] {
+					Panel->AddSlot({.Content = MNew<MButton>({.Caption = "Open function", .OnClick = [Current, Id = NodeView.Node.Id] {
 						if (auto C = Current())
 							if (auto* Node = C->ResolveSingleSelectedNode(); Node && Node->GetView().Node.Id == Id) C->OpenNode(*Node);
-					}}));
+					}})});
 			}
 			Details->SetContent(Panel);
 		}
@@ -196,7 +196,7 @@ namespace Durin::MaterialEditor
 				if (Index == Rows.size())
 				{
 					Rows.push_back({Definition, MNew<MSizeBox>({})});
-					Parameters->AddChild(Rows.back().Slot);
+					Parameters->AddSlot({.Content = Rows.back().Slot});
 				}
 				else
 				{
@@ -207,16 +207,16 @@ namespace Durin::MaterialEditor
 				auto Current = Guard(Panel);
 				auto Id = Definition.Id;
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddChild(MNew<MEditableText>({.Text = Definition.Name.ToString(), .OnCommit = [Current, Id](const std::string& Text, EMonaTextCommit) {
+				Row->AddSlot({.Content = MNew<MEditableText>({.Text = Definition.Name.ToString(), .OnCommit = [Current, Id](const std::string& Text, EMonaTextCommit) {
 					auto C = Current();
 					return C && C->CheckCommand(MaterialEditing::RenameParameter(*C->EditorGraph->GetMaterialOrFunction(), Id, FName(Text)));
-				}}), FMonaBoxSize::Fill());
-				Row->AddChild(MNew<MButton>({.Caption = "Find", .OnClick = [Current, Id] {
+				}}), .Placement = FMonaBoxSize::Fill()});
+				Row->AddSlot({.Content = MNew<MButton>({.Caption = "Find", .OnClick = [Current, Id] {
 					if (auto C = Current())
 						for (const auto& Node : C->EditorGraph->GetNodes())
 							if (Node->GetView().Node.GetParameterId() == Id) { C->SelectAndFrame(Node->GetView().Node.Id); break; }
-				}}));
-				Panel->AddChild(Row);
+				}})});
+				Panel->AddSlot({.Content = Row});
 				Controls::Parameter(*Panel, Definition, Definition.Value, [Current, Id](auto Value) {
 					auto C = Current();
 					if (!C) return false;
@@ -243,11 +243,11 @@ namespace Durin::MaterialEditor
 			const auto Weak = Owner;
 			View = Canvas;
 			SetEnabled(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return E && !E->IsReadOnly(); }));
-			if (Host->IsFunctionEditor()) AddChild(Output);
-			AddChild(Details);
+			if (Host->IsFunctionEditor()) AddSlot({.Content = Output});
+			AddSlot({.Content = Details});
 			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
-			Parameters->AddChild(MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading}));
-			AddChild(Parameters);
+			Parameters->AddSlot({.Content = MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading})});
+			AddSlot({.Content = Parameters});
 			Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
 			Selection.Assign(*this, TAttribute<std::optional<FSelection>>::CreateLambda([this] { return ReadSelection(); }),
 				[this](const auto& Next) {

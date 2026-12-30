@@ -22,12 +22,12 @@ namespace Durin
 		{
 			auto Scroll = MNew<MScrollBox>({});
 			auto Text = MNew<MVerticalBox>({});
-			Text->AddChild(Title);
-			Text->AddChild(Message);
-			Text->AddChild(Details);
-			Scroll->AddChild(Text);
-			AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {18, 14, 18, 8}});
-			AddChild(Track, {}, {.Padding = {22, 0, 22, 12}});
+			Text->AddSlot({.Content = Title});
+			Text->AddSlot({.Content = Message});
+			Text->AddSlot({.Content = Details});
+			Scroll->AddSlot({.Content = Text});
+			AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {18, 14, 18, 8}}});
+			AddSlot({.Content = Track, .Layout = {.Padding = {22, 0, 22, 12}}});
 			Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak = std::weak_ptr(SharedThis(this))] { if (auto View = Weak.lock()) View->RequestCancel(); }});
 			AddDialogFooter(*this, Cancel, {}, Elapsed);
 		}
@@ -72,11 +72,11 @@ namespace Durin
 		std::shared_ptr<MWrappedLabel> Details = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		std::shared_ptr<MProgressTrack> Track = std::make_shared<MProgressTrack>();
 		std::shared_ptr<MLabel> Elapsed = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			if (!Event.IsCancel()) return {};
+			if (!Event.IsCancel()) return FMonaReply::Unhandled();
 			RequestCancel();
-			return {true};
+			return FMonaReply::Handled();
 		}
 	};
 

@@ -8,7 +8,8 @@ namespace Durin::LevelEditor
 	class MNameField final : public MTextEntry
 	{
 	public:
-		explicit MNameField(const std::string& Name) : MTextEntry(Name, {}) {}
+		struct FArguments { std::string Text; };
+		auto Construct(FArguments Args) -> void { MTextEntry::Construct(std::move(Args.Text), {}); }
 		bool bSubmitted = false;
 
 		auto Retry() -> void
@@ -18,13 +19,24 @@ namespace Durin::LevelEditor
 		}
 
 	private:
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			if (Event.IsCancel()) return {};
-			if (Event.Type == EMonaInput::FocusReceived || Event.Type == EMonaInput::Down)
-				BeginText(GetText(), true);
+			if (Event.IsCancel()) return FMonaReply::Unhandled();
 			if (Event.IsSubmit()) bSubmitted = true;
-			return MTextEntry::OnInput(Event);
+			return MTextEntry::OnKeyDown(Geometry, Event);
+		}
+
+		auto OnFocusReceived(const FMonaGeometry& Geometry, const FMonaFocusEvent& Event) -> FMonaReply override
+		{
+			BeginText(GetText(), true);
+			return MTextEntry::OnFocusReceived(Geometry, Event);
+		}
+
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+			BeginText(GetText(), true);
+			return MTextEntry::OnMouseButtonDown(Geometry, Event);
 		}
 
 		auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override
@@ -44,15 +56,15 @@ namespace Durin::LevelEditor
 		View->Title = Target.Title();
 		View->Target = Target;
 		View->Original = *Name;
-		View->Field = std::make_shared<MNameField>(*Name);
+		View->Field = MNew<MNameField>({*Name});
 		View->InitialFocus = View->Field;
 		View->Error = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
-		auto Form = MWorkspaceDialogForm::Create(View, 440.f, 224.f, MWorkspaceDialogForm::EKind::Edit);
-		Form->AddChild(MNew<MEllipsisLabel>({.Text = "Current name: " + *Name, .Role = &FMonaStyles::Caption}), {}, {.Padding = {16, 0, 16, 4}});
-		Form->AddChild(View->Field, {}, {.Padding = {16, 0, 16, 8}});
+		auto Form = MNew<MWorkspaceDialogForm>({View, 440.f, 224.f, MWorkspaceDialogForm::EKind::Edit});
+		Form->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = "Current name: " + *Name, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {16, 0, 16, 4}}});
+		Form->AddSlot({.Content = View->Field, .Layout = {.Padding = {16, 0, 16, 8}}});
 		auto Scroll = MNew<MScrollBox>({});
-		Scroll->AddChild(View->Error);
-		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 8}});
+		Scroll->AddSlot({.Content = View->Error});
+		Form->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 0, 16, 8}}});
 		auto Rename = MNew<MButton>({.Caption = "Rename", .OnClick = [Field = View->Field] { Field->bSubmitted = true; }});
 		Form->AddActions(Rename);
 		Context.RenameDialog = std::move(View);

@@ -24,6 +24,7 @@ namespace Durin
 		std::weak_ptr<MWidget> Widget;
 		FMonaGeometry Geometry;
 		FMonaInvalidationWidgetIndex Parent;
+		uint64 MountGeneration;
 		size_t SubtreeEnd = 0;
 		EMonaWidgetUpdateFlags Work = EMonaWidgetUpdateFlags::None;
 		// Indices into the last publication, retained across scroll-only arrangement.
@@ -46,10 +47,12 @@ namespace Durin
 		auto Find(const MWidget& Widget) const -> const FMonaWidgetProxy*;
 		std::vector<FMonaWidgetProxy> Proxies;
 		auto BeginArrangement(bool Preserve) -> void;
-		auto EndArrangement() -> void { Previous.clear(); }
+		auto EndArrangement() -> void { Previous.clear(); bReusePaint = false; }
+		auto Published() const -> std::span<const FMonaWidgetProxy> { return Previous.empty() ? Proxies : Previous; }
 
 	private:
 		std::vector<FMonaWidgetProxy> Previous;
+		bool bReusePaint = false;
 	};
 
 	struct FMonaInvalidationResult

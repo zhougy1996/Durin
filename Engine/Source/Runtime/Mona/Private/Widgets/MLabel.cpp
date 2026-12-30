@@ -10,7 +10,7 @@ namespace Durin
 	{
 		using F = FMonaAttributeDescriptor;
 		static const F Descriptor(MLeafWidget::GetAttributeDescriptor(), {
-			F::Member<&MTextBlock::Text>({.Name = "Text", .Reason = EMonaInvalidateWidgetReason::MeasureLeaf,
+			F::Member<&MTextBlock::Text>({.Name = "Text",
 				.OnChanged = [](MWidget& Owner) {
 					auto& Block = static_cast<MTextBlock&>(Owner);
 					Block.Layout.reset();

@@ -27,7 +27,8 @@ namespace Durin
 
 	private:
 		MONA_API auto ResetRow() -> void override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		MONA_API auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone, FMonaListItemId Id) const
 			-> std::optional<EMonaItemDropZone> override;
 

@@ -54,35 +54,46 @@ namespace Durin::TextureEditor
 		Out.push_back({{Start, End}, Clip, 0xffffffff, Display});
 	}
 
-	auto MTextureEditorViewport::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTextureEditorViewport::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost) Last.reset();
-		if (Event.Type == EMonaInput::MiddleUp && Last)
-		{
-			Last.reset();
-			return {.bHandled = true, .bRelease = true};
-		}
-		if (!Display) return {};
-		if (Event.Type == EMonaInput::MiddleDown)
-		{
-			Last = Event.Position;
-			return {.bHandled = true, .bCapture = true};
-		}
-		if (Event.Type == EMonaInput::Move && Last)
-		{
-			Pan += Event.Position - *Last;
-			Last = Event.Position;
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-			return {.bHandled = true};
-		}
-		if (Event.Type == EMonaInput::Wheel && Event.Has(EKeyModFlags::Control) && OnZoom)
-		{
-			const auto Current = Scale(GetArrangedGeometry().Bounds) * GetSurfaceScale();
-			Zoom = std::clamp(Current * std::pow(1.25f, Event.WheelDelta), 0.01f, 64.f);
-			OnZoom(Zoom);
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-			return {.bHandled = true};
-		}
-		return {};
+		if (!Display || Event.Button != EMouseButton::Middle) return FMonaReply::Unhandled();
+		Last = Event.Position;
+		return FMonaReply::Handled().CaptureMouse(shared_from_this());
+	}
+
+	auto MTextureEditorViewport::OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!Display || !Last) return FMonaReply::Unhandled();
+		Pan += Event.Position - *Last;
+		Last = Event.Position;
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		return FMonaReply::Handled();
+	}
+
+	auto MTextureEditorViewport::OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (Event.Button != EMouseButton::Middle || !HasCapture()) return FMonaReply::Unhandled();
+		Last.reset();
+		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MTextureEditorViewport::OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
+	{
+		if (!Display || !Event.Has(EKeyModFlags::Control) || !OnZoom) return FMonaReply::Unhandled();
+		const auto Current = Scale(GetArrangedGeometry().Bounds) * GetSurfaceScale();
+		Zoom = std::clamp(Current * std::pow(1.25f, Event.WheelDelta), 0.01f, 64.f);
+		OnZoom(Zoom);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+		return FMonaReply::Handled();
+	}
+
+	auto MTextureEditorViewport::OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void
+	{
+		Last.reset();
+	}
+
+	auto MTextureEditorViewport::OnFocusLost(const FMonaFocusEvent& Event) -> void
+	{
+		Last.reset();
 	}
 }

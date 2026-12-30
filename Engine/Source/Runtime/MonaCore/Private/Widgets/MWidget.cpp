@@ -101,6 +101,8 @@ namespace Durin
 				if (Owner->Driver.Mounts) Owner->Driver.Mounts->emplace_back(*this);
 			}
 		}
+		// Root and style callbacks can address the parent while it still owns the slot.
+		const auto Changing = (Owner ? Owner : Root)->Notify();
 		const auto* Previous = GetStyleSet();
 		ArrangementIndex = {};
 		Root = Owner;
@@ -126,15 +128,21 @@ namespace Durin
 
 	auto MWidget::RefreshStyle() -> void
 	{
+		const auto Mount = MountGeneration;
 		OnStyleChanged();
-		for (const auto& Child : GetChildren()) Child->RefreshStyle();
+		if (Mount != MountGeneration) return;
+		// Style callbacks may change slots before measurement or retire a sibling.
+		std::vector<FMonaWidgetAttachment> Children;
+		for (const auto& Child : GetChildren()) Children.emplace_back(*Child);
+		for (const auto& Entry : Children)
+			if (auto Child = Entry.Pin()) Child->RefreshStyle();
 	}
 
 	auto MWidget::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
 	{
 		using F = FMonaAttributeDescriptor;
 		static const F Descriptor{
-			F::Member<&MWidget::Visibility>({.Name = "Visibility", .Reason = EMonaInvalidateWidgetReason::Visibility,
+			F::Member<&MWidget::Visibility>({.Name = "Visibility", .AffectsVisibility = true,
 				.OnChanged = [](MWidget& Widget) {
 					if (!Widget.Root) return;
 					auto* Root = Widget.Root;
@@ -142,10 +150,10 @@ namespace Durin
 					else Root->ReleaseInvisibleCaptures(Widget);
 					Root->FlushEdits();
 				}}),
-			F::Member<&MWidget::EnabledAttribute>({.Name = "Enabled", .Prerequisite = "Visibility", .Reason = EMonaInvalidateWidgetReason::Paint,
+			F::Member<&MWidget::EnabledAttribute>({.Name = "Enabled", .Prerequisite = "Visibility",
 				.OnChanged = [](MWidget& Widget) {
 					if (!Widget.Root) return;
-					Widget.Root->bRefreshHover = true;
+					Widget.Root->QueueSyntheticMoves();
 					if (!Widget.IsEnabled()) Widget.Root->LoseOwnership(&Widget);
 					Widget.Root->FlushEdits();
 				}})
@@ -155,11 +163,9 @@ namespace Durin
 
 	auto MWidget::SetEnabled(TAttribute<bool> Value) -> void
 	{
-		if (Root && (Root->bDispatch || Root->bTraversing))
+		if (Root && Root->DefersEdits())
 		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Value = std::move(Value)]() mutable {
-				Self->SetEnabled(std::move(Value));
-			});
+			DeferEdit([this, Value = std::move(Value)]() mutable { SetEnabled(std::move(Value)); });
 			return;
 		}
 		EnabledAttribute.Assign(*this, std::move(Value));
@@ -219,11 +225,9 @@ namespace Durin
 
 	auto MWidget::SetVisibility(TAttribute<EMonaVisibility> Value) -> void
 	{
-		if (Root && (Root->bDispatch || Root->bTraversing))
+		if (Root && Root->DefersEdits())
 		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Value = std::move(Value)]() mutable {
-				Self->SetVisibility(std::move(Value));
-			});
+			DeferEdit([this, Value = std::move(Value)]() mutable { SetVisibility(std::move(Value)); });
 			return;
 		}
 		Visibility.Assign(*this, std::move(Value));
@@ -231,12 +235,19 @@ namespace Durin
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
 
+	auto MWidget::DeferEdit(std::function<void()> Apply) -> void
+	{
+		Root->Pending.emplace_back([Mount = FMonaWidgetAttachment(*this), Apply = std::move(Apply)] {
+			if (auto Owner = Mount.Pin()) Apply();
+		});
+	}
+
 	auto MWidget::Invalidate(EMonaInvalidateWidgetReason Reason) -> void
 	{
 		if (!Root) return;
 		if (Root->bTraversing)
 		{
-			Root->DeferredInvalidations.push_back({FMonaWidgetRoot::FAttachment(*this), Reason});
+			Root->DeferredInvalidations.push_back({FMonaWidgetAttachment(*this), Reason});
 			return;
 		}
 		Root->Invalidation.Invalidate(Reason, this);
@@ -276,7 +287,8 @@ namespace Durin
 
 	auto MBox::SetSize(FVector2f Value) -> void
 	{
-		if (!CanChange() || Value == Size || Value.x < 0 || Value.y < 0
+		if (!CanChange()) return DeferEdit([this, Value] { SetSize(Value); });
+		if (Value == Size || Value.x < 0 || Value.y < 0
 			|| !std::isfinite(Value.x) || !std::isfinite(Value.y)) return;
 		Size = Value;
 		Invalidate(EMonaInvalidateWidgetReason::Layout);
@@ -284,7 +296,8 @@ namespace Durin
 
 	auto MBox::SetColor(uint32 Value) -> void
 	{
-		if (!CanChange() || Value == Color) return;
+		if (!CanChange()) return DeferEdit([this, Value] { SetColor(Value); });
+		if (Value == Color) return;
 		Color = Value;
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}

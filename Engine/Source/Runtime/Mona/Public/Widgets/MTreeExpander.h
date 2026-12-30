@@ -15,9 +15,10 @@ namespace Durin
 			float Indent = 16;
 			bool Guides = false;
 		};
-		explicit MTreeExpander(FArguments Args)
-			: Indent(std::isfinite(Args.Indent) ? std::max(0.f, Args.Indent) : 16.f), Guides(Args.Guides)
+		auto Construct(FArguments Args) -> void
 		{
+			Indent = std::isfinite(Args.Indent) ? std::max(0.f, Args.Indent) : 16.f;
+			Guides = Args.Guides;
 			InitializeStyle({});
 		}
 
@@ -28,7 +29,12 @@ namespace Durin
 		MONA_API auto ApplyStyle(const FMonaIconStyle& Value) -> void override;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		auto ArrowBounds(FMonaRect Bounds) const -> FMonaRect;
 		FMonaIconStyle Style;
 		float Indent;

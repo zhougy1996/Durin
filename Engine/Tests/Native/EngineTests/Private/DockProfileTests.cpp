@@ -142,8 +142,8 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
 			Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control, true});
 			EXPECT_EQ(Requests, 1);
-			auto List = MNew<MListView>({.ItemHeight = 24, .ListItemsSource = FMonaListItemsSource::Create(std::array{FMonaListItemId{1}}),
-				.OnGenerateRow = [](FMonaListItemId, std::shared_ptr<MWidget>) { return MNew<MBox>({.Size = FVector2f{24, 24}, .Color = 0xffffffff}); }});
+			auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 24, .ListItemsSource = FMonaListItemsSource::Create(std::array{FMonaListItemId{1}}),
+				.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) { return MNew<MBox>({.Size = FVector2f{24, 24}, .Color = 0xffffffff}); }});
 			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
 			ASSERT_TRUE(Window->SetContent(List));
 			Root.Update();

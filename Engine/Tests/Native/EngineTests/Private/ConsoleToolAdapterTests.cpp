@@ -154,7 +154,7 @@ namespace Durin::MainFrame
 	TEST_F(FConsoleToolTests, ConsoleInputSurvivesTransferAndOnlySubmitsExplicitly)
 	{
 		History->AddText(EConsoleRecordType::Result, "before clear");
-		auto View = MConsole::Create(History, Adapter);
+		auto View = MNew<MConsole>({History, Adapter});
 		FMonaWidgetRoot Drawer, Window;
 		ASSERT_TRUE(Drawer.SetSurface({1024, 420}, 1) && Drawer.SetContent(View));
 		Drawer.Update();
@@ -195,7 +195,7 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, RecallStaysEditableAndSubmissionClearsBeforeDispatch)
 	{
-		auto View = MConsole::Create(History, Adapter);
+		auto View = MNew<MConsole>({History, Adapter});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({900, 400}, 1) && Root.SetContent(View));
 		Root.Update();
@@ -223,7 +223,7 @@ namespace Durin::MainFrame
 	TEST_F(FConsoleToolTests, HiddenReceiptAppearsOnceAcrossReopening)
 	{
 		Register();
-		auto View = MConsole::Create(History, Adapter);
+		auto View = MNew<MConsole>({History, Adapter});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(View));
 		Root.Update();
@@ -252,7 +252,7 @@ namespace Durin::MainFrame
 
 	TEST_F(FConsoleToolTests, ConsoleFiltersAndVisibleCopySurviveRemount)
 	{
-		auto View = MConsole::Create(History, Adapter);
+		auto View = MNew<MConsole>({History, Adapter});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(View));
 		Root.Update();
@@ -304,13 +304,13 @@ namespace Durin::MainFrame
 		Testing::FModalTestHost::FSession Application;
 		auto Primary = MNew<MWindow>({});
 		Primary->SetNativeWindow(std::make_shared<Testing::FModalTestHost::FWindow>());
-		auto Area = MDrawerArea::Create(MNew<MOverlay>({}), std::make_shared<MLeafWidget>());
+		auto Area = MNew<MDrawerArea>({MNew<MOverlay>({}), std::make_shared<MLeafWidget>()});
 		ASSERT_TRUE(Primary->SetContent(Area));
 		FMonaWidgetRoot Workspace;
 		ASSERT_TRUE(Workspace.SetSurface({1024, 800}, 1) && Workspace.SetContent(Primary));
-		auto View = MConsole::Create(History, Adapter);
-		auto Body = std::make_shared<MWidgetDrawer>([] { return false; });
-		Body->AddChild(View, FMonaBoxSize::Fill());
+		auto View = MNew<MConsole>({History, Adapter});
+		auto Body = MNew<MWidgetDrawer>({[] { return false; }});
+		Body->AddSlot({.Content = View, .Placement = FMonaBoxSize::Fill()});
 		ASSERT_TRUE(Area->OpenDrawer(Body));
 		Workspace.Update();
 		ASSERT_TRUE(View->IsMounted());
@@ -331,16 +331,16 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(Window));
 		Root.Update();
 		const FVector2f Center{512, 210};
-		std::shared_ptr<MListView> List;
+		std::shared_ptr<MListView<FMonaListItemId>> List;
 		for (const auto& Entry : Root.GetBubblePath(Center))
-			if ((List = std::dynamic_pointer_cast<MListView>(Entry.Widget))) break;
+			if ((List = std::dynamic_pointer_cast<MListView<FMonaListItemId>>(Entry.Widget))) break;
 		ASSERT_TRUE(List);
 		ASSERT_GT(List->GetScrollMetrics().MaxOffset(), 0.f);
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = Center, .WheelDelta = 5.f}));
 		Root.Update();
 		auto TopRow = [&] {
 			const auto Index = List->GetLineAtOffset(List->GetScrollMetrics().Offset);
-			return List->GetItemsSource()->GetItems().at(Index);
+			return List->GetItems()[Index];
 		};
 		const auto Anchor = TopRow();
 		const auto Before = List->GetScrollMetrics().Offset;

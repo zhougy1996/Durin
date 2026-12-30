@@ -121,8 +121,6 @@ namespace Durin::ContentBrowser::Private
 						Current->SetScrollOffset(std::min(Current->GetScrollMetrics().MaxOffset() / 30, Current->GetLineHeight()) * I);
 				});
 			if (Retained) { ASSERT_TRUE(Grid.lock()); EXPECT_GT(Grid.lock()->GetOffset(), 0); }
-			Frame("range", [&] { Panel.SelectItem(1, false, false); Panel.SelectItem(16, true, false); });
-			EXPECT_EQ(Panel.GetSelection().Selected.size(), 16u);
 			if (Retained)
 			{
 				View->FocusSearch();

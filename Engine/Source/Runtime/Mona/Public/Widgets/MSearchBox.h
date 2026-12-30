@@ -25,7 +25,8 @@ namespace Durin
 	private:
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 		MONA_API auto OnStyleChanged() -> void override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		std::shared_ptr<MEditableText> Input;

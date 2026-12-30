@@ -54,8 +54,8 @@ namespace Durin::StaticMeshEditor
 				if (auto* State = Self->CurrentState(); State && State->Preview) State->Preview->ResetView();
 		}});
 		Frame->SetStyleRole(&FMonaStyles::Tool);
-		Tools->AddChild(Frame, {}, {.Padding = {2, 3, 0, 3}});
-		Tools->AddChild(MNew<MSeparator>({}), {}, {.Vertical = EMonaAlign::Center});
+		Tools->AddSlot({.Content = Frame, .Layout = {.Padding = {2, 3, 0, 3}}});
+		Tools->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Vertical = EMonaAlign::Center}});
 		auto Wireframe = MNew<MCheckBox>({.Caption = "Wireframe", .IsChecked = TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
 			auto* State = Self.CurrentState();
 			return State && State->Preview && State->Preview->IsWireframe();
@@ -65,7 +65,7 @@ namespace Durin::StaticMeshEditor
 					State->Preview->SetWireframe(Value);
 		}});
 		Wireframe->SetName("MeshWireframe");
-		Tools->AddChild(Wireframe, {}, {.Padding = {10, 0, 10, 0}, .Vertical = EMonaAlign::Center});
+		Tools->AddSlot({.Content = Wireframe, .Layout = {.Padding = {10, 0, 10, 0}, .Vertical = EMonaAlign::Center}});
 		auto ShowStats = MNew<MCheckBox>({.Caption = "Stats", .IsChecked = TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
 			auto* State = Self.CurrentState();
 			return State && State->bShowStats;
@@ -78,13 +78,13 @@ namespace Durin::StaticMeshEditor
 				}
 		}});
 		ShowStats->SetName("MeshStats");
-		Tools->AddChild(ShowStats, {}, {.Vertical = EMonaAlign::Center});
-		Tools->AddChild(LODPicker = MNew<MBorder>({}), FMonaBoxSize::Fill());
+		Tools->AddSlot({.Content = ShowStats, .Layout = {.Vertical = EMonaAlign::Center}});
+		Tools->AddSlot({.Content = LODPicker = MNew<MBorder>({}), .Placement = FMonaBoxSize::Fill()});
 		FMenuEntries Tips;
 		for (auto Text : {"Left-drag to orbit", "Middle-drag to pan", "Wheel to zoom"})
 			Tips.push_back({Text, {.CanExecute = [] { return false; }}});
 		auto Help = MNew<SMenuAnchor>({.Caption = "?", .Entries = std::move(Tips)});
-		Tools->AddChild(Help);
+		Tools->AddSlot({.Content = Help});
 		Canvas = MNew<MBorder>({});
 		Message = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
 		return {nullptr, MakeViewportPanel(Tools, Canvas, Statistics), Message};

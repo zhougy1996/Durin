@@ -19,8 +19,8 @@ namespace Durin::PropertyEditor
 			auto Line = MNew<MVerticalBox>({});
 			auto Mixed = MNew<MEllipsisLabel>({.Text = "Multiple Values", .Role = &FMonaStyles::Caption});
 			Mixed->SetCollapsed(TAttribute<bool>::CreateLambda([State] { return !State->IsMixed(); }));
-			Line->AddChild(Mixed);
-			Line->AddChild(Control);
+			Line->AddSlot({.Content = Mixed});
+			Line->AddSlot({.Content = Control});
 			return Line;
 		}
 	}

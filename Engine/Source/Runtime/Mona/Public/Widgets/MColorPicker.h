@@ -9,7 +9,10 @@ namespace Durin
 	{
 	public:
 		struct FArguments { bool ShowAlpha = true; };
-		explicit MColorBlock(FArguments Args) : ShowAlpha(Args.ShowAlpha) {}
+		auto Construct(FArguments Args) -> void
+		{
+			ShowAlpha = Args.ShowAlpha;
+		}
 		MONA_API auto SetColor(FLinearColor Value) -> void;
 
 	private:

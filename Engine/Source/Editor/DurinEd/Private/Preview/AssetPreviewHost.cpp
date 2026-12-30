@@ -40,43 +40,65 @@ namespace Durin
 				});
 			}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnFocusLost(const FMonaFocusEvent& Event) -> void override
 			{
-				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost) Drag.reset();
-				if (!Input || !GetDisplaySource()) return {};
-				if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::F && Event.Mods == EKeyModFlags::None && !Drag)
-				{
-					Input({.bFrame = true});
-					return {.bHandled = true};
-				}
-				if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::MiddleDown)
-				{
-					Drag = Event.Type;
-					Last = Event.Position;
-					return {.bHandled = true, .bFocus = true, .bCapture = true};
-				}
-				if (Drag && (Event.Type == EMonaInput::Up || Event.Type == EMonaInput::MiddleUp))
-				{
-					Drag.reset();
-					return {.bHandled = true, .bRelease = true};
-				}
-				if (Event.Type == EMonaInput::Move && Drag)
-				{
-					const auto Delta = Event.Position - Last;
-					Last = Event.Position;
-					Input({.MouseDeltaX = Delta.x, .MouseDeltaY = Delta.y, .bHovered = IsHovered(),
-						.bLeftDragging = *Drag == EMonaInput::Down, .bMiddleDragging = *Drag == EMonaInput::MiddleDown});
-					return {.bHandled = true};
-				}
-				if (Event.Type == EMonaInput::Wheel)
-				{
-					Input({.MouseWheel = Event.WheelDelta, .bHovered = true});
-					return {.bHandled = true};
-				}
-				return {};
+				Drag.reset();
 			}
 
-			std::optional<EMonaInput> Drag;
+			auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+			{
+				Drag.reset();
+			}
+
+			auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				return OnMouseButtonDown(Geometry, Event);
+			}
+
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!Input || !GetDisplaySource() || Event.Button == EMouseButton::Right) return FMonaReply::Unhandled();
+				Drag = Event.Button;
+				Last = Event.Position;
+				return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!HasCapture() || (Drag && Drag != Event.Button)) return FMonaReply::Unhandled();
+				Drag.reset();
+				return FMonaReply::Handled().ReleaseMouseCapture();
+			}
+
+			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+			{
+				if (!Input || !GetDisplaySource()) return FMonaReply::Unhandled();
+				if (Event.Key == EKey::F && Event.Mods == EKeyModFlags::None && !Drag)
+				{
+					Input({.bFrame = true});
+					return FMonaReply::Handled();
+				}
+				return FMonaReply::Unhandled();
+			}
+
+			auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!Input || !GetDisplaySource() || !Drag) return FMonaReply::Unhandled();
+				const auto Delta = Event.Position - Last;
+				Last = Event.Position;
+				Input({.MouseDeltaX = Delta.x, .MouseDeltaY = Delta.y, .bHovered = IsHovered(),
+					.bLeftDragging = *Drag == EMouseButton::Left, .bMiddleDragging = *Drag == EMouseButton::Middle});
+				return FMonaReply::Handled();
+			}
+
+			auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (!Input || !GetDisplaySource()) return FMonaReply::Unhandled();
+				Input({.MouseWheel = Event.WheelDelta, .bHovered = true});
+				return FMonaReply::Handled();
+			}
+
+			std::optional<EMouseButton> Drag;
 			FVector2f Last{};
 		};
 

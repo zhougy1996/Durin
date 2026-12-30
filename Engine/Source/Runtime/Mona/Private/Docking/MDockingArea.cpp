@@ -79,7 +79,7 @@ namespace Durin
 				Preview = {Rect, Elements};
 			}
 
-			auto OnDragged(const FMonaInput& Pointer, bool) -> void override
+			auto OnDragged(const FMonaGeometry& Geometry, const FMonaPointerEvent& Pointer, bool) -> void override
 			{
 				auto& App = Mona::FSlateApplication::Get();
 				if (!Source() || !Pointer.DesktopPosition) return App.CancelDragDrop();
@@ -109,7 +109,7 @@ namespace Durin
 				}
 			}
 
-			auto OnDrop(EMonaDropResult Result, const FMonaInput& Pointer) -> void override
+			auto OnDrop(EMonaDropResult Result, const FMonaPointerEvent& Pointer) -> void override
 			{
 				if (!Mona::FSlateApplication::IsInitialized()) return;
 				auto& App = Mona::FSlateApplication::Get();
@@ -154,28 +154,28 @@ namespace Durin
 		class MDockTabButton final : public MTabButton
 		{
 		public:
-			using MTabButton::MTabButton;
 			FKey Key;
 			FTabOwner GetManager;
 
 		private:
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
-				if (Event.Type != EMonaInput::Down && Event.Type != EMonaInput::DragDetected)
-					return MPressable::OnInput(Event);
-				auto Tabs = GetManager();
-				const bool Draggable = Tabs && Tabs->CanDragTab(Key);
-				if (Event.Type == EMonaInput::DragDetected && Draggable)
-				{
-					auto Window = Tabs->WindowFor(Key);
-					if (!Window || !Mona::FSlateApplication::IsInitialized()) return {};
-					auto Drag = std::make_shared<FTabDrag>(Key, GetManager, shared_from_this(), Window,
-						FMonaStyleSet::Resolve(GetStyleSet()));
-					return {.bHandled = true, .DragDrop = Drag};
-				}
-				auto Reply = MPressable::OnInput(Event);
-				Reply.bDetectDrag = Draggable && Event.Type == EMonaInput::Down && Reply.bHandled;
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				auto Reply = MPressable::OnMouseButtonDown(Geometry, Event);
+				if (auto Tabs = GetManager(); Reply.IsEventHandled() && Tabs && Tabs->CanDragTab(Key))
+					Reply.DetectDrag(shared_from_this(), EMouseButton::Left);
 				return Reply;
+			}
+
+			auto OnDragDetected(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				auto Tabs = GetManager();
+				if (!Tabs || !Tabs->CanDragTab(Key)) return FMonaReply::Unhandled();
+				auto Window = Tabs->WindowFor(Key);
+				if (!Window || !Mona::FSlateApplication::IsInitialized()) return FMonaReply::Unhandled();
+				auto Drag = std::make_shared<FTabDrag>(Key, GetManager, shared_from_this(), Window,
+					FMonaStyleSet::Resolve(GetStyleSet()));
+				return FMonaReply::Handled().BeginDragDrop(Drag);
 			}
 		};
 
@@ -387,22 +387,32 @@ namespace Durin
 			FMonaRect Preview{};
 			// The unused part of a floating well is the client-side window grip.
 			FVector2d GrabOffset{};
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
-				if (Event.Type != EMonaInput::Down && Event.Type != EMonaInput::DragDetected) return {};
+				return OnMouseButtonDown(Geometry, Event);
+			}
+
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 				auto Area = DockArea.lock();
 				auto Window = Area ? Area->GetManagedWindow() : nullptr;
 				auto Owner = ManagerOf(DockArea);
-				if (!Window || !Owner || !Well->GetForegroundTab() || !Owner->CanDragTab(Selected())) return {};
-				if (Event.Type == EMonaInput::Down)
-				{
-					if (!Event.DesktopPosition || !Well->GetArrangedGeometry().Contains(Event.Position)) return {};
-					for (const auto& Tab : Well->GetTabs())
-						if (Tab->GetArrangedGeometry().Contains(Event.Position)) return {};
-					const auto Screen = Window->GetWindowGeometryInScreen();
-					GrabOffset = Screen.DesktopToClient(*Event.DesktopPosition) / double(Screen.Scale);
-					return {.bHandled = true, .bDetectDrag = true};
-				}
+				if (!Window || !Owner || !Well->GetForegroundTab() || !Owner->CanDragTab(Selected())) return FMonaReply::Unhandled();
+				if (!Event.DesktopPosition || !Well->GetArrangedGeometry().Contains(Event.Position)) return FMonaReply::Unhandled();
+				for (const auto& Tab : Well->GetTabs())
+					if (Tab->GetArrangedGeometry().Contains(Event.Position)) return FMonaReply::Unhandled();
+				const auto Screen = Window->GetWindowGeometryInScreen();
+				GrabOffset = Screen.DesktopToClient(*Event.DesktopPosition) / double(Screen.Scale);
+				return FMonaReply::Handled().CaptureMouse(shared_from_this()).DetectDrag(shared_from_this(), EMouseButton::Left);
+			}
+
+			auto OnDragDetected(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				auto Area = DockArea.lock();
+				auto Window = Area ? Area->GetManagedWindow() : nullptr;
+				auto Owner = ManagerOf(DockArea);
+				if (!Window || !Owner || !Well->GetForegroundTab() || !Owner->CanDragTab(Selected())) return FMonaReply::Unhandled();
 				auto Layout = Area->GatherPersistentLayout();
 				const bool Group = !Layout.Children.empty() || Layout.Tabs.size() > 1;
 				auto Current = [Weak = DockArea, Provider = Well->GetForegroundTab()->Provider, Layout = std::move(Layout)] {
@@ -414,7 +424,14 @@ namespace Durin
 					FMonaStyleSet::Resolve(GetStyleSet()));
 				Drag->Group = Group;
 				Drag->WindowOffset = GrabOffset;
-				return {.bHandled = true, .DragDrop = Drag};
+				return FMonaReply::Handled().BeginDragDrop(Drag);
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				return FMonaReply::Handled().ReleaseMouseCapture();
 			}
 
 			auto ApplyStyle(const FMonaDockStyle& Next) -> void override
@@ -501,13 +518,12 @@ namespace Durin
 				return (!Drop.Row->Provider || Drop.Row->Provider()) && Owner->CanDock(Key, Drop.Row->Key, Drop.Kind, &From);
 			}
 
-			auto ResolveDrop(const FMonaDragDropEvent& Event, bool Commit) -> bool
+			auto ResolveDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event, bool Commit) -> bool
 			{
 				const auto Drag = std::dynamic_pointer_cast<FTabDrag>(Event.Operation);
 				if (!Drag) return false;
 				const auto& Pointer = Event.Pointer;
 				const auto Point = Pointer.Position;
-				const auto& Geometry = Pointer.Geometry;
 				Feedback = EFeedback::Invalid;
 				Preview = Geometry.Bounds;
 				// The innermost stack owns even an invalid hit. Never retry it on an enclosing Major.
@@ -533,8 +549,8 @@ namespace Durin
 				};
 				return true;
 			}
-			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override { return ResolveDrop(Event, false); }
-			auto OnDrop(const FMonaDragDropEvent& Event) -> bool override { return ResolveDrop(Event, true); }
+			auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override { return ResolveDrop(Geometry, Event, false) ? FMonaReply::Handled() : FMonaReply::Unhandled(); }
+			auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override { return ResolveDrop(Geometry, Event, true) ? FMonaReply::Handled() : FMonaReply::Unhandled(); }
 			auto OnPaintDragOver(FMonaWindowElementList& Out, FMonaRect, FMonaRect Clip) const -> void override
 			{
 				const auto& Brush = Feedback == EFeedback::Insert ? Style.Insertion
@@ -800,7 +816,7 @@ namespace Durin
 		}
 	};
 
-	MDockingArea::MDockingArea(FMountKey) : State(std::make_unique<FState>()) {}
+	MDockingArea::MDockingArea() : State(std::make_unique<FState>()) {}
 	MDockingArea::~MDockingArea() = default;
 
 	auto MDockingArea::Construct(FArguments Args) -> void

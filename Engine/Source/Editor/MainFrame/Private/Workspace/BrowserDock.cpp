@@ -33,23 +33,22 @@ namespace Durin::MainFrame
 			auto Self = Weak.lock();
 			return Self && Self->Drawers->RequestDismiss(Self->Body);
 		};
-		Body = std::make_shared<MWidgetDrawer>(CloseBrowser);
+		Body = MNew<MWidgetDrawer>({CloseBrowser});
 		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
-		Header->AddChild(MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), {}, {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Header->AddChild(MNew<MLabel>({.Text = "Content Browser"}), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		Header->AddChild(MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::WindowDock), .Name = "Dock in Layout", .OnClick = [Weak] {
+		Header->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), .Layout = {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
+		Header->AddSlot({.Content = MNew<MLabel>({.Text = "Content Browser"}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
+		Header->AddSlot({.Content = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::WindowDock), .Name = "Dock in Layout", .OnClick = [Weak] {
 			Mona::FSlateApplication::Get().Defer([Weak] {
 				if (auto Self = Weak.lock(); Self && Self->IsOpen()) Self->ToggleDock();
 			});
-		}}), {}, {.Padding = {0, 3, 2, 3}});
-		Header->AddChild(MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Close), .Name = "Close Content Browser", .OnClick = CloseBrowser}),
-			{}, {.Padding = {0, 3, 6, 3}});
+		}}), .Layout = {.Padding = {0, 3, 2, 3}}});
+		Header->AddSlot({.Content = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Close), .Name = "Close Content Browser", .OnClick = CloseBrowser}), .Layout = {.Padding = {0, 3, 6, 3}}});
 		Header->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
 			auto Self = Weak.lock();
 			return !Self || !Self->IsOpen();
 		}));
-		Body->AddChild(Header);
-		return Body->AddChild(Browser->Content(), FMonaBoxSize::Fill());
+		Body->AddSlot({.Content = Header});
+		return Body->AddSlot({.Content = Browser->Content(), .Placement = FMonaBoxSize::Fill()});
 	}
 
 	auto FBrowserDock::Content() const -> std::shared_ptr<MWidget> { return Body; }

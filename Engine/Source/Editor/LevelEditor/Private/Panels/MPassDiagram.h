@@ -49,7 +49,17 @@ namespace Durin::LevelEditor
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		auto ComputeDesiredSize() const -> FVector2f override { return {200, 140}; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		auto OnFocusLost(const FMonaFocusEvent& Event) -> void override;
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		auto CancelPan() -> void;
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		auto MoveMap(FVector2f Local, FVector2f Size, float Strip) -> void;
+		auto NearestPath(FVector2f World, float Zoom) const -> std::optional<size_t>;
 		auto OnHoverChanged(bool Inside) -> void override;
 		auto Hover(std::optional<size_t> Row, std::optional<size_t> Link) -> void;
 

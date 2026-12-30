@@ -18,27 +18,36 @@ namespace Durin::MainFrame
 			}
 
 			auto GetId() const -> FNotificationId { return Id; }
-			auto ConstructHistory(TWeakObjectPtr<DEditorEngine> Owner, size_t Index) -> void
+			struct FArguments
 			{
-				Position = Index;
-				if (auto* Editor = Owner.Get())
+				TWeakObjectPtr<DEditorEngine> Owner;
+				size_t HistoryIndex = 0;
+				const FNotification* Toast = nullptr;
+			};
+			auto Construct(FArguments Args) -> void
+			{
+				const auto Owner = Args.Owner;
+				Position = Args.HistoryIndex;
+				const auto* Source = Args.Toast;
+				if (!Source)
 				{
+					auto* Editor = Owner.Get();
+					if (!Editor) return;
 					const auto& History = Editor->GetNotificationManager().GetHistory();
-					if (Position < History.size()) Construct(Owner, History[History.size() - 1 - Position]);
+					if (Position >= History.size()) return;
+					Source = &History[History.size() - 1 - Position];
 				}
-			}
-
-			auto Construct(TWeakObjectPtr<DEditorEngine> Owner, const FNotification& Item, bool Toast = false) -> void
-			{
+				const auto& Item = *Source;
+				const bool Toast = Args.Toast != nullptr;
 				Id = Item.Id;
 				if (Toast) ToastHost = Owner;
 				auto Body = MNew<MHorizontalBox>({});
 				if (Toast) SetFrameStyle(FMonaFrameStyle{});
 				SetContent(Body, {.Padding = Toast ? FMonaMargin{10, 8, 8, 8} : FMonaMargin{}});
 				auto Text = MNew<MVerticalBox>({});
-				Text->AddChild(Message = MNew<MEllipsisLabel>({.Text = ""}));
-				Text->AddChild(Details = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status}));
-				Body->AddChild(Text, FMonaBoxSize::Fill());
+				Text->AddSlot({.Content = Message = MNew<MEllipsisLabel>({.Text = ""})});
+				Text->AddSlot({.Content = Details = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status})});
+				Body->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill()});
 				// Completion must not turn a pending Cancel press into an action invocation.
 				if (Item.CanCancel())
 				{
@@ -46,7 +55,7 @@ namespace Durin::MainFrame
 						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().RequestCancel(Target);
 					}});
 					Cancel->SetName("ActivityAction");
-					Body->AddChild(Cancel, {}, {.Vertical = EMonaAlign::Center});
+					Body->AddSlot({.Content = Cancel, .Layout = {.Vertical = EMonaAlign::Center}});
 				}
 				if (Item.Action)
 				{
@@ -55,12 +64,12 @@ namespace Durin::MainFrame
 					}});
 					Action->SetName("ActivityAction");
 					if (Item.Action->IsEnabled) Action->SetEnabled(TAttribute<bool>::CreateLambda(Item.Action->IsEnabled));
-					Body->AddChild(Action, {}, {.Vertical = EMonaAlign::Center});
+					Body->AddSlot({.Content = Action, .Layout = {.Vertical = EMonaAlign::Center}});
 				}
 				if (Toast)
-					Body->AddChild(MNew<MButton>({.Caption = "Dismiss", .OnClick = [Owner, Target = Id] {
+					Body->AddSlot({.Content = MNew<MButton>({.Caption = "Dismiss", .OnClick = [Owner, Target = Id] {
 						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().Dismiss(Target);
-					}}), {}, {.Vertical = EMonaAlign::Center});
+					}}), .Layout = {.Vertical = EMonaAlign::Center}});
 				Update(Item);
 			}
 
@@ -96,12 +105,10 @@ namespace Durin::MainFrame
 		};
 	}
 
-	auto MActivityToasts::Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityToasts>
+	auto MActivityToasts::Construct(FArguments Args) -> void
 	{
-		auto View = std::make_shared<MActivityToasts>();
-		View->Host = &Editor;
-		Editor.GetNotificationManager().OnToastsChanged.AddSP(View->shared_from_this(), &MActivityToasts::RequestWidgetUpdate);
-		return View;
+		Host = &Args.Editor;
+		Args.Editor.GetNotificationManager().OnToastsChanged.AddSP(shared_from_this(), &MActivityToasts::RequestWidgetUpdate);
 	}
 
 	auto MActivityToasts::VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>
@@ -137,9 +144,8 @@ namespace Durin::MainFrame
 			for (const auto& Row : Previous) RemoveChild(Row);
 			for (const auto& Item : Ordered)
 			{
-				auto Row = std::make_shared<MActivityRow>();
-				Row->Construct(Host, Item, true);
-				AddChild(Row, {}, {.Padding = {0, 4, 0, 0}});
+				auto Row = MNew<MActivityRow>({.Owner = Host, .Toast = &Item});
+				AddSlot({.Content = Row, .Layout = {.Padding = {0, 4, 0, 0}}});
 			}
 		}
 		else
@@ -154,31 +160,22 @@ namespace Durin::MainFrame
 		SetCollapsed(Visible.empty());
 	}
 
-	auto MActivityHistory::Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityHistory>
+	auto MActivityHistory::Construct(FArguments Args) -> void
 	{
-		auto View = std::make_shared<MActivityHistory>();
-		View->Construct(Editor);
-		Editor.GetNotificationManager().OnHistoryChanged.AddSP(View->shared_from_this(), &MActivityHistory::RequestWidgetUpdate);
-		return View;
-	}
-
-	auto MActivityHistory::Construct(DEditorEngine& Editor) -> void
-	{
-		Host = &Editor;
+		Host = &Args.Editor;
+		Args.Editor.GetNotificationManager().OnHistoryChanged.AddSP(shared_from_this(), &MActivityHistory::RequestWidgetUpdate);
 		auto Toolbar = MNew<MHorizontalBox>({});
-		Toolbar->AddChild(Summary = MNew<MLabel>({.Text = "No activity this session", .Role = &FMonaStyles::Heading}),
-			FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+		Toolbar->AddSlot({.Content = Summary = MNew<MLabel>({.Text = "No activity this session", .Role = &FMonaStyles::Heading}),
+			.Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 		Clear = MNew<MButton>({.Caption = "Clear history", .OnClick = [Owner = Host] {
 			if (auto* Current = Owner.Get()) Current->GetNotificationManager().ClearHistory();
 		}});
-		Toolbar->AddChild(Clear);
-		AddChild(Toolbar);
-		List = MNew<MListView>({.ItemHeight = 56, .OnGenerateRow = [Owner = Host](int32 I, std::shared_ptr<MWidget>) {
-			auto Row = std::make_shared<MActivityRow>();
-			Row->ConstructHistory(Owner, I);
-			return Row;
+		Toolbar->AddSlot({.Content = Clear});
+		AddSlot({.Content = Toolbar});
+		List = MNew<MListView<int32>>({.ItemHeight = 56, .OnGenerateRow = [Owner = Host](int32 I, const std::shared_ptr<MTableViewBase>&) {
+			return MNew<MActivityRow>({.Owner = Owner, .HistoryIndex = static_cast<size_t>(I)});
 		}});
-		AddChild(MNew<MTableView>({.Body = List}), FMonaBoxSize::Fill());
+		AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill()});
 	}
 
 	auto MActivityHistory::OnWidgetUpdate() -> void
@@ -193,7 +190,7 @@ namespace Durin::MainFrame
 			Count = History.size();
 			Newest = Latest;
 			Summary->SetText(Count ? std::format("Activity this session ({})", Count) : "No activity this session");
-			List->RefreshItems(static_cast<int32>(Count));
+			List->SetItemsSource({static_cast<int32>(Count)});
 		}
 		else
 			for (const auto& Row : List->GetRealizedRows())

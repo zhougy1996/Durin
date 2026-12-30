@@ -275,10 +275,9 @@ namespace Durin::ContentBrowser::Private
 				return;
 			}
 			// A mixed selection stays intact until a folder-only operation is chosen.
-			auto Targets = std::make_shared<FContentBrowserSelection>();
-			for (const auto& Folder : Folders) Targets->Selected.insert(Folder.GetItemKey());
-			Targets->Anchor = Folders.front().GetItemKey();
-			auto Select = [&Panel, Targets] { Panel.SelectionState = *Targets; };
+			FContentBrowserItemKeySet Targets;
+			for (const auto& Folder : Folders) Targets.insert(Folder.GetItemKey());
+			auto Select = [&Panel, Targets = std::move(Targets)] { Panel.SetSelection(Targets); };
 			const bool Edit = Panel.CanMutateContent();
 			if (Single)
 			{

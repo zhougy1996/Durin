@@ -6,12 +6,12 @@
 
 namespace Durin
 {
-	auto FMonaDecoratedDragDropOp::OnDragged(const FMonaInput& Pointer, bool Handled) -> void
+	auto FMonaDecoratedDragDropOp::OnDragged(const FMonaGeometry& Geometry, const FMonaPointerEvent& Pointer, bool Handled) -> void
 	{
 		if (!Handled) PendingText = std::move(Rejection);
 		Rejection.clear();
 		if (Feedback != PendingText) Layout.reset();
-		Scale = Pointer.Geometry.PixelScale;
+		Scale = Geometry.PixelScale;
 		Feedback = std::exchange(PendingText, {});
 	}
 

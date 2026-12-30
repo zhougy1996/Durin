@@ -235,11 +235,12 @@ namespace Durin::ContentBrowser::Private
 		}
 		static auto SetSelection(FContentBrowserPanel& Panel, std::initializer_list<std::string_view> Paths) -> void
 		{
-			Panel.ClearSelection();
+			FContentBrowserItemKeySet Keys;
 			const auto& Items = Panel.GetModel().GetItems();
 			for (size_t Index = 0; Index < Items.size(); ++Index)
 				if (std::ranges::find(Paths, Items[Index].GetVirtualPath()) != Paths.end())
-					Panel.SelectItem(Index, false, true);
+					Keys.insert(Items[Index].GetItemKey());
+			Panel.SetSelection(std::move(Keys));
 			ASSERT_EQ(Panel.GetSelection().Selected.size(), Paths.size());
 		}
 		static auto Select(FContentBrowserPanel& Panel, std::string_view Path, DContentBrowserDataSource* Source = nullptr) -> FContentBrowserItem
@@ -249,7 +250,7 @@ namespace Durin::ContentBrowser::Private
 				if (Items[Index].GetVirtualPath() == Path && (!Source || (Items[Index].GetPrimaryInternalItem()
 					&& Items[Index].GetPrimaryInternalItem()->GetOwnerDataSource() == Source)))
 				{
-					Panel.SelectItem(Index, false, false);
+					Panel.SetSelection({Panel.GetModel().GetItems()[Index].GetItemKey()});
 					return Items[Index];
 				}
 			return {};
@@ -326,8 +327,7 @@ namespace Durin::ContentBrowser::Private
 		Panel.SetSearch(".note");
 		Access::FinishCapture(Panel);
 		ASSERT_EQ(Panel.GetModel().GetItems().size(), 2u);
-		Panel.SelectItem(0, false, false);
-		const auto Anchor = Panel.GetSelection().Anchor;
+		Panel.SetSelection({Panel.GetModel().GetItems()[0].GetItemKey()});
 		auto Settings = Panel.CurrentSettings();
 		Settings.IconSize = 120;
 		Settings.ViewMode = 1;
@@ -336,9 +336,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_TRUE(Panel.GetModel().CanNavigateHistory(1));
 		EXPECT_EQ(Panel.GetModel().GetSearch(), ".note");
 		EXPECT_EQ(Panel.CurrentSettings(), Settings);
-		Panel.SelectItem(1, true, false);
-		EXPECT_EQ(Panel.GetSelection().Anchor, Anchor);
-		EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
+		EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
 		Panel.NavigateHistory(1);
 		ASSERT_TRUE(Panel.RevealAsset(Asset->GetObjectPath()));
 		ASSERT_TRUE(Panel.CreateRetainedBrowser());
@@ -347,14 +345,13 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Index);
 		EXPECT_EQ(Panel.GetModel().GetItems()[*Index].GetVirtualPath(), Asset->GetObjectPath());
 		EXPECT_FALSE(Panel.TakeRevealIndex());
-		Panel.SelectItem(*Index, false, false);
+		Panel.SetSelection({Panel.GetModel().GetItems()[*Index].GetItemKey()});
 		Testing::FScopedMountRegistryFixture Empty;
 		BrowserData->Tick(0.f);
 		Panel.Tick(0.f);
 		EXPECT_TRUE(Panel.GetModel().GetItems().empty());
 		EXPECT_TRUE(Panel.GetModel().GetItemsSnapshot().empty());
 		EXPECT_TRUE(Panel.GetSelection().Selected.empty());
-		EXPECT_FALSE(Panel.GetSelection().Anchor.IsValid());
 		EXPECT_FALSE(Panel.CanExecute(EBrowserCommand::Open));
 	}
 
@@ -369,7 +366,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanel Panel({}, {}, Host, TestClipboard(Clipboard));
 		ASSERT_TRUE(Panel.NavigateToPhysical("/BrowserCommands/"));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		Panel.SelectItem(0, false, false);
+		Panel.SetSelection({Panel.GetModel().GetItems()[0].GetItemKey()});
 		ASSERT_TRUE(Panel.CanExecute(EBrowserCommand::Open));
 		Panel.Execute(EBrowserCommand::Open);
 		EXPECT_EQ(Probe->Opens, 1);
@@ -380,7 +377,7 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Probe->Opens, 1);
 		Panel.SetSearch("");
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
-		Panel.SelectItem(0, false, false);
+		Panel.SetSelection({Panel.GetModel().GetItems()[0].GetItemKey()});
 		ASSERT_TRUE(Panel.CanExecute(EBrowserCommand::Duplicate));
 		int Calls = 0;
 		std::string Error;
@@ -401,7 +398,7 @@ namespace Durin::ContentBrowser::Private
 		Panel.ClearSelection();
 		Changed();
 		EXPECT_EQ(Calls, 0);
-		Panel.SelectItem(0, false, false);
+		Panel.SetSelection({Panel.GetModel().GetItems()[0].GetItemKey()});
 		auto Stale = Capture();
 		ASSERT_TRUE(Stale);
 		Registration.Reset();
@@ -426,11 +423,11 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Probe->Opens, 1);
 	}
 
-	static auto FindBrowserResults(FMonaWidgetRoot& Root) -> std::shared_ptr<MListView>
+	static auto FindBrowserResults(FMonaWidgetRoot& Root) -> std::shared_ptr<MListView<FMonaListItemId>>
 	{
 		for (float Y = 4; Y < 320; Y += 8)
 			for (auto Widget = Root.Pick({360, Y}); Widget; Widget = Widget->GetParent())
-				if (auto List = std::dynamic_pointer_cast<MListView>(Widget)) return List;
+				if (auto List = std::dynamic_pointer_cast<MListView<FMonaListItemId>>(Widget)) return List;
 		return {};
 	}
 
@@ -605,8 +602,7 @@ namespace Durin::ContentBrowser::Private
 			auto Items = Panel.GetModel().GetItems();
 			ASSERT_EQ(Items.size(), 3u);
 			ASSERT_TRUE(Items[0].IsFolder());
-			Panel.SelectItem(1, false, false);
-			Panel.SelectItem(2, true, false);
+			Panel.SetSelection({Items[1].GetItemKey(), Items[2].GetItemKey()});
 			Root.Update();
 			Root.Update();
 			auto List = FindBrowserResults(Root);
@@ -640,7 +636,7 @@ namespace Durin::ContentBrowser::Private
 			Open(Point);
 			EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
 			Close();
-			Panel.SelectItem(0, false, true);
+			Panel.SetSelection({Items[0].GetItemKey(), Items[1].GetItemKey()});
 			ASSERT_EQ(Panel.GetSelection().Selected.size(), 2u);
 			auto Actions = Panel.BuildMenu(&Items[1]);
 			EXPECT_FALSE(std::ranges::contains(Actions, "Object Path", &FBrowserAction::Label));
@@ -1042,7 +1038,6 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserSelection State;
 		State.Selected = {Key("/Game/A/Asset.Asset"), Key("/Game/A/file.txt", File), Key("/Game/AB/Keep.Keep"),
 			Key("/Game/a/Case.Case"), Key("/Game/A.Package"), Key("/Game/A/Asset.Asset", File)};
-		State.Anchor = Key("/Game/A/Asset.Asset");
 		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/B"), "/Game/A/"));
 		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/C"), "/Game/B"));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/C/Asset.Asset")));
@@ -1051,19 +1046,16 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/AB/Keep.Keep")));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/a/Case.Case")));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/A.Package")));
-		EXPECT_EQ(State.Anchor, Key("/Game/C/Asset.Asset"));
 		State.Apply(FContentBrowserItemDataUpdate::MakeItemRemovedUpdate(Data(*Asset, F::Type_Folder, "/Game/C")));
 		EXPECT_EQ(State.Selected.size(), 5u);
-		EXPECT_FALSE(State.Anchor.IsValid());
 
 		FContentBrowserItem Merged;
 		Merged.InternalItems = {Data(*Asset, F::Type_Folder, "/Game/Shared"), Data(*File, F::Type_Folder, "/Game/Shared")};
-		State.Selected = {Merged.GetItemKey()}; State.Anchor = Merged.GetItemKey();
+		State.Selected = {Merged.GetItemKey()};
 		const std::array Rows{Merged};
 		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/Relocated"), "/Game/Shared"), Rows);
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/Shared", nullptr, F::Type_Folder)));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/Relocated", nullptr, F::Type_Folder)));
-		EXPECT_EQ(State.Anchor, Merged.GetItemKey());
 	}
 }
 
@@ -1137,17 +1129,17 @@ namespace Durin::ContentBrowser::Private
 		public:
 			int Drops = 0;
 			std::vector<FTopLevelAssetPath> Paths;
-			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
+			auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override
 			{
 				auto Assets = Event.GetOperationAs<FAssetCollectionDragDropOp>();
-				return Assets && Assets->IsCurrent();
+				return Assets && Assets->IsCurrent() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 			}
-			auto OnDrop(const FMonaDragDropEvent& Event) -> bool override
+			auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override
 			{
-				if (!OnDragOver(Event)) return false;
+				if (!OnDragOver(Geometry, Event).IsEventHandled()) return FMonaReply::Unhandled();
 				Paths = Event.GetOperationAs<FAssetCollectionDragDropOp>()->Paths;
 				++Drops;
-				return true;
+				return FMonaReply::Handled();
 			}
 		};
 		FContentBrowserPanel Panel({.ViewMode = 1, .LastDirectory = Directory.generic_string()}, {}, {.DataSubsystem = BrowserData});
@@ -1163,8 +1155,7 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Source.SetContent(View->Content()));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		ASSERT_EQ(Panel.GetModel().GetItems().size(), 2u);
-		Panel.SelectItem(0, false, false);
-		Panel.SelectItem(1, true, false);
+		Panel.SetSelection({Panel.GetModel().GetItems()[0].GetItemKey(), Panel.GetModel().GetItems()[1].GetItemKey()});
 		Source.Update();
 		auto List = FindBrowserResults(Source);
 		ASSERT_TRUE(List && List->GetVisibleRow(0));
@@ -1181,7 +1172,7 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Source.Dispatch({EMonaInput::Up, Point}));
 		ASSERT_EQ(Panel.GetSelection().Selected.size(), 1u);
 		EXPECT_TRUE(Panel.GetSelection().Selected.contains(Panel.GetModel().GetItems()[0].GetItemKey()));
-		Panel.SelectItem(1, true, false);
+		Panel.SetSelection({Panel.GetModel().GetItems()[0].GetItemKey(), Panel.GetModel().GetItems()[1].GetItemKey()});
 		Panel.SetSort(EContentBrowserSortColumn::Name, true);
 		Source.Update();
 		ASSERT_EQ(List->GetVisibleRow(0), Alpha);

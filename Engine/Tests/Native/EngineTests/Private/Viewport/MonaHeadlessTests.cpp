@@ -202,8 +202,8 @@ TEST(FMonaHeadlessTests, AReusedLayerGroupCannotReorderAcrossItsSibling)
 	const FVector2f Size{32, 32};
 	auto Stack = MNew<MOverlay>({});
 	auto Front = MNew<MBox>({.Size = Size, .Color = 0x8000ff00});
-	ASSERT_TRUE(Stack->AddChild(std::make_shared<MLayer>(), 0));
-	ASSERT_TRUE(Stack->AddChild(Front, 1));
+	ASSERT_TRUE(Stack->AddSlot({.Content = std::make_shared<MLayer>(), .Placement = 0}));
+	ASSERT_TRUE(Stack->AddSlot({.Content = Front, .Placement = 1}));
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
 	ASSERT_TRUE(Root.SetContent(Stack));

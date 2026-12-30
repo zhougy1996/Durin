@@ -69,15 +69,16 @@ namespace Durin
 		Brush.Paint(Out, Arrow, Clip, GetSurfaceScale());
 	}
 
-	auto MTreeExpander::OnInput(const FMonaInput& Event) -> FMonaReply
+	auto MTreeExpander::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (Event.Type != EMonaInput::Down || !bBranch || !ArrowBounds(Event.Geometry.Bounds).Contains(Event.Geometry.Inverse.Point(Event.Position)))
-			return {};
+		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+		if (!bBranch || !ArrowBounds(Geometry.Bounds).Contains(Geometry.Inverse.Point(Event.Position)))
+			return FMonaReply::Unhandled();
 		auto Bound = Row.lock();
 		const auto Id = Bound ? Bound->GetItemId() : std::nullopt;
 		auto Tree = Id ? std::dynamic_pointer_cast<MTreeView>(Bound->GetOwnerList()) : nullptr;
-		if (!Tree) return {};
+		if (!Tree) return FMonaReply::Unhandled();
 		Tree->ExpandFromInput(*Id, !Tree->IsItemExpanded(*Id), Event.Has(EKeyModFlags::Shift));
-		return {true};
+		return FMonaReply::Handled();
 	}
 }

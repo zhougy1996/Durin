@@ -65,7 +65,7 @@ namespace Durin::MainFrame
         std::shared_ptr<MEditableText> Input;
         std::shared_ptr<MButton> Run, Cancel, Copy;
         std::shared_ptr<MLabel> Status, Notice;
-        std::shared_ptr<MListView> List;
+        std::shared_ptr<MListView<int32>> List;
         std::vector<std::string> Lines;
         size_t ErrorStart = 0;
 
@@ -115,7 +115,7 @@ namespace Durin::MainFrame
             if (Result) Append(Result->Output);
             ErrorStart = Lines.size();
             if (Result) Append(Result->Error);
-            List->RefreshItems(static_cast<int32>(Lines.size()));
+            List->SetItemsSource({static_cast<int32>(Lines.size())});
             List->SetScrollOffset(0);
             Copy->SetEnabled(!Lines.empty());
         }
@@ -127,10 +127,9 @@ namespace Durin::MainFrame
         View = std::make_shared<FView>(*this);
         const auto Weak = std::weak_ptr(View);
         auto Root = View->Root = MNew<MVerticalBox>({});
-        Root->AddChild(MNew<MLabel>({.Text = "Run a trusted Python script in this editor.", .Role = &FMonaStyles::Heading}),
-            {}, {.Padding = {10, 10, 10, 4}});
+        Root->AddSlot({.Content = MNew<MLabel>({.Text = "Run a trusted Python script in this editor.", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {10, 10, 10, 4}}});
         auto Row = MNew<MHorizontalBox>({});
-        Row->AddChild(MNew<MLabel>({.Text = "Script path"}), {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center});
+        Row->AddSlot({.Content = MNew<MLabel>({.Text = "Script path"}), .Layout = {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center}});
         auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& V) { return V.Owner.Path; });
         View->Input = MNew<MEditableText>({.Text = std::move(BoundPath), .OnCommit = [Weak](const std::string& Value, EMonaTextCommit) {
             auto Current = Weak.lock();
@@ -140,23 +139,23 @@ namespace Durin::MainFrame
         }});
         View->Input->SetReadOnly(TAttribute<bool>::CreateWeak(Weak, [](auto& V) { return V.Owner.IsBusy(); }, true));
         View->Input->SetToolTipText("Absolute path or path relative to the project directory");
-        Row->AddChild(View->Input, FMonaBoxSize::Fill());
+        Row->AddSlot({.Content = View->Input, .Placement = FMonaBoxSize::Fill()});
         View->Run = MNew<MButton>({.Caption = "Run", .OnClick = [Weak] {
             if (auto Current = Weak.lock()) Current->Owner.Run();
         }});
         View->Run->SetStyleRole(&FMonaStyles::Primary);
-        Row->AddChild(View->Run, {}, {.Padding = {8, 0, 4, 0}});
+        Row->AddSlot({.Content = View->Run, .Layout = {.Padding = {8, 0, 4, 0}}});
         View->Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] {
             if (auto Current = Weak.lock()) Current->Owner.Cancel();
         }});
-        Row->AddChild(View->Cancel);
-        Root->AddChild(Row, {}, {.Padding = {10, 4, 10, 8}});
+        Row->AddSlot({.Content = View->Cancel});
+        Root->AddSlot({.Content = Row, .Layout = {.Padding = {10, 4, 10, 8}}});
         View->Notice = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
-        Root->AddChild(View->Notice, {}, {.Padding = {10, 0, 10, 4}});
+        Root->AddSlot({.Content = View->Notice, .Layout = {.Padding = {10, 0, 10, 4}}});
         auto Header = MNew<MHorizontalBox>({});
-        Header->AddChild(MNew<MLabel>({.Text = "Output", .Role = &FMonaStyles::Heading}));
+        Header->AddSlot({.Content = MNew<MLabel>({.Text = "Output", .Role = &FMonaStyles::Heading})});
         View->Status = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Status});
-        Header->AddChild(View->Status, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+        Header->AddSlot({.Content = View->Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
         View->Copy = MNew<MButton>({.Caption = "Copy output", .OnClick = [Weak] {
             auto Current = Weak.lock();
             if (!Current || !Current->Owner.Result) return;
@@ -165,16 +164,16 @@ namespace Durin::MainFrame
             if (!Text.empty() && !Text.ends_with('\n') && !Result.Error.empty()) Text += '\n';
             if (!Clipboard::Copy(Text + Result.Error)) Current->Owner.Message = "Could not copy script output.";
         }});
-        Header->AddChild(View->Copy);
-        Root->AddChild(Header, {}, {.Padding = {10, 4, 10, 6}});
-        View->List = MNew<MListView>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+        Header->AddSlot({.Content = View->Copy});
+        Root->AddSlot({.Content = Header, .Layout = {.Padding = {10, 4, 10, 6}}});
+        View->List = MNew<MListView<int32>>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
             auto Current = Weak.lock();
             const auto I = static_cast<size_t>(Index);
             if (!Current || I >= Current->Lines.size()) return MNew<MLabel>({.Text = ""});
             return MNew<MEllipsisLabel>({.Text = Current->Lines[I],
                 .Role = I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label});
         }});
-        Root->AddChild(MNew<MTableView>({.Body = View->List}), FMonaBoxSize::Fill(), {.Padding = {10, 0, 10, 10}});
+        Root->AddSlot({.Content = MNew<MTableView>({.Body = View->List}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 10, 10}}});
         View->Bind();
         View->SetOutput();
         return Root;

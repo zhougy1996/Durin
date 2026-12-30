@@ -11,10 +11,11 @@ namespace Durin
 		class MDrawerLayer final : public MCompoundWidget
 		{
 		public:
-			auto Initialize(const std::shared_ptr<MSizeBox>& Slot) -> void
+			struct FArguments { std::shared_ptr<MSizeBox> Slot; };
+			auto Construct(FArguments Args) -> void
 			{
 				auto Background = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
-				Background->AddChild(Slot, FMonaBoxSize::Fill());
+				Background->AddSlot({.Content = Args.Slot, .Placement = FMonaBoxSize::Fill()});
 				ReplaceContent(Background);
 			}
 
@@ -30,20 +31,15 @@ namespace Durin
 		};
 	}
 
-	auto MDrawerArea::Create(const std::shared_ptr<MOverlay>& Workspace,
-		const std::shared_ptr<MWidget>& InStatusBar) -> std::shared_ptr<MDrawerArea>
+	auto MDrawerArea::Construct(FArguments Args) -> void
 	{
-		auto Area = std::make_shared<MDrawerArea>();
-		Area->StatusBar = InStatusBar;
-		Area->Slot = MNew<MSizeBox>({});
-		auto Layer = std::make_shared<MDrawerLayer>();
-		Layer->Initialize(Area->Slot);
+		StatusBar = std::move(Args.StatusBar);
+		Slot = MNew<MSizeBox>({});
+		Layer = MNew<MDrawerLayer>({Slot});
 		Layer->SetCollapsed(true);
-		Area->Layer = Layer;
-		Workspace->AddChild(Layer, 1);
-		Area->AddChild(Workspace, FMonaBoxSize::Fill());
-		Area->AddChild(InStatusBar);
-		return Area;
+		Args.Workspace->AddSlot({.Content = Layer, .Placement = 1});
+		AddSlot({.Content = Args.Workspace, .Placement = FMonaBoxSize::Fill()});
+		AddSlot({.Content = StatusBar});
 	}
 
 	auto MDrawerArea::OpenDrawer(const std::shared_ptr<MWidgetDrawer>& Content, std::function<bool()> CanYield) -> bool

@@ -64,7 +64,7 @@ namespace Durin
 				.IsChecked = [I] { return I == 2; }}, {}, "F5"});
 		auto Menu = MNew<SMenuAnchor>({.Caption = "Commands", .Entries = std::move(Entries)});
 		auto Box = MNew<MVerticalBox>({});
-		Box->AddChild(Menu);
+		Box->AddSlot({.Content = Menu});
 		ASSERT_TRUE(Window->SetContent(Box));
 		Mona::FMonaSurfaceSubmission Last{};
 		App.InitializeRenderer(std::make_unique<Durin::Tests::FMonaTestRenderer>([&](Mona::FMonaSurfaceSubmission Packet) { Last = std::move(Packet); }));
@@ -215,8 +215,8 @@ namespace Durin
 		auto Icon = MNew<MImage>({.Brush = Brush});
 		auto Label = MNew<MLabel>({.Text = "Search 搜索"});
 		auto Content = MNew<MHorizontalBox>({});
-		Content->AddChild(Icon, {}, {.Vertical = EMonaAlign::Center});
-		Content->AddChild(Label);
+		Content->AddSlot({.Content = Icon, .Layout = {.Vertical = EMonaAlign::Center}});
+		Content->AddSlot({.Content = Label});
 		auto Window = MNew<MWindow>({});
 		Window->SetTitle("Durin icon scale test");
 		Window->ReshapeWindow({100, 100}, {320, 160});
@@ -621,7 +621,7 @@ namespace Durin
 		auto Session = FGlobalTabManager::Create(Host, Window);
 		ASSERT_TRUE(Session->BindChild(LevelKey, Child));
 		auto Overlay = MNew<MOverlay>({});
-		auto Drawers = MDrawerArea::Create(Overlay, MNew<MSizeBox>({}));
+		auto Drawers = MNew<MDrawerArea>({Overlay, MNew<MSizeBox>({})});
 		auto View = std::make_shared<FView>();
 		auto Browser = FBrowserDock::Create(Session, Drawers, View);
 		ASSERT_TRUE(Browser);
@@ -641,7 +641,7 @@ namespace Durin
 		};
 		ASSERT_TRUE(Child->Mount(Args));
 		ASSERT_TRUE(Host->Mount(Args));
-		Overlay->AddChild(Host->GetPrimaryArea());
+		Overlay->AddSlot({.Content = Host->GetPrimaryArea()});
 		ASSERT_TRUE(Window->SetContent(Drawers));
 		auto* Input = App.GetMessageHandler();
 		Input->OnWindowFocus(Window->GetNativeWindow(), true);

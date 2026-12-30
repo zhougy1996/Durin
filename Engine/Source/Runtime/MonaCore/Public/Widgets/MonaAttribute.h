@@ -18,7 +18,6 @@ namespace Durin
 	{
 		std::string_view Name;
 		std::string_view Prerequisite;
-		EMonaInvalidateWidgetReason Reason = EMonaInvalidateWidgetReason::None;
 		bool AffectsVisibility = false;
 		void (*OnChanged)(MWidget&) = nullptr;
 		const void* (*Address)(const MWidget&) = nullptr;
@@ -42,14 +41,12 @@ namespace Durin
 			};
 			return Definition;
 		}
-		auto GetError() const -> const std::string& { return Error; }
 
 	private:
 		template<typename Owner, typename T>
 		static auto DeclaringClass(T Owner::*) -> Owner;
 		auto Resolve() -> void;
 		std::vector<FMonaAttributeDefinition> Entries;
-		std::string Error;
 	};
 
 	// Public argument. A constant has no registration or update cost.

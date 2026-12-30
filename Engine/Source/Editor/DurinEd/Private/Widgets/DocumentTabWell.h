@@ -14,7 +14,6 @@ namespace Durin
 	{
 	public:
 		struct FArguments { FAssetEditorToolkit& Owner; };
-		MDocumentTabWell() : TTabWell(MEditorStrip::FArguments{}) {}
 		auto Construct(FArguments Args) -> void;
 		auto SetDocuments(std::span<DObject* const> Objects) -> void;
 

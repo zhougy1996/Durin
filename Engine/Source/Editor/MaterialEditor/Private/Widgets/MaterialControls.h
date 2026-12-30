@@ -41,13 +41,14 @@ namespace Durin::MaterialEditor::Controls
 	inline auto Reference(std::string Label, DClass* Type, DObject* Object, std::function<bool(DObject*)> Submit,
 		std::function<void(std::string)> Error, bool CanClear = true) -> std::shared_ptr<MWidget>
 	{
-		return PropertyEditor::MObjectReference::Create(std::move(Label), Type,
-			{.Value = FObjectKey(Object), .Label = Object ? Object->GetName() : "None", .bCanClear = CanClear && Object != nullptr},
-			[Submit = std::move(Submit)](PropertyEditor::FReferenceValue Value) {
+		return MNew<PropertyEditor::MObjectReference>({.Label = std::move(Label), .Required = Type,
+			.Initial = {.Value = FObjectKey(Object), .Label = Object ? Object->GetName() : "None", .bCanClear = CanClear && Object != nullptr},
+			.Assign = [Submit = std::move(Submit)](PropertyEditor::FReferenceValue Value) {
 				auto Key = std::get<FObjectKey>(Value);
 				auto* Target = Key.ResolveObjectPtr();
 				return (Target || Key == FObjectKey{}) && Submit(Target);
-			}, [] {}, std::move(Error));
+			}, .Load = [] {},
+			.Error = std::move(Error)});
 	}
 
 	inline auto Parameter(MVerticalBox& Panel, const FMaterialParameterMetadata& Definition, FMaterialParameterValue Value,
@@ -60,22 +61,22 @@ namespace Durin::MaterialEditor::Controls
 		{
 			auto Texture = Value.GetTexture();
 			const bool Cube = Texture.Dimension == EMaterialTextureDimension::TextureCube;
-			Panel.AddChild(Reference("Texture", Cube ? DTextureCube::StaticClass() : DTexture2D::StaticClass(),
+			Panel.AddSlot({.Content = Reference("Texture", Cube ? DTextureCube::StaticClass() : DTexture2D::StaticClass(),
 				Texture.Texture.Get(), [Value, Submit](DObject* Object) mutable {
 					Value.GetTexture().Texture = Cast<DTexture>(Object);
 					return Submit(Value);
-				}, std::move(Error)));
-			Panel.AddChild(Choice("Sampler", {"Texture asset", "Shared wrap", "Shared clamp"}, size_t(Texture.SamplerSource),
+				}, std::move(Error))});
+			Panel.AddSlot({.Content = Choice("Sampler", {"Texture asset", "Shared wrap", "Shared clamp"}, size_t(Texture.SamplerSource),
 				[Value, Submit](size_t Index) mutable {
 					Value.GetTexture().SamplerSource = static_cast<decltype(Texture.SamplerSource)>(Index);
 					Submit(Value);
-				}));
+				})});
 			std::vector<std::string> Options{"White", "Black"};
 			if (!Cube) Options.emplace_back("Flat normal (RG)");
-			Panel.AddChild(Choice("Missing texture", Options, size_t(Texture.TextureFallback), [Value, Submit](size_t Index) mutable {
+			Panel.AddSlot({.Content = Choice("Missing texture", Options, size_t(Texture.TextureFallback), [Value, Submit](size_t Index) mutable {
 				Value.GetTexture().TextureFallback = static_cast<decltype(Texture.TextureFallback)>(Index);
 				Submit(Value);
-			}));
+			})});
 		}
 		else if (Control != Kind::Unsupported)
 		{
@@ -90,7 +91,7 @@ namespace Durin::MaterialEditor::Controls
 					else Result.GetScalar() = float(Next);
 					return Result;
 				};
-				Row->AddChild(Number(Label, Vector ? Value.GetVector4()[Index] : Value.GetScalar(),
+				Row->AddSlot({.Content = Number(Label, Vector ? Value.GetVector4()[Index] : Value.GetScalar(),
 					[Submit, Candidate](double Next) { return Submit(Candidate(Next)); },
 					&Definition, Control == Kind::IntegerScalar,
 					[Preview, Candidate, Info = Definition.GetParameterInfo()](std::optional<double> Next) {
@@ -99,9 +100,9 @@ namespace Durin::MaterialEditor::Controls
 							if (Next) Active->Update(Info, Candidate(*Next));
 							else Active->Clear();
 						}
-					}), FMonaBoxSize::Fill());
+					}), .Placement = FMonaBoxSize::Fill()});
 			}
-			Panel.AddChild(Row);
+			Panel.AddSlot({.Content = Row});
 		}
 	}
 
@@ -109,16 +110,16 @@ namespace Durin::MaterialEditor::Controls
 	auto Toolbar(const std::weak_ptr<T>& Weak) -> std::shared_ptr<MHorizontalBox>
 	{
 		auto Row = MNew<MHorizontalBox>({});
-		Row->AddChild(MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
+		Row->AddSlot({.Content = MNew<MButton>({.Caption = "Save", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->GetActiveAsset())
 				Self->SaveAsset(*Self->GetActiveAsset());
-		}}));
-		Row->AddChild(MNew<MButton>({.Caption = "Undo", .OnClick = [Weak] {
+		}})});
+		Row->AddSlot({.Content = MNew<MButton>({.Caption = "Undo", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Undo();
-		}}));
-		Row->AddChild(MNew<MButton>({.Caption = "Redo", .OnClick = [Weak] {
+		}})});
+		Row->AddSlot({.Content = MNew<MButton>({.Caption = "Redo", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Redo();
-		}}));
+		}})});
 		return Row;
 	}
 }

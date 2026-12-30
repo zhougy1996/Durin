@@ -24,33 +24,22 @@ namespace Durin::LevelEditor
 		{
 		public:
 			std::function<bool()> ClearResource;
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 			{
-				return {.bHandled = Event.IsCancel() && ClearResource()};
+				return Event.IsCancel() && ClearResource() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 			}
 		};
 
 		auto Scroll(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MScrollBox>
 		{
 			auto Box = MNew<MScrollBox>({});
-			Box->AddChild(Content);
+			Box->AddSlot({.Content = Content});
 			return Box;
 		}
 
 		// Keep the page marker against the content, below the tab label.
 		class MPageTab final : public MTabButton
 		{
-		public:
-			using MTabButton::MTabButton;
-
-			static auto Create(const char* Title, std::function<void()> Select) -> std::shared_ptr<MPageTab>
-			{
-				auto Tab = MNew<MPageTab>({.OnSelect = std::move(Select)});
-				Tab->SetName(FName(Title));
-				Tab->SetContent(MNew<MLabel>({.Text = Title}), {.Padding = {12, 5, 12, 5}, .Horizontal = EMonaAlign::Center});
-				return Tab;
-			}
-
 		private:
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
@@ -64,8 +53,8 @@ namespace Durin::LevelEditor
 			auto Group = MNew<MVerticalBox>({});
 			auto Title = MNew<MEllipsisLabel>({.Text = Name});
 			Title->SetMiddleEllipsis(true, '.');
-			Group->AddChild(Title);
-			if (!Detail.empty()) Group->AddChild(MNew<MEllipsisLabel>({.Text = std::move(Detail), .Role = &FMonaStyles::Caption}));
+			Group->AddSlot({.Content = Title});
+			if (!Detail.empty()) Group->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::move(Detail), .Role = &FMonaStyles::Caption})});
 			auto Button = MNew<MButton>({.OnClick = std::move(Click), .Content = Group, .Layout = {.Padding = {10, 4, 6, 4}}});
 			Button->SetStyleRole(&FMonaStyles::Tool);
 			return Button;
@@ -80,8 +69,8 @@ namespace Durin::LevelEditor
 
 		auto Heading(const std::shared_ptr<MVerticalBox>& Body, const std::string& Title, std::string Detail) -> void
 		{
-			Body->AddChild(MNew<MWrappedLabel>({.Text = Title, .Role = &FMonaStyles::Heading}), {}, {.Padding = {6, 4, 6, 0}});
-			Body->AddChild(MNew<MWrappedLabel>({.Text = std::move(Detail), .Role = &FMonaStyles::Caption}), {}, {.Padding = {6, 0, 6, 4}});
+			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Title, .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {6, 4, 6, 0}}});
+			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = std::move(Detail), .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {6, 0, 6, 4}}});
 		}
 	}
 
@@ -94,24 +83,26 @@ namespace Durin::LevelEditor
 		Capture = MNew<MButton>({.Caption = "Capture next frame", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; }});
 		Capture->SetName("CaptureNextFrame");
 		Capture->SetStyleRole(&FMonaStyles::Primary);
-		Bar->AddChild(Capture);
+		Bar->AddSlot({.Content = Capture});
 		Settings = MNew<MButton>({.Caption = "Display Settings...", .OnClick = [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); }});
-		Bar->AddChild(Settings, {}, {.Padding = {4, 0, 0, 0}});
+		Bar->AddSlot({.Content = Settings, .Layout = {.Padding = {4, 0, 0, 0}}});
 		Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		Counts = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		Bar->AddChild(Counts, FMonaBoxSize::Fill(), {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center});
-		Root.AddChild(Bar, {}, {.Padding = {6, 5, 6, 0}});
+		Bar->AddSlot({.Content = Counts, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
+		Root.AddSlot({.Content = Bar, .Layout = {.Padding = {6, 5, 6, 0}}});
 		auto Pages = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
 		for (const char* Title : {"Overview", "Scene", "Render Graph"})
 		{
-			auto Tab = MPageTab::Create(Title, [Weak, Target = static_cast<EPage>(Tabs.size())] {
+			auto Tab = MNew<MPageTab>({.OnSelect = [Weak, Target = static_cast<EPage>(Tabs.size())] {
 				if (auto Self = Weak.lock()) Self->SelectPage(Target);
-			});
+			}});
+			Tab->SetName(FName(Title));
+			Tab->SetContent(MNew<MLabel>({.Text = Title}), {.Padding = {12, 5, 12, 5}, .Horizontal = EMonaAlign::Center});
 			Tabs.push_back(Tab);
-			Pages->AddChild(Tab);
+			Pages->AddSlot({.Content = Tab});
 		}
-		Pages->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Root.AddChild(Pages, {}, {.Padding = {6, 5, 6, 6}});
+		Pages->AddSlot({.Content = Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
+		Root.AddSlot({.Content = Pages, .Layout = {.Padding = {6, 5, 6, 6}}});
 		auto Graph = std::make_shared<MGraphBody>();
 		Graph->ClearResource = [Weak] {
 			auto Self = Weak.lock();
@@ -125,17 +116,17 @@ namespace Durin::LevelEditor
 		Switcher = MNew<MWidgetSwitcher>({.Slots = {
 			{OverviewPage.Body}, {ScenePage.Body}, {GraphBody, {.Padding = {4, 0, 4, 4}}}
 		}});
-		Root.AddChild(Switcher, FMonaBoxSize::Fill());
+		Root.AddSlot({.Content = Switcher, .Placement = FMonaBoxSize::Fill()});
 		auto Tools = MNew<MHorizontalBox>({});
 		auto Modes = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
-		Tools->AddChild(Modes);
+		Tools->AddSlot({.Content = Modes});
 		auto Mode = [&](const char* Name, const char* Id, EGraphView Target) {
 			auto Button = MNew<MButton>({.Caption = Name, .OnClick = [Weak, Target] {
 				if (auto Self = Weak.lock()) Self->ShowView(Target);
 			}});
 			Button->SetName(Id);
-			if (!ViewButtons.empty()) Modes->AddChild(MNew<MEditorDivider>({}), {}, {.Vertical = EMonaAlign::Center});
-			Modes->AddChild(Button, {}, {.Padding = {2, 2, 2, 2}});
+			if (!ViewButtons.empty()) Modes->AddSlot({.Content = MNew<MEditorDivider>({}), .Layout = {.Vertical = EMonaAlign::Center}});
+			Modes->AddSlot({.Content = Button, .Layout = {.Padding = {2, 2, 2, 2}}});
 			ViewButtons.push_back(Button);
 		};
 		Mode("Neighbors", "PassNeighbors", EGraphView::Neighbors);
@@ -152,22 +143,21 @@ namespace Durin::LevelEditor
 						Self->ShowView(Self->GraphView, Self->GraphView != EGraphView::Resources);
 				}));
 			Box->GetInput()->SetName(Name);
-			Tools->AddChild(Box, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
+			Tools->AddSlot({.Content = Box, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 0, 8, 0}}});
 			return Box;
 		};
 		Search = Filter("Filter passes", "PassFilter");
 		ResourceSearch = Filter("Filter resources", "ResourceFilter");
 		Legend = MNew<MHorizontalBox>({});
 		auto Key = [&](ELinkKind Kind, const char* Label) {
-			Legend->AddChild(std::make_shared<MWireSample>(Kind));
-			Legend->AddChild(MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Caption}),
-				{}, {.Padding = {5, 0, 14, 0}, .Vertical = EMonaAlign::Center});
+			Legend->AddSlot({.Content = std::make_shared<MWireSample>(Kind)});
+			Legend->AddSlot({.Content = MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {5, 0, 14, 0}, .Vertical = EMonaAlign::Center}});
 		};
 		Key(ELinkKind::Data, "Data");
 		Key(ELinkKind::WriteOrder, "Write order");
 		Key(ELinkKind::Other, "Other");
 		Legend->SetToolTipText("Data includes shader reads. Write order includes attachment loads. Other covers explicit and unclassified dependencies.");
-		Tools->AddChild(Legend);
+		Tools->AddSlot({.Content = Legend});
 		DataOnly = MNew<MCheckBox>({.Caption = "Data only", .IsChecked = false, .OnChanged = [Weak](bool On) {
 			if (auto Self = Weak.lock())
 			{
@@ -177,22 +167,22 @@ namespace Durin::LevelEditor
 		}});
 		DataOnly->SetName("PassDataOnly");
 		DataOnly->SetToolTipText("Keep all passes and show only data dependencies. Hide write order and other links.");
-		Tools->AddChild(DataOnly, {}, {.Padding = {0, 0, 10, 0}});
+		Tools->AddSlot({.Content = DataOnly, .Layout = {.Padding = {0, 0, 10, 0}}});
 		Fit = MNew<MButton>({.Caption = "Fit", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->Diagram) Self->Diagram->Fit();
 		}});
 		Fit->SetName("FitGraph");
 		Fit->SetToolTipText("Fit all visible passes. Scroll to zoom, drag the background to pan, double-click a pass to frame its neighbors.");
-		Tools->AddChild(Fit);
+		Tools->AddSlot({.Content = Fit});
 		auto Canvas = MNew<MVerticalBox>({});
-		Canvas->AddChild(Tools, {}, {.Padding = {0, 0, 6, 6}});
+		Canvas->AddSlot({.Content = Tools, .Layout = {.Padding = {0, 0, 6, 6}}});
 		DiagramSlot = MNew<MSizeBox>({});
-		Canvas->AddChild(DiagramSlot, FMonaBoxSize::Fill());
+		Canvas->AddSlot({.Content = DiagramSlot, .Placement = FMonaBoxSize::Fill()});
 		auto Side = MNew<MVerticalBox>({});
-		Side->AddChild(MNew<MLabel>({.Text = "Inspector", .Role = &FMonaStyles::Heading}), {}, {.Padding = {10, 3, 6, 6}});
+		Side->AddSlot({.Content = MNew<MLabel>({.Text = "Inspector", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {10, 3, 6, 6}}});
 		Inspector = MNew<MSizeBox>({});
-		Side->AddChild(Inspector, FMonaBoxSize::Fill(), {.Padding = {6, 0, 4, 0}});
-		GraphBody->AddChild(MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Canvas, .72f, 240}, {Side, .28f, 160}}}), FMonaBoxSize::Fill());
+		Side->AddSlot({.Content = Inspector, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {6, 0, 4, 0}}});
+		GraphBody->AddSlot({.Content = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Canvas, .72f, 240}, {Side, .28f, 160}}}), .Placement = FMonaBoxSize::Fill()});
 		SelectPage(Page);
 	}
 
@@ -241,14 +231,12 @@ namespace Durin::LevelEditor
 		auto Group = MNew<MVerticalBox>({});
 		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
 		auto Arrow = MNew<MSizeBox>({});
-		Header->AddChild(Arrow, {}, {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+		Header->AddSlot({.Content = Arrow, .Layout = {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 		if (Role)
-			Header->AddChild(MNew<MImage>({.Brush = FMonaBrush::Solid(MPassDiagram::AccessColor(*Role), {9, 9})}),
-				{}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-		Header->AddChild(MNew<MLabel>({.Text = Name, .Role = &FMonaStyles::Heading}), FMonaBoxSize::Fill(),
-			{.Padding = {0, 4, 0, 4}});
-		if (Count) Header->AddChild(MNew<MLabel>({.Text = std::to_string(*Count), .Role = &FMonaStyles::Caption}),
-			{}, {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center});
+			Header->AddSlot({.Content = MNew<MImage>({.Brush = FMonaBrush::Solid(MPassDiagram::AccessColor(*Role), {9, 9})}), .Layout = {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center}});
+		Header->AddSlot({.Content = MNew<MLabel>({.Text = Name, .Role = &FMonaStyles::Heading}), .Placement = FMonaBoxSize::Fill(),
+			.Layout = {.Padding = {0, 4, 0, 4}}});
+		if (Count) Header->AddSlot({.Content = MNew<MLabel>({.Text = std::to_string(*Count), .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center}});
 		auto Apply = [Group, Arrow](bool Closed) {
 			Group->SetCollapsed(Closed);
 			Arrow->SetContent(MNew<MEditorIcon>({.Icon = Closed ? EEditorIcon::Expand : EEditorIcon::Collapse}));
@@ -264,8 +252,8 @@ namespace Durin::LevelEditor
 		}, .Content = Header});
 		Toggle->SetName(FName(Name));
 		Toggle->SetStyleRole(&FMonaStyles::Tool);
-		Parent->AddChild(Toggle, {}, {.Padding = {0, 6, 0, 2}});
-		Parent->AddChild(Group);
+		Parent->AddSlot({.Content = Toggle, .Layout = {.Padding = {0, 6, 0, 2}}});
+		Parent->AddSlot({.Content = Group});
 		return Group;
 	}
 
@@ -295,12 +283,12 @@ namespace Durin::LevelEditor
 					if (Wide && !Columns)
 					{
 						Columns = MNew<MHorizontalBox>({});
-						Body->AddChild(Columns);
+						Body->AddSlot({.Content = Columns});
 					}
 					if (Wide && (SectionIndex == 0 || SectionIndex == LeftCount))
 					{
 						Column = MNew<MVerticalBox>({});
-						Columns->AddChild(Column, FMonaBoxSize::Fill(), {.Padding = {6, 0, 6, 0}});
+						Columns->AddSlot({.Content = Column, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {6, 0, 6, 0}}});
 					}
 					++SectionIndex;
 					Group = Section(Column, Row.Label);
@@ -313,20 +301,20 @@ namespace Durin::LevelEditor
 					if (!Summary)
 					{
 						Summary = MNew<MHorizontalBox>({});
-						Body->AddChild(Summary, {}, {.Padding = {6, 6, 6, 2}});
+						Body->AddSlot({.Content = Summary, .Layout = {.Padding = {6, 6, 6, 2}}});
 					}
 					auto Cell = MNew<MVerticalBox>({});
 					Widget.Value = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Heading});
-					Cell->AddChild(Widget.Value);
-					Cell->AddChild(Label);
-					Summary->AddChild(Cell, FMonaBoxSize::Fill());
+					Cell->AddSlot({.Content = Widget.Value});
+					Cell->AddSlot({.Content = Label});
+					Summary->AddSlot({.Content = Cell, .Placement = FMonaBoxSize::Fill()});
 					continue;
 				}
 				auto Line = MNew<MHorizontalBox>({});
-				Line->AddChild(Label, FMonaBoxSize::Fill());
+				Line->AddSlot({.Content = Label, .Placement = FMonaBoxSize::Fill()});
 				Widget.Value = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Label, .Align = EMonaAlign::End, .Padding = 0});
-				Line->AddChild(Widget.Value, FMonaBoxSize::Fill(), {.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-				Group->AddChild(Line, {}, {.Padding = {8, 2, 8, 2}});
+				Line->AddSlot({.Content = Widget.Value, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
+				Group->AddSlot({.Content = Line, .Layout = {.Padding = {8, 2, 8, 2}}});
 			}
 			Metrics.Body->SetContent(Scroll(Body));
 		}
@@ -409,16 +397,15 @@ namespace Durin::LevelEditor
 			const auto Row = Projection.Rows[Index];
 			const auto& Pass = DisplayedCapture->Passes[Index];
 			auto Line = MNew<MHorizontalBox>({});
-			Line->AddChild(MNew<MLabel>({.Text = std::format("#{}", Pass.DeclarationIndex), .Role = &FMonaStyles::Caption}),
-				{}, {.Padding = {4, 0, 12, 0}, .Vertical = EMonaAlign::Center});
-			Line->AddChild(MNew<MEllipsisLabel>({.Text = Pass.Name,
-				.Role = Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption}), FMonaBoxSize::Fill());
-			Line->AddChild(MNew<MLabel>({.Text = PassTypeLabel(Pass), .Role = &FMonaStyles::Caption}));
+			Line->AddSlot({.Content = MNew<MLabel>({.Text = std::format("#{}", Pass.DeclarationIndex), .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {4, 0, 12, 0}, .Vertical = EMonaAlign::Center}});
+			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Pass.Name,
+				.Role = Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill()});
+			Line->AddSlot({.Content = MNew<MLabel>({.Text = PassTypeLabel(Pass), .Role = &FMonaStyles::Caption})});
 			auto Button = MNew<MButton>({.OnClick = Navigate(Index), .Content = Line, .Layout = {.Padding = {6, 2, 6, 2}}});
 			Button->SetStyleRole(&FMonaStyles::Tool);
 			Button->SetToolTip(GraphTip(Diagram->Tips[Row]));
 			ListButtons.push_back(Button);
-			BrowserList->AddChild(Button);
+			BrowserList->AddSlot({.Content = Button});
 		}
 		if (!SelectedResource) SelectRow(*Diagram->Selection());
 		DiagramSlot->SetContent(BrowserList);
@@ -485,11 +472,11 @@ namespace Durin::LevelEditor
 			auto Line = MNew<MHorizontalBox>({});
 			auto Name = MNew<MEllipsisLabel>({.Text = Resource.Name});
 			Name->SetMiddleEllipsis(true, '.');
-			Line->AddChild(Name, FMonaBoxSize::Fill());
-			Line->AddChild(MNew<MEllipsisLabel>({.Text = ResourceSummary(Resource), .Role = &FMonaStyles::Caption}),
-				FMonaBoxSize::Fill(.7f), {.Vertical = EMonaAlign::Center});
-			Line->AddChild(MNew<MEllipsisLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}),
-				FMonaBoxSize::Fill(.35f), {.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
+			Line->AddSlot({.Content = Name, .Placement = FMonaBoxSize::Fill()});
+			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = ResourceSummary(Resource), .Role = &FMonaStyles::Caption}),
+				.Placement = FMonaBoxSize::Fill(.7f), .Layout = {.Vertical = EMonaAlign::Center}});
+			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}),
+				.Placement = FMonaBoxSize::Fill(.35f), .Layout = {.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center}});
 			const auto Row = ListButtons.size();
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this(), Source = std::weak_ptr(BrowserList), Row, Id] {
 				auto Self = Weak.lock();
@@ -499,7 +486,7 @@ namespace Durin::LevelEditor
 			}, .Content = Line, .Layout = {.Padding = {10, 4, 10, 4}}});
 			Button->SetToolTip(GraphTip(ResourceTip(Id)));
 			Button->SetStyleRole(&FMonaStyles::Tool);
-			BrowserList->AddChild(Button);
+			BrowserList->AddSlot({.Content = Button});
 			ListButtons.push_back(Button);
 			if (SelectedResource == Id) Selected = Row;
 		}
@@ -530,10 +517,10 @@ namespace Durin::LevelEditor
 				.Content = MNew<MEllipsisLabel>({.Text = "‹  " + Graph.Passes[Index].Name}), .Layout = {.Padding = {6, 3, 6, 3}}});
 			Back->SetName("BackToPass");
 			Back->SetStyleRole(&FMonaStyles::Tool);
-			Body->AddChild(Back);
+			Body->AddSlot({.Content = Back});
 		}
 		Heading(Body, Resource.Name, ResourceSummary(Resource));
-		Body->AddChild(MNew<MLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}), {}, {.Padding = {6, 0, 6, 4}});
+		Body->AddSlot({.Content = MNew<MLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {6, 0, 6, 4}}});
 		const auto& Projection = Diagram->Projection;
 		const auto& Access = Projection.ResourceUsers[Id];
 		for (auto Use : {ERDGUse::Write, ERDGUse::ReadWrite, ERDGUse::Read})
@@ -547,10 +534,10 @@ namespace Durin::LevelEditor
 				const auto& Pass = Graph.Passes[Index];
 				auto Link = Item(Pass.Name, std::format("{}  ·  #{}", PassTypeLabel(Pass), Pass.DeclarationIndex), Navigate(Index));
 				Link->SetToolTip(GraphTip("Go to " + Pass.Name + std::format("\n{}  ·  #{}", PassTypeLabel(Pass), Pass.DeclarationIndex)));
-				Group->AddChild(Link);
+				Group->AddSlot({.Content = Link});
 			}
 		}
-		if (Access.empty()) Body->AddChild(MNew<MLabel>({.Text = "No retained passes", .Role = &FMonaStyles::Caption}));
+		if (Access.empty()) Body->AddSlot({.Content = MNew<MLabel>({.Text = "No retained passes", .Role = &FMonaStyles::Caption})});
 		Diagram->SetResource(Id, GraphView == EGraphView::Graph);
 		Inspector->SetContent(Scroll(Body));
 	}
@@ -586,7 +573,7 @@ namespace Durin::LevelEditor
 				const auto& Neighbor = Graph.Passes[Index];
 				auto Link = Item(Neighbor.Name, {}, Navigate(Index));
 				Link->SetToolTip(GraphTip(std::format("{}  {}\n{}", Incoming ? "From" : "To", Neighbor.Name, Edge.Reasons)));
-				Group->AddChild(Link);
+				Group->AddSlot({.Content = Link});
 			}
 		}
 		std::vector<const FRDGParameterCapture*> Bindings;
@@ -606,7 +593,7 @@ namespace Durin::LevelEditor
 				const auto& Resource = Graph.Resources[Id];
 				auto Link = Item(Resource.Name, {}, OpenResource(Id));
 				Link->SetToolTip(GraphTip("Show passes using " + ResourceTip(Id)));
-				Group->AddChild(Link);
+				Group->AddSlot({.Content = Link});
 			}
 		}
 		if (!Bindings.empty())
@@ -618,10 +605,10 @@ namespace Durin::LevelEditor
 				const auto Detail = DescribeUse(*Field, Resource);
 				auto Link = Item(Resource.Name, {}, OpenResource(Field->ResourceId));
 				Link->SetToolTip(GraphTip("Show passes using " + ResourceTip(Field->ResourceId)));
-				Details->AddChild(Link);
-				Details->AddChild(MNew<MWrappedLabel>({.Text = Detail, .Role = &FMonaStyles::Caption}), {}, {.Padding = {10, 0, 6, 0}});
+				Details->AddSlot({.Content = Link});
+				Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Detail, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {10, 0, 6, 0}}});
 				if (!Field->FieldPath.empty())
-					Details->AddChild(MNew<MWrappedLabel>({.Text = Field->FieldPath, .Role = &FMonaStyles::Caption}), {}, {.Padding = {10, 0, 6, 6}});
+					Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Field->FieldPath, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {10, 0, 6, 6}}});
 			}
 		}
 		Inspector->SetContent(Scroll(Body));

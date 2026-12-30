@@ -13,11 +13,22 @@ namespace Durin::Tests
 		{
 		public:
 			std::shared_ptr<FMonaDragDropOperation> Operation;
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
-				if (Event.Type == EMonaInput::Down) return {.bHandled = true, .bDetectDrag = true};
-				if (Event.Type == EMonaInput::DragDetected) return {.bHandled = true, .DragDrop = std::move(Operation)};
-				return {};
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				return FMonaReply::Handled().CaptureMouse(shared_from_this()).DetectDrag(shared_from_this(), EMouseButton::Left);
+			}
+
+			auto OnDragDetected(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				return FMonaReply::Handled().BeginDragDrop(std::move(Operation));
+			}
+
+			auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+			{
+				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
+				if (!HasCapture()) return FMonaReply::Unhandled();
+				return FMonaReply::Handled().ReleaseMouseCapture();
 			}
 		};
 
@@ -33,7 +44,7 @@ namespace Durin::Tests
 			Source.SetSurface({40, 20}, 1);
 			Source.SetContent(Widget);
 			Source.Update();
-			Source.DispatchInput(Id, FMonaPointerEvent{EMonaInput::Down, {4, 4}});
+			Source.Dispatch({.Type = EMonaInput::Down, .Position = {4, 4}, .Id = Id});
 			const FMonaInput Move{.Type = EMonaInput::Move, .Position = {16, 4}, .Id = Id};
 			Source.Dispatch(Move);
 			return Source.TransferDragTo(Destination, Move);

@@ -42,7 +42,7 @@ namespace Durin::LevelEditor
 			RenderOptions = Options;
 			Options->Attach(Bar, Scene);
 			auto Tools = MNew<MClippingHorizontalBox>({});
-			Bar->AddChild(Tools, FMonaBoxSize::Fill());
+			Bar->AddSlot({.Content = Tools, .Placement = FMonaBoxSize::Fill()});
 			FMultiBoxBuilder::FOverflowItems Overflow;
 			if (Commands)
 			{
@@ -70,8 +70,8 @@ namespace Durin::LevelEditor
 			}
 			auto Readouts = MNew<MHorizontalBox>({});
 			auto Flexible = MNew<MSizeBox>({.Width = {.Override = 0}, .Content = Status, .Layout = {.Horizontal = EMonaAlign::End}});
-			Readouts->AddChild(Flexible, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
-				.Vertical = EMonaAlign::Center});
+			Readouts->AddSlot({.Content = Flexible, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {4, 0, 6, 0},
+				.Vertical = EMonaAlign::Center}});
 			auto Weak = std::weak_ptr(Statistics);
 			auto ToggleSummary = [Weak] {
 				if (auto State = Weak.lock()) State->Toggle = true;
@@ -81,8 +81,8 @@ namespace Durin::LevelEditor
 			FrameRate->SetStyleRole(&FMonaStyles::Tool);
 			FrameRate->SetName("ViewportStatistics");
 			FrameRate->SetToolTipText("Toggle frame summary");
-			Readouts->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}},
-				{.Vertical = EMonaAlign::Center});
+			Readouts->AddSlot({.Content = FrameRate, .Placement = {.Limits = {FrameRateWidth, FrameRateWidth}},
+				.Layout = {.Vertical = EMonaAlign::Center}});
 			Tools->AddCommand(Readouts);
 			Overflow.emplace_back(Readouts, FMenuEntryBlock{
 				.Label = TAttribute<std::string>::CreateLambda([Rate = Rate] { return Rate->GetText(); }),
@@ -91,46 +91,46 @@ namespace Durin::LevelEditor
 			More->SetName("ViewportOverflow");
 			More->SetToolTipText("More viewport actions");
 			Tools->SetOverflow(More, true);
-			AddChild(Bar, {}, {.Padding = PanelToolbarPadding});
+			AddSlot({.Content = Bar, .Layout = {.Padding = PanelToolbarPadding}});
 
-			Stack->AddChild(Scene);
-			Stack->AddChild(Buffers, 1);
+			Stack->AddSlot({.Content = Scene});
+			Stack->AddSlot({.Content = Buffers, .Placement = 1});
 			auto Card = std::make_shared<MCameraCard>();
 			auto Header = MNew<MHorizontalBox>({});
-			Header->AddChild(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Camera)}), {},
-				{.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
-			Header->AddChild(CameraName, FMonaBoxSize::Fill());
-			Card->AddChild(Header, {.Limits = {HeaderHeight, HeaderHeight}});
-			Card->AddChild(Preview);
+			Header->AddSlot({.Content = MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Camera)}),
+				.Layout = {.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center}});
+			Header->AddSlot({.Content = CameraName, .Placement = FMonaBoxSize::Fill()});
+			Card->AddSlot({.Content = Header, .Placement = {.Limits = {HeaderHeight, HeaderHeight}}});
+			Card->AddSlot({.Content = Preview});
 			CameraBox->SetContent(Card);
 			CameraBox->SetCollapsed(true);
-			Stack->AddChild(CameraBox, 1, {.Padding = {Margin, Margin, Margin, Margin},
-				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
+			Stack->AddSlot({.Content = CameraBox, .Placement = 1, .Layout = {.Padding = {Margin, Margin, Margin, Margin},
+				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End}});
 			auto Rows = MNew<MVerticalBox>({});
-			Rows->AddChild(MNew<MLabel>({.Text = "Frame Summary", .Role = &FMonaStyles::Heading}));
-			Rows->AddChild(Unavailable);
+			Rows->AddSlot({.Content = MNew<MLabel>({.Text = "Frame Summary", .Role = &FMonaStyles::Heading})});
+			Rows->AddSlot({.Content = Unavailable});
 			VisitViewportSummary({}, 0, [&](const char* Title, const std::string&) {
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddChild(MNew<MLabel>({.Text = Title, .Role = &FMonaStyles::Caption}), FMonaBoxSize::Fill());
+				Row->AddSlot({.Content = MNew<MLabel>({.Text = Title, .Role = &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill()});
 				Values.push_back(MNew<MLabel>({.Text = ""}));
-				Row->AddChild(Values.back());
-				Metrics->AddChild(Row);
+				Row->AddSlot({.Content = Values.back()});
+				Metrics->AddSlot({.Content = Row});
 			});
-			Rows->AddChild(Metrics);
+			Rows->AddSlot({.Content = Metrics});
 			auto Details = MNew<MButton>({.Caption = "Details...", .OnClick = [Weak] {
 				if (auto State = Weak.lock()) State->OpenDetails = true;
 			}});
 			Details->SetName("OpenRenderingDiagnostics");
-			Rows->AddChild(Details, {}, {.Padding = {0, 4, 0, 0}});
+			Rows->AddSlot({.Content = Details, .Layout = {.Padding = {0, 4, 0, 0}}});
 			auto Surface = MNew<MBorder>({});
 			Surface->SetContent(Rows, {.Padding = {10, 6, 10, 8}});
 			Summary->SetConstraints({.Override = 248}, {});
 			Summary->SetContent(Surface);
 			Summary->SetCollapsed(true);
-			Stack->AddChild(Summary, 1, {.Padding = {4, 4, 4, 4},
-				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Start});
-			Stack->AddChild(ContextMenu.Layer, 2);
-			AddChild(Stack, FMonaBoxSize::Fill());
+			Stack->AddSlot({.Content = Summary, .Placement = 1, .Layout = {.Padding = {4, 4, 4, 4},
+				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Start}});
+			Stack->AddSlot({.Content = ContextMenu.Layer, .Placement = 2});
+			AddSlot({.Content = Stack, .Placement = FMonaBoxSize::Fill()});
 			Refresh(false, {});
 		}
 
@@ -234,7 +234,7 @@ namespace Durin::LevelEditor
 		class MFrameRateLabel final : public MLabel
 		{
 		public:
-			MFrameRateLabel() : MLabel({.Text = "-- FPS", .Role = &FMonaStyles::Label}) {}
+
 
 			auto ComputeDesiredSize() const -> FVector2f override
 			{
@@ -248,7 +248,7 @@ namespace Durin::LevelEditor
 				MLabel::OnPaint(Out, Bounds, Clip);
 			}
 		};
-		std::shared_ptr<MFrameRateLabel> Rate = std::make_shared<MFrameRateLabel>();
+		std::shared_ptr<MFrameRateLabel> Rate = MNew<MFrameRateLabel>({.Text = "-- FPS"});
 		struct FRequests { bool Toggle = false, OpenDetails = false; };
 		std::shared_ptr<FRequests> Statistics = std::make_shared<FRequests>();
 		std::shared_ptr<MButton> FrameRate;

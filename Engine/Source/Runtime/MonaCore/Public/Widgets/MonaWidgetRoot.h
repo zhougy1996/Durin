@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/GuardValue.h"
 
 #include "Widgets/MonaInvalidationRoot.h"
 #include "Application/MonaApplicationBase.h"
@@ -62,18 +63,13 @@ namespace Durin
 		MONACORE_API auto SetSurface(FVector2f LogicalExtent, float PixelScale) -> bool;
 		// No external work area means the popup shares this surface.
 		MONACORE_API auto SetPopupWorkArea(std::optional<FMonaRect> Area) -> void;
-		auto GetPopupWorkArea() const -> std::optional<FMonaRect> { return AllowsNativeMenus() ? PopupWorkArea : std::nullopt; }
+		auto GetPopupWorkArea() const -> std::optional<FMonaRect> { return PopupWorkArea; }
 		MONACORE_API auto SetDesktopGeometry(const std::shared_ptr<MWindow>& Window, FVector2d Origin, float Scale) -> void;
 		auto GetSummonLocation() const -> std::optional<FVector2d>
 		{
 			if (GetMenuCount() && Menus.Stack.front()->Summon) return Menus.Stack.front()->Summon->Location;
 			return {};
 		}
-		auto AllowsNativeMenus() const -> bool
-		{
-			return !GetMenuCount() || Menus.Stack.front()->RequestedMethod != EPopupMethod::UseCurrentWindow;
-		}
-		MONACORE_API auto SetMenuWindow(size_t Depth, const std::shared_ptr<MWindow>& Window) -> void;
 		auto GetPopupAnchor() const -> std::shared_ptr<MWidget> { return Menus.Owner == this ? Menus.Host() : nullptr; }
 		auto GetMenuCount() const -> size_t { return Menus.Owner == this ? Menus.Stack.size() : 0; }
 		auto GetPopupLayer(size_t Depth = 0) const -> FMonaPopupLayer
@@ -124,12 +120,11 @@ namespace Durin
 			DoubleClickHalfExtent = HalfExtent;
 		}
 		auto GetApplication() -> FMonaApplicationBase& { return Session; }
-		MONACORE_API auto DispatchInput(FMonaInputId Id, const FMonaInputPayload& Payload) -> bool;
 		MONACORE_API auto Dispatch(FMonaInput Event, std::optional<double> TimeSeconds = {}) -> bool;
 		MONACORE_API auto Navigate(EMonaNavigation Direction, EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
 		MONACORE_API auto PointerLeave() -> void;
 		MONACORE_API auto LoseCapture() -> void;
-		auto IsDragDropping() const -> bool { return Session.Target == this; }
+		auto IsDragDropping() const -> bool { return Session.Drag && Session.Drag->Surface == this; }
 		// Withdraw the old path before the destination processes its first pointer sample.
 		MONACORE_API auto TransferDragTo(FMonaWidgetRoot& Destination, FMonaInput Leaving) -> bool;
 		MONACORE_API auto CancelDragDrop() -> void;
@@ -140,8 +135,8 @@ namespace Durin
 		MONACORE_API auto GetPointerCapture(FMonaInputId Id) const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto ReleasePointer(FMonaInputId Id) -> void;
 		auto GetFocusCause() const -> EMonaFocusCause { return User().FocusCause; }
-		auto GetFocus() const -> std::shared_ptr<MWidget> { return User().Focus.Leaf(); }
-		auto GetCapture() const -> std::shared_ptr<MWidget> { return Pointer().Capture.Leaf(); }
+		auto GetFocus() const -> std::shared_ptr<MWidget> { return GetUserFocus(ActiveId.User); }
+		auto GetCapture() const -> std::shared_ptr<MWidget> { return GetPointerCapture(ActiveId); }
 
 	private:
 		friend class MWidget;
@@ -149,52 +144,29 @@ namespace Durin
 		friend class FMenuStack;
 		friend class FMonaUser;
 		friend struct FMonaEventRouter;
-		// An object can be remounted on the same surface before a callback returns.
-		struct FAttachment
-		{
-			explicit FAttachment(MWidget& Widget) : Weak(Widget.weak_from_this()), Generation(Widget.MountGeneration) {}
-			auto Pin() const -> std::shared_ptr<MWidget>
-			{
-				auto Widget = Weak.lock();
-				return Widget && Widget->MountGeneration == Generation ? Widget : nullptr;
-			}
-			std::weak_ptr<MWidget> Weak;
-			uint64 Generation;
-		};
+		auto DefersEdits() const -> bool { return bTraversing || bNotifying; }
+		auto Traverse() { return TGuardValue(bTraversing, true); }
+		auto Notify() { return TGuardValue(bNotifying, true); }
+		auto BeginInput() { return TGuardValue(InputDepth, InputDepth + 1); }
+		auto FlushLosses() -> void;
 		auto FlushEdits() -> void;
-		// Leaf first, valid only while the current tree is stable.
-		// Subtree edits revoke these paths before reparenting, even on immediate row reuse.
-		struct FWeakWidgetPath
-		{
-			std::vector<FAttachment> Nodes;
-			auto Leaf() const -> std::shared_ptr<MWidget> { return Nodes.empty() ? nullptr : Nodes.front().Pin(); }
-			auto Contains(const MWidget* Widget) const -> bool;
-			auto Assign(const FWidgetPath& Path) -> void;
-			auto Pin() const -> FWidgetPath;
-			auto Take(const MWidget* Subtree) -> std::shared_ptr<MWidget>;
-		};
 		enum class EPathPurpose : uint8 { Hit, Focus, Capture };
 		auto BuildPath(const std::shared_ptr<MWidget>& Target, EPathPurpose Purpose) const -> FWidgetPath;
 		auto FocusPath() const -> FWidgetPath;
 		auto ChangePath(FWeakWidgetPath& Current, const FWidgetPath& Next, auto&& Notify) -> void;
 		auto FindSequential(const FWidgetPath& Path, MWidget& Scope, bool Reverse, bool Wrap) const -> MWidget*;
 		auto FindDirectional(MWidget& Source, MWidget& Scope, EMonaNavigation Direction, bool Wrap) const -> MWidget*;
-		auto ChangeFocus(const std::shared_ptr<MWidget>& Next, EMonaFocusCause Cause,
-			EMonaInputSource Source = EMonaInputSource::Direct) -> bool;
+		auto DismissMenusOnFocusChange(const std::shared_ptr<MWidget>& Previous, const std::shared_ptr<MWidget>& Next) -> void;
 		auto LoseOwnership(const MWidget* Subtree) -> void;
-		auto RefreshLayout() -> void;
-		auto RequestRevealFocus(const FWidgetPath& Path) -> void;
-		auto RevealFocus(const FWidgetPath& Path) -> void;
+		auto RefreshLayout(bool ServiceReflow = false) -> void;
 		auto RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool;
 		auto FindInScrollOwner(FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
-		auto DetectDrag(const FMonaInput& Event) -> bool;
-		auto RouteDrag(const FMonaInput& Event) -> void;
+		auto DetectDrag(const FMonaPointerEvent& Event) -> bool;
+		auto RouteDrag(bool Dropping) -> void;
 		auto ChangeDragTarget(const FWidgetPath& Next) -> void;
 		auto FinishDrag(bool Cancelled) -> void;
 		std::unique_ptr<FMonaApplicationBase> LocalSession;
 		FMonaApplicationBase& Session;
-		FWeakWidgetPath DragTarget;
-		std::weak_ptr<MWidget> DragHandler;
 		FMonaActiveTimerHandle DragTimer;
 		auto StartDragTimer() -> void;
 		float DragDelta = 0;
@@ -218,50 +190,36 @@ namespace Durin
 		auto MenuEntries() const { return std::span(Menus.Stack).first(GetMenuCount()); }
 		auto DesktopUser() const -> FMonaUser& { return Session.Users[0]; }
 		std::optional<FMonaRect> PopupWorkArea;
-		// Never retain a row across recycling.
-		struct FClick
-		{
-			std::weak_ptr<MWidget> Target;
-			FVector2d Position{};
-			double Time = 0;
-			bool Released = false;
-			bool Double = false;
-		};
 		double DoubleClickInterval = .5;
 		FVector2f DoubleClickHalfExtent{2.f, 2.f};
 		auto ClearToolTipTarget() -> void
 		{
 			if (DesktopUser().TipOwner == this) DesktopUser().ClearToolTip();
 		}
+		auto ReleaseCapture() -> void;
 		auto CaptureChanged(const std::shared_ptr<MWidget>& Previous) -> void;
-		bool bRefreshHover = false;
-		struct FUserState
-		{
-			uint64 FocusVersion = 0, RevealVersion = 0;
-			size_t RevealBudget = 0;
-			EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
-			FWeakWidgetPath Focus;
-		};
+		auto QueueSyntheticMoves() -> void;
+		auto HasSyntheticMoves() const -> bool;
 		static constexpr float DragTriggerDistance = 5.f;
-		struct FPointerState
-		{
-			FWeakWidgetPath Capture, Hover;
-			FClick Click;
-			struct FContextPress
-			{
-				std::weak_ptr<MWidget> Target;
-				FVector2f Origin{};
-				EKeyModFlags Mods = EKeyModFlags::None;
-			} ContextPress;
-			std::optional<FVector2f> PointerPixels, DragOrigin;
-			uint8 PressedButtons = 0;
-			uint64 CaptureVersion = 0;
-		};
 		FMonaInputId ActiveId{};
-		mutable std::map<uint32, FUserState> Users;
-		mutable std::map<FMonaInputId, FPointerState> Pointers;
-		auto User() const -> FUserState& { return Users[ActiveId.User]; }
-		auto Pointer() const -> FPointerState& { return Pointers[ActiveId]; }
+		auto User() const -> FMonaUser& { return Session.Users[ActiveId.User]; }
+		auto Device() const -> FMonaUser::FPointerState& { return User().Pointers[ActiveId]; }
+		auto Pointer() const -> FMonaUser::FSurfaceSample& { return Device().Samples[this]; }
+		auto FindSample(FMonaInputId Id) const -> FMonaUser::FSurfaceSample*
+		{
+			auto& Devices = Session.Users[Id.User].Pointers;
+			auto It = Devices.find(Id);
+			if (It == Devices.end()) return nullptr;
+			auto Sample = It->second.Samples.find(this);
+			return Sample == It->second.Samples.end() ? nullptr : &Sample->second;
+		}
+		auto ForEachPointer(auto&& Visit) const -> void
+		{
+			for (auto& [Index, State] : Session.Users)
+				for (auto& [Id, DeviceState] : State.Pointers)
+					if (auto It = DeviceState.Samples.find(this); It != DeviceState.Samples.end())
+						Visit(Id, It->second);
+		}
 		struct FInputScope
 		{
 			FMonaWidgetRoot& Root;
@@ -270,26 +228,34 @@ namespace Durin
 			~FInputScope() { Root.ActiveId = Saved; }
 		};
 		uint64 HostVersion = 0;
-		auto SetCapturePath(const FWidgetPath& Path) -> bool;
-		auto LoseCurrentOwnership(const MWidget* Subtree) -> void;
 		auto RefreshPointer() -> void;
 		auto ReleaseInvisibleCaptures(const MWidget& Widget) -> void;
-		// Track invalidation across deferred detach, reattach and host cancellation.
-		std::weak_ptr<MWidget> Requester;
 		FMonaInvalidationRoot Invalidation;
 		// A callback may invalidate its own measurement. Consume once per layout boundary.
 		struct FDeferredInvalidation
 		{
-			FAttachment Widget;
+			FMonaWidgetAttachment Widget;
 			EMonaInvalidateWidgetReason Reason;
 		};
 		std::vector<FDeferredInvalidation> DeferredInvalidations;
 		struct FArrangement
 		{
 			auto Arrange(FMonaWidgetRoot& Root) -> void;
+			auto UpdateGeometry(FMonaWidgetRoot& Root) -> void;
+			auto UpdateDynamicChildren(FMonaWidgetRoot& Root) -> void;
+			bool bPendingReflow = false;
 			auto Hit(const FMonaWidgetRoot& Root, FVector2f Position) const -> std::shared_ptr<MWidget>;
 			size_t PopupStart = 0;
-			std::vector<FAttachment> DynamicParents;
+			size_t PublishedCount = 0;
+			FMonaGeometry PublishedSurface;
+			std::vector<FMonaWidgetAttachment> DynamicParents;
+			struct FReveal
+			{
+				FReveal(MWidget& Owner, MWidget& Target, uint64 Version) : Owner(Owner), Target(Target), Version(Version) {}
+				FMonaWidgetAttachment Owner, Target;
+				uint64 Version;
+			};
+			std::map<uint32, std::vector<FReveal>> Reveals;
 			// Cells contain indices in paint order, never widget owners.
 			struct FHitTestGrid
 			{
@@ -312,15 +278,16 @@ namespace Durin
 
 		struct FUpdateDriver
 		{
-			using FAttributeWidgets = std::vector<FAttachment>;
+			using FAttributeWidgets = std::vector<FMonaWidgetAttachment>;
 			FAttributeWidgets* Mounts = nullptr;
 			static auto EvaluateAttributes(const FAttributeWidgets& Widgets) -> void;
 			auto EditAttributeWidgets() -> FAttributeWidgets&;
 			auto Tick(double Now) -> void;
 			std::vector<std::shared_ptr<FTimer>> Timers;
 			auto Evaluate() -> void;
-			std::vector<FAttachment> TickableWidgets;
-			std::vector<FAttachment> RefreshRequests;
+			auto Update(FMonaWidgetRoot& Root, float DeltaSeconds, double Now) -> std::shared_ptr<const FMonaWindowElementList>;
+			std::vector<FMonaWidgetAttachment> TickableWidgets;
+			std::vector<FMonaWidgetAttachment> RefreshRequests;
 			std::shared_ptr<FAttributeWidgets> AttributeWidgets = std::make_shared<FAttributeWidgets>();
 			std::optional<double> LastTick;
 			bool bTicking = false;
@@ -335,11 +302,14 @@ namespace Durin
 		} Publisher;
 
 		// Focus requests must be revocable even if the same row is immediately recycled.
-		struct FFocusRequest { FMonaInputId Id; FAttachment Target; };
+		struct FFocusRequest { FMonaInputId Id; FMonaWidgetAttachment Target; };
 		std::deque<std::variant<std::function<void()>, FFocusRequest>> Pending;
 		FMonaGeometry Surface;
 		bool bTraversing = false;
-		bool bDispatch = false;
+		uint32 InputDepth = 0;
+		bool bNotifying = false;
+		bool bCancelPending = false;
+		std::deque<std::function<void()>> PendingLosses;
 		bool bFlushing = false;
 	};
 }

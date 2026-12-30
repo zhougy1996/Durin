@@ -14,7 +14,8 @@ namespace Durin::LevelEditor
 	class MRenderingDiagnosticsPanel final : public MVerticalBox
 	{
 	public:
-		static auto Create(const std::shared_ptr<FSceneViewportPanel>& Viewport) -> std::shared_ptr<MRenderingDiagnosticsPanel>;
+		struct FArguments { std::weak_ptr<FSceneViewportPanel> Viewport; };
+		auto Construct(FArguments Args) -> void;
 
 	private:
 		auto CanTick() const -> bool override { return true; }

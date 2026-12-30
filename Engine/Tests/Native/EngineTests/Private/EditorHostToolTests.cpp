@@ -148,7 +148,7 @@ namespace Durin::MainFrame
 		const auto Id = Manager.BeginProgress({.Message = "Building",
 			.Action = FNotificationAction{"Open", {}, [&] { ++Calls; }}, .Cancel = [&] { ++Calls; }});
 		Host->Tick(0.f, false);
-		auto Toasts = MActivityToasts::Create(*Host);
+		auto Toasts = MNew<MActivityToasts>({*Host});
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({420, 240}, 1) && Root.SetContent(Toasts));
 		Root.Update();

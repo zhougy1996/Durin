@@ -31,7 +31,14 @@ namespace Durin
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto IsCaptureGeometryValid() const -> bool override;
-		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
+		MONA_API auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
+		MONA_API auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override;
+		auto CancelShare() -> void;
+		auto UpdateShare(float Position, bool Done) -> FMonaReply;
 
 		struct FDrag { float Origin; FRange Range; };
 		std::optional<FDrag> Drag;
@@ -106,7 +113,9 @@ namespace Durin
 		MONA_API auto ApplyStyle(const FMonaSplitterStyle& Value) -> void override;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
-		auto Resize(size_t Boundary, const FMonaInput& Event) -> FMonaReply;
+		auto BeginResize(size_t Boundary, FVector2f Point) -> bool;
+		auto CancelResize(size_t Boundary) -> void;
+		auto Resize(size_t Boundary, FVector2f Point, bool Commit) -> FMonaReply;
 
 		bool Horizontal;
 		FMonaSplitterStyle Style;

@@ -7,37 +7,20 @@
 
 namespace Durin::ContentBrowser::Private
 {
-	// Selection identities survive captures; only a completed projection repairs visibility.
+	// Repair keys against the complete directory snapshot so filtering preserves hidden members.
 	struct FContentBrowserSelection
 	{
 		FContentBrowserItemKeySet Selected;
-		FContentBrowserItemKey Anchor;
 		auto Repair(const FContentBrowserItemRange& Items) -> void
 		{
-			std::erase_if(Selected, [&](const auto& Id) {
-				return std::ranges::none_of(Items, [&](const auto& Item) { return Item.GetItemKey() == Id; });
-			});
-			if (!Selected.contains(Anchor)) Anchor = {};
-		}
-		auto Select(const FContentBrowserItemRange& Items, size_t Index, bool Extend, bool Toggle) -> void
-		{
-			if (Index >= Items.size()) return;
-			const auto& Id = Items[Index].GetItemKey();
-			if (Extend && Anchor.IsValid())
+			if (Selected.empty()) return;
+			FContentBrowserItemKeySet Present;
+			for (const auto& Item : Items)
 			{
-				const auto It = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Anchor; });
-				if (It != Items.end())
-				{
-					const size_t Start = static_cast<size_t>(std::distance(Items.begin(), It));
-					if (!Toggle) Selected.clear();
-					for (size_t I = std::min(Start, Index); I <= std::max(Start, Index); ++I)
-						Selected.insert(Items[I].GetItemKey());
-					return;
-				}
+				if (Selected.contains(Item.GetItemKey())) Present.insert(Item.GetItemKey());
+				if (Present.size() == Selected.size()) return;
 			}
-			if (Toggle) { if (!Selected.erase(Id)) Selected.insert(Id); }
-			else { Selected.clear(); Selected.insert(Id); }
-			Anchor = Id;
+			Selected = std::move(Present);
 		}
 		// Update ownership is mandatory even when the logical key omits folder owners.
 		static auto Migrate(FContentBrowserItemKey& Key, const FContentBrowserItemDataUpdate& Update) -> bool
@@ -78,7 +61,6 @@ namespace Durin::ContentBrowser::Private
 				if (Key.IsValid()) Next.insert(std::move(Key));
 			}
 			Selected = std::move(Next);
-			if (!HasOtherFolderContribution(Anchor, Update, Items)) Migrate(Anchor, Update);
 		}
 	};
 }

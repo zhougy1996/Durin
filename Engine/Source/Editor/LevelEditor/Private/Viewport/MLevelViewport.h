@@ -76,18 +76,17 @@ namespace Durin::LevelEditor
 		}
 
 	protected:
-		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
+		auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override
 		{
-			if (Placement || PlayState != EPlayState::Editing || !SceneGeneration || Event.Pointer.bPointerOccluded) return false;
-			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) return Asset->IsCurrent();
+			if (Placement || PlayState != EPlayState::Editing || !SceneGeneration || Event.Pointer.bPointerOccluded) return FMonaReply::Unhandled();
+			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) return Asset->IsCurrent() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 			auto Assets = Event.GetOperationAs<FAssetCollectionDragDropOp>();
-			return Assets && Assets->IsCurrent() && !Assets->Paths.empty();
+			return Assets && Assets->IsCurrent() && !Assets->Paths.empty() ? FMonaReply::Handled() : FMonaReply::Unhandled();
 		}
 
-		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override
+		auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override
 		{
-			if (!OnDragOver(Event)) return false;
-			const auto& Geometry = Event.Pointer.Geometry;
+			if (!OnDragOver(Geometry, Event).IsEventHandled()) return FMonaReply::Unhandled();
 			FPlacement Drop;
 			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) Drop.Paths.push_back(Asset->Path);
 			else Drop.Paths = Event.GetOperationAs<FAssetCollectionDragDropOp>()->Paths;
@@ -95,7 +94,7 @@ namespace Durin::LevelEditor
 			Drop.Size = Geometry.SurfaceToPixels(Geometry.GetLocalSize());
 			Drop.Generation = SceneGeneration;
 			Placement = std::move(Drop);
-			return true;
+			return FMonaReply::Handled();
 		}
 
 		auto OnStyleChanged() -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
@@ -109,50 +108,68 @@ namespace Durin::LevelEditor
 		}
 
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
-			using enum EMonaInput;
-			if (Event.Type == CaptureLost || Event.Type == FocusLost)
+			CancelContextClick();
+			return UpdateKey(Event, true);
+		}
+
+		auto OnKeyUp(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
+		{
+			return UpdateKey(Event, false);
+		}
+
+		auto UpdateKey(const FMonaKeyEvent& Event, bool Held) -> FMonaReply
+		{
+			UpdateModifiers(Event.Mods);
+			if (Held && !Event.bRepeat && Event.Key != EKey::Delete) Input.PressedKeys.push_back(Event.Key);
+			if (Event.Mods != EKeyModFlags::None && !Input.bRightMouseDown && Held) return FMonaReply::Unhandled();
+			switch (Event.Key)
 			{
-				Reset();
-				return {};
+			case EKey::W: Input.bMoveForward = Held; break;
+			case EKey::S: Input.bMoveBackward = Held; break;
+			case EKey::A: Input.bMoveLeft = Held; break;
+			case EKey::D: Input.bMoveRight = Held; break;
+			case EKey::Q: Input.bMoveDown = Held; break;
+			case EKey::E: Input.bMoveUp = Held; break;
+			default: return FMonaReply::Unhandled();
 			}
-			if (Event.Type == Down || Event.Type == RightDown || Event.Type == MiddleDown
-				|| Event.Type == KeyDown || Event.Type == KeyUp)
+			return FMonaReply::Handled();
+		}
+
+		auto UpdateModifiers(EKeyModFlags Mods) -> void
+		{
+			Input.bCtrl = (Mods & EKeyModFlags::Control) != EKeyModFlags::None;
+			Input.bShift = (Mods & EKeyModFlags::Shift) != EKeyModFlags::None;
+			Input.bAlt = (Mods & EKeyModFlags::Alt) != EKeyModFlags::None;
+			Input.bSuper = (Mods & EKeyModFlags::Super) != EKeyModFlags::None;
+		}
+
+		auto UpdatePointer(const FMonaPointerEvent& Event) -> void
+		{
+			// Virtual motion rotates the camera without moving the picking point.
+			if (CapturedWindow.expired()) Position = Event.Position;
+			bOccluded = Event.bPointerOccluded;
+			Previous = Event.Position;
+		}
+
+		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Event.Button == EMouseButton::Left) Input.bLeftMouseDoubleClicked = true;
+			return OnMouseButtonDown(Geometry, Event);
+		}
+
+		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			UpdateModifiers(Event.Mods);
+			CancelContextClick();
+			UpdatePointer(Event);
+			switch (*Event.Button)
 			{
-				Input.bCtrl = Event.Has(EKeyModFlags::Control);
-				Input.bShift = Event.Has(EKeyModFlags::Shift);
-				Input.bAlt = Event.Has(EKeyModFlags::Alt);
-				Input.bSuper = Event.Has(EKeyModFlags::Super);
-			}
-			if (Event.Type == KeyDown || Event.Type == Wheel || Event.Type == Down
-				|| Event.Type == MiddleDown || Event.Type == RightDown)
-				CancelContextClick();
-			if (FMonaInput::DefaultSource(Event.Type) == EMonaInputSource::Pointer)
-			{
-				// Virtual motion rotates the camera without moving the picking point.
-				if (CapturedWindow.expired()) Position = Event.Position;
-				bOccluded = Event.bPointerOccluded;
-				if (Event.Type == Move && Previous && HasCapture())
-				{
-					// Hold small involuntary motion until the gesture becomes a drag.
-					const auto Delta = Event.Position - RightPress.value_or(*Previous);
-					constexpr float DragDistance = 3.f;
-					if (!RightPress || Delta.x * Delta.x + Delta.y * Delta.y >= DragDistance * DragDistance)
-					{
-						RightPress.reset();
-						Input.MouseDelta += Event.Geometry.SurfaceToPixels(Delta);
-					}
-				}
-				Previous = Event.Position;
-			}
-			switch (Event.Type)
-			{
-			case Down:
+			case EMouseButton::Left:
 				Input.bLeftMousePressed = Input.bLeftMouseDown = true;
-				Input.bLeftMouseDoubleClicked |= Event.bDoubleClick;
 				break;
-			case RightDown:
+			case EMouseButton::Right:
 				Input.bRightMousePressed = Input.bRightMouseDown = true;
 				if (PlayState == EPlayState::Editing && !Input.bAlt)
 				{
@@ -168,37 +185,61 @@ namespace Durin::LevelEditor
 					}
 				}
 				break;
-			case MiddleDown: Input.bMiddleMousePressed = Input.bMiddleMouseDown = true; break;
-			case Up: Input.bLeftMouseDown = false; return {.bHandled = true, .bRelease = true};
-			case RightUp:
+			case EMouseButton::Middle: Input.bMiddleMousePressed = Input.bMiddleMouseDown = true; break;
+			}
+			return FMonaReply::Handled().SetUserFocus(shared_from_this()).CaptureMouse(shared_from_this());
+		}
+
+		auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			UpdatePointer(Event);
+			switch (*Event.Button)
+			{
+			case EMouseButton::Left: Input.bLeftMouseDown = false; break;
+			case EMouseButton::Middle: Input.bMiddleMouseDown = false; break;
+			case EMouseButton::Right:
 				if (HasCapture()) ContextClick = std::exchange(RightPress, {});
 				Input.bRightMouseDown = false;
 				ReleaseCursor();
-				return {.bHandled = true, .bRelease = true};
-			case MiddleUp: Input.bMiddleMouseDown = false; return {.bHandled = true, .bRelease = true};
-			case Wheel: Input.MouseWheel += Event.WheelDelta; return {.bHandled = true};
-			case Move: return {.bHandled = true};
-			case KeyDown:
-			case KeyUp:
+				break;
+			}
+			if (Input.bLeftMouseDown || Input.bMiddleMouseDown || Input.bRightMouseDown) return FMonaReply::Handled();
+			return FMonaReply::Handled().ReleaseMouseCapture();
+		}
+
+		auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			if (Previous && HasCapture())
 			{
-				const bool Held = Event.Type == KeyDown;
-				if (Held && !Event.bRepeat && Event.Key != EKey::Delete) Input.PressedKeys.push_back(Event.Key);
-				if (Event.Mods != EKeyModFlags::None && !Input.bRightMouseDown && Held) return {};
-				switch (Event.Key)
+				// Hold small involuntary motion until the gesture becomes a drag.
+				const auto Delta = Event.Position - RightPress.value_or(*Previous);
+				constexpr float DragDistance = 3.f;
+				if (!RightPress || Delta.x * Delta.x + Delta.y * Delta.y >= DragDistance * DragDistance)
 				{
-				case EKey::W: Input.bMoveForward = Held; break;
-				case EKey::S: Input.bMoveBackward = Held; break;
-				case EKey::A: Input.bMoveLeft = Held; break;
-				case EKey::D: Input.bMoveRight = Held; break;
-				case EKey::Q: Input.bMoveDown = Held; break;
-				case EKey::E: Input.bMoveUp = Held; break;
-				default: return {};
+					RightPress.reset();
+					Input.MouseDelta += Geometry.SurfaceToPixels(Delta);
 				}
-				return {.bHandled = true};
 			}
-			default: return {};
-			}
-			return {.bHandled = true, .bFocus = true, .bCapture = true};
+			UpdatePointer(Event);
+			return FMonaReply::Handled();
+		}
+
+		auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
+		{
+			CancelContextClick();
+			UpdatePointer(Event);
+			Input.MouseWheel += Event.WheelDelta;
+			return FMonaReply::Handled();
+		}
+
+		auto OnFocusLost(const FMonaFocusEvent& Event) -> void override
+		{
+			Reset();
+		}
+
+		auto OnMouseCaptureLost(const FMonaCaptureLostEvent& Event) -> void override
+		{
+			if (Input.bLeftMouseDown || Input.bRightMouseDown || Input.bMiddleMouseDown) Reset();
 		}
 
 	private:
