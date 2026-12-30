@@ -182,6 +182,7 @@ namespace Durin
 
 			std::vector<FMaterialParameterDefinition> Definitions;
 			std::vector<FDeclaration> Sources;
+			std::unordered_map<FGuid, FMaterialParameterKey> DeclarationKeys;
 			const FObjectReplacementMap* Replacements = nullptr;
 
 			auto AddOwner(const DObject& Owner, const FMaterialExpressionCollection& Collection,
@@ -198,6 +199,7 @@ namespace Durin
 			return {.Diagnostics = {{.NodeId = Node, .Message = std::move(Message), .FunctionAssetPath = Owner.GetObjectPath()}}};
 		};
 		std::unordered_set<FGuid> NodeIds;
+		std::unordered_map<FMaterialParameterKey, FMaterialParameterDefinition, FMaterialParameterKey::FHash> Local;
 		for (const auto& Expression : Collection.Expressions)
 			if (!IsValid(Expression.Get()) || !Expression->Id.IsValid() || !NodeIds.insert(Expression->Id).second)
 				return Fail({}, "Material expression identity is missing or duplicated.");
@@ -213,23 +215,32 @@ namespace Durin
 			}
 			if (!Definition.Id.IsValid() || NodeIds.contains(Definition.Id))
 				return Fail(Expression->Id, "Parameter identity must be valid and distinct from node identity.");
-			const auto Existing = std::ranges::find_if(Definitions, [&](const auto& Other) {
-				return Other.Id == Definition.Id || Other.Name == Definition.Name;
-			});
+			// A later owner can be hidden by an earlier declaration. Validate it before merging.
+			const auto [Identity, NewId] = DeclarationKeys.try_emplace(Definition.Id, Definition.GetKey());
+			if (!NewId && Identity->second != Definition.GetKey())
+				return Fail(Expression->Id, std::format("Parameter GUID {} has conflicting declarations '{}' and '{}'.",
+					Definition.Id.ToString(), Identity->second.Name.ToString(), Definition.Name.ToString()));
+			const auto [Peer, FirstLocal] = Local.try_emplace(Definition.GetKey(), Definition);
+			if (!FirstLocal)
+			{
+				if (Peer->second != Definition)
+					return Fail(Expression->Id, std::format("Conflicting local declarations for '{}'.", Definition.Name.ToString()));
+				continue;
+			}
+			const auto Existing = std::ranges::find(Definitions, Definition.GetKey(), &FMaterialParameterDefinition::GetKey);
 			if (Existing != Definitions.end())
 			{
 				const auto& Source = Sources[Existing - Definitions.begin()];
-				if (Source.Owner == &Owner && *Existing == Definition) continue;
-				const char* Field = "metadata";
-				if (Existing->Id != Definition.Id) Field = "name";
-				else if (Source.Owner != &Owner) Field = "GUID";
-				else if (Existing->Type != Definition.Type) Field = "type";
-				else if (Existing->Name != Definition.Name) Field = "name";
-				else if (!Existing->Value.HasSameType(Definition.Value)) Field = "texture dimension";
-				else if (Existing->Value != Definition.Value) Field = "default value";
-				return Fail(Expression->Id, std::format("Parameter {} conflict for '{}': {} [{}] and {} [{}].",
-					Field, Definition.Name.ToString(), Source.Owner->GetObjectPath(), Source.Node.ToString(),
-					Owner.GetObjectPath(), Expression->Id.ToString()));
+				if (!Existing->Value.HasSameType(Definition.Value))
+					return Fail(Expression->Id, std::format("Parameter type or dimension conflict for '{}': {} [{}] and {} [{}].",
+						Definition.Name.ToString(), Source.Owner->GetObjectPath(), Source.Node.ToString(),
+						Owner.GetObjectPath(), Expression->Id.ToString()));
+				if (auto Valid = ValidateMaterialParameterDefinitions(std::span(&Definition, 1)); !Valid)
+					return Fail(Expression->Id, std::string(GetMaterialParameterErrorText(Valid.Error)));
+				if (Existing->Value != Definition.Value)
+					DURIN_WARN("Parameter '{}' uses the default from '{}' instead of the differing default in '{}'.",
+						Definition.Name.ToString(), Source.Owner->GetObjectPath(), Owner.GetObjectPath());
+				continue;
 			}
 			if (Definitions.size() >= MaterialMaxParameterDefinitionCount)
 				return Fail(Expression->Id, std::string(GetMaterialParameterErrorText(EMaterialParameterError::TooManyDefinitions)));
@@ -339,6 +350,9 @@ namespace Durin
 			}
 		if (auto Result = Projection.VisitDependencies(Roots, Owner.GetObjectPath(), false); !Result)
 			return std::unexpected(std::move(Result.Diagnostics.front()));
+		if (Options.SourcePaths)
+			for (size_t Index = 0; Index < Projection.Definitions.size(); ++Index)
+				Options.SourcePaths->emplace(Projection.Definitions[Index].Id, Projection.Sources[Index].Owner->GetObjectPath());
 		std::ranges::sort(Projection.Definitions, {}, &FMaterialParameterDefinition::Id);
 		return std::move(Projection.Definitions);
 	}

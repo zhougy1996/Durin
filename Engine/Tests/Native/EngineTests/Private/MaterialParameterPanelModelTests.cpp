@@ -136,7 +136,7 @@ TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
 	EXPECT_EQ(Orphan.ParameterId, Id);
 	ASSERT_TRUE(OrphanModel.RemoveOrphan(Report, Orphan));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo({.Name = "Opacity"}));
+	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo(Durin::EMaterialParameterType::Scalar, {.Name = "Opacity"}));
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_TRUE(Error.empty());
 
@@ -193,21 +193,21 @@ TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoH
 		"Texture", ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, Texture);
 	Durin::FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->ParameterInfo, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Instance->GetTextureParameterValue(
 		"Texture", ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, nullptr);
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->ParameterInfo, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Durin::ESamplerSourceMode::FromTextureAsset);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::White);
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_TRUE(Instance->GetTextureParameterValue(
 		"Texture", ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, Texture);
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(TextureEntry->ParameterInfo, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->ParameterInfo, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
 
@@ -241,7 +241,7 @@ TEST(FMaterialParameterPanelModelTests, SwitchingOverrideCommitsEachParameterSep
 	Transactions->Reset();
 	const auto Read = [&](const FGuid& Id) {
 		FMaterialParameterValue Value;
-		EXPECT_TRUE(Instance->GetLocalParameterValueByInfo(FindEntry(Model, Id)->ParameterInfo, Value));
+		EXPECT_TRUE(Instance->GetLocalParameterValueByInfo(FindEntry(Model, Id)->Value.GetType(), FindEntry(Model, Id)->ParameterInfo, Value));
 		return Value;
 	};
 	const auto BeforeAlpha = Read(Alpha), BeforeBeta = Read(Beta);
@@ -460,12 +460,26 @@ TEST(FMaterialParameterPanelModelTests, ParameterRowsTrackTransitiveFunctionEdit
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 	const auto Changed = Instance->GetAuthoredParameterReachability();
 	ASSERT_TRUE(Changed->Validation);
-	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo({.Name = ParameterA->Metadata.Name}));
+	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo(Durin::EMaterialParameterType::Scalar, {.Name = ParameterA->Metadata.Name}));
 	EXPECT_TRUE(Model.NeedsRefresh());
 	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, ParameterA->Metadata.Id), nullptr);
 	EXPECT_TRUE(FindEntry(Model, ParameterA->Metadata.Id)->bOrphan);
 	EXPECT_NE(FindEntry(Model, ParameterB->Metadata.Id), nullptr);
+
+	auto Internal = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
+	Internal->Metadata = {.Id = FGuid::NewGuid(), .Name = "Internal", .GroupName = "Controls"};
+	OutputX->Source = {Internal.Get()};
+	const std::array<DMaterialExpression*, 5> Mixed{InputA.Get(), InputB.Get(), Internal.Get(), OutputX.Get(), OutputY.Get()};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Mixed));
+	Model.Refresh();
+	const auto* Row = FindEntry(Model, Internal->Metadata.Id);
+	ASSERT_TRUE(Row && Row->Definition);
+	EXPECT_EQ(Row->Definition->GroupName, FName("Controls"));
+	EXPECT_EQ(Row->DeclarationPath, Function->GetObjectPath());
+	EXPECT_EQ(Row->Source, Base.Get());
+	OutputX->Source = {InputB.Get()};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 
 	// Removing a used output disconnects the wrapper. Recreating the port requires an explicit reconnection.
 	OutputX->Port.Id = FGuid::NewGuid();

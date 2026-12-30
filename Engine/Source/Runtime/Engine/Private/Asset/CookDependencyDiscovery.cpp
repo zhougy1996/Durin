@@ -154,6 +154,8 @@ namespace Durin::AssetPrivate
 			Context.Result.Error == EObjectCookError::Cancelled ? ECookInputStatus::Cancelled
 				: Context.Result.Error == EObjectCookError::Limit ? ECookInputStatus::LimitExceeded : ECookInputStatus::InvalidDependency,
 			Context.Result.Diagnostic});
+		if (!Context.RuntimeReferences.empty())
+			return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, "Runtime references require an object instance."});
 		if (Context.Dependencies.size() > MaximumCookDependencyRecords)
 			return Fail(FCookInputFailure{.Error = ECookInputError::DeclarationCount, .Package = Path,
 				.Actual = Context.Dependencies.size(), .Maximum = MaximumCookDependencyRecords});
@@ -328,8 +330,10 @@ namespace Durin::AssetPrivate
 				Objects.emplace(RelativePath, Object);
 				for (auto* Child : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly)) Pending.emplace_back(RelativePath + "/" + Child->GetName(), Child);
 			}
-			for (auto& Export : Input.Projection.Source.Exports)
+			auto& Source = Input.Projection.Source;
+			for (size_t Index = 0; Index < Source.Exports.size(); ++Index)
 			{
+				auto& Export = Source.Exports[Index];
 				if (auto Result = CheckCancellation(); !Result) return Result;
 				const auto& ObjectPath = Export.Path;
 				const auto Found = Objects.find(ObjectPath);
@@ -341,6 +345,23 @@ namespace Durin::AssetPrivate
 				Input.bDependenciesComplete &= Context.bDependenciesComplete;
 				if (!Context.Result) return Fail(FCookInputResult{Context.Result.Error == EObjectCookError::Cancelled ? ECookInputStatus::Cancelled : ECookInputStatus::InvalidDependency, Context.Result.Diagnostic});
 				if (auto Result = MergeDeclarations(Path, Input, Context.Dependencies, true); !Result) return Result;
+				if (!Export.bIncluded || Context.RuntimeReferences.empty()) continue;
+				// Generated references may depend on other packages. Reevaluate the hook
+				// before deciding whether the cooked output can be reused.
+				Input.bCanReuseWithoutLoading = false;
+				for (const auto* Target : Context.RuntimeReferences)
+				{
+					if (Source.References.size() >= MaximumCookDependencyRecords)
+						return Fail(FCookInputFailure{.Error = ECookInputError::RuntimeEdgeLimit, .Package = Path,
+							.Actual = Source.References.size() + 1, .Maximum = MaximumCookDependencyRecords});
+					FSoftObjectPath Reference;
+					if (!IsValid(Target) || !FSoftObjectPath::TryCreate(Target->GetObjectPath(), Reference))
+						return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, "Invalid cooked reference from " + Object->GetObjectPath()});
+					if (Reference.GetPackagePath() == Path) continue;
+					Source.References.push_back({.SourceObjectId = static_cast<uint32>(Index + 1),
+						.TargetPath = std::move(Reference), .ExpectedClass = Target->GetClass()->GetQualifiedName().ToString(),
+						.DisplayRoute = "cooked serialization"});
+				}
 			}
 		}
 		Input.bCanReuseWithoutLoading &= Input.bDependenciesComplete;

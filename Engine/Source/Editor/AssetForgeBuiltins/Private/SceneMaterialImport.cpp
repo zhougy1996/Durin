@@ -135,8 +135,8 @@ namespace Durin::AssetForge::Builtins
 				const auto& Sample = It == Surface.Samples.end() ? Defaults : It->second;
 				const auto Map = [&](const char* Suffix, V Value, bool Required) -> bool {
 					const FMaterialParameterInfo Info{.Name = FName(std::string(Entry.Name) + Suffix)};
-					const auto* Definition = Reachable->ParameterNames.contains(Info.Name)
-						? Parent.FindParameterDefinitionByInfo(Info) : nullptr;
+					const auto* Definition = Reachable->Parameters.contains({Value.GetType(), Info.Name})
+						? Parent.FindParameterDefinitionByInfo(Value.GetType(), Info) : nullptr;
 					if (!Definition || !Definition->Value.HasSameType(Value))
 					{
 						if (Required) Missing(Info.Name);
@@ -199,8 +199,8 @@ namespace Durin::AssetForge::Builtins
 							.Message = "Parent cannot bind " + Name.ToString() + "."});
 					});
 				if (!Any) Error = "The selected parent has no compatible reachable surface inputs.";
-				else if ((Surface.Samples.contains(EMaterialProperty::MP_OpacityMask) && Output.Parent->FindParameterDefinition(FName("OpacityMaskTexture")))
-					|| (Surface.Samples.contains(EMaterialProperty::MP_Opacity) && Output.Parent->FindParameterDefinition(FName("OpacityTexture"))))
+				else if ((Surface.Samples.contains(EMaterialProperty::MP_OpacityMask) && Output.Parent->FindParameterDefinition(EMaterialParameterType::Texture, FName("OpacityMaskTexture")))
+					|| (Surface.Samples.contains(EMaterialProperty::MP_Opacity) && Output.Parent->FindParameterDefinition(EMaterialParameterType::Texture, FName("OpacityTexture"))))
 					Error = "This parent uses a separate opacity map. Select a parent using base color alpha.";
 				else if (Surface.Samples.contains(EMaterialProperty::MP_EmissiveColor) &&
 					Cast<DMaterialExpressionAdd>(Output.Parent->CaptureRootInputs().Get(EMaterialProperty::MP_EmissiveColor).Connection.Expression.Get()))

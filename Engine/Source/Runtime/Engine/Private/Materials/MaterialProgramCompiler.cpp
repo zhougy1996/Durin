@@ -263,20 +263,6 @@ namespace Durin
 		return Id;
 	}
 
-	static auto DescribeParameter(const MIR::FValue& Node) -> FMaterialCompilerParameterDeclaration
-	{
-		const auto& Id = Node.Get<MIR::FParameter>().GetId();
-		switch (Node.ResultType)
-		{
-		case EMaterialProgramValueType::Float: return {Id, EMaterialParameterType::Scalar};
-		case EMaterialProgramValueType::Float2: return {Id, EMaterialParameterType::Vector2};
-		case EMaterialProgramValueType::Float3: return {Id, EMaterialParameterType::Vector};
-		case EMaterialProgramValueType::Float4: return {Id, EMaterialParameterType::Vector4};
-		case EMaterialProgramValueType::TextureCube: return {Id, EMaterialParameterType::Texture, EMaterialTextureDimension::TextureCube};
-		default: return {Id, EMaterialParameterType::Texture};
-		}
-	}
-
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> std::expected<FPreparedMaterialProgram, std::string>
 	{
@@ -296,16 +282,14 @@ namespace Durin
 				|| !ValidateCollectionLayout(Collection.UniformLayout,
 					Environment.ResourceLimits))
 				return std::unexpected("Invalid or duplicate material parameter collection.");
-		std::set<FMaterialFieldKey> ParameterIds;
+		std::set<std::pair<EMaterialParameterType, FMaterialFieldKey>> ParameterIds;
 		if (Input.Parameters.size() > MaterialMaxParameterDefinitionCount)
 			return std::unexpected("IR parameter declaration count exceeds its bound.");
 		for (const auto& Parameter : Input.Parameters)
-			if (!Parameter.Id.GetName() || !Parameter.Id.IsValid() || !ParameterIds.insert(Parameter.Id).second
+			if (!Parameter.Id.GetName() || !Parameter.Id.IsValid() || !ParameterIds.emplace(Parameter.Type, Parameter.Id).second
 				|| Parameter.TextureDimension > EMaterialTextureDimension::TextureCube
 				|| (Parameter.Type != EMaterialParameterType::Texture && Parameter.TextureDimension != EMaterialTextureDimension::Texture2D)
-				|| (Parameter.Type != EMaterialParameterType::Scalar && Parameter.Type != EMaterialParameterType::Vector2
-					&& Parameter.Type != EMaterialParameterType::Vector && Parameter.Type != EMaterialParameterType::Vector4
-					&& Parameter.Type != EMaterialParameterType::Texture))
+				|| !IsMaterialParameterType(Parameter.Type))
 				return std::unexpected("IR parameter declaration is invalid or duplicated.");
 		std::vector<FMaterialCompilerParameterDeclaration> Inputs;
 		auto Evaluation = AnalyzeMaterialEvaluation(Input.IR, Selection);
@@ -315,12 +299,11 @@ namespace Durin
 			const auto& Node = Input.IR.GetValues()[Index];
 			if (const auto* Binding = Node.As<MIR::FParameter>())
 			{
-				const auto& Id = Binding->GetId();
-				const auto Field = std::ranges::find(Input.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id);
-				if (Field == Input.Parameters.end() || *Field != DescribeParameter(Node))
+				const FMaterialCompilerParameterDeclaration Expected{Binding->GetId(), Binding->GetParameterType(),
+					Node.ResultType == EMaterialProgramValueType::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
+				if (!std::ranges::contains(Input.Parameters, Expected))
 					return std::unexpected("Material parameter is missing or has an incompatible binding type.");
-				if (!std::ranges::contains(Inputs, Id, &FMaterialCompilerParameterDeclaration::Id))
-					Inputs.push_back(*Field);
+				if (!std::ranges::contains(Inputs, Expected)) Inputs.push_back(Expected);
 			}
 			else if (const auto* Reference = Node.As<MIR::FCollectionParameter>())
 			{

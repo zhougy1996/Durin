@@ -299,9 +299,9 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		{
 			SCOPED_TRACE(bDiscard ? "masked fragment discarded" : "textured fragment retained");
 			Durin::FMaterialUniformInputs Values(Compiled->GetUniformProgram());
-			ASSERT_TRUE(Values.SetParameter(Compiled->FindParameterInput({.Name = "tint"}).value(), Durin::FMaterialParameterValue::MakeVector4({1, .5, .25, 1})));
-			ASSERT_TRUE(Values.SetParameter(Compiled->FindParameterInput({.Name = "uv"}).value(), Durin::FMaterialParameterValue::MakeVector4({.5, .5, 0, 0})));
-			ASSERT_TRUE(Values.SetParameter(Compiled->FindParameterInput({.Name = "mask"}).value(), bDiscard ? 0.f : 1.f));
+			ASSERT_TRUE(Values.SetParameter(Compiled->FindParameterInput(Durin::EMaterialParameterType::Vector4, {.Name = "tint"}).value(), Durin::FMaterialParameterValue::MakeVector4({1, .5, .25, 1})));
+			ASSERT_TRUE(Values.SetParameter(Compiled->FindParameterInput(Durin::EMaterialParameterType::Vector4, {.Name = "uv"}).value(), Durin::FMaterialParameterValue::MakeVector4({.5, .5, 0, 0})));
+			ASSERT_TRUE(Values.SetParameter(Compiled->FindParameterInput(Durin::EMaterialParameterType::Scalar, {.Name = "mask"}).value(), bDiscard ? 0.f : 1.f));
 			Durin::FMaterialRenderRepresentation Result;
 			ASSERT_TRUE(Durin::FUniformExpressionSet::Evaluate(Compiled->GetUniformProgram(), Values, Result));
 			const auto Uniform = Result.GetUniformPayload();

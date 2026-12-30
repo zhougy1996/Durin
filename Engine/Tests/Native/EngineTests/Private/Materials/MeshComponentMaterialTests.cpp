@@ -78,14 +78,14 @@ TEST(FMeshComponentMaterialTests, UpdatesOnlyMatchingMaterialSlots)
 		ASSERT_TRUE(Instance->GetScalarParameterValue(Roughness, Scalar));
 		EXPECT_FLOAT_EQ(Scalar, .25f);
 		FMaterialParameterValue Value;
-		ASSERT_TRUE(Instance->GetLocalParameterValueByInfo({.Name = Color}, Value));
+		ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = Color}, Value));
 		EXPECT_EQ(Value.GetVector4(), FVector4(.25, .5, 2, 1));
 	}
 	Component->SetColorParameterValueOnMaterials(Color, FLinearColor(2, .5f, .25f, .125f));
 	for (auto* Instance : {First, Second})
 	{
 		FMaterialParameterValue Value;
-		ASSERT_TRUE(Instance->GetLocalParameterValueByInfo({.Name = Color}, Value));
+		ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = Color}, Value));
 		EXPECT_EQ(Value.GetVector4(), FVector4(2, .5, .25, .125));
 	}
 	float Current = 0;

@@ -74,7 +74,7 @@ TEST(FMaterialPropertyEditingTests, OwnedParametersShareIdentityAndRejectConflic
 	ASSERT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);
 	Owner->Metadata.Name = "Weathering";
 	ASSERT_TRUE(Material->SetMaterialExpressions(Original, {}));
-	EXPECT_EQ(Material->FindParameterDefinition("Weathering")->Id, Owner->Metadata.Id);
+	EXPECT_EQ(Material->FindParameterDefinition(EMaterialParameterType::Scalar, "Weathering")->Id, Owner->Metadata.Id);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.front()->Id, Owner->Id);
 	EXPECT_TRUE(Material->SetParameterValueByInfo({.Name = Owner->Metadata.Name}, FMaterialParameterValue::MakeScalar(.75f)));
 	EXPECT_EQ(Cast<DMaterialExpressionScalarParameter>(Material->GetExpressionCollection().Expressions.front().Get())->DefaultValue, .75f);
@@ -113,14 +113,14 @@ TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestor
 	EXPECT_FALSE(Root->SetMaterialExpressions(Replacement, Outputs));
 	EXPECT_EQ(Root->GetExpressionCollection().Expressions, BeforeChildren);
 	ASSERT_TRUE(Root->SetMaterialExpressions(Replacement, {}));
-	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.GetParameterInfo()));
+	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.Type, Definition.GetParameterInfo()));
 	Durin::FVector3 Vector;
 	ASSERT_TRUE(Child->GetVectorParameterValue(Definition.Name, Vector));
 	EXPECT_EQ(Vector, Durin::FVector3(.2, .3, .4));
 	ASSERT_TRUE(Root->SetMaterialExpressions({}, {}));
-	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.GetParameterInfo()));
+	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.Type, Definition.GetParameterInfo()));
 	ASSERT_TRUE(Root->SetMaterialExpressions(Original, Outputs));
-	EXPECT_FALSE(Parent->IsParameterValueOrphanByInfo(Definition.GetParameterInfo()));
+	EXPECT_FALSE(Parent->IsParameterValueOrphanByInfo(Definition.Type, Definition.GetParameterInfo()));
 	ASSERT_TRUE(Child->GetScalarParameterValue(Definition.Name, Value));
 	EXPECT_EQ(Value, 0.75f);
 	Durin::MarkAsGarbage(Child);
@@ -136,6 +136,11 @@ TEST(FMaterialPropertyEditingTests, CustomDeclarationValidationIsBoundedAndCheck
 	EXPECT_TRUE(Durin::ValidateMaterialParameterDefinitions({}));
 	std::vector Definitions{Definition};
 	EXPECT_TRUE(Durin::ValidateMaterialParameterDefinitions(Definitions));
+	Definitions.front().Type = Durin::EMaterialParameterType::Vector2;
+	Definitions.front().Value = Durin::FMaterialParameterValue::MakeVector2({1, 2});
+	EXPECT_EQ(Durin::ValidateMaterialParameterDefinitions(Definitions).Error,
+		Durin::EMaterialParameterError::InvalidType);
+	Definitions.front() = Definition;
 	Definitions.front().Value.GetScalar() = std::numeric_limits<float>::infinity();
 	EXPECT_EQ(Durin::ValidateMaterialParameterDefinitions(Definitions).Error,
 		Durin::EMaterialParameterError::InvalidDefault);
@@ -315,7 +320,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, Instance, 0, Original));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Name, 0.5f));
 	ASSERT_TRUE(Durin::CapturePropertyValue(Property, Instance, 0, Proposed));
-	ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Name}));
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = Name}));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::string Error;
 	auto Session = Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Instance, Property));
@@ -324,12 +329,12 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksMaterialOverrideS
 	Error = Session->GetLastError();
 	EXPECT_TRUE(EditResult2);
 	EXPECT_TRUE(Session->CommitInteractiveChange());
-	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Name}));
+	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = Name}));
 	EXPECT_TRUE(Error.empty());
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = Name}));
+	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = Name}));
 	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo({.Name = Name}));
+	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = Name}));
 	Transactions->Reset();
 	Durin::MarkAsGarbage(Instance);
 	Durin::MarkAsGarbage(Base);

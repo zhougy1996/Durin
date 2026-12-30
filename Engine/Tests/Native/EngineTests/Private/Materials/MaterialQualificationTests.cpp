@@ -235,7 +235,7 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			std::array RejectedUpdates{
 				FMaterialDynamicParameterUpdate::SetByInfo(Numeric[0]->GetParameterInfo(),
 					MakeMeasuredValue(*Numeric[0], 0.17f)),
-				FMaterialDynamicParameterUpdate::ClearByInfo(Numeric[0]->GetParameterInfo()),
+				FMaterialDynamicParameterUpdate::ClearByInfo(Numeric[0]->Type, Numeric[0]->GetParameterInfo()),
 			};
 			const auto Rejected = Measure([&](uint32) {
 				for (auto* Instance : Instances)

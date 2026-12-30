@@ -95,18 +95,18 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesResolveAndClear
 	ASSERT_TRUE(Graph.ApplyTo(*Root));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
 	FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Info, Resolved));
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::FlatRGNormal);
 	auto Value = FMaterialParameterValue::MakeTexture(nullptr);
 	Value.GetTexture().SamplerSource = ESamplerSourceMode::SharedWrap;
 	Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
 	ASSERT_TRUE(Child->SetParameterValueByInfo(Info, Value));
-	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Info, Resolved));
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Value.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::Black);
-	ASSERT_TRUE(Child->ClearParameterValueByInfo(Info));
-	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Info, Resolved));
+	ASSERT_TRUE(Child->ClearParameterValueByInfo(EMaterialParameterType::Texture, Info));
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::FlatRGNormal);
 	MarkAsGarbage(Child); MarkAsGarbage(Root); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -124,23 +124,23 @@ TEST(FDynamicMaterialRenderingTests, DynamicClearRemovesOrphansWithoutAnAccepted
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Parent, nullptr, "DynamicClearChild");
 	ASSERT_TRUE(Dynamic);
-	const auto Id = Base->FindParameterDefinition(FName("Roughness"))->GetParameterInfo();
+	const auto Id = Base->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Roughness"))->GetParameterInfo();
 	ASSERT_TRUE(Dynamic->SetParameterValueByInfo(Id, FMaterialParameterValue::MakeScalar(.25f)));
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
-	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Id));
+	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(EMaterialParameterType::Scalar, Id));
 	uint64 Notifications = 0;
 	const auto Listener = Dynamic->GetParameterChanges().AddLambda([&] { ++Notifications; });
 	const std::array Rejected{
-		FMaterialDynamicParameterUpdate::ClearByInfo(Id),
+		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Id),
 		FMaterialDynamicParameterUpdate::SetByInfo({.Name = FName("Missing")}, FMaterialParameterValue::MakeScalar(.5f)),
 	};
 	EXPECT_FALSE(Dynamic->ApplyDynamicParameterUpdates(Rejected));
-	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(Id));
+	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Id));
 	EXPECT_EQ(Notifications, 0u);
-	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(Id));
-	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(Id));
+	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Id));
+	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Id));
 	EXPECT_EQ(Notifications, 1u);
-	const std::array NoOp{FMaterialDynamicParameterUpdate::ClearByInfo({.Name = FName("Missing")})};
+	const std::array NoOp{FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, {.Name = FName("Missing")})};
 	EXPECT_TRUE(Dynamic->ApplyDynamicParameterUpdates(NoOp));
 	EXPECT_EQ(Notifications, 1u);
 	Dynamic->GetParameterChanges().Remove(Listener);
@@ -196,7 +196,7 @@ TEST(FDynamicMaterialRenderingTests, DynamicInstancesAreIndependentAndDoNotDirty
 	FPropertyEditProposal Proposal;
 	EXPECT_FALSE(First->PreEditChangeProperty(Proposal));
 	EXPECT_FALSE(DuplicateObject(First, Durin::GetTransientPackage(), "ForbiddenDynamicCopy"));
-	ASSERT_TRUE(First->ClearParameterValueByInfo({.Name = FName("Roughness")}));
+	ASSERT_TRUE(First->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = FName("Roughness")}));
 	ASSERT_TRUE(First->GetScalarParameterValue(FName("Roughness"), Value));
 	EXPECT_FLOAT_EQ(Value, Original);
 	EXPECT_FALSE(Base->GetPackage()->IsDirty());
@@ -217,14 +217,14 @@ TEST(FDynamicMaterialRenderingTests, DynamicParameterBatchesCommitAtomicallyOnce
 	Testing::FMaterialTestGraph Graph;
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
 	Graph.Outputs.Get(EMaterialProperty::MP_Metallic) = {Graph.Parameter("Metallic")};
-	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Graph.Parameter<DMaterialExpressionVector4Parameter>("Tint")};
+	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Graph.Parameter<DMaterialExpressionVector4Parameter>("roughness")};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	ASSERT_TRUE(Testing::CompileForRendering(*Base));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicBatch");
 	ASSERT_TRUE(Dynamic);
-	const auto* Metallic = Dynamic->FindParameterDefinition(FName("Metallic"));
-	const auto* Roughness = Dynamic->FindParameterDefinition(FName("Roughness"));
-	const auto* BaseColor = Dynamic->FindParameterDefinition(FName("Tint"));
+	const auto* Metallic = Dynamic->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Metallic"));
+	const auto* Roughness = Dynamic->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Roughness"));
+	const auto* BaseColor = Dynamic->FindParameterDefinition(EMaterialParameterType::Vector4, FName("roughness"));
 	ASSERT_TRUE(Metallic && Roughness && BaseColor);
 	uint64 Notifications = 0;
 	const auto Listener = Dynamic->GetParameterChanges().AddLambda([&] { ++Notifications; });
@@ -257,7 +257,7 @@ TEST(FDynamicMaterialRenderingTests, DynamicParameterBatchesCommitAtomicallyOnce
 	const std::array DuplicateUpdates{
 		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
 			FMaterialParameterValue::MakeScalar(0.9f)),
-		FMaterialDynamicParameterUpdate::ClearByInfo(Metallic->GetParameterInfo()),
+		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Metallic->GetParameterInfo()),
 	};
 	const auto Duplicate = Dynamic->ApplyDynamicParameterUpdates(DuplicateUpdates);
 	ASSERT_FALSE(Duplicate);
@@ -265,13 +265,15 @@ TEST(FDynamicMaterialRenderingTests, DynamicParameterBatchesCommitAtomicallyOnce
 	EXPECT_FLOAT_EQ(Scalar, 0.31f);
 
 	const std::array ClearUpdates{
-		FMaterialDynamicParameterUpdate::ClearByInfo(Metallic->GetParameterInfo()),
-		FMaterialDynamicParameterUpdate::ClearByInfo(Roughness->GetParameterInfo()),
+		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Metallic->GetParameterInfo()),
+		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Roughness->GetParameterInfo()),
 	};
 	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ClearUpdates));
 	EXPECT_EQ(Notifications, 2u);
+	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, Roughness->GetParameterInfo()));
+	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Roughness->GetParameterInfo()));
 	const std::array ReachableClearNoOp{
-		FMaterialDynamicParameterUpdate::ClearByInfo(Metallic->GetParameterInfo())};
+		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Metallic->GetParameterInfo())};
 	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ReachableClearNoOp));
 	EXPECT_EQ(Notifications, 2u);
 
@@ -327,8 +329,8 @@ TEST(FDynamicMaterialRenderingTests, InterpolationCommitsEachStepAndKeepsCopiedT
 	EXPECT_TRUE(Result->GetTextureParameterValue(TextureName, Bound));
 	EXPECT_EQ(Bound, Texture);
 	Result->ClearParameterValues();
-	EXPECT_FALSE(Result->HasLocalParameterValueByInfo({.Name = TextureName}));
-	EXPECT_FALSE(Result->HasLocalParameterValueByInfo({.Name = Roughness}));
+	EXPECT_FALSE(Result->HasLocalParameterValueByInfo(EMaterialParameterType::Texture, {.Name = TextureName}));
+	EXPECT_FALSE(Result->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = Roughness}));
 	Result->GetParameterChanges().Remove(Listener);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -355,7 +357,7 @@ TEST(FDynamicMaterialRenderingTests, MixedBatchUpdatesOverridesAcrossFeatureLeve
 	const auto Check = [Child](ERHIFeatureLevel Level, FName Name, float Expected) {
 		const auto Map = Child->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Map);
-		EXPECT_TRUE(Map->FindParameterInput({.Name = Name}));
+		EXPECT_TRUE(Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Name}));
 		float Value;
 		ASSERT_TRUE(Child->GetScalarParameterValue(Name, Value));
 		EXPECT_FLOAT_EQ(Value, Expected);
@@ -364,7 +366,7 @@ TEST(FDynamicMaterialRenderingTests, MixedBatchUpdatesOverridesAcrossFeatureLeve
 	Check(ERHIFeatureLevel::SM5, "Desktop", 0.5f);
 	Check(ERHIFeatureLevel::ES3_1, "Mobile", 0.75f);
 	const std::array Batch{
-		FMaterialDynamicParameterUpdate::ClearByInfo({.Name = "Mobile"}),
+		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, {.Name = "Mobile"}),
 		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Desktop"}, FMaterialParameterValue::MakeScalar(0.875f))};
 	ASSERT_TRUE(Child->ApplyDynamicParameterUpdates(Batch));
 	Check(ERHIFeatureLevel::ES3_1, "Mobile", 0.25f);
@@ -400,8 +402,8 @@ TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQu
 	const auto High = Testing::CompileForRendering(*Root, EMaterialQualityLevel::High);
 	const auto Low = Testing::CompileForRendering(*Root, EMaterialQualityLevel::Low);
 	ASSERT_TRUE(High && Low);
-	EXPECT_TRUE(High->FindParameterInput({.Name = "Weight"}));
-	EXPECT_FALSE(High->FindParameterInput({.Name = "Coarse"}));
-	EXPECT_TRUE(Low->FindParameterInput({.Name = "Coarse"}));
-	EXPECT_FALSE(Low->FindParameterInput({.Name = "Weight"}));
+	EXPECT_TRUE(High->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Weight"}));
+	EXPECT_FALSE(High->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Coarse"}));
+	EXPECT_TRUE(Low->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Coarse"}));
+	EXPECT_FALSE(Low->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Weight"}));
 }

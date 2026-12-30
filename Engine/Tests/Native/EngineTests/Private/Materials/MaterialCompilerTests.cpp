@@ -332,14 +332,14 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	const auto Compiled = Graph.Compile();
 	ASSERT_TRUE(Compiled);
 	EXPECT_TRUE(Compiled->MaterialModifiesMeshPosition());
-	EXPECT_TRUE(Compiled->FindParameterInput({.Name = "scale"}));
+	EXPECT_TRUE(Compiled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "scale"}));
 	Wpo.Connection = {Color};
 	EXPECT_FALSE(Graph.Compile());
 	Wpo.Connection = {};
 	const auto NoOffset = Graph.Compile();
 	ASSERT_TRUE(NoOffset);
 	EXPECT_FALSE(NoOffset->MaterialModifiesMeshPosition());
-	EXPECT_FALSE(NoOffset->FindParameterInput({.Name = "scale"}));
+	EXPECT_FALSE(NoOffset->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "scale"}));
 }
 
 TEST(FMaterialVertexEvaluationTests, ReachableInterpolatorsHaveABoundedInterface)
@@ -404,10 +404,10 @@ TEST(FMaterialProgramSemanticTests, StaticSelectorsPruneBeforeEmissionAndResourc
 	};
 	const auto Disabled = NormalizeSelection(false);
 	ASSERT_TRUE(Disabled);
-	EXPECT_FALSE(Disabled->FindParameterInput({.Name = "SelectedScalar"}));
+	EXPECT_FALSE(Disabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "SelectedScalar"}));
 	const auto Enabled = NormalizeSelection(true);
 	ASSERT_TRUE(Enabled);
-	EXPECT_TRUE(Enabled->FindParameterInput({.Name = "SelectedScalar"}));
+	EXPECT_TRUE(Enabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "SelectedScalar"}));
 }
 
 TEST(FMaterialProgramSchemaTests,
@@ -485,13 +485,13 @@ TEST(FMaterialProgramCompilerTests, CoverageShadersIgnoreUnrelatedColorResources
 	Graph.Outputs.Get(EMaterialProperty::MP_OpacityMask).Connection = {Mask};
 	const auto Compiled = Graph.Compile();
 	ASSERT_TRUE(Compiled);
-	EXPECT_TRUE(Compiled->FindParameterInput({.Name = "texture"}));
-	EXPECT_TRUE(Compiled->FindParameterInput({.Name = "amount"}));
+	EXPECT_TRUE(Compiled->FindParameterInput(EMaterialParameterType::Texture, {.Name = "texture"}));
+	EXPECT_TRUE(Compiled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "amount"}));
 	Graph.Config.Properties.PassUsage = 4 | 8;
 	const auto CoverageProgram = Graph.Compile();
 	ASSERT_TRUE(CoverageProgram);
-	EXPECT_TRUE(CoverageProgram->FindParameterInput({.Name = "amount"}));
-	EXPECT_FALSE(CoverageProgram->FindParameterInput({.Name = "texture"}));
+	EXPECT_TRUE(CoverageProgram->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "amount"}));
+	EXPECT_FALSE(CoverageProgram->FindParameterInput(EMaterialParameterType::Texture, {.Name = "texture"}));
 }
 
 TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParameters)
@@ -540,13 +540,13 @@ TEST(FMaterialTextureReadTests, PixelReadsAcceptAllModesAndVertexReadsRequireExp
 		}
 		const auto Compiled = Graph.Compile();
 		ASSERT_TRUE(Compiled);
-		EXPECT_TRUE(Compiled->FindParameterInput({.Name = "texture"}));
+		EXPECT_TRUE(Compiled->FindParameterInput(EMaterialParameterType::Texture, {.Name = "texture"}));
 		Graph.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset).Connection =
 			Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor).Connection;
 		Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor).Connection = {};
 		const auto Vertex = Graph.Compile();
 		ASSERT_EQ(bool(Vertex), ReadMode == Mode::Level);
-		if (Vertex) EXPECT_TRUE(Vertex->FindParameterInput({.Name = "texture"}));
+		if (Vertex) EXPECT_TRUE(Vertex->FindParameterInput(EMaterialParameterType::Texture, {.Name = "texture"}));
 	}
 }
 
@@ -605,11 +605,11 @@ TEST(FMaterialSpecularTests, OnlyLitMaterialsExposeSpecular)
 	Root.Connection = {Graph.Parameter("specular")};
 	const auto Dynamic = Graph.Compile();
 	ASSERT_TRUE(Dynamic);
-	EXPECT_TRUE(Dynamic->FindParameterInput({.Name = "specular"}));
+	EXPECT_TRUE(Dynamic->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "specular"}));
 	Graph.Config.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	const auto Inactive = Graph.Compile();
 	ASSERT_TRUE(Inactive);
-	EXPECT_FALSE(Inactive->FindParameterInput({.Name = "specular"}));
+	EXPECT_FALSE(Inactive->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "specular"}));
 }
 
 TEST(FMaterialClearCoatTests, ModelControlsParameterAvailabilityAndSupportedBlendModes)
@@ -621,8 +621,8 @@ TEST(FMaterialClearCoatTests, ModelControlsParameterAvailabilityAndSupportedBlen
 	Graph.Outputs.Get(EMaterialProperty::MP_ClearCoatRoughness).Connection = {Graph.Parameter("roughness")};
 	const auto Coat = Graph.Compile();
 	ASSERT_TRUE(Coat);
-	EXPECT_TRUE(Coat->FindParameterInput({.Name = "weight"}));
-	EXPECT_TRUE(Coat->FindParameterInput({.Name = "roughness"}));
+	EXPECT_TRUE(Coat->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "weight"}));
+	EXPECT_TRUE(Coat->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "roughness"}));
 	Graph.Config.Properties.BlendMode = EMaterialBlendMode::Masked;
 	EXPECT_TRUE(Graph.Compile());
 	Graph.Config.Properties.BlendMode = EMaterialBlendMode::Translucent;
@@ -630,8 +630,8 @@ TEST(FMaterialClearCoatTests, ModelControlsParameterAvailabilityAndSupportedBlen
 	Graph.Config.Properties = {};
 	const auto Inactive = Graph.Compile();
 	ASSERT_TRUE(Inactive);
-	EXPECT_FALSE(Inactive->FindParameterInput({.Name = "weight"}));
-	EXPECT_FALSE(Inactive->FindParameterInput({.Name = "roughness"}));
+	EXPECT_FALSE(Inactive->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "weight"}));
+	EXPECT_FALSE(Inactive->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "roughness"}));
 }
 
 TEST(FMaterialSingleLayerWaterTests, WaterOutputValidatesInputsAndSelectsWaterPasses)

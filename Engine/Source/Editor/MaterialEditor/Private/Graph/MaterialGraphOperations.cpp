@@ -49,12 +49,35 @@ namespace Durin::MaterialEditor
 
 	namespace GraphEditInternals
 	{
-		auto ResolveParameterExpression(DObject& Owner, std::span<const TObjectPtr<DMaterialExpression>> Expressions,
+		auto UniqueParameterName(DObject& Owner, std::string_view BaseName) -> FName
+		{
+			const auto* Material = Cast<DMaterial>(&Owner);
+			const auto Taken = [&](FName Name) {
+				if (Material) return std::ranges::contains(Material->GetParameterDefinitions(), Name, &FMaterialParameterDefinition::Name);
+				return std::ranges::any_of(FMaterialExpressionEditing::GetExpressions(Owner), [Name](const auto& Node) {
+					const auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Get());
+					return Parameter && Parameter->Metadata.Name == Name;
+				});
+			};
+			FName Name(BaseName);
+			for (uint32 Suffix = 1; Taken(Name); ++Suffix)
+				Name = FName(std::format("{}{}", BaseName, Suffix));
+			return Name;
+		}
+
+		auto InitializeParameter(DMaterialExpressionParameter& Parameter, DObject& Owner, std::string_view BaseName) -> void
+		{
+			auto& Metadata = Parameter.Metadata;
+			Metadata.Id = FGuid::NewGuid();
+			Metadata.Name = UniqueParameterName(Owner, BaseName);
+			Metadata.DisplayName = Metadata.Name.ToString();
+		}
+
+		auto ResolveParameterExpression(std::span<const TObjectPtr<DMaterialExpression>> Expressions,
 			DMaterialExpressionParameter& Parameter, const DMaterialExpressionParameter* Previous,
 			std::vector<DMaterialExpression*>* Peers) -> FMaterialGraphCommandResult
 		{
 			auto Definition = Parameter.GetParameterDefinition();
-			if (Cast<DMaterialFunction>(&Owner)) return RejectCommand("Functions cannot own root parameters.");
 			const auto Validation = ValidateMaterialParameterDefinitions(std::span(&Definition, 1));
 			if (!Validation) return RejectCommand("The parameter definition is invalid. " + std::format("{} [parameter {}]", GetMaterialParameterErrorText(Validation.Error), Validation.ParameterId.ToString()));
 			const bool bEditingShared = Previous && Previous->Metadata.Name == Definition.Name
@@ -77,10 +100,10 @@ namespace Durin::MaterialEditor
 			}
 			for (const auto& Expression : Expressions)
 				if (const auto* Peer = Cast<DMaterialExpressionParameter>(Expression.Get()); Peer && Peer->Id != Parameter.Id
-					&& Peer->Metadata.Name == Definition.Name)
+					&& Peer->Metadata.Name == Definition.Name && Peer->GetParameterDefinition().Type == Definition.Type)
 				{
 					if (const auto Applied = Parameter.SetParameterDefinition(Peer->GetParameterDefinition()); !Applied)
-						return RejectCommand("A parameter with this name already exists with a different type. " + Applied.error());
+						return RejectCommand("Incompatible shared parameter. " + Applied.error());
 					return {};
 				}
 			if (Previous && Previous->Metadata.Name != Definition.Name)
@@ -95,8 +118,8 @@ namespace Durin::MaterialEditor
 		auto MakeParameterExpression(const FMaterialParameterDefinition& InputDefinition) -> FParameterExpressionResult
 		{
 			auto Definition = InputDefinition;
-			if (const auto Validation = ValidateMaterialParameterDefinitions(std::span(&Definition, 1)); !Validation)
-				return {.Message = "The parameter definition is invalid. " + std::format("{} [parameter {}]", GetMaterialParameterErrorText(Validation.Error), Validation.ParameterId.ToString())};
+			if (Definition.Type != Definition.Value.GetType())
+				return {.Message = "The parameter type and default value disagree."};
 			if (Definition.Type == EMaterialParameterType::Vector2 || Definition.Type == EMaterialParameterType::Vector)
 			{
 				Definition.Value = MakeParameterValue(EMaterialProgramValueType::Float4, ReadParameterLiteral(Definition.Value));
@@ -144,7 +167,7 @@ namespace Durin::MaterialEditor
 		auto Created = MakeParameterExpression(Definition);
 		if (!Created) return nullptr;
 		auto Parameter = std::move(Created.Expression);
-		if (!ResolveParameterExpression(Material, Candidate.Expressions, *Parameter)) return nullptr;
+		if (!ResolveParameterExpression(Candidate.Expressions, *Parameter)) return nullptr;
 		SetNodeLayout(*Parameter, 0, 0);
 		Candidate.Expressions.emplace_back(Parameter.Get());
 		auto Result = CommitGraphEdit(Material, bShouldTransact, "Create Parameter", Candidate);
@@ -168,11 +191,11 @@ namespace Durin::MaterialEditor
 		});
 	}
 
-	auto MaterialEditing::RenameParameter(DMaterial& Material, const FGuid& ParameterId, FName Name, bool bShouldTransact)
+	auto MaterialEditing::RenameParameter(DObject& Owner, const FGuid& ParameterId, FName Name, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-		auto Candidate = Material.GetExpressionCollection();
+		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(Owner)};
 		DMaterialExpressionParameter* Parameter = nullptr;
 		for (const auto& Expression : Candidate.Expressions)
 			if (auto* E = Cast<DMaterialExpressionParameter>(Expression.Get()); E && E->Metadata.Id == ParameterId) { Parameter = E; break; }
@@ -182,12 +205,12 @@ namespace Durin::MaterialEditor
 		auto Definition = Parameter->GetParameterDefinition();
 		Definition.Name = Name;
 		Definition.DisplayName = Name.ToString();
-		if (auto Valid = ValidateProposedGraph(Material, Candidate, {}, nullptr, &Definition); !Valid) return Valid;
+		if (auto Valid = ValidateProposedGraph(Owner, Candidate, {}, nullptr, &Definition); !Valid) return Valid;
 		std::vector<DMaterialExpression*> Peers;
 		for (const auto& Expression : Candidate.Expressions)
 			if (auto* Peer = Cast<DMaterialExpressionParameter>(Expression.Get()); Peer && Peer->Metadata.Id == ParameterId)
 				Peers.push_back(Peer);
-		return EditExpressions(Material, bShouldTransact, "Rename Parameter", Peers, [&] {
+		return EditExpressions(Owner, bShouldTransact, "Rename Parameter", Peers, [&] {
 			for (auto* Peer : Peers)
 			{
 				auto& Metadata = Cast<DMaterialExpressionParameter>(Peer)->Metadata;
@@ -209,11 +232,11 @@ namespace Durin::MaterialEditor
 		return GraphEditInternals::RemoveGraphNodes(&Material, Nodes, bShouldTransact);
 	}
 
-	auto MaterialEditing::ConvertConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name, bool bShouldTransact)
+	auto MaterialEditing::ConvertConstantToParameter(DObject& Owner, const FGuid& NodeId, FName Name, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-		auto Candidate = Material.GetExpressionCollection();
+		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(Owner)};
 		const auto It = std::ranges::find(Candidate.Expressions, NodeId, [](const auto& E) { return E->Id; });
 		if (It == Candidate.Expressions.end()) return RejectCommand("Only a numeric constant can be promoted to a parameter.");
 		FMaterialParameterDefinition Definition;
@@ -230,9 +253,10 @@ namespace Durin::MaterialEditor
 		const auto Width = GetProgramType(Definition.Type);
 		const bool bMask = Width == EMaterialProgramValueType::Float2;
 		if (!bMask) Parameter->Id = NodeId;
-		if (const auto Error = ResolveParameterExpression(Material, Candidate.Expressions, *Parameter); !Error) return Error;
+		if (const auto Error = ResolveParameterExpression(Candidate.Expressions, *Parameter); !Error) return Error;
 		Definition = Parameter->GetParameterDefinition();
-		auto Root = Material.CaptureRootInputs();
+		std::optional<FMaterialRootInputs> Root;
+		if (const auto* Material = Cast<DMaterial>(&Owner)) Root = Material->CaptureRootInputs();
 		FProposedLinks Links;
 		TStrongObjectPtr<DMaterialExpression> Mask;
 		auto* Previous = It->Get();
@@ -242,7 +266,7 @@ namespace Durin::MaterialEditor
 			Mask = MakeParameterRGMask(*Parameter.Get(), NodeId);
 			Replacement = Mask.Get();
 		}
-		PrepareExpressionReplacement(Candidate, &Root, Links, *Previous, *Replacement,
+		PrepareExpressionReplacement(Candidate, Root ? &*Root : nullptr, Links, *Previous, *Replacement,
 			bMask ? 0 : GetPromotedParameterOutput(Width));
 		const auto Layout = Replacement->EditorLayout;
 		SetNodeLayout(*Replacement, Layout.X, Layout.Y, Definition.DisplayName);
@@ -251,7 +275,7 @@ namespace Durin::MaterialEditor
 			SetNodeLayout(*Parameter, Layout.X - 260, Layout.Y);
 			Candidate.Expressions.emplace_back(Parameter.Get());
 		}
-		return CommitGraphEdit(Material, bShouldTransact, "Convert Constant to Parameter", Candidate, &Root, std::move(Links));
+		return CommitGraphEdit(Owner, bShouldTransact, "Convert Constant to Parameter", Candidate, Root ? &*Root : nullptr, std::move(Links));
 	}
 
 	auto MaterialEditing::AddTextureToSurfaceOutput(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request, bool bShouldTransact)

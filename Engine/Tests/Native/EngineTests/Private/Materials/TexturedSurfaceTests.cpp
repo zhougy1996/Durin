@@ -146,10 +146,10 @@ TEST_F(FTexturedSurfaceTests, DuplicateInheritsTextureAfterClearingExplicitNullA
 	ASSERT_TRUE(Child->SetTextureParameterValue(Name, nullptr));
 	ASSERT_TRUE(Child->GetTextureParameterValue(Name, Texture));
 	EXPECT_EQ(Texture, nullptr);
-	ASSERT_TRUE(Child->ClearParameterValueByInfo({.Name = Name}));
+	ASSERT_TRUE(Child->ClearParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Name}));
 	ASSERT_TRUE(Child->GetTextureParameterValue(Name, Texture));
 	EXPECT_EQ(Texture, Checker);
-	ASSERT_TRUE(Duplicate->ClearParameterValueByInfo({.Name = Name}));
+	ASSERT_TRUE(Duplicate->ClearParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Name}));
 	ASSERT_TRUE(Child->GetTextureParameterValue(Name, Texture));
 	EXPECT_EQ(Texture, nullptr);
 	auto* Base = Cast<DMaterial>(Source->GetParent());

@@ -423,9 +423,9 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			if (HasNumericInputs)
 			{
 				FMaterialUniformInputs Values(Program.GetUniformProgram());
-				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput({.Name = "Tint"}).value(), Clear ? .25f : .5f));
-				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput({.Name = "Gain"}).value(), 1.5f));
-				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput({.Name = "Bias"}).value(), .125f));
+				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Tint"}).value(), Clear ? .25f : .5f));
+				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Gain"}).value(), 1.5f));
+				ASSERT_TRUE(Values.SetParameter(Program.FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Bias"}).value(), .125f));
 				const bool Valid = FUniformExpressionSet::Evaluate(
 					Program.GetUniformProgram(), Values, Representation);
 				ASSERT_TRUE(Valid);

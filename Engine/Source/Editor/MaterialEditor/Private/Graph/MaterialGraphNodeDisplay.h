@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/Class.h"
+#include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionVector.h"
@@ -161,12 +162,12 @@ namespace Durin::MaterialEditor
 		}
 		else if (Node.Node.IsNumericParameter())
 		{
-			const auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
-			if (!Material) return Display;
-			FResolvedMaterialParameter Resolved;
-			if (const auto* Definition = Material->FindParameterDefinition(Node.Node.GetParameterId());
-				Definition && Material->ResolveParameterValueByInfo(Definition->GetParameterInfo(), Resolved))
-				Display.Subtitle = FormatValue(GetProgramType(Resolved.Value.GetType()), ReadParameterLiteral(Resolved.Value));
+			const auto* Live = Graph.FindNode(Node.Node.Id);
+			if (const auto* Parameter = Live ? Cast<DMaterialExpressionParameter>(Live->GetMaterialExpression()) : nullptr)
+			{
+				const auto Definition = Parameter->GetParameterDefinition();
+				Display.Subtitle = FormatValue(GetProgramType(Definition.Type), ReadParameterLiteral(Definition.Value));
+			}
 		}
 		return Display;
 	}

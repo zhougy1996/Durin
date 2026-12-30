@@ -121,7 +121,7 @@ namespace Durin
 			for (uint32 I = 0; I < TextureParameters.size(); ++I)
 				Visit(FMaterialInputIndex{I, EMaterialParameterType::Texture, TextureParameters[I].Id});
 		}
-		ENGINE_API auto FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>;
+		ENGINE_API auto FindInput(EMaterialParameterType Type, const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>;
 		ENGINE_API auto Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool;
 		FMaterialRenderLayout Layout;
 	private:
@@ -218,7 +218,7 @@ namespace Durin
 		ENGINE_API auto IsCompleteDefaultSurface() const -> bool;
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
 		ENGINE_API auto CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params) const -> std::vector<FPSOPrecacheData>;
-		ENGINE_API auto FindParameterInput(const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>;
+		ENGINE_API auto FindParameterInput(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>;
 		ENGINE_API static auto CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Looks up a resident map. An invalid or evicted ID returns null.

@@ -190,13 +190,13 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 			<< FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(Level));
 		const auto Program = Material->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Program);
-		EXPECT_TRUE(Program->FindParameterInput({.Name = "HalfRoughness"}));
+		EXPECT_TRUE(Program->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "HalfRoughness"}));
 		EXPECT_FALSE(Testing::SelectDrawShader(*Program, {"FHitProxyFragmentShader", 0, "LocalVertexFactory"}));
 		const auto& Properties = Material->GetStaticProperties();
 		if (Index != Parent)
 		{
 			DTexture* Texture{};
-			ASSERT_TRUE(Material->GetTextureParameterValue("TintTexture", Texture));
+			ASSERT_TRUE(Material->GetTextureParameterValue("HalfRoughness", Texture));
 			ASSERT_TRUE(Texture);
 			const auto* VariantTexture = Cast<DTexture2D>(Texture);
 			ASSERT_TRUE(VariantTexture);
@@ -246,22 +246,51 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 	{
 		TStrongObjectPtr<DMaterialInstanceDynamic> Dynamic(DMaterialInstanceDynamic::Create(Leaf));
 		ASSERT_TRUE(Dynamic);
+		const FMaterialParameterInfo Half{.Name = "HalfRoughness"};
+		const FMaterialParameterInfo Tint{.Name = "HalfRoughness"};
+		DTexture* BaseTexture{};
+		DTexture* LeafTexture{};
+		ASSERT_TRUE(Base->GetTextureParameterValue(Tint.Name, BaseTexture));
+		ASSERT_TRUE(Leaf->GetTextureParameterValue(Tint.Name, LeafTexture));
+		ASSERT_TRUE(BaseTexture && LeafTexture && BaseTexture != LeafTexture);
+		for (auto Quality : {EMaterialQualityLevel::Low, EMaterialQualityLevel::High})
+		{
+			const auto Program = Leaf->GetGameThreadShaderMap(Level, Quality);
+			ASSERT_TRUE(Program);
+			ASSERT_TRUE(Program->FindParameterInput(EMaterialParameterType::Scalar, Half));
+			ASSERT_TRUE(Program->FindParameterInput(EMaterialParameterType::Texture, Tint));
+			float Value{};
+			DTexture* Texture{};
+			ASSERT_TRUE(Dynamic->SetScalarParameterValue(Half.Name, .375f));
+			ASSERT_TRUE(Dynamic->SetTextureParameterValue(Tint.Name, BaseTexture));
+			ASSERT_TRUE(Dynamic->GetScalarParameterValue(Half.Name, Value));
+			EXPECT_FLOAT_EQ(Value, .375f);
+			ASSERT_TRUE(Dynamic->GetTextureParameterValue(Tint.Name, Texture));
+			EXPECT_EQ(Texture, BaseTexture);
+			ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Half));
+			EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Texture, Tint));
+			ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Texture, Tint));
+			ASSERT_TRUE(Dynamic->GetScalarParameterValue(Half.Name, Value));
+			EXPECT_FLOAT_EQ(Value, .25f);
+			ASSERT_TRUE(Dynamic->GetTextureParameterValue(Tint.Name, Texture));
+			EXPECT_EQ(Texture, LeafTexture);
+		}
 		const FMaterialParameterInfo Gain{.Name = "LowGain"};
 		ASSERT_TRUE(Leaf->SetScalarParameterValue(Gain.Name, .5f));
-		EXPECT_FALSE(Leaf->IsParameterValueOrphanByInfo(Gain));
+		EXPECT_FALSE(Leaf->IsParameterValueOrphanByInfo(EMaterialParameterType::Scalar, Gain));
 		EXPECT_FALSE(Leaf->SetParameterValueByInfo(Gain, FMaterialParameterValue::MakeVector4({1, 1, 1, 1})));
 		auto Indexed = Gain;
 		Indexed.Index = 0;
 		EXPECT_FALSE(Leaf->SetParameterValueByInfo(Indexed, FMaterialParameterValue::MakeScalar(1.f)));
 		FMaterialParameterValue Local;
-		ASSERT_TRUE(Leaf->GetLocalParameterValueByInfo(Gain, Local));
+		ASSERT_TRUE(Leaf->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, Gain, Local));
 		EXPECT_EQ(Local.GetScalar(), .5f);
 		ASSERT_TRUE(Dynamic->CopyInterpParameters(*Leaf));
-		ASSERT_TRUE(Leaf->ClearParameterValueByInfo(Gain));
-		ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(Gain, Local));
+		ASSERT_TRUE(Leaf->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Gain));
+		ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, Gain, Local));
 		EXPECT_EQ(Local.GetScalar(), .5f);
 		ASSERT_TRUE(Dynamic->SetScalarParameterValue(Gain.Name, 0.f));
-		EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(Gain));
+		EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(EMaterialParameterType::Scalar, Gain));
 		const auto* Proxy = Dynamic->GetRenderBinding(Level, EMaterialQualityLevel::High);
 		ASSERT_TRUE(Proxy);
 		const auto CheckRoughness = [&](float Value, bool Expected) {
@@ -275,7 +304,7 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 		CheckRoughness(0.f, true);
 		CheckRoughness(std::numeric_limits<float>::max(), false);
 		CheckRoughness(.25f, true);
-		ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(Gain));
+		ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Gain));
 	}
 }
 

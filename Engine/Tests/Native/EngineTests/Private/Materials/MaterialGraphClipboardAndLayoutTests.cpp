@@ -161,7 +161,18 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 	}
 	auto* Function = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> FunctionEditorGraph(DMaterialGraph::Create(*Function));
-	EXPECT_TRUE(FunctionEditorGraph->Paste(*Payload, 0, 0, false).empty());
+	const auto FunctionPaste = FunctionEditorGraph->Paste(*Payload, 0, 0, false);
+	ASSERT_EQ(FunctionPaste.size(), 2u);
+	const DMaterialExpressionTextureSampleParameter2D* Sample = nullptr;
+	for (const auto& NodeId : FunctionPaste)
+	{
+		auto* Node = FunctionEditorGraph->FindNode(NodeId);
+		ASSERT_TRUE(Node);
+		if ((Sample = Cast<DMaterialExpressionTextureSampleParameter2D>(Node->GetMaterialExpression()))) break;
+	}
+	ASSERT_TRUE(Sample);
+	EXPECT_NE(Sample->Metadata.Id, Material->GetParameterDefinitions().front().Id);
+	EXPECT_TRUE(Sample->UV.Connection.IsConnected());
 	MarkAsGarbage(Function);
 	MarkAsGarbage(Target);
 	MarkAsGarbage(Material);

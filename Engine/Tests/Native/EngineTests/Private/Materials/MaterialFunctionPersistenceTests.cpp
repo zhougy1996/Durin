@@ -17,6 +17,9 @@
 #include "Misc/FileHelper.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "MaterialGraph.h"
+#include "MaterialExpressionTestFactory.h"
+#include "Materials/Material.h"
+#include "Graph/MaterialEditingOperations.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "MaterialFunctionPreview.h"
 #include "MaterialFunctionTestSupport.h"
@@ -219,6 +222,56 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyAllowsAnUnboundInputOnADisconnectedC
 	ASSERT_TRUE(Session.Publish(Error)) << Error;
 	EXPECT_NE(Source->GetFunctionSignature().Outputs.front().Name, InitialName);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
+}
+
+TEST_F(FMaterialFunctionDocumentTests, ParameterRenameStaysLocalUntilApplyAndPreservesCallBindings)
+{
+	const auto Id = FGuid::NewGuid();
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Source, Id, .25f));
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	TStrongObjectPtr<DMaterial> Caller(NewObject<DMaterial>());
+	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Source.Get()));
+	const auto Port = Source->GetFunctionSignature().Outputs.front().Id;
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get(), 0, Port};
+	ASSERT_TRUE(Caller->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
+	FMaterialFunctionEditingSession Session;
+	std::string Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
+	Tests::FTestEditorTransactorOwner Transactions;
+	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Session.Function()->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Weight);
+	auto Draft = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
+	Draft->Id = Weight->Id;
+	Draft->Metadata = Weight->Metadata;
+	Draft->DefaultValue = .875f;
+	ASSERT_TRUE(Session.Graph->ReplaceExpression(*Draft));
+	EXPECT_FLOAT_EQ(Caller->FindParameterDefinition(EMaterialParameterType::Scalar, "Weight")->Value.GetScalar(), .25f);
+	EXPECT_FALSE(Source->GetPackage()->IsDirty());
+	ASSERT_TRUE(Session.Publish(Error)) << Error;
+	ASSERT_TRUE(Caller->FindParameterDefinition(EMaterialParameterType::Scalar, "Weight"));
+	EXPECT_FLOAT_EQ(Caller->FindParameterDefinition(EMaterialParameterType::Scalar, "Weight")->Value.GetScalar(), .875f);
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	ASSERT_TRUE(MaterialEditing::RenameParameter(*Session.Function(), Id, "BlendWeight"));
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_FALSE(Session.HasUnappliedChanges());
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_TRUE(Session.HasUnappliedChanges());
+	EXPECT_FALSE(Source->GetPackage()->IsDirty());
+	ASSERT_TRUE(Caller->FindParameterDefinition(EMaterialParameterType::Scalar, "Weight"));
+	ASSERT_TRUE(Session.Publish(Error)) << Error;
+	ASSERT_TRUE(Caller->FindParameterDefinition(EMaterialParameterType::Scalar, "BlendWeight"));
+	EXPECT_EQ(Caller->FindParameterDefinition(EMaterialParameterType::Scalar, "BlendWeight")->Id, Id);
+	EXPECT_TRUE(Source->GetFunctionSignature().Inputs.empty());
+	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Id, Port);
+	EXPECT_TRUE(Caller->CaptureRootInputs().Get(EMaterialProperty::MP_Roughness).Connection.IsConnected());
+	FMaterialFunctionEditingSession Reopened;
+	ASSERT_TRUE(Reopened.Initialize(*Source, Error)) << Error;
+	const auto* Restored = Cast<DMaterialExpressionScalarParameter>(Reopened.Function()->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Restored);
+	EXPECT_EQ(Restored->Metadata.Name, FName("BlendWeight"));
+	EXPECT_FLOAT_EQ(Restored->DefaultValue, .875f);
 }
 
 TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilApply)

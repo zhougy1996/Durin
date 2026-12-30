@@ -181,7 +181,7 @@ namespace Durin
 			return {.Error = EMaterialParameterError::TooManyDefinitions};
 		}
 		std::unordered_set<FGuid> Ids;
-		std::unordered_set<FName> Names;
+		std::unordered_set<FMaterialParameterKey, FMaterialParameterKey::FHash> Keys;
 		for (const auto& Definition : Definitions)
 		{
 			if (bRequireExpressionIds && !Definition.Id.IsValid())
@@ -190,7 +190,7 @@ namespace Durin
 				return {EMaterialParameterError::DuplicateId, Definition.Id};
 			if (Definition.Name.IsNone())
 				return {EMaterialParameterError::InvalidName, Definition.Id};
-			if (!Names.insert(Definition.Name).second)
+			if (!Keys.insert(Definition.GetKey()).second)
 				return {EMaterialParameterError::DuplicateName, Definition.Id};
 			if (Definition.Name.ToString().size() > MaterialMaxParameterTextBytes
 				|| Definition.DisplayName.size() > MaterialMaxParameterTextBytes
@@ -201,7 +201,7 @@ namespace Durin
 			}
 			if (!Private::IsAuthoringMaterialParameterValue(Definition.Value))
 				return {EMaterialParameterError::InvalidDefault, Definition.Id};
-			if (Definition.Type != Definition.Value.GetType())
+			if (!IsMaterialParameterType(Definition.Type) || Definition.Type != Definition.Value.GetType())
 				return {EMaterialParameterError::InvalidType, Definition.Id};
 			if (Definition.Type == EMaterialParameterType::Texture
 				&& (!Definition.Value.GetTexture().IsValid()

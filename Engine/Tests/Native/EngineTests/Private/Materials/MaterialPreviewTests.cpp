@@ -264,7 +264,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 	{
 		for (FName Name : {FName("Amount"), FName("Tint")})
 		{
-			const auto* Definition = Parent->FindParameterDefinition(Name);
+			const auto* Definition = Parent->FindParameterDefinition(Name == FName("Tint") ? EMaterialParameterType::Vector4 : EMaterialParameterType::Scalar, Name);
 			ASSERT_TRUE(Definition);
 			const auto Info = Definition->GetParameterInfo();
 			const auto Original = Definition->Value;
@@ -292,12 +292,12 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 			DMaterialInterface* Other = Parent == Base.Get() ? static_cast<DMaterialInterface*>(Asset.Get()) : Base.Get();
 			EXPECT_EQ(Preview->Resolve(Other), Other);
 			FResolvedMaterialParameter Result;
-			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Info, Result));
+			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Definition->Type, Info, Result));
 			EXPECT_NE(Result.Value, Original);
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {120, 12}}));
 			EXPECT_EQ(Preview->Resolve(Parent), Dynamic);
 			const auto First = Result.Value;
-			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Info, Result));
+			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Definition->Type, Info, Result));
 			EXPECT_NE(Result.Value, First);
 			EXPECT_TRUE(Writes.empty());
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
@@ -319,7 +319,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 			}
 			EXPECT_EQ(Preview->Resolve(Parent), Parent);
 			EXPECT_EQ(Parent->GetMaterialContentRevision(), Revision);
-			ASSERT_TRUE(Parent->ResolveParameterValueByInfo(Info, Result));
+			ASSERT_TRUE(Parent->ResolveParameterValueByInfo(Definition->Type, Info, Result));
 			EXPECT_EQ(Result.Value, Original);
 		}
 	}

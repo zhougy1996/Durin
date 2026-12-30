@@ -8,11 +8,6 @@
 
 namespace Durin::MaterialEditor::GraphEditInternals
 {
-	inline auto CanCreateExpression(const DMaterialExpression& Expression, const DObject* Owner, bool bCanOwnParameters) -> bool
-	{
-		return Expression.IsAllowedIn(Owner) && (bCanOwnParameters || !Cast<DMaterialExpressionParameter>(&Expression));
-	}
-
 	struct FParameterExpressionResult
 	{
 		TStrongObjectPtr<DMaterialExpressionParameter> Expression;
@@ -21,9 +16,10 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	};
 	MATERIALEDITOR_API auto MakeParameterExpression(const FMaterialParameterDefinition& Definition)
 		-> FParameterExpressionResult;
+	auto InitializeParameter(DMaterialExpressionParameter& Parameter, DObject& Owner, std::string_view BaseName) -> void;
 	// Resolves a new/rebound node by name, or synchronizes an existing shared definition.
 	// Live edits register synchronized peers before writing their shared definition.
-	auto ResolveParameterExpression(DObject& Owner, std::span<const TObjectPtr<DMaterialExpression>> Expressions,
+	auto ResolveParameterExpression(std::span<const TObjectPtr<DMaterialExpression>> Expressions,
 		DMaterialExpressionParameter& Parameter,
 		const DMaterialExpressionParameter* Previous = nullptr, std::vector<DMaterialExpression*>* Peers = nullptr) -> FMaterialGraphCommandResult;
 	inline auto GetPromotedParameterOutput(EMaterialProgramValueType Type) -> int32

@@ -915,11 +915,11 @@ TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNull
 	ASSERT_TRUE(IsValid(Replacement));
 	EXPECT_NE(FObjectKey(Replacement), Original);
 	FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Info, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), nullptr);
-	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Info));
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Info, Resolved));
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Texture, Info));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), Replacement);
 }
 

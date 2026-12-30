@@ -72,7 +72,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!Owner.IsValid() || Payload.Nodes.empty()) return false;
 		return std::ranges::all_of(Payload.Nodes, [&](const auto& Node) {
-			return Node.Expression.IsValid() && CanCreateExpression(*Node.Expression, Owner.Get(), GetSchema().CanOwnParameters());
+			return Node.Expression.IsValid() && Node.Expression->IsAllowedIn(Owner.Get());
 		});
 	}
 
@@ -158,7 +158,7 @@ namespace Durin::MaterialEditor
 			if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
 			{
 				Parameter->Metadata.Id = FGuid::NewGuid();
-				if (!ResolveParameterExpression(*Owner.Get(), Candidate.Expressions, *Parameter)) return {};
+				if (!ResolveParameterExpression(Candidate.Expressions, *Parameter)) return {};
 			}
 			Copies.emplace(Entry.Expression.Get(), Expression.Get());
 			const int64 PositionX = static_cast<int64>(X) + Entry.RelativeX, PositionY = static_cast<int64>(Y) + Entry.RelativeY;

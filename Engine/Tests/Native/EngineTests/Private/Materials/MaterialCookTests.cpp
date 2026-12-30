@@ -20,6 +20,9 @@
 #include "SceneImportTaskTestSupport.h"
 #include "Texture/Texture2D.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialFunction.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstance.h"
@@ -123,21 +126,55 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Selector->Name = "SampleTint";
 	auto* Switch = Graph.Add<DMaterialExpressionStaticSwitch>();
 	Switch->Condition = {Selector};
-	const FMaterialParameterInfo Tint{.Name = "TintTexture"};
-	auto* Sample = Graph.Parameter<DMaterialExpressionTextureSampleParameter2D>(Tint.Name);
+	const FMaterialParameterInfo Tint{.Name = "HalfRoughness"};
+	// Only the nested function owns the sampled texture and the shared numeric default.
+	FPackagePath DetailPath, WrapperPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Detail", DetailPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Wrapper", WrapperPath));
+	DMaterialFunction* Detail{};
+	DMaterialFunction* Wrapper{};
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DetailPath, Detail));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WrapperPath, Wrapper));
+	Testing::FMaterialTestGraph Body;
+	auto* Sample = Body.Parameter<DMaterialExpressionTextureSampleParameter2D>(Tint.Name);
 	Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Red).GetTexture();
 	Sample->UV.SetConstant({1.255f, 0.5f});
+	auto* Half = Body.Parameter("HalfRoughness");
+	Half->DefaultValue = .125f;
+	auto* RGB = Body.Add<DMaterialExpressionFunctionOutput>();
+	RGB->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = "RGB"};
+	RGB->Source = {Sample, 1};
+	auto* Scalar = Body.Add<DMaterialExpressionFunctionOutput>();
+	Scalar->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Half", .DisplayOrder = 1};
+	Scalar->Source = {Half};
+	ASSERT_TRUE(Detail->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{Sample, Half, RGB, Scalar}));
+	ASSERT_TRUE(SavePackage(Detail->GetPackage()));
+	auto* Nested = Body.Add<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Nested->SetMaterialFunction(Detail));
+	auto* ColorOutput = Body.Add<DMaterialExpressionFunctionOutput>();
+	ColorOutput->Port = RGB->Port;
+	ColorOutput->Port.Id = FGuid::NewGuid();
+	ColorOutput->Source = {Nested, 0, RGB->Port.Id};
+	auto* HalfOutput = Body.Add<DMaterialExpressionFunctionOutput>();
+	HalfOutput->Port = Scalar->Port;
+	HalfOutput->Port.Id = FGuid::NewGuid();
+	HalfOutput->Source = {Nested, 0, Scalar->Port.Id};
+	const auto Wrapped = Wrapper->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{Nested, ColorOutput, HalfOutput});
+	ASSERT_TRUE(Wrapped) << FormatMaterialProgramDiagnostics(Wrapped.Diagnostics);
+	ASSERT_TRUE(SavePackage(Wrapper->GetPackage()));
+	auto* Call = Graph.Add<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Wrapper));
 	Switch->FalseValue.SetConstant({-1, 1, 0});
 	Switch->TrueValue.SetConstant({0, 0, 0});
 	auto* Color = Graph.Add<DMaterialExpressionAdd>();
 	Color->B = {Switch};
-	Color->A = {Sample, 1};
+	Color->A = {Call, 0, ColorOutput->Port.Id};
 	auto* Quality = Graph.Add<DMaterialExpressionQualitySwitch>();
 	auto* LowScale = Graph.Parameter("LowGain");
 	LowScale->DefaultValue = 1.f;
 	auto* LowColor = Graph.Add<DMaterialExpressionMultiply>();
 	LowColor->B = {LowScale};
-	LowColor->A = {Sample, 1};
+	LowColor->A = {Call, 0, ColorOutput->Port.Id};
 	Quality->Low = {LowColor};
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Quality};
 	FPackagePath CollectionPath;
@@ -152,16 +189,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Read->Collection = Defaults;
 	Read->ParameterId = Normal.Id;
 	Graph.Outputs.Get(EMaterialProperty::MP_Normal).Connection.Connect(0, Read);
-	auto* Half = Graph.Parameter("HalfRoughness");
-	Half->DefaultValue = .25f;
-	auto* Roughness = Graph.Binary<DMaterialExpressionAdd>(Half, Half);
+	auto* Roughness = Graph.Add<DMaterialExpressionAdd>();
+	Roughness->A = {Call, 0, HalfOutput->Port.Id};
+	Roughness->B = {Call, 0, HalfOutput->Port.Id};
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Roughness};
 	// Only High consumes the computed gain.
 	auto* Gain = Graph.Binary<DMaterialExpressionAdd>(Roughness, Roughness);
 	auto* Scaled = Graph.Binary<DMaterialExpressionMultiply>(Color, Gain);
 	Quality->High = {Scaled};
 	Quality->DefaultValue.Connection = {Scaled};
-	ASSERT_TRUE(Graph.ApplyTo(*Base));
+	const auto Applied = Graph.ApplyTo(*Base);
+	ASSERT_TRUE(Applied) << FormatMaterialProgramDiagnostics(Applied.Diagnostics);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(TextureInstance->SetParentEditorOnly(Instance));
 	const auto Override = TextureInstance->SetTextureParameterValue(Tint.Name, Blue);
@@ -179,6 +217,18 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 6u);
+
+	// Changing just a nested default leaves shader identity stable but changes the cooked base.
+	auto* Stored = Cast<DMaterialExpressionScalarParameter>(FindMaterialExpression(Detail->GetExpressionCollection().Expressions, Half->Id));
+	ASSERT_TRUE(Stored);
+	ASSERT_TRUE(Stored->SetParameterValue("HalfRoughness", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.25f)),
+		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+	ASSERT_TRUE(SavePackage(Detail->GetPackage()));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	const auto Recooked = std::ranges::find_if(Result.Packages, [&](const auto& Package) { return Package.PackagePath == BasePath; });
+	ASSERT_NE(Recooked, Result.Packages.end());
+	EXPECT_EQ(Recooked->Status, ECookPackageStatus::Captured);
 
 	std::vector<uint64> StoredSizes;
 	const auto CheckStoredProgram = [&](const FPackagePath& Path, bool Expected) {
@@ -385,7 +435,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("Shared"));
-	ASSERT_TRUE(Instance->ClearParameterValueByInfo(Tint));
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Texture, Tint));
 	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint, FMaterialParameterValue::MakeTexture(Blue)));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 
@@ -498,7 +548,10 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 
 	KeepLeaf.Reset();
 	Graph.Nodes.clear();
+	Body.Nodes.clear();
 	std::vector<TWeakObjectPtr<DPackage>> Packages;
+	for (const auto& Path : {WrapperPath, DetailPath})
+		if (auto* Package = FindResidentPackage(Path)) Packages.emplace_back(Package);
 	for (const auto& Entry : Result.Packages)
 		if (auto* Package = FindResidentPackage(Entry.PackagePath)) Packages.emplace_back(Package);
 	const auto Cleanup = CollectPackageExports(Packages);

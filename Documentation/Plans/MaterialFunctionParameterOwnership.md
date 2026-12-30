@@ -4,19 +4,114 @@ Summary: Let functions own their editable parameters, collect them into the call
 
 Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-30
 
 ## Current Status
 
-Stage 3 passed on Win64. Stage 4 is next. Function defaults propagate
-through the [effective schema](../Runtime/Rendering/Materials/MaterialSystem.md#reusable-functions).
-Function parameter creation in MaterialEditor and shipped Water assets
-remain unchanged. Stage 0 reviewed local UE 5.8.2 CL
-56702186 against Durin `6736e4b9e`.
+Completed on Win64. Functions own the 22 defaults and expose only the
+two normal inputs across both calls. The [runtime contract](../Runtime/Rendering/Materials/MaterialSystem.md#reusable-functions)
+and [Water authoring guide](../Runtime/World/WaterSurfaces.md#surface-detail)
+describe the shipped behavior. Stage 3.5 supersedes the earlier duplicate
+and caller validation rules. Stage 0 reviewed UE 5.8.2 CL 56702186 against
+Durin `6736e4b9e`. Stage 3.5 rechecked local UE 5.8.0 CL 53629095 at `e83e76070d`.
 
 The [resource and proxy plan](MaterialResourceAndProxyOwnership.md) supplies
 the runtime ownership model. Its native Metal qualification remains separate.
+
+### Stage 6 evidence
+
+Tested with MSVC x64 and Vulkan on Win64 Debug. The original Stage 1
+revision and local artifacts were unavailable in this checkout. Recreated
+the pre-migration controls at `04b4020c9` with the unchanged shipped assets.
+This isolates the asset migration. It does not compare the Stage 1 and
+Stage 6 engine binaries. Local evidence is under `Build/MFPOStage6/`.
+
+- Saved a pre-migration `/Game/WaterBefore.WaterBefore` instance and recorded
+  the two surviving call edges, 22 definitions and four CPU queries.
+  Two independent processes and a default instance produced identical
+  near and far images. Used the Stage 1 Sandbox coordinates, time 0.75 s,
+  257 by 257 SRGBA8, StudioSky ready and view heights 5 and 75.
+- On a copy of the plugin content, matched each input by port GUID,
+  replaced eleven terminals per function with the original declarations,
+  refreshed call bindings and removed the forwarding nodes. Used
+  `SetFunctionExpressions`, `SetMaterialExpressions` and `SavePackage`.
+  Reloaded the candidate in a clean process before installing all three
+  packages. Both original normal port GUIDs and their links survived.
+  Low and High programs used all 22 names. The old instance retained both
+  numeric overrides, explicit null and SharedClamp. Clear restored defaults.
+- Compared `variants` and `verified` in separate processes. The declaration
+  manifest, normal links, ocean, lake, river and mouth queries matched.
+  All eight images matched byte for byte across the two heights with
+  defaults, numeric overrides plus either null texture, and restored values.
+  Each override variant changed pixels. Clear restored the default images.
+- Final SHA-256 under `/Plugins/Water/Materials`:
+  `WaterZoneSurface` `e4279ca1de2841e555960b8f813932b392a84c93eb0b443a1a0d63a183afe889`,
+  `WaterTextureSurface` `7a13926baec01a80704ee4bc5bee9fa3e3a1300a788d92900e00aea08b81fb92`,
+  `WaterRiverFlowmaps` `f71cfa63c53ae328cf4684982afed279d4e8e6158d94270a4e464e851a7f1be2`.
+- Cooked `/Game/Levels/WaterBodiesDemo` with the Sandbox project and
+  Win64 Debug Game receipt into `Build/MFPOStage6/Cooked`. All 16 packages
+  published with zero hits and zero omissions. The material and its normal
+  texture were present without authored function packages. With
+  `DURIN_WATER_DEMO_COOK_DIR` pointing there, Game passed
+  CookedWaterBodiesDemoTests. Editor passed the same cooked scene checks
+  using a temporary fixture with the Editor Water subsystem registration.
+- Removed probes before the final Editor run. `final.xml` records 13
+  targets passed, zero failed or skipped, including WaterZoneTests,
+  WaterBodiesDemoSceneTests, the Stage 4 suites, persistence, runtime,
+  function, compiler, expression, scene and Cook tests. Only assets,
+  WaterZoneTests and documentation changed since the Stage 5 runtime
+  qualification. The generic replay inputs are unchanged. No additional
+  platform is claimed.
+
+### Stage 5 evidence
+
+Based on `40a238a59` with the implementation in this commit. Moving the only
+reference to a default texture into a nested function initially produced five
+runtime packages instead of six. Cook retained the function as a build input
+but missed its texture. Object hooks now report additional hard references
+from cooked serialization. The material reports effective texture defaults.
+No shader or package format change was needed.
+
+MSVC x64 Win64-Debug-DurinEditor passed AssetCookTests, CookFunctionalTests,
+PackagePersistenceTests and MaterialCookTests. The final fixture releases its
+two authored function packages during cleanup. `Build/MFPOStage5/Cook5` contains
+the exported corpus. The texture variant contains both textures, three material
+assets and a collection. Neither authored function package is required.
+A nested scalar edit recaptured the base, subsequent unchanged inputs hit,
+and the shared shader library remained byte-identical across hits.
+Separate Editor and Win64-Debug-DurinGame processes passed MaterialCookGameDrawTests
+with that corpus, including Low and High bindings, overrides and clear, missing
+and damaged stage data, recovery and the ShaderBuild exclusion check.
+Game also passed MaterialGamePreparationTests. Both presets built `all`
+after the shared Cook context change. See `Build/mfpo5-4.log` for the
+three unaffected suites, `Build/mfpo5-5.log`, `Build/mfpo5replay.log` and
+`Build/mfpo5game.log` for final material coverage.
+
+### Stage 4 evidence
+
+Based on `f68da76b5` with the implementation in this commit. MSVC x64,
+Win64-Debug-DurinEditor passed all four Stage 4 exit targets plus
+MaterialFunctionTests, MaterialCompilerTests, MaterialRuntimeTests,
+MaterialExpressionTests and MaterialCookTests (9/9, `Build/mfpo4d.log`).
+Function and material menus now use expression eligibility directly.
+Tests covered cross-asset paste with UV links, sample conversion and undo,
+isolated default edits, Apply, rename, history and reopening a fresh draft.
+Nested mixed input/parameter graphs exposed declaration paths separately
+from inherited values. Existing preview, orphan and dependency tests passed.
+A connected texture resource must be disconnected explicitly before converting
+its sample. No Water packages changed.
+
+### Stage 3.5 evidence
+
+Based on `9910dc792` with the implementation in this commit. MSVC x64,
+Win64-Debug-DurinEditor passed MaterialFunctionTests, MaterialExpressionTests,
+MaterialCompilerTests, MaterialRuntimeTests, MaterialGraphEditingTests,
+MaterialEditingSessionTests and MaterialCookTests (7/7, `Build/mfpo2.log`).
+Tests exercised shared defaults in authored order, instance overrides across
+a source change, GUID rename repair, one invalid caller alongside a compiling
+caller, and recovery. No new runtime provenance or cross-asset transaction.
+The existing Cook suite does not replace Stage 5 replay.
 
 ### Stage 3 evidence
 
@@ -144,7 +239,8 @@ Local UE source is under `Engine/Source/Runtime/Engine/Private/Materials/Materia
 | --- | --- |
 | `FMaterialCachedExpressionData::UpdateForFunction` visits dependencies and records function state. | Collect the transitive authored graph once per distinct function. Reuse existing dependency tracking. Invocation-specific MIR expansion remains separate. |
 | `UpdateForExpressions` visits ordinary calls with `GlobalParameter` and index -1 and collects parameter metadata. | Keep one global namespace per calling material. Repeated calls share an override. Independent values at different call sites still use explicit function inputs. |
-| `AddParameter` and `CheckDuplicateParameterValuesEqual` track duplicates. UE latches the first value and can diagnose disagreement. | Preserve Durin's unique names and explicit shared GUIDs. Reject ambiguous ownership deterministically, even if defaults happen to agree. Never choose a winner by traversal order. |
+| `AddParameter` and `CheckDuplicateParameterValuesEqual` track duplicates. UE latches the first value and can diagnose disagreement. | Share compatible global parameters. Use the first declaration in authored order, root before dependencies. Diagnose differing defaults. |
+| `UpdateOriginalMaterial` publishes before `UpdateMaterialFunctionInternal` refreshes dependents. | Keep publication local. A loaded caller veto would make Apply depend on which assets happen to be open. |
 
 ### Target contract
 
@@ -152,8 +248,8 @@ Local UE source is under `Engine/Source/Runtime/Engine/Private/Materials/Materia
 | --- | --- |
 | Authored owner | A concrete parameter expression belongs to exactly one material or function. Its owner stores its GUID, name, type, default, texture sampling data and presentation. Function ports keep their own GUIDs, types, fallback values and call bindings. A parameter creates no port. |
 | Effective schema | Engine derives `DMaterial::ParameterSchema` from the root and the transitive ordinary function calls, including branches unused by one permutation. Keep `GetParameterDefinitions()` a borrowed, read-only view. Keep editor provenance sufficient to locate the declaring asset and node. No second mutable copy of defaults in the caller. |
-| Identity | Within an owner, multiple nodes may share a declaration GUID only when the full definitions agree. Repeated or diamond calls to that owner contribute it once. Distinct owners cannot claim the same declaration GUID. Different declarations cannot share a case-insensitive name, including across types. Node and port IDs do not stand in for parameter IDs. |
-| Conflict and failure | Validate the complete candidate before replacing a graph. Report both asset paths, node IDs and the conflicting field. Reject cycles, invalid identities, incompatible texture dimensions and aggregate limit violations. A failed edit preserves the last valid state. An unloaded caller discovered later must fail validation or Cook with a diagnostic, never silently bind the wrong default. |
+| Identity | Global parameter info and compatible type identify one override. GUIDs track declarations for editing and rename repair. Equal names across owners may share despite distinct GUIDs or presentation. A GUID must not designate different names. Reject same-name type and texture dimension conflicts because MIR and instance lookup require a unique name. |
+| Conflict and failure | Validate the edited asset before replacement. Never preflight all callers or roll back unrelated assets. Invalidate a failed caller's effective data, report the conflict, reject invalid compilation and Cook, and recover when fixed. Source paths and nodes aid editor diagnostics only. |
 | Reads and writes | Local instance override → nearest parent override → effective base default. A function is never an instance parent. Keep global `FMaterialParameterInfo` and existing typed overrides. A caller cannot edit a function default through a root setter. Direct users to the declaring function or an instance override. Explicit null textures shadow inheritance. Clear restores it. |
 | Reachability | The authored schema, the editor's reachable controls and a selected program's live inputs have different lifetimes. Preserve the existing reachability and orphan rules, GUID rename repair, compatible reparenting and map-specific runtime checks. Unused declarations must not add shader inputs. |
 | Publication | A default change refreshes affected base projections, texture dependencies and proxy-local values. Presentation-only edits refresh editor views. Neither changes shader identity. Name, type, dimension, graph and port changes invalidate affected state as appropriate. Preserve ordered retirement, deferred uniform evaluation and compatible buffers. |
@@ -242,21 +338,35 @@ Depends on Stage 2. Use synthetic graphs before migrating plugin content.
   replacement on structural edits using MaterialCompilerTests, MaterialRuntimeTests,
   MaterialResourceTests and MaterialSceneTests.
 
+### Stage 3.5: Simplify parameter identity and dependency contracts
+
+Depends on Stage 3. Engine owns projection and caller invalidation.
+
+- [x] Audit the 128-entry limit. Retain it for bounded Cook records, compiled
+  layouts and fixed Preshader input storage. Count merged entries.
+- [x] Publish locally. Verify one invalid caller cannot retain stale definitions
+  or prevent another caller updating. Exercise recovery and compilation.
+- [x] Merge compatible declarations across owners. Keep local editing identities,
+  validate every contribution and diagnose default disagreements. Verify a
+  single reachable override, rename repair, metadata and source changes.
+- [x] Review tests and runtime documentation against the new boundaries.
+  Keep provenance editor-only and avoid a second mutable parameter store.
+
 ### Stage 4: Enable authoring and instance editing at the correct owner
 
-Depends on Stage 3. MaterialEditor consumes Engine's schema and provenance.
+Depends on Stage 3.5. MaterialEditor consumes Engine's schema and provenance.
 
-- [ ] Enable parameter creation, promotion, duplication, paste, rename and
+- [x] Enable parameter creation, promotion, duplication, paste, rename and
   texture sample conversion in function graphs. Preserve deliberate sharing
   within an owner and avoid accidental GUID aliases on cross-asset paste.
-- [ ] Show one reachable instance row per declaration with its source,
+- [x] Show one reachable instance row per merged key with its source,
   group and ordering. Keep function defaults editable in the function draft.
-  Validate prospective caller conflicts before Apply. Do not dirty source
+  Report dependent failures on the affected material. Do not dirty source
   assets on preview, cancel or failed Apply.
-- [ ] Exercise functions with only internal parameters and functions mixing
+- [x] Exercise functions with only internal parameters and functions mixing
   parameters with explicit inputs. Check nested previews, Apply, undo/redo,
   reopen, rename repair, orphan removal and dependency refresh.
-- [ ] Exit when editing a function default updates callers without new pins
+- [x] Exit when editing a function default updates callers without new pins
   or broken links. Cover MaterialGraphEditingTests, MaterialEditorInteractionTests,
   MaterialEditingSessionTests and MaterialThumbnailTests.
 
@@ -264,15 +374,15 @@ Depends on Stage 3. MaterialEditor consumes Engine's schema and provenance.
 
 Depends on Stage 4. Prove the generic path before changing shipped assets.
 
-- [ ] Replace the root-only Cook derivation with the effective projection.
+- [x] Verify the effective projection already used by SerializeCooked.
   Verify texture discovery, GC references, dependency stamps, incremental
   recook after default changes and deterministic output. Do not mutate the
   live authored schema during serialization. Reuse the current typed records.
-- [ ] Add a nested function case to MaterialCookTests and MaterialCookGameDrawTests.
+- [x] Add a nested function case to MaterialCookTests and MaterialCookGameDrawTests.
   Export a fresh corpus and replay it in separate Editor and Game processes
   using the same `DURIN_MATERIAL_GAME_CORPUS_DIR`. Exclude authored function
   packages from runtime requirements.
-- [ ] Exit when both qualities resolve numeric and texture defaults and
+- [x] Exit when both qualities resolve numeric and texture defaults and
   instance overrides, including clear. Validate missing or incompatible data,
   fallback and recovery with MaterialGamePreparationTests. Verify the Game
   process uses no ShaderBuild. Record any demonstrated format blocker before
@@ -288,28 +398,28 @@ Depends on Stage 5. This is the first shipped asset migration.
 | `WaterRiverFlowmaps` | Ten River Flow scalars and `RiverFlowNormal` | Incoming surface normal and normal output |
 | `WaterZoneSurface` | Remove the 22 forwarded parameter bindings and redundant root declarations | Gerstner height, normal chain, surface properties and Single Layer Water outputs |
 
-- [ ] Migrate the three packages together through supported graph editing and
-  asset save tooling. Preflight the final graph to avoid temporary duplicate
-  ownership. Update every affected call by port GUID. Preserve all 22 parameter
+- [x] Migrate the three packages together through supported graph editing and
+  asset save tooling. Use migration-specific tooling to preserve GUIDs without a general
+  cross-asset transaction API. Update every affected call by port GUID. Preserve all 22 parameter
   identities and metadata, surviving port GUIDs and independent texture slots
   even though both textures initially reference the same asset. Leave
   `WaterZoneGerstner`, WaterData, mesh channels and CPU queries unchanged.
-- [ ] Reload in a clean process. Compare the Stage 1 manifest and pre-existing
-  instance. Require zero forwarding pins for those 22 controls, one editable
+- [x] Reload in a clean process. Compare the pre-migration manifest and existing
+  instance using the controls documented above. Require zero forwarding pins for those 22 controls, one editable
   entry per name, matching defaults and correct independent override and clear.
   Confirm that the two functions still exchange the expected normals.
-- [ ] Exercise WaterZoneTests and WaterBodiesDemoSceneTests with the Sandbox
+- [x] Exercise WaterZoneTests and WaterBodiesDemoSceneTests with the Sandbox
   water demo at fixed time.
   Compare the baseline captures and water queries. Test default, overridden
   and restored values, both qualities and both texture slots. Re-export and
   replay the migrated water material in Editor and Game with the Water plugin
   available. Editor-only WaterZoneTests cannot establish Game compatibility.
-- [ ] Update [runtime ownership](../Runtime/Rendering/Materials/MaterialSystem.md),
+- [x] Update [runtime ownership](../Runtime/Rendering/Materials/MaterialSystem.md),
   [graph editing](../Editor/Architecture/Materials/MaterialGraphOperations.md),
   [editor lifecycle](../Editor/Architecture/Materials/MaterialEditorLifecycle.md)
   and [water authoring](../Runtime/World/WaterSurfaces.md) as behavior lands.
   Retire obsolete prohibitions and migration-only support.
-- [ ] Close with tested revisions, configurations, asset identities, skipped
+- [x] Close with tested revisions, configurations, asset identities, skipped
   cases and final-input applicability. Follow the [build](../Agents/BuildAndRun.md),
   [test](../Agents/Testing.md) and [documentation](../Agents/Documentation.md)
   workflows. Reuse unchanged evidence. Validate changed docs and all plans

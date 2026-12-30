@@ -3,7 +3,7 @@
 Summary: Define ocean, lake, and river coverage, query the surface in world space, and render the bodies in a shared Water Zone.
 Modules: Water
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-30
 
 ## Authoring
 
@@ -49,7 +49,9 @@ before the final tangent-space normalization.
 ### Surface detail
 
 `WaterZoneSurface` passes the tangent normal from `WaterZoneGerstner` to
-`WaterTextureSurface`. The latter samples `WaterSurfaceDetailNormal` four times
+`WaterTextureSurface` through its only input. Edit the ten Water Detail scalar
+defaults and the separate `WaterSurfaceDetailNormal` texture default in that
+function. It samples `WaterSurfaceDetailNormal` four times
 per layer in world XY. The four diagonals have staggered phases and slightly
 different speeds. The function blends the near and far slopes by camera distance,
 attenuates the far layer at grazing angles, and combines the detail with the
@@ -76,7 +78,11 @@ to inspect the underlying wave normal.
 
 ### River flow
 
-`WaterRiverFlowmaps` receives the surface normal from `WaterTextureSurface`.
+`WaterRiverFlowmaps` receives the surface normal from `WaterTextureSurface`
+through its only input. The function owns the ten River Flow scalar defaults
+and the `RiverFlowNormal` texture default. Both functions expose their
+[parameters](../Rendering/Materials/MaterialSystem.md#reusable-functions) to
+instances of `WaterZoneSurface` without forwarding pins.
 It converts the tangent-space direction in UV3 back to world XY and uses the
 speed in UV2.y to move two scales of normal detail downstream. Each layer
 crossfades two samples half a cycle apart. A sample wraps only at zero weight,

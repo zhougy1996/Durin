@@ -185,7 +185,7 @@ namespace Durin
 		for (const auto& Input : Built.Parameters)
 		{
 			const auto* Name = Input.Id.GetName();
-			const auto* Definition = Name ? Owner.FindParameterDefinition(FName(*Name)) : nullptr;
+			const auto* Definition = Name ? Owner.FindParameterDefinition(Input.Type, FName(*Name)) : nullptr;
 			if (!Definition || !Input.MatchesValue(Definition->Value))
 				return {.Diagnostics = {{.Message = std::format("Emitted parameter '{}' disagrees with the material schema.", Input.Id.ToString())}}};
 		}
@@ -336,6 +336,11 @@ namespace Durin
 			Dependencies.WriteU32(Version);
 			Dependencies.WriteGuid(Layout);
 		}
+		// Failed dependency refreshes clear the projection. Cache the conflict even
+		// when the selected output does not emit any of the affected parameters.
+		if (!Functions.empty() && ParameterSchema.empty() && Data->Error.empty())
+			if (auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection()); !Schema)
+				Data->Error = Schema.error().Message;
 		Data->DependencyHash = FXxHash128::HashBuffer(Dependencies.GetBytes());
 		return CachedExpressionData = std::move(Data);
 	}
@@ -507,9 +512,11 @@ namespace Durin
 			Visited[Index] = true;
 			const auto& Node = Snapshot.IR.GetValues()[Index];
 			if (const auto* Parameter = Node.As<MIR::FParameter>())
-				Result->ParameterNames.emplace(Parameter->GetName());
+				Result->Parameters.insert({Parameter->GetParameterType(), FName(Parameter->GetName())});
 			Pending.insert(Pending.end(), Node.GetUses().begin(), Node.GetUses().end());
 		}
+		if (!Result->Parameters.empty() && !Data->Functions.empty())
+			(void)Private::CollectParameterDefinitions(*Root, Root->GetExpressionCollection(), {.SourcePaths = &Result->DeclarationPaths});
 		Data->Reachability = Result;
 		return Result;
 	}

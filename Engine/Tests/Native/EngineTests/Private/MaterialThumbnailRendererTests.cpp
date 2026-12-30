@@ -204,7 +204,7 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 	const auto ColorName = Durin::AssetForge::Builtins::MaterialParameters::BaseColorName();
 	Durin::FVector3 OverrideColor;
 	ASSERT_TRUE(Fixtures.MaterialInstance->GetVectorParameterValue(ColorName, OverrideColor));
-	ASSERT_TRUE(Fixtures.MaterialInstance->ClearParameterValueByInfo({.Name = ColorName}));
+	ASSERT_TRUE(Fixtures.MaterialInstance->ClearParameterValueByInfo(Durin::EMaterialParameterType::Vector4, {.Name = ColorName}));
 	CheckPreview(InstanceProxy);
 	Durin::FVector3 ParentColor, InstanceColor;
 	ASSERT_TRUE(Fixtures.Material->GetVectorParameterValue(ColorName, ParentColor));

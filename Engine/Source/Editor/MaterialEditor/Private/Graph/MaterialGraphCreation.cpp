@@ -37,14 +37,6 @@ namespace Durin::MaterialEditor
 
 	namespace
 	{
-		auto InitializeParameter(DMaterialExpressionParameter& Parameter, const DMaterial& Material, std::string_view BaseName) -> void
-		{
-			auto& Metadata = Parameter.Metadata;
-			Metadata.Id = FGuid::NewGuid();
-			Metadata.Name = UniqueParameterName(Material, BaseName);
-			Metadata.DisplayName = Metadata.Name.ToString();
-		}
-
 		auto LoadCreationFunction(const std::string& Name) -> DMaterialFunctionInterface*
 		{
 			FTopLevelAssetPath Path;
@@ -112,12 +104,12 @@ namespace Durin::MaterialEditor
 			return Graph.InsertFunctionCall(*Function, X, Y);
 
 		auto* Texture = Cast<DTexture2D>(&Asset);
-		auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
-		if (!Texture || !Material || !CanOwnParameters()) return nullptr;
+		auto* Owner = Graph.GetMaterialOrFunction();
+		if (!Texture || !Owner) return nullptr;
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample(
 			NewRegisteredMaterialExpression<DMaterialExpressionTextureSampleParameter2D>());
 		if (!Sample) return nullptr;
-		InitializeParameter(*Sample, *Material, Texture->GetName());
+		InitializeParameter(*Sample, *Owner, Texture->GetName());
 		Sample->DefaultValue.Texture = Texture;
 		Sample->TextureUsage = Texture->GetUsage();
 		if (Sample->TextureUsage == ETextureUsage::Normal)
@@ -214,7 +206,7 @@ namespace Durin::MaterialEditor
 			const auto* Class = *ExpressionClass;
 			if (!Class || !Class->IsChildOf(DMaterialExpression::StaticClass())) return false;
 			const auto* Default = Cast<DMaterialExpression>(Class->GetDefaultObject());
-			if (!Default || !CanCreateExpression(*Default, &Owner, CanOwnParameters())) return false;
+			if (!Default || !Default->IsAllowedIn(&Owner)) return false;
 			if (!Source) return true;
 			return AcceptsCreationSource(*Default, *Source);
 		}
@@ -259,7 +251,7 @@ namespace Durin::MaterialEditor
 		if (const auto* ExpressionClass = std::get_if<DClass*>(&Payload))
 			return Graph.CreateCatalogNode(*ExpressionClass, X, Y, Pin, bShouldTransact, AuxiliaryNodes);
 		auto CreateUpstream = [&](DMaterialExpression& Expression) -> DMaterialGraphNode* {
-			if (!CanCreateExpression(Expression, Owner, Graph.GetSchema().CanOwnParameters())) return nullptr;
+			if (!Expression.IsAllowedIn(Owner)) return nullptr;
 			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
 			Expression.Id = FGuid::NewGuid();
 			SetNodeLayout(Expression, X, Y);
@@ -449,7 +441,7 @@ namespace Durin::MaterialEditor
 		}
 		TStrongObjectPtr<DMaterialExpression> Expression(NewRegisteredMaterialExpression(ExpressionClass));
 		if (!Expression) return nullptr;
-		if (!CanCreateExpression(*Expression, Owner.Get(), GetSchema().CanOwnParameters()))
+		if (!Expression->IsAllowedIn(Owner.Get()))
 			return nullptr;
 		if (FirstInput.IsConnected() && !Expression->GetInput(0))
 			return nullptr;
@@ -464,9 +456,7 @@ namespace Durin::MaterialEditor
 		{
 			const std::string_view BaseName = Cast<DMaterialExpressionTextureParameter>(Parameter) ? "TextureParameter"
 				: Parameter->GetParameterDefinition().Type == EMaterialParameterType::Vector4 ? "Float4Parameter" : "FloatParameter";
-			auto* Material = Cast<DMaterial>(Owner.Get());
-			if (!Material) return nullptr;
-			InitializeParameter(*Parameter, *Material, BaseName);
+			InitializeParameter(*Parameter, *Owner.Get(), BaseName);
 			DisplayName = Parameter->Metadata.DisplayName;
 		}
 		bool bMissingRequiredInput = false;
@@ -496,7 +486,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!CanApplyEditorEdit()) return nullptr;
 		if (!Owner.IsValid()) return nullptr;
-		if (!CanCreateExpression(Expression, Owner.Get(), GetSchema().CanOwnParameters())) return nullptr;
+		if (!Expression.IsAllowedIn(Owner.Get())) return nullptr;
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 		if (!Duplicated) return nullptr;
@@ -506,7 +496,7 @@ namespace Durin::MaterialEditor
 		const auto Id = Copy->Id;
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Copy))
 		{
-			if (const auto Error = ResolveParameterExpression(*Owner.Get(), Candidate.Expressions, *Parameter); !Error) return nullptr;
+			if (const auto Error = ResolveParameterExpression(Candidate.Expressions, *Parameter); !Error) return nullptr;
 		}
 		SetNodeLayout(*Copy, X, Y);
 		auto Result = CommitGraphEdit(*Owner.Get(), bShouldTransact, "Create Graph Expression", Candidate);
@@ -519,7 +509,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.");
-		if (!CanCreateExpression(Expression, Owner.Get(), GetSchema().CanOwnParameters())) return RejectCommand("This expression is not supported by the graph.");
+		if (!Expression.IsAllowedIn(Owner.Get())) return RejectCommand("This expression is not supported by the graph.");
 		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 		if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
 		TStrongObjectPtr<DMaterialExpression> Replacement(Duplicated.value());

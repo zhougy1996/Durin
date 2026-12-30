@@ -13,7 +13,7 @@ TEST(FMaterialUniformProgramTests, ConcurrentEvaluationsIsolateArithmeticFailure
 		{Graph.Binary<DMaterialExpressionMultiply>(Scale, Scale)};
 	const auto Map = Graph.Compile();
 	ASSERT_TRUE(Map);
-	const auto Input = Map->FindParameterInput({.Name = "Scale"});
+	const auto Input = Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Scale"});
 	ASSERT_TRUE(Input);
 	const auto& Program = Map->GetUniformProgram();
 	FMaterialUniformInputs Valid(Program), Overflow(Program);
@@ -40,8 +40,8 @@ TEST(FMaterialUniformProgramTests, CacheRecoversWithoutChangingRetainedTextureBi
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {Graph.Parameter("Roughness")};
 	const auto Map = Graph.Compile();
 	ASSERT_TRUE(Map);
-	const auto Texture = Map->FindParameterInput({.Name = "Albedo"});
-	const auto Roughness = Map->FindParameterInput({.Name = "Roughness"});
+	const auto Texture = Map->FindParameterInput(EMaterialParameterType::Texture, {.Name = "Albedo"});
+	const auto Roughness = Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Roughness"});
 	ASSERT_TRUE(Texture);
 	ASSERT_TRUE(Roughness);
 

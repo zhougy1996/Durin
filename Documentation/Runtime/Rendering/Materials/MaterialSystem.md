@@ -42,14 +42,29 @@ Graph replacement, loading and transaction replay validate the complete
 projection before publishing it. Cook reads a temporary projection without
 changing the live material. Cooked loads validate typed records before
 publishing them. Nodes within one owner can share a parameter GUID when
-their full definitions agree. Distinct owners cannot reuse a declaration
-GUID. Names are unique across declarations regardless of case or type. The GUID supports editor rename
-tracking, and `FMaterialParameterInfo` identifies overrides by name, association,
-and index. Borrowed declaration views expire when their owner changes.
+their full definitions agree. Across owners, one global parameter name with a
+compatible type and texture dimension contributes one instance control.
+The material takes precedence, then functions in depth-first expression order.
+The first occurrence supplies the default, presentation and rename GUID.
+A different default produces a warning.
+
+A dynamic selector pairs `EMaterialParameterType` with `FMaterialParameterInfo`
+(name, association and index). Only global selectors are supported. Scalar,
+Vector4 and Texture may use the same name independently, including across
+function calls. A GUID cannot identify distinct selectors. Texture dimension
+must agree within a selector, so a 2D and a cube texture cannot share a name.
+Material vectors store four lanes. Promoting a shorter literal or writing
+through a two- or three-component setter fills unused lanes with zero.
+Expression widths and collection member types remain independent.
+
+Typed lookup applies to reachability, instance overrides, MIR binding and
+render updates. Writes infer the type from the value. A single clear names
+the type explicitly and leaves other types with the same name intact.
+Borrowed declaration views expire when their owner changes.
 
 Graph replacement validates the complete candidate before installing it.
 Parameter defaults and display metadata stay outside shader identity. Editing a
-shared default updates all declarations for that parameter. The accepted
+shared default updates its references within the edited owner. The accepted
 uniform expression set contains only declarations reachable in the selected configuration.
 Editor controls use the [reachable parameter view](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#reachable-parameter-views).
 Unused or incompatible overrides remain available for inspection and removal.
@@ -86,7 +101,7 @@ can remove a local override even when no map is ready. Editor cooked
 replay uses the admitted pass policy, including for default materials.
 
 `ApplyDynamicParameterUpdates` validates every Set/Clear record before
-publishing. Duplicate selectors or invalid values reject the batch. A changed
+publishing. Repeated type and info pairs or invalid values reject the batch. A changed
 batch publishes and notifies once, and a no-op sends no notification.
 Dynamic edits leave packages clean and reuse the shader map. A
 counted external texture reference is a transient dynamic value.
@@ -236,10 +251,14 @@ a transient preview's source. It rejects recursive calls and bounds the
 combined schema at 128 declarations. Repeated calls retain independent
 bindings and compilation. An unbound call contributes no declarations.
 Full dependency validation rejects it, and compiling a preview diagnoses
-it when the selected output needs the call. Function graph parameter
-creation remains disabled in MaterialEditor.
+it when the selected output needs the call. MaterialEditor permits local parameter expressions in
+both graph kinds. The shared editor reachability query records declaration
+paths for graphs with function dependencies.
 
-A function body publication advances the editor revision. Engine compares
+A function publishes independently of loaded callers. Each affected material
+refreshes its own projection. A conflict clears stale definitions and fails
+compilation and Cook for that caller until repaired. Other callers continue
+updating. A function body publication advances the editor revision. Engine compares
 the reflected structure with the previous publication, using node IDs for
 internal links. This transient comparison excludes layout, parameter values
 and display metadata. Declaration identity, name, type, texture dimension,
@@ -444,6 +463,12 @@ variants, stage code hashes and binding layouts in the owning package. The share
 shader library stores each distinct material stage bytecode once across all packages
 and configurations.
 
+The base material reports textures from its effective defaults as runtime
+references during [Cook discovery](../../Assets/Build/Cooking.md#dependency-discovery-and-reuse).
+This retains textures reached solely through functions while the authored
+function packages remain transitive build inputs. The typed records on the
+base store the selected defaults for Game.
+
 Editor owns the material Cook hooks, dependency recipe, configuration
 production and encoder. Editor and Game share the package fields and
 bounded map reader. Opening the bulk data verifies the checksum, target,
@@ -589,8 +614,7 @@ without scheduling another permutation.
 A parameter edit sends one batch of local writes to the owning proxy.
 The game thread uses the parent index to include existing dependent proxies.
 Dynamic instances skip discovery. The render thread invalidates bindings
-that use a changed name unless a closer override matches its type and texture
-dimension. An explicit empty texture shadows its parent. Clearing the record
+that use a changed selector unless a compatible closer override shadows it. An explicit empty texture shadows its parent. Clearing the record
 restores inheritance. The batch commits between any required depth checks.
 A validated opaque binding can defer numeric-only edits when its program
 has no Preshader instructions. Repeated requests share one queue entry per

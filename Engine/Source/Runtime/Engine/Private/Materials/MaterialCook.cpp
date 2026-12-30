@@ -4,6 +4,7 @@
 #include "Shader/Shader.h"
 #include "ShaderFormat.h"
 #include "Materials/Material.h"
+#include "Texture/Texture.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialTranslatedProgram.h"
@@ -157,6 +158,13 @@ namespace Durin
 			Context.Result = {EObjectCookError::InvalidInput, "Unsupported material Cook target."};
 			return;
 		}
+		// SerializeCooked flattens function defaults onto the base. Their texture
+		// packages must survive even when all authored routes go through stripped graphs.
+		if (const auto* Base = Cast<DMaterial>(this))
+			for (const auto& Definition : Base->GetParameterDefinitions())
+				if (Definition.Type == EMaterialParameterType::Texture)
+					if (const auto* Texture = Definition.Value.GetTexture().Texture.Get())
+						Context.RuntimeReferences.push_back(Texture);
 		// Package dependencies cover the authored graph and parent overrides. Track the
 		// selected compiler inputs so changing a registered variant also invalidates reuse.
 		FBinaryWriter Recipe;

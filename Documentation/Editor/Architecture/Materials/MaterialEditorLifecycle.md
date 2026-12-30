@@ -150,9 +150,10 @@ See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#p
 Instance Parameters reads `GetAuthoredParameterReachability` once per
 refresh. Parent changes, undo and redo refresh inherited values from the
 authored declarations even when the material has no compiled shader map.
-Base Parameters lists
-all parameter definitions, including disconnected owners, for shared metadata
-editing. Base Details edits the selected owner. Numeric inline edits and Details update the same
+Instance rows show the declaration path for function graphs separately from
+value inheritance. Rows use authored ordering within groups. The material and
+function inspectors list only locally declared parameters, including disconnected
+nodes. Details edits the selected expression. Numeric inline edits and Details update the same
 node-owned default through parameter commands/sessions. Dynamic value changes do
 not request shader compilation. Resource-only combined-node outputs contribute the
 resource dependency without traversing the unused sampling UV branch.
@@ -237,7 +238,8 @@ conflicts. Layout-only Apply updates presentation through the layout setter.
 Semantic Apply validates the prospective dependency closure, including recursion
 through the original source identity, then publishes expressions and their
 presentation through the expression setter. Semantic publication preserves
-source identity and notifies dependents. Reflected function-expression drags notify
+source identity and notifies dependents. Each caller handles its own projection
+errors independently of the function document. Reflected function-expression drags notify
 dependencies on release. A working function reaches source callers on Apply.
 Base materials and static permutations follow their compile policy, including
 the automatic 400 ms delay. Parameter-only and depth-only instances

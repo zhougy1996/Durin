@@ -176,9 +176,9 @@ TEST(FMaterialInstanceTests, NamedOrphanRoundTripsAndClearsWithoutAnExpressionGu
 	Instance = LoadObject<DMaterialInstanceConstant>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_NE(Instance, nullptr);
 	FMaterialParameterValue Value;
-	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(Info, Value));
+	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, Info, Value));
 	EXPECT_FLOAT_EQ(Value.GetScalar(), .375f);
-	EXPECT_TRUE(Instance->ClearParameterValueByInfo(Info));
+	EXPECT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Info));
 }
 
 TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation)
@@ -206,9 +206,9 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 	EXPECT_FALSE(Instance->SetParameterValueByInfo(VectorId,
 		FMaterialParameterValue::MakeVector4({std::numeric_limits<double>::max(), 0, 0, 1})));
 	FMaterialParameterValue Stored;
-	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(ScalarId, Stored));
+	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, ScalarId, Stored));
 	EXPECT_FLOAT_EQ(Stored.GetScalar(), .25f);
-	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(VectorId));
+	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, VectorId));
 	EXPECT_EQ(Notifications, 0u);
 	Instance->GetParameterChanges().Remove(Listener);
 	MarkAsGarbage(Instance);
@@ -352,19 +352,19 @@ TEST(FMaterialInstanceTests, MultiLevelResolutionReportsSupplyingSourceAndCurren
 	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 
 	Durin::FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Child->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_EQ(Resolved.Source, Base);
 	EXPECT_FALSE(Resolved.bHasLocalOverride);
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), 1.0f);
 
 	ASSERT_TRUE(Parent->SetScalarParameterValue("Weight", 0.6f));
-	ASSERT_TRUE(Child->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_EQ(Resolved.Source, Parent);
 	EXPECT_FALSE(Resolved.bHasLocalOverride);
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), 0.6f);
 
 	ASSERT_TRUE(Child->SetScalarParameterValue("Weight", 0.25f));
-	ASSERT_TRUE(Child->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_EQ(Resolved.Source, Child);
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), 0.25f);
@@ -394,21 +394,21 @@ TEST(FMaterialInstanceTests, ParameterInfoFindsOverridesAcrossIndependentParents
 	ASSERT_TRUE(Instance->SetParameterValueByInfo(Info, Value));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Replacement));
 	FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Info, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Info, Resolved));
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_EQ(Resolved.Value, Value);
 	EXPECT_EQ(Resolved.Definition->Id, NewId);
 	const FMaterialParameterInfo Layer{.Name = Info.Name, .Association = EMaterialParameterAssociation::LayerParameter, .Index = 0};
 	EXPECT_FALSE(Instance->SetParameterValueByInfo(Layer, Value));
-	EXPECT_FALSE(Instance->ResolveParameterValueByInfo(Layer, Resolved));
+	EXPECT_FALSE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Layer, Resolved));
 	const FMaterialParameterInfo Renamed{.Name = "MetalAmount"};
 	Parameter->Metadata.Name = Renamed.Name;
 	ASSERT_TRUE(Graph.ApplyTo(*Replacement));
-	EXPECT_FALSE(Instance->ResolveParameterValueByInfo(Info, Resolved));
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Renamed, Resolved));
+	EXPECT_FALSE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Info, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Renamed, Resolved));
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_EQ(Resolved.Value, Value);
-	EXPECT_TRUE(Instance->ClearParameterValueByInfo(Renamed));
+	EXPECT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Renamed));
 }
 
 TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachable)
@@ -516,20 +516,30 @@ TEST(FMaterialInstanceTests, FunctionDefaultsAreReadOnlyThroughMaterialButAllowO
 	EXPECT_FALSE(Base->SetParameterValueEditorOnly("Weight", FMaterialParameterMetadata(Base->GetParameterDefinitions().front().Value)));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .25f);
 	const auto Override = Instance->SetScalarParameterValue("Weight", .75f);
 	ASSERT_TRUE(Override) << Override.error();
+	auto Local = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
+	Local->Metadata = {.Id = FGuid::NewGuid(), .Name = "Weight", .GroupName = "Local"};
+	Local->DefaultValue = .125f;
+	ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Call.Get(), Local.Get()}, Outputs));
+	ASSERT_EQ(Base->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Base->GetParameterDefinitions().front().GroupName, FName("Local"));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
+	EXPECT_TRUE(Resolved.bHasLocalOverride);
+	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .75f);
+	ASSERT_TRUE(Base->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
 	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .5f));
 	ASSERT_EQ(Base->GetParameterDefinitions().size(), 1u);
 	EXPECT_FLOAT_EQ(Base->GetParameterDefinitions().front().Value.GetScalar(), .5f);
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = "Weight"}, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .75f);
 	auto* Stored = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Stored);
 	Stored->Metadata.Name = "NewWeight";
 	FMaterialExpressionEditing::Publish(*Function);
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = "NewWeight"}, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "NewWeight"}, Resolved));
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .75f);
 }

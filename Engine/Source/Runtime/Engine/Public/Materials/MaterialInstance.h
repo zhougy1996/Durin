@@ -26,7 +26,7 @@ namespace Durin
 		EMaterialDynamicParameterUpdateOperation Operation =
 			EMaterialDynamicParameterUpdateOperation::Set;
 		FMaterialParameterValue Value;
-
+		EMaterialParameterType ClearType = EMaterialParameterType::Scalar;
 		FMaterialParameterInfo ParameterInfo;
 
 		static auto SetByInfo(FMaterialParameterInfo Info, FMaterialParameterValue InValue) -> FMaterialDynamicParameterUpdate
@@ -41,9 +41,9 @@ namespace Durin
 			return {.Operation = EMaterialDynamicParameterUpdateOperation::SetTextureReference,
 				.Value = FMaterialParameterValue(Texture), .ParameterInfo = Info};
 		}
-		static auto ClearByInfo(FMaterialParameterInfo Info) -> FMaterialDynamicParameterUpdate
+		static auto ClearByInfo(EMaterialParameterType Type, FMaterialParameterInfo Info) -> FMaterialDynamicParameterUpdate
 		{
-			return {.Operation = EMaterialDynamicParameterUpdateOperation::Clear, .ParameterInfo = Info};
+			return {.Operation = EMaterialDynamicParameterUpdateOperation::Clear, .ClearType = Type, .ParameterInfo = Info};
 		}
 
 	};
@@ -73,14 +73,14 @@ namespace Durin
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
 		ENGINE_API auto GetStaticProperties() const -> const FMaterialStaticProperties& override;
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
-		ENGINE_API auto GetLocalParameterValueByInfo(const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool;
-		auto HasLocalParameterValueByInfo(const FMaterialParameterInfo& Info) const -> bool
+		ENGINE_API auto GetLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool;
+		auto HasLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> bool
 		{
 			FMaterialParameterValue Value;
-			return GetLocalParameterValueByInfo(Info, Value);
+			return GetLocalParameterValueByInfo(Type, Info, Value);
 		}
-		ENGINE_API virtual auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool;
-		ENGINE_API auto IsParameterValueOrphanByInfo(const FMaterialParameterInfo& Info) const -> bool;
+		ENGINE_API virtual auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool;
+		ENGINE_API auto IsParameterValueOrphanByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> bool;
 		// Visits selected values directly from typed storage; no cached alternate record array.
 		template<typename TVisitor> auto VisitLocalParameterOverrides(TVisitor&& Visitor) const -> void
 		{
@@ -105,7 +105,7 @@ namespace Durin
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
 		ENGINE_API auto ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool;
 #endif
-		ENGINE_API auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
+		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
 		// Authored assets admit edits before compilation.
 		ENGINE_API virtual auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
@@ -206,7 +206,7 @@ namespace Durin
 		// GameThread only. Parent must be a valid non-dynamic material. Outer does
 		// not retain this object: callers must keep an ordinary strong reference.
 		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;
-		ENGINE_API auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool override;
+		ENGINE_API auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool override;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string> override;
 		// Copy local overrides only. Numeric copies and interpolation resolve inherited values.
 		ENGINE_API auto CopyInterpParameters(const DMaterialInstance& Source) -> bool;

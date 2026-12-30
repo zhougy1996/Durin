@@ -67,6 +67,9 @@ namespace Durin
 		std::set<std::string> VersionCoveredClasses;
 		std::set<FGuid> UsedCustomVersions;
 		std::vector<FCookDependencyDeclaration> Dependencies;
+		// Instance hooks report hard references introduced by cooked serialization.
+		// Discovery consumes these synchronously while the source package is loaded.
+		std::vector<const DObject*> RuntimeReferences;
 		FObjectCookResult Result;
 
 		auto CheckCancellation() -> bool

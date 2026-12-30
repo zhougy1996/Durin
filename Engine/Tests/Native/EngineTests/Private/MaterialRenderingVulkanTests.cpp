@@ -117,7 +117,7 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		TStrongObjectPtr<DMaterialExpressionScalarParameter> Brightness(
 			NewObject<DMaterialExpressionScalarParameter>());
 		Brightness->Id = FGuid::NewGuid();
-		Brightness->Metadata = {.Id = FGuid::NewGuid(), .Name = "DynamicBrightness"};
+		Brightness->Metadata = {.Id = FGuid::NewGuid(), .Name = Sample->Metadata.Name};
 		Brightness->DefaultValue = 1.0f;
 		TStrongObjectPtr<DMaterialExpressionMultiply> Product(NewObject<DMaterialExpressionMultiply>());
 		Product->Id = FGuid::NewGuid();
@@ -167,7 +167,7 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		ASSERT_NO_FATAL_FAILURE(Capture(Green));
 		ASSERT_TRUE(Instance->SetScalarParameterValue(Brightness->Metadata.Name, 0.25f));
 		ASSERT_NO_FATAL_FAILURE(Capture(Dim));
-		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Brightness->Metadata.Name}));
+		ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = Brightness->Metadata.Name}));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Restored, Green);
 		ASSERT_TRUE(Parent->SetScalarParameterValue(Brightness->Metadata.Name, 0.25f));
@@ -179,7 +179,7 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		ASSERT_TRUE(Parent->SetTextureParameterValue(Sample->Metadata.Name, GreenTexture.Get()));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Restored, Empty);
-		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = Sample->Metadata.Name}));
+		ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Sample->Metadata.Name}));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_NE(Restored, Empty);
 		EXPECT_EQ(Restored, Dim);
@@ -605,7 +605,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", nullptr));
 		Capture({255,255,255});
 
-		FResolvedMaterialParameter Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = Sample->Metadata.Name}, Resolved));
+		FResolvedMaterialParameter Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Sample->Metadata.Name}, Resolved));
 		Resolved.Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
 		ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = Sample->Metadata.Name},Resolved.Value));
 		Capture({0,0,0});
@@ -883,7 +883,7 @@ TEST_F(FMaterialRenderingVulkanTests, LitMaterialOverridesChangeAndRestoreTheIma
 		ASSERT_TRUE(Instance->SetScalarParameterValue("Amount", 1.f));
 		ASSERT_NO_FATAL_FAILURE(Capture(Changed));
 		EXPECT_NE(Original, Changed);
-		ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = "Amount"}));
+		ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Amount"}));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Original, Restored);
 	}

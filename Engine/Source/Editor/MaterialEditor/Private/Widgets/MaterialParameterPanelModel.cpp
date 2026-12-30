@@ -112,25 +112,31 @@ namespace Durin::MaterialEditor
 		const auto Reachability = Instance ? Instance->GetAuthoredParameterReachability() : nullptr;
 		for (const auto& Item : Material->GetParameterDefinitions())
 		{
-			if (Instance && !Reachability->ParameterNames.contains(Item.Name)) continue;
+			if (Instance && !Reachability->Parameters.contains(Item.GetKey())) continue;
 			const auto* Definition = &Item;
 			FResolvedMaterialParameter Resolved;
-			if (!Material->ResolveParameterValueByInfo(Definition->GetParameterInfo(), Resolved)) continue;
+			if (!Material->ResolveParameterValueByInfo(Definition->Type, Definition->GetParameterInfo(), Resolved)) continue;
+			std::string DeclarationPath;
+			if (Reachability)
+				if (const auto Found = Reachability->DeclarationPaths.find(Definition->Id); Found != Reachability->DeclarationPaths.end())
+					DeclarationPath = Found->second;
 			Entries.push_back({
 				.Definition = *Definition,
 				.ParameterId = Definition->Id,
 				.ParameterInfo = Definition->GetParameterInfo(),
 				.Value = Resolved.Value,
 				.Source = Resolved.Source,
+				.DeclarationPath = std::move(DeclarationPath),
 				.Control = SelectControl(*Definition),
 				.bCanOverride = Instance != nullptr,
 				.bHasLocalOverride = Resolved.bHasLocalOverride,
 			});
 		}
+		std::ranges::stable_sort(Entries, {}, [](const auto& Entry) { return Entry.Definition->SortOrder; });
 		if (!Instance) return;
 		Instance->VisitLocalParameterOverrides([&](const FMaterialParameterInfo& Info, const FGuid& Id, const FMaterialParameterValue& Value) {
-			const auto* Definition = Material->FindParameterDefinitionByInfo(Info);
-			if (Definition && Definition->Value.HasSameType(Value) && Reachability->ParameterNames.contains(Definition->Name)) return;
+			const auto* Definition = Material->FindParameterDefinitionByInfo(Value.GetType(), Info);
+			if (Definition && Definition->Value.HasSameType(Value) && Reachability->Parameters.contains(Definition->GetKey())) return;
 			Entries.push_back({.ParameterId = Id, .ParameterInfo = Info, .Value = Value, .bCanOverride = true,
 				.bHasLocalOverride = true, .bOrphan = true});
 		});
@@ -241,7 +247,7 @@ namespace Durin::MaterialEditor
 	) const -> bool
 	{
 		if (!Instance || !Entry.bOrphan) return false;
-		if (Entry.ParameterInfo.IsGlobal() && !Instance->IsParameterValueOrphanByInfo(Entry.ParameterInfo)) return false;
+		if (Entry.ParameterInfo.IsGlobal() && !Instance->IsParameterValueOrphanByInfo(Entry.Value.GetType(), Entry.ParameterInfo)) return false;
 		return VisitMaterialParameterValueType(Entry.Value.GetType(), [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			return SubmitRootArrayEdit(Error, Instance, Property,

@@ -592,7 +592,7 @@ durin_add_native_test(MaterialPackageTests
 		Private/Materials/TexturedSurfaceTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	LIBRARIES Core CoreDObject Engine DerivedDataCache RenderCore AssetForgeBuiltins MeshBuilder TextureCompressor
-	DATA_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Data
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 

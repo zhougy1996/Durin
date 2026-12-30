@@ -113,7 +113,7 @@ TEST(FMaterialAttributeAuthoringTests, NestedFunctionSurfaceSurvivesOverridesOnA
 		Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Root;
 		const auto Map = Testing::SurfaceGraph(Outputs).Compile();
 		EXPECT_TRUE(Map);
-		return Map && Map->FindParameterInput({.Name = "Override"}).has_value();
+		return Map && Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Override"}).has_value();
 	};
 	EXPECT_TRUE(HasOverride(Roots[0]));
 	EXPECT_FALSE(HasOverride(Roots[1]));
@@ -550,7 +550,7 @@ TEST(FMaterialExpressionCompilerTests, SampledSurfaceNormalExposesItsTexturePara
 	Outputs.Attributes = {Surface.Get()};
 	const auto Compiled = Testing::SurfaceGraph(Outputs).Compile();
 	ASSERT_TRUE(Compiled);
-	EXPECT_TRUE(Compiled->FindParameterInput({.Name = "Sample"}));
+	EXPECT_TRUE(Compiled->FindParameterInput(EMaterialParameterType::Texture, {.Name = "Sample"}));
 	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
 	EXPECT_FALSE(CompilePixel({Get.Get()}));
 }
@@ -698,7 +698,7 @@ TEST(FMaterialExpressionCompilerTests, SwitchesDeferUnusedInputsUntilSelected)
 	const FMaterialExpressionInput SourcePin{Feature};
 	const auto Built = CompilePixel(SourcePin);
 	ASSERT_TRUE(Built);
-	EXPECT_FALSE(Built->FindParameterInput({.Name = "Resource"}));
+	EXPECT_FALSE(Built->FindParameterInput(EMaterialParameterType::Texture, {.Name = "Resource"}));
 	Bool->DefaultValue = true;
 	EXPECT_FALSE(CompilePixel(SourcePin));
 	Bool->DefaultValue = false;
@@ -850,7 +850,7 @@ TEST(FMaterialExpressionCompilerTests, CubeFunctionPortsRequireMatchingTextureRe
 	*Call->GetInput(0) = {Resource.Get()};
 	const auto Bound = CompilePixel(SourcePin);
 	ASSERT_TRUE(Bound);
-	EXPECT_TRUE(Bound->FindParameterInput({.Name = "Cube"}));
+	EXPECT_TRUE(Bound->FindParameterInput(EMaterialParameterType::Texture, {.Name = "Cube"}));
 	Resource->DefaultValue.Dimension = EMaterialTextureDimension::Texture2D;
 	EXPECT_FALSE(CompilePixel(SourcePin));
 	Resource->DefaultValue.Dimension = EMaterialTextureDimension::TextureCube;

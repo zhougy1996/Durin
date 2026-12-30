@@ -6,6 +6,8 @@
 #include "MaterialGraph.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "MaterialExpressionParameters.h"
+#include "Materials/MaterialExpressionTextureSample.h"
+#include "DObject/ObjectLifecycle.h"
 #include "MaterialGraphValueTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
@@ -322,10 +324,26 @@ namespace Durin::MaterialEditor
 			return Value;
 		}
 
+		template<class TParameter, class TSample>
+		auto ConvertSample(DMaterialGraph& Graph, const TSample& Sample) -> FMaterialGraphCommandResult
+		{
+			if (Sample.Texture.IsConnected()) return RejectCommand("Disconnect the texture resource before converting the sample.");
+			TStrongObjectPtr<TParameter> Parameter(NewObject<TParameter>());
+			InitializeParameter(*Parameter, *Graph.GetMaterialOrFunction(), "TextureParameter");
+			Parameter->Id = Sample.Id;
+			Parameter->ReadMode = Sample.ReadMode;
+			Parameter->MipValue = Sample.MipValue;
+			Parameter->DDX = Sample.DDX;
+			Parameter->DDY = Sample.DDY;
+			if constexpr (std::is_same_v<TSample, DMaterialExpressionTextureSample2D>) Parameter->UV = Sample.UV;
+			else Parameter->Direction = Sample.Direction;
+			return Graph.ReplaceExpression(*Parameter);
+		}
+
 		auto PromotionError(const DMaterialGraph& Graph, const FMaterialGraphPin* Pin) -> std::string_view
 		{
 			auto* Material = Cast<DMaterial>(Graph.GetMaterialOrFunction());
-			if (!Material) return "Input parameters require a base material.";
+			if (!Graph.GetMaterialOrFunction()) return "The graph owner is unavailable.";
 			auto* Node = Pin ? Pin->GetOwningNode() : nullptr;
 			if (!Node || Graph.FindNode(Node->GetView().Node.Id) != Node || Pin->Direction != EMaterialGraphPinDirection::Input
 				|| Node->GetInputPin(Pin->DisplayIndex) != Pin || !Pin->LinkedTo.empty())
@@ -334,6 +352,7 @@ namespace Durin::MaterialEditor
 			const auto& Input = View.Inputs[Pin->DisplayIndex];
 			if (Input.MaterialProperty)
 			{
+				if (!Material) return "Only materials have root inputs.";
 				const auto Root = Material->GetNumericInputForProperty(*Input.MaterialProperty);
 				if (!Root || Root->Connection.IsConnected() || *Input.MaterialProperty == EMaterialProperty::MP_Normal)
 					return "This root input cannot be promoted to a numeric parameter.";
@@ -401,8 +420,20 @@ namespace Durin::MaterialEditor
 			return Actions;
 		}
 
-		if (!Selected || !Selected->GetView().Node.IsConstant()) return Actions;
+		if (!Selected) return Actions;
 		const auto& Node = Selected->GetView().Node;
+		const auto* Expression = Selected->GetMaterialExpression();
+		if (Cast<DMaterialExpressionTextureSample2D>(Expression) || Cast<DMaterialExpressionTextureSampleCube>(Expression))
+			Actions.push_back({"Convert to parameter", [Id = Node.Id](DMaterialGraph& Current, auto*) {
+				const auto* Target = Current.FindNode(Id);
+				const auto* Live = Target ? Target->GetMaterialExpression() : nullptr;
+				if (const auto* Sample = Cast<DMaterialExpressionTextureSample2D>(Live))
+					return ConvertSample<DMaterialExpressionTextureSampleParameter2D>(Current, *Sample);
+				if (const auto* Cube = Cast<DMaterialExpressionTextureSampleCube>(Live))
+					return ConvertSample<DMaterialExpressionTextureSampleParameterCube>(Current, *Cube);
+				return RejectCommand("The texture sample is unavailable.");
+			}});
+		if (!Node.IsConstant()) return Actions;
 		for (auto Type : {EMaterialProgramValueType::Float, EMaterialProgramValueType::Float2,
 			EMaterialProgramValueType::Float3, EMaterialProgramValueType::Float4})
 			if (Node.ResultType != Type)
@@ -411,13 +442,11 @@ namespace Durin::MaterialEditor
 					if (!Target || !Target->GetView().Node.IsConstant()) return RejectCommand("The constant is unavailable.");
 					return Target->SetConstantValue(MakeParameterValue(Type, Target->GetView().Node.GetConstantLiteral()));
 				}});
-		if (CanOwnParameters())
-			Actions.push_back({"Convert to parameter", [Id = Node.Id](DMaterialGraph& Current, auto*) {
-				auto* Material = Cast<DMaterial>(Current.GetMaterialOrFunction());
-				if (!Material) return RejectCommand("Parameters require a base material.");
-				const auto Name = UniqueParameterName(*Material, "Parameter");
-				return MaterialEditing::ConvertConstantToParameter(*Material, Id, Name);
-			}});
+		Actions.push_back({"Convert to parameter", [Id = Node.Id](DMaterialGraph& Current, auto*) {
+			auto* Owner = Current.GetMaterialOrFunction();
+			if (!Owner) return RejectCommand("The graph owner is unavailable.");
+			return MaterialEditing::ConvertConstantToParameter(*Owner, Id, UniqueParameterName(*Owner, "Parameter"));
+		}});
 		return Actions;
 	}
 
@@ -426,7 +455,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		if (const auto Error = PromotionError(*this, Pin); !Error.empty()) return RejectCommand(std::string(Error));
-		auto* Material = Cast<DMaterial>(GetMaterialOrFunction());
+		auto& GraphOwner = *GetMaterialOrFunction();
 		auto* Node = Pin->GetOwningNode();
 		const auto& View = Node->GetView();
 		const auto& Input = View.Inputs[Pin->DisplayIndex];
@@ -438,16 +467,16 @@ namespace Durin::MaterialEditor
 		FMaterialParameterDefinition Definition;
 		Definition.Id = FGuid::NewGuid();
 		const auto BaseName = Input.Name.empty() ? std::string("Parameter") : Input.Name;
-		Definition.Name = UniqueParameterName(*Material, BaseName);
+		Definition.Name = UniqueParameterName(GraphOwner, BaseName);
 		Definition.DisplayName = Definition.Name.ToString();
 		Definition.Value = MakeParameterValue(Type, Literal);
 		Definition.Type = Definition.Value.GetType();
 		auto Created = MakeParameterExpression(Definition);
 		if (!Created) return RejectCommand(std::move(Created.Message));
 		auto& Parameter = *Created.Expression;
-		auto Candidate = Material->GetExpressionCollection();
+		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(GraphOwner)};
 		std::optional<FMaterialRootInputs> Root;
-		auto Destination = FindEditableInput(*Material, Node->GetMaterialExpression(), Input, Root);
+		auto Destination = FindEditableInput(GraphOwner, Node->GetMaterialExpression(), Input, Root);
 		if (!Destination.Source) return RejectCommand(std::move(Destination.Message));
 		if (Destination.Source->IsConnected()) return RejectCommand("The input is already connected.");
 		const bool NeedsMask = Type == EMaterialProgramValueType::Float2;
@@ -464,7 +493,7 @@ namespace Durin::MaterialEditor
 			Candidate.Expressions.emplace_back(Mask.Get());
 			SetNodeLayout(*Mask, X, Y);
 		}
-		return CommitInputLink(*Material, bShouldTransact, "Promote Input Parameter", Candidate, Root ? &*Root : nullptr,
+		return CommitInputLink(GraphOwner, bShouldTransact, "Promote Input Parameter", Candidate, Root ? &*Root : nullptr,
 			*Destination.Source, Next);
 	}
 

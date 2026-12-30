@@ -86,7 +86,7 @@ namespace Durin
 	// Parent links keep parameter data alive independently of the proxy and its bindings.
 	struct FMaterialProxyParameters
 	{
-		std::unordered_map<FName, FMaterialParameterValue> Local;
+		std::unordered_map<FMaterialParameterKey, FMaterialParameterValue, FMaterialParameterKey::FHash> Local;
 		std::shared_ptr<const FMaterialProxyParameters> Parent;
 	};
 
@@ -112,7 +112,7 @@ namespace Durin
 		~FMaterialRenderProxy() override = default;
 		void ReleaseOwner();
 		const std::shared_ptr<FMaterialProxyParameters> Parameters = std::make_shared<FMaterialProxyParameters>();
-		using FWrite = std::pair<FMaterialParameterInfo, std::optional<FMaterialParameterValue>>;
+		using FWrite = std::pair<FMaterialParameterKey, std::optional<FMaterialParameterValue>>;
 		void UpdateParameters(std::vector<FWrite> Writes, std::vector<FMaterialRenderProxy*> Dependents);
 		void RebindParameters(FMaterialProxyParameters State);
 		uint64 ViewBindingId = 0;

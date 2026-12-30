@@ -87,7 +87,7 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 			const auto Draw = Proxy->GetDrawBinding(Level);
 			ASSERT_TRUE(Draw);
 			EXPECT_EQ(Draw->Properties.DepthWritePolicy, Expected);
-			EXPECT_TRUE(Draw->Material.GetRenderingThreadShaderMap()->FindParameterInput({.Name = Input}));
+			EXPECT_TRUE(Draw->Material.GetRenderingThreadShaderMap()->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Input}));
 			EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 		});
 		FlushRenderingCommands();
@@ -217,7 +217,7 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 				EXPECT_TRUE(Draw.Material.IsRenderingThreadShaderMapComplete());
 			}
 			else
-				EXPECT_TRUE(Draw.Material.GetRenderingThreadShaderMap()->FindParameterInput({.Name = Input}));
+				EXPECT_TRUE(Draw.Material.GetRenderingThreadShaderMap()->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Input}));
 			EXPECT_TRUE(Draw.Binding.EvaluateUniformExpressions_RenderThread());
 		});
 		FlushRenderingCommands();
@@ -455,7 +455,7 @@ TEST_F(FMaterialSceneTests, SharedFunctionDefaultUpdatesInheritedUniformsAndPres
 	EXPECT_TRUE(std::ranges::equal(Before.GetUniformPayload(), Retained));
 	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Inherited));
 	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), Shadow.GetUniformPayload()));
-	ASSERT_TRUE(Parent->ClearParameterValueByInfo({.Name = "Weight"}));
+	ASSERT_TRUE(Parent->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}));
 	ASSERT_NO_FATAL_FAILURE(Read(*Leaf, Inherited));
 	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), After.GetUniformPayload()));
 	// First draw on the independent caller happens after both the edit and the sibling clear.
@@ -464,7 +464,7 @@ TEST_F(FMaterialSceneTests, SharedFunctionDefaultUpdatesInheritedUniformsAndPres
 	float OtherValue = 0;
 	ASSERT_TRUE(Other->GetScalarParameterValue("Weight", OtherValue));
 	EXPECT_FLOAT_EQ(OtherValue, .875f);
-	ASSERT_TRUE(Other->ClearParameterValueByInfo({.Name = "Weight"}));
+	ASSERT_TRUE(Other->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}));
 	ASSERT_NO_FATAL_FAILURE(Read(*Other, Inherited));
 	EXPECT_TRUE(std::ranges::equal(Inherited.GetUniformPayload(), After.GetUniformPayload()));
 }
@@ -494,6 +494,6 @@ TEST_F(FMaterialSceneTests, FunctionRenameRetiresPendingCompilationBeforePublish
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
 	const auto Map = Root->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);
-	EXPECT_TRUE(Map->FindParameterInput({.Name = "NewWeight"}));
-	EXPECT_FALSE(Map->FindParameterInput({.Name = "Weight"}));
+	EXPECT_TRUE(Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "NewWeight"}));
+	EXPECT_FALSE(Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Weight"}));
 }

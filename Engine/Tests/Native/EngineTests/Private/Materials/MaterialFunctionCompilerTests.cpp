@@ -419,6 +419,37 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	EXPECT_NE(Replacement->GetShaderMapId(), Map->GetShaderMapId());
 }
 
+TEST(FMaterialFunctionCompilerTests, FunctionPublicationInvalidatesOnlyTheConflictingCallerAndRecovers)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterial> First(NewObject<DMaterial>());
+	TStrongObjectPtr<DMaterial> Second(NewObject<DMaterial>());
+	const auto Id = FGuid::NewGuid();
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .25f));
+	Testing::FMaterialTestGraph Graph;
+	auto* Call = Graph.Add<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
+	ASSERT_TRUE(Graph.ApplyTo(*Second));
+	auto* Local = Graph.Add<DMaterialExpressionScalarParameter>();
+	Local->Metadata = {.Id = FGuid::NewGuid(), .Name = "Local"};
+	ASSERT_TRUE(Graph.ApplyTo(*First));
+	ASSERT_TRUE(First->CompileEdits());
+
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Local->Metadata.Id, .5f));
+	EXPECT_TRUE(First->GetParameterDefinitions().empty());
+	EXPECT_FALSE(First->CompileEdits());
+	ASSERT_EQ(Second->GetParameterDefinitions().size(), 1u);
+	EXPECT_FLOAT_EQ(Second->GetParameterDefinitions().front().Value.GetScalar(), .5f);
+	EXPECT_TRUE(Second->CompileEdits());
+
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .75f));
+	EXPECT_EQ(First->GetParameterDefinitions().size(), 2u);
+	EXPECT_TRUE(First->CompileEdits());
+}
+
 TEST(FMaterialFunctionCompilerTests, CaptureRejectsAnEmittedParameterOutsideThePublishedSchema)
 {
 	using namespace Durin;

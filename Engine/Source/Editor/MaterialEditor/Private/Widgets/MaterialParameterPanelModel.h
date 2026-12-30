@@ -38,6 +38,7 @@ namespace Durin::MaterialEditor
 		FMaterialParameterInfo ParameterInfo;
 		FMaterialParameterValue Value;
 		DMaterialInterface* Source = nullptr;
+		std::string DeclarationPath;
 		EMaterialParameterControlKind Control = EMaterialParameterControlKind::Unsupported;
 		bool bCanOverride = false;
 		bool bHasLocalOverride = false;

@@ -110,19 +110,20 @@ TEST(FMaterialFunctionTests, DiamondCallsProjectOnceAndRejectConflictingReplacem
 	std::ranges::reverse(Nodes);
 	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
 	EXPECT_TRUE(std::ranges::equal(Schema, Root->GetParameterDefinitions()));
+	Local->Metadata.Name = "wEIGHT";
+	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
+	ASSERT_EQ(Root->GetParameterDefinitions().size(), 2u);
+	EXPECT_TRUE(Root->FindParameterDefinition(EMaterialParameterType::Scalar, "Weight"));
+	EXPECT_TRUE(Root->FindParameterDefinition(EMaterialParameterType::Vector4, "Weight"));
 	const auto Revision = Root->GetMaterialContentRevision();
 	const auto* Original = Root->GetExpressionCollection().Expressions.front().Get();
-	Local->Metadata.Name = "wEIGHT";
-	const auto Conflict = Root->SetMaterialExpressions(Nodes);
-	ASSERT_FALSE(Conflict);
-	ASSERT_FALSE(Conflict.Diagnostics.empty());
-	for (const auto& Text : {Root->GetObjectPath(), Leaf->GetObjectPath(), Local->Id.ToString(), Weight->Id.ToString()})
-		EXPECT_NE(Conflict.Diagnostics.front().Message.find(Text), std::string::npos);
+	Local->Metadata.Id = Weight->Metadata.Id;
+	EXPECT_FALSE(Root->SetMaterialExpressions(Nodes));
 	Local->Metadata = {.Id = Weight->Metadata.Id, .Name = "Tint"};
 	EXPECT_FALSE(Root->SetMaterialExpressions(Nodes));
 	EXPECT_EQ(Root->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(Root->GetExpressionCollection().Expressions.front().Get(), Original);
-	EXPECT_TRUE(std::ranges::equal(Schema, Root->GetParameterDefinitions()));
+	EXPECT_EQ(Root->GetParameterDefinitions().size(), 2u);
 
 	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
 	Preview->SetFlags(EObjectFlags::Transient);
@@ -131,7 +132,7 @@ TEST(FMaterialFunctionTests, DiamondCallsProjectOnceAndRejectConflictingReplacem
 	EXPECT_EQ(Preview->GetParameterDefinitions().front(), Weight->GetParameterDefinition());
 }
 
-TEST(FMaterialFunctionTests, DistinctFunctionsCannotShareADeclarationOrExceedTheCombinedLimit)
+TEST(FMaterialFunctionTests, CompatibleFunctionParametersShareOneSlotWithinTheCombinedLimit)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
@@ -145,10 +146,18 @@ TEST(FMaterialFunctionTests, DistinctFunctionsCannotShareADeclarationOrExceedThe
 	ASSERT_TRUE(A->SetMaterialFunction(First.Get()));
 	ASSERT_TRUE(B->SetMaterialFunction(Second.Get()));
 	std::vector<DMaterialExpression*> Nodes{A.Get(), B.Get()};
-	const auto Conflict = Root->SetMaterialExpressions(Nodes);
-	ASSERT_FALSE(Conflict);
-	ASSERT_FALSE(Conflict.Diagnostics.empty());
-	EXPECT_NE(Conflict.Diagnostics.front().Message.find("GUID"), std::string::npos);
+	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
+	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
+	const auto OtherId = FGuid::NewGuid();
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Second, OtherId, .75f));
+	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Root->GetParameterDefinitions().front().Id, Id);
+	EXPECT_FLOAT_EQ(Root->GetParameterDefinitions().front().Value.GetScalar(), .5f);
+	std::ranges::reverse(Nodes);
+	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
+	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Root->GetParameterDefinitions().front().Id, OtherId);
+	EXPECT_FLOAT_EQ(Root->GetParameterDefinitions().front().Value.GetScalar(), .75f);
 	Nodes.pop_back();
 	for (uint32 Index = 0; Index < MaterialMaxParameterDefinitionCount; ++Index)
 	{
@@ -158,7 +167,8 @@ TEST(FMaterialFunctionTests, DistinctFunctionsCannotShareADeclarationOrExceedThe
 		Nodes.push_back(Parameter);
 	}
 	EXPECT_FALSE(Root->SetMaterialExpressions(Nodes));
-	EXPECT_TRUE(Root->GetParameterDefinitions().empty());
+	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
+	EXPECT_EQ(Root->GetParameterDefinitions().front().Id, OtherId);
 	Nodes.pop_back();
 	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
 	EXPECT_EQ(Root->GetParameterDefinitions().size(), MaterialMaxParameterDefinitionCount);

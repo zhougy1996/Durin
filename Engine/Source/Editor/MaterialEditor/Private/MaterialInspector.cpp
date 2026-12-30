@@ -1,6 +1,8 @@
 #include "FMaterialEditor.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "Graph/MaterialEditingOperations.h"
+#include "Graph/MaterialGraphCommands.h"
+#include "Materials/MaterialExpressionParameter.h"
 #include "MaterialFunctionEditingSession.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
@@ -174,9 +176,15 @@ namespace Durin::MaterialEditor
 			Details->SetContent(Panel);
 		}
 
-		auto RefreshParameters(FMaterialEditor& Editor, DMaterial& Base) -> void
+		auto RefreshParameters(FMaterialEditor& Editor, DMaterialGraph& Graph) -> void
 		{
-			const auto Definitions = Base.GetParameterDefinitions();
+			std::vector<FMaterialParameterDefinition> Definitions;
+			std::unordered_set<FGuid> Seen;
+			for (const auto& Node : Graph.GetNodes())
+				if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Node->GetMaterialExpression());
+					Parameter && Seen.insert(Parameter->Metadata.Id).second)
+					Definitions.push_back(Parameter->GetParameterDefinition());
+			std::ranges::sort(Definitions, {}, &FMaterialParameterDefinition::Id);
 			while (Rows.size() > Definitions.size())
 			{
 				Parameters->RemoveChild(Rows.back().Slot);
@@ -201,7 +209,7 @@ namespace Durin::MaterialEditor
 				auto Row = MNew<MHorizontalBox>({});
 				Row->AddChild(MNew<MEditableText>({.Text = Definition.Name.ToString(), .OnCommit = [Current, Id](const std::string& Text, EMonaTextCommit) {
 					auto C = Current();
-					return C && C->CheckCommand(MaterialEditing::RenameParameter(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, FName(Text)));
+					return C && C->CheckCommand(MaterialEditing::RenameParameter(*C->EditorGraph->GetMaterialOrFunction(), Id, FName(Text)));
 				}}), FMonaBoxSize::Fill());
 				Row->AddChild(MNew<MButton>({.Caption = "Find", .OnClick = [Current, Id] {
 					if (auto C = Current())
@@ -211,7 +219,16 @@ namespace Durin::MaterialEditor
 				Panel->AddChild(Row);
 				Controls::Parameter(*Panel, Definition, Definition.Value, [Current, Id](auto Value) {
 					auto C = Current();
-					return C && C->CheckCommand(MaterialEditing::SetParameterDefault(*Cast<DMaterial>(C->EditorGraph->GetMaterialOrFunction()), Id, Value));
+					if (!C) return false;
+					for (const auto& Node : C->EditorGraph->GetNodes())
+						if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Node->GetMaterialExpression());
+							Parameter && Parameter->Metadata.Id == Id)
+						{
+							auto Next = Parameter->GetParameterDefinition();
+							Next.Value = Value;
+							return C->CheckCommand(GraphEditInternals::SetParameterDefinition(*Node, Next));
+						}
+					return false;
 				}, [Current](auto Error) { if (auto C = Current()) C->ReportError(Error); }, Editor.ParameterPreview);
 				Rows[Index].Slot->SetContent(Panel);
 			}
@@ -229,12 +246,9 @@ namespace Durin::MaterialEditor
 			if (Host->IsFunctionEditor()) AddChild(Output);
 			AddChild(Details);
 			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
-			if (!Host->IsFunctionEditor())
-			{
-				Parameters->AddChild(MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading}));
-				AddChild(Parameters);
-				Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
-			}
+			Parameters->AddChild(MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading}));
+			AddChild(Parameters);
+			Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
 			Selection.Assign(*this, TAttribute<std::optional<FSelection>>::CreateLambda([this] { return ReadSelection(); }),
 				[this](const auto& Next) {
 					auto Editor = Owner.lock();
@@ -245,8 +259,7 @@ namespace Durin::MaterialEditor
 						RefreshOutput(*Editor);
 					if (Changed || Previous->Node != Next->Node || Previous->Root != Next->Root)
 						RefreshDetails(*Editor, Active);
-					if (Changed)
-						if (auto* Base = Cast<DMaterial>(Editor->GetWorkingObject())) RefreshParameters(*Editor, *Base);
+					if (Changed) RefreshParameters(*Editor, *Active->EditorGraph);
 					Previous = Next;
 				});
 		}

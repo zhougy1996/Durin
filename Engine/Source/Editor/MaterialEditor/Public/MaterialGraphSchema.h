@@ -45,7 +45,6 @@ namespace Durin::MaterialEditor
 			const FMaterialGraphPin* Source = nullptr) const -> std::vector<FMaterialGraphCreationAction>;
 		MATERIALEDITOR_API auto DroppedAssetOnGraph(DMaterialGraph& Graph, DObject& Asset, int32 X, int32 Y) const -> DMaterialGraphNode*;
 		virtual auto HasFunctionPorts() const -> bool = 0;
-		virtual auto CanOwnParameters() const -> bool = 0;
 		MATERIALEDITOR_API auto CanCreate(const DObject& Owner, const FMaterialGraphCreationAction& Action,
 			std::optional<EMaterialProgramValueType> SourceType = {}) const -> bool;
 		MATERIALEDITOR_API auto AllowsCreation(const DObject& Owner, const FMaterialGraphCreationAction& Action,
@@ -77,13 +76,11 @@ namespace Durin::MaterialEditor
 	{
 	public:
 		auto HasFunctionPorts() const -> bool override { return false; }
-		auto CanOwnParameters() const -> bool override { return true; }
 	};
 
 	class FMaterialFunctionSchema final : public FMaterialGraphSchema
 	{
 	public:
 		auto HasFunctionPorts() const -> bool override { return true; }
-		auto CanOwnParameters() const -> bool override { return false; }
 	};
 }

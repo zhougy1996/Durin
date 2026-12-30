@@ -165,6 +165,30 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 }
 #endif
 
+TEST(FMaterialGraphOperationsTests, FunctionSampleConversionPreservesSamplingAndHistory)
+{
+	Durin::Tests::FTestEditorTransactorOwner Transactions;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Function));
+	auto Sample = Testing::MakeGraphExpression<DMaterialExpressionTextureSample2D>();
+	Sample->UV.SetConstant({.25f, .5f});
+	auto* Node = Graph->CreateExpression(*Sample, 0, 0, false);
+	ASSERT_TRUE(Node);
+	const auto Id = Node->GetView().Node.Id;
+	const auto Actions = Graph->GetSchema().GetContextMenuActions(*Graph, Node, nullptr);
+	const auto Action = std::ranges::find(Actions, "Convert to parameter", &FMaterialGraphContextAction::Label);
+	ASSERT_NE(Action, Actions.end());
+	ASSERT_TRUE(Action->Execute(*Graph, nullptr));
+	ASSERT_TRUE(Graph->FindNode(Id));
+	auto* Converted = Cast<DMaterialExpressionTextureSampleParameter2D>(Graph->FindNode(Id)->GetMaterialExpression());
+	ASSERT_TRUE(Converted);
+	EXPECT_EQ(Converted->UV.Constant, Sample->UV.Constant);
+	EXPECT_TRUE(Converted->Metadata.Id.IsValid());
+	ASSERT_TRUE(Transactions->Undo());
+	ASSERT_TRUE(Graph->FindNode(Id));
+	EXPECT_TRUE(Cast<DMaterialExpressionTextureSample2D>(Graph->FindNode(Id)->GetMaterialExpression()));
+}
+
 TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptionalSwitchInputs)
 {
 
@@ -180,7 +204,7 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 	const auto MaterialMenu = MaterialGraph->GetSchema().GetGraphContextActions(*MaterialGraph);
 	const auto FunctionMenu = FunctionGraph->GetSchema().GetGraphContextActions(*FunctionGraph);
 	EXPECT_TRUE(std::ranges::contains(MaterialMenu, DMaterialExpressionTextureSampleParameter2D::StaticClass(), MenuEntry));
-	EXPECT_FALSE(std::ranges::contains(FunctionMenu, DMaterialExpressionTextureSampleParameter2D::StaticClass(), MenuEntry));
+	EXPECT_TRUE(std::ranges::contains(FunctionMenu, DMaterialExpressionTextureSampleParameter2D::StaticClass(), MenuEntry));
 	EXPECT_TRUE(std::ranges::contains(FunctionMenu, DMaterialExpressionTextureSample2D::StaticClass(), MenuEntry));
 
 	const auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
@@ -189,7 +213,9 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 	EXPECT_TRUE(Parameter->IsAllowedIn(Function.Get()));
 	EXPECT_FALSE(FunctionInput->IsAllowedIn(Material.Get()));
 	EXPECT_TRUE(FunctionInput->IsAllowedIn(Function.Get()));
-	EXPECT_FALSE(FunctionGraph->CreateExpression(*Parameter, 0, 0, false));
+	const auto SampleAction = std::ranges::find(FunctionMenu, DMaterialExpressionTextureSampleParameter2D::StaticClass(), MenuEntry);
+	ASSERT_NE(SampleAction, FunctionMenu.end());
+	ASSERT_TRUE(SampleAction->PerformAction(*FunctionGraph, 0, 0, nullptr, false));
 	EXPECT_FALSE(MaterialGraph->CreateExpression(*FunctionInput, 0, 0, false));
 
 	for (auto* Graph : {MaterialGraph.Get(), FunctionGraph.Get()})

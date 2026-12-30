@@ -68,6 +68,21 @@ TEST(FWaterZoneTests, RemovingTheZoneChangesTheImageButPreservesWaterQueries)
 	FlushRenderingCommands();
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
+	// The two controls start on one texture but belong to independent instance slots.
+	for (const auto Name : {"WaterSurfaceDetailNormal", "RiverFlowNormal"})
+	{
+		ASSERT_TRUE(Instance->SetTextureParameterValue(Name, nullptr));
+		for (const auto Slot : {"WaterSurfaceDetailNormal", "RiverFlowNormal"})
+		{
+			FResolvedMaterialParameter Resolved;
+			ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Slot}, Resolved));
+			EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), FName(Slot) == FName(Name) ? nullptr : Detail);
+		}
+		ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Name}));
+		DTexture* Restored = nullptr;
+		ASSERT_TRUE(Instance->GetTextureParameterValue(Name, Restored));
+		EXPECT_EQ(Restored, Detail);
+	}
 	for (const auto Name : {"WaterNearRepeat", "WaterNearSpeed", "WaterNearStrength", "WaterFarRepeat",
 		"WaterFarSpeed", "WaterFarStrength", "WaterDetailStart", "WaterDetailLength", "WaterFresnelPower", "WaterGrazingStrength",
 		"RiverLargeRepeat", "RiverLargeCycle", "RiverLargeStrength", "RiverSmallRepeat", "RiverSmallCycle",

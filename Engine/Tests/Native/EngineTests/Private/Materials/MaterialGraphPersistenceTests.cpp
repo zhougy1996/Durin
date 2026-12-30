@@ -846,7 +846,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	ASSERT_NE(Metallic, nullptr);
 	EXPECT_EQ(Metallic->GetExpressionId(), CubeId);
 	EXPECT_EQ(Metallic->OutputIndex, 3);
-	const auto* Definition = Material->FindParameterDefinition("Cube");
+	const auto* Definition = Material->FindParameterDefinition(EMaterialParameterType::Texture, "Cube");
 	ASSERT_NE(Definition, nullptr);
 	EXPECT_EQ(Definition->Value.GetTexture().Dimension, EMaterialTextureDimension::TextureCube);
 	ASSERT_TRUE(UnloadPackage(Path));

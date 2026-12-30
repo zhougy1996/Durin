@@ -418,6 +418,14 @@ inputs set `bDependenciesComplete = false`; incompleteness propagates through
 transitive build edges, while direct edges observe only source/bulk. Empty default
 hooks follow the complete-declaration contract and need no family registration.
 
+An included object whose cooked serializer introduces hard references
+can report their live targets in `FObjectCookContext::RuntimeReferences`
+during dependency discovery. The hook runs on the source instance. These
+edges follow the normal target, redirect, selection and transitive build
+rules. Discovery reevaluates such instances on subsequent runs because
+other packages may change their emitted references. The cooked output
+remains eligible for reuse. Class hooks cannot emit per-instance targets.
+
 Declarations use stable logical names and these semantics:
 
 - Source package and owned bulk identities are automatic. Hard package references

@@ -243,8 +243,6 @@ namespace Durin::MIR
 		switch (Type)
 		{
 		case EMaterialParameterType::Scalar: ValueType = EMaterialProgramValueType::Float; break;
-		case EMaterialParameterType::Vector2: ValueType = EMaterialProgramValueType::Float2; break;
-		case EMaterialParameterType::Vector: ValueType = EMaterialProgramValueType::Float3; break;
 		case EMaterialParameterType::Vector4: ValueType = EMaterialProgramValueType::Float4; break;
 		case EMaterialParameterType::Texture: ValueType = Dimension == EMaterialTextureDimension::TextureCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D; break;
 		default: return Builder.Fail("Parameter expression has an unsupported type.");
@@ -252,8 +250,10 @@ namespace Durin::MIR
 		const auto Ref = Emit(FParameter{ValueType, Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Name.ToString()});
 		if (!Ref) return {};
 		const auto& Id = Ref->Get<FParameter>().GetId();
-		const auto Existing = std::ranges::find(Result.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id);
-		if (Existing != Result.Parameters.end() && (Existing->Type != Type || Existing->TextureDimension != Dimension)) return Builder.Fail("Parameter name has conflicting types.");
+		const auto Existing = std::ranges::find_if(Result.Parameters, [&](const auto& Parameter) {
+			return Parameter.Id == Id && Parameter.Type == Type;
+		});
+		if (Existing != Result.Parameters.end() && Existing->TextureDimension != Dimension) return Builder.Fail("Texture parameter has conflicting dimensions.");
 		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
 		if (Result.Parameters.size() > MaterialMaxParameterDefinitionCount) return Builder.Fail("Expression parameter count exceeds the bound.");
 		return Ref;

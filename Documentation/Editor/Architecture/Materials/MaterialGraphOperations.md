@@ -4,7 +4,7 @@ Summary: Define material and function graph ownership, commands, transaction rec
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Task routing
 
@@ -168,10 +168,12 @@ reject. Parameters remain explicit graph owners. The individual Normal root
 uses a flat tangent-space default, and its node value cannot be inlined as an
 ordinary numeric default.
 
-Promote-to-Parameter derives a typed parameter from the selected input,
+Both graph kinds use the expression's `IsAllowedIn` policy. Parameters
+inside a function do not add signature ports. Promote-to-Parameter derives
+a typed parameter from the selected input,
 inserting a channel mask when required. Constant conversion preserves the
 node GUID and compatible links. Shared parameter commands resolve case-insensitive
-names and types. A compatible existing name reuses the destination declaration's
+names and types within the edited owner. A compatible existing name reuses the destination declaration's
 GUID, default, and metadata. An unused name creates a declaration. A conflicting
 type rejects. Renaming the shared declaration updates every reference without
 changing parameter identity. Rebinding a node changes only that node's
@@ -192,6 +194,10 @@ for the rendering contract.
 2D sample uses mesh UV0 unless an explicit coordinate default is enabled.
 Connected scalars can broadcast to both coordinates. UV transforms and shared
 coordinate flow are explicit expressions or function calls.
+
+Convert to parameter on a 2D or cube sample retains its node identity,
+coordinate, read mode, mip and gradient inputs. Disconnect an explicit
+texture resource first to avoid losing an authored connection.
 
 The surface Add Texture command creates a compact parameter sample and connects
 the property's channel in one edit, replacing its occupied link. Normal selects
@@ -258,10 +264,9 @@ preview. Unreleased moves remain local. See the
 [editor lifecycle](MaterialEditorLifecycle.md#interactive-parameter-preview)
 for temporary overrides and release behavior.
 
-The parameter list and selected node details share
-`MaterialEditing::SetParameterDefault`. It resolves the working material's
-current definition by ID. The material validates the value and records all
-declaring expressions before changing their defaults. The graph publishes
+The parameter list and selected node details use the same expression edit.
+Value edits on the working material use `MaterialEditing::SetParameterDefault`.
+Function edits update matching expressions in the function draft. The graph publishes
 the settled edit once. Value-only edits, undo and redo require no shader
 compilation. Metadata changes still use the expression command.
 
@@ -302,8 +307,8 @@ if a node GUID matches.
 - **Parameters.** Reuse a compatible destination name and type, including
   its current default and metadata. An unused name receives a fresh
   declaration GUID. Multiple copied references to the same declaration stay
-  shared. Conflicting declarations reject atomically. Function graphs reject
-  root parameter owners.
+  shared. Conflicting local declarations reject atomically. The same
+  rules apply to both materials and functions.
 - **Functions.** Pasted terminals get fresh port GUIDs and unique names in
   the destination signature. Copied port-default references are remapped.
   A foreign payload must contain a referenced default input. Call nodes keep

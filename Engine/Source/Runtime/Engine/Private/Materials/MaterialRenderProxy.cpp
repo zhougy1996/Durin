@@ -24,7 +24,7 @@ namespace Durin
 		{
 			for (uint32 Depth = 0; Node && Node != Stop && Depth < MaterialMaximumParentDepth; ++Depth, Node = Node->Parent.get())
 			{
-				const auto It = Node->Local.find(Name);
+				const auto It = Node->Local.find({Input.Type, Name});
 				if (It != Node->Local.end() && Program.Matches(Input, It->second)) return &It->second;
 			}
 			return nullptr;
@@ -280,11 +280,11 @@ namespace Durin
 					if (!Map) continue;
 					const auto& Program = Map->GetUniformExpressionSet();
 					bool Numeric = false, Resources = false;
-					for (const auto& [Info, Value] : Writes)
+					for (const auto& [Key, Value] : Writes)
 					{
-						const auto Input = Map->FindParameterInput(Info);
+						const auto Input = Map->FindParameterInput(Key.Type, {.Name = Key.Name});
 						if (!Input) continue;
-						if (FindOverride(Proxy.Parameters.get(), Program, *Input, Info.Name, Source.Parameters.get())) continue;
+						if (FindOverride(Proxy.Parameters.get(), Program, *Input, Key.Name, Source.Parameters.get())) continue;
 						if (Input->IsTexture()) Resources = true;
 						else Numeric = true;
 					}
@@ -299,9 +299,9 @@ namespace Durin
 			Invalidate(Source);
 			for (auto* Proxy : Dependents) Invalidate(*Proxy);
 			// Publish the whole batch between depth checks, including override removals.
-			for (auto& [Info, Value] : Writes)
-				if (Value) Source.Parameters->Local.insert_or_assign(Info.Name, std::move(*Value));
-				else Source.Parameters->Local.erase(Info.Name);
+			for (auto& [Key, Value] : Writes)
+				if (Value) Source.Parameters->Local.insert_or_assign(Key, std::move(*Value));
+				else Source.Parameters->Local.erase(Key);
 			for (const auto& [Binding, Stable] : DepthChecks)
 				Binding->NotifyScenes_RenderThread(Stable != Binding->HasStableOpaqueDepth_RenderThread());
 		};

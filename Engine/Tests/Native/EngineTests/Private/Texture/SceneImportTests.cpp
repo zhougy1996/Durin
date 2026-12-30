@@ -1701,24 +1701,23 @@ TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePubli
 			}
 	ASSERT_NE(Instance, nullptr);
 	FResolvedMaterialParameter Parameter;
-	const auto Resolve = [&](FName Name) {
-		const auto* Definition = Instance->FindParameterDefinition(Name);
-		return Definition && Instance->ResolveParameterValueByInfo(Definition->GetParameterInfo(), Parameter);
+	const auto Resolve = [&](EMaterialParameterType Type, FName Name) {
+		return Instance->ResolveParameterValueByInfo(Type, {.Name = Name}, Parameter);
 	};
-	ASSERT_TRUE(Resolve("BaseColorTexture"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Texture, "BaseColorTexture"));
 	EXPECT_EQ(Parameter.Value.GetTexture().SamplerSource, ESamplerSourceMode::FromTextureAsset);
 	auto* Texture = Cast<DTexture2D>(Parameter.Value.GetTexture().Texture.Get());
 	ASSERT_TRUE(Texture);
 	EXPECT_EQ(Texture->Filter, ETextureFilter::NearestNoMip);
 	EXPECT_EQ(Texture->AddressX, ETextureAddress::Clamp);
 	EXPECT_EQ(Texture->AddressY, ETextureAddress::Mirror);
-	ASSERT_TRUE(Resolve("BaseColorUVChannel"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Scalar, "BaseColorUVChannel"));
 	EXPECT_EQ(Parameter.Value.GetScalar(), 1);
-	ASSERT_TRUE(Resolve("BaseColorUVScale"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Vector4, "BaseColorUVScale"));
 	EXPECT_EQ(FVector2(Parameter.Value.GetVector4()), FVector2(2, 3));
-	ASSERT_TRUE(Resolve("BaseColorUVOffset"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Vector4, "BaseColorUVOffset"));
 	EXPECT_EQ(FVector2(Parameter.Value.GetVector4()), FVector2(.25, .5));
-	ASSERT_TRUE(Resolve("BaseColorUVRotation"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Scalar, "BaseColorUVRotation"));
 	EXPECT_FLOAT_EQ(Parameter.Value.GetScalar(), .4f);
 	const auto CheckRotation = [&]<class T>() {
 		for (const auto& Expression : Instance->GetExpressionCollection().Expressions)
@@ -1733,12 +1732,12 @@ TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePubli
 	};
 	CheckRotation.operator()<DMaterialExpressionSine>();
 	CheckRotation.operator()<DMaterialExpressionCosine>();
-	ASSERT_TRUE(Resolve("OpacityMask"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Scalar, "OpacityMask"));
 	EXPECT_FLOAT_EQ(Parameter.Value.GetScalar(), .4f);
-	ASSERT_TRUE(Resolve("Emissive"));
+	ASSERT_TRUE(Resolve(EMaterialParameterType::Vector4, "Emissive"));
 	EXPECT_EQ(FVector3(Parameter.Value.GetVector4()), FVector3(2, 3, 4));
-	EXPECT_EQ(Instance->FindParameterDefinition("EmissiveTexture"), nullptr);
-	EXPECT_EQ(Instance->FindParameterDefinition("Opacity"), nullptr);
+	EXPECT_EQ(Instance->FindParameterDefinition(EMaterialParameterType::Texture, "EmissiveTexture"), nullptr);
+	EXPECT_EQ(Instance->FindParameterDefinition(EMaterialParameterType::Scalar, "Opacity"), nullptr);
 }
 
 TEST(FSceneImportTests, PackedSourceChannelsPublishOneLinearSampleOwner)
@@ -1825,7 +1824,7 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 	ASSERT_NE(Instance, nullptr);
 	auto* Parent = Instance;
 	ASSERT_NE(Parent, nullptr);
-	const auto* Color = Parent->FindParameterDefinition(MaterialParameters::BaseColorName());
+	const auto* Color = Parent->FindParameterDefinition(EMaterialParameterType::Vector4, MaterialParameters::BaseColorName());
 	ASSERT_NE(Color, nullptr);
 	const auto ColorId = Color->Id;
 	EXPECT_NE(ColorId, MaterialParameters::GetPBRParameterId("BaseColor"));
@@ -1846,9 +1845,9 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 				ASSERT_TRUE(LoadedValue);
 			}
 			EXPECT_EQ(Reused->GetParent(), Parent);
-			EXPECT_FALSE(Reused->HasLocalParameterValueByInfo({.Name = MaterialParameters::BaseColorName()}));
+			EXPECT_FALSE(Reused->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = MaterialParameters::BaseColorName()}));
 			FResolvedMaterialParameter Value;
-			ASSERT_TRUE(Reused->ResolveParameterValueByInfo(Color->GetParameterInfo(), Value));
+			ASSERT_TRUE(Reused->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, Color->GetParameterInfo(), Value));
 			EXPECT_EQ(Value.Value, Color->Value);
 		}
 	EXPECT_EQ(Parent->GetPackage()->IsDirty(), bWasDirty);
@@ -1896,7 +1895,7 @@ TEST(FSceneImportTests, RepeatedGltfImportRejectsOccupiedOutputsAndPreservesEdit
 	}
 	ASSERT_NE(Material, nullptr);
 	ASSERT_NE(Mesh, nullptr);
-	const auto* ColorDefinition = Material->FindParameterDefinition(MaterialParameters::BaseColorName());
+	const auto* ColorDefinition = Material->FindParameterDefinition(EMaterialParameterType::Vector4, MaterialParameters::BaseColorName());
 	ASSERT_NE(ColorDefinition, nullptr);
 	ASSERT_TRUE(Material->SetParameterValueByInfo(ColorDefinition->GetParameterInfo(), FMaterialParameterValue::MakeVector4({.2, .3, .4, 0})));
 	auto Properties = Material->GetStaticProperties();
@@ -2156,8 +2155,8 @@ TEST(FSceneImportTests, InstanceParentsReportPartialMappingsAndRejectEmptyMatche
 		auto* Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Row->AssetPath));
 		ASSERT_NE(Instance, nullptr);
 		EXPECT_EQ(Instance->GetParent(), Parent);
-		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = FName("BaseColorUVScale")}));
-		EXPECT_EQ(Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::RoughnessName()}), bMatchRoughness);
+		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = FName("BaseColorUVScale")}));
+		EXPECT_EQ(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = MaterialParameters::RoughnessName()}), bMatchRoughness);
 		EXPECT_FALSE(Package->IsDirty());
 	}
 }
@@ -2225,20 +2224,20 @@ TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
 			auto* Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Row.AssetPath));
 			ASSERT_NE(Instance, nullptr);
 			ASSERT_NE(Instance->GetParent(), nullptr);
-			if (Instance->FindParameterDefinition(FName("RoughnessRedTexture")))
+			if (Instance->FindParameterDefinition(EMaterialParameterType::Texture, FName("RoughnessRedTexture")))
 			{
 				ASSERT_TRUE(Instance->GetTextureParameterValue(FName("RoughnessRedTexture"), Independent));
 				ASSERT_NE(Independent, nullptr);
-				EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = FName("MetallicRedTexture")}));
+				EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Texture, {.Name = FName("MetallicRedTexture")}));
 				continue;
 			}
 			if (!PackedParent) PackedParent = Instance->GetParent();
 			EXPECT_EQ(Instance->GetParent(), PackedParent);
-			if (!Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::BaseColorTextureName()})) continue;
+			if (!Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Texture, {.Name = MaterialParameters::BaseColorTextureName()})) continue;
 			EXPECT_EQ(Instance->GetStaticProperties().BlendMode, FBX ? EMaterialBlendMode::Opaque : EMaterialBlendMode::Masked);
 			++Textured;
 			FResolvedMaterialParameter Channel;
-			ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = FName("BaseColorUVChannel")}, Channel));
+			ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = FName("BaseColorUVChannel")}, Channel));
 			EXPECT_EQ(Channel.Value.GetScalar(), 1);
 			const auto Texture = [&](FName Name) {
 				DTexture* Value = nullptr;
@@ -2248,10 +2247,10 @@ TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
 			};
 			Packed = Texture(MaterialParameters::MetallicTextureName());
 			EXPECT_EQ(Packed, Texture(MaterialParameters::RoughnessTextureName()));
-			if (FBX) EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::AmbientOcclusionTextureName()}));
+			if (FBX) EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Texture, {.Name = MaterialParameters::AmbientOcclusionTextureName()}));
 			EXPECT_NE(Packed, Texture(MaterialParameters::NormalTextureName()));
 			EXPECT_NE(Packed, Texture(MaterialParameters::BaseColorTextureName()));
-			EXPECT_EQ(Instance->FindParameterDefinition(FName("OpacityMaskTexture")), nullptr);
+			EXPECT_EQ(Instance->FindParameterDefinition(EMaterialParameterType::Texture, FName("OpacityMaskTexture")), nullptr);
 			Texture(MaterialParameters::EmissiveTextureName());
 		}
 		EXPECT_EQ(Textured, 1);
@@ -2322,15 +2321,15 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 			if (Output.Role == "MaterialInstance") Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath));
 		ASSERT_NE(Instance, nullptr);
 		EXPECT_EQ(Instance->GetParent(), Parent);
-		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = FName("NormalUVScale")}));
+		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = FName("NormalUVScale")}));
 		EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
 		EXPECT_EQ(Instance->GetStaticProperties().BlendMode, bTranslucent ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Masked);
 		FResolvedMaterialParameter Value;
-		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Instance->FindParameterDefinition(UVScaleId)->GetParameterInfo(), Value));
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, Instance->FindParameterDefinition(UVScaleId)->GetParameterInfo(), Value));
 		EXPECT_EQ(FVector2(Value.Value.GetVector4()), FVector2(2, 3));
-		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = MaterialParameters::EmissiveName()}, Value));
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = MaterialParameters::EmissiveName()}, Value));
 		EXPECT_EQ(FVector3f(Value.Value.GetVector4()), FVector3f(.1f, .2f, .3f));
-		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = MaterialParameters::BaseColorTextureName()}, Value));
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = MaterialParameters::BaseColorTextureName()}, Value));
 		EXPECT_EQ(Value.Value.GetTexture().TextureFallback, EMaterialTextureFallback::Black);
 		DTexture* Metallic = nullptr;
 		DTexture* Roughness = nullptr;
@@ -2343,7 +2342,7 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::BaseColorTextureName(), BaseColor));
 		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::EmissiveTextureName(), Emissive));
 		EXPECT_EQ(Emissive, BaseColor);
-		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = bTranslucent ? MaterialParameters::OpacityName()
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = bTranslucent ? MaterialParameters::OpacityName()
 			: MaterialParameters::OpacityMaskName()}, Value));
 		EXPECT_FLOAT_EQ(Value.Value.GetScalar(), .5f);
 	}

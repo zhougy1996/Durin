@@ -87,18 +87,18 @@ namespace Durin
 			return {EMaterialLayoutError::ResourceLimit};
 		if (Layout.UniformPayloadSize < MaterialUniformHeaderBytes || Layout.UniformPayloadSize % 16
 			|| Resources != TextureParameters.size()) return {EMaterialLayoutError::InvalidField};
-		std::set<FMaterialFieldKey> Names;
+		std::set<std::pair<EMaterialParameterType, FMaterialFieldKey>> Keys;
 		for (const auto& P : NumericParameters)
 		{
 			if (!P.Id.IsValid()) return {EMaterialLayoutError::InvalidParameter, P.Id};
-			if (!MaterialNumericSize(P.Type)) return {EMaterialLayoutError::InvalidType, P.Id};
-			if (!Names.insert(P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
+			if (!IsMaterialParameterType(P.Type) || !MaterialNumericSize(P.Type)) return {EMaterialLayoutError::InvalidType, P.Id};
+			if (!Keys.emplace(P.Type, P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
 		}
 		std::array<bool, MaterialRenderMaxResourceCount> Bound{};
 		for (const auto& P : TextureParameters)
 		{
 			if (!P.Id.IsValid()) return {EMaterialLayoutError::InvalidParameter, P.Id};
-			if (!Names.insert(P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
+			if (!Keys.emplace(EMaterialParameterType::Texture, P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
 			if (P.ResourceIndex >= Resources || std::exchange(Bound[P.ResourceIndex], true))
 				return {EMaterialLayoutError::InvalidField, P.Id};
 			if (Layout.Resources[P.ResourceIndex] > EMaterialTextureDimension::TextureCube)
@@ -110,10 +110,11 @@ namespace Durin
 		return {};
 	}
 
-	auto FUniformExpressionData::FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>
+	auto FUniformExpressionData::FindInput(EMaterialParameterType Type, const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>
 	{
 		for (uint32 I = 0; I < NumericParameters.size(); ++I)
-			if (NumericParameters[I].Id == Id) return FMaterialInputIndex{I, NumericParameters[I].Type, Id};
+			if (NumericParameters[I].Type == Type && NumericParameters[I].Id == Id) return FMaterialInputIndex{I, NumericParameters[I].Type, Id};
+		if (Type != EMaterialParameterType::Texture) return {};
 		for (uint32 I = 0; I < TextureParameters.size(); ++I)
 			if (TextureParameters[I].Id == Id) return FMaterialInputIndex{I, EMaterialParameterType::Texture, Id};
 		return {};

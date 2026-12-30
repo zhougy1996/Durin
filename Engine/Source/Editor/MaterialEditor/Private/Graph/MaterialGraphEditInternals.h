@@ -11,13 +11,7 @@
 // Private helpers shared by material graph commands, layout, and edit sessions.
 namespace Durin::MaterialEditor::GraphEditInternals
 {
-	inline auto UniqueParameterName(const DMaterial& Material, std::string_view BaseName) -> FName
-	{
-		FName Name(BaseName);
-		for (uint32 Suffix = 1; Material.FindParameterDefinition(Name); ++Suffix)
-			Name = FName(std::format("{}{}", BaseName, Suffix));
-		return Name;
-	}
+	auto UniqueParameterName(DObject& Owner, std::string_view BaseName) -> FName;
 
 	auto RemoveGraphNodes(DObject* Owner, std::span<const FGuid> NodeIds, bool bShouldTransact) -> FMaterialGraphCommandResult;
 

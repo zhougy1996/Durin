@@ -62,7 +62,7 @@ namespace Durin
 			EMaterialParameterType Type, TValue& OutValue, TReadValue ReadValue) -> bool
 		{
 			FResolvedMaterialParameter Resolved;
-			if (!Material.ResolveParameterValueByInfo({.Name = Name}, Resolved) || Resolved.Value.GetType() != Type)
+			if (!Material.ResolveParameterValueByInfo(Type, {.Name = Name}, Resolved))
 				return false;
 			OutValue = ReadValue(Resolved.Value);
 			return true;
@@ -149,14 +149,14 @@ namespace Durin
 			auto* Root = Cast<DMaterial>(Key.ResolveObjectPtr());
 			if (!Root) continue;
 			auto Schema = Private::CollectParameterDefinitions(*Root, Root->GetExpressionCollection());
-			if (Change == EMaterialFunctionChange::Parameters)
+			if (Schema && Change == EMaterialFunctionChange::Parameters)
 			{
-				if (!Schema || *Schema == Root->ParameterSchema) continue;
-				std::vector<FMaterialParameterInfo> Changes;
+				if (*Schema == Root->ParameterSchema) continue;
+				std::vector<FMaterialParameterKey> Changes;
 				for (const auto& Definition : *Schema)
 				{
 					const auto* Previous = Root->FindParameterDefinition(Definition.Id);
-					if (!Previous || Previous->Value != Definition.Value) Changes.push_back(Definition.GetParameterInfo());
+					if (!Previous || Previous->Value != Definition.Value) Changes.push_back(Definition.GetKey());
 				}
 				Root->ParameterSchema = std::move(*Schema);
 				if (Changes.empty()) Root->NotifyParameterChanges();
@@ -164,6 +164,11 @@ namespace Durin
 				continue;
 			}
 			if (Schema) Root->ParameterSchema = std::move(*Schema);
+			else
+			{
+				Root->ParameterSchema.clear();
+				DURIN_ERROR("Cannot refresh material '{}': {}", Root->GetObjectPath(), Schema.error().Message);
+			}
 			// The function's StateId already changes the key. Preserve the caller's own identity.
 			FMaterialUpdateContext Updates;
 			FObjectCacheContext Context(Updates);
@@ -406,21 +411,21 @@ namespace Durin
 		return It == Definitions.end() ? nullptr : &*It;
 	}
 
-	auto DMaterialInterface::FindParameterDefinition(FName Name) const -> const FMaterialParameterDefinition*
+	auto DMaterialInterface::FindParameterDefinition(EMaterialParameterType Type, FName Name) const -> const FMaterialParameterDefinition*
 	{
-		return FindParameterDefinitionByInfo({.Name = Name});
+		return FindParameterDefinitionByInfo(Type, {.Name = Name});
 	}
 
-	auto DMaterialInterface::ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool
+	auto DMaterialInterface::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool
 	{
 		return false;
 	}
 
-	auto DMaterialInterface::FindParameterDefinitionByInfo(const FMaterialParameterInfo& Info) const -> const FMaterialParameterDefinition*
+	auto DMaterialInterface::FindParameterDefinitionByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> const FMaterialParameterDefinition*
 	{
 		if (!Info.IsGlobal()) return nullptr;
 		const std::span Definitions = GetParameterDefinitions();
-		const auto It = std::ranges::find(Definitions, Info.Name, &FMaterialParameterDefinition::Name);
+		const auto It = std::ranges::find(Definitions, FMaterialParameterKey{Type, Info.Name}, &FMaterialParameterDefinition::GetKey);
 		return It == Definitions.end() ? nullptr : &*It;
 	}
 
@@ -523,7 +528,7 @@ namespace Durin
 			{
 				FResolvedMaterialParameter Resolved;
 				const auto* Name = TextureParameter.Id.GetName();
-				if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
+				if (!Name || !ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = *Name}, Resolved)) continue;
 				auto* Texture = Resolved.Value.GetTexture().Texture.Get();
 				if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
 			}
@@ -621,7 +626,7 @@ namespace Durin
 		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
 			const auto* Name = Input.Id.GetName();
 			FResolvedMaterialParameter Resolved;
-			if (Name && ResolveParameterValueByInfo({.Name = *Name}, Resolved))
+			if (Name && ResolveParameterValueByInfo(Input.Type, {.Name = *Name}, Resolved))
 				Values.SetParameter(Input, Resolved.Value);
 		});
 		return Values;
@@ -659,13 +664,12 @@ namespace Durin
 				if (auto* Parent = Instance->GetParent()->GetRenderProxy()) State.Parent = Parent->Parameters;
 			Instance->VisitLocalParameterOverrides([&](const FMaterialParameterInfo& Info, const FGuid&, const FMaterialParameterValue& Value) {
 				if (!Info.IsGlobal()) return;
-				const auto [It, Added] = State.Local.try_emplace(Info.Name, Value);
-				if (!Added) Instance->GetLocalParameterValueByInfo(Info, It->second);
+				State.Local.try_emplace(FMaterialParameterKey{Value.GetType(), Info.Name}, Value);
 			});
 		}
 		else
 			for (const auto& Definition : GetParameterDefinitions())
-				State.Local.try_emplace(Definition.Name, Definition.Value);
+				State.Local.try_emplace(Definition.GetKey(), Definition.Value);
 		return State;
 	}
 
@@ -741,22 +745,21 @@ namespace Durin
 	}
 #endif
 
-	void DMaterialInterface::UpdateMaterialParameters(std::span<const FMaterialParameterInfo> Changed)
+	void DMaterialInterface::UpdateMaterialParameters(std::span<const FMaterialParameterKey> Changed)
 	{
 		if (Changed.empty()) return;
 		const auto Publish = [&](std::vector<FMaterialRenderProxy*> Dependents) {
 			if (!RenderProxy) return;
 			std::vector<FMaterialRenderProxy::FWrite> Writes;
 			const auto* Instance = Cast<DMaterialInstance>(this);
-			for (const auto& Info : Changed)
+			for (const auto& Key : Changed)
 			{
-				if (!Info.IsGlobal()) continue;
-				auto& Value = Writes.emplace_back(Info, std::nullopt).second;
+				auto& Value = Writes.emplace_back(Key, std::nullopt).second;
 				if (Instance)
 				{
-					if (!Instance->GetLocalParameterValueByInfo(Info, Value.emplace())) Value.reset();
+					if (!Instance->GetLocalParameterValueByInfo(Key.Type, {.Name = Key.Name}, Value.emplace())) Value.reset();
 				}
-				else if (const auto* Definition = FindParameterDefinitionByInfo(Info)) Value = Definition->Value;
+				else if (const auto* Definition = FindParameterDefinition(Key.Type, Key.Name)) Value = Definition->Value;
 			}
 			RenderProxy->UpdateParameters(std::move(Writes), std::move(Dependents));
 		};

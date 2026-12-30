@@ -17,12 +17,12 @@ namespace Durin::MaterialEditor::MaterialEditing
 	MATERIALEDITOR_API auto SetParameterDefault(DMaterial& Material, FGuid Id, const FMaterialParameterValue& Value,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	// Renames all references while preserving the parameter ID and instance overrides.
-	MATERIALEDITOR_API auto RenameParameter(DMaterial& Material, const FGuid& ParameterId, FName Name,
+	MATERIALEDITOR_API auto RenameParameter(DObject& Owner, const FGuid& ParameterId, FName Name,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	// Removes every node referencing this parameter; RemoveNodes deletes individual references.
 	MATERIALEDITOR_API auto DeleteParameter(DMaterial& Material, const FGuid& ParameterId,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
-	MATERIALEDITOR_API auto ConvertConstantToParameter(DMaterial& Material, const FGuid& NodeId, FName Name,
+	MATERIALEDITOR_API auto ConvertConstantToParameter(DObject& Owner, const FGuid& NodeId, FName Name,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	struct FMaterialGraphSurfaceNodeRequest
 	{

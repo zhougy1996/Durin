@@ -153,7 +153,7 @@ namespace Durin::MaterialEditor
 			std::optional<FMaterialParameterDefinition> Shared;
 			if (auto* Parameter = Cast<DMaterialExpressionParameter>(&Replacement))
 			{
-				if (auto Valid = ResolveParameterExpression(Owner, Candidate.Expressions, *Parameter,
+				if (auto Valid = ResolveParameterExpression(Candidate.Expressions, *Parameter,
 					Cast<DMaterialExpressionParameter>(Existing), &Peers); !Valid) return Valid;
 				if (!Peers.empty()) Shared = Parameter->GetParameterDefinition();
 			}

@@ -294,7 +294,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(Material->FindParameterDefinition(TintId)->Value.GetVector4(), FVector4(1, 2, 3, 4));
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.front()->Id, Constant->Id);
-	EXPECT_EQ(Material->FindParameterDefinition("Tint")->Id, TintId);
+	EXPECT_EQ(Material->FindParameterDefinition(EMaterialParameterType::Vector4, "Tint")->Id, TintId);
 	ASSERT_TRUE(MaterialEditing::DeleteParameter(*Material, TintId));
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
 	ASSERT_TRUE(Transactions->Undo());
@@ -304,7 +304,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 	ASSERT_NE(Restored, nullptr);
 	EXPECT_EQ(Restored->Value, FVector4(1, 2, 3, 4));
 	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_EQ(Material->FindParameterDefinition("Tint")->Id, TintId);
+	EXPECT_EQ(Material->FindParameterDefinition(EMaterialParameterType::Vector4, "Tint")->Id, TintId);
 	Transactions->Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -348,7 +348,7 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	Edit->Metadata.Name = "OtherAmount";
 	ASSERT_TRUE(AuthoringGraph->ReplaceExpression(*Edit.Get()));
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 2u);
-	const auto OtherId = Material->FindParameterDefinition("OtherAmount")->Id;
+	const auto OtherId = Material->FindParameterDefinition(EMaterialParameterType::Scalar, "OtherAmount")->Id;
 	EXPECT_NE(OtherId, Id);
 	Edit->Metadata.Name = "Amount";
 	Edit->DefaultValue = .1f;
@@ -360,14 +360,14 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Material, Id, "RenamedAmount"));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_NE(Material->FindParameterDefinition("Amount"), nullptr);
+	EXPECT_NE(Material->FindParameterDefinition(EMaterialParameterType::Scalar, "Amount"), nullptr);
 	ASSERT_TRUE(Transactions->Redo());
-	const auto* Renamed = Material->FindParameterDefinition("RenamedAmount");
+	const auto* Renamed = Material->FindParameterDefinition(EMaterialParameterType::Scalar, "RenamedAmount");
 	ASSERT_NE(Renamed, nullptr);
 	EXPECT_EQ(Renamed->Id, Id);
 	EXPECT_EQ(AuthoringGraph->FindNode(FirstNodeId)->GetView().PrimaryLabel, Renamed->DisplayName);
 	FResolvedMaterialParameter Resolved;
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Instance->FindParameterDefinition(Id)->GetParameterInfo(), Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Instance->FindParameterDefinition(Id)->GetParameterInfo(), Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .8f);
 	EXPECT_EQ(Resolved.Definition->Name, FName("RenamedAmount"));
 	ASSERT_TRUE(AuthoringGraph->RemoveNodes(std::array{*B}));
@@ -412,10 +412,6 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 	const auto MissingName = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_FALSE(MissingName);
 	Definition.Name = "Amount";
-	const auto ConflictingType = MaterialEditing::CreateParameter(*Material, Definition, false);
-	ASSERT_FALSE(ConflictingType);
-	EXPECT_EQ(Material->FindParameterDefinition(Definition.Id), nullptr);
-	Definition.Name = "IndependentAmount";
 	const auto Created = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_TRUE(Created);
 	const auto* Normalized = Material->FindParameterDefinition(Definition.Id);
@@ -430,7 +426,7 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 	const auto InvalidReplacement = Graph->ReplaceExpression(*Draft, false);
 	EXPECT_FALSE(InvalidReplacement);
 	EXPECT_EQ(InvalidReplacement.Message.find("The parameter definition is invalid."), 0u);
-	EXPECT_NE(Material->FindParameterDefinition("Amount"), nullptr);
+	EXPECT_NE(Material->FindParameterDefinition(EMaterialParameterType::Scalar, "Amount"), nullptr);
 	Draft->Metadata.Name = "ValidRetry";
 	ASSERT_TRUE(Graph->ReplaceExpression(*Draft, false));
 }
@@ -451,7 +447,7 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 	ASSERT_TRUE(ConsumerId);
 	const auto Promoted = MaterialEditing::ConvertConstantToParameter(*Material, Id, "Tint");
 	ASSERT_TRUE(Promoted) << FormatMaterialGraphCommandResult(Promoted);
-	const auto* Definition = Material->FindParameterDefinition("Tint");
+	const auto* Definition = Material->FindParameterDefinition(EMaterialParameterType::Vector4, "Tint");
 	ASSERT_NE(Definition, nullptr);
 	EXPECT_EQ(Definition->Type, EMaterialParameterType::Vector4);
 	EXPECT_NEAR(Definition->Value.GetVector4().z, .6, 1.e-6);

@@ -28,6 +28,7 @@ namespace Durin::Private
 		const FObjectReplacementMap* Replacements = nullptr;
 		const DMaterialExpressionFunctionCall* ChangedCall = nullptr;
 		DMaterialFunctionInterface* NewFunction = nullptr;
+		std::unordered_map<FGuid, std::string>* SourcePaths = nullptr;
 	};
 
 	auto CollectParameterDefinitions(const DObject& Owner, const FMaterialExpressionCollection& Collection,

@@ -109,6 +109,29 @@ namespace Durin
 		Vector4,
 	};
 
+	// Short vector values are expression or collection data. Material overrides use four lanes.
+	constexpr auto IsMaterialParameterType(EMaterialParameterType Type) -> bool
+	{
+		return Type == EMaterialParameterType::Scalar || Type == EMaterialParameterType::Vector4
+			|| Type == EMaterialParameterType::Texture;
+	}
+
+	// Transient identity for global parameters. Serialized records already carry the type through their array.
+	struct FMaterialParameterKey
+	{
+		EMaterialParameterType Type;
+		FName Name;
+
+		auto operator==(const FMaterialParameterKey&) const -> bool = default;
+		struct FHash
+		{
+			auto operator()(const FMaterialParameterKey& Key) const -> size_t
+			{
+				return std::hash<FName>{}(Key.Name) * 31 + static_cast<size_t>(Key.Type);
+			}
+		};
+	};
+
 	// Selects editor presentation without changing the parameter's runtime type.
 	DENUM()
 	enum class EMaterialParameterPresentation : uint8
@@ -378,6 +401,7 @@ namespace Durin
 
 		FName Name;
 
+		auto GetKey() const -> FMaterialParameterKey { return {Type, Name}; }
 		auto GetParameterInfo() const -> FMaterialParameterInfo { return {.Name = Name}; }
 
 		// Derived declaration type; validation requires agreement with Value.GetType().

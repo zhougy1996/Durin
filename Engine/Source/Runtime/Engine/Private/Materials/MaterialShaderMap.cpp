@@ -21,7 +21,7 @@ namespace Durin
 		bool Compatible = true;
 		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
 			const auto* Name = Input.Id.GetName();
-			const auto* Definition = Name ? Root->FindParameterDefinitionByInfo({.Name = *Name}) : nullptr;
+			const auto* Definition = Name ? Root->FindParameterDefinition(Input.Type, FName(*Name)) : nullptr;
 			if (!Definition || !Uniforms.Matches(Input, Definition->Value)) Compatible = false;
 		});
 		return Compatible;
@@ -43,11 +43,11 @@ namespace Durin
 		return ShaderMapId.IsValid() && !Required.empty() && RequiredEntries == Required
 			&& ShaderContent && CompilationOutput.Entries.size() == Required.size();
 	}
-	auto FMaterialShaderMap::FindParameterInput(const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>
+	auto FMaterialShaderMap::FindParameterInput(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>
 	{
 		if (!Info.IsGlobal()) return {};
 		if (!UniformProgram) return {};
-		return GetUniformExpressionSet().FindInput(Info.Name.ToString());
+		return GetUniformExpressionSet().FindInput(Type, Info.Name.ToString());
 	}
 	auto FMaterialShaderMap::CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool
 	{

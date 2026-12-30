@@ -71,7 +71,9 @@ namespace Durin
 	struct FMaterialParameterReachability
 	{
 		FMaterialProgramValidationResult Validation;
-		std::unordered_set<FName> ParameterNames;
+		std::unordered_set<FMaterialParameterKey, FMaterialParameterKey::FHash> Parameters;
+		// Declaration sources are shared by all instance editors for this graph revision.
+		std::unordered_map<FGuid, std::string> DeclarationPaths;
 	};
 #endif
 
@@ -253,9 +255,9 @@ namespace Durin
 
 		ENGINE_API virtual auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition>;
 		ENGINE_API auto FindParameterDefinition(const FGuid& Id) const -> const FMaterialParameterDefinition*;
-		ENGINE_API auto FindParameterDefinition(FName Name) const -> const FMaterialParameterDefinition*;
-		ENGINE_API auto FindParameterDefinitionByInfo(const FMaterialParameterInfo& Info) const -> const FMaterialParameterDefinition*;
-		ENGINE_API virtual auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool;
+		ENGINE_API auto FindParameterDefinition(EMaterialParameterType Type, FName Name) const -> const FMaterialParameterDefinition*;
+		ENGINE_API auto FindParameterDefinitionByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> const FMaterialParameterDefinition*;
+		ENGINE_API virtual auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool;
 #if DURIN_WITH_EDITOR
 		// GameThread only. Share one result across a batch. Authored queries follow the
 		// current graph, including transitive function revisions, independently of compilation.
@@ -368,7 +370,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		void RebindMaterialParameters(FObjectCacheContext& Context);
 #endif
-		void UpdateMaterialParameters(std::span<const FMaterialParameterInfo> Changed);
+		void UpdateMaterialParameters(std::span<const FMaterialParameterKey> Changed);
 		ENGINE_API auto NotifyParameterChanges() -> void;
 
 	private:

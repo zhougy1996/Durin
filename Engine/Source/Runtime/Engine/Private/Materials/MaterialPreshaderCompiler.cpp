@@ -158,7 +158,7 @@ namespace Durin
 				Plan.Width = static_cast<uint8>(uint8(Value.ResultType) + 1);
 				if (const auto* Parameter = Value.As<MIR::FParameter>())
 				{
-					const auto Input = static_cast<uint16>(Uniforms.FindInput(Parameter->GetId())->Index);
+					const auto Input = static_cast<uint16>(Uniforms.FindInput(Parameter->GetParameterType(), Parameter->GetId())->Index);
 					auto& First = Parameters[Input];
 					if (!First) First = Index;
 					Plan.Owner = *First;
@@ -228,7 +228,7 @@ namespace Durin
 				if (const auto* Parameter = Values[Index].As<MIR::FParameter>())
 				{
 					if (Parameter->Op != MIR::EParameter::TextureParameter) continue;
-					const auto Texture = Uniforms.FindInput(Parameter->GetId()).value();
+					const auto Texture = Uniforms.FindInput(Parameter->GetParameterType(), Parameter->GetId()).value();
 					Entry.Requirements.ResourceIndices.push_back(Uniforms.TextureParameters[Texture.Index].ResourceIndex);
 				}
 

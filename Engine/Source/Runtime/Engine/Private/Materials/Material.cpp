@@ -1,5 +1,4 @@
 #include "Profiling/Profiling.h"
-#include "MaterialParameterMutation.h"
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
@@ -124,9 +123,9 @@ namespace Durin
 		return ParameterSchema;
 	}
 
-	auto DMaterial::ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool
+	auto DMaterial::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool
 	{
-		const FMaterialParameterDefinition* Definition = FindParameterDefinitionByInfo(Info);
+		const FMaterialParameterDefinition* Definition = FindParameterDefinitionByInfo(Type, Info);
 		if (!Definition) return false;
 		OutParameter.Definition = Definition;
 		OutParameter.Value = Definition->Value;
@@ -185,33 +184,23 @@ namespace Durin
 
 	auto DMaterial::SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>
 	{
-		const auto* Definition = FindParameterDefinition(Name);
-		const auto Validated = ValidateNamedMaterialParameter(Definition, EMaterialParameterType::Scalar);
-		if (!Validated) return Validated;
-		return SetParameterValueByInfo(Definition->GetParameterInfo(), FMaterialParameterValue::MakeScalar(Value));
+		return SetParameterValueByInfo({.Name = Name}, FMaterialParameterValue::MakeScalar(Value));
 	}
 
 	auto DMaterial::SetVector2ParameterValue(FName Name, const FVector2& Value) -> std::expected<void, std::string>
 	{
-		const auto* Definition = FindParameterDefinition(Name);
-		const auto Validated = ValidateNamedMaterialParameter(Definition, EMaterialParameterType::Vector4);
-		if (!Validated) return Validated;
-		return SetParameterValueByInfo(Definition->GetParameterInfo(), FMaterialParameterValue::MakeVector4(FVector4(Value, 0, 0)));
+		return SetParameterValueByInfo({.Name = Name}, FMaterialParameterValue::MakeVector4(FVector4(Value, 0, 0)));
 	}
 
 	auto DMaterial::SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>
 	{
-		const auto* Definition = FindParameterDefinition(Name);
-		const auto Validated = ValidateNamedMaterialParameter(Definition, EMaterialParameterType::Vector4);
-		if (!Validated) return Validated;
-		return SetParameterValueByInfo(Definition->GetParameterInfo(), FMaterialParameterValue::MakeVector4(FVector4(Value, 0)));
+		return SetParameterValueByInfo({.Name = Name}, FMaterialParameterValue::MakeVector4(FVector4(Value, 0)));
 	}
 
 	auto DMaterial::SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>
 	{
-		const auto* Definition = FindParameterDefinition(Name);
-		const auto Validated = ValidateNamedMaterialParameter(Definition, EMaterialParameterType::Texture);
-		if (!Validated) return Validated;
+		const auto* Definition = FindParameterDefinition(EMaterialParameterType::Texture, Name);
+		if (!Definition) return std::unexpected("Material parameter does not exist: " + Name.ToString());
 		auto Candidate = Definition->Value;
 		Candidate.GetTexture().Texture = Value;
 		return SetParameterValueByInfo(Definition->GetParameterInfo(), Candidate);
@@ -219,7 +208,7 @@ namespace Durin
 
 	auto DMaterial::SetParameterValueEditorOnly(const FName& ParameterName, const FMaterialParameterMetadata& Meta) -> bool
 	{
-		const auto* Definition = FindParameterDefinition(ParameterName);
+		const auto* Definition = FindParameterDefinition(Meta.Value.GetType(), ParameterName);
 		if (!Definition || !Definition->Value.HasSameType(Meta.Value)) return false;
 		auto Candidate = *Definition;
 		Candidate.Value = Meta.Value;
@@ -250,7 +239,7 @@ namespace Durin
 
 	auto DMaterial::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
-		auto Entry = std::ranges::find(ParameterSchema, Info, &FMaterialParameterDefinition::GetParameterInfo);
+		auto Entry = std::ranges::find(ParameterSchema, FMaterialParameterKey{Value.GetType(), Info.Name}, &FMaterialParameterDefinition::GetKey);
 		if (Entry == ParameterSchema.end() || !Info.IsGlobal())
 			return std::unexpected("Material parameter does not exist: " + Info.Name.ToString());
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return std::unexpected("Editing material parameter defaults requires authored data.");
@@ -272,7 +261,8 @@ namespace Durin
 
 		*Entry = std::move(Definition);
 		MarkPackageDirty();
-		UpdateMaterialParameters(std::span(&Info, 1));
+		const std::array Changes{Entry->GetKey()};
+		UpdateMaterialParameters(Changes);
 		GraphChanges.Publish(*this);
 		NotifyObjectPropertyChanged(*this, {});
 		return {};
@@ -488,7 +478,11 @@ namespace Durin
 			CachedExpressionData.reset();
 			if (auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection()))
 				ParameterSchema = std::move(*Schema);
-			else if (Previous.Domain == Domain && Previous.Properties == StaticProperties) return;
+			else
+			{
+				ParameterSchema.clear();
+				DURIN_ERROR("Cannot refresh material '{}': {}", GetObjectPath(), Schema.error().Message);
+			}
 		}
 		const auto Revision = GetMaterialContentRevision();
 		PublishMaterialEdit(Previous, bGraphChanged, bInteractive || bParameterDefault);
