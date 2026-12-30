@@ -481,19 +481,10 @@ See [declared shader usages](MaterialShaderStages.md#declared-usages) for the
 entry policy and [asset cooking](../../Assets/Build/Cooking.md) for package
 publication.
 
-To cook the instance chain and nested function material, then replay both
-in Win64 Editor and Game, run the commands in one PowerShell session. Editor cooks the same output as
-base properties and static switch overrides change. Edits confined to disabled
-switch records preserve the compiled inputs and schedule no shader work. Game
-loads the texture-override leaf in each snapshot and checks effective material
-properties, texture addressing, collection defaults, High and Low parameter
-resolution, dynamic instance overrides and exclusion of editor hit proxies.
-The exporter uses the base package’s published shader hashes to produce
-missing and corrupt libraries. Missing code prevents preparation. Corrupt
-code fails on first use. Restoring the library lets the same assets prepare
-and render again. The nested material
-loads at both qualities without its source functions. Editor replay also
-checks same-platform transfer. Neither replay loads ShaderBuild.
+For changes to cooked material data or runtime loading, export a fresh
+corpus before starting either replay. Both processes use the same files.
+Replay checks cooked materials without authored dependencies, including
+failure and recovery when shader code is missing.
 
 ```powershell
 $env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
@@ -649,10 +640,7 @@ bindings and render resource publication.
 
 `MaterialCompilerTests` compiles authored expressions to exercise concurrent
 evaluation, arithmetic failure, texture rebinding and recovery after missing
-inputs. Vulkan pixel readback checks numeric results. `MaterialCookGameDrawTests`
-replays the materials exported by `MaterialCookTests` in Game. It changes a
-dynamic parameter on a cooked instance and checks that the same render
-proxy rejects an overflowing result and accepts the corrected value.
+inputs. Vulkan pixel readback checks numeric results.
 
 Each `FMaterialUniformInputs` set belongs to one admitted program, including
 empty programs. Publication checks the typed identity and converts each

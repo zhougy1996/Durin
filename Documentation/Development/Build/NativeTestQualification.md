@@ -77,13 +77,6 @@ assertions. Results describe the selected build profile and host; they do not
 measure end-to-end file import. This target is excluded from ordinary
 domain and `all` runs. Routine texture tests only check output and lifecycle behavior.
 
-Material feature targets retain correctness coverage without repeated latency
-sampling. Run `./DevTool test MaterialQualificationTests --report`
-explicitly (on Windows, use `.\DevTool.bat` as the launcher) for
-256-node graph layout median/p95, graph-load timing, dynamic parameter updates
-and material object queries. These CPU qualification cases are excluded
-from ordinary domain and `all` runs.
-
 Ordinary correctness builds and tests may run while other agents are active,
 subject to the repository's single-writer and no-overlapping-build rules. GPU
 timing qualification is different: results are authoritative only from an
@@ -106,12 +99,11 @@ execution.
 
 ## Vulkan Creation Qualification Memory
 
-On Windows, `VulkanCreationQualificationTests` and
-`MaterialCreationQualificationTests` retain the active Khronos validation DLL
+On Windows, `VulkanCreationQualificationTests` retains the active Khronos validation DLL
 until test-process exit. Before the first `RHIInit`, the fixture creates and
 destroys a minimal Vulkan instance on the test main thread and acquires one reference to the validation
 DLL selected by the Vulkan loader. The bootstrap is outside measured rounds.
-The fixtures enable `VulkanRHI.Validation` in Debug and disable it in Release.
+The fixture enables `VulkanRHI.Validation` in Debug and disables it in Release.
 The bootstrap runs only when engine policy requests diagnostics. An unavailable validation
 layer leaves ordinary RHI capability negotiation in control. Initializing the
 DLL on a short-lived RHI owner thread and retaining it afterward is insufficient

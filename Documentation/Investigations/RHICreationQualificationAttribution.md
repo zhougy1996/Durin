@@ -2,7 +2,7 @@
 
 **Status:** Open — validation DLL lifetime retention reproduced independently; allocation-stack and host-wait attribution remain unresolved
 
-**Last reviewed:** 2026-09-10
+**Last reviewed:** 2026-12-30
 
 ## Scope And Verdict
 
@@ -325,9 +325,8 @@ and must never replace continuous peak-memory qualification silently.
 
 ## Reproduction And Evidence
 
-Use the repository test launcher and `qualification` mode. The existing
-`MaterialCreationQualificationTests` and `VulkanCreationQualificationTests`
-remain the owning targets. The historical diagnostic settings below applied
+Use `VulkanCreationQualificationTests` for Vulkan resource creation.
+The material frame measurements are historical. The diagnostic settings below applied
 to one child process and were recorded in its host receipt. The
 `DURIN_CREATION_DIAGNOSTIC_*` controls and lifecycle attribution case have now
 been removed; only ordinary qualification configuration remains supported:
@@ -374,7 +373,6 @@ stable timing acceptance, or complete internal allocation attribution is claimed
 
 Relevant implementation:
 
-- [Material qualifier](../../Engine/Tests/Native/EngineTests/Private/MaterialCreationQualificationTests.cpp)
 - [Vulkan qualifier](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanCreationQualificationTests.cpp)
 - [Memory sampler and configuration receipt](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanCreationQualificationSupport.h)
 - [Vulkan diagnostic policy](../../Engine/Source/Runtime/VulkanRHI/Private/VulkanDynamicRHI.cpp)

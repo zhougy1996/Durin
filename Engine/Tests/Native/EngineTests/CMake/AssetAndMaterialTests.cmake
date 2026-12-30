@@ -525,17 +525,13 @@ durin_add_native_test(MaterialCompileShutdownTests
 
 durin_add_native_test(MaterialCookTests
 	DOMAINS material material-cook
-	MODULES engine renderer asset-tools asset-forge-builtins static-mesh-build
+	MODULES engine renderer
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialCookTests/TestEnvironment.cpp
-		Private/Materials/MaterialCookTests.cpp Private/Materials/MaterialFunctionCookTests.cpp
+		Private/Materials/MaterialCookTests.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_level_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES
 		NativeShaderTestDependencies
 		Core
@@ -544,14 +540,8 @@ durin_add_native_test(MaterialCookTests
 		ApplicationCore
 		RenderCore
 		Renderer
-		AssetTools
-		AssetForgeBuiltins
-		MonaCore
-		Mona
-		DurinEd
-		MeshBuilder
 	RUNTIME_ONLY_TARGETS TextureCompressor
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
+	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )
 
@@ -592,40 +582,6 @@ durin_add_native_test(MaterialPackageTests
 		Private/Materials/TexturedSurfaceTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	LIBRARIES Core CoreDObject Engine DerivedDataCache RenderCore AssetForgeBuiltins MeshBuilder TextureCompressor
-	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
-	EDITOR_ONLY
-)
-
-durin_add_native_test(MaterialQualificationTests
-	KIND qualification
-	DOMAINS material render-performance
-	MODULES engine material-editor renderer
-	TIMEOUT 900
-	SOURCES Private/Materials/MaterialQualificationTests.cpp
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-	LIBRARIES
-		NativeShaderTestDependencies
-		ShaderBuild
-		DerivedDataCache
-		Core
-		CoreDObject
-		Engine
-		ApplicationCore
-		RenderCore
-		Renderer
-		AssetTools
-		AssetForgeBuiltins
-		MonaCore
-		Mona
-		DurinEd
-		MaterialEditor
-		StaticMeshEditor
-		TextureEditor
-		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
 	EDITOR_ONLY
 )

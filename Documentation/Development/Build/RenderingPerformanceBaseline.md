@@ -40,9 +40,6 @@ with a smaller worker pool provides no timing baseline.
 | `RDGQualificationTests` | Synthetic and production-shaped graph execution with CPU-backed resources | compile median and p95 |
 | `VulkanAsyncComputeQualificationTests` | Headless Vulkan RDG fork and join with identical raster and compute readers | Device frame span, reader windows, intersection and uncovered time |
 | `VulkanCreationQualificationTests` | Vulkan resource batches and checked binding submission | shader and resource creation time, instrumentation overhead, allocation pressure; binding producer and queue/replay CPU samples |
-| `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, submission serial deltas and memory samples |
-| `MaterialQualificationTests` | Material graph layout and loading, dynamic instance updates and object queries | Layout median/p95, load time, individual and batched edits, fresh and reused query contexts |
-| `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples |
 | `GPUScenePerformanceVulkanTests` | 64 colored box instances and an optional wrapped dispatch benchmark | Mean batch wall time per rendered frame and optional dispatch CSV |
 | `DirectionalShadowPerformanceVulkanTests` | Five boxes and a receiver under a directional light, 1920x1080 | Mean batch wall time per rendered frame through GPU completion, 30 warm-up and 120 measured frames |
 | `MetalReassociationTests` | Native Metal paired shader comparison on macOS | GPU command-buffer median/p95, paired deltas, output differences and a split-origin visibility check |
@@ -151,26 +148,7 @@ The default groups acquire prefixes and release suffixes inside explicit
 GPU submissions. Command buffer counts may change here. Compare reader
 timestamps and verify both output images across configurations.
 
-### Binding Update and Submission Workload
-
-Run `./DevTool test MaterialQualificationTests --report` to measure dynamic
-parameter updates on 1,000 and 10,000 instances. Each workload sets 1, 4 or
-16 numeric parameters individually and in batches. The report also includes
-unchanged and rejected batches. These timings cover calls on the game thread.
-Rendering commands drain outside the timed interval.
-
-Run `./DevTool test MaterialCollectionRenderQualificationTests --report`
-for the three-run, 30-warm-up/120-sample Collection workload. It measures `RenderView` CPU work for
-a masked triangle on a static mesh component at 192x108 with a fixed world
-parameter override and Unlit view. Frame boundaries fall outside the measured interval.
-The CSV records run and sample indices and CPU duration in nanoseconds (run, sample, render_view_ns).
-The collection and material creation fixtures now use world components.
-Measure fresh baselines before comparing timings against these workloads.
-`MaterialRenderingVulkanTests` retains the per-world parameter correctness
-checks without repeated sampling or an environment-variable benchmark mode.
-Retain work with `DURIN_TEST_KEEP_WORK=1` and record the exact revision, command,
-build/Tracy settings and log/XML alongside each CSV. Debug or nonexclusive runs
-are diagnostic; these fixtures impose no device-independent timing threshold.
+### GBuffer culling
 
 The compatible-instance [GBuffer culling path](../../Runtime/Rendering/Pipeline/GBuffer.md#compatible-instance-culling)
 remains explicitly opt-in. Eligible ISM draws use per-instance visibility at

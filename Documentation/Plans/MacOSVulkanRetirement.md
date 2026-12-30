@@ -2,7 +2,7 @@
 
 Summary: Make Metal the sole macOS RHI, move Vulkan qualification to Windows and remove macOS Vulkan dependencies from development through Game delivery.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 Status: Active
 Completed:
@@ -13,6 +13,7 @@ Stages 0–2 and [Stage 4](#stage-4-evidence) are implemented. macOS now selects
 headless devices. Win64 retains Vulkan. Interactive Cocoa and fresh Win64
 acceptance remain outstanding. Stage 3 source changes are in place.
 Migration of shared machine settings and clean delivery verification are deferred.
+The Windows gate uses material rendering checks after retirement of the timing fixture.
 
 The [Stage 7J baseline](Archive/2026-12/MetalRHIArchitectureAlignment.md#stage-7j-swiftshader-baseline)
 reproduced the same SwiftShader failures before and after the shared RHI
@@ -358,7 +359,7 @@ This host excludes VulkanRHI. Stage 5 still requires Win64 compilation,
 `VulkanRHIIntegrationTests`, `VulkanQueueQualificationTests` (including
 forced fence readback in both execution modes),
 `VulkanAsyncComputeQualificationTests`, `VulkanCreationQualificationTests`
-and `MaterialCreationQualificationTests` on native hardware.
+and `MaterialRenderingVulkanTests` on native hardware.
 
 ### Stage 5: Qualify the final platform matrix
 

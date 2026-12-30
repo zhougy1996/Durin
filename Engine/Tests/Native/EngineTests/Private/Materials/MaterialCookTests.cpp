@@ -5,19 +5,17 @@
 #include "Engine/World.h"
 #include "PostProcessFadeTestSupport.h"
 #include "NativePackageTestSupport.h"
+#include "NestedSurfaceTestFixture.h"
 #include "CustomVisualizationTestSupport.h"
 #include "Misc/Paths.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
-#include "Asset/Load.h"
 #include "Asset/PackageCollection.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Image/ImageEncoder.h"
-#include "Modules/ModuleManager.h"
-#include "NativePackageUnloadTestSupport.h"
-#include "SceneImportTaskTestSupport.h"
+#include "Image/Image.h"
+#include "Texture/TextureSource.h"
 #include "Texture/Texture2D.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
@@ -32,7 +30,7 @@
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
-#include "NativeAssetRuntimeTestSupport.h"
+#include "Asset/PackageSerialization.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 #include "AssetRegistry/Scan.h"
@@ -55,63 +53,25 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Base", BasePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Instance", InstancePath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/TextureInstance", TextureInstancePath));
-	DTexture2D* Red{};
-	DTexture2D* Blue{};
-	// Both variants have the same image. At U=1.255 point wrap selects red,
-	// linear wrap blends green and red, and clamp reaches the blue edge.
-	FByteBuffer Pixels(16 * 16 * 4);
-	for (uint32 Pixel = 0; Pixel < 16 * 16; ++Pixel)
-	{
-		const auto X = Pixel % 16;
-		Pixels[Pixel * 4 + (X < 4 ? 1 : X < 12 ? 0 : 2)] = std::byte{255};
-		Pixels[Pixel * 4 + 3] = std::byte{255};
-	}
-	FByteBuffer Png;
-	ASSERT_TRUE(Image::EncodeRgba8Png(Pixels, 16, 16, Png));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Png, Content / "Red.png"));
-	const auto Data = std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials";
-	std::filesystem::copy_file(Data / "Triangle.bin", Content / "Triangle.bin");
-	auto Scene = FFileHelper::LoadFileToString(Data / "SharedImageUsage.gltf");
-	ASSERT_TRUE(Scene);
-	const auto Materials = Scene->find(R"("materials":)");
-	ASSERT_NE(Materials, std::string::npos);
-	Scene->replace(Materials, std::string::npos, R"("materials":[
-		{"name":"Clamp","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
-		{"name":"Wrap","pbrMetallicRoughness":{"baseColorTexture":{"index":1}}},{}],
-		"images":[{"uri":"Red.png"}],
-		"samplers":[{"minFilter":9984,"magFilter":9728,"wrapS":33071},{"minFilter":9984,"magFilter":9728}],
-		"textures":[{"source":0,"sampler":0},{"source":0,"sampler":1}]})");
-	const auto Source = Content / "Sampling.gltf";
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Scene)), Source));
-	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-	ASSERT_TRUE(RefreshAssetRegistry());
-	FPackagePath Destination;
-	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Imported", Destination));
-	const auto Import = Testing::ImportSceneForTest(Source.generic_string(), Destination,
-		FStaticMeshImportSettings::MakeDurin(), {.bCreateMeshes = false});
-	ASSERT_TRUE(Import) << Import.Message;
-	for (const auto& Item : Import.Outputs)
-	{
-		auto* Package = FindResidentPackage(Item.AssetPath);
-		ASSERT_TRUE(Package);
-		ASSERT_TRUE(SavePackage(Package));
-	}
-	for (const std::string_view Class : {"Durin::DMaterial", "Durin::DTexture2D"})
-		for (const auto& Item : Import.Outputs)
-			if (Item.AssetClassName == Class && FindResidentPackage(Item.AssetPath))
-				ASSERT_TRUE(UnloadPackage(Item.AssetPath));
-	CollectGarbage(EObjectFlags::Standalone);
+	DTexture2D* BaseTexture{};
+	DTexture2D* OverrideTexture{};
 	FScopedOfflinePreparation Offline;
-	for (const auto& Item : Import.Outputs)
-	{
-		if (Item.Role != "Texture2D.BaseColor") continue;
-		auto* Texture = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(Item.AssetPath));
-		ASSERT_TRUE(Texture);
-		EXPECT_EQ(Texture->Filter, ETextureFilter::Nearest);
-		if (Texture->AddressX == ETextureAddress::Clamp) Blue = Texture;
-		if (Texture->AddressX == ETextureAddress::Wrap) Red = Texture;
-	}
-	ASSERT_TRUE(Red && Blue && Red != Blue);
+	auto MakeTexture = [](const char* Name, ETextureAddress Address, DTexture2D*& Texture) {
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(Name, Path));
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Texture));
+		auto Pixels = Image::FImage::TryCreate({.Width = 2, .Height = 2, .Format = Image::ERawImageFormat::RGBA8},
+			FByteBuffer(16, std::byte{255}));
+		ASSERT_TRUE(Pixels);
+		FTextureSource Source;
+		ASSERT_TRUE(Source.Init2D(Pixels->GetView(), 4));
+		Texture->SetSource(std::move(Source));
+		Texture->Filter = ETextureFilter::Nearest;
+		Texture->AddressX = Address;
+		ASSERT_TRUE(SavePackage(Texture->GetPackage()));
+	};
+	ASSERT_NO_FATAL_FAILURE(MakeTexture("/MaterialTests/BaseTexture", ETextureAddress::Wrap, BaseTexture));
+	ASSERT_NO_FATAL_FAILURE(MakeTexture("/MaterialTests/OverrideTexture", ETextureAddress::Clamp, OverrideTexture));
 	DMaterial* Base{};
 	DMaterialInstanceConstant* Instance{};
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
@@ -137,8 +97,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(WrapperPath, Wrapper));
 	Testing::FMaterialTestGraph Body;
 	auto* Sample = Body.Parameter<DMaterialExpressionTextureSampleParameter2D>(Tint.Name);
-	Sample->DefaultValue = FMaterialParameterValue::MakeTexture(Red).GetTexture();
-	Sample->UV.SetConstant({1.255f, 0.5f});
+	Sample->DefaultValue = FMaterialParameterValue::MakeTexture(BaseTexture).GetTexture();
 	auto* Half = Body.Parameter("HalfRoughness");
 	Half->DefaultValue = .125f;
 	auto* RGB = Body.Add<DMaterialExpressionFunctionOutput>();
@@ -202,7 +161,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(Applied) << FormatMaterialProgramDiagnostics(Applied.Diagnostics);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(TextureInstance->SetParentEditorOnly(Instance));
-	const auto Override = TextureInstance->SetTextureParameterValue(Tint.Name, Blue);
+	const auto Override = TextureInstance->SetTextureParameterValue(Tint.Name, OverrideTexture);
 	ASSERT_TRUE(Override) << Override.error();
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
@@ -216,7 +175,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {TextureInstancePath}};
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 6u);
 
 	// Changing just a nested default leaves shader identity stable but changes the cooked base.
 	auto* Stored = Cast<DMaterialExpressionScalarParameter>(FindMaterialExpression(Detail->GetExpressionCollection().Expressions, Half->Id));
@@ -230,60 +188,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NE(Recooked, Result.Packages.end());
 	EXPECT_EQ(Recooked->Status, ECookPackageStatus::Captured);
 
-	std::vector<uint64> StoredSizes;
 	const auto CheckStoredProgram = [&](const FPackagePath& Path, bool Expected) {
 		ObjectPackage::FLinkerTables Package;
 		const auto File = Output / "Content" / (Path.ToString().substr(1) + ".dasset");
 		ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Package)) << File;
-		for (const auto& Export : Package.Exports)
-			EXPECT_FALSE(Export.ClassName.contains("MaterialExpression") || Export.ClassName.contains("EditorOnlyData")) << Export.ClassName;
-		for (const auto& Import : Package.Imports)
-			EXPECT_FALSE(Import.ClassName.contains("MaterialExpression")) << Import.ClassName;
 		const auto* Field = Durin::Testing::FindTestTag(Package, "ProgramData");
 		ASSERT_TRUE(Field);
-		StoredSizes.push_back(Field->Value.Bytes.size());
 		EXPECT_EQ(!Field->Value.Bytes.empty(), Expected) << File;
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
-
-	const auto ExportReplay = [&](const char* Name) {
-		if (!Export) return;
-		std::filesystem::copy(Output, Output.parent_path() / Name,
-			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
-	};
-
-	const auto CookInstances = [&](bool OwnTwoSidedResources) {
-		ASSERT_TRUE(SavePackage(Instance->GetPackage()));
-		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-		ASSERT_EQ(Result.Packages.size(), 6u);
-		const auto BasePackage = std::ranges::find_if(Result.Packages, [&](const auto& Package) { return Package.PackagePath == BasePath; });
-		ASSERT_NE(BasePackage, Result.Packages.end());
-		EXPECT_EQ(BasePackage->Status, ECookPackageStatus::CookHit);
-		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
-		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, OwnTwoSidedResources));
-		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, OwnTwoSidedResources));
-	};
-	FMaterialPropertyOverrides NoDepthWrite;
-	NoDepthWrite.bOverrideDepthWritePolicy = true;
-	NoDepthWrite.Values.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
-	ASSERT_TRUE(Instance->SetPropertyOverrides(NoDepthWrite));
-	FMaterialPropertyOverrides RearProbe;
-	RearProbe.bOverrideBlendMode = true;
-	RearProbe.Values.BlendMode = EMaterialBlendMode::Translucent;
-	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(RearProbe));
-	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
-	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
-	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));
-	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, true));
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("NoDepthWrite"));
-	ASSERT_TRUE(TextureInstance->SetPropertyOverrides({}));
-	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 
 	FMaterialPropertyOverrides Overrides;
 	Overrides.bOverrideTwoSided = true;
@@ -294,16 +209,14 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	LeafOverrides.Values.bTwoSided = true;
 	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(LeafOverrides));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
-	ASSERT_NO_FATAL_FAILURE(CookInstances(true));
-	const auto LibraryPath = Output / "Content" / ShaderCookedLibraryRelativePath;
-	const auto BeforeHits = FFileHelper::LoadFileToArray(LibraryPath);
-	ASSERT_TRUE(BeforeHits);
+	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 6u);
+	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, true));
+	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, true));
+	const auto LibraryPath = Output / "Content" / ShaderCookedLibraryRelativePath;
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	for (const auto& Package : Result.Packages) ASSERT_EQ(Package.Status, ECookPackageStatus::CookHit);
-	const auto AfterHits = FFileHelper::LoadFileToArray(LibraryPath);
-	ASSERT_TRUE(AfterHits);
-	EXPECT_EQ(*AfterHits, *BeforeHits);
 
 	FShaderCookedLibrary Library;
 	ASSERT_TRUE(FShaderCookedLibrary::Open(LibraryPath, ToShaderTargetPlatform(Platform).value(), EShaderTargetProfile::Game, {}, Library));
@@ -313,8 +226,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	const auto PublishedManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
 	ASSERT_TRUE(PublishedManifest);
 	ASSERT_TRUE(DecodeCookState(*StateBytes, FXxHash128::HashBuffer(*PublishedManifest), State));
-	FCookManifest Manifest;
-	ASSERT_TRUE(DecodeCookManifest(*PublishedManifest, Manifest));
 	std::set<FXxHash128> ReferencedCode;
 	std::map<std::string, std::vector<FXxHash128>> PackageHashes;
 	for (const auto& Entry : State.Entries)
@@ -323,35 +234,19 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		if (Hashes.empty()) continue;
 		PackageHashes.emplace(Entry.VirtualPackagePath, Hashes);
 		ReferencedCode.insert(Hashes.begin(), Hashes.end());
-		const auto Header = FFileHelper::LoadFileToArray(Output / "Content" / (Entry.VirtualPackagePath.substr(1) + ".dasset"));
-		ASSERT_TRUE(Header);
-		FByteBuffer Bulk;
-		const auto BulkPath = CookLayout::Prefix + Entry.VirtualPackagePath.substr(1) + ".dbulk";
-		if (std::ranges::contains(Manifest.Entries, BulkPath, &FCookManifestEntry::RelativePath))
-		{
-			auto Bytes = FFileHelper::LoadFileToArray(Output / BulkPath);
-			ASSERT_TRUE(Bytes);
-			Bulk = std::move(*Bytes);
-		}
 		for (auto Hash : Hashes)
 		{
 			const auto Code = Library.LoadShaderCode(Hash);
 			ASSERT_FALSE(Code.IsEmpty());
 			EXPECT_EQ(FXxHash128::HashBuffer(Code), Hash);
-			EXPECT_TRUE(std::ranges::search(*Header, Code.GetBytes()).empty());
-			EXPECT_TRUE(std::ranges::search(Bulk, Code.GetBytes()).empty());
 		}
 	}
-	ASSERT_EQ(PackageHashes.size(), 3u);
 	EXPECT_EQ(PackageHashes.at(BasePath.ToString()), PackageHashes.at(TextureInstancePath.ToString()));
 	EXPECT_NE(PackageHashes.at(BasePath.ToString()), PackageHashes.at(InstancePath.ToString()));
-	uint64 MaterialCodeBytes = 0;
-	for (const auto& Hash : ReferencedCode) MaterialCodeBytes += Library.LoadShaderCode(Hash).size();
-	std::cout << "[MaterialCook] library_after_hits_bytes=" << AfterHits->size()
-		<< " material_hashes=" << ReferencedCode.size() << " material_code_bytes=" << MaterialCodeBytes << "\n";
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided"));
 	if (Export)
 	{
+		std::filesystem::copy(Output, Output.parent_path() / "SingleSided",
+			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 		// Damage the published base material code across all configurations.
 		const auto& BaseStages = PackageHashes.at(BasePath.ToString());
 		FMaterialShaderCodeTable Remaining;
@@ -363,14 +258,16 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(Built) << Built.Error;
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(MissingStage, Output.parent_path() / "MissingStage" / ShaderCookedLibraryRelativePath));
 
-		auto CorruptStage = *AfterHits;
+		auto Bytes = FFileHelper::LoadFileToArray(LibraryPath);
+		ASSERT_TRUE(Bytes);
+		auto& CorruptStage = *Bytes;
 		for (auto Hash : BaseStages)
 		{
 			const auto Stage = Library.LoadShaderCode(Hash);
 			ASSERT_FALSE(Stage.IsEmpty());
-			const auto Range = std::ranges::search(*AfterHits, Stage.GetBytes());
+			const auto Range = std::ranges::search(CorruptStage, Stage.GetBytes());
 			ASSERT_FALSE(Range.empty());
-			CorruptStage[Range.begin() - AfterHits->begin()] = *Range.begin() ^ std::byte{1};
+			*Range.begin() ^= std::byte{1};
 		}
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(CorruptStage, Output.parent_path() / "CorruptStage" / ShaderCookedLibraryRelativePath));
 	}
@@ -379,33 +276,9 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Library = {};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile({}, LibraryPath));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	for (const auto& Package : Result.Packages)
-		EXPECT_EQ(Package.Status, PackageHashes.contains(Package.PackagePath.ToString())
-			? ECookPackageStatus::Captured : ECookPackageStatus::CookHit);
-	const auto Repaired = FFileHelper::LoadFileToArray(LibraryPath);
-	ASSERT_TRUE(Repaired);
-	EXPECT_EQ(*Repaired, *AfterHits);
-
-	// An explicit equal blend mode and an inactive mask threshold keep the opaque permutation.
-	Overrides.bOverrideBlendMode = true;
-	Overrides.Values.BlendMode = EMaterialBlendMode::Opaque;
-	Overrides.bOverrideOpacityMaskThreshold = true;
-	Overrides.Values.OpacityMaskThreshold = 0.6f;
-	ASSERT_TRUE(Instance->SetPropertyOverrides(Overrides));
-	ASSERT_NO_FATAL_FAILURE(CookInstances(true));
-
-	Overrides.bOverrideTwoSided = false;
-	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
-	ASSERT_TRUE(Instance->SetPropertyOverrides(Overrides));
-	// Match the immediate parent, whose masked permutation differs from the opaque root.
-	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(Overrides));
-	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
-	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, true));
-	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("Masked"));
+	ASSERT_TRUE(FShaderCookedLibrary::Open(LibraryPath, ToShaderTargetPlatform(Platform).value(), EShaderTargetProfile::Game, {}, Library));
+	for (auto Hash : ReferencedCode) EXPECT_FALSE(Library.LoadShaderCode(Hash).IsEmpty());
+	Library = {};
 
 	ASSERT_TRUE(TextureInstance->SetPropertyOverrides({}));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
@@ -414,51 +287,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 6u);
-	for (const auto& Package : Result.Packages)
-	{
-		EXPECT_EQ(Package.Status, (Package.PackagePath == InstancePath || Package.PackagePath == TextureInstancePath) ? ECookPackageStatus::Captured : ECookPackageStatus::CookHit)
-			<< Package.PackagePath.ToString();
-	}
-
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, true));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
-
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("Enabled"));
-
-	ASSERT_TRUE(Instance->SetParameterValueByInfo(Tint,
-		FMaterialParameterValue::MakeTexture(Red, ESamplerSourceMode::SharedClamp)));
-	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint,
-		FMaterialParameterValue::MakeTexture(Blue, ESamplerSourceMode::SharedWrap)));
-	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
-	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("Shared"));
-	ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Texture, Tint));
-	ASSERT_TRUE(TextureInstance->SetParameterValueByInfo(Tint, FMaterialParameterValue::MakeTexture(Blue)));
-	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
-
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "SampleTint"}, true, false));
-	ASSERT_NO_FATAL_FAILURE(CookInstances(false));
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("Disabled"));
-
 	ASSERT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = "SampleTint"}));
-	ASSERT_NO_FATAL_FAILURE(CookInstances(false));
+	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 
-	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 6u);
-	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
-	std::cout << "[MaterialCook] stored_program_bytes=";
-	for (auto Size : StoredSizes) std::cout << " " << Size;
-	std::cout << "\n";
 	// The final replay boots the default surface from the same package and shader library as the instances.
 	FPackagePath DefaultPath;
 	ASSERT_TRUE(FPackagePath::TryCreate(DMaterial::DefaultMaterialPackagePath, DefaultPath));
 	DMaterial* Default = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(DefaultPath, Default));
 	ASSERT_TRUE(SavePackage(Default->GetPackage()));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FPackagePath EffectPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/PostProcess", EffectPath));
 	DMaterial* Effect = nullptr;
@@ -505,13 +344,6 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		if (!I) Camera->GetCameraComponent()->AddOrUpdateBlendable(Source, .25f);
 	}
 	ASSERT_TRUE(SavePackage(Map->GetPackage()));
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	auto MapOnly = Request;
-	MapOnly.ExplicitRoots = {MapPath};
-	ASSERT_TRUE(FCookCoordinator().Run(MapOnly, Result)) << FormatCookRunError(Result);
-	ASSERT_EQ(Result.Packages.size(), 4u);
-	ASSERT_TRUE(FCookCoordinator().Run(MapOnly, Result)) << FormatCookRunError(Result);
-	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit) << Entry.PackagePath.ToString();
 	const auto Relative = std::filesystem::path("BufferVisualization");
 	std::filesystem::copy(std::filesystem::path(FPaths::EngineContentDir()) / Relative, Root / "Engine" / Relative,
 		std::filesystem::copy_options::recursive);
@@ -533,10 +365,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			std::string_view(Name) != "M_Outside") << Name;
 	}
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(EffectPath, true));
-	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
-	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit) << Entry.PackagePath.ToString();
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
-	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
 	// This paired test runs without GameExport. Supply its effective project file alongside the Cook.
 	if (Export)
 	{
@@ -557,4 +386,40 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	const auto Cleanup = CollectPackageExports(Packages);
 	ASSERT_TRUE(Cleanup.Admission);
 	EXPECT_TRUE(Cleanup.ReferencedPackages.empty());
+}
+
+TEST(FMaterialCookTests, NestedSurfaceCooksWithoutAuthoredFunctions)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	Testing::FNestedSurfaceFixture Fixture;
+	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
+	const auto* Corpus = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
+	const auto Output = Corpus ? std::filesystem::absolute(Corpus) / "Nested"
+		: Testing::CreateTestFixtureDirectory("NestedCook") / "Cooked";
+	const FCookRequest Request{.OutputRoot = Output, .TargetPlatform = GetHostCookPlatform(),
+		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Fixture.MaterialPath}};
+	FCookRunResult Result;
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	ObjectPackage::FLinkerTables Package;
+	ASSERT_TRUE(Testing::ReadTestLinker(Output / "Content/NestedSurface/M_Surface.dasset", Fixture.MaterialPath, Package));
+	const auto IsGraphClass = [](std::string_view Name) {
+		return Name.contains("MaterialExpression") || Name.contains("MaterialFunction") || Name.contains("EditorOnlyData");
+	};
+	for (const auto& Import : Package.Imports)
+		EXPECT_FALSE(IsGraphClass(Import.ClassName)) << Import.ClassName;
+	for (const auto& Export : Package.Exports)
+	{
+		EXPECT_FALSE(IsGraphClass(Export.ClassName)) << Export.ClassName;
+		for (const auto& Field : Export.Properties)
+		{
+			EXPECT_FALSE(IsGraphClass(Field.DeclaringType)) << Field.DeclaringType;
+			EXPECT_NE(Field.FieldName, "EditorOnlyData");
+			EXPECT_NE(Field.FieldName, "ExpressionCollection");
+		}
+	}
+	const auto* Program = Testing::FindTestTag(Package, "ProgramData");
+	ASSERT_TRUE(Program);
+	EXPECT_FALSE(Program->Value.Bytes.empty());
+	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 }

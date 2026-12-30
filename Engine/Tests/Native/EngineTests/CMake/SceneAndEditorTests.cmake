@@ -358,19 +358,6 @@ if(MSVC AND TARGET StaticMeshRenderPreparationVulkanTests)
 	target_compile_options(GPUScenePerformanceVulkanTests PRIVATE /bigobj)
 endif()
 
-durin_add_native_test(MaterialCollectionRenderQualificationTests
-	KIND qualification
-	DOMAINS material render-performance renderer
-	MODULES engine renderer ${_native_backend}-rhi
-	BACKENDS ${_native_backend}
-	TIMEOUT 900
-	SOURCES Private/MaterialCollectionRenderQualificationTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild
-	RUNTIME_ONLY_TARGETS ${_native_rhi}
-	EDITOR_ONLY
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-
 set(_box_scene_fixture
 	KIND qualification
 	MODULES asset-forge-builtins engine renderer static-mesh-build texture-compressor vulkan-rhi
@@ -635,37 +622,6 @@ durin_add_native_test(TextureCookIntegrationTests
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-
-	EDITOR_ONLY
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-
-# Measures material first use separately from routine renderer correctness coverage.
-durin_add_native_test(MaterialCreationQualificationTests
-	KIND qualification
-	DOMAINS material render-performance renderer rhi-creation
-	MODULES asset-forge-builtins engine renderer vulkan-rhi
-	WIN64_ONLY
-	BACKENDS vulkan
-	TIMEOUT 900
-	SOURCES Private/MaterialCreationQualificationTests.cpp
-	LIBRARIES
-		NativeShaderTestDependencies
-		dxgi
-		Core
-		CoreDObject
-		Engine
-		AssetForgeBuiltins
-		ApplicationCore
-		RenderCore
-		Renderer
-		VulkanRHI
-		Vulkan::Vulkan
-	INCLUDE_DIRECTORIES
-		${CMAKE_CURRENT_SOURCE_DIR}/Private
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-		${CMAKE_SOURCE_DIR}/Engine/Tests/Native/VulkanRHITests/Private
 
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle

@@ -150,8 +150,3 @@ implicit thread-local cache and does not queue synchronous editor mutations.
 Function and parameter collection dependency queries filter live
 `DMaterialInterface` instances, including derived types, by the dependency
 predicate.
-
-`FMaterialQualificationTests.ObjectQueryCacheCandidateCost` measures CPU time
-for fresh and reused contexts as the number of unrelated live objects grows.
-It checks the returned family against the fixture and imposes no latency
-threshold. Run it separately through `DevTool` in qualification mode.
