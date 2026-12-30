@@ -109,7 +109,7 @@ namespace Durin::MainFrame
 		if (std::ranges::contains(Providers, nullptr) || !LoadDockWorkspace(Directory, *GlobalTabs, Env)) return false;
 
 		Dock::FTabManager::FMountArgs Args{
-			.DecorateWindow = [this](const auto& Area) { return DecorateLevelWindow(Area); },
+			.DecorateWindow = [this](const auto& Area) { return DecorateFloatingWindow(Area); },
 			.BeginEdit = [Weak](bool Detaching) -> Dock::FTabManager::FGuard {
 				auto Self = Weak.lock();
 				auto Live = Self ? Self->Workspace.lock() : nullptr;
@@ -133,7 +133,7 @@ namespace Durin::MainFrame
 			}
 		};
 		if (!Level->Mount(Args)) return false;
-		auto Content = BuildAreaContent(Level->GetPrimaryArea());
+		auto Content = BuildPrimaryContent();
 		LevelBody = Content.Level;
 		Args.MakeTabContent = [this](const Dock::FKey& Key) { return MakeHostTabContent(Key); };
 		Args.bDocumentTabs = true;
@@ -256,12 +256,12 @@ namespace Durin::MainFrame
 		});
 	}
 
-	auto FWorkspaceShell::DecorateLevelWindow(const std::shared_ptr<MDockingArea>& Area) -> std::shared_ptr<MWidget>
+	auto FWorkspaceShell::DecorateFloatingWindow(const std::shared_ptr<MDockingArea>& Area) -> std::shared_ptr<MWidget>
 	{
 		auto Window = Area->GetManagedWindow();
 		Window->SetTitle(TAttribute<std::string>::CreateLambda([View = std::weak_ptr(Area)] {
 			auto Live = View.lock();
-			return Live && Live->HasSingleStack() ? "Durin - " + Live->GetFirstForegroundTab()->Panel : "Durin - Level";
+			return Live && Live->HasSingleStack() ? "Durin - " + Live->GetFirstForegroundTab()->Panel : "Durin";
 		}));
 		const auto Weak = weak_from_this();
 		Window->SetActivationHandler([Weak] {
@@ -272,11 +272,7 @@ namespace Durin::MainFrame
 			auto Self = Weak.lock();
 			return Self ? Self->Windows.Primary->GetCommandList() : nullptr;
 		});
-		auto Content = BuildAreaContent(Area);
-		auto Body = std::make_shared<MVerticalBox>();
-		Body->AddChild(Content.MenuBar);
-		Body->AddChild(InsetWorkspace(Content.Level, 5), FMonaBoxSize::Fill());
-		return Body;
+		return InsetWorkspace(Area, 5);
 	}
 
 	auto FWorkspaceShell::Focus(Dock::FKey Key) -> void

@@ -46,6 +46,8 @@ namespace Durin
 		public:
 			FKey Key;
 			FTabOwner Source;
+			bool Group = false;
+			std::optional<FVector2d> WindowOffset;
 			std::function<void(const FKey&, const FTabManager&, const std::shared_ptr<MWindow>&)> Dock;
 
 			FTabDrag(const FKey& Tab, FTabOwner Owner, const std::shared_ptr<MWidget>& Button,
@@ -117,10 +119,27 @@ namespace Durin
 
 				// One publication point after dispatch, whether the hit was a stack or the desktop.
 				const auto Screen = Target ? Target->GetWindowGeometryInScreen() : FMonaWindowGeometry{};
-				App.Defer([Source = Source, Key = Key, Point, Target, Screen, Dock = std::move(Dock)] {
+				App.Defer([Source = Source, Key = Key, Point, Target, Screen, Offset = WindowOffset, Dock = std::move(Dock)] {
 					auto Owner = Source();
 					if (!Owner || !Owner->CanDragTab(Key) || Mona::FSlateApplication::Get().FindPointerWindow(Point) != Target) return;
-					if (!Target) Owner->FloatTabAt(Key, Point);
+					if (!Target && Offset)
+					{
+						auto Window = Owner->WindowFor(Key);
+						if (!Window || Window->IsMaximized()) return;
+						const auto Env = GetEnvironment(*Window);
+						auto Bounds = Placement(Env, Point, {1, 1});
+						if (!Bounds) return;
+						const auto Size = Window->GetWindowGeometryInScreen().GetLogicalSize();
+						Bounds->Width = Size.x;
+						Bounds->Height = Size.y;
+						Bounds->X -= Offset->x;
+						Bounds->Y -= Offset->y;
+						const auto* Display = ClampPlacement(*Bounds, Env);
+						if (!Display) return;
+						Window->MoveWindowTo({float(Display->OriginX + Bounds->X * Display->Scale),
+							float(Display->OriginY + Bounds->Y * Display->Scale)});
+					}
+					else if (!Target) Owner->FloatTabAt(Key, Point);
 					else if (Matches(Target, Screen)) Dock(Key, *Owner, Target);
 				});
 			}
@@ -322,6 +341,38 @@ namespace Durin
 			FMonaDockStyle Style;
 			enum class EFeedback { Invalid, Insert, Area } Feedback = EFeedback::Invalid;
 			FMonaRect Preview{};
+			// The unused part of a floating well is the client-side window grip.
+			FVector2d GrabOffset{};
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			{
+				if (Event.Type != EMonaInput::Down && Event.Type != EMonaInput::DragDetected) return {};
+				auto Area = DockArea.lock();
+				auto Window = Area ? Area->GetManagedWindow() : nullptr;
+				auto Owner = ManagerOf(DockArea);
+				if (!Window || !Owner || !Well->GetForegroundTab() || !Owner->CanDragTab(Selected())) return {};
+				if (Event.Type == EMonaInput::Down)
+				{
+					if (!Event.DesktopPosition || !Well->GetArrangedGeometry().Contains(Event.Position)) return {};
+					for (const auto& Tab : Well->GetTabs())
+						if (Tab->GetArrangedGeometry().Contains(Event.Position)) return {};
+					const auto Screen = Window->GetWindowGeometryInScreen();
+					GrabOffset = Screen.DesktopToClient(*Event.DesktopPosition) / double(Screen.Scale);
+					return {.bHandled = true, .bDetectDrag = true};
+				}
+				auto Layout = Area->GatherPersistentLayout();
+				const bool Group = !Layout.Children.empty() || Layout.Tabs.size() > 1;
+				auto Current = [Weak = DockArea, Provider = Well->GetForegroundTab()->Provider, Layout = std::move(Layout)] {
+					auto Live = Weak.lock();
+					return Live && (!Provider || Provider()) && Live->GatherPersistentLayout() == Layout
+						? Live->GetTabManager() : nullptr;
+				};
+				auto Drag = std::make_shared<FTabDrag>(Selected(), std::move(Current), Well, Window,
+					FMonaStyleSet::Resolve(GetStyleSet()));
+				Drag->Group = Group;
+				Drag->WindowOffset = GrabOffset;
+				return {.bHandled = true, .DragDrop = Drag};
+			}
+
 			auto ApplyStyle(const FMonaDockStyle& Next) -> void override
 			{
 				if (Style == Next) return;
@@ -369,6 +420,14 @@ namespace Durin
 					else Rect.Min.x = Rect.Max.x - Style.Insertion.Size.x;
 					return {Tab, EPlacement::TabWell, Rect, Before};
 				}
+				// Empty well space appends after the last tab, including on global hosts.
+				if (Well->GetArrangedGeometry().Contains(Point) && !Well->GetTabs().empty())
+				{
+					const auto& Last = Well->GetTabs().back();
+					auto Rect = Last->GetArrangedGeometry().Clip;
+					Rect.Min.x = Rect.Max.x - Style.Insertion.Size.x;
+					return {Last, EPlacement::TabWell, Rect, false};
+				}
 				const auto Size = Geometry.GetLocalSize();
 				const auto UV = Geometry.SurfaceToLocal(Point) / Size;
 				const float X = std::min(UV.x, 1 - UV.x), Y = std::min(UV.y, 1 - UV.y);
@@ -389,12 +448,13 @@ namespace Durin
 				return Result;
 			}
 
-			auto Accepts(const FHit& Drop, const FKey& Key, const FTabManager& From) const -> bool
+			auto Accepts(const FHit& Drop, const FKey& Key, const FTabManager& From, bool Group) const -> bool
 			{
 				auto Owner = ManagerOf(DockArea);
-				return Owner && Drop.Row && (!Drop.Row->Provider || Drop.Row->Provider())
-					&& Owner->CanDock(Key, Drop.Row->Key, Drop.Kind, &From)
-					&& (Drop.Kind != EPlacement::Split || FitsSplit(GetArrangedGeometry().GetLocalSize(), Drop.Direction, .5));
+				if (!Owner || !Drop.Row) return false;
+				if (Drop.Kind == EPlacement::Split && !FitsSplit(GetArrangedGeometry().GetLocalSize(), Drop.Direction, .5)) return false;
+				if (Group) return Owner.get() == &From && Owner->CanDockArea(Key, Drop.Row->Key, Drop.Kind);
+				return (!Drop.Row->Provider || Drop.Row->Provider()) && Owner->CanDock(Key, Drop.Row->Key, Drop.Kind, &From);
 			}
 
 			auto ResolveDrop(const FMonaDragDropEvent& Event, bool Commit) -> bool
@@ -410,20 +470,21 @@ namespace Durin
 				if (!Pointer.DesktopPosition || Pointer.bPointerOccluded || !Geometry.Contains(Point)) return true;
 				auto Drop = Hit(Geometry, Point, Drag->Key);
 				auto Source = Drag->Source();
-				if (!Source || !Accepts(Drop, Drag->Key, *Source)) return true;
+				if (!Source || !Accepts(Drop, Drag->Key, *Source, Drag->Group)) return true;
 				Feedback = Drop.Kind == EPlacement::TabWell ? EFeedback::Insert : EFeedback::Area;
 				Preview = Drop.Rect;
 				if (!Commit) return true;
 
-				Drag->Dock = [Weak = weak_from_this(), Drop, Point, Bounds = Geometry.Bounds](
+				Drag->Dock = [Weak = weak_from_this(), Drop, Point, Group = Drag->Group, Bounds = Geometry.Bounds](
 					const FKey& Key, const FTabManager& From, const std::shared_ptr<MWindow>& Target) {
 					auto Stack = std::static_pointer_cast<MDockStack>(Weak.lock());
 					if (!Stack || !Target->ContainsWidget(Stack)) return;
 					const auto& Now = Stack->GetArrangedGeometry();
 					if (Now.Bounds != Bounds || !Now.Contains(Point) || Stack->Hit(Now, Point, Key) != Drop
-						|| !Stack->Accepts(Drop, Key, From)) return;
+						|| !Stack->Accepts(Drop, Key, From, Group)) return;
 					auto Tabs = ManagerOf(Stack->DockArea);
-					if (Drop.Kind == EPlacement::Split) Tabs->PlaceNode(Key, Drop.Row->Key, Drop.Direction);
+					if (Group) Tabs->DockArea(Key, Drop.Row->Key, Drop.Kind, Drop.Before, Drop.Direction);
+					else if (Drop.Kind == EPlacement::Split) Tabs->PlaceNode(Key, Drop.Row->Key, Drop.Direction);
 					else Tabs->MoveTab(Key, Drop.Row->Key, Drop.Before);
 				};
 				return true;
@@ -728,7 +789,7 @@ namespace Durin
 		Area->Placement = std::move(Bounds);
 		Area->State->Resolve = Args.Resolve;
 		Area->State->MakeTabContent = Args.MakeTabContent;
-		Area->State->bDocumentTabs = Args.bDocumentTabs;
+		Area->State->bDocumentTabs = Args.bDocumentTabs && !Window;
 		Area->State->DockArea = Area;
 		return Area;
 	}
@@ -894,18 +955,65 @@ namespace Durin
 		return State->Apply(Tx);
 	}
 
-	auto MDockingArea::AcceptArea(MDockingArea& Source) -> bool
+	auto MDockingArea::CanAcceptArea(const MDockingArea& Source, const FKey& Target, EPlacement Kind) -> bool
 	{
-		auto Node = State->Root;
-		while (!Node->Stack) Node = Node->Children[0];
-		const auto& Stack = Node->Stack;
-		auto Tabs = Stack->Well->GetTabs();
+		auto Owner = GetTabManager();
+		if (!Owner || !Source.State->Root) return false;
+		if (Kind == EPlacement::Split)
+		{
+			FPath Path;
+			if (!Locate(Path, {this, &State->Root}, Target)
+				|| Path.size() + Source.State->Root->Depth() > MaxDepth) return false;
+		}
+		bool Allowed = true;
+		Source.State->Root->Visit([&](const MDockStack& Stack) {
+			for (const auto& Tab : Stack.Well->GetTabs())
+				Allowed = Allowed && (!Tab->Provider || Tab->Provider()) && Owner->CanDock(Tab->Key, Target, Kind, Owner.get());
+		});
+		return Allowed;
+	}
+
+	auto MDockingArea::AcceptArea(MDockingArea& Source, const FKey& Selected, const FKey& Target, bool Before,
+		std::optional<EDockDirection> Side) -> bool
+	{
+		FPath To;
+		if (!Locate(To, {this, &State->Root}, Target)) return false;
+		const auto& Existing = *To.back().Link;
+		const auto& Stack = Existing->Stack;
+		FDockTransfer Tx;
+		if (Target != FKey{})
+		{
+			const auto& Row = Stack->Well->FindTab(Target);
+			if (Row->Provider) Tx.Providers.push_back(Row->Provider);
+		}
 		Source.State->Root->Visit([&](const MDockStack& Other) {
 			for (const auto& Tab : Other.Well->GetTabs())
-				Tabs.push_back(State->MakeTab(Stack, Tab->Key));
+				if (Tab->Provider) Tx.Providers.push_back(Tab->Provider);
 		});
-		FDockTransfer Tx;
-		if (!Stack->SetTabs(Tx, std::move(Tabs), *Source.GetFirstForegroundTab(), State->Resolve)) return false;
+		if (Side)
+		{
+			if (!FitsSplit(Existing->Widget()->GetArrangedGeometry().GetLocalSize(), *Side, .5)) return false;
+			// Rebind row and splitter callbacks to the receiving area before publishing.
+			auto Added = State->Restore(Tx, Source.GatherPersistentLayout());
+			if (!Added) return false;
+			using enum EDockDirection;
+			const auto Axis = *Side == Left || *Side == Right ? EKind::Horizontal : EKind::Vertical;
+			auto Wrap = *Side == Left || *Side == Above ? State->MakeSplit(Tx, Axis, .5, Added, Existing)
+				: State->MakeSplit(Tx, Axis, .5, Existing, Added);
+			if (!Wrap) return false;
+			To.back().Replace(Tx, Wrap);
+		}
+		else
+		{
+			auto Tabs = Stack->Well->GetTabs();
+			auto At = std::ranges::find(Tabs, Target, &MDockTab::Key);
+			if (At != Tabs.end() && !Before) ++At;
+			Source.State->Root->Visit([&](const MDockStack& Other) {
+				for (const auto& Tab : Other.Well->GetTabs())
+					At = Tabs.insert(At, State->MakeTab(Stack, Tab->Key)) + 1;
+			});
+			if (!Stack->SetTabs(Tx, std::move(Tabs), Selected, State->Resolve)) return false;
+		}
 		ReleaseBodies(Tx, Source.State->Root);
 		FSlot{&Source, &Source.State->Root}.Replace(Tx, {});
 		return State->Apply(Tx);

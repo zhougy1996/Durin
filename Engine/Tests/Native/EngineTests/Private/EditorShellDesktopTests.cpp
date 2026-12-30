@@ -518,6 +518,85 @@ namespace Durin
 		EXPECT_EQ(Tabs->PersistLayout().Areas.size(), 1u);
 	}
 
+	TEST_F(FDockProfileTests, FloatingWellMovesTheWindowAndRedocksItsTreeAtomically)
+	{
+		using namespace Dock;
+		auto& App = Mona::FSlateApplication::Get();
+		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
+		auto Parent = std::make_shared<MWindow>();
+		Parent->ReshapeWindow({40, 80}, {480, 380});
+		ASSERT_TRUE(App.AddNativeWindow(Parent));
+		const auto Env = GetEnvironment(*Parent);
+		if (Env.Displays.empty()) GTEST_SKIP() << "No display available";
+		const FKey A{"Local", "Alpha"}, B{"Local", "Beta"}, C{"Local", "Gamma"};
+		FProfile Profile{"Local", 1, {{"Alpha"}, {.Id = "Beta", .FloatingSize = {320, 260}}, {"Gamma"}}, Stack(A)};
+		auto Tabs = std::make_shared<FTabManager>(Profile, Env);
+		auto Beta = std::make_shared<MSizeBox>();
+		auto Gamma = std::make_shared<MSizeBox>();
+		bool Allow = true;
+		ASSERT_TRUE(Tabs->Mount({
+			.Resolve = [&](const FKey& Key) { return Key == B ? Beta : Key == C ? Gamma : std::make_shared<MSizeBox>(); },
+			.ParentWindow = Parent,
+			.BeginEdit = [&](bool) -> FTabManager::FGuard { return [&] { return Allow; }; }}));
+		ASSERT_TRUE(Parent->SetContent(Tabs->GetPrimaryArea()));
+		ASSERT_TRUE(Tabs->FloatTab(B));
+		auto Float = Tabs->WindowFor(B);
+		ASSERT_TRUE(Float && Float != Parent);
+		const auto Screen = Parent->GetWindowGeometryInScreen();
+		const auto Margin = Screen.ClientToDesktop({Screen.ClientSize.x + 36, 32});
+		if (!Placement(Env, Margin, {1, 1})) GTEST_SKIP() << "Need desktop beside the primary";
+		Float->MoveWindowTo(FVector2f(Margin));
+		auto* Input = App.GetMessageHandler();
+		auto Drag = [&](FVector2d Desktop, bool SwitchBeforeCommit = false) {
+			auto Handle = Float->GetNativeWindow();
+			Input->OnWindowFocus(Handle, true);
+			App.PrepareSurfaces();
+			const auto Geometry = Float->GetWindowGeometryInScreen();
+			const auto End = Geometry.DesktopToClient(Desktop);
+			Input->OnMouseDown(Handle, EMouseButton::Left, {Geometry.ClientSize.x - 24, 10 * Geometry.Scale});
+			Input->OnMouseMove(Handle, End);
+			ASSERT_TRUE(App.IsDragDropping());
+			Input->OnMouseUp(Handle, EMouseButton::Left, End);
+			if (SwitchBeforeCommit) ASSERT_TRUE(Tabs->ActivateTab(B));
+			App.ProcessDeferredEvents();
+			App.PrepareSurfaces();
+			EXPECT_FALSE(App.IsDragDropping());
+		};
+		const auto Origin = Float->GetWindowGeometryInScreen().Origin;
+		Drag(Margin + FVector2d{8, -18});
+		ASSERT_EQ(Tabs->WindowFor(B), Float);
+		EXPECT_NE(Float->GetWindowGeometryInScreen().Origin, Origin);
+		Float->MoveWindowTo(FVector2f(Margin));
+		ASSERT_TRUE(Tabs->PlaceNode(C, B, EDockDirection::Below));
+		const auto Before = Tabs->PersistLayout();
+		ASSERT_EQ(Before.Areas.size(), 2u);
+		const auto Edge = Screen.ClientToDesktop({Screen.ClientSize.x - 10, Screen.ClientSize.y / 2});
+		Allow = false;
+		Drag(Edge);
+		EXPECT_EQ(Tabs->PersistLayout(), Before);
+		EXPECT_TRUE(Float->ContainsWidget(Beta) && Float->ContainsWidget(Gamma));
+		Allow = true;
+		Drag(Edge);
+		const auto After = Tabs->PersistLayout();
+		ASSERT_EQ(After.Areas.size(), 1u);
+		EXPECT_EQ(After.Areas.front().Root, Split(EKind::Horizontal, .5, Stack(A), Before.Areas.back().Root));
+		EXPECT_TRUE(Parent->ContainsWidget(Beta) && Parent->ContainsWidget(Gamma));
+		ASSERT_TRUE(Tabs->FloatTab(B));
+		Float = Tabs->WindowFor(B);
+		ASSERT_TRUE(Float && Float != Parent);
+		Float->MoveWindowTo(FVector2f(Margin));
+		ASSERT_TRUE(Tabs->MoveTab(C, B));
+		Drag(Screen.ClientToDesktop({Screen.ClientSize.x * .75, Screen.ClientSize.y * .5}), true);
+		ASSERT_EQ(Tabs->WindowFor(B), Float);
+		ASSERT_EQ(Tabs->WindowFor(C), Float);
+		ASSERT_TRUE(Tabs->ActivateTab(C));
+		Drag(Screen.ClientToDesktop({Screen.ClientSize.x * .75, 10 * Screen.Scale}));
+		const auto Joined = Tabs->PersistLayout();
+		ASSERT_EQ(Joined.Areas.size(), 1u);
+		EXPECT_EQ(Joined.Areas.front().Root.Tabs, (std::vector{A, B, C}));
+		EXPECT_EQ(Joined.Areas.front().Root.Selected, C);
+	}
+
 	TEST_F(FDockProfileTests, BrowserFollowsLiveOwnerAndRestoresDrawerFocusOnVeto)
 	{
 		using namespace Dock;

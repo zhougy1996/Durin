@@ -163,6 +163,16 @@ Only changed slots release their contents. A failed publication restores
 those slots and leaves tab order and selection intact. Retiring an area
 removes its callback targets.
 
+Drag a tab to move it independently. Drag the unused space in a floating
+tab well to move the entire area. A desktop release moves the existing
+window. A single tab follows its normal placement policy, including Nomad
+transfer. All tabs in a group must be eligible for the same destination
+within their owning manager. A well or center drop merges the tabs in tree
+order and selects the initiating stack's foreground tab. An edge drop
+preserves the subtree and its splitter shares. Reject a changed source
+layout or a move back into the same area. The system title bar continues
+to move the window through the OS.
+
 A tab drag keeps native capture on the source. The innermost stack uses
 one hit calculation for insertion, stacking and edge splits. An active
 tab splitting its own stack anchors to a surviving row. An invalid hit

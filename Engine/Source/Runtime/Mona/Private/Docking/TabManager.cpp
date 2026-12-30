@@ -335,6 +335,26 @@ namespace Durin::Dock
 			&& (Kind != EPlacement::Split || Destination->CanSplitAt(Target));
 	}
 
+	auto FTabManager::CanDockArea(const FKey& Selected, const FKey& Target, EPlacement Kind) const -> bool
+	{
+		auto* Source = FindArea(Selected);
+		auto* Destination = FindArea(Target);
+		return Source && Destination && Source != Destination && Source->GetManagedWindow()
+			&& Source->IsVisible(Selected) && Destination->HasCurrentProvider(Target)
+			&& Destination->CanAcceptArea(*Source, Target, Kind);
+	}
+
+	auto FTabManager::DockArea(FKey Selected, const FKey& Target, EPlacement Kind, bool Before, EDockDirection Side) -> bool
+	{
+		if (!CanDockArea(Selected, Target, Kind)) return false;
+		auto* Source = FindArea(Selected);
+		if (!FindArea(Target)->AcceptArea(*Source, Selected, Target, Before,
+			Kind == EPlacement::Split ? std::optional(Side) : std::nullopt)) return false;
+		OnAreaChanged(Source);
+		Foreground(Selected);
+		return true;
+	}
+
 	auto FTabManager::SourceFor(const FKey& Key) const -> MDockingArea*
 	{
 		const auto* Panel = Profile.FindPanel(Key);
@@ -549,7 +569,7 @@ namespace Durin::Dock
 			const auto* Panel = Profile.FindPanel(Selected);
 			if (Panel && Panel->bStandalone && !Panel->bRequired) return CloseTab(Selected);
 		}
-		if (!Areas.front()->AcceptArea(Source)) return false;
+		if (!Areas.front()->AcceptArea(Source, Selected)) return false;
 		OnAreaChanged(&Source);
 		Foreground(Selected);
 		return true;

@@ -46,14 +46,14 @@ namespace Durin::MainFrame
 
 	private:
 		auto Activate() const -> bool;
-		auto DecorateLevelWindow(const std::shared_ptr<MDockingArea>& Area) -> std::shared_ptr<MWidget>;
+		auto DecorateFloatingWindow(const std::shared_ptr<MDockingArea>& Area) -> std::shared_ptr<MWidget>;
 		auto ResetLevel() -> void;
-		struct FAreaContent
+		struct FPrimaryContent
 		{
 			std::shared_ptr<MWidget> MenuBar;
 			std::shared_ptr<MWidget> Level;
 		};
-		auto BuildAreaContent(const std::shared_ptr<MDockingArea>& DockArea) -> FAreaContent;
+		auto BuildPrimaryContent() -> FPrimaryContent;
 		auto Focus(Dock::FKey Key) -> void;
 		Dock::FKey Preferred{"LevelEditor", "Viewport"};
 		auto Open(Dock::FKey Key) -> void;

@@ -9,7 +9,8 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 5 complete. Stage 6 is active. The macOS single-display
+Stages 0 through 5 complete. Stage 6 is active. The primary owns the menu
+and Level toolbar. Floating wells now support whole-area return. The macOS single-display
 checks and architecture review passed. Finish Windows, physical display
 changes and live editor interactions against the
 [shipped workspace](../Editor/Architecture/Framework/WorkspaceFramework.md#shared-placement-and-recovery)
@@ -441,6 +442,37 @@ Debug DurinEditor, one 3840 × 2160 display.
   configuration file hashes after each run. See local logs under
   `Build/Dock6Smoke-sskwyyd8/`.
 
+#### Stage 6 follow-up on floating frames and redocking
+
+- [x] Separate primary bars from floating content and retain command routing.
+- [x] Exercise whole-area return, edge splits, veto and stale release.
+
+Compared UE 5.8.4 `SDockingTabWell::StartDraggingTab`, `SDockingArea::OnDrop`
+and `FDockingDragOperation::CanDockInNode`. Keep native caption movement
+separate from client docking. Mona extends the [existing tab gesture](../Runtime/Application/MonaWidgets.md#session-ownership-and-invocation)
+to the free space in a floating well. This allows a local group to return
+without closing its window first. A single Nomad retains cross-manager
+eligibility. The [primary shell](../Editor/Architecture/Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime)
+builds the application menu and Level toolbar once.
+
+Tested `6df4453ae` plus this change on macOS arm64 Debug DurinEditor.
+`EditorShellTests`, `MonaCoreBoundaryTests` (91/91), `MonaViewportTests`
+(147/147) and `ContentBrowserWorkflowTests` passed in `Build/Dock6Grip.xml`.
+All six `EditorShellDesktopTests` / `FDockProfileTests.*` passed with
+injected pointer events on native windows in `Build/Dock6GripNative.xml`.
+The new case covers moving the existing window, a rejected edit, preserving
+a subtree at an edge, changing selection before deferred publication and
+appending to a blank well. Restored application tests to OFF.
+
+The first Sandbox run crashed in Metal texture upload and reported an
+incompatible Water plugin inventory. Building `SandboxPluginBuild`,
+`MetalRHI` and `MonaRHIRenderer` after `DurinEditor` refreshed the dynamic
+runtime. Two repeat runs with copied settings restored Content Browser
+and Details in separate windows, each with five ticks and clean exit.
+See `Build/Dock6Grip-bxe2xtji/engine.log` and `Build/Dock6Grip-drj593to/engine.log`.
+Original settings hashes matched after every run. These startup checks
+do not establish the visual appearance of the frame.
+
 #### Remaining platform checks
 
 - macOS had one display. Repeat with different display scales and physical
@@ -448,7 +480,9 @@ Debug DurinEditor, one 3840 × 2160 display.
   focus and restored window bounds with a copy of the settings.
 - Windows was unavailable. Run the native docking and frame cases, then
   repeat the display checks on Windows. Record OS, scales and results.
-- In the live editor on each platform, drag an asset from a floating
+- In the live editor on each platform, check the primary bars appear only
+  once, drag a floating well back to a visible target and verify shortcuts.
+  Drag an asset from a floating
   browser onto the Level image, check placement and PIE focus return,
   close to redock, then float again and restart. The automated coverage
   exercises these paths separately.

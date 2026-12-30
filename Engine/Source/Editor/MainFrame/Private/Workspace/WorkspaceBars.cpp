@@ -16,7 +16,7 @@ namespace Durin::MainFrame
 	class MWorkspaceToolbar final : public MEditorStrip
 	{
 	public:
-		explicit MWorkspaceToolbar(bool UnderDocumentTab) : MEditorStrip(&FMonaStyles::ToolBar, UnderDocumentTab)
+		MWorkspaceToolbar() : MEditorStrip(&FMonaStyles::ToolBar, true)
 		{
 			Compact.Assign(*this, TAttribute<bool>::CreateLambda([this] { return GetSurfaceSize().x < 620; }));
 		}
@@ -27,13 +27,13 @@ namespace Durin::MainFrame
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None, true> Compact;
 	};
 
-	auto FWorkspaceShell::BuildAreaContent(const std::shared_ptr<MDockingArea>& DockArea) -> FAreaContent
+	auto FWorkspaceShell::BuildPrimaryContent() -> FPrimaryContent
 	{
 		const auto Weak = weak_from_this();
 		auto Root = std::make_shared<MVerticalBox>();
 		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
 		const auto Manager = LevelTabs();
-		auto Toolbar = std::make_shared<MWorkspaceToolbar>(DockArea == Manager->GetPrimaryArea());
+		auto Toolbar = std::make_shared<MWorkspaceToolbar>();
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
 		auto Command = [&](const char* Context, const char* Id) {
 			return FMenuEntryBlock::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {
@@ -136,7 +136,7 @@ namespace Durin::MainFrame
 		Group("Window", std::move(Panels));
 		Group("Help", {Command("MainFrame", "About")});
 		auto Commands = std::static_pointer_cast<MMultiBoxWidget>(Bar.MakeWidget());
-		if (!DockArea->GetManagedWindow()) FileMenu = Commands->GetFirstMenu();
+		FileMenu = Commands->GetFirstMenu();
 		Menus->AddChild(Commands, FMonaBoxSize::Fill(), {.Padding = {5, 2, 5, 2}});
 
 		auto Compact = TAttribute<bool>::CreateLambda([WeakBar = std::weak_ptr(Toolbar)] {
@@ -156,7 +156,7 @@ namespace Durin::MainFrame
 		}, [Actions] { return Actions->CaptureTarget(); });
 		Toolbar->AddChild(Buttons, FMonaBoxSize::Fill(), {.Padding = {4, 1, 4, 1}});
 		Root->AddChild(Toolbar);
-		Root->AddChild(DockArea, FMonaBoxSize::Fill(), {.Padding = {.Top = 5}});
+		Root->AddChild(Manager->GetPrimaryArea(), FMonaBoxSize::Fill(), {.Padding = {.Top = 5}});
 
 		return {Menus, Root};
 	}

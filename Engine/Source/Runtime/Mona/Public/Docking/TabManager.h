@@ -51,6 +51,9 @@ namespace Durin::Dock
 		auto CanDragTab(const FKey& Key) const -> bool { return Profile.bAllowTabDrag && Profile.Admit(Key, {EPlacement::TabWell}); }
 		MONA_API auto CanDock(const FKey& Key, const FKey& Target, EPlacement Kind,
 			const FTabManager* DragSource = nullptr) const -> bool;
+		// A floating tree moves as a unit only within its owning manager.
+		MONA_API auto CanDockArea(const FKey& Selected, const FKey& Target, EPlacement Kind) const -> bool;
+		MONA_API auto DockArea(FKey Selected, const FKey& Target, EPlacement Kind, bool Before, EDockDirection Side) -> bool;
 		MONA_API auto FloatTabAt(const FKey& Key, FVector2d Point) -> bool;
 		MONA_API auto RestoreFrom(const FEnvironment& Env, FLayout Saved) -> bool;
 		MONA_API auto ResetLayout() -> bool;

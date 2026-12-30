@@ -51,7 +51,9 @@ namespace Durin
 		auto PlaceNode(const Dock::FKey& Key, const Dock::FKey& Target, Dock::EDockDirection Direction, double Share,
 			MDockingArea* Source) -> bool;
 		auto OpenFloatingTab(const Dock::FKey& Key, MDockingArea* Source) -> bool;
-		auto AcceptArea(MDockingArea& Source) -> bool;
+		auto AcceptArea(MDockingArea& Source, const Dock::FKey& Selected, const Dock::FKey& Target = {},
+			bool Before = false, std::optional<Dock::EDockDirection> Side = {}) -> bool;
+		auto CanAcceptArea(const MDockingArea& Source, const Dock::FKey& Target, Dock::EPlacement Kind) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};
