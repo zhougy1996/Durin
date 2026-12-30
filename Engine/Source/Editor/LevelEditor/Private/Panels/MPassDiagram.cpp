@@ -3,7 +3,7 @@
 #include "Fonts/MonaTextMetrics.h"
 #include "Math/Vector.h"
 #include "RDG/RDGDiagnostics.h"
-#include "Rendering/MonaDrawContext.h"
+#include "Rendering/MonaDrawElements.h"
 #include "Widgets/MControls.h"
 
 namespace Durin::LevelEditor
@@ -61,12 +61,12 @@ namespace Durin::LevelEditor
 		}
 
 		// Carry dash phase across curve segments in screen space, independent of zoom.
-		auto Stroke(FMonaDrawContext& Draw, int Layer, std::vector<FVector2f> Points,
+		auto Stroke(FMonaWindowElementList& Out, int Layer, std::vector<FVector2f> Points,
 			Diagnostics::ELinkKind Kind, uint32 Color, float Width) -> void
 		{
 			if (Kind == Diagnostics::ELinkKind::Data)
 			{
-				Draw.MakeLines(Layer, std::move(Points), Color, Width);
+				FMonaDrawElement::MakeLines(Out, Layer, {}, std::move(Points), Color, Width);
 				return;
 			}
 			const float Dash = Kind == Diagnostics::ELinkKind::WriteOrder ? 9.f : 2.f;
@@ -82,7 +82,7 @@ namespace Durin::LevelEditor
 					if (D + Dash <= 0) continue;
 					const auto A = Start + Delta * (std::max(0.f, D) / Length);
 					const auto B = Start + Delta * (std::min(Length, D + Dash) / Length);
-					Draw.MakeLines(Layer, {A, B}, Color, Width);
+					FMonaDrawElement::MakeLines(Out, Layer, {}, {A, B}, Color, Width);
 				}
 				Phase = std::fmod(Phase + Length, Period);
 			}
@@ -116,8 +116,7 @@ namespace Durin::LevelEditor
 	auto MWireSample::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
-		FMonaDrawContext Draw(Out, Clip);
-		Stroke(Draw, 0, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y}}, Kind,
+		Stroke(Out, 0, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y}}, Kind,
 			FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground, 2);
 	}
 
@@ -443,25 +442,24 @@ namespace Durin::LevelEditor
 		const FVector2f End{Bounds.Max.x, Bounds.Max.y - Strip};
 		const auto HalfView = (End - Bounds.Min) / (2 * View.Zoom);
 		Bounds.Min.y = End.y;
-		FMonaDrawContext Draw(Out, Clip);
-		Draw.MakeBox(0, Bounds, Style.ToolBar.Tint);
+		FMonaDrawElement::MakeBox(Out, 0, {Bounds}, Style.ToolBar.Tint);
 		const FVector2f Padding{MapInset, MapInset};
 		const auto Size = Bounds.Max - Bounds.Min - Padding * 2.f;
 		const FVector2f Scale{Size.x / Extent.x, Size.y / Extent.y};
 		auto Map = [&](FVector2f P) {
 			return Bounds.Min + Padding + FVector2f{P.x * Scale.x, P.y * Scale.y};
 		};
-		Draw.PushClip(Bounds);
+		Out.PushClip(Bounds);
 		for (auto Row : VisibleRows)
 		{
 			const auto P = Centers[Row];
-			Draw.MakeBox(1, {Map(P - Half), Map(P + Half)},
+			FMonaDrawElement::MakeBox(Out, 1, {{Map(P - Half), Map(P + Half)}},
 				Access[Row] ? AccessColor(*Access[Row]) : Resource ? 0xff514842u :
 				Selected == Row ? Style.Label.Text.Foreground : PassColor(Capture->Passes[PassIndex(Row)].Type), {1});
 		}
-		Draw.MakeBox(2, {Map(View.Center - HalfView), Map(View.Center + HalfView)},
+		FMonaDrawElement::MakeBox(Out, 2, {{Map(View.Center - HalfView), Map(View.Center + HalfView)}},
 			(Style.InfoMark.Tint & 0xffffff) | 0x33000000, {3, 1.5f, Style.InfoMark.Tint});
-		Draw.PopClip();
+		Out.PopClip();
 	}
 
 	auto MPassDiagram::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
@@ -474,9 +472,10 @@ namespace Durin::LevelEditor
 			PaintMap(Out, Bounds, Clip, View);
 			Bounds.Max.y -= Strip;
 			Clip.Max.y = std::min(Clip.Max.y, Bounds.Max.y);
+			Out.PushClip(Clip);
 		}
-		FMonaDrawContext Draw(Out, Clip);
-		Draw.MakeBox(-3, Bounds, Style.MenuBar.Tint);
+		const auto Geometry = GetArrangedGeometry();
+		FMonaDrawElement::MakeBox(Out, -3, {Bounds}, Style.MenuBar.Tint);
 		const auto Origin = (Bounds.Min + Bounds.Max) * .5f - View.Center * View.Zoom;
 		auto Project = [&](FVector2f Point) { return Origin + Point * View.Zoom; };
 		const auto Active = Resource ? std::nullopt : (Hovered ? Hovered : Selected);
@@ -496,9 +495,9 @@ namespace Durin::LevelEditor
 			const uint32 Color = Related ? AccessColor(*Access[Edge.To]) : Bright ? (Edge.To == Active ? Style.InfoMark.Tint : Style.SuccessMark.Tint)
 				: (Style.Caption.Text.Foreground & 0xffffff) | (Resource ? 0x18000000 : 0x38000000);
 			const int Layer = Bright ? -1 : -2;
-			Stroke(Draw, Layer, std::move(Points), Edge.Kind, Color, Bright ? 2.f : 1.f);
+			Stroke(Out, Layer, std::move(Points), Edge.Kind, Color, Bright ? 2.f : 1.f);
 			const float Arrow = std::min(7.f, 12.f * View.Zoom);
-			Draw.MakeLines(Layer, {B - FVector2f{Arrow, Arrow*.65f}, B, B - FVector2f{Arrow, -Arrow*.65f}}, Color, 2);
+			FMonaDrawElement::MakeLines(Out, Layer, {}, {B - FVector2f{Arrow, Arrow*.65f}, B, B - FVector2f{Arrow, -Arrow*.65f}}, Color, 2);
 		}
 		for (auto I : VisibleRows)
 		{
@@ -512,14 +511,13 @@ namespace Durin::LevelEditor
 			const uint32 Outline = Chosen ? Style.TableRow.Selector.Tint : Access[I] || Hovered == I ? Accent : Style.Separator.Tint;
 			const float Z = View.Zoom;
 			const auto Fill = Chosen || Hovered == I ? Style.TableRow.Inactive.Tint : Style.ToolBar.Tint;
-			Draw.MakeBox(0, Box, Dim ? Style.MenuBar.Tint : Fill,
+			FMonaDrawElement::MakeBox(Out, 0, {Box}, Dim ? Style.MenuBar.Tint : Fill,
 				{6 * Z, std::min(Radius.y, Chosen || Access[I] ? 2.f : 1.f), Outline});
-			Draw.MakeBox(1, {Box.Min + FVector2f{5, 7} * Z,
-				{Box.Min.x + 9 * Z, Box.Max.y - 7 * Z}}, Accent, {2 * Z});
+			FMonaDrawElement::MakeBox(Out, 1, {{Box.Min + FVector2f{5, 7} * Z,
+				{Box.Min.x + 9 * Z, Box.Max.y - 7 * Z}}}, Accent, {2 * Z});
 			if (Z < .15f) continue;
 			const float Width = (2 * Half.x - 24) * Z;
 			const float Height = (2 * Half.y - 10) * Z;
-			const float Scale = GetSurfaceScale();
 			auto Face = Style.Label.Text;
 			Face.FontSize = std::max(Z < .35f ? 9.f : 11.f, 14 * Z);
 			Face.LineHeight = Face.Baseline = 0;
@@ -530,42 +528,44 @@ namespace Durin::LevelEditor
 			const std::string Leaf(Name.substr(Split + 1));
 			const auto Number = std::format("#{}", Pass.DeclarationIndex);
 			Mona::FTextLayout Title;
-			Title.Reflow(Leaf, Face, Scale);
+			Title.Reflow(Leaf, Face);
 			if (Title.Size.x > Width)
 			{
-				Title.Reflow(BreakIdentifier(Leaf), Face, Scale, Width);
-				if (Title.Size.y > Height) Title.Reflow(Leaf, Face, Scale, Width);
+				Title.Reflow(BreakIdentifier(Leaf), Face, Width);
+				if (Title.Size.y > Height) Title.Reflow(Leaf, Face, Width);
 			}
 			else if (Split != Name.npos && Z >= .7f)
 			{
-				Title.Reflow(std::string(Name), Face, Scale);
+				Title.Reflow(std::string(Name), Face);
 				if (Title.Size.x > Width)
-					Title.Reflow(std::string(Name.substr(0, Split)) + "\n" + Leaf, Face, Scale);
-				if (Title.Size.x > Width || Title.Size.y > Height) Title.Reflow(Leaf, Face, Scale);
+					Title.Reflow(std::string(Name.substr(0, Split)) + "\n" + Leaf, Face);
+				if (Title.Size.x > Width || Title.Size.y > Height) Title.Reflow(Leaf, Face);
 			}
 			const bool NumberOnly = Title.Size.y > Height || Title.Size.x > Width;
 			if (NumberOnly)
 			{
 				Face.FontSize = std::max(8.f, std::min(10.f, Height * .75f));
-				Title.Reflow(Number, Face, Scale);
+				Title.Reflow(Number, Face);
 			}
 
 			Face.Weight = 400;
 			Face.FontSize = std::max(9.f, 12 * Z);
 			const auto Detail = std::format("{}  {}", Diagnostics::PassTypeLabel(Pass), Number);
-			const auto Meta = MTextBlock::ShapeText(Detail, Face, Scale);
+			const auto Meta = Mona::ShapeText(Detail, Face);
 			const float Gap = 5 * Z;
 			const bool ShowMeta = !NumberOnly && Meta && Meta->Size.x <= Width && Title.Size.y + Gap + Meta->Size.y <= Height;
 			const float Top = P.y - (Title.Size.y + (ShowMeta ? Gap + Meta->Size.y : 0.f)) * .5f;
-			Draw.PushClip(Box);
-			auto DrawLine = [&](const std::shared_ptr<const FMonaTextLayout>& Run, float Y, uint32 Color) {
+			Out.PushClip(Box);
+			auto DrawLine = [&](const Mona::FShapedGlyphSequencePtr& Run, float Y, uint32 Color) {
 				if (!Run) return;
 				const float X = P.x + 4 * Z - Run->Size.x * .5f;
-				Draw.MakeText(2, {X, Y}, Run, Dim ? (Color & 0xffffff) | 0x65000000 : Color);
+				FMonaDrawElement::MakeShapedText(Out, 2, Geometry.ToPaintGeometry({X, Y}, Run->Size), Run,
+					EMonaDrawEffect::None, Dim ? (Color & 0xffffff) | 0x65000000 : Color);
 			};
 			for (const auto& Line : Title.Lines) DrawLine(Line.Run, Top + Line.Top, Style.Label.Text.Foreground);
 			if (ShowMeta) DrawLine(Meta, Top + Title.Size.y + Gap, Style.Caption.Text.Foreground);
-			Draw.PopClip();
+			Out.PopClip();
 		}
+		if (Strip) Out.PopClip();
 	}
 }

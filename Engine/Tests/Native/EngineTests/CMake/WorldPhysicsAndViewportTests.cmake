@@ -122,6 +122,10 @@ durin_add_native_test(MonaViewportTests
 	LIBRARIES Core RHI MonaCore Mona MonaRHIRenderer
 )
 
+if(WIN32)
+	target_link_libraries(MonaViewportTests PRIVATE dwrite d2d1 windowscodecs ole32)
+endif()
+
 if(MSVC)
 	set_property(SOURCE Private/Viewport/ViewportDisplaySourceTests.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 endif()

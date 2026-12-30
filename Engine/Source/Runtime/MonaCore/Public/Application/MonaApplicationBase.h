@@ -6,12 +6,13 @@
 
 namespace Durin
 {
+	namespace Mona { struct FMonaFontContext; }
 
 	// Shared by the application or a group of headless surfaces. Roots unregister on teardown.
 	class FMonaApplicationBase
 	{
 	public:
-		FMonaApplicationBase() = default;
+		MONACORE_API FMonaApplicationBase();
 		DURIN_NONCOPYABLE(FMonaApplicationBase)
 		auto IsDragDropping() const -> bool { return Event.Operation != nullptr; }
 		virtual ~FMonaApplicationBase() = default;
@@ -42,6 +43,7 @@ namespace Durin
 		friend struct FMonaEventRouter;
 		friend class MWidget;
 		friend class FMenuStack;
+		std::shared_ptr<Mona::FMonaFontContext> FontContext;
 		std::map<uint32, FMonaUser> Users;
 		std::map<FMonaInputId, FMonaWidgetRoot*> Captors;
 		FMonaDragDropEvent Event;

@@ -1,8 +1,8 @@
 #include "Docking/MDockingArea.h"
 
 #include "Framework/Application/SlateApplication.h"
-#include "Fonts/MonaFontServices.h"
-#include "Rendering/MonaDrawContext.h"
+#include "Fonts/MonaTextMetrics.h"
+#include "Rendering/MonaDrawElements.h"
 #include "Templates/GuardValue.h"
 #include "Widgets/MWindow.h"
 #include "Docking/MTabWell.h"
@@ -65,11 +65,17 @@ namespace Durin
 				// Paint a caption snapshot. The live panel stays in its original slot.
 				auto Elements = std::make_shared<FMonaWindowElementList>();
 				const auto& Geometry = Button->GetArrangedGeometry();
-				const auto Text = Mona::FMonaFontServices::Shape(Key.Panel, Style.Label.Text, Geometry.PixelScale);
+				const auto Text = Mona::ShapeText(Key.Panel, Style.Label.Text);
 				const FMonaRect Rect{{}, {std::clamp(Geometry.GetLocalSize().x, 112.f, 320.f), 30}};
 				Style.Dock.Foreground.Background.Paint(*Elements, Rect, Rect);
 				Style.Dock.Active.PaintBottom(*Elements, Rect, Rect);
-				if (Text) FMonaDrawContext(*Elements, Rect).MakeText(0, {8, (30 - Text->Size.y) / 2}, Text, Style.Label.Text.Foreground);
+				if (Text)
+				{
+					Elements->PushClip(Rect);
+					FMonaDrawElement::MakeShapedText(*Elements, 0, Geometry.ToPaintGeometry({8, (30 - Text->Size.y) / 2}, Text->Size),
+						Text, EMonaDrawEffect::None, Style.Label.Text.Foreground);
+					Elements->PopClip();
+				}
 				Preview = {Rect, Elements};
 			}
 

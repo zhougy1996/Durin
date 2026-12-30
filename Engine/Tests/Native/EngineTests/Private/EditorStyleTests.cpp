@@ -305,7 +305,7 @@ namespace Durin
 		EXPECT_EQ(Primary.GetPublishedStyle(), Floating.GetPublishedStyle());
 		EXPECT_EQ(Primary.GetPublishedStyle()->Values.WindowBackground, Theme.Panel);
 		EXPECT_EQ(Tinted->back().Color, Theme.Foreground);
-		EXPECT_EQ(Tinted->back().GetText(), Before->back().GetText());
+		EXPECT_EQ(Tinted->back().Bounds, Before->back().Bounds);
 		EXPECT_EQ(Combo->GetCachedDesiredSize().y, Height);
 		auto Invalid = Theme;
 		Invalid.Body.Size = std::numeric_limits<float>::quiet_NaN();

@@ -1,7 +1,7 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "Widgets/MListView.h"
 #include "Framework/Application/SlateApplication.h"
-#include "Rendering/MonaDrawContext.h"
+#include "Rendering/MonaDrawElements.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
@@ -63,6 +63,8 @@
 #include "VulkanRHIPrivate.h"
 #include "Window/GenericWindow.h"
 #include "Window/GenericWindowDefinition.h"
+#include "DirectWriteReference.h"
+#include "Misc/StringConvert.h"
 
 namespace Durin::Testing
 {
@@ -519,12 +521,12 @@ namespace Durin
 		const FVector2f Size{64, 64};
 		const FMonaRect Full{{}, Size};
 		FMonaWindowElementList Paint;
-		FMonaDrawContext Draw(Paint, Full);
-		Draw.PushClip({{}, {32, 64}}, {{1, 0}, {.5f, 1}});
-		Draw.MakeLines(3, {{0, 24}, {64, 24}}, 0x80ff0000, 6);
-		Draw.MakeBox(2, {{}, {32, 64}}, 0xff00ff00);
-		Draw.PopClip();
-		Draw.MakeBox(-1, Full, 0xff0000ff);
+		Paint.Reset(Full);
+		Paint.PushClip({{}, {32, 64}}, {{1, 0}, {.5f, 1}});
+		FMonaDrawElement::MakeLines(Paint, 3, {}, {{0, 24}, {64, 24}}, 0x80ff0000, 6);
+		FMonaDrawElement::MakeBox(Paint, 2, {{{}, {32, 64}}}, 0xff00ff00);
+		Paint.PopClip();
+		FMonaDrawElement::MakeBox(Paint, -1, {Full}, 0xff0000ff);
 		auto Packet = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size);
 		FByteBuffer Pixels;
 		EnqueueRenderCommand("MonaLayerReadback", [&](FRHICommandListImmediate& Cmd) {
@@ -573,7 +575,7 @@ namespace Durin
 			Root.SetSurface(Logical, Scale);
 			const auto Size = Logical * Scale;
 			auto Paint = *Root.Update();
-			ASSERT_TRUE(std::ranges::any_of(Paint, [](const FMonaDrawElement& Box) { return Box.GetText() != nullptr; }));
+			ASSERT_TRUE(std::ranges::any_of(Paint, [](const FMonaDrawElement& Box) { return Box.GetShapedText() != nullptr; }));
 			auto Full = Mona::FMonaElementBatcher::AddElements(Paint, Logical, Size);
 			Batcher.AddCachedElements(Root.Update(), Logical, Size);
 			auto Shared = Batcher.AddCachedElements(Root.Update(), Logical, Size);
@@ -767,7 +769,6 @@ namespace Durin
 		auto Run = MNew<MLabel>({.Text = "", .Style = Style});
 		auto Background = MNew<MBorder>({});
 		Background->SetContent(Run);
-		Style.Text.bUseGlyphAtlas = false;
 		auto Label = MNew<MLabel>({.Text = "", .Style = Style});
 		Root.SetContent(Background);
 		Reference.SetContent(Label);
@@ -817,7 +818,6 @@ namespace Durin
 		FByteBuffer Initial;
 		std::shared_ptr<const FMonaWindowElementList> Original;
 		Mona::FMonaElementBatcher DelayedBatcher;
-		FTextureRHIRef DelayedTexture;
 		for (float Scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.25f, 2.f, 1.5f, 2.f, 1.f})
 		{
 			Root.SetSurface(Logical, Scale);
@@ -831,8 +831,8 @@ namespace Durin
 				Run->SetText(std::format("位置 X2={:.3f} m", Value));
 				Label->SetText(std::format("位置 X2={:.3f} m", Value));
 				auto Atlas = *Root.Update();
-				EXPECT_FALSE(Atlas.back().GetText()->Glyphs.empty());
 				auto Plain = *Reference.Update();
+				ASSERT_NO_FATAL_FAILURE(Tests::DrawReference(Plain.back(), Label->GetText(), Style.Text));
 				Plain.insert(Plain.begin(), Atlas.front());
 				for (auto* Box : {&Atlas.back(), &Plain.back()})
 				{
@@ -862,8 +862,6 @@ namespace Durin
 						Original = std::make_shared<const FMonaWindowElementList>(Atlas);
 						const auto Cold = DelayedBatcher.AddCachedElements(Original, Logical, Logical);
 						EXPECT_EQ(Render(DelayedBuffers, Atlas, Logical, false, &Cold), A);
-						ASSERT_TRUE(DelayedBuffers.Textures.contains(Atlas.back().GetText()->Mask));
-						DelayedTexture = DelayedBuffers.Textures.begin()->second.Texture;
 					}
 					else EXPECT_EQ(A, Initial);
 				}
@@ -889,12 +887,54 @@ namespace Durin
 				EXPECT_LE(MaxDelta, 1) << " changed=" << Changed;
 			}
 		}
-		// The same mixed line fits at 150% and uses whole-line outlines at 200%.
+		// Vary the glyph working set while a second surface skips updates.
+		// The original submission must still draw after the cache turns over.
+		Logical = {960, 640};
+		Root.SetSurface(Logical, 1);
+		Style.Text.FontSize = 32;
+		auto Table = MNew<MLabel>({.Text = "", .Style = Style});
+		Root.SetContent(Table);
+		Mona::FMonaSurfaceSubmission Saved;
+		FByteBuffer SavedPixels;
+		for (int Step = 0; Step < 6; ++Step)
+		{
+			SCOPED_TRACE(Step);
+			std::wstring Characters;
+			for (int Row = 0; Row < 12; ++Row)
+			{
+				if (Row) Characters += L'\n';
+				for (int Column = 0; Column < 28; ++Column)
+					Characters += wchar_t(0x4e00 + (Step * 12 + Row) * 28 + Column);
+			}
+			Table->SetText(StringUtils::WideToUtf8(Characters));
+			auto Paint = *Root.Update();
+			ASSERT_FALSE(Paint.empty());
+			if (Step == 2) Paint.back().Color = 0x80ffffff;
+			if (Step == 4)
+			{
+				const FMonaRect Rect{{}, Logical};
+				Paint.insert(Paint.begin(), {Rect, Rect, 0xffffffff, FMonaDrawElement::FViewport{}});
+			}
+			auto Plain = Paint;
+			ASSERT_NO_FATAL_FAILURE(Tests::DrawReference(Plain.back(), Table->GetText(), Style.Text));
+			auto Packet = Mona::FMonaElementBatcher::AddElements(Paint, Logical, Logical);
+			const auto Expected = Render(PlainBuffers, Plain, Logical);
+			EXPECT_EQ(Render(AtlasBuffers, Paint, Logical, false, &Packet), Expected);
+			if (Step <= 1 || Step == 3)
+				EXPECT_EQ(Render(DelayedBuffers, Paint, Logical, false, &Packet), Expected);
+			if (!Step)
+			{
+				Saved = std::move(Packet);
+				SavedPixels = Expected;
+			}
+		}
+		EXPECT_EQ(Render(DelayedBuffers, {}, Logical, false, &Saved), SavedPixels);
+
+		// Check large mixed-script text through scale changes.
 		Logical = {600, 144};
 		Style.Text.FontSize = 64;
 		Label->SetStyle(Style);
 		Label->SetText("位置 WÁgj");
-		Style.Text.bUseGlyphAtlas = true;
 		Root.SetContent(MNew<MLabel>({.Text = "位置 WÁgj", .Style = Style}));
 		for (float Scale : {1.25f, 1.5f, 2.f, 1.5f})
 		{
@@ -902,27 +942,19 @@ namespace Durin
 			Root.SetSurface(Logical, Scale);
 			Reference.SetSurface(Logical, Scale);
 			auto Paint = Root.Update();
-			EXPECT_EQ(Paint->back().GetText()->Glyphs.empty(), Scale == 2.f);
 			const auto A = Render(AtlasBuffers, *Paint, Logical * Scale);
-			const auto B = Render(PlainBuffers, *Reference.Update(), Logical * Scale);
+			auto Plain = *Reference.Update();
+			ASSERT_NO_FATAL_FAILURE(Tests::DrawReference(Plain.back(), Label->GetText(), Style.Text));
+			const auto B = Render(PlainBuffers, Plain, Logical * Scale);
 			EXPECT_EQ(A, B);
 		}
 		// The last draw used the reference surface. Retire both caches without a
 		// subsequent textured draw that would replace a stale shader binding.
-		ASSERT_EQ(PlainBuffers.Textures.size(), 1u);
-		auto LastTexture = PlainBuffers.Textures.begin()->second.Texture;
-		ASSERT_EQ(AtlasBuffers.Textures.size(), 1u);
-		auto LastAtlas = AtlasBuffers.Textures.begin()->second.Texture;
-		Render(DelayedBuffers, {}, Logical);
-		Render(AtlasBuffers, {}, Logical);
-		Render(PlainBuffers, {}, Logical);
-		EnqueueRenderCommand("MonaTextRetirement", [&](FRHICommandListImmediate& Cmd) {
-			Cmd.BlockUntilGPUIdle();
-			EXPECT_EQ(LastTexture->GetRefCount(), 1u);
-			EXPECT_EQ(LastAtlas->GetRefCount(), 1u);
-			EXPECT_EQ(DelayedTexture->GetRefCount(), 1u);
-		});
-		FlushRenderingCommands();
+		for (auto* Surface : {&DelayedBuffers, &AtlasBuffers, &PlainBuffers})
+		{
+			Render(*Surface, {}, Logical);
+			EXPECT_TRUE(Surface->Textures.empty());
+		}
 		Mona::FSlateApplication::Shutdown();
 	}
 #endif

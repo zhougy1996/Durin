@@ -1,6 +1,12 @@
 #include "Fonts/MonaFontServices.h"
+#include "Fonts/FontFormatCache.h"
+#include "Fonts/FontRasterCache.h"
+#include "Fonts/ShapedTextCache.h"
+#include "Fonts/MonaTextMetrics.h"
+#include "Rendering/MonaDrawElements.h"
 
 #include "Logging/LogMacros.h"
+#include "Rendering/MonaFontContext.h"
 #include "Misc/StringConvert.h"
 #include "Styling/MonaStyle.h"
 
@@ -30,6 +36,40 @@ namespace Durin::Mona
 			~FApartment() { if (SUCCEEDED(Result)) CoUninitialize(); }
 		};
 
+		struct FWindowsTextRun final : FShapedGlyphSequence
+		{
+			ComPtr<IDWriteTextLayout> Layout;
+			FVector2f Origin;
+			auto BuildCaretStops() const -> void override;
+		};
+
+		auto FWindowsTextRun::BuildCaretStops() const -> void
+		{
+			const auto Content = StringUtils::Utf8ToWide(Source);
+			const float X = Origin.x;
+			// Intersect shaping clusters with Unicode grapheme boundaries. A fallback
+			// face can split one emoji sequence into several DirectWrite hits.
+			UErrorCode Error = U_ZERO_ERROR;
+			std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> Breaks(ubrk_open(UBRK_CHARACTER, nullptr,
+				reinterpret_cast<const UChar*>(Content.data()), int32(Content.size()), &Error), ubrk_close);
+			Clusters.push_back({0, X, X, 0});
+			size_t Byte = 0;
+			float Leading = X;
+			for (UINT32 Pos = 0; Pos < Content.size();)
+			{
+				DWRITE_HIT_TEST_METRICS Hit{};
+				float End, Top;
+				if (FAILED(Layout->HitTestTextPosition(Pos, TRUE, &End, &Top, &Hit)) || !Hit.length) break;
+				if (Clusters.back().Byte == Byte)
+					Leading = X + Hit.left + ((Hit.bidiLevel & 1) ? Hit.width : 0);
+				if (!Pos) Clusters.front().Leading = Clusters.front().Trailing = Leading;
+				Pos += Hit.length;
+				Byte += FromUTF16(std::string_view(Source).substr(Byte), Hit.length);
+				if (U_SUCCESS(Error) && Breaks && !ubrk_isBoundary(Breaks.get(), Pos)) continue;
+				Clusters.push_back({Byte, Leading, X + End, Clusters.back().Advance + std::abs(X + End - Leading)});
+			}
+		}
+
 		class FWindowsFontBackend
 		{
 			// Destroy COM objects before releasing our apartment reference.
@@ -38,22 +78,13 @@ namespace Durin::Mona
 			ComPtr<IWICImagingFactory> Imaging;
 			ComPtr<ID2D1Factory> Draw;
 			FRasterTarget Scratch;
-			ComPtr<FWindowsGlyphAtlas> RegularAtlas, LargeAtlas;
+			ComPtr<FWindowsGlyphAtlas> Atlas;
 			ComPtr<IDWriteFontCollection> Families;
-			struct FFormat
-			{
-				std::string Family;
-				float Size;
-				uint16 Weight;
-				ComPtr<IDWriteTextFormat> Value;
-			};
-			std::vector<FFormat> Formats;
+			TFontFormatCache<ComPtr<IDWriteTextFormat>> Formats;
 
 			auto ResolveFormat(const FMonaTextStyle& Style) -> IDWriteTextFormat*
 			{
-				for (const auto& Entry : Formats)
-					if (Entry.Size == Style.FontSize && Entry.Weight == Style.Weight && Entry.Family == Style.Family)
-						return Entry.Value.Get();
+				if (const auto* Cached = Formats.Find(Style)) return Cached->Get();
 				const auto Family = StringUtils::Utf8ToWide(Style.Family);
 				UINT32 Index = 0;
 				BOOL Found = FALSE;
@@ -63,9 +94,7 @@ namespace Durin::Mona
 					static_cast<DWRITE_FONT_WEIGHT>(Style.Weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
 					Style.FontSize, L"zh-CN", &Format))
 					|| FAILED(Format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP))) return nullptr;
-				if (Formats.size() == 16) Formats.erase(Formats.begin());
-				Formats.push_back({Style.Family, Style.FontSize, Style.Weight, std::move(Format)});
-				return Formats.back().Value.Get();
+				return Formats.Add(Style, std::move(Format)).Get();
 			}
 
 			auto CreateTarget(uint32 Width, uint32 Height) const -> FRasterTarget
@@ -94,150 +123,165 @@ namespace Durin::Mona
 			}
 
 			DURIN_NONCOPYABLE(FWindowsFontBackend)
-			auto Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale,
-				std::vector<FCaretStop>* Stops = nullptr) -> std::shared_ptr<const FMonaTextLayout>;
+			auto IsReady() const -> bool { return Draw.Get() != nullptr; }
+			auto Shape(std::string_view Text, const FMonaTextStyle& Style) -> std::shared_ptr<FShapedGlyphSequence>;
+			auto Rasterize(const FWindowsTextRun& Run, float Raster, FVector2f PixelOffset, FMonaTextLayout& Out) -> bool;
 		};
 
-		thread_local std::optional<FWindowsFontBackend> Backend;
-
-		auto FWindowsFontBackend::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
-			-> std::shared_ptr<const FMonaTextLayout>
+		auto FWindowsFontBackend::Shape(std::string_view Text, const FMonaTextStyle& Style)
+			-> std::shared_ptr<FShapedGlyphSequence>
 		{
-			if (!Draw || !Style.IsValid()) return {};
+			if (!Style.IsValid()) return {};
 			auto* Format = ResolveFormat(Style);
 			if (!Format) return {};
 			ComPtr<IDWriteTextLayout> Layout;
 			const auto Content = StringUtils::Utf8ToWide(Text);
+			// No wrapping or trimming. Use a zero layout box so overhangs report
+			// ink relative to the origin without subtracting a large sentinel.
 			if (FAILED(Write->CreateTextLayout(Content.data(), static_cast<UINT32>(Content.size()), Format,
-				4096, 1024, &Layout))) return {};
-			auto SetLineMetrics = [&](float Factor) {
-				return Style.LineHeight == 0 || SUCCEEDED(Layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
-					Style.LineHeight * Factor, Style.Baseline * Factor));
-			};
-			if (!SetLineMetrics(1)) return {};
+				0, 0, &Layout))) return {};
+			if (Style.LineHeight && FAILED(Layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
+				Style.LineHeight, Style.Baseline))) return {};
 
 			DWRITE_TEXT_METRICS Metrics{};
 			DWRITE_OVERHANG_METRICS Ink{};
 			if (FAILED(Layout->GetMetrics(&Metrics)) || FAILED(Layout->GetOverhangMetrics(&Ink))) return {};
 			float X = std::ceil(std::max(0.f, Ink.left));
 			float Y = std::ceil(std::max(0.f, Ink.top));
-			if (Stops)
+			DWRITE_LINE_METRICS First{};
+			std::vector<DWRITE_LINE_METRICS> Lines;
+			if (Metrics.lineCount > 1) Lines.resize(Metrics.lineCount);
+			auto* Line = Lines.empty() ? &First : Lines.data();
+			UINT32 Count = 0;
+			if (FAILED(Layout->GetLineMetrics(Line, Metrics.lineCount, &Count))) return {};
+			auto Result = std::make_shared<FWindowsTextRun>();
+			Result->Advance = Metrics.widthIncludingTrailingWhitespace;
+			Result->Baseline = Y + Line->baseline;
+			Result->InkMin = {X - Ink.left, Y - Ink.top};
+			Result->InkMax = {X + Metrics.layoutWidth + Ink.right, Y + Metrics.layoutHeight + Ink.bottom};
+			Result->Size.x = std::max(1.f, std::ceil(std::max(X + Result->Advance, Result->InkMax.x)));
+			Result->Size.y = std::max(1.f, std::ceil(std::max(Y + Metrics.height, Result->InkMax.y)));
+			Result->Layout = std::move(Layout);
+			Result->Origin = {X, Y};
+			return Result;
+		}
+
+		auto FWindowsFontBackend::Rasterize(const FWindowsTextRun& Run, float Raster, FVector2f PixelOffset, FMonaTextLayout& Out) -> bool
+		{
+			const auto& Layout = Run.Layout;
+			// A partial run needs the original shaping context but only its visible ink.
+			if (Out.Size == Run.Size)
 			{
-				// Intersect shaping clusters with Unicode grapheme boundaries. A fallback
-				// face can split one emoji sequence into several DirectWrite hits.
-				UErrorCode Error = U_ZERO_ERROR;
-				std::unique_ptr<UBreakIterator, decltype(&ubrk_close)> Breaks(ubrk_open(UBRK_CHARACTER, nullptr,
-					reinterpret_cast<const UChar*>(Content.data()), int32(Content.size()), &Error), ubrk_close);
-				Stops->push_back({0, X, X, 0});
-				size_t Byte = 0;
-				float Leading = X;
-				for (UINT32 Pos = 0; Pos < Content.size();)
-				{
-					DWRITE_HIT_TEST_METRICS Hit{};
-					float End, Top;
-					if (FAILED(Layout->HitTestTextPosition(Pos, TRUE, &End, &Top, &Hit)) || !Hit.length) break;
-					if (Stops->back().Byte == Byte)
-						Leading = X + Hit.left + ((Hit.bidiLevel & 1) ? Hit.width : 0);
-					if (!Pos) Stops->front().Leading = Stops->front().Trailing = Leading;
-					Pos += Hit.length;
-					Byte += FromUTF16(std::string_view(Text).substr(Byte), Hit.length);
-					if (U_SUCCESS(Error) && Breaks && !ubrk_isBoundary(Breaks.get(), Pos)) continue;
-					Stops->push_back({Byte, Leading, X + End, Stops->back().Advance + std::abs(X + End - Leading)});
-				}
-			}
-			auto Result = std::make_shared<FMonaTextLayout>();
-			Result->Size.x = std::clamp(std::ceil(X + std::max(Metrics.widthIncludingTrailingWhitespace,
-				Metrics.layoutWidth + Ink.right)), 1.f, 4096.f);
-			Result->Size.y = std::clamp(std::ceil(Y + std::max(Metrics.height,
-				Metrics.layoutHeight + Ink.bottom)), 1.f, 1024.f);
-			Result->Scale = Scale;
-			Result->PixelSize = Result->Size;
-			float RasterSize = Style.FontSize;
-			// Keep logical metrics stable. Rasterize at the device size when it fits the mask budget.
-			if (Scale > 1 && Result->Size.x * Scale <= 4096 && Result->Size.y * Scale <= 1024)
-			{
-				RasterSize *= Scale;
-				if (!SetLineMetrics(Scale)) return {};
-				if (FAILED(Layout->SetFontSize(RasterSize, {0, static_cast<UINT32>(Content.size())}))) return {};
-				Result->PixelSize = {std::ceil(Result->Size.x * Scale), std::ceil(Result->Size.y * Scale)};
-				X *= Scale;
-				Y *= Scale;
-			}
-			if (Backend && Style.bUseGlyphAtlas)
-			{
-				// Keep large glyphs from evicting the regular page during monitor changes.
-				constexpr float RegularEmPixels = 72.f;
-				auto& Atlas = RasterSize > RegularEmPixels ? LargeAtlas : RegularAtlas;
 				if (!Atlas)
 				{
 					Atlas = Microsoft::WRL::Make<FWindowsGlyphAtlas>();
 					if (Atlas && SUCCEEDED(Write->CreateRenderingParams(&Atlas->Params)))
 						Atlas->Surface = CreateTarget(FWindowsGlyphAtlas::Tile, FWindowsGlyphAtlas::Tile);
 				}
-				if (Atlas && Atlas->Draw(*Layout.Get(), X, Y, *Result)) return Result;
+				if (Atlas && Atlas->Draw(*Layout.Get(), Run.Origin.x, Run.Origin.y, Raster, Out)) return true;
 				if (Atlas && !Atlas->Surface.Target) Atlas.Reset();
 			}
 
 			auto Mask = std::make_shared<FMonaTextMask>();
-			Mask->Width = static_cast<uint32>(Result->PixelSize.x);
-			Mask->Height = static_cast<uint32>(Result->PixelSize.y);
-			Result->Mask = Mask;
+			Mask->Width = static_cast<uint32>(Out.PixelSize.x);
+			Mask->Height = static_cast<uint32>(Out.PixelSize.y);
+			Out.Mask = Mask;
 			// Keep one software target for changing labels. Large masks never grow it.
 			constexpr uint32 ScratchWidth = 256, ScratchHeight = 64;
-			const bool Reuse = Backend && Mask->Width <= ScratchWidth && Mask->Height <= ScratchHeight;
+			const bool Reuse = Mask->Width <= ScratchWidth && Mask->Height <= ScratchHeight;
 			FRasterTarget Temporary;
 			auto& Surface = Reuse ? Scratch : Temporary;
 			if (!Surface.Target)
 			{
 				Surface = Reuse ? CreateTarget(ScratchWidth, ScratchHeight) : CreateTarget(Mask->Width, Mask->Height);
-				if (!Surface.Target) return {};
+				if (!Surface.Target) return false;
 			}
 			auto& Target = Surface.Target;
 			Mask->Pixels.resize(Mask->Width * Mask->Height);
+			// Scale the draw at 96 DPI to match physical glyph origins in the atlas.
+			Target->SetTransform(D2D1::Matrix3x2F(Raster, 0, 0, Raster, -PixelOffset.x, -PixelOffset.y));
 			Target->BeginDraw();
 			Target->Clear(D2D1::ColorF(0.f, 0.f, 0.f, 0.f));
-			Target->DrawTextLayout({X, Y}, Layout.Get(), Surface.Brush.Get());
+			Target->DrawTextLayout({Run.Origin.x, Run.Origin.y}, Layout.Get(), Surface.Brush.Get());
 			if (FAILED(Target->EndDraw()) || !Surface.ReadCoverage(Mask->Width, Mask->Height, Mask->Pixels.data()))
 			{
 				Surface = {};
-				return {};
+				return false;
 			}
-			return Result;
+			return true;
 		}
 	}
+
+	using FPlatformFontBackend = FWindowsFontBackend;
+	using FPlatformSequence = FWindowsTextRun;
+#elif defined(__APPLE__)
+	using FPlatformFontBackend = FMacOSFontBackend;
+	using FPlatformSequence = FMacOSTextRun;
 #endif
 
-	auto FMonaFontServices::Initialize() -> void
-	{
-#if defined(_WIN32)
-		// Exercise the software target as well as the factories before the first widget measures.
-		if (!Backend.emplace().Shape("A", FMonaTextStyle{}, 1))
-		{
-			Backend.reset();
-			DURIN_WARN("Mona font warmup failed. Labels will retry with scoped resources.");
-		}
-#endif
-	}
-
-	auto FMonaFontServices::Shutdown() -> void
-	{
-#if defined(_WIN32)
-		Backend.reset();
-#endif
-	}
-
-	auto FMonaFontServices::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale, std::vector<FCaretStop>* Stops)
-		-> std::shared_ptr<const FMonaTextLayout>
-	{
-		if (Stops) Stops->clear();
 #if defined(_WIN32) || defined(__APPLE__)
-		// Standalone widget roots can measure before application creation.
-#if defined(__APPLE__)
-		return ShapeMacOSText(Text, Style, Scale, Stops);
-#else
-		return Backend ? Backend->Shape(Text, Style, Scale, Stops)
-			: FWindowsFontBackend{}.Shape(Text, Style, Scale, Stops);
+	struct FMonaFontContext::FBackend : FPlatformFontBackend
+	{
+		FShapedTextCache Sequences;
+		FFontRasterCache Rasters;
+#if defined(_WIN32)
+		const DWORD Owner = GetCurrentThreadId();
+		~FBackend() { require(Owner == GetCurrentThreadId()); }
 #endif
+	};
+#endif
+
+	auto WarmUpFonts() -> void
+	{
+#if defined(_WIN32)
+		if (!ShapeText("A", FMonaTextStyle{}))
+			DURIN_WARN("Mona font warmup failed. The next text request will retry.");
+#endif
+	}
+
+	auto ShapeText(std::string_view Text, const FMonaTextStyle& Style)
+		-> FShapedGlyphSequencePtr
+	{
+#if defined(_WIN32) || defined(__APPLE__)
+		auto Context = FMonaFontContext::Current();
+		if (!Context) return {};
+		if (!Context->Backend)
+		{
+			auto Backend = std::make_shared<FMonaFontContext::FBackend>();
+			if (!Backend->IsReady()) return {};
+			Context->Backend = std::move(Backend);
+		}
+		auto& Sequences = Context->Backend->Sequences;
+		if (auto Cached = Sequences.Find(Text, Style)) return Cached;
+		auto Run = Context->Backend->Shape(Text, Style);
+		if (Run)
+		{
+			Run->Owner = Context;
+			Run->Source = Text;
+			Sequences.Add(Run, Style);
+		}
+		return Run;
+#else
+		return {};
+#endif
+	}
+
+	auto FShapedGlyphSequence::IsCurrent() const -> bool
+	{
+		const auto Context = Owner.lock();
+		return Context && Context == FMonaFontContext::Current();
+	}
+
+	auto ResolveTextCoverage(const FShapedGlyphSequencePtr& Sequence, float Scale, FVector2f Offset,
+		FVector2f Pixels, FVector2f Extent) -> std::shared_ptr<const FMonaTextLayout>
+	{
+#if defined(_WIN32) || defined(__APPLE__)
+		if (!Sequence->IsCurrent()) return {};
+		auto& Backend = *FMonaFontContext::Current()->Backend;
+		return Backend.Rasters.Resolve(Sequence, Scale, Offset, Pixels, Extent, [&](FMonaTextLayout& Result) {
+			// Only ShapeText binds the current provider to a sequence.
+			return Backend.Rasterize(static_cast<const FPlatformSequence&>(*Sequence), std::max(1.f, Scale), Offset, Result);
+		});
 #else
 		return {};
 #endif

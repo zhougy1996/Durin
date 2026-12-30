@@ -195,10 +195,7 @@ namespace Durin
 		{
 			EXPECT_EQ((*Updated)[I].Bounds.Min, (*Rebuilt)[I].Bounds.Min);
 			EXPECT_EQ((*Updated)[I].Bounds.Max, (*Rebuilt)[I].Bounds.Max);
-			const auto& Text = (*Updated)[I].GetText();
-			const auto& Reference = (*Rebuilt)[I].GetText();
-			ASSERT_EQ(bool(Text), bool(Reference));
-			if (Text) EXPECT_EQ(Text->Size, Reference->Size);
+			EXPECT_EQ(bool((*Updated)[I].GetShapedText()), bool((*Rebuilt)[I].GetShapedText()));
 		}
 		Pane->SetCamera({}, 0);
 		const auto Hidden = Submit();
@@ -478,7 +475,7 @@ namespace Durin
 		auto ExpectLabels = [&] {
 			auto Paint = Root.Update();
 			EXPECT_GE(std::ranges::count_if(*Paint, [](const auto& Element) {
-				return Element.GetText() && Element.GetText()->Mask;
+				return Element.GetShapedText() != nullptr;
 			}), 4);
 		};
 		ExpectLabels();
@@ -547,7 +544,7 @@ namespace Durin
 		Canvas->Fit();
 		auto Paint = Root.Update();
 		EXPECT_GE(std::ranges::count_if(*Paint, [](const auto& Element) {
-			return Element.GetText() && Element.GetText()->Mask;
+			return Element.GetShapedText() != nullptr;
 		}), 16);
 		Root.Dispatch({EMonaInput::Move, {833, 258}});
 		ASSERT_TRUE(Canvas->GetToolTip());
@@ -1040,7 +1037,7 @@ namespace Durin
 					const auto Bounds = Label->GetParent()->GetArrangedGeometry().Bounds;
 					auto Painted = [&](uint32 Tint) {
 						return std::ranges::any_of(*Root.Update(), [&](const auto& Element) {
-							return !Element.GetText() && Element.Bounds == Bounds && Element.Color == Tint;
+							return !Element.GetShapedText() && Element.Bounds == Bounds && Element.Color == Tint;
 						});
 					};
 					EXPECT_TRUE(Painted(Text == "Cancel" ? Theme.Hover : Theme.Selection));

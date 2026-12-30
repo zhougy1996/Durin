@@ -18,6 +18,9 @@ namespace Durin::Mona
 		MONA_API auto AddCachedElements(const std::shared_ptr<const FMonaWindowElementList>& Elements,
 			FVector2f Logical, FVector2f Pixels, const FMonaWidgetRoot* Root = nullptr) -> FMonaSurfaceSubmission;
 
+		// Expand a shaped draw into visible raster regions on the font session's UI thread.
+		MONA_API static auto ResolveShapedText(const FMonaDrawElement& Element, FMonaWindowElementList& Out) -> void;
+
 		// Stateless full compilation for unretained lists and differential checks.
 		MONA_API static auto AddElements(const FMonaWindowElementList& Elements, FVector2f Logical, FVector2f Pixels,
 			FArtworkAtlas* Atlas = nullptr) -> FMonaSurfaceSubmission;

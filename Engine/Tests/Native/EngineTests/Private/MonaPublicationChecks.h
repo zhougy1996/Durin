@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MonaTextChecks.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "gtest/gtest.h"
@@ -40,14 +41,8 @@ namespace Durin::Tests
 				EXPECT_EQ((*Lines)->Points, Other->Points);
 				EXPECT_EQ((*Lines)->Thickness, Other->Thickness);
 			}
-			ASSERT_EQ(bool(A.GetText()), bool(B.GetText()));
-			if (A.GetText())
-			{
-				EXPECT_EQ(A.GetText()->Size, B.GetText()->Size);
-				ASSERT_EQ(A.GetText()->Glyphs.size(), B.GetText()->Glyphs.size());
-				for (size_t J = 0; J < A.GetText()->Glyphs.size(); ++J)
-					EXPECT_EQ(A.GetText()->Glyphs[J].Bounds, B.GetText()->Glyphs[J].Bounds);
-			}
+			if (A.GetShapedText() || A.GetText())
+				EXPECT_EQ(TextCoverage({A})->Pixels, TextCoverage({B})->Pixels);
 		}
 	}
 
@@ -78,13 +73,13 @@ namespace Durin::Tests
 			const auto Full = Mona::FMonaElementBatcher::AddElements(*Reference, Size, Size * Scale);
 			const auto& Actual = Packet.BatchData.GetQuads();
 			const auto& Expected = Full.BatchData.GetQuads();
-			ASSERT_EQ(Actual.size(), Expected.size());
-			for (size_t J = 0; J < Actual.size(); ++J)
-			{
-				EXPECT_EQ(Actual[J].Position, Expected[J].Position);
-				EXPECT_EQ(Actual[J].Sides, Expected[J].Sides);
-				EXPECT_EQ(Actual[J].Color, Expected[J].Color);
-			}
+			// Equivalent text can submit one quad or many. Its coverage was checked above.
+			auto NonText = [](const auto& Quad) { return Quad.Source != Mona::FMonaQuadInstance::Mask; };
+			auto A = Actual | std::views::filter(NonText);
+			auto B = Expected | std::views::filter(NonText);
+			EXPECT_TRUE(std::ranges::equal(A, B, [](const auto& Left, const auto& Right) {
+				return Left.Position == Right.Position && Left.Sides == Right.Sides && Left.Color == Right.Color;
+			}));
 			const auto Rebuilt = Root.GetPopupLayer();
 			EXPECT_EQ(Popup.Bounds, Rebuilt.Bounds);
 			ASSERT_EQ(bool(Popup.Elements), bool(Rebuilt.Elements));

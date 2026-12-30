@@ -1,8 +1,10 @@
 #include "gtest/gtest.h"
+#include "../MonaTextChecks.h"
 
 #include "Application/MonaHeadlessApplication.h"
-#include "Rendering/MonaDrawContext.h"
+#include "Rendering/MonaDrawElements.h"
 #include "Rendering/MonaElementBatcher.h"
+#include "Rendering/MonaFontContext.h"
 #include "Rendering/MonaNullRenderer.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MControls.h"
@@ -76,12 +78,12 @@ TEST(FMonaHeadlessTests, StableLayersSurviveLateViewportBindingAndMissingProduce
 	A->Current = {std::make_shared<IMonaRenderResource>(), std::make_shared<FViewportOutputReceipt>()};
 	B->Current = {std::make_shared<IMonaRenderResource>(), std::make_shared<FViewportOutputReceipt>()};
 	auto Paint = std::make_shared<FMonaWindowElementList>();
-	FMonaDrawContext Draw(*Paint, Rect);
+	Paint->Reset(Rect);
 	Paint->push_back({Rect, Rect, 0x80ffffff, A});
 	Paint->back().LayerId = 4;
-	Draw.MakeBox(0, Rect, 0x80112233);
+	FMonaDrawElement::MakeBox(*Paint, 0, {Rect}, 0x80112233);
 	Paint->push_back({Rect, Rect, 0x80ffffff, B});
-	Draw.MakeBox(0, Rect, 0x80445566);
+	FMonaDrawElement::MakeBox(*Paint, 0, {Rect}, 0x80445566);
 	Mona::FMonaElementBatcher Batcher;
 	auto First = Batcher.AddCachedElements(Paint, Size, Size);
 	ASSERT_EQ(First.BatchData.GetQuads().size(), 4u);
@@ -105,12 +107,12 @@ TEST(FMonaHeadlessTests, InvalidGeometryDoesNotHideAdjacentLayers)
 	const FVector2f Size{32, 32};
 	const FMonaRect Rect{{}, Size};
 	FMonaWindowElementList Paint;
-	FMonaDrawContext Draw(Paint, Rect);
-	Draw.MakeBox(1, Rect, 0xff0000ff);
+	Paint.Reset(Rect);
+	FMonaDrawElement::MakeBox(Paint, 1, {Rect}, 0xff0000ff);
 	const auto Infinity = std::numeric_limits<float>::infinity();
-	Draw.MakeLines(0, {{0, 0}, {8, 8}, {Infinity, 4}}, 0xffffffff);
-	Draw.MakeLines(0, {{0, 0}, {8, 8}}, 0xffffffff, -1);
-	Draw.MakeBox(-1, Rect, 0xff00ff00);
+	FMonaDrawElement::MakeLines(Paint, 0, {}, {{0, 0}, {8, 8}, {Infinity, 4}}, 0xffffffff);
+	FMonaDrawElement::MakeLines(Paint, 0, {}, {{0, 0}, {8, 8}}, 0xffffffff, -1);
+	FMonaDrawElement::MakeBox(Paint, -1, {Rect}, 0xff00ff00);
 
 	const auto Frame = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size);
 	const auto& Quads = Frame.BatchData.GetQuads();
@@ -128,19 +130,20 @@ TEST(FMonaHeadlessTests, NestedClipAndWidgetTransformMatchRebuiltGeometryAfterSk
 		auto Change(float Width) -> void { Limit = Width; Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			FMonaDrawContext Draw(Out, Clip);
-			Draw.PushClip({{90, 90}, {120, 120}});
-			Draw.MakeBox(-2, Bounds, 0xffff00ff);
-			Draw.PopClip();
-			Draw.PushClip({{}, {Limit, 32}});
-			Draw.PushClip({{}, {12, 24}}, {{1, 0}, {.5f, 1}, {2, 0}});
-			Draw.Transform.Translation = {0, 4};
-			Draw.MakeLines(2, {{0, 8}, {0, 8}, {32, 8}}, 0xff0000ff, 4);
-			Draw.MakeBox(-1, {{}, {32, 32}}, 0xff00ff00);
-			Draw.PopClip();
-			Draw.PopClip();
-			Draw.Effect = EMonaDrawEffect::DisabledEffect;
-			Draw.MakeBox(3, Bounds, 0x800000ff);
+			Out.PushClip({{90, 90}, {120, 120}});
+			FMonaDrawElement::MakeBox(Out, -2, {Bounds}, 0xffff00ff);
+			Out.PopClip();
+			Out.PushClip({{}, {Limit, 32}});
+			Out.PushClip({{}, {12, 24}}, {{1, 0}, {.5f, 1}, {2, 0}});
+			FMonaPaintGeometry Geometry;
+			Geometry.Transform.Translation = {0, 4};
+			FMonaDrawElement::MakeLines(Out, 2, Geometry, {{0, 8}, {0, 8}, {32, 8}}, 0xff0000ff, 4);
+			Geometry.Bounds = {{}, {32, 32}};
+			FMonaDrawElement::MakeBox(Out, -1, Geometry, 0xff00ff00);
+			Out.PopClip();
+			Out.PopClip();
+			Geometry.Bounds = Bounds;
+			FMonaDrawElement::MakeBox(Out, 3, Geometry, 0x800000ff, {}, EMonaDrawEffect::DisabledEffect);
 		}
 	};
 	FMonaWidgetRoot Root;
@@ -192,9 +195,8 @@ TEST(FMonaHeadlessTests, AReusedLayerGroupCannotReorderAcrossItsSibling)
 	{
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			FMonaDrawContext Draw(Out, Clip);
-			Draw.MakeBox(7, Bounds, 0x800000ff);
-			Draw.MakeBox(-2, Bounds, 0x80ff0000);
+			FMonaDrawElement::MakeBox(Out, 7, {Bounds}, 0x800000ff);
+			FMonaDrawElement::MakeBox(Out, -2, {Bounds}, 0x80ff0000);
 		}
 	};
 	const FVector2f Size{32, 32};
@@ -272,19 +274,54 @@ TEST(FMonaHeadlessTests, PreeditReplacesTheSelectionWithoutPublishingUntilAccept
 	EXPECT_EQ(Field->GetText(), "A中文B");
 }
 
+TEST(FMonaHeadlessTests, SubmittedTextSurvivesFontSessionShutdown)
+{
+	using namespace Durin;
+	std::weak_ptr<Mona::FMonaFontContext> Lifetime;
+	Mona::FMonaSurfaceSubmission Packet;
+	const FVector2f Size{320, 80};
+	{
+		auto First = std::make_unique<FMonaWidgetRoot>();
+		ASSERT_TRUE(First->SetSurface(Size, 1));
+		ASSERT_TRUE(First->SetContent(MNew<MLabel>({.Text = "First"})));
+		Packet = Mona::FMonaElementBatcher::AddElements(*First->Update(), Size, Size);
+		Lifetime = Mona::FMonaFontContext::Current();
+		ASSERT_FALSE(Lifetime.expired());
+
+		FMonaHeadlessApplication Host;
+		FMonaWidgetRoot Second(Host);
+		First.reset();
+		ASSERT_FALSE(Lifetime.expired());
+		ASSERT_TRUE(Second.SetSurface(Size, 1.5f));
+		ASSERT_TRUE(Second.SetContent(MNew<MLabel>({.Text = "Second"})));
+		ASSERT_FALSE(Second.Update()->empty());
+	}
+	EXPECT_TRUE(Lifetime.expired());
+	ASSERT_FALSE(Packet.BatchData.Batches.empty());
+	const auto& Mask = Packet.ResourceFor(Packet.BatchData.Batches.front().Mask).Text;
+	ASSERT_TRUE(Mask);
+	EXPECT_TRUE(std::ranges::any_of(Mask->Pixels, [](uint8 Pixel) { return Pixel != 0; }));
+}
+
 TEST(FMonaHeadlessTests, TextLayoutKeepsVisualRunsAndGraphemesAcrossHardAndSoftBreaks)
 {
 	using namespace Durin;
+	FMonaHeadlessApplication Host;
 	Mona::FTextLayout Layout;
 	const std::string Emoji = "👩‍💻";
 	const std::string Text = "A中文\r\n" + Emoji + "é";
-	Layout.Reflow(Text, FMonaTextStyle{}, 1);
+	Layout.Reflow(Text, FMonaTextStyle{});
 	ASSERT_EQ(Layout.Lines.size(), 2u);
 	const auto& Second = Layout.Lines[1];
 	EXPECT_EQ(Layout.HitTest({0, Second.Top + 1}).Byte, Text.find(Emoji));
-	EXPECT_EQ(Second.Stop(1)->Byte, Emoji.size());
-	EXPECT_EQ(Second.Stop(Emoji.size() + 1)->Byte, Second.Stops.back().Byte);
-	Layout.Reflow(Text, FMonaTextStyle{}, 1, 1);
+	const auto End = Text.size() - Second.Begin;
+	EXPECT_FALSE(Second.Run->GetMeasuredWidth(1, End));
+	EXPECT_FALSE(Second.Run->GetMeasuredWidth(0, Emoji.size() + 1));
+	const auto EmojiWidth = Second.Run->GetMeasuredWidth(0, Emoji.size());
+	const auto AccentWidth = Second.Run->GetMeasuredWidth(Emoji.size(), End);
+	ASSERT_TRUE(EmojiWidth && AccentWidth);
+	EXPECT_NEAR(*EmojiWidth + *AccentWidth, Second.Run->Advance, .01f);
+	Layout.Reflow(Text, FMonaTextStyle{}, 1);
 	ASSERT_EQ(Layout.Lines.size(), 5u);
 	for (const auto& Row : Layout.Lines)
 	{
@@ -292,16 +329,80 @@ TEST(FMonaHeadlessTests, TextLayoutKeepsVisualRunsAndGraphemesAcrossHardAndSoftB
 		EXPECT_EQ(Position.Byte, Row.Begin);
 		EXPECT_EQ(Layout.GetLocationAt(Position).y, Row.Top);
 	}
-	Mona::FTextLine Mixed;
-	Mixed.Shape("a אבג b", FMonaTextStyle{}, 1);
-	EXPECT_GT(Mixed.Caret({4}), Mixed.Caret({6}));
-	EXPECT_EQ(Mixed.HitTest(Mixed.Caret({4})).Byte, 4u);
-	EXPECT_EQ(Mixed.MoveVisual({4}, false).Byte, 6u);
-	EXPECT_EQ(Mona::SelectionSpans(Mixed.Stops, 0, 4).size(), 2u);
-	const float Right = Mixed.Caret({2, true});
-	EXPECT_GT(Right, Mixed.Caret({2}));
-	const auto Edge = Mixed.HitTest(Right - .1f);
+	const auto Mixed = Mona::ShapeText("a אבג b", FMonaTextStyle{});
+	ASSERT_TRUE(Mixed);
+	EXPECT_GT(Mixed->Caret({4}), Mixed->Caret({6}));
+	EXPECT_EQ(Mixed->HitTest(Mixed->Caret({4})).Byte, 4u);
+	EXPECT_EQ(Mixed->MoveVisual({4}, false).Byte, 6u);
+	EXPECT_EQ(Mixed->SelectionSpans(0, 4).size(), 2u);
+	const float Right = Mixed->Caret({2, true});
+	EXPECT_GT(Right, Mixed->Caret({2}));
+	const auto Edge = Mixed->HitTest(Right - .1f);
 	EXPECT_EQ(Edge.Byte, 2u);
-	EXPECT_NEAR(Mixed.Caret(Edge), Right, .01f);
-	EXPECT_EQ(Mixed.MoveVisual(Edge, false).Byte, 4u);
+	EXPECT_NEAR(Mixed->Caret(Edge), Right, .01f);
+	EXPECT_EQ(Mixed->MoveVisual(Edge, false).Byte, 4u);
+}
+
+TEST(FMonaHeadlessTests, ScrolledTextInputTracksPaintAcrossDisplayScales)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	const auto Text = "A" + std::string(1200, ' ') + "W";
+	auto Field = MNew<MEditableText>({.Text = Text});
+	ASSERT_TRUE(Root.SetSurface({96, 40}, 1));
+	ASSERT_TRUE(Root.SetContent(Field));
+	ASSERT_TRUE(Root.SetFocus(Field));
+	for (float Scale : {1.f, 1.5f, 2.f})
+	{
+		Root.SetSurface({96, 40}, Scale);
+		auto Paint = Root.Update();
+		const auto Origin = Field->GetTextBounds({0});
+		EXPECT_LT(Origin.X, -4096 * Scale);
+		EXPECT_GT(Field->GetCachedDesiredSize().x, 4096);
+		const auto Tail = Tests::TextCoverage(*Paint);
+		EXPECT_TRUE(std::ranges::any_of(Tail->Pixels, [](uint8 Pixel) { return Pixel != 0; }));
+		const auto End = Field->GetTextBounds({Text.size()});
+		EXPECT_GT(End.X, 0);
+		EXPECT_LE(End.X, 96 * Scale);
+		EXPECT_EQ(Field->GetCharacterIndex(End.X, End.Y), Text.size());
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Home}));
+		const auto Start = Tests::TextCoverage(*Root.Update());
+		EXPECT_NE(Start->Pixels, Tail->Pixels);
+		const auto First = Field->GetTextBounds({0});
+		EXPECT_GE(First.X, 0);
+		EXPECT_EQ(Field->GetCharacterIndex(First.X, First.Y), 0u);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::End}));
+		EXPECT_EQ(Tests::TextCoverage(*Root.Update())->Pixels, Tail->Pixels);
+	}
+}
+
+TEST(FMonaHeadlessTests, TallTextKeepsItsLastLineWhenClippedAndTranslated)
+{
+	using namespace Durin;
+	FMonaHeadlessApplication Host;
+	const auto Run = Mona::ShapeText(std::string(100, '\n') + "Last", FMonaTextStyle{});
+	ASSERT_TRUE(Run);
+	ASSERT_GT(Run->Size.y, 1024);
+	FMonaWindowElementList Paint;
+	auto DrawLastLine = [&](FMonaWindowElementList& Out, float Scale) {
+		Out.Reset({{}, {100, 40}});
+		FMonaPaintGeometry Geometry{{{}, Run->Size}, Scale};
+		Geometry.Transform.Translation.y = 40 - Run->Size.y;
+		FMonaDrawElement::MakeShapedText(Out, 0, Geometry, Run, EMonaDrawEffect::None, 0xffffffff);
+	};
+	DrawLastLine(Paint, 1.5f);
+	FMonaWindowElementList Other;
+	DrawLastLine(Other, 2.f);
+	uint32 PreviousHeight = 0;
+	for (const auto* Frame : {&Paint, &Other})
+	{
+		ASSERT_FALSE(Frame->empty());
+		const auto Ink = Tests::TextCoverage(*Frame);
+		ASSERT_TRUE(Ink);
+		EXPECT_GT(Ink->Height, PreviousHeight);
+		PreviousHeight = Ink->Height;
+		EXPECT_TRUE(std::ranges::any_of(Ink->Pixels, [](uint8 Pixel) { return Pixel != 0; }));
+	}
+	const auto Packet = Mona::FMonaElementBatcher::AddElements(Paint, {100, 40}, {150, 60});
+	EXPECT_FALSE(Packet.BatchData.Batches.empty());
 }

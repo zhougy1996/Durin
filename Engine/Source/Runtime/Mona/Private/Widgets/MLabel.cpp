@@ -1,17 +1,11 @@
 #include "Widgets/MControls.h"
-#include "Rendering/MonaDrawContext.h"
+#include "Rendering/MonaDrawElements.h"
 
-#include "Fonts/MonaFontServices.h"
+#include "Fonts/MonaTextMetrics.h"
 #include "Widgets/MonaTreeSearch.h"
 
 namespace Durin
 {
-	auto MTextBlock::ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
-		-> std::shared_ptr<const FMonaTextLayout>
-	{
-		return Mona::FMonaFontServices::Shape(Text, Style, Scale);
-	}
-
 	auto MTextBlock::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
 	{
 		using F = FMonaAttributeDescriptor;
@@ -48,9 +42,8 @@ namespace Durin
 
 	auto MTextBlock::ComputeDesiredSize() const -> FVector2f
 	{
-		const float Scale = GetSurfaceScale();
-		if (!GetText().empty() && (!Layout || Layout->Scale != Scale))
-			Layout = Mona::FMonaFontServices::Shape(GetText(), Style.Text, Scale, ClusterStops());
+		if (!GetText().empty() && (!Layout || !Layout->IsCurrent()))
+			Layout = Mona::ShapeText(GetText(), Style.Text);
 		return Style.Insets() * 2.f + (Layout ? Layout->Size : FVector2f{});
 	}
 
@@ -60,11 +53,12 @@ namespace Durin
 	}
 
 	auto MTextBlock::PaintText(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
-		const std::shared_ptr<const FMonaTextLayout>& Run) const -> void
+		const Mona::FShapedGlyphSequencePtr& Run) const -> void
 	{
-		if (!Run || !Run->Mask) return;
+		if (!Run) return;
 		const FVector2f Start = Bounds.Min + Style.Insets();
-		FMonaDrawContext(Out, Clip).MakeText(0, Start, Run, IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled);
+		FMonaDrawElement::MakeShapedText(Out, 0, GetArrangedGeometry().ToPaintGeometry(Start, Run->Size), Run,
+			EMonaDrawEffect::None, IsEffectivelyEnabled() ? Style.Text.Foreground : Style.Disabled);
 	}
 
 	auto MWrappedLabel::UpdateChildrenAfterLayout() -> void
@@ -78,7 +72,7 @@ namespace Durin
 	auto MWrappedLabel::ComputeDesiredSize() const -> FVector2f
 	{
 		const auto& Style = GetStyle();
-		Wrapped.Reflow(GetText(), Style.Text, GetSurfaceScale(), Width);
+		Wrapped.Reflow(GetText(), Style.Text, Width);
 		return Style.Insets() * 2.f + Wrapped.Size;
 	}
 
@@ -88,6 +82,9 @@ namespace Durin
 		{
 			auto Row = Bounds;
 			Row.Min.y += Line.Top;
+			const float Top = Row.Min.y + GetStyle().Insets().y;
+			if (Top >= Clip.Max.y) break;
+			if (Top + Line.Run->Size.y <= Clip.Min.y) continue;
 			PaintText(Out, Row, Clip, Line.Run);
 		}
 	}
@@ -121,16 +118,18 @@ namespace Durin
 		if (!Full || Full->Size.x <= Width) return;
 
 		const auto& Style = GetStyle().Text;
-		Display = Mona::FMonaFontServices::Shape("…", Style, Full->Scale);
+		Display = Mona::ShapeText("…", Style);
 		if (!Display || Display->Size.x > Width)
 		{
 			Display.reset();
 			return;
 		}
-		if (Stops.size() < 2 || Stops.back().Byte != GetText().size()) return;
+		const auto& Stops = Full->GetCaretStops();
+		if (Stops.size() < 2) return;
 
-		const float Budget = Width - Display->Size.x;
-		size_t Head = 0, Tail = Stops.size() - 1;
+		MarkerWidth = Display->Size.x;
+		const float Budget = Width - MarkerWidth;
+		size_t Tail = Stops.size() - 1;
 		if (bMiddleEllipsis)
 		{
 			const auto& Text = GetText();
@@ -138,14 +137,17 @@ namespace Durin
 			const bool Segment = Split != std::string::npos && Split + 1 < Text.size();
 			// For unsegmented text reserve about a fifth for the prefix, but
 			// never at the expense of the last cluster.
-			const float Last = Stops.back().Advance - Stops[Tail - 1].Advance;
+			const float Last = *Full->GetMeasuredWidth(Stops[Tail - 1].Byte, Text.size());
 			const float Limit = Segment ? Budget : std::min(Budget, std::max(Last, Budget * .8f));
-			while (Tail > 1 && (!Segment || Stops[Tail].Byte > Split + 1)
-				&& Stops.back().Advance - Stops[Tail - 1].Advance <= Limit)
-				--Tail;
+			const auto Earliest = Segment ? Full->Stop(Split + 1) : Stops.begin() + 1;
+			const auto Fit = std::ranges::lower_bound(Earliest, Stops.end(), Stops.back().Advance - Limit,
+				{}, &Mona::FCaretStop::Advance);
+			Tail = size_t(Fit - Stops.begin());
 		}
-		const float Remaining = Budget - (Stops.back().Advance - Stops[Tail].Advance);
-		while (Head + 1 < Tail && Stops[Head + 1].Advance <= Remaining) ++Head;
+		const float Remaining = Budget - *Full->GetMeasuredWidth(Stops[Tail].Byte, GetText().size());
+		const auto Prefix = std::ranges::upper_bound(Stops.begin(), Stops.begin() + Tail,
+			std::max(0.f, Remaining), {}, &Mona::FCaretStop::Advance);
+		size_t Head = size_t(Prefix - Stops.begin()) - 1;
 
 		// Joining the runs changes kerning and ink bounds. Trim the prefix first.
 		while (Head || Tail + 1 < Stops.size())
@@ -153,7 +155,7 @@ namespace Durin
 			auto Text = GetText().substr(0, Stops[Head].Byte);
 			Text += "…";
 			Text.append(GetText(), Stops[Tail].Byte);
-			auto Short = Mona::FMonaFontServices::Shape(Text, Style, Full->Scale);
+			auto Short = Mona::ShapeText(Text, Style);
 			if (Short && Short->Size.x <= Width)
 			{
 				Display = std::move(Short);
@@ -178,16 +180,11 @@ namespace Durin
 		const float Spare = Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x - Display->Size.x;
 		if (Alignment == EMonaAlign::Center) Bounds.Min.x += Spare * .5f;
 		else if (Alignment == EMonaAlign::End) Bounds.Min.x += Spare;
-		if (!Highlight.empty() && !bMiddleEllipsis && Stops.size() > 1)
+		if (!Highlight.empty() && !bMiddleEllipsis)
 		{
 			const auto& Text = GetText();
 			const auto Start = Bounds.Min + GetStyle().Insets();
-			float Limit = Display->Size.x;
-			if (Display != GetTextLayout())
-			{
-				const auto Dots = Mona::FMonaFontServices::Shape("…", GetStyle().Text, Display->Scale);
-				if (Dots) Limit -= Dots->Size.x;
-			}
+			const float Limit = Display->Size.x - (Display == GetTextLayout() ? 0.f : MarkerWidth);
 			const auto Tint = FMonaStyleSet::Resolve(GetStyleSet()).Alert.Text.Foreground;
 			const auto Mark = FMonaBrush::Solid((Tint & 0x00ffffff) | 0x30000000);
 			for (size_t Next = 0; Next < Text.size();)
@@ -196,7 +193,7 @@ namespace Durin
 				if (Offset == std::string_view::npos) break;
 				const auto Found = Next + Offset;
 				Next = Found + Highlight.size();
-				for (const auto Span : Mona::SelectionSpans(Stops, Found, Next))
+				for (const auto Span : GetTextLayout()->SelectionSpans(Found, Next))
 				{
 					const float Right = std::min(Span.Right, Limit);
 					if (Span.Left < Right)

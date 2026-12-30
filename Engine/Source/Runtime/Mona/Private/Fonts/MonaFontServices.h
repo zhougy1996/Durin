@@ -1,24 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-
 #include "Fonts/MonaTextMetrics.h"
-#include "Widgets/MWidget.h"
-
-namespace Durin
-{
-	struct FMonaTextStyle;
-}
+#include "Rendering/MonaDrawElements.h"
 
 namespace Durin::Mona
 {
-	// Application-thread font resources. Only the resulting coverage crosses threads.
-	class FMonaFontServices
-	{
-	public:
-		static auto Initialize() -> void;
-		static auto Shutdown() -> void;
-		static auto Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale,
-			std::vector<FCaretStop>* Stops = nullptr) -> std::shared_ptr<const FMonaTextLayout>;
-	};
+	auto WarmUpFonts() -> void;
+	auto ResolveTextCoverage(const FShapedGlyphSequencePtr& Sequence, float Scale, FVector2f Offset,
+		FVector2f Pixels, FVector2f Extent) -> std::shared_ptr<const FMonaTextLayout>;
 }

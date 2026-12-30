@@ -1,5 +1,6 @@
 #include "gtest/gtest.h"
 
+#include "MonaTextChecks.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 
@@ -12,12 +13,12 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 	{
 		SCOPED_TRACE(Scale);
 		SCOPED_TRACE(FontSize);
-		const FMonaLabelStyle Style{.Text = {.FontSize = FontSize, .bUseGlyphAtlas = false}, .Padding = 0};
+		const FMonaLabelStyle Style{.Text = {.FontSize = FontSize}, .Padding = 0};
 		FMonaWidgetRoot Root, Reference;
 		ASSERT_TRUE(Reference.SetSurface({256, 40}, Scale));
 		auto Plain = MNew<MLabel>({.Text = "…", .Style = Style});
 		ASSERT_TRUE(Reference.SetContent(Plain));
-		const float MarkerWidth = Reference.Update()->front().GetText()->Size.x;
+		const float MarkerWidth = Reference.Update()->front().GetShapedText()->Sequence->Size.x;
 
 		// Generate legal cuts independently of the platform's caret stops.
 		const std::vector<std::string> Clusters{"材", "e\u0301", "质", "_", "位", "a\u0308", "置"};
@@ -34,11 +35,11 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 				if (Head < Tail)
 				{
 					Plain->SetText(Source.substr(0, Head) + "…" + Source.substr(Tail));
-					Valid.push_back(Reference.Update()->front().GetText()->Mask->Pixels);
+					Valid.push_back(Tests::TextCoverage(*Reference.Update())->Pixels);
 				}
 		Plain->SetText(Source);
 		const auto Full = Reference.Update();
-		const auto FullMask = Full->front().GetText()->Mask;
+		const auto FullMask = Tests::TextCoverage(*Full);
 		auto Label = MNew<MEllipsisLabel>({.Text = Source, .Style = Style});
 		Label->SetMiddleEllipsis(true, '_');
 		ASSERT_TRUE(Root.SetContent(Label));
@@ -52,10 +53,10 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 				EXPECT_TRUE(Paint->empty());
 				continue;
 			}
-			ASSERT_EQ(Paint->size(), 1u);
-			EXPECT_LE(Paint->front().GetText()->Size.x, Width);
-			const auto Mask = Paint->front().GetText()->Mask;
-			if (Width >= Full->front().GetText()->Size.x)
+			ASSERT_FALSE(Paint->empty());
+			for (const auto& Box : *Paint) EXPECT_LE(Box.Bounds.Max.x, Width);
+			const auto Mask = Tests::TextCoverage(*Paint);
+			if (Width >= Full->front().GetShapedText()->Sequence->Size.x)
 				EXPECT_EQ(Mask->Pixels, FullMask->Pixels);
 			else
 				EXPECT_NE(std::ranges::find(Valid, Mask->Pixels), Valid.end());
@@ -67,9 +68,9 @@ TEST(FMonaControls, MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails)
 		{
 			Label->SetText(std::string("Metal053C_1K-JPG_") + Tail);
 			const auto Paint = Root.Update();
-			ASSERT_EQ(Paint->size(), 1u);
-			EXPECT_LE(Paint->front().GetText()->Size.x, 88);
-			const auto Mask = Paint->front().GetText()->Mask;
+			ASSERT_FALSE(Paint->empty());
+			for (const auto& Box : *Paint) EXPECT_LE(Box.Bounds.Max.x, 88);
+			const auto Mask = Tests::TextCoverage(*Paint);
 			EXPECT_EQ(std::ranges::find(Seen, Mask->Pixels), Seen.end()) << Tail;
 			Seen.push_back(Mask->Pixels);
 		}

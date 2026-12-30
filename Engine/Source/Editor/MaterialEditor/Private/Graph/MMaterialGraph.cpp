@@ -1,6 +1,7 @@
 #include "Graph/MMaterialGraph.h"
+#include "Fonts/MonaTextMetrics.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
-#include "Rendering/MonaDrawContext.h"
+#include "Rendering/MonaDrawElements.h"
 #include "Graph/MaterialGraphNodeDisplay.h"
 #include "MaterialGraphSchema.h"
 #include "Graph/MaterialGraphCatalog.h"
@@ -278,21 +279,22 @@ namespace Durin::MaterialEditor
 		C->ProjectGraphGeometry(Graph, Bounds.Min);
 		VisibleTextures.clear();
 		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
-		FMonaDrawContext Draw(Out, Clip);
+		const auto Geometry = GetArrangedGeometry();
 		auto Text = [&](std::string_view Label, FVector2f Start, float Width, bool Right = false) {
 			if (Label.empty() || Width <= 0) return;
 			auto Style = Styles.Label.Text;
 			Style.FontSize = std::clamp(13.f * C->Zoom, 8.f, 20.f);
 			Style.LineHeight = Style.FontSize;
-			auto Run = MTextBlock::ShapeText(std::string(Label), Style, GetSurfaceScale());
-			if (!Run || !Run->Mask) return;
+			auto Run = Mona::ShapeText(Label, Style);
+			if (!Run) return;
 			auto Limit = Clip;
 			Limit.Max.x = std::min(Limit.Max.x, Start.x + Width);
 			if (Right) Start.x += std::max(0.f, Width - Run->Size.x);
 			Start.y -= Run->Size.y * .5f;
-			Draw.PushClip(Limit);
-			Draw.MakeText(0, Start, Run, 0xfff0efec);
-			Draw.PopClip();
+			Out.PushClip(Limit);
+			FMonaDrawElement::MakeShapedText(Out, 0, Geometry.ToPaintGeometry(Start, Run->Size), Run,
+				EMonaDrawEffect::None, 0xfff0efec);
+			Out.PopClip();
 		};
 		auto Wire = [&](FVector2f A, FVector2f B, int32 Layer) {
 			const float Lead = std::clamp(std::abs(B.x - A.x) * .35f, 12.f, 80.f);
@@ -305,9 +307,9 @@ namespace Durin::MaterialEditor
 				Points.push_back(A * (S*S*S) + (A + Handle) * (3*S*S*T)
 					+ (B - Handle) * (3*S*T*T) + B * (T*T*T));
 			}
-			Draw.MakeLines(Layer, std::move(Points), 0xffebbb70, 2);
+			FMonaDrawElement::MakeLines(Out, Layer, {}, std::move(Points), 0xffebbb70, 2);
 		};
-		Draw.MakeBox(-2, Bounds, 0xff25211f);
+		FMonaDrawElement::MakeBox(Out, -2, {Bounds}, 0xff25211f);
 		for (const auto& N : Graph.Nodes)
 			for (size_t I = 0; I < N.InputPins.size(); ++I)
 			{

@@ -64,6 +64,12 @@ namespace Durin
 			return RenderTransform.BoundsOf({Bounds.Min + Local.Min, Bounds.Min + Local.Max});
 		}
 
+		auto ToPaintGeometry() const -> FMonaPaintGeometry { return {Bounds, PixelScale}; }
+		auto ToPaintGeometry(FVector2f PaintOrigin, FVector2f Size) const -> FMonaPaintGeometry
+		{
+			return {{PaintOrigin, PaintOrigin + Size}, PixelScale};
+		}
+
 		auto IsArranged() const -> bool { return Clip.Min.x < Clip.Max.x && Clip.Min.y < Clip.Max.y; }
 		auto GetLocalSize() const -> FVector2f { return Bounds.Max - Bounds.Min; }
 		auto SurfaceToLocal(FVector2f Point) const -> FVector2f { return Inverse.Point(Point) - Bounds.Min; }

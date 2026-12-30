@@ -6,7 +6,6 @@
 
 namespace Durin
 {
-	struct FMonaTextLayout;
 	struct FMonaTextStyle;
 }
 
@@ -28,22 +27,51 @@ namespace Durin::Mona
 	};
 	struct FTextSpan { float Left, Right; };
 
-	struct FTextLine
-	{
-		std::shared_ptr<const FMonaTextLayout> Run;
-		std::vector<FCaretStop> Stops;
-		FVector2f Size{};
-		size_t Begin = 0;
-		float Top = 0;
+	struct FMonaFontContext;
 
-		MONA_API auto Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale) -> void;
+	struct FShapedGlyphSequence;
+	using FShapedGlyphSequencePtr = std::shared_ptr<const FShapedGlyphSequence>;
+	MONA_API auto ShapeText(std::string_view Text, const FMonaTextStyle& Style) -> FShapedGlyphSequencePtr;
+
+	// Logical text data on the shaping thread. Most labels never need caret positions.
+	struct FShapedGlyphSequence
+	{
+		DURIN_NONCOPYABLE(FShapedGlyphSequence)
+		FVector2f Size{}, InkMin{}, InkMax{};
+		float Advance = 0, Baseline = 0;
+
+		auto GetSourceText() const -> std::string_view { return Source; }
+		// Half-open UTF-8 range. A partial cluster has no independent advance.
+		MONA_API auto GetMeasuredWidth(size_t Begin, size_t End) const -> std::optional<float>;
+		MONA_API auto IsCurrent() const -> bool;
+		MONA_API auto GetCaretStops() const -> const std::vector<FCaretStop>&;
 		MONA_API auto Stop(size_t Byte) const -> std::vector<FCaretStop>::const_iterator;
 		MONA_API auto HitTest(float X) const -> FTextLocation;
 		MONA_API auto MoveVisual(FTextLocation From, bool Right) const -> FTextLocation;
 		MONA_API auto Caret(FTextLocation Location) const -> float;
+		MONA_API auto SelectionSpans(size_t First, size_t Last) const -> std::vector<FTextSpan>;
+
+	protected:
+		FShapedGlyphSequence() = default;
+		virtual ~FShapedGlyphSequence() = default;
+		std::string Source;
+		mutable std::vector<FCaretStop> Clusters;
+
+	private:
+		friend MONA_API auto ShapeText(std::string_view, const FMonaTextStyle&) -> FShapedGlyphSequencePtr;
+		virtual auto BuildCaretStops() const -> void = 0;
+		std::weak_ptr<FMonaFontContext> Owner;
 	};
 
-	MONA_API auto SelectionSpans(std::span<const FCaretStop> Stops, size_t First, size_t Last) -> std::vector<FTextSpan>;
+	struct FTextLine
+	{
+		FShapedGlyphSequencePtr Run;
+		size_t Begin = 0;
+		float Top = 0;
+
+		MONA_API auto Shape(std::string_view Text, const FMonaTextStyle& Style) -> void;
+	};
+
 	MONA_API auto ToUTF16(std::string_view Text, size_t Byte) -> size_t;
 	MONA_API auto FromUTF16(std::string_view Text, size_t Offset) -> size_t;
 
@@ -51,7 +79,7 @@ namespace Durin::Mona
 	{
 		std::vector<FTextLine> Lines;
 		FVector2f Size{};
-		MONA_API auto Reflow(const std::string& Text, const FMonaTextStyle& Style, float Scale, float Width = 0) -> void;
+		MONA_API auto Reflow(const std::string& Text, const FMonaTextStyle& Style, float Width = 0) -> void;
 		MONA_API auto HitTest(FVector2f Point) const -> FTextLocation;
 		MONA_API auto GetLocationAt(FTextLocation Location) const -> FVector2f;
 	};

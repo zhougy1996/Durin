@@ -1,8 +1,28 @@
 #include "Application/MonaApplicationBase.h"
+#include "Rendering/MonaFontContext.h"
 #include "Widgets/MonaWidgetRoot.h"
 
 namespace Durin
 {
+	namespace
+	{
+		thread_local std::weak_ptr<Mona::FMonaFontContext> ThreadFonts;
+	}
+
+	auto Mona::FMonaFontContext::Current() -> std::shared_ptr<FMonaFontContext>
+	{
+		return ThreadFonts.lock();
+	}
+
+	FMonaApplicationBase::FMonaApplicationBase() : FontContext(ThreadFonts.lock())
+	{
+		if (!FontContext)
+		{
+			FontContext = std::make_shared<Mona::FMonaFontContext>();
+			ThreadFonts = FontContext;
+		}
+	}
+
 	FMonaFocusReturn::FMonaFocusReturn(const std::shared_ptr<MWidget>& Target)
 		: Widget(Target), Mount(Target ? Target->MountGeneration : 0) {}
 

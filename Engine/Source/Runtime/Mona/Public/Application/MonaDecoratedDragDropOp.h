@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "MonaAPI.h"
+#include "Fonts/MonaTextMetrics.h"
 #include "Widgets/MWidget.h"
 
 namespace Durin
@@ -25,6 +27,6 @@ namespace Durin
 	private:
 		std::string DefaultText, PendingText, Rejection, Feedback;
 		float Scale = 1;
-		mutable std::shared_ptr<const FMonaTextLayout> Layout;
+		mutable Mona::FShapedGlyphSequencePtr Layout;
 	};
 }

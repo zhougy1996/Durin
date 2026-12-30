@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "Fonts/MonaFontServices.h"
+#include "Rendering/MonaDrawElements.h"
 
 #include <Windows.h>
 #include <d2d1.h>
@@ -35,8 +35,8 @@ namespace Durin::Mona
 		}
 	};
 
-	// DirectWrite owns shaping and fallback. This single-page renderer only places
-	// horizontal glyphs. Each layout references a single page.
+	// A backend shares one glyph index across sizes and surfaces. Evicting a
+	// page drops its slots and face references, never the pixels of a live draw.
 	class FWindowsGlyphAtlas final : public Microsoft::WRL::RuntimeClass<
 		Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDWriteTextRenderer>
 	{
@@ -49,11 +49,45 @@ namespace Durin::Mona
 			FMonaRect UV;
 		};
 		using FKey = std::tuple<IDWriteFontFace*, float, uint16, float, float>;
-		std::map<FKey, FSlot> Slots;
-		std::shared_ptr<FMonaTextMask> Page;
-		int Left = 1, Top = 1, NextRow = 1;
+		struct FPage
+		{
+			std::map<FKey, FSlot> Slots;
+			std::shared_ptr<FMonaTextMask> Mask;
+			int Left = 1, Top = 1, NextRow = 1;
+
+			auto Fits(int W, int H) const -> bool
+			{
+				// Empty glyphs consume metadata even when no pixels are allocated.
+				return Slots.size() < 4096 && (Left + W < Side ? Top : NextRow) + H < Side;
+			}
+		};
+		std::list<FPage> Pages;
 		bool bFailed = false;
-		bool bFull = false;
+
+		auto Find(const FKey& Key) -> const FSlot*
+		{
+			for (auto It = Pages.begin(); It != Pages.end(); ++It)
+			{
+				const auto Slot = It->Slots.find(Key);
+				if (Slot == It->Slots.end()) continue;
+				Pages.splice(Pages.begin(), Pages, It);
+				return &Slot->second;
+			}
+			return nullptr;
+		}
+
+		auto Allocate(int W, int H) -> FPage&
+		{
+			for (auto It = Pages.begin(); It != Pages.end(); ++It)
+			{
+				if (!It->Fits(W, H)) continue;
+				Pages.splice(Pages.begin(), Pages, It);
+				return Pages.front();
+			}
+			constexpr size_t MaxPages = 4;
+			if (Pages.size() == MaxPages) Pages.pop_back();
+			return Pages.emplace_front();
+		}
 
 		auto Reject() -> HRESULT
 		{
@@ -62,18 +96,18 @@ namespace Durin::Mona
 			return E_FAIL;
 		}
 
-		auto Store(const DWRITE_GLYPH_RUN& Glyph, FVector2f Phase, FSlot& Slot) -> bool
+		auto Store(const FKey& Key, const DWRITE_GLYPH_RUN& Glyph, FVector2f Phase) -> const FSlot*
 		{
 			// Center the physical ink box in the tile. Detached accents can
 			// otherwise fall entirely outside the tile and look like whitespace.
 			DWRITE_FONT_METRICS Font;
 			DWRITE_GLYPH_METRICS Ink;
 			Glyph.fontFace->GetMetrics(&Font);
-			if (FAILED(Glyph.fontFace->GetDesignGlyphMetrics(Glyph.glyphIndices, 1, &Ink))) return false;
+			if (FAILED(Glyph.fontFace->GetDesignGlyphMetrics(Glyph.glyphIndices, 1, &Ink))) return nullptr;
 			const float Scale = Glyph.fontEmSize / Font.designUnitsPerEm;
 			const float Wpx = (float(Ink.advanceWidth) - Ink.leftSideBearing - Ink.rightSideBearing) * Scale;
 			const float Hpx = (float(Ink.advanceHeight) - Ink.topSideBearing - Ink.bottomSideBearing) * Scale;
-			if (Wpx > Tile - 2 || Hpx > Tile - 2) return false;
+			if (Wpx > Tile - 2 || Hpx > Tile - 2) return nullptr;
 			const FVector2f Origin{
 				std::round((Tile - Wpx) * 0.5f - Ink.leftSideBearing * Scale - Phase.x),
 				std::round((Tile - Hpx) * 0.5f + (Ink.verticalOriginY - Ink.topSideBearing) * Scale - Phase.y)};
@@ -84,7 +118,7 @@ namespace Durin::Mona
 			if (FAILED(Surface.Target->EndDraw()) || !Surface.ReadCoverage(Tile, Tile, Pixels.data()))
 			{
 				Surface = {};
-				return false;
+				return nullptr;
 			}
 
 			int X0 = Tile, Y0 = Tile, X1 = 0, Y1 = 0;
@@ -97,21 +131,17 @@ namespace Durin::Mona
 						X1 = std::max(X1, X + 1);
 						Y1 = std::max(Y1, Y + 1);
 					}
+			if (X1 && (!X0 || !Y0 || X1 == Tile || Y1 == Tile)) return nullptr;
+			const int W = X1 ? X1 - X0 : 0, H = Y1 ? Y1 - Y0 : 0;
+			auto& [Slots, Page, Left, Top, NextRow] = Allocate(W, H);
+			auto& Slot = Slots[Key];
 			Slot.Face = Glyph.fontFace;
-			if (!X1) return true; // Whitespace still advances the pen.
-			if (!X0 || !Y0 || X1 == Tile || Y1 == Tile) return false;
-			const int W = X1 - X0, H = Y1 - Y0;
+			if (!X1) return &Slot; // Whitespace still advances the pen.
 			if (Left + W >= Side)
 			{
 				Left = 1;
 				Top = NextRow;
 			}
-			if (Top + H >= Side)
-			{
-				bFull = true;
-				return false;
-			}
-
 			if (!Page)
 			{
 				Page = std::make_shared<FMonaTextMask>();
@@ -131,7 +161,7 @@ namespace Durin::Mona
 			Page->RowStart = Top;
 			Page->RowEnd = NextRow - 1;
 			++Page->Revision;
-			return true;
+			return &Slot;
 		}
 
 	public:
@@ -139,65 +169,58 @@ namespace Durin::Mona
 		FRasterTarget Surface;
 		Microsoft::WRL::ComPtr<IDWriteRenderingParams> Params;
 
-		auto Draw(IDWriteTextLayout& Layout, float X, float Y, FMonaTextLayout& Result) -> bool
+		struct FDraw
 		{
-			auto DrawOnce = [&] {
-				bFailed = bFull = false;
-				if (!Surface.Target || FAILED(Layout.Draw(&Result, this, X, Y)) || bFailed)
-				{
-					Result.Glyphs.clear();
-					return false;
-				}
-				if (!Result.Glyphs.empty()) Result.Mask = Page;
-				return true;
-			};
+			FMonaTextLayout& Result;
+			float Raster;
+		};
 
-			const bool StartedEmpty = !Page;
-			if (DrawOnce()) return true;
-			if (!bFull || StartedEmpty) return false;
-
-			// Replay the whole layout so no UVs refer to the previous page.
-			Page.reset();
-			Slots.clear();
-			Left = Top = NextRow = 1;
-			return DrawOnce();
+		auto Draw(IDWriteTextLayout& Layout, float X, float Y, float Raster, FMonaTextLayout& Result) -> bool
+		{
+			FDraw Context{Result, Raster};
+			bFailed = false;
+			if (Surface.Target && SUCCEEDED(Layout.Draw(&Context, this, X, Y)) && !bFailed) return true;
+			// A later fallback face may reject the run after earlier pages were recorded.
+			Result.PageRuns.clear();
+			return false;
 		}
 
 		HRESULT STDMETHODCALLTYPE DrawGlyphRun(void* Context, FLOAT X, FLOAT Y, DWRITE_MEASURING_MODE Mode,
 			const DWRITE_GLYPH_RUN* Run, const DWRITE_GLYPH_RUN_DESCRIPTION*, IUnknown*) override
 		{
 			if (bFailed || Mode != DWRITE_MEASURING_MODE_NATURAL || Run->isSideways || Run->bidiLevel % 2) return Reject();
+			const auto& [Result, Raster] = *static_cast<FDraw*>(Context);
+			const float EmSize = Run->fontEmSize * Raster;
 			DWRITE_RENDERING_MODE Rendering;
-			if (FAILED(Run->fontFace->GetRecommendedRenderingMode(Run->fontEmSize, 1.f, Mode, Params.Get(), &Rendering)))
+			if (FAILED(Run->fontFace->GetRecommendedRenderingMode(EmSize, 1.f, Mode, Params.Get(), &Rendering)))
 				return Reject();
 			// Drawing outlines separately can change antialiasing at large physical sizes.
 			if (Rendering == DWRITE_RENDERING_MODE_OUTLINE) return Reject();
-			auto& Result = *static_cast<FMonaTextLayout*>(Context);
 			for (UINT32 I = 0; I < Run->glyphCount; ++I)
 			{
 				const auto Offset = Run->glyphOffsets ? Run->glyphOffsets[I] : DWRITE_GLYPH_OFFSET{};
-				const FVector2f Pen{X + Offset.advanceOffset, Y - Offset.ascenderOffset};
+				const FVector2f Pen{(X + Offset.advanceOffset) * Raster, (Y - Offset.ascenderOffset) * Raster};
 				const FVector2f Pixel{std::floor(Pen.x), std::floor(Pen.y)};
 				const auto Phase = Pen - Pixel;
-				const FKey Key{Run->fontFace, Run->fontEmSize, Run->glyphIndices[I], Phase.x, Phase.y};
-				auto [It, Added] = Slots.try_emplace(Key);
-				auto& Slot = It->second;
-				if (Added)
+				const FKey Key{Run->fontFace, EmSize, Run->glyphIndices[I], Phase.x, Phase.y};
+				const auto* Slot = Find(Key);
+				if (!Slot)
 				{
-					const DWRITE_GLYPH_RUN Glyph{Run->fontFace, Run->fontEmSize, 1, Run->glyphIndices + I,
-						Run->glyphAdvances + I, nullptr, FALSE, 0};
-					if (!Store(Glyph, Phase, Slot))
-					{
-						Slots.erase(It);
-						return Reject();
-					}
+					const float Advance = Run->glyphAdvances[I] * Raster;
+					const DWRITE_GLYPH_RUN Glyph{Run->fontFace, EmSize, 1, Run->glyphIndices + I,
+						&Advance, nullptr, FALSE, 0};
+					Slot = Store(Key, Glyph, Phase);
+					if (!Slot) return Reject();
 				}
-				if (Slot.Size.x > 0)
+				if (Slot->Size.x > 0)
 				{
-					const auto Start = Pixel + Slot.Bearing;
-					if (Start.x < 0 || Start.y < 0 || Start.x + Slot.Size.x > Result.PixelSize.x
-						|| Start.y + Slot.Size.y > Result.PixelSize.y) return Reject();
-					Result.Glyphs.push_back({{Start, Start + Slot.Size}, Slot.UV});
+					const auto Start = Pixel + Slot->Bearing;
+					if (Start.x < 0 || Start.y < 0 || Start.x + Slot->Size.x > Result.PixelSize.x
+						|| Start.y + Slot->Size.y > Result.PixelSize.y) return Reject();
+					const auto& Page = Pages.front().Mask;
+					auto& Runs = Result.PageRuns;
+					if (Runs.empty() || Runs.back().Page != Page) Runs.push_back({Page});
+					Runs.back().Glyphs.push_back({{Start, Start + Slot->Size}, Slot->UV});
 				}
 				X += Run->glyphAdvances[I];
 			}
@@ -205,7 +228,11 @@ namespace Durin::Mona
 		}
 
 		HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* Value) override { *Value = FALSE; return S_OK; }
-		HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* Value) override { *Value = 1; return S_OK; }
+		HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void* Context, FLOAT* Value) override
+		{
+			*Value = static_cast<FDraw*>(Context)->Raster;
+			return S_OK;
+		}
 		HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* Value) override
 		{
 			*Value = {1, 0, 0, 1, 0, 0};

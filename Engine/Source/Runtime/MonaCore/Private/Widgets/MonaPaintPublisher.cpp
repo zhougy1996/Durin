@@ -73,9 +73,9 @@ namespace Durin
 			Index = SIZE_MAX;
 			auto Widget = Entry.Widget.lock();
 			if (!Widget) return;
-			Scratch.clear();
 			const auto& Geometry = Entry.Geometry;
 			const auto LocalClip = Geometry.Inverse.BoundsOf(Geometry.PaintClip);
+			Scratch.Reset(LocalClip);
 			if (After) Widget->OnPaintAfterChildren(Scratch, Geometry.Bounds, LocalClip);
 			else Widget->OnPaint(Scratch, Geometry.Bounds, LocalClip);
 			if (Scratch.empty()) return;
@@ -128,8 +128,8 @@ namespace Durin
 		if (auto Handler = Root.DragHandler.lock())
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();
-			Scratch.clear();
 			const auto Clip = Geometry.Inverse.BoundsOf(Geometry.Clip);
+			Scratch.Reset(Clip);
 			Handler->OnPaintDragOver(Scratch, Geometry.Bounds, Clip);
 			MapElements(Geometry, Geometry.Inverse.BoundsOf(Geometry.PaintClip));
 			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
@@ -137,7 +137,9 @@ namespace Durin
 		if (Root.IsDragDropping() && Root.Pointers[Root.Session.Event.Pointer.Id].PointerPixels)
 		{
 			const auto Start = Output->size();
-			Root.Session.Event.Operation->OnPaint(*Output, Root.Session.Event.Pointer.Position, Root.Surface.Clip);
+			Scratch.Reset(Root.Surface.Clip);
+			Root.Session.Event.Operation->OnPaint(Scratch, Root.Session.Event.Pointer.Position, Root.Surface.Clip);
+			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
 			if (Start < Output->size()) (*Output)[Start].bStartsLayerGroup = true;
 		}
 		if (Retain && Output->size() != FeedbackStart)

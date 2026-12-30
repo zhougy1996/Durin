@@ -12,7 +12,6 @@ namespace Durin
 		std::string Family = "Segoe UI";
 		float FontSize = 16;
 		uint32 Foreground = 0xfff6f3ed;
-		bool bUseGlyphAtlas = true;
 		uint16 Weight = 400;
 		float LineHeight = 0, Baseline = 0; // Zero pair preserves natural face metrics.
 		auto IsValid() const -> bool
@@ -24,7 +23,7 @@ namespace Durin
 		auto SameMetrics(const FMonaTextStyle& Other) const -> bool
 		{
 			return FontSize == Other.FontSize && Family == Other.Family && Weight == Other.Weight
-				&& LineHeight == Other.LineHeight && Baseline == Other.Baseline && bUseGlyphAtlas == Other.bUseGlyphAtlas;
+				&& LineHeight == Other.LineHeight && Baseline == Other.Baseline;
 		}
 		auto operator==(const FMonaTextStyle&) const -> bool = default;
 	};

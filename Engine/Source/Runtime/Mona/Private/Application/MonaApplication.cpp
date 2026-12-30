@@ -64,7 +64,7 @@ namespace Durin::Mona
 	{
 		requiref(!CurrentApplication, "Mona application already initialized.");
 		CurrentApplication = std::shared_ptr<FSlateApplication>(new FSlateApplication());
-		FMonaFontServices::Initialize();
+		WarmUpFonts();
 		GApp = CurrentApplication;
 	}
 
@@ -73,7 +73,6 @@ namespace Durin::Mona
 		if (!CurrentApplication) return;
 		CurrentApplication->CloseAllWindowsImmediately();
 		CurrentApplication->Renderer.reset();
-		FMonaFontServices::Shutdown();
 		CurrentApplication.reset();
 		GApp.reset();
 		DURIN_DEBUG(STR("Application shut down"));

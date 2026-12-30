@@ -1,5 +1,4 @@
 #include "Fonts/MonaTextMetrics.h"
-#include "Fonts/MonaFontServices.h"
 #include "Styling/MonaStyle.h"
 
 namespace Durin::Mona
@@ -31,38 +30,69 @@ namespace Durin::Mona
 		return Byte;
 	}
 
-	auto FTextLine::Shape(const std::string& Text, const FMonaTextStyle& Style, float Scale) -> void
+	auto FTextLine::Shape(std::string_view Text, const FMonaTextStyle& Style) -> void
 	{
-		Run = FMonaFontServices::Shape(Text, Style, Scale, &Stops);
-		if (Stops.empty() || Stops.back().Byte != Text.size())
+		Run = ShapeText(Text, Style);
+		if (Run) return;
+
+		// Editing still needs valid UTF-8 boundaries if the font provider is unavailable.
+		struct FFallbackLine final : FShapedGlyphSequence
 		{
-			Stops = {{0, 0, 0, 0}};
-			for (size_t I = 0; I < Text.size();)
+			FFallbackLine(std::string_view Text, float Em)
 			{
-				I = NextScalar(Text, I);
-				const float X = Stops.back().Trailing, End = X + Style.FontSize * .6f;
-				Stops.push_back({I, X, End, End});
+				Source = Text;
+				Size.y = Em;
+				Advance = Size.x = GetCaretStops().back().Advance;
 			}
-		}
-		Size = Run ? Run->Size : FVector2f{Stops.back().Advance, Style.FontSize};
+			auto BuildCaretStops() const -> void override {}
+		};
+		Run = std::make_shared<FFallbackLine>(Text, Style.FontSize);
 	}
 
-	auto FTextLine::Stop(size_t Byte) const -> std::vector<FCaretStop>::const_iterator
+	auto FShapedGlyphSequence::GetCaretStops() const -> const std::vector<FCaretStop>&
 	{
+		if (!Clusters.empty()) return Clusters;
+		BuildCaretStops();
+		if (Clusters.empty() || Clusters.back().Byte != Source.size())
+		{
+			Clusters = {{0, 0, 0, 0}};
+			for (size_t I = 0; I < Source.size();)
+			{
+				I = NextScalar(Source, I);
+				const float X = Clusters.back().Trailing, End = X + Size.y * .6f;
+				Clusters.push_back({I, X, End, End});
+			}
+		}
+		return Clusters;
+	}
+
+	auto FShapedGlyphSequence::Stop(size_t Byte) const -> std::vector<FCaretStop>::const_iterator
+	{
+		const auto& Stops = GetCaretStops();
 		const auto It = std::ranges::lower_bound(Stops, Byte, {}, &FCaretStop::Byte);
 		return It == Stops.end() ? std::prev(It) : It;
 	}
 
-	auto FTextLine::Caret(FTextLocation Location) const -> float
+	auto FShapedGlyphSequence::GetMeasuredWidth(size_t Begin, size_t End) const -> std::optional<float>
 	{
-		if (Stops.empty()) return 0;
+		if (Begin > End || End > Source.size()) return {};
+		if (!Begin && End == Source.size()) return Advance;
+		const auto First = Stop(Begin), Last = Stop(End);
+		if (First->Byte != Begin || Last->Byte != End) return {};
+		return Last->Advance - First->Advance;
+	}
+
+	auto FShapedGlyphSequence::Caret(FTextLocation Location) const -> float
+	{
+		const auto& Stops = GetCaretStops();
 		const auto It = Stop(Location.Byte);
 		if (Location.Leading && std::next(It) != Stops.end()) return std::next(It)->Leading;
 		return It->Trailing;
 	}
 
-	auto FTextLine::HitTest(float X) const -> FTextLocation
+	auto FShapedGlyphSequence::HitTest(float X) const -> FTextLocation
 	{
+		const auto& Stops = GetCaretStops();
 		float Best = std::numeric_limits<float>::max();
 		FTextLocation Result;
 		for (size_t I = 1; I < Stops.size(); ++I)
@@ -78,8 +108,9 @@ namespace Durin::Mona
 		return Result;
 	}
 
-	auto FTextLine::MoveVisual(FTextLocation From, bool Right) const -> FTextLocation
+	auto FShapedGlyphSequence::MoveVisual(FTextLocation From, bool Right) const -> FTextLocation
 	{
+		const auto& Stops = GetCaretStops();
 		const float X = Caret(From);
 		float Best = std::numeric_limits<float>::max();
 		auto Result = From;
@@ -97,8 +128,9 @@ namespace Durin::Mona
 		return Result;
 	}
 
-	auto SelectionSpans(std::span<const FCaretStop> Stops, size_t First, size_t Last) -> std::vector<FTextSpan>
+	auto FShapedGlyphSequence::SelectionSpans(size_t First, size_t Last) const -> std::vector<FTextSpan>
 	{
+		const auto& Stops = GetCaretStops();
 		if (First == Last) return {};
 		if (First > Last) std::swap(First, Last);
 		std::vector<FTextSpan> Spans;
@@ -120,39 +152,50 @@ namespace Durin::Mona
 		return Spans;
 	}
 
-	auto FTextLayout::Reflow(const std::string& Text, const FMonaTextStyle& Style, float Scale, float Width) -> void
+	auto FTextLayout::Reflow(const std::string& Text, const FMonaTextStyle& Style, float Width) -> void
 	{
 		Lines.clear();
 		Size = {};
 		auto Append = [&](size_t Begin, FTextLine Line) {
 			Line.Begin = Begin;
 			Line.Top = Size.y;
-			Size.x = std::max(Size.x, Line.Size.x);
-			Size.y += Line.Size.y;
+			Size.x = std::max(Size.x, Line.Run->Size.x);
+			Size.y += Line.Run->Size.y;
 			Lines.push_back(std::move(Line));
 		};
 		for (size_t Begin = 0;;)
 		{
 			const auto End = Text.find_first_of("\r\n", Begin);
-			const auto Paragraph = Text.substr(Begin, End - Begin);
+			const auto Paragraph = std::string_view(Text).substr(Begin, End - Begin);
 			FTextLine Full;
-			Full.Shape(Paragraph, Style, Scale);
-			size_t Start = 0;
-			const auto& Stops = Full.Stops;
-			if (Width > 0)
+			Full.Shape(Paragraph, Style);
+			if (!(Width > 0) || Full.Run->Size.x <= Width || Paragraph.empty())
+				Append(Begin, std::move(Full));
+			else
 			{
-				for (size_t I = 1; I < Stops.size(); ++I)
+				const auto& Stops = Full.Run->GetCaretStops();
+				for (size_t First = 0; First + 1 < Stops.size();)
 				{
-					if (I == Start + 1 || Stops[I].Advance - Stops[Start].Advance <= Width) continue;
+					// Measure in paragraph context. Always keep at least one complete cluster.
+					size_t Last = First + 1;
+					while (Last + 1 < Stops.size() && Stops[Last + 1].Advance - Stops[First].Advance <= Width)
+						++Last;
+
+					// Native layouts cannot be sliced into independently drawable glyphs.
+					// Reuse a cached line by its exact bytes. Recheck overhang and joining
+					// after the new boundary, which can change the width of the final glyph.
 					FTextLine Part;
-					Part.Shape(Paragraph.substr(Stops[Start].Byte, Stops[I - 1].Byte - Stops[Start].Byte), Style, Scale);
-					Append(Begin + Stops[Start].Byte, std::move(Part));
-					Start = I - 1;
+					const auto Start = Stops[First].Byte;
+					for (;; --Last)
+					{
+						if (!First && Last + 1 == Stops.size()) Part.Run = Full.Run;
+						else Part.Shape(Paragraph.substr(Start, Stops[Last].Byte - Start), Style);
+						if (Last == First + 1 || Part.Run->Size.x <= Width) break;
+					}
+					Append(Begin + Start, std::move(Part));
+					First = Last;
 				}
 			}
-			const auto Offset = Stops[Start].Byte;
-			if (Start) Full.Shape(Paragraph.substr(Offset), Style, Scale);
-			Append(Begin + Offset, std::move(Full));
 			if (End == std::string::npos) break;
 			Begin = End + 1;
 			if (Text[End] == '\r' && Begin < Text.size() && Text[Begin] == '\n') ++Begin;
@@ -163,8 +206,8 @@ namespace Durin::Mona
 	{
 		for (const auto& Line : Lines)
 		{
-			if (Point.y >= Line.Top + Line.Size.y && &Line != &Lines.back()) continue;
-			auto Location = Line.HitTest(Point.x);
+			if (Point.y >= Line.Top + Line.Run->Size.y && &Line != &Lines.back()) continue;
+			auto Location = Line.Run->HitTest(Point.x);
 			Location.Byte += Line.Begin;
 			if (&Line != &Lines.front() && Location.Byte == Line.Begin) Location.Leading = true;
 			return Location;
@@ -180,9 +223,9 @@ namespace Durin::Mona
 		if (It != Lines.begin() && !Location.Leading && It->Begin == Location.Byte)
 		{
 			const auto& Previous = *std::prev(It);
-			if (Previous.Begin + Previous.Stops.back().Byte == It->Begin) --It;
+			if (Previous.Begin + Previous.Run->GetCaretStops().back().Byte == It->Begin) --It;
 		}
 		Location.Byte -= It->Begin;
-		return {It->Caret(Location), It->Top};
+		return {It->Run->Caret(Location), It->Top};
 	}
 }

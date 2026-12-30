@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Math/Vector.h"
+#include "MonaCoreAPI.h"
 
 namespace Durin
 {
@@ -78,7 +79,8 @@ namespace Durin
 		uint32 RowEnd = 0;
 	};
 
-	// The mask is either a complete line or the shared page for the glyph quads.
+	// A raster region is a whole mask or an ordered sequence of atlas spans.
+	// Keep repeated visits to a page separate to preserve blending order.
 	struct FMonaTextLayout
 	{
 		struct FGlyph
@@ -86,11 +88,18 @@ namespace Durin
 			FMonaRect Bounds;
 			FMonaRect UV;
 		};
+		struct FPageRun
+		{
+			std::shared_ptr<const FMonaTextMask> Page;
+			std::vector<FGlyph> Glyphs;
+		};
 		FVector2f Size{}; // Logical layout extent, independent of the target DPI.
 		float Scale = 1;
 		FVector2f PixelSize{}; // Raster extent and glyph bounds use physical pixels.
 		std::shared_ptr<const FMonaTextMask> Mask;
-		std::vector<FGlyph> Glyphs;
+		std::vector<FPageRun> PageRuns;
+
+		auto HasInk() const -> bool { return Mask || !PageRuns.empty(); }
 	};
 
 	// Tightly packed, top-down RGBA8 UNORM with straight alpha. Copy on
@@ -134,6 +143,18 @@ namespace Durin
 
 	enum class EMonaDrawEffect : uint8 { None, DisabledEffect };
 
+	namespace Mona { struct FShapedGlyphSequence; }
+	class FMonaWindowElementList;
+
+	// Coordinates are in the widget paint phase. The publisher composes the
+	// inherited render transform once for the entire phase.
+	struct FMonaPaintGeometry
+	{
+		FMonaRect Bounds{};
+		float Scale = 1;
+		FMonaTransform Transform{};
+	};
+
 	struct FMonaDrawElement
 	{
 		FMonaRect Bounds;
@@ -144,7 +165,12 @@ namespace Durin
 		using FText = std::shared_ptr<const FMonaTextLayout>;
 		using FArtwork = std::shared_ptr<const FMonaImageData>;
 		using FLines = std::shared_ptr<const FMonaLineElement>;
-		std::variant<std::monostate, FViewport, FText, FArtwork, FLines> Payload;
+		struct FShapedText
+		{
+			std::shared_ptr<const Mona::FShapedGlyphSequence> Sequence;
+			float Scale;
+		};
+		std::variant<std::monostate, FViewport, FText, FArtwork, FLines, FShapedText> Payload;
 		FMonaRect UV{{0, 0}, {1, 1}};
 		FMonaBoxShape Shape{};
 		FMonaTransform Transform{};
@@ -156,6 +182,14 @@ namespace Durin
 		// Widget paint phases form ordered groups. Layers within a group are stable.
 		bool bStartsLayerGroup = false;
 
+		MONACORE_API static auto MakeBox(FMonaWindowElementList& Out, int32 Layer, const FMonaPaintGeometry& Geometry,
+			uint32 Color, FMonaBoxShape Shape = {}, EMonaDrawEffect Effect = EMonaDrawEffect::None) -> void;
+		MONACORE_API static auto MakeLines(FMonaWindowElementList& Out, int32 Layer, const FMonaPaintGeometry& Geometry,
+			std::vector<FVector2f> Points, uint32 Color, float Thickness = 1, EMonaDrawEffect Effect = EMonaDrawEffect::None) -> void;
+		MONACORE_API static auto MakeShapedText(FMonaWindowElementList& Out, int32 Layer, const FMonaPaintGeometry& Geometry,
+			const std::shared_ptr<const Mona::FShapedGlyphSequence>& Sequence, EMonaDrawEffect Effect, uint32 Color) -> void;
+
+		auto GetShapedText() const -> const FShapedText* { return std::get_if<FShapedText>(&Payload); }
 		auto GetViewport() const -> const FViewport* { return std::get_if<FViewport>(&Payload); }
 		auto GetText() const -> const FText&
 		{
@@ -184,7 +218,59 @@ namespace Durin
 		}
 	};
 
-	using FMonaWindowElementList = std::vector<FMonaDrawElement>;
+	class FMonaWindowElementList
+	{
+	public:
+		FMonaWindowElementList() = default;
+		FMonaWindowElementList(std::initializer_list<FMonaDrawElement> Initial) : Elements(Initial) {}
+
+		auto clear() -> void { Elements.clear(); }
+		auto rbegin() const { return Elements.rbegin(); }
+		auto rend() const { return Elements.rend(); }
+		auto begin() { return Elements.begin(); }
+		auto end() { return Elements.end(); }
+		auto begin() const { return Elements.begin(); }
+		auto end() const { return Elements.end(); }
+		auto size() const { return Elements.size(); }
+		auto empty() const { return Elements.empty(); }
+		auto front() -> auto& { return Elements.front(); }
+		auto front() const -> const auto& { return Elements.front(); }
+		auto back() -> auto& { return Elements.back(); }
+		auto back() const -> const auto& { return Elements.back(); }
+		auto operator[](size_t I) -> auto& { return Elements[I]; }
+		auto operator[](size_t I) const -> const auto& { return Elements[I]; }
+		auto at(size_t I) const -> const auto& { return Elements.at(I); }
+		auto reserve(size_t Count) -> void { Elements.reserve(Count); }
+		auto push_back(FMonaDrawElement Element) -> void { Elements.push_back(std::move(Element)); }
+		template<typename... T>
+		auto emplace_back(T&&... Args) -> auto& { return Elements.emplace_back(std::forward<T>(Args)...); }
+		auto insert(std::vector<FMonaDrawElement>::const_iterator At, const FMonaDrawElement& Item) { return Elements.insert(At, Item); }
+		template<typename It>
+		auto insert(std::vector<FMonaDrawElement>::const_iterator At, It First, It Last) { return Elements.insert(At, First, Last); }
+
+		auto Reset(FMonaRect Clip) -> void
+		{
+			Elements.clear();
+			Stack.clear();
+			Current = {Clip};
+		}
+		MONACORE_API auto PushClip(FMonaRect Bounds, FMonaTransform Transform = {}) -> void;
+		MONACORE_API auto PopClip() -> void;
+
+	private:
+		friend struct FMonaDrawElement;
+		auto Add(int32 Layer, const FMonaPaintGeometry& Geometry, uint32 Color, EMonaDrawEffect Effect) -> FMonaDrawElement&;
+
+		struct FClip
+		{
+			FMonaRect Bounds;
+			std::shared_ptr<const FMonaClipZone> Zone;
+		};
+		std::vector<FMonaDrawElement> Elements;
+		static constexpr float Limit = std::numeric_limits<float>::max();
+		FClip Current{{{-Limit, -Limit}, {Limit, Limit}}};
+		std::vector<FClip> Stack;
+	};
 
 	// Slot within the original paint revision. Scrolling can move a clean list.
 	struct FMonaCachedElementsHandle

@@ -27,18 +27,21 @@ namespace Durin::Mona
 		Mask->Width = uint32(Run.PixelSize.x);
 		Mask->Height = uint32(Run.PixelSize.y);
 		Mask->Pixels.resize(Mask->Width * Mask->Height);
-		const auto& Page = *Run.Mask;
-		for (const auto& Glyph : Run.Glyphs)
+		for (const auto& Span : Run.PageRuns)
 		{
-			const uint32 U = uint32(Glyph.UV.Min.x * Page.Width), V = uint32(Glyph.UV.Min.y * Page.Height);
-			const auto Size = Glyph.Bounds.Max - Glyph.Bounds.Min;
-			for (uint32 Y = 0; Y < Size.y; ++Y)
-				for (uint32 X = 0; X < Size.x; ++X)
-				{
-					const auto Alpha = Page.Pixels[(V + Y) * Page.Width + U + X];
-					auto& Pixel = Mask->Pixels[(uint32(Glyph.Bounds.Min.y) + Y) * Mask->Width + uint32(Glyph.Bounds.Min.x) + X];
-					Pixel = uint8(Alpha + (Pixel * (255 - Alpha) + 127) / 255);
-				}
+			const auto& Page = *Span.Page;
+			for (const auto& Glyph : Span.Glyphs)
+			{
+				const uint32 U = uint32(Glyph.UV.Min.x * Page.Width), V = uint32(Glyph.UV.Min.y * Page.Height);
+				const auto Size = Glyph.Bounds.Max - Glyph.Bounds.Min;
+				for (uint32 Y = 0; Y < Size.y; ++Y)
+					for (uint32 X = 0; X < Size.x; ++X)
+					{
+						const auto Alpha = Page.Pixels[(V + Y) * Page.Width + U + X];
+						auto& Pixel = Mask->Pixels[(uint32(Glyph.Bounds.Min.y) + Y) * Mask->Width + uint32(Glyph.Bounds.Min.x) + X];
+						Pixel = uint8(Alpha + (Pixel * (255 - Alpha) + 127) / 255);
+					}
+			}
 		}
 		return Mask;
 	}
@@ -177,9 +180,9 @@ namespace Durin::Mona
 		}
 
 		auto EmitInstances(std::vector<FMonaQuadInstance>& Quads, const FMonaDrawElement& Box, FVector2f Logical,
-			FVector2f Pixels, FVector2f Half, const FMonaBoxShape& Shape, FMonaRect ImageUV) -> std::shared_ptr<const FMonaTextMask>
+			FVector2f Pixels, FVector2f Half, const FMonaBoxShape& Shape, FMonaRect ImageUV, auto&& Finish) -> void
 		{
-			const bool HasGlyphs = Box.GetText() && !Box.GetText()->Glyphs.empty();
+			const bool HasGlyphs = Box.GetText() && !Box.GetText()->PageRuns.empty();
 			const auto Start = Box.Bounds.Min;
 			const bool DeviceSize = Box.GetText() && Box.GetText()->PixelSize != Box.GetText()->Size;
 			const float Dpi = DeviceSize ? Box.GetText()->Scale : 1.f;
@@ -202,14 +205,19 @@ namespace Durin::Mona
 			};
 			if (Direct)
 			{
-				for (const auto& Glyph : Box.GetText()->Glyphs)
-					Emit({(Origin + Glyph.Bounds.Min) / Dpi, (Origin + Glyph.Bounds.Max) / Dpi}, Glyph.UV);
+				for (const auto& Span : Box.GetText()->PageRuns)
+				{
+					for (const auto& Glyph : Span.Glyphs)
+						Emit({(Origin + Glyph.Bounds.Min) / Dpi, (Origin + Glyph.Bounds.Max) / Dpi}, Glyph.UV);
+					Finish(Span.Page, Box.GetText()->PageRuns.size() > 1);
+				}
+				return;
 			}
-			else if (DeviceSize)
+			if (DeviceSize)
 				Emit({Origin / Dpi, (Origin + Box.GetText()->PixelSize) / Dpi}, Box.UV);
 			else Emit(Box.Bounds, ImageUV);
-			if (HasGlyphs && !Direct) return ComposeCoverage(*Box.GetText());
-			return Box.GetText() ? Box.GetText()->Mask : nullptr;
+			if (HasGlyphs) Finish(ComposeCoverage(*Box.GetText()), false);
+			else Finish(Box.GetText() ? Box.GetText()->Mask : nullptr, false);
 		}
 
 		// Merge adjacent compatible draws only. Translucent peers retain their recording order.
@@ -235,30 +243,30 @@ namespace Durin::Mona
 		}
 
 		auto CompileElement(FMonaCachedFastPathRenderingData& Data, const FMonaDrawElement& Box,
-			FMonaRect UV, FMonaRenderBatch& Range) -> std::shared_ptr<const FMonaTextMask>
+			FMonaRect UV, FMonaRenderBatch& Range, auto&& Finish) -> void
 		{
-			if (!Box.Transform.IsFinite()) return {};
-			if (std::holds_alternative<FMonaDrawElement::FText>(Box.Payload) && (!Box.GetText() || !Box.GetText()->Mask)) return {};
-			if (std::holds_alternative<FMonaDrawElement::FArtwork>(Box.Payload) && !Box.GetArtwork()) return {};
+			if (!Box.Transform.IsFinite()) return;
+			if (std::holds_alternative<FMonaDrawElement::FText>(Box.Payload) && (!Box.GetText() || !Box.GetText()->HasInk())) return;
+			if (std::holds_alternative<FMonaDrawElement::FArtwork>(Box.Payload) && !Box.GetArtwork()) return;
 			const auto Half = (Box.Bounds.Max - Box.Bounds.Min) * 0.5f;
 			auto Shape = Box.Shape;
 			Shape.OutlineColor = ApplyEffect(Shape.OutlineColor, Box.Effect);
 			if (!Shape.IsPlain())
 			{
 				if (Box.GetText() || Box.GetArtwork() || !Shape.IsValid()
-					|| !std::isfinite(Half.x) || !std::isfinite(Half.y) || Half.x <= 0 || Half.y <= 0) return {};
+					|| !std::isfinite(Half.x) || !std::isfinite(Half.y) || Half.x <= 0 || Half.y <= 0) return;
 				const float Limit = std::min(Half.x, Half.y);
 				Shape.Radius = std::min(Shape.Radius, Limit);
 				Shape.OutlineWidth = std::min(Shape.OutlineWidth, Limit);
 			}
 			Range.Scissor = PixelScissor(Box.Clip, Data.Pixels / Data.Logical, Data.Pixels);
-			if (Range.Scissor[2] <= 0 || Range.Scissor[3] <= 0) return {};
-			std::shared_ptr<const FMonaTextMask> Text;
+			if (Range.Scissor[2] <= 0 || Range.Scissor[3] <= 0) return;
 			if (std::holds_alternative<FMonaDrawElement::FLines>(Box.Payload))
+			{
 				EmitLines(Data.Quads, Box, Data.Logical);
-			else Text = EmitInstances(Data.Quads, Box, Data.Logical, Data.Pixels, Half, Shape, UV);
-			Range.Count = static_cast<uint32>(Data.Quads.size()) - Range.First;
-			return Text;
+				Finish(nullptr, false);
+			}
+			else EmitInstances(Data.Quads, Box, Data.Logical, Data.Pixels, Half, Shape, UV, Finish);
 		}
 
 		auto Compile(const FMonaWindowElementList& Paint, FVector2f Logical, FVector2f Pixels, FArtworkAtlas* Atlas,
@@ -284,31 +292,8 @@ namespace Durin::Mona
 				Data.Quads.insert(Data.Quads.end(), Begin, Begin + CopyCount);
 				CopyCount = 0;
 			};
-			auto AddElement = [&](size_t I, const FMonaRenderBatch* Old) {
-				const auto& Box = Paint[I];
-				auto UV = Box.UV;
-				const auto& Artwork = Atlas && Box.GetArtwork() ? Atlas->Resolve(Box, UV) : Box.GetArtwork();
-				FMonaRenderBatch Range{static_cast<uint32>(Data.Quads.size()) + CopyCount, 0, {}};
-				Range.LayerId = Box.LayerId;
-				std::shared_ptr<const FMonaTextMask> Text;
-				// Immutable atlas pages keep UVs stable. A previously standalone image can gain a page.
-				if (Old && Old->Count && (!Artwork || Previous->Resources[Old->Image].Artwork == Artwork))
-				{
-					if (CopyFirst + CopyCount != Old->First) FlushCopy();
-					if (!CopyCount) CopyFirst = Old->First;
-					CopyCount += Old->Count;
-					Range.Count = Old->Count;
-					Range.Scissor = Old->Scissor;
-					if (Box.GetText()) Text = Previous->Resources[Old->Mask].Text;
-				}
-				else
-				{
-					FlushCopy();
-					Text = CompileElement(Data, Box, UV, Range);
-					if (!Range.Count) return;
-				}
-
-				Range.External = Box.GetViewport() != nullptr;
+			auto AddRange = [&](size_t I, FMonaRenderBatch Range, const std::shared_ptr<const FMonaTextMask>& Text,
+				const FMonaDrawElement::FArtwork& Artwork, bool Multiple) {
 				if (Text || Artwork)
 				{
 					const void* Key = Text ? static_cast<const void*>(Text.get()) : Artwork.get();
@@ -319,16 +304,61 @@ namespace Durin::Mona
 				if (Range.External || !Data.DeferredOrder.empty())
 				{
 					if (Data.Elements.empty()) Data.Elements.resize(Paint.size());
+					// Extra tiles and page spans have no viewport binding. Leave the source slot empty so
+					// the next compilation never reuses only part of a draw.
+					if (Multiple)
+					{
+						I = Data.Elements.size();
+						Data.Elements.emplace_back();
+					}
 					Data.DeferredOrder.push_back(I);
 				}
-				else AppendRange(Data.StaticBatches, Range);
+				else
+				{
+					AppendRange(Data.StaticBatches, Range);
+					if (Multiple) return;
+				}
 				if (!Data.Elements.empty()) Data.Elements[I] = Range;
+			};
+			auto AddElement = [&](size_t I, const FMonaDrawElement& Box, const FMonaRenderBatch* Old, bool Multiple = false) {
+				auto UV = Box.UV;
+				const auto& Artwork = Atlas && Box.GetArtwork() ? Atlas->Resolve(Box, UV) : Box.GetArtwork();
+				FMonaRenderBatch Range{static_cast<uint32>(Data.Quads.size()) + CopyCount, 0, {}};
+				Range.LayerId = Box.LayerId;
+				Range.External = Box.GetViewport() != nullptr;
+				// Immutable atlas pages keep UVs stable. A previously standalone image can gain a page.
+				if (Old && Old->Count && (!Artwork || Previous->Resources[Old->Image].Artwork == Artwork))
+				{
+					if (CopyFirst + CopyCount != Old->First) FlushCopy();
+					if (!CopyCount) CopyFirst = Old->First;
+					CopyCount += Old->Count;
+					Range.Count = Old->Count;
+					Range.Scissor = Old->Scissor;
+					const auto Text = Old->Mask == FMonaRenderBatch::Unbound ? nullptr : Previous->Resources[Old->Mask].Text;
+					return AddRange(I, Range, Text, Artwork, false);
+				}
+				FlushCopy();
+				CompileElement(Data, Box, UV, Range, [&](const std::shared_ptr<const FMonaTextMask>& Text, bool MultiPage) {
+					const auto End = static_cast<uint32>(Data.Quads.size());
+					Range.Count = End - Range.First;
+					if (Range.Count) AddRange(I, Range, Text, Artwork, Multiple || MultiPage);
+					Range.First = End;
+				});
 			};
 			// Sort indices, never the publication. Cached ranges and late viewport
 			// bindings address the original element even when layers reverse their order.
 			std::vector<size_t> Order;
+			FMonaWindowElementList Regions;
 			auto AddGroup = [&](size_t First, size_t End, const FMonaRenderBatch* Old) {
-				auto Add = [&](size_t I) { AddElement(I, Old ? Old + (I - First) : nullptr); };
+				auto Add = [&](size_t I) {
+					const auto* Cached = Old ? Old + (I - First) : nullptr;
+					const auto& Element = Paint[I];
+					if (!Element.GetShapedText() || (Cached && Cached->Count))
+						return AddElement(I, Element, Cached);
+					Regions.clear();
+					FMonaElementBatcher::ResolveShapedText(Element, Regions);
+					for (const auto& Tile : Regions) AddElement(I, Tile, nullptr, Regions.size() > 1);
+				};
 				for (size_t Begin = First; Begin < End;)
 				{
 					size_t Stop = Begin + 1;

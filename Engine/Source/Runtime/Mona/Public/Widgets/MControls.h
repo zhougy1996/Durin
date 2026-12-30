@@ -17,9 +17,6 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
-		// Custom painters use the same font cache and scale as labels.
-		MONA_API static auto ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
-			-> std::shared_ptr<const FMonaTextLayout>;
 		struct FArguments { TAttribute<std::string> Text; };
 		explicit MTextBlock(FArguments Args) { MTextBlock::SetText(std::move(Args.Text)); }
 		MONA_API virtual auto SetText(TAttribute<std::string> Value) -> void;
@@ -32,17 +29,15 @@ namespace Durin
 		MONA_API auto ApplyLabel(const FMonaLabelStyle& Value) -> void;
 		auto GetStyle() const -> const FMonaLabelStyle& { return Style; }
 		MONA_API auto PaintText(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
-			const std::shared_ptr<const FMonaTextLayout>& Run) const -> void;
+			const Mona::FShapedGlyphSequencePtr& Run) const -> void;
 		MONA_API auto ApplyText(std::string Value) -> void;
 		virtual auto OnTextUpdated() -> void {}
-		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
+		auto GetTextLayout() const -> const Mona::FShapedGlyphSequencePtr& { return Layout; }
 
 	private:
-		// Only labels that shorten text need cluster boundaries alongside the layout.
-		virtual auto ClusterStops() const -> std::vector<Mona::FCaretStop>* { return nullptr; }
 		TMonaAttribute<std::string> Text;
 		FMonaLabelStyle Style;
-		mutable std::shared_ptr<const FMonaTextLayout> Layout;
+		mutable Mona::FShapedGlyphSequencePtr Layout;
 	};
 
 	class MLabel : public TMonaStyled<MTextBlock, &FMonaStyles::Label>
@@ -119,13 +114,11 @@ namespace Durin
 		bool bMiddleEllipsis = false;
 		char TailSeparator = 0;
 		mutable std::shared_ptr<const FMonaToolTip> OverflowTip;
-		auto ClusterStops() const -> std::vector<Mona::FCaretStop>* override { return &Stops; }
 		auto FitText(float Available) const -> void;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-		mutable std::vector<Mona::FCaretStop> Stops;
-		mutable std::weak_ptr<const FMonaTextLayout> Source;
-		mutable std::shared_ptr<const FMonaTextLayout> Display;
-		mutable float Width = -1;
+		mutable std::weak_ptr<const Mona::FShapedGlyphSequence> Source;
+		mutable Mona::FShapedGlyphSequencePtr Display;
+		mutable float Width = -1, MarkerWidth = 0;
 	};
 
 	class MSeparator final : public TMonaStyled<MLeafWidget, &FMonaStyles::Separator>
@@ -463,12 +456,7 @@ namespace Durin
 
 	private:
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
-		struct FOptionMeasure
-		{
-			FMonaTextStyle Text;
-			float Scale = 0, Width = 0;
-		};
-		std::unique_ptr<FOptionMeasure> OptionMeasure;
+		bool bFitOptions = false;
 		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Fallback;
 	};
 
