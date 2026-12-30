@@ -4,7 +4,7 @@ Summary: Define material editor panels, canvas geometry, semantic zoom, node cre
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 Commands, ownership, transactions, and clipboard semantics are defined in
 [Material Graph Operations](MaterialGraphOperations.md). Preview resources and
@@ -77,7 +77,9 @@ on one node.
 - Get Material Attributes toggles output pins by attribute ID. Set Material
   Attributes lists compatible source pins and can restore the inherited value.
   Source choices resolve node and pin IDs again when selected.
-- Static booleans preserve their declaration ID. Existing custom data reads
+- A new Static Switch without a condition gets an editable Static Bool
+  literal. Use Static Bool Parameter for a named override. Editing a named
+  parameter preserves its declaration ID. Existing custom data reads
   expose the starting index and component count. Function calls and collection
   parameters use asset pickers. Changing collection keeps the declaration ID
   when possible and otherwise selects the first declaration. Empty collections

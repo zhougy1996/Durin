@@ -13,7 +13,7 @@ namespace Durin { class DMaterialParameterCollection; }
 
 namespace Durin::MaterialEditor::GraphEditInternals
 {
-	auto SetParameterDefinition(DMaterialGraphNode& Node, const FMaterialParameterDefinition& Definition)
+	auto SetParameterDefinition(DMaterialGraphNode& Node, const FMaterialParameterMetadata& Definition)
 		-> FMaterialGraphCommandResult;
 	auto SetTextureReadMode(DMaterialGraphNode& Node, EMaterialTextureReadMode Mode)
 		-> FMaterialGraphCommandResult;
@@ -80,6 +80,6 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		const FProposedLinks& Links = {},
 		FProposedCallOutputs CallOutputs = {}) -> FMaterialGraphCommandResult;
 	auto ValidateProposedGraph(DObject& Owner, const FMaterialExpressionCollection& Collection,
-		const FProposedLinks& Links, const FMaterialRootInputs* Root, const FMaterialParameterDefinition* SharedParameter) -> FMaterialGraphCommandResult;
+		const FProposedLinks& Links, const FMaterialRootInputs* Root, const FMaterialParameterMetadata* SharedParameter) -> FMaterialGraphCommandResult;
 	auto ValidateGraphEdit(DObject& Owner, const std::unordered_map<const FMaterialExpressionInput*, FMaterialExpressionInput>& Links = {}) -> FMaterialGraphCommandResult;
 }

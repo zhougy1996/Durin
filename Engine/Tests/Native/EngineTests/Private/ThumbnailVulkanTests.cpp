@@ -506,8 +506,7 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	Pool.Tick(false);
 
 	const auto SavedStats = Pool.GetStats().Generation;
-	ASSERT_TRUE(Material->SetParameterValueEditorOnly(Color, FMaterialParameterMetadata(
-		FMaterialParameterValue::MakeVector4(FVector4(0.01, 1, 0.01, 0)))));
+	ASSERT_TRUE(Material->SetParameterValueEditorOnly(Color, FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeVector4(FVector4(0.01, 1, 0.01, 0))}));
 	ASSERT_TRUE(Material->GetPackage()->IsDirty());
 	ASSERT_TRUE(WaitForResourcePublication([&] { Pump(); return Pool.GetStats().TexturesPublished == 5; }));
 	EXPECT_NE(Large.GetView().Texture, InitialLarge.GetReference());

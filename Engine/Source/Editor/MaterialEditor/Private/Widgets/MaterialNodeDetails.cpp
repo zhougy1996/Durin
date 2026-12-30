@@ -182,8 +182,8 @@ namespace Durin::MaterialEditor::Controls
 		auto ParameterDetails(MVerticalBox& Panel, const DMaterialExpressionParameter& Expression,
 			const FEditNode& Edit, std::function<void(std::string)> Error, std::weak_ptr<FMaterialParameterPreview> Preview) -> void
 		{
-			const auto Definition = Expression.GetParameterDefinition();
-			auto Set = [Edit](const FMaterialParameterDefinition& Next) {
+			const auto Definition = Expression.GetParameterValue().value();
+			auto Set = [Edit](const FMaterialParameterMetadata& Next) {
 				return Edit([&](auto& Node) { return SetParameterDefinition(Node, Next); });
 			};
 			auto Field = [=](auto Member) {
@@ -193,7 +193,7 @@ namespace Durin::MaterialEditor::Controls
 					return Set(Next);
 				};
 			};
-			using D = FMaterialParameterDefinition;
+			using D = FMaterialParameterMetadata;
 			TextField(Panel, "Binding", Definition.Name.ToString(), [Write = Field(&D::Name)](const auto& Text) { return Write(FName(Text)); });
 			TextField(Panel, "Display name", Definition.DisplayName, Field(&D::DisplayName));
 			TextField(Panel, "Group", Definition.GroupName.ToString(), [Write = Field(&D::GroupName)](const auto& Text) { return Write(FName(Text)); });
@@ -201,7 +201,7 @@ namespace Durin::MaterialEditor::Controls
 				return Value >= std::numeric_limits<int32>::min() && Value <= std::numeric_limits<int32>::max() && Write(int32(Value));
 			}, nullptr, true));
 
-			if (Definition.Type == EMaterialParameterType::Texture)
+			if (Definition.GetType() == EMaterialParameterType::Texture)
 			{
 				const bool Cube = Definition.Value.GetTexture().Dimension == EMaterialTextureDimension::TextureCube;
 				if (!Expression.GetTextureSampleInfo())
@@ -220,7 +220,7 @@ namespace Durin::MaterialEditor::Controls
 			else
 			{
 				using P = EMaterialParameterPresentation;
-				const bool Scalar = Definition.Type == EMaterialParameterType::Scalar;
+				const bool Scalar = Definition.GetType() == EMaterialParameterType::Scalar;
 				const std::array Options{P::Default, P::Drag, Scalar ? P::Integer : P::Color};
 				Panel.AddChild(Choice("Display", {"Default", "Drag", Scalar ? "Integer" : "Color"},
 					std::ranges::find(Options, Definition.Presentation) - Options.begin(),
@@ -307,6 +307,10 @@ namespace Durin::MaterialEditor::Controls
 			}
 			if (auto* Param = Cast<DMaterialExpressionParameter>(Expression))
 				ParameterDetails(Panel, *Param, Edit, Error, Preview);
+			if (const auto* Literal = Cast<DMaterialExpressionStaticBoolConstant>(Expression))
+				Panel.AddChild(MNew<MCheckBox>({.Caption = "Value", .IsChecked = Literal->Value, .OnChanged = [Edit](bool Value) {
+					Edit([&](auto& Node) { return Node.SetConstantValue(FMaterialParameterValue::MakeStaticSwitch(Value)); });
+				}}));
 			if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Expression))
 			{
 				TextField(Panel, "Name", Bool->Name.ToString(), [Edit, Value = Bool->DefaultValue](const auto& Text) {

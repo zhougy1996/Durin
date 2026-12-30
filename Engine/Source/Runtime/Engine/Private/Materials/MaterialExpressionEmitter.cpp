@@ -318,12 +318,11 @@ namespace Durin::MIR
 		return Value;
 	}
 
-	auto FEmitter::StaticBool(FGuid DeclarationId, bool DefaultValue) -> FExpressionValue
+	auto FEmitter::StaticBool(FName Name, bool DefaultValue) -> FExpressionValue
 	{
-		if (!DeclarationId.IsValid()) return Builder.Fail("Parameter expression requires a valid parameter GUID.");
 		const auto& Values = Builder.Environment.StaticBools;
-		const auto Found = std::ranges::find(Values, DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
-		return Found == Values.end() ? DefaultValue : Found->Value;
+		const auto Found = Values.find(StringUtils::FoldAscii(Name.ToString()));
+		return Found == Values.end() ? DefaultValue : Found->second;
 	}
 
 	auto FEmitter::StaticSwitch(const FMaterialExpressionInput& Condition,

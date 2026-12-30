@@ -415,26 +415,14 @@ namespace Durin::MaterialEditor
 				if (FirstInput.OutputIndex < 0) return nullptr;
 			}
 		}
-		auto MakeUniqueStaticBoolName = [&]() {
-			const std::string BaseName = "StaticBool";
-			FName Name(BaseName);
-			for (uint32 Suffix = 1; std::ranges::any_of(Candidate.Expressions, [&](const auto& Value) {
-				const auto* Declaration = Cast<DMaterialExpressionStaticBool>(Value.Get());
-				return Declaration && Declaration->Name == Name;
-			}); ++Suffix)
-				Name = FName(std::format("{}{}", BaseName, Suffix));
-			return Name;
-		};
 		FGuid GeneratedStaticBoolId;
 		if (ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass()
 			&& !FirstInput.IsConnected())
 		{
-			TStrongObjectPtr<DMaterialExpressionStaticBool> Condition(
-				NewRegisteredMaterialExpression<DMaterialExpressionStaticBool>());
+			TStrongObjectPtr<DMaterialExpressionStaticBoolConstant> Condition(
+				NewRegisteredMaterialExpression<DMaterialExpressionStaticBoolConstant>());
 			if (!Condition) return nullptr;
 			Condition->Id = GeneratedStaticBoolId = FGuid::NewGuid();
-			Condition->DeclarationId = FGuid::NewGuid();
-			Condition->Name = MakeUniqueStaticBoolName();
 			FirstInput = {Condition.Get()};
 			SetNodeLayout(*Condition, X - 220, Y, "StaticBool");
 			Candidate.Expressions.emplace_back(Condition.Get());
@@ -449,13 +437,13 @@ namespace Durin::MaterialEditor
 		if (auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression.Get()))
 		{
 			Declaration->DeclarationId = FGuid::NewGuid();
-			Declaration->Name = MakeUniqueStaticBoolName();
+			Declaration->Name = UniqueParameterName(*Owner.Get(), "StaticBool");
 		}
 		std::string DisplayName;
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()))
 		{
 			const std::string_view BaseName = Cast<DMaterialExpressionTextureParameter>(Parameter) ? "TextureParameter"
-				: Parameter->GetParameterDefinition().Type == EMaterialParameterType::Vector4 ? "Float4Parameter" : "FloatParameter";
+				: Parameter->GetParameterValue()->GetType() == EMaterialParameterType::Vector4 ? "Float4Parameter" : "FloatParameter";
 			InitializeParameter(*Parameter, *Owner.Get(), BaseName);
 			DisplayName = Parameter->Metadata.DisplayName;
 		}

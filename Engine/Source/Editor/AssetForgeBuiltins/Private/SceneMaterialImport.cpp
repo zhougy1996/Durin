@@ -123,7 +123,6 @@ namespace Durin::AssetForge::Builtins
 		auto MapParameters(const DMaterial& Parent, const FImportedSurface& Surface,
 			auto Matched, auto Missing) -> bool
 		{
-			const auto Reachable = Parent.GetAuthoredParameterReachability();
 			bool Any = false;
 			using P = EMaterialProperty;
 			using V = FMaterialParameterValue;
@@ -135,8 +134,7 @@ namespace Durin::AssetForge::Builtins
 				const auto& Sample = It == Surface.Samples.end() ? Defaults : It->second;
 				const auto Map = [&](const char* Suffix, V Value, bool Required) -> bool {
 					const FMaterialParameterInfo Info{.Name = FName(std::string(Entry.Name) + Suffix)};
-					const auto* Definition = Reachable->Parameters.contains({Value.GetType(), Info.Name})
-						? Parent.FindParameterDefinitionByInfo(Value.GetType(), Info) : nullptr;
+					const auto* Definition = Parent.FindParameterDefinitionByInfo(Value.GetType(), Info);
 					if (!Definition || !Definition->Value.HasSameType(Value))
 					{
 						if (Required) Missing(Info.Name);

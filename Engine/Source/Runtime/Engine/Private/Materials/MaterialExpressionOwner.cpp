@@ -131,8 +131,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material editor data is missing or wrongly owned.");
-		if (const auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection()); !Schema)
-			return RejectMaterialObjectGraph(GetObjectPath(), {Schema.error()});
+		if (const auto CandidateData = Private::BuildCachedExpressionData(*this, GetExpressionCollection()); CandidateData->Error)
+			return RejectMaterialObjectGraph(GetObjectPath(), {*CandidateData->Error});
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetEditorOnlyData()->ExpressionCollection);
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
 		return {};
@@ -172,8 +172,8 @@ namespace Durin
 		if (!GetEditorOnlyData()) return {.Diagnostics = {{.Message = "Material editor data is unavailable."}}};
 		FMaterialExpressionCollection Candidate;
 		for (auto* Expression : Expressions) Candidate.Expressions.emplace_back(Expression);
-		auto Schema = Private::CollectParameterDefinitions(*this, Candidate);
-		if (!Schema) return {.Diagnostics = {Schema.error()}};
+		auto CandidateData = Private::BuildCachedExpressionData(*this, Candidate);
+		if (CandidateData->Error) return {.Diagnostics = {*CandidateData->Error}};
 		if (GetMaterialDomainInputProperties(Configuration.Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
 		if (Outputs.FindInvalidConstantWidth()) return {.Diagnostics = {{.Message = "Material root has an invalid constant width."}}};
 		auto Result = Private::ReplaceOwnedExpressions(*this, GetEditorOnlyData()->ExpressionCollection, Expressions, &Outputs);
@@ -186,8 +186,7 @@ namespace Durin
 		std::tie(EditorX, EditorY) = RootPosition;
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
-		ParameterSchema = std::move(*Schema);
-		CachedExpressionData.reset();
+		CachedExpressionData = std::move(CandidateData);
 		AdvanceAuthoredRevision(&Context);
 		ScheduleMaterialEdit(&Context);
 		MarkPackageDirty();

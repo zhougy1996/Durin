@@ -154,6 +154,15 @@ namespace Durin::MaterialEditor
 		if (!Owner) return RejectCommand("The material graph owner is no longer available.");
 		auto* Expression = GetMaterialExpression();
 		if (!Expression) return RejectCommand("The expression no longer exists.");
+		if (Cast<DMaterialExpressionStaticBoolConstant>(Expression))
+		{
+			if (Value.GetType() != EMaterialParameterType::StaticSwitch) return RejectCommand("Expected a boolean value.");
+			return EditNodeExpression<DMaterialExpressionStaticBoolConstant>(*this, [&](auto& Draft) -> FMaterialGraphCommandResult {
+				Draft.Value = Value.GetStaticSwitch();
+				return {};
+			}, bShouldTransact);
+		}
+		if (Value.GetType() == EMaterialParameterType::StaticSwitch) return RejectCommand("Expected a numeric value.");
 		if (!Cast<DMaterialExpressionScalarConstant>(Expression) && !Cast<DMaterialExpressionVector2Constant>(Expression)
 			&& !Cast<DMaterialExpressionVector3Constant>(Expression) && !Cast<DMaterialExpressionVector4Constant>(Expression))
 			return RejectCommand("The selected expression is not a constant.");
@@ -184,7 +193,7 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto GraphEditInternals::SetParameterDefinition(DMaterialGraphNode& Node, const FMaterialParameterDefinition& Definition)
+	auto GraphEditInternals::SetParameterDefinition(DMaterialGraphNode& Node, const FMaterialParameterMetadata& Definition)
 		-> FMaterialGraphCommandResult
 	{
 		auto* Graph = Cast<DMaterialGraph>(Node.GetOuter());
@@ -192,7 +201,7 @@ namespace Durin::MaterialEditor
 		auto* Source = Cast<DMaterialExpressionParameter>(Node.GetMaterialExpression());
 		if (Material && Source && Graph->FindNode(Source->Id) == &Node)
 		{
-			auto Candidate = Source->GetParameterDefinition();
+			auto Candidate = Source->GetParameterValue().value();
 			Candidate.Value = Definition.Value;
 			if (Candidate == Definition) return MaterialEditing::SetParameterDefault(*Material, Definition.Id, Definition.Value);
 		}
@@ -215,12 +224,8 @@ namespace Durin::MaterialEditor
 	auto GraphEditInternals::SetStaticBool(DMaterialGraphNode& Node, FName Name, bool Value) -> FMaterialGraphCommandResult
 	{
 		return EditNodeExpression<DMaterialExpressionStaticBool>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
-			if (Name == NAME_None) return RejectCommand("A static boolean needs a name.");
-			for (const auto& Other : Cast<DMaterialGraph>(Node.GetOuter())->GetNodes())
-				if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Other->GetMaterialExpression());
-					Bool && Bool->Id != Draft.Id && Bool->Name == Name) return RejectCommand("That static boolean name is already in use.");
 			Draft.Name = Name;
-			Draft.DefaultValue = Value;
+			Draft.SetParameterValue(Name, {.Value = FMaterialParameterValue::MakeStaticSwitch(Value)});
 			return {};
 		});
 	}

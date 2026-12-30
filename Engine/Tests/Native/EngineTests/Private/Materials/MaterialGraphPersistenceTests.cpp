@@ -25,6 +25,7 @@
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionCustomData.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionVertexInterpolator.h"
@@ -496,20 +497,39 @@ TEST(FMaterialGraphPersistenceTests, CustomDeclarationsPersistAndDuplicateTheirI
 	ASSERT_TRUE(FPackagePath::TryCreate("/CustomDeclarations/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "LayerTint";
-	Definition.Type = EMaterialParameterType::Vector4;
 	Definition.Value = FMaterialParameterValue::MakeVector4({0.1, 0.2, 0.3, 0.4});
 	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
-	Parameter->Metadata.Id = Definition.Id; Parameter->Metadata.Name = Definition.Name;
-	Parameter->DefaultValue = Definition.Value.GetVector4();
-	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Parameter.Get()}, {}));
+	ASSERT_TRUE(Parameter->SetParameterDefinition(Definition));
+	auto Named = Testing::MakeGraphExpression<DMaterialExpressionStaticBool>();
+	Named->DeclarationId = FGuid::NewGuid();
+	Named->Name = "UseDetail";
+	ASSERT_TRUE(Named->SetParameterValue("UseDetail", {.Value = FMaterialParameterValue::MakeStaticSwitch(true)}));
+	auto Literal = Testing::MakeGraphExpression<DMaterialExpressionStaticBoolConstant>();
+	Literal->Value = true;
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{Parameter.Get(), Named.Get(), Literal.Get()}, {}));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	auto* Duplicate = Cast<DMaterial>(DuplicateObject(Material, Durin::GetTransientPackage(), "CopiedCustomDeclarations").value());
 	ASSERT_NE(Duplicate, nullptr);
-	ASSERT_EQ(Duplicate->GetParameterDefinitions().size(), 1u);
-	EXPECT_EQ(Duplicate->GetParameterDefinitions().front(), Definition);
+	const auto CheckDeclarations = [&](const DMaterial& Owner) {
+		const auto* Tint = Owner.FindParameterDefinition(Definition.Id);
+		ASSERT_TRUE(Tint);
+		EXPECT_EQ(Tint->Value, Definition.Value);
+		const auto& Nodes = Owner.GetExpressionCollection().Expressions;
+		const auto* Switch = FindMaterialExpression(Nodes, Named->Id);
+		ASSERT_TRUE(Switch);
+		const auto Meta = Switch->GetParameterValue();
+		ASSERT_TRUE(Meta && Meta->GetType() == EMaterialParameterType::StaticSwitch);
+		EXPECT_EQ(Meta->Name, Named->Name);
+		EXPECT_EQ(Meta->Id, Named->DeclarationId);
+		EXPECT_TRUE(Meta->Value.GetStaticSwitch());
+		const auto* Constant = Cast<DMaterialExpressionStaticBoolConstant>(FindMaterialExpression(Nodes, Literal->Id));
+		ASSERT_TRUE(Constant && Constant->Value);
+		EXPECT_FALSE(Constant->GetParameterValue());
+	};
+	CheckDeclarations(*Duplicate);
 	MarkObjectHierarchyAsGarbage(Duplicate);
 	ASSERT_TRUE(UnloadPackage(Path));
 	Material = nullptr;
@@ -519,8 +539,7 @@ TEST(FMaterialGraphPersistenceTests, CustomDeclarationsPersistAndDuplicateTheirI
 		ASSERT_TRUE(LoadedValue);
 	}
 	ASSERT_NE(Material, nullptr);
-	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
-	EXPECT_EQ(Material->GetParameterDefinitions().front(), Definition);
+	CheckDeclarations(*Material);
 	EXPECT_FALSE(Material->GetPackage()->IsDirty());
 	ASSERT_TRUE(UnloadPackage(Path));
 	CollectGarbage(Durin::EObjectFlags::Standalone);

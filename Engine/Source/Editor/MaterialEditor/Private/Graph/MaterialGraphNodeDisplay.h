@@ -25,7 +25,7 @@ namespace Durin::MaterialEditor
 			&& (Node.Node.IsConstant()
 			|| Node.Node.ExpressionClass == DMaterialExpressionTime::StaticClass()
 			|| Node.Node.ExpressionClass == DMaterialExpressionWorldPosition::StaticClass()
-			|| Node.Node.ExpressionClass == DMaterialExpressionStaticBool::StaticClass()
+			|| Node.Node.ResultType == EMaterialProgramValueType::StaticBool
 			|| Node.Node.ExpressionClass == DMaterialExpressionCameraPosition::StaticClass()
 			|| Node.Node.ExpressionClass == DMaterialExpressionCameraVector::StaticClass()
 			|| Node.Node.ExpressionClass == DMaterialExpressionObjectPosition::StaticClass()
@@ -165,8 +165,8 @@ namespace Durin::MaterialEditor
 			const auto* Live = Graph.FindNode(Node.Node.Id);
 			if (const auto* Parameter = Live ? Cast<DMaterialExpressionParameter>(Live->GetMaterialExpression()) : nullptr)
 			{
-				const auto Definition = Parameter->GetParameterDefinition();
-				Display.Subtitle = FormatValue(GetProgramType(Definition.Type), ReadParameterLiteral(Definition.Value));
+				const auto Definition = Parameter->GetParameterValue().value();
+				Display.Subtitle = FormatValue(GetProgramType(Definition.GetType()), ReadParameterLiteral(Definition.Value));
 			}
 		}
 		return Display;

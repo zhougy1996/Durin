@@ -3,7 +3,6 @@
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
-#include "Materials/MaterialShaderMap.h"
 #include "MaterialDependencyIndex.h"
 #include "Components/PropertyEditValidation.h"
 #include "Materials/MaterialUpdateContext.h"
@@ -12,9 +11,7 @@
 #if DURIN_WITH_EDITOR
 #include "Shader/IShaderBuildModule.h"
 #endif
-#include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialObjectValidation.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Logging/LogMacros.h"
@@ -29,22 +26,6 @@ namespace Durin
 {
 	namespace
 	{
-#if DURIN_WITH_EDITOR
-		auto FindStaticBool(const DMaterialInstance& Instance, const FMaterialParameterInfo& Info, FGuid Id)
-			-> const DMaterialExpressionStaticBool*
-		{
-			const DMaterialInterface* Root = Instance.GetParent();
-			for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth)
-				Root = Root->GetParent();
-			if (const auto* Material = Cast<DMaterial>(Root))
-				for (const auto& Node : Material->GetExpressionCollection().Expressions)
-					if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Node.Get());
-						Bool && (Id.IsValid() ? Bool->DeclarationId == Id : Info.IsGlobal() && Info.Name == Bool->Name))
-						return Bool;
-			return nullptr;
-		}
-#endif
-
 		auto WouldCreateParentCycle(
 			const DMaterialInstance* Instance,
 			const DMaterialInterface* CandidateParent
@@ -154,8 +135,6 @@ namespace Durin
 		const auto& StaticRecords = StaticData->StaticSwitchParameters;
 		std::unordered_set<FGuid> StaticIds;
 		std::unordered_set<FName> StaticNames;
-		if (StaticRecords.size() > MaterialMaxStaticBoolDeclarations)
-			Result = std::unexpected("Material parameter value identity is duplicated.");
 		for (uint32 Index = 0; Result && Index < StaticRecords.size(); ++Index)
 		{
 			const auto& Override = StaticRecords[Index];
@@ -343,14 +322,13 @@ namespace Durin
 	auto DMaterialInstance::SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride) -> bool
 	{
 		if (IsDynamicInstance() || !Info.IsGlobal()) return false;
-		const auto* Declaration = FindStaticBool(*this, Info, {});
+		const auto* Declaration = FindParameterDefinitionByInfo(EMaterialParameterType::StaticSwitch, Info);
 		if (!Declaration) return false;
-		const FMaterialStaticBoolOverride Record{Declaration->DeclarationId, Value, Info, bOverride};
+		const FMaterialStaticBoolOverride Record{Declaration->Id, Value, Info, bOverride};
 		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		auto Found = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (Found == StaticBoolOverrides.end())
 		{
-			if (StaticBoolOverrides.size() >= MaterialMaxStaticBoolDeclarations) return false;
 			StaticBoolOverrides.push_back(Record);
 		}
 		else
@@ -389,74 +367,62 @@ namespace Durin
 	}
 #endif
 
-	auto DMaterialInstance::GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition>
+	auto DMaterialInstance::GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata>
 	{
 		FResolvedMaterialProperties Resolved;
 		const auto Error = ResolveMaterialProperties(*this, Resolved);
 		if (!Error) return {};
 		auto* Root = Cast<DMaterialInterface>(Resolved.Root.ResolveObjectPtr());
-		return Root ? Root->GetParameterDefinitions() : std::span<const FMaterialParameterDefinition>{};
+		return Root ? Root->GetParameterDefinitions() : std::span<const FMaterialParameterMetadata>{};
 	}
 
 #if DURIN_WITH_EDITOR
 	auto DMaterialInstance::RefreshParameterBindings(bool bParentChanged) -> bool
 	{
 		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
-		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
-		std::unordered_set<FGuid> PreviousStaticIds;
-		for (const auto& Override : StaticBoolOverrides)
-			if (Override.DeclarationId.IsValid()) PreviousStaticIds.insert(Override.DeclarationId);
-		for (auto& Override : StaticBoolOverrides)
-		{
-			const auto* Declaration = Override.DeclarationId.IsValid() ? FindStaticBool(*this, {}, Override.DeclarationId) : nullptr;
-			if ((bParentChanged || !Declaration) && Override.ParameterInfo.IsGlobal())
-			{
-				const auto* Named = FindStaticBool(*this, Override.ParameterInfo, {});
-				if (Named && !PreviousStaticIds.contains(Named->DeclarationId)) Declaration = Named;
-				else if (Named && !Declaration && Override.DeclarationId.IsValid()) Override.ParameterInfo = {};
-			}
-			if (Declaration)
-			{
-				Override.DeclarationId = Declaration->DeclarationId;
-				Override.ParameterInfo = {.Name = Declaration->Name};
-			}
-		}
-		const bool bStaticSwitchesChanged = RefreshStaticSwitchCompileInputs();
-		if (ScalarParameterValues.empty() && VectorParameterValues.empty() && TextureParameterValues.empty())
-			return bStaticSwitchesChanged;
-		std::unordered_set<FGuid> PreviousIds;
-		VisitParameterValueArrays([&](const auto& Records) {
-			for (const auto& Record : Records)
-				if (Record.ParameterId.IsValid()) PreviousIds.insert(Record.ParameterId);
-		});
 		const auto Definitions = GetParameterDefinitions();
-		VisitParameterValueArrays([&](auto& Records) {
-			for (auto& Record : Records)
+		std::unordered_set<FGuid> PreviousIds;
+		const auto VisitBindings = [&](auto&& Visit) {
+			for (auto& Record : StaticParametersRuntime.StaticSwitchParameters)
+				Visit(Record.DeclarationId, Record.ParameterInfo, FMaterialParameterValue::MakeStaticSwitch(Record.Value));
+			VisitParameterValueArrays([&](auto& Records) {
+				for (auto& Record : Records) Visit(Record.ParameterId, Record.ParameterInfo, Record.GetValue());
+			});
+		};
+		VisitBindings([&](FGuid Id, const auto&, const auto&) {
+			if (Id.IsValid()) PreviousIds.insert(Id);
+		});
+		VisitBindings([&](FGuid& Id, FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) {
+			const auto ById = Id.IsValid() ? std::ranges::find(Definitions, Id, &FMaterialParameterMetadata::Id) : Definitions.end();
+			auto ByName = std::ranges::find(Definitions, FMaterialParameterKey{Value.GetType(), Info.Name}, &FMaterialParameterMetadata::GetKey);
+			// An existing declaration owns its override when a rename and a stale name converge.
+			if (ByName != Definitions.end() && ByName != ById && PreviousIds.contains(ByName->Id))
 			{
-				const auto ById = Record.ParameterId.IsValid()
-					? std::ranges::find(Definitions, Record.ParameterId, &FMaterialParameterDefinition::Id) : Definitions.end();
-				auto ByName = std::ranges::find(Definitions, FMaterialParameterKey{Record.Type, Record.ParameterInfo.Name}, &FMaterialParameterDefinition::GetKey);
-				// An existing declaration owns its override when a rename and a stale name converge.
-				if (ByName != Definitions.end() && ByName != ById && PreviousIds.contains(ByName->Id))
-				{
-					ByName = Definitions.end();
-					if (ById == Definitions.end() && Record.ParameterId.IsValid()) Record.ParameterInfo = {};
-				}
-				const auto It = ByName != Definitions.end() && (bParentChanged || ById == Definitions.end()) ? ByName : ById;
-				if (It != Definitions.end() && It->Value.HasSameType(Record.GetValue()))
-				{
-					Record.ParameterInfo = It->GetParameterInfo();
-					Record.ParameterId = It->Id;
-				}
+				ByName = Definitions.end();
+				if (ById == Definitions.end() && Id.IsValid()) Info = {};
+			}
+			const auto It = ByName != Definitions.end() && (bParentChanged || ById == Definitions.end()) ? ByName : ById;
+			if (It != Definitions.end() && It->Value.HasSameType(Value))
+			{
+				Info = It->GetParameterInfo();
+				Id = It->Id;
 			}
 		});
-		return bStaticSwitchesChanged;
+		return RefreshStaticSwitchCompileInputs();
 	}
 #endif
 
 	auto DMaterialInstance::GetLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool
 	{
 		if (!Info.IsGlobal()) return false;
+		if (Type == EMaterialParameterType::StaticSwitch)
+		{
+			auto Enabled = GetEnabledStaticBoolOverrides();
+			const auto It = std::ranges::find(Enabled, Info, &FMaterialStaticBoolOverride::ParameterInfo);
+			if (It == Enabled.end()) return false;
+			OutValue = FMaterialParameterValue::MakeStaticSwitch(It->Value);
+			return true;
+		}
 		bool Found = false;
 		VisitParameterValueArrays([&](const auto& Records) {
 			using TRecord = typename std::decay_t<decltype(Records)>::value_type;
@@ -480,6 +446,9 @@ namespace Durin
 	auto DMaterialInstance::ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool
 	{
 		if (!Info.IsGlobal()) return false;
+#if DURIN_WITH_EDITORONLY_DATA
+		if (Type == EMaterialParameterType::StaticSwitch) return ClearStaticBoolOverrideByInfo(Info);
+#endif
 		bool bRemoved = false;
 		VisitParameterValueArrays([&](auto& Records) {
 			using TRecord = typename std::decay_t<decltype(Records)>::value_type;
@@ -493,7 +462,7 @@ namespace Durin
 		return true;
 	}
 
-	auto DMaterialInstance::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool
+	auto DMaterialInstance::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool
 	{
 		const auto* Definition = FindParameterDefinitionByInfo(Type, Info);
 		if (!Definition) return false;
@@ -507,7 +476,7 @@ namespace Durin
 			FMaterialParameterValue LocalValue;
 			if (Instance->GetLocalParameterValueByInfo(Type, Info, LocalValue) && LocalValue.HasSameType(Definition->Value))
 			{
-				OutParameter.Definition = Definition;
+				OutParameter = *Definition;
 				OutParameter.Value = std::move(LocalValue);
 				OutParameter.Source = const_cast<DMaterialInstance*>(Instance);
 				OutParameter.bHasLocalOverride = Instance == this;
@@ -524,39 +493,15 @@ namespace Durin
 		return ApplyDynamicParameterUpdates(Updates);
 	}
 
-	// A pinned preview can consume inputs absent from the global quality.
-	// Query prepared maps only. Parameter edits must never request compilation.
-	static auto PreparedPrograms(const DMaterialInstance& Instance)
-	{
-		std::array<std::shared_ptr<const FMaterialShaderMap>, MaterialSupportedConfigurationCount> Programs;
-		size_t Index = 0;
-		for (const auto Level : SupportedMaterialFeatureLevels)
-			for (const auto Quality : SupportedMaterialQualityLevels)
-				Programs[Index++] = Instance.GetGameThreadShaderMap(Level, Quality);
-		return Programs;
-	}
-
-	static auto HasPreparedInput(std::span<const std::shared_ptr<const FMaterialShaderMap>> Programs,
-		const FMaterialParameterDefinition& Definition) -> bool
-	{
-		return std::ranges::any_of(Programs, [&](const auto& Program) {
-			if (!Program) return false;
-			const auto Input = Program->FindParameterInput(Definition.Type, Definition.GetParameterInfo());
-			return Input && Program->GetUniformExpressionSet().Matches(*Input, Definition.Value);
-		});
-	}
-
-	auto DMaterialInstance::IsParameterActive(const FMaterialParameterDefinition& Definition) const -> bool
-	{
-#if DURIN_WITH_EDITOR
-		if (!IsDynamicInstance() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
-			return GetAuthoredParameterReachability()->Parameters.contains(Definition.GetKey());
-#endif
-		return HasPreparedInput(PreparedPrograms(*this), Definition);
-	}
-
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
+		if (Value.GetType() == EMaterialParameterType::StaticSwitch)
+		{
+#if DURIN_WITH_EDITORONLY_DATA
+			if (SetStaticBoolOverrideByInfo(Info, Value.GetStaticSwitch())) return {};
+#endif
+			return std::unexpected("Cannot set static switch " + Info.Name.ToString());
+		}
 		const auto* Definition = FindParameterDefinitionByInfo(Value.GetType(), Info);
 		if (!Definition) return std::unexpected("Material parameter does not exist: " + Info.Name.ToString());
 		const auto Id = Definition->Id;
@@ -567,7 +512,6 @@ namespace Durin
 		};
 		if (!Private::IsAuthoringMaterialParameterValue(Value)) return Fail("Material texture overrides must reference assets, not render resources.");
 		if (!Definition->Value.HasSameType(Value)) return Fail("Material declaration type is invalid.");
-		if (!IsParameterActive(*Definition)) return Fail("The parameter is not reachable from the material outputs.");
 		if (!Private::IsFiniteMaterialParameterValue(Value)) return Fail("Material declaration default must be finite.");
 		if (Type == EMaterialParameterType::Texture && !Value.GetTexture().IsValid())
 			return Fail("Material parameter value has an invalid sampling policy.");
@@ -616,17 +560,16 @@ namespace Durin
 	auto DMaterialInstanceDynamic::CopyInterpParameters(const DMaterialInstance& Source) -> bool
 	{
 		const auto* Base = GetMaterial();
-		const auto Programs = PreparedPrograms(*this);
-		if (!Base || std::ranges::all_of(Programs, std::logical_not{}) || Source.GetMaterial() != Base) return false;
+		if (!Base || Source.GetMaterial() != Base) return false;
 		std::vector<FMaterialDynamicParameterUpdate> Updates;
 		for (const auto& Definition : Base->GetParameterDefinitions())
 		{
+			if (!IsDynamicMaterialParameterType(Definition.GetType())) continue;
 			const auto Info = Definition.GetParameterInfo();
-			if (!HasPreparedInput(Programs, Definition)) continue;
 			FMaterialParameterValue Local;
-			if (!Source.GetLocalParameterValueByInfo(Definition.Type, Info, Local)) continue;
+			if (!Source.GetLocalParameterValueByInfo(Definition.GetType(), Info, Local)) continue;
 			if (!Local.HasSameType(Definition.Value)) return false;
-			if (Definition.Type == EMaterialParameterType::Texture && Local.GetTexture().TextureReference)
+			if (Definition.GetType() == EMaterialParameterType::Texture && Local.GetTexture().TextureReference)
 				Updates.push_back(FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo(Info, Local.GetTexture().TextureReference));
 			else Updates.push_back(FMaterialDynamicParameterUpdate::SetByInfo(Info, Local));
 		}
@@ -653,29 +596,28 @@ namespace Durin
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const auto* Base = GetMaterial();
-		const auto Programs = PreparedPrograms(*this);
-		if (!Base || std::ranges::all_of(Programs, std::logical_not{}) || SourceA.GetMaterial() != Base || SourceB.GetMaterial() != Base ||
+		if (!Base || SourceA.GetMaterial() != Base || SourceB.GetMaterial() != Base ||
 			!(Alpha >= 0.f && Alpha <= 1.f)) return false;
 
 		// Resolve both inputs before publishing. The destination may also be SourceA.
 		std::vector<FMaterialDynamicParameterUpdate> Updates;
 		for (const auto& Definition : Base->GetParameterDefinitions())
 		{
+			if (!IsDynamicMaterialParameterType(Definition.GetType())) continue;
 			const auto Info = Definition.GetParameterInfo();
-			if (Definition.Type == EMaterialParameterType::Texture || !HasPreparedInput(Programs, Definition)) continue;
-			const auto Read = [&](const DMaterialInterface& Source, FResolvedMaterialParameter& Result) {
-				return Source.ResolveParameterValueByInfo(Definition.Type, Info, Result) && Result.Definition &&
-					Result.Definition->Id == Definition.Id && Result.Value.HasSameType(Definition.Value) &&
+			if (Definition.GetType() == EMaterialParameterType::Texture) continue;
+			const auto Read = [&](const DMaterialInterface& Source, FMaterialParameterMetadata& Result) {
+				return Source.ResolveParameterValueByInfo(Definition.GetType(), Info, Result) && Result.Value.HasSameType(Definition.Value) &&
 					Private::IsFiniteMaterialParameterValue(Result.Value);
 			};
-			FResolvedMaterialParameter A, B;
+			FMaterialParameterMetadata A, B;
 			if (!Read(SourceA, A)) return false;
 			if (&SourceA != &SourceB)
 			{
 				if (!Read(SourceB, B)) return false;
-				if (Definition.Type == EMaterialParameterType::Scalar)
+				if (Definition.GetType() == EMaterialParameterType::Scalar)
 					A.Value.GetScalar() = std::lerp(A.Value.GetScalar(), B.Value.GetScalar(), Alpha);
-				else if (Definition.Type == EMaterialParameterType::Vector4)
+				else if (Definition.GetType() == EMaterialParameterType::Vector4)
 					A.Value.GetVector4() = glm::mix(A.Value.GetVector4(), B.Value.GetVector4(), double(Alpha));
 				else return false;
 			}
@@ -695,7 +637,6 @@ namespace Durin
 			return std::unexpected(std::format("{} [parameter {}] [index {}]", Message, Name.ToString(), Index));
 		};
 		if (Updates.empty()) return {};
-		const auto Programs = PreparedPrograms(*this);
 		auto CandidateScalars = ScalarParameterValues;
 		auto CandidateVectors = VectorParameterValues;
 		auto CandidateTextures = TextureParameterValues;
@@ -708,7 +649,7 @@ namespace Durin
 			if (!Info.IsGlobal()) return Reject("Invalid material parameter selector.", Index, {});
 			const auto Type = Update.Operation == EMaterialDynamicParameterUpdateOperation::Clear
 				? Update.ClearType : Update.Value.GetType();
-			if (!IsMaterialParameterType(Type)) return Reject("Invalid material parameter type.", Index, Info.Name);
+			if (!IsDynamicMaterialParameterType(Type)) return Reject("Invalid material parameter type.", Index, Info.Name);
 			const FMaterialParameterKey Key{Type, Info.Name};
 			if (!Seen.insert(Key).second)
 				return Reject("Material parameter value identity is duplicated.", Index, Info.Name);
@@ -736,7 +677,7 @@ namespace Durin
 					Index, Info.Name);
 			if (Update.Operation == EMaterialDynamicParameterUpdateOperation::SetTextureReference)
 			{
-				if (Definition->Type != EMaterialParameterType::Texture || Update.Value.GetType() != EMaterialParameterType::Texture
+				if (Definition->GetType() != EMaterialParameterType::Texture || Update.Value.GetType() != EMaterialParameterType::Texture
 					|| Update.Value.GetTexture().Texture || !Update.Value.GetTexture().TextureReference)
 					return Reject("A texture reference update requires a texture declaration and an external reference.", Index, Info.Name);
 				auto Reference = std::move(Update.Value.GetTexture().TextureReference);
@@ -751,8 +692,6 @@ namespace Durin
 				return Reject("The existing parameter override has a different type.", Index, Info.Name);
 			if (!Definition->Value.HasSameType(Update.Value))
 				return Reject("Material declaration type is invalid.", Index, Info.Name);
-			if (!HasPreparedInput(Programs, *Definition))
-				return Reject("The parameter is not reachable from the material outputs.", Index, Info.Name);
 			if (!Private::IsFiniteMaterialParameterValue(Update.Value))
 				return Reject("Material declaration default must be finite.",
 					Index, Info.Name);
@@ -807,8 +746,7 @@ namespace Durin
 		FMaterialParameterValue Local;
 		if (!GetLocalParameterValueByInfo(Type, Info, Local)) return false;
 		const auto* Definition = FindParameterDefinitionByInfo(Type, Info);
-		if (!Definition || !Definition->Value.HasSameType(Local)) return true;
-		return !IsParameterActive(*Definition);
+		return !Definition || !Definition->Value.HasSameType(Local);
 	}
 
 	auto DMaterialInstance::SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>
@@ -829,7 +767,7 @@ namespace Durin
 	auto DMaterialInstance::SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>
 	{
 		const FMaterialParameterInfo Info{.Name = Name};
-		FResolvedMaterialParameter Resolved;
+		FMaterialParameterMetadata Resolved;
 		if (!ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved))
 			return std::unexpected("Texture parameter could not be resolved: " + Name.ToString());
 		Resolved.Value.GetTexture().Texture = Value;

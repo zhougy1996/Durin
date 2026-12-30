@@ -37,9 +37,6 @@ namespace Durin
 #endif
 	struct FSceneView;
 	class FSceneInterface;
-#if DURIN_WITH_EDITORONLY_DATA
-	struct FMaterialCachedExpressionData;
-#endif
 	class DMaterial;
 	class DMaterialParameterCollection;
 	struct FMaterialProxyParameters;
@@ -62,18 +59,6 @@ namespace Durin
 	inline constexpr uint32 MaterialMaximumParentDepth = 64;
 	// Game thread, after a default quality change. The argument is the previous quality.
 	auto OnDefaultMaterialQualityChanged() -> TMulticastDelegate<void(EMaterialQualityLevel)>&;
-
-#if DURIN_WITH_EDITOR
-	// Immutable editing query; an unsuccessful analysis is distinct from an empty graph.
-	// Contains identities only and does not retain material or function objects.
-	struct FMaterialParameterReachability
-	{
-		FMaterialProgramValidationResult Validation;
-		std::unordered_set<FMaterialParameterKey, FMaterialParameterKey::FHash> Parameters;
-		// Declaration sources are shared by all instance editors for this graph revision.
-		std::unordered_map<FGuid, std::string> DeclarationPaths;
-	};
-#endif
 
 	// GameThread resolution reports source owners without retaining their lifetimes.
 	struct FResolvedMaterialProperties
@@ -233,17 +218,11 @@ namespace Durin
 		ENGINE_API auto SetAssetImportData(DAssetImportData& Data) -> bool;
 #endif
 
-		ENGINE_API virtual auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition>;
-		ENGINE_API auto FindParameterDefinition(const FGuid& Id) const -> const FMaterialParameterDefinition*;
-		ENGINE_API auto FindParameterDefinition(EMaterialParameterType Type, FName Name) const -> const FMaterialParameterDefinition*;
-		ENGINE_API auto FindParameterDefinitionByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> const FMaterialParameterDefinition*;
-		ENGINE_API virtual auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool;
-#if DURIN_WITH_EDITOR
-		// GameThread only. Share one result across a batch. Authored queries follow the
-		// current graph, including transitive function revisions, independently of compilation.
-		ENGINE_API auto GetAuthoredParameterReachability() const -> std::shared_ptr<const FMaterialParameterReachability>;
-#endif
-
+		ENGINE_API virtual auto GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata>;
+		ENGINE_API auto FindParameterDefinition(const FGuid& Id) const -> const FMaterialParameterMetadata*;
+		ENGINE_API auto FindParameterDefinition(EMaterialParameterType Type, FName Name) const -> const FMaterialParameterMetadata*;
+		ENGINE_API auto FindParameterDefinitionByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> const FMaterialParameterMetadata*;
+		ENGINE_API virtual auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool;
 		ENGINE_API auto GetScalarParameterValue(FName Name, float& OutValue) const -> bool;
 		ENGINE_API auto GetVector2ParameterValue(FName Name, FVector2& OutValue) const -> bool;
 		ENGINE_API auto GetVectorParameterValue(FName Name, FVector3& OutValue) const -> bool;

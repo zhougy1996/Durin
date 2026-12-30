@@ -39,7 +39,7 @@ namespace Durin
 			Asset.GetMaterialRenderParameters(), Asset.ResolveDrawPolicy(*Resource).Apply(Resource->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties)};
 		for (const auto& Definition : Asset.GetParameterDefinitions())
 		{
-			if (Definition.Type != EMaterialParameterType::Texture) continue;
+			if (Definition.GetType() != EMaterialParameterType::Texture) continue;
 			DTexture* Texture = nullptr;
 			if (!Asset.GetTextureParameterValue(Definition.Name, Texture) || !Texture) continue;
 			if (!Texture->IsAsyncCacheComplete()) return std::nullopt;

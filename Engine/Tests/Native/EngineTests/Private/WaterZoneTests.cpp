@@ -74,7 +74,7 @@ TEST(FWaterZoneTests, RemovingTheZoneChangesTheImageButPreservesWaterQueries)
 		ASSERT_TRUE(Instance->SetTextureParameterValue(Name, nullptr));
 		for (const auto Slot : {"WaterSurfaceDetailNormal", "RiverFlowNormal"})
 		{
-			FResolvedMaterialParameter Resolved;
+			FMaterialParameterMetadata Resolved;
 			ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Slot}, Resolved));
 			EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), FName(Slot) == FName(Name) ? nullptr : Detail);
 		}

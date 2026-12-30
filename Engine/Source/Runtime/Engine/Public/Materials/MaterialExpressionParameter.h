@@ -47,13 +47,13 @@ namespace Durin
 		FMaterialExpressionParameterMetadata Metadata;
 
 #if DURIN_WITH_EDITOR
-		virtual auto GetParameterDefinition() const -> FMaterialParameterDefinition = 0;
+		auto GetParameterValue() const -> std::optional<FMaterialParameterMetadata> override = 0;
 		// Applies compatible shared fields without changing node identity or local sampling inputs.
-		ENGINE_API auto SetParameterDefinition(const FMaterialParameterDefinition& Definition) -> std::expected<void, std::string>;
+		ENGINE_API auto SetParameterDefinition(const FMaterialParameterMetadata& Definition) -> std::expected<void, std::string>;
 
 	protected:
-		ENGINE_API auto MakeDefinition(EMaterialParameterType Type, FMaterialParameterValue Value) const
-			-> FMaterialParameterDefinition;
+		ENGINE_API auto MakeDefinition(FMaterialParameterValue Value) const
+			-> FMaterialParameterMetadata;
 #endif
 	};
 }

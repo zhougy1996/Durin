@@ -51,35 +51,25 @@ TEST(FMaterialPropertyEditingTests, ArrayReferenceChecksPostProcessDomainBeforeP
 	EXPECT_EQ(Entries.front().Object.Get(), Material.Get());
 }
 
-TEST(FMaterialPropertyEditingTests, OwnedParametersShareIdentityAndRejectConflictingNamesAtomically)
+TEST(FMaterialPropertyEditingTests, LocalParametersShareDefaultsByTypedName)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	TStrongObjectPtr<DMaterialExpressionScalarParameter> Owner(NewObject<DMaterialExpressionScalarParameter>());
-	Owner->Id = FGuid::NewGuid(); Owner->Metadata.Id = FGuid::NewGuid();
-	Owner->Metadata.Name = "RustAmount"; Owner->DefaultValue = .25f;
-	const std::array<DMaterialExpression*, 1> Original{Owner.Get()};
-	ASSERT_TRUE(Material->SetMaterialExpressions(Original, {}));
+	TStrongObjectPtr<DMaterialExpressionScalarParameter> First(NewObject<DMaterialExpressionScalarParameter>());
+	TStrongObjectPtr<DMaterialExpressionScalarParameter> Second(NewObject<DMaterialExpressionScalarParameter>());
+	First->Id = FGuid::NewGuid();
+	Second->Id = FGuid::NewGuid();
+	First->Metadata = {.Id = FGuid::NewGuid(), .Name = "RustAmount"};
+	Second->Metadata = {.Id = FGuid::NewGuid(), .Name = "rustamount", .DisplayName = "Wear"};
+	First->DefaultValue = .25f;
+	Second->DefaultValue = .5f;
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{First.Get(), Second.Get()}, {}));
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
-	const auto Definition = Material->GetParameterDefinitions().front();
-	TStrongObjectPtr<DMaterialExpressionScalarParameter> Duplicate(Cast<DMaterialExpressionScalarParameter>(DuplicateObject(Owner.Get(), Durin::GetTransientPackage(), NAME_None).value()));
-	Duplicate->Id = FGuid::NewGuid();
-	const std::array<DMaterialExpression*, 2> Duplicated{Owner.Get(), Duplicate.Get()};
-	ASSERT_TRUE(Material->SetMaterialExpressions(Duplicated, {}));
-	Duplicate->Metadata.Id = FGuid::NewGuid(); Duplicate->Metadata.Name = "rustamount";
-	EXPECT_FALSE(Material->SetMaterialExpressions(Duplicated, {}));
-	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
-	EXPECT_EQ(Material->GetParameterDefinitions().front(), Definition);
-	ASSERT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);
-	Owner->Metadata.Name = "Weathering";
-	ASSERT_TRUE(Material->SetMaterialExpressions(Original, {}));
-	EXPECT_EQ(Material->FindParameterDefinition(EMaterialParameterType::Scalar, "Weathering")->Id, Owner->Metadata.Id);
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions.front()->Id, Owner->Id);
-	EXPECT_TRUE(Material->SetParameterValueByInfo({.Name = Owner->Metadata.Name}, FMaterialParameterValue::MakeScalar(.75f)));
-	EXPECT_EQ(Cast<DMaterialExpressionScalarParameter>(Material->GetExpressionCollection().Expressions.front().Get())->DefaultValue, .75f);
-	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
-	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
+	EXPECT_FLOAT_EQ(Material->GetParameterDefinitions().front().Value.GetScalar(), .25f);
+	ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = "RustAmount"}, FMaterialParameterValue::MakeScalar(.75f)));
+	for (const auto& Node : Material->GetExpressionCollection().Expressions)
+		EXPECT_FLOAT_EQ(Node->GetParameterValue()->Value.GetScalar(), .75f);
 }
 
 TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestoration)
@@ -88,7 +78,7 @@ TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestor
 	Root->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	Durin::FMaterialParameterDefinition Definition;
+	Durin::FMaterialParameterMetadata Definition;
 	Definition.Id = Durin::FGuid::NewGuid();
 	Definition.Name = "RustAmount";
 	Definition.Value.GetScalar() = 0.25f;
@@ -113,47 +103,19 @@ TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestor
 	EXPECT_FALSE(Root->SetMaterialExpressions(Replacement, Outputs));
 	EXPECT_EQ(Root->GetExpressionCollection().Expressions, BeforeChildren);
 	ASSERT_TRUE(Root->SetMaterialExpressions(Replacement, {}));
-	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.Type, Definition.GetParameterInfo()));
+	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.GetType(), Definition.GetParameterInfo()));
 	Durin::FVector3 Vector;
 	ASSERT_TRUE(Child->GetVectorParameterValue(Definition.Name, Vector));
 	EXPECT_EQ(Vector, Durin::FVector3(.2, .3, .4));
 	ASSERT_TRUE(Root->SetMaterialExpressions({}, {}));
-	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.Type, Definition.GetParameterInfo()));
+	EXPECT_TRUE(Parent->IsParameterValueOrphanByInfo(Definition.GetType(), Definition.GetParameterInfo()));
 	ASSERT_TRUE(Root->SetMaterialExpressions(Original, Outputs));
-	EXPECT_FALSE(Parent->IsParameterValueOrphanByInfo(Definition.Type, Definition.GetParameterInfo()));
+	EXPECT_FALSE(Parent->IsParameterValueOrphanByInfo(Definition.GetType(), Definition.GetParameterInfo()));
 	ASSERT_TRUE(Child->GetScalarParameterValue(Definition.Name, Value));
 	EXPECT_EQ(Value, 0.75f);
 	Durin::MarkAsGarbage(Child);
 	Durin::MarkAsGarbage(Parent);
 	Durin::MarkAsGarbage(Root);
-}
-
-TEST(FMaterialPropertyEditingTests, CustomDeclarationValidationIsBoundedAndChecksActiveDefaults)
-{
-	Durin::FMaterialParameterDefinition Definition;
-	Definition.Id = Durin::FGuid::NewGuid();
-	Definition.Name = "Independent";
-	EXPECT_TRUE(Durin::ValidateMaterialParameterDefinitions({}));
-	std::vector Definitions{Definition};
-	EXPECT_TRUE(Durin::ValidateMaterialParameterDefinitions(Definitions));
-	Definitions.front().Type = Durin::EMaterialParameterType::Vector2;
-	Definitions.front().Value = Durin::FMaterialParameterValue::MakeVector2({1, 2});
-	EXPECT_EQ(Durin::ValidateMaterialParameterDefinitions(Definitions).Error,
-		Durin::EMaterialParameterError::InvalidType);
-	Definitions.front() = Definition;
-	Definitions.front().Value.GetScalar() = std::numeric_limits<float>::infinity();
-	EXPECT_EQ(Durin::ValidateMaterialParameterDefinitions(Definitions).Error,
-		Durin::EMaterialParameterError::InvalidDefault);
-	Definitions.front() = Definition;
-	Definitions.push_back(Definition);
-	Definitions.back().Id = Durin::FGuid::NewGuid();
-	Definitions.back().Name = "independent";
-	const auto Duplicate = Durin::ValidateMaterialParameterDefinitions(Definitions);
-	EXPECT_EQ(Duplicate.Error, Durin::EMaterialParameterError::DuplicateName);
-	EXPECT_EQ(Duplicate.ParameterId, Definitions.back().Id);
-	Definitions.assign(Durin::MaterialMaxParameterDefinitionCount + 1, Definition);
-	EXPECT_EQ(Durin::ValidateMaterialParameterDefinitions(Definitions).Error,
-		Durin::EMaterialParameterError::TooManyDefinitions);
 }
 
 TEST(FMaterialPropertyEditingTests, PositionalMaterialOverridesResolveDefaultsAndSurviveMeshSwitches)

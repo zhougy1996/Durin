@@ -13,7 +13,6 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Asset/Asset.h"
@@ -192,143 +191,32 @@ namespace Durin
 		return Built;
 	}
 
-	struct FMaterialCachedExpressionData
+	auto FMaterialCachedExpressionData::IsCurrent() const -> bool
 	{
-		struct FCollection
+		for (const auto& Stamp : Functions)
 		{
-			FWeakObjectPtr Owner;
-			uint64 Schema, Defaults;
-			std::string Path;
-		};
-		std::vector<FMaterialStaticBoolValue> StaticBools;
-		std::unordered_map<FName, FGuid> StaticNames;
-		std::set<std::string> ShaderFunctions;
-		FXxHash128 DependencyHash{};
-		std::string Error;
-		struct FFunction
-		{
-			FObjectKey Owner;
-			std::string AssetPath;
-			FGuid StateId;
-		};
-		std::vector<FFunction> Functions;
-		std::vector<FCollection> Collections;
-		mutable std::shared_ptr<const FMaterialParameterReachability> Reachability;
-
-		auto IsCurrent() const -> bool
-		{
-			for (const auto& Stamp : Functions)
-			{
-				const auto* Owner = Cast<DMaterialFunction>(Stamp.Owner.ResolveObjectPtr());
-				if (!Owner || Owner->GetStateId() != Stamp.StateId || Owner->GetObjectPath() != Stamp.AssetPath) return false;
-			}
-			return std::ranges::all_of(Collections, [](const FCollection& Stamp) {
-				const auto* Asset = Cast<DMaterialParameterCollection>(Stamp.Owner.Get());
-				return IsValid(Asset) && Asset->GetSchemaRevision() == Stamp.Schema
-					&& Asset->GetDefaultsRevision() == Stamp.Defaults && Asset->GetObjectPath() == Stamp.Path;
-			});
+			const auto* Owner = Cast<DMaterialFunction>(Stamp.Owner.ResolveObjectPtr());
+			if (!Owner || Owner->GetStateId() != Stamp.StateId || Owner->GetObjectPath() != Stamp.AssetPath) return false;
 		}
-	};
+		return std::ranges::all_of(Collections, [](const FCollection& Stamp) {
+			const auto* Asset = Cast<DMaterialParameterCollection>(Stamp.Owner.Get());
+			return IsValid(Asset) && Asset->GetSchemaRevision() == Stamp.Schema
+				&& Asset->GetDefaultsRevision() == Stamp.Defaults && Asset->GetObjectPath() == Stamp.Path;
+		});
+	}
+
+	auto DMaterial::RebuildCachedExpressionData() const -> std::shared_ptr<FMaterialCachedExpressionData>
+	{
+		auto Candidate = Private::BuildCachedExpressionData(*this, GetExpressionCollection());
+		if (Candidate->Error) DURIN_ERROR("Cannot refresh material '{}': {}", GetObjectPath(), Candidate->Error->Message);
+		return Candidate;
+	}
 
 	auto DMaterial::GetCachedExpressionData() const -> std::shared_ptr<const FMaterialCachedExpressionData>
 	{
 		check(IsInGameThread());
-		if (CachedExpressionData && CachedExpressionData->IsCurrent()) return CachedExpressionData;
-		auto Data = std::make_shared<FMaterialCachedExpressionData>();
-		const auto* RootBody = &GetExpressionCollection();
-		std::set<FGuid> FunctionIds;
-		std::set<std::tuple<FGuid, uint32, uint32, FGuid>> CollectionLayouts;
-		std::map<FGuid, std::pair<FName, bool>> StaticDeclarations;
-		std::unordered_set<DMaterialFunction*> Functions;
-		std::unordered_set<DMaterialParameterCollection*> Collections;
-		std::vector<const FMaterialExpressionCollection*> Pending;
-		if (FunctionPreviewOutput.IsValid())
-		{
-			if (auto* Function = GetFunctionPreviewSource())
-			{
-				Functions.insert(Function);
-				FunctionIds.insert(Function->GetStateId());
-				Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetStateId()});
-				Pending.push_back(&Function->GetExpressionCollection());
-			}
-			else Data->Error = "The function preview source is no longer available.";
-		}
-		else Pending.push_back(RootBody);
-		while (!Pending.empty())
-		{
-			const auto* Body = Pending.back();
-			Pending.pop_back();
-			for (const auto& Expression : Body->Expressions)
-			{
-				if (Expression && !Expression->GetShaderFunctionSource().empty())
-					Data->ShaderFunctions.emplace(Expression->GetShaderFunctionSource());
-				if (const auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression.Get()); Declaration && Body == RootBody)
-				{
-					const auto Existing = StaticDeclarations.find(Declaration->DeclarationId);
-					const auto ExistingName = Data->StaticNames.find(Declaration->Name);
-					if (!Declaration->DeclarationId.IsValid() || Declaration->Name.IsNone()
-						|| (Existing == StaticDeclarations.end()
-							&& StaticDeclarations.size() >= MaterialMaxStaticBoolDeclarations)
-						|| (Existing != StaticDeclarations.end()
-							&& Existing->second != std::pair{Declaration->Name, Declaration->DefaultValue})
-						|| (ExistingName != Data->StaticNames.end()
-							&& ExistingName->second != Declaration->DeclarationId))
-					{
-						Data->Error = "Static bool declarations require unique valid GUIDs and names and are bounded to 32 per root.";
-						continue;
-					}
-					if (Existing == StaticDeclarations.end())
-					{
-						StaticDeclarations.emplace(Declaration->DeclarationId,
-							std::pair{Declaration->Name, Declaration->DefaultValue});
-						Data->StaticNames.emplace(Declaration->Name, Declaration->DeclarationId);
-					}
-				}
-				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
-				{
-					auto* Function = Cast<DMaterialFunction>(Call->Function.Get());
-					if (!Function) continue;
-					FunctionIds.insert(Function->GetStateId());
-					if (Functions.insert(Function).second)
-					{
-						Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetStateId()});
-						Pending.push_back(&Function->GetExpressionCollection());
-					}
-				}
-				else if (auto* Parameter = Cast<DMaterialExpressionCollectionParameter>(Expression.Get()))
-				{
-					auto* Asset = Parameter->Collection.Get();
-					if (!Asset) continue;
-					if (!Collections.insert(Asset).second) continue;
-					Data->Collections.push_back({FWeakObjectPtr(Asset), Asset->GetSchemaRevision(), Asset->GetDefaultsRevision(), Asset->GetObjectPath()});
-					const auto Layout = Asset->BuildLayout();
-					if (Layout)
-						CollectionLayouts.emplace(Asset->GetCollectionId(), Layout->SchemaVersion,
-							Layout->UniformLayout.Identity.Version, Layout->UniformLayout.Identity.Id);
-					else
-						CollectionLayouts.emplace(Asset->GetCollectionId(), 0, 0, FGuid{});
-				}
-			}
-		}
-		for (const auto& [Id, Declaration] : StaticDeclarations) Data->StaticBools.push_back({Id, Declaration.second});
-		FBinaryWriter Dependencies;
-		Dependencies.WriteU32(static_cast<uint32>(FunctionIds.size()));
-		for (const auto& Id : FunctionIds) Dependencies.WriteGuid(Id);
-		Dependencies.WriteU32(static_cast<uint32>(CollectionLayouts.size()));
-		for (const auto& [Id, Schema, Version, Layout] : CollectionLayouts)
-		{
-			Dependencies.WriteGuid(Id);
-			Dependencies.WriteU32(Schema);
-			Dependencies.WriteU32(Version);
-			Dependencies.WriteGuid(Layout);
-		}
-		// Failed dependency refreshes clear the projection. Cache the conflict even
-		// when the selected output does not emit any of the affected parameters.
-		if (!Functions.empty() && ParameterSchema.empty() && Data->Error.empty())
-			if (auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection()); !Schema)
-				Data->Error = Schema.error().Message;
-		Data->DependencyHash = FXxHash128::HashBuffer(Dependencies.GetBytes());
-		return CachedExpressionData = std::move(Data);
+		if (!CachedExpressionData->IsCurrent()) CachedExpressionData = RebuildCachedExpressionData();
+		return CachedExpressionData;
 	}
 
 	auto DMaterial::GetFunctionPreviewSource() const -> DMaterialFunction*
@@ -346,16 +234,15 @@ namespace Durin
 		if (!Terminal) return std::unexpected("The preview output no longer exists.");
 		if (Terminal->Port.Type > EMaterialProgramValueType::MaterialAttributes)
 			return std::unexpected("The preview output type is unsupported.");
-		auto Schema = Private::CollectParameterDefinitions(*this, GetExpressionCollection(), {.Preview = &Function});
-		if (!Schema) return std::unexpected(Schema.error().Message);
+		auto CandidateData = Private::BuildCachedExpressionData(*this, GetExpressionCollection(), {.Preview = &Function});
+		if (CandidateData->Error) return std::unexpected(CandidateData->Error->Message);
 		FMaterialStaticProperties Properties;
 		if (Terminal->Port.Type != EMaterialProgramValueType::MaterialAttributes) Properties.ShadingModel = EMaterialShadingModel::Unlit;
 		SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		if (const auto Applied = SetStaticProperties(Properties); !Applied) return Applied;
-		ParameterSchema = std::move(*Schema);
+		CachedExpressionData = std::move(CandidateData);
 		FunctionPreviewSource = &Function;
 		FunctionPreviewOutput = Output;
-		CachedExpressionData.reset();
 		AdvanceAuthoredRevision();
 		ScheduleMaterialEdit();
 		return {};
@@ -367,7 +254,7 @@ namespace Durin
 		const auto* Owner = Material.GetMaterial();
 		if (!Owner) return std::unexpected("Material has no typed expression owner.");
 		const auto Summary = Owner->GetCachedExpressionData();
-		if (!Summary->Error.empty()) return std::unexpected(Summary->Error);
+		if (Summary->Error) return std::unexpected(Summary->Error->Message);
 		Environment.BaseMaterialId = Owner->GetStateId();
 		Environment.ExpressionDependencies = Summary->DependencyHash;
 		for (const auto& Path : Summary->ShaderFunctions)
@@ -379,24 +266,15 @@ namespace Durin
 			if (It == Environment.Dependencies.end()) Environment.Dependencies.push_back({Path, Hash});
 			else It->ContentHash = Hash;
 		}
-		auto& StaticBools = Environment.StaticBools;
-		StaticBools = Summary->StaticBools;
-		std::vector<const DMaterialInstance*> Instances;
-		for (const DMaterialInterface* Layer = &Material; Layer && Layer != Owner; Layer = Layer->GetParent())
-			if (const auto* Instance = Cast<DMaterialInstance>(Layer)) Instances.push_back(Instance);
-		for (const auto* Instance : Instances | std::views::reverse)
-			for (const auto& Override : Instance->GetEnabledStaticBoolOverrides())
-			{
-				const auto Named = Summary->StaticNames.find(Override.ParameterInfo.Name);
-				const auto Found = Override.ParameterInfo.IsGlobal() && Named != Summary->StaticNames.end()
-					? std::ranges::find(StaticBools, Named->second, &FMaterialStaticBoolValue::DeclarationId)
-					: StaticBools.end();
-				if (Found == StaticBools.end())
-				{
-					return std::unexpected("A static bool override does not match a root declaration.");
-				}
-				Found->Value = Override.Value;
-			}
+		Environment.StaticBools.clear();
+		for (const auto& Parameter : Summary->Parameters)
+		{
+			if (Parameter.GetType() != EMaterialParameterType::StaticSwitch) continue;
+			FMaterialParameterMetadata Effective;
+			if (!Material.ResolveParameterValueByInfo(Parameter.GetType(), Parameter.GetParameterInfo(), Effective))
+				return std::unexpected("Cannot resolve static switch " + Parameter.Name.ToString());
+			Environment.StaticBools.emplace(StringUtils::FoldAscii(Parameter.Name.ToString()), Effective.Value.GetStaticSwitch());
+		}
 		return {};
 	}
 
@@ -418,61 +296,5 @@ namespace Durin
 		return std::unexpected(std::format("Missing material parameter collection {}.", Schema.CollectionId.ToString()));
 	}
 
-	auto DMaterialInterface::GetAuthoredParameterReachability() const
-		-> std::shared_ptr<const FMaterialParameterReachability>
-	{
-		FResolvedMaterialProperties Properties;
-		const auto Error = ResolveMaterialProperties(*this, Properties);
-		if (!Error)
-		{
-			auto Result = std::make_shared<FMaterialParameterReachability>();
-			Result->Validation.Diagnostics.push_back({.Message = std::move(Error.error())});
-			return Result;
-		}
-		const auto* Root = Cast<DMaterial>(Properties.Root.ResolveObjectPtr());
-		if (!Root || !Root->GetEditorOnlyData())
-		{
-			auto Result = std::make_shared<FMaterialParameterReachability>();
-			Result->Validation.Diagnostics.push_back({.Message = "Material has no authored graph."});
-			return Result;
-		}
-		// Structural reachability is independent of instance values and static properties.
-		// Store it on the graph owner so all instances share the same analysis.
-		const auto Data = Root->GetCachedExpressionData();
-		if (Data->Reachability) return Data->Reachability;
-
-		auto Result = std::make_shared<FMaterialParameterReachability>();
-		FMaterialCompilerEnvironment Environment;
-		if (auto Resolved = ResolveMaterialExpressionDependencies(*Root, Environment); !Resolved)
-		{
-			Result->Validation.Diagnostics.push_back({.Message = Resolved.error()});
-			return Result;
-		}
-		auto Snapshot = BuildMaterialGraph(*Root, Environment, nullptr);
-		if (!Snapshot.Diagnostics.empty())
-		{
-			Result->Validation.Diagnostics = std::move(Snapshot.Diagnostics);
-			return Result;
-		}
-		Result->Validation.bSucceeded = true;
-		std::vector<uint32> Pending;
-		for (const auto& Input : Snapshot.IR.GetRoots())
-			if (Input.bExpression) Pending.push_back(Input.ExpressionIndex);
-		std::vector<bool> Visited(Snapshot.IR.GetValues().size());
-		while (!Pending.empty())
-		{
-			const auto Index = Pending.back(); Pending.pop_back();
-			if (Visited[Index]) continue;
-			Visited[Index] = true;
-			const auto& Node = Snapshot.IR.GetValues()[Index];
-			if (const auto* Parameter = Node.As<MIR::FParameter>())
-				Result->Parameters.insert({Parameter->GetParameterType(), FName(Parameter->GetName())});
-			Pending.insert(Pending.end(), Node.GetUses().begin(), Node.GetUses().end());
-		}
-		if (!Result->Parameters.empty() && !Data->Functions.empty())
-			(void)Private::CollectParameterDefinitions(*Root, Root->GetExpressionCollection(), {.SourcePaths = &Result->DeclarationPaths});
-		Data->Reachability = Result;
-		return Result;
-	}
 }
 #endif

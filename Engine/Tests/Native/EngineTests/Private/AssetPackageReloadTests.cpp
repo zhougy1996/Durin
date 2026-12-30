@@ -383,7 +383,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
 		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
 	}));
-	EXPECT_TRUE(Material->GetAuthoredParameterReachability()->Validation);
 	Instance.Reset();
 	Material.Reset();
 	Wrapper.Reset();
@@ -898,7 +897,7 @@ TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNull
 	auto* Owned = Cast<DMaterialExpressionTextureSampleParameter2D>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Owned);
 	const auto ShaderState = Function->GetStateId();
-	ASSERT_TRUE(Owned->SetParameterValue(Info.Name, FMaterialParameterMetadata(FMaterialParameterValue::MakeTexture(Texture)),
+	ASSERT_TRUE(Owned->SetParameterValue(Info.Name, FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeTexture(Texture)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	EXPECT_EQ(Function->GetStateId(), ShaderState);
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
@@ -914,7 +913,7 @@ TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNull
 	auto* Replacement = Stored->DefaultValue.Texture.Get();
 	ASSERT_TRUE(IsValid(Replacement));
 	EXPECT_NE(FObjectKey(Replacement), Original);
-	FResolvedMaterialParameter Resolved;
+	FMaterialParameterMetadata Resolved;
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), nullptr);
@@ -946,7 +945,7 @@ TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossR
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	const auto SetWeight = [&](float Value) {
-		return Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(Value)),
+		return Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(Value)},
 			EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty);
 	};
 	ASSERT_TRUE(SetWeight(.5f));

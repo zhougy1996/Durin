@@ -103,10 +103,9 @@ TEST(FMaterialFunctionTests, DiamondCallsProjectOnceAndRejectConflictingReplacem
 	Local->Metadata = {.Id = FGuid::NewGuid(), .Name = "Tint"};
 	std::array<DMaterialExpression*, 4> Nodes{A.Get(), B.Get(), C.Get(), Local.Get()};
 	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
-	const std::vector<FMaterialParameterDefinition> Schema(std::from_range, Root->GetParameterDefinitions());
+	const std::vector<FMaterialParameterMetadata> Schema(std::from_range, Root->GetParameterDefinitions());
 	ASSERT_EQ(Schema.size(), 2u);
-	EXPECT_TRUE(std::ranges::is_sorted(Schema, {}, &FMaterialParameterDefinition::Id));
-	EXPECT_TRUE(std::ranges::contains(Schema, Weight->GetParameterDefinition()));
+	EXPECT_TRUE(std::ranges::contains(Schema, Weight->Metadata.Id, &FMaterialParameterMetadata::Id));
 	std::ranges::reverse(Nodes);
 	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
 	EXPECT_TRUE(std::ranges::equal(Schema, Root->GetParameterDefinitions()));
@@ -129,7 +128,7 @@ TEST(FMaterialFunctionTests, DiamondCallsProjectOnceAndRejectConflictingReplacem
 	Preview->SetFlags(EObjectFlags::Transient);
 	ASSERT_TRUE(Preview->SetFunctionPreview(*Left, Left->GetFunctionSignature().Outputs.front().Id));
 	ASSERT_EQ(Preview->GetParameterDefinitions().size(), 1u);
-	EXPECT_EQ(Preview->GetParameterDefinitions().front(), Weight->GetParameterDefinition());
+	EXPECT_EQ(Preview->GetParameterDefinitions().front().Id, Weight->Metadata.Id);
 }
 
 TEST(FMaterialFunctionTests, CompatibleFunctionParametersShareOneSlotWithinTheCombinedLimit)

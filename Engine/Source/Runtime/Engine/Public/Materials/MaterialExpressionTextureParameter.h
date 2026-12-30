@@ -28,7 +28,7 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-		ENGINE_API auto GetParameterDefinition() const -> FMaterialParameterDefinition override;
+		ENGINE_API auto GetParameterValue() const -> std::optional<FMaterialParameterMetadata> override;
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 		ENGINE_API auto SetParameterValue(const FName& Name, const FMaterialParameterMetadata& Meta,
 			EMaterialExpressionSetParameterValueFlags Flags = EMaterialExpressionSetParameterValueFlags::None) -> bool override;

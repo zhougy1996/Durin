@@ -42,10 +42,9 @@ TEST(FMeshComponentMaterialTests, UpdatesOnlyMatchingMaterialSlots)
 	auto* Base = NewObject<DMaterial>();
 	Testing::FMaterialTestGraph Graph;
 	const FName Roughness("Roughness"), Color("Tint");
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter(Roughness)};
+	Graph.Parameter(Roughness);
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Graph.Parameter<DMaterialExpressionVector4Parameter>(Color)};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
 	auto* Mesh = Durin::Testing::CreateDebugTriangle(nullptr, {"Second", "Unrelated", "Empty"});
 	auto* Component = NewObject<DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
@@ -95,22 +94,4 @@ TEST(FMeshComponentMaterialTests, UpdatesOnlyMatchingMaterialSlots)
 	EXPECT_EQ(Component->GetMaterial(1), Second);
 	EXPECT_EQ(Component->GetMaterial(2), Unrelated);
 	EXPECT_EQ(Component->GetMaterial(3), nullptr);
-}
-
-TEST(FMeshComponentMaterialTests, InactiveParameterPreservesDefaultBinding)
-{
-	using namespace Durin;
-	auto* Base = NewObject<DMaterial>();
-	Testing::FMaterialTestGraph Graph;
-	const FName Name("Unused");
-	Graph.Parameter(Name);
-	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
-	auto* Mesh = Durin::Testing::CreateDebugTriangle();
-	Mesh->SetMaterialSlotDefaultMaterial(0, Base);
-	auto* Component = NewObject<DStaticMeshComponent>();
-	Component->SetStaticMesh(Mesh);
-	Component->SetScalarParameterValueOnMaterials(Name, .25f);
-	EXPECT_FALSE(Component->HasMaterialOverride(0));
-	EXPECT_EQ(Component->GetMaterial(0), Base);
 }

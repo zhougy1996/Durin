@@ -91,7 +91,7 @@ namespace Durin::MaterialEditor
 			UsedIds.insert(Expression->Id);
 			if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get())) UsedIds.insert(Parameter->Metadata.Id);
 		}
-		std::vector<FMaterialParameterDefinition> Definitions;
+		std::vector<FMaterialParameterMetadata> Definitions;
 		for (const auto& Node : Payload.Nodes)
 		{
 			if (!Node.Expression || !Node.Expression->Id.IsValid() || !ClipboardIds.insert(Node.Expression->Id).second)
@@ -101,8 +101,8 @@ namespace Durin::MaterialEditor
 				return {};
 			if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Expression.Get()))
 			{
-				const auto Definition = Parameter->GetParameterDefinition();
-				const auto Existing = std::ranges::find(Definitions, Definition.Id, &FMaterialParameterDefinition::Id);
+				const auto Definition = Parameter->GetParameterValue().value();
+				const auto Existing = std::ranges::find(Definitions, Definition.Id, &FMaterialParameterMetadata::Id);
 				if (Existing == Definitions.end()) Definitions.push_back(Definition);
 				else if (*Existing != Definition) return {};
 			}

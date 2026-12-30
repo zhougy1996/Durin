@@ -98,11 +98,11 @@ namespace Durin
 			const auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Get());
 			if (Parameter)
 			{
-				const auto Definition = Parameter->GetParameterDefinition();
+				const auto Definition = Parameter->GetParameterValue().value();
 				Data.WriteGuid(Definition.Id);
 				Data.WriteString(Definition.Name.ToString());
-				Data.WriteU8(static_cast<uint8>(Definition.Type));
-				if (Definition.Type == EMaterialParameterType::Texture)
+				Data.WriteU8(static_cast<uint8>(Definition.GetType()));
+				if (Definition.GetType() == EMaterialParameterType::Texture)
 					Data.WriteU8(static_cast<uint8>(Definition.Value.GetTexture().Dimension));
 			}
 			Fields.clear();
@@ -168,8 +168,8 @@ namespace Durin
 		if (!Data) return {.Diagnostics = {{.Message = "Material function editor data is unavailable."}}};
 		FMaterialExpressionCollection Candidate;
 		for (auto* Expression : Expressions) Candidate.Expressions.emplace_back(Expression);
-		const auto Schema = Private::CollectParameterDefinitions(*this, Candidate);
-		if (!Schema) return {.Diagnostics = {Schema.error()}};
+		const auto CandidateData = Private::BuildCachedExpressionData(*this, Candidate);
+		if (CandidateData->Error) return {.Diagnostics = {*CandidateData->Error}};
 		auto Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
 		if (!Result) return Result;
 		NotifyMaterialFunctionChanged(*this, RecordBodyChange());

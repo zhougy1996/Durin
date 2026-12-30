@@ -158,7 +158,7 @@ namespace Durin
 		// packages must survive even when all authored routes go through stripped graphs.
 		if (const auto* Base = Cast<DMaterial>(this))
 			for (const auto& Definition : Base->GetParameterDefinitions())
-				if (Definition.Type == EMaterialParameterType::Texture)
+				if (Definition.GetType() == EMaterialParameterType::Texture)
 					if (const auto* Texture = Definition.Value.GetTexture().Texture.Get())
 						Context.RuntimeReferences.push_back(Texture);
 		// Package dependencies cover the authored graph and parent overrides. Track the

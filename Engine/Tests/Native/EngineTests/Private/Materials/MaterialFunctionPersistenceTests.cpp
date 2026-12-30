@@ -582,7 +582,7 @@ TEST(FMaterialFunctionPreviewTests, DefaultChangesKeepConfiguredPreviewAndStruct
 	ASSERT_TRUE(Map);
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
-	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.5f)),
+	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.5f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
 	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Map);

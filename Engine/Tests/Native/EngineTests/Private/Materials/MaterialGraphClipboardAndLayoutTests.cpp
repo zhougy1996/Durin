@@ -617,11 +617,11 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 {
 	DMaterial* Source = Testing::MakeGraphMaterial();
 	DMaterial* Target = Testing::MakeGraphMaterial();
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "LayerTint";
 	Definition.DisplayName = "Layer Tint";
-	Definition.Type = EMaterialParameterType::Vector4;
+
 	Definition.Value = FMaterialParameterValue::MakeVector4({1, 2, 3, 4});
 	auto Node = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
 	Node->Metadata.Id = Definition.Id; Node->Metadata.Name = Definition.Name;
@@ -692,7 +692,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotOwners)
 {
 	DMaterial* Material = Testing::MakeGraphMaterial();
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "Amount";
 	Definition.DisplayName = "Amount";
@@ -723,10 +723,10 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 	DMaterial* Source = Testing::MakeGraphMaterial();
 	DTexture2D* Texture = NewObject<DTexture2D>();
 	TWeakObjectPtr<DTexture2D> WeakTexture(Texture);
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "LayerTexture";
-	Definition.Type = EMaterialParameterType::Texture;
+
 	Definition.Value = FMaterialParameterValue::MakeTexture(Texture);
 	auto Node = Testing::MakeGraphExpression<DMaterialExpressionTextureParameter>();
 	Node->Metadata.Id = Definition.Id; Node->Metadata.Name = Definition.Name;

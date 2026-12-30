@@ -221,7 +221,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	// Changing just a nested default leaves shader identity stable but changes the cooked base.
 	auto* Stored = Cast<DMaterialExpressionScalarParameter>(FindMaterialExpression(Detail->GetExpressionCollection().Expressions, Half->Id));
 	ASSERT_TRUE(Stored);
-	ASSERT_TRUE(Stored->SetParameterValue("HalfRoughness", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.25f)),
+	ASSERT_TRUE(Stored->SetParameterValue("HalfRoughness", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.25f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	ASSERT_TRUE(SavePackage(Detail->GetPackage()));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
@@ -511,7 +511,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(MapOnly, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 4u);
 	ASSERT_TRUE(FCookCoordinator().Run(MapOnly, Result)) << FormatCookRunError(Result);
-	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
+	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit) << Entry.PackagePath.ToString();
 	const auto Relative = std::filesystem::path("BufferVisualization");
 	std::filesystem::copy(std::filesystem::path(FPaths::EngineContentDir()) / Relative, Root / "Engine" / Relative,
 		std::filesystem::copy_options::recursive);
@@ -534,7 +534,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	}
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(EffectPath, true));
 	ASSERT_TRUE(FCookCoordinator().Run(WithDefault, Result)) << FormatCookRunError(Result);
-	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit);
+	for (const auto& Entry : Result.Packages) EXPECT_EQ(Entry.Status, ECookPackageStatus::CookHit) << Entry.PackagePath.ToString();
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(DefaultPath, true));
 	std::cout << "[MaterialCook] default_program_bytes=" << StoredSizes.back() << "\n";
 	// This paired test runs without GameExport. Supply its effective project file alongside the Cook.

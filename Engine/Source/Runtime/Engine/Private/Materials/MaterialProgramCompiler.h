@@ -30,7 +30,7 @@ namespace Durin
 		bool bIncludeEditorPasses = true;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		std::vector<FMaterialStaticBoolValue> StaticBools;
+		std::map<std::string, bool> StaticBools;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		FMaterialResourceLimits ResourceLimits;
 

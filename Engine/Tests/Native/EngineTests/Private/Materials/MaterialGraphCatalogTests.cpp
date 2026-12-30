@@ -375,57 +375,29 @@ TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTrans
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAndReplaysAtomically)
+TEST(FMaterialGraphOperationsTests, StaticSwitchStartsWithAnEditableLiteral)
 {
 	using namespace Durin;
-	auto* Material = Testing::MakeGraphMaterial();
-	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
+	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	{
-		FScopedMaterialGraphChange Batch(*Material);
-		std::vector<DMaterialGraphNode*> Auxiliary;
-		const auto First = MakeCreationAction(DMaterialExpressionStaticSwitch::StaticClass()).PerformAction(*AuthoringGraph, 400, 200, {}, true, &Auxiliary);
-		ASSERT_TRUE(First);
-		ASSERT_EQ(Auxiliary.size(), 1u);
-		EXPECT_EQ(First->GetView().Node.ExpressionClass, DMaterialExpressionStaticSwitch::StaticClass());
-		EXPECT_EQ(Auxiliary.front()->GetView().Node.ExpressionClass, DMaterialExpressionStaticBool::StaticClass());
-		const auto* Switch = First->GetMaterialExpression();
-		const auto* Declaration = Auxiliary.front()->GetMaterialExpression();
-		EXPECT_EQ(Declaration->GetOutputValueType(0), EMaterialProgramValueType::StaticBool);
-		EXPECT_FALSE(Declaration->GetOutput(1));
-		EXPECT_EQ(Switch->GetInputInfo(0).Name, "Condition");
-		EXPECT_EQ(Switch->GetInputInfo(0).Type, EMaterialProgramValueType::StaticBool);
-		ASSERT_NE(Switch->GetInput(0), nullptr);
-		EXPECT_EQ(Switch->GetInput(0)->Expression.Get(), Declaration);
-		EXPECT_EQ(Switch->GetInput(0)->OutputIndex, 0);
-	}
-	const auto Second = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionStaticSwitch::StaticClass(), {}, 700, 200, true);
-	ASSERT_TRUE(Second);
-	ASSERT_EQ(Second->size(), 2u);
-	std::vector<FName> DeclarationNames;
-	std::vector<FGuid> DeclarationIds;
-	for (const auto& Expression : Material->GetExpressionCollection().Expressions)
-		if (const auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression.Get()))
-		{
-			DeclarationNames.push_back(Declaration->Name);
-			DeclarationIds.push_back(Declaration->DeclarationId);
-		}
-	ASSERT_EQ(DeclarationNames.size(), 2u);
-	EXPECT_NE(DeclarationNames[0], DeclarationNames[1]);
-	EXPECT_TRUE(DeclarationIds[0].IsValid());
-	EXPECT_TRUE(DeclarationIds[1].IsValid());
-	EXPECT_NE(DeclarationIds[0], DeclarationIds[1]);
+	std::vector<DMaterialGraphNode*> Auxiliary;
+	const auto Switch = MakeCreationAction(DMaterialExpressionStaticSwitch::StaticClass()).PerformAction(*Graph, 400, 200, {}, true, &Auxiliary);
+	ASSERT_TRUE(Switch);
+	ASSERT_EQ(Auxiliary.size(), 1u);
+	const auto Id = Auxiliary.front()->GetView().Node.Id;
+	EXPECT_FALSE(Auxiliary.front()->GetMaterialExpression()->GetParameterValue());
+	ASSERT_TRUE(Auxiliary.front()->SetConstantValue(FMaterialParameterValue::MakeStaticSwitch(true)));
+	const auto Read = [&] {
+		const auto* Node = Graph->FindNode(Id);
+		const auto* Literal = Node ? Cast<DMaterialExpressionStaticBoolConstant>(Node->GetMaterialExpression()) : nullptr;
+		return Literal && Literal->Value;
+	};
+	EXPECT_TRUE(Read());
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_TRUE(Material->GetExpressionCollection().Expressions.empty());
+	EXPECT_FALSE(Read());
 	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 4u);
-	for (const auto& Id : *Second)
-		EXPECT_NE(AuthoringGraph->FindNode(Id), nullptr);
-	MarkAsGarbage(Material);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
+	EXPECT_TRUE(Read());
 }
 
 TEST(FMaterialGraphOperationsTests, ConstantTypeChangesPreserveValidGraphs)

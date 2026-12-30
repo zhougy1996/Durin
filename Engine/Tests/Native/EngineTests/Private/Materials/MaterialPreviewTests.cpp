@@ -291,13 +291,13 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 			EXPECT_EQ(Dynamic->GetParent(), Parent);
 			DMaterialInterface* Other = Parent == Base.Get() ? static_cast<DMaterialInterface*>(Asset.Get()) : Base.Get();
 			EXPECT_EQ(Preview->Resolve(Other), Other);
-			FResolvedMaterialParameter Result;
-			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Definition->Type, Info, Result));
+			FMaterialParameterMetadata Result;
+			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Definition->GetType(), Info, Result));
 			EXPECT_NE(Result.Value, Original);
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {120, 12}}));
 			EXPECT_EQ(Preview->Resolve(Parent), Dynamic);
 			const auto First = Result.Value;
-			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Definition->Type, Info, Result));
+			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Definition->GetType(), Info, Result));
 			EXPECT_NE(Result.Value, First);
 			EXPECT_TRUE(Writes.empty());
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
@@ -306,7 +306,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 			ASSERT_NO_FATAL_FAILURE(Drag());
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {80, 12}}));
 			ASSERT_EQ(Writes.size(), 1u);
-			if (Definition->Type == EMaterialParameterType::Vector4)
+			if (Definition->GetType() == EMaterialParameterType::Vector4)
 			{
 				// Runtime vector records store floats. The editor keeps the authored double.
 				EXPECT_EQ(First.GetVector4(), FVector4(double(.1f), 0, 0, 0));
@@ -319,7 +319,7 @@ TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditin
 			}
 			EXPECT_EQ(Preview->Resolve(Parent), Parent);
 			EXPECT_EQ(Parent->GetMaterialContentRevision(), Revision);
-			ASSERT_TRUE(Parent->ResolveParameterValueByInfo(Definition->Type, Info, Result));
+			ASSERT_TRUE(Parent->ResolveParameterValueByInfo(Definition->GetType(), Info, Result));
 			EXPECT_EQ(Result.Value, Original);
 		}
 	}

@@ -91,7 +91,7 @@ namespace Durin
 		for (const auto& P : NumericParameters)
 		{
 			if (!P.Id.IsValid()) return {EMaterialLayoutError::InvalidParameter, P.Id};
-			if (!IsMaterialParameterType(P.Type) || !MaterialNumericSize(P.Type)) return {EMaterialLayoutError::InvalidType, P.Id};
+			if (!IsDynamicMaterialParameterType(P.Type) || !MaterialNumericSize(P.Type)) return {EMaterialLayoutError::InvalidType, P.Id};
 			if (!Keys.emplace(P.Type, P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
 		}
 		std::array<bool, MaterialRenderMaxResourceCount> Bound{};

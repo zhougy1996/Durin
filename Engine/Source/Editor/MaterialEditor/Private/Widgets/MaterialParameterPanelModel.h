@@ -33,12 +33,11 @@ namespace Durin::MaterialEditor
 	{
 		// Rows own a schema snapshot because applying a reflected collection-root
 		// edit may reallocate the material's live definition array.
-		std::optional<FMaterialParameterDefinition> Definition;
+		std::optional<FMaterialParameterMetadata> Definition;
 		FGuid ParameterId;
 		FMaterialParameterInfo ParameterInfo;
 		FMaterialParameterValue Value;
 		DMaterialInterface* Source = nullptr;
-		std::string DeclarationPath;
 		EMaterialParameterControlKind Control = EMaterialParameterControlKind::Unsupported;
 		bool bCanOverride = false;
 		bool bHasLocalOverride = false;
@@ -61,7 +60,7 @@ namespace Durin::MaterialEditor
 		auto GetInstance() const -> DMaterialInstance* { return Instance; }
 		auto GetEntries() const -> const std::vector<FMaterialParameterPanelEntry>& { return Entries; }
 
-		static auto SelectControl(const FMaterialParameterDefinition& Definition) -> EMaterialParameterControlKind;
+		static auto SelectControl(const FMaterialParameterMetadata& Definition) -> EMaterialParameterControlKind;
 		auto SubmitValueEdit(
 			const std::function<void(std::string)>& Error,
 			const FMaterialParameterPanelEntry& Entry,

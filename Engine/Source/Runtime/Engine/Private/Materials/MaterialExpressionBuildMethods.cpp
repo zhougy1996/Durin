@@ -417,6 +417,8 @@ namespace Durin
 		{
 			if (const auto* Switch = Cast<DMaterialExpressionStaticSwitch>(&Expression))
 			{
+				if (const auto* Literal = Cast<DMaterialExpressionStaticBoolConstant>(Switch->Condition.Expression.Get()))
+					return Literal->Value ? 2u : 1u;
 				const auto* Condition = Cast<DMaterialExpressionStaticBool>(Switch->Condition.Expression.Get());
 				return Condition && Condition->DefaultValue ? 2u : 1u;
 			}
@@ -589,9 +591,14 @@ namespace Durin
 
 #undef DURIN_DEFINE_MATERIAL_CONTEXT_BUILD
 
+	auto DMaterialExpressionStaticBoolConstant::Build(MIR::FEmitter& Emitter) const -> void
+	{
+		Emitter.Output(0, Value);
+	}
+
 	auto DMaterialExpressionStaticBool::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.StaticBool(DeclarationId, DefaultValue));
+		Emitter.Output(0, Emitter.StaticBool(Name, DefaultValue));
 	}
 
 	auto DMaterialExpressionStaticSwitch::Build(MIR::FEmitter& Emitter) const -> void

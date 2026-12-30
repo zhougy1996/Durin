@@ -134,10 +134,10 @@ namespace Durin
 		Key.WriteU8(uint8(Environment.Quality));
 		Key.WriteU8(uint8(Environment.FeatureLevel));
 		Key.WriteU32(static_cast<uint32>(Environment.StaticBools.size()));
-		for (const auto& Value : Environment.StaticBools)
+		for (const auto& [Name, Value] : Environment.StaticBools)
 		{
-			Key.WriteGuid(Value.DeclarationId);
-			Key.WriteU8(Value.Value);
+			Key.WriteString(Name);
+			Key.WriteU8(Value);
 		}
 		Key.WriteU32(static_cast<uint32>(Environment.Dependencies.size()));
 		for (const auto& Dependency : Environment.Dependencies)
@@ -230,7 +230,7 @@ namespace Durin
 			if (!Parameter.Id.GetName() || !Parameter.Id.IsValid() || !ParameterIds.emplace(Parameter.Type, Parameter.Id).second
 				|| Parameter.TextureDimension > EMaterialTextureDimension::TextureCube
 				|| (Parameter.Type != EMaterialParameterType::Texture && Parameter.TextureDimension != EMaterialTextureDimension::Texture2D)
-				|| !IsMaterialParameterType(Parameter.Type))
+				|| !IsDynamicMaterialParameterType(Parameter.Type))
 				return std::unexpected("IR parameter declaration is invalid or duplicated.");
 		std::vector<FMaterialCompilerParameterDeclaration> Inputs;
 		auto Evaluation = AnalyzeMaterialEvaluation(Input.IR, Selection);

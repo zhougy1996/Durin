@@ -464,13 +464,13 @@ namespace Durin::MaterialEditor
 		if (View.Node.ExpressionClass == DMaterialExpressionMakeMaterialAttributes::StaticClass())
 			Literal = FMaterialAttributeDefinitionMap::GetDefinitions()[Input.InputIndex].DefaultValue;
 
-		FMaterialParameterDefinition Definition;
+		FMaterialParameterMetadata Definition;
 		Definition.Id = FGuid::NewGuid();
 		const auto BaseName = Input.Name.empty() ? std::string("Parameter") : Input.Name;
 		Definition.Name = UniqueParameterName(GraphOwner, BaseName);
 		Definition.DisplayName = Definition.Name.ToString();
 		Definition.Value = MakeParameterValue(Type, Literal);
-		Definition.Type = Definition.Value.GetType();
+
 		auto Created = MakeParameterExpression(Definition);
 		if (!Created) return RejectCommand(std::move(Created.Message));
 		auto& Parameter = *Created.Expression;

@@ -1,7 +1,9 @@
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionValidation.h"
 #include "MaterialExpressionOwnership.h"
-#include "Materials/MaterialExpressionParameter.h"
+#include "Serialization/BinaryFormat.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -141,7 +143,7 @@ namespace Durin
 		{
 			const auto* Material = Cast<DMaterial>(Owner);
 			const auto& Collection = Material ? Material->GetExpressionCollection() : Cast<DMaterialFunction>(Owner)->GetExpressionCollection();
-			if (!Private::CollectParameterDefinitions(*Owner, Collection, {.ChangedCall = this, .NewFunction = NewFunction}))
+			if (Private::BuildCachedExpressionData(*Owner, Collection, {.ChangedCall = this, .NewFunction = NewFunction})->Error)
 				return false;
 		}
 		const auto* Previous = Function && NewFunction != Function.Get() ? &Function->GetFunctionSignature() : nullptr;
@@ -152,27 +154,9 @@ namespace Durin
 		return NewFunction != nullptr;
 	}
 
-	auto Private::ReferencesFunction(const DMaterial& Root, const std::function<bool(DMaterialFunctionInterface*)>& Matches) -> bool
-	{
-		std::unordered_set<DMaterialFunctionInterface*> Visited;
-		const auto Depends = [&](auto&& Self, DMaterialFunctionInterface* Candidate) -> bool {
-			if (!IsValid(Candidate) || !Visited.emplace(Candidate).second) return false;
-			// Malformed excessive closures must still fail/recover when edited.
-			if (Matches(Candidate) || Visited.size() > MaterialFunctionMaxDependencies) return true;
-			for (const auto& Dependency : Candidate->GetFunctionDependencies())
-				if (Self(Self, Dependency.Get())) return true;
-			return false;
-		};
-		if (Depends(Depends, Root.GetFunctionPreviewSource())) return true;
-		for (const auto& Expression : Root.GetExpressionCollection().Expressions)
-			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
-				Call && Depends(Depends, Call->Function.Get())) return true;
-		return false;
-	}
-
 	namespace
 	{
-		struct FParameterProjection
+		struct FCachedExpressionDataBuilder
 		{
 			struct FDeclaration
 			{
@@ -180,37 +164,64 @@ namespace Durin
 				FGuid Node;
 			};
 
-			std::vector<FMaterialParameterDefinition> Definitions;
+			FMaterialCachedExpressionData Data;
+			std::set<FGuid> FunctionIds;
+			std::set<std::tuple<FGuid, uint32, uint32, FGuid>> CollectionLayouts;
+			std::unordered_set<DMaterialParameterCollection*> Collections;
 			std::vector<FDeclaration> Sources;
 			std::unordered_map<FGuid, FMaterialParameterKey> DeclarationKeys;
 			const FObjectReplacementMap* Replacements = nullptr;
+			bool bRequireBindings = false;
 
 			auto AddOwner(const DObject& Owner, const FMaterialExpressionCollection& Collection,
-				const FMaterialParameterDefinition* Shared = nullptr) -> FMaterialProgramValidationResult;
-			auto VisitDependencies(std::span<DMaterialFunctionInterface* const> Roots, std::string_view OwnerPath, bool bRequireBindings)
+				std::vector<DMaterialFunctionInterface*>& Calls, Private::FCachedExpressionDataOptions Options = {})
+				-> FMaterialProgramValidationResult;
+			auto VisitDependencies(std::span<DMaterialFunctionInterface* const> Roots, std::string_view OwnerPath)
 				-> FMaterialProgramValidationResult;
 		};
 	}
 
-	auto FParameterProjection::AddOwner(const DObject& Owner, const FMaterialExpressionCollection& Collection,
-		const FMaterialParameterDefinition* Shared) -> FMaterialProgramValidationResult
+	auto FCachedExpressionDataBuilder::AddOwner(const DObject& Owner, const FMaterialExpressionCollection& Collection,
+		std::vector<DMaterialFunctionInterface*>& Calls, Private::FCachedExpressionDataOptions Options)
+		-> FMaterialProgramValidationResult
 	{
 		const auto Fail = [&](FGuid Node, std::string Message) -> FMaterialProgramValidationResult {
 			return {.Diagnostics = {{.NodeId = Node, .Message = std::move(Message), .FunctionAssetPath = Owner.GetObjectPath()}}};
 		};
 		std::unordered_set<FGuid> NodeIds;
-		std::unordered_map<FMaterialParameterKey, FMaterialParameterDefinition, FMaterialParameterKey::FHash> Local;
+		auto& Definitions = Data.Parameters;
+		const bool bMaterial = Cast<DMaterial>(&Owner) != nullptr;
 		for (const auto& Expression : Collection.Expressions)
 			if (!IsValid(Expression.Get()) || !Expression->Id.IsValid() || !NodeIds.insert(Expression->Id).second)
 				return Fail({}, "Material expression identity is missing or duplicated.");
-		for (const auto& Expression : Collection.Expressions)
+		for (size_t Index = 0; Index < Collection.Expressions.size(); ++Index)
 		{
-			const auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get());
-			if (!Parameter) continue;
-			auto Definition = Parameter->GetParameterDefinition();
-			if (Shared && Definition.Id == Shared->Id)
+			const auto& Expression = Collection.Expressions[Index];
+			if (!Expression->GetShaderFunctionSource().empty())
+				Data.ShaderFunctions.emplace(Expression->GetShaderFunctionSource());
+			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
 			{
-				if (Definition.Type != Shared->Type) return Fail(Expression->Id, "Shared parameter types disagree.");
+				// An unbound call contributes no declarations. Emission diagnoses selected outputs.
+				auto* Function = Call == Options.ChangedCall ? Options.NewFunction : Call->Function.Get();
+				if (Function || bRequireBindings) Calls.push_back(Function);
+				continue;
+			}
+			if (auto* Parameter = Cast<DMaterialExpressionCollectionParameter>(Expression.Get()))
+			{
+				auto* Asset = Parameter->Collection.Get();
+				if (!Asset || !Collections.insert(Asset).second) continue;
+				Data.Collections.push_back({FWeakObjectPtr(Asset), Asset->GetSchemaRevision(), Asset->GetDefaultsRevision(), Asset->GetObjectPath()});
+				if (const auto Layout = Asset->BuildLayout())
+					CollectionLayouts.emplace(Asset->GetCollectionId(), Layout->SchemaVersion,
+						Layout->UniformLayout.Identity.Version, Layout->UniformLayout.Identity.Id);
+				else CollectionLayouts.emplace(Asset->GetCollectionId(), 0, 0, FGuid{});
+			}
+			auto Parameter = Expression->GetParameterValue();
+			if (!Parameter) continue;
+			auto& Definition = *Parameter;
+			if (const auto* Shared = Options.SharedParameter; Shared && Definition.Id == Shared->Id)
+			{
+				if (Definition.GetType() != Shared->GetType()) return Fail(Expression->Id, "Shared parameter types disagree.");
 				Definition = *Shared;
 			}
 			if (!Definition.Id.IsValid() || NodeIds.contains(Definition.Id))
@@ -220,17 +231,12 @@ namespace Durin
 			if (!NewId && Identity->second != Definition.GetKey())
 				return Fail(Expression->Id, std::format("Parameter GUID {} has conflicting declarations '{}' and '{}'.",
 					Definition.Id.ToString(), Identity->second.Name.ToString(), Definition.Name.ToString()));
-			const auto [Peer, FirstLocal] = Local.try_emplace(Definition.GetKey(), Definition);
-			if (!FirstLocal)
-			{
-				if (Peer->second != Definition)
-					return Fail(Expression->Id, std::format("Conflicting local declarations for '{}'.", Definition.Name.ToString()));
-				continue;
-			}
-			const auto Existing = std::ranges::find(Definitions, Definition.GetKey(), &FMaterialParameterDefinition::GetKey);
+			const auto Existing = std::ranges::find(Definitions, Definition.GetKey(), &FMaterialParameterMetadata::GetKey);
 			if (Existing != Definitions.end())
 			{
-				const auto& Source = Sources[Existing - Definitions.begin()];
+				const auto Slot = Existing - Definitions.begin();
+				if (bMaterial) Data.LocalExpressions[Slot].push_back(Index);
+				const auto& Source = Sources[Slot];
 				if (!Existing->Value.HasSameType(Definition.Value))
 					return Fail(Expression->Id, std::format("Parameter type or dimension conflict for '{}': {} [{}] and {} [{}].",
 						Definition.Name.ToString(), Source.Owner->GetObjectPath(), Source.Node.ToString(),
@@ -238,12 +244,12 @@ namespace Durin
 				if (auto Valid = ValidateMaterialParameterDefinitions(std::span(&Definition, 1)); !Valid)
 					return Fail(Expression->Id, std::string(GetMaterialParameterErrorText(Valid.Error)));
 				if (Existing->Value != Definition.Value)
-					DURIN_WARN("Parameter '{}' uses the default from '{}' instead of the differing default in '{}'.",
-						Definition.Name.ToString(), Source.Owner->GetObjectPath(), Owner.GetObjectPath());
+					DURIN_WARN("Parameter '{}' uses the default from '{}' [{}] instead of the differing default in '{}' [{}].",
+						Definition.Name.ToString(), Source.Owner->GetObjectPath(), Source.Node.ToString(), Owner.GetObjectPath(), Expression->Id.ToString());
 				continue;
 			}
-			if (Definitions.size() >= MaterialMaxParameterDefinitionCount)
-				return Fail(Expression->Id, std::string(GetMaterialParameterErrorText(EMaterialParameterError::TooManyDefinitions)));
+			auto& Local = Data.LocalExpressions.emplace_back();
+			if (bMaterial) Local.push_back(Index);
 			Definitions.push_back(std::move(Definition));
 			Sources.push_back({&Owner, Expression->Id});
 		}
@@ -251,8 +257,8 @@ namespace Durin
 		return {.bSucceeded = true};
 	}
 
-	auto FParameterProjection::VisitDependencies(std::span<DMaterialFunctionInterface* const> Roots,
-		std::string_view OwnerPath, bool bRequireBindings) -> FMaterialProgramValidationResult
+	auto FCachedExpressionDataBuilder::VisitDependencies(std::span<DMaterialFunctionInterface* const> Roots,
+		std::string_view OwnerPath) -> FMaterialProgramValidationResult
 	{
 		check(IsInGameThread());
 		FMaterialProgramValidationResult Result;
@@ -282,12 +288,15 @@ namespace Durin
 			if (!Paths.insert(Path).second) return Fail("Distinct function owners have the same asset path.", Path);
 			const auto* Concrete = Cast<DMaterialFunction>(Function);
 			if (!Concrete) return Fail("Function has no typed expression body.", Path);
+			Data.Functions.push_back({FObjectKey(Function), Path, Concrete->GetStateId()});
+			FunctionIds.insert(Concrete->GetStateId());
 			const auto Revision = Function->GetFunctionRevision();
 			const auto& Expressions = Concrete->GetExpressionCollection().Expressions;
 			for (const auto& Expression : Expressions)
 				if (IsValid(Expression.Get()) && Expression->GetOuter() != Function)
 					return Fail("Expression children cannot be shared between graph owners.", Path);
-			auto Validation = AddOwner(*Function, Concrete->GetExpressionCollection());
+			std::vector<DMaterialFunctionInterface*> Calls;
+			auto Validation = AddOwner(*Function, Concrete->GetExpressionCollection(), Calls);
 			if (!Validation)
 			{
 				for (auto& Diagnostic : Validation.Diagnostics) Diagnostic.FunctionAssetPath = Path;
@@ -295,27 +304,24 @@ namespace Durin
 				return 0;
 			}
 			uint32 ChildHeight = 0;
-			for (const auto& Expression : Expressions)
-				if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
-				{
-					auto* Dependency = Call->Function.Get();
-					// Unbound calls have no declarations. A selected output still diagnoses them during compilation.
-					if (!Dependency && !bRequireBindings) continue;
-					if (!IsValid(Dependency)) return Fail("Function dependency is missing.", Path);
-					const auto Nested = Self(Self, Dependency, Depth + 1);
-					if (!Nested) return 0;
-					ChildHeight = std::max(ChildHeight, Nested);
-				}
+			for (auto* Dependency : Calls)
+			{
+				if (!IsValid(Dependency)) return Fail("Function dependency is missing.", Path);
+				const auto Nested = Self(Self, Dependency, Depth + 1);
+				if (!Nested) return 0;
+				ChildHeight = std::max(ChildHeight, Nested);
+			}
 			if (Function->GetFunctionRevision() != Revision || Function->GetObjectPath() != Path)
 				return Fail("Function changed while its dependencies were validated.", Path);
 			Height = ChildHeight + 1;
 			return Height;
 		};
 		for (auto* Root : Roots) if (!Visit(Visit, Root, 0)) return Result;
+		const auto& Definitions = Data.Parameters;
 		const auto Validation = ValidateMaterialParameterDefinitions(Definitions);
 		if (!Validation)
 		{
-			const auto It = std::ranges::find(Definitions, Validation.ParameterId, &FMaterialParameterDefinition::Id);
+			const auto It = std::ranges::find(Definitions, Validation.ParameterId, &FMaterialParameterMetadata::Id);
 			if (It == Definitions.end()) return {.Diagnostics = {{.Message = std::string(GetMaterialParameterErrorText(Validation.Error))}}};
 			const auto& Source = Sources[It - Definitions.begin()];
 			return {.Diagnostics = {{.NodeId = Source.Node,
@@ -328,33 +334,49 @@ namespace Durin
 	auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
 		std::string_view OwnerPath) -> FMaterialProgramValidationResult
 	{
-		return FParameterProjection{}.VisitDependencies(Roots, OwnerPath, true);
+		return FCachedExpressionDataBuilder{.bRequireBindings = true}.VisitDependencies(Roots, OwnerPath);
 	}
 
-	auto Private::CollectParameterDefinitions(const DObject& Owner, const FMaterialExpressionCollection& Collection,
-		FParameterProjectionOptions Options)
-		-> std::expected<std::vector<FMaterialParameterDefinition>, FMaterialProgramDiagnostic>
+	auto Private::BuildCachedExpressionData(const DObject& Owner, const FMaterialExpressionCollection& Collection,
+		FCachedExpressionDataOptions Options)
+		-> std::shared_ptr<FMaterialCachedExpressionData>
 	{
-		FParameterProjection Projection{.Replacements = Options.Replacements};
-		if (auto Local = Projection.AddOwner(Owner, Collection, Options.SharedParameter); !Local)
-			return std::unexpected(std::move(Local.Diagnostics.front()));
+		FCachedExpressionDataBuilder Builder{.Replacements = Options.Replacements};
+		// A failed caller still depends on the functions visited up to the conflict.
+		// Retain those stamps for recovery without publishing partial declarations.
+		const auto Fail = [&](FMaterialProgramDiagnostic Error) {
+			auto Failed = std::make_shared<FMaterialCachedExpressionData>();
+			Failed->Functions = std::move(Builder.Data.Functions);
+			Failed->Error = std::move(Error);
+			return Failed;
+		};
 		std::vector<DMaterialFunctionInterface*> Roots;
 		const auto* Material = Cast<DMaterial>(&Owner);
 		if (Options.Preview) Roots.push_back(Options.Preview);
 		else if (Material && Material->GetFunctionPreviewOutput().IsValid()) Roots.push_back(Material->GetFunctionPreviewSource());
-		for (const auto& Expression : Collection.Expressions)
-			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()))
-			{
-				auto* Function = Call == Options.ChangedCall ? Options.NewFunction : Call->Function.Get();
-				if (Function) Roots.push_back(Function);
-			}
-		if (auto Result = Projection.VisitDependencies(Roots, Owner.GetObjectPath(), false); !Result)
-			return std::unexpected(std::move(Result.Diagnostics.front()));
-		if (Options.SourcePaths)
-			for (size_t Index = 0; Index < Projection.Definitions.size(); ++Index)
-				Options.SourcePaths->emplace(Projection.Definitions[Index].Id, Projection.Sources[Index].Owner->GetObjectPath());
-		std::ranges::sort(Projection.Definitions, {}, &FMaterialParameterDefinition::Id);
-		return std::move(Projection.Definitions);
+		if (auto Local = Builder.AddOwner(Owner, Collection, Roots, Options); !Local)
+			return Fail(std::move(Local.Diagnostics.front()));
+		if (auto Result = Builder.VisitDependencies(Roots, Owner.GetObjectPath()); !Result)
+			return Fail(std::move(Result.Diagnostics.front()));
+		for (size_t Index = 0; Index < Builder.Data.Parameters.size(); ++Index)
+			if (const auto* Source = Builder.Sources[Index].Owner; Source != &Owner)
+				Builder.Data.Parameters[Index].DeclarationPath = Source->GetObjectPath();
+		// A rebuilt graph with no dependencies has the same key as a new material.
+		if (Builder.FunctionIds.empty() && Builder.CollectionLayouts.empty())
+			return std::make_shared<FMaterialCachedExpressionData>(std::move(Builder.Data));
+		FBinaryWriter Dependencies;
+		Dependencies.WriteU32(static_cast<uint32>(Builder.FunctionIds.size()));
+		for (const auto& Id : Builder.FunctionIds) Dependencies.WriteGuid(Id);
+		Dependencies.WriteU32(static_cast<uint32>(Builder.CollectionLayouts.size()));
+		for (const auto& [Id, Schema, Version, Layout] : Builder.CollectionLayouts)
+		{
+			Dependencies.WriteGuid(Id);
+			Dependencies.WriteU32(Schema);
+			Dependencies.WriteU32(Version);
+			Dependencies.WriteGuid(Layout);
+		}
+		Builder.Data.DependencyHash = FXxHash128::HashBuffer(Dependencies.GetBytes());
+		return std::make_shared<FMaterialCachedExpressionData>(std::move(Builder.Data));
 	}
 }
 #endif

@@ -3,7 +3,7 @@
 Summary: Material expressions register outputs through an emitter; graph builders own traversal, invocation caches, validation, and detached result publication.
 Modules: Engine, MaterialEditor, Water
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Header ownership
 
@@ -199,11 +199,14 @@ and has no dependency on the MIR graph or builder. See the
 rules, storage bounds and failures.
 
 Static selection is resolved by the graph builder before entry analysis and
-resource discovery. `DMaterialExpressionStaticBool` names one root declaration
-by stable GUID. Starting from the base defaults, compilation applies enabled
-instance overrides by parameter info in parent-to-child order, then sorts the
-effective values by declaration GUID. The static boolean node resolves its
-override once per invocation and publishes the resulting boolean. Each
+resource discovery. `DMaterialExpressionStaticBoolConstant` emits a boolean
+literal without a parameter identity. Existing named assets keep the class
+`DMaterialExpressionStaticBool`, which exposes `StaticSwitch` metadata and
+shares a declaration with other switches of the same global name across
+the material and its functions. Compilation resolves each cached switch
+through the instance hierarchy, taking the nearest enabled override or the
+declaration default. Only declared switches contribute to the compile key,
+ordered by case-folded name. Each
 `StaticSwitch` requests only the branch selected by that value. A disconnected
 False or True branch resolves through its retained numeric value.
 `QualitySwitch` selects Low or High and `FeatureLevelSwitch` selects
@@ -415,7 +418,7 @@ also identify the current node. Signature validation can fail before a node
 is requested, so its errors identify only the owning function.
 
 Asset storage checks graph ownership, identities and parameter declarations.
-The material cache collects static switch declarations. MIR follows connected
+The material cache collects all parameter types. MIR follows connected
 objects directly and checks selected outputs, types, stages and traversal
 bounds. Material capture collects custom output terminals directly from the
 base material before resolving surface inputs. A terminal stored in a function

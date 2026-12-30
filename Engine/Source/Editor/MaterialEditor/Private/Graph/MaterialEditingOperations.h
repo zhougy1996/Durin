@@ -12,7 +12,7 @@ namespace Durin::MaterialEditor::MaterialEditing
 	MATERIALEDITOR_API auto SetUseMaterialAttributes(DMaterial& Material, bool bEnabled, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 
 	// Creates a node; an existing name reuses its compatible parameter definition.
-	MATERIALEDITOR_API auto CreateParameter(DMaterial& Material, FMaterialParameterDefinition Definition,
+	MATERIALEDITOR_API auto CreateParameter(DMaterial& Material, FMaterialParameterMetadata Definition,
 		bool bShouldTransact = true) -> DMaterialExpressionParameter*;
 	MATERIALEDITOR_API auto SetParameterDefault(DMaterial& Material, FGuid Id, const FMaterialParameterValue& Value,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;

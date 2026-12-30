@@ -102,7 +102,7 @@ namespace Durin::MaterialEditor
 
 			auto ValidateStructuralEdit(DObject& Owner, const FMaterialExpressionCollection& Collection,
 				const FMaterialRootInputs* Root, const FProposedLinks& Links,
-				const FMaterialParameterDefinition* SharedParameter = nullptr) -> FMaterialGraphCommandResult
+				const FMaterialParameterMetadata* SharedParameter = nullptr) -> FMaterialGraphCommandResult
 			{
 				if (!Root)
 					if (const auto* Material = Cast<DMaterial>(&Owner))
@@ -150,12 +150,12 @@ namespace Durin::MaterialEditor
 			auto* Existing = FindMaterialExpression(Candidate.Expressions, Replacement.Id);
 			if (!Existing) return RejectCommand("The expression no longer exists.");
 			std::vector<DMaterialExpression*> Peers;
-			std::optional<FMaterialParameterDefinition> Shared;
+			std::optional<FMaterialParameterMetadata> Shared;
 			if (auto* Parameter = Cast<DMaterialExpressionParameter>(&Replacement))
 			{
 				if (auto Valid = ResolveParameterExpression(Candidate.Expressions, *Parameter,
 					Cast<DMaterialExpressionParameter>(Existing), &Peers); !Valid) return Valid;
-				if (!Peers.empty()) Shared = Parameter->GetParameterDefinition();
+				if (!Peers.empty()) Shared = Parameter->GetParameterValue();
 			}
 			std::optional<FMaterialRootInputs> Root;
 			if (const auto* Material = Cast<DMaterial>(&Owner)) Root = Material->CaptureRootInputs();

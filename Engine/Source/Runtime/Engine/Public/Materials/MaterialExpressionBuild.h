@@ -108,7 +108,7 @@ namespace Durin
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> FValueRef;
 			ENGINE_API auto CollectionParameter(
 				const DMaterialParameterCollection& Collection, FGuid ParameterId) -> FValueRef;
-			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FExpressionValue;
+			ENGINE_API auto StaticBool(FName Name, bool DefaultValue) -> FExpressionValue;
 			ENGINE_API auto StaticSwitch(const FMaterialExpressionInput& Condition,
 				const FMaterialNumericInput& FalseValue,
 				const FMaterialNumericInput& TrueValue) -> FValueRef;

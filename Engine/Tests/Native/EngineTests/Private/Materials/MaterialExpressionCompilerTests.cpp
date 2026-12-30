@@ -653,10 +653,9 @@ TEST(FMaterialExpressionCompilerTests, MissingFunctionIsEditableButCannotCompile
 TEST(FMaterialExpressionCompilerTests, NumericAdditionRejectsStaticBools)
 {
 	using namespace Durin;
-	auto* Selector = NewObject<DMaterialExpressionStaticBool>();
+	auto* Selector = NewObject<DMaterialExpressionStaticBoolConstant>();
 	auto* Add = NewObject<DMaterialExpressionAdd>();
 	Selector->Id = FGuid::NewGuid();
-	Selector->DeclarationId = FGuid::NewGuid();
 	Add->Id = FGuid::NewGuid();
 	Add->A = {Selector};
 	EXPECT_FALSE(CompilePixel({Add}));
@@ -683,13 +682,12 @@ TEST(FMaterialExpressionCompilerTests, NumericConsumersRejectTextureIndicesOnlyO
 TEST(FMaterialExpressionCompilerTests, SwitchesDeferUnusedInputsUntilSelected)
 {
 	using namespace Durin;
-	auto* Bool = NewObject<DMaterialExpressionStaticBool>();
+	auto* Bool = NewObject<DMaterialExpressionStaticBoolConstant>();
 	auto* Switch = NewObject<DMaterialExpressionStaticSwitch>();
 	auto* Feature = NewObject<DMaterialExpressionFeatureLevelSwitch>();
 	auto* Texture = NewObject<DMaterialExpressionTextureParameter>();
 	const std::array<DMaterialExpression*, 4> Nodes{Bool, Switch, Feature, Texture};
 	for (auto* Node : Nodes) Node->Id = FGuid::NewGuid();
-	Bool->DeclarationId = FGuid::NewGuid();
 	Texture->Metadata = {.Id = FGuid::NewGuid(), .Name = "Resource"};
 	Switch->Condition = {Bool};
 	Switch->TrueValue = {Texture};
@@ -699,9 +697,9 @@ TEST(FMaterialExpressionCompilerTests, SwitchesDeferUnusedInputsUntilSelected)
 	const auto Built = CompilePixel(SourcePin);
 	ASSERT_TRUE(Built);
 	EXPECT_FALSE(Built->FindParameterInput(EMaterialParameterType::Texture, {.Name = "Resource"}));
-	Bool->DefaultValue = true;
+	Bool->Value = true;
 	EXPECT_FALSE(CompilePixel(SourcePin));
-	Bool->DefaultValue = false;
+	Bool->Value = false;
 	EXPECT_FALSE(CompilePixel(SourcePin, EMaterialQualityLevel::High, ERHIFeatureLevel::ES3_1));
 }
 
@@ -710,14 +708,13 @@ TEST(FMaterialExpressionCompilerTests, ReflectRequiresMatchingVectorsAfterBranch
 	using namespace Durin;
 	auto* Pair = NewObject<DMaterialExpressionVector2Constant>();
 	auto* Triple = NewObject<DMaterialExpressionVector3Constant>();
-	auto* Bool = NewObject<DMaterialExpressionStaticBool>();
+	auto* Bool = NewObject<DMaterialExpressionStaticBoolConstant>();
 	auto* Switch = NewObject<DMaterialExpressionStaticSwitch>();
 	auto* Quality = NewObject<DMaterialExpressionQualitySwitch>();
 	auto* Feature = NewObject<DMaterialExpressionFeatureLevelSwitch>();
 	auto* Reflect = NewObject<DMaterialExpressionReflect>();
 	const std::array<DMaterialExpression*, 7> Nodes{Pair, Triple, Bool, Switch, Quality, Feature, Reflect};
 	for (auto* Node : Nodes) Node->Id = FGuid::NewGuid();
-	Bool->DeclarationId = FGuid::NewGuid();
 	Pair->Value = {2, 3};
 	Triple->Value = {4, 5, 6};
 	Switch->Condition = {Bool};
@@ -729,7 +726,7 @@ TEST(FMaterialExpressionCompilerTests, ReflectRequiresMatchingVectorsAfterBranch
 	Reflect->Incident = {Feature};
 
 	EXPECT_TRUE(CompilePixel({Reflect}));
-	Bool->DefaultValue = true;
+	Bool->Value = true;
 	EXPECT_TRUE(CompilePixel({Reflect}));
 	Reflect->Normal = {Pair};
 	EXPECT_FALSE(CompilePixel({Reflect}));

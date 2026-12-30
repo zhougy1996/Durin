@@ -36,7 +36,6 @@ namespace Durin
 				const auto* Definition = Material->FindParameterDefinition(Value.GetType(), Name);
 				if (!Definition) continue;
 
-				// A declared parameter can be inactive in the current shader. Bind only after a successful write.
 				auto* Instance = GetOrCreateDynamicMaterial(Component, Material);
 				if (!Instance || !Instance->SetParameterValueByInfo({.Name = Name}, Value)) continue;
 				if (Instance != Material) Component.SetMaterial(Slot, Instance);

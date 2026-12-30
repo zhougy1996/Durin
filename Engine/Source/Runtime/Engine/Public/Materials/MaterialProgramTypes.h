@@ -12,7 +12,6 @@
 
 namespace Durin
 {
-	struct FMaterialParameterDefinition;
 	struct FMaterialProgramValidationResult;
 	enum class EMaterialProperty : uint8;
 
@@ -327,13 +326,6 @@ namespace Durin
 		std::vector<FMaterialGraphNodePresentation> Nodes;
 
 		auto operator==(const FMaterialGraphPresentation&) const -> bool = default;
-	};
-
-	struct FMaterialStaticBoolValue
-	{
-		FGuid DeclarationId;
-		bool Value = false;
-		auto operator<=>(const FMaterialStaticBoolValue&) const = default;
 	};
 
 	// Registry-local stage identity within a material map and target.

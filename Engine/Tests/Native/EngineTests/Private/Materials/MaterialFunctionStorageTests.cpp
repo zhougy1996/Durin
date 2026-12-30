@@ -79,7 +79,7 @@ TEST(FMaterialFunctionStorageTests, FunctionPersistsOnlyOwnedExpressionsAndAppli
 	const auto CheckOutput = [&](const auto& Nodes) {
 		const auto* Scale = Cast<DMaterialExpressionScalarParameter>(Nodes[2].Get());
 		ASSERT_TRUE(Scale);
-		EXPECT_EQ(Scale->GetParameterDefinition(), Parameter->GetParameterDefinition());
+		EXPECT_EQ(Scale->GetParameterValue().value(), Parameter->GetParameterValue().value());
 		const auto* OutputNode = Cast<DMaterialExpressionFunctionOutput>(Nodes[1].Get());
 		ASSERT_TRUE(OutputNode);
 		EXPECT_EQ(OutputNode->Source.Expression.Get(), Nodes[0].Get());

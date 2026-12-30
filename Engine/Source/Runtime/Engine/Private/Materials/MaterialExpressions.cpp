@@ -15,6 +15,7 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Materials/MaterialCustomVersion.h"
@@ -484,8 +485,9 @@ namespace Durin
 			{
 				if (const auto* Parameter = Cast<DMaterialExpressionParameter>(this))
 				{
-					const auto* Current = Material->FindParameterDefinition(Parameter->Metadata.Id);
-					if (Current && Current->Value.HasSameType(Parameter->GetParameterDefinition().Value))
+					const auto Meta = Parameter->GetParameterValue();
+					const auto* Current = Material->FindParameterDefinition(Meta->GetType(), Meta->Name);
+					if (Current && Current->Value.HasSameType(Meta->Value))
 						return Material->PostEditChangeProperty(Event);
 				}
 			}
@@ -495,10 +497,10 @@ namespace Durin
 		}
 	}
 
-	auto DMaterialExpressionParameter::SetParameterDefinition(const FMaterialParameterDefinition& Definition) -> std::expected<void, std::string>
+	auto DMaterialExpressionParameter::SetParameterDefinition(const FMaterialParameterMetadata& Definition) -> std::expected<void, std::string>
 	{
-		const auto ExpectedType = GetParameterDefinition().Type;
-		if (ExpectedType != Definition.Type)
+		const auto ExpectedType = GetParameterValue()->GetType();
+		if (ExpectedType != Definition.GetType())
 		{
 			return std::unexpected(std::format("{} [parameter {}]", "Material declaration type is invalid.", Definition.Id.ToString()));
 		}
@@ -524,76 +526,81 @@ namespace Durin
 		return {};
 	}
 
-	auto DMaterialExpressionParameter::MakeDefinition(EMaterialParameterType Type, FMaterialParameterValue Value) const
-		-> FMaterialParameterDefinition
+	auto DMaterialExpressionParameter::MakeDefinition(FMaterialParameterValue Value) const
+		-> FMaterialParameterMetadata
 	{
-		return {.Id = Metadata.Id, .Name = Metadata.Name, .Type = Type, .Value = std::move(Value),
+		return {.Id = Metadata.Id, .Name = Metadata.Name, .Value = std::move(Value),
 			.DisplayName = Metadata.DisplayName, .GroupName = Metadata.GroupName,
 			.SortOrder = Metadata.SortOrder, .Presentation = Metadata.Presentation};
 	}
 
 	template<typename TParameter, typename TValue>
-	static auto SetExpressionDefault(TParameter& Parameter, const TValue& Value, const FMaterialParameterMetadata& Meta,
+	static auto SetExpressionDefault(TParameter& Parameter, const TValue& Value,
 		EMaterialExpressionSetParameterValueFlags Flags) -> bool
 	{
-		if (Parameter.DefaultValue != Value)
+		if (Parameter.DefaultValue == Value) return true;
+		Parameter.DefaultValue = Value;
+		if (EnumHasAnyFlags(Flags, EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty))
 		{
-			Parameter.DefaultValue = Value;
-			if (EnumHasAnyFlags(Flags, EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty))
-			{
-				const auto* Property = Parameter.GetClass()->FindPropertyByName("DefaultValue");
-				require(Property);
-				Parameter.PostEditChangeProperty({.MemberProperty = Property, .LeafProperty = Property});
-			}
-		}
-		if (EnumHasAnyFlags(Flags, EMaterialExpressionSetParameterValueFlags::AssignGroupAndSortPriority))
-		{
-			Parameter.Metadata.GroupName = Meta.Group;
-			Parameter.Metadata.SortOrder = Meta.SortPriority;
+			const auto* Property = Parameter.GetClass()->FindPropertyByName("DefaultValue");
+			require(Property);
+			Parameter.PostEditChangeProperty({.MemberProperty = Property, .LeafProperty = Property});
 		}
 		return true;
+	}
+
+	auto DMaterialExpressionStaticBool::GetParameterValue() const -> std::optional<FMaterialParameterMetadata>
+	{
+		return FMaterialParameterMetadata{.Id = DeclarationId, .Name = Name,
+			.Value = FMaterialParameterValue::MakeStaticSwitch(DefaultValue)};
+	}
+
+	auto DMaterialExpressionStaticBool::SetParameterValue(const FName& ParameterName, const FMaterialParameterMetadata& Meta,
+		EMaterialExpressionSetParameterValueFlags Flags) -> bool
+	{
+		if (ParameterName != Name || Meta.GetType() != EMaterialParameterType::StaticSwitch) return false;
+		return SetExpressionDefault(*this, Meta.Value.GetStaticSwitch(), Flags);
 	}
 
 	auto DMaterialExpressionScalarParameter::SetParameterValue(const FName& Name, const FMaterialParameterMetadata& Meta,
 		EMaterialExpressionSetParameterValueFlags Flags) -> bool
 	{
-		if (Name != Metadata.Name || Meta.Value.GetType() != EMaterialParameterType::Scalar) return false;
-		return SetExpressionDefault(*this, Meta.Value.GetScalar(), Meta, Flags);
+		if (Name != Metadata.Name || Meta.GetType() != EMaterialParameterType::Scalar) return false;
+		return SetExpressionDefault(*this, Meta.Value.GetScalar(), Flags);
 	}
 
 	auto DMaterialExpressionVector4Parameter::SetParameterValue(const FName& Name, const FMaterialParameterMetadata& Meta,
 		EMaterialExpressionSetParameterValueFlags Flags) -> bool
 	{
-		if (Name != Metadata.Name || Meta.Value.GetType() != EMaterialParameterType::Vector4) return false;
-		return SetExpressionDefault(*this, Meta.Value.GetVector4(), Meta, Flags);
+		if (Name != Metadata.Name || Meta.GetType() != EMaterialParameterType::Vector4) return false;
+		return SetExpressionDefault(*this, Meta.Value.GetVector4(), Flags);
 	}
 
 	auto DMaterialExpressionTextureParameter::SetParameterValue(const FName& Name, const FMaterialParameterMetadata& Meta,
 		EMaterialExpressionSetParameterValueFlags Flags) -> bool
 	{
-		if (Name != Metadata.Name || Meta.Value.GetType() != EMaterialParameterType::Texture) return false;
+		if (Name != Metadata.Name || Meta.GetType() != EMaterialParameterType::Texture) return false;
 		if (Meta.Value.GetTexture().Dimension != DefaultValue.Dimension) return false;
-		return SetExpressionDefault(*this, Meta.Value.GetTexture(), Meta, Flags);
+		return SetExpressionDefault(*this, Meta.Value.GetTexture(), Flags);
 	}
 
-	auto DMaterialExpressionScalarParameter::GetParameterDefinition() const -> FMaterialParameterDefinition
+	auto DMaterialExpressionScalarParameter::GetParameterValue() const -> std::optional<FMaterialParameterMetadata>
 	{
-		auto Definition = MakeDefinition(EMaterialParameterType::Scalar, FMaterialParameterValue::MakeScalar(DefaultValue));
+		auto Definition = MakeDefinition(FMaterialParameterValue::MakeScalar(DefaultValue));
 		Definition.bHasRange = bHasRange;
 		Definition.MinimumValue = MinimumValue;
 		Definition.MaximumValue = MaximumValue;
 		return Definition;
 	}
 
-	auto DMaterialExpressionVector4Parameter::GetParameterDefinition() const -> FMaterialParameterDefinition
+	auto DMaterialExpressionVector4Parameter::GetParameterValue() const -> std::optional<FMaterialParameterMetadata>
 	{
-		auto Definition = MakeDefinition(EMaterialParameterType::Vector4, FMaterialParameterValue::MakeVector4(DefaultValue));
-		return Definition;
+		return MakeDefinition(FMaterialParameterValue::MakeVector4(DefaultValue));
 	}
 
-	auto DMaterialExpressionTextureParameter::GetParameterDefinition() const -> FMaterialParameterDefinition
+	auto DMaterialExpressionTextureParameter::GetParameterValue() const -> std::optional<FMaterialParameterMetadata>
 	{
-		auto Definition = MakeDefinition(EMaterialParameterType::Texture, FMaterialParameterValue(DefaultValue));
+		auto Definition = MakeDefinition(FMaterialParameterValue(DefaultValue));
 		Definition.TextureUsage = TextureUsage;
 		return Definition;
 	}

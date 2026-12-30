@@ -4,7 +4,7 @@ Summary: Define Factory-backed standalone import, immutable source capture, fami
 
 Modules: CoreDObject, AssetTools, AssetForgeBuiltins, DurinEd
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-30
 
 Durin creates standalone authored assets through `IAssetTools` and reflected
 concrete `DFactory` classes. Texture2D, TextureCube, VolumeTexture, and StaticMesh
@@ -491,8 +491,8 @@ recipe and saving or reloading its material preserve those GUIDs. Building
 another graph from the same inputs creates distinct nodes.
 
 CreateInstances writes factor, texture and UV overrides by name when the
-selected parent exposes a reachable parameter with the matching type and
-texture dimension. Preview identifies missing active inputs by parameter
+selected parent declares a parameter with the matching type and
+texture dimension. Preview identifies missing required inputs by parameter
 name. Partial mapping retains the selected parent. An explicit parent with
 zero matching surface inputs fails preflight. Application uses the same
 matching rules against the current graph. A matching inherited value counts

@@ -35,29 +35,36 @@ index so that comparisons survive object replacement. Read the current inputs
 from the material when inspecting an authored graph.
 
 Concrete parameter expressions own their defaults and declaration metadata.
-`DMaterial::GetParameterDefinitions()` projects those expressions into a read-only
-schema sorted by declaration GUID. It includes the material and every
-transitive function body, even on branches unused by a selected permutation.
-Graph replacement, loading and transaction replay validate the complete
-projection before publishing it. Cook reads a temporary projection without
-changing the live material. Cooked loads validate typed records before
-publishing them. Nodes within one owner can share a parameter GUID when
-their full definitions agree. Across owners, one global parameter name with a
-compatible type and texture dimension contributes one instance control.
+`DMaterialExpression::GetParameterValue()` returns `FMaterialParameterMetadata`
+for named parameters. The value determines its type. The same metadata carries
+the selected value, source and local override state when resolving a parameter
+on a material interface. A static switch value participates in compile-time
+selection. Only scalar, four-lane vector and texture values accept dynamic
+writes. Short vectors remain available for literals and collection members.
+
+`FMaterialCachedExpressionData` owns the declarations exposed by
+`DMaterial::GetParameterDefinitions()`. One builder collects dynamic parameters,
+named static switches, source paths and dependencies from the material and
+transitive function bodies, including unused branches. Graph replacement
+validates a candidate before publishing it. Load and transaction replay use
+the same builder. Cook reads the published cache and serializes the dynamic
+records. Cooked loads validate those records before publication.
+
+A typed name contributes one declaration across local and function nodes.
 The material takes precedence, then functions in depth-first expression order.
 The first occurrence supplies the default, presentation and rename GUID.
 A different default produces a warning.
 
-A dynamic selector pairs `EMaterialParameterType` with `FMaterialParameterInfo`
+A selector pairs `EMaterialParameterType` with `FMaterialParameterInfo`
 (name, association and index). Only global selectors are supported. Scalar,
-Vector4 and Texture may use the same name independently, including across
+Vector4, Texture and StaticSwitch may use the same name independently, including across
 function calls. A GUID cannot identify distinct selectors. Texture dimension
 must agree within a selector, so a 2D and a cube texture cannot share a name.
 Material vectors store four lanes. Promoting a shorter literal or writing
 through a two- or three-component setter fills unused lanes with zero.
 Expression widths and collection member types remain independent.
 
-Typed lookup applies to reachability, instance overrides, MIR binding and
+Typed lookup applies to declarations, instance overrides, MIR binding and
 render updates. Writes infer the type from the value. A single clear names
 the type explicitly and leaves other types with the same name intact.
 Borrowed declaration views expire when their owner changes.
@@ -66,8 +73,8 @@ Graph replacement validates the complete candidate before installing it.
 Parameter defaults and display metadata stay outside shader identity. Editing a
 shared default updates its references within the edited owner. The accepted
 uniform expression set contains only declarations reachable in the selected configuration.
-Editor controls use the [reachable parameter view](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#reachable-parameter-views).
-Unused or incompatible overrides remain available for inspection and removal.
+Editor controls use the [parameter views](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#parameter-views).
+Unmatched or incompatible overrides remain available for inspection and removal.
 
 ### Material instances
 
@@ -76,8 +83,8 @@ authored parent, typed local overrides, static switches, and independent
 property override flags. Values resolve through the bounded parent chain to
 the base declaration. In the editor, authored instances resolve names,
 types and inherited values from declarations before any shader map exists.
-Setting an override requires a reachable parameter. The editor checks the
-authored graph for reachability without compiling shaders.
+Setting an override requires a compatible typed declaration. Disconnected
+parameters and parameters used by other permutations remain editable.
 Use `ResolveParameterValueByInfo` for the effective value and its source,
 and `GetLocalParameterValueByInfo` for the stored override.
 A compatible named override can survive a change of
@@ -91,13 +98,11 @@ accepted shader map and binds compatible local parameter values. It has no
 authored editor data or independent compilation. Its parent may be unprepared
 at creation.
 
-Cooked instances and dynamic instances use the same input lookup. A Set
-requires the full parameter selector and a compatible type, including
-texture dimension, in at least one prepared map for the current backend.
-Unscoped edits, copy, interpolation and orphan detection include pinned
-qualities and feature levels. Scoped reads and uniform evaluation use only the
-selected map's inputs. Lookup neither prepares nor readmits maps. Clear
-can remove a local override even when no map is ready. Editor cooked
+Instance writes, copy and interpolation use declared types and texture
+dimensions independently of shader preparation. An override becomes orphaned
+when its declaration disappears or becomes incompatible. Clearing a local
+override works even without a parent program. Only the selected program's
+inputs participate in uniform evaluation. Editor cooked
 replay uses the admitted pass policy, including for default materials.
 
 `ApplyDynamicParameterUpdates` validates every Set/Clear record before
@@ -239,22 +244,22 @@ updates scene bindings. It does not invalidate the material itself.
 `DMaterialFunctionInterface` supplies the typed signature and dependency
 contract. The concrete function owns its authored body. Calls bind by port
 GUID, so renaming and reordering preserve compatible links. Removed or
-incompatible ports produce diagnostics. A function may own scalar, vector
-and texture parameters independently of its ports. Material default setters
+incompatible ports produce diagnostics. A function may own scalar, vector,
+texture and static switch parameters independently of its ports. Material default setters
 only edit locally declared parameters. Edit a function default at its source
-or override the reachable parameter on a material instance.
+or override the declared parameter on a material instance.
 
-The dependency walk visits each function once per projection, including
+The dependency walk visits each function once per cache build, including
 a transient preview's source. It rejects recursive calls and bounds the
-combined schema at 128 declarations. Repeated calls retain independent
+combined dynamic parameters at 128 declarations. Repeated calls retain independent
 bindings and compilation. An unbound call contributes no declarations.
 Full dependency validation rejects it, and compiling a preview diagnoses
 it when the selected output needs the call. MaterialEditor permits local parameter expressions in
-both graph kinds. The shared editor reachability query records declaration
-paths for graphs with function dependencies.
+both graph kinds. The cache records the source path for
+parameters contributed by functions.
 
 A function publishes independently of loaded callers. Each affected material
-refreshes its own projection. A conflict clears stale definitions and fails
+refreshes its own cache. A conflict clears stale definitions and fails
 compilation and Cook for that caller until repaired. Other callers continue
 updating. A function body publication advances the editor revision. Engine compares
 the reflected structure with the previous publication, using node IDs for

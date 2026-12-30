@@ -139,7 +139,7 @@ Save. The document unsaved marker and the application exit flow include either
 condition. Graph validation and dynamic parameter updates remain immediate on the
 working copy; they reach the source and its scene dependents only through Apply.
 
-## Reachable parameter views
+## Parameter views
 
 The Diagnostics panel reads the current installed map without submitting jobs.
 It shows texture-sampler pairs, Preshader instruction count, uniform bytes,
@@ -147,16 +147,15 @@ shader count, compiled code bytes and compile time. Uniform bytes include
 the reserved header. Loads and constants do not count as instructions.
 See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation).
 
-Instance Parameters reads `GetAuthoredParameterReachability` once per
-refresh. Parent changes, undo and redo refresh inherited values from the
+Instance Parameters lists typed declarations, including disconnected nodes
+and inactive branches. Parent changes, undo and redo refresh inherited values from the
 authored declarations even when the material has no compiled shader map.
 Instance rows show the declaration path for function graphs separately from
 value inheritance. Rows use authored ordering within groups. The material and
 function inspectors list only locally declared parameters, including disconnected
 nodes. Details edits the selected expression. Numeric inline edits and Details update the same
 node-owned default through parameter commands/sessions. Dynamic value changes do
-not request shader compilation. Resource-only combined-node outputs contribute the
-resource dependency without traversing the unused sampling UV branch.
+not request shader compilation.
 
 Parameter panels subscribe to the current material's owning-thread parameter
 invalidation event. Engine propagates definition, value, parent-chain and function
@@ -165,12 +164,9 @@ same mutation boundaries. Package replacement invalidates retained row snapshots
 Stable frames do not traverse parent chains or compare package/render versions.
 Position edits and compilation alone do not invalidate parameter rows.
 A notified refresh rebuilds rows from the current definitions and resolved
-values. The root material shares successful reachability analysis across
-instances for the lifetime of its cached expression data. Failed analysis
-reports diagnostics and remains retryable. A local override which becomes unreachable moves
-to a removal row and remains removable; it is not rendered or
-presented as active. Reconnecting the same GUID restores the preserved base
-value and makes that override eligible again.
+values. An override with a missing or incompatible declaration moves to a
+removal row. Restoring the compatible declaration makes the value available
+again. Changing the selected output alone leaves the override intact.
 
 Parameter controls use the shared
 [property view and submission API](../PropertyEditing/PropertyDetailsViews.md#view-ownership-and-submission).

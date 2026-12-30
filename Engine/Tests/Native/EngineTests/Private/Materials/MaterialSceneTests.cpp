@@ -447,7 +447,7 @@ TEST_F(FMaterialSceneTests, SharedFunctionDefaultUpdatesInheritedUniformsAndPres
 	const FByteBuffer Retained(std::from_range, Before.GetUniformPayload());
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
-	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.5f)),
+	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.5f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	ASSERT_NO_FATAL_FAILURE(Read(*First, After));
 	EXPECT_FALSE(std::ranges::equal(After.GetUniformPayload(), Retained));

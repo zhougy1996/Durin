@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #if DURIN_WITH_EDITOR
+#include "MaterialCachedData.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialProgramTypes.h"
@@ -19,21 +20,18 @@ namespace Durin
 
 namespace Durin::Private
 {
-	auto ReferencesFunction(const DMaterial& Root, const std::function<bool(DMaterialFunctionInterface*)>& Matches) -> bool;
-
-	struct FParameterProjectionOptions
+	struct FCachedExpressionDataOptions
 	{
-		const FMaterialParameterDefinition* SharedParameter = nullptr;
+		const FMaterialParameterMetadata* SharedParameter = nullptr;
 		DMaterialFunction* Preview = nullptr;
 		const FObjectReplacementMap* Replacements = nullptr;
 		const DMaterialExpressionFunctionCall* ChangedCall = nullptr;
 		DMaterialFunctionInterface* NewFunction = nullptr;
-		std::unordered_map<FGuid, std::string>* SourcePaths = nullptr;
 	};
 
-	auto CollectParameterDefinitions(const DObject& Owner, const FMaterialExpressionCollection& Collection,
-		FParameterProjectionOptions Options = {})
-		-> std::expected<std::vector<FMaterialParameterDefinition>, FMaterialProgramDiagnostic>;
+	auto BuildCachedExpressionData(const DObject& Owner, const FMaterialExpressionCollection& Collection,
+		FCachedExpressionDataOptions Options = {})
+		-> std::shared_ptr<FMaterialCachedExpressionData>;
 
 	auto ValidateFunctionPorts(const FMaterialExpressionCollection& Collection) -> FMaterialProgramValidationResult;
 	auto CollectExpressionLayout(const FMaterialExpressionCollection& Collection) -> FMaterialGraphPresentation;

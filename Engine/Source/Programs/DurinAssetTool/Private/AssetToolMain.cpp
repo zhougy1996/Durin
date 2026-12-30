@@ -1448,7 +1448,7 @@ int main(int ArgC, char** ArgV)
 						auto Parameter = Definitions.AppendObject();
 						Parameter.SetChildValue("id", Definition.Id.ToString());
 						Parameter.SetChildValue("name", Definition.Name.ToString());
-						Parameter.SetChildValue("type", static_cast<uint32>(Definition.Type));
+						Parameter.SetChildValue("type", static_cast<uint32>(Definition.GetType()));
 					}
 				}
 				else if (const auto* Instance = Durin::Cast<Durin::DMaterialInstance>(Object))

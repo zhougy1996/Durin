@@ -351,7 +351,7 @@ TEST(FMaterialInstanceTests, MultiLevelResolutionReportsSupplyingSourceAndCurren
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Parent));
 
-	Durin::FResolvedMaterialParameter Resolved;
+	Durin::FMaterialParameterMetadata Resolved;
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_EQ(Resolved.Source, Base);
 	EXPECT_FALSE(Resolved.bHasLocalOverride);
@@ -393,11 +393,11 @@ TEST(FMaterialInstanceTests, ParameterInfoFindsOverridesAcrossIndependentParents
 	const auto Value = FMaterialParameterValue::MakeScalar(.375f);
 	ASSERT_TRUE(Instance->SetParameterValueByInfo(Info, Value));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Replacement));
-	FResolvedMaterialParameter Resolved;
+	FMaterialParameterMetadata Resolved;
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Info, Resolved));
 	EXPECT_TRUE(Resolved.bHasLocalOverride);
 	EXPECT_EQ(Resolved.Value, Value);
-	EXPECT_EQ(Resolved.Definition->Id, NewId);
+	EXPECT_EQ(Resolved.Id, NewId);
 	const FMaterialParameterInfo Layer{.Name = Info.Name, .Association = EMaterialParameterAssociation::LayerParameter, .Index = 0};
 	EXPECT_FALSE(Instance->SetParameterValueByInfo(Layer, Value));
 	EXPECT_FALSE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Layer, Resolved));
@@ -513,9 +513,9 @@ TEST(FMaterialInstanceTests, FunctionDefaultsAreReadOnlyThroughMaterialButAllowO
 	ASSERT_EQ(Base->GetParameterDefinitions().size(), 1u);
 	EXPECT_FALSE(Base->SetScalarParameterValue("Weight", .25f));
 	EXPECT_FALSE(Base->SetScalarParameterValue("Weight", .5f));
-	EXPECT_FALSE(Base->SetParameterValueEditorOnly("Weight", FMaterialParameterMetadata(Base->GetParameterDefinitions().front().Value)));
+	EXPECT_FALSE(Base->SetParameterValueEditorOnly("Weight", FMaterialParameterMetadata{.Value = Base->GetParameterDefinitions().front().Value}));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
-	FResolvedMaterialParameter Resolved;
+	FMaterialParameterMetadata Resolved;
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Weight"}, Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .25f);
 	const auto Override = Instance->SetScalarParameterValue("Weight", .75f);

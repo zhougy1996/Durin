@@ -18,12 +18,12 @@ namespace Durin::MaterialEditor
 		}
 
 		auto CanonicalizeValue(
-			const FMaterialParameterDefinition& Definition,
+			const FMaterialParameterMetadata& Definition,
 			const FMaterialParameterValue& Value
 		)
 			-> FMaterialParameterValue
 		{
-			if (Definition.Type != EMaterialParameterType::Scalar
+			if (Definition.GetType() != EMaterialParameterType::Scalar
 				|| Definition.Presentation != EMaterialParameterPresentation::Integer) return Value;
 			float Scalar = Value.GetScalar();
 			if (!std::isfinite(Scalar)) Scalar = Definition.Value.GetScalar();
@@ -109,24 +109,18 @@ namespace Durin::MaterialEditor
 		Instance = Cast<DMaterialInstance>(Material);
 		Entries.clear();
 		if (!Material) return;
-		const auto Reachability = Instance ? Instance->GetAuthoredParameterReachability() : nullptr;
 		for (const auto& Item : Material->GetParameterDefinitions())
 		{
-			if (Instance && !Reachability->Parameters.contains(Item.GetKey())) continue;
+			if (!IsDynamicMaterialParameterType(Item.GetType())) continue;
 			const auto* Definition = &Item;
-			FResolvedMaterialParameter Resolved;
-			if (!Material->ResolveParameterValueByInfo(Definition->Type, Definition->GetParameterInfo(), Resolved)) continue;
-			std::string DeclarationPath;
-			if (Reachability)
-				if (const auto Found = Reachability->DeclarationPaths.find(Definition->Id); Found != Reachability->DeclarationPaths.end())
-					DeclarationPath = Found->second;
+			FMaterialParameterMetadata Resolved;
+			if (!Material->ResolveParameterValueByInfo(Definition->GetType(), Definition->GetParameterInfo(), Resolved)) continue;
 			Entries.push_back({
 				.Definition = *Definition,
 				.ParameterId = Definition->Id,
 				.ParameterInfo = Definition->GetParameterInfo(),
 				.Value = Resolved.Value,
 				.Source = Resolved.Source,
-				.DeclarationPath = std::move(DeclarationPath),
 				.Control = SelectControl(*Definition),
 				.bCanOverride = Instance != nullptr,
 				.bHasLocalOverride = Resolved.bHasLocalOverride,
@@ -136,33 +130,33 @@ namespace Durin::MaterialEditor
 		if (!Instance) return;
 		Instance->VisitLocalParameterOverrides([&](const FMaterialParameterInfo& Info, const FGuid& Id, const FMaterialParameterValue& Value) {
 			const auto* Definition = Material->FindParameterDefinitionByInfo(Value.GetType(), Info);
-			if (Definition && Definition->Value.HasSameType(Value) && Reachability->Parameters.contains(Definition->GetKey())) return;
+			if (Definition && Definition->Value.HasSameType(Value)) return;
 			Entries.push_back({.ParameterId = Id, .ParameterInfo = Info, .Value = Value, .bCanOverride = true,
 				.bHasLocalOverride = true, .bOrphan = true});
 		});
 	}
 
-	auto FMaterialParameterPanelModel::SelectControl(const FMaterialParameterDefinition& Definition)
+	auto FMaterialParameterPanelModel::SelectControl(const FMaterialParameterMetadata& Definition)
 		-> EMaterialParameterControlKind
 	{
 		switch (Definition.Presentation)
 		{
 		case EMaterialParameterPresentation::Drag:
-			if (Definition.Type == EMaterialParameterType::Scalar)
+			if (Definition.GetType() == EMaterialParameterType::Scalar)
 				return Definition.bHasRange ? EMaterialParameterControlKind::RangedScalar : EMaterialParameterControlKind::Scalar;
-			return (Definition.Type == EMaterialParameterType::Vector4)
+			return (Definition.GetType() == EMaterialParameterType::Vector4)
 				? EMaterialParameterControlKind::Vector : EMaterialParameterControlKind::Unsupported;
 		case EMaterialParameterPresentation::Integer:
-			return Definition.Type == EMaterialParameterType::Scalar
+			return Definition.GetType() == EMaterialParameterType::Scalar
 				? EMaterialParameterControlKind::IntegerScalar : EMaterialParameterControlKind::Unsupported;
 		case EMaterialParameterPresentation::Color:
-			return Definition.Type == EMaterialParameterType::Vector4
+			return Definition.GetType() == EMaterialParameterType::Vector4
 				? EMaterialParameterControlKind::Color : EMaterialParameterControlKind::Unsupported;
 		case EMaterialParameterPresentation::AssetPicker:
-			return Definition.Type == EMaterialParameterType::Texture
+			return Definition.GetType() == EMaterialParameterType::Texture
 				? EMaterialParameterControlKind::AssetPicker : EMaterialParameterControlKind::Unsupported;
 		case EMaterialParameterPresentation::Default:
-			switch (Definition.Type)
+			switch (Definition.GetType())
 			{
 			case EMaterialParameterType::Scalar:
 				return Definition.bHasRange ? EMaterialParameterControlKind::RangedScalar
@@ -183,9 +177,9 @@ namespace Durin::MaterialEditor
 	) const -> bool
 	{
 		if (!Entry.Definition || Entry.bOrphan || !Material || !Instance || !Entry.bHasLocalOverride) return false;
-		if (Entry.Definition->Type != Value.GetType()
+		if (Entry.Definition->GetType() != Value.GetType()
 			|| (Value.GetType() == EMaterialParameterType::Texture && !Value.GetTexture().IsValid())) return false;
-		return VisitMaterialParameterValueType(Entry.Definition->Type, [&]<typename TRecord>() {
+		return VisitMaterialParameterValueType(Entry.Definition->GetType(), [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			if (!Property || !Property->GetInner() || Property->GetInner()->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return false;
 			const auto* Record = static_cast<const FStructProperty*>(Property->GetInner());
@@ -219,7 +213,7 @@ namespace Durin::MaterialEditor
 	) const -> bool
 	{
 		if (!Instance || !Entry.Definition || Entry.bOrphan || Entry.bHasLocalOverride == bEnabled) return false;
-		return VisitMaterialParameterValueType(Entry.Definition->Type, [&]<typename TRecord>() {
+		return VisitMaterialParameterValueType(Entry.Definition->GetType(), [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			return SubmitRootArrayEdit(Error, Instance, Property,
 				bEnabled ? EPropertyChangeType::ArrayAdd : EPropertyChangeType::ArrayRemove,

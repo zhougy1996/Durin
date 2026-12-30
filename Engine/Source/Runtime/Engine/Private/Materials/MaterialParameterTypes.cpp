@@ -97,6 +97,7 @@ namespace Durin
 			else if constexpr (std::is_same_v<T, FVector2>) return EMaterialParameterType::Vector2;
 			else if constexpr (std::is_same_v<T, FVector3>) return EMaterialParameterType::Vector;
 			else if constexpr (std::is_same_v<T, FVector4>) return EMaterialParameterType::Vector4;
+			else if constexpr (std::is_same_v<T, bool>) return EMaterialParameterType::StaticSwitch;
 			else return EMaterialParameterType::Texture;
 		}, Value);
 	}
@@ -174,9 +175,9 @@ namespace Durin
 	}
 
 	auto ValidateMaterialParameterDefinitions(
-		std::span<const FMaterialParameterDefinition> Definitions, bool bRequireExpressionIds) -> FMaterialParameterValidationResult
+		std::span<const FMaterialParameterMetadata> Definitions, bool bRequireExpressionIds) -> FMaterialParameterValidationResult
 	{
-		if (Definitions.size() > MaterialMaxParameterDefinitionCount)
+		if (std::ranges::count_if(Definitions, IsDynamicMaterialParameterType, &FMaterialParameterMetadata::GetType) > MaterialMaxParameterDefinitionCount)
 		{
 			return {.Error = EMaterialParameterError::TooManyDefinitions};
 		}
@@ -201,9 +202,9 @@ namespace Durin
 			}
 			if (!Private::IsAuthoringMaterialParameterValue(Definition.Value))
 				return {EMaterialParameterError::InvalidDefault, Definition.Id};
-			if (!IsMaterialParameterType(Definition.Type) || Definition.Type != Definition.Value.GetType())
+			if (!IsMaterialParameterType(Definition.GetType()))
 				return {EMaterialParameterError::InvalidType, Definition.Id};
-			if (Definition.Type == EMaterialParameterType::Texture
+			if (Definition.GetType() == EMaterialParameterType::Texture
 				&& (!Definition.Value.GetTexture().IsValid()
 					|| (Definition.Value.GetTexture().Dimension == EMaterialTextureDimension::TextureCube && Definition.TextureUsage == ETextureUsage::Normal)))
 				return {EMaterialParameterError::InvalidMetadata, Definition.Id};

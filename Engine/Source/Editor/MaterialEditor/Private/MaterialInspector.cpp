@@ -85,7 +85,7 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<MSizeBox> Details = MNew<MSizeBox>({});
 		struct FParameterRow
 		{
-			FMaterialParameterDefinition Definition;
+			FMaterialParameterMetadata Definition;
 			std::shared_ptr<MSizeBox> Slot;
 		};
 		std::shared_ptr<MVerticalBox> Parameters = MNew<MVerticalBox>({});
@@ -178,13 +178,13 @@ namespace Durin::MaterialEditor
 
 		auto RefreshParameters(FMaterialEditor& Editor, DMaterialGraph& Graph) -> void
 		{
-			std::vector<FMaterialParameterDefinition> Definitions;
+			std::vector<FMaterialParameterMetadata> Definitions;
 			std::unordered_set<FGuid> Seen;
 			for (const auto& Node : Graph.GetNodes())
 				if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Node->GetMaterialExpression());
 					Parameter && Seen.insert(Parameter->Metadata.Id).second)
-					Definitions.push_back(Parameter->GetParameterDefinition());
-			std::ranges::sort(Definitions, {}, &FMaterialParameterDefinition::Id);
+					Definitions.push_back(Parameter->GetParameterValue().value());
+			std::ranges::sort(Definitions, {}, &FMaterialParameterMetadata::Id);
 			while (Rows.size() > Definitions.size())
 			{
 				Parameters->RemoveChild(Rows.back().Slot);
@@ -224,7 +224,7 @@ namespace Durin::MaterialEditor
 						if (const auto* Parameter = Cast<DMaterialExpressionParameter>(Node->GetMaterialExpression());
 							Parameter && Parameter->Metadata.Id == Id)
 						{
-							auto Next = Parameter->GetParameterDefinition();
+							auto Next = Parameter->GetParameterValue().value();
 							Next.Value = Value;
 							return C->CheckCommand(GraphEditInternals::SetParameterDefinition(*Node, Next));
 						}

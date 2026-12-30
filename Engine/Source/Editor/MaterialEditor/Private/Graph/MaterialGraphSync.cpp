@@ -103,7 +103,8 @@ namespace Durin::MaterialEditor
 		};
 		for (const auto& Change : Changes.Nodes)
 			if ((Change.Flags & N::Content) != N::None)
-				if (const auto* Node = FindNode(Change.NodeId); Node && Cast<DMaterialExpressionStaticBool>(Node->GetMaterialExpression()))
+				if (const auto* Node = FindNode(Change.NodeId); Node && Node->GetMaterialExpression()
+					&& Node->GetMaterialExpression()->GetOutputValueType(0) == EMaterialProgramValueType::StaticBool)
 					ChangedOutputs.insert(Change.NodeId);
 		for (const auto& Change : Changes.Nodes)
 			if ((Change.Flags & N::Inputs) != N::None)

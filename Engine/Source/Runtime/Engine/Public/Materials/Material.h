@@ -20,12 +20,13 @@ namespace Durin
 	class DTexture;
 	class DMaterialFunction;
 	class IObjectReplacementParticipant;
+	struct FMaterialCachedExpressionData;
 	struct FMaterialConfiguration
 	{
 		EMaterialDomain Domain = EMaterialDomain::Surface;
 		FMaterialStaticProperties Properties;
 	};
-	// Rebinds native parameter-schema texture references alongside reflected graph owners.
+	// Rebinds cached texture references alongside reflected graph owners.
 	ENGINE_API auto MakeMaterialReferenceReplacementParticipant() -> std::shared_ptr<IObjectReplacementParticipant>;
 
 	DCLASS()
@@ -90,7 +91,7 @@ namespace Durin
 		ENGINE_API static auto ShutdownDefaultMaterials() -> void;
 		ENGINE_API static auto GetDefaultMaterial() -> DMaterial*;
 
-		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
+		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata> override;
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
 		auto GetEditorOnlyData() -> DMaterialEditorOnlyData* override { return Cast<DMaterialEditorOnlyData>(Super::GetEditorOnlyData()); }
@@ -139,7 +140,7 @@ namespace Durin
 		ENGINE_API auto SetMaterialGraphPresentation(
 			FMaterialGraphPresentation InPresentation) -> void;
 #endif
-		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
+		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool override;
 		auto GetStaticProperties() const -> const FMaterialStaticProperties& override { return StaticProperties; }
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetStaticProperties(const FMaterialStaticProperties& InProperties) -> std::expected<void, std::string>;
@@ -176,7 +177,7 @@ namespace Durin
 #endif
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialEditorOnlyData::StaticClass(); }
-		mutable std::shared_ptr<const FMaterialCachedExpressionData> CachedExpressionData;
+		auto RebuildCachedExpressionData() const -> std::shared_ptr<FMaterialCachedExpressionData>;
 		TWeakObjectPtr<DMaterialFunction> FunctionPreviewSource;
 		FGuid FunctionPreviewOutput;
 		FMaterialGraphChangeSource GraphChanges;
@@ -191,9 +192,7 @@ namespace Durin
 		DPROPERTY(Edit)
 		FMaterialStaticProperties StaticProperties;
 
-		// Read-only projection of graph owners.
-		// Resources are retained by explicit reference collection.
-		std::vector<FMaterialParameterDefinition> ParameterSchema;
+		mutable std::shared_ptr<FMaterialCachedExpressionData> CachedExpressionData;
 
 #if DURIN_WITH_EDITORONLY_DATA
 		static void VisitNumericField(auto& Owner, EMaterialProperty Property, auto&& Visit);

@@ -159,7 +159,7 @@ TEST(FMaterialPackageTests, LoadingCallerRebuildsSchemaFromExternalFunction)
 		SavedState = Function->GetStateId();
 		auto* Stored = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 		ASSERT_TRUE(Stored);
-		ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.375f)),
+		ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.375f)},
 			EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 		EXPECT_EQ(Function->GetStateId(), SavedState);
 		ASSERT_TRUE(SavePackage(Function->GetPackage()));

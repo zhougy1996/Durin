@@ -607,7 +607,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Instance->SetTextureParameterValue("Cube", nullptr));
 		Capture({255,255,255});
 
-		FResolvedMaterialParameter Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Sample->Metadata.Name}, Resolved));
+		FMaterialParameterMetadata Resolved; ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Sample->Metadata.Name}, Resolved));
 		Resolved.Value.GetTexture().TextureFallback = EMaterialTextureFallback::Black;
 		ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = Sample->Metadata.Name},Resolved.Value));
 		Capture({0,0,0});

@@ -89,8 +89,12 @@ namespace Durin
 
 	auto DMaterialExpressionNumeric::GetMenuCategory() const -> std::string_view { return "Math"; }
 
-	auto DMaterialExpressionStaticBool::GetCreationName() const -> std::string_view { return "Static Bool"; }
-	auto DMaterialExpressionStaticBool::GetCreationDescription() const -> std::string_view { return "Declares a root-owned compile-time boolean keyed by stable GUID."; }
+	auto DMaterialExpressionStaticBoolConstant::GetCreationName() const -> std::string_view { return "Static Bool"; }
+	auto DMaterialExpressionStaticBoolConstant::GetCreationDescription() const -> std::string_view { return "Provides a constant compile-time boolean."; }
+	auto DMaterialExpressionStaticBoolConstant::GetMenuCategory() const -> std::string_view { return "Static Selection"; }
+
+	auto DMaterialExpressionStaticBool::GetCreationName() const -> std::string_view { return "Static Bool Parameter"; }
+	auto DMaterialExpressionStaticBool::GetCreationDescription() const -> std::string_view { return "Declares a named compile-time boolean."; }
 	auto DMaterialExpressionStaticBool::GetMenuCategory() const -> std::string_view { return "Static Selection"; }
 
 	auto DMaterialExpressionStaticSwitch::GetCreationName() const -> std::string_view { return "Static Switch"; }

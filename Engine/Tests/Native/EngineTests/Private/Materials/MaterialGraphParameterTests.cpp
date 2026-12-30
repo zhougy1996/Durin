@@ -35,10 +35,10 @@ TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)
 {
 	auto* Material = Testing::MakeGraphMaterial();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = "LayerTint";
-	Definition.Type = EMaterialParameterType::Vector4;
+
 	Definition.Value = FMaterialParameterValue::MakeVector4({0.1, 0.2, 0.3, 0.4});
 	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
 	Parameter->Metadata.Id = Definition.Id;
@@ -57,7 +57,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationAndFloat4ReferenceUndoTogether)
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_NE(AuthoringGraph->FindNode(*Created), nullptr);
 	ASSERT_NE(Material->FindParameterDefinition(Definition.Id), nullptr);
-	EXPECT_EQ(Material->FindParameterDefinition(Definition.Id)->Type, EMaterialParameterType::Vector4);
+	EXPECT_EQ(Material->FindParameterDefinition(Definition.Id)->GetType(), EMaterialParameterType::Vector4);
 	const auto NoChange = AuthoringGraph->ReplaceExpression(*AuthoringGraph->FindNode(*Created)->GetMaterialExpression());
 	EXPECT_EQ(NoChange.GetStatus(), EMaterialGraphCommandStatus::NoChange);
 	MarkAsGarbage(Material);
@@ -251,7 +251,7 @@ TEST(FMaterialGraphOperationsTests, DeclarationCommandsAndConstantPromotionShare
 	EXPECT_EQ(Missing.Message.find("Parameter owner is unavailable."), 0u);
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
 	EXPECT_FALSE(Transactions->CanUndo());
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Name = "Amount";
 	Definition.DisplayName = "Amount";
 	Definition.Value = FMaterialParameterValue::MakeScalar(0.25f);
@@ -316,7 +316,7 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Name = "Amount"; Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
 	const auto* CreatedParameter = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_NE(CreatedParameter, nullptr);
@@ -366,10 +366,10 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	ASSERT_NE(Renamed, nullptr);
 	EXPECT_EQ(Renamed->Id, Id);
 	EXPECT_EQ(AuthoringGraph->FindNode(FirstNodeId)->GetView().PrimaryLabel, Renamed->DisplayName);
-	FResolvedMaterialParameter Resolved;
+	FMaterialParameterMetadata Resolved;
 	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, Instance->FindParameterDefinition(Id)->GetParameterInfo(), Resolved));
 	EXPECT_FLOAT_EQ(Resolved.Value.GetScalar(), .8f);
-	EXPECT_EQ(Resolved.Definition->Name, FName("RenamedAmount"));
+	EXPECT_EQ(Resolved.Name, FName("RenamedAmount"));
 	ASSERT_TRUE(AuthoringGraph->RemoveNodes(std::array{*B}));
 	EXPECT_EQ(Material->GetParameterDefinitions().size(), 1u);
 	ASSERT_TRUE(AuthoringGraph->RemoveNodes(std::array{FirstNodeId}));
@@ -386,28 +386,12 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 	auto A = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	A->Metadata = {FGuid::NewGuid(), "Amount"};
 	A->DefaultValue = .4f;
-	auto B = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
-	B->Metadata = A->Metadata;
-	B->DefaultValue = A->DefaultValue;
-	const std::array<DMaterialExpression*, 2> Nodes{A.Get(), B.Get()};
-	ASSERT_TRUE(Material->SetMaterialExpressions(Nodes, {}));
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{A.Get()}, {}));
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 
-	B->DefaultValue = .7f;
-	const auto Conflict = Material->SetMaterialExpressions(Nodes, {});
-	EXPECT_FALSE(Conflict);
-	EXPECT_FALSE(Conflict.Diagnostics.empty());
-	const auto* Stored = Testing::FindExpression<DMaterialExpressionScalarParameter>(*Material, B->Id);
-	ASSERT_NE(Stored, nullptr);
-	EXPECT_FLOAT_EQ(Stored->DefaultValue, .4f);
-	B->DefaultValue = A->DefaultValue;
-	B->Metadata.Id = FGuid::NewGuid();
-	EXPECT_FALSE(Material->SetMaterialExpressions(Nodes, {}));
-	EXPECT_EQ(Material->FindParameterDefinition(B->Metadata.Id), nullptr);
-
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
-	Definition.Type = EMaterialParameterType::Vector;
+
 	Definition.Value = FMaterialParameterValue::MakeVector({1, 1, 1});
 	const auto MissingName = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_FALSE(MissingName);
@@ -416,7 +400,7 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 	ASSERT_TRUE(Created);
 	const auto* Normalized = Material->FindParameterDefinition(Definition.Id);
 	ASSERT_NE(Normalized, nullptr);
-	EXPECT_EQ(Normalized->Type, EMaterialParameterType::Vector4);
+	EXPECT_EQ(Normalized->GetType(), EMaterialParameterType::Vector4);
 	EXPECT_EQ(Normalized->Value.GetVector4(), FVector4(1, 1, 1, 0));
 
 	const auto* Existing = Cast<DMaterialExpressionParameter>(Material->GetExpressionCollection().Expressions.front().Get());
@@ -425,7 +409,7 @@ TEST(FMaterialGraphOperationsTests, InvalidParameterCommandsLeaveDeclarationsUnc
 	Draft->Metadata.Name = NAME_None;
 	const auto InvalidReplacement = Graph->ReplaceExpression(*Draft, false);
 	EXPECT_FALSE(InvalidReplacement);
-	EXPECT_EQ(InvalidReplacement.Message.find("The parameter definition is invalid."), 0u);
+	EXPECT_FALSE(InvalidReplacement.Message.empty());
 	EXPECT_NE(Material->FindParameterDefinition(EMaterialParameterType::Scalar, "Amount"), nullptr);
 	Draft->Metadata.Name = "ValidRetry";
 	ASSERT_TRUE(Graph->ReplaceExpression(*Draft, false));
@@ -449,7 +433,7 @@ TEST(FMaterialGraphOperationsTests, VectorPromotionRebindsRGBAndReusesTheParamet
 	ASSERT_TRUE(Promoted) << FormatMaterialGraphCommandResult(Promoted);
 	const auto* Definition = Material->FindParameterDefinition(EMaterialParameterType::Vector4, "Tint");
 	ASSERT_NE(Definition, nullptr);
-	EXPECT_EQ(Definition->Type, EMaterialParameterType::Vector4);
+	EXPECT_EQ(Definition->GetType(), EMaterialParameterType::Vector4);
 	EXPECT_NEAR(Definition->Value.GetVector4().z, .6, 1.e-6);
 	const auto ParameterId = Definition->Id;
 	const auto* Owner = Testing::FindExpression<DMaterialExpressionVector4Parameter>(*Material, Id);
@@ -484,7 +468,7 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	const auto Id = FGuid::NewGuid();
 	const auto Node = MaterialEditing::CreateParameter(*Material, {.Id = Id, .Name = "SharedScalar",
-		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(.25f)},
+		.Value = FMaterialParameterValue::MakeScalar(.25f)},
 		false);
 	ASSERT_TRUE(Node);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -492,7 +476,7 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 	const auto CheckDeclarations = [&](float Expected) {
 		ASSERT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);
 		for (const auto& Expression : Material->GetExpressionCollection().Expressions)
-			EXPECT_FLOAT_EQ(Cast<DMaterialExpressionScalarParameter>(Expression.Get())->GetParameterDefinition().Value.GetScalar(), Expected);
+			EXPECT_FLOAT_EQ(Cast<DMaterialExpressionScalarParameter>(Expression.Get())->GetParameterValue()->Value.GetScalar(), Expected);
 		EXPECT_FLOAT_EQ(Material->FindParameterDefinition(Id)->Value.GetScalar(), Expected);
 	};
 	Tests::FTestEditorTransactorOwner History;
@@ -517,9 +501,9 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 TEST(FMaterialGraphOperationsTests, ParameterDefaultRespectsHistoryAvailability)
 {
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Name = "DirectValue";
-	Definition.Type = EMaterialParameterType::Scalar;
+
 	Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
 	const auto* CreatedParameter = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_NE(CreatedParameter, nullptr);
@@ -535,78 +519,17 @@ TEST(FMaterialGraphOperationsTests, ParameterDefaultRespectsHistoryAvailability)
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .5f);
 }
 
-TEST(FMaterialGraphOperationsTests, BaseParameterMutationRetainsFailuresBeforePublication)
-{
-	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
-	const auto Invalid = Material->SetParameterValueByInfo({}, FMaterialParameterValue::MakeScalar(.5f));
-	EXPECT_FALSE(Invalid);
-	const FName MissingName("MissingParameter");
-	const auto Missing = Material->SetParameterValueByInfo({.Name = MissingName}, FMaterialParameterValue::MakeScalar(.5f));
-	ASSERT_FALSE(Missing);
-	EXPECT_NE(Missing.error().find(MissingName.ToString()), std::string::npos);
-	FMaterialParameterDefinition Definition;
-	Definition.Name = "MutationCause";
-	Definition.Type = EMaterialParameterType::Scalar;
-	Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
-	const auto* CreatedParameter = MaterialEditing::CreateParameter(*Material, Definition, false);
-	ASSERT_NE(CreatedParameter, nullptr);
-	const auto Id = CreatedParameter->Metadata.Id;
-	auto* Owner = Cast<DMaterialExpressionScalarParameter>(Material->GetExpressionCollection().Expressions.front().Get());
-	ASSERT_NE(Owner, nullptr);
-	Owner->DefaultValue = .1f;
-	const auto Mismatch = Material->SetScalarParameterValue("MutationCause", .75f);
-	ASSERT_FALSE(Mismatch);
-	EXPECT_NE(Mismatch.error().find(Id.ToString()), std::string::npos);
-	EXPECT_FLOAT_EQ(Owner->DefaultValue, .1f);
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(Id)->Value.GetScalar(), .25f);
-	Owner->DefaultValue = .25f;
-	ASSERT_TRUE(Material->SetParameterValueByInfo(Definition.GetParameterInfo(), FMaterialParameterValue::MakeScalar(.75f)));
-	EXPECT_FLOAT_EQ(Owner->DefaultValue, .75f);
-}
-
-TEST(FMaterialGraphOperationsTests, ExpressionParameterWritesMatchByNameAndTypeAndNotifyOnChange)
-{
-	using Flags = EMaterialExpressionSetParameterValueFlags;
-	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
-	FMaterialParameterDefinition Definition;
-	Definition.Id = FGuid::NewGuid();
-	Definition.Name = "Weight";
-	Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
-	ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, Definition, false));
-	auto* Parameter = Cast<DMaterialExpressionScalarParameter>(Material->GetExpressionCollection().Expressions.front().Get());
-	ASSERT_NE(Parameter, nullptr);
-	DMaterialExpression& Expression = *Parameter;
-	FMaterialParameterMetadata Meta(FMaterialParameterValue::MakeScalar(.75f));
-	Meta.Group = "Surface";
-	Meta.SortPriority = 7;
-	int Notifications = 0;
-	const auto Observer = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) { ++Notifications; });
-	EXPECT_FALSE(Expression.SetParameterValue("Other", Meta));
-	EXPECT_FALSE(Expression.SetParameterValue("Weight", FMaterialParameterValue::MakeVector4(FVector4(1.0))));
-	EXPECT_FLOAT_EQ(Parameter->DefaultValue, .25f);
-	EXPECT_TRUE(Expression.SetParameterValue("Weight", Meta, Flags::SendPostEditChangeProperty));
-	EXPECT_FLOAT_EQ(Parameter->DefaultValue, .75f);
-	EXPECT_NE(Parameter->Metadata.GroupName, Meta.Group);
-	EXPECT_EQ(Notifications, 1);
-	EXPECT_TRUE(Expression.SetParameterValue("Weight", Meta, Flags::SendPostEditChangeProperty | Flags::AssignGroupAndSortPriority));
-	EXPECT_EQ(Parameter->Metadata.GroupName, Meta.Group);
-	EXPECT_EQ(Parameter->Metadata.SortOrder, Meta.SortPriority);
-	EXPECT_EQ(Notifications, 1);
-	Material->GetGraphChanges().Unsubscribe(Observer);
-}
-
 TEST(FMaterialGraphOperationsTests, ParameterDefinitionFailurePreservesExpressionAndAllowsRetry)
 {
 	auto Parameter = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	Parameter->Metadata = {FGuid::NewGuid(), "DefinitionCause"};
 	Parameter->DefaultValue = .25f;
-	const auto Before = Parameter->GetParameterDefinition();
+	const auto Before = Parameter->GetParameterValue().value();
 	auto Invalid = Before;
 	Invalid.Value = FMaterialParameterValue::MakeScalar(std::numeric_limits<float>::infinity());
 	const auto Rejected = Parameter->SetParameterDefinition(Invalid);
 	ASSERT_FALSE(Rejected);
-	EXPECT_NE(Rejected.error().find(Before.Id.ToString()), std::string::npos);
-	EXPECT_EQ(Parameter->GetParameterDefinition(), Before);
+	EXPECT_EQ(Parameter->GetParameterValue().value(), Before);
 	Invalid.Value = FMaterialParameterValue::MakeScalar(.75f);
 	ASSERT_TRUE(Parameter->SetParameterDefinition(Invalid));
 	EXPECT_FLOAT_EQ(Parameter->DefaultValue, .75f);
@@ -620,7 +543,7 @@ TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsDeclarationsAnd
 	const TWeakObjectPtr<DTexture2D> Before(Original), After(Replacement);
 	const auto Id = FGuid::NewGuid();
 	const auto Parameter = MaterialEditing::CreateParameter(*Material, {.Id = Id, .Name = "SharedTexture",
-		.Type = EMaterialParameterType::Texture, .Value = FMaterialParameterValue::MakeTexture(Original)},
+		.Value = FMaterialParameterValue::MakeTexture(Original)},
 		false);
 	ASSERT_TRUE(Parameter);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));

@@ -399,29 +399,6 @@ TEST(FMaterialProgramGeneratorTests, SpatialTransformsCompileAndRejectInvalidNor
 	EXPECT_FALSE(Graph.Compile());
 }
 
-TEST(FMaterialProgramSemanticTests, StaticSelectorsPruneBeforeEmissionAndResourceDiscovery)
-{
-	using namespace Durin;
-	Testing::FMaterialTestGraph Graph;
-	auto* Selector = Graph.Add<DMaterialExpressionStaticBool>();
-	Selector->DeclarationId = FGuid::NewGuid();
-	auto* Switch = Graph.Add<DMaterialExpressionStaticSwitch>();
-	Switch->Condition = {Selector};
-	Switch->FalseValue.SetConstant({.1f});
-	Switch->TrueValue.Connection = {Graph.Parameter("SelectedScalar")};
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {Switch};
-	const auto NormalizeSelection = [&](bool bUseParameter) {
-		Selector->DefaultValue = bUseParameter;
-		return Graph.Compile();
-	};
-	const auto Disabled = NormalizeSelection(false);
-	ASSERT_TRUE(Disabled);
-	EXPECT_FALSE(Disabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "SelectedScalar"}));
-	const auto Enabled = NormalizeSelection(true);
-	ASSERT_TRUE(Enabled);
-	EXPECT_TRUE(Enabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "SelectedScalar"}));
-}
-
 TEST(FMaterialProgramSchemaTests,
 	SurfaceBuildDiagnosesInvalidValuesCyclesAndDepth)
 {

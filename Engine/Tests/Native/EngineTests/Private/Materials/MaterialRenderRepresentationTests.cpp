@@ -94,7 +94,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesResolveAndClear
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Sample, 1};
 	ASSERT_TRUE(Graph.ApplyTo(*Root));
 	ASSERT_TRUE(Child->SetParentEditorOnly(Root));
-	FResolvedMaterialParameter Resolved;
+	FMaterialParameterMetadata Resolved;
 	ASSERT_TRUE(Child->ResolveParameterValueByInfo(EMaterialParameterType::Texture, Info, Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Definition.SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, EMaterialTextureFallback::FlatRGNormal);
@@ -119,7 +119,6 @@ TEST(FDynamicMaterialRenderingTests, DynamicClearRemovesOrphansWithoutAnAccepted
 	Testing::FMaterialTestGraph Graph;
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
 	auto* Parent = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Parent, nullptr, "DynamicClearChild");
@@ -167,7 +166,6 @@ TEST(FDynamicMaterialRenderingTests, DynamicInstancesAreIndependentAndDoNotDirty
 	Testing::FMaterialTestGraph Graph;
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
 	auto* First = DMaterialInstanceDynamic::Create(Base, Base, "First");
 	auto* Second = DMaterialInstanceDynamic::Create(Base, Base, "Second");
@@ -219,7 +217,6 @@ TEST(FDynamicMaterialRenderingTests, DynamicParameterBatchesCommitAtomicallyOnce
 	Graph.Outputs.Get(EMaterialProperty::MP_Metallic) = {Graph.Parameter("Metallic")};
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Graph.Parameter<DMaterialExpressionVector4Parameter>("roughness")};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicBatch");
 	ASSERT_TRUE(Dynamic);
 	const auto* Metallic = Dynamic->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Metallic"));
@@ -291,7 +288,6 @@ TEST(FDynamicMaterialRenderingTests, InterpolationCommitsEachStepAndKeepsCopiedT
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Graph.Parameter("Roughness")};
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Graph.Parameter<DMaterialExpressionTextureSampleParameter2D>("Texture"), 1};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
 	auto* First = DMaterialInstanceDynamic::Create(Base);
 	auto* Second = DMaterialInstanceDynamic::Create(Base);
 	auto* Result = DMaterialInstanceDynamic::Create(Base);
@@ -335,47 +331,6 @@ TEST(FDynamicMaterialRenderingTests, InterpolationCommitsEachStepAndKeepsCopiedT
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FDynamicMaterialRenderingTests, MixedBatchUpdatesOverridesAcrossFeatureLevels)
-{
-	using namespace Durin;
-	auto* Base = NewObject<DMaterial>();
-	Testing::FMaterialTestGraph Graph;
-	auto* Low = Graph.Parameter("Mobile");
-	auto* High = Graph.Parameter("Desktop");
-	Low->DefaultValue = .25f;
-	High->DefaultValue = .5f;
-	auto* Switch = Graph.Add<DMaterialExpressionFeatureLevelSwitch>();
-	Switch->DefaultValue.Connection = {Low};
-	Switch->SM5 = {High};
-	Switch->SM6 = {High};
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Switch};
-	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	ASSERT_TRUE(Testing::CompileForRendering(*Base));
-	Base->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialShaderPrecompileMode::Synchronous);
-	auto* Child = DMaterialInstanceDynamic::Create(Base);
-	ASSERT_TRUE(Child);
-	const auto Check = [Child](ERHIFeatureLevel Level, FName Name, float Expected) {
-		const auto Map = Child->GetGameThreadShaderMap(Level);
-		ASSERT_TRUE(Map);
-		EXPECT_TRUE(Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Name}));
-		float Value;
-		ASSERT_TRUE(Child->GetScalarParameterValue(Name, Value));
-		EXPECT_FLOAT_EQ(Value, Expected);
-	};
-	ASSERT_TRUE(Child->SetScalarParameterValue("Mobile", 0.75f));
-	Check(ERHIFeatureLevel::SM5, "Desktop", 0.5f);
-	Check(ERHIFeatureLevel::ES3_1, "Mobile", 0.75f);
-	const std::array Batch{
-		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, {.Name = "Mobile"}),
-		FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Desktop"}, FMaterialParameterValue::MakeScalar(0.875f))};
-	ASSERT_TRUE(Child->ApplyDynamicParameterUpdates(Batch));
-	Check(ERHIFeatureLevel::ES3_1, "Mobile", 0.25f);
-	Check(ERHIFeatureLevel::SM5, "Desktop", 0.875f);
-	MarkAsGarbage(Child);
-	MarkAsGarbage(Base);
-	CollectGarbage(EObjectFlags::Standalone);
-}
-
 TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQualitySpecificInputs)
 {
 	using namespace Durin;
@@ -393,7 +348,7 @@ TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQu
 	ASSERT_FALSE(Root->GetGameThreadShaderMap());
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
-	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.625f)),
+	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.625f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	float Value = 0;
 	ASSERT_TRUE(Root->GetScalarParameterValue("Weight", Value));

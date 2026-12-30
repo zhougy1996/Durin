@@ -174,8 +174,8 @@ a typed parameter from the selected input,
 inserting a channel mask when required. Constant conversion preserves the
 node GUID and compatible links. Shared parameter commands resolve case-insensitive
 names and types within the edited owner. A compatible existing name reuses the destination declaration's
-GUID, default, and metadata. An unused name creates a declaration. A conflicting
-type rejects. Renaming the shared declaration updates every reference without
+GUID, default, and metadata. An unused typed name creates a declaration. Different types may share a name.
+Texture dimensions must agree within one typed name. Renaming the shared declaration updates every reference without
 changing parameter identity. Rebinding a node changes only that node's
 declaration. Deleting one reference leaves other owners intact.
 
@@ -307,7 +307,7 @@ if a node GUID matches.
 - **Parameters.** Reuse a compatible destination name and type, including
   its current default and metadata. An unused name receives a fresh
   declaration GUID. Multiple copied references to the same declaration stay
-  shared. Conflicting local declarations reject atomically. The same
+  shared. Incompatible texture dimensions reject atomically. The same
   rules apply to both materials and functions.
 - **Functions.** Pasted terminals get fresh port GUIDs and unique names in
   the destination signature. Copied port-default references are remapped.

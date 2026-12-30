@@ -4,6 +4,8 @@
 #include "Asset/OfflinePreparation.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialExpressionSwitch.h"
 #include "Texture/Texture2D.h"
 #include "DObject/Package.h"
 #include "../../../MaterialTestGraph.h"
@@ -388,7 +390,6 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	const auto Map = Material->GetGameThreadShaderMap();
 	const auto State = Leaf->GetStateId();
 	const auto Revision = Material->GetMaterialContentRevision();
-	const auto Reachability = Material->GetAuthoredParameterReachability();
 	int Notifications = 0;
 	const auto Handle = Material->GetParameterChanges().AddLambda([&]() { ++Notifications; });
 	Weight->DefaultValue = .25f;
@@ -401,12 +402,11 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	EXPECT_EQ(Material->GetParameterDefinitions().front().DisplayName, Weight->Metadata.DisplayName);
 	auto* Stored = Cast<DMaterialExpressionScalarParameter>(Leaf->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Stored);
-	ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata(FMaterialParameterValue::MakeScalar(.5f)),
+	ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.5f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	EXPECT_FLOAT_EQ(Material->GetParameterDefinitions().front().Value.GetScalar(), .5f);
 	EXPECT_EQ(Leaf->GetStateId(), State);
 	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
-	EXPECT_EQ(Material->GetAuthoredParameterReachability(), Reachability);
 	EXPECT_EQ(Material->GetGameThreadShaderMap(), Map);
 	EXPECT_FALSE(Material->HasUnsubmittedEdits());
 
@@ -417,6 +417,43 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	const auto Replacement = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement->GetShaderMapId(), Map->GetShaderMapId());
+}
+
+TEST(FMaterialFunctionCompilerTests, InstanceSwitchSelectsTheFunctionBranchByTypedName)
+{
+	using namespace Durin;
+	FScopedOfflinePreparation Offline;
+	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	Testing::FMaterialTestGraph Body;
+	auto* Selector = Body.Add<DMaterialExpressionStaticBool>();
+	Selector->DeclarationId = FGuid::NewGuid();
+	Selector->Name = "Detail";
+	auto* Switch = Body.Add<DMaterialExpressionStaticSwitch>();
+	Switch->Condition = {Selector};
+	Switch->FalseValue.SetConstant({.1f});
+	auto* Value = Body.Parameter("Detail");
+	Switch->TrueValue.Connection = {Value};
+	auto* Output = Body.Add<DMaterialExpressionFunctionOutput>();
+	Output->Port = Testing::FunctionPort(1, EMaterialProgramValueType::Float, "Result");
+	Output->Source = {Switch};
+	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{Selector, Value, Switch, Output}));
+
+	Testing::FMaterialTestGraph Graph;
+	auto* Call = Graph.Add<DMaterialExpressionFunctionCall>();
+	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
+	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
+	ASSERT_TRUE(Graph.ApplyTo(*Root));
+	const auto Disabled = Testing::CompileForRendering(*Root);
+	ASSERT_TRUE(Disabled);
+	EXPECT_FALSE(Disabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Detail"}));
+
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Root.Get()));
+	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "Detail"}, true));
+	const auto Enabled = Testing::CompileForRendering(*Instance);
+	ASSERT_TRUE(Enabled);
+	EXPECT_TRUE(Enabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Detail"}));
 }
 
 TEST(FMaterialFunctionCompilerTests, FunctionPublicationInvalidatesOnlyTheConflictingCallerAndRecovers)

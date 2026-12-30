@@ -170,7 +170,7 @@ TEST(FMaterialGraphOperationsTests, TexturePropertyHistoryRetainsOriginalAcrossC
 	TWeakObjectPtr<DTexture2D> WeakOriginal(Original);
 	const FGuid Id = FGuid::NewGuid();
 	ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, {.Id = Id,
-		.Name = FName("Texture"), .Type = EMaterialParameterType::Texture,
+		.Name = FName("Texture"),
 		.Value = FMaterialParameterValue::MakeTexture(Original)}, false));
 	Tests::FTestEditorTransactorOwner History;
 	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, FMaterialParameterValue::MakeTexture(Replacement)));

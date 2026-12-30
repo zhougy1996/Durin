@@ -72,7 +72,7 @@ namespace Durin
 
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
 		ENGINE_API auto GetStaticProperties() const -> const FMaterialStaticProperties& override;
-		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition> override;
+		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata> override;
 		ENGINE_API auto GetLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool;
 		auto HasLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> bool
 		{
@@ -105,7 +105,7 @@ namespace Durin
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
 		ENGINE_API auto ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool;
 #endif
-		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
+		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool override;
 		// Authored assets admit edits before compilation.
 		ENGINE_API virtual auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
@@ -126,7 +126,6 @@ namespace Durin
 		friend class DMaterialInterface;
 		friend class FMaterialUpdateContext;
 		friend class DMaterialInstanceDynamic;
-		auto IsParameterActive(const FMaterialParameterDefinition& Definition) const -> bool;
 #if DURIN_WITH_EDITOR
 		friend class DMaterialInstanceConstant;
 		auto ApplyParentAndPropertyOverrides(DMaterialInterface* InParent, const FMaterialPropertyOverrides& Overrides) -> bool;

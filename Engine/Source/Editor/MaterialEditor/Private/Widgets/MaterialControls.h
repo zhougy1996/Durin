@@ -11,7 +11,7 @@
 namespace Durin::MaterialEditor::Controls
 {
 	inline auto Number(std::string Label, double Value, std::function<bool(double)> Submit,
-		const FMaterialParameterDefinition* Definition = nullptr, bool Integer = false,
+		const FMaterialParameterMetadata* Definition = nullptr, bool Integer = false,
 		std::function<void(std::optional<double>)> Preview = {}) -> std::shared_ptr<MNumericDrag>
 	{
 		FMonaNumber Format{.Step = Integer ? 1.0 : 0.01, .Precision = Integer ? 0 : 3, .Caption = std::move(Label), .bInteger = Integer};
@@ -50,7 +50,7 @@ namespace Durin::MaterialEditor::Controls
 			}, [] {}, std::move(Error));
 	}
 
-	inline auto Parameter(MVerticalBox& Panel, const FMaterialParameterDefinition& Definition, FMaterialParameterValue Value,
+	inline auto Parameter(MVerticalBox& Panel, const FMaterialParameterMetadata& Definition, FMaterialParameterValue Value,
 		std::function<bool(FMaterialParameterValue)> Submit, std::function<void(std::string)> Error,
 		std::weak_ptr<FMaterialParameterPreview> Preview) -> void
 	{

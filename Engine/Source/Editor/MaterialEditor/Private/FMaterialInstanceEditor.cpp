@@ -315,8 +315,8 @@ namespace Durin::MaterialEditor
 				}});
 				Toggle->SetEnabled(Entry.bCanOverride);
 				Panel->AddChild(Toggle);
-				if (!Entry.DeclarationPath.empty())
-					Panel->AddChild(MNew<MLabel>({.Text = "Declared in " + Entry.DeclarationPath}));
+				if (Entry.Definition && !Entry.Definition->DeclarationPath.empty())
+					Panel->AddChild(MNew<MLabel>({.Text = "Declared in " + Entry.Definition->DeclarationPath}));
 				if (!Entry.bHasLocalOverride && Entry.Source)
 					Panel->AddChild(MNew<MLabel>({.Text = "Inherited from " + Entry.Source->GetName()}));
 				auto Fields = MNew<MVerticalBox>({});

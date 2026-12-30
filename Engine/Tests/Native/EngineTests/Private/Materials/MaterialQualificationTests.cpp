@@ -33,11 +33,11 @@ namespace
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 
-	auto MakeMeasuredValue(const Durin::FMaterialParameterDefinition& Definition,
+	auto MakeMeasuredValue(const Durin::FMaterialParameterMetadata& Definition,
 		float Seed) -> Durin::FMaterialParameterValue
 	{
 		using namespace Durin;
-		if (Definition.Type == EMaterialParameterType::Scalar)
+		if (Definition.GetType() == EMaterialParameterType::Scalar)
 			return FMaterialParameterValue::MakeScalar(Seed);
 		return FMaterialParameterValue::MakeVector4(
 			{Seed, Seed + 0.01f, Seed + 0.02f, Seed + 0.03f});
@@ -154,18 +154,13 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
 	ASSERT_TRUE(Base->GetMaterialResourceStatus().IsReady())
 		<< FormatMaterialProgramDiagnostics(Base->GetMaterialResourceDiagnostics());
-	std::vector<const FMaterialParameterDefinition*> Numeric;
-	// Authored parameters can be inactive in the selected material configuration.
-	auto* Probe = DMaterialInstanceDynamic::Create(Base.Get());
-	ASSERT_TRUE(Probe);
+	std::vector<const FMaterialParameterMetadata*> Numeric;
 	for (const auto& Definition : Base->GetParameterDefinitions())
 	{
-		if (Definition.Type != EMaterialParameterType::Scalar && Definition.Type != EMaterialParameterType::Vector4) continue;
-		if (Probe->SetParameterValueByInfo(Definition.GetParameterInfo(), MakeMeasuredValue(Definition, 0.5f)))
-			Numeric.push_back(&Definition);
+		if (Definition.GetType() != EMaterialParameterType::Scalar && Definition.GetType() != EMaterialParameterType::Vector4) continue;
+		Numeric.push_back(&Definition);
 		if (Numeric.size() == 16) break;
 	}
-	MarkAsGarbage(Probe);
 	ASSERT_EQ(Numeric.size(), 16u);
 
 	using FClock = std::chrono::steady_clock;
@@ -235,7 +230,7 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 			std::array RejectedUpdates{
 				FMaterialDynamicParameterUpdate::SetByInfo(Numeric[0]->GetParameterInfo(),
 					MakeMeasuredValue(*Numeric[0], 0.17f)),
-				FMaterialDynamicParameterUpdate::ClearByInfo(Numeric[0]->Type, Numeric[0]->GetParameterInfo()),
+				FMaterialDynamicParameterUpdate::ClearByInfo(Numeric[0]->GetType(), Numeric[0]->GetParameterInfo()),
 			};
 			const auto Rejected = Measure([&](uint32) {
 				for (auto* Instance : Instances)

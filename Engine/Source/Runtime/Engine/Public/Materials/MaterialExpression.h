@@ -8,13 +8,13 @@
 #include "Materials/MaterialExpressionIO.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionPins.h"
+#include "Materials/MaterialTypes.h"
 #endif
 
 #include "MaterialExpression.gen.h"
 
 namespace Durin
 {
-	struct FMaterialParameterMetadata;
 	enum class EMaterialTextureReadMode : uint8;
 
 #if DURIN_WITH_EDITOR
@@ -22,8 +22,6 @@ namespace Durin
 	{
 		None = 0,
 		SendPostEditChangeProperty = 1 << 0,
-		NoUpdateExpressionGuid = 1 << 1,
-		AssignGroupAndSortPriority = 1 << 2,
 	};
 	ENUM_CLASS_FLAGS(EMaterialExpressionSetParameterValueFlags);
 
@@ -155,6 +153,7 @@ namespace Durin
 			if (const auto Output = GetOutput(Index)) return Output->Type;
 			return {};
 		}
+		virtual auto GetParameterValue() const -> std::optional<FMaterialParameterMetadata> { return {}; }
 		virtual auto SetParameterValue(const FName& Name, const FMaterialParameterMetadata& Meta,
 			EMaterialExpressionSetParameterValueFlags Flags = EMaterialExpressionSetParameterValueFlags::None) -> bool { return false; }
 		virtual auto CanRenameNode() const -> bool { return false; }

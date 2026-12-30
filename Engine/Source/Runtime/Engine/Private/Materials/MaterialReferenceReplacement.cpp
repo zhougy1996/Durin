@@ -1,4 +1,5 @@
 #include "Materials/Material.h"
+#include "MaterialCachedData.h"
 #if DURIN_WITH_EDITOR
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialFunctionInterface.h"
@@ -15,13 +16,13 @@ namespace Durin
 {
 	class FMaterialReferenceReplacementParticipant final : public IObjectReplacementParticipant
 	{
-		struct FSchemaWrite
+		struct FCacheWrite
 		{
 			TStrongObjectPtr<DMaterial> Owner;
-			std::vector<FMaterialParameterDefinition> Before;
-			std::vector<FMaterialParameterDefinition> After;
+			std::shared_ptr<FMaterialCachedExpressionData> Before;
+			std::shared_ptr<FMaterialCachedExpressionData> After;
 		};
-		std::vector<FSchemaWrite> Writes;
+		std::vector<FCacheWrite> Writes;
 		struct FVisualizationWrite
 		{
 			size_t Index;
@@ -94,29 +95,37 @@ namespace Durin
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterial>(EObjectQueryScope::IncludeUnpublished))
 			{
 				if (!IsValid(Material) || Map.Find(Material)) continue;
-				auto Schema = Material->ParameterSchema;
+				auto Data = Material->CachedExpressionData;
 #if DURIN_WITH_EDITOR
 				if (bReplacingFunctions && Material->GetEditorOnlyData()
-					&& Private::ReferencesFunction(*Material, [&](auto* Function) { return Map.Find(Function) != nullptr; }))
+					&& std::ranges::any_of(Data->Functions, [&](const auto& Stamp) { return Map.Find(Stamp.Owner.ResolveObjectPtr()); }))
 				{
-					auto Candidate = Private::CollectParameterDefinitions(*Material, Material->GetExpressionCollection(), {.Replacements = &Map});
-					if (!Candidate) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-					Schema = std::move(*Candidate);
+					Data = Private::BuildCachedExpressionData(*Material, Material->GetExpressionCollection(), {.Replacements = &Map});
+					if (Data->Error) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 				}
 #endif
-				for (auto& Definition : Schema)
+				for (size_t Index = 0; Index < Data->Parameters.size(); ++Index)
 				{
-					if (Definition.Type != EMaterialParameterType::Texture) continue;
+					const auto& Definition = Data->Parameters[Index];
+					if (Definition.GetType() != EMaterialParameterType::Texture) continue;
 					auto& Texture = Definition.Value.GetTexture().Texture;
 					if (const auto* Entry = Map.Find(Texture.Get()))
 					{
 						if (Entry->Replacement && !Cast<DTexture>(Entry->Replacement))
 							return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-						Texture = Cast<DTexture>(Entry->Replacement);
-						if (!Definition.Value.GetTexture().IsValid()) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
+						if (Data == Material->CachedExpressionData)
+						{
+							Data = std::make_shared<FMaterialCachedExpressionData>(*Data);
+#if DURIN_WITH_EDITOR
+							Data->Captures.clear();
+#endif
+						}
+						auto& Value = Data->Parameters[Index].Value.GetTexture();
+						Value.Texture = Cast<DTexture>(Entry->Replacement);
+						if (!Value.IsValid()) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 					}
 				}
-				if (Schema != Material->ParameterSchema) Writes.push_back({TStrongObjectPtr<DMaterial>(Material), Material->ParameterSchema, std::move(Schema)});
+				if (Data != Material->CachedExpressionData) Writes.push_back({TStrongObjectPtr<DMaterial>(Material), Material->CachedExpressionData, std::move(Data)});
 			}
 			return {};
 		}
@@ -126,7 +135,7 @@ namespace Durin
 			for (const auto& Write : VisualizationWrites)
 				if (Write.Index >= Records.size() || Records[Write.Index].Material.Get() != Write.Before) return false;
 			return Private::GetMaterialDependencyIndex().Revision == DependencyRevision && std::ranges::all_of(Writes, [](const auto& Write) {
-				return Write.Owner.Get() && Write.Owner->ParameterSchema == Write.Before;
+				return Write.Owner.Get() && Write.Owner->CachedExpressionData == Write.Before;
 			}) && std::ranges::all_of(CollectionWrites, [](const auto& Write) {
 				if (!Write.Owner.Get() || Write.Owner->States.size() != Write.StateCount) return false;
 				const auto State = Write.Owner->States.find(Write.Id);
@@ -146,7 +155,7 @@ namespace Durin
 		{
 			for (auto& Write : VisualizationWrites)
 				GetBufferVisualizationData().Records[Write.Index].Material = std::move(Write.After);
-			for (auto& Write : Writes) Write.Owner->ParameterSchema.swap(Write.After);
+			for (auto& Write : Writes) Write.Owner->CachedExpressionData.swap(Write.After);
 			for (auto& Write : CollectionWrites) Write.Owner->States.find(Write.Id)->second = std::move(Write.After);
 			std::swap(Private::GetMaterialDependencyIndex(), *PreparedDependencies);
 			bCommitted = true;

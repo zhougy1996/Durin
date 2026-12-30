@@ -638,10 +638,10 @@ TEST_F(FMaterialEditingSessionTests, ParameterDefaultsAndStaticPropertiesStayInT
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	const auto OriginalProperties = Source->GetStaticProperties();
-	FMaterialParameterDefinition Definition;
+	FMaterialParameterMetadata Definition;
 	Definition.Id = FGuid::NewGuid();
 	Definition.Name = FName("DraftValue");
-	Definition.Type = EMaterialParameterType::Scalar;
+
 	Definition.Value.GetScalar() = 0.23f;
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> Parameter(NewObject<DMaterialExpressionScalarParameter>());
 	Parameter->Id = FGuid::NewGuid(); Parameter->Metadata = {.Id = Definition.Id, .Name = Definition.Name};

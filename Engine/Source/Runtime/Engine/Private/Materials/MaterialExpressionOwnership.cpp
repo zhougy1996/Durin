@@ -171,22 +171,6 @@ namespace Durin
 		return Function->GetEditorOnlyData()->ExpressionCollection.Expressions;
 	}
 
-	auto FMaterialExpressionEditing::GetParameterDeclarations(const DMaterial& Owner, const FMaterialParameterDefinition& Definition)
-		-> std::expected<std::vector<DMaterialExpressionParameter*>, std::string>
-	{
-		std::vector<DMaterialExpressionParameter*> Declarations;
-		for (const auto& Expression : Owner.GetExpressionCollection().Expressions)
-			if (auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get()); Parameter && Parameter->Metadata.Id == Definition.Id)
-			{
-				if (Parameter->GetParameterDefinition() != Definition)
-					return std::unexpected(std::format("The parameter expression disagrees with its declaration. [parameter {}]", Definition.Id.ToString()));
-				Declarations.push_back(Parameter);
-			}
-		if (Declarations.empty())
-			return std::unexpected(std::format("Edit the declaring function or use a material instance override. [parameter {}]", Definition.Id.ToString()));
-		return Declarations;
-	}
-
 	auto FMaterialExpressionEditing::SetRootInputs(DMaterial& Owner, FMaterialRootInputs Inputs) -> bool
 	{
 		if (!Owner.GetEditorOnlyData() || Inputs.FindInvalidConstantWidth()) return false;
@@ -208,7 +192,7 @@ namespace Durin
 	}
 
 	auto FMaterialExpressionEditing::ValidateStorage(const DObject& Owner, const FMaterialExpressionCollection& Collection,
-		const FMaterialParameterDefinition* SharedParameter) -> FMaterialProgramValidationResult
+		const FMaterialParameterMetadata* SharedParameter) -> FMaterialProgramValidationResult
 	{
 		const auto& Expressions = Collection.Expressions;
 		for (const auto& E : Expressions)
@@ -217,8 +201,8 @@ namespace Durin
 				return {.Diagnostics = {{.Message = "Expression children cannot be shared between graph owners."}}};
 		if (const auto* Material = Cast<DMaterial>(&Owner); Material && GetMaterialDomainInputProperties(Material->Domain).empty())
 			return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
-		const auto Schema = Private::CollectParameterDefinitions(Owner, Collection, {.SharedParameter = SharedParameter});
-		if (!Schema) return {.Diagnostics = {Schema.error()}};
+		const auto CandidateData = Private::BuildCachedExpressionData(Owner, Collection, {.SharedParameter = SharedParameter});
+		if (CandidateData->Error) return {.Diagnostics = {*CandidateData->Error}};
 		return {.bSucceeded = true};
 	}
 

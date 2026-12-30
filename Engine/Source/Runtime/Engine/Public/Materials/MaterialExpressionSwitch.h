@@ -10,7 +10,30 @@
 
 namespace Durin
 {
-	// Declares one root-owned compile-time boolean. It never lowers to MIR.
+	DCLASS()
+	class DMaterialExpressionStaticBoolConstant : public DMaterialExpression
+	{
+		GENERATED_BODY()
+	public:
+		explicit DMaterialExpressionStaticBoolConstant(const FObjectInitializer& Initializer) : Super(Initializer) {}
+
+		DPROPERTY(Edit)
+		bool Value = false;
+
+#if DURIN_WITH_EDITOR
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
+		{
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::StaticBool);
+		}
+
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
+	};
+
+	// Preserve the serialized class and field names of existing named switches.
 	DCLASS()
 	class DMaterialExpressionStaticBool : public DMaterialExpression
 	{
@@ -26,6 +49,10 @@ namespace Durin
 		bool DefaultValue = false;
 
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetParameterValue() const -> std::optional<FMaterialParameterMetadata> override;
+		ENGINE_API auto SetParameterValue(const FName& ParameterName, const FMaterialParameterMetadata& Meta,
+			EMaterialExpressionSetParameterValueFlags Flags = EMaterialExpressionSetParameterValueFlags::None) -> bool override;
+
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::StaticBool);

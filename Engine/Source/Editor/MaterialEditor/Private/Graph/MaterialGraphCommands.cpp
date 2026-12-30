@@ -91,7 +91,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 
 	auto ValidateProposedGraph(DObject& Owner, const FMaterialExpressionCollection& Collection,
 		const FProposedLinks& Links, const FMaterialRootInputs* Root,
-		const FMaterialParameterDefinition* SharedParameter) -> FMaterialGraphCommandResult
+		const FMaterialParameterMetadata* SharedParameter) -> FMaterialGraphCommandResult
 	{
 		const auto Validation = FMaterialExpressionEditing::ValidateStorage(Owner, Collection, SharedParameter);
 		if (!Validation) return RejectCommand("The expression storage is invalid.", Validation.Diagnostics);

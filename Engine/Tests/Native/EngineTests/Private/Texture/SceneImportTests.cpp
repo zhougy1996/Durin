@@ -1700,7 +1700,7 @@ TEST(FSceneImportTests, SourceTransformsMaskFactorAndTexturelessEmissiveArePubli
 				ASSERT_TRUE(LoadedValue);
 			}
 	ASSERT_NE(Instance, nullptr);
-	FResolvedMaterialParameter Parameter;
+	FMaterialParameterMetadata Parameter;
 	const auto Resolve = [&](EMaterialParameterType Type, FName Name) {
 		return Instance->ResolveParameterValueByInfo(Type, {.Name = Name}, Parameter);
 	};
@@ -1846,7 +1846,7 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 			}
 			EXPECT_EQ(Reused->GetParent(), Parent);
 			EXPECT_FALSE(Reused->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = MaterialParameters::BaseColorName()}));
-			FResolvedMaterialParameter Value;
+			FMaterialParameterMetadata Value;
 			ASSERT_TRUE(Reused->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, Color->GetParameterInfo(), Value));
 			EXPECT_EQ(Value.Value, Color->Value);
 		}
@@ -2236,7 +2236,7 @@ TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
 			if (!Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Texture, {.Name = MaterialParameters::BaseColorTextureName()})) continue;
 			EXPECT_EQ(Instance->GetStaticProperties().BlendMode, FBX ? EMaterialBlendMode::Opaque : EMaterialBlendMode::Masked);
 			++Textured;
-			FResolvedMaterialParameter Channel;
+			FMaterialParameterMetadata Channel;
 			ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = FName("BaseColorUVChannel")}, Channel));
 			EXPECT_EQ(Channel.Value.GetScalar(), 1);
 			const auto Texture = [&](FName Name) {
@@ -2324,7 +2324,7 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = FName("NormalUVScale")}));
 		EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
 		EXPECT_EQ(Instance->GetStaticProperties().BlendMode, bTranslucent ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Masked);
-		FResolvedMaterialParameter Value;
+		FMaterialParameterMetadata Value;
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, Instance->FindParameterDefinition(UVScaleId)->GetParameterInfo(), Value));
 		EXPECT_EQ(FVector2(Value.Value.GetVector4()), FVector2(2, 3));
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = MaterialParameters::EmissiveName()}, Value));

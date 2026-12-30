@@ -33,7 +33,7 @@ namespace Durin
 
 	DENUM()
 	enum class EMaterialDomain : uint8 { Surface = 0, PostProcess = 1 };
-	inline constexpr uint32 MaterialMaxStaticBoolDeclarations = 32;
+
 
 	DENUM()
 	enum class EMaterialQualityLevel : uint8
@@ -107,13 +107,19 @@ namespace Durin
 		// Appended to preserve the serialized values of the original alternatives.
 		Vector2,
 		Vector4,
+		StaticSwitch,
 	};
 
 	// Short vector values are expression or collection data. Material overrides use four lanes.
-	constexpr auto IsMaterialParameterType(EMaterialParameterType Type) -> bool
+	constexpr auto IsDynamicMaterialParameterType(EMaterialParameterType Type) -> bool
 	{
 		return Type == EMaterialParameterType::Scalar || Type == EMaterialParameterType::Vector4
 			|| Type == EMaterialParameterType::Texture;
+	}
+
+	constexpr auto IsMaterialParameterType(EMaterialParameterType Type) -> bool
+	{
+		return IsDynamicMaterialParameterType(Type) || Type == EMaterialParameterType::StaticSwitch;
 	}
 
 	// Transient identity for global parameters. Serialized records already carry the type through their array.
@@ -343,6 +349,7 @@ namespace Durin
 	{
 	public:
 		FMaterialParameterValue() = default;
+		FMaterialParameterValue(std::same_as<bool> auto InValue) : Value(InValue) {}
 		FMaterialParameterValue(float InValue) : Value(InValue) {}
 		FMaterialParameterValue(const FVector2& InValue) : Value(InValue) {}
 		FMaterialParameterValue(const FVector3& InValue) : Value(InValue) {}
@@ -367,6 +374,8 @@ namespace Durin
 		auto GetTexture() const -> const FMaterialTextureValue& { require(std::holds_alternative<FMaterialTextureValue>(Value)); return std::get<FMaterialTextureValue>(Value); }
 		auto GetTexture() -> FMaterialTextureValue& { require(std::holds_alternative<FMaterialTextureValue>(Value)); return std::get<FMaterialTextureValue>(Value); }
 
+		auto GetStaticSwitch() const -> bool { return std::get<bool>(Value); }
+		static auto MakeStaticSwitch(bool Enabled) -> FMaterialParameterValue { return Enabled; }
 		ENGINE_API static auto MakeScalar(float Value) -> FMaterialParameterValue;
 		ENGINE_API static auto MakeVector2(const FVector2& Value) -> FMaterialParameterValue;
 		ENGINE_API static auto MakeVector(const FVector3& Value) -> FMaterialParameterValue;
@@ -377,35 +386,20 @@ namespace Durin
 			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White) -> FMaterialParameterValue;
 		auto operator==(const FMaterialParameterValue&) const -> bool = default;
 	private:
-		std::variant<float, FVector2, FVector3, FVector4, FMaterialTextureValue> Value = 0.0f;
+		std::variant<float, FVector2, FVector3, FVector4, FMaterialTextureValue, bool> Value = 0.0f;
 	};
 
-#if DURIN_WITH_EDITORONLY_DATA
+	// Transient expression, declaration and resolved parameter data.
 	struct FMaterialParameterMetadata
 	{
-		FMaterialParameterValue Value;
-		FName Group;
-		int32 SortPriority = 0;
-
-		FMaterialParameterMetadata() = default;
-		FMaterialParameterMetadata(const FMaterialParameterValue& InValue) : Value(InValue) {}
-	};
-#endif
-
-	// Derived parameter view; pointers expire when the owner revision changes.
-	struct FMaterialParameterDefinition
-	{
-
-		// Stable identity survives display-name and ordering changes.
+		// Editor identity for rebinding. Runtime lookup uses value type and parameter info.
 		FGuid Id;
 
 		FName Name;
 
-		auto GetKey() const -> FMaterialParameterKey { return {Type, Name}; }
+		auto GetType() const -> EMaterialParameterType { return Value.GetType(); }
+		auto GetKey() const -> FMaterialParameterKey { return {GetType(), Name}; }
 		auto GetParameterInfo() const -> FMaterialParameterInfo { return {.Name = Name}; }
-
-		// Derived declaration type; validation requires agreement with Value.GetType().
-		EMaterialParameterType Type = EMaterialParameterType::Scalar;
 
 		FMaterialParameterValue Value;
 
@@ -427,16 +421,15 @@ namespace Durin
 		// Applies only to Texture parameters.
 		ETextureUsage TextureUsage = ETextureUsage::Color;
 
-		auto operator==(const FMaterialParameterDefinition&) const -> bool = default;
-	};
-
-	// Resolution results are transient views and intentionally are not reflected or serialized.
-	struct FResolvedMaterialParameter
-	{
-		const FMaterialParameterDefinition* Definition = nullptr;
-		FMaterialParameterValue Value;
+#if DURIN_WITH_EDITORONLY_DATA
+		// Empty for declarations local to the graph owner.
+		std::string DeclarationPath;
+#endif
+		// Set only for resolved instance and material queries.
 		DMaterialInterface* Source = nullptr;
 		bool bHasLocalOverride = false;
+
+		auto operator==(const FMaterialParameterMetadata&) const -> bool = default;
 	};
 
 	inline constexpr uint32 MaterialMaxParameterDefinitionCount = 128;
@@ -467,7 +460,7 @@ namespace Durin
 	ENGINE_API auto GetMaterialParameterErrorText(EMaterialParameterError Error) -> std::string_view;
 	// Validates material-owned authored declarations.
 	ENGINE_API auto ValidateMaterialParameterDefinitions(
-		std::span<const FMaterialParameterDefinition> Definitions, bool bRequireExpressionIds = true) -> FMaterialParameterValidationResult;
+		std::span<const FMaterialParameterMetadata> Definitions, bool bRequireExpressionIds = true) -> FMaterialParameterValidationResult;
 	[[nodiscard]] ENGINE_API auto ValidateMaterialStaticProperties(
 		const FMaterialStaticProperties& Properties) -> std::expected<void, std::string>;
     [[nodiscard]] ENGINE_API auto ValidateMaterialConfiguration(EMaterialDomain Domain,

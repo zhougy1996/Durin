@@ -34,6 +34,7 @@ namespace Durin::Private
 			return IsFiniteMaterialComponents(std::array{Value.GetVector4().x, Value.GetVector4().y,
 				Value.GetVector4().z, Value.GetVector4().w});
 		case EMaterialParameterType::Texture:
+		case EMaterialParameterType::StaticSwitch:
 			return true;
 		}
 		return false;

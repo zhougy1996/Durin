@@ -14,7 +14,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		std::string Message;
 		explicit operator bool() const { return Expression.Get() != nullptr; }
 	};
-	MATERIALEDITOR_API auto MakeParameterExpression(const FMaterialParameterDefinition& Definition)
+	MATERIALEDITOR_API auto MakeParameterExpression(const FMaterialParameterMetadata& Definition)
 		-> FParameterExpressionResult;
 	auto InitializeParameter(DMaterialExpressionParameter& Parameter, DObject& Owner, std::string_view BaseName) -> void;
 	// Resolves a new/rebound node by name, or synchronizes an existing shared definition.
