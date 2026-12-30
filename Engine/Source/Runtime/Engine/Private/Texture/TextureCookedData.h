@@ -11,6 +11,7 @@
 #include "Texture/Texture.h"
 #include "Logging/LogMacros.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "Texture/TextureDerivedData.h"
 #include "Asset/Load.h"
 #include "DynamicRHI.h"
@@ -64,7 +65,7 @@ namespace Durin::TexturePrivate
 			if (!Product) return std::unexpected(std::move(Product.error()));
 			if (Control.IsCancelled()) return std::unexpected("Texture Cook cancelled.");
 			FByteBuffer Bytes;
-			FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = Target});
+			FMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = Target});
 			Product->Serialize(Writer);
 			if (Writer.IsError()) return std::unexpected(std::string(Writer.GetError()));
 			auto Bulk = FBulkData::TryCreateDetached(Bytes);
@@ -93,7 +94,7 @@ namespace Durin::TexturePrivate
 			std::unexpected("Cooked texture decode did not complete."));
 		const auto Decode = [Target](FByteView Bytes) -> std::expected<std::unique_ptr<TPlatformData>, std::string> {
 			auto Data = std::make_unique<TPlatformData>();
-			FCanonicalMemoryReader Ar(Bytes, EArchivePurpose::CookedPayload, {.Target = Target});
+			FMemoryReader Ar(Bytes, EArchivePurpose::CookedPayload, {.Target = Target});
 			Data->Serialize(Ar);
 			if (Ar.IsError() || !RequireArchiveEnd(Ar)) return std::unexpected(std::string(Ar.GetError()));
 			if (!Data->IsValid()) return std::unexpected("Cooked texture platform data is invalid.");

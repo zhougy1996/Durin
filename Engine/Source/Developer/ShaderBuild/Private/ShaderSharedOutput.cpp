@@ -3,7 +3,7 @@
 #include "ShaderSharedOutput.h"
 #include "ShaderBuildSession.h"
 #include "Shader/ShaderCompiledOutput.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Serialization/CompactBinary.h"
 
 namespace Durin::ShaderSharedOutput
@@ -83,9 +83,9 @@ namespace Durin::ShaderSharedOutput
 				|| Metadata.size() > MaximumMetadataBytes
 				|| !Output.CheckLimits({.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes}))
 				return std::unexpected(std::string("Shader payload header is incompatible or malformed."));
-			FBinaryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
+			FMemoryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
 			uint32 Count = 0; std::string VirtualShaderPath; FShaderTargetIdentity Target;
-			if (!Reader.ReadU32(Count) || !Reader.ReadString(VirtualShaderPath, MaximumStringBytes)
+			if (!Reader.ReadInteger<uint32>(Count) || !Reader.ReadString(VirtualShaderPath, MaximumStringBytes)
 				|| !ShaderCompiledOutput::ReadTarget(Reader, Target) || Target != Options.Target
 				|| VirtualShaderPath != Options.VirtualShaderPath
 				|| Count != Options.EntryPoints.size() || Output.GetValues().size() != Count * 2)
@@ -95,11 +95,11 @@ namespace Durin::ShaderSharedOutput
 			{
 			FEntry Entry; uint32 Frequency = 0, Format = 0;
 				if (!Reader.ReadString(Entry.SourceName, MaximumStringBytes) || !Reader.ReadString(Entry.BinaryName, MaximumStringBytes)
-					|| !Reader.ReadU32(Frequency) || !Reader.ReadU32(Format)
-					|| !Reader.ReadU32(Entry.ComputeThreadGroupSize[0])
-					|| !Reader.ReadU32(Entry.ComputeThreadGroupSize[1])
-					|| !Reader.ReadU32(Entry.ComputeThreadGroupSize[2])
-					|| !Reader.ReadU64(Entry.Hash.HashLow) || !Reader.ReadU64(Entry.Hash.HashHigh)
+					|| !Reader.ReadInteger<uint32>(Frequency) || !Reader.ReadInteger<uint32>(Format)
+					|| !Reader.ReadInteger<uint32>(Entry.ComputeThreadGroupSize[0])
+					|| !Reader.ReadInteger<uint32>(Entry.ComputeThreadGroupSize[1])
+					|| !Reader.ReadInteger<uint32>(Entry.ComputeThreadGroupSize[2])
+					|| !Reader.ReadInteger<uint64>(Entry.Hash.HashLow) || !Reader.ReadInteger<uint64>(Entry.Hash.HashHigh)
 					|| Entry.SourceName != Options.EntryPoints[Index] || Entry.BinaryName.empty()
 					|| Frequency != uint32(Options.Frequencies[Index])
 					|| Format != uint32(Target.OutputFormat))
@@ -132,8 +132,9 @@ namespace Durin::ShaderSharedOutput
 		std::vector<FSharedByteBuffer> Descriptors;
 		Descriptors.reserve(Product.CompiledShaders.size());
 		uint64 DataBytes = 0;
-		FBinaryWriter Metadata({.MaximumTotalBytes = MaximumMetadataBytes});
-		Metadata.WriteU32(uint32(Product.CompiledShaders.size())); Metadata.WriteString(Options.VirtualShaderPath);
+		FByteBuffer MetadataStorage;
+		FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = MaximumMetadataBytes});
+		Metadata.WriteInteger<uint32>(uint32(Product.CompiledShaders.size())); Metadata.WriteString(Options.VirtualShaderPath);
 		ShaderCompiledOutput::WriteTarget(Metadata, Options.Target);
 		for (size_t Index = 0; Index < Product.CompiledShaders.size(); ++Index)
 		{
@@ -145,21 +146,22 @@ namespace Durin::ShaderSharedOutput
 				|| Shader.GetCode().IsEmpty())
 				return Fail("Shader payload contains invalid compiled output.");
 			Metadata.WriteString(Shader->SourceEntryPoint); Metadata.WriteString(Shader->BinaryEntryPoint);
-			Metadata.WriteU32(uint32(Shader->Frequency)); Metadata.WriteU32(uint32(Shader.GetCodeFormat()));
-			for (uint32 Axis : Shader->ComputeThreadGroupSize) Metadata.WriteU32(Axis);
-			Metadata.WriteU64(Shader.GetCodeHash().HashLow); Metadata.WriteU64(Shader.GetCodeHash().HashHigh);
+			Metadata.WriteInteger(uint32(Shader->Frequency)); Metadata.WriteInteger<uint32>(uint32(Shader.GetCodeFormat()));
+			for (uint32 Axis : Shader->ComputeThreadGroupSize) Metadata.WriteInteger<uint32>(Axis);
+			Metadata.WriteInteger<uint64>(Shader.GetCodeHash().HashLow); Metadata.WriteInteger<uint64>(Shader.GetCodeHash().HashHigh);
 			if (Shader.GetCode().size() > ShaderCompiledOutput::MaximumValueBytes - DataBytes
 				|| Metadata.Tell() > ShaderCompiledOutput::MaximumValueBytes - DataBytes - Shader.GetCode().size())
 				return Fail("Shader payload exceeds its DDC value limit.");
-			FBinaryWriter Descriptor({.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes - DataBytes - Shader.GetCode().size() - Metadata.Tell()});
+			FByteBuffer DescriptorStorage;
+			FMemoryWriter Descriptor(DescriptorStorage, {.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes - DataBytes - Shader.GetCode().size() - Metadata.Tell()});
 			if (auto Result = Product.CompiledShaders[Index].WriteDescriptor(Descriptor); !Result)
 				return Fail(Result.error());
 			DataBytes += Shader.GetCode().size() + Descriptor.Tell();
-			Descriptors.push_back(FSharedByteBuffer::Take(Descriptor.TakeBytes()));
+			Descriptors.push_back(FSharedByteBuffer::Take(std::move(DescriptorStorage)));
 		}
 		if (Context.IsCanceled()) return;
-		if (Metadata.HasError()) return Fail("Shader payload exceeds its DDC value limit.");
-		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
+		if (Metadata.IsError()) return Fail("Shader payload exceeds its DDC value limit.");
+		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
 		if (!Meta) return Fail("Shader payload exceeds its DDC value limit.");
 		uint64 MetadataBytes = Meta->GetBytes().GetSize();
 		std::vector<FCbObject> Diagnostics;
@@ -203,7 +205,7 @@ namespace Durin::ShaderSharedOutput
 			Shader.BinaryEntryPoint = std::move(Entry.BinaryName);
 			Shader.DebugName = Options.VirtualShaderPath.empty() ? Shader.SourceEntryPoint : Options.VirtualShaderPath + "::" + Shader.SourceEntryPoint;
 			Shader.Code = std::move(Entry.Code);
-			FBinaryReader Reader(Entry.Descriptor.GetBytes(), {.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes});
+			FMemoryReader Reader(Entry.Descriptor.GetBytes(), {.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes});
 			auto Stage = FShaderCompilerOutput::ReadDescriptor(Reader, std::move(Shader), Entry.Hash);
 			if (!Stage) return FShaderCompilerResult::Failure(Stage.error());
 			if (!Reader.IsAtEnd()) return FShaderCompilerResult::Failure("Trailing shader descriptor data");

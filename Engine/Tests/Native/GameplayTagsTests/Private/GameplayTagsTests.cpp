@@ -2,6 +2,7 @@
 #include "GameplayTagContainer.h"
 #include "GameplayTagQuery.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 
 #include <gtest/gtest.h>
 
@@ -219,7 +220,7 @@ namespace Durin
 		auto SaveValue(T& Value, const FGameplayTagDictionary& Context) -> FByteBuffer
 		{
 			FByteBuffer Bytes;
-			FCanonicalMemoryWriter Writer(Bytes);
+			FMemoryWriter Writer(Bytes);
 			Value.Serialize(Writer, Context);
 			EXPECT_FALSE(Writer.IsError()) << Writer.GetError();
 			return Bytes;
@@ -228,7 +229,7 @@ namespace Durin
 		template<typename T>
 		auto LoadValue(T& Value, const FGameplayTagDictionary& Context, FByteView Bytes) -> bool
 		{
-			FCanonicalMemoryReader Reader(Bytes);
+			FMemoryReader Reader(Bytes);
 			Value.Serialize(Reader, Context);
 			return !Reader.IsError() && RequireArchiveEnd(Reader);
 		}
@@ -336,7 +337,7 @@ namespace Durin
 		}
 		// A valid prefix never makes a malformed expression safe to publish.
 		FByteBuffer Deep;
-		FCanonicalMemoryWriter Writer(Deep);
+		FMemoryWriter Writer(Deep);
 		uint8 Version = 1;
 		bool Present = true;
 		Writer << Version << Present;

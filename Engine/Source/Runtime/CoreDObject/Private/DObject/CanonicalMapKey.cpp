@@ -1,6 +1,7 @@
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/PackageContainer.h"
 #include "PackageFormatInternal.h"
+#include "Misc/StringHelper.h"
 
 namespace Durin::ObjectPackage
 {
@@ -267,7 +268,8 @@ namespace Durin::ObjectPackage
 
 	auto FCanonicalMapKeyWriter::WriteName(std::string_view PlainName, uint32 Number) -> void
 	{
-		WriteString(PlainName);
+		AppendBigEndian(Bytes, static_cast<uint64>(PlainName.size()));
+		for (const char C : PlainName) Bytes.push_back(static_cast<std::byte>(StringUtils::ToLowerAscii(C)));
 		AppendBigEndian(Bytes, Number);
 	}
 

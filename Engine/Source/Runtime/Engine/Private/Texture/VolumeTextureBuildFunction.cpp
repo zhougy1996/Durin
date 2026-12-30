@@ -1,4 +1,5 @@
 #include "TextureDerivedDataBuild.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITOR
 #include "Texture/ITextureCompressorModule.h"
 #include "TexturePlatformSharedOutput.h"
@@ -52,11 +53,11 @@ namespace Durin::TexturePrivate
 				const auto* SourceInput = Context.FindInput("Source");
 				if (!SourceInput || !MatchesTextureSourceInputFormat(SourceInput->Identity, ETextureSourceKind::Volume)
 					|| SourceInput->Values.empty()) return Fail("Volume input representation is invalid.");
-				FBinaryReader Metadata(SourceInput->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
+				FMemoryReader Metadata(SourceInput->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
 				uint32 Width = 0, Height = 0, Depth = 0, Format = 0;
 				constexpr ETextureSourceFormat Formats[] = {ETextureSourceFormat::R8_UNORM, ETextureSourceFormat::RG8_UNORM,
 					ETextureSourceFormat::RGBA8, ETextureSourceFormat::R16_FLOAT, ETextureSourceFormat::RGBA16_FLOAT};
-				if (!Metadata.ReadU32(Width) || !Metadata.ReadU32(Height) || !Metadata.ReadU32(Depth) || !Metadata.ReadU32(Format)
+				if (!Metadata.ReadInteger<uint32>(Width) || !Metadata.ReadInteger<uint32>(Height) || !Metadata.ReadInteger<uint32>(Depth) || !Metadata.ReadInteger<uint32>(Format)
 					|| !Metadata.IsAtEnd() || Width != Constants->Width || Height != Constants->Height || Depth != Constants->Depth
 					|| Format != static_cast<uint32>(Formats[static_cast<size_t>(Constants->Settings.OutputFormat)]))
 					return Fail("Volume input metadata disagrees with its constants.");

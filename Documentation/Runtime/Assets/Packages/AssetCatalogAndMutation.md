@@ -28,7 +28,7 @@ inspect all asset records; class-specific operations select an exact asset.
 `FAssetData::IsMapAsset()` identifies World exports. `FPackageData::ContainsMap()`
 reports whether the package contains a World. Cache schema 12 stores the saved hash, exported class names, custom versions and persistent
 `PackageFlags` mask, including `ContainsMap` and `CookGenerated`. Both file
-extensions share a catalog key. DAST v19 stores the mask in the fixed summary.
+extensions share a catalog key. DAST v20 stores the mask in the fixed summary.
 Bounded scans and full reads project the same flags even before project
 classes register. The GameThread uses registered classes for per-export
 World identification. The summary remains authoritative for package queries.
@@ -418,9 +418,8 @@ Engine's committed live identity publisher emits Registry OnAssetRenamed once,
 with the new exact asset record and old soft object path. Disk publication and
 projection reconciliation do not repeat this identity notification.
 
-Cook remaps redirected references in `CanonicalizeCookLinker` while preserving
-the identity of the package being saved. Editor Fix Up
-uses ordinary saves. Before retiring a pure alias package, AssetTools checks
+Cook resolves redirected references while preserving the identity of the
+package being saved. Editor Fix Up uses ordinary saves. Before retiring a pure alias package, AssetTools checks
 the current header against the catalog and compares resident source bytes.
 It rechecks file identity and writable mount safety after release callbacks.
 Loaded material functions notify callers through their existing compile policy

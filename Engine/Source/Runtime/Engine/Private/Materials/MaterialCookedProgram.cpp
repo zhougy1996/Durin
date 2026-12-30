@@ -8,7 +8,7 @@
 #endif
 #include "Misc/TargetIdentity.h"
 #include "MaterialShaderSelection.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "MaterialPreshaderValidation.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
@@ -155,14 +155,15 @@ namespace Durin
 			FByteBuffer Interface;
 			if (Ar.IsSaving())
 			{
-				FBinaryWriter Writer;
+				FByteBuffer WriterBuffer;
+				FMemoryWriter Writer(WriterBuffer);
 				ShaderCompiledOutput::WriteInterface(Writer, Stage);
-				Interface = Writer.TakeBytes();
+				Interface = std::move(WriterBuffer);
 			}
 			SerializeByteBuffer(Ar, Interface, 16384);
 			if (Ar.IsLoading() && !Ar.IsError())
 			{
-				FBinaryReader Reader(Interface);
+				FMemoryReader Reader(Interface);
 				auto Identity = ShaderCompiledOutput::ReadInterface(Reader, Shader);
 				if (!Identity || !Reader.IsAtEnd() || Shader.Descriptors.size() > MaterialCookedProgramMaxBindingsPerStage)
 				{
@@ -251,23 +252,24 @@ namespace Durin
 			FByteBuffer Bytes;
 			if constexpr (Saving)
 			{
-				FBinaryWriter Writer;
-				Writer.WriteU32(FShaderBindingContent::Version);
+				FByteBuffer WriterStorage;
+				FMemoryWriter Writer(WriterStorage);
+				Writer.WriteInteger<uint32>(FShaderBindingContent::Version);
 				Entry.Bindings.Write(Writer);
-				if (Writer.HasError() || Entry.Bindings.SchemaIdentity != Signature)
+				if (Writer.IsError() || Entry.Bindings.SchemaIdentity != Signature)
 				{
 					Field.Fail(EArchiveFailureCode::InvalidData, "Invalid material shader bindings.");
 					return;
 				}
-				Bytes = Writer.TakeBytes();
+				Bytes = std::move(WriterStorage);
 			}
 			SerializeByteBuffer(Field, Bytes, 8192);
 			if constexpr (!Saving)
 			{
 				if (Field.IsError()) return;
-				FBinaryReader Reader(Bytes);
+				FMemoryReader Reader(Bytes);
 				uint32 Version;
-				if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version)
+				if (!Reader.ReadInteger<uint32>(Version) || Version != FShaderBindingContent::Version)
 				{
 					Field.Fail(EArchiveFailureCode::InvalidData, "Unsupported shader binding version.");
 					return;
@@ -304,7 +306,7 @@ namespace Durin
 	{
 		if (Resources.size() != MaterialCookedConfigurations.size())
 			return std::unexpected("Incomplete cooked material configuration set.");
-		FCanonicalMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload);
+		FMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload);
 		uint32 Magic = MaterialCookedProgramMagic, Version = MaterialCookedMapSchemaVersion;
 		Ar << Magic << Version << Platform;
 		for (size_t Index = 0; Index < Resources.size(); ++Index)
@@ -315,7 +317,7 @@ namespace Durin
 			if (MaterialCookedConfigurations[Index] != std::pair{Output.FeatureLevel, Output.Quality})
 				return std::unexpected("Unexpected cooked material configuration.");
 			FByteBuffer Payload;
-			FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload);
+			FMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload);
 			std::vector<FMaterialParameterCollectionLayout> Collections;
 			for (const auto& Schema : Output.CollectionLayouts)
 			{
@@ -344,11 +346,11 @@ namespace Durin
 		constexpr size_t ChecksumBytes = 2 * sizeof(uint64);
 		if (Bytes.size() < ChecksumBytes) return std::unexpected("Incomplete material payload.");
 		const auto Payload = Bytes.first(Bytes.size() - ChecksumBytes);
-		FCanonicalMemoryReader Trailer(Bytes.last(ChecksumBytes));
+		FMemoryReader Trailer(Bytes.last(ChecksumBytes));
 		FXxHash128 Checksum;
 		SerializeHash(Trailer, Checksum);
 		if (Checksum != FXxHash128::HashBuffer(Payload)) return std::unexpected("Material payload checksum mismatch.");
-		FCanonicalMemoryReader Ar(Payload, EArchivePurpose::CookedPayload);
+		FMemoryReader Ar(Payload, EArchivePurpose::CookedPayload);
 		uint32 Magic{}, Version{};
 		ECookTargetPlatform StoredPlatform{};
 		Ar << Magic << Version << StoredPlatform;
@@ -376,7 +378,7 @@ namespace Durin
 	{
 		const auto It = std::ranges::find(MaterialCookedConfigurations, std::pair{Level, Quality});
 		if (It == MaterialCookedConfigurations.end()) return std::unexpected("Unsupported cooked material configuration.");
-		FCanonicalMemoryReader Reader(Sections[It - MaterialCookedConfigurations.begin()], EArchivePurpose::CookedPayload);
+		FMemoryReader Reader(Sections[It - MaterialCookedConfigurations.begin()], EArchivePurpose::CookedPayload);
 		auto Map = std::shared_ptr<FMaterialShaderMap>(new FMaterialShaderMap);
 		std::vector<FMaterialParameterCollectionLayout> Collections;
 		std::vector<FShaderCode> Stages;

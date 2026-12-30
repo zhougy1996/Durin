@@ -12,7 +12,7 @@
 #include "Shader/ShaderData.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/MaterialShaderIdentity.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Misc/StringHelper.h"
 #include "Hash/XxHash.h"
 #include "DynamicRHI.h"
@@ -25,14 +25,15 @@ namespace Durin
 	static auto GetMaterialBuildVersion() -> uint64
 	{
 		static const uint64 Version = [] {
-			FBinaryWriter Writer;
+			FByteBuffer WriterStorage;
+			FMemoryWriter Writer(WriterStorage);
 			Writer.WriteString("Durin.Engine.MaterialProgram");
-			Writer.WriteU32(MaterialBuildPrivate::MaterialCompilerRevision);
-			Writer.WriteU32(MaterialBuildPrivate::GeneratorAlgorithmRevision);
-			Writer.WriteU32(GLM_VERSION_MAJOR);
-			Writer.WriteU32(GLM_VERSION_MINOR);
-			Writer.WriteU32(GLM_VERSION_PATCH);
-			const uint64 Hash = FXxHash64::HashBuffer(Writer.TakeBytes()).HashValue;
+			Writer.WriteInteger<uint32>(MaterialBuildPrivate::MaterialCompilerRevision);
+			Writer.WriteInteger<uint32>(MaterialBuildPrivate::GeneratorAlgorithmRevision);
+			Writer.WriteInteger<uint32>(GLM_VERSION_MAJOR);
+			Writer.WriteInteger<uint32>(GLM_VERSION_MINOR);
+			Writer.WriteInteger<uint32>(GLM_VERSION_PATCH);
+			const uint64 Hash = FXxHash64::HashBuffer(WriterStorage).HashValue;
 			return Hash ? Hash : uint64{1};
 		}();
 		return Version;
@@ -52,36 +53,37 @@ namespace Durin
 		if (!BaseMaterialId.IsValid() || Target.empty() || CompilerIdentity.empty()
 			|| !IsSupportedMaterialQualityLevel(Inputs.Selection.Quality) || !IsSupportedMaterialFeatureLevel(Inputs.Selection.FeatureLevel))
 			return {};
-		FBinaryWriter Key;
+		FByteBuffer KeyStorage;
+		FMemoryWriter Key(KeyStorage);
 		Key.WriteString("Durin.AuthoredMaterialShaderMap.v7");
 		Key.WriteGuid(BaseMaterialId);
 		Key.WriteHash128(Inputs.Layout->ContractHash);
-		Key.WriteU64(GetMaterialBuildVersion());
-		Key.WriteU32(MaterialBuildPrivate::CompileAdapterVersion);
+		Key.WriteInteger<uint64>(GetMaterialBuildVersion());
+		Key.WriteInteger<uint32>(MaterialBuildPrivate::CompileAdapterVersion);
 		Key.WriteString(CompilerIdentity);
 		Key.WriteString(Target);
-		Key.WriteU32(Inputs.ResourceLimits.SampledImages);
-		Key.WriteU32(Inputs.ResourceLimits.Samplers);
-		Key.WriteU32(Inputs.ResourceLimits.UniformBuffers);
-		Key.WriteU32(Inputs.ResourceLimits.StageResources);
-		Key.WriteU32(Inputs.ResourceLimits.UniformBufferBytes);
-		Key.WriteU32(MaterialPassContractVersion);
+		Key.WriteInteger<uint32>(Inputs.ResourceLimits.SampledImages);
+		Key.WriteInteger<uint32>(Inputs.ResourceLimits.Samplers);
+		Key.WriteInteger<uint32>(Inputs.ResourceLimits.UniformBuffers);
+		Key.WriteInteger<uint32>(Inputs.ResourceLimits.StageResources);
+		Key.WriteInteger<uint32>(Inputs.ResourceLimits.UniformBufferBytes);
+		Key.WriteInteger<uint32>(MaterialPassContractVersion);
 		Key.WriteHash128(ExpressionDependencies);
-		Key.WriteU8(uint8(Inputs.Selection.Quality));
-		Key.WriteU8(uint8(Inputs.Selection.FeatureLevel));
-		Key.WriteU32(static_cast<uint32>(Inputs.StaticBools.size()));
+		Key.WriteInteger<uint8>(uint8(Inputs.Selection.Quality));
+		Key.WriteInteger<uint8>(uint8(Inputs.Selection.FeatureLevel));
+		Key.WriteInteger<uint32>(static_cast<uint32>(Inputs.StaticBools.size()));
 		for (const auto& [Name, Value] : Inputs.StaticBools)
 		{
 			Key.WriteString(Name);
-			Key.WriteU8(Value);
+			Key.WriteInteger<uint8>(Value);
 		}
-		Key.WriteU32(static_cast<uint32>(Inputs.Dependencies.size()));
+		Key.WriteInteger<uint32>(static_cast<uint32>(Inputs.Dependencies.size()));
 		for (const auto& Dependency : Inputs.Dependencies)
 		{
 			Key.WriteString(Dependency.VirtualPath);
 			Key.WriteHash128(Dependency.ContentHash);
 		}
-		return {.Digest = FXxHash128::HashBuffer(Key.GetBytes())};
+		return {.Digest = FXxHash128::HashBuffer(KeyStorage)};
 	}
 
 	auto ResolveMaterialShaderMapInputs(const DMaterialInterface& Material, const FMaterialCompilationConfiguration& Configuration,

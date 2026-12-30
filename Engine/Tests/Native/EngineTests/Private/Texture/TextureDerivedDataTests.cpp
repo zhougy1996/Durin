@@ -16,6 +16,7 @@
 #include "Runtime/Engine/Private/Texture/TextureDerivedDataKey.h"
 #include "Texture/TextureCube.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "Texture/Texture2DCache.h"
 #include "DerivedDataCache/DerivedDataCache.h"
 
@@ -210,7 +211,7 @@ namespace
 		std::string& OutError) -> bool
 	{
 		OutBytes.clear();
-		Durin::FCanonicalMemoryWriter Ar(
+		Durin::FMemoryWriter Ar(
 			OutBytes, Durin::EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 		const_cast<Durin::FTexturePlatformData&>(PlatformData).Serialize(Ar);
 		OutError = Ar.GetError();
@@ -223,7 +224,7 @@ namespace
 		-> std::expected<void, Durin::FArchiveFailure>
 	{
 		auto Candidate = std::make_unique<Durin::FTexturePlatformData>();
-		Durin::FCanonicalMemoryReader Ar(
+		Durin::FMemoryReader Ar(
 			Bytes, Durin::EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 		Candidate->Serialize(Ar);
 		if (!Ar.IsError()) Durin::RequireArchiveEnd(Ar);
@@ -538,18 +539,18 @@ TEST(FTextureDerivedDataTests, CubePayloadRoundTripsDirectionalSlicesDeterminist
 	Durin::FByteBuffer First;
 	Durin::FByteBuffer Second;
 	const Durin::FArchiveState Context{.Target = {"Win64", "Game"}};
-	Durin::FCanonicalMemoryWriter FirstWriter(
+	Durin::FMemoryWriter FirstWriter(
 		First, Durin::EArchivePurpose::DerivedDataPayload, Context);
 	const_cast<Durin::FTextureCubePlatformData&>(Expected).Serialize(FirstWriter);
 	ASSERT_FALSE(FirstWriter.IsError());
-	Durin::FCanonicalMemoryWriter SecondWriter(
+	Durin::FMemoryWriter SecondWriter(
 		Second, Durin::EArchivePurpose::DerivedDataPayload, Context);
 	const_cast<Durin::FTextureCubePlatformData&>(Expected).Serialize(SecondWriter);
 	ASSERT_FALSE(SecondWriter.IsError());
 	EXPECT_EQ(First, Second);
 
 	Durin::FTextureCubePlatformData Actual;
-	Durin::FCanonicalMemoryReader Reader(First, Durin::EArchivePurpose::DerivedDataPayload, Context);
+	Durin::FMemoryReader Reader(First, Durin::EArchivePurpose::DerivedDataPayload, Context);
 	Actual.Serialize(Reader);
 	ASSERT_FALSE(Reader.IsError());
 	for (size_t FaceIndex = 0; FaceIndex < Expected.Faces.size(); ++FaceIndex)
@@ -559,7 +560,7 @@ TEST(FTextureDerivedDataTests, CubePayloadRoundTripsDirectionalSlicesDeterminist
 	auto WrongOrder = First;
 	WriteU32(WrongOrder, Durin::TexturePayloadHeaderSize, 1);
 	const auto Existing = Actual;
-	Durin::FCanonicalMemoryReader CorruptReader(
+	Durin::FMemoryReader CorruptReader(
 		WrongOrder, Durin::EArchivePurpose::DerivedDataPayload, Context);
 	Actual.Serialize(CorruptReader);
 	EXPECT_TRUE(CorruptReader.IsError());
@@ -573,16 +574,16 @@ TEST(FTextureDerivedDataTests, ArchivesReplaceSequencesAndBoundAdjacentPayloads)
 	FArchiveState Context{.Target = {"Win64", "Game"}};
 	auto Check = [&](auto Source) {
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::Discovery, Context);
+		FMemoryWriter Writer(Bytes, EArchivePurpose::Discovery, Context);
 		Source.Serialize(Writer);
 		ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 		FByteBuffer ContextBytes;
-		FCanonicalMemoryWriter ContextWriter(ContextBytes, EArchivePurpose::DerivedDataPayload,
+		FMemoryWriter ContextWriter(ContextBytes, EArchivePurpose::DerivedDataPayload,
 			Context);
 		Source.Serialize(ContextWriter);
 		EXPECT_FALSE(ContextWriter.IsError());
 		EXPECT_EQ(ContextBytes, Bytes);
-		FCanonicalMemoryReader MissingContext(Bytes);
+		FMemoryReader MissingContext(Bytes);
 		auto DiscardedContext = Source;
 		DiscardedContext.Serialize(MissingContext);
 		ASSERT_TRUE(MissingContext.IsError());
@@ -611,24 +612,24 @@ TEST(FTextureDerivedDataTests, ArchivesReplaceSequencesAndBoundAdjacentPayloads)
 		EXPECT_FALSE(Hasher.IsError());
 		EXPECT_EQ(Hasher.Finalize(), FXxHash128::HashBuffer(Bytes));
 		auto Loaded = Source;
-		FCanonicalMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, Context);
+		FMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, Context);
 		Loaded.Serialize(Reader);
 		ASSERT_FALSE(Reader.IsError());
 		ASSERT_TRUE(RequireArchiveEnd(Reader));
 		FByteBuffer RoundTrip;
-		FCanonicalMemoryWriter Rewriter(RoundTrip, EArchivePurpose::DerivedDataPayload, Context);
+		FMemoryWriter Rewriter(RoundTrip, EArchivePurpose::DerivedDataPayload, Context);
 		Loaded.Serialize(Rewriter);
 		EXPECT_EQ(RoundTrip, Bytes);
 		FByteBuffer Joined = Bytes;
 		Joined.insert(Joined.end(), Bytes.begin(), Bytes.end());
-		FCanonicalMemoryReader Parent(Joined, EArchivePurpose::DerivedDataPayload, Context);
+		FMemoryReader Parent(Joined, EArchivePurpose::DerivedDataPayload, Context);
 		Loaded.Serialize(Parent);
 		ASSERT_FALSE(Parent.IsError());
 		EXPECT_EQ(Parent.GetRemainingPayloadBytes(), Bytes.size());
 		EXPECT_FALSE(RequireArchiveEnd(Parent));
 		for (size_t Size = 0; Size < Bytes.size(); ++Size)
 		{
-			FCanonicalMemoryReader Truncated(FByteView(Bytes).first(Size),
+			FMemoryReader Truncated(FByteView(Bytes).first(Size),
 				EArchivePurpose::DerivedDataPayload, Context);
 			decltype(Source) Discarded;
 			Discarded.Serialize(Truncated);
@@ -636,7 +637,7 @@ TEST(FTextureDerivedDataTests, ArchivesReplaceSequencesAndBoundAdjacentPayloads)
 		}
 		auto Excessive = Bytes;
 		WriteU32(Excessive, 36, std::numeric_limits<uint32>::max());
-		FCanonicalMemoryReader Limited(Excessive, EArchivePurpose::DerivedDataPayload, Context);
+		FMemoryReader Limited(Excessive, EArchivePurpose::DerivedDataPayload, Context);
 		Loaded.Serialize(Limited);
 		ASSERT_TRUE(Limited.IsError());
 		EXPECT_EQ(Limited.GetFailure()->Code, EArchiveFailureCode::LimitExceeded);
@@ -841,7 +842,7 @@ TEST(FTextureDerivedDataTests, AbandonedOutputAndFailedPersistenceDoNotChangeBlo
 	const auto Key = DerivedData::FCacheKey::FromHash(DerivedData::FCacheBucket::FromString("TextureOutputFixture"), FXxHash128::HashBuffer("key"));
 	EXPECT_FALSE(Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output, {.MaximumTotalBytes = 1}));
 	FByteBuffer RejectedBytes;
-	FCanonicalMemoryWriter RejectedWriter(RejectedBytes, EArchivePurpose::DerivedDataPayload,
+	FMemoryWriter RejectedWriter(RejectedBytes, EArchivePurpose::DerivedDataPayload,
 		{.Target = {"Unsupported", "Game"}});
 	Source.Serialize(RejectedWriter);
 	EXPECT_TRUE(RejectedWriter.IsError());
@@ -856,7 +857,7 @@ TEST(FTexturePlatformSharedOutputTests, CubeAndVolumeRetainBlocksAndPreserveCook
 	using namespace Durin::TexturePrivate;
 	auto Encode = [](auto& Product) {
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		FMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 		Product.Serialize(Writer); EXPECT_FALSE(Writer.IsError()); return Bytes;
 	};
 	auto Cube = MakeCubePlatformData();

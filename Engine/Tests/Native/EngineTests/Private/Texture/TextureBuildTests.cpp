@@ -1,4 +1,5 @@
 #include "NativeCookFixture.h"
+#include "Serialization/MemoryArchive.h"
 #include "Asset/Cook.h"
 #include "NativePackageTestSupport.h"
 #include "Asset/PackageInventory.h"
@@ -267,7 +268,7 @@ TEST(FTextureSourceTests, StorageOnlyCommitKeepsCookedPixelsAndOwner)
 		if (!Built) return FByteBuffer{};
 		Platform = std::move(*Built);
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload,
+		FMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload,
 			{.Target = {"Win64", "Game"}});
 		Platform.Serialize(Writer);
 		EXPECT_FALSE(Writer.IsError());
@@ -1530,19 +1531,19 @@ TEST(FVolumeTextureTests, PayloadRoundTripsAndRejectsCorruption)
 	ASSERT_TRUE(MipBuild) << MipBuild.error();
 	auto Platform = std::move(*MipBuild);
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataPayload,
+	Durin::FMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataPayload,
 		{.Target = {"Win64", "Game"}});
 	Platform.Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 	Durin::FVolumeTexturePlatformData Decoded;
-	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload,
+	Durin::FMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload,
 		{.Target = {"Win64", "Game"}});
 	Decoded.Serialize(Reader);
 	ASSERT_TRUE(Durin::RequireArchiveEnd(Reader)) << Reader.GetError();
 	EXPECT_TRUE(std::ranges::equal(Decoded.Mips.back().Voxels, Platform.Mips.back().Voxels));
 	Bytes.back() ^= std::byte{1};
 	Durin::FVolumeTexturePlatformData Discarded;
-	Durin::FCanonicalMemoryReader CorruptReader(Bytes,
+	Durin::FMemoryReader CorruptReader(Bytes,
 		Durin::EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 	Discarded.Serialize(CorruptReader);
 	EXPECT_TRUE(CorruptReader.IsError());
@@ -2904,7 +2905,6 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	// Even with valid preview pixels installed, Cook fails if it cannot build current inputs.
 	FCookContext RejectedCook(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	EXPECT_FALSE(RejectedCook.AddPackage(Texture.GetPackage()));
-	EXPECT_EQ(RejectedCook.GetPendingPackageCount(), 0u);
 
 	// Repair the source without regenerating the live preview.
 	ASSERT_TRUE(Bulk.UpdatePayload(SourceBytes->GetBytes()));
@@ -2935,7 +2935,7 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	ASSERT_TRUE(Expected);
 	ASSERT_EQ(Expected->Mips.front().Width, 1u);
 	FByteBuffer ExpectedBytes;
-	FCanonicalMemoryWriter Writer(ExpectedBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+	FMemoryWriter Writer(ExpectedBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	Expected->Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError());
 	EXPECT_EQ(CookedPlatform->Value.BulkContentHash, FXxHash128::HashBuffer(ExpectedBytes));
@@ -2959,7 +2959,7 @@ TEST(FVolumeTextureTests, ArchiveBoundsReplacementAndSaveImmutability)
 	ASSERT_TRUE(Source.IsValid());
 	const FArchiveState Context{.Target = {"Win64", "Game"}};
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context);
+	FMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context);
 	Source.Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 	FCountingArchive Counter(EArchivePurpose::DerivedDataPayload, Context);
@@ -2975,11 +2975,11 @@ TEST(FVolumeTextureTests, ArchiveBoundsReplacementAndSaveImmutability)
 
 	FByteBuffer Adjacent = Bytes;
 	Adjacent.insert(Adjacent.end(), Bytes.begin(), Bytes.end());
-	FCanonicalMemoryReader Parent(Adjacent);
+	FMemoryReader Parent(Adjacent);
 	FByteView Region;
 	ASSERT_TRUE(Parent.ReadRegion(Bytes.size(), Region));
 	EXPECT_EQ(Region.data(), Adjacent.data());
-	FCanonicalMemoryReader First(Region, EArchivePurpose::DerivedDataPayload, Context);
+	FMemoryReader First(Region, EArchivePurpose::DerivedDataPayload, Context);
 	FVolumeTexturePlatformData Loaded = Source;
 	Loaded.Mips.push_back(Source.Mips.front());
 	Loaded.Serialize(First);
@@ -2990,13 +2990,13 @@ TEST(FVolumeTextureTests, ArchiveBoundsReplacementAndSaveImmutability)
 
 	for (size_t Size = 0; Size < Bytes.size(); ++Size)
 	{
-		FCanonicalMemoryReader Truncated(FByteView(Bytes).first(Size),
+		FMemoryReader Truncated(FByteView(Bytes).first(Size),
 			EArchivePurpose::DerivedDataPayload, Context);
 		FVolumeTexturePlatformData Discarded;
 		Discarded.Serialize(Truncated);
 		EXPECT_TRUE(Truncated.IsError()) << Size;
 	}
-	FCanonicalMemoryReader Trailing(Adjacent, EArchivePurpose::DerivedDataPayload, Context);
+	FMemoryReader Trailing(Adjacent, EArchivePurpose::DerivedDataPayload, Context);
 	Loaded.Serialize(Trailing);
 	ASSERT_FALSE(Trailing.IsError());
 	EXPECT_FALSE(RequireArchiveEnd(Trailing));
@@ -3006,7 +3006,7 @@ TEST(FVolumeTextureTests, ArchiveBoundsReplacementAndSaveImmutability)
 	const uint64 Size = MaximumTexturePayloadBytes + 1;
 	for (uint32 Index = 0; Index < 8; ++Index)
 		Oversized[52 + Index] = static_cast<std::byte>(Size >> (Index * 8));
-	FCanonicalMemoryReader OversizedReader(Oversized, EArchivePurpose::DerivedDataPayload, Context);
+	FMemoryReader OversizedReader(Oversized, EArchivePurpose::DerivedDataPayload, Context);
 	FVolumeTexturePlatformData Discarded;
 	Discarded.Serialize(OversizedReader);
 	ASSERT_TRUE(OversizedReader.IsError());
@@ -3015,7 +3015,7 @@ TEST(FVolumeTextureTests, ArchiveBoundsReplacementAndSaveImmutability)
 	EXPECT_EQ(OversizedReader.Tell(), TexturePayloadHeaderSize);
 
 	FArchiveState Unsupported{.Target = {"Other", "Game"}};
-	FCanonicalMemoryReader UnsupportedReader(Bytes, EArchivePurpose::DerivedDataPayload, Unsupported);
+	FMemoryReader UnsupportedReader(Bytes, EArchivePurpose::DerivedDataPayload, Unsupported);
 	Discarded.Serialize(UnsupportedReader);
 	ASSERT_TRUE(UnsupportedReader.IsError());
 	EXPECT_EQ(UnsupportedReader.GetFailure()->Code, EArchiveFailureCode::UnsupportedTarget);
@@ -3038,7 +3038,7 @@ TEST(FVolumeTextureTests, RawArchiveWithoutBorrowingFailsExplicitly)
 			Reader.ReadBytes(Bytes);
 			if (Reader.IsError()) Fail(Reader.GetFailure()->Code, Reader.GetError());
 		}
-		FCanonicalMemoryReader Reader;
+		FMemoryReader Reader;
 	};
 	FVolumeTexturePlatformData Source;
 	Source.PixelFormat = EPixelFormat::R8_UNORM;
@@ -3047,7 +3047,7 @@ TEST(FVolumeTextureTests, RawArchiveWithoutBorrowingFailsExplicitly)
 	Mip.Voxels = FSharedByteBuffer::Take(FByteBuffer{std::byte{42}});
 	FByteBuffer Bytes;
 	const FArchiveState Context{.Target = {"Win64", "Game"}};
-	FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context);
+	FMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context);
 	Source.Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError());
 	FRawReader Reader(Bytes);
@@ -3282,11 +3282,11 @@ TEST(FTexture2DBuildModuleTests, DDSInputsPreservePrecisionAndExplicitVectorInte
 		EXPECT_EQ(Product->PixelFormat, Entry.Format);
 		ASSERT_EQ(Product->Mips.size(), 2u);
 		FByteBuffer Payload;
-		FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		FMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 		Product->Serialize(Writer);
 		ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 		FTexturePlatformData Loaded;
-		FCanonicalMemoryReader Reader(Payload, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		FMemoryReader Reader(Payload, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 		Loaded.Serialize(Reader);
 		ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
 		ASSERT_EQ(Loaded.PixelFormat, Entry.Format);

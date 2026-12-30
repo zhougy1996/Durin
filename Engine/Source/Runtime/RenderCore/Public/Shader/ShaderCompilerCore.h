@@ -91,8 +91,8 @@ namespace Durin
 
 	struct FShaderCodeBuilder;
 	struct FShaderStageBuilder;
-	class FBinaryReader;
-	class FBinaryWriter;
+	class FMemoryReader;
+	class FMemoryWriter;
 
 	// A batch copy shares immutable allocations and code with every subscriber.
 	class FShaderCompilerOutput
@@ -108,8 +108,8 @@ namespace Durin
 		auto GetParameterMap() const -> const FShaderParameterMap& { return *Parameters; }
 		auto GetOutputHash() const -> FXxHash128 { return OutputHash; }
 
-		RENDERCORE_API auto WriteDescriptor(FBinaryWriter& Writer) const -> FShaderOperationResult;
-		RENDERCORE_API static auto ReadDescriptor(FBinaryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
+		RENDERCORE_API auto WriteDescriptor(FMemoryWriter& Writer) const -> FShaderOperationResult;
+		RENDERCORE_API static auto ReadDescriptor(FMemoryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
 			-> std::expected<FShaderCompilerOutput, std::string>;
 	private:
 		FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map);

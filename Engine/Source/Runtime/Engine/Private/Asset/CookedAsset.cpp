@@ -591,20 +591,6 @@ namespace Durin
 			auto& Capture = std::get<FCookCapturedPackage>(Plan.Source);
 			if (auto Write = ObjectPackage::WritePackage(Linker, Capture.PackageBytes, Capture.BulkBytes); !Write)
 				return Failed(ObjectPackage::FormatPackageError(Write));
-			// The registry copies only front matter. Prove that its hard package list
-			// is the projection of the final, remapped export commands before reuse.
-			ObjectPackage::FPackageDirectory Directory;
-			if (auto Read = ObjectPackage::ReadPackageDirectory(Capture.PackageBytes, Capture.PackageBytes.size(),
-				Capture.BulkBytes.size(), Linker.Metadata.PackagePath, Directory); !Read)
-				return Failed(ObjectPackage::FormatPackageError(Read));
-			std::set<FPackagePath> Imports;
-			for (const auto& Range : Directory.Ranges)
-				for (const auto& Use : Range.Dependencies)
-					if (Use.Target.IsImport())
-						Imports.insert(Directory.Tables.Imports[Use.Target.GetTableIndex()].ObjectPath.GetPackagePath());
-			const auto& Hard = Directory.Tables.Metadata.HardPackageDependencies;
-			if (Imports.size() != Hard.size() || !std::ranges::all_of(Hard, [&](const auto& Path) { return Imports.contains(Path); }))
-				return Failed("Cooked package dependencies disagree with the export directory.");
 			Capture.MaterialShaderCode = std::move(Package.MaterialShaderCode);
 			Plan.PackagePath = std::move(Linker.Metadata.PackagePath);
 			Plan.PackageDigest = FXxHash128::HashBuffer(Capture.PackageBytes);

@@ -121,52 +121,40 @@ namespace Durin::AssetPrivate::LinkerSchema
 			return Name.HasNumber() ? Name.ToString() == Stored : Name.GetPlainNameView() == Stored;
 		}
 
-		enum class EBinding { Native, Reflected, ReflectedMapPart };
-
-		auto MatchesType(FType Expected, FType Stored, EBinding Binding) -> bool
-		{
-			if (Expected.IsEmpty() || Stored.IsEmpty()) return false;
-			if (Expected == Stored) return true;
-			const K Kind = Expected.GetKind();
-			const K Actual = Stored.GetKind();
-			if (Kind != Actual)
-			{
-				if (Kind == K::Struct && Actual == K::Intrinsic)
-					return Expected.GetQualifiedName() == IntrinsicName(Stored.GetNumericParameter());
-				// Earlier v19 writers erased these reflected leaf identities. The load
-				// archive still requires exactly one byte or a zero-or-one Boolean.
-				return (Binding != EBinding::Native && Kind == K::Byte && Actual == K::Bytes)
-					|| (Binding == EBinding::ReflectedMapPart && Kind == K::Bool && Actual == K::U8);
-			}
-			switch (Kind)
-			{
-			case K::FixedArray:
-				if (Expected.GetNumericParameter() != Stored.GetNumericParameter()) return false;
-				[[fallthrough]];
-			case K::Array: case K::Map:
-			{
-				const auto Child = Binding == EBinding::Native ? EBinding::Native
-					: Kind == K::Map ? EBinding::ReflectedMapPart : EBinding::Reflected;
-				for (int32 I = 0; I < Expected.GetParameterCount(); ++I)
-					if (!MatchesType(Expected.GetParameter(I), Stored.GetParameter(I), Child)) return false;
-				return true;
-			}
-			case K::HardReference: case K::SoftReference:
-				return (Expected.GetQualifiedName().empty() || Expected.GetQualifiedName() == "DObject")
-					&& (Stored.GetQualifiedName().empty() || Stored.GetQualifiedName() == "DObject");
-			default: return false;
-			}
-		}
-
 		auto MatchesProperty(FProperty* Property, FType Type) -> bool
 		{
-			return MatchesReflectedType(PackagePrivate::MakePackageType(*Property), Type);
+			return MatchesType(PackagePrivate::MakePackageType(*Property), Type);
 		}
 	}
 
-	auto MatchesReflectedType(FType Expected, FType Stored) -> bool
+	auto MatchesType(FType Expected, FType Stored) -> bool
 	{
-		return MatchesType(Expected, Stored, EBinding::Reflected);
+		if (Expected.IsEmpty() || Stored.IsEmpty()) return false;
+		if (Expected == Stored) return true;
+		const K Kind = Expected.GetKind();
+		const K Actual = Stored.GetKind();
+		if (Kind != Actual)
+		{
+			if (Kind == K::Struct && Actual == K::Intrinsic)
+				return Expected.GetQualifiedName() == IntrinsicName(Stored.GetNumericParameter());
+			return false;
+		}
+		switch (Kind)
+		{
+		case K::FixedArray:
+			if (Expected.GetNumericParameter() != Stored.GetNumericParameter()) return false;
+			[[fallthrough]];
+		case K::Array: case K::Map:
+		{
+			for (int32 I = 0; I < Expected.GetParameterCount(); ++I)
+				if (!MatchesType(Expected.GetParameter(I), Stored.GetParameter(I))) return false;
+			return true;
+		}
+		case K::HardReference: case K::SoftReference:
+			return (Expected.GetQualifiedName().empty() || Expected.GetQualifiedName() == "DObject")
+				&& (Stored.GetQualifiedName().empty() || Stored.GetQualifiedName() == "DObject");
+		default: return false;
+		}
 	}
 
 	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, FType Type) -> bool
@@ -176,7 +164,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		// Unversioned top-level native structs predate explicit version checks.
 		if (Type.GetKind() == K::Struct && Expected->GetKind() == K::Struct && !Type.GetNumericParameter())
 			return Expected->GetQualifiedName() == Type.GetQualifiedName();
-		return MatchesType(*Expected, Type, EBinding::Native);
+		return MatchesType(*Expected, Type);
 	}
 
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding

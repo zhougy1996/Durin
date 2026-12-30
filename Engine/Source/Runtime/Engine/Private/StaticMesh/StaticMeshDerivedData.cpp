@@ -6,6 +6,7 @@
 #include "Asset/ChunkedPayload.h"
 #include "Serialization/Archive.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -447,7 +448,7 @@ namespace Durin
 				return;
 			}
 			for (uint32 Index = 0; Index < 6; ++Index)
-				Owners[Index] = std::make_unique<FCanonicalMemoryWriter>(Buffers[Index]);
+				Owners[Index] = std::make_unique<FMemoryWriter>(Buffers[Index]);
 		}
 		else
 		{
@@ -478,7 +479,7 @@ namespace Durin
 				return;
 			}
 			for (uint32 Index = 0; Index < 6; ++Index)
-				Owners[Index] = std::make_unique<FCanonicalMemoryReader>(Container.RequiredChunks[Index]);
+				Owners[Index] = std::make_unique<FMemoryReader>(Container.RequiredChunks[Index]);
 		}
 		for (uint32 Index = 0; Index < 6; ++Index) Chunks[Index] = Owners[Index].get();
 		SerializePayloadChunks(Chunks, *this);

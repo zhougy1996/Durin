@@ -110,10 +110,10 @@ namespace Durin::AssetPrivate::TaggedPackage
 		return CheckMapExports(Out.Metadata);
 	}
 
-	auto ReadLoadImage(const FAssetPackageReadContext& Context, ObjectPackage::FPackageLoadImage& Out)
+	auto ReadLoadImage(const FSharedByteBuffer& Bytes, const FAssetPackageReadContext& Context, ObjectPackage::FPackageLoadImage& Out)
 		-> std::expected<void, UnifiedError::FError>
 	{
-		if (auto Read = Out.Read(Context.PackageBytes, Context.PhysicalBulkBytes, Context.PackagePath,
+		if (auto Read = Out.Read(Bytes, Context.PhysicalBulkBytes, Context.PackagePath,
 			Context.OutBulkEntries, Context.OutRetainedBytes); !Read) return ReaderError(Read);
 		return CheckAssets(Context, Out.Tables.Metadata);
 	}
@@ -266,7 +266,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 						&& (Route.StoredName == FieldName || Route.DeprecatedPropertyName == FieldName); });
 				const bool bRemoved = !Expected && !bKnownHistoricalName
 					&& !Alias && bKnownOwner;
-				if (!Expected || !LinkerSchema::MatchesReflectedType(Expected->Type, CanonicalType))
+				if (!Expected || !LinkerSchema::MatchesType(Expected->Type, CanonicalType))
 				{
 					if (!bRemoved && Record.Status == EPackageSchemaStatus::Compatible)
 						Record.Status = EPackageSchemaStatus::Incompatible;

@@ -1,4 +1,5 @@
 #include "Misc/RuntimePaths.h"
+#include "Misc/StringConvert.h"
 #include "Misc/FilePath.h"
 #include "Misc/FilePathPolicy.h"
 #include "Misc/Paths.h"
@@ -34,41 +35,7 @@ namespace Durin
         if (Value.empty() || Value.front()=='/' || Value.back()=='/' || Value.find("//")!=Value.npos
             || Value.find_first_of("\\:<>\"|?*")!=Value.npos
             || std::ranges::any_of(Value,[](unsigned char C){return C<32;})) return false;
-        size_t Byte = 0;
-        while (Byte < Value.size())
-        {
-            const uint8 Lead = static_cast<uint8>(Value[Byte++]);
-            if (Lead < 0x80) continue;
-            uint32 CodePoint = 0;
-            size_t Continuations = 0;
-            if ((Lead & 0xe0) == 0xc0)
-            {
-                CodePoint = Lead & 0x1f;
-                Continuations = 1;
-            }
-            else if ((Lead & 0xf0) == 0xe0)
-            {
-                CodePoint = Lead & 0x0f;
-                Continuations = 2;
-            }
-            else if ((Lead & 0xf8) == 0xf0)
-            {
-                CodePoint = Lead & 0x07;
-                Continuations = 3;
-            }
-            else
-                return false;
-            if (Byte + Continuations > Value.size()) return false;
-            for (size_t Index = 0; Index < Continuations; ++Index)
-            {
-                const uint8 Tail = static_cast<uint8>(Value[Byte++]);
-                if ((Tail & 0xc0) != 0x80) return false;
-                CodePoint = (CodePoint << 6) | (Tail & 0x3f);
-            }
-            const uint32 Minimum = Continuations == 1 ? 0x80 : Continuations == 2 ? 0x800 : 0x10000;
-            if (CodePoint < Minimum || CodePoint > 0x10ffff || (CodePoint >= 0xd800 && CodePoint <= 0xdfff))
-                return false;
-        }
+        if (!StringUtils::IsValidUtf8(Value)) return false;
         while (!Value.empty())
         {
             const auto End=Value.find('/');

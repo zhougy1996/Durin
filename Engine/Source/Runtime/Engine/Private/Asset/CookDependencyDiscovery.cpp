@@ -17,7 +17,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Serialization/CustomVersion.h"
 #if DURIN_WITH_EDITOR
 #include "Shader/IShaderBuildModule.h"
@@ -88,9 +88,10 @@ namespace Durin::AssetPrivate
 		constexpr uint64 MaximumDiscoveryFileBytes = 256ull * 1024 * 1024;
 		auto DigestValue(FXxHash128 Digest) -> FByteBuffer
 		{
-			FBinaryWriter Writer;
+			FByteBuffer WriterBuffer;
+			FMemoryWriter Writer(WriterBuffer);
 			Writer.WriteHash128(Digest);
-			return Writer.TakeBytes();
+			return WriterBuffer;
 		}
 	}
 
@@ -275,18 +276,20 @@ namespace Durin::AssetPrivate
 		for (const auto& Version : FCustomVersionRegistry::GetAll())
 		{
 			if (PreciseVersions && !UsedVersions.contains(Version.Guid)) continue;
-			FBinaryWriter Value;
-			Value.WriteU32(static_cast<uint32>(Version.CurrentVersion));
+			FByteBuffer ValueStorage;
+			FMemoryWriter Value(ValueStorage);
+			Value.WriteInteger(static_cast<uint32>(Version.CurrentVersion));
 			Input.BuildInputs.push_back({ECookBuildDependencyKind::SchemaProducerVersion,
-				"custom-version/" + Version.Guid.ToString(), Value.TakeBytes()});
+				"custom-version/" + Version.Guid.ToString(), std::move(ValueStorage)});
 			UsedVersions.erase(Version.Guid);
 		}
 		if (!UsedVersions.empty()) return Fail(FCookInputResult{ECookInputStatus::InvalidDependency, "Unknown declared Cook custom version: " + UsedVersions.begin()->ToString()});
-		FBinaryWriter Settings;
-		Settings.WriteU32(static_cast<uint32>(Request.TargetPlatform));
-		Settings.WriteU32(static_cast<uint32>(Request.TargetProfile));
-		Settings.WriteU8(Request.bRetainEditorOnlyData);
-		Input.BuildInputs.push_back({ECookBuildDependencyKind::ConfigurationValue, "cook/target", Settings.TakeBytes()});
+		FByteBuffer SettingsStorage;
+		FMemoryWriter Settings(SettingsStorage);
+		Settings.WriteInteger(static_cast<uint32>(Request.TargetPlatform));
+		Settings.WriteInteger(static_cast<uint32>(Request.TargetProfile));
+		Settings.WriteInteger<uint8>(Request.bRetainEditorOnlyData);
+		Input.BuildInputs.push_back({ECookBuildDependencyKind::ConfigurationValue, "cook/target", std::move(SettingsStorage)});
 		// Native values enter the build graph individually. Only the projection needs their class digest.
 		const auto BuildCount = Input.BuildInputs.size();
 		for (const auto& Name : Metadata.ExportClasses)
@@ -529,11 +532,12 @@ namespace Durin::AssetPrivate
 	{
 		const auto* Class = Schema.FindClass(Name);
 		if (!Class) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaClass, .Package = Path, .Name = Name});
-		FBinaryWriter Writer({MaximumCookDependencyValueBytes, 4096});
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage, {MaximumCookDependencyValueBytes, 4096});
 		Writer.WriteString(Class->QualifiedName);
-		Writer.WriteU64(static_cast<uint64>(LiveClass->GetClassFlags()));
-		Writer.WriteU8(Class->bConstructible);
-		Writer.WriteU32(static_cast<uint32>(Class->Ancestry.size()));
+		Writer.WriteInteger<uint64>(static_cast<uint64>(LiveClass->GetClassFlags()));
+		Writer.WriteInteger<uint8>(Class->bConstructible);
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Class->Ancestry.size()));
 		std::unordered_set<std::string> SeenTypes{Name};
 		for (const auto& Parent : Class->Ancestry) { Writer.WriteString(Parent); SeenTypes.insert(Parent); }
 		FCookInputFailure SchemaFailure;
@@ -558,7 +562,7 @@ namespace Durin::AssetPrivate
 			std::ranges::sort(Properties, [&](const auto* A, const auto* B) {
 				return std::pair(DeclaringType(A), A->NamePrivate.ToString()) < std::pair(DeclaringType(B), B->NamePrivate.ToString());
 			});
-			Writer.WriteU32(static_cast<uint32>(Properties.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Properties.size()));
 			for (auto* Field : Properties) Property(Field, Depth + 1);
 		};
 		Property = [&](FProperty* Field, uint32 Depth) {
@@ -568,19 +572,19 @@ namespace Durin::AssetPrivate
 			using K = DurinCodeGen::EPropertyGenFlags;
 			Writer.WriteString(DeclaringType(Field));
 			Writer.WriteString(Field->NamePrivate.ToString());
-			Writer.WriteU32(static_cast<uint32>(Field->GetKind()));
-			Writer.WriteU64(static_cast<uint64>(Field->GetPropertyFlags()));
-			Writer.WriteU16(Field->GetArrayDim());
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Field->GetKind()));
+			Writer.WriteInteger<uint64>(static_cast<uint64>(Field->GetPropertyFlags()));
+			Writer.WriteInteger<uint16>(Field->GetArrayDim());
 			if (Field->GetKind() == K::Struct)
 			{
 				auto* Type = static_cast<FStructProperty*>(Field)->GetStruct();
 				if (!Type) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
 				const auto TypeName = Type->GetQualifiedName().ToString();
 				Writer.WriteString(TypeName);
-				Writer.WriteU32(Type->GetOps().Version);
-				Writer.WriteU64(static_cast<uint64>(Type->GetOps().Flags));
+				Writer.WriteInteger<uint32>(Type->GetOps().Version);
+				Writer.WriteInteger<uint64>(static_cast<uint64>(Type->GetOps().Flags));
 				const bool Fresh = SeenTypes.insert(TypeName).second;
-				Writer.WriteU8(Fresh);
+				Writer.WriteInteger<uint8>(Fresh);
 				if (Fresh) Struct(Type, Depth + 1);
 			}
 			else if (Field->GetKind() == K::Array) Property(static_cast<FArrayProperty*>(Field)->GetInner(), Depth + 1);
@@ -594,9 +598,9 @@ namespace Durin::AssetPrivate
 				const auto* Enum = static_cast<FEnumProperty*>(Field)->GetEnum();
 				if (!Enum) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
 				Writer.WriteString(Enum->GetQualifiedName().ToString());
-				Writer.WriteU32(static_cast<uint32>(Enum->GetUnderlyingType()));
-				Writer.WriteU32(static_cast<uint32>(Enum->GetValues().size()));
-				for (const auto& Value : Enum->GetValues()) { Writer.WriteString(Value.Name.ToString()); Writer.WriteU64(Value.Value); }
+				Writer.WriteInteger<uint32>(static_cast<uint32>(Enum->GetUnderlyingType()));
+				Writer.WriteInteger<uint32>(static_cast<uint32>(Enum->GetValues().size()));
+				for (const auto& Value : Enum->GetValues()) { Writer.WriteString(Value.Name.ToString()); Writer.WriteInteger<uint64>(Value.Value); }
 				SeenTypes.insert(Enum->GetQualifiedName().ToString());
 			}
 			else if (Field->GetKind() == K::Object || Field->GetKind() == K::SoftObject)
@@ -609,27 +613,27 @@ namespace Durin::AssetPrivate
 		Struct(LiveClass, 0);
 		std::vector<const FReflectionSerializedAlias*> Aliases;
 		for (const auto& Alias : Schema.GetSerializedAliases()) if (SeenTypes.contains(Alias.CurrentIdentity)) Aliases.push_back(&Alias);
-		Writer.WriteU32(static_cast<uint32>(Aliases.size()));
-		for (const auto* Alias : Aliases) { Writer.WriteString(Alias->StoredIdentity); Writer.WriteString(Alias->CurrentIdentity); Writer.WriteU8(static_cast<uint8>(Alias->Kind)); }
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Aliases.size()));
+		for (const auto* Alias : Aliases) { Writer.WriteString(Alias->StoredIdentity); Writer.WriteString(Alias->CurrentIdentity); Writer.WriteInteger(static_cast<uint8>(Alias->Kind)); }
 		std::vector<const FReflectionSerializedPropertyAlias*> PropertyAliases;
 		for (const auto& Alias : Schema.GetSerializedPropertyAliases()) if (SeenTypes.contains(Alias.DeclaringType)) PropertyAliases.push_back(&Alias);
-		Writer.WriteU32(static_cast<uint32>(PropertyAliases.size()));
+		Writer.WriteInteger<uint32>(static_cast<uint32>(PropertyAliases.size()));
 		for (const auto* Alias : PropertyAliases) { Writer.WriteString(Alias->DeclaringType); Writer.WriteString(Alias->StoredName); Writer.WriteString(Alias->CurrentName); }
 		std::vector<const FReflectionDeprecatedPropertyRoute*> Routes;
 		for (const auto& Route : Schema.GetDeprecatedPropertyRoutes()) if (SeenTypes.contains(Route.DeclaringType)) Routes.push_back(&Route);
-		Writer.WriteU32(static_cast<uint32>(Routes.size()));
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Routes.size()));
 		for (const auto* Route : Routes)
 		{
 			Writer.WriteString(Route->DeclaringType);
 			Writer.WriteString(Route->StoredName);
 			Writer.WriteString(Route->DeprecatedPropertyName);
-			Writer.WriteU32(static_cast<uint32>(LinkerSchema::TypeKind(Route->Type)));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(LinkerSchema::TypeKind(Route->Type)));
 			Writer.WriteString(LinkerSchema::TypeSignature(Route->Type));
 		}
 		if (SchemaFailure.Error != ECookInputError::None) return Fail(std::move(SchemaFailure));
-		if (Writer.HasError()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaEncoding,
+		if (Writer.IsError()) return Fail(FCookInputFailure{.Error = ECookInputError::SchemaEncoding,
 			.Package = Path, .Name = Name, .Actual = Writer.Tell(), .Maximum = MaximumCookDependencyValueBytes, .Expected = 4096});
-		Out = DigestValue(FXxHash128::HashBuffer(Writer.TakeBytes()));
+		Out = DigestValue(FXxHash128::HashBuffer(WriterStorage));
 		if (!TryRetainCookBytes(Out.size(), RetainedBytes, MaximumDiscoveryBytes))
 			return Fail(FCookInputFailure{.Error = ECookInputError::SchemaStorage, .Package = Path, .Name = Name, .Actual = Out.size(), .Retained = RetainedBytes, .MaximumRetained = MaximumDiscoveryBytes});
 		return {};

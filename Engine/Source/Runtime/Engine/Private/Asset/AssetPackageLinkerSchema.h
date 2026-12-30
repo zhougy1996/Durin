@@ -21,7 +21,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	// One compatibility rule shared by linker admission and the load Archive.
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
-	auto MatchesReflectedType(ObjectPackage::FPropertyTypeName Expected, ObjectPackage::FPropertyTypeName Stored) -> bool;
+	auto MatchesType(ObjectPackage::FPropertyTypeName Expected, ObjectPackage::FPropertyTypeName Stored) -> bool;
 	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, ObjectPackage::FPropertyTypeName Type) -> bool;
 	auto TypeKind(ObjectPackage::FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
 

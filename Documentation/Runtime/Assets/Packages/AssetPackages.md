@@ -78,7 +78,7 @@ removal; selection and confirmation belong to `ObjectTools.h` and
 Ownership is deliberately one-way:
 
 - `CoreDObject` owns format-neutral linker tables, canonical tagged values,
-  DAST v19 reads and writes, generic live graph capture, package persistence,
+  DAST v20 reads and writes, generic live graph capture, package persistence,
   and bounded validation. See [Package Persistence](../../ObjectSystem/PackagePersistence.md).
 - `AssetRegistry` owns canonical mounted-file discovery, bounded front-matter
   reads, and immutable package metadata/dependency snapshots.
@@ -410,15 +410,13 @@ CoreDObject checks the DAST tag and `DastFormatVersion` before reading the
 remaining summary. File fingerprints verify the header without decoding
 objects. Schema inspection reads the main image once through its byte source.
 Ordinary saves, Cook, reference rewriting and relocation emit the same format.
-Each export has a counted reflected stream followed by a counted native
-stream. The export directory bounds both streams and stores the baseline.
-Each stream sorts tags independently. Nested struct tags use the high bit
-of the provenance byte for native ownership. The remaining bits encode
-override intent independently of ownership.
-
-Each property at any level writes the declaring owner and field as nonzero
-package name indices, then the type description, provenance byte and value.
-Tags sort by exact owner and field bytes. A nested owner must match the
+Exports and nested Structs use a single sequence of fields in serializer
+order. A zero field name terminates the sequence. Each field writes nonzero
+field and declaring name indices, the type description, a provenance byte,
+a little-endian uint32 payload size and exactly that many bytes. The high
+bit of the provenance byte marks native fields. Duplicate identities fail.
+A Name value stores a plain name index and its internal number.
+A nested owner must match the
 enclosing Struct. A type is a preorder sequence of nodes. The low six bits
 encode one plus the value kind and the high two bits encode the number of
 ordered child nodes. A Struct, Enum or reference carries a name index.
@@ -430,25 +428,21 @@ Struct map keys use canonical member order for their field ordinals.
 
 Struct types have no member parameters. Each recorded member carries its
 own tag, including in sparse deltas. The codec validates recorded shapes,
-bounds, ordering and uniqueness. Checking absent required fields needs the
+bounds and uniqueness. Checking absent required fields needs the
 matching live layout.
 
 ### File Summary And Tables
 
-The 136-byte little-endian `FPackageFileSummary` starts with fourteen
-uint32 fields in order. These hold the DAST tag, version 19, main file size,
+The 116-byte little-endian `FPackageFileSummary` starts with thirteen
+uint32 fields in order. These hold the DAST tag, version 20, main file size,
 offsets of Registry, Imports, Exports, Values, thumbnail table and images,
-external bulk size, export count, package flags, projection (0 authored,
-1 cooked) and dependency offset. Names start at byte 136. Zero thumbnail
-offsets indicate absence. The physical order after Registry is Imports,
-Exports, Dependencies, Values and optional thumbnail table and images.
+external bulk size, export count, package flags and projection (0 authored,
+1 cooked). Names start at byte 116. Zero thumbnail offsets indicate absence.
 
-Five XXH3-128 digests follow, low word first. The external bulk digest covers
-the raw companion. The directory digest covers [ImportOffset, ValuesOffset).
-The thumbnail table has its own digest. Absent companions and thumbnail
-tables use zero digests. The saved hash covers [0, 104) and [136, EOF).
-The header digest covers [0, 120) followed by Names and Registry.
-Cook discovery verifies the saved hash and actual bulk contents before reuse.
+Four XXH3-128 digests follow, low word first. The external bulk digest covers
+the raw companion. The thumbnail table has its own digest. Absent companions
+and thumbnail tables use zero digests. The saved hash covers [0, 84) and
+[116, EOF). The header digest covers [0, 100) followed by Names and Registry.
 
 The thumbnail directory stores the count and sorted package-relative export
 paths, image dimensions, relative byte offsets, lengths and XXH3-128 digests.
@@ -458,43 +452,21 @@ ranges through `ObjectPackage::LoadThumbnailsFromPackage` without loading a
 package object. Missing names are omitted from a successful result. Capture omits discarded exports and
 omits the table and images when cooking with editor-only data filtered.
 
-Each export stores a 32-bit object flag mask after its Outer index, then
-the class-default byte, relative dependency and value offsets, reflected
-byte count and a digest over the entire export value range. The next row
-or section end determines the end of each range.
+Each export stores object and class name indices, the signed Outer index,
+a 32-bit object flag mask, the class-default byte and two uint32 fields
+for absolute serial offset and size. Ranges cover Values contiguously.
+Full reads check the header and saved hash before decoding tables and
+bounded records. Selective thumbnail reads check the header, thumbnail
+table and each requested image. The raw disk fingerprint for save conflicts
+and cooked manifests includes the summary digest fields.
 
-Complete main-image reads verify the header and then the saved hash before
-parsing the directory or decoding values. The saved hash covers the directory,
-exports and thumbnails, including the stored range digests. A mismatch in
-these bytes reports `SavedHash`. Complete reads do not recompute individual
-range digests. A producer that regenerates the saved hash with stale range
-digests can therefore pass a complete read and fail a partial read.
-
-Directory-only reads always check the header and directory hashes, even
-when passed the entire file. Independent export reads use
-`FExportRange::Verify` on the exact slice. Selective thumbnail reads check
-the header, thumbnail table and each requested image. The raw disk fingerprint
-for save conflicts and cooked manifests includes both summary digest fields
-and remains separate from the saved hash.
-
-The writer records hard references as it writes their final package indices.
-Null references contribute no entry. Authored dependencies identify a target
-and field route, including native or reflected members and container sides.
-Repeated uses at different positions on the same route collapse to one entry.
-Cooked dependencies omit self references and group unique targets by execution
-order. Only Create/Serialize may currently contain entries. Outer relationships
-come from the export table.
-
-Both full and metadata payload reads look up each reference in the export's
-sorted directory slice during decoding. Each declared entry must occur at
-least once and every dependency must be declared. Directory-only reads cannot
-check payload agreement. When creating a new Cook save plan, Engine reads
-the emitted directory after remapping imports. It requires the set of package
-paths targeted by import commands across all exports to equal the hard list
-in the front matter. Local exports, soft references and build inputs add no
-edges. The manifest-bound registry carries that list, including for reused
-outputs. [Asset Residency](AssetResidency.md) defines loadable
-flags.
+The loader derives import uses from actual reference indices while reading
+exports. Authored uses retain the field route and container sides. Repeated
+uses on the same route share a binding. Cooked uses retain only the import
+target. Outer relationships come from the export table. The writer checks
+that cooked import targets project to the hard package list. Local exports,
+soft references and build inputs add no edges.
+[Asset Residency](AssetResidency.md) defines loadable flags.
 
 Discovery stops at `ImportOffset`. Only the summary, Names and Registry
 are needed for catalog queries. Default bounds are 16 MiB
@@ -553,7 +525,7 @@ a separate query.
 
 ### Defaults And Version Policy
 
-Ordinary `SavePackage(Package)` writes v19 deltas against paired class/default
+Ordinary `SavePackage(Package)` writes v20 deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
@@ -602,19 +574,19 @@ uses packed numeric rows or explicit child nodes according to the tag type.
 A sparse Struct can omit earlier fields without shifting the type
 or provenance of any remaining field.
 
-Map entries are ordered by CoreDObject's
+On disk, Map entries are ordered by CoreDObject's
 canonical logical key token; insertion order and hash-table history cannot
 change package bytes. Floating NaNs use canonical bit patterns while signed
 zero and infinities retain their exact bits.
 
-The writer collects names and custom versions and remaps package
-indices before encoding. It orders properties, struct fields and Map keys
-while writing Values. This traversal also assigns external BulkData offsets.
-The writer then emits Registry with the final external extent and digest.
-Late discovery, duplicate identity, invalid topology, unsupported
-value kinds, malformed UTF-8, noncanonical order, arithmetic overflow, or a
-limit failure aborts without replacing either output. Identical logical input
-and identity produce byte-identical main/bulk output.
+The v20 writer accepts edited linker tables with local indices. Persisted
+references must use final table indices. Properties and Struct fields retain
+the supplied order. External BulkData offsets follow value order. Registry must match the final extent and digest.
+Validate edited input even when capture previously checked it. Reject duplicate
+identities, invalid topology or references, unsupported value kinds, malformed
+UTF-8, arithmetic overflow and limit violations. Identical logical input and
+identity produce byte-identical main and bulk output. Discard encoding outputs
+on failure.
 
 `ReadPackageRegistry(...)` validates only the declared front matter and
 physical main/bulk extents before publishing package-level metadata.
@@ -622,13 +594,11 @@ physical main/bulk extents before publishing package-level metadata.
 directly. The same `FPackageMetadata` type serves standalone scans and
 normalized save results. The summary supplies the discovery extent, export
 count, bulk extent and bulk digest.
-Inspection and ordinary loading consume these facts without rereading
-the header. Each reference edge
-shares the source image fingerprint computed once for the traversal.
+Each reference edge carries the source image fingerprint.
 `ReadPackage(...)` validates the complete main image and exact external
 segment into a detached linker model. It checks tables, indices, topology,
 types, values, header and saved hashes, range placement, complete
-consumption, canonical table/field/key order, numeric ranges and NaN representations,
+consumption, canonical table and Map key order, numeric ranges and NaN representations,
 Struct baseline context and reference closure before replacing its output. These
 constraints are checked directly while decoding; reading never invokes the writer.
 The default `EExternalBulkPolicy::Load` copies external payloads into linker values.
@@ -685,9 +655,9 @@ schemas, interpretation, and [data lifecycle](AssetDataLifecycle.md).
 
 ## Production Save And Load
 
-Engine passes its save policy to CoreDObject.
-[Package capture](../../ObjectSystem/Serialization.md#package-harvest-and-export-writing)
-produces detached linker tables. `WritePackage` orders and encodes them
+Engine supplies save policy to CoreDObject. The selected exports determine
+the [serialized contents](../../ObjectSystem/Serialization.md#package-harvest-and-export-writing).
+Callers that request detached tables can encode them with `WritePackage`
 without dereferencing live objects.
 
 CoreDObject routes PreSave over the original traversal and discovers new
@@ -769,7 +739,7 @@ Core Archive logical read hooks. Raw reads are limited to explicit opaque Bytes
 and Byte values. Enum reads preserve canonical unsigned storage bits at the
 declared underlying width, including signed C++ enums. Native boolean reads accept
 only zero or one in their U8 scalar descriptor. Reflected fields use their
-declared leaf types subject to the v19 compatibility rules above.
+declared leaf types.
 Other primitive kind/width mismatches are rejected without coercion.
 Container scopes check indices, duplicate visits and complete
 consumption; stored struct fields must be consumed or explicitly removable under
@@ -798,8 +768,8 @@ Asynchronous saves return the same result. `FAssetBatchSaveResult` also records 
 
 Physical writer reports retain recovery/affected paths as described in
 [writer outcome reports](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports).
-Capture and encoding errors retain their original identities. Runtime initialization, save-readiness and mutation admission,
-and Cook canonicalization return
+Capture and encoding errors retain their original identities. Runtime
+initialization, save-readiness and mutation admission return
 `std::expected<void, UnifiedError::FError>` instead of publication reports. Encoding
 failures cross that boundary through `ObjectPackage::ToError`, preserving an
 existing cause. Actual persistence/mutation owners adapt failures into their
@@ -867,8 +837,8 @@ component and restore loader/report state. This cleanup does not compensate
 notifications, compilation requests or other external effects already executed.
 
 Internal references use export indices. Cross-package hard imports target an
-exact top-level asset; cycles work because skeletons exist before values are
-applied. Missing fields keep constructor defaults. Authored fields absent from
+exact top-level asset. Cycles require stable private identities before a
+reference is used. Missing fields keep constructor defaults. Authored fields absent from
 a known declaring type are discarded, including fields in nested structs and
 containers. Discarding a tag suppresses assignment even when its import was scheduled.
 A current property or explicit historical route is never treated as removed
@@ -877,14 +847,10 @@ incompatible recursive types, duplicate Map keys, malformed references,
 serializer callback rejection, or unavailable loading operations fail the complete load rather
 than partially publishing state.
 
-The Engine-private load Archive receives an explicit
-`FPackageLoadBindings`: a retained bulk resource and an external-object
-resolver. The loader creates these bindings once per package and shares them
-across all object reads, for both authored and cooked data. The Archive never
-looks up either binding in the live registries itself.
-Missing bindings and external resolvers returning no object fail the read;
-internal references still use the supplied export table. The ordinary linker
-supplies its registered resource and normal load resolver. A private caller can
+Authored and cooked reads use the bulk resource and external identities
+admitted by their loader. The Archive cannot fall back to live registries.
+Missing required bindings and unresolved references fail the read. Internal
+references use the supplied export table. A private caller can
 supply an immutable resource snapshot and private object resolver without
 temporarily publishing either. `FPackageLoadContext::SerializeExport` applies
 serializer fields only; the caller owns graph construction, dependency lifetime,
@@ -896,10 +862,10 @@ metadata stays with its owner. See
 and struct migration callbacks still execute and require their own admission
 before use in isolated preparation.
 
-`PreparePackageGraphs` consumes saved immutable closures on GameThread and uses
-those same canonicalization, schema, skeleton, field and authored-ledger phases.
-It creates all private skeletons before applying any values, including default
-inners, and resolves batch imports against their private package identities.
+`PreparePackageGraphs` consumes saved immutable closures on GameThread.
+Apply the same identity, schema, default and authored-override rules as
+ordinary loads. Resolve batch imports against private package identities
+and preserve the identity of default inner objects.
 Only after every package in the batch has restored values does it invoke
 `ValidateLoadedObjectGraph` on the candidate objects. Thus a validator can inspect
 already-restored referenced objects from later packages in the selected batch.
@@ -1065,12 +1031,12 @@ fingerprints. It constructs no `DObject`, loads no dependency, invokes no
 callback, and writes no authored file. The Editor compatibility window and
 `DevTool asset check` consume the same deterministic records.
 
-Canonical resave writes v19 through ordinary saving and accepts supported-format
+Canonical resave writes v20 through ordinary saving and accepts supported-format
 inputs. Planning captures exact package identity, main/bulk fingerprint,
 format, entry kind, residency, Dirty conflicts, compatibility, and evidence.
 Apply revalidates the fingerprint, loads through the ordinary package reader when
 required, waits for family-owned save-readiness recovery, and publishes through
-`SavePackages`. Verification rereads the exact v19 closure and
+`SavePackages`. Verification rereads the exact v20 closure and
 requires compatible current-format output with no remaining selected evidence;
 failure restores the prior closure and Registry state. Project batches stop at
 cancellation but do not claim project-wide atomicity.

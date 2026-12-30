@@ -66,7 +66,7 @@
 #include "AssetRegistry/Scan.h"
 #include "Hash/XxHash.h"
 #include "Serialization/Archive.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
@@ -96,15 +96,16 @@ namespace
 	{
 		using namespace Durin;
 		const auto& LOD = Render.LODResources.front();
-		FBinaryWriter Bytes;
+		FByteBuffer BytesStorage;
+		FMemoryWriter Bytes(BytesStorage);
 		const auto& Positions = LOD.VertexBuffers.PositionVertexBuffer.GetPositions();
-		Bytes.WriteU64(Positions.size());
+		Bytes.WriteInteger<uint64>(Positions.size());
 		for (const auto& Position : Positions)
-			for (uint32 Axis = 0; Axis < 3; ++Axis) Bytes.WriteU32(std::bit_cast<uint32>(Position[Axis]));
+			for (uint32 Axis = 0; Axis < 3; ++Axis) Bytes.WriteInteger<uint32>(std::bit_cast<uint32>(Position[Axis]));
 		const auto& Indices = LOD.IndexBuffer.GetIndices();
-		Bytes.WriteU64(Indices.size());
-		for (auto Index : Indices) Bytes.WriteU32(Index);
-		return MakePhysicsCookBuildAction({.GeometryHash = FXxHash128::HashBuffer(Bytes.GetBytes()),
+		Bytes.WriteInteger<uint64>(Indices.size());
+		for (auto Index : Indices) Bytes.WriteInteger<uint32>(Index);
+		return MakePhysicsCookBuildAction({.GeometryHash = FXxHash128::HashBuffer(BytesStorage),
 			.SourceMode = EBodySetupCollisionSourceMode::TriangleMeshFromLOD0,
 			.BuilderVersion = FCollisionCookedData::GetBuildVersion(),
 			.TargetPlatform = EAssetPayloadTargetPlatform::Win64}).value().GetKey();
@@ -1570,17 +1571,17 @@ TEST(FStaticMeshAuthoredCompilationTests, SynchronousPayloadConversionAndSeriali
 
 	const auto CheckCodec = [&](auto& Value) {
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+		FMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 		Value.Serialize(Writer);
 		ASSERT_FALSE(Writer.IsError());
 		using TPayload = std::remove_cvref_t<decltype(Value)>;
 		TPayload Decoded;
-		FCanonicalMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+		FMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 		Decoded.Serialize(Reader);
 		ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
 		ASSERT_TRUE(RequireArchiveEnd(Reader));
 		FByteBuffer RoundTrip;
-		FCanonicalMemoryWriter Reencoded(RoundTrip, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+		FMemoryWriter Reencoded(RoundTrip, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 		Decoded.Serialize(Reencoded);
 		ASSERT_FALSE(Reencoded.IsError());
 		EXPECT_EQ(Bytes, RoundTrip);
@@ -3992,7 +3993,7 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 	FStaticMeshPayloadData RenderPayload;
 	ASSERT_TRUE(MakeStaticMeshPayloadData(**Render, RenderPayload));
 	FByteBuffer RenderBytes;
-	FCanonicalMemoryWriter RenderWriter(RenderBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+	FMemoryWriter RenderWriter(RenderBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	RenderPayload.Serialize(RenderWriter);
 	ASSERT_FALSE(RenderWriter.IsError());
 	const auto Slots = FStaticMeshTestAccess::MakeSlots(Source);
@@ -4061,7 +4062,7 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 		FPhysicsCollisionPayloadData Payload;
 		ASSERT_TRUE(MakePhysicsCollisionPayloadData(Geometry, Payload));
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		FMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 		Payload.Serialize(Writer);
 		ASSERT_FALSE(Writer.IsError());
 		FStaticMeshCookedProduct Product;

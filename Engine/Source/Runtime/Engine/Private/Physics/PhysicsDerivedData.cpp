@@ -3,6 +3,7 @@
 #include "Logging/LogMacros.h"
 #include "Serialization/Archive.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -270,10 +271,10 @@ namespace Durin
 				WireOrdinals = &OrderedOrdinals;
 			}
 			for (uint32 Chunk = 0; Chunk < 4; ++Chunk)
-				Streams[Chunk] = std::make_unique<FCanonicalMemoryWriter>(Buffers[Chunk]);
+				Streams[Chunk] = std::make_unique<FMemoryWriter>(Buffers[Chunk]);
 			TransferStreams();
 			Body.reserve(static_cast<size_t>(StoredSize - PhysicsCollisionPayloadHeaderSize));
-			FCanonicalMemoryWriter BodyAr(Body);
+			FMemoryWriter BodyAr(Body);
 			TransferTable(BodyAr);
 			for (uint32 Chunk = 0; Chunk < 4; ++Chunk)
 			{
@@ -306,7 +307,7 @@ namespace Durin
 		if (!Ar.ReadRegion(StoredSize - PhysicsCollisionPayloadHeaderSize, Region)) return;
 		if (FXxHash64::HashBuffer(Region).HashValue != Checksum)
 			return Reject(EArchiveFailureCode::InvalidData, "DCOL checksum does not match.");
-		FCanonicalMemoryReader TableAr(Region.first(4 * PhysicsCollisionPayloadChunkEntrySize));
+		FMemoryReader TableAr(Region.first(4 * PhysicsCollisionPayloadChunkEntrySize));
 		TransferTable(TableAr);
 		if (TableAr.IsError()) return Reject(TableAr.GetFailure()->Code, TableAr.GetError());
 		uint64 PreviousEnd = PhysicsCollisionPayloadHeaderSize + 4 * PhysicsCollisionPayloadChunkEntrySize, Total = 0;
@@ -323,7 +324,7 @@ namespace Durin
 				if (Region[static_cast<size_t>(Offset - PhysicsCollisionPayloadHeaderSize)] != std::byte{0})
 					return Reject(EArchiveFailureCode::NonZeroPadding, "DCOL padding is nonzero.");
 			}
-			Streams[Chunk] = std::make_unique<FCanonicalMemoryReader>(Region.subspan(
+			Streams[Chunk] = std::make_unique<FMemoryReader>(Region.subspan(
 				static_cast<size_t>(Offsets[Chunk] - PhysicsCollisionPayloadHeaderSize), static_cast<size_t>(Sizes[Chunk])));
 			PreviousEnd = Offsets[Chunk] + Sizes[Chunk];
 			Total += Sizes[Chunk];

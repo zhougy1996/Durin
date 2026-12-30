@@ -2,6 +2,7 @@
 #include "BuildCacheRecordPrivate.h"
 #include "DerivedDataBuildOutput.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include <gtest/gtest.h>
 
 namespace
@@ -76,11 +77,12 @@ TEST(FDerivedDataBuildOutputTests, StructuredManifestPreservesLargeTablesAndReje
 		Changed.AddObject(FCbObject::TryLoad(Root.Find("Meta").GetBytes()).value(), "Meta");
 		Changed.AddString(std::string(*Root.Find("Bucket").AsString()), "Bucket"); Changed.AddBinary(*Root.Find("Key").AsBinary(), "Key");
 		if (Case == 3) Changed.AddNull("Unknown");
-		FBinaryWriter Wire;
-		Wire.WriteHeader({0x4d424444, Case == 4 ? 2u : 3u, 0});
+		FByteBuffer WireStorage;
+		FMemoryWriter Wire(WireStorage);
+		WriteBinaryHeader(Wire, {0x4d424444, Case == 4 ? 2u : 3u, 0});
 		Wire.WriteBytes(Changed.SaveObject()->GetBytes().GetBytes());
-		Wire.WriteHash128(FXxHash128::HashBuffer(Wire.GetBytes()));
-		EXPECT_FALSE(Durin::DerivedData::Private::DecodeCacheManifest(Key(), FSharedByteBuffer::Take(Wire.TakeBytes()))) << Case;
+		Wire.WriteHash128(FXxHash128::HashBuffer(WireStorage));
+		EXPECT_FALSE(Durin::DerivedData::Private::DecodeCacheManifest(Key(), FSharedByteBuffer::Take(std::move(WireStorage)))) << Case;
 	}
 }
 

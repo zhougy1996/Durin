@@ -3,9 +3,33 @@
 #include "CoreMinimal.h"
 
 #include "DObject/PackageFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::ObjectPackage::Private
 {
+	struct FDetachedOrder;
+
+	struct FLinkerSave
+	{
+		const FLinkerTables* Source = nullptr;
+		std::vector<std::string> Names;
+		std::vector<FCustomVersion> CustomVersions;
+		FDetachedOrder* Detached = nullptr;
+		std::vector<std::string> ExportPaths;
+		std::set<FPackagePath> CookImports;
+		FMemoryWriter* Main = nullptr;
+		FMemoryWriter* Bulk = nullptr;
+		FPackageWriterResult Diagnostic;
+		std::function<bool(uint32)> SerializeExport;
+
+		auto BeginField(const FPropertyTag& Tag, uint64& Position) -> bool;
+		auto EndField(uint64 Position) -> void;
+		auto WriteBulk(const FSerializedValue& Value, FByteView Payload, FXxHash128 Hash, const std::string& Path) -> bool;
+		auto TransferLeaf(FPropertyTypeName Type, const FSerializedValue& Value) -> bool;
+		auto Save(const FLinkerTables& Tables, FByteBuffer& Bytes, FByteBuffer& External,
+			FPackageMetadata* Registry) -> FPackageWriterResult;
+	};
+
 	// The enclosing codec owns this scratch buffer and discards it on failure.
 	auto AppendCanonicalMapKey(FPropertyTypeName Type, const FSerializedValue& Value,
 		FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>;
@@ -56,36 +80,6 @@ namespace Durin::ObjectPackage::Private
 		return Result;
 	}
 
-	// A field or container side replaces the suffix left by its previous sibling.
-	// Row indices are deliberately absent so repeated aliases share one use.
-	struct FDependencyPath
-	{
-		bool bCooked = false;
-		uint32 Source = 0;
-		FExportDependency Use;
-
-		auto Field(uint32 Depth, const FPropertyTag& Tag, uint32 Owner, uint32 Name) -> void
-		{
-			if (bCooked) return;
-			Use.Route.resize(Depth + 1);
-			Use.Route.back() = {Tag.bNative ? EUseStep::Native : EUseStep::Reflected, Owner, Name, Tag.Type};
-		}
-
-		auto Element(uint32 Depth, bool bMap, size_t Side) -> void
-		{
-			if (bCooked) return;
-			Use.Route.resize(Depth + 1);
-			Use.Route.back() = {!bMap ? EUseStep::Element : Side ? EUseStep::Value : EUseStep::Key};
-		}
-
-		auto SetTarget(FPackageIndex Target) -> bool
-		{
-			if (Target.IsNull() || (bCooked && Target.IsExport() && Target.GetTableIndex() == Source)) return false;
-			Use.Target = Target;
-			return true;
-		}
-	};
-
 	inline auto SignedFits(EValueKind Kind, int64 Value) -> bool
 	{
 		switch (Kind)
@@ -108,32 +102,6 @@ namespace Durin::ObjectPackage::Private
 		case EValueKind::U64: return true;
 		default: return false;
 		}
-	}
-
-	inline auto IsValidUtf8(std::string_view Value) -> bool
-	{
-		for (size_t Index = 0; Index < Value.size();)
-		{
-			const uint8 Lead = static_cast<uint8>(Value[Index++]);
-			if (Lead < 0x80) continue;
-			uint32 Code = 0;
-			size_t Continuations = 0;
-			if ((Lead & 0xe0) == 0xc0) { Code = Lead & 0x1f; Continuations = 1; }
-			else if ((Lead & 0xf0) == 0xe0) { Code = Lead & 0x0f; Continuations = 2; }
-			else if ((Lead & 0xf8) == 0xf0) { Code = Lead & 0x07; Continuations = 3; }
-			else return false;
-			if (Index + Continuations > Value.size()) return false;
-			for (size_t Part = 0; Part < Continuations; ++Part)
-			{
-				const uint8 Next = static_cast<uint8>(Value[Index++]);
-				if ((Next & 0xc0) != 0x80) return false;
-				Code = (Code << 6) | (Next & 0x3f);
-			}
-			if ((Continuations == 1 && Code < 0x80) || (Continuations == 2 && Code < 0x800)
-				|| (Continuations == 3 && Code < 0x10000) || Code > 0x10ffff
-				|| (Code >= 0xd800 && Code <= 0xdfff)) return false;
-		}
-		return true;
 	}
 
 	inline auto CanonicalFloat32(uint32 Bits) -> uint32

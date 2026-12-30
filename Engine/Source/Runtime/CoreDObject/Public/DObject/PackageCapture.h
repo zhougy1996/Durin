@@ -108,4 +108,10 @@ namespace Durin
 	COREDOBJECT_API auto CapturePackage(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
 		EPackageSaveMode Mode = EPackageSaveMode::Delta, const FPackageCaptureOptions& Policy = {},
 		FPackageExportSnapshot* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
+
+	// Prepare once, harvest the live graph, then serialize against the frozen tables.
+	COREDOBJECT_API auto SavePackageToMemory(DPackage* Package, FByteBuffer& Bytes, FByteBuffer& External,
+		EPackageSaveMode Mode, const FPackageCaptureOptions& Policy,
+		ObjectPackage::FPackageMetadata* Registry = nullptr, FPackageExportSnapshot* Exports = nullptr)
+		-> ObjectPackage::FPackageWriterResult;
 }

@@ -92,7 +92,7 @@ TEST(FPackageRegistryContractTests, HeaderProjectionChecksCookedDomainAndSavedId
 	EXPECT_EQ(Header.SourceMetadata.ExportClasses, (std::vector<std::string>{"Example::RegistryAsset"}));
 	EXPECT_EQ(Header.BytesRead, HeaderBytes);
 	EXPECT_FALSE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, true));
-	auto Cooked = MakeRegistryFixture();
+	auto Cooked = MakeRegistryFixture("/Game/RegistryFixture", {});
 	Cooked.Metadata.Summary.bCooked = true;
 	ASSERT_TRUE(Package::WritePackage(Cooked, Main, Bulk));
 	EXPECT_FALSE(ReadAssetPackageHeaderBytes(Main, Main.size(), Bulk.size(), PackagePath, Header, false));

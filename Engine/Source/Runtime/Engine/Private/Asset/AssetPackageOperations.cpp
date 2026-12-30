@@ -69,16 +69,7 @@ namespace Durin
 	auto SerializeAssetPackageClosure(DPackage* Package, FByteBuffer& OutBytes, FByteBuffer& OutBulkBytes,
 		const FAssetPackageSerializationOptions& Options) -> ObjectPackage::FPackageWriterResult
 	{
-		ObjectPackage::FLinkerTables Linker;
-		if (auto Capture = CapturePackage(Package, Linker, Options.Mode, AssetPrivate::MakeAssetCaptureOptions(Options)); !Capture)
-		{
-			const auto& Error = Capture.error();
-			return {.Failure = ObjectPackage::EPackageWriterFailure::InvalidInput,
-				.Reason = Error.ArchiveCode == EArchiveFailureCode::UnsupportedVersion
-					? ObjectPackage::EPackageWriterReason::UnsupportedVersion : ObjectPackage::EPackageWriterReason::None,
-				.Cause = ToError(Error)};
-		}
-		return ObjectPackage::WritePackage(Linker, OutBytes, OutBulkBytes);
+		return SavePackageToMemory(Package, OutBytes, OutBulkBytes, Options.Mode, AssetPrivate::MakeAssetCaptureOptions(Options));
 	}
 
 	namespace

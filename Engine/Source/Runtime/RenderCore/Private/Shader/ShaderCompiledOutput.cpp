@@ -6,6 +6,7 @@
 #include "Hash/XxHash.h"
 #include "Hash/CanonicalHash.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::ShaderCompiledOutput
 {
@@ -30,35 +31,48 @@ namespace Durin::ShaderCompiledOutput
 
 	}
 
-	auto WriteInterface(FBinaryWriter& Writer, const FShaderCode& Shader) -> void
+#if DURIN_WITH_EDITOR
+	// Session options, shared outputs and cooked payloads share this field order.
+	auto WriteTarget(FMemoryWriter& Writer, const FShaderTargetIdentity& Target) -> void
 	{
-		Writer.WriteU32(static_cast<uint32>(Shader->Descriptors.size()));
+		Writer.WriteInteger(uint32(Target.Platform));
+		Writer.WriteInteger(uint32(Target.Backend));
+		Writer.WriteInteger(uint32(Target.IntermediateFormat));
+		Writer.WriteInteger(uint32(Target.OutputFormat));
+		Writer.WriteInteger<uint64>(Target.SettingsDigest.HashLow);
+		Writer.WriteInteger<uint64>(Target.SettingsDigest.HashHigh);
+	}
+#endif
+
+	auto WriteInterface(FMemoryWriter& Writer, const FShaderCode& Shader) -> void
+	{
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Shader->Descriptors.size()));
 		for (const auto& Binding : Shader->Descriptors)
 		{
 			const uint32 Flags = static_cast<uint32>(Binding.StageFlags);
 			const uint32 Type = static_cast<uint32>(Binding.Type);
-			Writer.WriteU32(Flags);
-			Writer.WriteU32(Binding.SetIndex);
-			Writer.WriteU32(Binding.BindingIndex);
-			Writer.WriteU32(Type);
-			Writer.WriteU32(Binding.ArraySize);
-			Writer.WriteU32(static_cast<uint32>(Binding.ResourceShape)); Writer.WriteU32(Binding.ConstantBufferSize);
-			Writer.WriteU32(uint32(Binding.StaticUniform.Slot)); Writer.WriteU32(Binding.StaticUniform.ResourceIndex);
-			Writer.WriteU64(Binding.LayoutHash);
+			Writer.WriteInteger<uint32>(Flags);
+			Writer.WriteInteger<uint32>(Binding.SetIndex);
+			Writer.WriteInteger<uint32>(Binding.BindingIndex);
+			Writer.WriteInteger<uint32>(Type);
+			Writer.WriteInteger<uint32>(Binding.ArraySize);
+			Writer.WriteInteger(static_cast<uint32>(Binding.ResourceShape)); Writer.WriteInteger<uint32>(Binding.ConstantBufferSize);
+			Writer.WriteInteger(uint32(Binding.StaticUniform.Slot)); Writer.WriteInteger<uint32>(Binding.StaticUniform.ResourceIndex);
+			Writer.WriteInteger<uint64>(Binding.LayoutHash);
 		}
-		Writer.WriteU32(Shader->PlatformDataVersion);
-		Writer.WriteU64(Shader->PlatformData.GetSize());
+		Writer.WriteInteger<uint32>(Shader->PlatformDataVersion);
+		Writer.WriteInteger<uint64>(Shader->PlatformData.GetSize());
 		Writer.WriteBytes(Shader->PlatformData.GetBytes());
-		Writer.WriteU64(Shader.GetShaderIdentity().HashLow); Writer.WriteU64(Shader.GetShaderIdentity().HashHigh);
+		Writer.WriteInteger<uint64>(Shader.GetShaderIdentity().HashLow); Writer.WriteInteger<uint64>(Shader.GetShaderIdentity().HashHigh);
 	}
 
-	auto ReadInterface(FBinaryReader& Reader, FShaderStageBuilder& Shader) -> std::expected<FXxHash128, std::string>
+	auto ReadInterface(FMemoryReader& Reader, FShaderStageBuilder& Shader) -> std::expected<FXxHash128, std::string>
 	{
 		uint32 BindingCount = 0;
-		if (!Reader.ReadU32(BindingCount)
+		if (!Reader.ReadInteger<uint32>(BindingCount)
 			|| BindingCount > GMaximumDescriptors)
 			return std::unexpected(std::string("Shader payload binding count is invalid."));
-		if (BindingCount > Reader.GetRemainingBytes() / (9 * sizeof(uint32) + sizeof(uint64))) return std::unexpected("Truncated shader interface");
+		if (BindingCount > Reader.GetRemainingPayloadBytes() / (9 * sizeof(uint32) + sizeof(uint64))) return std::unexpected("Truncated shader interface");
 		Shader.Descriptors.reserve(BindingCount);
 		for (uint32 BindingIndex = 0; BindingIndex < BindingCount;
 			++BindingIndex)
@@ -66,43 +80,43 @@ namespace Durin::ShaderCompiledOutput
 			FShaderDescriptor Binding;
 			uint32 Flags = 0;
 			uint32 Type = 0;
-			if (!Reader.ReadU32(Flags)
-				|| !Reader.ReadU32(Binding.SetIndex)
-				|| !Reader.ReadU32(Binding.BindingIndex)
-				|| !Reader.ReadU32(Type)
-				|| !Reader.ReadU32(Binding.ArraySize)
+			if (!Reader.ReadInteger<uint32>(Flags)
+				|| !Reader.ReadInteger<uint32>(Binding.SetIndex)
+				|| !Reader.ReadInteger<uint32>(Binding.BindingIndex)
+				|| !Reader.ReadInteger<uint32>(Type)
+				|| !Reader.ReadInteger<uint32>(Binding.ArraySize)
 				|| !IsValidStageFlags(Flags)
 				|| !IsValidBindingType(Type))
 				return std::unexpected(std::string("Shader payload physical interface is invalid."));
 			Binding.StageFlags = static_cast<EShaderStageFlags>(Flags);
 			Binding.Type = static_cast<ERHIBindingType>(Type);
 			uint32 StaticSlot = 0, Shape = 0;
-			if (!Reader.ReadU32(Shape) || !IsValidDescriptorShape(Binding.Type, Shape)
-				|| !Reader.ReadU32(Binding.ConstantBufferSize)
-				|| !Reader.ReadU32(StaticSlot) || StaticSlot > uint32(ERHIUniformBufferStaticSlot::Count)
-				|| !Reader.ReadU32(Binding.StaticUniform.ResourceIndex) || Binding.ConstantBufferSize > 16 * 1024 * 1024
-				|| !Reader.ReadU64(Binding.LayoutHash)) return std::unexpected("Invalid physical descriptor");
+			if (!Reader.ReadInteger<uint32>(Shape) || !IsValidDescriptorShape(Binding.Type, Shape)
+				|| !Reader.ReadInteger<uint32>(Binding.ConstantBufferSize)
+				|| !Reader.ReadInteger<uint32>(StaticSlot) || StaticSlot > uint32(ERHIUniformBufferStaticSlot::Count)
+				|| !Reader.ReadInteger<uint32>(Binding.StaticUniform.ResourceIndex) || Binding.ConstantBufferSize > 16 * 1024 * 1024
+				|| !Reader.ReadInteger<uint64>(Binding.LayoutHash)) return std::unexpected("Invalid physical descriptor");
 			Binding.StaticUniform.Slot = ERHIUniformBufferStaticSlot(StaticSlot);
 			Binding.ResourceShape = static_cast<EShaderResourceShape>(Shape);
 			Shader.Descriptors.push_back(std::move(Binding));
 		}
 
 		uint64 MetadataSize = 0; FByteBuffer Metadata; FXxHash128 ShaderIdentity{};
-		if (!Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(MetadataSize)
-			|| !Reader.ReadBytes(Metadata, MetadataSize, ShaderFormat::MaximumMetadataBytes)
-			|| !Reader.ReadU64(ShaderIdentity.HashLow) || !Reader.ReadU64(ShaderIdentity.HashHigh))
+		if (!Reader.ReadInteger<uint32>(Shader.PlatformDataVersion) || !Reader.ReadInteger<uint64>(MetadataSize)
+			|| !Reader.ReadBuffer(Metadata, MetadataSize, ShaderFormat::MaximumMetadataBytes)
+			|| !Reader.ReadInteger<uint64>(ShaderIdentity.HashLow) || !Reader.ReadInteger<uint64>(ShaderIdentity.HashHigh))
 			return std::unexpected(std::string("Shader payload physical interface is invalid."));
 		Shader.PlatformData = FSharedByteBuffer::Take(std::move(Metadata));
 		return ShaderIdentity;
 	}
 
-	auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool
+	auto ReadTarget(FMemoryReader& Reader, FShaderTargetIdentity& Target) -> bool
 	{
 		uint32 Platform, Backend, Intermediate, Output;
 		FXxHash128 Digest;
-		if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Backend)
-			|| !Reader.ReadU32(Intermediate) || !Reader.ReadU32(Output)
-			|| !Reader.ReadU64(Digest.HashLow) || !Reader.ReadU64(Digest.HashHigh)) return false;
+		if (!Reader.ReadInteger<uint32>(Platform) || !Reader.ReadInteger<uint32>(Backend)
+			|| !Reader.ReadInteger<uint32>(Intermediate) || !Reader.ReadInteger<uint32>(Output)
+			|| !Reader.ReadInteger<uint64>(Digest.HashLow) || !Reader.ReadInteger<uint64>(Digest.HashHigh)) return false;
 		Target = {EShaderTargetPlatform(Platform), EShaderRuntimeBackend(Backend),
 			EShaderCodeFormat(Intermediate), EShaderCodeFormat(Output), Digest};
 		return true;
@@ -116,13 +130,14 @@ namespace Durin::ShaderCompiledOutput
 		if (Resources.empty() || Resources.size() > MaximumEntryPoints)
 			return std::unexpected(std::string("Shader payload request or output count is invalid."));
 
-		FBinaryWriter Writer;
-		Writer.WriteU32(PayloadMagic);
-		Writer.WriteU32(PayloadSchemaVersion);
-		Writer.WriteU32(BinaryFormatMarker);
-		Writer.WriteU32(SharedCodeStorage);
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage);
+		Writer.WriteInteger<uint32>(PayloadMagic);
+		Writer.WriteInteger<uint32>(PayloadSchemaVersion);
+		Writer.WriteInteger<uint32>(BinaryFormatMarker);
+		Writer.WriteInteger<uint32>(SharedCodeStorage);
 		WriteTarget(Writer, Target);
-		Writer.WriteU32(static_cast<uint32>(Resources.size()));
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Resources.size()));
 		for (const FShaderCode& Shader : Resources)
 		{
 			if (!Shader || Shader.GetCode().IsEmpty() || Shader.GetTarget() != Target
@@ -136,17 +151,17 @@ namespace Durin::ShaderCompiledOutput
 
 			Writer.WriteString(Shader->SourceEntryPoint);
 			Writer.WriteString(Shader->BinaryEntryPoint);
-			Writer.WriteU32(static_cast<uint32>(Shader->Frequency));
-			Writer.WriteU32(uint32(Shader.GetCodeFormat()));
-			for (uint32 Axis : Shader->ComputeThreadGroupSize) Writer.WriteU32(Axis);
+			Writer.WriteInteger(static_cast<uint32>(Shader->Frequency));
+			Writer.WriteInteger<uint32>(uint32(Shader.GetCodeFormat()));
+			for (uint32 Axis : Shader->ComputeThreadGroupSize) Writer.WriteInteger<uint32>(Axis);
 			Writer.WriteString(Shader->DebugName);
-			Writer.WriteU64(Shader.GetCodeHash().HashLow);
-			Writer.WriteU64(Shader.GetCodeHash().HashHigh);
+			Writer.WriteInteger<uint64>(Shader.GetCodeHash().HashLow);
+			Writer.WriteInteger<uint64>(Shader.GetCodeHash().HashHigh);
 			WriteInterface(Writer, Shader);
 		}
-		if (Writer.GetBytes().size() > MaximumValueBytes)
+		if (WriterStorage.size() > MaximumValueBytes)
 			return std::unexpected(std::string("Shader payload exceeds its size limit."));
-		OutBytes = Writer.TakeBytes();
+		OutBytes = std::move(WriterStorage);
 		return {};
 	}
 #endif
@@ -158,18 +173,18 @@ namespace Durin::ShaderCompiledOutput
 		if (Bytes.empty() || Bytes.size() > MaximumValueBytes)
 			return std::unexpected(std::string("Shader payload request or byte count is invalid."));
 
-		FBinaryReader Reader(Bytes);
+		FMemoryReader Reader(Bytes);
 		uint32 Storage = 0;
 		uint32 EntryCount = 0;
 		FShaderTargetIdentity Target;
 		uint32 Magic = 0, Schema = 0, Marker = 0;
-		if (!Reader.ReadU32(Magic) || !Reader.ReadU32(Schema)
-			|| !Reader.ReadU32(Marker)
+		if (!Reader.ReadInteger<uint32>(Magic) || !Reader.ReadInteger<uint32>(Schema)
+			|| !Reader.ReadInteger<uint32>(Marker)
 			|| Magic != PayloadMagic || Schema != PayloadSchemaVersion
 			|| Marker != BinaryFormatMarker
-			|| !Reader.ReadU32(Storage) || Storage != SharedCodeStorage
+			|| !Reader.ReadInteger<uint32>(Storage) || Storage != SharedCodeStorage
 			|| !ReadTarget(Reader, Target) || Target != ExpectedTarget
-			|| !Reader.ReadU32(EntryCount)
+			|| !Reader.ReadInteger<uint32>(EntryCount)
 			|| !EntryCount
 			|| EntryCount > MaximumEntryPoints)
 			return std::unexpected(std::string("Shader payload header is incompatible or malformed."));
@@ -185,13 +200,13 @@ namespace Durin::ShaderCompiledOutput
 			uint64 HashHigh = 0;
 			if (!Reader.ReadString(Shader.SourceEntryPoint, GMaximumStringBytes)
 				|| !Reader.ReadString(Shader.BinaryEntryPoint, GMaximumStringBytes)
-				|| !Reader.ReadU32(Frequency) || !Reader.ReadU32(Format)
-				|| !Reader.ReadU32(Shader.ComputeThreadGroupSize[0])
-				|| !Reader.ReadU32(Shader.ComputeThreadGroupSize[1])
-				|| !Reader.ReadU32(Shader.ComputeThreadGroupSize[2])
+				|| !Reader.ReadInteger<uint32>(Frequency) || !Reader.ReadInteger<uint32>(Format)
+				|| !Reader.ReadInteger<uint32>(Shader.ComputeThreadGroupSize[0])
+				|| !Reader.ReadInteger<uint32>(Shader.ComputeThreadGroupSize[1])
+				|| !Reader.ReadInteger<uint32>(Shader.ComputeThreadGroupSize[2])
 				|| Format != uint32(Target.OutputFormat)
 				|| !Reader.ReadString(Shader.DebugName, GMaximumStringBytes)
-				|| !Reader.ReadU64(HashLow) || !Reader.ReadU64(HashHigh)
+				|| !Reader.ReadInteger<uint64>(HashLow) || !Reader.ReadInteger<uint64>(HashHigh)
 				|| !IsValidFrequency(Frequency)
 				|| Shader.SourceEntryPoint.empty()
 				|| Shader.BinaryEntryPoint.empty())
@@ -300,19 +315,19 @@ namespace Durin
 		return FShaderCompilerOutput(std::move(*Stage), Parameters);
 	}
 
-	auto FShaderCompilerOutput::WriteDescriptor(FBinaryWriter& Writer) const -> FShaderOperationResult
+	auto FShaderCompilerOutput::WriteDescriptor(FMemoryWriter& Writer) const -> FShaderOperationResult
 	{
 		ShaderCompiledOutput::WriteInterface(Writer, Shader);
 		std::vector<std::string_view> Names(Shader->Descriptors.size());
 		for (const auto& [Name, Entry] : Parameters->ParameterMap) Names[Entry.FactIndex] = Name;
 		for (const auto Name : Names) Writer.WriteString(Name);
-		Writer.WriteU64(OutputHash.HashLow);
-		Writer.WriteU64(OutputHash.HashHigh);
-		if (Writer.HasError()) return std::unexpected("Shader output exceeds the descriptor limit");
+		Writer.WriteInteger<uint64>(OutputHash.HashLow);
+		Writer.WriteInteger<uint64>(OutputHash.HashHigh);
+		if (Writer.IsError()) return std::unexpected("Shader output exceeds the descriptor limit");
 		return {};
 	}
 
-	auto FShaderCompilerOutput::ReadDescriptor(FBinaryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
+	auto FShaderCompilerOutput::ReadDescriptor(FMemoryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
 		-> std::expected<FShaderCompilerOutput, std::string>
 	{
 		auto Map = std::make_shared<FShaderParameterMap>();
@@ -325,7 +340,7 @@ namespace Durin
 			if (auto Result = Map->AddParameterAllocation(Name, Descriptor); !Result) return std::unexpected(Result.error());
 		}
 		FXxHash128 Expected;
-		if (!Reader.ReadU64(Expected.HashLow) || !Reader.ReadU64(Expected.HashHigh))
+		if (!Reader.ReadInteger<uint64>(Expected.HashLow) || !Reader.ReadInteger<uint64>(Expected.HashHigh))
 			return std::unexpected("Missing shader output hash");
 		auto Stage = ShaderFormat::DecodeShaderCode(std::move(Input), CodeHash, *Identity);
 		if (!Stage) return std::unexpected(Stage.error());

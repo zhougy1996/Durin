@@ -12,7 +12,7 @@
 
 #include "Asset/Asset.h"
 #include "Asset/Cook.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Asset/CookDependencies.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
@@ -164,8 +164,9 @@ namespace Durin
 						Context.RuntimeReferences.push_back(Texture);
 		// Package dependencies cover the authored graph and parent overrides. Track the
 		// selected compiler inputs so changing a registered variant also invalidates reuse.
-		FBinaryWriter Recipe;
-		Recipe.WriteU32(MaterialCookedMapSchemaVersion);
+		FByteBuffer RecipeStorage;
+		FMemoryWriter Recipe(RecipeStorage);
+		Recipe.WriteInteger<uint32>(MaterialCookedMapSchemaVersion);
 		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
 			if (Context.CheckCancellation()) return;
@@ -178,7 +179,7 @@ namespace Durin
 			Recipe.WriteHash128(Built->Id.Digest);
 		}
 		Context.Dependencies.push_back({ECookBuildDependencyKind::ConfigurationValue,
-			"material/shaders/" + GetObjectPath(), {}, Recipe.TakeBytes()});
+			"material/shaders/" + GetObjectPath(), {}, std::move(RecipeStorage)});
 	}
 
 	auto FMaterialCookedMapCodec::CopyShaderCode(FCookedPlatformData& Context) const -> std::expected<void, std::string>

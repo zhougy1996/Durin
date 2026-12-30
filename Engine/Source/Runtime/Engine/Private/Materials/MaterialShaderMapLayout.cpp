@@ -1,7 +1,7 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialShaderMapLayout.h"
 #include "VertexFactory.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Hash/XxHash.h"
 
 namespace Durin
@@ -70,25 +70,26 @@ namespace Durin
 		: ShaderProperties(Properties), ManifestOptions(MakeMaterialManifestOptions(Context.Target))
 	{
 		Select(Properties, Context, Domain);
-		FBinaryWriter Contract;
-		Contract.WriteU32(uint32(Domain));
-		Contract.WriteU8(ShaderProperties.GeometryUsage);
-		Contract.WriteU8(ShaderProperties.PassUsage);
-		Contract.WriteU32(uint32(ShaderProperties.RefractionMethod));
-		Contract.WriteU32(std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
-		Contract.WriteU8(Context.bIncludeEditorPasses);
-		Contract.WriteU32(uint32(ShaderProperties.BlendMode));
-		Contract.WriteU32(uint32(ShaderProperties.ShadingModel));
-		Contract.WriteU8(ShaderProperties.bTwoSided);
-		Contract.WriteU8(ShaderProperties.bBlendableOutputAlpha);
-		Contract.WriteU32(std::bit_cast<uint32>(ShaderProperties.OpacityMaskThreshold));
-		Contract.WriteU32(static_cast<uint32>(RequiredCustomOutputs.size()));
+		FByteBuffer ContractStorage;
+		FMemoryWriter Contract(ContractStorage);
+		Contract.WriteInteger<uint32>(uint32(Domain));
+		Contract.WriteInteger<uint8>(ShaderProperties.GeometryUsage);
+		Contract.WriteInteger<uint8>(ShaderProperties.PassUsage);
+		Contract.WriteInteger<uint32>(uint32(ShaderProperties.RefractionMethod));
+		Contract.WriteInteger<uint32>(std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
+		Contract.WriteInteger<uint8>(Context.bIncludeEditorPasses);
+		Contract.WriteInteger<uint32>(uint32(ShaderProperties.BlendMode));
+		Contract.WriteInteger<uint32>(uint32(ShaderProperties.ShadingModel));
+		Contract.WriteInteger<uint8>(ShaderProperties.bTwoSided);
+		Contract.WriteInteger<uint8>(ShaderProperties.bBlendableOutputAlpha);
+		Contract.WriteInteger<uint32>(std::bit_cast<uint32>(ShaderProperties.OpacityMaskThreshold));
+		Contract.WriteInteger<uint32>(static_cast<uint32>(RequiredCustomOutputs.size()));
 		for (const auto& Family : RequiredCustomOutputs)
 		{
-			Contract.WriteU32(static_cast<uint32>(Family.Outputs.size()));
+			Contract.WriteInteger<uint32>(static_cast<uint32>(Family.Outputs.size()));
 			for (const auto& Slot : Family.Outputs) Contract.WriteGuid(Slot.Id);
 		}
-		Contract.WriteU32(static_cast<uint32>(Entries.size()));
+		Contract.WriteInteger<uint32>(static_cast<uint32>(Entries.size()));
 		for (auto& [Variant, Entry] : Entries)
 		{
 			const auto& D = Entry.Descriptor;
@@ -99,29 +100,29 @@ namespace Durin
 			Contract.WriteString(D.Name);
 			Contract.WriteString(D.PassSource);
 			Contract.WriteHash128(Schema);
-			Contract.WriteU8(static_cast<uint8>(D.Frequency));
-			Contract.WriteU32(Variant.PermutationId);
+			Contract.WriteInteger<uint8>(static_cast<uint8>(D.Frequency));
+			Contract.WriteInteger<uint32>(Variant.PermutationId);
 			const auto Required = Entry.Roots.GetRequiredIDs();
-			Contract.WriteU32(static_cast<uint32>(Required.size()));
+			Contract.WriteInteger<uint32>(static_cast<uint32>(Required.size()));
 			for (const auto& Id : Required) Contract.WriteGuid(Id);
-			Contract.WriteU32(uint32(Entry.Macros.size()));
+			Contract.WriteInteger<uint32>(uint32(Entry.Macros.size()));
 			for (const auto& Macro : Entry.Macros)
 			{
 				Contract.WriteString(Macro.Name);
-				Contract.WriteU8(Macro.Value.has_value());
+				Contract.WriteInteger<uint8>(Macro.Value.has_value());
 				if (Macro.Value) Contract.WriteString(*Macro.Value);
 			}
-			Contract.WriteU8(D.VertexFactory != nullptr);
+			Contract.WriteInteger<uint8>(D.VertexFactory != nullptr);
 			if (const auto* VF = D.VertexFactory)
 			{
 				Contract.WriteString(Variant.VertexFactoryType);
 				const auto& Modules = VF->GetShaderDescription().ShaderModules;
-				Contract.WriteU32(uint32(Modules.size()));
+				Contract.WriteInteger<uint32>(uint32(Modules.size()));
 				for (const auto Module : Modules) Contract.WriteString(Module);
 				Contract.WriteString(VF->GetShaderDescription().MaterialEntryInclude);
 			}
 		}
-		ContractHash = FXxHash128::HashBuffer(Contract.GetBytes());
+		ContractHash = FXxHash128::HashBuffer(ContractStorage);
 	}
 }
 #endif

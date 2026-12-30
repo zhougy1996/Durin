@@ -1,4 +1,5 @@
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "Serialization/BinaryArchiveFormatter.h"
 #include "Serialization/StructuredArchive.h"
 
@@ -31,7 +32,7 @@ TEST(FArchiveTests, ErrorStateStopsWritesAndCriticalEscalationPreservesFirstFail
 {
 	using namespace Durin;
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Writer(Bytes);
+	FMemoryWriter Writer(Bytes);
 	EXPECT_FALSE(Writer.IsError());
 	EXPECT_FALSE(Writer.IsCriticalError());
 	Writer.Fail(EArchiveFailureCode::UnsupportedVersion, "unsupported input version");
@@ -55,7 +56,7 @@ TEST(FArchiveTests, ParameterlessErrorSettersRejectFurtherReads)
 {
 	using namespace Durin;
 	const std::array<std::byte, 1> Bytes{std::byte{7}};
-	FCanonicalMemoryReader Ordinary(Bytes);
+	FMemoryReader Ordinary(Bytes);
 	Ordinary.SetError();
 	EXPECT_TRUE(Ordinary.IsError());
 	EXPECT_FALSE(Ordinary.IsCriticalError());
@@ -63,7 +64,7 @@ TEST(FArchiveTests, ParameterlessErrorSettersRejectFurtherReads)
 	Ordinary << Value;
 	EXPECT_EQ(Value, 42);
 	EXPECT_EQ(Ordinary.Tell(), 0);
-	FCanonicalMemoryReader Critical(Bytes);
+	FMemoryReader Critical(Bytes);
 	Critical.SetCriticalError();
 	EXPECT_TRUE(Critical.IsError());
 	EXPECT_TRUE(Critical.IsCriticalError());
@@ -84,7 +85,7 @@ TEST(FArchiveTests, FormatsFailuresAfterOperationAndTargetCodesWereAdded)
 	for (const auto& [Code, Name] : Cases)
 	{
 		FByteBuffer Bytes;
-		FCanonicalMemoryReader Reader(Bytes);
+		FMemoryReader Reader(Bytes);
 		Reader.Fail(Code, "decode rejected");
 		EXPECT_EQ(Reader.GetError(), std::format("ArchiveFailure:{}:: decode rejected", Name));
 	}
@@ -93,7 +94,7 @@ TEST(FArchiveTests, FormatsFailuresAfterOperationAndTargetCodesWereAdded)
 TEST(FArchiveTests, WritesCanonicalLittleEndianPrimitivesAndRoundTrips)
 {
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
+	Durin::FMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
 	uint16 U16 = 0x1234;
 	int32 I32 = -2;
 	float Float = 1.0f;
@@ -109,7 +110,7 @@ TEST(FArchiveTests, WritesCanonicalLittleEndianPrimitivesAndRoundTrips)
 	int32 LoadedI32 = 0;
 	float LoadedFloat = 0;
 	bool LoadedBoolean = false;
-	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
+	Durin::FMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
 	Reader << LoadedU16 << LoadedI32 << LoadedFloat << LoadedBoolean;
 	EXPECT_TRUE(Durin::RequireArchiveEnd(Reader));
 	EXPECT_EQ(LoadedU16, U16);
@@ -129,7 +130,7 @@ TEST(FStructuredArchiveTests, BinaryRecordsMatchCanonicalValuesInBothDirections)
 	bool Present = true, Absent = false;
 	int32 First = -42, Second = 71;
 	FByteBuffer Expected;
-	FCanonicalMemoryWriter Canonical(Expected);
+	FMemoryWriter Canonical(Expected);
 	Canonical << Name << Guid << Absent << Present << Label << Count << First << Second;
 	SerializeByteBuffer(Canonical, Payload, 8);
 	ASSERT_FALSE(Canonical.IsError());
@@ -154,7 +155,7 @@ TEST(FStructuredArchiveTests, BinaryRecordsMatchCanonicalValuesInBothDirections)
 		Root.EnterField("Payload").SerializeBytes(Payload, 8);
 	};
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Writer(Bytes);
+	FMemoryWriter Writer(Bytes);
 	Transfer(Writer);
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 	EXPECT_EQ(Bytes, Expected);
@@ -165,7 +166,7 @@ TEST(FStructuredArchiveTests, BinaryRecordsMatchCanonicalValuesInBothDirections)
 	First = Second = 0;
 	Label.clear();
 	Payload.clear();
-	FCanonicalMemoryReader Reader(Expected);
+	FMemoryReader Reader(Expected);
 	Transfer(Reader);
 	ASSERT_TRUE(RequireArchiveEnd(Reader)) << Reader.GetError();
 	EXPECT_EQ(Name, FName("Point_7"));
@@ -190,14 +191,14 @@ TEST(FStructuredArchiveTests, EmptyValuesAndBoundedReads)
 	FByteBuffer Bytes, Data;
 	std::string Text;
 	uint64 Count = 0;
-	FCanonicalMemoryWriter Writer(Bytes);
+	FMemoryWriter Writer(Bytes);
 	Transfer(Writer, Count, Text, Data);
 	ASSERT_FALSE(Writer.IsError());
 	ASSERT_EQ(Bytes, FByteBuffer(3 * sizeof(uint64)));
 	Count = 17;
 	Text = "old";
 	Data = {std::byte{1}};
-	FCanonicalMemoryReader Reader(Bytes);
+	FMemoryReader Reader(Bytes);
 	Transfer(Reader, Count, Text, Data);
 	ASSERT_TRUE(RequireArchiveEnd(Reader));
 	EXPECT_EQ(Count, 0u);
@@ -205,7 +206,7 @@ TEST(FStructuredArchiveTests, EmptyValuesAndBoundedReads)
 	EXPECT_TRUE(Data.empty());
 
 	Bytes[0] = std::byte{1};
-	FCanonicalMemoryReader Invalid(Bytes);
+	FMemoryReader Invalid(Bytes);
 	Text = "keep";
 	Transfer(Invalid, Count, Text, Data);
 	ASSERT_TRUE(Invalid.IsError());
@@ -216,7 +217,7 @@ TEST(FStructuredArchiveTests, EmptyValuesAndBoundedReads)
 	Bytes[0] = std::byte{0};
 	Bytes[2 * sizeof(uint64)] = std::byte{2};
 	Data = {std::byte{7}};
-	FCanonicalMemoryReader Truncated(Bytes);
+	FMemoryReader Truncated(Bytes);
 	Transfer(Truncated, Count, Text, Data);
 	ASSERT_TRUE(Truncated.IsCriticalError());
 	EXPECT_EQ(Truncated.GetFailure()->Code, EArchiveFailureCode::TruncatedPayload);
@@ -227,7 +228,7 @@ TEST(FStructuredArchiveTests, FixedArraysKeepTheirDeclaredExtentWithoutACountPre
 {
 	using namespace Durin;
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Writer(Bytes);
+	FMemoryWriter Writer(Bytes);
 	FBinaryArchiveFormatter Formatter(Writer);
 	FStructuredArchive Archive(Formatter);
 	{
@@ -248,7 +249,7 @@ TEST(FStructuredArchiveTests, RejectsInvalidSlotUseAndIncompleteArrays)
 	using namespace Durin;
 	auto Reject = [](auto Write, EArchiveFailureCode Code) {
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes);
+		FMemoryWriter Writer(Bytes);
 		FBinaryArchiveFormatter Formatter(Writer);
 		FStructuredArchive Archive(Formatter);
 		Write(Archive.Open());
@@ -286,7 +287,7 @@ TEST(FArchiveTests, SpanRegionsBoundsAndFailureAreTransactionalAndSticky)
 {
 	const std::array<std::byte, 5> Bytes{
 		std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}, std::byte{5}};
-	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::CookedPayload);
+	Durin::FMemoryReader Reader(Bytes, Durin::EArchivePurpose::CookedPayload);
 	Durin::FByteView Region;
 	ASSERT_TRUE(Reader.ReadRegion(3, Region));
 	EXPECT_TRUE(std::ranges::equal(Region, std::span(Bytes).first(3)));
@@ -304,7 +305,7 @@ TEST(FArchiveTests, SpanRegionsBoundsAndFailureAreTransactionalAndSticky)
 TEST(FArchiveTests, BoundedValuesAlignmentAndTrailingBytesRejectHostileInput)
 {
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(Bytes, Durin::EArchivePurpose::CookedPayload);
+	Durin::FMemoryWriter Writer(Bytes, Durin::EArchivePurpose::CookedPayload);
 	std::string Label = "abc";
 	Durin::SerializeBoundedString(Writer, Label, 3);
 	Durin::SerializeAlignment(Writer, 8);
@@ -313,7 +314,7 @@ TEST(FArchiveTests, BoundedValuesAlignmentAndTrailingBytesRejectHostileInput)
 
 	Bytes.back() = std::byte{1};
 	std::string Preserved = "old";
-	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::CookedPayload);
+	Durin::FMemoryReader Reader(Bytes, Durin::EArchivePurpose::CookedPayload);
 	Durin::SerializeBoundedString(Reader, Preserved, 3);
 	EXPECT_EQ(Preserved, "abc");
 	Durin::SerializeAlignment(Reader, 8);
@@ -323,7 +324,7 @@ TEST(FArchiveTests, BoundedValuesAlignmentAndTrailingBytesRejectHostileInput)
 	const std::array<std::byte, 8> OversizedLength{
 		std::byte{4}, std::byte{0}, std::byte{0}, std::byte{0},
 		std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}};
-	Durin::FCanonicalMemoryReader BoundedReader(OversizedLength);
+	Durin::FMemoryReader BoundedReader(OversizedLength);
 	Preserved = "old";
 	Durin::SerializeBoundedString(BoundedReader, Preserved, 3);
 	EXPECT_EQ(Preserved, "old");
@@ -334,7 +335,7 @@ TEST(FArchiveTests, CountingAndHashingArchivesMatchCanonicalMemory)
 {
 	FArchiveFixtureValue Expected{17, "archive"};
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataKey);
+	Durin::FMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataKey);
 	Writer << Expected;
 
 	FArchiveFixtureValue Counted = Expected;
@@ -354,13 +355,13 @@ TEST(FArchiveTests, MemberAndFreeSerializeCustomizationsShareOneProtocol)
 	FArchiveFixtureValue Member{9, "member"};
 	ArchiveCustomizationTest::FFreeValue Free{0x1234};
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
+	Durin::FMemoryWriter Writer(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
 	Writer << Member << Free;
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 
 	FArchiveFixtureValue LoadedMember;
 	ArchiveCustomizationTest::FFreeValue LoadedFree;
-	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
+	Durin::FMemoryReader Reader(Bytes, Durin::EArchivePurpose::DerivedDataPayload);
 	Reader << LoadedMember << LoadedFree;
 	EXPECT_TRUE(Durin::RequireArchiveEnd(Reader));
 	EXPECT_EQ(LoadedMember, Member);
@@ -377,7 +378,7 @@ TEST(FArchiveTests, ContextAndVersionsRemainOrthogonal)
 		.Formats = {{Durin::FName("TXPL"), 3}},
 		.CustomVersions = {{{1, 2, 3, 4}, 7}}};
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(
+	Durin::FMemoryWriter Writer(
 		Bytes, Durin::EArchivePurpose::CookedPayload, State, Versions);
 	EXPECT_TRUE(Writer.IsSaving());
 	EXPECT_TRUE(Writer.IsPersistent());
@@ -414,7 +415,7 @@ TEST(FArchiveTests, BulkDataInlineRoundTripsAndRejectsCorruptionTransactionally)
 		.Buffer = Durin::FSharedByteBuffer::Copy(Payload)};
 
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Writer(Bytes, Durin::EArchivePurpose::BulkData);
+	Durin::FMemoryWriter Writer(Bytes, Durin::EArchivePurpose::BulkData);
 	Writer.SerializeBulkData(Source, {});
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 	ASSERT_GE(Bytes.size(), 37u);
@@ -422,7 +423,7 @@ TEST(FArchiveTests, BulkDataInlineRoundTripsAndRejectsCorruptionTransactionally)
 		std::span(Bytes).subspan(17, 20), [](std::byte Byte) { return Byte == std::byte{0}; }));
 
 	Durin::FArchiveBulkDataValue Loaded;
-	Durin::FCanonicalMemoryReader Reader(Bytes, Durin::EArchivePurpose::BulkData);
+	Durin::FMemoryReader Reader(Bytes, Durin::EArchivePurpose::BulkData);
 	Reader.SerializeBulkData(Loaded, {});
 	ASSERT_TRUE(Durin::RequireArchiveEnd(Reader)) << Reader.GetError();
 	EXPECT_EQ(Loaded.PayloadId, Source.PayloadId);
@@ -434,7 +435,7 @@ TEST(FArchiveTests, BulkDataInlineRoundTripsAndRejectsCorruptionTransactionally)
 	HistoricalSlots[17] = std::byte{1};
 	HistoricalSlots[33] = std::byte{1};
 	Durin::FArchiveBulkDataValue Historical;
-	Durin::FCanonicalMemoryReader HistoricalReader(
+	Durin::FMemoryReader HistoricalReader(
 		HistoricalSlots, Durin::EArchivePurpose::BulkData);
 	HistoricalReader.SerializeBulkData(Historical, {});
 	ASSERT_TRUE(Durin::RequireArchiveEnd(HistoricalReader)) << HistoricalReader.GetError();
@@ -443,7 +444,7 @@ TEST(FArchiveTests, BulkDataInlineRoundTripsAndRejectsCorruptionTransactionally)
 
 	Bytes.back() ^= std::byte{0xff};
 	Durin::FArchiveBulkDataValue Preserved = Loaded;
-	Durin::FCanonicalMemoryReader Corrupt(Bytes, Durin::EArchivePurpose::BulkData);
+	Durin::FMemoryReader Corrupt(Bytes, Durin::EArchivePurpose::BulkData);
 	Corrupt.SerializeBulkData(Preserved, {});
 	ASSERT_TRUE(Corrupt.IsError());
 	EXPECT_EQ(Preserved.ContentHash, Loaded.ContentHash);
@@ -459,7 +460,7 @@ TEST(FArchiveTests, BulkDataPoliciesSkipOrRejectBeforeMutation)
 	Durin::FArchiveState SkipState;
 	SkipState.BulkDataPolicy = Durin::EArchiveBulkDataPolicy::Skip;
 	Durin::FByteBuffer Bytes;
-	Durin::FCanonicalMemoryWriter Skip(
+	Durin::FMemoryWriter Skip(
 		Bytes, Durin::EArchivePurpose::BulkData, SkipState);
 	Skip.SerializeBulkData(Value, {});
 	EXPECT_FALSE(Skip.IsError());
@@ -467,7 +468,7 @@ TEST(FArchiveTests, BulkDataPoliciesSkipOrRejectBeforeMutation)
 
 	Durin::FArchiveState ExternalState;
 	ExternalState.BulkDataPolicy = Durin::EArchiveBulkDataPolicy::External;
-	Durin::FCanonicalMemoryWriter External(
+	Durin::FMemoryWriter External(
 		Bytes, Durin::EArchivePurpose::BulkData, ExternalState);
 	External.SerializeBulkData(Value, {});
 	ASSERT_TRUE(External.IsError());
@@ -515,7 +516,7 @@ TEST(FArchiveTests, CountingAndHashingPreserveContextDependentByteSelection)
 			.Formats = {{FName("ContextFixture"), FilterEditor ? 2u : 1u}},
 			.CustomVersions = {{{1, 2, 3, 4}, FilterEditor ? 7 : 6}}};
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context, Versions);
+		FMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context, Versions);
 		FCountingArchive Counter(EArchivePurpose::DerivedDataPayload, Context, Versions);
 		FHashingArchive Hasher(EArchivePurpose::DerivedDataPayload, Context, Versions);
 		for (FArchive* Ar : {static_cast<FArchive*>(&Counter), static_cast<FArchive*>(&Hasher)})
@@ -554,20 +555,20 @@ TEST(FArchiveTests, CustomVersionRegistrationAndUsageKeepFileFactsSeparate)
 	EXPECT_FALSE(FCustomVersionRegistry::Register({{}, 3, "Invalid"}));
 	EXPECT_FALSE(FCustomVersionRegistry::Register({{0xc057, 1, 2, 4}, -1, "Invalid"}));
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Writer(Bytes);
+	FMemoryWriter Writer(Bytes);
 	Writer.UsingCustomVersion(Guid);
 	Writer.UsingCustomVersion(Guid);
 	ASSERT_FALSE(Writer.IsError());
 	ASSERT_EQ(Writer.GetVersionContext().CustomVersions.size(), 1u);
 	EXPECT_EQ(Writer.GetVersionContext().FindCustom(Guid)->Version, 3);
-	FCanonicalMemoryReader Reader(Bytes);
+	FMemoryReader Reader(Bytes);
 	Reader.UsingCustomVersion(Guid);
 	EXPECT_EQ(Reader.GetVersionContext().FindCustom(Guid), nullptr);
 	const FArchiveVersionContext OldVersions{.CustomVersions = {{Guid, 1}}};
-	FCanonicalMemoryReader OldReader(Bytes, EArchivePurpose::DerivedDataPayload, {}, OldVersions);
+	FMemoryReader OldReader(Bytes, EArchivePurpose::DerivedDataPayload, {}, OldVersions);
 	OldReader.UsingCustomVersion(Guid);
 	EXPECT_EQ(OldReader.GetVersionContext().FindCustom(Guid)->Version, 1);
-	FCanonicalMemoryWriter Downgrade(Bytes, EArchivePurpose::DerivedDataPayload, {}, OldVersions);
+	FMemoryWriter Downgrade(Bytes, EArchivePurpose::DerivedDataPayload, {}, OldVersions);
 	Downgrade.UsingCustomVersion(Guid);
 	EXPECT_TRUE(Downgrade.IsError());
 	std::string Error;
@@ -629,4 +630,84 @@ TEST(FArchiveTests, NativeSharedBuffersPreserveTypeAlignmentAndSubviewLifetime)
 	EXPECT_FALSE(Subview.GetNativeView<FElement>());
 	ASSERT_TRUE(Moved.GetNativeView<FElement>());
 	EXPECT_EQ(Moved.GetNativeView<FElement>()->front().Words[0], 42u);
+}
+
+TEST(FArchiveTests, BackpatchPreservesTailAndExplicitTruncationDiscardsIt)
+{
+	using namespace Durin;
+	FByteBuffer Bytes;
+	FMemoryWriter Writer(Bytes, {.MaximumTotalBytes = 8});
+	FArchive& Ar = Writer;
+	Ar.WriteZeros(4);
+	Writer.WriteInteger<uint32>(42);
+	const auto End = Ar.Tell();
+	Ar.Seek(0);
+	Writer.WriteInteger<uint32>(4);
+	ASSERT_FALSE(Ar.IsError());
+	EXPECT_EQ(Ar.Tell(), 4u);
+	EXPECT_EQ(Ar.TotalSize(), End);
+	FMemoryReader Reader(Bytes);
+	uint32 Value = 0;
+	ASSERT_TRUE(Reader.ReadInteger(Value));
+	EXPECT_EQ(Value, 4u);
+	ASSERT_TRUE(Reader.ReadInteger(Value));
+	EXPECT_EQ(Value, 42u);
+	Reader.Seek(4);
+	EXPECT_EQ(Reader.GetRemainingPayloadBytes(), 4u);
+	Writer.Truncate(4);
+	EXPECT_EQ(Ar.TotalSize(), 4u);
+	EXPECT_EQ(Ar.Tell(), 4u);
+	Ar.Seek(5);
+	EXPECT_TRUE(Ar.IsError());
+	EXPECT_EQ(Ar.Tell(), 4u);
+	EXPECT_EQ(Bytes.size(), 4u);
+}
+
+TEST(FArchiveTests, AppendAndAlignmentPreserveExistingBytes)
+{
+	using namespace Durin;
+	FByteBuffer Bytes{std::byte{1}};
+	FMemoryWriter Writer(Bytes, {}, EMemoryWriteMode::Append);
+	SerializeAlignment(Writer, 4096);
+	ASSERT_FALSE(Writer.IsError());
+	ASSERT_EQ(Bytes.size(), 4096u);
+	EXPECT_EQ(Bytes.front(), std::byte{1});
+	FMemoryReader Reader(Bytes);
+	Reader.Seek(1);
+	SerializeAlignment(Reader, 4096);
+	EXPECT_TRUE(Reader.IsAtEnd());
+}
+
+TEST(FArchiveTests, BoundedPayloadChecksPrecedePrefixAndOverwrite)
+{
+	using namespace Durin;
+	FByteBuffer Bytes(12, std::byte{1});
+	const auto Original = Bytes;
+	FMemoryWriter Writer(Bytes, {.MaximumTotalBytes = 12});
+	Writer.Seek(4);
+	FByteBuffer Payload{std::byte{2}};
+	SerializeByteBuffer(Writer, Payload, 1);
+	EXPECT_TRUE(Writer.IsError());
+	EXPECT_EQ(Writer.Tell(), 4u);
+	EXPECT_EQ(Bytes, Original);
+
+	FMemoryWriter Strings(Bytes, {.MaximumStringBytes = 3});
+	std::string Text = "four";
+	Strings << Text;
+	EXPECT_TRUE(Strings.IsError());
+	EXPECT_EQ(Strings.Tell(), 0u);
+	EXPECT_EQ(Bytes, Original);
+}
+
+TEST(FArchiveTests, StringLimitDoesNotRestrictAggregatePayload)
+{
+	using namespace Durin;
+	constexpr uint64 Limit = 1024 * 1024;
+	FByteBuffer Bytes;
+	FMemoryWriter Writer(Bytes, {.MaximumStringBytes = Limit});
+	Writer.WriteZeros(Limit + 1);
+	ASSERT_FALSE(Writer.IsError());
+	Writer.WriteString(std::string(Limit + 1, 'x'));
+	EXPECT_TRUE(Writer.IsError());
+	EXPECT_EQ(Bytes.size(), Limit + 1);
 }

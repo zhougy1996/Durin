@@ -161,7 +161,7 @@ packed row-major depth-slice encoding whose exact byte width comes from
 `EVolumeTextureFormat`; DAST/package-resource
 placement and replacement remain authored-only capabilities.
 
-Ordinary and explicit saves emit canonical DAST v19 and only the authored
+Ordinary and explicit saves emit canonical DAST and only the authored
 BulkData field. Small voxel values stay inline in Values. External values carry
 a descriptor pointing into the stable headerless
 `<package-stem>.dbulk` segment. Other DAST versions and nested authored-bulk
@@ -196,7 +196,7 @@ depends on schema 3, with no producer word. Older payload schemas require recook
 one uncompressed field value. Cooked loading requires valid field metadata and
 payload, strips authored source by default, does not query DDC or invoke an
 importer, and fails transactionally on missing or corrupt bulk. New output is
-canonical DAST v19 plus its exact optional headerless raw `.dbulk` segment.
+canonical DAST plus its exact optional headerless raw `.dbulk` segment.
 
 ## GPU resource and diagnostics
 

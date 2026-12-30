@@ -12,10 +12,10 @@ namespace Durin
 	{
 		constexpr uint64 MaxContainerElements = 10'000'000;
 
-		auto IsPackageLoad(const FObjectArchive& Ar) -> bool
+		auto IsPackageArchive(const FObjectArchive& Ar) -> bool
 		{
-			return Ar.IsLoading() && (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage
-				|| Ar.GetPurpose() == EArchivePurpose::CookedPackage);
+			return Ar.GetPurpose() == EArchivePurpose::AuthoredPackage
+				|| Ar.GetPurpose() == EArchivePurpose::CookedPackage;
 		}
 
 		auto CheckPropertyValueResult(FObjectArchive& Ar, const std::expected<void, FPropertyValueError>& Result) -> bool
@@ -205,7 +205,7 @@ namespace Durin
 		// since the file was saved. Parent patches already have their baseline.
 		std::optional<FStructProperty> DetachedProperty;
 		FReflectedValueStorage Storage;
-		if (!IsPackageLoad(Ar) || Baseline == EArchiveStructBaseline::Complete)
+		if (!IsPackageArchive(Ar) || Baseline == EArchiveStructBaseline::Complete)
 		{
 			if (!Struct->CanDefaultConstruct() || !Struct->CanDestroy() || !Struct->CanCopyAssign())
 			{
@@ -325,7 +325,7 @@ namespace Durin
 		const FArrayOps& Operations = GetOps();
 		if (Ar.PreservesContainerParentValues() && !Operations.CopyAssign)
 		{ Ar.SetError("Array parent baseline requires CopyAssign."); return; }
-		const bool Direct = IsPackageLoad(Ar) && HasCapability(EArrayOpsFlags::Clear);
+		const bool Direct = IsPackageArchive(Ar) && HasCapability(EArrayOpsFlags::Clear);
 		if ((!Direct && !HasCapability(EArrayOpsFlags::DetachedStorage | EArrayOpsFlags::TransactionalCommit))
 			|| !HasCapability(EArrayOpsFlags::RandomAccess) || (Num > 0 && !HasCapability(EArrayOpsFlags::DefaultGrow)))
 		{
@@ -371,13 +371,13 @@ namespace Durin
 
 	namespace
 	{
-		auto BuildUniqueMapKeys(FObjectArchive& Ar, Private::FCanonicalMapEntries& Map) -> const Private::FCanonicalMapKeys*
+		auto BuildUniqueMapKeys(FObjectArchive& Ar, Private::FCanonicalMapEntries& Map) -> bool
 		{
 			const auto* Keys = Map.BuildKeys();
 			if (!Keys)
 			{
 				if (Map.Error) Ar.FailMapKey(*Map.Error);
-				return nullptr;
+				return false;
 			}
 			const auto* Data = Keys->Tokens.data();
 			if (std::ranges::adjacent_find(Keys->Order, [Data](const auto& A, const auto& B) {
@@ -385,9 +385,9 @@ namespace Durin
 			}) != Keys->Order.end())
 			{
 				Ar.SetError("CanonicalMapKeyCollision: distinct entries produced the same canonical token.");
-				return nullptr;
+				return false;
 			}
-			return Keys;
+			return true;
 		}
 
 		struct FArchiveMapVisitContext
@@ -398,26 +398,28 @@ namespace Durin
 			bool bIncludeRawObjectReferences;
 		};
 
-		auto TryWriteNumericMap(FStructuredArchive::FArray& Items, const FMapProperty& Property,
-			const Private::FCanonicalMapEntries& Map, const Private::FCanonicalMapKeys& Keys) -> bool
+		auto MapEntryAt(const Private::FCanonicalMapEntries& Map, size_t Index)
+			-> const Private::FCanonicalMapEntries::FEntry&
 		{
-			const auto& Key = *Property.GetKeyProp();
-			const auto& Value = *Property.GetValueProp();
-			if (Keys.Order.empty() || std::endian::native != std::endian::little
-				|| !Private::HasDirectNumericLayout(Key) || !Private::HasDirectNumericLayout(Value)) return false;
+			const auto& Order = Map.Keys.Order;
+			return Map.Entries[Order.empty() ? Index : Order[Index].Index];
+		}
+
+		auto TryWriteNumericMap(FStructuredArchive::FArray& Items, const Private::FCanonicalMapEntries& Map,
+			const FMapProperty& Property) -> bool
+		{
 			struct FSource
 			{
 				const Private::FCanonicalMapEntries& Map;
-				const Private::FCanonicalMapKeys& Keys;
 				size_t KeySize;
 				size_t ValueSize;
-			} Source{Map, Keys, Key.GetElementSize(), Value.GetElementSize()};
-			return Items.TryWriteNumericMap({Keys.Order.size(), Source.KeySize, Source.ValueSize, &Source,
+			} Source{Map, Property.GetKeyProp()->GetElementSize(), Property.GetValueProp()->GetElementSize()};
+			return Items.TryWriteNumericMap({Map.Entries.size(), Source.KeySize, Source.ValueSize, &Source,
 				[](const void* Data, size_t Index) -> FNumericMapRows::FRow {
-					const auto& Ordered = *static_cast<const FSource*>(Data);
-					const auto& Row = Ordered.Map.Entries[Ordered.Keys.Order[Index].Index];
-					return {{static_cast<const std::byte*>(Row.Key), Ordered.KeySize},
-						{static_cast<const std::byte*>(Row.Value), Ordered.ValueSize}};
+					const auto& Rows = *static_cast<const FSource*>(Data);
+					const auto& Row = MapEntryAt(Rows.Map, Index);
+					return {{static_cast<const std::byte*>(Row.Key), Rows.KeySize},
+						{static_cast<const std::byte*>(Row.Value), Rows.ValueSize}};
 				}});
 		}
 
@@ -467,7 +469,20 @@ namespace Durin
 				return;
 			}
 			FArchiveMapVisitContext Context{Ar, Items, this, bIncludeRawObjectReferences};
-			if (!Ar.HasCapability(EArchiveCapability::CanonicalMapOrder))
+			const bool Canonical = Ar.HasCapability(EArchiveCapability::CanonicalMapOrder);
+			const bool Capture = IsPackageArchive(Ar);
+			if (Capture && !Canonical && Num)
+			{
+				// The detached writer can order keys, but cannot inspect custom Struct equality.
+				if (auto Result = ValidateCanonicalMapKeyProperty(KeyProp); !Result)
+				{
+					Ar.FailMapKey(Result.error());
+					return;
+				}
+			}
+			const bool Numeric = (Capture || Canonical) && Num && std::endian::native == std::endian::little
+				&& Private::HasDirectNumericLayout(*KeyProp) && Private::HasDirectNumericLayout(*ValueProp);
+			if (!Canonical && !Numeric)
 			{
 				if (VisitEntries(Container, &SerializeMapEntry, &Context, ArrayIndex)
 					!= EContainerOpResult::Success && !Ar.IsError())
@@ -480,21 +495,19 @@ namespace Durin
 				Ar.SetError("MapOperationFailed: ConstTraversal failed.");
 				return;
 			}
-			const auto* Keys = BuildUniqueMapKeys(Ar, Map);
-			if (!Keys) return;
-			if (TryWriteNumericMap(Items, *this, Map, *Keys)) return;
-			for (const auto& Key : Keys->Order)
+			if (Canonical && !BuildUniqueMapKeys(Ar, Map)) return;
+			if (Numeric && TryWriteNumericMap(Items, Map, *this)) return;
+			for (size_t Index = 0; Index < Map.Entries.size(); ++Index)
 			{
-				const auto& Entry = Map.Entries[Key.Index];
-				// Authored overrides stop at the container. Other archives may expose
-				// the complete key to visitors while serializing the mapped value.
-				Ar.NotifyCanonicalMapKey(Items.GetIndex(), Keys->Token(Key));
+				if (Canonical)
+					Ar.NotifyCanonicalMapKey(Index, Map.Keys.Token(Map.Keys.Order[Index]));
+				const auto& Entry = MapEntryAt(Map, Index);
 				if (!SerializeMapEntry(&Context, Entry.Key, Entry.Value)) break;
 			}
 			return;
 		}
 
-		const bool Direct = IsPackageLoad(Ar) && HasCapability(EMapOpsFlags::Clear);
+		const bool Direct = IsPackageArchive(Ar) && HasCapability(EMapOpsFlags::Clear);
 		if ((!Direct && !HasCapability(EMapOpsFlags::DetachedStorage | EMapOpsFlags::TransactionalCommit))
 			|| !HasCapability(EMapOpsFlags::Insert))
 		{

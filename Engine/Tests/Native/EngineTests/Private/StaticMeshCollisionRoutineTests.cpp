@@ -11,6 +11,7 @@
 #include "NativeTestSupport.h"
 #include "Physics/BodySetup.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
@@ -29,7 +30,7 @@ namespace
 		std::string& OutError) -> bool
 	{
 		Durin::FByteBuffer Candidate;
-		FCanonicalMemoryWriter Ar(Candidate,
+		FMemoryWriter Ar(Candidate,
 			EArchivePurpose::DerivedDataPayload,
 			{.Target = {Platform == EAssetPayloadTargetPlatform::Win64 ? "Win64" : "", "Game"}});
 		const_cast<FPhysicsCollisionPayloadData&>(Payload).Serialize(Ar);
@@ -45,7 +46,7 @@ namespace
 		FPhysicsCollisionPayloadData& OutPayload) -> std::expected<void, FArchiveFailure>
 	{
 		FPhysicsCollisionPayloadData Candidate;
-		FCanonicalMemoryReader Ar(Bytes,
+		FMemoryReader Ar(Bytes,
 			EArchivePurpose::DerivedDataPayload,
 			{.Target = {Platform == EAssetPayloadTargetPlatform::Win64 ? "Win64" : "", "Game"}});
 		Candidate.Serialize(Ar);
@@ -113,7 +114,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Pro
 	for (size_t Size = 0; Size < First.size(); ++Size)
 	{
 		FPhysicsCollisionPayloadData Discarded;
-		FCanonicalMemoryReader Reader(FByteView(First).first(Size),
+		FMemoryReader Reader(FByteView(First).first(Size),
 			EArchivePurpose::DerivedDataPayload,
 			{.Target = {"Win64", "Game"}});
 		Discarded.Serialize(Reader);
@@ -121,7 +122,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Pro
 	}
 	FByteBuffer Adjacent = First;
 	Adjacent.insert(Adjacent.end(), First.begin(), First.end());
-	FCanonicalMemoryReader Parent(Adjacent, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+	FMemoryReader Parent(Adjacent, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 	FPhysicsCollisionPayloadData Replaced = Payload;
 	Replaced.Nodes.push_back({});
 	Replaced.Serialize(Parent);
@@ -132,7 +133,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Pro
 	FByteBuffer OverflowBytes = First;
 	WriteLittleEndian<uint64>(OverflowBytes, PhysicsCollisionPayloadHeaderSize + 24, std::numeric_limits<uint64>::max());
 	WriteLittleEndian<uint64>(OverflowBytes, 44, FXxHash64::HashBuffer(FByteView(OverflowBytes).subspan(PhysicsCollisionPayloadHeaderSize)).HashValue);
-	FCanonicalMemoryReader OverflowReader(OverflowBytes,
+	FMemoryReader OverflowReader(OverflowBytes,
 		EArchivePurpose::DerivedDataPayload,
 		{.Target = {"Win64", "Game"}});
 	FPhysicsCollisionPayloadData Discarded;
@@ -154,7 +155,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Pro
 		FByteBuffer Incompatible = First;
 		WriteLittleEndian<uint32>(Incompatible, 4, Schema);
 		FPhysicsCollisionPayloadData Rejected;
-		FCanonicalMemoryReader Reader(Incompatible, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+		FMemoryReader Reader(Incompatible, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 		Rejected.Serialize(Reader);
 		ASSERT_TRUE(Reader.IsError());
 		EXPECT_EQ(Reader.GetFailure()->Code, EArchiveFailureCode::UnsupportedVersion);

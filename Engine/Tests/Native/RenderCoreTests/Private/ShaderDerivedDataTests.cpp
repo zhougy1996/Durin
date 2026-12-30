@@ -11,7 +11,7 @@
 #include "HAL/PlatformLTS.h"
 #include "Misc/FileFingerprintCache.h"
 #include "NativeTestSupport.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "ShaderCompileUtilities.h"
 #include "ShaderDependencyManifestStore.h"
 #include "Shader/ShaderCompiledOutput.h"
@@ -264,18 +264,19 @@ namespace Durin
 		auto Target = MetalLibraryShaderTarget;
 		Target.SettingsDigest.HashLow = 0x0706050403020100ull;
 		Target.SettingsDigest.HashHigh = 0x0f0e0d0c0b0a0908ull;
-		FBinaryWriter Writer;
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage);
 		ShaderCompiledOutput::WriteTarget(Writer, Target);
-		const FByteView Bytes = Writer.GetBytes();
+		const FByteView Bytes = WriterStorage;
 		EXPECT_EQ(ToHex(Bytes), "02000000020000000100000003000000000102030405060708090a0b0c0d0e0f");
 		FShaderTargetIdentity Decoded;
 		for (size_t Size = 0; Size < Bytes.size(); ++Size)
 		{
-			FBinaryReader Short(Bytes.first(Size));
+			FMemoryReader Short(Bytes.first(Size));
 			EXPECT_FALSE(ShaderCompiledOutput::ReadTarget(Short, Decoded)) << Size;
 		}
 		EXPECT_EQ(Decoded, VulkanShaderTarget);
-		FBinaryReader Reader(Bytes);
+		FMemoryReader Reader(Bytes);
 		ASSERT_TRUE(ShaderCompiledOutput::ReadTarget(Reader, Decoded));
 		EXPECT_EQ(Decoded, Target);
 	}

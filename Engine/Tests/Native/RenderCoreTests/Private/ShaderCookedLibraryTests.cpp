@@ -9,7 +9,7 @@
 #include "ShaderLibraryTestSupport.h"
 
 #include "Hash/XxHash.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 #include "gtest/gtest.h"
 
@@ -329,18 +329,20 @@ namespace Durin
 	{
 		FShaderBindingContent Content{{3, 5}, {{0, EShaderParameterType::Texture, 2, 3, 2},
 			{1, EShaderParameterType::Sampler, 2, 4, 1}}};
-		FBinaryWriter Writer;
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage);
 		Content.Write(Writer);
-		const auto Bytes = Writer.TakeBytes();
-		FBinaryReader Truncated(FByteView(Bytes).first(Bytes.size() - 1));
+		const auto Bytes = std::move(WriterStorage);
+		FMemoryReader Truncated(FByteView(Bytes).first(Bytes.size() - 1));
 		EXPECT_FALSE(FShaderBindingContent::Read(Truncated, Content.SchemaIdentity));
-		FBinaryReader Stale(Bytes);
+		FMemoryReader Stale(Bytes);
 		EXPECT_FALSE(FShaderBindingContent::Read(Stale, {3, 6}));
 		std::ranges::reverse(Content.Members);
-		FBinaryWriter Reversed;
+		FByteBuffer ReversedStorage;
+		FMemoryWriter Reversed(ReversedStorage);
 		Content.Write(Reversed);
-		const auto Invalid = Reversed.TakeBytes();
-		FBinaryReader Reader(Invalid);
+		const auto Invalid = std::move(ReversedStorage);
+		FMemoryReader Reader(Invalid);
 		EXPECT_FALSE(FShaderBindingContent::Read(Reader, Content.SchemaIdentity));
 	}
 

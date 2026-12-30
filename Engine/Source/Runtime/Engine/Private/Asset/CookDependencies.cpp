@@ -1,5 +1,5 @@
 #include "Asset/CookDependencies.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -70,19 +70,20 @@ namespace Durin
 		FByteBuffer& OutBytes) -> FCookDependencyCodecResult
 	{
 		OutBytes.clear();
-		FBinaryWriter Writer({MaximumCookDependencyBytes, MaximumCookDependencyValueBytes});
-		Writer.WriteU32(1); // Canonical dependency encoding version.
-		Writer.WriteU32(static_cast<uint32>(Records.size()));
+		FByteBuffer WriterBuffer;
+		FMemoryWriter Writer(WriterBuffer, {MaximumCookDependencyBytes, MaximumCookDependencyValueBytes});
+		Writer.WriteInteger<uint32>(1); // Canonical dependency encoding version.
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Records.size()));
 		const auto Result = VisitCanonicalDependencies(Records, [&](const FCookBuildDependency& Record, uint64) {
-			Writer.WriteU8(static_cast<uint8>(Record.Kind));
-			Writer.WriteU32(static_cast<uint32>(Record.LogicalName.size()));
+			Writer.WriteInteger(static_cast<uint8>(Record.Kind));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Record.LogicalName.size()));
 			Writer.WriteBytes(std::as_bytes(std::span(Record.LogicalName)));
-			Writer.WriteU32(static_cast<uint32>(Record.Value.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Record.Value.size()));
 			Writer.WriteBytes(Record.Value);
 		});
 		if (!Result) return Result;
-		if (Writer.HasError()) return {.Error = ECookDependencyCodecError::ByteLimit, .Maximum = MaximumCookDependencyBytes};
-		OutBytes = Writer.TakeBytes();
+		if (Writer.IsError()) return {.Error = ECookDependencyCodecError::ByteLimit, .Maximum = MaximumCookDependencyBytes};
+		OutBytes = std::move(WriterBuffer);
 		return {};
 	}
 
@@ -91,11 +92,11 @@ namespace Durin
 	{
 		OutRecords.clear();
 		if (Bytes.size() > MaximumCookDependencyBytes) return {.Error = ECookDependencyCodecError::ByteLimit, .Actual = Bytes.size(), .Maximum = MaximumCookDependencyBytes};
-		FBinaryReader Reader(Bytes, {MaximumCookDependencyBytes, MaximumCookDependencyValueBytes});
+		FMemoryReader Reader(Bytes, {MaximumCookDependencyBytes, MaximumCookDependencyValueBytes});
 		uint32 Version = 0, Count = 0;
-		if (!Reader.ReadU32(Version) || Version != 1 || !Reader.ReadU32(Count)
-			|| Count > MaximumCookDependencyRecords || Count > Reader.GetRemainingBytes() / 10)
-			return {.Error = ECookDependencyCodecError::Header, .Actual = Count, .Maximum = MaximumCookDependencyRecords, .RemainingBytes = Reader.GetRemainingBytes(), .Version = Version};
+		if (!Reader.ReadInteger<uint32>(Version) || Version != 1 || !Reader.ReadInteger<uint32>(Count)
+			|| Count > MaximumCookDependencyRecords || Count > Reader.GetRemainingPayloadBytes() / 10)
+			return {.Error = ECookDependencyCodecError::Header, .Actual = Count, .Maximum = MaximumCookDependencyRecords, .RemainingBytes = Reader.GetRemainingPayloadBytes(), .Version = Version};
 		std::vector<FCookBuildDependency> Candidate;
 		Candidate.reserve(Count);
 		for (uint32 Index = 0; Index < Count; ++Index)
@@ -104,11 +105,11 @@ namespace Durin
 			uint8 Kind = 0;
 			uint32 NameSize = 0, ValueSize = 0;
 			FByteView Name, Value;
-			if (!Reader.ReadU8(Kind) || !Reader.ReadU32(NameSize)
-				|| NameSize == 0 || NameSize > 4096 || !Reader.ReadRegion(Name, NameSize, 4096)
-				|| !Reader.ReadU32(ValueSize) || ValueSize > MaximumCookDependencyValueBytes
-				|| !Reader.ReadRegion(Value, ValueSize, MaximumCookDependencyValueBytes))
-				return {.Error = ECookDependencyCodecError::TruncatedRecord, .Kind = static_cast<ECookBuildDependencyKind>(Kind), .RecordIndex = Index, .Actual = ValueSize, .Maximum = MaximumCookDependencyValueBytes, .RemainingBytes = Reader.GetRemainingBytes()};
+			if (!Reader.ReadInteger<uint8>(Kind) || !Reader.ReadInteger<uint32>(NameSize)
+				|| NameSize == 0 || NameSize > 4096 || !Reader.ReadRegion(NameSize, Name, 4096)
+				|| !Reader.ReadInteger<uint32>(ValueSize) || ValueSize > MaximumCookDependencyValueBytes
+				|| !Reader.ReadRegion(ValueSize, Value, MaximumCookDependencyValueBytes))
+				return {.Error = ECookDependencyCodecError::TruncatedRecord, .Kind = static_cast<ECookBuildDependencyKind>(Kind), .RecordIndex = Index, .Actual = ValueSize, .Maximum = MaximumCookDependencyValueBytes, .RemainingBytes = Reader.GetRemainingPayloadBytes()};
 			Record.Kind = static_cast<ECookBuildDependencyKind>(Kind);
 			Record.LogicalName.assign(reinterpret_cast<const char*>(Name.data()), Name.size());
 			Record.Value.assign(Value.begin(), Value.end());
@@ -116,7 +117,7 @@ namespace Durin
 				return {.Error = ECookDependencyCodecError::Noncanonical, .Kind = Record.Kind, .LogicalName = Record.LogicalName, .RecordIndex = Index};
 			Candidate.push_back(std::move(Record));
 		}
-		if (!Reader.IsAtEnd()) return {.Error = ECookDependencyCodecError::TrailingBytes, .RemainingBytes = Reader.GetRemainingBytes()};
+		if (!Reader.IsAtEnd()) return {.Error = ECookDependencyCodecError::TrailingBytes, .RemainingBytes = Reader.GetRemainingPayloadBytes()};
 		OutRecords = std::move(Candidate);
 		return {};
 	}
@@ -189,9 +190,10 @@ namespace Durin
 			FXxHash128 Digest;
 			if (const auto Fingerprinted = FingerprintCookBuildDependencies(Source, Digest); !Fingerprinted)
 				return {.Error = ECookDependencyGraphError::Codec, .Package = Node.Package, .CodecCause = Fingerprinted};
-			FBinaryWriter Writer;
+			FByteBuffer WriterStorage;
+			FMemoryWriter Writer(WriterStorage);
 			Writer.WriteHash128(Digest);
-			Candidate.SourceIdentities.emplace(Node.Package, Writer.TakeBytes());
+			Candidate.SourceIdentities.emplace(Node.Package, std::move(WriterStorage));
 			Candidate.Nodes.emplace(Node.Package, std::move(Node));
 		}
 		*this = std::move(Candidate);

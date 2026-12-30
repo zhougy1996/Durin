@@ -2,7 +2,7 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCustomVersion.h"
 #include "Collision/CollisionGeometry.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "StaticMesh/IMeshBuilderModule.h"
 #include "StaticMeshDerivedDataKey.h"
@@ -23,19 +23,20 @@ namespace Durin
 		const auto Version = Module ? Module->GetBuildVersion() : 0;
 		if (Version)
 		{
-			FBinaryWriter Recipe;
-			Recipe.WriteU64(Version);
-			Recipe.WriteU32(StaticMeshRenderBuildFunctionVersion);
-			Recipe.WriteU32(StaticMeshRenderConstantsSchemaVersion);
-			Recipe.WriteU32(StaticMeshRenderOutputSchemaVersion);
-			Recipe.WriteU32(StaticMeshPayloadSchemaVersion);
+			FByteBuffer RecipeStorage;
+			FMemoryWriter Recipe(RecipeStorage);
+			Recipe.WriteInteger<uint64>(Version);
+			Recipe.WriteInteger<uint32>(StaticMeshRenderBuildFunctionVersion);
+			Recipe.WriteInteger<uint32>(StaticMeshRenderConstantsSchemaVersion);
+			Recipe.WriteInteger<uint32>(StaticMeshRenderOutputSchemaVersion);
+			Recipe.WriteInteger<uint32>(StaticMeshPayloadSchemaVersion);
 			const auto Physics = GetPhysicsCookBuildDescriptor();
-			Recipe.WriteU64(FCollisionCookedData::GetBuildVersion());
-			Recipe.WriteU32(Physics.Version);
-			Recipe.WriteU32(Physics.ConstantsSchema);
-			Recipe.WriteU32(Physics.OutputSchema);
-			Recipe.WriteU32(PhysicsCollisionPayloadSchemaVersion);
-			Context.Dependencies.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "recipe/static-mesh", {}, Recipe.TakeBytes()});
+			Recipe.WriteInteger<uint64>(FCollisionCookedData::GetBuildVersion());
+			Recipe.WriteInteger<uint32>(Physics.Version);
+			Recipe.WriteInteger<uint32>(Physics.ConstantsSchema);
+			Recipe.WriteInteger<uint32>(Physics.OutputSchema);
+			Recipe.WriteInteger<uint32>(PhysicsCollisionPayloadSchemaVersion);
+			Context.Dependencies.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "recipe/static-mesh", {}, std::move(RecipeStorage)});
 			return;
 		}
 #endif

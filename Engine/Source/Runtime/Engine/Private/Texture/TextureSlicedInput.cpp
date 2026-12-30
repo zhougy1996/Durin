@@ -2,7 +2,7 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildFunction.h"
 #include "DerivedDataRequestOwner.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::TexturePrivate
 {
@@ -37,20 +37,21 @@ namespace Durin::TexturePrivate
 				if (Inputs.size() != 1 || Inputs[0] != Reference) return OnResolved({{}, EStatus::Error});
 				const auto Mips = Source.GetMipData(); // Checks the entire authored payload hash.
 				if (!Mips.IsValid()) return OnResolved({{}, EStatus::Error});
-				FBinaryWriter Metadata({.MaximumTotalBytes = 16});
-				Metadata.WriteU32(Source.GetWidth());
-				Metadata.WriteU32(Source.GetHeight());
+				FByteBuffer MetadataStorage;
+				FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = 16});
+				Metadata.WriteInteger<uint32>(Source.GetWidth());
+				Metadata.WriteInteger<uint32>(Source.GetHeight());
 				if (Source.GetKind() == ETextureSourceKind::Volume)
 				{
-					Metadata.WriteU32(Source.GetDepth());
-					Metadata.WriteU32(uint32(Source.GetFormat()));
+					Metadata.WriteInteger<uint32>(Source.GetDepth());
+					Metadata.WriteInteger<uint32>(uint32(Source.GetFormat()));
 				}
 				else
 				{
-					Metadata.WriteU32(Source.GetSourceChannelCount());
-					Metadata.WriteU32(Source.GetTransparencyMask());
+					Metadata.WriteInteger<uint32>(Source.GetSourceChannelCount());
+					Metadata.WriteInteger<uint32>(Source.GetTransparencyMask());
 				}
-				FBuildInput Result{.Identity = Reference, .Metadata = FSharedByteBuffer::Take(Metadata.TakeBytes())};
+				FBuildInput Result{.Identity = Reference, .Metadata = FSharedByteBuffer::Take(std::move(MetadataStorage))};
 				for (uint32 Index = 0; Index < Source.GetLayers().front().NumMips; ++Index)
 				{
 					if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});

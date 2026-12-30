@@ -42,9 +42,19 @@ package completion. Engine supplies `IPackageSavePolicy` for metadata and
 destination checks and Registry publication. Published metadata must match
 the encoded asset order, export indices and dependencies.
 
-`CapturePackage(Package, OutLinker, Mode, Policy)` produces detached linker
-tables only on success. It requires no writer, destination or scheduler.
-Cook can transform those tables before encoding. See
+`SavePackageToMemory` is the shared encoder for ordinary persistence and
+in-memory output. After PreSave, the harvester visits selected objects to
+collect identities, references and versions without reading bulk payloads.
+When reachability closes, sort imports and exports by path and assign
+their final slots once. Outers, registry rows and references share those
+slots. Only detached tables need translation from existing local indices.
+The save linker visits the objects again through the same Archive and
+formatter and patches field sizes and export ranges in place.
+A serializer must allow both visits. An error discards both byte outputs.
+
+`CapturePackage(Package, OutLinker, Mode, Policy)` returns detached linker
+tables on success. Discard output tables and export snapshots on failure.
+Capture requires no writer, destination or scheduler. See
 [package serialization](Serialization.md#package-harvest-and-export-writing)
 for Delta, Complete and capture validation. A failed capture returns an
 owning `FPackageCaptureError`. Its conversion to a `PackageCapture` error
@@ -69,13 +79,13 @@ its cook enums and concrete redirector objects at this boundary. Bulk capture
 consumes immutable archive buffers and generic descriptors; family compilation,
 source-data preparation and asset dependency policy remain in Engine.
 
-Delta, Complete and Cook invoke the object's serialization entry point
-once per retained export. Internal traversal and validation may use multiple
-passes without repeating user callbacks.
-Capture assigns local indices. Consumers resolve them through the returned
-linker, including Outer and top-level asset links. The format writer orders
-imports and exports by serialized path, remaps indices and assigns physical
-bulk offsets. Only disk order is canonical. `ObjectPackage::ReadPackage`
+Delta, Complete and Cook may invoke `Serialize` or `SerializeCooked` more than
+once per export. Save serializers must describe consistent data for the same
+inputs and purpose. Keep one-time object preparation in `PreSave`.
+
+Resolve local indices through the returned linker, including Outer and
+top-level asset links. Only disk order is canonical. Imports and exports use
+serialized path order on disk. `ObjectPackage::ReadPackage`
 provides detached read-back.
 
 ## Property type identity
@@ -90,31 +100,20 @@ accepts only zero or one. Struct types identify
 their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
 scalar metadata and ordered child handles. Published entries stay stable.
 
-The [v19 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
+The [v20 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
 writes descriptions inline, with no process-local indices. Both export and
 Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
 can decode sparse fields directly without a separate schema table.
 
-Earlier v19 captures used Bytes for a reflected Byte and U8 for a reflected
-Bool directly in a Map key or value. When binding those fields, loading
-accepts exactly one byte for the former and only zero or one for the latter.
-These legacy tags cannot distinguish an old one-byte Blob or numeric Map
-entry with the same representation. New saves emit the declared leaf types.
-
 The logical Archive keeps weak and owning references distinct. Both use the
-same typed object index in v19. The package schema maps either wrapper to
+same typed object index in v20. The package schema maps either wrapper to
 that representation recursively, including Array elements and Map values.
 The live descriptor selects the wrapper during deserialization. A type-default
 Struct must serialize both kinds explicitly to preserve the saved indices.
 
-Capture includes strong imports. Cook also includes weak
-references, as does a cross-package link between exports with the same
-logical outermost object. `FPackageCaptureOptions::ExternalPackageRoots`
-provides save-scoped bindings from external top-level exports to that object.
-Only live keys identify a shared root. Ordinary weak references resolve
-against the completed import table during materialization, independent of
-field order. Missing entries produce a null index. See the
-[asset reference model](../Assets/Packages/AssetPackages.md#reference-model).
+Weak reference results are independent of field order. The
+[asset reference model](../Assets/Packages/AssetPackages.md#reference-model)
+defines exact target matching, Cook and shared logical roots.
 
 ### Detached container storage
 
@@ -134,11 +133,10 @@ field and depth limits as individually visited elements. Delta preserves
 bitwise numeric identity, including signed zero and NaN payload differences.
 Property diagnostics identify the first differing index.
 
-During capture, object policy selects fields, defaults, provenance and
-dependencies. Bulk and element-wise transfers must agree on logical values,
+Bulk and element-wise transfers must agree on logical values,
 canonical output and rejection behavior.
 
-The DAST v19 codec still emits typed values with variable-length integers,
+The DAST v20 codec still emits typed values with variable-length integers,
 canonical floating-point bits and canonical Map order. The packed memory
 layout is local to the detached linker.
 

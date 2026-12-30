@@ -1,5 +1,6 @@
 #include "CompressedCacheValue.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
 #include <zstd_errors.h>
@@ -45,12 +46,13 @@ namespace Durin::DerivedData
 		if (Payload.size() > MaximumEncodedBytes - EnvelopeBytes || Scratch > MaximumWorkingBytes - EnvelopeBytes
 			|| Payload.size() > MaximumWorkingBytes - EnvelopeBytes - Scratch) return TooLarge();
 		if (WorkingBytes) *WorkingBytes = std::max(*WorkingBytes, Scratch + Payload.size() + EnvelopeBytes);
-		FBinaryWriter W({.MaximumTotalBytes = MaximumEncodedBytes}); W.Reserve(Payload.size() + EnvelopeBytes);
-		W.WriteHeader({BlobMagic, 1, uint32(UseCompression)});
-		W.WriteHash128(Value.GetRawHash()); W.WriteU64(RawSize); W.WriteU64(Payload.size()); W.WriteBytes(Payload);
-		W.WriteHash128(FXxHash128::HashBuffer(W.GetBytes()));
-		if (W.HasError()) return TooLarge();
-		FCompressedCacheValue Result; Result.Encoded = FSharedByteBuffer::Take(W.TakeBytes());
+		FByteBuffer WStorage;
+		FMemoryWriter W(WStorage, {.MaximumTotalBytes = MaximumEncodedBytes}); W.Reserve(Payload.size() + EnvelopeBytes);
+		WriteBinaryHeader(W, {BlobMagic, 1, uint32(UseCompression)});
+		W.WriteHash128(Value.GetRawHash()); W.WriteInteger<uint64>(RawSize); W.WriteInteger<uint64>(Payload.size()); W.WriteBytes(Payload);
+		W.WriteHash128(FXxHash128::HashBuffer(WStorage));
+		if (W.IsError()) return TooLarge();
+		FCompressedCacheValue Result; Result.Encoded = FSharedByteBuffer::Take(std::move(WStorage));
 		Result.RawHash = Value.GetRawHash(); Result.RawSize = RawSize; Result.Compressed = UseCompression; return Result;
 	}
 	catch (const std::bad_alloc&) { return std::unexpected(FCacheError{ECacheError::StorageFailure, "Value compression allocation failed."}); }
@@ -61,15 +63,15 @@ namespace Durin::DerivedData
 		if (Bytes.GetSize() > MaximumEncodedBytes) return TooLarge();
 		if (Bytes.GetSize() < EnvelopeBytes) return Corrupt();
 		const uint64 BodySize = Bytes.GetSize() - 16;
-		FBinaryReader Trailer(Bytes.MakeView(BodySize, 16).GetBytes()); FXxHash128 Hash;
+		FMemoryReader Trailer(Bytes.MakeView(BodySize, 16).GetBytes()); FXxHash128 Hash;
 		if (!Trailer.ReadHash128(Hash) || Hash != FXxHash128::HashBuffer(Bytes.MakeView(0, BodySize).GetBytes())) return Corrupt();
-		FBinaryReader R(Bytes.MakeView(0, BodySize).GetBytes()); FBinaryFormatHeader Header;
+		FMemoryReader R(Bytes.MakeView(0, BodySize).GetBytes()); FBinaryFormatHeader Header;
 		uint32 Format = 0; if (!ReadLittleEndianAt(Bytes.GetBytes(), 8, Format) || Format > 1) return Corrupt();
 		FCompressedCacheValue Result; uint64 PayloadSize = 0; FByteView Payload;
-		if (!R.ReadAndValidateHeader(BlobMagic, 1, Format, &Header) || !R.ReadHash128(Result.RawHash)
-			|| Result.RawHash.IsZero() || !R.ReadU64(Result.RawSize) || !R.ReadU64(PayloadSize)) return Corrupt();
+		if (!ReadAndValidateBinaryHeader(R, BlobMagic, 1, Format, &Header) || !R.ReadHash128(Result.RawHash)
+			|| Result.RawHash.IsZero() || !R.ReadInteger<uint64>(Result.RawSize) || !R.ReadInteger<uint64>(PayloadSize)) return Corrupt();
 		if (Result.RawSize > MaximumRawBytes) return TooLarge();
-		if (!R.ReadRegion(Payload, PayloadSize, MaximumEncodedBytes) || !R.IsAtEnd()) return Corrupt();
+		if (!R.ReadRegion(PayloadSize, Payload, MaximumEncodedBytes) || !R.IsAtEnd()) return Corrupt();
 		if (Format == 0 && PayloadSize != Result.RawSize) return Corrupt();
 		if (Format == 1 && (ZSTD_getFrameContentSize(Payload.data(), Payload.size()) != Result.RawSize
 			|| ZSTD_findFrameCompressedSize(Payload.data(), Payload.size()) != Payload.size())) return Corrupt();

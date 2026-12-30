@@ -4,7 +4,7 @@
 #include "Asset/CookedAsset.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildOutput.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "TexturePlatformFormat.h"
 #include "TextureOutputLayout.h"
 #include "Texture/TextureCubeData.h"
@@ -27,10 +27,10 @@ namespace Durin::TexturePrivate
 			return "Texture output schema or target is unsupported.";
 		const uint32 Faces = Cube ? TextureCubeFaceCount : 1;
 		const auto Metadata = DerivedData::GetBuildMetadataPayload(Output);
-		FBinaryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = 16 + Faces * MaximumTextureMipCount * (Cube ? 20u : 28u)});
+		FMemoryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = 16 + Faces * MaximumTextureMipCount * (Cube ? 20u : 28u)});
 		uint32 StoredPlatform = 0, StoredProfile = 0, Format = 0;
-		if (!Reader.ReadU32(StoredPlatform) || !Reader.ReadU32(StoredProfile)
-			|| !Reader.ReadU32(Format) || !Reader.ReadU32(Result.MipCount)
+		if (!Reader.ReadInteger<uint32>(StoredPlatform) || !Reader.ReadInteger<uint32>(StoredProfile)
+			|| !Reader.ReadInteger<uint32>(Format) || !Reader.ReadInteger<uint32>(Result.MipCount)
 			|| StoredPlatform != static_cast<uint32>(Platform) || StoredProfile != static_cast<uint32>(Profile)
 			|| !(Cube ? FromStablePixelFormat(Format, Result.Format) : FromVolumeStableFormat(Format, Result.Format))
 			|| !Result.MipCount || Result.MipCount > FTextureLayout::MaxMips
@@ -43,9 +43,9 @@ namespace Durin::TexturePrivate
 			{
 				FTextureLayout::FMip Block;
 				uint64 Size = 0;
-				if (!Reader.ReadU32(Block.Width) || !Reader.ReadU32(Block.Height)
-					|| (!Cube && !Reader.ReadU32(Block.Depth)) || !Reader.ReadU32(Block.RowPitch)
-					|| (!Cube && !Reader.ReadU32(Block.DepthPitch)) || !Reader.ReadU64(Size))
+				if (!Reader.ReadInteger<uint32>(Block.Width) || !Reader.ReadInteger<uint32>(Block.Height)
+					|| (!Cube && !Reader.ReadInteger<uint32>(Block.Depth)) || !Reader.ReadInteger<uint32>(Block.RowPitch)
+					|| (!Cube && !Reader.ReadInteger<uint32>(Block.DepthPitch)) || !Reader.ReadInteger<uint64>(Size))
 					return "Texture output block descriptor is truncated.";
 				const uint32 Limit = Cube ? MaximumTextureCubeDimension : MaximumVolumeTextureDimension;
 				if (!Block.Width || !Block.Height || !Block.Depth || (!Cube && !Block.DepthPitch)
@@ -67,18 +67,19 @@ namespace Durin::TexturePrivate
 		ETextureStablePixelFormat Format;
 		if (!Product.IsValid() || Product.Faces[0].Mips.size() > MaximumTextureMipCount || !ToStablePixelFormat(Product.PixelFormat, Format))
 			return "Cube product cannot form a complete output.";
-		FBinaryWriter Metadata({.MaximumTotalBytes = 16 + TextureCubeFaceCount * MaximumTextureMipCount * 20});
-		Metadata.WriteU32(static_cast<uint32>(Platform)); Metadata.WriteU32(static_cast<uint32>(Profile));
-		Metadata.WriteU32(static_cast<uint32>(Format)); Metadata.WriteU32(static_cast<uint32>(Product.Faces[0].Mips.size()));
+		FByteBuffer MetadataBuffer;
+		FMemoryWriter Metadata(MetadataBuffer, {.MaximumTotalBytes = 16 + TextureCubeFaceCount * MaximumTextureMipCount * 20});
+		Metadata.WriteInteger(static_cast<uint32>(Platform)); Metadata.WriteInteger(static_cast<uint32>(Profile));
+		Metadata.WriteInteger(static_cast<uint32>(Format)); Metadata.WriteInteger<uint32>(static_cast<uint32>(Product.Faces[0].Mips.size()));
 		for (uint32 Face = 0; Face < TextureCubeFaceCount; ++Face)
 			for (uint32 Index = 0; Index < Product.Faces[Face].Mips.size(); ++Index)
 			{
 				const auto& Mip = Product.Faces[Face].Mips[Index];
-				Metadata.WriteU32(Mip.Width); Metadata.WriteU32(Mip.Height); Metadata.WriteU32(Mip.RowPitch); Metadata.WriteU64(Mip.Pixels.GetSize());
+				Metadata.WriteInteger<uint32>(Mip.Width); Metadata.WriteInteger<uint32>(Mip.Height); Metadata.WriteInteger<uint32>(Mip.RowPitch); Metadata.WriteInteger<uint64>(Mip.Pixels.GetSize());
 				Output.AddValue(TexturePlatformValueId(true, Face, Index), Mip.Pixels);
 			}
-		if (Metadata.HasError()) return "Cube output metadata exceeds its bound.";
-		auto Meta = DerivedData::MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
+		if (Metadata.IsError()) return "Cube output metadata exceeds its bound.";
+		auto Meta = DerivedData::MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataBuffer)));
 		if (!Meta || !Output.AddMeta(DerivedData::FValueId::FromName("Metadata"), std::move(*Meta))) return "Cube output metadata is invalid.";
 		return {};
 	}
@@ -89,18 +90,19 @@ namespace Durin::TexturePrivate
 		ETextureStablePixelFormat Format;
 		if (!Product.IsValid() || Product.Mips.size() > MaximumTextureMipCount || !ToVolumeStableFormat(Product.PixelFormat, Format))
 			return "Volume product cannot form a complete output.";
-		FBinaryWriter Metadata({.MaximumTotalBytes = 16 + MaximumTextureMipCount * 28});
-		Metadata.WriteU32(static_cast<uint32>(Platform)); Metadata.WriteU32(static_cast<uint32>(Profile));
-		Metadata.WriteU32(static_cast<uint32>(Format)); Metadata.WriteU32(static_cast<uint32>(Product.Mips.size()));
+		FByteBuffer MetadataStorage;
+		FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = 16 + MaximumTextureMipCount * 28});
+		Metadata.WriteInteger(static_cast<uint32>(Platform)); Metadata.WriteInteger(static_cast<uint32>(Profile));
+		Metadata.WriteInteger(static_cast<uint32>(Format)); Metadata.WriteInteger<uint32>(static_cast<uint32>(Product.Mips.size()));
 		for (uint32 Index = 0; Index < Product.Mips.size(); ++Index)
 		{
 			const auto& Mip = Product.Mips[Index];
-			Metadata.WriteU32(Mip.Width); Metadata.WriteU32(Mip.Height); Metadata.WriteU32(Mip.Depth);
-			Metadata.WriteU32(Mip.RowPitch); Metadata.WriteU32(Mip.DepthPitch); Metadata.WriteU64(Mip.Voxels.GetSize());
+			Metadata.WriteInteger<uint32>(Mip.Width); Metadata.WriteInteger<uint32>(Mip.Height); Metadata.WriteInteger<uint32>(Mip.Depth);
+			Metadata.WriteInteger<uint32>(Mip.RowPitch); Metadata.WriteInteger<uint32>(Mip.DepthPitch); Metadata.WriteInteger<uint64>(Mip.Voxels.GetSize());
 			Output.AddValue(TexturePlatformValueId(false, 0, Index), Mip.Voxels);
 		}
-		if (Metadata.HasError()) return "Volume output metadata exceeds its bound.";
-		auto Meta = DerivedData::MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
+		if (Metadata.IsError()) return "Volume output metadata exceeds its bound.";
+		auto Meta = DerivedData::MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
 		if (!Meta || !Output.AddMeta(DerivedData::FValueId::FromName("Metadata"), std::move(*Meta))) return "Volume output metadata is invalid.";
 		return {};
 	}

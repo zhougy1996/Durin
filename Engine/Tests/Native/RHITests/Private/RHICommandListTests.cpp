@@ -10,7 +10,7 @@
 #include "RHITransition.h"
 #include "RHI.h"
 #include "ShaderCore.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Tasks/Task.h"
 #include "Threading/ThreadEvent.h"
 #if defined(_WIN32)
@@ -6097,28 +6097,28 @@ namespace Durin::RHICommandListTest
 	{
 		ASSERT_EQ(Bytes.substr(0, 4), "DRT1");
 		Bytes.remove_prefix(4);
-		FBinaryReader Capture(std::as_bytes(std::span(Bytes)));
+		FMemoryReader Capture(std::as_bytes(std::span(Bytes)));
 		uint8 Channels;
 		uint64 Call, Dropped;
 		uint32 Count;
-		ASSERT_TRUE(Capture.ReadU8(Channels) && Capture.ReadU64(Call) && Capture.ReadU64(Dropped));
-		ASSERT_TRUE(Capture.ReadU32(Count));
+		ASSERT_TRUE(Capture.ReadInteger<uint8>(Channels) && Capture.ReadInteger<uint64>(Call) && Capture.ReadInteger<uint64>(Dropped));
+		ASSERT_TRUE(Capture.ReadInteger<uint32>(Count));
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
 			uint32 Size;
 			FByteView Data;
-			ASSERT_TRUE(Capture.ReadU32(Size) && Capture.ReadRegion(Data, Size, Capture.GetRemainingBytes()));
-			FBinaryReader Stream(Data);
+			ASSERT_TRUE(Capture.ReadInteger<uint32>(Size) && Capture.ReadRegion(Size, Data, Capture.GetRemainingPayloadBytes()));
+			FMemoryReader Stream(Data);
 			auto& Records = Streams.emplace_back();
 			while (!Stream.IsAtEnd())
 			{
 				uint64 Time, Id;
 				uint8 Tag, Fields, Label;
-				ASSERT_TRUE(Stream.ReadU64(Time) && Stream.ReadU8(Tag) && Stream.ReadU8(Fields) && Stream.ReadU8(Label));
-				ASSERT_TRUE(Fields > 0 && Stream.ReadU64(Id));
+				ASSERT_TRUE(Stream.ReadInteger<uint64>(Time) && Stream.ReadInteger<uint8>(Tag) && Stream.ReadInteger<uint8>(Fields) && Stream.ReadInteger<uint8>(Label));
+				ASSERT_TRUE(Fields > 0 && Stream.ReadInteger<uint64>(Id));
 				Records.push_back({static_cast<FTraceRecord::ETag>(Tag), Id});
 				FByteView Ignored;
-				ASSERT_TRUE(Stream.ReadRegion(Ignored, (Fields - 1) * 8 + Label, Stream.GetRemainingBytes()));
+				ASSERT_TRUE(Stream.ReadRegion((Fields - 1) * 8 + Label, Ignored, Stream.GetRemainingPayloadBytes()));
 			}
 		}
 		EXPECT_TRUE(Capture.IsAtEnd());

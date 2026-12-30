@@ -1,4 +1,5 @@
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -29,22 +30,10 @@ namespace Durin
 		template<typename T>
 		auto SerializeCanonicalInteger(FArchive& Ar, T& Value) -> FArchive&
 		{
-			using Unsigned = std::make_unsigned_t<T>;
 			std::array<std::byte, sizeof(T)> Bytes{};
-			if (Ar.IsSaving())
-			{
-				const Unsigned Bits = static_cast<Unsigned>(Value);
-				for (size_t Index = 0; Index < sizeof(T); ++Index)
-					Bytes[Index] = static_cast<std::byte>((Bits >> (Index * 8)) & 0xffu);
-			}
+			if (Ar.IsSaving()) Bytes = EncodeBinaryInteger(Value);
 			Ar.SerializeRawBytes(Bytes);
-			if (Ar.IsLoading() && !Ar.IsError())
-			{
-				Unsigned Bits = 0;
-				for (size_t Index = 0; Index < sizeof(T); ++Index)
-					Bits |= static_cast<Unsigned>(std::to_integer<uint8>(Bytes[Index])) << (Index * 8);
-				Value = static_cast<T>(Bits);
-			}
+			if (Ar.IsLoading() && !Ar.IsError()) Value = DecodeBinaryInteger<T>(Bytes);
 			return Ar;
 		}
 
@@ -64,9 +53,6 @@ namespace Durin
 			Context.Capabilities |= EArchiveCapability::RawBytes | EArchiveCapability::Position;
 			if (Direction == EArchiveDirection::Load)
 				Context.Capabilities |= EArchiveCapability::RemainingPayload;
-			Context.bPersistent = Context.bPersistent || IsPersistentPurpose(Purpose);
-			Context.bCooking = Context.bCooking || Purpose == EArchivePurpose::CookedPackage
-				|| Purpose == EArchivePurpose::CookedPayload;
 			return Context;
 		}
 
@@ -134,20 +120,22 @@ namespace Durin
 	auto FArchive::UsingCustomVersion(const FGuid& Guid) -> void
 	{
 		if (!IsSaving() || IsError()) return;
-		const auto Definitions = FCustomVersionRegistry::GetAll();
-		const auto It = std::ranges::find(Definitions, Guid, &FCustomVersionDefinition::Guid);
-		if (It == Definitions.end())
+		int32 CurrentVersion;
 		{
-			Fail(EArchiveFailureCode::UnsupportedVersion, std::format("Unregistered custom version {}.", Guid.ToString()));
-			return;
+			auto& Registry = VersionRegistry();
+			std::lock_guard Lock(Registry.Mutex);
+			const auto It = std::ranges::lower_bound(Registry.Definitions, Guid, {}, &FCustomVersionDefinition::Guid);
+			if (It == Registry.Definitions.end() || It->Guid != Guid)
+				return Fail(EArchiveFailureCode::UnsupportedVersion, std::format("Unregistered custom version {}.", Guid.ToString()));
+			CurrentVersion = It->CurrentVersion;
 		}
 		if (const auto* Existing = Versions.FindCustom(Guid))
 		{
-			if (Existing->Version != It->CurrentVersion)
+			if (Existing->Version != CurrentVersion)
 				Fail(EArchiveFailureCode::UnsupportedVersion, "Saving cannot override the registered current custom version.");
 			return;
 		}
-		Versions.CustomVersions.push_back({Guid, It->CurrentVersion});
+		Versions.CustomVersions.push_back({Guid, CurrentVersion});
 	}
 
 	auto FArchiveVersionContext::FindFormat(FName Format) const -> const FArchiveFormatVersion*
@@ -256,35 +244,43 @@ namespace Durin
 		Serialize(Bytes.data(), static_cast<uint64>(Bytes.size()));
 	}
 
+	namespace
+	{
+		template<class T>
+		auto SerializePayload(FArchive& Ar, T& Value, uint64 Maximum, bool bBlob = false) -> void
+		{
+			if (Ar.IsError()) return;
+			uint64 Size = Ar.IsSaving() ? Value.size() : 0;
+			if (Ar.IsLoading()) Ar << Size;
+			if (Ar.IsError()) return;
+			const bool bTruncated = Ar.IsLoading() && Size > Ar.GetRemainingPayloadBytes();
+			if (Size > Maximum || Size > Value.max_size() || (bBlob && bTruncated))
+			{
+				Ar.Fail(EArchiveFailureCode::LimitExceeded, bBlob
+					? "Byte Blob is truncated or exceeds the 1 GiB allocation limit."
+					: "Payload exceeds its serialization limit.");
+				return;
+			}
+			if (bTruncated)
+				return Ar.SetCriticalError(EArchiveFailureCode::TruncatedPayload, "Payload is truncated.");
+			Ar.CheckPayloadSize(Size, std::is_same_v<T, std::string>);
+			if (Ar.IsError()) return;
+			if (Ar.IsSaving())
+			{
+				Ar << Size;
+				if (Size && !Ar.IsError()) Ar.WriteBytes(std::as_bytes(std::span(Value)));
+				return;
+			}
+			T Loaded;
+			Loaded.resize(static_cast<size_t>(Size));
+			if (Size) Ar.ReadBytes(std::as_writable_bytes(std::span(Loaded)));
+			if (!Ar.IsError()) Value = std::move(Loaded);
+		}
+	}
+
 	auto FArchive::SerializeByteBlob(FByteBuffer& Bytes) -> void
 	{
-		constexpr uint64 MaximumBlobBytes = 1024ull * 1024 * 1024;
-		uint64 Size = IsSaving() ? static_cast<uint64>(Bytes.size()) : 0;
-		std::array<std::byte, sizeof(uint64)> EncodedSize{};
-		if (IsSaving())
-			for (size_t Index = 0; Index < EncodedSize.size(); ++Index)
-				EncodedSize[Index] = static_cast<std::byte>((Size >> (Index * 8)) & 0xffu);
-		SerializeRawBytes(EncodedSize);
-		if (IsError()) return;
-		if (IsLoading())
-			for (size_t Index = 0; Index < EncodedSize.size(); ++Index)
-				Size |= static_cast<uint64>(std::to_integer<uint8>(EncodedSize[Index])) << (Index * 8);
-		if (Size > MaximumBlobBytes
-			|| Size > static_cast<uint64>(std::numeric_limits<size_t>::max())
-			|| (IsLoading() && Size > GetRemainingPayloadBytes()))
-		{
-			Fail(EArchiveFailureCode::LimitExceeded,
-				"Byte Blob is truncated or exceeds the 1 GiB allocation limit.");
-			return;
-		}
-		if (IsSaving())
-		{
-			WriteBytes(Bytes);
-			return;
-		}
-		FByteBuffer Candidate(static_cast<size_t>(Size));
-		ReadBytes(Candidate);
-		if (!IsError()) Bytes = std::move(Candidate);
+		SerializePayload(*this, Bytes, 1024ull * 1024 * 1024, true);
 	}
 
 	auto FArchive::SerializeBulkData(
@@ -422,53 +418,221 @@ namespace Durin
 		return SerializeBoundedString(*this, Value, std::numeric_limits<uint64>::max()), *this;
 	}
 
-	FCanonicalMemoryWriter::FCanonicalMemoryWriter(
-		FByteBuffer& InBytes, EArchivePurpose Purpose, FArchiveState Context,
-		FArchiveVersionContext Versions)
-		: FArchive(MakeMemoryState(EArchiveDirection::Save, Purpose, std::move(Context)),
-			std::move(Versions)), Bytes(InBytes)
+	FMemoryArchive::FMemoryArchive(EArchiveDirection Direction, EArchivePurpose Purpose,
+		FArchiveState Context, FArchiveVersionContext Versions, FMemoryArchiveLimits InLimits, uint64 Size)
+		: FArchive(MakeMemoryState(Direction, Purpose, std::move(Context)), std::move(Versions)), Limits(InLimits)
 	{
+		EnableCapabilities(EArchiveCapability::Seek);
+		if (Size > Limits.MaximumTotalBytes)
+			Fail(EArchiveFailureCode::LimitExceeded, "Memory archive exceeds its total limit.");
 	}
 
-	auto FCanonicalMemoryWriter::SerializeRawBytes(FMutableByteView Data) -> void
+	auto FMemoryArchive::Seek(uint64 Position) -> void
 	{
 		if (IsError()) return;
-		if (Data.empty()) return;
-		Bytes.insert(Bytes.end(), Data.begin(), Data.end());
+		if (Position > TotalSize())
+			return Fail(EArchiveFailureCode::InvalidData, "Seek beyond the memory archive.");
+		Offset = Position;
 	}
 
-	FCanonicalMemoryReader::FCanonicalMemoryReader(
-		FByteView InBytes, EArchivePurpose Purpose, FArchiveState Context,
-		FArchiveVersionContext Versions)
-		: FArchive(MakeMemoryState(EArchiveDirection::Load, Purpose, std::move(Context)),
-			std::move(Versions)), Bytes(InBytes)
+	FMemoryWriter::FMemoryWriter(FByteBuffer& InBytes, FMemoryArchiveLimits InLimits, EMemoryWriteMode Mode)
+		: FMemoryArchive(EArchiveDirection::Save, EArchivePurpose::DerivedDataPayload, {}, {}, InLimits, InBytes.size()), Bytes(InBytes)
 	{
+		if (Mode == EMemoryWriteMode::Append) Offset = TotalSize();
 	}
 
-	auto FCanonicalMemoryReader::SerializeRawBytes(FMutableByteView Data) -> void
+	FMemoryWriter::FMemoryWriter(FByteBuffer& InBytes, EArchivePurpose Purpose,
+		FArchiveState Context, FArchiveVersionContext Versions, EMemoryWriteMode Mode)
+		: FMemoryArchive(EArchiveDirection::Save, Purpose, std::move(Context), std::move(Versions), {}, InBytes.size()), Bytes(InBytes)
 	{
-		if (IsError()) return;
-		if (Data.size() > GetRemainingPayloadBytes())
-		{
-			SetCriticalError(EArchiveFailureCode::TruncatedPayload, "Truncated byte payload.");
-			return;
-		}
-		if (!Data.empty()) std::memcpy(Data.data(), Bytes.data() + Offset, Data.size());
-		Offset += static_cast<uint64>(Data.size());
+		if (Mode == EMemoryWriteMode::Append) Offset = TotalSize();
 	}
 
-	auto FCanonicalMemoryReader::ReadRegion(
-		uint64 Size, FByteView& OutRegion) -> bool
+	auto FMemoryWriter::CanWrite(uint64 Size, uint64 FieldSize) -> bool
 	{
-		OutRegion = {};
 		if (IsError()) return false;
+		const uint64 Maximum = std::min<uint64>(Limits.MaximumTotalBytes, Bytes.max_size());
+		if (FieldSize > Limits.MaximumFieldBytes || Offset > TotalSize() || Offset > Maximum || Size > Maximum - Offset)
+		{
+			Fail(EArchiveFailureCode::LimitExceeded, "Memory write exceeds its field or total limit.");
+			return false;
+		}
+		return true;
+	}
+
+	auto FMemoryWriter::Reserve(uint64 Capacity) -> void
+	{
+		if (IsError()) return;
+		if (Capacity > Limits.MaximumTotalBytes || Capacity > Bytes.max_size())
+			return Fail(EArchiveFailureCode::LimitExceeded, "Memory reserve exceeds its total limit.");
+		Bytes.reserve(static_cast<size_t>(Capacity));
+	}
+
+	auto FMemoryWriter::Truncate(uint64 Size) -> void
+	{
+		if (IsError()) return;
+		if (Size > TotalSize()) return Fail(EArchiveFailureCode::InvalidData, "Cannot truncate past the end.");
+		Bytes.resize(static_cast<size_t>(Size));
+		Offset = Size;
+	}
+
+	auto FMemoryWriter::WriteZeros(uint64 Size) -> void
+	{
+		if (!CanWrite(Size, Size) || !Size) return;
+		const uint64 End = Offset + Size;
+		if (Offset < TotalSize()) std::fill_n(Bytes.data() + Offset, static_cast<size_t>(std::min(End, TotalSize()) - Offset), std::byte{});
+		if (End > TotalSize()) Bytes.resize(static_cast<size_t>(End));
+		Offset = End;
+	}
+
+	auto FMemoryWriter::SerializeRawBytes(FMutableByteView Data) -> void
+	{
+		if (Data.empty() || !CanWrite(Data.size(), Data.size())) return;
+		if (Offset == TotalSize())
+			Bytes.insert(Bytes.end(), Data.begin(), Data.end());
+		else
+		{
+			const auto End = static_cast<size_t>(Offset + Data.size());
+			if (End > Bytes.size()) Bytes.resize(End);
+			std::memcpy(Bytes.data() + Offset, Data.data(), Data.size());
+		}
+		Offset += Data.size();
+	}
+
+	auto FMemoryWriter::WriteVarUInt(uint64 Value) -> void
+	{
+		std::array<std::byte, MaxVarUIntBytes> Encoded{};
+		const auto Size = EncodeVarUInt(Value, Encoded);
+		WriteBytes(FByteView(Encoded).first(Size));
+	}
+
+	auto FMemoryWriter::WriteGuid(const FGuid& Value) -> void
+	{
+		if (!CanWrite(16, 16)) return;
+		WriteInteger(Value.A); WriteInteger(Value.B); WriteInteger(Value.C); WriteInteger(Value.D);
+	}
+
+	auto FMemoryWriter::WriteHash128(const FXxHash128& Value) -> void
+	{
+		if (!CanWrite(16, 16)) return;
+		WriteInteger(Value.HashLow); WriteInteger(Value.HashHigh);
+	}
+
+	auto FMemoryArchive::CheckPayloadSize(uint64 Size, bool bString) -> void
+	{
+		if (Size > Limits.MaximumFieldBytes || (bString && Size > Limits.MaximumStringBytes))
+			Fail(EArchiveFailureCode::LimitExceeded, "Payload exceeds its memory archive limit.");
+	}
+
+	auto FMemoryWriter::CheckPayloadSize(uint64 Size, bool bString) -> void
+	{
+		FMemoryArchive::CheckPayloadSize(Size, bString);
+		if (Size > std::numeric_limits<uint64>::max() - sizeof(uint64))
+			return Fail(EArchiveFailureCode::Overflow, "Payload length overflow.");
+		CanWrite(sizeof(uint64) + Size, sizeof(uint64));
+	}
+
+	auto FMemoryWriter::WriteString(std::string_view Value) -> void
+	{
+		CheckPayloadSize(Value.size(), true);
+		if (IsError()) return;
+		WriteInteger<uint64>(Value.size());
+		WriteBytes(std::as_bytes(std::span(Value)));
+	}
+
+	FMemoryReader::FMemoryReader(FByteView InBytes, FMemoryArchiveLimits InLimits)
+		: FMemoryArchive(EArchiveDirection::Load, EArchivePurpose::DerivedDataPayload, {}, {}, InLimits, InBytes.size()), Bytes(InBytes)
+	{
+	}
+
+	FMemoryReader::FMemoryReader(FByteView InBytes, EArchivePurpose Purpose, FArchiveState Context, FArchiveVersionContext Versions)
+		: FMemoryArchive(EArchiveDirection::Load, Purpose, std::move(Context), std::move(Versions), {}, InBytes.size()), Bytes(InBytes)
+	{
+	}
+
+	auto FMemoryReader::SerializeRawBytes(FMutableByteView Data) -> void
+	{
+		FByteView Region;
+		if (ReadRegion(Data.size(), Region) && !Region.empty())
+			std::memcpy(Data.data(), Region.data(), Data.size());
+	}
+
+	auto FMemoryReader::ReadRegion(uint64 Size, FByteView& Region) -> bool
+	{
+		Region = {};
+		if (IsError()) return false;
+		if (Size > Limits.MaximumFieldBytes)
+		{
+			Fail(EArchiveFailureCode::LimitExceeded, "Read exceeds field limit.");
+			return false;
+		}
 		if (Size > GetRemainingPayloadBytes())
 		{
 			SetCriticalError(EArchiveFailureCode::TruncatedPayload, "Bounded Archive region is truncated.");
 			return false;
 		}
-		OutRegion = Bytes.subspan(static_cast<size_t>(Offset), static_cast<size_t>(Size));
+		Region = Bytes.subspan(static_cast<size_t>(Offset), static_cast<size_t>(Size));
 		Offset += Size;
+		return true;
+	}
+
+	auto FMemoryReader::ReadRegion(uint64 Size, FByteView& Region, uint64 Maximum) -> bool
+	{
+		Region = {};
+		return Size <= Maximum && ReadRegion(Size, Region);
+	}
+
+	auto FMemoryReader::ReadBuffer(FByteBuffer& Value, uint64 Size, uint64 Maximum) -> bool
+	{
+		FByteView Region;
+		if (Size > Value.max_size() || !ReadRegion(Size, Region, Maximum)) return false;
+		Value.assign(Region.begin(), Region.end());
+		return true;
+	}
+
+	auto FMemoryReader::ReadVarUInt(uint64& Value) -> bool
+	{
+		if (IsError()) return false;
+		const uint64 Available = std::min(GetRemainingPayloadBytes(), Limits.MaximumFieldBytes);
+		const auto Size = DecodeVarUInt(Bytes.subspan(static_cast<size_t>(Offset), static_cast<size_t>(Available)), Value);
+		Offset += Size;
+		return Size != 0;
+	}
+
+	auto FMemoryReader::ReadVarInt(int64& Value) -> bool
+	{
+		uint64 Encoded;
+		if (!ReadVarUInt(Encoded)) return false;
+		Value = DecodeZigZag(Encoded);
+		return true;
+	}
+
+	auto FMemoryReader::ReadGuid(FGuid& Value) -> bool
+	{
+		if (16 > Limits.MaximumFieldBytes || 16 > GetRemainingPayloadBytes()) return false;
+		FGuid Candidate;
+		*this << Candidate;
+		if (IsError()) return false;
+		Value = Candidate;
+		return true;
+	}
+
+	auto FMemoryReader::ReadHash128(FXxHash128& Value) -> bool
+	{
+		if (16 > Limits.MaximumFieldBytes || 16 > GetRemainingPayloadBytes()) return false;
+		FXxHash128 Candidate;
+		if (!ReadInteger(Candidate.HashLow) || !ReadInteger(Candidate.HashHigh)) return false;
+		Value = Candidate;
+		return true;
+	}
+
+	auto FMemoryReader::ReadString(std::string& Value, uint64 Maximum) -> bool
+	{
+		uint64 Size;
+		FByteView Region;
+		if (!ReadInteger(Size) || Size > Value.max_size() ||
+			!ReadRegion(Size, Region, std::min(Maximum, Limits.MaximumStringBytes))) return false;
+		Value.assign(reinterpret_cast<const char*>(Region.data()), Region.size());
 		return true;
 	}
 
@@ -511,83 +675,46 @@ namespace Durin
 
 	auto SerializeByteBuffer(FArchive& Ar, FByteBuffer& Value, uint64 MaximumBytes) -> void
 	{
-		uint64 Size = Ar.IsSaving() ? static_cast<uint64>(Value.size()) : 0;
-		Ar << Size;
-		if (Ar.IsError()) return;
-		if (Size > MaximumBytes || Size > static_cast<uint64>(FByteBuffer().max_size()))
-		{
-			Ar.Fail(EArchiveFailureCode::LimitExceeded, "Byte buffer exceeds its serialization limit.");
-			return;
-		}
-		if (Ar.IsLoading())
-		{
-			if (Size > Ar.GetRemainingPayloadBytes())
-			{
-				Ar.SetCriticalError(EArchiveFailureCode::TruncatedPayload, "Byte buffer is truncated.");
-				return;
-			}
-			FByteBuffer Loaded(static_cast<size_t>(Size));
-			if (Size != 0) Ar.ReadBytes(Loaded);
-			if (!Ar.IsError()) Value = std::move(Loaded);
-		}
-		else if (Size != 0)
-		{
-			Ar.WriteBytes(Value);
-		}
+		SerializePayload(Ar, Value, MaximumBytes);
 	}
 
 	auto SerializeBoundedString(FArchive& Ar, std::string& Value, uint64 MaximumBytes) -> void
 	{
-		if (Ar.IsError()) return;
-		uint64 Size = Ar.IsSaving() ? static_cast<uint64>(Value.size()) : 0;
-		Ar << Size;
-		if (Ar.IsError()) return;
-		if (Size > MaximumBytes || Size > static_cast<uint64>(std::string().max_size()))
+		SerializePayload(Ar, Value, MaximumBytes);
+	}
+
+	auto FArchive::WriteZeros(uint64 Size) -> void
+	{
+		static constexpr std::array<std::byte, 4096> Zeros{};
+		while (Size && !IsError())
 		{
-			Ar.Fail(EArchiveFailureCode::LimitExceeded, "String exceeds its serialization limit.");
-			return;
-		}
-		if (Ar.IsLoading())
-		{
-			if (Size > Ar.GetRemainingPayloadBytes())
-			{
-				Ar.SetCriticalError(EArchiveFailureCode::TruncatedPayload, "String payload is truncated.");
-				return;
-			}
-			std::string Loaded(static_cast<size_t>(Size), '\0');
-			if (Size != 0) Ar.ReadBytes(std::as_writable_bytes(std::span<char>(Loaded)));
-			if (!Ar.IsError()) Value = std::move(Loaded);
-		}
-		else if (Size != 0)
-		{
-			Ar.WriteBytes(std::as_bytes(std::span<const char>(Value)));
+			const auto Chunk = static_cast<size_t>(std::min<uint64>(Size, Zeros.size()));
+			WriteBytes(FByteView(Zeros).first(Chunk));
+			Size -= Chunk;
 		}
 	}
 
 	auto SerializeAlignment(FArchive& Ar, uint64 Alignment) -> void
 	{
-		if (Alignment == 0 || (Alignment & (Alignment - 1)) != 0)
+		if (Ar.IsError()) return;
+		if (!Ar.HasCapability(EArchiveCapability::Position))
+			return Ar.Fail(EArchiveFailureCode::UnsupportedCapability, "Alignment requires a position.");
+		if (!std::has_single_bit(Alignment))
+			return Ar.Fail(EArchiveFailureCode::InvalidAlignment, "Archive alignment must be a nonzero power of two.");
+		uint64 Padding = (Alignment - (Ar.Tell() & (Alignment - 1))) & (Alignment - 1);
+		if (Padding > std::numeric_limits<uint64>::max() - Ar.Tell())
+			return Ar.Fail(EArchiveFailureCode::Overflow, "Aligned position overflows.");
+		if (Ar.IsSaving()) return Ar.WriteZeros(Padding);
+		if (Padding > Ar.GetRemainingPayloadBytes())
+			return Ar.SetCriticalError(EArchiveFailureCode::TruncatedPayload, "Truncated alignment padding.");
+		std::array<std::byte, 256> Buffer;
+		while (Padding && !Ar.IsError())
 		{
-			Ar.Fail(EArchiveFailureCode::InvalidAlignment, "Archive alignment must be a nonzero power of two.");
-			return;
-		}
-		const uint64 Padding = (Alignment - (Ar.Tell() & (Alignment - 1))) & (Alignment - 1);
-		std::array<std::byte, 64> Buffer{};
-		if (Padding > Buffer.size())
-		{
-			Ar.Fail(EArchiveFailureCode::InvalidAlignment, "Archive alignment exceeds the supported bound.");
-			return;
-		}
-		if (Ar.IsLoading())
-		{
-			Ar.ReadBytes(FMutableByteView(Buffer).first(static_cast<size_t>(Padding)));
-			if (!Ar.IsError() && std::ranges::any_of(Buffer.begin(), Buffer.begin() + static_cast<ptrdiff_t>(Padding),
-				[](std::byte Byte) { return Byte != std::byte{}; }))
-				Ar.Fail(EArchiveFailureCode::NonZeroPadding, "Archive alignment padding must be zero.");
-		}
-		else
-		{
-			Ar.WriteBytes(FByteView(Buffer).first(static_cast<size_t>(Padding)));
+			auto Chunk = FMutableByteView(Buffer).first(static_cast<size_t>(std::min<uint64>(Padding, Buffer.size())));
+			Ar.ReadBytes(Chunk);
+			if (!Ar.IsError() && std::ranges::any_of(Chunk, [](std::byte Byte) { return Byte != std::byte{}; }))
+				return Ar.Fail(EArchiveFailureCode::NonZeroPadding, "Archive alignment padding must be zero.");
+			Padding -= Chunk.size();
 		}
 	}
 

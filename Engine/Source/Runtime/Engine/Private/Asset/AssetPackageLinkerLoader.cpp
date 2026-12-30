@@ -79,8 +79,6 @@ namespace Durin::AssetPrivate
 		struct FExportWork
 		{
 			std::unique_ptr<FLoadingObjectEvent> Access;
-			// The archive borrows this span through worker completion and owner fallback.
-			FExportFields Fields;
 			std::shared_ptr<FPackageExportRead> Read;
 			FThreadEvent Done;
 			std::exception_ptr Exception;
@@ -183,119 +181,24 @@ namespace Durin::AssetPrivate
 			std::unique_ptr<FExportWork> Work;
 		};
 
-		// Deprecated ancestors and map keys suppress deprecated evidence, but retain imports.
-		enum class EFieldUse { Active, SuppressDeprecated };
-
-		struct FSchemaWalk
+		auto UsesImport(FPackageLoadContext& Load, LinkerSchema::FIdentityNormalizer& Identities,
+			const ObjectPackage::FExportDependency& Use, DClass* Class) -> bool
 		{
-			FPackageLoadContext& Load;
-			LinkerSchema::FIdentityNormalizer& Identities;
-			const std::string& ObjectPath;
-
-			// A route describes a use, not a stored field occurrence. Only restoration records evidence.
-			auto Bind(ObjectPackage::FPropertyTag& Tag, DClass* Class, const std::string* FieldPath)
-				-> LinkerSchema::FPropertyLoadBinding
+			// Cooked dependencies have no field routes. Container steps and native
+			// fields cannot be removed by reflected schema evolution.
+			const auto& Names = Load.Linker.Names;
+			for (const auto& Step : Use.Route)
 			{
-				auto* Owner = Identities.NormalizeTag(Tag, FieldPath);
-				if (Tag.Type.IsEmpty())
-					Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Invalid property type after name resolution."});
-				else if (Class && !Tag.bNative && (!Owner || !Class->IsChildOf(Owner)))
-					Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
-						std::format("Invalid declaring class {} for field {}.", Tag.DeclaringType, Tag.FieldName)});
-				if (Load.IsError()) return {};
-				const auto Binding = LinkerSchema::ResolvePropertyForLoad(
-					Tag.bNative ? nullptr : Load.Schema.FindOwner(FName(Tag.DeclaringType)), Tag);
-				if (Binding.Route == EPropertyLoadRoute::Incompatible
-					|| (Binding.Route == EPropertyLoadRoute::Removed && Load.State.bCooking))
-					Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
-						std::format("Serialized field {}::{} is incompatible with the live schema.", Tag.DeclaringType, Tag.FieldName)});
-				return Binding;
-			}
-
-			auto UsesImport(const ObjectPackage::FExportDependency& Use, DClass* Class) -> bool
-			{
-				// Cooked dependencies have no field routes. Container steps and native
-				// fields cannot be removed by reflected schema evolution.
-				const auto& Names = Load.Linker.Names;
-				for (const auto& Step : Use.Route)
+				if (Step.Kind == ObjectPackage::EUseStep::Reflected)
 				{
-					if (Step.Kind == ObjectPackage::EUseStep::Reflected)
-					{
-						ObjectPackage::FPropertyTag Tag{Names[Step.Owner - 1], Names[Step.Name - 1], Step.Type};
-						if (Bind(Tag, Class, nullptr).Route == EPropertyLoadRoute::Removed || Load.IsError())
-							return false;
-					}
-					Class = nullptr;
+					ObjectPackage::FPropertyTag Tag{Names[Step.Owner - 1], Names[Step.Name - 1], Step.Type};
+					if (Load.BindTag(Identities, Tag, Class, nullptr).Route == EPropertyLoadRoute::Removed || Load.IsError())
+						return false;
 				}
-				return true;
+				Class = nullptr;
 			}
-
-			size_t FieldIndex = 0;
-			size_t RecordIndex = 0;
-
-			// The index is in wire order. Bind each sibling range before sorting it,
-			// preserving stored ordinals for diagnostics even when aliases reorder fields.
-			auto PrepareFields(FExportFields& Out, uint32 Count, DClass* Class, EFieldUse Use,
-				const std::string& Path) -> void
-			{
-				const auto& Data = Out.Data;
-				const auto Start = Out.Fields.size();
-				Out.Fields.resize(Start + Count);
-				const bool Audit = Load.Compatibility.Details.has_value();
-				ObjectPackage::FPropertyTag Tag;
-				for (uint32 Index = 0; Index < Count; ++Index)
-				{
-					const auto FieldOrdinal = FieldIndex++;
-					const auto& Entry = Data.Fields[FieldOrdinal];
-					const auto [Provenance, bNative] = Data.FieldFlags(Entry, Class != nullptr);
-					const auto FieldPath = Audit ? std::format("{}.properties[{}]", Path, Index) : std::string{};
-					auto [It, Added] = Load.Schema.Bindings.try_emplace(
-						LinkerSchema::FLoadSchema::FKey{Entry.Owner, Entry.Name, Entry.Type, bNative, Class});
-					auto& Bound = It->second;
-					if (Added)
-					{
-						Tag.DeclaringType = Load.Linker.Names[Entry.Owner - 1];
-						Tag.FieldName = Load.Linker.Names[Entry.Name - 1];
-						Tag.Type = Entry.Type;
-						Tag.bNative = bNative;
-						const auto Result = Bind(Tag, Class, &FieldPath);
-						if (Load.IsError()) return;
-						Bound = {std::move(Tag.DeclaringType), std::move(Tag.FieldName), Tag.Type, Result};
-					}
-					const auto Binding = Bound.Binding;
-					auto ChildUse = Use;
-					if (Binding.Route == EPropertyLoadRoute::Removed)
-					{
-						if (!Class) ++Load.Compatibility.DiscardedFieldCount;
-						// A removed field owns all records whose parent falls in the
-						// discarded prefix. Each record contributes its immediate children.
-						while (RecordIndex < Data.Records.size() && Data.Records[RecordIndex].ParentField >= FieldOrdinal
-							&& Data.Records[RecordIndex].ParentField < FieldIndex)
-							FieldIndex += Data.Records[RecordIndex++].Count;
-					}
-					else if (Binding.Route == EPropertyLoadRoute::Deprecated && Use == EFieldUse::Active)
-					{
-						Load.Compatibility.RecordDeprecated(Load.Linker.Metadata.PackagePath, ObjectPath, Bound, Binding.Property->NamePrivate);
-						ChildUse = EFieldUse::SuppressDeprecated;
-					}
-					Out.Fields[Start + Index] = {&Bound, Entry.Offset, Provenance};
-					while (RecordIndex < Data.Records.size() && Data.Records[RecordIndex].ParentField == FieldOrdinal)
-					{
-						const auto& Record = Data.Records[RecordIndex];
-						Out.RecordStarts[RecordIndex++] = static_cast<uint32>(Out.Fields.size());
-						PrepareFields(Out, Record.Count, nullptr,
-							Record.bMapKey ? EFieldUse::SuppressDeprecated : ChildUse, FieldPath);
-						if (Load.IsError()) return;
-					}
-				}
-				auto Fields = std::span(Out.Fields).subspan(Start, Count);
-				if (!std::ranges::is_sorted(Fields, {}, &FLoadField::Key))
-					std::ranges::sort(Fields, {}, &FLoadField::Key);
-				if (std::ranges::adjacent_find(Fields, {}, &FLoadField::Key) != Fields.end())
-					Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Duplicate property identities after name resolution."});
-			}
-		};
-
+			return true;
+		}
 		auto ValidateLinker(FPackageLinkerLoader& Application,
 			std::chrono::steady_clock::time_point Deadline = std::chrono::steady_clock::time_point::max()) -> void
 		{
@@ -361,10 +264,9 @@ namespace Durin::AssetPrivate
 							std::format("{} requires custom version '{}' {} at {}; file version is missing.",
 								Object.Export->ClassName, Version.Name, Version.Guid.ToString(), Version.CurrentVersion)}, Object.Path);
 				Object.PropertyCount = Application.Image.GetPropertyCount(Index);
-				FSchemaWalk Schema{Load, Normalize, Object.Path};
 				for (const auto& Use : Application.Image.TakeImports(Index))
 				{
-					if (Schema.UsesImport(Use, Class))
+					if (UsesImport(Load, Normalize, Use, Class))
 						Application.Imports.insert(Linker.Imports[Use.Target.GetTableIndex()].ObjectPath);
 					if (Load.IsError()) return;
 				}
@@ -570,7 +472,7 @@ namespace Durin::AssetPrivate
 				if (!Exports[Index].bNeedsLoad)
 				{
 					// Reused exports still participate in compatibility checks but are never overwritten.
-					(void)Load.PrepareFields(Image, Index, Exports[Index].Class, Exports[Index].Path);
+					Load.ValidateExisting(*Objects[Index], Image.TakeExport(Index));
 					if (Load.IsError()) return;
 				}
 				if (Exports[Index].bNeedsLoad && !Package->IsPreparedAssetPackage())
@@ -611,16 +513,15 @@ namespace Durin::AssetPrivate
 			if (Load.IsError()) return;
 			if (IsCancelled && IsCancelled())
 				return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."}, Exports[Index].Path);
-			auto Fields = Load.PrepareFields(Image, Index, Exports[Index].Class, Exports[Index].Path);
-			if (Load.IsError()) return;
+			auto Data = Image.TakeExport(Index);
 			const FPackageOverrideRestore Restore = [this, Index](FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext> Evidence) {
 				RestoreOverrides(Index, std::move(Evidence));
 			};
 			if (Issue(Lanes, ELoadingOperation::Restore, Object->GetClass(), Object))
 			{
-				Work->Fields = std::move(Fields);
-				Work->Read = Load.BeginExport(*Object, Work->Fields, Objects, Bindings,
+				Work->Read = Load.BeginExport(*Object, Data, Objects, Bindings,
 					Load.State.bCooking ? FPackageOverrideRestore{} : Restore);
+				if (Load.IsError()) { Work.reset(); return; }
 				auto* Pending = Work.get();
 				Work->Launch<ELoadingOperation::Restore>(*Lanes, Linker.Metadata.PackagePath, Index, Object->GetClass(), [this, Pending] {
 					Load.SerializeValues(*Pending->Read);
@@ -628,7 +529,7 @@ namespace Durin::AssetPrivate
 				bYielded = true;
 				return;
 			}
-			Load.SerializeExport(*Object, Fields, Objects, Bindings,
+			Load.SerializeExport(*Object, Data, Objects, Bindings,
 				Load.State.bCooking ? FPackageOverrideRestore{} : Restore);
 		}
 
@@ -677,15 +578,6 @@ namespace Durin::AssetPrivate
 	{
 		if (GetActiveAssetLoadAudit()) Details.emplace();
 	}
-	auto FLinkerCompatibilityEvidence::RecordDeprecated(const FPackagePath& Package, const std::string& ObjectPath,
-		const LinkerSchema::FBoundTag& Tag, FName Property) -> void
-	{
-		++DeprecatedFieldRouteCount;
-		if (Details) Details->DeprecatedRouteEvidence.push_back({
-			.PackagePath = Package, .ObjectPath = ObjectPath,
-			.DeclaringType = Tag.DeclaringType, .StoredFieldName = Tag.FieldName,
-			.DeprecatedPropertyName = Property.ToString()});
-	}
 
 	auto FLinkerCompatibilityEvidence::TransferAudit() -> void
 	{
@@ -704,21 +596,24 @@ namespace Durin::AssetPrivate
 		}
 	}
 
-	auto FPackageLoadContext::PrepareFields(ObjectPackage::FPackageLoadImage& Image, size_t Index,
-		DClass* Class, const std::string& Path) -> FExportFields
+	auto FPackageLoadContext::BindTag(LinkerSchema::FIdentityNormalizer& Identities, ObjectPackage::FPropertyTag& Tag,
+		DClass* Class, const std::string* FieldPath)
+		-> LinkerSchema::FPropertyLoadBinding
 	{
-		FExportFields Fields;
-		if (IsError()) return Fields;
-		Fields.Data = Image.TakeExport(Index);
-		Fields.Fields.reserve(Fields.Data.Fields.size());
-		Fields.RecordStarts.resize(Fields.Data.Records.size());
-		LinkerSchema::FIdentityNormalizer Normalize(Schema, Linker.Metadata.PackagePath,
-			Compatibility.CanonicalizedIdentityCount, Compatibility.Details ? &*Compatibility.Details : nullptr);
-		FSchemaWalk{*this, Normalize, Path}.PrepareFields(Fields, Fields.Data.PropertyCount, Class,
-			EFieldUse::Active, Compatibility.Details ? std::format("objects[{}]", Index) : std::string{});
-		// Only the ordered bindings and record extents are needed by the archive.
-		std::vector<ObjectPackage::FExportData::FField>{}.swap(Fields.Data.Fields);
-		return Fields;
+		auto* Owner = Identities.NormalizeTag(Tag, FieldPath);
+		if (Tag.Type.IsEmpty())
+			Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Invalid property type after name resolution."});
+		else if (Class && !Tag.bNative && (!Owner || !Class->IsChildOf(Owner)))
+			Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
+				std::format("Invalid declaring class {} for field {}.", Tag.DeclaringType, Tag.FieldName)});
+		if (IsError()) return {};
+		const auto Binding = LinkerSchema::ResolvePropertyForLoad(
+			Tag.bNative ? nullptr : Schema.FindOwner(FName(Tag.DeclaringType)), Tag);
+		if (Binding.Route == EPropertyLoadRoute::Incompatible
+			|| (Binding.Route == EPropertyLoadRoute::Removed && State.bCooking))
+			Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
+				std::format("Serialized field {}::{} is incompatible with the live schema.", Tag.DeclaringType, Tag.FieldName)});
+		return Binding;
 	}
 
 	auto PreloadPackageObject(FPackageLoadContext& Load, DObject* Object) -> void

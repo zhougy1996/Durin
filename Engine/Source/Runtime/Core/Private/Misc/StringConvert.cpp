@@ -9,6 +9,31 @@ namespace Durin::StringUtils
 		constexpr char GHexDigits[] = "0123456789abcdef";
 		constexpr uint32 GReplacementCodepoint = 0xfffd;
 
+		// Return zero for malformed input. Callers choose rejection or replacement.
+		auto DecodeUtf8(std::string_view Text, uint32& Codepoint) -> size_t
+		{
+			const auto Lead = static_cast<uint8>(Text.front());
+			if (Lead < 0x80)
+			{
+				Codepoint = Lead;
+				return 1;
+			}
+			if (Lead < 0xc2 || Lead > 0xf4) return 0;
+			const size_t Length = Lead < 0xe0 ? 2 : Lead < 0xf0 ? 3 : 4;
+			if (Text.size() < Length) return 0;
+			Codepoint = Lead & (0x7f >> Length);
+			for (size_t Index = 1; Index < Length; ++Index)
+			{
+				const auto Byte = static_cast<uint8>(Text[Index]);
+				if ((Byte & 0xc0) != 0x80) return 0;
+				Codepoint = (Codepoint << 6) | (Byte & 0x3f);
+			}
+			const uint32 Minimum = Length == 2 ? 0x80 : Length == 3 ? 0x800 : 0x10000;
+			if (Codepoint < Minimum || Codepoint > 0x10ffff
+				|| (Codepoint >= 0xd800 && Codepoint <= 0xdfff)) return 0;
+			return Length;
+		}
+
 		auto AppendUtf8(std::string& Output, uint32 Codepoint) -> void
 		{
 			if (Codepoint <= 0x7f)
@@ -63,6 +88,18 @@ namespace Durin::StringUtils
 		}
 	}
 
+	auto IsValidUtf8(std::string_view Text) -> bool
+	{
+		while (!Text.empty())
+		{
+			uint32 Codepoint;
+			const size_t Length = DecodeUtf8(Text, Codepoint);
+			if (!Length) return false;
+			Text.remove_prefix(Length);
+		}
+		return true;
+	}
+
 	auto WideToUtf8(std::wstring_view WideStr) -> std::string
 	{
 		if (WideStr.empty()) return {};
@@ -108,47 +145,12 @@ namespace Durin::StringUtils
 		static_assert(sizeof(wchar_t) == sizeof(uint32));
 		std::wstring Result;
 		Result.reserve(Utf8Str.size());
-		for (size_t Index = 0; Index < Utf8Str.size();)
+		while (!Utf8Str.empty())
 		{
-			const uint8 Lead = static_cast<uint8>(Utf8Str[Index]);
-			uint32 Codepoint = 0;
-			size_t Length = 0;
-			if (Lead <= 0x7f)
-			{
-				Codepoint = Lead;
-				Length = 1;
-			}
-			else if (Lead >= 0xc2 && Lead <= 0xdf)
-			{
-				Codepoint = Lead & 0x1f;
-				Length = 2;
-			}
-			else if (Lead >= 0xe0 && Lead <= 0xef)
-			{
-				Codepoint = Lead & 0x0f;
-				Length = 3;
-			}
-			else if (Lead >= 0xf0 && Lead <= 0xf4)
-			{
-				Codepoint = Lead & 0x07;
-				Length = 4;
-			}
-
-			bool bValid = Length != 0 && Index + Length <= Utf8Str.size();
-			for (size_t Offset = 1; bValid && Offset < Length; ++Offset)
-			{
-				const uint8 Continuation = static_cast<uint8>(Utf8Str[Index + Offset]);
-				bValid = (Continuation & 0xc0) == 0x80;
-				Codepoint = (Codepoint << 6) | (Continuation & 0x3f);
-			}
-			const uint32 Minimum = Length == 2 ? 0x80
-				: Length == 3 ? 0x800
-				: Length == 4 ? 0x10000 : 0;
-			bValid = bValid && Codepoint >= Minimum && Codepoint <= 0x10ffff
-				&& !(Codepoint >= 0xd800 && Codepoint <= 0xdfff);
-			Result.push_back(static_cast<wchar_t>(
-				bValid ? Codepoint : GReplacementCodepoint));
-			Index += bValid ? Length : 1;
+			uint32 Codepoint;
+			const size_t Length = DecodeUtf8(Utf8Str, Codepoint);
+			Result.push_back(static_cast<wchar_t>(Length ? Codepoint : GReplacementCodepoint));
+			Utf8Str.remove_prefix(Length ? Length : 1);
 		}
 		return Result;
 #endif

@@ -1,7 +1,7 @@
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionValidation.h"
 #include "MaterialExpressionOwnership.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "DObject/ObjectGraphReplacement.h"
@@ -364,18 +364,19 @@ namespace Durin
 		// A rebuilt graph with no dependencies has the same key as a new material.
 		if (Builder.FunctionIds.empty() && Builder.CollectionLayouts.empty())
 			return std::make_shared<FMaterialCachedExpressionData>(std::move(Builder.Data));
-		FBinaryWriter Dependencies;
-		Dependencies.WriteU32(static_cast<uint32>(Builder.FunctionIds.size()));
+		FByteBuffer DependenciesStorage;
+		FMemoryWriter Dependencies(DependenciesStorage);
+		Dependencies.WriteInteger<uint32>(static_cast<uint32>(Builder.FunctionIds.size()));
 		for (const auto& Id : Builder.FunctionIds) Dependencies.WriteGuid(Id);
-		Dependencies.WriteU32(static_cast<uint32>(Builder.CollectionLayouts.size()));
+		Dependencies.WriteInteger<uint32>(static_cast<uint32>(Builder.CollectionLayouts.size()));
 		for (const auto& [Id, Schema, Version, Layout] : Builder.CollectionLayouts)
 		{
 			Dependencies.WriteGuid(Id);
-			Dependencies.WriteU32(Schema);
-			Dependencies.WriteU32(Version);
+			Dependencies.WriteInteger<uint32>(Schema);
+			Dependencies.WriteInteger<uint32>(Version);
 			Dependencies.WriteGuid(Layout);
 		}
-		Builder.Data.DependencyHash = FXxHash128::HashBuffer(Dependencies.GetBytes());
+		Builder.Data.DependencyHash = FXxHash128::HashBuffer(DependenciesStorage);
 		return std::make_shared<FMaterialCachedExpressionData>(std::move(Builder.Data));
 	}
 }

@@ -9,7 +9,7 @@
 
 using FPackageAssetTests = Durin::Testing::TTaskTest<2, true>;
 
-TEST_F(FPackageAssetTests, PackageSerializationFailurePreservesOutputAcrossRetry)
+TEST_F(FPackageAssetTests, PackageSerializationAllowsRetryAfterInvalidOverride)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture Mounts;
@@ -25,20 +25,14 @@ TEST_F(FPackageAssetTests, PackageSerializationFailurePreservesOutputAcrossRetry
 		DPackage* Package;
 		~FCleanup() { MarkObjectHierarchyAsGarbage(Package); CollectGarbage(Durin::EObjectFlags::Standalone); }
 	} Cleanup{Asset->GetPackage()};
-	const std::string ObjectPath = Asset->GetObjectPath();
-	FByteBuffer Bytes{std::byte{7}};
-	ObjectPackage::FPackageWriterResult Failure;
-	{
-		auto Overrides = std::make_shared<FObjectSaveOverrides>();
-		ASSERT_TRUE(Overrides->AddObjectOmission(*Asset));
-		FAssetPackageSerializationOptions Options;
-		Options.SaveOverrides = Overrides;
-		Failure = SerializeAssetPackageBytes(Asset->GetPackage(), Bytes, Options);
-	}
+	FByteBuffer Bytes;
+	auto Overrides = std::make_shared<FObjectSaveOverrides>();
+	ASSERT_TRUE(Overrides->AddObjectOmission(*Asset));
+	FAssetPackageSerializationOptions Options;
+	Options.SaveOverrides = Overrides;
+	const auto Failure = SerializeAssetPackageBytes(Asset->GetPackage(), Bytes, Options);
 	EXPECT_EQ(Failure.Failure, ObjectPackage::EPackageWriterFailure::InvalidInput);
 
-	EXPECT_EQ(Bytes, (FByteBuffer{std::byte{7}}));
 	const auto Saved = SerializeAssetPackageBytes(Asset->GetPackage(), Bytes);
 	ASSERT_TRUE(Saved) << Saved.Message;
-
 }

@@ -2,6 +2,7 @@
 
 #include "Hash/XxHash.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "Templates/CheckedArithmetic.h"
 
 namespace Durin::TexturePayloadContainer
@@ -81,7 +82,7 @@ namespace Durin::TexturePayloadContainer
 			// The complete layout is bounded before any body allocation. Staging is
 			// required because the header hashes the following body.
 			Body.reserve(static_cast<size_t>(StoredSize - TexturePayloadHeaderSize));
-			FCanonicalMemoryWriter BodyAr(Body);
+			FMemoryWriter BodyAr(Body);
 			for (FPayloadRecord& Record : Records) SerializeRecord(BodyAr, Record.Record);
 			for (const FPayloadRecord& Record : Records)
 			{
@@ -145,7 +146,7 @@ namespace Durin::TexturePayloadContainer
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Texture payload checksum does not match.");
 			return;
 		}
-		FCanonicalMemoryReader BodyAr(Region);
+		FMemoryReader BodyAr(Region);
 		Records.clear();
 		Records.resize(RecordCount);
 		uint64 PreviousEnd = HeaderSize + TableBytes;

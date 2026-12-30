@@ -100,6 +100,38 @@ namespace
 		EXPECT_EQ(UnnumberedName.GetNumber(), 0U);
 	}
 
+	TEST(FNameTests, RebuildsDisplaySpellingAndInternalNumberIndependently)
+	{
+		using Durin::FName;
+		const FName Parsed("Actor_3");
+		const auto Literal = FName::TryCreateFromPlainName("Actor_3", 0);
+		const auto Numbered = FName::TryCreateFromPlainName("aCTOR", Parsed.GetNumber());
+		ASSERT_TRUE(Literal && Numbered);
+		EXPECT_EQ(Literal->ToString(), Parsed.ToString());
+		EXPECT_NE(*Literal, Parsed);
+		EXPECT_EQ(Literal->GetPlainNameView(), "Actor_3");
+		EXPECT_EQ(*Numbered, Parsed);
+		EXPECT_EQ(Numbered->ToString(), "aCTOR_3");
+		EXPECT_EQ(FName::TryCreateFromPlainName("None", 0), FName{});
+		EXPECT_EQ(FName::TryCreateFromPlainName("Actor_3", 1), FName("Actor_3", 0));
+	}
+
+	TEST(FNameTests, RejectsInvalidSerializedNamesBeforeInterning)
+	{
+		using Durin::FName;
+		const std::string Limit(FName::MaxSize - 1, 'z');
+		const auto Maximum = FName::TryCreateFromPlainName(Limit, INT_MAX);
+		ASSERT_TRUE(Maximum);
+		EXPECT_EQ(Maximum->ToString(), Limit + "_2147483646");
+		const auto Before = Durin::GetNamePoolStats();
+		EXPECT_FALSE(FName::TryCreateFromPlainName(std::string(FName::MaxSize, 'q'), 0));
+		EXPECT_FALSE(FName::TryCreateFromPlainName("InvalidNumber", uint64{1} << 32));
+		EXPECT_FALSE(FName::TryCreateFromPlainName("InvalidNumber", uint64{INT_MAX} + 1));
+		EXPECT_FALSE(FName::TryCreateFromPlainName("Invalid\xe2\x82", 0));
+		EXPECT_FALSE(FName::TryCreateFromPlainName(std::string_view("A\0B", 3), 0));
+		EXPECT_EQ(Durin::GetNamePoolStats().UsedBytes, Before.UsedBytes);
+	}
+
 	TEST(FNameTests, PlainNameViewBorrowsDisplayStorageAndExcludesOnlyParsedSuffixes)
 	{
 		const Durin::FName DefaultName;

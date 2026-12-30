@@ -1,5 +1,6 @@
 #include "CacheRecordStorage.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 namespace Durin::DerivedData::Private
 {
 	namespace
@@ -8,15 +9,16 @@ namespace Durin::DerivedData::Private
 		auto ManifestLimits(uint64 Bytes) -> FCbLimits { return {.MaximumEncodedBytes = std::min(Bytes, MaximumManifestBytes), .MaximumDepth = 40, .MaximumFields = 700000}; }
 		auto HashBytes(FXxHash128 Hash) -> FSharedByteBuffer
 		{
-			FBinaryWriter W;
+			FByteBuffer WBuffer;
+			FMemoryWriter W(WBuffer);
 			W.WriteHash128(Hash);
-			return FSharedByteBuffer::Take(W.TakeBytes());
+			return FSharedByteBuffer::Take(std::move(WBuffer));
 		}
 		auto ReadHash(FCbFieldView Field) -> std::optional<FXxHash128>
 		{
 			const auto Bytes = Field.AsBinary();
 			if (!Bytes || Bytes->GetSize() != 16) return {};
-			FBinaryReader R(Bytes->GetBytes());
+			FMemoryReader R(Bytes->GetBytes());
 			FXxHash128 Hash;
 			if (!R.ReadHash128(Hash)) return {};
 			return Hash;
@@ -54,13 +56,14 @@ namespace Durin::DerivedData::Private
 		if (!ValueArray || !Root.AddArray(std::move(*ValueArray), "Values")) return TooLarge();
 		auto Object = Root.SaveObject();
 		if (!Object) return TooLarge();
-		FBinaryWriter W({.MaximumTotalBytes = MaximumBytes});
+		FByteBuffer WStorage;
+		FMemoryWriter W(WStorage, {.MaximumTotalBytes = MaximumBytes});
 		W.Reserve(Object->GetBytes().GetSize() + 32);
-		W.WriteHeader({0x4d424444, 3, 0});
+		WriteBinaryHeader(W, {0x4d424444, 3, 0});
 		W.WriteBytes(Object->GetBytes().GetBytes());
-		W.WriteHash128(FXxHash128::HashBuffer(W.GetBytes()));
-		if (W.HasError()) return TooLarge();
-		return FSharedByteBuffer::Take(W.TakeBytes());
+		W.WriteHash128(FXxHash128::HashBuffer(WStorage));
+		if (W.IsError()) return TooLarge();
+		return FSharedByteBuffer::Take(std::move(WStorage));
 	}
 	catch (const std::bad_alloc&)
 	{
@@ -72,11 +75,11 @@ namespace Durin::DerivedData::Private
 		auto Corrupt = [] { return std::unexpected(FCacheError{ECacheError::Corrupt, "Cache manifest is malformed or unsupported."}); };
 		if (!ExpectedKey.IsValid() || Bytes.GetSize() < 49 || Bytes.GetSize() > MaximumBytes || Bytes.GetSize() > MaximumManifestBytes + 32) return Corrupt();
 		const uint64 BodySize = Bytes.GetSize() - 16;
-		FBinaryReader Trailer(Bytes.MakeView(BodySize, 16).GetBytes());
+		FMemoryReader Trailer(Bytes.MakeView(BodySize, 16).GetBytes());
 		FXxHash128 Hash;
 		if (!Trailer.ReadHash128(Hash) || Hash != FXxHash128::HashBuffer(Bytes.MakeView(0, BodySize).GetBytes())) return Corrupt();
-		FBinaryReader Header(Bytes.MakeView(0, 16).GetBytes());
-		if (!Header.ReadAndValidateHeader(0x4d424444, 3, 0)) return Corrupt();
+		FMemoryReader Header(Bytes.MakeView(0, 16).GetBytes());
+		if (!ReadAndValidateBinaryHeader(Header, 0x4d424444, 3, 0)) return Corrupt();
 		auto Object = FCbObject::TryLoad(Bytes.MakeView(16, BodySize - 16), ManifestLimits(MaximumBytes));
 		if (!Object) return Corrupt();
 		const auto Root = Object->GetView();

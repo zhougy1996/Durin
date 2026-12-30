@@ -1,5 +1,5 @@
 #include "Thumbnail/AssetThumbnailKey.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Hash/XxHash.h"
 #include "DObject/Class.h"
 
@@ -24,29 +24,30 @@ namespace Durin
 
 	auto BuildAssetThumbnailCacheKey(const FAssetThumbnailKeyInput& Input) -> std::string
 	{
-		FBinaryWriter Writer;
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage);
 		Writer.WriteString("DurinAssetThumbnailKey");
 		// Bump for changes to preview output or persistent key encoding.
 		constexpr uint32 ThumbnailCacheVersion = 9;
-		Writer.WriteU32(ThumbnailCacheVersion);
+		Writer.WriteInteger<uint32>(ThumbnailCacheVersion);
 		Writer.WriteString(Input.Asset.AssetPath.ToString());
 		Writer.WriteString(Input.Asset.AssetClassName);
 		Writer.WriteString(Input.RendererClassName);
-		Writer.WriteU32(Input.Output.Width);
-		Writer.WriteU32(Input.Output.Height);
-		Writer.WriteU32(Input.Output.ColorSpaceVersion);
-		Writer.WriteU32(Input.Output.EncodingVersion);
+		Writer.WriteInteger<uint32>(Input.Output.Width);
+		Writer.WriteInteger<uint32>(Input.Output.Height);
+		Writer.WriteInteger<uint32>(Input.Output.ColorSpaceVersion);
+		Writer.WriteInteger<uint32>(Input.Output.EncodingVersion);
 		std::vector<const FPackageData*> Packages;
 		for (const auto& Package : Input.Packages) Packages.push_back(&Package);
 		std::ranges::sort(Packages, {}, [](const auto* Package) { return Package->PackagePath.GetView(); });
-		Writer.WriteU64(Packages.size());
+		Writer.WriteInteger<uint64>(Packages.size());
 		for (const auto* Package : Packages)
 		{
 			Writer.WriteString(Package->PackagePath.GetView());
-			Writer.WriteU32(Package->FormatVersion);
-			Writer.WriteU64(Package->FileSize);
-			Writer.WriteI64(Package->LastWriteTimeTicks);
+			Writer.WriteInteger<uint32>(Package->FormatVersion);
+			Writer.WriteInteger<uint64>(Package->FileSize);
+			Writer.WriteInteger<int64>(Package->LastWriteTimeTicks);
 		}
-		return FXxHash128::HashBuffer(Writer.GetBytes()).ToString();
+		return FXxHash128::HashBuffer(WriterStorage).ToString();
 	}
 }

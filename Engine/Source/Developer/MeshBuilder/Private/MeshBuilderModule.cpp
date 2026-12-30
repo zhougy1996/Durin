@@ -2,7 +2,7 @@
 #include "StaticMesh/StaticMeshBuilder.h"
 #include "StaticMesh/StaticMeshBuildVersion.h"
 #include "Hash/XxHash.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include <glm/detail/setup.hpp>
 
 namespace Durin
@@ -14,13 +14,14 @@ namespace Durin
 		auto GetBuildVersion() const -> uint64 override
 		{
 			static const uint64 Version = [] {
-				FBinaryWriter Writer;
+				FByteBuffer WriterStorage;
+				FMemoryWriter Writer(WriterStorage);
 				Writer.WriteString("Durin.MeshBuilder.StaticMesh");
-				Writer.WriteU32(StaticMeshBuilderVersion);
-				Writer.WriteU32(GLM_VERSION_MAJOR);
-				Writer.WriteU32(GLM_VERSION_MINOR);
-				Writer.WriteU32(GLM_VERSION_PATCH);
-				return FXxHash64::HashBuffer(Writer.TakeBytes()).HashValue;
+				Writer.WriteInteger<uint32>(StaticMeshBuilderVersion);
+				Writer.WriteInteger<uint32>(GLM_VERSION_MAJOR);
+				Writer.WriteInteger<uint32>(GLM_VERSION_MINOR);
+				Writer.WriteInteger<uint32>(GLM_VERSION_PATCH);
+				return FXxHash64::HashBuffer(WriterStorage).HashValue;
 			}();
 			return Version;
 		}

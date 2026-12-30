@@ -1,4 +1,5 @@
 #include "Misc/Build.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "StaticMesh/StaticMeshSource.h"
 #include "StaticMeshSourceCodec.h"
@@ -329,7 +330,7 @@ namespace Durin
 		}
 		FByteBuffer Bytes;
 		Bytes.reserve(static_cast<size_t>(WireBytes));
-		FCanonicalMemoryWriter Ar(Bytes, EArchivePurpose::BulkData);
+		FMemoryWriter Ar(Bytes, EArchivePurpose::BulkData);
 		SerializeStaticMeshSourceGeometry(Ar, Value);
 		if (Ar.IsError())
 			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::EncodeArchive,
@@ -385,7 +386,7 @@ namespace Durin
 			Sections += static_cast<uint32>(Value.Sections.size());
 		}
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Ar(Bytes, EArchivePurpose::BulkData);
+		FMemoryWriter Ar(Bytes, EArchivePurpose::BulkData);
 		uint32 Schema = StaticMeshSourceLODsPayloadVersion, Count = static_cast<uint32>(Values.size());
 		Ar << Schema << Count;
 		for (auto& Value : Values) SerializeStaticMeshSourceGeometry(Ar, Value);
@@ -414,7 +415,7 @@ namespace Durin
 		if (Bytes.empty() || Bytes.size() > MaximumStaticMeshSourceBytes || !MaterialSlotCount
 			|| MaterialSlotCount > MaximumMeshMaterialSlots || !MeshCount || MeshCount > 65536 * MaximumStaticMeshSourceLODs)
 			return std::unexpected(FStaticMeshSourceError{.Code = EStaticMeshSourceError::InvalidHeader});
-		FCanonicalMemoryReader Ar(Bytes, EArchivePurpose::BulkData);
+		FMemoryReader Ar(Bytes, EArchivePurpose::BulkData);
 		uint32 Schema = 0, Count = 1, Sections = 0;
 		Ar << Schema;
 		if (Schema == StaticMeshSourceLODsPayloadVersion) Ar << Count;

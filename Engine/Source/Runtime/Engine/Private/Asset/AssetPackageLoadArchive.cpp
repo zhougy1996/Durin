@@ -22,69 +22,180 @@ namespace Durin::AssetPrivate
 {
 	namespace
 	{
-		using FTags = std::span<const FLoadField>;
+		using K = ObjectPackage::EValueKind;
+		using ERoute = LinkerSchema::EPropertyLoadRoute;
 
-		// Position counts the consumed prefix in the units of the current value.
-		// Only a named record read out of order needs a bitmap.
+		struct FLoadField
+		{
+			const LinkerSchema::FBoundTag* Schema;
+			uint32 Offset;
+			ObjectPackage::EPropertyProvenance Provenance;
+			std::string AuditPath;
+		};
+
 		struct FLoadCursor
 		{
 			size_t Position = 0;
-			std::vector<bool> ReadAhead;
+			uint32 Next = 0;
+			bool bEnd = false;
+			bool bSuppressDeprecated = false;
+			std::string AuditPath;
 			std::vector<FName> DeprecatedProperties;
-
-			auto FindNamedTag(FTags Tags, FName Owner, FName Name) const -> size_t
-			{
-				if (Position == Tags.size()) return Tags.size();
-				if (Owner.HasNumber() || Name.HasNumber()) return FindKey(Tags, Owner.ToString(), Name.ToString());
-				return FindKey(Tags, Owner.GetPlainNameView(), Name.GetPlainNameView());
-			}
-
-			auto FindKey(FTags Tags, std::string_view Owner, std::string_view Name) const -> size_t
-			{
-				const auto Key = std::pair{Owner, Name};
-				const auto First = Tags[Position].Key();
-				if (Key == First) return Position;
-				if (Key < First) return Tags.size();
-				const auto It = std::ranges::lower_bound(Tags.begin() + Position + 1, Tags.end(), Key, {}, &FLoadField::Key);
-				if (It == Tags.end() || It->Key() != Key) return Tags.size();
-				const size_t Index = It - Tags.begin();
-				return !ReadAhead.empty() && ReadAhead[Index] ? Tags.size() : Index;
-			}
-
-			auto ConsumeTag(size_t Index, size_t Count) -> void
-			{
-				if (Index == Position)
-				{
-					++Position;
-					while (Position < ReadAhead.size() && ReadAhead[Position]) ++Position;
-					return;
-				}
-				if (ReadAhead.empty()) ReadAhead.resize(Count);
-				ReadAhead[Index] = true;
-			}
-
-			auto Unconsumed(FTags Tags, bool bCooking, uint64* Discarded = nullptr) const
-				-> const FLoadField*
-			{
-				for (size_t Index = Position; Index < Tags.size(); ++Index)
-				{
-					if (!ReadAhead.empty() && ReadAhead[Index]) continue;
-					const auto& Tag = Tags[Index];
-					if (bCooking || Tag.Schema->Binding.Route != LinkerSchema::EPropertyLoadRoute::Removed)
-						return &Tag;
-					if (Discarded) ++*Discarded;
-				}
-				return nullptr;
-			}
+			// Only skipped siblings survive a named read. Normal reflected reads follow the wire.
+			std::vector<FLoadField> Pending;
+			std::set<std::pair<std::string_view, std::string_view>> Seen;
 		};
 
-		using K = ObjectPackage::EValueKind;
-
-		// The export owns the input positions through final validation, including nested preload.
 		struct FPackageLoadInput
 		{
-			const FExportFields& Export;
+			ObjectPackage::FExportData Export;
 			FPackageLoadContext& Load;
+			DObject& Object;
+			LinkerSchema::FIdentityNormalizer Identities;
+			bool bPrebound = false;
+
+			FPackageLoadInput(const ObjectPackage::FExportData& Data, FPackageLoadContext& Context, DObject& Target)
+				: Export(Data), Load(Context), Object(Target),
+				  Identities(Load.Schema, Load.Linker.Metadata.PackagePath, Load.Compatibility.CanonicalizedIdentityCount,
+					Load.Compatibility.Details ? &*Load.Compatibility.Details : nullptr)
+			{
+				if (Load.Compatibility.Details) Record.AuditPath = std::format("objects[{}]", Data.ExportIndex);
+			}
+
+			auto RecordDeprecated(const LinkerSchema::FBoundTag& Bound) -> void
+			{
+				++Load.Compatibility.DeprecatedFieldRouteCount;
+				if (!Load.Compatibility.Details) return;
+				ObjectPackage::FPackageIndex Index;
+				std::string Path;
+				if (!ObjectPackage::FPackageIndex::TryExport(Export.ExportIndex, Index)
+					|| !Load.Linker.TryResolvePath(Index, Path))
+					return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Invalid export path."});
+				Load.Compatibility.Details->DeprecatedRouteEvidence.push_back({Load.Linker.Metadata.PackagePath,
+					std::move(Path), Bound.DeclaringType, Bound.FieldName, Bound.Binding.Property->NamePrivate.ToString()});
+			}
+
+			auto ReadNext(FLoadCursor& Cursor, DClass* Class) -> std::optional<FLoadField>
+			{
+				while (!Cursor.bEnd && !Load.IsError())
+				{
+					ObjectPackage::FExportData::FField Field;
+					if (!Export.ReadField(Load.Linker, Cursor.Next, Field))
+					{
+						Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Invalid property header."});
+						return {};
+					}
+					if (!Field.Name)
+					{
+						Cursor.bEnd = true;
+						return {};
+					}
+					std::string Path;
+					if (!Cursor.AuditPath.empty())
+						Path = std::format("{}.properties[{}]", Cursor.AuditPath, Cursor.Position++);
+					const LinkerSchema::FLoadSchema::FKey Key{Field.Owner, Field.Name, Field.Type, Field.bNative, Class};
+					auto& Bindings = Load.Schema.Bindings;
+					auto It = Bindings.find(Key);
+					if (It == Bindings.end())
+					{
+						if (bPrebound)
+						{
+							Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Missing owner-bound schema."});
+							return {};
+						}
+						const auto& Names = Load.Linker.Names;
+						ObjectPackage::FPropertyTag Tag{Names[Field.Owner - 1], Names[Field.Name - 1], Field.Type};
+						Tag.bNative = Field.bNative;
+						const auto Binding = Load.BindTag(Identities, Tag, Class, &Path);
+						if (Load.IsError()) return {};
+						It = Bindings.emplace(Key, LinkerSchema::FBoundTag{
+							std::move(Tag.DeclaringType), std::move(Tag.FieldName), Tag.Type, Binding}).first;
+					}
+					const auto& Bound = It->second;
+					const auto Route = Bound.Binding.Route;
+					if (!bPrebound)
+					{
+						if (!Cursor.Seen.emplace(Bound.DeclaringType, Bound.FieldName).second)
+						{
+							Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Duplicate property identities after name resolution."});
+							return {};
+						}
+						if (Route == ERoute::Removed) ++Load.Compatibility.DiscardedFieldCount;
+						if (Route == ERoute::Deprecated && !Cursor.bSuppressDeprecated)
+							RecordDeprecated(Bound);
+					}
+					if (Route != ERoute::Removed)
+						return FLoadField{&Bound, Field.Offset, Field.Provenance, std::move(Path)};
+				}
+				return {};
+			}
+
+			// Reused objects need schema checks without mutation. For a worker restore
+			// the same walk resolves reflection on the owner, retaining only distinct bindings.
+			static auto HasRecord(ObjectPackage::FPropertyTypeName Type) -> bool
+			{
+				if (Type.GetKind() == K::Struct) return true;
+				for (auto Child : Type.GetParameters()) if (HasRecord(Child)) return true;
+				return false;
+			}
+
+			auto BindValue(ObjectPackage::FPropertyTypeName Type, uint32& Offset, bool Suppress,
+				const std::string& Path) -> void
+			{
+				uint32 Count = 0;
+				FByteView Payload;
+				if (!Export.Read(Load.Linker, Type, Offset, Scalar, Count, &Payload))
+					return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Invalid record storage."});
+				if (Type.GetKind() == K::Struct)
+				{
+					FLoadCursor Cursor{.Next = Offset, .bSuppressDeprecated = Suppress, .AuditPath = Path};
+					BindRecord(Cursor, nullptr);
+					Offset = Cursor.Next;
+				}
+				else
+				{
+					for (uint32 I = 0; I < Count && !Load.IsError(); ++I)
+						for (int32 Side = 0; Side < Type.GetParameterCount(); ++Side)
+							BindValue(Type.GetParameter(Side), Offset, Suppress || (Type.GetKind() == K::Map && !Side), Path);
+				}
+			}
+
+			auto BindRecord(FLoadCursor& Cursor, DClass* Class) -> void
+			{
+				while (auto Field = ReadNext(Cursor, Class))
+					if (HasRecord(Field->Schema->Type))
+						BindValue(Field->Schema->Type, Field->Offset,
+							Cursor.bSuppressDeprecated || Field->Schema->Binding.Route == ERoute::Deprecated, Field->AuditPath);
+			}
+
+			auto BindSchema() -> void
+			{
+				FLoadCursor Root{.AuditPath = Record.AuditPath};
+				BindRecord(Root, Object.GetClass());
+				bPrebound = true;
+				Record.AuditPath.clear();
+			}
+
+			auto CurrentRecord() -> FLoadCursor& { return Scopes.empty() ? Record : Scopes.back().Cursor; }
+
+			auto Find(FLoadCursor& Cursor, auto Matches) -> std::optional<FLoadField>
+			{
+				if (Load.IsError()) return {};
+				auto& Pending = Cursor.Pending;
+				if (auto It = std::ranges::find_if(Pending, Matches); It != Pending.end())
+				{
+					auto Field = std::move(*It);
+					Pending.erase(It);
+					return Field;
+				}
+				while (auto Field = ReadNext(Cursor, &Cursor == &Record ? Object.GetClass() : nullptr))
+				{
+					if (Matches(*Field)) return Field;
+					Pending.push_back(std::move(*Field));
+				}
+				return {};
+			}
+
 			struct FLoadScope
 			{
 				ObjectPackage::FPropertyTypeName Type;
@@ -96,7 +207,6 @@ namespace Durin::AssetPrivate
 				size_t Count = 0;
 				uint32 Next = 0;
 				EArchiveStructBaseline Baseline = EArchiveStructBaseline::Complete;
-				FTags Members;
 				FByteView Payload;
 
 				// Dynamic containers consume their count first. Map rows alternate key and value.
@@ -135,18 +245,20 @@ namespace Durin::AssetPrivate
 			};
 
 			FLoadCursor Record;
+			std::optional<FLoadField> Visiting;
 			std::vector<FLoadScope> Scopes;
 			// A leaf is consumed before its next sibling. Intrinsic components share its bits.
 			ObjectPackage::FSerializedValue Scalar;
 
-			auto PushValue(ObjectPackage::FPropertyTypeName Type, uint32 Offset, bool bRestoreChildren) -> bool
+			auto PushValue(ObjectPackage::FPropertyTypeName Type, uint32 Offset, bool bRestoreChildren,
+				bool Suppress, std::string AuditPath) -> bool
 			{
 				auto& Scope = Scopes.emplace_back();
 				Scope.Type = Type;
 				Scope.bRestoreChildren = bRestoreChildren;
 				Scope.Next = Offset;
 				uint32 Count = 0;
-				if (!Export.Data.Read(Load.Linker, Type, Scope.Next, Scalar, Count, &Scope.Payload))
+				if (!Export.Read(Load.Linker, Type, Scope.Next, Scalar, Count, &Scope.Payload))
 				{
 					Scopes.pop_back();
 					return false;
@@ -156,9 +268,14 @@ namespace Durin::AssetPrivate
 				if (Kind == K::Struct)
 				{
 					Scope.Baseline = Scalar.Baseline;
-					Scope.Members = Export.Members(Offset);
+					Scope.Cursor.Next = Scope.Next;
 				}
 				else if (Kind != K::Array && Kind != K::FixedArray && Kind != K::Map) Scope.Value = &Scalar;
+				if (!Scope.Value)
+				{
+					Scope.Cursor.bSuppressDeprecated = Suppress;
+					Scope.Cursor.AuditPath = std::move(AuditPath);
+				}
 				if (Kind == K::Intrinsic) Scope.Layout = Type.GetNumericParameter();
 				return true;
 			}
@@ -174,7 +291,8 @@ namespace Durin::AssetPrivate
 				const auto Type = Parent.Type.GetParameter(Side);
 				const auto Offset = Parent.Next;
 				const bool Restore = Parent.bRestoreChildren && (Kind != K::Map || Side == 1);
-				return PushValue(Type, Offset, Restore);
+				return PushValue(Type, Offset, Restore, Parent.Cursor.bSuppressDeprecated || (Kind == K::Map && !Side),
+					Parent.Cursor.AuditPath);
 			}
 
 			static auto IntrinsicCount(uint64 Layout) -> size_t
@@ -222,13 +340,13 @@ namespace Durin::AssetPrivate
 
 			FPackageLoadArchive(
 				DObject& InObject,
-				const FExportFields& InFields,
+				const ObjectPackage::FExportData& Data,
 				std::span<DObject* const> InObjects,
 				const FPackageLoadBindings& InBindings,
 				bool bCollectRestoration,
 				FPackageLoadContext& InLoadContext)
 				: FTaggedPropertyArchive(InLoadContext.State, InLoadContext.Versions)
-				, Input{InFields, InLoadContext}, LoadContext(InLoadContext), Object(InObject), Fields(InFields.Root()), Linker(InLoadContext.Linker)
+				, Input(Data, InLoadContext, InObject), LoadContext(InLoadContext), Object(InObject), Linker(InLoadContext.Linker)
 				, Objects(InObjects), Bindings(InBindings)
 			{
 				if (bCollectRestoration) PrepareOverriddenPropertyRestoration(Object);
@@ -236,20 +354,22 @@ namespace Durin::AssetPrivate
 
 			auto VisitStoredProperties(const std::function<void(FProperty*)>& Visit) -> bool override
 			{
-				auto Tags = Fields;
 				if (!Input.Scopes.empty())
 				{
 					const auto& Parent = Input.Scopes.back();
-					// Intrinsics are positional. Inherited records can require checks
-					// for omitted references against a type-default baseline.
 					if (Parent.Type.GetKind() != K::Struct || Parent.Baseline != EArchiveStructBaseline::Complete)
 						return false;
-					Tags = Parent.Members;
 				}
-				for (const auto& Tag : Tags)
+				while (!IsError() && !LoadContext.IsError())
 				{
-					if (IsError()) break;
-					if (Tag.Schema->Binding.Property) Visit(Tag.Schema->Binding.Property);
+					Input.Visiting = Input.Find(Input.CurrentRecord(), [](const FLoadField& Tag) {
+						return Tag.Schema->Binding.Property != nullptr;
+					});
+					if (!Input.Visiting) break;
+					Visit(Input.Visiting->Schema->Binding.Property);
+					if (Input.Visiting && !IsError())
+						FailLoad(EArchiveFailureCode::MalformedSerializer,
+							UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Stored property was not consumed."});
 				}
 				return true;
 			}
@@ -282,7 +402,7 @@ namespace Durin::AssetPrivate
 				OnValidatedValues(LoadContext, TakeOverriddenPropertyRestoration());
 			}
 
-			auto ValidateConsumption() const -> void
+			auto ValidateConsumption() -> void
 			{
 				// A nested preload already owns its complete diagnostic in this context.
 				if (LoadContext.IsError()) return;
@@ -317,7 +437,7 @@ namespace Durin::AssetPrivate
 				if (bValueScopeUnwound)
 					return LoadContext.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
 						"Serializer recovery after a stored value scope unwinds is not supported."});
-				if (const auto* Tag = Input.Record.Unconsumed(Fields, IsCooking(), &LoadContext.Compatibility.DiscardedFieldCount))
+				if (auto Tag = Input.Find(Input.Record, [](const auto&) { return true; }))
 					LoadContext.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
 						std::format("Object '{}' has an unconsumed field '{}::{}' of kind '{}'.",
 							Object.GetObjectPath(), Tag->Schema->DeclaringType, Tag->Schema->FieldName, static_cast<uint32>(Tag->Schema->Type.GetKind()))});
@@ -438,14 +558,18 @@ namespace Durin::AssetPrivate
 				if (Parent && Parent->Type.GetKind() != K::Struct) { Invalid("Nested fields require a struct value."); return false; }
 				FProperty* Property = Field.Property;
 				const auto* Deprecation = Property ? Property->GetDeprecation() : nullptr;
-				const auto Name = Deprecation ? Deprecation->HistoricalName : Field.Name;
-				const auto Tags = Parent ? Parent->Members : Fields;
-				auto& Cursor = Parent ? Parent->Cursor : Input.Record;
-				// The stored tag drives normal reflected reads. Native descriptors and
-				// explicit field visits still select by name, independently of tag order.
-				const size_t Index = Property && Cursor.Position < Tags.size()
-					&& Tags[Cursor.Position].Schema->Binding.Property == Property
-					? Cursor.Position : Cursor.FindNamedTag(Tags, Field.DeclaringType, Name);
+				auto& Cursor = Input.CurrentRecord();
+				auto Found = std::exchange(Input.Visiting, std::nullopt);
+				if (!Found && Property)
+					Found = Input.Find(Cursor, [&](const FLoadField& Tag) { return Tag.Schema->Binding.Property == Property; });
+				else if (!Found)
+				{
+					const auto Owner = Field.DeclaringType.ToString();
+					const auto Name = Field.Name.ToString();
+					Found = Input.Find(Cursor, [&](const FLoadField& Tag) {
+						return Tag.Schema->DeclaringType == Owner && Tag.Schema->FieldName == Name;
+					});
+				}
 				auto Missing = [&] {
 					if (Parent && !Deprecation)
 					{
@@ -464,24 +588,25 @@ namespace Durin::AssetPrivate
 					}
 					return false;
 				};
-				if (Index == Tags.size()) return Missing();
-				const auto& Tag = Tags[Index];
+				if (!Found) return Missing();
+				const auto& Tag = *Found;
 				const auto Binding = Tag.Schema->Binding;
 				const auto Route = Binding.Route;
-				if ((Route == LinkerSchema::EPropertyLoadRoute::Native) != (Field.Native != nullptr)) return Missing();
-				if (Field.Native)
+				if (Binding.Property != Property || (Route == ERoute::Native) != (Field.Native != nullptr)
+					|| (Field.Native && !LinkerSchema::MatchesNativeType(Field.Native->LogicalType, Tag.Schema->Type)))
 				{
-					if (!LinkerSchema::MatchesNativeType(Field.Native->LogicalType, Tag.Schema->Type)) return Missing();
+					FailLoad(EArchiveFailureCode::MalformedSerializer,
+						UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Incompatible named field."});
+					return false;
 				}
-				else if (Binding.Property != Property) return Missing();
-				Cursor.ConsumeTag(Index, Tags.size());
 				if (Deprecation) Cursor.DeprecatedProperties.push_back(Property->NamePrivate);
 				// Only current reflected paths carry intent. A replacement owns its entire subtree.
 				const bool bCurrent = Route == LinkerSchema::EPropertyLoadRoute::Current && (!Parent || Parent->bRestoreChildren);
 				const bool bForced = Tag.Provenance == ObjectPackage::EPropertyProvenance::Forced;
 				if (bCurrent && bForced) ObserveOverriddenProperty();
 				if (IsError()) return false;
-				if (Input.PushValue(Tag.Schema->Type, Tag.Offset, bCurrent && !bForced)) return true;
+				if (Input.PushValue(Tag.Schema->Type, Tag.Offset, bCurrent && !bForced,
+					Cursor.bSuppressDeprecated || Route == ERoute::Deprecated, std::move(Found->AuditPath))) return true;
 				Invalid("Invalid container storage.");
 				return false;
 			}
@@ -541,7 +666,7 @@ namespace Durin::AssetPrivate
 						Invalid("Container count was not consumed.");
 					else if (Kind == K::Struct)
 					{
-						if (Scope.Cursor.Unconsumed(Scope.Members, IsCooking()))
+						if (Input.Find(Scope.Cursor, [](const auto&) { return true; }))
 							FailLoad(EArchiveFailureCode::MalformedSerializer, UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Stored field was not consumed."});
 					}
 					else
@@ -555,7 +680,8 @@ namespace Durin::AssetPrivate
 				if (Input.Scopes.size() > 1)
 				{
 					auto& Parent = Input.Scopes[Input.Scopes.size() - 2];
-					if (!Parent.Value && Parent.Type.GetKind() != K::Struct) Parent.Next = Scope.Next;
+					if (!Parent.Value && Parent.Type.GetKind() != K::Struct)
+						Parent.Next = Scope.Type.GetKind() == K::Struct ? Scope.Cursor.Next : Scope.Next;
 				}
 				Input.Scopes.pop_back();
 			}
@@ -566,7 +692,6 @@ namespace Durin::AssetPrivate
 			std::optional<UnifiedError::FError> LoadFailure;
 			FPackageLoadContext& LoadContext;
 			DObject& Object;
-			FTags Fields;
 			const ObjectPackage::FLinkerTables& Linker;
 			std::span<DObject* const> Objects;
 			const FPackageLoadBindings& Bindings;
@@ -674,7 +799,9 @@ namespace Durin::AssetPrivate
 				if (!Context.RequireValue()) return;
 				auto& Scope = Context.Input.Scopes.back();
 				if (Scope.Type.GetKind() != K::Name || !Scope.TakeAtomic()) return Context.Invalid("Expected a name.");
-				Out = FName(Scope.Value->Text);
+				const auto Name = FName::TryCreateFromPlainName(Scope.Value->Text, Scope.Value->NameNumber);
+				if (!Name) return Context.Invalid("Invalid name or internal number.");
+				Out = *Name;
 			}
 
 			auto SerializeString(std::string& Out, uint64 MaximumBytes) -> void override
@@ -716,12 +843,12 @@ namespace Durin::AssetPrivate
 	class FPackageExportRead
 	{
 	public:
-		FPackageExportRead(DObject& Object, const FExportFields& Fields,
+		FPackageExportRead(DObject& Object, const ObjectPackage::FExportData& Data,
 			std::span<DObject* const> Objects,
 			const FPackageLoadBindings& Bindings, FPackageOverrideRestore Restore,
 			FPackageLoadContext& Load)
 			: Object(Object), Restore(std::move(Restore)),
-			  Archive(Object, Fields, Objects, Bindings, bool(this->Restore), Load),
+			  Archive(Object, Data, Objects, Bindings, bool(this->Restore), Load),
 			  Scope(Archive.EnterObject(Object)) {}
 
 		DObject& Object;
@@ -730,26 +857,33 @@ namespace Durin::AssetPrivate
 		FArchiveObjectScope Scope;
 	};
 
-	auto FPackageLoadContext::SerializeExport(DObject& Object, const FExportFields& Fields,
+	auto FPackageLoadContext::ValidateExisting(DObject& Object, const ObjectPackage::FExportData& Data) -> void
+	{
+		FPackageLoadInput(Data, *this, Object).BindSchema();
+	}
+
+	auto FPackageLoadContext::SerializeExport(DObject& Object, const ObjectPackage::FExportData& Data,
 		std::span<DObject* const> Objects, const FPackageLoadBindings& Bindings,
 		const FPackageOverrideRestore& OnValidatedValues) -> void
 	{
 		if (IsError()) return;
 		if (!Private::IsObjectOwnerThread())
 			return Fail(UnifiedError::FError{AssetLoadErrors::InUse, "Export restore requires loading access."});
-		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.Root().size());
-		FPackageExportRead Read(Object, Fields, Objects, Bindings, OnValidatedValues, *this);
+		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Data.PropertyCount);
+		FPackageExportRead Read(Object, Data, Objects, Bindings, OnValidatedValues, *this);
 		SerializeValues(Read);
 		FinishExport(Read);
 	}
 
-	auto FPackageLoadContext::BeginExport(DObject& Object, const FExportFields& Fields,
+	auto FPackageLoadContext::BeginExport(DObject& Object, const ObjectPackage::FExportData& Data,
 		std::span<DObject* const> Objects,
 		const FPackageLoadBindings& Bindings, FPackageOverrideRestore Restore)
 		-> std::shared_ptr<FPackageExportRead>
 	{
-		return std::make_shared<FPackageExportRead>(Object, Fields, Objects, Bindings,
+		auto Read = std::make_shared<FPackageExportRead>(Object, Data, Objects, Bindings,
 			std::move(Restore), *this);
+		Read->Archive.Input.BindSchema();
+		return Read;
 	}
 
 	auto FPackageLoadContext::InvokeExport(FPackageExportRead& Read, auto Callback) -> void

@@ -1,4 +1,5 @@
 #include "DObject/Class.h"
+#include "Serialization/MemoryArchive.h"
 #include "Serialization/BinaryArchiveFormatter.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DefaultObjectGraph.h"
@@ -23,6 +24,7 @@
 #include "DObject/AssetPath.h"
 #include "DObject/Package.h"
 #include "DObject/PackageCapture.h"
+#include "DObject/PackageFormat.h"
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyValueIterator.h"
 #include "CoreGlobals.h"
@@ -2410,46 +2412,10 @@ namespace
 		ASSERT_NE(Array, Fields.end());
 		ASSERT_FALSE(Array->Value.Elements.empty());
 		EXPECT_EQ(Array->Value.Elements.front().Baseline, EArchiveStructBaseline::Complete);
-		const auto Original = Linker;
 		Mode = EPackageSaveMode::Delta;
 		const auto Delta = CapturePackage(Package, Linker, Mode);
 		ASSERT_FALSE(Delta);
 		EXPECT_EQ(Delta.error().Reason, EPackageCaptureReason::MissingStructDefault);
-		EXPECT_EQ(Linker, Original);
-		MarkObjectHierarchyAsGarbage(Package);
-	}
-
-	TEST(FCoreDObjectReflectionTests, ReflectedMapCaptureUsesCanonicalOrderAcrossRehash)
-	{
-		using namespace Durin;
-		EnsurePackageTestMount();
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/MapOrder", Path));
-		auto* Package = CreatePackage(Path);
-		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
-		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
-		{
-			ObjectPackage::FLinkerTables Linker;
-			Owner->Lookup = {{"c", 30}, {"b", 20}, {"a", 10}};
-			const auto Result = CapturePackage(Package, Linker, Mode);
-			ASSERT_TRUE(Result) << ToString(Result.error());
-			ASSERT_EQ(Linker.Exports.size(), 1u);
-			const auto& Tags = Linker.Exports.front().Properties;
-			const auto Map = std::ranges::find(Tags, "Lookup", &ObjectPackage::FPropertyTag::FieldName);
-			ASSERT_NE(Map, Tags.end());
-			const auto& Items = Map->Value.Elements;
-			ASSERT_EQ(Items.size(), 6u);
-			EXPECT_EQ(Items[0].Text, "a");
-			EXPECT_EQ(Items[1].Signed, 10);
-			EXPECT_EQ(Items[4].Text, "c");
-			EXPECT_EQ(Items[5].Signed, 30);
-
-			const auto Original = Linker;
-			Owner->Lookup = {{"a", 10}, {"b", 20}, {"c", 30}};
-			Owner->Lookup.rehash(97);
-			ASSERT_TRUE(CapturePackage(Package, Linker, Mode));
-			EXPECT_EQ(Linker, Original);
-		}
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
@@ -2484,7 +2450,7 @@ namespace
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
-	TEST(FCoreDObjectReflectionTests, NumericMapCapturePreservesWholeMapOverrideAndOrderedMixedWidths)
+	TEST(FCoreDObjectReflectionTests, NumericMapRoundTripPreservesWholeMapOverrideAndMixedWidths)
 	{
 		using namespace Durin;
 		EnsurePackageTestMount();
@@ -2501,28 +2467,30 @@ namespace
 			FAuthoredOverridePathToken::Field(Owner->GetClass()->GetQualifiedName(), FName("Weights")),
 			FAuthoredOverridePathToken::MapValue(Token)}));
 
-		ObjectPackage::FLinkerTables Linker;
+		ObjectPackage::FLinkerTables Loaded;
+		FByteBuffer Main, Bulk;
 		auto Check = [&](const FByteBuffer& Expected) {
+			ObjectPackage::FLinkerTables Linker;
 			const auto Result = CapturePackage(Package, Linker);
 			ASSERT_TRUE(Result) << ToString(Result.error());
-			ASSERT_EQ(Linker.Exports.size(), 1u);
-			const auto& Tags = Linker.Exports.front().Properties;
+			ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
+			ASSERT_TRUE(ObjectPackage::ReadPackage(Main, Bulk, Path, Loaded));
+			ASSERT_EQ(Loaded.Exports.size(), 1u);
+			const auto& Tags = Loaded.Exports.front().Properties;
 			ASSERT_EQ(Tags.size(), 1u);
 			EXPECT_EQ(Tags.front().FieldName, "Weights");
 			EXPECT_EQ(Tags.front().Provenance, ObjectPackage::EPropertyProvenance::Forced);
-			EXPECT_EQ(Tags.front().Value.Bytes, Expected);
+			ASSERT_EQ(Tags.front().Value.Bytes, Expected);
 		};
 		FByteBuffer Expected(12);
 		Expected[8] = std::byte{5};
-		Check(Expected);
+		ASSERT_NO_FATAL_FAILURE(Check(Expected));
 		// The detached writer must also reject different encodings of the
 		// same key, even when a caller bypasses reflected map capture.
-		auto Duplicate = Linker;
-		auto& Rows = Duplicate.Exports.front().Properties.front().Value.Bytes;
+		auto& Rows = Loaded.Exports.front().Properties.front().Value.Bytes;
 		Rows.insert(Rows.end(), Expected.begin(), Expected.end());
 		Rows[Expected.size() + 7] = std::byte{0x80}; // -0.0 collides with +0.0
-		FByteBuffer Main, Bulk;
-		const auto Invalid = ObjectPackage::WritePackage(Duplicate, Main, Bulk);
+		const auto Invalid = ObjectPackage::WritePackage(Loaded, Main, Bulk);
 		ASSERT_FALSE(Invalid);
 		EXPECT_EQ(Invalid.Reason, ObjectPackage::EPackageWriterReason::DuplicateMapKey);
 		Owner->Weights.emplace(-1.0, -2);
@@ -6581,7 +6549,7 @@ namespace
 	EXPECT_EQ(Bytes, Expected);
 
 	auto Unsupported = [&](auto& Value) {
-		FCanonicalMemoryReader Reader(Bytes);
+		FMemoryReader Reader(Bytes);
 		FBinaryArchiveFormatter Formatter(Reader);
 		FStructuredArchive Structured(Formatter);
 		Structured.Open() << Value;

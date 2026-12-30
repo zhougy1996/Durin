@@ -1,6 +1,7 @@
 #include "DObject/AssetPath.h"
 
 #include "Misc/MountPaths.h"
+#include "Misc/StringConvert.h"
 #include "Misc/StringHelper.h"
 
 namespace Durin
@@ -19,28 +20,12 @@ namespace Durin
 			Error.ComponentIndex = ComponentIndex;
 			return std::unexpected(std::move(Error));
 		}
-		auto IsValidUtf8(std::string_view Value) -> bool
-		{
-			for (size_t Index = 0; Index < Value.size();)
-			{
-				const uint8 Lead = static_cast<uint8>(Value[Index++]); if (Lead < 0x80) continue;
-				uint32 Code = 0; size_t Continuations = 0;
-				if ((Lead & 0xe0) == 0xc0) { Code = Lead & 0x1f; Continuations = 1; }
-				else if ((Lead & 0xf0) == 0xe0) { Code = Lead & 0x0f; Continuations = 2; }
-				else if ((Lead & 0xf8) == 0xf0) { Code = Lead & 0x07; Continuations = 3; }
-				else return false;
-				if (Index + Continuations > Value.size()) return false;
-				for (size_t Part = 0; Part < Continuations; ++Part) { const uint8 Next = static_cast<uint8>(Value[Index++]); if ((Next & 0xc0) != 0x80) return false; Code = (Code << 6) | (Next & 0x3f); }
-				if ((Continuations == 1 && Code < 0x80) || (Continuations == 2 && Code < 0x800) || (Continuations == 3 && Code < 0x10000) || Code > 0x10ffff || (Code >= 0xd800 && Code <= 0xdfff)) return false;
-			}
-			return true;
-		}
 		auto ValidateComponent(std::string_view Component, EObjectPathPart Part,
 			size_t MaximumBytes = MaximumObjectPathComponentBytes, size_t Index = 0) -> std::expected<void, FObjectPathError>
 		{
 			if (Component.empty()) return FailPath(EObjectPathError::EmptyComponent, Part, Component, 0, Index);
 			if (Component.size() > MaximumBytes) return FailPath(EObjectPathError::ComponentTooLong, Part, Component, MaximumBytes, Index);
-			if (!IsValidUtf8(Component)) return FailPath(EObjectPathError::InvalidUtf8, Part, Component, 0, Index);
+			if (!StringUtils::IsValidUtf8(Component)) return FailPath(EObjectPathError::InvalidUtf8, Part, Component, 0, Index);
 			if (Component == "." || Component == ".." || Component.find_first_of("/\\.:") != std::string_view::npos)
 				return FailPath(EObjectPathError::ReservedSeparator, Part, Component, 0, Index);
 			return {};
@@ -52,7 +37,7 @@ namespace Durin
 			if (InPath.size() >= FName::MaxSize) return FailPath(EObjectPathError::InternedNameTooLong, Part, InPath, FName::MaxSize - 1);
 			if (InPath.size() > MaximumObjectPathBytes) return FailPath(EObjectPathError::PathTooLong, Part, InPath, MaximumObjectPathBytes);
 			if (InPath.back() == '/') return FailPath(EObjectPathError::MissingPackageName, Part, InPath);
-			if (!IsValidUtf8(InPath)) return FailPath(EObjectPathError::InvalidUtf8, Part, InPath);
+			if (!StringUtils::IsValidUtf8(InPath)) return FailPath(EObjectPathError::InvalidUtf8, Part, InPath);
 			if (InPath.find_first_of("\\.:") != std::string_view::npos) return FailPath(EObjectPathError::PackageSuffix, Part, InPath);
 			size_t Index = 0;
 			for (size_t Start = 1; Start < InPath.size(); ++Index)

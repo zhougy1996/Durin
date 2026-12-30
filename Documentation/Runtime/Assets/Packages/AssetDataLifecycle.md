@@ -4,7 +4,7 @@ Summary: Define authored, derived, cooked, and runtime asset-data ownership and 
 
 Modules: Engine, RenderCore, DerivedDataCache, MeshBuilder, TextureCompressor, AssetForgeBuiltins
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-30
 
 Durin separates asset identity, authoring input, rebuildable derived data, and
 deployable runtime data. File suffixes describe those lifecycle contracts, not
@@ -82,9 +82,9 @@ Engine's DAST adapters classify and format CoreDObject failures at explicit
 boundaries. Status-only reads return `std::expected<void, UnifiedError::FError>`;
 only failures carry an owning identity and context. Package capture keeps `std::expected<void, FPackageCaptureError>`; codec encoding and
 `SerializeAssetPackageBytes/Closure` return the existing
-`ObjectPackage::FPackageWriterResult`. Failed encoding leaves the caller's output
-closure unchanged. Live capture and linker mutation share one encode-and-read-back
-validation path; relocation consumers do not repeat that validation.
+`ObjectPackage::FPackageWriterResult`. Use the encoded closure only on success.
+Live capture and linker mutation share one encode-and-read-back validation path.
+Relocation consumers do not repeat that validation.
 
 `SavePackage` returns `bool` and `SavePackageDetailed` returns `FSavePackageResult`;
 asynchronous completion and batch operations retain their completion reports.

@@ -292,14 +292,12 @@ Only the top-level field uses `STRUCT_OFFSET`. Nested inner/key/value properties
 
 Container key restrictions are intentionally stricter than value restrictions. Map keys may be numeric, `bool`, `std::string`, `FName`, `FGuid`, reflected enum, or reflected struct values. Object references and containers cannot be keys. Array elements and Map values accept supported leaf, reference, struct, and nested-container kinds within their authoring restrictions and the depth limit.
 
-Canonical writers do not persist `std::unordered_map` iteration or bucket
-order. They build a logical token for each supported key and sort entries by
-that token. The canonical key domain includes bool, integers, floating-point
-values, reflected enums, strings, `FName`, `FGuid`, and complete ordinary
-reflected structs composed recursively from supported fields. Object/container
-keys and structs with hidden state or custom identity/serialization operations
-cannot be canonicalized and fail before output. Ordinary streaming Archives
-retain traversal order unless they explicitly advertise canonical Map output.
+Canonical Map output orders entries by logical key token independently of
+bucket layout and insertion history. Struct keys require complete reflected
+fields recursively drawn from the supported key domain. Hidden state, custom
+identity or custom serialization disqualifies a Struct key. Archives that
+request `CanonicalMapOrder` receive canonical traversal. Package capture may
+supply entries in any order to the DAST writer.
 
 Unsupported `DPROPERTY()` types fail DHT with stable diagnostics. This includes
 unknown templates, smart pointers, non-reflected object pointers, references,

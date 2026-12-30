@@ -5,6 +5,7 @@
 #include "DObject/PackageContainer.h"
 #include "DObject/PackageTypeSignature.h"
 #include "PackageDefaults.h"
+#include "PackageFormatInternal.h"
 #include "PropertyIdentityPrivate.h"
 #include "DObject/OverridableManager.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -279,9 +280,9 @@ namespace Durin::PackagePrivate
 			}
 		};
 
-		struct FExportWriter
+		struct FPackageHarvester
 		{
-			explicit FExportWriter(const FCaptureGraph& InGraph) : Graph(InGraph), Candidates(Graph.Objects.size())
+			explicit FPackageHarvester(const FCaptureGraph& InGraph) : Graph(InGraph), Candidates(Graph.Objects.size())
 			{
 				Objects.reserve(Candidates.size());
 			}
@@ -293,12 +294,15 @@ namespace Durin::PackagePrivate
 				size_t Outer = 0;
 				EObjectFlags Flags{};
 				ObjectPackage::FPackageIndex Index;
+				bool bScheduled = false;
+				bool bUseClassDefaults = false;
 			};
 
 			const FCaptureGraph& Graph;
 			std::vector<FCandidate> Candidates;
 			std::vector<DObject*> Objects;
 			ObjectPackage::FLinkerTables Linker;
+			ObjectPackage::Private::FLinkerSave* Save = nullptr;
 
 			// Freeze local membership before calling any serializer. In a stripped
 			// Cook only roots are initially scheduled. References extend the queue.
@@ -316,7 +320,8 @@ namespace Durin::PackagePrivate
 						Entry.Outer = It->second;
 					}
 					if (bReachableOnly && Entry.Outer) continue;
-					if (!ObjectPackage::FPackageIndex::TryExport(Objects.size(), Entry.Index)) return false;
+					Entry.bScheduled = true;
+					if (!Save && !ObjectPackage::FPackageIndex::TryExport(Objects.size(), Entry.Index)) return false;
 					Objects.push_back(Object);
 				}
 				return true;
@@ -325,14 +330,15 @@ namespace Durin::PackagePrivate
 			auto Schedule(size_t Id, ObjectPackage::FPackageIndex& Out) -> bool
 			{
 				const auto& Index = Candidates[Id - 1].Index;
-				if (!Index.IsNull())
+				if (Candidates[Id - 1].bScheduled)
 				{
 					Out = Index;
 					return true;
 				}
+				if (Save && Save->Main) return false;
 				// Record the missing chain in the queue itself, then put Outers first.
 				const size_t Start = Objects.size();
-				while (Id && Candidates[Id - 1].Index.IsNull())
+				while (Id && !Candidates[Id - 1].bScheduled)
 				{
 					Objects.push_back(Graph.Objects[Id - 1]);
 					Id = Candidates[Id - 1].Outer;
@@ -341,9 +347,54 @@ namespace Durin::PackagePrivate
 				for (size_t I = Start; I < Objects.size(); ++I)
 				{
 					auto& Entry = Candidates[Graph.ObjectIds.at(Objects[I]) - 1];
-					if (!ObjectPackage::FPackageIndex::TryExport(I, Entry.Index)) return false;
+					Entry.bScheduled = true;
+					if (!Save && !ObjectPackage::FPackageIndex::TryExport(I, Entry.Index)) return false;
 				}
 				Out = Index;
+				return true;
+			}
+
+			auto AddExport(DObject& Object, const FCandidate& Entry) -> ObjectPackage::FPackageExport&
+			{
+				auto& Export = Linker.Exports.emplace_back();
+				Export.ObjectName = Object.GetName();
+				Export.ClassName = Object.GetClass()->GetQualifiedName().ToString();
+				Export.ObjectFlags = Entry.Flags & ObjectPackage::PackageLoadFlags;
+				Export.bUseClassDefaults = Entry.bUseClassDefaults;
+				if (Entry.Outer) Export.Outer = Candidates[Entry.Outer - 1].Index;
+				return Export;
+			}
+
+			// Live references have no wire index during harvest. Publish slots once,
+			// after reachability is closed and before registry or value emission.
+			auto FreezeTables() -> bool
+			{
+				using namespace ObjectPackage;
+				std::ranges::sort(Linker.Imports, ObjectPackage::Private::BytewiseLess,
+					[](const FPackageImport& Import) { return Import.ObjectPath.ToString(); });
+				for (size_t I = 0; I < Linker.Imports.size(); ++I)
+					if (!FPackageIndex::TryImport(I, ImportIds.at(Linker.Imports[I].ObjectPath))) return false;
+
+				std::vector<std::string> Paths(Candidates.size());
+				for (size_t I = 0; I < Candidates.size(); ++I)
+				{
+					const auto& Entry = Candidates[I];
+					if (!Entry.bScheduled) continue;
+					if (Entry.Outer) Paths[I] = Paths[Entry.Outer - 1] + "/";
+					Paths[I] += Graph.Objects[I]->GetName();
+				}
+				auto Slot = [&](DObject* Object) { return Graph.ObjectIds.at(Object) - 1; };
+				std::ranges::sort(Objects, ObjectPackage::Private::BytewiseLess,
+					[&](DObject* Object) -> const std::string& { return Paths[Slot(Object)]; });
+				Save->ExportPaths.reserve(Objects.size());
+				for (DObject* Object : Objects)
+				{
+					const auto Id = Slot(Object);
+					auto& Entry = Candidates[Id];
+					if (!FPackageIndex::TryExport(Linker.Exports.size(), Entry.Index)) return false;
+					Save->ExportPaths.push_back(std::move(Paths[Id]));
+					AddExport(*Object, Entry);
+				}
 				return true;
 			}
 
@@ -355,50 +406,27 @@ namespace Durin::PackagePrivate
 				return true;
 			}
 
-			// Weak uses can precede their hard import. Intern paths provisionally,
-			// then compact only if some paths never gained a hard use.
-			std::unordered_map<FSoftObjectPath, size_t> ImportIds;
-			std::vector<bool> Required;
+			// A weak use may intern a path, but only a required import gets a local index.
+			std::unordered_map<FSoftObjectPath, ObjectPackage::FPackageIndex> ImportIds;
 
-			auto Import(const FSoftObjectPath& Path, ObjectPackage::FSerializedValue* Out, bool Optional) -> bool
+			auto Import(const FSoftObjectPath& Path, ObjectPackage::FSerializedValue* Out) -> bool
 			{
-				auto [It, Added] = ImportIds.try_emplace(Path, Linker.Imports.size());
-				if (Added)
+				if (Save && Save->Main)
 				{
+					const auto It = ImportIds.find(Path);
+					if (It == ImportIds.end()) return false;
+					if (Out) Out->Reference = It->second;
+					return true;
+				}
+				auto [It, Added] = ImportIds.try_emplace(Path);
+				auto& Index = It->second;
+				if (Save ? Added : Index.IsNull())
+				{
+					if (!Save && !ObjectPackage::FPackageIndex::TryImport(Linker.Imports.size(), Index)) return false;
 					Linker.Imports.push_back({.ObjectPath = Path});
-					Required.push_back(false);
+					Linker.Metadata.HardPackageDependencies.push_back(Path.GetPackagePath());
 				}
-				if (!Optional) Required[It->second] = true;
-				return !Out || ObjectPackage::FPackageIndex::TryImport(It->second, Out->Reference);
-			}
-
-			auto FinishImports() -> bool
-			{
-				auto& Imports = Linker.Imports;
-				if (std::ranges::find(Required, false) != Required.end())
-				{
-					std::vector<ObjectPackage::FPackageIndex> Remap(Imports.size());
-					size_t Kept = 0;
-					for (size_t I = 0; I < Imports.size(); ++I)
-					{
-						if (!Required[I]) continue;
-						if (!ObjectPackage::FPackageIndex::TryImport(Kept, Remap[I])) return false;
-						if (Kept != I) Imports[Kept] = std::move(Imports[I]);
-						++Kept;
-					}
-					Imports.resize(Kept);
-					auto FixValue = [&](auto&& Self, ObjectPackage::FSerializedValue& Value) -> void {
-						if (Value.Reference.IsImport()) Value.Reference = Remap[Value.Reference.GetTableIndex()];
-						for (auto& Child : Value.Elements) Self(Self, Child);
-						for (auto& Tag : Value.Properties) Self(Self, Tag.Value);
-					};
-					for (auto& Export : Linker.Exports)
-						for (auto& Tag : Export.Properties) FixValue(FixValue, Tag.Value);
-				}
-				auto& Hard = Linker.Metadata.HardPackageDependencies;
-				for (const auto& Import : Imports) Hard.push_back(Import.ObjectPath.GetPackagePath());
-				std::ranges::sort(Hard);
-				Hard.erase(std::ranges::unique(Hard).begin(), Hard.end());
+				if (Out) Out->Reference = Index;
 				return true;
 			}
 		};
@@ -423,7 +451,11 @@ namespace Durin::PackagePrivate
 		};
 
 		struct FDropEmptyPatch {};
-		struct FRequireDescendant { size_t SoftDependencyCheckpoint; };
+		struct FRequireDescendant
+		{
+			size_t SoftDependencyCheckpoint;
+			size_t WeakUseCheckpoint;
+		};
 		using FCloseRule = std::variant<std::monostate, FDropEmptyPatch, FRequireDescendant>;
 
 		struct FFieldSelection
@@ -445,6 +477,10 @@ namespace Durin::PackagePrivate
 				bool bEditorOnly = false;
 				bool ContainsRequired = false;
 				bool bAssigned = false;
+				bool bEmit = false;
+				bool bHasFields = false;
+				EArchiveStructBaseline Baseline = EArchiveStructBaseline::Complete;
+				uint64 Start = 0, SizePosition = 0, BulkStart = 0;
 				ObjectPackage::FSerializedValue* Output = nullptr;
 				FChildPolicy Children;
 				FCloseRule Close;
@@ -456,14 +492,64 @@ namespace Durin::PackagePrivate
 				std::optional<uint64> Expected;
 			};
 
+			// Only detached edits own nested values. Both live visits reuse one leaf.
+			ObjectPackage::Private::FLinkerSave* Save = nullptr;
+			ObjectPackage::FSerializedValue Leaf;
 			ObjectPackage::FPackageExport* Export = nullptr;
 			TInlineArray<FScope, 4> Stack;
+
+			// ImportIds keeps references stable across rehash. Tags and elements can
+			// move as siblings are appended, so retain positions only for forward uses.
+			struct FWeakUse
+			{
+				const ObjectPackage::FPackageIndex* Import;
+				size_t ExportIndex;
+				size_t FieldIndex;
+				TInlineArray<size_t, 2> Children;
+			};
+			std::vector<FWeakUse> WeakUses;
+
+			auto WeakReference(FPackageHarvester& Writer, const FSoftObjectPath& Path) -> void
+			{
+				if (Save)
+				{
+					if (Save->Main)
+						if (auto It = Writer.ImportIds.find(Path); It != Writer.ImportIds.end()) Leaf.Reference = It->second;
+					return;
+				}
+				const auto& Index = Writer.ImportIds[Path];
+				const auto Frames = Stack.View();
+				if (!Index.IsNull())
+				{
+					Frames.back().Output->Reference = Index;
+					return;
+				}
+				auto& Use = WeakUses.emplace_back(&Index, Writer.Linker.Exports.size() - 1, Export->Properties.size() - 1);
+				for (const auto& Parent : Frames.first(Frames.size() - 1))
+				{
+					const auto& Value = *Parent.Output;
+					Use.Children.Push((Parent.Type.Kind == K::Struct ? Value.Properties.size() : Value.Elements.size()) - 1);
+				}
+			}
+
+			auto ResolveWeakReferences(ObjectPackage::FLinkerTables& Linker) const -> void
+			{
+				for (const auto& Use : WeakUses)
+				{
+					if (Use.Import->IsNull()) continue;
+					auto* Value = &Linker.Exports[Use.ExportIndex].Properties[Use.FieldIndex].Value;
+					for (size_t Index : Use.Children.View())
+						Value = Value->Properties.empty() ? &Value->Elements[Index] : &Value->Properties[Index].Value;
+					Value->Reference = *Use.Import;
+				}
+			}
 
 			auto OpenTag(FScope& Scope, FScope* Parent, const FArchiveFieldView& Field, EProvenance Provenance,
 				FPackageCaptureError& CaptureFailure) -> bool
 			{
-				auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
-				auto& Tag = Properties.emplace_back();
+				Scope.bEmit = true;
+				ObjectPackage::FPropertyTag Header;
+				auto& Tag = Save ? Header : (Parent ? Parent->Output->Properties : Export->Properties).emplace_back();
 				Tag.bNative = !Field.Property;
 				Tag.DeclaringType = Field.DeclaringType.ToString();
 				Tag.FieldName = Field.Name.ToString();
@@ -477,7 +563,20 @@ namespace Durin::PackagePrivate
 					return false;
 				}
 				Scope.LinkerType = Tag.Type = *Type;
-				Scope.Output = &Tag.Value;
+				if (!Save) Scope.Output = &Tag.Value;
+				else
+				{
+					if (Save->Main)
+					{
+						Scope.Start = Save->Main->Tell();
+						Scope.BulkStart = Save->Bulk->Tell();
+					}
+					if (!Save->BeginField(Tag, Scope.SizePosition))
+					{
+						CaptureFailure.Reason = EPackageCaptureReason::InvalidFieldType;
+						return false;
+					}
+				}
 				return true;
 			}
 
@@ -491,6 +590,7 @@ namespace Durin::PackagePrivate
 			{
 				const uint64 Width = Scope.Type.Kind == K::Map ? 2 : 1;
 				Scope.Expected = Count * Width;
+				if (Save && Save->Main && Scope.bEmit) Save->Main->WriteVarUInt(Count);
 				if (!Scope.Output) return;
 				Scope.Layout = ObjectPackage::FContainerLayout(Scope.LinkerType);
 				if (Scope.Layout.IsPacked()) Scope.Output->Bytes.resize(Count * Scope.Layout.GetStride());
@@ -499,8 +599,19 @@ namespace Durin::PackagePrivate
 
 			auto Push(FScope&& Scope) -> void
 			{
-				if (Scope.Output && Scope.Type.Kind == K::Struct && Scope.Children.Defaults)
-					Scope.Output->Baseline = EArchiveStructBaseline::Parent;
+				if (Scope.bEmit && Scope.Type.Kind == K::Struct && Scope.Children.Defaults)
+				{
+					Scope.Baseline = EArchiveStructBaseline::Parent;
+					if (Scope.Output) Scope.Output->Baseline = Scope.Baseline;
+				}
+				if (Save && Scope.bEmit && Scope.Type.Kind != K::Struct && Scope.Type.Kind != K::Array
+					&& Scope.Type.Kind != K::FixedArray && Scope.Type.Kind != K::Map)
+				{
+					Leaf.Reference = {};
+					Leaf.Text.clear();
+					Leaf.Bytes.clear();
+					Scope.Output = &Leaf;
+				}
 				Stack.Push(std::move(Scope));
 			}
 
@@ -518,6 +629,8 @@ namespace Durin::PackagePrivate
 				++Parent.Cursor;
 				FScope Scope{*Type, Parent.PathLength};
 				Scope.bEditorOnly = Parent.bEditorOnly;
+				Scope.bEmit = Parent.bEmit;
+				if (Save && Scope.bEmit) Scope.LinkerType = Parent.LinkerType.GetParameter(MapValue);
 				if (Parent.Output)
 				{
 					if (Parent.Layout.IsPacked())
@@ -542,10 +655,14 @@ namespace Durin::PackagePrivate
 		public:
 			FPackageSaveOutput Output;
 
-			FPackageArchive(const FPackageCaptureOptions& InOptions, FExportWriter& InWriter, bool bInDelta)
-				: FObjectArchive(MakeArchiveState(InOptions), FArchiveVersionContext{
+			FPackageArchive(const FPackageCaptureOptions& InOptions, FPackageHarvester& InWriter, bool bInDelta, bool bWriting = false)
+				: FObjectArchive(MakeArchiveState(InOptions, InWriter.Save && !bWriting), FArchiveVersionContext{
 					std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
-				, Graph(InWriter.Graph), Options(InOptions), Writer(InWriter), bDelta(bInDelta) {}
+				, Graph(InWriter.Graph), Options(InOptions), Writer(InWriter), bDelta(bInDelta)
+			{
+				Output.Save = Writer.Save;
+				if (bWriting) EnableCapabilities(EArchiveCapability::CanonicalMapOrder);
+			}
 
 			FPackageCaptureError CaptureFailure;
 			auto FailCapture(EPackageCaptureReason Reason, EArchiveFailureCode Code) -> void
@@ -577,7 +694,7 @@ namespace Durin::PackagePrivate
 				}
 				if (!Scope || Scope->Type.Kind != K::Bytes)
 					return FailCapture(EPackageCaptureReason::RawOutsideField, EArchiveFailureCode::MalformedSerializer);
-				if (Scope->Output) Scope->Output->Bytes.insert(Scope->Output->Bytes.end(), Bytes.begin(), Bytes.end());
+				if (Scope->Output && (!Output.Save || Output.Save->Main)) Scope->Output->Bytes.insert(Scope->Output->Bytes.end(), Bytes.begin(), Bytes.end());
 			}
 
 			auto SerializeBulkData(
@@ -585,6 +702,11 @@ namespace Durin::PackagePrivate
 				const FArchiveBulkDataParameters& Parameters) -> void override
 			{
 				if (IsError()) return;
+				if (GetBulkDataPolicy() == EArchiveBulkDataPolicy::Skip)
+				{
+					Assign(K::BulkData);
+					return;
+				}
 				const bool bCooked = IsCooking();
 				if (Value.StoredSize > ObjectPackage::DastMaximumBulkBytes)
 				{
@@ -631,10 +753,12 @@ namespace Durin::PackagePrivate
 				if (!Assign(K::BulkData)) return;
 				if (auto* Out = Output.Stack.View().back().Output)
 				{
-					Out->Bytes.assign(Value.Buffer.GetBytes().begin(), Value.Buffer.GetBytes().end());
 					Out->BulkElementSize = static_cast<uint32>(Parameters.ElementSize);
 					Out->BulkAlignment = Alignment;
 					Out->BulkStorage = bExternal ? ObjectPackage::EBulkStorageKind::External : ObjectPackage::EBulkStorageKind::Inline;
+					const auto Payload = Value.Buffer.GetBytes();
+					if (!Output.Save) Out->Bytes.assign(Payload.begin(), Payload.end());
+					else if (!Output.Save->WriteBulk(*Out, Payload, Value.ContentHash, "Values")) return InvalidValue();
 				}
 			}
 
@@ -668,8 +792,8 @@ namespace Durin::PackagePrivate
 					if (!Root || Root != LogicalRoot(Value, *Roots))
 					{
 						FSoftObjectPath Path;
-						if (Out && FSoftObjectPath::TryCreateWithDiagnostic(Value->GetObjectPath(), Path)
-							&& !Writer.Import(Path, Out, true)) InvalidValue();
+						if (Out && FSoftObjectPath::TryCreateWithDiagnostic(Value->GetObjectPath(), Path))
+							Output.WeakReference(Writer, Path);
 						return;
 					}
 				}
@@ -694,7 +818,7 @@ namespace Durin::PackagePrivate
 					if (!PathResult) CaptureFailure.Cause = PathResult.error();
 					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
 				}
-				if (!Writer.Import(TargetPath, Out, false)) InvalidValue();
+				if (!Writer.Import(TargetPath, Out)) InvalidValue();
 			}
 
 			auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void override
@@ -712,7 +836,7 @@ namespace Durin::PackagePrivate
 				if (auto* Out = Output.Stack.View().back().Output)
 				{
 					Out->Text = Path;
-					Writer.Linker.Metadata.SoftPackageDependencies.push_back(Value.GetPackagePath());
+					if (!Output.Save || !Output.Save->Main) Writer.Linker.Metadata.SoftPackageDependencies.push_back(Value.GetPackagePath());
 				}
 			}
 
@@ -769,7 +893,7 @@ namespace Durin::PackagePrivate
 					return FailCapture(EPackageCaptureReason::InvalidFieldType, EArchiveFailureCode::UnsupportedOperation);
 				if (Output.Stack.View().empty()) return;
 				auto& Scope = Output.Stack.View().back();
-				if (!Scope.bField && Scope.Output && Scope.Children.RelativeElements)
+				if (!Scope.bField && Scope.bEmit && Scope.Children.RelativeElements)
 				{
 					Scope.Children.Defaults = Struct->GetDefaultValue();
 					if (!Scope.Children.Defaults)
@@ -777,7 +901,8 @@ namespace Durin::PackagePrivate
 						CaptureFailure.SchemaName = Struct->GetQualifiedName().ToString();
 						return FailCapture(EPackageCaptureReason::MissingStructDefault, EArchiveFailureCode::InvalidData);
 					}
-					Scope.Output->Baseline = EArchiveStructBaseline::TypeDefault;
+					Scope.Baseline = EArchiveStructBaseline::TypeDefault;
+					if (Scope.Output) Scope.Output->Baseline = Scope.Baseline;
 				}
 			}
 
@@ -791,12 +916,14 @@ namespace Durin::PackagePrivate
 				ObjectFields = 0;
 				auto Name = Object.GetName();
 				ObjectNameLength = Name.size();
-				const auto& Entry = Writer.Candidates[Graph.ObjectIds.at(&Object) - 1];
-				Output.Export = &Writer.Linker.Exports.emplace_back();
-				Output.Export->ClassName = Object.GetClass()->GetQualifiedName().ToString();
-				Output.Export->ObjectName = std::move(Name);
-				Output.Export->ObjectFlags = Entry.Flags & ObjectPackage::PackageLoadFlags;
-				if (Entry.Outer) Output.Export->Outer = Writer.Candidates[Entry.Outer - 1].Index;
+				auto& Entry = Writer.Candidates[Graph.ObjectIds.at(&Object) - 1];
+				const bool Writing = Output.Save && Output.Save->Main;
+				if (Writing)
+				{
+					Output.Export = &Writer.Linker.Exports[Entry.Index.GetTableIndex()];
+					if (Output.Export->ObjectName != Name || Output.Export->ClassName != Object.GetClass()->GetQualifiedName().ToString())
+						return InvalidValue();
+				}
 				if (bDelta)
 				{
 					FDefaultObjectGraphDiagnostic Diagnostic;
@@ -805,8 +932,11 @@ namespace Durin::PackagePrivate
 						CaptureFailure.Cause = std::move(Diagnostic);
 						return FailCapture(EPackageCaptureReason::DefaultObjectGraphFailure, EArchiveFailureCode::InvalidData);
 					}
-					Output.Export->bUseClassDefaults = Defaults.GetObject() != nullptr;
+					const bool bUseDefaults = Defaults.GetObject() != nullptr;
+					if (Writing && Entry.bUseClassDefaults != bUseDefaults) return InvalidValue();
+					Entry.bUseClassDefaults = bUseDefaults;
 				}
+				if (!Output.Save) Output.Export = &Writer.AddExport(Object, Entry);
 				if (!IsCooking()) Overrides = FOverridableManager::GetOverriddenProperties(Object);
 			}
 
@@ -852,7 +982,7 @@ namespace Durin::PackagePrivate
 					|| (Field.Property && EnumHasAnyFlags(Descriptor.PropertyFlags, EPropertyFlags::EditorOnly));
 				Scope.Children = Selection.Children;
 				Scope.ContainsRequired = EnumHasAnyFlags(Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize);
-				if (Selection.Action == EFieldAction::Emit && (!Parent || Parent->Output))
+				if (Selection.Action == EFieldAction::Emit && (!Parent || Parent->bEmit))
 				{
 					Scope.Close = Selection.Close;
 					if (!Output.OpenTag(Scope, Parent, Field, Selection.Provenance, CaptureFailure))
@@ -875,16 +1005,17 @@ namespace Durin::PackagePrivate
 			}
 
 		private:
-			static auto MakeArchiveState(const FPackageCaptureOptions& InOptions) -> FArchiveState
+			static auto MakeArchiveState(const FPackageCaptureOptions& InOptions, bool bHarvest) -> FArchiveState
 			{
 				const bool bCooked = InOptions.bCooking;
 				return {
 					.Direction = EArchiveDirection::Save,
 					.Purpose = bCooked ? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage,
-					.Capabilities = EArchiveCapability::RawBytes | EArchiveCapability::CanonicalMapOrder,
+					.Capabilities = EArchiveCapability::RawBytes,
 					.bPersistent = bCooked,
 					.bCooking = bCooked,
 					.bFilterEditorOnly = bCooked && !InOptions.bRetainEditorOnlyData,
+					.BulkDataPolicy = bHarvest ? EArchiveBulkDataPolicy::Skip : EArchiveBulkDataPolicy::Inline,
 					.Target = InOptions.Target};
 			}
 
@@ -963,7 +1094,7 @@ namespace Durin::PackagePrivate
 			auto SelectField(FProperty& Property, const void* Container) -> FFieldSelection
 			{
 				const auto* Parent = Output.CurrentScope();
-				if (Parent && !Parent->Output) return {EFieldAction::Visit};
+				if (Parent && !Parent->bEmit) return {EFieldAction::Visit};
 				FFieldSelection Selection;
 				if (Overrides && (!Parent || Parent->Children.OverriddenChildren))
 				{
@@ -979,7 +1110,7 @@ namespace Durin::PackagePrivate
 				if (!Baseline || Selection.Provenance == EProvenance::Forced || Property.HasAnyPropertyFlags(EPropertyFlags::AlwaysSerialize))
 					return Selection;
 				const auto Info = GetDeltaTraits(&Property);
-				if (Parent && Parent->Output->Baseline == EArchiveStructBaseline::TypeDefault && Info.Reference)
+				if (Parent && Parent->Baseline == EArchiveStructBaseline::TypeDefault && Info.Reference)
 					return Selection;
 				Selection.Children.RelativeElements = true;
 				if (Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Struct && Property.GetArrayDim() == 1)
@@ -1008,7 +1139,7 @@ namespace Durin::PackagePrivate
 					// value if a required descendant is actually present.
 					if (Info.Required)
 					{
-						Selection.Close = FRequireDescendant{Writer.Linker.Metadata.SoftPackageDependencies.size()};
+						Selection.Close = FRequireDescendant{Writer.Linker.Metadata.SoftPackageDependencies.size(), Output.WeakUses.size()};
 						return Selection;
 					}
 					// A visit without a tag still collects hard imports and validates Bulk.
@@ -1045,21 +1176,43 @@ namespace Durin::PackagePrivate
 				}
 				auto* Parent = Frames.size() > 1 ? &Frames[Frames.size() - 2] : nullptr;
 				if (Parent) Parent->ContainsRequired |= Scope.ContainsRequired;
+				if (!Scope.bEmit) return;
 				const auto* Required = std::get_if<FRequireDescendant>(&Scope.Close);
 				if ((Required && !Scope.ContainsRequired)
-					|| (std::holds_alternative<FDropEmptyPatch>(Scope.Close) && Scope.Output->Properties.empty()))
+					|| (std::holds_alternative<FDropEmptyPatch>(Scope.Close) && !Scope.bHasFields))
 				{
 					// Soft dependencies follow emitted tags. Hard imports also cover omitted defaults.
-					if (Required) Writer.Linker.Metadata.SoftPackageDependencies.resize(Required->SoftDependencyCheckpoint);
-					auto& Properties = Parent ? Parent->Output->Properties : Output.Export->Properties;
-					Properties.pop_back();
+					if (Required)
+					{
+						Writer.Linker.Metadata.SoftPackageDependencies.resize(Required->SoftDependencyCheckpoint);
+						Output.WeakUses.resize(Required->WeakUseCheckpoint);
+					}
+					if (!Output.Save)
+						(Parent ? Parent->Output->Properties : Output.Export->Properties).pop_back();
+					else if (Output.Save->Main)
+					{
+						Output.Save->Main->Truncate(Scope.Start);
+						Output.Save->Bulk->Truncate(Scope.BulkStart);
+					}
+					return;
+				}
+				if (Parent && Scope.bField) Parent->bHasFields = true;
+				if (auto* Save = Output.Save)
+				{
+					if (Scope.Type.Kind == K::Struct)
+					{
+						if (Save->Main) Save->Main->WriteVarUInt(0);
+					}
+					else if (Scope.Type.Kind != K::BulkData && Scope.Output && !Save->TransferLeaf(Scope.LinkerType, *Scope.Output)) return InvalidValue();
+					if (Scope.bField) Save->EndField(Scope.SizePosition);
+					if (Save->Main && Save->Main->IsError()) return InvalidValue();
 				}
 			}
 
 			const int InitialExceptionDepth = std::uncaught_exceptions();
 			const FCaptureGraph& Graph;
 			const FPackageCaptureOptions& Options;
-			FExportWriter& Writer;
+			FPackageHarvester& Writer;
 			bool bDelta;
 			std::unordered_map<const FProperty*, FDeltaTraits> TypeTraits;
 			Private::FPackageDefaults Defaults;
@@ -1083,6 +1236,8 @@ namespace Durin::PackagePrivate
 				auto* Scope = Context.Output.CurrentScope();
 				if (!Scope) return;
 				if (Scope->Type.Kind != K::Struct && Scope->Type.Kind != K::Map) return Context.InvalidValue();
+				if (Scope->bEmit && Scope->Type.Kind == K::Struct && Context.Output.Save && Context.Output.Save->Main)
+					Context.Output.Save->Main->WriteInteger(static_cast<uint8>(Scope->Baseline));
 			}
 
 			auto EnterField(std::string_view) -> void override
@@ -1123,6 +1278,7 @@ namespace Durin::PackagePrivate
 
 			auto TryWriteNumericMap(const FNumericMapRows& Rows) -> bool override
 			{
+				if (Context.Output.Save) return false;
 				auto* Scope = Context.Output.CurrentScope();
 				if (!Scope || Scope->Type.Kind != K::Map) return false;
 				const auto* Key = Scope->Type.KeyType.get();
@@ -1154,6 +1310,7 @@ namespace Durin::PackagePrivate
 
 			auto TryWriteNumericArray(FByteView Bytes) -> bool override
 			{
+				if (Context.Output.Save) return false;
 				auto* Scope = Context.Output.CurrentScope();
 				if (!Scope) return false;
 				const auto* Inner = Scope->Type.ElementType.get();
@@ -1173,13 +1330,17 @@ namespace Durin::PackagePrivate
 			auto Serialize(FName& Value) -> void override
 			{
 				if (Context.Assign(K::Name))
-					if (auto* Out = Context.Output.CurrentScope()->Output) Out->Text = Value.ToString();
+					if (auto* Out = Context.Output.CurrentScope()->Output)
+					{
+						Out->Text = Value.GetPlainNameView();
+						Out->NameNumber = Value.GetNumber();
+					}
 			}
 
 			auto SerializeString(std::string& Value, uint64 Maximum) -> void override
 			{
 				if (Value.size() > Maximum) return Context.Limit(Value.size(), Maximum);
-				if (Context.Assign(K::String))
+				if (Context.Assign(K::String) && (!Context.Output.Save || Context.Output.Save->Main))
 					if (auto* Out = Context.Output.CurrentScope()->Output) Out->Text = Value;
 			}
 
@@ -1256,7 +1417,7 @@ namespace Durin::PackagePrivate
 			return std::unexpected(std::move(Error));
 		}
 
-		auto SerializeExports(const FPackageCaptureOptions& Options, FExportWriter& Writer, bool bDelta)
+		auto SerializeExports(const FPackageCaptureOptions& Options, FPackageHarvester& Writer, bool bDelta)
 			-> std::expected<void, FPackageCaptureError>
 		{
 			FPackageArchive Archive(Options, Writer, bDelta);
@@ -1272,13 +1433,14 @@ namespace Durin::PackagePrivate
 				}
 				if (Archive.IsError()) return TranslateArchiveFailure(Archive, *Object);
 			}
+			Archive.Output.ResolveWeakReferences(Writer.Linker);
 			auto& Versions = Writer.Linker.Metadata.CustomVersions;
 			Versions = Archive.GetVersionContext().CustomVersions;
 			std::ranges::sort(Versions);
 			return {};
 		}
 
-		auto CaptureAssetMetadata(FExportWriter& Writer, const FPackageCaptureOptions& Options)
+		auto CaptureAssetMetadata(FPackageHarvester& Writer, const FPackageCaptureOptions& Options)
 			-> std::expected<void, FPackageCaptureError>
 		{
 			auto& Linker = Writer.Linker;
@@ -1315,23 +1477,24 @@ namespace Durin::PackagePrivate
 			return {};
 		}
 
-		auto CaptureExports(FCaptureGraph& Graph, const FPackageCaptureOptions& Options, FExportWriter& Writer,
+		auto CaptureExports(FCaptureGraph& Graph, const FPackageCaptureOptions& Options, FPackageHarvester& Writer,
 			bool bDelta) -> std::expected<void, FPackageCaptureError>
 		{
-			if (auto Result = CaptureAssetMetadata(Writer, Options); !Result) return Result;
-			if (!Graph.IsUnchanged() || !Writer.IsSelectionValid())
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::SelectionMutation});
 			auto& Linker = Writer.Linker;
 			Linker.Exports.reserve(Writer.Objects.size());
 			if (auto Result = SerializeExports(Options, Writer, bDelta); !Result) return Result;
 			if (!Graph.IsUnchanged() || !Writer.IsSelectionValid())
 				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::SelectionMutation});
-			if (!Writer.FinishImports())
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::InvalidHardReference});
-			std::ranges::sort(Linker.Metadata.SoftPackageDependencies);
-			Linker.Metadata.SoftPackageDependencies.erase(std::ranges::unique(
-				Linker.Metadata.SoftPackageDependencies).begin(),
-				Linker.Metadata.SoftPackageDependencies.end());
+			if (Writer.Save && !Writer.FreezeTables())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ObjectTopology});
+			if (auto Result = CaptureAssetMetadata(Writer, Options); !Result) return Result;
+			if (!Graph.IsUnchanged() || !Writer.IsSelectionValid())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::SelectionMutation});
+			for (auto* Paths : {&Linker.Metadata.HardPackageDependencies, &Linker.Metadata.SoftPackageDependencies})
+			{
+				std::ranges::sort(*Paths);
+				Paths->erase(std::ranges::unique(*Paths).begin(), Paths->end());
+			}
 			return {};
 		}
 
@@ -1490,8 +1653,9 @@ namespace Durin
 		return {};
 	}
 
-	auto CapturePackage(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
-		EPackageSaveMode Mode, const FPackageCaptureOptions& Policy, FPackageExportSnapshot* OutExports) -> std::expected<void, FPackageCaptureError>
+	static auto PreparePackage(DPackage* Package, EPackageSaveMode Mode, const FPackageCaptureOptions& Policy,
+		FPackageExportSnapshot* OutExports, ObjectPackage::Private::FLinkerSave* Save, auto&& Finish)
+		-> std::expected<void, FPackageCaptureError>
 	{
 		check(IsInGameThread());
 		if (Package && !Package->IsAssetPackage())
@@ -1546,7 +1710,8 @@ namespace Durin
 		if (Graph.Objects.size() > ArchiveMaxFields)
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ObjectTopology,
 				.Actual = Graph.Objects.size(), .Expected = ArchiveMaxFields});
-		PackagePrivate::FExportWriter Writer(Graph);
+		PackagePrivate::FPackageHarvester Writer(Graph);
+		Writer.Save = Save;
 		Writer.Linker.Metadata.PackagePath = PackagePath;
 		if (!Writer.Select(Policy.bCooking && !Policy.bRetainEditorOnlyData))
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::OuterOutsideGraph});
@@ -1571,7 +1736,7 @@ namespace Durin
 				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ClassDefaults});
 		}
 		if (auto Result = PackagePrivate::CaptureExports(Graph, Policy, Writer, bDelta); !Result) return Result;
-		OutLinker = std::move(Writer.Linker);
+		auto& OutLinker = Writer.Linker;
 		OutLinker.Metadata.Summary.bCooked = Policy.bCooking;
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Package->HasThumbnailMap() && (!Policy.bCooking || Policy.bRetainEditorOnlyData))
@@ -1590,11 +1755,78 @@ namespace Durin
 		BuildDependencies.erase(std::unique(BuildDependencies.begin(), BuildDependencies.end()), BuildDependencies.end());
 		OutLinker.Metadata.Summary.PackageFlags |= Package->GetPackageFlags() & EPackageFlags::CookGenerated;
 		OutLinker.Metadata.BuildPackageDependencies = std::move(BuildDependencies);
+		if (auto Result = Finish(Writer, bDelta); !Result) return Result;
+		if (Save && (!Graph.IsUnchanged() || !Writer.IsSelectionValid()))
+			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::SelectionMutation});
 		if (OutExports)
 		{
 			*OutExports = FPackageExportSnapshot(Writer.Objects);
 			OutExports->ModificationRevision = CapturedRevision;
 		}
+		return {};
+	}
+
+	auto CapturePackage(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
+		EPackageSaveMode Mode, const FPackageCaptureOptions& Policy, FPackageExportSnapshot* OutExports) -> std::expected<void, FPackageCaptureError>
+	{
+		return PreparePackage(Package, Mode, Policy, OutExports, nullptr,
+			[&](auto& Writer, bool) -> std::expected<void, FPackageCaptureError> {
+				OutLinker = std::move(Writer.Linker);
+				return {};
+			});
+	}
+
+	auto SavePackageToMemory(DPackage* Package, FByteBuffer& Bytes, FByteBuffer& External,
+		EPackageSaveMode Mode, const FPackageCaptureOptions& Policy,
+		ObjectPackage::FPackageMetadata* Registry, FPackageExportSnapshot* Exports) -> ObjectPackage::FPackageWriterResult
+	{
+		using namespace ObjectPackage;
+		if (&Bytes == &External)
+			return {EPackageWriterFailure::AliasedOutput, {}, EPackageWriterReason::AliasedOutput};
+		ObjectPackage::Private::FLinkerSave Save;
+		FPackageWriterResult Result;
+		FByteBuffer Main, Bulk;
+		FPackageMetadata Metadata;
+		auto Write = [&](PackagePrivate::FPackageHarvester& Writer, bool bDelta) -> std::expected<void, FPackageCaptureError>
+		{
+			PackagePrivate::FPackageArchive Archive(Policy, Writer, bDelta, true);
+			PackagePrivate::FPackageSaveFormatter Formatter(Archive);
+			std::expected<void, FPackageCaptureError> Status;
+			Save.SerializeExport = [&](uint32 Source)
+			{
+				auto& Object = *Writer.Objects[Source];
+				{
+					auto Scope = Archive.EnterObject(Object);
+					SerializeObject(Formatter, Object);
+				}
+				Status = PackagePrivate::TranslateArchiveFailure(Archive, Object);
+				return Status.has_value();
+			};
+			Result = Save.Save(Writer.Linker, Main, Bulk, Registry ? &Metadata : nullptr);
+			Save.SerializeExport = {};
+			if (!Status || !Result) return Status;
+			auto Versions = Archive.GetVersionContext().CustomVersions;
+			std::ranges::sort(Versions);
+			if (Versions != Writer.Linker.Metadata.CustomVersions)
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
+					.ArchiveCode = EArchiveFailureCode::UnsupportedVersion, .Message = "Custom versions changed after harvest."});
+			return {};
+		};
+		FPackageExportSnapshot Snapshot;
+		if (auto Prepared = PreparePackage(Package, Mode, Policy, Exports ? &Snapshot : nullptr, &Save, Write); !Prepared)
+		{
+			if (!Result) return Result;
+			const auto& Error = Prepared.error();
+			return {.Failure = EPackageWriterFailure::InvalidInput,
+				.Reason = Error.ArchiveCode == EArchiveFailureCode::UnsupportedVersion
+					? EPackageWriterReason::UnsupportedVersion : EPackageWriterReason::None,
+				.Cause = ToError(Error)};
+		}
+		if (!Result) return Result;
+		if (Exports) *Exports = std::move(Snapshot);
+		if (Registry) *Registry = std::move(Metadata);
+		Bytes = std::move(Main);
+		External = std::move(Bulk);
 		return {};
 	}
 }

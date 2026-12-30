@@ -1,5 +1,5 @@
 #include "TextureDerivedDataBuild.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITOR
 #include "Texture/ITextureCompressorModule.h"
 #include "Texture/TextureDerivedData.h"
@@ -82,15 +82,16 @@ namespace Durin::TexturePrivate
 				if (!Mips.IsValid()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				const auto Count = Source.GetLayers()[0].NumMips;
 				const bool ExpandGray = GetInputFormat(Source) != Source.GetFormat();
-				FBinaryWriter Metadata({.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
-				Metadata.WriteU32(Count);
+				FByteBuffer MetadataStorage;
+				FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
+				Metadata.WriteInteger<uint32>(Count);
 				FBuildInput Result{.Identity = Inputs[0]};
 				for (uint32 Index = 0; Index < Count; ++Index)
 				{
 					if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 					const auto Info = Mips.GetMipImage(0, 0, Index).GetInfo();
-					Metadata.WriteU32(Info.Width); Metadata.WriteU32(Info.Height);
-					Metadata.WriteU32(Info.GammaSpace == Image::EImageGammaSpace::SRGB ? 2 : Info.GammaSpace == Image::EImageGammaSpace::Linear ? 1 : 0);
+					Metadata.WriteInteger<uint32>(Info.Width); Metadata.WriteInteger<uint32>(Info.Height);
+					Metadata.WriteInteger<uint32>(Info.GammaSpace == Image::EImageGammaSpace::SRGB ? 2 : Info.GammaSpace == Image::EImageGammaSpace::Linear ? 1 : 0);
 					auto Pixels = Mips.GetMipData(0, 0, Index);
 					if (ExpandGray)
 					{
@@ -100,8 +101,8 @@ namespace Durin::TexturePrivate
 					}
 					Result.Values.push_back({std::format("Mip/{}", Index), std::move(Pixels)});
 				}
-				if (Metadata.HasError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				Result.Metadata = FSharedByteBuffer::Take(Metadata.TakeBytes());
+				if (Metadata.IsError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+				Result.Metadata = FSharedByteBuffer::Take(std::move(MetadataStorage));
 				return OnResolved({std::vector<FBuildInput>{std::move(Result)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 		private:
@@ -167,15 +168,15 @@ namespace Durin::TexturePrivate
 					if (!Product) return Fail(std::move(Product.error()));
 					return Publish(*Product);
 				}
-				FBinaryReader Reader(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
+				FMemoryReader Reader(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
 				uint32 Count = 0;
-				if (!Reader.ReadU32(Count) || !Count || Count > MaximumTextureMipCount || Source->Values.size() != Count) return Fail("Texture2D input mip count is invalid.");
+				if (!Reader.ReadInteger<uint32>(Count) || !Count || Count > MaximumTextureMipCount || Source->Values.size() != Count) return Fail("Texture2D input mip count is invalid.");
 				std::vector<Image::FImage> Mips;
 				for (uint32 Index = 0; Index < Count; ++Index)
 				{
 					Image::FImageInfo Info{.Format = Format};
 					uint32 Gamma = 0;
-					if (!Reader.ReadU32(Info.Width) || !Reader.ReadU32(Info.Height) || !Reader.ReadU32(Gamma) || Gamma > 2)
+					if (!Reader.ReadInteger<uint32>(Info.Width) || !Reader.ReadInteger<uint32>(Info.Height) || !Reader.ReadInteger<uint32>(Gamma) || Gamma > 2)
 						return Fail("Texture2D input mip descriptor is invalid.");
 					Info.GammaSpace = Gamma == 2 ? Image::EImageGammaSpace::SRGB : Gamma == 1 ? Image::EImageGammaSpace::Linear : Image::EImageGammaSpace::Unknown;
 					const auto Name = std::format("Mip/{}", Index);

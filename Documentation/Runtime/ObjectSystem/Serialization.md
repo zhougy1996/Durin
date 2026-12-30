@@ -12,43 +12,45 @@ Core owns the generic byte Archive in `Serialization/Archive.h`. It provides
 canonical little-endian primitives, raw transfer, bounded span regions,
 position/remaining-byte queries, sticky structured failures, format/custom
 versions, counting and hashing Archives, and bounded string, buffer, sequence,
-alignment and zero-padding helpers. Persistent serializers use
-`FCanonicalMemoryWriter`/`FCanonicalMemoryReader`; they never persist native
-object representation, pointers, container capacity, ABI padding or unordered
-iteration. `FArchiveState` independently carries direction, persistence, Cook,
-editor-only filtering, bulk policy, purpose and target facts.
+alignment and zero-padding helpers. `FArchiveState` carries direction, persistence,
+Cook, editor-only filtering, bulk policy, purpose and target facts. Only archives
+with the Seek capability support repositioning. Counting and hashing are forward-only.
 
-`Serialization/BinaryFormat.h` is the small convenience surface for explicit
-binary families and reuses the same Archive byte substrate. Its typed integer
-operations cover every non-boolean integral width and explicitly select little-
-or big-endian encoding; named scalar helpers remain canonical little-endian.
-Sequential readers and writers expose `Tell()`, bounded byte regions, canonical
-unsigned VarInt plus ZigZag signed VarInt, and fixed GUID and XXH3-128 layouts.
-VarInt readers reject overflow, truncation, and non-shortest encodings without
-publishing a partial value. Configurable cursor limits bound the complete input
-or output and each variable-width field; rejected writer operations append no
-partial bytes.
+`Serialization/MemoryArchive.h` defines `FMemoryArchive`, which owns the offset
+and checks seeks through the end of the current extent. `FMemoryWriter` borrows
+a caller-owned byte vector. It starts at zero unless explicitly opened in
+`EMemoryWriteMode::Append`. Overwriting preserves the tail. Reserve changes
+capacity, WriteZeros creates placeholders and Truncate shortens the extent
+and moves to the new end. Save the end position before patching and seek back
+afterward. Move or publish the vector only after checking for errors.
+`FMemoryReader` borrows an immutable view. ReadRegion advances on success
+and returns a view into that same storage. Keep the backing storage alive
+and stable for the lifetime of all borrows.
 
-`Serialization/BinaryEncoding.h` supplies allocation-free fixed-width integer
-encoding shared by binary writers and `Hash/CanonicalHash.h`. Canonical hash
-updates encode integers little-endian, booleans as one byte, enums at their
-underlying width, and XXH3-128 low word before high word. String fields use a
-uint64 byte length followed by exact bytes; this is distinct from Archive string
-encoding. Callers choose fixed-width field types, ordering, domain/version tags
-and any float normalization. These helpers do not introduce a build schema or
-hash arbitrary object representations.
+Memory archives enforce separate limits on total bytes, individual transfers
+and strings. Length-prefixed strings use a uint64 byte count and exact bytes.
+Check the result of typed reads as well as exact frame consumption. A format
+rejection can return false without setting a sticky archive failure.
+`Serialization/BinaryFormat.h` owns the shared 16-byte family header.
 
-One `FBinaryWriter` retains one canonical Archive bound to its owned byte vector
-for its complete lifetime; scalar calls do not reconstruct Archive state. The
-writer is neither copied nor moved, and `TakeBytes()` starts a new independent
-sequence without invalidating later writes. Its
-floating-point operations preserve exact IEEE-754 bits, including signed zero;
-format-specific equivalence such as normalizing `-0.0` before a compatibility
-hash remains the responsibility of the owning format. Bounded sequential
-regions and random-access integer reads validate their complete source range
-before publishing output. DAST, Cook state, and package BulkData reuse this byte
-cursor but continue to own their schemas, semantic validation, diagnostics, and
-publication policy.
+`Serialization/BinaryEncoding.h` owns fixed-width integer encoding and decoding
+with explicit byte order, checked random-access reads, unsigned VarInt and
+signed ZigZag. VarInt uses the high continuation bit and low groups first.
+Decoding rejects overflow, truncation and non-shortest forms before publishing
+a result. Canonical archives and `Hash/CanonicalHash.h` use little-endian
+integers, one-byte booleans and exact floating-point bits where applicable.
+Hash words are written low before high. Each format owns any float normalization,
+field order, versions and semantic validation. Persistent formats never write
+native object representation, pointers, container capacity, ABI padding or
+unordered iteration.
+
+When a format carries separate name fields, pair `FName::GetPlainNameView()`
+and `GetNumber()` with `FName::TryCreateFromPlainName`. The latter accepts
+up to 1023 NUL-free UTF-8 bytes and internal numbers from zero through
+`INT32_MAX`. Invalid input fails before interning. Plain `Actor_3` with
+number zero and plain `Actor` with number four print alike but have different
+identities. The text constructor still detects suffixes. Generic Archive
+name transfer uses text. Package values use plain spelling and internal number.
 
 DAST uses its own [package file summary](../Assets/Packages/AssetPackages.md#file-summary-and-tables).
 The raw companion segment is bound by the package summary and BulkData
@@ -174,8 +176,7 @@ vocabulary in `DObject/PackageLinker.h`: checked null/import/export indices,
 recursive serialized types, detached logical values, property tags, custom
 versions, import/export records, and bounded table/path lookup. These records
 contain no `DObject`, `FProperty`, AssetRegistry, Engine, or DAST-version
-identity. Format adapters publish a complete `FLinkerTables` only after
-validating table indices and Outer topology.
+identity. Valid linker tables require in-range indices and valid Outer topology.
 
 `DObject/CanonicalMapKey.h` is the sole low-level encoder for canonical Map-key
 type tags, sortable signed and unsigned integers, zero-normalized IEEE floating
@@ -189,14 +190,14 @@ array bounds, and an outer-to-inner property/index route. The detached package
 API returns `std::expected<void, FCanonicalMapKeyError>`. Neither API accepts diagnostic string
 outputs; Archive, snapshot, and Engine adapters format at their result boundaries.
 
-`DObject/PackageFormat.h` owns construct-free DAST freezing, writing, and bounded
+`DObject/PackageFormat.h` owns construct-free DAST writing and bounded
 reading. It consumes detached `FLinkerTables` without constructing `DObject` or
 depending on AssetRegistry/Engine. BulkData placement is explicit detached input.
-Canonical values, freeze validation, front-matter reads, complete closure reads,
+Canonical values, input validation, front-matter reads, complete closure reads,
 and failure publication follow
 [Asset package linker tables](../Assets/Packages/AssetPackages.md#linker-tables-and-canonical-values).
-`WritePackage(...)` returns detached main and raw external-bulk buffers and
-replaces neither caller output on failure.
+`WritePackage(...)` returns detached main and raw external-bulk buffers.
+Use the buffers and optional registry only on success.
 
 ### Object state and field selection
 
@@ -237,14 +238,10 @@ borrows no schema or source storage. During field selection,
 or a native descriptor. Materialize an owned schema with `MakeDescriptor()`
 only when needed. Unwind the path even after a transfer fails or throws.
 
-Object and reflected Struct walks share field selection and fixed-array
-iteration. Writers resolve the first element before field entry. An
-excluded field opens no value slot. A Delta field can still require a visit
-for dependencies or bulk validation without emitting a tag. Duplicate
+Object and reflected Struct fields follow the same selection rules. Duplicate
 normally uses live values. PIE can replace a selected array element
 without changing its siblings or the source. A package save override
-cannot substitute a single value for a fixed array. Once a field opens,
-later elements cannot be omitted individually.
+cannot substitute a single value for a fixed array.
 
 Resolve raw object pointer policy before opening the field. Tagged packages
 reject raw object pointers. Transactions and explicit reference snapshots
@@ -277,7 +274,7 @@ Serializers leave persistent state unchanged.
 Its default calls virtual `Serialize` with the same record. A cooked package
 Archive selects `SerializeCooked` during capture and cooked load, and supplies
 persistent/Cook/editor-filter and explicit target facts. Overrides call the
-appropriate base entry once, serialize a detached or stack-local PlatformData projection, and do not
+appropriate base entry once per visit and do not
 mutate the live graph, package dirty state, build state, diagnostics, or
 residency. Cooked native fields absent from reflection are admitted only as
 provisional compatibility candidates; the exact cooked Archive manifest and
@@ -290,11 +287,8 @@ fields. A missing optional field leaves its destination at the applicable
 baseline. Consume each admitted field once. Only removed fields may remain
 unread in authored packages. Cooked packages require full consumption.
 
-A tagged reader can drive reflected transfer from the stored properties.
-The same filters and `SerializeItem` apply on both traversal paths.
-Declaration traversal remains available for omitted-member callbacks,
-inherited reference checks and positional intrinsic layouts. Explicit native
-visits match the declared name and logical type within the active record.
+Honor omitted-member callbacks and inherited reference checks. Native
+fields match the declared name and logical type within the active record.
 
 Dependency selection, object serialization and override restoration must
 agree on the route for a normalized declaring type, field name and stored
@@ -388,9 +382,9 @@ bitwise numeric identity and canonical Map keys. Floating-point keys
 normalize zero. Editor identity retains its own name and lookup semantics
 and reports canonical key paths.
 
-Ordinary Structs pass the corresponding default address to their children.
-An empty parent patch is discarded unless required. A registered `Identical`
-operation controls omission of its Struct. Required or overridden descendants
+Ordinary Struct members inherit their corresponding parent defaults.
+A registered `Identical` operation controls omission of its Struct.
+Required or overridden descendants
 keep the enclosing patch even when identity would otherwise suppress it.
 Native named fields have no reflected default container and remain complete.
 
@@ -405,11 +399,9 @@ Property identity compares logical size and verified content identity, never dom
 schema, physical placement, or authority state. Multi-megabyte values still
 contribute one Delta decision. Complete exports copy the payload directly.
 
-DAST v19 preserves field ownership from the Archive declaration. CoreDObject captures
-the selected objects into detached `FLinkerTables`. The package writer emits
-the canonical tagged-value sections from that model. Each
-logical BulkData field becomes one linker value with explicit inline/external
-placement; capture never writes offsets, handles, flags, or residency back into
+DAST v20 preserves field ownership from the Archive declaration. CoreDObject
+emits canonical tagged values and specifies inline or external placement
+for each BulkData field. Saving never writes offsets, handles, flags or residency back into
 the live value. Complete package validation binds every range and segment before
 Engine applies the linker. Section extents, placement, and generation remain
 physical package concerns rather than reflected semantics.
@@ -424,10 +416,9 @@ native structure layouts.
 In `EPackageSaveMode::Delta`, fields compare with the paired class default
 object, including the corresponding default subobject. Ordinary Structs pass
 the paired default field down recursively. Arrays, fixed arrays, and Maps
-replace their membership and ordering. Their reflected Struct elements compare
+replace their contents. Array order is significant. Reflected Struct elements compare
 with the authoritative registered type default, never with a class-default
-container element by index or key. Map keys retain complete canonical encoding.
-The active element borrows its registered default during serialization.
+container element by index or key. Map keys always carry complete values.
 Forced replacements also emit complete descendant values.
 Dynamic owned roots establish their own class-default correspondence.
 `AlwaysSerialize` reflected fields bypass default omission and emit a complete
@@ -436,7 +427,7 @@ It does not allocate an authored-override ledger. Required descendants also
 keep their enclosing values present. Signed enum capture retains the underlying
 signedness, so negative and positive enum changes participate in delta comparison.
 
-DAST v19 carries an export baseline byte and a baseline byte before each Struct
+DAST v20 carries an export baseline byte and a baseline byte before each Struct
 value. Mode 0 starts from constructor defaults and requires complete data.
 Mode 1 patches the initialized parent value. Mode 2 starts from the registered
 Struct type default and applies present fields.
@@ -455,7 +446,7 @@ deferred; ordinary omission creates no ledger marks. Hard-reference-bearing
 fields of a type-relative Struct remain complete, including their descendants,
 so dependency discovery and reference binding stay explicit. During binding the load archive
 rejects an omitted direct hard reference under a Struct type default, including
-through a chain of parent baselines. The detached v19 reader has no declaration
+through a chain of parent baselines. The detached v20 reader has no declaration
 for an absent field.
 
 Authored loading copies reflected defaults for delta exports from the paired
@@ -470,22 +461,21 @@ complete values and do not require CDO initialization. This initialization
 copies values only, never authored override state or PostLoad notifications.
 A Struct with derived caches must invalidate them in PostDeserialize when
 reflected fields change; FTextureSource detaches its decoded mip cache there.
-Ordinary saving selects v19 delta mode; explicit complete exports skip default
+Ordinary saving selects v20 delta mode; explicit complete exports skip default
 initialization. Missing constructor-created default children reject delta saving.
 Missing defaults, unsupported identity, graph or archive failures,
 duplicate fields and limit violations return a typed diagnostic.
-Capture preserves any previously published linker on failure.
 
 ### Package harvest and export writing
 
-`CapturePackage` selects Delta only for authored saves without
+Package saving selects Delta only for authored saves without
 per-save substitutions or omissions. `EPackageSaveMode::Complete`, cooking and
 nonempty save overrides bypass default pairing and comparison.
-All modes collect tags, imports and versions for the same retained exports.
+Harvest and writing share field selection and version declarations.
 The [export callback contract](PackagePersistence.md#ownership-and-entry-points)
 applies across modes. A filtered Cook starts with all eligible top-level
 assets. A local reference schedules its target and any missing Outers.
-Scheduled objects have stable indices even in cycles. Retaining editor data
+Local references must resolve even in cycles. Retaining editor data
 includes every selected candidate. Only serialized objects contribute
 references, payloads and version declarations.
 
@@ -493,22 +483,20 @@ Sibling fields must be unique. The active archive checks native descriptors,
 parent scopes, container counts and positional elements. Native fields
 always supply their own complete value.
 
-Delta uses reflected declarations to identify reference-bearing fields,
-bulk values and required descendants. It skips equal values that need no
-further work. Only emitted tags contribute soft dependencies. Omitted hard
-references can still contribute imports. Omitted bulk values still require
-valid source data without a detached payload copy.
-An empty ordinary Struct patch disappears on scope close. An equal container
-retains a tag when an actual element contributes a required field. A required
-field in the element type alone cannot force an empty default container.
+In Delta saves, only retained fields contribute soft dependencies.
+An inherited hard target can still be a package dependency. Omitted bulk
+must have valid source data. An empty default container has no required
+elements, even when its element type declares required fields.
 
-Reflected Map overrides replace the entire container. Iteration order does
-not affect canonical key order. Duplicate canonical keys are invalid.
+Preserve Map key/value associations. DAST v20 requires canonical key order
+and rejects duplicate canonical keys, including in edited tables.
+Name tokens fold ASCII case and include the internal number. Struct tokens
+use dense member ordinals in field name order within their declaring type.
 Count logical keys and values toward archive limits regardless
 of storage layout. See [detached container storage](PackagePersistence.md#detached-container-storage).
 
 Malformed shapes, unsupported reflected custom Structs, limit violations and
-changes to the frozen export selection fail before publication.
+changes to the selected exports during serialization fail capture.
 Complete Struct values have a Complete baseline. Only existing reflected
 replacement boundaries carry Forced provenance in authored packages.
 Cook ignores authored intent.

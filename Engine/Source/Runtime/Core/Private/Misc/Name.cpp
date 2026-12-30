@@ -2,12 +2,11 @@
 #include "Misc/NameIndex.h"
 
 #include "HAL/PlatformMisc.h"
+#include "Misc/StringConvert.h"
 #include "Misc/StringHelper.h"
 
 namespace Durin
 {
-	static constexpr uint32 FNameNoNumberInternal = 0;
-
 	static constexpr uint32 FNamePoolShardBits = 10;
 	static constexpr uint32 FNamePoolShardCount = 1 << FNamePoolShardBits;
 	static constexpr uint32 FNamePoolInitialSlotBits = 8;
@@ -377,7 +376,7 @@ namespace Durin
 			Entry.ComparisonId = ComparisonId.value_or(FNameEntryId(Handle));
 			Entry.Header = Header;
 
-			memcpy(Entry.NameData, Name.data(), Name.length());
+			if (!Name.empty()) std::memcpy(Entry.NameData, Name.data(), Name.size());
 			return Handle;
 		}
 
@@ -433,7 +432,7 @@ namespace Durin
 
 		if (Sensitivity == ENameCase::CaseSensitive)
 		{
-			return !strncmp(A.data(), B.data(), Len);
+			return A == B;
 		}
 
 		for (uint32 Index = 0; Index < Len; ++Index)
@@ -681,8 +680,6 @@ namespace Durin
 
 		auto Store(std::string_view Name) -> FNameEntryId;
 
-		auto Find(std::string_view Name) const -> FNameEntryId;
-
 		auto Resolve(FNameEntryHandle Id) -> FNameEntry& { return Entries.Resolve(Id); }
 
 		static bool bInitialized;
@@ -747,7 +744,7 @@ namespace Durin
 
 	auto FNamePool::Store(std::string_view Name) -> FNameEntryId
 	{
-		Name = TruncateName(Name);
+		check(Name.size() <= FNameMaxStoredLength);
 		FNameDisplayValue DisplayValue(Name);
 		if (FNameEntryId Existing = DisplayShards[DisplayValue.Hash.ShardIndex].Find(DisplayValue))
 		{
@@ -763,20 +760,6 @@ namespace Durin
 		FNameEntryId DisplayId = StoreDisplayValue(DisplayValue, bAdded);
 
 		return DisplayId;
-	}
-
-	auto FNamePool::Find(std::string_view Name) const -> FNameEntryId
-	{
-		Name = TruncateName(Name);
-		// First try to find the display name, then the comparison name
-		FNameDisplayValue DisplayValue(Name);
-		if (FNameEntryId Existing = DisplayShards[DisplayValue.Hash.ShardIndex].Find(DisplayValue))
-		{
-			return Existing;
-		}
-
-		FNameComparisonValue ComparisonValue(Name);
-		return ComparisonShards[ComparisonValue.Hash.ShardIndex].Find(ComparisonValue);
 	}
 
 	auto FNamePool::Get() -> FNamePool&
@@ -825,7 +808,7 @@ namespace Durin
 		{
 			const int32 Len = InOutLen;
 			int32 Digits = 0;
-			for (const char* It = Name + Len - 1; It >= Name && *It >= '0' && *It <= '9'; --It)
+			while (Digits < Len && Name[Len - Digits - 1] >= '0' && Name[Len - Digits - 1] <= '9')
 			{
 				++Digits;
 			}
@@ -846,21 +829,19 @@ namespace Durin
 					{
 						InOutLen -= 1 + Digits;
 						return static_cast<uint32>(Number + 1);
-						// return static_cast<uint32>(NAME_EXTERNAL_TO_INTERNAL(Number));
 					}
 				}
 			}
 
-			return FNameNoNumberInternal;
+			return FName::NoNumberInternal;
 		}
 
 		static FName MakeWithNumber(const std::string_view View, uint32 InternalNumber)
 		{
 			FName Name;
-			const std::string_view StoredView = TruncateName(View);
-
-			Name.DisplayIndex = FNamePool::Get().Store(StoredView);
-			Name.ComparisonIndex = ResolveComparisonId(Name.DisplayIndex);
+			FNamePool& Pool = FNamePool::Get();
+			Name.DisplayIndex = Pool.Store(View);
+			Name.ComparisonIndex = Pool.Resolve(Name.DisplayIndex).ComparisonId;
 			Name.Number = InternalNumber;
 
 			return Name;
@@ -877,19 +858,6 @@ namespace Durin
 			int Len = View.length();
 			uint32 InternalNumber = ParseNumber(View.data(), /* may be shortened */ Len);
 			return MakeWithNumber(std::string_view{View.data(), static_cast<size_t>(Len)}, InternalNumber);
-		}
-
-		static auto ResolveComparisonId(FNameEntryId DisplayId) -> FNameEntryId
-		{
-			if (DisplayId.IsNone())
-			{
-				return FNameEntryId();
-			}
-
-			FNamePool& Pool = FNamePool::Get();
-
-			FNameEntry& DisplayEntry = FNamePool::Get().Resolve(DisplayId);
-			return DisplayEntry.ComparisonId;
 		}
 	};
 
@@ -922,7 +890,7 @@ namespace Durin
 	}
 
 	FName::FName(std::string_view View, int32 InNumber)
-		: FName(FNameHelper::MakeWithNumber(View, NumberExternalToInternal(InNumber)))
+		: FName(FNameHelper::MakeWithNumber(TruncateName(View), NumberExternalToInternal(InNumber)))
 	{
 	}
 
@@ -931,6 +899,13 @@ namespace Durin
 		, DisplayIndex(Other.DisplayIndex)
 		, Number(Other.Number)
 	{
+	}
+
+	auto FName::TryCreateFromPlainName(std::string_view PlainName, uint64 InternalNumber) -> std::optional<FName>
+	{
+		if (PlainName.size() > FNameMaxStoredLength || InternalNumber > std::numeric_limits<int32>::max()
+			|| !StringUtils::IsValidUtf8WithoutNulls(PlainName)) return std::nullopt;
+		return FNameHelper::MakeWithNumber(PlainName, static_cast<uint32>(InternalNumber));
 	}
 
 	auto FName::Equals(const FName& Other, ENameCase CompareMethod /*= ENameCase::IgnoreCase*/, const bool bCompareNumber /*= true*/) const -> bool

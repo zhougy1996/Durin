@@ -22,7 +22,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
@@ -784,8 +784,9 @@ TEST(FCacheValueTests, BoundsWorkspaceAndValidatesRawIdentityAfterEnvelopeValida
 	EXPECT_FALSE(FCompressedCacheValue::Load(Raw->GetEncoded(), 4095, 8192));
 	EXPECT_FALSE(FCompressedCacheValue::Load(Raw->GetEncoded(), 4096, 64));
 	FByteBuffer Body(Raw->GetEncoded().begin(), Raw->GetEncoded().end() - 16); Body[48] ^= std::byte{1};
-	FBinaryWriter Writer; Writer.WriteBytes(Body); Writer.WriteHash128(FXxHash128::HashBuffer(Body));
-	auto Forged = FCompressedCacheValue::Load(FSharedByteBuffer::Take(Writer.TakeBytes()), 4096, 8192); ASSERT_TRUE(Forged);
+	FByteBuffer WriterBuffer;
+	FMemoryWriter Writer(WriterBuffer); Writer.WriteBytes(Body); Writer.WriteHash128(FXxHash128::HashBuffer(Body));
+	auto Forged = FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(WriterBuffer)), 4096, 8192); ASSERT_TRUE(Forged);
 	EXPECT_FALSE(Forged->Decompress(8192));
 	auto Compressed = FCompressedCacheValue::Compress(Value, 8192, 16 * 1024 * 1024); ASSERT_TRUE(Compressed);
 	ASSERT_TRUE(Compressed->IsCompressed()); EXPECT_FALSE(Compressed->Decompress(4095));
@@ -1322,9 +1323,10 @@ TEST(FCacheTests, StoredReuseVerifiesRawContentAndDoesNotRepublishValidBlobs)
 	// Keep a valid envelope but damage raw content so envelope-only reuse would fail.
 	auto Encoded = FFileHelper::LoadFileToArray(Path); ASSERT_TRUE(Encoded);
 	(*Encoded)[48] ^= std::byte{1};
-	FBinaryWriter Writer; Writer.WriteBytes(FByteView(*Encoded).first(Encoded->size() - 16));
-	Writer.WriteHash128(FXxHash128::HashBuffer(Writer.GetBytes()));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Writer.GetBytes(), Path));
+	FByteBuffer WriterBuffer;
+	FMemoryWriter Writer(WriterBuffer); Writer.WriteBytes(FByteView(*Encoded).first(Encoded->size() - 16));
+	Writer.WriteHash128(FXxHash128::HashBuffer(WriterBuffer));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(WriterBuffer, Path));
 	FCacheStoreStats Stats;
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Stats = &Stats, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	EXPECT_EQ(Stats.BlobsReused, 0u); EXPECT_EQ(Stats.BlobsWritten, 1u);
@@ -1535,8 +1537,9 @@ TEST(FCacheMaintenanceTests, ReportsCorruptRawContentMissingValuesAndUnsupported
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const auto BlobPath = EntryPath(Directory, BlobKey(Record.GetValues()[0].Value), "values/v1");
 	auto BytesOnDisk = FFileHelper::LoadFileToArray(BlobPath).value(); BytesOnDisk[48] ^= std::byte{1};
-	FBinaryWriter Writer; Writer.WriteBytes(FByteView(BytesOnDisk).first(BytesOnDisk.size() - 16)); Writer.WriteHash128(FXxHash128::HashBuffer(Writer.GetBytes()));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Writer.GetBytes(), BlobPath)); Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
+	FByteBuffer WriterStorage;
+	FMemoryWriter Writer(WriterStorage); Writer.WriteBytes(FByteView(BytesOnDisk).first(BytesOnDisk.size() - 16)); Writer.WriteHash128(FXxHash128::HashBuffer(WriterStorage));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(WriterStorage, BlobPath)); Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
 	auto Corrupt = MaintainCacheStorage({.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify});
 	ASSERT_TRUE(Corrupt); EXPECT_FALSE(Corrupt->IsValid()); EXPECT_GT(Corrupt->InvalidFiles, 0u);
 	ASSERT_TRUE(std::filesystem::remove(BlobPath));

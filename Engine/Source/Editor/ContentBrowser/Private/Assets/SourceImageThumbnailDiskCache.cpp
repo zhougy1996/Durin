@@ -3,7 +3,7 @@
 #include "Hash/XxHash.h"
 #include "Image/ImageDecoder.h"
 #include "Image/ImageEncoder.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Misc/FileTime.h"
 #include "Misc/Paths.h"
 #include "Thumbnail/ThumbnailStorage.h"
@@ -70,15 +70,16 @@ namespace Durin::ContentBrowser::Private
 
 		auto MakeKey(const FSourceCacheKeyData& Entry) -> std::string
 		{
-			FBinaryWriter Writer;
+			FByteBuffer WriterStorage;
+			FMemoryWriter Writer(WriterStorage);
 			Writer.WriteString(Entry.SourceIdentity);
-			Writer.WriteU64(Entry.SourceSize);
-			Writer.WriteI64(Entry.SourceTimeTicks);
-			Writer.WriteU32(Entry.MaximumDimension);
-			Writer.WriteU32(Entry.GeneratorVersion);
-			Writer.WriteU32(Entry.ColorSpacePolicy);
-			Writer.WriteU32(Entry.OutputEncodingVersion);
-			return FXxHash128::HashBuffer(Writer.GetBytes()).ToString();
+			Writer.WriteInteger<uint64>(Entry.SourceSize);
+			Writer.WriteInteger<int64>(Entry.SourceTimeTicks);
+			Writer.WriteInteger<uint32>(Entry.MaximumDimension);
+			Writer.WriteInteger<uint32>(Entry.GeneratorVersion);
+			Writer.WriteInteger<uint32>(Entry.ColorSpacePolicy);
+			Writer.WriteInteger<uint32>(Entry.OutputEncodingVersion);
+			return FXxHash128::HashBuffer(WriterStorage).ToString();
 		}
 	} // namespace
 

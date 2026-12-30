@@ -145,6 +145,11 @@ namespace Durin
 
 		CORE_API FName(const FName& Other);
 
+		// Rebuild a NUL-free UTF-8 plain name without suffix parsing or truncation.
+		// Accept internal numbers from zero (no suffix) through INT32_MAX. Validate before interning.
+		[[nodiscard]] static CORE_API auto TryCreateFromPlainName(
+			std::string_view PlainName, uint64 InternalNumber) -> std::optional<FName>;
+
 		[[nodiscard]] FORCEINLINE auto GetNumber() const -> uint32 { return Number; }
 
 		// True when a numeric suffix is stored separately, including _0. GetNumber() stores

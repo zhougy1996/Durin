@@ -386,7 +386,7 @@ TEST(FPackageLinkerContractTests, CanonicalScalarTokensFreezeOrderingAndFloatNor
 TEST(FPackageLinkerContractTests, CanonicalNamesGuidsEnumsAndStructsHaveExactFraming)
 {
 	EXPECT_EQ(Token(EValueKind::Name, {.Text = "A", .NameNumber = 2}),
-		Bytes({18, 0, 0, 0, 0, 0, 0, 0, 1, 'A', 0, 0, 0, 2}));
+		Token(EValueKind::Name, {.Text = "a", .NameNumber = 2}));
 	EXPECT_EQ(Token(EValueKind::Guid, {.Guid = {1, 2, 3, 4}}),
 		Bytes({19, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4}));
 

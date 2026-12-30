@@ -4,6 +4,7 @@
 #include "Logging/LogMacros.h"
 
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
 
 namespace Durin
@@ -93,7 +94,7 @@ namespace Durin
 			if (CollisionBytes.empty())
 				return std::unexpected(FCookedMeshProductError{.Code = ECookedMeshProductError::MissingCollision, .ExpectedMode = CollisionMode});
 			FPhysicsCollisionPayloadData CollisionPayload;
-			FCanonicalMemoryReader CollisionAr(
+			FMemoryReader CollisionAr(
 				CollisionBytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
 			CollisionPayload.Serialize(CollisionAr);
 			if (CollisionAr.IsError() || !RequireArchiveEnd(CollisionAr))
@@ -116,7 +117,7 @@ namespace Durin
 		}
 
 		FStaticMeshPayloadData Payload;
-		FCanonicalMemoryReader PayloadAr(RenderBytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
+		FMemoryReader PayloadAr(RenderBytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
 		Payload.Serialize(PayloadAr);
 		if (PayloadAr.IsError() || !RequireArchiveEnd(PayloadAr))
 			return ArchiveFailure(ECookedMeshProductError::RenderArchive, PayloadAr, RenderBytes.size());

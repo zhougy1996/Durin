@@ -137,7 +137,7 @@ namespace Durin
 					{
 						ObjectPackage::FPackageFileSummary Summary;
 						if (!Summary.Read(Capture->PackageBytes, Plan.GetPackageFileSize()) || !Summary.bCooked
-							|| !Summary.VerifyDirectory(Capture->PackageBytes)
+							|| !Summary.VerifySavedHash(Capture->PackageBytes)
 							|| PackageExtension(Summary.PackageFlags) != Plan.GetExtension()
 							|| Summary.BulkDataSize != Plan.GetSegmentFileSize()
 							|| (Summary.BulkDataSize && Summary.BulkDataHash != Plan.GetSegmentDigest()))

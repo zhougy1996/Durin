@@ -7,7 +7,7 @@
 #include "Shader/ShaderData.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Misc/FileHelper.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -83,24 +83,25 @@ namespace Durin
 			}
 			if (Error) { return std::unexpected(FFileSystemError{std::format("Failed to inspect: {}.", FFilePath(FailurePath).generic_string()), Error}.GetMessage()); }
 		}
-		FBinaryWriter Identity;
-		Identity.WriteU64(Builder.GetBuildVersion());
-		Identity.WriteU32(ShaderBuildPrivate::LibraryProductionRevision);
+		FByteBuffer IdentityStorage;
+		FMemoryWriter Identity(IdentityStorage);
+		Identity.WriteInteger<uint64>(Builder.GetBuildVersion());
+		Identity.WriteInteger<uint32>(ShaderBuildPrivate::LibraryProductionRevision);
 		const auto Descriptor = GetShaderBuildDescriptor();
-		Identity.WriteU32(Descriptor.Version);
-		Identity.WriteU32(Descriptor.ConstantsSchema);
-		Identity.WriteU32(Descriptor.OutputSchema);
-		Identity.WriteU32(ShaderCompiledOutput::PayloadSchemaVersion);
-		Identity.WriteU32(ShaderCookedLibrarySchemaVersion);
+		Identity.WriteInteger<uint32>(Descriptor.Version);
+		Identity.WriteInteger<uint32>(Descriptor.ConstantsSchema);
+		Identity.WriteInteger<uint32>(Descriptor.OutputSchema);
+		Identity.WriteInteger<uint32>(ShaderCompiledOutput::PayloadSchemaVersion);
+		Identity.WriteInteger<uint32>(ShaderCookedLibrarySchemaVersion);
 		Identity.WriteString(Builder.GetCompilerEnvironmentIdentity());
-		Identity.WriteU32(static_cast<uint32>(SearchRoots.size()));
+		Identity.WriteInteger<uint32>(static_cast<uint32>(SearchRoots.size()));
 		for (const auto& Root : SearchRoots) Identity.WriteString(Root);
-		Identity.WriteU32(static_cast<uint32>(Files.size()));
+		Identity.WriteInteger<uint32>(static_cast<uint32>(Files.size()));
 		for (const auto& [Name, Digest] : Files)
 		{
 			Identity.WriteString(Name); Identity.WriteHash128(Digest);
 		}
-		const auto Digest = FXxHash128::HashBuffer(Identity.GetBytes());
+		const auto Digest = FXxHash128::HashBuffer(IdentityStorage);
 		if (IsCancelled && IsCancelled()) return FShaderCompletion::Canceled();
 		OutIdentity = std::format("{:016x}{:016x}", Digest.HashHigh, Digest.HashLow);
 		return {};

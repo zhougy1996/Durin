@@ -4,7 +4,7 @@
 
 namespace Durin
 {
-	// Borrow canonical rows for one synchronous transfer. No reflection or key storage crosses this boundary.
+	// Borrow rows in archive traversal order for one synchronous transfer. No reflection or key storage crosses this boundary.
 	struct FNumericMapRows
 	{
 		size_t Count;

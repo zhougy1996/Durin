@@ -2,7 +2,7 @@
 #if DURIN_WITH_EDITOR
 #include "Physics/PhysicsDerivedData.h"
 #include "Asset/CookedAsset.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::PhysicsPrivate
 {
@@ -44,11 +44,11 @@ namespace Durin::PhysicsPrivate
 			|| Metadata.GetSize() > MaximumMetadataBytes
 			|| !Output.CheckLimits({.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes}))
 			return "Collision output schema, settings or size is invalid.";
-		FBinaryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
+		FMemoryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
 		uint32 Platform = 0, Profile = 0, SourceMode = 0;
 		std::array<uint32, 2> Present{};
-		if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Profile) || !Reader.ReadU32(SourceMode)
-			|| !Reader.ReadU32(Present[0]) || !Reader.ReadU32(Present[1])
+		if (!Reader.ReadInteger<uint32>(Platform) || !Reader.ReadInteger<uint32>(Profile) || !Reader.ReadInteger<uint32>(SourceMode)
+			|| !Reader.ReadInteger<uint32>(Present[0]) || !Reader.ReadInteger<uint32>(Present[1])
 			|| Platform != uint32(ECookTargetPlatform::Win64) || Profile != uint32(ECookTargetProfile::Game)
 			|| SourceMode != uint32(Mode)
 			|| Present[0] != uint32(Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0)
@@ -61,19 +61,19 @@ namespace Durin::PhysicsPrivate
 			const size_t Geometry = Layout.bSimple ? 0 : 1;
 			FCollisionCookedBlocks Blocks;
 			uint32 Kind = 0;
-			if (!Reader.ReadU32(Kind) || Kind != uint32(Geometry == 0
+			if (!Reader.ReadInteger<uint32>(Kind) || Kind != uint32(Geometry == 0
 				? ECollisionGeometryKind::ConvexHull : ECollisionGeometryKind::TriangleMesh))
 				return "Collision output geometry kind is invalid.";
 			Blocks.Kind = ECollisionGeometryKind(Kind);
 			for (uint32 Axis = 0; Axis < 3; ++Axis)
-				if (!Reader.ReadDouble(Blocks.LocalMin[Axis])) return "Collision output bounds are truncated.";
+				if (!Reader.ReadFloat(Blocks.LocalMin[Axis])) return "Collision output bounds are truncated.";
 			for (uint32 Axis = 0; Axis < 3; ++Axis)
-				if (!Reader.ReadDouble(Blocks.LocalMax[Axis])) return "Collision output bounds are truncated.";
+				if (!Reader.ReadFloat(Blocks.LocalMax[Axis])) return "Collision output bounds are truncated.";
 			for (size_t Array = 0; Array < Arrays.size(); ++Array)
 			{
 				const auto& Descriptor = Arrays[Array];
 				uint32 Count = 0;
-				if (!Reader.ReadU32(Count)) return "Collision output array count is truncated.";
+				if (!Reader.ReadInteger<uint32>(Count)) return "Collision output array count is truncated.";
 				const auto* Value = Output.FindValue(ValueId(Geometry, Array));
 				if (!ActiveArray(Array, Geometry))
 				{
@@ -100,30 +100,31 @@ namespace Durin::PhysicsPrivate
 	{
 		if (!ValidSettings(Mode) || bool(Cooked) != (Mode != EBodySetupCollisionSourceMode::None))
 			return "Collision recipe presence or settings are invalid.";
-		FBinaryWriter Metadata({.MaximumTotalBytes = MaximumMetadataBytes});
-		Metadata.WriteU32(uint32(ECookTargetPlatform::Win64)); Metadata.WriteU32(uint32(ECookTargetProfile::Game));
-		Metadata.WriteU32(uint32(Mode));
-		Metadata.WriteU32(Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0);
-		Metadata.WriteU32(Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
+		FByteBuffer MetadataStorage;
+		FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = MaximumMetadataBytes});
+		Metadata.WriteInteger(uint32(ECookTargetPlatform::Win64)); Metadata.WriteInteger(uint32(ECookTargetProfile::Game));
+		Metadata.WriteInteger(uint32(Mode));
+		Metadata.WriteInteger<uint32>(Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0);
+		Metadata.WriteInteger<uint32>(Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 		if (Cooked)
 		{
 			const auto Blocks = Cooked.GetBlocks();
 			const size_t Geometry = Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0 ? 0 : 1;
-			Metadata.WriteU32(uint32(Blocks.Kind));
-			for (uint32 Axis = 0; Axis < 3; ++Axis) Metadata.WriteDouble(Blocks.LocalMin[Axis]);
-			for (uint32 Axis = 0; Axis < 3; ++Axis) Metadata.WriteDouble(Blocks.LocalMax[Axis]);
+			Metadata.WriteInteger(uint32(Blocks.Kind));
+			for (uint32 Axis = 0; Axis < 3; ++Axis) Metadata.WriteFloat<double>(Blocks.LocalMin[Axis]);
+			for (uint32 Axis = 0; Axis < 3; ++Axis) Metadata.WriteFloat<double>(Blocks.LocalMax[Axis]);
 			for (size_t Array = 0; Array < Arrays.size(); ++Array)
 			{
 				const auto& Descriptor = Arrays[Array];
 				const auto& Block = Blocks.*Descriptor.Member;
 				if (Block.GetSize() % Descriptor.ElementSize || Block.GetSize() / Descriptor.ElementSize > std::numeric_limits<uint32>::max())
 					return "Collision recipe array size exceeds its bound.";
-				Metadata.WriteU32(uint32(Block.GetSize() / Descriptor.ElementSize));
+				Metadata.WriteInteger<uint32>(uint32(Block.GetSize() / Descriptor.ElementSize));
 				if (ActiveArray(Array, Geometry)) Output.AddValue(ValueId(Geometry, Array), Block);
 			}
 		}
-		if (Metadata.HasError()) return "Collision metadata exceeds its bound.";
-		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
+		if (Metadata.IsError()) return "Collision metadata exceeds its bound.";
+		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
 		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return "Collision metadata is invalid.";
 		return {};
 	}

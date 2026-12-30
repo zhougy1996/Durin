@@ -22,6 +22,7 @@
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
 #include "StaticMesh/StaticMeshLoadUpdate.h"
 #include "StaticMeshTestAccess.h"
@@ -93,7 +94,7 @@ namespace
 		LOD.Sections = {{.FirstIndex = 0, .IndexCount = 3, .MinVertexIndex = 0,
 			.MaxVertexIndex = 2, .MaterialSlotIndex = 0, .LocalBounds = Payload.LocalBounds}};
 		FByteBuffer Bytes;
-		FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+		FMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 		Payload.Serialize(Writer);
 		EXPECT_FALSE(Writer.IsError());
 		return Bytes;
@@ -412,7 +413,7 @@ TEST_F(FCookedMeshLoadManagerTests, PublicationRefreshesConsumersOnceAfterRender
 	FPhysicsCollisionPayloadData Collision;
 	ASSERT_TRUE(MakePhysicsCollisionPayloadData(FCollisionGeometryRef::BuildTriangleMesh(Positions, Indices), Collision));
 	FByteBuffer CollisionBytes;
-	FCanonicalMemoryWriter Writer(CollisionBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+	FMemoryWriter Writer(CollisionBytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	Collision.Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
 	for (bool bAsync : {false, true})

@@ -1972,7 +1972,7 @@ namespace Durin
 			case DurinCodeGen::EPropertyGenFlags::Name:
 			{
 				const FName& Name = *static_cast<const FNameProperty*>(Property)->GetNameValuePtr(Container, ArrayIndex);
-				Writer.WriteName(Name.GetComparisonNameEntry()->GetPlainNameString(), Name.GetNumber());
+				Writer.WriteName(Name.GetPlainNameView(), Name.GetNumber());
 				return {};
 			}
 			case DurinCodeGen::EPropertyGenFlags::Guid:
@@ -2002,11 +2002,17 @@ namespace Durin
 				DStruct* Struct = StructProperty->GetStruct();
 				if (!Struct || !Struct->HasCompleteAuthoredFields() || Struct->HasIdentical() || Struct->HasSerializer())
 					return FailCanonicalToken(EReflectedMapKeyError::IncompleteStructEquality, Property, ArrayIndex);
-				uint32 Ordinal = 0;
-				std::expected<void, FReflectedMapKeyError> Result;
+				// Only the key token uses sorted, dense member ordinals. The payload follows Serialize.
+				std::vector<std::pair<std::string, FProperty*>> Fields;
 				Struct->ForEachProperty([&](FProperty* Field) {
-					const uint32 FieldOrdinal = Ordinal++;
-					if (!Result || !Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)) return;
+					if (Field && !Field->HasAnyPropertyFlags(EPropertyFlags::Transient))
+						Fields.emplace_back(Field->NamePrivate.ToString(), Field);
+				}, EPropertyScope::DeclaredOnly);
+				std::ranges::sort(Fields, {}, &decltype(Fields)::value_type::first);
+				std::expected<void, FReflectedMapKeyError> Result;
+				for (uint32 FieldOrdinal = 0; FieldOrdinal < Fields.size() && Result; ++FieldOrdinal)
+				{
+					auto* Field = Fields[FieldOrdinal].second;
 					for (uint32 FieldIndex = 0; FieldIndex < Field->GetArrayDim() && Result; ++FieldIndex)
 					{
 						Writer.WriteStructField(FieldOrdinal, FieldIndex);
@@ -2014,7 +2020,7 @@ namespace Durin
 						if (!Result) Result.error().Route.insert(Result.error().Route.begin(),
 							{Property->NamePrivate.ToString(), ArrayIndex});
 					}
-				}, EPropertyScope::DeclaredOnly);
+				}
 				return Result;
 			}
 			default: return FailCanonicalToken(EReflectedMapKeyError::UnsupportedKind, Property, ArrayIndex);

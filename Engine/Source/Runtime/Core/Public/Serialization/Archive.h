@@ -50,7 +50,8 @@ namespace Durin
 		CanonicalMapOrder = 1 << 2,
 		RemainingPayload = 1 << 6,
 		CustomVersions = 1 << 7,
-		Position = 1 << 9
+		Position = 1 << 9,
+		Seek = 1 << 10
 	};
 
 	constexpr auto operator|(EArchiveCapability Left, EArchiveCapability Right) -> EArchiveCapability
@@ -228,6 +229,7 @@ namespace Durin
 		virtual CORE_API auto SerializeRawBytes(FMutableByteView Bytes) -> void;
 		CORE_API auto Serialize(void* Data, uint64 Size) -> void;
 		CORE_API auto WriteBytes(FByteView Bytes) -> void;
+		virtual CORE_API auto WriteZeros(uint64 Size) -> void;
 		CORE_API auto ReadBytes(FMutableByteView Bytes) -> void;
 		// Borrows an exact region until the input owner is released. Successive
 		// regions belong to the same contiguous backing span. Archives that cannot
@@ -238,6 +240,8 @@ namespace Durin
 				"Archive does not support borrowed input regions.");
 			return false;
 		}
+		// Validate a uint64-prefixed payload before writing its length or allocating input.
+		virtual auto CheckPayloadSize(uint64 Size, bool bString) -> void {}
 		// Transfers an owned byte Blob as a bounded count followed by exact bytes.
 		// Loads commit only after the complete payload has been validated and read.
 		CORE_API auto SerializeByteBlob(FByteBuffer& Bytes) -> void;
@@ -247,6 +251,11 @@ namespace Durin
 			FArchiveBulkDataValue& Value,
 			const FArchiveBulkDataParameters& Parameters) -> void;
 		virtual auto Tell() const -> uint64 { return 0; }
+		virtual auto TotalSize() const -> uint64 { return std::numeric_limits<uint64>::max(); }
+		virtual auto Seek(uint64) -> void
+		{
+			Fail(EArchiveFailureCode::UnsupportedCapability, "Archive does not support seeking.");
+		}
 		virtual auto GetRemainingPayloadBytes() const -> uint64 { return std::numeric_limits<uint64>::max(); }
 
 		CORE_API auto operator<<(bool& Value) -> FArchive&;
@@ -281,52 +290,12 @@ namespace Durin
 
 	private:
 		CORE_API auto FormatFailure() const -> std::string;
-		friend CORE_API auto SerializeBoundedString(
-			FArchive& Ar, std::string& Value, uint64 MaximumBytes) -> void;
 
 		FArchiveState State;
 		FArchiveVersionContext Versions;
 		std::unique_ptr<FArchiveFailure> Failure;
 		bool bCriticalError = false;
 		mutable std::string FormattedFailure;
-	};
-
-	// Saves persistent canonical bytes into a caller-owned buffer.
-	class FCanonicalMemoryWriter : public FArchive
-	{
-	public:
-		CORE_API explicit FCanonicalMemoryWriter(
-			FByteBuffer& Bytes,
-			EArchivePurpose Purpose = EArchivePurpose::DerivedDataPayload,
-			FArchiveState Context = {},
-			FArchiveVersionContext Versions = {});
-		CORE_API auto SerializeRawBytes(FMutableByteView Bytes) -> void override;
-		auto Tell() const -> uint64 override { return static_cast<uint64>(Bytes.size()); }
-
-	private:
-		FByteBuffer& Bytes;
-	};
-
-	// Loads persistent canonical bytes from a non-owning bounded span.
-	class FCanonicalMemoryReader : public FArchive
-	{
-	public:
-		CORE_API explicit FCanonicalMemoryReader(
-			FByteView Bytes,
-			EArchivePurpose Purpose = EArchivePurpose::DerivedDataPayload,
-			FArchiveState Context = {},
-			FArchiveVersionContext Versions = {});
-		CORE_API auto SerializeRawBytes(FMutableByteView Bytes) -> void override;
-		CORE_API auto ReadRegion(uint64 Size, FByteView& OutRegion) -> bool override;
-		auto Tell() const -> uint64 override { return Offset; }
-		auto GetRemainingPayloadBytes() const -> uint64 override
-		{
-			return static_cast<uint64>(Bytes.size()) - Offset;
-		}
-
-	private:
-		FByteView Bytes;
-		uint64 Offset = 0;
 	};
 
 	// Counts the canonical byte extent without allocating output storage.

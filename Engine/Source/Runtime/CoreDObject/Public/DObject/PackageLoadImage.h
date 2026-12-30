@@ -3,43 +3,31 @@
 #include "CoreMinimal.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/PackageLinker.h"
+#include "Serialization/SharedByteBuffer.h"
 
 namespace Durin::ObjectPackage
 {
-	// Tags and nonempty records follow v19 wire order. Each record identifies
-	// its containing tag, including records nested in arrays and maps.
+	// One validated export view. Each reader owns its own position.
 	struct FExportData
 	{
 		struct FField
 		{
-			uint32 Owner, Name;
+			uint32 Owner = 0, Name = 0;
 			FPropertyTypeName Type;
-			uint32 Offset;
-		};
-		struct FRecord
-		{
-			uint32 Offset, End, Count, ParentField;
-			bool bMapKey;
+			EPropertyProvenance Provenance{};
+			bool bNative = false;
+			uint32 Offset = 0;
 		};
 
-		FByteBuffer Bytes;
-		std::vector<FField> Fields;
-		std::vector<FRecord> Records;
-		uint32 NativeOffset = 0;
+		FSharedByteBuffer Bytes;
+		uint32 ExportIndex = 0;
 		uint32 PropertyCount = 0;
 
-		// The provenance byte immediately precedes the validated value. Root
-		// ownership follows the export split, nested ownership uses its high bit.
-		auto FieldFlags(const FField& Field, bool bRoot) const -> std::pair<EPropertyProvenance, bool>
-		{
-			const auto Flags = static_cast<uint8>(Bytes[Field.Offset - 1]);
-			return {static_cast<EPropertyProvenance>(Flags & 0x7f), bRoot ? Field.Offset >= NativeOffset : (Flags & 0x80) != 0};
-		}
+		// Advance over a sized field or its zero-name terminator. Offset addresses the payload.
+		COREDOBJECT_API auto ReadField(const FLinkerTables& Tables, uint32& Next, FField& Field) const -> bool;
 
-		// Read one leaf or container header. Struct members are independently
-		// addressable. Next points past the record or at the first array/map item.
-		// Only the selected leaf members are valid. Payload borrows inline bytes
-		// from this export until the archive finishes.
+		// Next advances past a leaf or to the first child of a record or container.
+		// Payload borrows inline bytes from this export until the archive finishes.
 		COREDOBJECT_API auto Read(const FLinkerTables& Tables, FPropertyTypeName Type, uint32& Next,
 			FSerializedValue& Leaf, uint32& Count, FByteView* Payload = nullptr) const -> bool;
 	};
@@ -51,7 +39,7 @@ namespace Durin::ObjectPackage
 	public:
 		FLinkerTables Tables;
 
-		COREDOBJECT_API auto Read(FByteView Main, uint64 BulkSize, const FPackagePath& Path,
+		COREDOBJECT_API auto Read(const FSharedByteBuffer& Main, uint64 BulkSize, const FPackagePath& Path,
 			std::vector<FPackageBulkDataEntry>* Entries = nullptr, uint64* Retained = nullptr) -> FPackageReaderResult;
 
 		// Only verified import uses cross the handoff. Cooked uses have no route.

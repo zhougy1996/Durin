@@ -6,7 +6,7 @@
 #include "StaticMeshDerivedDataKey.h"
 #include "StaticMeshSharedOutput.h"
 #include "StaticMeshSourceCodec.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::StaticMeshPrivate
 {
@@ -67,24 +67,26 @@ namespace Durin::StaticMeshPrivate
 				if (Payload->GetSize() != Geometry.GetDecodedGeometrySize() || Payload->GetSize() > MaximumStaticMeshSourceBytes
 					|| BuildSourceIdentity(SlotCount, MeshCount, FXxHash128::HashBuffer(Payload->GetBytes()), LODCount) != SourceHash)
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				FBinaryWriter SourceMetadata; SourceMetadata.WriteU32(SlotCount); SourceMetadata.WriteU32(MeshCount);
-				SourceMetadata.WriteU32(LODCount);
-				FBinaryWriter Settings({.MaximumTotalBytes = MaximumReconciliationBytes});
-				Settings.WriteU32(uint32(Slots.size()));
+				FByteBuffer SourceMetadataStorage;
+				FMemoryWriter SourceMetadata(SourceMetadataStorage); SourceMetadata.WriteInteger<uint32>(SlotCount); SourceMetadata.WriteInteger<uint32>(MeshCount);
+				SourceMetadata.WriteInteger<uint32>(LODCount);
+				FByteBuffer SettingsStorage;
+				FMemoryWriter Settings(SettingsStorage, {.MaximumTotalBytes = MaximumReconciliationBytes});
+				Settings.WriteInteger<uint32>(uint32(Slots.size()));
 				for (const auto& Slot : Slots)
 				{
 					if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 					const auto Name = Slot.Name.ToString();
 					if (Name.size() > 4096 || Slot.SourceName.size() > 4096)
 						return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-					Settings.WriteString(Name); Settings.WriteString(Slot.SourceName); Settings.WriteU32(Slot.SourceMaterialIndex);
+					Settings.WriteString(Name); Settings.WriteString(Slot.SourceName); Settings.WriteInteger<uint32>(Slot.SourceMaterialIndex);
 				}
-				if (Settings.HasError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+				if (Settings.IsError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				return OnResolved({std::vector<FBuildInput>{
-					{.Identity = SourceReference(SourceHash), .Metadata = FSharedByteBuffer::Take(SourceMetadata.TakeBytes()),
+					{.Identity = SourceReference(SourceHash), .Metadata = FSharedByteBuffer::Take(std::move(SourceMetadataStorage)),
 						.Values = {{"Geometry", *Payload}}},
 					{.Identity = ReconciliationReference(ReconciliationHash),
-						.Values = {{"Settings", FSharedByteBuffer::Take(Settings.TakeBytes())}}}}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+						.Values = {{"Settings", FSharedByteBuffer::Take(std::move(SettingsStorage))}}}}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 		private:
 			FStaticMeshSource Geometry;
@@ -112,24 +114,24 @@ namespace Durin::StaticMeshPrivate
 				const FBuildInput* Source = Context.FindInput("Source"); const FBuildInput* Settings = Context.FindInput("Reconciliation");
 				if (!Source || !Settings || Source->Identity != SourceReference(Source->Identity.Identity) || Settings->Identity != ReconciliationReference(Settings->Identity.Identity)
 					|| Source->Values.size() != 1 || Settings->Values.size() != 1 || Source->Values[0].Name != "Geometry" || Settings->Values[0].Name != "Settings" || !Settings->Metadata.IsEmpty()) return Fail("StaticMesh input representation is invalid.");
-				FBinaryReader Metadata(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 12});
+				FMemoryReader Metadata(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 12});
 				uint32 SlotCount = 0, MeshCount = 0, LODCount = 1;
-				if (!Metadata.ReadU32(SlotCount) || !Metadata.ReadU32(MeshCount)
-					|| (!Metadata.IsAtEnd() && !Metadata.ReadU32(LODCount)) || !Metadata.IsAtEnd())
+				if (!Metadata.ReadInteger<uint32>(SlotCount) || !Metadata.ReadInteger<uint32>(MeshCount)
+					|| (!Metadata.IsAtEnd() && !Metadata.ReadInteger<uint32>(LODCount)) || !Metadata.IsAtEnd())
 					return Fail("StaticMesh source metadata is invalid.");
 				const auto Bytes = Source->Values[0].Data.GetBytes();
 				if (BuildSourceIdentity(SlotCount, MeshCount, FXxHash128::HashBuffer(Bytes), LODCount) != Source->Identity.Identity)
 					return Fail("StaticMesh source semantic identity is invalid.");
-				FBinaryReader Reader(Settings->Values[0].Data.GetBytes(), {.MaximumTotalBytes = MaximumReconciliationBytes});
+				FMemoryReader Reader(Settings->Values[0].Data.GetBytes(), {.MaximumTotalBytes = MaximumReconciliationBytes});
 				uint32 ActualCount = 0;
-				if (!Reader.ReadU32(ActualCount) || ActualCount != *Count)
+				if (!Reader.ReadInteger<uint32>(ActualCount) || ActualCount != *Count)
 					return Fail("StaticMesh material count is invalid.");
 				std::vector<FStaticMeshBuildMaterialSlot> Slots;
 				std::unordered_set<FName> Names; std::unordered_set<uint32> Indices;
 				for (uint32 Index = 0; Index < ActualCount; ++Index)
 				{
 					std::string Name; FStaticMeshBuildMaterialSlot Slot;
-					if (!Reader.ReadString(Name, 4096) || !Reader.ReadString(Slot.SourceName, 4096) || !Reader.ReadU32(Slot.SourceMaterialIndex))
+					if (!Reader.ReadString(Name, 4096) || !Reader.ReadString(Slot.SourceName, 4096) || !Reader.ReadInteger<uint32>(Slot.SourceMaterialIndex))
 						return Fail("StaticMesh material descriptor is invalid.");
 					Slot.Name = FName(Name);
 					if (Slot.Name.IsNone() || !Names.insert(Slot.Name).second || !Indices.insert(Slot.SourceMaterialIndex).second)

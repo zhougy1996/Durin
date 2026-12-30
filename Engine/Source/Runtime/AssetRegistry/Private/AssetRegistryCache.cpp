@@ -7,6 +7,7 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::AssetPrivate
 {
@@ -90,10 +91,10 @@ namespace Durin::AssetPrivate
 			OutWarning = Bytes.error().GetMessage();
 			return false;
 		}
-		FBinaryReader Reader(*Bytes);
+		FMemoryReader Reader(*Bytes);
 		uint32 MountCount = 0;
-		if (!Reader.ReadAndValidateHeader(AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::DastFormatVersion)
-			|| !Reader.ReadU32(MountCount) || MountCount > MaximumRegistryEntries)
+		if (!ReadAndValidateBinaryHeader(Reader, AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::DastFormatVersion)
+			|| !Reader.ReadInteger<uint32>(MountCount) || MountCount > MaximumRegistryEntries)
 		{
 			OutWarning = "Ignoring incompatible or corrupt asset registry cache header.";
 			return false;
@@ -112,7 +113,7 @@ namespace Durin::AssetPrivate
 			return false;
 		}
 		uint64 EntryCount = 0;
-		if (!Reader.ReadU64(EntryCount) || EntryCount > MaximumRegistryEntries)
+		if (!Reader.ReadInteger<uint64>(EntryCount) || EntryCount > MaximumRegistryEntries)
 		{
 			OutWarning = "Ignoring invalid asset registry cache entry count.";
 			return false;
@@ -122,7 +123,7 @@ namespace Durin::AssetPrivate
 			FRegistryCacheEntry Entry;
 			uint32 TopLevelAssetCount = 0;
 			if (!Reader.ReadString(Entry.MountRoot) || !Reader.ReadString(Entry.RelativePath)
-				|| !Reader.ReadU32(TopLevelAssetCount)
+				|| !Reader.ReadInteger<uint32>(TopLevelAssetCount)
 				|| TopLevelAssetCount > MaximumRegistryDependencies)
 			{
 				OutWarning = "Ignoring corrupt asset registry cache entry.";
@@ -152,9 +153,9 @@ namespace Durin::AssetPrivate
 			}
 			uint32 DependencyCount = 0;
 			uint8 Flags = 0;
-			if (!Reader.ReadU8(Flags) || (Flags & ~std::to_underlying(PersistentPackageFlags)) != 0
-				|| !Reader.ReadU32(Entry.FormatVersion)
-				|| !Reader.ReadU32(DependencyCount) || DependencyCount > MaximumRegistryDependencies)
+			if (!Reader.ReadInteger<uint8>(Flags) || (Flags & ~std::to_underlying(PersistentPackageFlags)) != 0
+				|| !Reader.ReadInteger<uint32>(Entry.FormatVersion)
+				|| !Reader.ReadInteger<uint32>(DependencyCount) || DependencyCount > MaximumRegistryDependencies)
 			{
 				OutWarning = "Ignoring corrupt asset registry cache entry.";
 				OutEntries.clear();
@@ -175,7 +176,7 @@ namespace Durin::AssetPrivate
 				Entry.Dependencies.push_back(std::move(Dependency));
 			}
 			uint32 SoftCount = 0;
-			if (!Reader.ReadU32(SoftCount) || SoftCount > MaximumRegistryDependencies)
+			if (!Reader.ReadInteger<uint32>(SoftCount) || SoftCount > MaximumRegistryDependencies)
 			{
 				OutWarning = "Ignoring invalid soft dependency count in asset registry cache.";
 				OutEntries.clear();
@@ -194,7 +195,7 @@ namespace Durin::AssetPrivate
 				Entry.SoftDependencies.push_back(std::move(Dependency));
 			}
 			uint32 BuildCount = 0;
-			if (!Reader.ReadU32(BuildCount) || BuildCount > MaximumRegistryDependencies)
+			if (!Reader.ReadInteger<uint32>(BuildCount) || BuildCount > MaximumRegistryDependencies)
 			{
 				OutWarning = "Ignoring invalid build dependency count in asset registry cache.";
 				OutEntries.clear();
@@ -213,7 +214,7 @@ namespace Durin::AssetPrivate
 				Entry.BuildDependencies.push_back(std::move(Path));
 			}
 			uint32 SearchableCount = 0;
-			if (!Reader.ReadU32(SearchableCount) || SearchableCount > MaximumRegistryDependencies)
+			if (!Reader.ReadInteger<uint32>(SearchableCount) || SearchableCount > MaximumRegistryDependencies)
 			{
 				OutWarning = "Ignoring invalid searchable-name count in asset registry cache.";
 				OutEntries.clear();
@@ -233,14 +234,14 @@ namespace Durin::AssetPrivate
 			auto& Source = Entry.SourceMetadata;
 			auto ReadSource = [&]() {
 				uint32 Count = 0;
-				if (!Reader.ReadHash128(Source.SavedHash) || !Reader.ReadU32(Count) || Count > ObjectPackage::DastMaximumTableEntries) return false;
+				if (!Reader.ReadHash128(Source.SavedHash) || !Reader.ReadInteger<uint32>(Count) || Count > ObjectPackage::DastMaximumTableEntries) return false;
 				for (uint32 Index = 0; Index < Count; ++Index)
 				{
 					std::string Name;
 					if (!Reader.ReadString(Name) || Name.empty() || (Index && Name <= Source.ExportClasses.back())) return false;
 					Source.ExportClasses.push_back(std::move(Name));
 				}
-				if (!Reader.ReadU32(Count) || Count > ObjectPackage::DastMaximumTableEntries) return false;
+				if (!Reader.ReadInteger<uint32>(Count) || Count > ObjectPackage::DastMaximumTableEntries) return false;
 				for (uint32 Index = 0; Index < Count; ++Index)
 				{
 					FCustomVersion Version;
@@ -250,10 +251,10 @@ namespace Durin::AssetPrivate
 				}
 				return true;
 			};
-			if (!ReadSource() || !Reader.ReadU64(Entry.ObjectCount) || !Reader.ReadU64(Entry.BulkSegmentExtent)
+			if (!ReadSource() || !Reader.ReadInteger<uint64>(Entry.ObjectCount) || !Reader.ReadInteger<uint64>(Entry.BulkSegmentExtent)
 				|| !Reader.ReadHash128(Entry.BulkSegmentDigest)
 				|| ((Entry.BulkSegmentExtent == 0) != Entry.BulkSegmentDigest.IsZero())
-				|| !Reader.ReadU64(Entry.FileSize) || !Reader.ReadI64(Entry.LastWriteTimeTicks)
+				|| !Reader.ReadInteger<uint64>(Entry.FileSize) || !Reader.ReadInteger<int64>(Entry.LastWriteTimeTicks)
 				|| Entry.FormatVersion != ObjectPackage::DastFormatVersion
 				|| !std::ranges::binary_search(ExpectedMounts, Entry.MountRoot)
 				|| std::filesystem::path(Entry.RelativePath).is_absolute()
@@ -295,16 +296,17 @@ namespace Durin::AssetPrivate
 		std::ranges::sort(Entries, [](const FRegistryCacheEntry& A, const FRegistryCacheEntry& B) {
 			return std::tie(A.MountRoot, A.RelativePath) < std::tie(B.MountRoot, B.RelativePath);
 		});
-		FBinaryWriter Writer;
-		Writer.WriteHeader({AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::DastFormatVersion});
-		Writer.WriteU32(static_cast<uint32>(Mounts.size()));
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage);
+		WriteBinaryHeader(Writer, {AssetRegistryMagic, AssetRegistrySchemaVersion, ObjectPackage::DastFormatVersion});
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Mounts.size()));
 		for (const std::string& Mount : Mounts) Writer.WriteString(Mount);
-		Writer.WriteU64(Entries.size());
+		Writer.WriteInteger<uint64>(Entries.size());
 		for (const FRegistryCacheEntry& Entry : Entries)
 		{
 			Writer.WriteString(Entry.MountRoot);
 			Writer.WriteString(Entry.RelativePath);
-			Writer.WriteU32(static_cast<uint32>(Entry.TopLevelAssets.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Entry.TopLevelAssets.size()));
 			for (const FAssetData& Asset : Entry.TopLevelAssets)
 			{
 				Writer.WriteString(Asset.AssetPath.ToString());
@@ -317,39 +319,39 @@ namespace Durin::AssetPrivate
 					return false;
 				}
 			}
-			Writer.WriteU8(std::to_underlying(Entry.PackageFlags));
-			Writer.WriteU32(Entry.FormatVersion);
-			Writer.WriteU32(static_cast<uint32>(Entry.Dependencies.size()));
+			Writer.WriteInteger<uint8>(std::to_underlying(Entry.PackageFlags));
+			Writer.WriteInteger<uint32>(Entry.FormatVersion);
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Entry.Dependencies.size()));
 			for (const FPackagePath& Dependency : Entry.Dependencies) Writer.WriteString(Dependency.GetView());
-			Writer.WriteU32(static_cast<uint32>(Entry.SoftDependencies.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Entry.SoftDependencies.size()));
 			for (const FPackagePath& Dependency : Entry.SoftDependencies) Writer.WriteString(Dependency.GetView());
-			Writer.WriteU32(static_cast<uint32>(Entry.BuildDependencies.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Entry.BuildDependencies.size()));
 			for (const FPackagePath& Dependency : Entry.BuildDependencies) Writer.WriteString(Dependency.GetView());
-			Writer.WriteU32(static_cast<uint32>(Entry.SearchableNames.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Entry.SearchableNames.size()));
 			for (const std::string& Name : Entry.SearchableNames) Writer.WriteString(Name);
 			const auto& Source = Entry.SourceMetadata;
 			Writer.WriteHash128(Source.SavedHash);
-			Writer.WriteU32(static_cast<uint32>(Source.ExportClasses.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Source.ExportClasses.size()));
 			for (const auto& Name : Source.ExportClasses) Writer.WriteString(Name);
-			Writer.WriteU32(static_cast<uint32>(Source.CustomVersions.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Source.CustomVersions.size()));
 			for (const auto& Version : Source.CustomVersions)
 			{
 				Writer.WriteGuid(Version.Guid);
 				Writer.WriteInteger(Version.Version);
 			}
-			Writer.WriteU64(Entry.ObjectCount);
-			Writer.WriteU64(Entry.BulkSegmentExtent);
+			Writer.WriteInteger<uint64>(Entry.ObjectCount);
+			Writer.WriteInteger<uint64>(Entry.BulkSegmentExtent);
 			Writer.WriteHash128(Entry.BulkSegmentDigest);
-			Writer.WriteU64(Entry.FileSize);
-			Writer.WriteI64(Entry.LastWriteTimeTicks);
+			Writer.WriteInteger<uint64>(Entry.FileSize);
+			Writer.WriteInteger<int64>(Entry.LastWriteTimeTicks);
 		}
-		Writer.WriteHash128(FXxHash128::HashBuffer(Writer.GetBytes()));
-		if (Writer.HasError())
+		Writer.WriteHash128(FXxHash128::HashBuffer(WriterStorage));
+		if (Writer.IsError())
 		{
 			OutWarning = "Asset registry cache exceeds encoding limits.";
 			return false;
 		}
-		if (auto FileError = FFileHelper::SaveArrayToFileAtomically(Writer.GetBytes(), RegistryCachePath()); !FileError)
+		if (auto FileError = FFileHelper::SaveArrayToFileAtomically(WriterStorage, RegistryCachePath()); !FileError)
 		{
 			OutWarning = FileError.error().GetMessage();
 			return false;

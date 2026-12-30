@@ -12,7 +12,7 @@
 #include "ShaderCompileUtilities.h"
 #include "SlangShaderCompiler.h"
 #include "ShaderBuild/ShaderPaths.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Hash/CanonicalHash.h"
 
 namespace Durin
@@ -70,11 +70,11 @@ namespace Durin
 		{
 			const auto* Bytes = Context.FindConstant<std::string>("Options");
 			if (!Bytes) return {};
-			FBinaryReader Reader(std::as_bytes(std::span(Bytes->data(), Bytes->size())), {.MaximumTotalBytes = 1024 * 1024});
+			FMemoryReader Reader(std::as_bytes(std::span(Bytes->data(), Bytes->size())), {.MaximumTotalBytes = 1024 * 1024});
 			std::string Path, Environment;
 			FShaderTargetIdentity Target;
 			uint32 Version = 0, Generated = 0, Count = 0;
-			if (!Reader.ReadU32(Version) || Version != ShaderCompileConstantsSchemaVersion
+			if (!Reader.ReadInteger<uint32>(Version) || Version != ShaderCompileConstantsSchemaVersion
 				|| !Reader.ReadString(Path, ShaderCaptureLimits::MaximumPathBytes) || Path.empty()
 				|| !Reader.ReadString(Environment, 32768)) return {};
 			if (!ShaderCompiledOutput::ReadTarget(Reader, Target)) return {};
@@ -82,41 +82,41 @@ namespace Durin
 			Result.Value.VirtualShaderPath = std::move(Path);
 			Result.Value.CompilerEnvironment = std::move(Environment);
 			if ((Result.Value.Target != VulkanShaderTarget && Result.Value.Target != MetalShaderTarget)
-				|| !Reader.ReadU32(Generated) || Generated > 1
-				|| !Reader.ReadU32(Count) || !Count || Count > 32) return {};
+				|| !Reader.ReadInteger<uint32>(Generated) || Generated > 1
+				|| !Reader.ReadInteger<uint32>(Count) || !Count || Count > 32) return {};
 			Result.Generated = Generated != 0; Result.Value.EntryPoints.reserve(Count); Result.Value.Frequencies.reserve(Count);
 			std::set<std::pair<std::string, uint32>> UniqueEntries;
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				std::string Name; uint32 Frequency = 0;
-				if (!Reader.ReadString(Name, 32768) || Name.empty() || !Reader.ReadU32(Frequency)
+				if (!Reader.ReadString(Name, 32768) || Name.empty() || !Reader.ReadInteger<uint32>(Frequency)
 					|| Frequency > uint32(EShaderFrequency::RayMiss) || !UniqueEntries.emplace(Name, Frequency).second) return {};
 				FXxHash128 Signature;
-				if (!Reader.ReadU64(Signature.HashLow) || !Reader.ReadU64(Signature.HashHigh)) return {};
+				if (!Reader.ReadInteger<uint64>(Signature.HashLow) || !Reader.ReadInteger<uint64>(Signature.HashHigh)) return {};
 				if (!Signature.IsZero())
 					Result.Value.ParameterSignatures.emplace(std::pair{Name, EShaderFrequency(Frequency)}, Signature);
 				Result.Value.EntryPoints.push_back(std::move(Name)); Result.Value.Frequencies.push_back(EShaderFrequency(Frequency));
 			}
-			if (!Reader.ReadU32(Count) || Count > 256) return {};
+			if (!Reader.ReadInteger<uint32>(Count) || Count > 256) return {};
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				std::string Name;
 				uint32 Slot, ResourceIndex;
-				if (!Reader.ReadString(Name, 32768) || Name.empty() || !Reader.ReadU32(Slot)
-					|| Slot >= uint32(ERHIUniformBufferStaticSlot::Count) || !Reader.ReadU32(ResourceIndex)
+				if (!Reader.ReadString(Name, 32768) || Name.empty() || !Reader.ReadInteger<uint32>(Slot)
+					|| Slot >= uint32(ERHIUniformBufferStaticSlot::Count) || !Reader.ReadInteger<uint32>(ResourceIndex)
 					|| !Result.Value.StaticUniforms.emplace(std::move(Name),
 						FShaderStaticUniformMember{ERHIUniformBufferStaticSlot(Slot), ResourceIndex}).second) return {};
 			}
-			if (!Reader.ReadU32(Count) || Count > 512) return {};
+			if (!Reader.ReadInteger<uint32>(Count) || Count > 512) return {};
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				FShaderMacroDefinition Macro; uint32 HasValue = 0; std::string Value;
-				if (!Reader.ReadString(Macro.Name, 32768) || !Reader.ReadU32(HasValue) || HasValue > 1
+				if (!Reader.ReadString(Macro.Name, 32768) || !Reader.ReadInteger<uint32>(HasValue) || HasValue > 1
 					|| !Reader.ReadString(Value, 32768) || (!HasValue && !Value.empty())) return {};
 				if (HasValue) Macro.Value = std::move(Value);
 				Result.Value.Macros.push_back(std::move(Macro));
 			}
-			if (!Reader.ReadU32(Count) || Count > 256) return {};
+			if (!Reader.ReadInteger<uint32>(Count) || Count > 256) return {};
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				std::string Root;
@@ -177,8 +177,9 @@ namespace Durin
 				}
 				FBuildInput Input{.Identity = Identity};
 				Input.Values.reserve(Dependencies.size() + 1 + bool(Generated));
-				FBinaryWriter Metadata({.MaximumTotalBytes = ShaderCaptureLimits::MaximumFileTableBytes});
-				Metadata.WriteU32(uint32(Dependencies.size())); uint64 Bytes = 0;
+				FByteBuffer MetadataStorage;
+				FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = ShaderCaptureLimits::MaximumFileTableBytes});
+				Metadata.WriteInteger<uint32>(uint32(Dependencies.size())); uint64 Bytes = 0;
 				for (size_t Index = 0; Index < Dependencies.size(); ++Index)
 				{
 					if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
@@ -194,8 +195,8 @@ namespace Durin
 				}
 				if (Generated)
 					Input.Values.push_back({"Generated", FSharedByteBuffer::Copy(std::as_bytes(std::span(Generated->data(), Generated->size())))});
-				if (Metadata.HasError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				Input.Values.push_back({"FileTable", FSharedByteBuffer::Take(Metadata.TakeBytes())});
+				if (Metadata.IsError()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+				Input.Values.push_back({"FileTable", FSharedByteBuffer::Take(std::move(MetadataStorage))});
 				return OnResolved({std::vector{std::move(Input)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 		};
@@ -218,8 +219,8 @@ namespace Durin
 				const auto& Input = *InputPtr;
 				const auto* Table = FindInputValue(Input, "FileTable");
 				if (!Input.Metadata.IsEmpty() || !Table) return Fail(Invalid());
-				FBinaryReader Reader(Table->Data.GetBytes(), {.MaximumTotalBytes = ShaderCaptureLimits::MaximumFileTableBytes}); uint32 Count = 0;
-				if (!Reader.ReadU32(Count) || Count > ShaderCaptureLimits::MaximumFiles || Input.Values.size() != Count + 1 + size_t(Options->Generated)) return Fail(Invalid());
+				FMemoryReader Reader(Table->Data.GetBytes(), {.MaximumTotalBytes = ShaderCaptureLimits::MaximumFileTableBytes}); uint32 Count = 0;
+				if (!Reader.ReadInteger<uint32>(Count) || Count > ShaderCaptureLimits::MaximumFiles || Input.Values.size() != Count + 1 + size_t(Options->Generated)) return Fail(Invalid());
 				std::map<std::string, FSharedByteBuffer> Files; FShaderMetaData Meta;
 				uint64 Bytes = 0;
 				for (uint32 Index = 0; Index < Count; ++Index)
@@ -261,37 +262,37 @@ namespace Durin
 	}
 	namespace
 	{
-		auto WriteSessionOptions(FBinaryWriter& Writer, const FShaderCompileOptions& Options,
+		auto WriteSessionOptions(FMemoryWriter& Writer, const FShaderCompileOptions& Options,
 			const std::vector<std::string>& Roots, bool Generated) -> void
 		{
-			Writer.WriteU32(ShaderCompileConstantsSchemaVersion);
+			Writer.WriteInteger<uint32>(ShaderCompileConstantsSchemaVersion);
 			Writer.WriteString(Options.VirtualShaderPath); Writer.WriteString(Options.CompilerEnvironment);
 			ShaderCompiledOutput::WriteTarget(Writer, Options.Target);
-			Writer.WriteU32(Generated); Writer.WriteU32(uint32(Options.EntryPoints.size()));
+			Writer.WriteInteger<uint32>(Generated); Writer.WriteInteger<uint32>(uint32(Options.EntryPoints.size()));
 			for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
 			{
 				const auto& Name = Options.EntryPoints[Index];
 				const auto Frequency = Options.Frequencies[Index];
 				Writer.WriteString(Name);
-				Writer.WriteU32(uint32(Frequency));
+				Writer.WriteInteger(uint32(Frequency));
 				const auto It = Options.ParameterSignatures.find({Name, Frequency});
 				const auto Signature = It == Options.ParameterSignatures.end() ? FXxHash128{} : It->second;
-				Writer.WriteU64(Signature.HashLow);
-				Writer.WriteU64(Signature.HashHigh);
+				Writer.WriteInteger<uint64>(Signature.HashLow);
+				Writer.WriteInteger<uint64>(Signature.HashHigh);
 			}
-			Writer.WriteU32(uint32(Options.StaticUniforms.size()));
+			Writer.WriteInteger<uint32>(uint32(Options.StaticUniforms.size()));
 			for (const auto& [Name, Member] : Options.StaticUniforms)
 			{
 				Writer.WriteString(Name);
-				Writer.WriteU32(uint32(Member.Slot));
-				Writer.WriteU32(Member.ResourceIndex);
+				Writer.WriteInteger(uint32(Member.Slot));
+				Writer.WriteInteger<uint32>(Member.ResourceIndex);
 			}
-			Writer.WriteU32(uint32(Options.Macros.size()));
+			Writer.WriteInteger<uint32>(uint32(Options.Macros.size()));
 			for (const auto& Macro : Options.Macros)
 			{
-				Writer.WriteString(Macro.Name); Writer.WriteU32(Macro.Value.has_value()); Writer.WriteString(Macro.Value.value_or(""));
+				Writer.WriteString(Macro.Name); Writer.WriteInteger<uint32>(Macro.Value.has_value()); Writer.WriteString(Macro.Value.value_or(""));
 			}
-			Writer.WriteU32(uint32(Roots.size())); for (const auto& Root : Roots) Writer.WriteString(Root);
+			Writer.WriteInteger<uint32>(uint32(Roots.size())); for (const auto& Root : Roots) Writer.WriteString(Root);
 		}
 	}
 	auto MakeShaderSessionRequest(const FShaderCompileOptions& Options, uint64 BuilderVersion,
@@ -332,10 +333,10 @@ namespace Durin
 		for (const auto& [Name, Member] : Options.StaticUniforms)
 			if (Name.empty() || Name.size() > 32768 || uint32(Member.Slot) >= uint32(ERHIUniformBufferStaticSlot::Count))
 				return std::unexpected("Invalid shader static uniform assignment.");
-		FBinaryWriter Writer({.MaximumTotalBytes = 1024 * 1024});
+		FByteBuffer Encoded;
+		FMemoryWriter Writer(Encoded, {.MaximumTotalBytes = 1024 * 1024});
 		WriteSessionOptions(Writer, Options, Roots, bool(GeneratedSource));
-		if (Writer.HasError()) return std::unexpected(std::string("Shader entry-point request is invalid."));
-		const auto Encoded = Writer.TakeBytes();
+		if (Writer.IsError()) return std::unexpected(std::string("Shader entry-point request is invalid."));
 		auto Descriptor = GetShaderBuildDescriptor();
 		FBuildDefinitionBuilder DefinitionBuilder(Descriptor.Name);
 		DefinitionBuilder.AddConstant("BuilderVersion", BuilderVersion);

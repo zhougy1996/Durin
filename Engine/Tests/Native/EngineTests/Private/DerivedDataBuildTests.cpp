@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include "DerivedDataBuildDefinition.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace
 {
@@ -93,14 +93,14 @@ TEST(FBuildDefinitionTests, EveryFunctionAndInputIdentityFieldInvalidatesTheKey)
 TEST(FBuildDefinitionTests, CanonicalActionWritesIndependentBuildAndFunctionGuids)
 {
 	const auto Original = Definition();
-	FBinaryReader Reader(Original.GetCanonicalBytes());
+	FMemoryReader Reader(Original.GetCanonicalBytes());
 	FGuid BuildVersion, FunctionVersion;
 	uint64 Length = 0;
 	FByteBuffer StringBytes;
-	ASSERT_TRUE(Reader.ReadU64(Length) && Reader.ReadBytes(StringBytes, Length, 128));
+	ASSERT_TRUE(Reader.ReadInteger<uint64>(Length) && Reader.ReadBuffer(StringBytes, Length, 128));
 	EXPECT_TRUE(std::ranges::equal(StringBytes, std::as_bytes(std::span{std::string_view("Durin.DerivedData.BuildAction")})));
 	ASSERT_TRUE(Reader.ReadGuid(BuildVersion));
-	ASSERT_TRUE(Reader.ReadU64(Length) && Reader.ReadBytes(StringBytes, Length, 128));
+	ASSERT_TRUE(Reader.ReadInteger<uint64>(Length) && Reader.ReadBuffer(StringBytes, Length, 128));
 	EXPECT_TRUE(std::ranges::equal(StringBytes, std::as_bytes(std::span{std::string_view("Fixture.Copy")})));
 	ASSERT_TRUE(Reader.ReadGuid(FunctionVersion));
 	EXPECT_EQ(BuildVersion, CurrentBuildSystemVersion);

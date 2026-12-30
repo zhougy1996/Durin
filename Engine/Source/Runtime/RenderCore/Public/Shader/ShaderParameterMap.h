@@ -42,8 +42,8 @@ namespace Durin
 		FAllocationTable ParameterMap;
 	};
 
-	class FBinaryReader;
-	class FBinaryWriter;
+	class FMemoryReader;
+	class FMemoryWriter;
 
 	// The single portable ordering used by compiler emission and target restoration.
 	template<class T>
@@ -70,8 +70,8 @@ namespace Durin
 			auto operator==(const FMember&) const -> bool = default;
 		};
 		static constexpr uint32 Version = 1;
-		RENDERCORE_API auto Write(FBinaryWriter& Writer) const -> void;
-		RENDERCORE_API static auto Read(FBinaryReader& Reader, FXxHash128 Identity)
+		RENDERCORE_API auto Write(FMemoryWriter& Writer) const -> void;
+		RENDERCORE_API static auto Read(FMemoryReader& Reader, FXxHash128 Identity)
 			-> std::expected<FShaderBindingContent, std::string>;
 
 		// Return descriptors in member order, with every physical address claimed exactly once.

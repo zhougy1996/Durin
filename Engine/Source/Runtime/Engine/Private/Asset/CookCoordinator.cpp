@@ -15,7 +15,7 @@
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/World.h"
 #include "Materials/Material.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITOR
 #include "Shader/IShaderBuildModule.h"
 #include "TargetPlatform.h"
@@ -712,9 +712,10 @@ namespace Durin
 								return Input.Kind == ECookBuildDependencyKind::SourcePackage && Input.LogicalName == Path.ToString();
 							});
 							if (Source == Local.end()) throw std::runtime_error("Missing map source dependency.");
-							FBinaryWriter Writer;
+							FByteBuffer WriterStorage;
+							FMemoryWriter Writer(WriterStorage);
 							Writer.WriteHash128(Key);
-							Source->Value = Writer.TakeBytes();
+							Source->Value = std::move(WriterStorage);
 							if (Trace && Request.ExplainPackage == CellPath)
 							{
 								Trace->Select(Path, "included");

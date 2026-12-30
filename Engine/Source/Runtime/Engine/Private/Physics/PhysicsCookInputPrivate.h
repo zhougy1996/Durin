@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Asset/AssetBuildTaskContext.h"
 #include "Physics/PhysicsCookHelper.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITOR
 	#include "Asset/PreparedBuild.h"
 #endif
@@ -32,7 +32,8 @@ namespace Durin::PhysicsPrivate
 		FXxHash128Builder Hash;
 		for (const auto& [Bytes, Stride] : {std::pair{Positions, size_t(12)}, std::pair{Indices, size_t(4)}})
 		{
-			FBinaryWriter Header; Header.WriteU64(Bytes.size() / Stride); Hash.Update(Header.GetBytes());
+			FByteBuffer HeaderStorage;
+			FMemoryWriter Header(HeaderStorage); Header.WriteInteger<uint64>(Bytes.size() / Stride); Hash.Update(HeaderStorage);
 			Hash.Update(Bytes);
 		}
 		return Hash.Finalize();

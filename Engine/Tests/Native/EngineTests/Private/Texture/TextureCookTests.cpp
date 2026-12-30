@@ -60,6 +60,7 @@
 #include "Engine/World.h"
 #include "Rendering/SceneInterface.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "StaticMeshTestAccess.h"
@@ -606,7 +607,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_FALSE(ContainsText(DiagnosticPackage, "SourceContentHash"));
 
 	Durin::FTexturePlatformData DecodedPlatformData;
-	Durin::FCanonicalMemoryReader PayloadAr(
+	Durin::FMemoryReader PayloadAr(
 		FirstBulk, Durin::EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	DecodedPlatformData.Serialize(PayloadAr);
 	ASSERT_FALSE(PayloadAr.IsError()) << PayloadAr.GetError();

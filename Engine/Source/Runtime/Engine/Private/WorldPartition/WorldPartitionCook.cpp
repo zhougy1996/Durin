@@ -10,7 +10,7 @@
 #include "DObject/Package.h"
 #include "Engine/World.h"
 #include "WorldPartition/WorldPartitionStreamingGeneration.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -128,13 +128,14 @@ namespace Durin
 			// Include reflected and native state as well as bulk before platform preparation.
 			FByteBuffer Bytes, Bulk;
 			if (!SerializeAssetPackageClosure(Package, Bytes, Bulk)) throw std::runtime_error("Cannot snapshot " + Name);
-			FBinaryWriter Key;
+			FByteBuffer KeyStorage;
+			FMemoryWriter Key(KeyStorage);
 			Key.WriteString("world-partition-cell/2");
 			Key.WriteString(Name);
 			for (auto* Actor : Cell.Actors) Key.WriteGuid(static_cast<AActor*>(Actor)->GetActorGuid());
 			Key.WriteHash128(FXxHash128::HashBuffer(Bytes));
 			Key.WriteHash128(FXxHash128::HashBuffer(Bulk));
-			if (TryReuse(Path, FXxHash128::HashBuffer(Key.GetBytes()))) continue;
+			if (TryReuse(Path, FXxHash128::HashBuffer(KeyStorage))) continue;
 			if (auto Result = Context.AddPackage(Package); !Result) return Result;
 		}
 		// Package preparation also walks Outer children. Hide spatial subtrees only

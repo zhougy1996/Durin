@@ -1,4 +1,5 @@
 #include "TextureDerivedDataBuild.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITOR
 #include "Texture/ITextureCompressorModule.h"
 #include "Texture/TextureCube.h"
@@ -60,9 +61,9 @@ namespace Durin::TexturePrivate
 				const auto* Source = Context.FindInput("Source");
 				if (!Source || !MatchesTextureSourceInputFormat(Source->Identity, Kind, Options->SourceFormat)
 					|| Source->Values.empty() || (LongLat && Source->Values.size() != 1)) return Fail("Cube input representation is invalid.");
-				FBinaryReader Metadata(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
+				FMemoryReader Metadata(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
 				uint32 Width = 0, Height = 0, Channels = 0, Transparency = 0;
-				if (!Metadata.ReadU32(Width) || !Metadata.ReadU32(Height) || !Metadata.ReadU32(Channels) || !Metadata.ReadU32(Transparency)
+				if (!Metadata.ReadInteger<uint32>(Width) || !Metadata.ReadInteger<uint32>(Height) || !Metadata.ReadInteger<uint32>(Channels) || !Metadata.ReadInteger<uint32>(Transparency)
 					|| !Metadata.IsAtEnd() || !Width || !Height || Width > MaximumTextureCubePanoramaDimension || Height > MaximumTextureCubePanoramaDimension
 					|| !Channels || Channels > 4 || Transparency > 63 || (Float && (Channels != 4 || Transparency != 0)))
 					return Fail("Cube input metadata is invalid.");

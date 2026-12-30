@@ -4,6 +4,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -127,18 +128,18 @@ namespace Durin
 			if (!std::filesystem::is_regular_file(IndexPath(), Error)) return;
 			auto Bytes = FFileHelper::LoadFileToArray(IndexPath());
 			if (!Bytes) return;
-			FBinaryReader Reader(*Bytes);
+			FMemoryReader Reader(*Bytes);
 			uint32 Count = 0;
-			if (!Reader.ReadAndValidateHeader(ThumbnailIndexMagic,
+			if (!ReadAndValidateBinaryHeader(Reader, ThumbnailIndexMagic,
 					ThumbnailIndexSchemaVersion, Settings.FormatVersion)
-				|| !Reader.ReadU32(Count) || Count > MaximumIndexEntries)
+				|| !Reader.ReadInteger<uint32>(Count) || Count > MaximumIndexEntries)
 				return;
 			std::unordered_map<std::string, FObjectIndexEntry> Loaded;
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
 				FObjectIndexEntry Entry;
-				if (!Reader.ReadString(Entry.Key, 128) || !Reader.ReadU64(Entry.EncodedBytes)
-					|| !Reader.ReadU64(Entry.LastAccess) || !IsSafeKey(Entry.Key)
+				if (!Reader.ReadString(Entry.Key, 128) || !Reader.ReadInteger<uint64>(Entry.EncodedBytes)
+					|| !Reader.ReadInteger<uint64>(Entry.LastAccess) || !IsSafeKey(Entry.Key)
 					|| Entry.EncodedBytes > Settings.MaximumObjectBytes
 					|| !Loaded.emplace(Entry.Key, Entry).second)
 					return;
@@ -157,17 +158,18 @@ namespace Durin
 			Sorted.reserve(Entries.size());
 			for (const auto& [Key, Entry] : Entries) Sorted.push_back(Entry);
 			std::ranges::sort(Sorted, {}, &FObjectIndexEntry::Key);
-			FBinaryWriter Writer;
-			Writer.WriteHeader({ThumbnailIndexMagic,
+			FByteBuffer WriterStorage;
+			FMemoryWriter Writer(WriterStorage);
+			WriteBinaryHeader(Writer, {ThumbnailIndexMagic,
 				ThumbnailIndexSchemaVersion, Settings.FormatVersion});
-			Writer.WriteU32(static_cast<uint32>(Sorted.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Sorted.size()));
 			for (const FObjectIndexEntry& Entry : Sorted)
 			{
 				Writer.WriteString(Entry.Key);
-				Writer.WriteU64(Entry.EncodedBytes);
-				Writer.WriteU64(Entry.LastAccess);
+				Writer.WriteInteger<uint64>(Entry.EncodedBytes);
+				Writer.WriteInteger<uint64>(Entry.LastAccess);
 			}
-			if (FFileHelper::SaveArrayToFileAtomically(Writer.GetBytes(), IndexPath()))
+			if (FFileHelper::SaveArrayToFileAtomically(WriterStorage, IndexPath()))
 			{
 				UnsavedAccesses = 0;
 				UnsavedMutations = 0;

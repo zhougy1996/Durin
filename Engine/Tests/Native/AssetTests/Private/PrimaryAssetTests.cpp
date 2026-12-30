@@ -1,7 +1,7 @@
 #include "NativeTaskEnvironment.h"
 #include "Engine/World.h"
 #include "Tasks/TaskScheduler.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "DObject/AssetManagementSerialization.h"
 #include "Engine/AssetManager.h"
 #include "Asset/Load.h"
@@ -811,15 +811,17 @@ TEST(PrimaryAssetValueTests, IdentityAndBundleEncodingRejectMalformedInputs)
 	ASSERT_TRUE(Data.AddBundleAsset(FName("Game"), Path("A")));
 	ASSERT_TRUE(Data.AddBundleAsset(FName("Game"), Path("A")));
 	ASSERT_EQ(Data.Bundles[0].BundleAssets.size(), 2u);
-	FBinaryWriter Writer;
+	FByteBuffer WriterStorage;
+	FMemoryWriter Writer(WriterStorage);
 	ASSERT_TRUE(WriteAssetManagementMetadata(Writer, Value, Data));
-	FBinaryReader Reader(Writer.GetBytes());
+	FMemoryReader Reader(WriterStorage);
 	FPrimaryAssetId Loaded; FAssetBundleData LoadedData;
 	ASSERT_TRUE(ReadAssetManagementMetadata(Reader, Loaded, LoadedData));
 	EXPECT_EQ(Loaded, Value); EXPECT_EQ(LoadedData, Data);
 	Data.Bundles.push_back(Data.Bundles[0]);
-	FBinaryWriter Bad;
+	FByteBuffer BadStorage;
+	FMemoryWriter Bad(BadStorage);
 	ASSERT_TRUE(WriteAssetManagementMetadata(Bad, Value, Data));
-	FBinaryReader BadReader(Bad.GetBytes()); LoadedData = {};
+	FMemoryReader BadReader(BadStorage); LoadedData = {};
 	EXPECT_FALSE(ReadAssetManagementMetadata(BadReader, Loaded, LoadedData));
 }

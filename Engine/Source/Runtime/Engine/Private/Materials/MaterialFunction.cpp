@@ -7,7 +7,7 @@
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialExpressionSnapshot.h"
 #include "Materials/MaterialExpressionParameter.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "DObject/Class.h"
 #include "Asset/Load.h"
 
@@ -89,7 +89,8 @@ namespace Durin
 	// Compare edits within this process only. The persisted StateId remains the shader dependency.
 	static auto CaptureFunctionStructure(const FMaterialExpressionCollection& Body) -> std::optional<FXxHash128>
 	{
-		FBinaryWriter Data;
+		FByteBuffer DataStorage;
+		FMemoryWriter Data(DataStorage);
 		std::vector<FPropertyValueSnapshotPayload> Fields;
 		for (const auto& Node : Body.Expressions)
 		{
@@ -101,9 +102,9 @@ namespace Durin
 				const auto Definition = Parameter->GetParameterValue().value();
 				Data.WriteGuid(Definition.Id);
 				Data.WriteString(Definition.Name.ToString());
-				Data.WriteU8(static_cast<uint8>(Definition.GetType()));
+				Data.WriteInteger<uint8>(static_cast<uint8>(Definition.GetType()));
 				if (Definition.GetType() == EMaterialParameterType::Texture)
-					Data.WriteU8(static_cast<uint8>(Definition.Value.GetTexture().Dimension));
+					Data.WriteInteger<uint8>(static_cast<uint8>(Definition.Value.GetTexture().Dimension));
 			}
 			Fields.clear();
 			if (!CaptureMaterialExpressionProperties(*Node, Fields)) return {};
@@ -125,8 +126,8 @@ namespace Durin
 				}
 			}
 		}
-		if (Data.HasError()) return {};
-		return FXxHash128::HashBuffer(Data.GetBytes());
+		if (Data.IsError()) return {};
+		return FXxHash128::HashBuffer(DataStorage);
 	}
 
 	auto DMaterialFunction::PostLoad() -> void

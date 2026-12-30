@@ -20,6 +20,7 @@
 #include "RHI.h"
 #include "RenderingThread.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
 #include "StaticMesh/StaticMeshSharedOutput.h"
 #include "StaticMesh/StaticMeshDerivedDataKey.h"
@@ -71,7 +72,7 @@ namespace
 		std::string& OutError) -> bool
 	{
 		Durin::FByteBuffer Candidate;
-		FCanonicalMemoryWriter Ar(Candidate,
+		FMemoryWriter Ar(Candidate,
 			EArchivePurpose::DerivedDataPayload,
 			{.Target = {Platform == EAssetPayloadTargetPlatform::Win64 ? "Win64"
 				: Platform == EAssetPayloadTargetPlatform::MacOS ? "MacOS" : "", "Game"}});
@@ -88,7 +89,7 @@ namespace
 		FStaticMeshPayloadData& OutPayload) -> std::expected<void, FArchiveFailure>
 	{
 		FStaticMeshPayloadData Candidate;
-		FCanonicalMemoryReader Ar(Bytes,
+		FMemoryReader Ar(Bytes,
 			EArchivePurpose::DerivedDataPayload,
 			{.Target = {Platform == EAssetPayloadTargetPlatform::Win64 ? "Win64"
 				: Platform == EAssetPayloadTargetPlatform::MacOS ? "MacOS" : "", "Game"}});
@@ -779,7 +780,7 @@ TEST(FStaticMeshPayloadCodecTests, ArchiveReplacesOptionalStreamsAndPreservesSav
 	ExpectEquivalent(Source, Before);
 
 	FStaticMeshPayloadData Loaded = MakeMultiMaterialFixture();
-	FCanonicalMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+	FMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 	Loaded.Serialize(Reader);
 	ASSERT_FALSE(Reader.IsError()) << Reader.GetError();
 	ASSERT_TRUE(RequireArchiveEnd(Reader));
@@ -790,7 +791,7 @@ TEST(FStaticMeshPayloadCodecTests, ArchiveReplacesOptionalStreamsAndPreservesSav
 
 	FByteBuffer Adjacent = Bytes;
 	Adjacent.insert(Adjacent.end(), Bytes.begin(), Bytes.end());
-	FCanonicalMemoryReader Parent(Adjacent, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+	FMemoryReader Parent(Adjacent, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 	Loaded.Serialize(Parent);
 	ASSERT_FALSE(Parent.IsError());
 	EXPECT_EQ(Parent.GetRemainingPayloadBytes(), Bytes.size());
@@ -799,7 +800,7 @@ TEST(FStaticMeshPayloadCodecTests, ArchiveReplacesOptionalStreamsAndPreservesSav
 
 	FByteBuffer Oversized = Bytes;
 	WriteU64(Oversized, 44, MaximumStaticMeshPayloadBytes + 1);
-	FCanonicalMemoryReader Limits(Oversized, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
+	FMemoryReader Limits(Oversized, EArchivePurpose::DerivedDataPayload, {.Target = {"Win64", "Game"}});
 	FStaticMeshPayloadData Discarded;
 	Discarded.Serialize(Limits);
 	ASSERT_TRUE(Limits.IsError());
@@ -816,10 +817,10 @@ TEST(FStaticMeshPayloadCodecTests, ArchiveTargetIsRequiredBeforePayloadTransfer)
 		{
 			FArchiveState Context{.Target = {Platform, "Game"}};
 			FByteBuffer Bytes;
-			FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context);
+			FMemoryWriter Writer(Bytes, EArchivePurpose::DerivedDataPayload, Context);
 			FCountingArchive Counter(EArchivePurpose::DerivedDataPayload, Context);
 			FHashingArchive Hasher(EArchivePurpose::DerivedDataPayload, Context);
-			FCanonicalMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, Context);
+			FMemoryReader Reader(Bytes, EArchivePurpose::DerivedDataPayload, Context);
 			for (FArchive* Ar : {static_cast<FArchive*>(&Writer), static_cast<FArchive*>(&Counter),
 				static_cast<FArchive*>(&Hasher), static_cast<FArchive*>(&Reader)})
 			{
@@ -871,7 +872,7 @@ TEST(FStaticMeshPayloadConversionTests, PublicCookedDecoderCommitsOnlyCompletePr
 {
 	FStaticMeshPayloadData Payload = MakeSingleSectionFixture();
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+	FMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	Payload.Serialize(Writer);
 	ASSERT_FALSE(Writer.IsError());
 	std::vector<FMeshMaterialSlotDefinition> Slots(Payload.MaterialSlotCount);
@@ -1027,7 +1028,7 @@ TEST(FStaticMeshCookedProductTests, CollisionMismatchOwnsSourceMode)
 	FPhysicsCollisionPayloadData Payload;
 	ASSERT_TRUE(MakePhysicsCollisionPayloadData(Geometry, Payload));
 	FByteBuffer Bytes;
-	FCanonicalMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
+	FMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload, {.Target = {"Win64", "Game"}});
 	Payload.Serialize(Ar);
 	ASSERT_FALSE(Ar.IsError()) << Ar.GetError();
 	FStaticMeshCookedProduct Product;

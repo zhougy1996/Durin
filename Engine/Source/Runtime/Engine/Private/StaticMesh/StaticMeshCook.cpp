@@ -24,6 +24,7 @@
 #include "Hash/XxHash.h"
 #include "Physics/BodySetup.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
@@ -277,7 +278,7 @@ namespace Durin
 				if (!ValidateStaticMeshMaterialSlotMapping(*Projection, Slots, Error)) return std::unexpected(std::move(Error));
 				const FArchiveTarget ArchiveTarget{std::string(GetTargetPlatformName(Platform)), "Game"};
 				FByteBuffer RenderBytes;
-				FCanonicalMemoryWriter RenderWriter(RenderBytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
+				FMemoryWriter RenderWriter(RenderBytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
 				Projection->Serialize(RenderWriter); Projection.reset();
 				if (RenderWriter.IsError()) return std::unexpected(RenderWriter.GetFailure()->Message);
 				auto Render = FBulkData::TryCreateDetached(RenderBytes);
@@ -302,7 +303,7 @@ namespace Durin
 					if (const auto Made = PhysicsPrivate::TryMakePhysicsCollisionPayloadData(Geometry, Payload); !Made)
 						return std::unexpected(PhysicsPrivate::FormatPhysicsCollisionPayloadError(Made.error()));
 					FByteBuffer Bytes;
-					FCanonicalMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
+					FMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload, {.Target = ArchiveTarget});
 					Payload.Serialize(Writer);
 					if (Writer.IsError()) return std::unexpected(Writer.GetFailure()->Message);
 					auto Bulk = FBulkData::TryCreateDetached(Bytes);

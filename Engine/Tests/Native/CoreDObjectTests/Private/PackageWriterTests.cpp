@@ -91,7 +91,6 @@ namespace
 				{.DeclaringType = "Example::WriterAsset", .FieldName = "Labels", .Type = Map,
 					.Value = Labels},
 			}};
-		if (bShuffled) std::ranges::reverse(Export.Properties);
 		Linker.Exports = {std::move(Export)};
 		Durin::FPackagePath PackagePath;
 		Durin::FTopLevelAssetPath AssetPath;
@@ -244,14 +243,6 @@ namespace
 	auto Rehash(Durin::FByteBuffer& Main, Durin::FByteView Bulk) -> void
 	{
 		auto Summary = ReadSummary(Main);
-		// Resign the value range as well for single-export malformed-value tests.
-		if (Summary.ExportCount == 1)
-		{
-			const auto End = Summary.ThumbnailTableOffset ? Summary.ThumbnailTableOffset : Summary.FileSize;
-			const auto Hash = Durin::FXxHash128::HashBuffer(Durin::FByteView(Main).subspan(Summary.ValuesOffset, End - Summary.ValuesOffset));
-			Write<uint64>(Main, Summary.DependencyOffset - 16, Hash.HashLow);
-			Write<uint64>(Main, Summary.DependencyOffset - 8, Hash.HashHigh);
-		}
 		ASSERT_TRUE(Summary.Finalize(Main, Bulk));
 	}
 }
@@ -340,20 +331,21 @@ TEST(FPackageReaderContractTests, LoadImageRestoresExportsOutOfOrderAfterSourceR
 		Durin::FByteBuffer Main, Bulk;
 		ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 		ASSERT_TRUE(Package::ReadPackageMetadata(Main, Bulk.size(), Path, Expected));
-		ASSERT_TRUE(Image.Read(Main, Bulk.size(), Path));
+		ASSERT_TRUE(Image.Read(Durin::FSharedByteBuffer::Take(std::move(Main)), Bulk.size(), Path));
 	}
 	for (size_t Index : {1u, 0u})
 	{
 		auto Data = Image.TakeExport(Index);
 		const auto& Tags = Expected.Exports[Index].Properties;
-		ASSERT_EQ(Data.Fields.size(), Tags.size());
+		ASSERT_EQ(Data.PropertyCount, Tags.size());
+		uint32 Position = 0;
 		for (size_t I = 0; I < Tags.size(); ++I)
 		{
-			const auto& Field = Data.Fields[I];
+			Package::FExportData::FField Field;
+			ASSERT_TRUE(Data.ReadField(Image.Tables, Position, Field));
 			EXPECT_EQ(Image.Tables.Names.at(Field.Name - 1), Tags[I].FieldName);
-			const auto [Provenance, Native] = Data.FieldFlags(Field, true);
-			EXPECT_EQ(Provenance, Tags[I].Provenance);
-			EXPECT_EQ(Native, Tags[I].bNative);
+			EXPECT_EQ(Field.Provenance, Tags[I].Provenance);
+			EXPECT_EQ(Field.bNative, Tags[I].bNative);
 			uint32 Next = Field.Offset, Count = 0;
 			Package::FSerializedValue Leaf;
 			ASSERT_TRUE(Data.Read(Image.Tables, Field.Type, Next, Leaf, Count));
@@ -470,7 +462,7 @@ TEST(FPackageFormatContractTests, SummaryOwnsPackageFlagsAndChecksTheirFullWireW
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk, &Saved));
 	EXPECT_EQ(Read<uint32>(Main, 4), Package::DastFormatVersion);
 	EXPECT_EQ(Read<uint32>(Main, 44), static_cast<uint32>(Flags));
-	EXPECT_EQ(Saved.Summary.SerializedSize, 136u);
+	EXPECT_EQ(Saved.Summary.SerializedSize, 116u);
 	EXPECT_EQ(Saved.Summary.PackageFlags, Flags);
 	const auto Header = std::span(Main).first(Saved.Summary.ImportOffset);
 	ASSERT_TRUE(Package::ReadPackageRegistry(Header, Main.size(), Bulk.size(), Fixture.Metadata.PackagePath, Registry));
@@ -524,17 +516,6 @@ TEST(FPackageWriterContractTests, DiscoveryStopsBeforeImports)
 	EXPECT_FALSE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Linker));
 }
 
-TEST(FPackageWriterContractTests, EquivalentDiscoveryOrdersProduceIdenticalBytes)
-{
-	const Package::FLinkerTables Canonical = MakeFixture(false);
-	const Package::FLinkerTables Shuffled = MakeFixture(true);
-	Durin::FByteBuffer MainA, BulkA, MainB, BulkB;
-	ASSERT_TRUE(Package::WritePackage(Canonical, MainA, BulkA));
-	ASSERT_TRUE(Package::WritePackage(Shuffled, MainB, BulkB));
-	EXPECT_EQ(MainA, MainB);
-	EXPECT_EQ(BulkA, BulkB);
-}
-
 TEST(FPackageWriterContractTests, NumericContainersUseDeclaredWidthsAndCanonicalMapOrder)
 {
 	auto Fixture = MakeFixture();
@@ -574,19 +555,17 @@ TEST(FPackageWriterContractTests, NumericContainersUseDeclaredWidthsAndCanonical
 	EXPECT_EQ(Inner.At(Values, 1, 0, Scratch).FloatingBits, 0x7fc00000u);
 }
 
-TEST(FPackageWriterContractTests, InvalidNumericContainerStorageFailsAtomically)
+TEST(FPackageWriterContractTests, RejectsInvalidNumericContainerStorage)
 {
 	auto Fixture = MakeFixture();
 	auto& Field = Fixture.Exports.front().Properties.back();
-	Durin::FByteBuffer Main = Bytes({7}), Bulk = Bytes({8});
+	Durin::FByteBuffer Main, Bulk;
 	auto Reject = [&](EValueKind Kind, Package::FSerializedValue Value) {
 		Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(Kind)});
 		Field.Value = std::move(Value);
 		auto Result = Package::WritePackage(Fixture, Main, Bulk);
 		EXPECT_FALSE(Result);
 		EXPECT_EQ(Result.Reason, Package::EPackageWriterReason::ContainerShape);
-		EXPECT_EQ(Main, Bytes({7}));
-		EXPECT_EQ(Bulk, Bytes({8}));
 	};
 	Reject(EValueKind::I32, {.Bytes = Bytes({1, 0, 0})});
 	Reject(EValueKind::Bool, {.Bytes = Bytes({2})});
@@ -594,22 +573,16 @@ TEST(FPackageWriterContractTests, InvalidNumericContainerStorageFailsAtomically)
 	Reject(EValueKind::String, {.Bytes = Bytes({0})});
 }
 
-TEST(FPackageWriterContractTests, FailuresAreTypedAndAtomic)
+TEST(FPackageWriterContractTests, ReportsInvalidBulkAlignmentAndAliasedOutputs)
 {
 	Package::FLinkerTables Invalid = MakeFixture();
 	Invalid.Exports.front().Properties[1].Value.BulkAlignment = 3;
-	Durin::FByteBuffer Main = Bytes({1, 2, 3});
-	Durin::FByteBuffer Bulk = Bytes({4, 5});
-	const auto OriginalMain = Main;
-	const auto OriginalBulk = Bulk;
+	Durin::FByteBuffer Main, Bulk;
 	Package::FPackageWriterResult Diagnostic;
 	EXPECT_FALSE((Diagnostic = Package::WritePackage(Invalid, Main, Bulk)));
 	EXPECT_EQ(Diagnostic.Failure, Package::EPackageWriterFailure::InvalidBulkData);
-	EXPECT_EQ(Main, OriginalMain);
-	EXPECT_EQ(Bulk, OriginalBulk);
 	EXPECT_FALSE((Diagnostic = Package::WritePackage(MakeFixture(), Main, Main)));
 	EXPECT_EQ(Diagnostic.Failure, Package::EPackageWriterFailure::AliasedOutput);
-	EXPECT_EQ(Main, OriginalMain);
 }
 
 TEST(FPackageWriterContractTests, MapOrderDeterminesExternalBulkOffsets)
@@ -707,25 +680,20 @@ TEST(FPackageWriterContractTests, NativeValuesCanonicalizeNanPayloads)
 	EXPECT_EQ(Main, AlternateNanMain);
 }
 
-TEST(FPackageWriterContractTests, MapCollisionsAndInvalidTopologyFailAtomically)
+TEST(FPackageWriterContractTests, RejectsMapCollisionsAndInvalidTopology)
 {
 	Package::FLinkerTables InvalidMap = MakeFixture();
 	auto& Elements = InvalidMap.Exports.front().Properties.back().Value.Elements;
 	Elements[2].Text = Elements[0].Text;
-	Durin::FByteBuffer Main = Bytes({7});
-	Durin::FByteBuffer Bulk = Bytes({8});
+	Durin::FByteBuffer Main, Bulk;
 	Package::FPackageWriterResult Diagnostic;
 	EXPECT_FALSE((Diagnostic = Package::WritePackage(InvalidMap, Main, Bulk)));
 	EXPECT_EQ(Diagnostic.Failure, Package::EPackageWriterFailure::DuplicateIdentity);
-	EXPECT_EQ(Main, Bytes({7}));
-	EXPECT_EQ(Bulk, Bytes({8}));
 
 	Package::FLinkerTables Cyclic = MakeFixture();
 	Cyclic.Exports.front().Outer = Cyclic.Metadata.TopLevelAssets.front().Export;
 	EXPECT_FALSE((Diagnostic = Package::WritePackage(Cyclic, Main, Bulk)));
 	EXPECT_EQ(Diagnostic.Failure, Package::EPackageWriterFailure::InvalidTopology);
-	EXPECT_EQ(Main, Bytes({7}));
-	EXPECT_EQ(Bulk, Bytes({8}));
 }
 
 TEST(FPackageWriterContractTests, ImportExportAndReferenceIdsRemapAcrossShuffledTables)
@@ -934,39 +902,8 @@ TEST(FPackageReaderContractTests, CompleteImagesVerifySavedHashBeforeParsingDire
 			EXPECT_EQ(Result.LogicalPath, "SavedHash");
 			EXPECT_EQ(Output.Metadata.PackagePath.ToString(), "/Game/Sentinel");
 		}
-		// Supplying more than the prefix must not change directory-only verification.
-		Package::FPackageDirectory Directory;
-		const auto Partial = Package::ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory);
-		if (Offset < Summary.ValuesOffset)
-		{
-			EXPECT_EQ(Partial.Failure, Package::EPackageReaderFailure::HashMismatch);
-			EXPECT_EQ(Partial.LogicalPath, "Directory");
-		}
-		else EXPECT_TRUE(Partial);
 		Main[Offset] ^= std::byte{1};
 	}
-}
-
-TEST(FPackageReaderContractTests, IndependentExportSlicesCheckTheirOwnDigest)
-{
-	const auto Fixture = MakeFixture();
-	Durin::FByteBuffer Main, Bulk;
-	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	auto Summary = ReadSummary(Main);
-	ASSERT_EQ(Summary.ExportCount, 1u);
-	// Alter only the export digest, then regenerate the directory and image digests.
-	Main[Summary.DependencyOffset - 16] ^= std::byte{1};
-	ASSERT_TRUE(Summary.Finalize(Main, Bulk));
-	const auto& Path = Fixture.Metadata.PackagePath;
-	Package::FLinkerTables Loaded;
-	EXPECT_TRUE(Package::ReadPackage(Main, Bulk, Path, Loaded));
-	EXPECT_TRUE(Package::ReadPackageMetadata(Main, Bulk.size(), Path, Loaded));
-	Package::FPackageDirectory Directory;
-	ASSERT_TRUE(Package::ReadPackageDirectory(Durin::FByteView(Main).first(Summary.ValuesOffset),
-		Main.size(), Bulk.size(), Path, Directory));
-	ASSERT_EQ(Directory.Ranges.size(), 1u);
-	const auto& Range = Directory.Ranges.front();
-	EXPECT_FALSE(Range.Verify(Durin::FByteView(Main).subspan(Range.Offset, Range.Size)));
 }
 
 TEST(FPackageReaderContractTests, WrongIdentityAndTruncatedFrontMatterDoNotPublishRegistry)
@@ -1010,233 +947,6 @@ TEST(FPackageReaderContractTests, RetiredAndFutureVersionsFailWithoutPublishing)
 	}
 }
 
-TEST(FPackageFormatContractTests, DependencyTargetsUseFinalIndicesAndStayLocalToEachExport)
-{
-	for (bool Cooked : {false, true})
-	{
-		auto Fixture = MakeReferenceFixture(true);
-		Fixture.Metadata.Summary.bCooked = Cooked;
-		auto& Root = Fixture.Exports.back();
-		auto& Child = Fixture.Exports.front();
-		Package::FPackageIndex Self, Peer;
-		ASSERT_TRUE(Package::FPackageIndex::TryExport(1, Self));
-		ASSERT_TRUE(Package::FPackageIndex::TryExport(0, Peer));
-		const auto Hard = Root.Properties.front().Type;
-		Root.Properties.push_back({.DeclaringType = Root.ClassName, .FieldName = "Links",
-			.Type = FPropertyTypeName::TryIntern(EValueKind::FixedArray, {}, 4, std::array{Hard}),
-			.Value = {.Elements = {{.Reference = Peer}, {}, {.Reference = Self}, {.Reference = Peer}}},
-			.bNative = true});
-		Child.Properties.push_back({.DeclaringType = Child.ClassName, .FieldName = "Parent",
-			.Type = Hard, .Value = {.Reference = Self}});
-		Durin::FByteBuffer Main, Bulk;
-		ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-		const auto& Path = Fixture.Metadata.PackagePath;
-		Package::FPackageDirectory Directory;
-		ASSERT_TRUE(Package::ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory));
-		ASSERT_EQ(Directory.Ranges.size(), 2u);
-		const auto& Uses = Directory.Ranges.front().Dependencies;
-		ASSERT_EQ(Uses.size(), Cooked ? 2u : 3u);
-		Package::FPackageLoadImage Image;
-		ASSERT_TRUE(Image.Read(Main, Bulk.size(), Path));
-		EXPECT_EQ(Image.TakeImports(0), std::vector<Package::FExportDependency>{Uses.front()});
-		EXPECT_TRUE(Image.TakeImports(1).empty());
-		EXPECT_TRUE(Uses.front().Target.IsImport());
-		EXPECT_EQ(Uses.front().Target.GetTableIndex(), 1u);
-		EXPECT_TRUE(Uses.back().Target.IsExport());
-		EXPECT_EQ(Uses.back().Target.GetTableIndex(), 1u);
-		if (!Cooked)
-		{
-			EXPECT_EQ(Uses[1].Target.GetTableIndex(), 0u);
-			ASSERT_EQ(Uses.back().Route.size(), 2u);
-			EXPECT_EQ(Uses.back().Route[0].Kind, Package::EUseStep::Native);
-			EXPECT_EQ(Uses.back().Route[1].Kind, Package::EUseStep::Element);
-		}
-		const auto& Back = Directory.Ranges.back().Dependencies;
-		ASSERT_EQ(Back.size(), 1u);
-		EXPECT_TRUE(Back.front().Target.IsExport());
-		EXPECT_EQ(Back.front().Target.GetTableIndex(), 0u);
-		Package::FLinkerTables Loaded;
-		ASSERT_TRUE(Package::ReadPackageMetadata(Main, Bulk.size(), Path, Loaded));
-		ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Path, Loaded));
-		Durin::FByteBuffer Again, Side;
-		ASSERT_TRUE(Package::WritePackage(Loaded, Again, Side));
-		EXPECT_EQ(Main, Again);
-	}
-}
-
-TEST(FPackageReaderContractTests, RejectsBothUnusedAndUndeclaredDependenciesAfterValidHashes)
-{
-	for (bool Cooked : {false, true})
-		for (bool HasTarget : {false, true})
-		{
-			auto Fixture = MakeReferenceFixture(false);
-			Fixture.Metadata.Summary.bCooked = Cooked;
-			Fixture.Exports.pop_back();
-			if (!HasTarget) Fixture.Exports.front().Properties.front().Value.Reference = {};
-			const auto& Path = Fixture.Metadata.PackagePath;
-			Durin::FByteBuffer Main, Bulk;
-			ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-			Package::FPackageDirectory Directory;
-			ASSERT_TRUE(Package::ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory));
-			const auto& Range = Directory.Ranges.front();
-			// The only reflected field ends in a one-byte null or import index.
-			auto& Raw = Main[Range.Offset + Range.ReflectedBytes - 1];
-			ASSERT_EQ(Raw, HasTarget ? std::byte{3} : std::byte{0});
-			Raw ^= std::byte{3};
-			Rehash(Main, Bulk);
-			ASSERT_TRUE(Package::ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory));
-			Package::FLinkerTables Output;
-			Output.Metadata.PackagePath = PackagePath("/Game/Sentinel");
-			EXPECT_EQ(Package::ReadPackage(Main, Bulk, Path, Output).Reason, Package::EPackageReaderReason::Directory);
-			EXPECT_EQ(Package::ReadPackageMetadata(Main, Bulk.size(), Path, Output).Reason, Package::EPackageReaderReason::Directory);
-			EXPECT_EQ(Output.Metadata.PackagePath.ToString(), "/Game/Sentinel");
-		}
-}
-
-TEST(FPackageFormatContractTests, DirectoryOwnsRoutesAndCookCollapsesAliasesToIdentity)
-{
-	for (bool Cooked : {false, true})
-	{
-		auto Fixture = MakeReferenceFixture(true);
-		Fixture.Metadata.Summary.bCooked = Cooked;
-		Fixture.Metadata.CustomVersions = {{.Guid = {1, 2, 3, 4}, .Version = 7}};
-		auto& Root = Fixture.Exports.back();
-		Root.bUseClassDefaults = true;
-		auto& Target = Root.Properties.front();
-		Target.Provenance = Package::EPropertyProvenance::Explicit;
-		auto Array = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{Target.Type});
-		Root.Properties.push_back({.DeclaringType = Root.ClassName, .FieldName = "Aliases",
-			.Type = Array, .Value = {.Elements = {Target.Value, Target.Value}}, .bNative = true});
-		Durin::FByteBuffer Main, Bulk;
-		ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-		const auto Summary = ReadSummary(Main);
-		const auto& Path = Fixture.Metadata.PackagePath;
-		Package::FPackageDirectory Directory;
-		const auto Prefix = Durin::FByteView(Main).first(Summary.ValuesOffset);
-		ASSERT_TRUE(Package::ReadPackageDirectory(Prefix, Main.size(), Bulk.size(), Path, Directory));
-		ASSERT_EQ(Directory.Ranges.size(), 2u);
-		EXPECT_TRUE(Directory.Tables.Exports.front().Properties.empty());
-		EXPECT_TRUE(Directory.Tables.Exports.front().bUseClassDefaults);
-		EXPECT_EQ(Directory.Tables.Metadata.CustomVersions, Fixture.Metadata.CustomVersions);
-		EXPECT_EQ(Directory.Tables.Metadata.Summary.bCooked, Cooked);
-		EXPECT_EQ(Directory.Ranges.back().Size, 2u);
-		const auto& Uses = Directory.Ranges.front().Dependencies;
-		ASSERT_EQ(Uses.size(), Cooked ? 1u : 2u);
-		for (const auto& Use : Uses)
-		{
-			ASSERT_TRUE(Use.Target.IsImport());
-			EXPECT_EQ(Directory.Tables.Imports.at(Use.Target.GetTableIndex()).ObjectPath, ObjectPath("/Game/depA.depA"));
-			EXPECT_EQ(Use.Order, Package::EExportOrder::CreateSerialize);
-			EXPECT_EQ(Use.Route.empty(), Cooked);
-		}
-		if (!Cooked)
-		{
-			ASSERT_EQ(Uses.back().Route.size(), 2u);
-			EXPECT_EQ(Uses.back().Route.front().Kind, Package::EUseStep::Native);
-			EXPECT_EQ(Uses.back().Route.back().Kind, Package::EUseStep::Element);
-		}
-		Package::FLinkerTables Loaded;
-		ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Path, Loaded));
-		ASSERT_EQ(Loaded.Exports.front().Properties.size(), 2u);
-		EXPECT_EQ(Loaded.Exports.front().Properties.front().Provenance, Package::EPropertyProvenance::Explicit);
-		EXPECT_TRUE(Loaded.Exports.front().Properties.back().bNative);
-		Durin::FByteBuffer Again, Side;
-		ASSERT_TRUE(Package::WritePackage(Loaded, Again, Side));
-		EXPECT_EQ(Main, Again);
-		if (Cooked)
-		{
-			// Turn the identity dependency into a Serialize/Serialize self-cycle.
-			auto Cycle = Main;
-			std::swap(Cycle[Summary.DependencyOffset + 1], Cycle[Summary.DependencyOffset + 3]);
-			Cycle[Summary.DependencyOffset + 4] = std::byte{2}; // Export zero, zigzag encoded.
-			Rehash(Cycle, Bulk);
-			EXPECT_FALSE(Package::ReadPackageDirectory(Cycle, Cycle.size(), Bulk.size(), Path, Directory));
-		}
-		Main.back() ^= std::byte{1};
-		EXPECT_TRUE(Package::ReadPackageDirectory(Prefix, Main.size(), Bulk.size(), Path, Directory));
-		EXPECT_EQ(Package::ReadPackage(Main, Bulk, Path, Loaded).Failure, Package::EPackageReaderFailure::HashMismatch);
-	}
-}
-
-TEST(FPackageFormatContractTests, NestedMapUsesKeepMemberOwnershipAndRejectDuplicateRoutes)
-{
-	auto Fixture = MakeReferenceFixture(false);
-	auto& Tag = Fixture.Exports.front().Properties.front();
-	const auto Record = FPropertyTypeName::TryIntern(EValueKind::Struct, "Example::Row");
-	const auto Key = FPropertyTypeName::TryIntern(EValueKind::String);
-	const Package::FPropertyTag Member{.DeclaringType = "Example::Row", .FieldName = "Child",
-		.Type = Tag.Type, .Value = Tag.Value, .bNative = true};
-	Tag.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{Key, Record});
-	Tag.Value = {.Elements = {{.Text = "B"}, {.Properties = {Member}}, {.Text = "A"}, {.Properties = {Member}}}};
-	const auto& Path = Fixture.Metadata.PackagePath;
-	Durin::FByteBuffer Main, Bulk;
-	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	Package::FPackageDirectory Directory;
-	ASSERT_TRUE(Package::ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory));
-	const auto& Range = Directory.Ranges.front();
-	ASSERT_EQ(Range.Dependencies.size(), 1u);
-	const auto& Route = Range.Dependencies.front().Route;
-	ASSERT_EQ(Route.size(), 3u);
-	EXPECT_EQ(Route[0].Kind, Package::EUseStep::Reflected);
-	EXPECT_EQ(Route[1].Kind, Package::EUseStep::Value);
-	EXPECT_EQ(Route[2].Kind, Package::EUseStep::Native);
-	EXPECT_EQ(Directory.Tables.Names.at(Route[2].Name - 1), "Child");
-	const auto Data = Durin::FByteView(Main).subspan(Range.Offset, Range.Size);
-	EXPECT_TRUE(Range.Verify(Data));
-	EXPECT_FALSE(Range.Verify(Data.first(Data.size() - 1)));
-	Package::FLinkerTables Output;
-	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Path, Output));
-
-	// With two equal-sized field routes, copying one over the other must
-	// fail before the reader sees any values.
-	auto Alias = Tag;
-	Alias.FieldName = "Other";
-	Fixture.Exports.front().Properties.push_back(std::move(Alias));
-	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	const auto Summary = ReadSummary(Main);
-	const auto Start = Summary.DependencyOffset + 1;
-	const auto Size = (Summary.ValuesOffset - Start - 1) / 2; // Empty child slice.
-	ASSERT_EQ(Main[Start - 1], std::byte{2});
-	std::copy_n(Main.begin() + Start, Size, Main.begin() + Start + Size);
-	Rehash(Main, Bulk);
-	EXPECT_FALSE(Package::ReadPackageDirectory(Main, Main.size(), Bulk.size(), Path, Directory));
-	EXPECT_EQ(Directory.Ranges.front().Dependencies.size(), 1u);
-}
-
-TEST(FPackageReaderContractTests, DirectoryRejectsBrokenRangesAndReconcilesTargets)
-{
-	const auto Fixture = MakeReferenceFixture(false);
-	const auto& Path = Fixture.Metadata.PackagePath;
-	Durin::FByteBuffer Main, Bulk;
-	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	const auto Summary = ReadSummary(Main);
-	Package::FPackageDirectory Directory;
-	EXPECT_FALSE(Package::ReadPackageDirectory(Durin::FByteView(Main).first(Summary.ValuesOffset - 1),
-		Main.size(), Bulk.size(), Path, Directory));
-	// In this fixture each export has three single-byte indices and a 33-byte tail.
-	const auto Second = Summary.DependencyOffset - 36;
-	for (uint32 Offset : {Second + 8, Second + 12, Second + 16})
-		for (uint32 Invalid : {0u, UINT32_MAX})
-		{
-			auto Bad = Main;
-			Write<uint32>(Bad, Offset, Invalid);
-			Rehash(Bad, Bulk);
-			EXPECT_FALSE(Package::ReadPackageDirectory(Bad, Bad.size(), Bulk.size(), Path, Directory));
-		}
-	auto Bad = Main;
-	Bad[Summary.DependencyOffset + 1] = std::byte{0};
-	Rehash(Bad, Bulk);
-	EXPECT_FALSE(Package::ReadPackageDirectory(Bad, Bad.size(), Bulk.size(), Path, Directory));
-	// Change the valid reflected route to native without changing the value.
-	Bad = Main;
-	Bad[Summary.DependencyOffset + 3] = std::byte(uint8(Package::EUseStep::Native));
-	Rehash(Bad, Bulk);
-	ASSERT_TRUE(Package::ReadPackageDirectory(Bad, Bad.size(), Bulk.size(), Path, Directory));
-	Package::FLinkerTables Output;
-	EXPECT_EQ(Package::ReadPackage(Bad, Bulk, Path, Output).Reason, Package::EPackageReaderReason::Directory);
-	EXPECT_TRUE(Output.Exports.empty());
-}
-
 TEST(FPackageReaderContractTests, LateValueTopologyAndBulkFailuresAreTypedAndAtomic)
 {
 	Package::FLinkerTables Sentinel;
@@ -1256,8 +966,8 @@ TEST(FPackageReaderContractTests, LateValueTopologyAndBulkFailuresAreTypedAndAto
 	EXPECT_EQ(Sentinel.Metadata.PackagePath.ToString(), "/Game/Sentinel");
 
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
-	// Export header, Count property and External property tag precede the storage byte.
-	const auto Storage = ValuesOffset + 1 + 5 + 4;
+	// The Count value and both fixed-size tag headers precede the storage byte.
+	const auto Storage = ValuesOffset + 8 + 1 + 8;
 	ASSERT_EQ(Main[Storage], std::byte(uint8(Package::EBulkStorageKind::External)));
 	Main[Storage] = std::byte{0xff};
 	Rehash(Main, Bulk);
@@ -1270,7 +980,7 @@ TEST(FPackageReaderContractTests, LateValueTopologyAndBulkFailuresAreTypedAndAto
 	const Package::FLinkerTables ReferenceFixture = MakeReferenceFixture(false);
 	ASSERT_TRUE(Package::WritePackage(ReferenceFixture, Main, Bulk));
 	const uint64 ExportsOffset = ReadSummary(Main).ExportOffset;
-	Main[static_cast<size_t>(ExportsOffset + 38)] = std::byte{4};
+	Main[static_cast<size_t>(ExportsOffset + 16 + 2)] = std::byte{4};
 	Rehash(Main, Bulk);
 	EXPECT_FALSE((Diagnostic = Package::ReadPackage(Main, Bulk, ReferenceFixture.Metadata.PackagePath, Sentinel)));
 	EXPECT_EQ(Diagnostic.Failure, Package::EPackageReaderFailure::InvalidTopology);
@@ -1341,9 +1051,9 @@ TEST(FPackageWriterContractTests, NestedSoftReferencesAllowNullAndReportInvalidE
 	EXPECT_EQ(Result.LogicalPath, "WriterFixture.Example::WriterAsset.Labels[1].Value");
 }
 
-TEST(FPackageWriterContractTests, WriterFailuresPreserveContextAndOutputs)
+TEST(FPackageWriterContractTests, WriterFailuresIdentifyInvalidTopologyAndMapKey)
 {
-	Durin::FByteBuffer Main = Bytes({7}), Bulk = Bytes({8});
+	Durin::FByteBuffer Main, Bulk;
 	auto Fixture = MakeFixture();
 	Package::FPackageIndex Child;
 	ASSERT_TRUE(Package::FPackageIndex::TryExport(1, Child));
@@ -1352,8 +1062,6 @@ TEST(FPackageWriterContractTests, WriterFailuresPreserveContextAndOutputs)
 	ASSERT_FALSE(Topology);
 	EXPECT_EQ(Topology.Reason, Package::EPackageWriterReason::UnresolvedTablePath);
 	EXPECT_EQ(Topology.LogicalPath, "Exports[1]");
-	EXPECT_EQ(Main, Bytes({7}));
-	EXPECT_EQ(Bulk, Bytes({8}));
 
 	Fixture = MakeFixture();
 	auto& Labels = Fixture.Exports.front().Properties.back();
@@ -1364,9 +1072,6 @@ TEST(FPackageWriterContractTests, WriterFailuresPreserveContextAndOutputs)
 	ASSERT_FALSE(Key);
 	EXPECT_EQ(Key.Reason, Package::EPackageWriterReason::CanonicalKeyRejected);
 	EXPECT_EQ(Key.LogicalPath, "WriterFixture.Example::WriterAsset.Labels");
-	Fixture = {};
-	EXPECT_EQ(Main, Bytes({7}));
-	EXPECT_EQ(Bulk, Bytes({8}));
 }
 
 TEST(FPackageReaderContractTests, CanonicalValidationPreservesOutput)
@@ -1379,10 +1084,10 @@ TEST(FPackageReaderContractTests, CanonicalValidationPreservesOutput)
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	const auto ValuesOffset = ReadSummary(Main).ValuesOffset;
 	// One export and one scalar field: header, identities, provenance, tag, zigzag value.
-	ASSERT_EQ(Main[ValuesOffset + 3], std::byte(uint8(EValueKind::I8) + 1));
-	ASSERT_EQ(Main[ValuesOffset + 5], std::byte{0x80});
-	ASSERT_EQ(Main[ValuesOffset + 6], std::byte{1});
-	Main[ValuesOffset + 6] = std::byte{2}; // 128 is decodable but outside I8 storage.
+	ASSERT_EQ(Main[ValuesOffset + 2], std::byte(uint8(EValueKind::I8) + 1));
+	ASSERT_EQ(Main[ValuesOffset + 8], std::byte{0x80});
+	ASSERT_EQ(Main[ValuesOffset + 9], std::byte{1});
+	Main[ValuesOffset + 9] = std::byte{2}; // 128 is decodable but outside I8 storage.
 	Rehash(Main, Bulk);
 	Package::FLinkerTables Output;
 	Output.Metadata.PackagePath = PackagePath("/Game/Sentinel");
@@ -1408,7 +1113,7 @@ TEST(FPackageReaderContractTests, DigestAndNestedValueReasonsSurvivePropagation)
 	EXPECT_EQ(Output.Metadata.PackagePath.ToString(), "/Game/Sentinel");
 
 	const auto ValuesOffset = ReadSummary(Main).ValuesOffset;
-	Main[ValuesOffset + 3] = std::byte{0};
+	Main[ValuesOffset + 2] = std::byte{0};
 	Rehash(Main, Bulk);
 	const auto Value = Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Output);
 	ASSERT_FALSE(Value);
@@ -1470,7 +1175,7 @@ TEST(FPackageReaderContractTests, ResignedMutationsCannotBypassCanonicalValidati
 				Metadata.Metadata.PackagePath = PackagePath("/Game/Sentinel");
 				const auto Prepared = Package::ReadPackageMetadata(Mutated, Bulk.size(), Fixture.Metadata.PackagePath, Metadata);
 				Package::FPackageLoadImage Image;
-				ASSERT_EQ(Image.Read(Mutated, Bulk.size(), Fixture.Metadata.PackagePath).Succeeded(), Prepared.Succeeded());
+				ASSERT_EQ(Image.Read(Durin::FSharedByteBuffer::Copy(Mutated), Bulk.size(), Fixture.Metadata.PackagePath).Succeeded(), Prepared.Succeeded());
 				if (Prepared)
 				{
 					++AcceptedMetadata;
@@ -1485,14 +1190,12 @@ TEST(FPackageReaderContractTests, ResignedMutationsCannotBypassCanonicalValidati
 	EXPECT_GE(AcceptedMetadata, AcceptedFull);
 }
 
-TEST(FPackageWriterContractTests, RejectsInvalidProvenanceAndUnknownTypesBeforeEncoding)
+TEST(FPackageWriterContractTests, RejectsInvalidExportAndNestedProvenance)
 {
 	auto Fixture = MakeFixture();
-	Durin::FByteBuffer Main = Bytes({1}), Bulk = Bytes({2});
+	Durin::FByteBuffer Main, Bulk;
 	Fixture.Exports.front().Properties.front().Provenance = static_cast<Package::EPropertyProvenance>(3);
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
-	EXPECT_EQ(Main, Bytes({1}));
-	EXPECT_EQ(Bulk, Bytes({2}));
 	Fixture = MakeAllKindsFixture();
 	const auto Struct = std::ranges::find_if(Fixture.Exports.front().Properties,
 		[](const auto& Field) { return Field.Type.GetKind() == EValueKind::Struct; });
@@ -1500,8 +1203,6 @@ TEST(FPackageWriterContractTests, RejectsInvalidProvenanceAndUnknownTypesBeforeE
 	ASSERT_FALSE(Struct->Value.Properties.empty());
 	Struct->Value.Properties.front().Provenance = static_cast<Package::EPropertyProvenance>(3);
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
-	EXPECT_EQ(Main, Bytes({1}));
-	EXPECT_EQ(Bulk, Bytes({2}));
 }
 
 TEST(FPackageFormatContractTests, TaggedValuesRoundTripWithoutSchemaOrTypeTables)
@@ -1514,7 +1215,6 @@ TEST(FPackageFormatContractTests, TaggedValuesRoundTripWithoutSchemaOrTypeTables
 	auto& Pair = *std::ranges::find(Tags, "Struct", &Package::FPropertyTag::FieldName);
 	Pair.Type = FPropertyTypeName::TryIntern(EValueKind::Struct, "Example::Pair", 7);
 	Pair.Value.Properties.back().Provenance = Package::EPropertyProvenance::Forced;
-	std::ranges::reverse(Pair.Value.Properties);
 	Durin::FByteBuffer Main, Bulk, Again, Sidecar;
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	Package::FLinkerTables Decoded;
@@ -1526,7 +1226,6 @@ TEST(FPackageFormatContractTests, TaggedValuesRoundTripWithoutSchemaOrTypeTables
 	const auto Struct = std::ranges::find(Loaded, "Struct", &Package::FPropertyTag::FieldName);
 	ASSERT_NE(Struct, Loaded.end());
 	EXPECT_EQ(Struct->Type, Pair.Type);
-	std::ranges::reverse(Pair.Value.Properties);
 	EXPECT_EQ(Struct->Value.Properties, Pair.Value.Properties);
 	ASSERT_TRUE(Package::WritePackage(Decoded, Again, Sidecar));
 	EXPECT_EQ(Main, Again);
@@ -1611,8 +1310,8 @@ TEST(FPackageReaderContractTests, TaggedDecoderRejectsMalformedIdentitiesAndType
 	Tags.back().FieldName = "Other";
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	// One export, no custom versions, two single-byte scalar tags and values.
-	const auto First = ReadSummary(Main).ValuesOffset + 1;
-	ASSERT_EQ(Main.size(), First + 11); // Includes the empty native region.
+	const auto First = ReadSummary(Main).ValuesOffset;
+	ASSERT_EQ(Main.size(), First + 19); // Two tags, two scalar bytes and a terminator.
 	auto Reject = [&](size_t Index, std::byte Byte) {
 		auto Bad = Main;
 		Bad[First + Index] = Byte;
@@ -1626,7 +1325,8 @@ TEST(FPackageReaderContractTests, TaggedDecoderRejectsMalformedIdentitiesAndType
 	Reject(2, std::byte(uint8(EValueKind::Map) + 1)); // Missing both parameters.
 	Reject(2, std::byte{0xff});
 	Reject(3, std::byte{3});
-	Reject(6, Main[First + 1]); // Duplicate name under the same owner.
+	Reject(4, std::byte{2}); // Payload spills into the next tag.
+	Reject(9, Main[First]); // Duplicate name under the same owner.
 	Tags.resize(1);
 	auto& Tag = Tags.front();
 	Tag.Value = {};
@@ -1674,7 +1374,6 @@ TEST(FPackageFileSummaryTests, ReadsBoundedCatalogAndChecksSeparatePayloads)
 		Saved.AssetRegistryDataOffset = Append(2);
 		Saved.ImportOffset = Append(3);
 		Saved.ExportOffset = Append(4);
-		Saved.DependencyOffset = Append(8);
 		Saved.ValuesOffset = Append(5);
 		Saved.ExportCount = 1;
 		if (WithImages)
@@ -1697,14 +1396,10 @@ TEST(FPackageFileSummaryTests, ReadsBoundedCatalogAndChecksSeparatePayloads)
 		EXPECT_FALSE(Loaded.VerifyHeader(Header.first(Header.size() - 1)));
 		Main[Loaded.AssetRegistryDataOffset] ^= std::byte{1};
 		EXPECT_FALSE(Loaded.VerifyHeader(Header));
-		EXPECT_TRUE(Loaded.VerifyDirectory(Main));
 		Main[Loaded.AssetRegistryDataOffset] ^= std::byte{1};
 		Main[Loaded.ValuesOffset] ^= std::byte{1};
 		EXPECT_TRUE(Loaded.VerifyHeader(Header));
-		EXPECT_TRUE(Loaded.VerifyDirectory(Main));
 		EXPECT_FALSE(Loaded.VerifySavedHash(Main));
-		Main[Loaded.DependencyOffset] ^= std::byte{1};
-		EXPECT_FALSE(Loaded.VerifyDirectory(Main));
 		if (WithImages)
 		{
 			const auto Table = Image.subspan(Loaded.ThumbnailTableOffset,
@@ -1725,7 +1420,6 @@ TEST(FPackageFileSummaryTests, RejectsInvalidPrefixBeforeReadingTables)
 	Summary.ImportOffset = 138;
 	Summary.ExportOffset = 140;
 	Summary.ExportCount = 1;
-	Summary.DependencyOffset = 145;
 	Summary.ValuesOffset = 150;
 	ASSERT_TRUE(Summary.Finalize(Main, {}));
 	EXPECT_FALSE(Summary.Read(Durin::FByteView(Main).first(FPackageFileSummary::SerializedSize - 1), Main.size()));

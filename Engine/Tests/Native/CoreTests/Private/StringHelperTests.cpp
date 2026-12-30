@@ -41,6 +41,19 @@ namespace
 		EXPECT_EQ(Durin::StringUtils::HumanizeName("border"), "border");
 	}
 
+	TEST(FStringHelperTests, ValidatesUtf8ScalarsAndKeepsNulPolicySeparate)
+	{
+		using namespace Durin::StringUtils;
+		EXPECT_TRUE(IsValidUtf8({}));
+		EXPECT_TRUE(IsValidUtf8("\xc2\x80\xe0\xa0\x80\xf4\x8f\xbf\xbf"));
+		const std::string_view EmbeddedNull("a\0b", 3);
+		EXPECT_TRUE(IsValidUtf8(EmbeddedNull));
+		EXPECT_FALSE(IsValidUtf8WithoutNulls(EmbeddedNull));
+		for (const auto* Invalid : {"\x80", "\xc0\x80", "\xe0\x80\x80", "\xed\xa0\x80",
+			"\xf0\x80\x80\x80", "\xf4\x90\x80\x80", "\xf0\x90\x80", "\xc2x"})
+			EXPECT_FALSE(IsValidUtf8(Invalid));
+	}
+
 	TEST(FStringHelperTests, ConvertsUnicodeBetweenWideAndUtf8)
 	{
 		constexpr std::string_view Utf8 = "Durin-\xe4\xb8\xad\xe6\x96\x87-\xf0\x9f\x8d\x8e";

@@ -34,6 +34,7 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "Serialization/Archive.h"
+#include "Serialization/MemoryArchive.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
 #include "Texture/VolumeTexture.h"
@@ -101,7 +102,7 @@ namespace
 		auto Installed = Texture->GetPlatformData();
 		auto RevisionIdentity = Texture->GetPlatformDataShared();
 		FByteBuffer ValidBytes;
-		FCanonicalMemoryWriter Writer(ValidBytes, EArchivePurpose::CookedPayload,
+		FMemoryWriter Writer(ValidBytes, EArchivePurpose::CookedPayload,
 			{.Target = {"Win64", "Game"}});
 		PlatformData.Serialize(Writer);
 		ASSERT_FALSE(Writer.IsError()) << Writer.GetError();
@@ -663,22 +664,6 @@ TEST(FCookedCatalogTests, CookRequiresKnownWorldClassesAndCanonicalMapFlags)
 	EXPECT_EQ(Valid(), false);
 }
 
-TEST(FCookSavePlanTests, GeneratedPackageHasPersistentFlagBeforeCanonicalization)
-{
-	(void)MakePackageBytes();
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestCook/Generated", Path));
-	auto* Generated = CreatePackage(Path, EPackageFlags::CookGenerated);
-	ASSERT_NE(Generated, nullptr);
-	ASSERT_TRUE(NewObject<DObject>(Generated, "Generated"));
-	FByteBuffer Bytes;
-	ASSERT_TRUE(SerializeAssetPackageBytes(Generated, Bytes));
-	ObjectPackage::FPackageFileSummary Summary;
-	ASSERT_TRUE(Summary.Read(Bytes, Bytes.size()));
-	EXPECT_EQ(Summary.PackageFlags, EPackageFlags::CookGenerated);
-	ASSERT_TRUE(UnloadPackage(Generated, EAssetPackageUnloadPolicy::DiscardUnsaved));
-}
-
 TEST(FCookOutputStoreTests, RetiresOnlyOwnedAlternateAndRestoresItOnCancellation)
 {
 	(void)MakePackageBytes();
@@ -811,7 +796,7 @@ TEST(FCookDependencyTests, RetainedByteLimitAccumulatesAndRejectsOverflow)
 }
 
 #if DURIN_WITH_EDITOR
-TEST(FCookSavePlanTests, RejectsInvalidAndDuplicatePackagesAndConsumesFailedBatch)
+TEST(FCookSavePlanTests, RejectsInvalidPackagesDuplicatePathsAndRedirectors)
 {
 	(void)MakePackageBytes();
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -826,31 +811,32 @@ TEST(FCookSavePlanTests, RejectsInvalidAndDuplicatePackagesAndConsumesFailedBatc
 	const auto Duplicate = Context.AddPackage(Package);
 	EXPECT_EQ(Duplicate.Error.Code, ECookPlanError::DuplicatePath);
 	EXPECT_EQ(Duplicate.Error.VirtualPath, Path.ToString());
-	EXPECT_EQ(Context.GetPendingPackageCount(), 1u);
 	auto* Alias = CreatePackage(AliasPath);
 	auto* Redirector = NewObject<DAssetRedirector>(Alias, "Alias");
 	ASSERT_NE(Redirector, nullptr);
 	Redirector->SetDestinationObject(Root);
-	ASSERT_TRUE(Context.AddPackage(Alias));
+	FCookContext Batch(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Batch.AddPackage(Package));
 	std::vector<FCookSavePlan> Plans;
-	const auto Result = Context.TakeSavePlans(Plans);
-	EXPECT_EQ(Result.Error.Code, ECookPlanError::Canonicalization);
+	auto Result = Batch.AddPackage(Alias);
+	if (Result) Result = Batch.TakeSavePlans(Plans);
+	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.Error.VirtualPath, AliasPath.ToString());
-	EXPECT_FALSE(Result.Error.CanonicalizationDiagnostic.empty());
+	EXPECT_FALSE(Result.Error.ProjectionDiagnostic.empty() && Result.Error.CanonicalizationDiagnostic.empty());
 	EXPECT_TRUE(Plans.empty());
-	EXPECT_EQ(Context.GetPendingPackageCount(), 0u);
-	ASSERT_TRUE(Context.AddPackage(Package));
-	ASSERT_TRUE(Context.TakeSavePlans(Plans));
+
+	FCookContext Retry(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	ASSERT_TRUE(Retry.AddPackage(Package));
+	ASSERT_TRUE(Retry.TakeSavePlans(Plans));
 	ASSERT_EQ(Plans.size(), 1u);
 	EXPECT_EQ(Plans.front().GetPackagePath(), Path);
 	FCookContext Invalid(ECookTargetPlatform::Invalid, ECookTargetProfile::Game);
 	EXPECT_EQ(Invalid.TakeSavePlans(Plans).Error.Code, ECookPlanError::Target);
-	EXPECT_TRUE(Plans.empty());
 	ASSERT_TRUE(UnloadPackage(Alias, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 }
 #else
-TEST(FCookSavePlanTests, GameRejectsCookPreparationWithoutRetainingThePackage)
+TEST(FCookSavePlanTests, GameRejectsCookPreparation)
 {
 	(void)MakePackageBytes();
 	FPackagePath Path;
@@ -860,7 +846,6 @@ TEST(FCookSavePlanTests, GameRejectsCookPreparationWithoutRetainingThePackage)
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
 	const auto Result = Context.AddPackage(Package);
 	EXPECT_EQ(Result.Error.Code, ECookPlanError::Projection);
-	EXPECT_EQ(Context.GetPendingPackageCount(), 0u);
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 #endif

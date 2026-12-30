@@ -59,7 +59,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Serialization/CustomVersion.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Physics/BodySetup.h"
@@ -577,9 +577,9 @@ TEST_F(FCookFunctionalTests, AuthoredEncodingDoesNotStartCookPreparation)
 	EXPECT_EQ(DCookReferenceFixture::Begins, 1u);
 }
 
-TEST_F(FCookFunctionalTests, DetachedLinkerMatchesWriterBytesAfterUnload)
+TEST_F(FCookFunctionalTests, CookedPackageAndBulkRemainReadableAfterSourceUnload)
 {
-	const auto Fixture = Testing::CreateTestFixtureDirectory("CookDetachedLinker");
+	const auto Fixture = Testing::CreateTestFixtureDirectory("CookAfterUnload");
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/CookTests/", (Fixture / "Content").generic_string());
 	FPackagePath Source;
@@ -595,9 +595,6 @@ TEST_F(FCookFunctionalTests, DetachedLinkerMatchesWriterBytesAfterUnload)
 	Texture->SetSource(std::move(ImageSource));
 
 	FCookContext Cook(GetHostCookPlatform(), ECookTargetProfile::Game);
-	FByteBuffer Expected, ExpectedBulk;
-	ASSERT_TRUE(Durin::Testing::EncodeCookFixture(Package, Expected, ExpectedBulk, Cook.MakePackagePreparationOptions()));
-	ASSERT_FALSE(ExpectedBulk.empty());
 	ASSERT_TRUE(Cook.AddPackage(Package));
 	ASSERT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 
@@ -605,8 +602,10 @@ TEST_F(FCookFunctionalTests, DetachedLinkerMatchesWriterBytesAfterUnload)
 	ASSERT_TRUE(Cook.TakeSavePlans(Plans));
 	ASSERT_EQ(Plans.size(), 1u);
 	const auto& Capture = std::get<FCookCapturedPackage>(Plans.front().GetSource());
-	EXPECT_EQ(Capture.PackageBytes, Expected);
-	EXPECT_EQ(Capture.BulkBytes, ExpectedBulk);
+	ASSERT_FALSE(Capture.BulkBytes.empty());
+	ObjectPackage::FLinkerTables Loaded;
+	ASSERT_TRUE(ObjectPackage::ReadPackage(Capture.PackageBytes, Capture.BulkBytes, Source, Loaded));
+	EXPECT_TRUE(Loaded.Metadata.Summary.bCooked);
 }
 
 TEST_F(FCookFunctionalTests, ObjectHooksPrepareEveryExportAndWarmReuseSkipsConstruction)
@@ -795,7 +794,6 @@ TEST_F(FCookFunctionalTests, CancellationAfterPreSaveDrainsStartedWorkWithoutPub
 	EXPECT_EQ(DCookReferenceFixture::Clears, 2u);
 	EXPECT_EQ(Saves, 2u);
 	EXPECT_EQ(FailedSave.Error.Code, ECookPlanError::Canceled);
-	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
 }
 
 TEST(FCookDetachedWorkTests, FirstPollPublishesInlineResultWithoutScheduler)
@@ -878,7 +876,6 @@ TEST_F(FCookFunctionalTests, PreparationCannotAddAnUnpreparedPersistentObject)
 	const auto FailedSave = Cook.AddPackage(Package);
 	EXPECT_FALSE(FailedSave);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
-	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
 }
 
 TEST_F(FCookFunctionalTests, PreparationCannotMakeAnExportTransient)
@@ -898,7 +895,6 @@ TEST_F(FCookFunctionalTests, PreparationCannotMakeAnExportTransient)
 	const auto FailedSave = Cook.AddPackage(Package);
 	EXPECT_FALSE(FailedSave);
 	EXPECT_EQ(DCookReferenceFixture::Clears, 1u);
-	EXPECT_EQ(Cook.GetPendingPackageCount(), 0u);
 }
 
 TEST_F(FCookFunctionalTests, MultipleMeshesProduceIdenticalBytesAcrossAdmissionBudgets)
@@ -1456,9 +1452,10 @@ TEST_F(FCookFunctionalTests, SourceOnlyExplicitRootIsOmittedSuccessfully)
 	EXPECT_EQ(Manifest.Entries.front().Kind, ECookManifestEntryKind::RegistryIndex);
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)); EXPECT_EQ(Result.Packages.front().Status, ECookPackageStatus::Omitted);
 	FCookContext Direct(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	const auto Saved = Direct.AddPackage(Package);
-	EXPECT_TRUE(Saved);
-	EXPECT_EQ(Direct.GetPendingPackageCount(), 0u);
+	ASSERT_TRUE(Direct.AddPackage(Package));
+	std::vector<FCookSavePlan> Plans;
+	ASSERT_TRUE(Direct.TakeSavePlans(Plans));
+	EXPECT_TRUE(Plans.empty());
 	FPackagePath RuntimePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/CookTests/Runtime", RuntimePath));
 	auto* RuntimePackage = CreatePackage(RuntimePath);
@@ -1933,11 +1930,11 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 			ASSERT_NE(Recipe, Entry.BuildDependencies.end());
 			// Render and physics each contribute one producer ID and four independent versions.
 			ASSERT_EQ(Recipe->Value.size(), 48u);
-			FBinaryReader Reader(Recipe->Value);
+			FMemoryReader Reader(Recipe->Value);
 			uint64 BuilderVersion = 0;
 			uint32 FunctionVersion = 0, ConstantsSchema = 0;
-			ASSERT_TRUE(Reader.ReadU64(BuilderVersion) && Reader.ReadU32(FunctionVersion)
-				&& Reader.ReadU32(ConstantsSchema));
+			ASSERT_TRUE(Reader.ReadInteger<uint64>(BuilderVersion) && Reader.ReadInteger<uint32>(FunctionVersion)
+				&& Reader.ReadInteger<uint32>(ConstantsSchema));
 			EXPECT_EQ(ConstantsSchema, 2u);
 			// A prior adapter constants layout must recook even when algorithms stay unchanged.
 			Recipe->Value[12] ^= std::byte{1};

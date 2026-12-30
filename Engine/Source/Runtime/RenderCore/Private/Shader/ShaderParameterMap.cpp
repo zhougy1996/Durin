@@ -1,5 +1,5 @@
 #include "Shader/ShaderParameterMap.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
@@ -26,39 +26,39 @@ namespace Durin
 		return Found == ParameterMap.end() ? nullptr : &Found->second.Allocation;
 	}
 
-	auto FShaderBindingContent::Write(FBinaryWriter& Writer) const -> void
+	auto FShaderBindingContent::Write(FMemoryWriter& Writer) const -> void
 	{
-		Writer.WriteU64(SchemaIdentity.HashLow);
-		Writer.WriteU64(SchemaIdentity.HashHigh);
-		Writer.WriteU32(uint32(Members.size()));
+		Writer.WriteInteger<uint64>(SchemaIdentity.HashLow);
+		Writer.WriteInteger<uint64>(SchemaIdentity.HashHigh);
+		Writer.WriteInteger<uint32>(uint32(Members.size()));
 		for (const auto& M : Members)
 		{
-			Writer.WriteU32(M.MemberIndex);
-			Writer.WriteU32(uint32(M.Type));
-			Writer.WriteU32(M.SetIndex);
-			Writer.WriteU32(M.BindingIndex);
-			Writer.WriteU32(M.ArraySize);
+			Writer.WriteInteger<uint32>(M.MemberIndex);
+			Writer.WriteInteger(uint32(M.Type));
+			Writer.WriteInteger<uint32>(M.SetIndex);
+			Writer.WriteInteger<uint32>(M.BindingIndex);
+			Writer.WriteInteger<uint32>(M.ArraySize);
 		}
 	}
 
-	auto FShaderBindingContent::Read(FBinaryReader& Reader, FXxHash128 Identity)
+	auto FShaderBindingContent::Read(FMemoryReader& Reader, FXxHash128 Identity)
 		-> std::expected<FShaderBindingContent, std::string>
 	{
 		FShaderBindingContent Content;
 		auto& Members = Content.Members;
 		uint32 Count;
-		if (!Reader.ReadU64(Content.SchemaIdentity.HashLow) || !Reader.ReadU64(Content.SchemaIdentity.HashHigh) || Content.SchemaIdentity != Identity
-			|| !Reader.ReadU32(Count) || Count > 4096 || (Identity.IsZero() && Count)) return std::unexpected("Invalid shader binding content");
+		if (!Reader.ReadInteger<uint64>(Content.SchemaIdentity.HashLow) || !Reader.ReadInteger<uint64>(Content.SchemaIdentity.HashHigh) || Content.SchemaIdentity != Identity
+			|| !Reader.ReadInteger<uint32>(Count) || Count > 4096 || (Identity.IsZero() && Count)) return std::unexpected("Invalid shader binding content");
 		Members.reserve(Count);
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
 			FShaderBindingContent::FMember M;
 			uint32 Type;
-			if (!Reader.ReadU32(M.MemberIndex) || M.MemberIndex >= 4096
+			if (!Reader.ReadInteger<uint32>(M.MemberIndex) || M.MemberIndex >= 4096
 				|| (Index && M.MemberIndex <= Members.back().MemberIndex)
-				|| !Reader.ReadU32(Type) || Type > uint32(EShaderParameterType::GraphTexelBufferUAV)
-				|| !Reader.ReadU32(M.SetIndex) || !Reader.ReadU32(M.BindingIndex)
-				|| !Reader.ReadU32(M.ArraySize) || !M.ArraySize) return std::unexpected("Invalid shader binding content");
+				|| !Reader.ReadInteger<uint32>(Type) || Type > uint32(EShaderParameterType::GraphTexelBufferUAV)
+				|| !Reader.ReadInteger<uint32>(M.SetIndex) || !Reader.ReadInteger<uint32>(M.BindingIndex)
+				|| !Reader.ReadInteger<uint32>(M.ArraySize) || !M.ArraySize) return std::unexpected("Invalid shader binding content");
 			M.Type = EShaderParameterType(Type);
 			Members.push_back(M);
 		}

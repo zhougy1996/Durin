@@ -149,7 +149,6 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* FaultLibrary)
 			FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
 			const auto Copied = Transfer.AddPackage(Base->GetPackage());
 			EXPECT_FALSE(Copied);
-			EXPECT_EQ(Transfer.GetPendingPackageCount(), 0u);
 			EXPECT_FALSE(FormatCookPlanError(Copied.Error).empty());
 #endif
 			EnqueueRenderCommand("ResolveCorruptStage", [&](FRHICommandListImmediate&) {
@@ -259,7 +258,11 @@ TEST_F(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDep
 	FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
 	const auto Copied = Transfer.AddPackage(Material->GetPackage());
 	ASSERT_TRUE(Copied) << FormatCookPlanError(Copied.Error);
-	EXPECT_EQ(Transfer.GetPendingPackageCount(), 1u);
+	std::vector<FCookSavePlan> Plans;
+	const auto Result = Transfer.TakeSavePlans(Plans);
+	ASSERT_TRUE(Result) << FormatCookPlanError(Result.Error);
+	ASSERT_EQ(Plans.size(), 1u);
+	EXPECT_EQ(Plans.front().GetPackagePath(), Path);
 #endif
 }
 

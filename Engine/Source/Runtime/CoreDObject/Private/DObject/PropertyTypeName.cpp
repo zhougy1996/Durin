@@ -1,6 +1,7 @@
 #include "DObject/PropertyTypeName.h"
 
-#include "PackageFormatInternal.h"
+#include "DObject/PackageFormat.h"
+#include "Misc/StringConvert.h"
 
 namespace Durin::ObjectPackage
 {
@@ -64,7 +65,7 @@ namespace Durin::ObjectPackage
 		std::span<const FPropertyTypeName> Children) -> FPropertyTypeName
 	{
 		if (Kind > EValueKind::BulkData || QualifiedName.size() > DastMaximumStringBytes
-			|| QualifiedName.contains('\0') || !Private::IsValidUtf8(QualifiedName)) return {};
+			|| !StringUtils::IsValidUtf8WithoutNulls(QualifiedName)) return {};
 		switch (Kind)
 		{
 		case EValueKind::Struct:

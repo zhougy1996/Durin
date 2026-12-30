@@ -86,9 +86,10 @@ property pointer in the path.
 An explicit durable Map-value selector needs a canonical key for each Map
 it crosses. `ToDurablePath` copies available tokens and reports an unavailable
 key if the requested path cannot be represented. Map keys cannot own intent.
-Package capture and restoration operate at the owning container field.
+Package capture and restoration resolve override intent at the owning
+container field. Neither requires element tokens for this purpose.
 A historical Forced member inside a container restores that whole container,
-even across nested Maps. Loading need not construct durable element paths.
+even across nested Maps.
 
 ## Restricted load restoration
 

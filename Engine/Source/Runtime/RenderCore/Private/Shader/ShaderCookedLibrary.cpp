@@ -3,6 +3,7 @@
 #include "Hash/XxHash.h"
 #include "HAL/PlatformFile.h"
 #include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Shader/Shader.h"
 #include "Shader/ShaderCompiledOutput.h"
 #include "ShaderLibraryMetadata.h"
@@ -130,16 +131,16 @@ namespace Durin
 		}
 
 #if DURIN_WITH_EDITOR
-		auto WriteHash(FBinaryWriter& Writer, const FXxHash128& Hash) -> void
+		auto WriteHash(FMemoryWriter& Writer, const FXxHash128& Hash) -> void
 		{
-			Writer.WriteU64(Hash.HashLow);
-			Writer.WriteU64(Hash.HashHigh);
+			Writer.WriteInteger<uint64>(Hash.HashLow);
+			Writer.WriteInteger<uint64>(Hash.HashHigh);
 		}
 #endif
 
-		auto ReadHash(FBinaryReader& Reader, FXxHash128& Hash) -> bool
+		auto ReadHash(FMemoryReader& Reader, FXxHash128& Hash) -> bool
 		{
-			return Reader.ReadU64(Hash.HashLow) && Reader.ReadU64(Hash.HashHigh);
+			return Reader.ReadInteger<uint64>(Hash.HashLow) && Reader.ReadInteger<uint64>(Hash.HashHigh);
 		}
 	}
 
@@ -505,9 +506,10 @@ namespace Durin
 			FByteBuffer Payload;
 			if (auto Result = ShaderCompiledOutput::EncodeMetadata(Target, Resources, Payload); !Result)
 				return Result;
-			FBinaryWriter Writer;
-			Writer.WriteU32(FShaderBindingContent::Version);
-			Writer.WriteU32(uint32(Entries.size()));
+			FByteBuffer WriterBuffer;
+			FMemoryWriter Writer(WriterBuffer);
+			Writer.WriteInteger<uint32>(FShaderBindingContent::Version);
+			Writer.WriteInteger<uint32>(uint32(Entries.size()));
 			std::vector<bool> Used(Resources.size());
 			for (const auto& Member : Record.Request.Members)
 			{
@@ -519,13 +521,13 @@ namespace Durin
 				if (auto Bound = Entry.Resolve(Resources[Index]); !Bound) return std::unexpected(Bound.error());
 				Used[Index] = true;
 				Writer.WriteString(Member.TypeName);
-				Writer.WriteU32(Index);
+				Writer.WriteInteger<uint32>(Index);
 				Entry.Bindings.Write(Writer);
 			}
 			if (std::ranges::contains(Used, false)) return std::unexpected("Unreferenced shader resource");
 			Writer.WriteBytes(Payload);
-			if (Writer.HasError()) return std::unexpected("Cooked shader content exceeds payload limit");
-			Item.Payload = FSharedByteBuffer::Take(Writer.TakeBytes());
+			if (Writer.IsError()) return std::unexpected("Cooked shader content exceeds payload limit");
+			Item.Payload = FSharedByteBuffer::Take(std::move(WriterBuffer));
 			Item.ProductionIdentity = Record.ProductionIdentity;
 			Item.PayloadDigest = FXxHash128::HashBuffer(Item.Payload);
 			Item.Size = Item.Payload.size();
@@ -572,21 +574,22 @@ namespace Durin
 			InventoryBuilder.UpdateValue(Item.RuntimeIdentity);
 		const FXxHash128 InventoryDigest = InventoryBuilder.Finalize();
 
-		FBinaryWriter Writer;
-		Writer.WriteU32(LibraryMagic);
-		Writer.WriteU32(LibrarySchemaVersion);
-		Writer.WriteU32(BinaryFormatMarker);
-		Writer.WriteU32(static_cast<uint32>(TargetPlatform));
-		Writer.WriteU32(static_cast<uint32>(TargetProfile));
-		Writer.WriteU32(LibraryHeaderSize);
-		Writer.WriteU32(LibraryDirectoryRecordSize);
-		Writer.WriteU32(static_cast<uint32>(Encoded.size()));
-		Writer.WriteU32(0);
-		Writer.WriteU64(LibraryHeaderSize);
-		Writer.WriteU64(DirectorySize);
-		Writer.WriteU64(PayloadOffset);
-		Writer.WriteU64(Cursor - PayloadOffset);
-		Writer.WriteU64(Cursor);
+		FByteBuffer WriterStorage;
+		FMemoryWriter Writer(WriterStorage);
+		Writer.WriteInteger<uint32>(LibraryMagic);
+		Writer.WriteInteger<uint32>(LibrarySchemaVersion);
+		Writer.WriteInteger<uint32>(BinaryFormatMarker);
+		Writer.WriteInteger(static_cast<uint32>(TargetPlatform));
+		Writer.WriteInteger(static_cast<uint32>(TargetProfile));
+		Writer.WriteInteger<uint32>(LibraryHeaderSize);
+		Writer.WriteInteger<uint32>(LibraryDirectoryRecordSize);
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Encoded.size()));
+		Writer.WriteInteger<uint32>(0);
+		Writer.WriteInteger<uint64>(LibraryHeaderSize);
+		Writer.WriteInteger<uint64>(DirectorySize);
+		Writer.WriteInteger<uint64>(PayloadOffset);
+		Writer.WriteInteger<uint64>(Cursor - PayloadOffset);
+		Writer.WriteInteger<uint64>(Cursor);
 		WriteHash(Writer, InventoryDigest);
 		WriteHash(Writer, {});
 		for (const auto& Item : Encoded)
@@ -594,13 +597,13 @@ namespace Durin
 			WriteHash(Writer, Item.RuntimeIdentity);
 			WriteHash(Writer, Item.ProductionIdentity);
 			WriteHash(Writer, Item.PayloadDigest);
-			Writer.WriteU64(Item.Offset);
-			Writer.WriteU64(Item.Size);
-			Writer.WriteU32(Item.MemberCount);
-			Writer.WriteU32(Item.Flags);
-			Writer.WriteU64(0);
+			Writer.WriteInteger<uint64>(Item.Offset);
+			Writer.WriteInteger<uint64>(Item.Size);
+			Writer.WriteInteger<uint32>(Item.MemberCount);
+			Writer.WriteInteger<uint32>(Item.Flags);
+			Writer.WriteInteger<uint64>(0);
 		}
-		FByteBuffer Candidate = Writer.TakeBytes();
+		FByteBuffer Candidate = std::move(WriterStorage);
 		const FXxHash128 DirectoryDigest = HashDirectory(FByteView(Candidate).first(LibraryHeaderSize), FByteView(Candidate).subspan(LibraryHeaderSize));
 		Candidate.resize(static_cast<size_t>(Cursor));
 		for (const auto& Item : Encoded)
@@ -645,7 +648,7 @@ namespace Durin
 		if (Candidate->Size < LibraryHeaderSize || Candidate->Size > MaximumLibraryBytes
 			|| !Candidate->Read(0, Header))
 			return std::unexpected(std::string("Shader library header is unavailable."));
-		FBinaryReader Reader(Header);
+		FMemoryReader Reader(Header);
 		uint32 Platform = 0;
 		uint32 Profile = 0;
 		uint32 HeaderSize = 0;
@@ -660,17 +663,17 @@ namespace Durin
 		FXxHash128 InventoryDigest;
 		FXxHash128 DirectoryDigest;
 		uint32 Magic = 0, Schema = 0, Marker = 0;
-		if (!Reader.ReadU32(Magic) || !Reader.ReadU32(Schema)
-			|| !Reader.ReadU32(Marker)
+		if (!Reader.ReadInteger<uint32>(Magic) || !Reader.ReadInteger<uint32>(Schema)
+			|| !Reader.ReadInteger<uint32>(Marker)
 			|| Magic != LibraryMagic || Schema != LibrarySchemaVersion
 			|| Marker != BinaryFormatMarker
-			|| !Reader.ReadU32(Platform) || !Reader.ReadU32(Profile)
-			|| !Reader.ReadU32(HeaderSize)
-			|| !Reader.ReadU32(DirectoryRecordSize)
-			|| !Reader.ReadU32(RecordCount) || !Reader.ReadU32(Reserved)
-			|| !Reader.ReadU64(DirectoryOffset) || !Reader.ReadU64(DirectorySize)
-			|| !Reader.ReadU64(PayloadOffset) || !Reader.ReadU64(PayloadSize)
-			|| !Reader.ReadU64(FileSize) || !ReadHash(Reader, InventoryDigest)
+			|| !Reader.ReadInteger<uint32>(Platform) || !Reader.ReadInteger<uint32>(Profile)
+			|| !Reader.ReadInteger<uint32>(HeaderSize)
+			|| !Reader.ReadInteger<uint32>(DirectoryRecordSize)
+			|| !Reader.ReadInteger<uint32>(RecordCount) || !Reader.ReadInteger<uint32>(Reserved)
+			|| !Reader.ReadInteger<uint64>(DirectoryOffset) || !Reader.ReadInteger<uint64>(DirectorySize)
+			|| !Reader.ReadInteger<uint64>(PayloadOffset) || !Reader.ReadInteger<uint64>(PayloadSize)
+			|| !Reader.ReadInteger<uint64>(FileSize) || !ReadHash(Reader, InventoryDigest)
 			|| !ReadHash(Reader, DirectoryDigest)
 			|| Reserved != 0 || HeaderSize != LibraryHeaderSize
 			|| DirectoryRecordSize != LibraryDirectoryRecordSize
@@ -693,7 +696,7 @@ namespace Durin
 			return std::unexpected(std::string("Shader library directory is unavailable."));
 		if (HashDirectory(Header, Directory) != DirectoryDigest)
 			return std::unexpected(std::string("Shader library directory digest is invalid."));
-		FBinaryReader DirectoryReader(Directory);
+		FMemoryReader DirectoryReader(Directory);
 		Candidate->Directory.reserve(RecordCount);
 		FXxHash128Builder InventoryBuilder;
 		uint64 PreviousEnd = PayloadOffset;
@@ -704,9 +707,9 @@ namespace Durin
 			if (!ReadHash(DirectoryReader, Entry.RuntimeIdentity)
 				|| !ReadHash(DirectoryReader, Entry.ProductionIdentity)
 				|| !ReadHash(DirectoryReader, Entry.PayloadDigest)
-				|| !DirectoryReader.ReadU64(Entry.Offset) || !DirectoryReader.ReadU64(Entry.Size)
-				|| !DirectoryReader.ReadU32(Entry.MemberCount)
-				|| !DirectoryReader.ReadU32(Entry.Flags) || !DirectoryReader.ReadU64(Reserved64)
+				|| !DirectoryReader.ReadInteger<uint64>(Entry.Offset) || !DirectoryReader.ReadInteger<uint64>(Entry.Size)
+				|| !DirectoryReader.ReadInteger<uint32>(Entry.MemberCount)
+				|| !DirectoryReader.ReadInteger<uint32>(Entry.Flags) || !DirectoryReader.ReadInteger<uint64>(Reserved64)
 				|| Entry.RuntimeIdentity.IsZero()
 				|| Entry.ProductionIdentity.IsZero()
 				|| Entry.PayloadDigest.IsZero()
@@ -737,7 +740,7 @@ namespace Durin
 			}
 			Candidate->Directory.push_back(std::move(Entry));
 		}
-		if (DirectoryReader.GetRemainingBytes() != 0
+		if (DirectoryReader.GetRemainingPayloadBytes() != 0
 			|| InventoryBuilder.Finalize() != InventoryDigest
 			|| PreviousEnd != FileSize)
 			return std::unexpected(std::string("Shader library extent or inventory digest is invalid."));
@@ -777,10 +780,10 @@ namespace Durin
 		const auto Payload = State->LoadPayload(*Found, &Error);
 		if (Payload.IsEmpty())
 			return std::unexpected(std::move(Error));
-		FBinaryReader Reader(Payload.GetBytes());
+		FMemoryReader Reader(Payload.GetBytes());
 		uint32 Version, Count;
-		if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version
-			|| !Reader.ReadU32(Count) || Count != Request.Members.size() || Types.size() != Count)
+		if (!Reader.ReadInteger<uint32>(Version) || Version != FShaderBindingContent::Version
+			|| !Reader.ReadInteger<uint32>(Count) || Count != Request.Members.size() || Types.size() != Count)
 			return std::unexpected("Incompatible shader map content");
 		std::map<std::string_view, const FShaderType*> Owners;
 		for (const auto* Type : Types)
@@ -791,7 +794,7 @@ namespace Durin
 		{
 			std::string Name;
 			uint32 Resource;
-			if (!Reader.ReadString(Name, 512) || Name != Member.TypeName || !Reader.ReadU32(Resource))
+			if (!Reader.ReadString(Name, 512) || Name != Member.TypeName || !Reader.ReadInteger<uint32>(Resource))
 				return std::unexpected("Invalid cooked shader key or resource reference");
 			const auto Owner = Owners.find(Name);
 			if (Owner == Owners.end() || MakeShaderRuntimeRequestMember(*Owner->second) != Member)
@@ -800,7 +803,7 @@ namespace Durin
 			if (!Content) return std::unexpected(Content.error());
 			Candidate.Entries.push_back({{Owner->second}, Resource, std::move(*Content)});
 		}
-		if (auto Result = ShaderCompiledOutput::DecodeMetadata(Payload.GetBytes().last(Reader.GetRemainingBytes()),
+		if (auto Result = ShaderCompiledOutput::DecodeMetadata(Payload.GetBytes().last(Reader.GetRemainingPayloadBytes()),
 			State->Target, Candidate.Resources); !Result) return Result;
 		std::vector<bool> Used(Candidate.Resources.size());
 		for (const auto& Entry : Candidate.Entries)

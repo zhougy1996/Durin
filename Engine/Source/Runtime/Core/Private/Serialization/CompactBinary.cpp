@@ -1,4 +1,5 @@
 #include "Serialization/CompactBinary.h"
+#include "Misc/StringConvert.h"
 #include "Serialization/BinaryEncoding.h"
 
 namespace Durin
@@ -18,33 +19,10 @@ namespace Durin
 			if (Bytes.size() < HeaderSize) return false;
 			Out.Type = static_cast<ECbFieldType>(uint8(Bytes[0]));
 			if (Out.Type > ECbFieldType::Object) return false;
-			std::memcpy(&Out.NameSize, Bytes.data() + 1, 4);
-			std::memcpy(&Out.PayloadSize, Bytes.data() + 5, 8);
-			if constexpr (std::endian::native == std::endian::big)
-			{
-				Out.NameSize = std::byteswap(Out.NameSize); Out.PayloadSize = std::byteswap(Out.PayloadSize);
-			}
+			Out.NameSize = DecodeBinaryInteger<uint32>(Bytes.subspan<1, 4>());
+			Out.PayloadSize = DecodeBinaryInteger<uint64>(Bytes.subspan<5, 8>());
 			Out.PayloadOffset = HeaderSize + Out.NameSize;
 			return Out.PayloadOffset <= Bytes.size() && Out.PayloadSize == Bytes.size() - Out.PayloadOffset;
-		}
-		auto IsUtf8(std::string_view Text) -> bool
-		{
-			const auto* P = reinterpret_cast<const unsigned char*>(Text.data());
-			const auto* End = P + Text.size();
-			while (P != End)
-			{
-				if (*P < 0x80) { if (*P == 0) return false; ++P; continue; }
-				const unsigned char Lead = *P;
-				uint32 Count = Lead >= 0xf0 ? 4 : Lead >= 0xe0 ? 3 : Lead >= 0xc2 ? 2 : 0;
-				if (!Count || static_cast<size_t>(End - P) < Count) return false;
-				for (uint32 I = 1; I < Count; ++I) if ((P[I] & 0xc0) != 0x80) return false;
-				if ((Count == 3 && Lead == 0xe0 && P[1] < 0xa0)
-					|| (Count == 3 && Lead == 0xed && P[1] >= 0xa0)
-					|| (Count == 4 && Lead == 0xf0 && P[1] < 0x90)
-					|| (Count == 4 && (Lead > 0xf4 || (Lead == 0xf4 && P[1] > 0x8f)))) return false;
-				P += Count;
-			}
-			return true;
 		}
 		template<typename T> auto IsFiniteFloat(FByteView Payload) -> bool
 		{
@@ -59,7 +37,7 @@ namespace Durin
 			FParts P;
 			if (!Parse(Bytes, P) || Depth > Limits.MaximumDepth || ++FieldCount > Limits.MaximumFields) return false;
 			const auto Name = std::string_view(reinterpret_cast<const char*>(Bytes.data() + HeaderSize), P.NameSize);
-			if ((RequireName && Name.empty()) || (ForbidName && !Name.empty()) || Name.size() > Limits.MaximumStringBytes || !IsUtf8(Name)) return false;
+			if ((RequireName && Name.empty()) || (ForbidName && !Name.empty()) || Name.size() > Limits.MaximumStringBytes || !StringUtils::IsValidUtf8WithoutNulls(Name)) return false;
 			const auto Payload = Bytes.subspan(P.PayloadOffset, P.PayloadSize);
 			switch (P.Type)
 			{
@@ -69,7 +47,7 @@ namespace Durin
 			case ECbFieldType::Float32: return Payload.size() == 4 && IsFiniteFloat<uint32>(Payload);
 			case ECbFieldType::Float64: return Payload.size() == 8 && IsFiniteFloat<uint64>(Payload);
 			case ECbFieldType::String: return Payload.size() <= Limits.MaximumStringBytes
-				&& IsUtf8({reinterpret_cast<const char*>(Payload.data()), Payload.size()});
+				&& StringUtils::IsValidUtf8WithoutNulls({reinterpret_cast<const char*>(Payload.data()), Payload.size()});
 			case ECbFieldType::Binary: return Payload.size() <= Limits.MaximumBinaryBytes;
 			case ECbFieldType::ObjectId: return Payload.size() == 12;
 			case ECbFieldType::Array: case ECbFieldType::Object:
@@ -182,7 +160,7 @@ namespace Durin
 	{
 		if (!Error.empty()) return false;
 		if (Entries.size() >= Limits.MaximumFields || Name.size() > Limits.MaximumStringBytes
-			|| !IsUtf8(Name) || Payload.size() > Limits.MaximumEncodedBytes)
+			|| !StringUtils::IsValidUtf8WithoutNulls(Name) || Payload.size() > Limits.MaximumEncodedBytes)
 		{ Error = "Compact Binary writer limit exceeded."; return false; }
 		FEntry Entry{std::move(Name), {}}; Entry.Bytes.reserve(HeaderSize + Entry.Name.size() + Payload.size());
 		Entry.Bytes.push_back(std::byte(Type)); Append(Entry.Bytes, uint32(Entry.Name.size())); Append(Entry.Bytes, uint64(Payload.size()));
@@ -195,7 +173,7 @@ namespace Durin
 	auto FCbWriter::AddUInt64(uint64 V, std::string N) -> bool { const auto X = EncodeBinaryInteger(V); return Add(ECbFieldType::UInt64, X, std::move(N)); }
 	auto FCbWriter::AddFloat32(float V, std::string N) -> bool { if (!std::isfinite(V)) { Error = "Compact Binary floats must be finite."; return false; } const auto X = EncodeBinaryInteger(std::bit_cast<uint32>(V)); return Add(ECbFieldType::Float32, X, std::move(N)); }
 	auto FCbWriter::AddFloat64(double V, std::string N) -> bool { if (!std::isfinite(V)) { Error = "Compact Binary floats must be finite."; return false; } const auto X = EncodeBinaryInteger(std::bit_cast<uint64>(V)); return Add(ECbFieldType::Float64, X, std::move(N)); }
-	auto FCbWriter::AddString(std::string V, std::string N) -> bool { if (V.size() > Limits.MaximumStringBytes || !IsUtf8(V)) { Error = "Compact Binary string is invalid or exceeds its limit."; return false; } return Add(ECbFieldType::String, std::as_bytes(std::span(V)), std::move(N)); }
+	auto FCbWriter::AddString(std::string V, std::string N) -> bool { if (V.size() > Limits.MaximumStringBytes || !StringUtils::IsValidUtf8WithoutNulls(V)) { Error = "Compact Binary string is invalid or exceeds its limit."; return false; } return Add(ECbFieldType::String, std::as_bytes(std::span(V)), std::move(N)); }
 	auto FCbWriter::AddBinary(FSharedByteBuffer V, std::string N) -> bool { if (V.GetSize() > Limits.MaximumBinaryBytes) { Error = "Compact Binary binary limit exceeded."; return false; } return Add(ECbFieldType::Binary, V.GetBytes(), std::move(N)); }
 	auto FCbWriter::AddObjectId(FCbObjectId V, std::string N) -> bool { return Add(ECbFieldType::ObjectId, std::as_bytes(std::span(V.Bytes)), std::move(N)); }
 	auto FCbWriter::AddObject(FCbObject V, std::string N) -> bool { FParts P; if (!Parse(V.GetBytes().GetBytes(), P) || P.Type != ECbFieldType::Object) return false; return Add(P.Type, V.GetBytes().GetBytes().subspan(P.PayloadOffset), std::move(N)); }

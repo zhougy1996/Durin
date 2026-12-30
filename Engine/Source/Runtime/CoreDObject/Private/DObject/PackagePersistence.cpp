@@ -157,7 +157,6 @@ namespace Durin
 				std::shared_ptr<FPackageFileAccess> Access;
 			};
 			auto BeginSave(const FPackageSaveOptions& Options, FTargets& Targets) -> FSavePackageResult;
-			auto Encode(ObjectPackage::FLinkerTables& Linker, const FTargets& Targets) -> FSavePackageResult;
 			auto Commit() -> FSavePackageResult;
 			std::shared_ptr<IPackageSavePolicy> Policy;
 			std::vector<TStrongObjectPtr<DObject>> Exports;
@@ -307,19 +306,34 @@ namespace Durin
 		Package.Reset(InPackage);
 		FTargets Targets;
 		if (auto Ready = BeginSave(Options, Targets); !Ready) return Ready;
-		ObjectPackage::FLinkerTables Linker;
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Capture");
-			if (auto Capture = CapturePackage(InPackage, Linker, Options.Mode, Options.Capture, bAuthoredSave ? &DiskExports : nullptr); !Capture)
-				return {.Error = ToError(Capture.error())};
-		}
+		FByteBuffer Bytes, Bulk;
+		ObjectPackage::FPackageMetadata Registry;
+		if (auto Result = SavePackageToMemory(InPackage, Bytes, Bulk, Options.Mode, Options.Capture,
+			&Registry, bAuthoredSave ? &DiskExports : nullptr); !Result)
+			return {.Error = ObjectPackage::ToError(Result)};
+		if (PackageFiles::ParseExtension(Destination.extension().generic_string()) != PackageExtension(Registry.Summary.PackageFlags))
+			return Fail(PackageSaveErrors::InvalidPackageType, "Package extension does not match captured package flags.");
+		if (Policy) Metadata.emplace(std::move(Registry));
 		// PreSave can add new top-level exports. Retain the final roots during staging.
 		if (Exports.size() != Package->GetTopLevelAssets().size())
 		{
 			Exports.clear();
 			for (auto* Asset : Package->GetTopLevelAssets()) Exports.emplace_back(Asset);
 		}
-		return Encode(Linker, Targets);
+		if (Policy)
+			if (auto Ready = Policy->ValidateMetadata(*Metadata); !Ready) return Ready;
+		if (Package->GetPackagePathIdentity() != Identity)
+			return {.Error = UnifiedError::FError{PackageSaveErrors::StaleData, "Package changed during capture."}};
+		MainDigest = FXxHash128::HashBuffer(Bytes);
+		DetachedBytes = Bytes.size() + Bulk.size();
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("bytes={}", DetachedBytes));
+		std::vector<FPackageWriteFile> Files;
+		if (bRetiringPrevious) Files.push_back({Targets.Alternate, Targets.AlternateStamp, std::nullopt});
+		if (Bulk.empty()) Files.push_back({Targets.Bulk, Targets.BulkStamp, std::nullopt});
+		else Files.push_back({Targets.Bulk, Targets.BulkStamp, std::move(Bulk)});
+		Files.push_back({Destination, Targets.MainStamp, std::move(Bytes)});
+		Write.emplace(std::move(Files));
+		return {};
 	}
 
 	auto FSaveContext::BeginSave(const FPackageSaveOptions& Options, FTargets& Targets) -> FSavePackageResult
@@ -357,33 +371,6 @@ namespace Durin
 				return Fail(PackageSaveErrors::StaleData, "Cannot retire an unowned or changed package file.");
 			bRetiringPrevious = true;
 		}
-		return {};
-	}
-
-	auto FSaveContext::Encode(ObjectPackage::FLinkerTables& Linker, const FTargets& Targets) -> FSavePackageResult
-	{
-		FByteBuffer Bytes, Bulk;
-		if (PackageFiles::ParseExtension(Destination.extension().generic_string()) != PackageExtension(Linker.Metadata.Summary.PackageFlags))
-			return Fail(PackageSaveErrors::InvalidPackageType, "Package extension does not match captured package flags.");
-		// The writer rebuilds the canonical name table from the captured values.
-		Linker.Names.clear();
-		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Encode");
-		if (Policy) Metadata.emplace();
-		if (auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk, Metadata ? &*Metadata : nullptr); !Encoded)
-			return {.Error = ObjectPackage::ToError(Encoded)};
-		if (Policy)
-			if (auto Ready = Policy->ValidateMetadata(*Metadata); !Ready) return Ready;
-		if (Package->GetPackagePathIdentity() != Identity)
-			return {.Error = UnifiedError::FError{PackageSaveErrors::StaleData, "Package changed during capture."}};
-		MainDigest = FXxHash128::HashBuffer(Bytes);
-		DetachedBytes = Bytes.size() + Bulk.size();
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("bytes={}", DetachedBytes));
-		std::vector<FPackageWriteFile> Files;
-		if (bRetiringPrevious) Files.push_back({Targets.Alternate, Targets.AlternateStamp, std::nullopt});
-		if (Bulk.empty()) Files.push_back({Targets.Bulk, Targets.BulkStamp, std::nullopt});
-		else Files.push_back({Targets.Bulk, Targets.BulkStamp, std::move(Bulk)});
-		Files.push_back({Destination, Targets.MainStamp, std::move(Bytes)});
-		Write.emplace(std::move(Files));
 		return {};
 	}
 

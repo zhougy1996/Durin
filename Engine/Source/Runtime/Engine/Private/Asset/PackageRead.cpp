@@ -83,11 +83,11 @@ namespace Durin
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.DecodePackage");
 			Digest = FXxHash128::HashBuffer(*Loaded);
 			Image = std::make_unique<ObjectPackage::FPackageLoadImage>();
-			const FAssetPackageReadContext Context{.PackageBytes = *Loaded, .PackagePath = Path,
+			const FAssetPackageReadContext Context{.PackagePath = Path,
 				.PhysicalBulkBytes = BulkStamp.Size, .bResourceBackedBulk = true,
 				.PhysicalPath = File, .OutBulkEntries = BulkStamp.Size ? &DecodedEntries : nullptr,
 				.OutRetainedBytes = &Retained};
-			if (auto Result = TaggedPackage::ReadLoadImage(Context, *Image); !Result) return Result;
+			if (auto Result = TaggedPackage::ReadLoadImage(FSharedByteBuffer::Take(std::move(*Loaded)), Context, *Image); !Result) return Result;
 		}
 		if (Canceled.load()) return {};
 		if (BulkStamp.Size)

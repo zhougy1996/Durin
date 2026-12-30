@@ -1,4 +1,5 @@
 #include "NativeRenderingThreadEnvironment.h"
+#include "Serialization/MemoryArchive.h"
 #include "NativeTaskEnvironment.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
@@ -185,7 +186,7 @@ TEST_F(FPackageResourceTests, LoadsUnloadsAndRetiresAttachedBulkData)
 	EXPECT_EQ(Failure.error().Status, EPackageResourceReadStatus::SegmentDigestMismatch);
 	EXPECT_EQ(Value.GetState(), EBulkDataState::Failed);
 	FByteBuffer Saved;
-	FCanonicalMemoryWriter Writer(Saved);
+	FMemoryWriter Writer(Saved);
 	Value.Serialize(Writer);
 	EXPECT_TRUE(Writer.IsError());
 	EXPECT_TRUE(Saved.empty());

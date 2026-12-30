@@ -1,13 +1,13 @@
 #include "DObject/AssetManagementSerialization.h"
 
 #include "DObject/AssetBundleData.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin
 {
 	static constexpr uint32 MaxAssetMetadataEntries = 65536;
 
-	auto WriteAssetRegistryTags(FBinaryWriter& Writer, const FAssetDataTagMap& Tags) -> bool
+	auto WriteAssetRegistryTags(FMemoryWriter& Writer, const FAssetDataTagMap& Tags) -> bool
 	{
 		if (Tags.size() > MaxAssetMetadataEntries) return false;
 		std::vector<std::pair<std::string, const std::string*>> Sorted;
@@ -20,19 +20,19 @@ namespace Durin
 			Sorted.emplace_back(std::move(Key), &Value);
 		}
 		std::ranges::sort(Sorted, {}, &decltype(Sorted)::value_type::first);
-		Writer.WriteU32(static_cast<uint32>(Sorted.size()));
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Sorted.size()));
 		for (const auto& [Key, Value] : Sorted)
 		{
 			Writer.WriteString(Key);
 			Writer.WriteString(*Value);
 		}
-		return !Writer.HasError();
+		return !Writer.IsError();
 	}
 
-	auto ReadAssetRegistryTags(FBinaryReader& Reader, FAssetDataTagMap& Tags) -> bool
+	auto ReadAssetRegistryTags(FMemoryReader& Reader, FAssetDataTagMap& Tags) -> bool
 	{
 		uint32 Count = 0;
-		if (!Reader.ReadU32(Count) || Count > MaxAssetMetadataEntries) return false;
+		if (!Reader.ReadInteger<uint32>(Count) || Count > MaxAssetMetadataEntries) return false;
 		Tags.clear();
 		std::string Previous;
 		for (uint32 Index = 0; Index < Count; ++Index)
@@ -47,23 +47,23 @@ namespace Durin
 		return true;
 	}
 
-	auto WriteAssetManagementMetadata(FBinaryWriter& Writer, const FPrimaryAssetId& Id,
+	auto WriteAssetManagementMetadata(FMemoryWriter& Writer, const FPrimaryAssetId& Id,
 		const FAssetBundleData& Data) -> bool
 	{
 		const auto Text = Id.ToString();
 		if (Text.find(':') != Text.rfind(':') || Data.Bundles.size() > MaxAssetMetadataEntries) return false;
 		Writer.WriteString(Text);
-		Writer.WriteU32(static_cast<uint32>(Data.Bundles.size()));
+		Writer.WriteInteger<uint32>(static_cast<uint32>(Data.Bundles.size()));
 		for (const auto& Entry : Data.Bundles)
 		{
 			if (Entry.BundleAssets.size() > MaxAssetMetadataEntries) return false;
 			Writer.WriteString(Entry.BundleName.ToString());
-			Writer.WriteU32(static_cast<uint32>(Entry.BundleAssets.size()));
+			Writer.WriteInteger<uint32>(static_cast<uint32>(Entry.BundleAssets.size()));
 			for (const auto& Path : Entry.BundleAssets) Writer.WriteString(Path.ToString());
 		}
-		return !Writer.HasError();
+		return !Writer.IsError();
 	}
-	auto ReadAssetManagementMetadata(FBinaryReader& Reader, FPrimaryAssetId& Id,
+	auto ReadAssetManagementMetadata(FMemoryReader& Reader, FPrimaryAssetId& Id,
 		FAssetBundleData& Data) -> bool
 	{
 		FPrimaryAssetId ParsedId;
@@ -72,11 +72,11 @@ namespace Durin
 		std::string Text;
 		if (!Reader.ReadString(Text)
 			|| (!Text.empty() && !FPrimaryAssetId::TryParse(Text, ParsedId))
-			|| !Reader.ReadU32(Count) || Count > MaxAssetMetadataEntries) return false;
+			|| !Reader.ReadInteger<uint32>(Count) || Count > MaxAssetMetadataEntries) return false;
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
 			uint32 Paths = 0;
-			if (!Reader.ReadString(Text) || Text.empty() || !Reader.ReadU32(Paths) || Paths > MaxAssetMetadataEntries) return false;
+			if (!Reader.ReadString(Text) || Text.empty() || !Reader.ReadInteger<uint32>(Paths) || Paths > MaxAssetMetadataEntries) return false;
 			FAssetBundleEntry Entry{FName(Text), {}};
 			for (uint32 PathIndex = 0; PathIndex < Paths; ++PathIndex)
 			{

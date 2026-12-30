@@ -2,7 +2,7 @@
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
 #include "Texture/VolumeTexture.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/ITextureCompressorModule.h"
 #include "TextureDerivedDataKey.h"
@@ -24,13 +24,14 @@ namespace Durin
 			if (Version)
 			{
 				const auto Descriptor = GetTextureBuildDescriptor(Kind);
-				FBinaryWriter Recipe;
-				Recipe.WriteU64(Version);
-				Recipe.WriteU32(Descriptor.Version);
-				Recipe.WriteU32(Descriptor.ConstantsSchema);
-				Recipe.WriteU32(Descriptor.OutputSchema);
-				Recipe.WriteU32(TexturePayloadSchemaVersion);
-				Context.Dependencies.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "recipe/" + std::string(Family), {}, Recipe.TakeBytes()});
+				FByteBuffer RecipeStorage;
+				FMemoryWriter Recipe(RecipeStorage);
+				Recipe.WriteInteger<uint64>(Version);
+				Recipe.WriteInteger<uint32>(Descriptor.Version);
+				Recipe.WriteInteger<uint32>(Descriptor.ConstantsSchema);
+				Recipe.WriteInteger<uint32>(Descriptor.OutputSchema);
+				Recipe.WriteInteger<uint32>(TexturePayloadSchemaVersion);
+				Context.Dependencies.push_back({ECookBuildDependencyKind::SchemaProducerVersion, "recipe/" + std::string(Family), {}, std::move(RecipeStorage)});
 				return;
 			}
 #endif

@@ -2,27 +2,26 @@
 #include "DObject/PackageContainer.h"
 #include "PackageFormatInternal.h"
 #include "DObject/PackageFormat.h"
+#include "Misc/StringConvert.h"
 
 #include "DObject/CanonicalMapKey.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::ObjectPackage
 {
 	using namespace Private;
+
+	// Only edited tables arrive with existing local indices.
+	struct Private::FDetachedOrder
+	{
+		std::vector<uint32> ImportOrder;
+		std::vector<uint32> ExportOrder;
+		std::vector<uint32> ImportRemap;
+		std::vector<uint32> ExportRemap;
+	};
+
 	namespace
 	{
-		struct FFrozenPackage
-		{
-			const FLinkerTables* Source = nullptr;
-			std::vector<std::string> Names;
-			std::vector<FCustomVersion> CustomVersions;
-			std::vector<uint32> ImportOrder;
-			std::vector<uint32> ExportOrder;
-			std::vector<uint32> ImportRemap;
-			std::vector<uint32> ExportRemap;
-			std::vector<std::string> ExportPaths;
-		};
-
 		auto Fail(FPackageWriterResult* Diagnostic, EPackageWriterFailure Failure,
 			EPackageWriterReason Reason, std::string Path = {},
 			std::string Message = {}, std::string Subject = {}) -> bool
@@ -40,18 +39,20 @@ namespace Durin::ObjectPackage
 			if (Name.size() > DastMaximumStringBytes)
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 					EPackageWriterReason::NameLimit, std::string(Path));
-			if (!IsValidUtf8(Name))
+			if (!StringUtils::IsValidUtf8(Name))
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidUtf8,
 					EPackageWriterReason::InvalidNameUtf8, std::string(Path));
 			Names.emplace_back(Name);
 			return true;
 		}
 
-		auto FindNameId(const FFrozenPackage& Frozen, std::string_view Name) -> uint32
+		auto FindNameId(const FLinkerSave& Frozen, std::string_view Name) -> uint32
 		{
 			if (Name.empty()) return 0;
 			const auto It = std::lower_bound(Frozen.Names.begin(), Frozen.Names.end(), Name, BytewiseLess);
-			return It == Frozen.Names.end() || *It != Name ? 0 : static_cast<uint32>(It - Frozen.Names.begin() + 1);
+			if (It != Frozen.Names.end() && *It == Name) return static_cast<uint32>(It - Frozen.Names.begin() + 1);
+			if (Frozen.Main) Frozen.Main->Fail(EArchiveFailureCode::InvalidData, "Name was not harvested.");
+			return 0;
 		}
 
 		auto ResolveExportPaths(const FLinkerTables& Linker,
@@ -75,40 +76,24 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto RemapIndex(const FFrozenPackage& Frozen, FPackageIndex Index, FPackageIndex& Out,
+		auto TranslateIndex(const FDetachedOrder& Order, FPackageIndex Index, FPackageIndex& Out,
 			FPackageWriterResult* Diagnostic, std::string_view Path) -> bool
 		{
 			if (Index.IsNull()) { Out = {}; return true; }
 			if (Index.IsImport())
 			{
-				if (Index.GetTableIndex() >= Frozen.ImportRemap.size())
+				if (Index.GetTableIndex() >= Order.ImportRemap.size())
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidIndex,
 						EPackageWriterReason::ImportIndex, std::string(Path));
-				return FPackageIndex::TryImport(Frozen.ImportRemap[Index.GetTableIndex()], Out);
+				return FPackageIndex::TryImport(Order.ImportRemap[Index.GetTableIndex()], Out);
 			}
-			if (Index.GetTableIndex() >= Frozen.ExportRemap.size())
+			if (Index.GetTableIndex() >= Order.ExportRemap.size())
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidIndex,
 					EPackageWriterReason::ExportIndex, std::string(Path));
-			return FPackageIndex::TryExport(Frozen.ExportRemap[Index.GetTableIndex()], Out);
+			return FPackageIndex::TryExport(Order.ExportRemap[Index.GetTableIndex()], Out);
 		}
 
-		auto AlignPayload(FByteBuffer& Bytes, uint32 Alignment,
-			FPackageWriterResult* Diagnostic, std::string_view Path) -> bool
-		{
-			const uint64 Current = Bytes.size();
-			const uint64 Mask = Alignment - 1;
-			if (Current > std::numeric_limits<uint64>::max() - Mask)
-				return Fail(Diagnostic, EPackageWriterFailure::ArithmeticOverflow,
-					EPackageWriterReason::BulkAlignmentOverflow, std::string(Path));
-			const uint64 Aligned = (Current + Mask) & ~Mask;
-			if (Aligned > DastMaximumBulkBytes)
-				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
-					EPackageWriterReason::BulkPaddingLimit, std::string(Path));
-			Bytes.resize(static_cast<size_t>(Aligned), std::byte{0});
-			return true;
-		}
-
-		auto CollectTaggedType(FFrozenPackage& Frozen, FPropertyTypeName Type, FPackageWriterResult* Diagnostic) -> bool
+		auto CollectTaggedType(FLinkerSave& Frozen, FPropertyTypeName Type, FPackageWriterResult* Diagnostic) -> bool
 		{
 			if (!Type.GetQualifiedName().empty()
 				&& !AddName(Frozen.Names, Type.GetQualifiedName(), Diagnostic, "Type")) return false;
@@ -117,7 +102,7 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto CollectTag(FFrozenPackage& Frozen, const FPropertyTag& Tag, FPackageWriterResult* Diagnostic) -> bool
+		auto CollectTag(FLinkerSave& Frozen, const FPropertyTag& Tag, FPackageWriterResult* Diagnostic) -> bool
 		{
 			if (Tag.Type.IsEmpty())
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidType, EPackageWriterReason::MissingType, Tag.FieldName);
@@ -126,35 +111,29 @@ namespace Durin::ObjectPackage
 				&& CollectTaggedType(Frozen, Tag.Type, Diagnostic);
 		}
 
-		auto WriteTaggedType(FBinaryWriter& Writer, const FFrozenPackage& Frozen, FPropertyTypeName Type) -> void
+		auto WriteTaggedType(FMemoryWriter& Writer, const FLinkerSave& Frozen, FPropertyTypeName Type) -> void
 		{
 			const auto Kind = Type.GetKind();
 			const auto Count = Type.GetParameterCount();
-			Writer.WriteU8(static_cast<uint8>((Count << 6) | (static_cast<uint8>(Kind) + 1)));
+			Writer.WriteInteger<uint8>(static_cast<uint8>((Count << 6) | (static_cast<uint8>(Kind) + 1)));
 			if (HasTypeName(Kind)) Writer.WriteVarUInt(FindNameId(Frozen, Type.GetQualifiedName()));
 			if (HasTypeNumber(Kind)) Writer.WriteVarUInt(Type.GetNumericParameter());
 			for (auto Child : Type.GetParameters()) WriteTaggedType(Writer, Frozen, Child);
 		}
 
-		struct FDependencyWriter
+		auto PatchSize(FMemoryWriter& Writer, uint64 Position) -> void
 		{
-			FDependencyPath Path;
-			uint64& Remaining;
-			std::set<FExportDependency> Uses;
-		};
-
-		auto WriteTag(FBinaryWriter& Writer, const FFrozenPackage& Frozen, const FPropertyTag& Tag,
-			FDependencyWriter& Dependencies, uint32 Depth) -> void
-		{
-			const uint32 Owner = FindNameId(Frozen, Tag.DeclaringType);
-			const uint32 Name = FindNameId(Frozen, Tag.FieldName);
-			Dependencies.Path.Field(Depth, Tag, Owner, Name);
-			Writer.WriteVarUInt(Owner);
-			Writer.WriteVarUInt(Name);
-			WriteTaggedType(Writer, Frozen, Tag.Type);
+			const uint64 End = Writer.Tell();
+			Writer.Seek(Position);
+			Writer.WriteInteger<uint32>(static_cast<uint32>(End - Position - sizeof(uint32)));
+			Writer.Seek(End);
 		}
 
-		auto CollectValueNames(FFrozenPackage& Frozen, FPropertyTypeName Type, const FSerializedValue& Value,
+		auto WriteField(FMemoryWriter& Writer, FLinkerSave& Frozen, const FPropertyTag& Tag,
+			FMemoryWriter& External, const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
+			bool bDefaults, bool bAllowTypeDefault) -> bool;
+
+		auto CollectValueNames(FLinkerSave& Frozen, FPropertyTypeName Type, const FSerializedValue& Value,
 			uint32 Depth, FPackageWriterResult* Diagnostic) -> bool
 		{
 			if (Depth > DastMaximumValueDepth)
@@ -185,8 +164,8 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto WriteValue(FBinaryWriter& Writer, const FFrozenPackage& Frozen, FPropertyTypeName Type,
-			const FSerializedValue& Value, FByteBuffer& External, FDependencyWriter& Collected,
+		auto WriteValue(FMemoryWriter& Writer, FLinkerSave& Frozen, FPropertyTypeName Type,
+			const FSerializedValue& Value, FMemoryWriter& External,
 			const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
 			bool bAllowBaseline = false, bool bAllowTypeDefault = false) -> bool
 		{
@@ -204,9 +183,9 @@ namespace Durin::ObjectPackage
 					EPackageWriterReason::ValueDepth, Path);
 			switch (Type.GetKind())
 			{
-			case EValueKind::Bool: Writer.WriteU8(Value.Bool ? 1 : 0); break;
+			case EValueKind::Bool: Writer.WriteInteger<uint8>(Value.Bool ? 1 : 0); break;
 			case EValueKind::Guid: Writer.WriteGuid(Value.Guid); break;
-			case EValueKind::F64: Writer.WriteU64(CanonicalFloat64(Value.FloatingBits)); break;
+			case EValueKind::F64: Writer.WriteInteger<uint64>(CanonicalFloat64(Value.FloatingBits)); break;
 			case EValueKind::I8: case EValueKind::I16: case EValueKind::I32: case EValueKind::I64:
 				if (!SignedFits(Type.GetKind(), Value.Signed))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
@@ -223,7 +202,7 @@ namespace Durin::ObjectPackage
 				if (Value.FloatingBits > std::numeric_limits<uint32>::max())
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 						EPackageWriterReason::Float32Width, Path);
-				Writer.WriteU32(CanonicalFloat32(static_cast<uint32>(Value.FloatingBits)));
+				Writer.WriteInteger<uint32>(CanonicalFloat32(static_cast<uint32>(Value.FloatingBits)));
 				break;
 			case EValueKind::Enum:
 			{
@@ -237,7 +216,7 @@ namespace Durin::ObjectPackage
 				break;
 			}
 			case EValueKind::String:
-				if (Value.Text.size() > DastMaximumStringBytes || !IsValidUtf8(Value.Text))
+				if (Value.Text.size() > DastMaximumStringBytes || !StringUtils::IsValidUtf8(Value.Text))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 						EPackageWriterReason::InvalidString, Path);
 				Writer.WriteString(Value.Text);
@@ -251,19 +230,17 @@ namespace Durin::ObjectPackage
 				break;
 			}
 			case EValueKind::Name:
+				if (Value.Text.size() >= FName::MaxSize || Value.Text.contains('\0') || Value.NameNumber > INT32_MAX)
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::InvalidString, Path);
 				Writer.WriteVarUInt(FindNameId(Frozen, Value.Text));
 				Writer.WriteVarUInt(Value.NameNumber);
 				break;
 			case EValueKind::HardReference:
 			{
-				FPackageIndex Index;
-				if (!RemapIndex(Frozen, Value.Reference, Index, Diagnostic, Path)) return false;
-				if (Collected.Path.SetTarget(Index) && Collected.Uses.insert(Collected.Path.Use).second)
-				{
-					if (!Collected.Remaining)
-						return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::TableLimit, "Dependencies");
-					--Collected.Remaining;
-				}
+				auto Index = Value.Reference;
+				if (Frozen.Detached && !TranslateIndex(*Frozen.Detached, Value.Reference, Index, Diagnostic, Path)) return false;
+				if (Index.IsImport() && Frozen.Source->Metadata.Summary.bCooked)
+					Frozen.CookImports.insert(Frozen.Source->Imports[Value.Reference.GetTableIndex()].ObjectPath.GetPackagePath());
 				Writer.WriteVarInt(Index.ToRaw());
 				break;
 			}
@@ -278,31 +255,26 @@ namespace Durin::ObjectPackage
 						EPackageWriterReason::IntrinsicComponentCount, Path);
 				Writer.WriteVarUInt(Count);
 				for (uint64 Bits : Value.ComponentBits)
-					if (Layout == 6) Writer.WriteU32(CanonicalFloat32(static_cast<uint32>(Bits)));
-					else Writer.WriteU64(CanonicalFloat64(Bits));
+					if (Layout == 6) Writer.WriteInteger<uint32>(CanonicalFloat32(static_cast<uint32>(Bits)));
+					else Writer.WriteInteger<uint64>(CanonicalFloat64(Bits));
 				break;
 			}
 			case EValueKind::Struct:
 			{
 				if (Value.Properties.size() > DastMaximumTableEntries)
 					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::TableLimit, Path);
-				Writer.WriteU8(uint8(Value.Baseline));
-				Writer.WriteVarUInt(Value.Properties.size());
-				const FPropertyTag* Previous = nullptr;
-				for (const auto* Tag : SortedProperties(Value.Properties))
+				Writer.WriteInteger(uint8(Value.Baseline));
+				std::set<std::string_view> Fields;
+				for (const auto& Tag : Value.Properties)
 				{
-					if (Tag->Provenance > EPropertyProvenance::Forced || Tag->DeclaringType != Type.GetQualifiedName())
+					if (Tag.DeclaringType != Type.GetQualifiedName())
 						return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::StructDescriptor, Path);
-					if (Previous && Previous->FieldName == Tag->FieldName)
+					if (!Fields.insert(Tag.FieldName).second)
 						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateStructField, Path);
-					Previous = Tag;
-					WriteTag(Writer, Frozen, *Tag, Collected, Depth + 1);
-					Writer.WriteU8(static_cast<uint8>(Tag->Provenance) | (Tag->bNative ? 0x80 : 0));
-					const bool bInherited = Value.Baseline != EArchiveStructBaseline::Complete
-						&& Tag->Provenance != EPropertyProvenance::Forced;
-					if (!WriteValue(Writer, Frozen, Tag->Type, Tag->Value, External, Collected, Path + "." + Tag->FieldName,
-						Depth + 1, Diagnostic, bInherited, bAllowTypeDefault && bInherited)) return false;
+					if (!WriteField(Writer, Frozen, Tag, External, Path + "." + Tag.FieldName, Depth + 1,
+						Diagnostic, Value.Baseline != EArchiveStructBaseline::Complete, bAllowTypeDefault)) return false;
 				}
+				Writer.WriteVarUInt(0);
 				break;
 			}
 			case EValueKind::FixedArray:
@@ -345,9 +317,8 @@ namespace Durin::ObjectPackage
 						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateMapKey, Path);
 					const size_t Index = Map ? Entries[Position].Index : Position;
 					auto WriteChild = [&](size_t Side, const std::string& ChildPath) {
-						if (!Layout.IsPacked()) Collected.Path.Element(Depth + 1, Map, Side);
 						return WriteValue(Writer, Frozen, Types[Side], Layout.At(Value, Index, Side, Scalar),
-							External, Collected, ChildPath, Depth + 1, Diagnostic, false, bAllowTypeDefault && (!Map || Side == 1));
+							External, ChildPath, Depth + 1, Diagnostic, false, bAllowTypeDefault && (!Map || Side == 1));
 					};
 					if (Layout.IsPacked())
 					{
@@ -374,44 +345,38 @@ namespace Durin::ObjectPackage
 			case EValueKind::Byte:
 				if (Value.Unsigned > 255) return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 					EPackageWriterReason::ByteRange, Path);
-				Writer.WriteU8(static_cast<uint8>(Value.Unsigned));
+				Writer.WriteInteger(static_cast<uint8>(Value.Unsigned));
 				break;
 			case EValueKind::BulkData:
 			{
 				if (!Value.bBulkPayloadAvailable)
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidBulkData, EPackageWriterReason::MissingBulkPayload, Path);
-				const uint64 Size = Value.Bytes.size();
-				if ((Value.BulkStorage != EBulkStorageKind::Inline && Value.BulkStorage != EBulkStorageKind::External)
-					|| !Value.BulkElementSize || !Value.BulkAlignment || Value.BulkAlignment > 4096
-					|| (Value.BulkAlignment & (Value.BulkAlignment - 1)) != 0
-					|| Size > DastMaximumBulkBytes || Size % Value.BulkElementSize != 0)
-					return Fail(Diagnostic, EPackageWriterFailure::InvalidBulkData, EPackageWriterReason::InvalidBulkDescriptor, Path);
-				Writer.WriteU8(static_cast<uint8>(Value.BulkStorage));
-				Writer.WriteU64(Size);
-				Writer.WriteU32(Value.BulkElementSize);
-				Writer.WriteU32(Value.BulkAlignment);
-				Writer.WriteHash128(FXxHash128::HashBuffer(Value.Bytes));
-				if (Value.BulkStorage == EBulkStorageKind::Inline)
-					Writer.WriteBytes(Value.Bytes);
-				else
-				{
-					if (!AlignPayload(External, Value.BulkAlignment, Diagnostic, Path)) return false;
-					if (Size > DastMaximumBulkBytes - External.size())
-						return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::BulkSegmentLimit, Path);
-					Writer.WriteU64(External.size());
-					External.insert(External.end(), Value.Bytes.begin(), Value.Bytes.end());
-				}
+				if (!Frozen.WriteBulk(Value, Value.Bytes, FXxHash128::HashBuffer(Value.Bytes), Path)) return false;
 				break;
 			}
 			}
-			return !Writer.HasError() || Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
+			return !Writer.IsError() || Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 				EPackageWriterReason::ValueSectionLimit, Path);
 		}
 
-		auto Freeze(const FLinkerTables& Linker, FFrozenPackage& Out,
+		auto WriteField(FMemoryWriter& Writer, FLinkerSave& Frozen, const FPropertyTag& Tag,
+			FMemoryWriter& External, const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
+			bool bDefaults, bool bAllowTypeDefault) -> bool
+		{
+			if (Tag.Provenance > EPropertyProvenance::Forced)
+				return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::InvalidProvenance, Path);
+			uint64 Position;
+			if (!Frozen.BeginField(Tag, Position)) return false;
+			const bool bInherited = bDefaults && Tag.Provenance != EPropertyProvenance::Forced;
+			if (!WriteValue(Writer, Frozen, Tag.Type, Tag.Value, External, Path, Depth, Diagnostic,
+				bInherited, bAllowTypeDefault && bInherited)) return false;
+			Frozen.EndField(Position);
+			return !Writer.IsError() || Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::PackageLimit);
+		}
+
+		auto Freeze(const FLinkerTables& Linker, FLinkerSave& Frozen,
 			FPackageWriterResult* Diagnostic) -> bool
 		{
-			FFrozenPackage Frozen;
 			Frozen.Source = &Linker;
 			if (Linker.Imports.size() > DastMaximumTableEntries
 				|| Linker.Exports.size() > DastMaximumTableEntries)
@@ -478,38 +443,49 @@ namespace Durin::ObjectPackage
 						"Imports[" + std::to_string(Index) + "]");
 				if (!AddName(Frozen.Names, Import.ObjectPath.ToString(), Diagnostic, "Imports.ObjectPath")) return false;
 			}
-			Frozen.ImportOrder.resize(Linker.Imports.size());
-			std::iota(Frozen.ImportOrder.begin(), Frozen.ImportOrder.end(), 0u);
-			const auto ImportPath = [&](uint32 Index) -> const std::string& { return Frozen.Names[ImportStart + Index]; };
-			std::ranges::sort(Frozen.ImportOrder, BytewiseLess, ImportPath);
-			Frozen.ImportRemap.resize(Linker.Imports.size());
-			for (uint32 Index = 0; Index < Frozen.ImportOrder.size(); ++Index)
+			if (Frozen.Detached)
 			{
-				const uint32 OldIndex = Frozen.ImportOrder[Index];
-				if (Index && ImportPath(Frozen.ImportOrder[Index - 1]) == ImportPath(OldIndex))
-					return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
-						EPackageWriterReason::DuplicateImport, ImportPath(OldIndex));
-				Frozen.ImportRemap[OldIndex] = Index;
+				auto& Order = *Frozen.Detached;
+				Order.ImportOrder.resize(Linker.Imports.size());
+				std::iota(Order.ImportOrder.begin(), Order.ImportOrder.end(), 0u);
+				const auto ImportPath = [&](uint32 Index) -> const std::string& { return Frozen.Names[ImportStart + Index]; };
+				std::ranges::sort(Order.ImportOrder, BytewiseLess, ImportPath);
+				Order.ImportRemap.resize(Linker.Imports.size());
+				for (uint32 Index = 0; Index < Order.ImportOrder.size(); ++Index)
+				{
+					const uint32 OldIndex = Order.ImportOrder[Index];
+					if (Index && ImportPath(Order.ImportOrder[Index - 1]) == ImportPath(OldIndex))
+						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
+							EPackageWriterReason::DuplicateImport, ImportPath(OldIndex));
+					Order.ImportRemap[OldIndex] = Index;
+				}
 			}
 			for (const FPackageImport& Import : Linker.Imports)
 				if (!AddName(Frozen.Names, Import.ClassName, Diagnostic, "Imports.ClassName", true)) return false;
 
-			if (!ResolveExportPaths(Linker, Frozen.ExportPaths, Diagnostic)) return false;
 			for (const FPackageExport& Export : Linker.Exports)
 				if (!AddName(Frozen.Names, Export.ObjectName, Diagnostic, "Exports.ObjectName")
 					|| !AddName(Frozen.Names, Export.ClassName, Diagnostic, "Exports.ClassName")) return false;
 
-			Frozen.ExportOrder.resize(Linker.Exports.size());
-			std::iota(Frozen.ExportOrder.begin(), Frozen.ExportOrder.end(), 0u);
-			std::ranges::sort(Frozen.ExportOrder, [&](uint32 Left, uint32 Right)
-			{ return BytewiseLess(Frozen.ExportPaths[Left], Frozen.ExportPaths[Right]); });
-			Frozen.ExportRemap.resize(Linker.Exports.size());
-			for (uint32 NewIndex = 0; NewIndex < Frozen.ExportOrder.size(); ++NewIndex)
-				Frozen.ExportRemap[Frozen.ExportOrder[NewIndex]] = NewIndex;
-			for (size_t Index = 1; Index < Frozen.ExportOrder.size(); ++Index)
-				if (Frozen.ExportPaths[Frozen.ExportOrder[Index - 1]] == Frozen.ExportPaths[Frozen.ExportOrder[Index]])
-					return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
-						EPackageWriterReason::DuplicateExport, Frozen.ExportPaths[Frozen.ExportOrder[Index]]);
+			if (Frozen.Detached)
+			{
+				auto& Order = *Frozen.Detached;
+				std::vector<std::string> Paths;
+				if (!ResolveExportPaths(Linker, Paths, Diagnostic)) return false;
+				Order.ExportOrder.resize(Linker.Exports.size());
+				std::iota(Order.ExportOrder.begin(), Order.ExportOrder.end(), 0u);
+				std::ranges::sort(Order.ExportOrder, [&](uint32 Left, uint32 Right)
+				{ return BytewiseLess(Paths[Left], Paths[Right]); });
+				Order.ExportRemap.resize(Linker.Exports.size());
+				Frozen.ExportPaths.reserve(Paths.size());
+				for (uint32 Source : Order.ExportOrder)
+				{
+					Order.ExportRemap[Source] = static_cast<uint32>(Frozen.ExportPaths.size());
+					Frozen.ExportPaths.push_back(std::move(Paths[Source]));
+				}
+			}
+			if (auto It = std::ranges::adjacent_find(Frozen.ExportPaths); It != Frozen.ExportPaths.end())
+				return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateExport, *It);
 			{
 				std::unordered_set<uint32> RecordedExports;
 				std::unordered_set<FTopLevelAssetPath> RecordedPaths;
@@ -564,115 +540,89 @@ namespace Durin::ObjectPackage
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 					EPackageWriterReason::NameTableLimit);
 
-			Out = std::move(Frozen);
 			return true;
 		}
 
-		auto WriteExports(const FFrozenPackage& Frozen, FBinaryWriter& Writer, FPackageFileSummary& Summary,
-			FByteBuffer& External, FPackageWriterResult* Diagnostic) -> bool
+		auto WriteExports(FLinkerSave& Frozen, FMemoryWriter& Writer, FPackageFileSummary& Summary,
+			FMemoryWriter& External, FPackageWriterResult* Diagnostic) -> bool
 		{
+			Frozen.Main = &Writer;
+			Frozen.Bulk = &External;
 			Summary.bCooked = Frozen.Source->Metadata.Summary.bCooked;
 			Summary.ExportOffset = static_cast<uint32>(Writer.Tell());
-			FBinaryWriter Dependencies({DastMaximumPackageBytes, DastMaximumStringBytes});
-			FBinaryWriter Values({DastMaximumPackageBytes, DastMaximumStringBytes});
-			uint64 Remaining = DastMaximumTableEntries;
-			for (uint32 NewExport = 0; NewExport < Frozen.ExportOrder.size(); ++NewExport)
+			std::vector<uint32> Patches;
+			Patches.reserve(Frozen.Source->Exports.size());
+			for (uint32 NewExport = 0; NewExport < Frozen.Source->Exports.size(); ++NewExport)
 			{
-				const uint32 OldExport = Frozen.ExportOrder[NewExport];
+				const uint32 OldExport = Frozen.Detached ? Frozen.Detached->ExportOrder[NewExport] : NewExport;
 				const auto& Export = Frozen.Source->Exports[OldExport];
 				Writer.WriteVarUInt(FindNameId(Frozen, Export.ObjectName));
 				Writer.WriteVarUInt(FindNameId(Frozen, Export.ClassName));
-				FPackageIndex Outer;
-				if (!RemapIndex(Frozen, Export.Outer, Outer, Diagnostic, "Exports.Outer")) return false;
+				auto Outer = Export.Outer;
+				if (Frozen.Detached && !TranslateIndex(*Frozen.Detached, Export.Outer, Outer, Diagnostic, "Exports.Outer")) return false;
 				Writer.WriteVarInt(Outer.ToRaw());
-				Writer.WriteU32(static_cast<uint32>(Export.ObjectFlags & PackageLoadFlags));
-				Writer.WriteU8(Export.bUseClassDefaults ? 1 : 0);
-				Writer.WriteU32(static_cast<uint32>(Dependencies.Tell()));
-				const auto Start = static_cast<uint32>(Values.Tell());
-				Writer.WriteU32(Start);
-				FDependencyWriter Collected{{Summary.bCooked, NewExport}, Remaining};
-				const auto Properties = SortedProperties(Export.Properties);
-				const size_t NativeCount = static_cast<size_t>(std::ranges::count_if(Properties, [](auto* Tag) { return Tag->bNative; }));
-				for (bool Native : {false, true})
-				{
-					Values.WriteVarUInt(Native ? NativeCount : Properties.size() - NativeCount);
-					for (size_t PropertyIndex = 0; PropertyIndex < Properties.size(); ++PropertyIndex)
-					{
-						const FPropertyTag& Property = *Properties[PropertyIndex];
-						if (Property.bNative != Native) continue;
-						const std::string Path = Frozen.ExportPaths[OldExport] + "."
-							+ Property.DeclaringType + "." + Property.FieldName;
-						if (Property.Provenance > EPropertyProvenance::Forced)
-							return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::InvalidProvenance, Path);
-						if (PropertyIndex != 0 && Properties[PropertyIndex - 1]->DeclaringType == Property.DeclaringType
-							&& Properties[PropertyIndex - 1]->FieldName == Property.FieldName)
-							return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
-								EPackageWriterReason::DuplicateProperty, Path);
-						WriteTag(Values, Frozen, Property, Collected, 0);
-						Values.WriteU8(static_cast<uint8>(Property.Provenance));
-						const bool bAllowDefaults = Export.bUseClassDefaults && Property.Provenance != EPropertyProvenance::Forced;
-						if (!WriteValue(Values, Frozen, Property.Type, Property.Value, External, Collected,
-							Path, 0, Diagnostic, bAllowDefaults, bAllowDefaults)) return false;
-					}
-					if (Values.HasError())
-						return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::PackageLimit);
-					if (!Native) Writer.WriteU32(static_cast<uint32>(Values.Tell() - Start));
-				}
-				Writer.WriteHash128(FXxHash128::HashBuffer(FByteView(Values.GetBytes()).subspan(Start)));
-
-				const auto& Uses = Collected.Uses;
-				if (Summary.bCooked)
-				{
-					// Current serializers only require identities. Outer is structural.
-					Dependencies.WriteVarUInt(0);
-					Dependencies.WriteVarUInt(Uses.size());
-					Dependencies.WriteVarUInt(0);
-					Dependencies.WriteVarUInt(0);
-				}
-				else Dependencies.WriteVarUInt(Uses.size());
-				for (const auto& Use : Uses)
-				{
-					Dependencies.WriteVarInt(Use.Target.ToRaw());
-					if (Summary.bCooked) continue;
-					Dependencies.WriteVarUInt(Use.Route.size());
-					for (const auto& Step : Use.Route)
-					{
-						Dependencies.WriteU8(static_cast<uint8>(Step.Kind));
-						if (Step.Type.IsEmpty()) continue;
-						Dependencies.WriteVarUInt(Step.Owner);
-						Dependencies.WriteVarUInt(Step.Name);
-						WriteTaggedType(Dependencies, Frozen, Step.Type);
-					}
-				}
+				Writer.WriteInteger(static_cast<uint32>(Export.ObjectFlags & PackageLoadFlags));
+				Writer.WriteInteger<uint8>(Export.bUseClassDefaults ? 1 : 0);
+				Patches.push_back(static_cast<uint32>(Writer.Tell()));
+				Writer.WriteZeros(2 * sizeof(uint32));
 			}
-			if (Dependencies.HasError())
-				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::PackageLimit);
-			Summary.DependencyOffset = static_cast<uint32>(Writer.Tell());
-			Writer.WriteBytes(Dependencies.GetBytes());
 			Summary.ValuesOffset = static_cast<uint32>(Writer.Tell());
-			Writer.WriteBytes(Values.GetBytes());
-			return true;
+			for (uint32 I = 0; I < Frozen.Source->Exports.size(); ++I)
+			{
+				const auto Start = Writer.Tell();
+				if (Frozen.SerializeExport)
+				{
+					if (!Frozen.SerializeExport(I)) return false;
+				}
+				else
+				{
+					const auto& Export = Frozen.Source->Exports[Frozen.Detached->ExportOrder[I]];
+					std::set<std::pair<std::string_view, std::string_view>> Fields;
+					for (const auto& Tag : Export.Properties)
+					{
+						const auto Path = Frozen.ExportPaths[I] + "." + Tag.DeclaringType + "." + Tag.FieldName;
+						if (!Fields.emplace(Tag.DeclaringType, Tag.FieldName).second)
+							return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateProperty, Path);
+						if (!WriteField(Writer, Frozen, Tag, External, Path, 0, Diagnostic,
+							Export.bUseClassDefaults, Export.bUseClassDefaults)) return false;
+					}
+				}
+				Writer.WriteVarUInt(0);
+				const auto End = Writer.Tell();
+				Writer.Seek(Patches[I]);
+				Writer.WriteInteger(static_cast<uint32>(Start));
+				Writer.WriteInteger(static_cast<uint32>(End - Start));
+				Writer.Seek(End);
+			}
+			if (Summary.bCooked)
+			{
+				const auto& Hard = Frozen.Source->Metadata.HardPackageDependencies;
+				if (Frozen.CookImports != std::set<FPackagePath>(Hard.begin(), Hard.end()))
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::InvalidTopLevelAsset, "Registry.HardPackageDependencies");
+			}
+			return !Writer.IsError() || Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::PackageLimit);
 		}
 
-		auto EncodePackage(const FFrozenPackage& Frozen, FByteBuffer& Main,
+		auto EncodePackage(FLinkerSave& Frozen, FByteBuffer& Main,
 			FByteBuffer& External, FPackageWriterResult* Diagnostic, FPackageMetadata* Registry) -> bool
 		{
-			FBinaryWriter Writer({DastMaximumPackageBytes, DastMaximumStringBytes});
-			Writer.WriteBytes(std::array<std::byte, FPackageFileSummary::SerializedSize>{});
+			FByteBuffer WriterStorage;
+			FMemoryWriter Writer(WriterStorage, {.MaximumTotalBytes = DastMaximumPackageBytes, .MaximumStringBytes = DastMaximumStringBytes});
+			Writer.WriteZeros(FPackageFileSummary::SerializedSize);
 			FPackageFileSummary Summary;
-			Summary.ExportCount = static_cast<uint32>(Frozen.ExportOrder.size());
+			Summary.ExportCount = static_cast<uint32>(Frozen.Source->Exports.size());
 			Summary.PackageFlags = Frozen.Source->Metadata.Summary.PackageFlags;
 			Writer.WriteVarUInt(Frozen.Names.size());
 			for (const auto& Name : Frozen.Names) Writer.WriteString(Name);
 			Summary.AssetRegistryDataOffset = static_cast<uint32>(Writer.Tell());
 
-			auto WriteVersions = [&](FBinaryWriter& Destination) {
+			auto WriteVersions = [&](FMemoryWriter& Destination) {
 				Destination.WriteVarUInt(Frozen.CustomVersions.size());
 				for (const FCustomVersion& Version : Frozen.CustomVersions)
 				{
-					Destination.WriteGuid(Version.Guid); Destination.WriteU32(static_cast<uint32>(Version.Version));
+					Destination.WriteGuid(Version.Guid); Destination.WriteInteger(static_cast<uint32>(Version.Version));
 					// The reserved capability byte is always zero.
-					Destination.WriteU8(0);
+					Destination.WriteInteger<uint8>(0);
 				}
 			};
 
@@ -693,9 +643,9 @@ namespace Durin::ObjectPackage
 				Writer.WriteVarUInt(Assets.size());
 				for (const FPackageMetadata::FTopLevelAsset* Asset : Assets)
 				{
-					FPackageIndex Export;
-					if (!RemapIndex(Frozen, Asset->Export, Export, Diagnostic,
-						"Metadata.TopLevelAssets.Export") || !Export.IsExport()) return false;
+					auto Export = Asset->Export;
+					if (Frozen.Detached && !TranslateIndex(*Frozen.Detached, Asset->Export, Export, Diagnostic,
+						"Metadata.TopLevelAssets.Export")) return false;
 					Writer.WriteVarUInt(static_cast<uint64>(Export.ToRaw()));
 					Writer.WriteVarUInt(FindNameId(Frozen, Asset->AssetPath.ToString()));
 					Writer.WriteVarUInt(FindNameId(Frozen, Asset->AssetClassName));
@@ -744,8 +694,8 @@ namespace Durin::ObjectPackage
 			WriteList(&FPackageMetadata::SearchableNames);
 			WriteList(&FPackageMetadata::BuildPackageDependencies);
 			std::set<uint32> Classes;
-			for (uint32 Index : Frozen.ExportOrder)
-				Classes.insert(FindNameId(Frozen, Frozen.Source->Exports[Index].ClassName));
+			for (const auto& Export : Frozen.Source->Exports)
+				Classes.insert(FindNameId(Frozen, Export.ClassName));
 			Writer.WriteVarUInt(Classes.size());
 			for (uint32 Id : Classes)
 			{
@@ -757,49 +707,50 @@ namespace Durin::ObjectPackage
 			if (Writer.Tell() > DastMaximumHeaderBytes)
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::HeaderLimit);
 			Summary.ImportOffset = static_cast<uint32>(Writer.Tell());
-			Writer.WriteVarUInt(Frozen.ImportOrder.size());
-			for (uint32 OldIndex : Frozen.ImportOrder)
+			Writer.WriteVarUInt(Frozen.Source->Imports.size());
+			for (uint32 I = 0; I < Frozen.Source->Imports.size(); ++I)
 			{
+				const uint32 OldIndex = Frozen.Detached ? Frozen.Detached->ImportOrder[I] : I;
 				const FPackageImport& Import = Frozen.Source->Imports[OldIndex];
 				Writer.WriteVarUInt(FindNameId(Frozen, Import.ObjectPath.ToString()));
-				Writer.WriteVarUInt(0);
 				Writer.WriteVarUInt(FindNameId(Frozen, Import.ClassName));
-				Writer.WriteVarInt(0); // Imports always have a null outer.
 			}
-			if (!WriteExports(Frozen, Writer, Summary, External, Diagnostic)) return false;
+			FMemoryWriter BulkWriter(External, {.MaximumTotalBytes = DastMaximumBulkBytes});
+			if (!WriteExports(Frozen, Writer, Summary, BulkWriter, Diagnostic)) return false;
 			#if DURIN_WITH_EDITORONLY_DATA
 			const auto& Thumbnails = Frozen.Source->Thumbnails;
 			if (!Thumbnails.empty())
 			{
-				FBinaryWriter Directory({DastMaximumHeaderBytes, DastMaximumStringBytes});
-				FBinaryWriter Images({DastMaximumPackageBytes, DastMaximumPackageBytes});
+				FByteBuffer DirectoryStorage;
+				FMemoryWriter Directory(DirectoryStorage, {.MaximumTotalBytes = DastMaximumHeaderBytes, .MaximumStringBytes = DastMaximumStringBytes});
+				FByteBuffer ImagesStorage;
+				FMemoryWriter Images(ImagesStorage, {DastMaximumPackageBytes, DastMaximumPackageBytes});
 				Directory.WriteVarUInt(Thumbnails.size());
 				for (const auto& [Name, Image] : Thumbnails)
 				{
-					if (!std::ranges::binary_search(Frozen.ExportOrder, Name, BytewiseLess,
-						[&](uint32 Index) -> const std::string& { return Frozen.ExportPaths[Index]; })
+					if (!std::ranges::binary_search(Frozen.ExportPaths, Name, BytewiseLess)
 						|| (Image.Width == 0) != Image.CompressedImageData.empty()
 						|| (Image.Height == 0) != Image.CompressedImageData.empty())
 						return Fail(Diagnostic, EPackageWriterFailure::InvalidInput, EPackageWriterReason::RecordLimit, Name);
 					Directory.WriteString(Name);
-					Directory.WriteU32(Image.Width);
-					Directory.WriteU32(Image.Height);
-					Directory.WriteU64(Images.Tell());
-					Directory.WriteU64(Image.CompressedImageData.size());
+					Directory.WriteInteger<uint32>(Image.Width);
+					Directory.WriteInteger<uint32>(Image.Height);
+					Directory.WriteInteger<uint64>(Images.Tell());
+					Directory.WriteInteger<uint64>(Image.CompressedImageData.size());
 					Directory.WriteHash128(FXxHash128::HashBuffer(Image.CompressedImageData));
 					Images.WriteBytes(Image.CompressedImageData);
 				}
-				if (Directory.HasError() || Images.HasError())
+				if (Directory.IsError() || Images.IsError())
 					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::SectionLimit);
 				Summary.ThumbnailTableOffset = static_cast<uint32>(Writer.Tell());
-				Writer.WriteBytes(Directory.GetBytes());
+				Writer.WriteBytes(DirectoryStorage);
 				Summary.ThumbnailImagesOffset = static_cast<uint32>(Writer.Tell());
-				Writer.WriteBytes(Images.GetBytes());
+				Writer.WriteBytes(ImagesStorage);
 			}
 #endif
-			if (Writer.HasError())
+			if (Writer.IsError())
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::PackageLimit);
-			Main = Writer.TakeBytes();
+			Main = std::move(WriterStorage);
 			if (!Summary.Finalize(Main, External))
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidInput, EPackageWriterReason::IncompleteEncoding);
 			if (Registry) Registry->Summary = Summary;
@@ -807,33 +758,85 @@ namespace Durin::ObjectPackage
 		}
 	}
 
-	static auto WritePackageInternal(const FLinkerTables& Linker,
-		FByteBuffer& OutPackageBytes,
-		FByteBuffer& OutBulkBytes, FPackageMetadata* OutRegistry,
-		FPackageWriterResult* OutDiagnostic) -> bool
+	auto Private::FLinkerSave::BeginField(const FPropertyTag& Tag, uint64& Position) -> bool
 	{
-		if (OutDiagnostic) OutDiagnostic->Reset();
-		if (&OutPackageBytes == &OutBulkBytes)
-			return Fail(OutDiagnostic, EPackageWriterFailure::AliasedOutput,
-				EPackageWriterReason::AliasedOutput);
-		FFrozenPackage Frozen;
-		if (!Freeze(Linker, Frozen, OutDiagnostic)) return false;
+		if (!Main) return CollectTag(*this, Tag, &Diagnostic);
+		auto& Writer = *Main;
+		Writer.WriteVarUInt(FindNameId(*this, Tag.FieldName));
+		Writer.WriteVarUInt(FindNameId(*this, Tag.DeclaringType));
+		WriteTaggedType(Writer, *this, Tag.Type);
+		Writer.WriteInteger<uint8>(static_cast<uint8>(Tag.Provenance) | (Tag.bNative ? 0x80 : 0));
+		Position = Writer.Tell();
+		Writer.WriteZeros(sizeof(uint32));
+		return !Writer.IsError();
+	}
+
+	auto Private::FLinkerSave::EndField(uint64 Position) -> void
+	{
+		if (Main) PatchSize(*Main, Position);
+	}
+
+	auto Private::FLinkerSave::WriteBulk(const FSerializedValue& Value, FByteView Payload, FXxHash128 Hash,
+		const std::string& Path) -> bool
+	{
+		const uint64 Size = Payload.size();
+		if ((Value.BulkStorage != EBulkStorageKind::Inline && Value.BulkStorage != EBulkStorageKind::External)
+			|| !Value.BulkElementSize || !Value.BulkAlignment || Value.BulkAlignment > 4096
+			|| (Value.BulkAlignment & (Value.BulkAlignment - 1)) != 0
+			|| Size > DastMaximumBulkBytes || Size % Value.BulkElementSize != 0)
+			return Fail(&Diagnostic, EPackageWriterFailure::InvalidBulkData, EPackageWriterReason::InvalidBulkDescriptor, Path);
+		Main->WriteInteger(static_cast<uint8>(Value.BulkStorage));
+		Main->WriteInteger<uint64>(Size);
+		Main->WriteInteger<uint32>(Value.BulkElementSize);
+		Main->WriteInteger<uint32>(Value.BulkAlignment);
+		Main->WriteHash128(Hash);
+		if (Value.BulkStorage == EBulkStorageKind::Inline)
+			Main->WriteBytes(Payload);
+		else
+		{
+			SerializeAlignment(*Bulk, Value.BulkAlignment);
+			if (Bulk->IsError())
+				return Fail(&Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::BulkPaddingLimit, Path);
+			Main->WriteInteger(Bulk->Tell());
+			Bulk->WriteBytes(Payload);
+			if (Bulk->IsError())
+				return Fail(&Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::BulkSegmentLimit, Path);
+		}
+		return !Main->IsError();
+	}
+
+	auto Private::FLinkerSave::TransferLeaf(FPropertyTypeName Type, const FSerializedValue& Value) -> bool
+	{
+		if (!Main) return CollectValueNames(*this, Type, Value, 0, &Diagnostic);
+		return WriteValue(*Main, *this, Type, Value, *Bulk, "Values", 0, &Diagnostic);
+	}
+
+	auto Private::FLinkerSave::Save(const FLinkerTables& Tables, FByteBuffer& Bytes, FByteBuffer& External,
+		FPackageMetadata* Registry) -> FPackageWriterResult
+	{
+		if (&Bytes == &External)
+			return {EPackageWriterFailure::AliasedOutput, {}, EPackageWriterReason::AliasedOutput};
 		FByteBuffer PackageBytes, BulkBytes;
-		FPackageMetadata Registry;
-		if (!EncodePackage(Frozen, PackageBytes, BulkBytes, OutDiagnostic,
-			OutRegistry ? &Registry : nullptr)) return false;
-		if (OutRegistry) *OutRegistry = std::move(Registry);
-		OutPackageBytes = std::move(PackageBytes);
-		OutBulkBytes = std::move(BulkBytes);
-		return true;
+		FPackageMetadata Metadata;
+		if (!Freeze(Tables, *this, &Diagnostic)
+			|| !EncodePackage(*this, PackageBytes, BulkBytes, &Diagnostic, Registry ? &Metadata : nullptr))
+		{
+			if (Diagnostic.Succeeded())
+				Diagnostic = {EPackageWriterFailure::InvalidValue, {}, EPackageWriterReason::IncompleteEncoding};
+			return std::move(Diagnostic);
+		}
+		if (Registry) *Registry = std::move(Metadata);
+		Bytes = std::move(PackageBytes);
+		External = std::move(BulkBytes);
+		return {};
 	}
 
 	auto WritePackage(const FLinkerTables& Linker, FByteBuffer& OutPackageBytes,
 		FByteBuffer& OutBulkBytes, FPackageMetadata* OutRegistry) -> FPackageWriterResult
 	{
-		FPackageWriterResult Result;
-		if (!WritePackageInternal(Linker, OutPackageBytes, OutBulkBytes, OutRegistry, &Result) && Result.Succeeded())
-			Result = {EPackageWriterFailure::InvalidValue, {}, EPackageWriterReason::IncompleteEncoding};
-		return Result;
+		FDetachedOrder Order;
+		FLinkerSave Writer;
+		Writer.Detached = &Order;
+		return Writer.Save(Linker, OutPackageBytes, OutBulkBytes, OutRegistry);
 	}
 }

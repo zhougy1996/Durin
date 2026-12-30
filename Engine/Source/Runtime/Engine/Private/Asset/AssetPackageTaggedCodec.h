@@ -43,7 +43,7 @@ namespace Durin::AssetPrivate
 	{
 		auto ReadCookSource(const FAssetPackageReadContext& Context, FCookSource& Out)
 			-> std::expected<void, UnifiedError::FError>;
-		auto ReadLoadImage(const FAssetPackageReadContext& Context, ObjectPackage::FPackageLoadImage& Out)
+		auto ReadLoadImage(const FSharedByteBuffer& Bytes, const FAssetPackageReadContext& Context, ObjectPackage::FPackageLoadImage& Out)
 			-> std::expected<void, UnifiedError::FError>;
 		auto ValidateBytes(const FAssetPackageReadContext& Context) -> std::expected<void, UnifiedError::FError>;
 		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,

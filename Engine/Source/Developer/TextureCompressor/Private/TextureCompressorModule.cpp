@@ -3,7 +3,7 @@
 #include "Texture/TextureCubeBuildOperations.h"
 #include "Texture/TextureCubeBuilder.h"
 #include "Texture/TextureBuildVersion.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 #include "Texture/VolumeTextureBuildOperations.h"
 #include <glm/detail/setup.hpp>
 
@@ -19,20 +19,21 @@ namespace Durin
 			using namespace TextureCompressorPrivate;
 			static const auto Versions = [] {
 				auto Make = [](std::string_view Implementation, uint32 Revision, bool bCompressed, bool bCube) {
-					FBinaryWriter Writer;
+					FByteBuffer WriterStorage;
+					FMemoryWriter Writer(WriterStorage);
 					Writer.WriteString(Implementation);
-					Writer.WriteU32(Revision);
+					Writer.WriteInteger<uint32>(Revision);
 					if (bCompressed)
 					{
-						Writer.WriteU32(ColorRevision);
-						Writer.WriteU32(MipRevision);
+						Writer.WriteInteger<uint32>(ColorRevision);
+						Writer.WriteInteger<uint32>(MipRevision);
 						Writer.WriteString(DURIN_TEXTURE_ENCODER_REVISION);
-						Writer.WriteU32(GLM_VERSION_MAJOR);
-						Writer.WriteU32(GLM_VERSION_MINOR);
-						Writer.WriteU32(GLM_VERSION_PATCH);
+						Writer.WriteInteger<uint32>(GLM_VERSION_MAJOR);
+						Writer.WriteInteger<uint32>(GLM_VERSION_MINOR);
+						Writer.WriteInteger<uint32>(GLM_VERSION_PATCH);
 					}
-					if (bCube) Writer.WriteU32(CubeProjectionRevision);
-					return FXxHash64::HashBuffer(Writer.TakeBytes()).HashValue;
+					if (bCube) Writer.WriteInteger<uint32>(CubeProjectionRevision);
+					return FXxHash64::HashBuffer(WriterStorage).HashValue;
 				};
 				return std::array{
 					Make("Durin.TextureCompressor.Texture2D", Texture2DAlgorithmRevision, true, false),

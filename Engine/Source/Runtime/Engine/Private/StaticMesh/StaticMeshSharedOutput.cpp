@@ -3,7 +3,7 @@
 #include "StaticMeshPayloadValidation.h"
 #include "StaticMeshDerivedDataKey.h"
 #include "Asset/CookedAsset.h"
-#include "Serialization/BinaryFormat.h"
+#include "Serialization/MemoryArchive.h"
 
 namespace Durin::StaticMeshPrivate
 {
@@ -18,16 +18,16 @@ namespace Durin::StaticMeshPrivate
 		static_assert(sizeof(FVector3f) == 12 && offsetof(FVector3f, y) == 4 && offsetof(FVector3f, z) == 8);
 		static_assert(sizeof(FVector4f) == 16 && offsetof(FVector4f, y) == 4 && offsetof(FVector4f, z) == 8 && offsetof(FVector4f, w) == 12);
 		constexpr uint64 SectionBytes = 5 * 4 + 6 * 8;
-		auto WriteBounds(FBinaryWriter& Writer, const FBox& Box) -> void
+		auto WriteBounds(FMemoryWriter& Writer, const FBox& Box) -> void
 		{
-			for (uint32 Axis = 0; Axis < 3; ++Axis) Writer.WriteDouble(Box.Min[Axis]);
-			for (uint32 Axis = 0; Axis < 3; ++Axis) Writer.WriteDouble(Box.Max[Axis]);
+			for (uint32 Axis = 0; Axis < 3; ++Axis) Writer.WriteFloat<double>(Box.Min[Axis]);
+			for (uint32 Axis = 0; Axis < 3; ++Axis) Writer.WriteFloat<double>(Box.Max[Axis]);
 		}
-		auto ReadBounds(FBinaryReader& Reader, FBox& Box) -> bool
+		auto ReadBounds(FMemoryReader& Reader, FBox& Box) -> bool
 		{
 			Box.bIsValid = true;
-			for (uint32 Axis = 0; Axis < 3; ++Axis) if (!Reader.ReadDouble(Box.Min[Axis])) return false;
-			for (uint32 Axis = 0; Axis < 3; ++Axis) if (!Reader.ReadDouble(Box.Max[Axis])) return false;
+			for (uint32 Axis = 0; Axis < 3; ++Axis) if (!Reader.ReadFloat(Box.Min[Axis])) return false;
+			for (uint32 Axis = 0; Axis < 3; ++Axis) if (!Reader.ReadFloat(Box.Max[Axis])) return false;
 			return IsValidBounds(Box);
 		}
 		template<typename T> struct FStream
@@ -97,10 +97,10 @@ namespace Durin::StaticMeshPrivate
 		if (Output.GetSchema() != StaticMeshRenderOutputType || Output.GetSchemaVersion() != StaticMeshRenderOutputSchemaVersion
 			|| !Output.CheckLimits({.MaximumTotalBytes = MaximumStaticMeshPayloadBytes}))
 			return "StaticMesh output schema or size is invalid.";
-		FBinaryReader Reader(GetBuildMetadataPayload(Output).GetBytes(), {.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
+		FMemoryReader Reader(GetBuildMetadataPayload(Output).GetBytes(), {.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
 		uint32 Platform = 0, Profile = 0, Count = 0;
-		if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Profile) || !Reader.ReadU32(Layout.MaterialSlotCount)
-			|| !Reader.ReadU32(Count) || !Count || Count > MaximumStaticMeshLODs
+		if (!Reader.ReadInteger<uint32>(Platform) || !Reader.ReadInteger<uint32>(Profile) || !Reader.ReadInteger<uint32>(Layout.MaterialSlotCount)
+			|| !Reader.ReadInteger<uint32>(Count) || !Count || Count > MaximumStaticMeshLODs
 			|| Platform != uint32(ECookTargetPlatform::Win64) || Profile != uint32(ECookTargetProfile::Game)
 			|| !ReadBounds(Reader, Layout.LocalBounds)) return "StaticMesh output header is invalid.";
 		if (Layout.MaterialSlotCount != MaterialSlotCount)
@@ -112,8 +112,8 @@ namespace Durin::StaticMeshPrivate
 			auto& LOD = Layout.LODs[Index];
 			uint32 Vertices = 0, Indices = 0, Colors = 0, Sections = 0;
 			if (!Reader.ReadFloat(LOD.ScreenSize) || !ReadBounds(Reader, LOD.LocalBounds)
-				|| !Reader.ReadU32(Vertices) || !Reader.ReadU32(Indices) || !Reader.ReadU32(LOD.NumTexCoords)
-				|| !Reader.ReadU32(Colors) || !Reader.ReadU32(Sections)
+				|| !Reader.ReadInteger<uint32>(Vertices) || !Reader.ReadInteger<uint32>(Indices) || !Reader.ReadInteger<uint32>(LOD.NumTexCoords)
+				|| !Reader.ReadInteger<uint32>(Colors) || !Reader.ReadInteger<uint32>(Sections)
 				|| Vertices > MaximumStaticMeshVerticesPerLOD || Indices > MaximumStaticMeshIndicesPerLOD || Indices % 3 != 0
 				|| LOD.NumTexCoords > MaxStaticMeshUVChannels || Colors > 1 || Sections > MaximumStaticMeshSectionsPerLOD)
 				return "StaticMesh output LOD descriptor is invalid.";
@@ -132,13 +132,13 @@ namespace Durin::StaticMeshPrivate
 			const auto* SectionValue = Output.FindValue(StreamId(Index, 5 + MaxStaticMeshUVChannels));
 			if (!SectionValue || SectionValue->GetRawSize() != uint64(Sections) * SectionBytes)
 				return "StaticMesh output section table is invalid.";
-			FBinaryReader SectionReader(SectionValue->GetData().GetBytes());
+			FMemoryReader SectionReader(SectionValue->GetData().GetBytes());
 			LOD.Sections.resize(Sections);
 			for (auto& Section : LOD.Sections)
 			{
-				if (!SectionReader.ReadU32(Section.FirstIndex) || !SectionReader.ReadU32(Section.IndexCount)
-					|| !SectionReader.ReadU32(Section.MinVertexIndex) || !SectionReader.ReadU32(Section.MaxVertexIndex)
-					|| !SectionReader.ReadU32(Section.MaterialSlotIndex) || !ReadBounds(SectionReader, Section.LocalBounds))
+				if (!SectionReader.ReadInteger<uint32>(Section.FirstIndex) || !SectionReader.ReadInteger<uint32>(Section.IndexCount)
+					|| !SectionReader.ReadInteger<uint32>(Section.MinVertexIndex) || !SectionReader.ReadInteger<uint32>(Section.MaxVertexIndex)
+					|| !SectionReader.ReadInteger<uint32>(Section.MaterialSlotIndex) || !ReadBounds(SectionReader, Section.LocalBounds))
 					return "StaticMesh output section descriptor is invalid.";
 				if (Section.IndexCount % 3 != 0)
 					return "StaticMesh output section is not a triangle list.";
@@ -162,9 +162,10 @@ namespace Durin::StaticMeshPrivate
 	{
 		if (!Product || !IsValidBounds(Product->LocalBounds) || Product->LODResources.empty() || Product->LODResources.size() > MaximumStaticMeshLODs)
 			return "StaticMesh output LOD count is invalid.";
-		FBinaryWriter Metadata({.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
-		Metadata.WriteU32(uint32(ECookTargetPlatform::Win64)); Metadata.WriteU32(uint32(ECookTargetProfile::Game));
-		Metadata.WriteU32(MaterialSlotCount); Metadata.WriteU32(uint32(Product->LODResources.size())); WriteBounds(Metadata, Product->LocalBounds);
+		FByteBuffer MetadataStorage;
+		FMemoryWriter Metadata(MetadataStorage, {.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
+		Metadata.WriteInteger(uint32(ECookTargetPlatform::Win64)); Metadata.WriteInteger(uint32(ECookTargetProfile::Game));
+		Metadata.WriteInteger<uint32>(MaterialSlotCount); Metadata.WriteInteger<uint32>(uint32(Product->LODResources.size())); WriteBounds(Metadata, Product->LocalBounds);
 		for (uint32 Index = 0; Index < Product->LODResources.size(); ++Index)
 		{
 			auto& LOD = Product->LODResources[Index];
@@ -177,9 +178,9 @@ namespace Durin::StaticMeshPrivate
 			if (!IsValidBounds(LOD.LocalBounds) || Buffers.PositionVertexBuffer.GetPositions().size() > MaximumStaticMeshVerticesPerLOD || LOD.IndexBuffer.GetIndices().size() > MaximumStaticMeshIndicesPerLOD
 				|| LOD.Sections.size() > MaximumStaticMeshSectionsPerLOD || LOD.NumTexCoords > MaxStaticMeshUVChannels)
 				return "StaticMesh recipe counts exceed their bounds.";
-			Metadata.WriteFloat(LOD.ScreenSize); WriteBounds(Metadata, LOD.LocalBounds);
-			Metadata.WriteU32(uint32(Buffers.PositionVertexBuffer.GetPositions().size())); Metadata.WriteU32(uint32(LOD.IndexBuffer.GetIndices().size()));
-			Metadata.WriteU32(LOD.NumTexCoords); Metadata.WriteU32(LOD.bHasColorVertexData); Metadata.WriteU32(uint32(LOD.Sections.size()));
+			Metadata.WriteFloat<float>(LOD.ScreenSize); WriteBounds(Metadata, LOD.LocalBounds);
+			Metadata.WriteInteger<uint32>(uint32(Buffers.PositionVertexBuffer.GetPositions().size())); Metadata.WriteInteger<uint32>(uint32(LOD.IndexBuffer.GetIndices().size()));
+			Metadata.WriteInteger<uint32>(LOD.NumTexCoords); Metadata.WriteInteger<uint32>(LOD.bHasColorVertexData); Metadata.WriteInteger<uint32>(uint32(LOD.Sections.size()));
 			Output.AddValue(StreamId(Index, 0), Buffers.PositionVertexBuffer.FreezePositions());
 			Output.AddValue(StreamId(Index, 1), Tangents.FreezeNormals());
 			Output.AddValue(StreamId(Index, 2), Tangents.FreezeTangents());
@@ -187,19 +188,20 @@ namespace Durin::StaticMeshPrivate
 			for (uint32 Channel = 0; Channel < LOD.NumTexCoords; ++Channel)
 				Output.AddValue(StreamId(Index, 4 + Channel), UVs.FreezeTexCoord(Channel));
 			if (LOD.bHasColorVertexData) Output.AddValue(StreamId(Index, 4 + MaxStaticMeshUVChannels), Buffers.ColorVertexBuffer.FreezeColors());
-			FBinaryWriter Sections({.MaximumTotalBytes = MaximumStaticMeshSectionsPerLOD * SectionBytes});
+			FByteBuffer SectionsStorage;
+			FMemoryWriter Sections(SectionsStorage, {.MaximumTotalBytes = MaximumStaticMeshSectionsPerLOD * SectionBytes});
 			for (const auto& Section : LOD.Sections)
 			{
 				if (!IsValidBounds(Section.LocalBounds)) return "StaticMesh recipe section bounds are invalid.";
-				Sections.WriteU32(Section.FirstIndex); Sections.WriteU32(Section.IndexCount);
-				Sections.WriteU32(Section.MinVertexIndex); Sections.WriteU32(Section.MaxVertexIndex); Sections.WriteU32(Section.MaterialSlotIndex);
+				Sections.WriteInteger<uint32>(Section.FirstIndex); Sections.WriteInteger<uint32>(Section.IndexCount);
+				Sections.WriteInteger<uint32>(Section.MinVertexIndex); Sections.WriteInteger<uint32>(Section.MaxVertexIndex); Sections.WriteInteger<uint32>(Section.MaterialSlotIndex);
 				WriteBounds(Sections, Section.LocalBounds);
 			}
-			if (Sections.HasError()) return "StaticMesh section metadata exceeds its bound.";
-			Output.AddValue(StreamId(Index, 5 + MaxStaticMeshUVChannels), FSharedByteBuffer::Take(Sections.TakeBytes()));
+			if (Sections.IsError()) return "StaticMesh section metadata exceeds its bound.";
+			Output.AddValue(StreamId(Index, 5 + MaxStaticMeshUVChannels), FSharedByteBuffer::Take(std::move(SectionsStorage)));
 		}
-		if (Metadata.HasError()) return "StaticMesh output metadata exceeds its bound.";
-		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
+		if (Metadata.IsError()) return "StaticMesh output metadata exceeds its bound.";
+		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
 		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return "StaticMesh metadata is invalid.";
 		return {};
 	}

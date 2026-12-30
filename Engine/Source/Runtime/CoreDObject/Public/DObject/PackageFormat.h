@@ -228,42 +228,12 @@ namespace Durin::ObjectPackage
 		auto operator<=>(const FUseStep&) const = default;
 	};
 
-	enum class EExportOrder : uint8 { CreateCreate, CreateSerialize, SerializeCreate, SerializeSerialize };
-
 	struct FExportDependency
 	{
-		EExportOrder Order = EExportOrder::CreateSerialize;
 		FPackageIndex Target;
 		std::vector<FUseStep> Route;
 		auto operator<=>(const FExportDependency&) const = default;
 	};
-
-	struct FExportRange
-	{
-		// Absolute file offset. The caller owns the exact slice supplied to Verify.
-		uint32 Offset = 0;
-		uint32 Size = 0;
-		uint32 ReflectedBytes = 0;
-		FXxHash128 Hash;
-		std::vector<FExportDependency> Dependencies;
-
-		auto Verify(FByteView Slice) const -> bool
-		{
-			return Slice.size() == Size && FXxHash128::HashBuffer(Slice) == Hash;
-		}
-	};
-
-	// Owns decoded metadata, never borrows source bytes. Ranges correspond
-	// to Tables.Exports in wire order. Values are checked on full decode.
-	struct FPackageDirectory
-	{
-		FLinkerTables Tables;
-		std::vector<FExportRange> Ranges;
-	};
-
-	// Prefix must cover [0, ValuesOffset). Physical sizes include all values.
-	COREDOBJECT_API auto ReadPackageDirectory(FByteView Prefix, uint64 PhysicalSize,
-		uint64 BulkSize, const FPackagePath& Path, FPackageDirectory& Out) -> FPackageReaderResult;
 
 	// Validate the full package and companion. Publish registry metadata only on success.
 	COREDOBJECT_API auto ValidatePackage(FByteView PackageBytes, FByteView BulkBytes,
