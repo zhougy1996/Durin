@@ -140,6 +140,7 @@ namespace Durin
 		MONA_API auto MaximizeWindow() -> void;
 
 		MONA_API auto RestoreWindow() -> void;
+		MONA_API auto BringToFront() -> void;
 
 		MONA_API auto MinimizeWindow() -> void;
 

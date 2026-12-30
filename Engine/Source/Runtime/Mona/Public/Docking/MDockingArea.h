@@ -42,9 +42,11 @@ namespace Durin
 			const std::shared_ptr<MWindow>& Window, Dock::FBounds Bounds) -> std::shared_ptr<MDockingArea>;
 		auto Restore(const Dock::FNode& Node) -> bool;
 		auto TabCount() const -> size_t;
+		auto CanSplitAt(const Dock::FKey& Target) -> bool;
 		auto Reset(const Dock::FNode& Node, std::span<const std::shared_ptr<MDockingArea>> Retiring) -> bool;
+		auto HasCurrentProvider(const Dock::FKey& Key) const -> bool;
 		auto BringTabToFront(const Dock::FKey& Key) -> bool;
-		auto CloseTab(const Dock::FKey& Key) -> bool;
+		auto CloseTab(const Dock::FKey& Key, bool Remember) -> bool;
 		auto InsertTab(const Dock::FKey& Key, const Dock::FKey& Target, bool Before, MDockingArea* Source) -> bool;
 		auto PlaceNode(const Dock::FKey& Key, const Dock::FKey& Target, Dock::EDockDirection Direction, double Share,
 			MDockingArea* Source) -> bool;

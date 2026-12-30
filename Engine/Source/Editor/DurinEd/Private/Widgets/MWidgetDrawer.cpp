@@ -65,9 +65,7 @@ namespace Durin
 			CanDismiss = std::move(CanYield);
 			Layer->SetCollapsed(false);
 		}
-		if (Window->IsMinimized()) Window->RestoreWindow();
-		auto Native = Window->GetNativeWindow();
-		if (!Native->IsFocused()) Native->Focus();
+		Window->BringToFront();
 		return true;
 	}
 

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Docking/DockLayout.h"
-#include "DurinEdAPI.h"
+#include "MonaAPI.h"
 
 namespace Durin
 {
@@ -14,9 +14,11 @@ namespace Durin
 	public:
 		using FFactory = std::function<std::shared_ptr<MWidget>(const Dock::FKey&)>;
 		struct FRegistration;
-		[[nodiscard]] DURINED_API auto Register(std::string Scope, Dock::FPanel Panel, FFactory Factory)
+		[[nodiscard]] MONA_API auto Register(std::string Scope, Dock::FPanel Panel, FFactory Factory)
 			-> std::shared_ptr<FRegistration>;
-		DURINED_API auto GetOrSpawn(const Dock::FKey& Key) -> std::shared_ptr<MWidget>;
+		MONA_API auto GetOrSpawn(const Dock::FKey& Key) -> std::shared_ptr<MWidget>;
+
+		MONA_API auto Find(const Dock::FKey& Key) const -> std::weak_ptr<FRegistration>;
 
 	private:
 		std::vector<std::weak_ptr<FRegistration>> Entries;

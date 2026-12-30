@@ -64,15 +64,58 @@ Level Editor browser keys.
 
 ## Retained dock profiles
 
-For each project `FWorkspaceShell` loads and owns the Host and Level tab managers through [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. Each file carries a schema version, scope and profile version. The [host profile](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/DockSettings.h) contains the Level root and Content Browser. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
+### Workspace ownership
 
-The [dock model](../../../Runtime/Application/MonaWidgets.md#dock-layout-values) uses scope, panel and optional document instance keys. Declare available panels before restore. Bind live factories separately through [FDockSpawners](../../../../Engine/Source/Editor/DurinEd/Public/Framework/DockSpawners.h). Keep the registration token for the provider lifetime. Each `MDockingArea` owns its live splitter tree and tab stacks. Releasing a token invalidates that factory and its weak instance cache, even during creation.
+MainFrame owns a [Mona docking session](../../../Runtime/Application/MonaWidgets.md#session-ownership-and-invocation)
+bound to the primary window. It supplies decoration, edit guards and storage.
+The session associates the Level child with the Host's pinned Level tab.
+The shell looks up that child for Level commands and uses `InvokeTab` to
+reveal the panel in its owning window. LevelEditor supplies panel content
+and toolkit admission. Asset document keys and close decisions stay with
+the respective toolkits.
 
-Reads are bounded to 512 KiB, 32 areas, 256 keys and 16 tree levels. Loading never rewrites input. Unreadable, incompatible or invalid layouts use that scope's default and block normal writes. An explicit reset first copies rejected input to the sibling `.rejected` file. A failed backup or atomic replacement leaves the accepted UI in place and the save pending. **Window > Reset Layout** offers **Main Workspace** for Host, **Level Editor** for Level and **Asset Editor** for individual standalone editors. Existing immediate presentation and toolkit settings remain independent.
+The Level Major stays pinned. The global Host accepts tab wells and
+floating windows. MainFrame adds the global Content Browser descriptor
+to the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp)
+and registers its provider only on Host. Local factories handle Level
+panels. Window commands retain the full key and provider guard through
+deferral. **Float Panel** uses the manager currently holding the tab.
+
+### Current profile storage
+
+[Dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp)
+store `MonaWorkspace/Workspace.dock` under the project's launch configuration
+directory. A `MonaWorkspace 1` header precedes Host and Level `MonaDock 2`
+records with explicit registration scopes. Reads allow at most 1 MiB for
+the workspace. Each profile allows 32 areas, 256 keys and 16 tree levels.
+The default Level viewport occupies the left side. Outliner takes the
+top 35% of the 24% right column, above Details.
+
+### Shared placement and recovery
+
+Bind the main child and register providers before `LoadDockWorkspace`.
+Mount Level before Host and keep restored foreground selections.
+The root timer coalesces edits from both managers into one atomic
+replacement. **Window > Reset Layout** offers **Main Workspace** for
+Host, **Level Editor** for Level and **Asset Editor** for individual
+standalone editors.
+
+Only an absent workspace file permits [legacy import](../../../Plans/MonaDockingArchitecture.md#legacy-migration-cases).
+Keep the schema-1 originals `HostBrowser.dock` and `Level.dock`. A visible Host split wraps the Level tree or joins
+the Viewport stack at compact size. Preserve a background tab in the
+Host well. A rejected legacy file blocks publication until its scope
+resets, while a valid sibling can still load. A rejected workspace
+requires a Host reset. Preserve rejected bytes in a `.rejected` backup
+before replacement. Retry if backup or replacement fails.
+
+Reset changes the chosen logical layout only. A browser in another scope
+stays there. Resetting its current scope removes its placement and makes it
+available through the drawer after admission. A veto leaves both layouts
+unchanged. Independent asset editor settings stay outside the snapshot.
 
 ### Level surface and panel lifetime
 
-The [workspace shell](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceShell.cpp) replaces the startup content once a Level session is available. Mona creates floating windows on the selected display. MainFrame supplies editor commands, toolbars and a bound caption. Opening **Window** queries the current displays. Each floating area manages its window through a weak reference. Host and Level share the active workspace edit policy. LevelEditor activates the toolkit and settles edits before live panel detachment. The shell restores focus by tab key on foreground notification. Each tab manager collects its layout from the mounted areas. The Content Browser drawer mounts the browser body directly. Docking transfers that body to the Host layout and restores it to the drawer if placement fails. Window resizing only changes the space allotted to each pane. The primary keeps its native caption. **Window** reveals a panel or resets the Level layout. **Window > Float Panel** moves a panel to a chosen display. Closing a floating window normally returns its panels to the primary.
+The [workspace shell](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceShell.cpp) replaces the startup content once a Level session is available. Mona creates floating windows on the selected display. MainFrame supplies editor commands, toolbars and a bound caption. Opening **Window** queries the current displays. Each floating area manages its window through a weak reference. Host and Level share the active workspace edit policy. LevelEditor activates the toolkit and settles edits before live panel detachment. The shell restores focus by tab key on foreground notification. Each tab manager collects its layout from the mounted areas. The [browser presenter](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) resolves live ownership across managers and restores the drawer on failed docking. Window resizing only changes the space allotted to each pane. The primary keeps its native caption. **Window** reveals a panel or resets the Level layout. **Window > Float Panel** moves a panel to a chosen display. Closing a floating window normally returns its panels to the primary.
 
 [Workspace bars](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp) use the same command handles in every native area. Below 620 logical units the toolbar uses compact icons for history and play. When space runs out, **Commands** lists only the top-level menus that no longer fit and **More** lists only the clipped toolbar actions. Both preserve the original order and omit hidden entries. The asset submenus capture targets on open and hold toolkits weakly. Use the wheel or Up and Down to reach offscreen commands. Escape returns to the anchor.
 
@@ -88,7 +131,7 @@ The Level toolkit mounts [MLevelViewportPane](../../../../Engine/Source/Editor/L
 
 The Level toolkit implements [IRetainedWorkspace](../../../../Engine/Source/Editor/DurinEd/Public/Framework/RetainedWorkspace.h). Each panel creates its content once per session and reuses it across tab changes. **Window** requests docked content. Focus goes to the Outliner tree or Details search when available. Hiding a panel detaches its body. Closing the session releases the history and property subscriptions.
 
-Docking controls defer input to their tab manager outside widget traversal. MainFrame supplies toolkit guards. Mona keeps a new native surface hidden until the transfer commits. Each `FTabManager` schedules its own save after 500 ms without further changes. Unmount collects the final floating placements and flushes pending changes. Failed writes retry after five seconds while the manager remains alive.
+Docking controls defer input to their tab manager outside widget traversal. MainFrame checks browser yield and toolkit guards. The Level toolkit rejects layout edits during play or pending operations. Mona keeps a new native surface hidden until the transfer commits. The shared save runs after 500 ms without further changes. Unmount collects the final floating placements and flushes pending changes. Failed writes retry after five seconds while the manager remains alive.
 
 ### Level workspace startup
 
@@ -96,11 +139,7 @@ MainFrame mounts the Mona shell during workspace initialization. The primary own
 
 **Edit > Level** offers **Edit Level**, **Root Map Game Mode** and **Enable World Partition**. The Level toolkit owns the current world, validates edits and settles pending Details edits. **Play** controls start location, destination, simulation physics and applying selected or all runtime changes.
 
-The Mona workspace uses `MonaWorkspace/HostBrowser.dock`. A corrupt browser
-profile stays protected until explicit reset, which saves the rejected file
-as `HostBrowser.dock.rejected`.
-
-The **Content Browser** status button opens the [Content Browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The application owns drawer commands. Browser extension dialogs run on the editor tick. The browser can veto dismissal during a drag, pending command or modal edit. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the placement service. A pending placement is consumed once.
+The **Content Browser** status button routes through [browser reveal](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands. Browser extension dialogs run on the editor tick. The browser can veto dismissal during a drag, pending command or modal edit. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the placement service. A pending placement is consumed once.
 
 ## Settings Window
 
@@ -259,10 +298,10 @@ MainFrame registers application actions in the editor subsystem's application li
 
 ## Editor Host Presentation
 
-The Level Editor internal layout is viewport-first: Scene Viewport occupies the
-left side, while World Outliner and Details form the right column. It contains
-no Content Browser, Console, Activity Log, status bar, or bottom drawer.
-**Window > Reset Layout > Level Editor** affects only that workspace's internal panels.
+The default Level layout is viewport-first. Scene Viewport occupies the
+left side, while World Outliner and Details form the right column. A shared browser can join this local tree. Console, Activity Log, status
+bar and drawers stay outside it. **Window > Reset Layout > Level Editor**
+clears browser placement only when Level owns it.
 
 The retained primary reserves the bottom row outside the host dock and its drawer overlay. [MDrawerArea](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/MWidgetDrawer.cpp) hosts one drawer at a time above that row. The status bar and active drawer share a focus scope. Switching drawers keeps the original return target. Explicit dismissal restores focus when possible. Moving focus outside dismisses the drawer without reclaiming focus. [MStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status source. Mona attributes drive message text, actions, counts and compact layout. The modal presenter shares its visible slow task sample with the bar. Activation checks the live task or notification identity again. Content Browser, Console and Activity Log sit on the left. The active drawer has a top accent line. Status messages and task actions align to the right. Content Browser remains available as a folder icon below 340 logical units. Below 560 logical units, More groups Console and Activity Log and the unread count remains on the strip. Console counts unread important records. Activity Log counts live progress notifications on the status bar and in toasts, plus the visible slow task. History copies do not contribute. A standalone toolkit may supply its own center document status without changing the command targets. The [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained drawer slot with Browser. **Window > Console** moves the same body to a separate window.
 

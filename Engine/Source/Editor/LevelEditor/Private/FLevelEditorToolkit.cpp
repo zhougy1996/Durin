@@ -516,10 +516,13 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::BeginLayoutEdit(bool Detaching) -> std::function<bool()>
 	{
 		auto* Editors = GetAssetEditorSubsystem();
-		if (!Editors || HasPendingOperation() || !Editors->ActivateAssetToolkit(*this)) return {};
+		auto Available = [this] {
+			return Context && Context->EditorHost && !Context->EditorHost->IsPlaying() && !HasPendingOperation();
+		};
+		if (!Editors || !Available() || !Editors->ActivateAssetToolkit(*this)) return {};
 		auto Current = CaptureCommandTarget();
 		if (Detaching && !RequestDeactivate()) return {};
-		return Current;
+		return [Available, Current] { return Current() && Available(); };
 	}
 
 	auto FLevelEditorToolkit::FocusPanel(std::string_view Panel) -> void

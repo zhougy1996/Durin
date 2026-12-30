@@ -5,7 +5,7 @@
 #include "Panels/MConsole.h"
 #include "Panels/MActivityHistory.h"
 #include "Docking/MDockingArea.h"
-#include "ContentBrowser/ContentBrowserTool.h"
+#include "Workspace/BrowserDock.h"
 #include "EditorIcons.h"
 #include "EditorToolbar.h"
 #include "Styling/MonaBrush.h"
@@ -14,11 +14,9 @@
 #include "Notifications/Notification.h"
 #include "Misc/Paths.h"
 #include "Workspace/DockSettings.h"
-#include "Workspace/LevelDockProfile.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
-#include "Widgets/MIconButton.h"
 #include "Widgets/MonaAttribute.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MWidgetDrawer.h"
@@ -29,9 +27,6 @@ namespace Durin::MainFrame
 {
 	namespace
 	{
-		const Dock::FKey BrowserKey{"Host", "Content Browser"};
-		const Dock::FKey LevelKey{"Host", LevelEditor::LevelRootKey};
-
 		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content, float BottomInset) -> std::shared_ptr<MWidget>
 		{
 			auto Frame = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
@@ -54,8 +49,7 @@ namespace Durin::MainFrame
 	FWorkspaceShell::~FWorkspaceShell()
 	{
 		if (auto Session = Workspace.lock()) Session->SetPanelOpener({});
-		if (HostTabs) HostTabs->Unmount();
-		if (LevelTabs) LevelTabs->Unmount();
+		GlobalTabs.reset();
 		ConsoleWindow.Close();
 		if (Frame && Frame->IsMounted())
 		{
@@ -64,6 +58,11 @@ namespace Durin::MainFrame
 			if (Windows.Primary->IsRetainedSurface())
 				Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, {});
 		}
+	}
+
+	auto FWorkspaceShell::LevelTabs() const -> std::shared_ptr<Dock::FTabManager>
+	{
+		return GlobalTabs->FindChild(LevelKey);
 	}
 
 	auto FWorkspaceShell::Activate() const -> bool
@@ -76,85 +75,70 @@ namespace Durin::MainFrame
 	auto FWorkspaceShell::Mount(std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner) -> bool
 	{
 		auto Session = std::dynamic_pointer_cast<IRetainedWorkspace>(Owner);
-		if (!Session || !InBrowser || !Owner->IsEditorOpen() || HostTabs) return false;
+		if (!Session || !InBrowser || !Owner->IsEditorOpen() || GlobalTabs) return false;
 		const auto Env = Dock::GetEnvironment(*Windows.Primary);
 		const FFilePath Directory = FPaths::LaunchConfigsDir() + "MonaWorkspace";
-		HostTabs = LoadDockLayout(Directory / "HostBrowser.dock", MakeHostDockProfile(), Env);
-		LevelTabs = LoadDockLayout(Directory / "Level.dock", LevelEditor::MakeDockProfile(), Env);
+		auto Host = std::make_shared<Dock::FTabManager>(MakeHostDockProfile(), Env);
+		GlobalTabs = Dock::FGlobalTabManager::Create(Host, Windows.Primary);
+		auto Level = std::make_shared<Dock::FTabManager>(MakeLevelDockProfile(), Env);
+		if (!GlobalTabs || !GlobalTabs->BindChild(LevelKey, Level)) return false;
 		Toolkit = Owner;
 		Workspace = Session;
+		auto Overlay = std::make_shared<MOverlay>();
+		auto ToolkitHost = Owner->GetToolkitHost();
+		if (!ToolkitHost) return false;
+		auto StatusBar = MStatusBar::Create(ToolkitHost->GetStatusBarSource(), Owner->GetHistoryCommands().Actions);
+		Drawers = MDrawerArea::Create(Overlay, StatusBar);
+		Browser = FBrowserDock::Create(GlobalTabs, Drawers, std::move(InBrowser));
+		if (!Browser) return false;
 		const auto Weak = weak_from_this();
-		const auto& Profile = LevelTabs->GetProfile();
-		for (const auto& Panel : Profile.Panels)
+		for (const auto& Panel : Host->GetProfile().Panels)
+			Providers.push_back(Host->RegisterSpawner(Panel, [Weak](const Dock::FKey& Key) -> std::shared_ptr<MWidget> {
+				auto Self = Weak.lock();
+				if (!Self) return {};
+				return Key == BrowserKey ? Self->Browser->Content() : Self->LevelBody;
+			}));
+		for (const auto& Panel : Level->GetProfile().Panels)
 		{
-			Providers.push_back(Spawners.Register(Profile.Scope, Panel, [Weak](const Dock::FKey& Key) -> std::shared_ptr<MWidget> {
-				auto Shell = Weak.lock();
-				if (!Shell) return {};
-				auto Provider = Shell->Workspace.lock();
+			if (Panel.Role == Dock::ETabRole::Nomad) continue;
+			Providers.push_back(Level->RegisterSpawner(Panel, [WeakSession = Workspace](const Dock::FKey& Key) {
+				auto Provider = WeakSession.lock();
 				return Provider ? Provider->PanelContent(Key) : nullptr;
 			}));
 		}
+		if (std::ranges::contains(Providers, nullptr) || !LoadDockWorkspace(Directory, *GlobalTabs, Env)) return false;
 
-		auto BeginEdit = [WeakSession = Workspace](bool Detaching) -> Dock::FTabManager::FGuard {
-			if (auto Live = WeakSession.lock()) return Live->BeginLayoutEdit(Detaching);
-			return {};
-		};
-		if (!LevelTabs->Mount({
-			.Resolve = [this](const Dock::FKey& Key) { return Spawners.GetOrSpawn(Key); },
-			.ParentWindow = Windows.Primary,
+		Dock::FTabManager::FMountArgs Args{
 			.DecorateWindow = [this](const auto& Area) { return DecorateLevelWindow(Area); },
-			.BeginEdit = BeginEdit,
+			.BeginEdit = [Weak](bool Detaching) -> Dock::FTabManager::FGuard {
+				auto Self = Weak.lock();
+				auto Live = Self ? Self->Workspace.lock() : nullptr;
+				if (!Live || !Self->Browser->CanYield()) return {};
+				auto Edit = Live->BeginLayoutEdit(Detaching);
+				if (!Edit) return {};
+				return [Weak, Edit] {
+					auto Shell = Weak.lock();
+					return Shell && Shell->Browser->CanYield() && Edit();
+				};
+			},
 			.OnTabForegrounded = [Weak](const Dock::FKey& Key) {
-				if (auto Self = Weak.lock())
-				{
-					Self->Preferred = Key;
-					if (!Self->HasDialog()) Self->Focus(Key);
-				}
-			}
-		}, Preferred)) return false;
-		Browser = std::move(InBrowser);
-		auto Content = BuildAreaContent(LevelTabs->GetPrimaryArea());
-		LevelBody = Content.Level;
-		auto CloseBrowser = [Weak] {
-			auto Self = Weak.lock();
-			return Self && Self->Drawers->RequestDismiss(Self->BrowserBody);
-		};
-		BrowserBody = std::make_shared<MWidgetDrawer>(CloseBrowser);
-		auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
-		Header->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder), {}, {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Header->AddChild(std::make_shared<MLabel>("Content Browser"), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::WindowDock), "Dock in Layout", [Weak] {
-			Mona::FMonaApplication::Get().Defer([Weak] {
-				if (auto Self = Weak.lock(); Self && Self->ShowsBrowserDrawer()) Self->ToggleBrowserDock();
-			});
-		}), {}, {.Padding = {0, 3, 2, 3}});
-		Header->AddChild(MIconButton::Create(EditorIcon(EEditorIcon::Close), "Close Content Browser", CloseBrowser),
-			{}, {.Padding = {0, 3, 6, 3}});
-		Header->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] {
-			auto Self = Weak.lock();
-			return !Self || !Self->ShowsBrowserDrawer();
-		}));
-		BrowserBody->AddChild(Header);
-		if (!BrowserBody->AddChild(Browser->Content(), FMonaBoxSize::Fill())) return false;
-		if (!HostTabs->Mount({
-			.Resolve = [this](const Dock::FKey& Key) { return Key == BrowserKey ? BrowserBody : LevelBody; },
-			.MakeTabContent = [this](const Dock::FKey& Key) { return MakeHostTabContent(Key); },
-			.bDocumentTabs = true,
-			.BeginEdit = BeginEdit,
-			.OnTabForegrounded = [Weak](const Dock::FKey& Key) {
-				if (auto Self = Weak.lock())
-				{
-					if (Key == LevelKey) Self->Activate();
-					else Self->RevealBrowser();
-				}
+				auto Self = Weak.lock();
+				if (!Self || Self->HasDialog()) return;
+				if (Key == BrowserKey) return Self->Browser->Focus();
+				if (Key != LevelKey) Self->Preferred = Key;
+				Self->Focus(Self->Preferred);
 			},
 			.OnTabClosed = [Weak](const Dock::FKey& Key) {
-				if (auto Self = Weak.lock(); Self && Key == BrowserKey)
-					Self->Focus(Self->Preferred);
+				if (auto Self = Weak.lock(); Self && Key == BrowserKey) Self->Focus(Self->Preferred);
 			}
-		})) return false;
-		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(InsetWorkspace(HostTabs->GetPrimaryArea(), 0));
+		};
+		if (!Level->Mount(Args)) return false;
+		auto Content = BuildAreaContent(Level->GetPrimaryArea());
+		LevelBody = Content.Level;
+		Args.MakeTabContent = [this](const Dock::FKey& Key) { return MakeHostTabContent(Key); };
+		Args.bDocumentTabs = true;
+		if (!Host->Mount(std::move(Args))) return false;
+		Overlay->AddChild(InsetWorkspace(Host->GetPrimaryArea(), 0));
 		if (Toasts)
 		{
 			auto Stack = std::make_shared<MSizeBox>();
@@ -165,10 +149,6 @@ namespace Durin::MainFrame
 		auto Primary = Windows.Primary;
 		auto Body = std::make_shared<MVerticalBox>();
 		Body->AddChild(Content.MenuBar);
-		auto ToolkitHost = Owner->GetToolkitHost();
-		if (!ToolkitHost) return false;
-		auto StatusBar = MStatusBar::Create(ToolkitHost->GetStatusBarSource(), Owner->GetHistoryCommands().Actions);
-		Drawers = MDrawerArea::Create(Overlay, StatusBar);
 		Body->AddChild(Drawers, FMonaBoxSize::Fill());
 		Frame = Body;
 		Modal = std::make_shared<MModalLayer>();
@@ -181,7 +161,7 @@ namespace Durin::MainFrame
 			return Self && Self->Activate();
 		});
 		Session->SetPanelOpener([Weak](std::string_view Panel) {
-			if (auto Self = Weak.lock()) Self->Open(Panel);
+			if (auto Self = Weak.lock()) Self->Open({Self->LevelTabs()->GetProfile().Scope, std::string(Panel)});
 		});
 		Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Primary, FileMenu);
 		return true;
@@ -189,7 +169,7 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::ShowsBrowserDrawer() const -> bool
 	{
-		return Drawers && Drawers->IsOpen(BrowserBody);
+		return Browser && Browser->IsOpen();
 	}
 
 	auto FWorkspaceShell::ShowsConsoleDrawer() const -> bool
@@ -199,8 +179,7 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::IsBrowserDocked() const -> bool
 	{
-		const auto* Area = HostTabs->FindArea(BrowserKey);
-		return Area && Area->IsVisible(BrowserKey);
+		return Browser && Browser->IsDocked();
 	}
 
 	auto FWorkspaceShell::MakeHostTabContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget>
@@ -240,38 +219,8 @@ namespace Durin::MainFrame
 		else RevealBrowser();
 	}
 
-	auto FWorkspaceShell::RevealBrowser() -> void
-	{
-		if (IsBrowserDocked())
-		{
-			if (!Drawers->DismissDrawer(false)) return;
-			if (Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
-			auto Native = Windows.Primary->GetNativeWindow();
-			if (!Native->IsFocused()) Native->Focus();
-		}
-		else if (!Drawers->OpenDrawer(BrowserBody, [Weak = std::weak_ptr(Browser)] {
-			auto View = Weak.lock();
-			return View && View->CanYield();
-		})) return;
-		Browser->FocusSearch();
-	}
-
-	auto FWorkspaceShell::ToggleBrowserDock() -> void
-	{
-		if (!Browser->CanYield()) return;
-		if (IsBrowserDocked())
-		{
-			HostTabs->CloseTab(BrowserKey);
-			return;
-		}
-		const bool FromDrawer = ShowsBrowserDrawer();
-		if (!Drawers->DismissDrawer(false)) return;
-		if (!HostTabs->PlaceNode(BrowserKey, LevelKey, Dock::EDockDirection::Below, .4))
-		{
-			if (FromDrawer) RevealBrowser();
-			DURIN_WARN("Could not dock the Content Browser.");
-		}
-	}
+	auto FWorkspaceShell::RevealBrowser() -> void { Browser->Reveal(); }
+	auto FWorkspaceShell::ToggleBrowserDock() -> void { Browser->ToggleDock(); }
 
 	auto FWorkspaceShell::ToggleConsoleDrawer() -> void
 	{
@@ -289,21 +238,21 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::ResetHostLayout() -> void
 	{
-		if (!HostTabs->ResetLayout()) DURIN_WARN("Could not reset the host dock layout.");
+		if (!GlobalTabs->GetRoot()->ResetLayout()) DURIN_WARN("Could not reset the host dock layout.");
 	}
 
 	auto FWorkspaceShell::ResetLevel() -> void
 	{
 		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this()] {
-			if (auto Self = Weak.lock()) Self->LevelTabs->ResetLayout();
+			if (auto Self = Weak.lock()) Self->LevelTabs()->ResetLayout();
 		});
 	}
 
-	auto FWorkspaceShell::Open(std::string_view Panel) -> void
+	auto FWorkspaceShell::Open(Dock::FKey Key) -> void
 	{
-		const Dock::FKey Key{LevelTabs->GetProfile().Scope, std::string(Panel)};
-		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Key] {
-			if (auto Self = Weak.lock()) Self->LevelTabs->OpenTab(Key);
+		auto Current = LevelTabs()->CaptureProvider(Key);
+		Mona::FMonaApplication::Get().Defer([Weak = weak_from_this(), Key = std::move(Key), Current] {
+			if (auto Self = Weak.lock(); Self && Current && Current()) Self->LevelTabs()->InvokeTab(Key);
 		});
 	}
 
@@ -330,14 +279,22 @@ namespace Durin::MainFrame
 		return Body;
 	}
 
-	auto FWorkspaceShell::Focus(const Dock::FKey& Key) -> void
+	auto FWorkspaceShell::Focus(Dock::FKey Key) -> void
 	{
-		auto* Area = LevelTabs->FindArea(Key);
-		if (!Area || !Area->IsVisible(Key)) return;
-		auto Window = Area->GetManagedWindow();
-		if (!Window) Window = Windows.Primary;
-		if (Window->IsMinimized()) Window->RestoreWindow();
-		if (!Window->GetNativeWindow()->IsFocused()) Window->GetNativeWindow()->Focus();
+		auto Level = LevelTabs();
+		auto* Area = Level->FindArea(Key);
+		if (!Area || !Area->IsVisible(Key))
+		{
+			// Restore may have selected a different panel or closed the preferred one.
+			Area = Level->GetPrimaryArea().get();
+			const auto* First = Area ? Area->GetFirstForegroundTab() : nullptr;
+			if (!First) return;
+			Key = *First;
+			if (Key == BrowserKey) return Browser->Focus();
+		}
+		auto Window = Level->WindowFor(Key);
+		if (!Window) return;
+		Window->BringToFront();
 		if (auto Session = Workspace.lock(); Session && Area->Focus(Key)) Session->FocusPanel(Key.Panel);
 	}
 

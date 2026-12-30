@@ -5,16 +5,28 @@
 
 namespace Durin::Dock
 {
+	inline constexpr float MinPaneSize = 64.f;
 	inline constexpr size_t MaxDepth = 16;
 	inline constexpr size_t MaxTabs = 256;
 	inline constexpr size_t MaxAreas = 32;
 
+	// Scope names the registration. Moving a tab never changes its identity.
 	struct FKey
 	{
 		std::string Scope;
 		std::string Panel;
 		std::string Instance;
 		auto operator==(const FKey&) const -> bool = default;
+	};
+
+	enum class ETabRole { Panel, Document, Major, Nomad };
+	enum class EPlacement { TabWell, Body, Split, Float, Close };
+
+	struct FPlacement
+	{
+		EPlacement Kind;
+		bool bEmptiesPrimary = false;
+		bool bInsideSource = false;
 	};
 
 	struct FPanel
@@ -27,6 +39,7 @@ namespace Durin::Dock
 		double MinWidth = 96;
 		double MinHeight = 64;
 		FVector2f FloatingSize{480, 640};
+		ETabRole Role = ETabRole::Panel;
 
 		auto Accepts(const FKey& Key) const -> bool
 		{
@@ -54,6 +67,18 @@ namespace Durin::Dock
 		std::vector<FPanel> Panels;
 		FNode DefaultRoot;
 		bool bAllowTabDrag = true;
+		// Empty for isolated profiles. Only Nomad registrations use a shared scope.
+		std::string GlobalScope;
+		FKey MainTab;
+
+		auto IsGlobal() const -> bool { return !GlobalScope.empty() && Scope == GlobalScope; }
+		auto AllowsSplit() const -> bool { return !IsGlobal(); }
+		auto RegistrationScope(const FPanel& Panel) const -> const std::string&
+		{
+			return Panel.Role == ETabRole::Nomad ? GlobalScope : Scope;
+		}
+		MONACORE_API auto FindPanel(const FKey& Key) const -> const FPanel*;
+		MONACORE_API auto Admit(const FKey& Key, FPlacement Placement) const -> const FPanel*;
 	};
 
 	struct FDisplay

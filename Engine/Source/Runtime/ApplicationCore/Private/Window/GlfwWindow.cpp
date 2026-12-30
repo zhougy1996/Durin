@@ -689,7 +689,9 @@ namespace Durin
 		Settings.Interval = ::GetDoubleClickTime() / 1000.0;
 		Settings.HalfExtent = {GetSystemMetrics(SM_CXDOUBLECLK) * .5f, GetSystemMetrics(SM_CYDOUBLECLK) * .5f};
 #elif defined(__APPLE__)
-		Settings.Interval = SendObjectiveCMessage<double>(objc_getClass("NSEvent"), "doubleClickInterval");
+		// AppKit may be unavailable when routing input without a native window.
+		const auto Interval = SendObjectiveCMessage<double>(objc_getClass("NSEvent"), "doubleClickInterval");
+		if (Interval > 0.0) Settings.Interval = Interval;
 #endif
 		return Settings;
 	}

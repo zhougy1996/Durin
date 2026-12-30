@@ -643,6 +643,39 @@ TEST(FDetailsPanelTargetingTests, MixedAxisReusesTheMountedFieldAcrossCommitAndU
 	View->Close();
 }
 
+TEST(FDetailsPanelTargetingTests, PanelHandoffCancelsSliderBeforePointerRelease)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
+	Component->SetFlags(EObjectFlags::Transactional);
+	Component->SetRelativeLocation({37, 0, 0});
+	DObject* Objects[]{Component.Get()};
+	auto View = CreateDetailView({});
+	View->SetObjects(Objects);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 900}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	Root.TickWidgets();
+	Root.Update();
+	auto Field = FindControl<MNumericDrag>(Root, [](auto& Number) { return Number.GetNumber() == 37.; });
+	ASSERT_TRUE(Field);
+	const auto Bounds = Field->GetArrangedGeometry().Bounds;
+	const auto Start = (Bounds.Min + Bounds.Max) * .5f;
+	const auto End = Start + FVector2f{24, 0};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Start}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
+	ASSERT_NE(Component->GetRelativeLocation().x, 37.);
+	// Level settles the active transaction before the widget loses capture.
+	ASSERT_TRUE(View->FinishActiveEdit(false));
+	EXPECT_EQ(Component->GetRelativeLocation().x, 37.);
+	Root.Dispatch({EMonaInput::Up, End});
+	EXPECT_EQ(Component->GetRelativeLocation().x, 37.);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	View->Close();
+}
+
 TEST(FDetailsPanelTargetingTests, SecondaryOwnerNotificationsUpdateMixedChoicesInPlace)
 {
 	using namespace Durin;

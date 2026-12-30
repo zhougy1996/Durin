@@ -537,7 +537,7 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		DOMAINS editor-shell
 		MODULES application-core editor-style level-editor main-frame mona
 		SOURCES Private/EditorShellDesktopTests.cpp
-		LIBRARIES Core ApplicationCore MonaCore Mona EditorStyle LevelEditor MainFrame
+		LIBRARIES Core ApplicationCore MonaCore Mona EditorStyle DurinEd ContentBrowser LevelEditor MainFrame
 	)
 else()
 	durin_exclude_native_test_sources(Private/EditorShellDesktopTests.cpp)

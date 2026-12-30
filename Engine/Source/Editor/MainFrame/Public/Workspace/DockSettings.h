@@ -5,13 +5,16 @@
 #include "MainFrameAPI.h"
 #include "Misc/FilePath.h"
 
-namespace Durin::Dock { class FTabManager; }
+namespace Durin::Dock { class FGlobalTabManager; }
 
 namespace Durin::MainFrame
 {
+	extern MAINFRAME_API const Dock::FKey LevelKey;
+	extern MAINFRAME_API const Dock::FKey BrowserKey;
+	MAINFRAME_API auto MakeLevelDockProfile() -> Dock::FProfile;
 	MAINFRAME_API auto MakeHostDockProfile() -> Dock::FProfile;
 
-	// Restore one project profile and bind its persistence destination.
-	MAINFRAME_API auto LoadDockLayout(FFilePath File, Dock::FProfile Profile, const Dock::FEnvironment& Env)
-		-> std::shared_ptr<Dock::FTabManager>;
+	// Restore the registered Host and Level profiles as a single workspace.
+	MAINFRAME_API auto LoadDockWorkspace(const FFilePath& Directory, Dock::FGlobalTabManager& Session,
+		const Dock::FEnvironment& Env) -> bool;
 }

@@ -14,11 +14,94 @@ An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/
 
 ## Dock layout values
 
+### Identity and placement authority
+
+A tab's stable `FKey` comprises its registration scope, panel ID and
+instance. Singleton keys have an empty instance. Repeatable panels require
+an instance. `FProfile::Scope` identifies the containing layout.
+`RegistrationScope` uses its declared `GlobalScope` for Nomad tools and
+the local scope for other roles. An empty global scope keeps a profile
+isolated. A profile whose scope matches its nonempty global scope owns
+the global wells. Only that profile accepts Major registrations.
+
+`FProfile::FindPanel` resolves the descriptor by scope and name.
+`PrepareRestore` applies the same identity rules, rejects duplicates
+across hidden and open entries and repairs selection after pruning missing
+local providers. A known panel under the wrong scope is invalid. The
+designated `MainTab` must remain in the primary area. A global layout
+cannot contain split nodes. Saved keys carry no role or placement grants.
+
+`FProfile::Admit` evaluates a placement using the registered role and
+facts supplied by Mona. It rejects a target inside the source, removal
+of the last primary tab and movement or closure of the main tab.
+Required panels may move but cannot close. Global Major and Nomad tabs
+can join a tab well or float. They cannot dock on the body of a global
+stack. Local panels, documents and eligible Nomads can also stack on
+the body and split locally. `bDocumentTabs` only controls presentation.
+`bAllowTabDrag` can suspend gestures for the whole profile.
+
+`FTabManager::CanDock` checks live targets for preview. Deferred commands
+recheck admission against current areas. Split preview and commit share
+the depth and size limits. For a shared Nomad, call
+`MoveTab`, `PlaceNode`, `FloatTab` or `FloatTabAt` on the receiving
+manager. The session locates the source. Its removal policy and the
+destination's placement policy must both admit the move. The transaction
+pins both areas and rechecks their hosts, providers and edit guards before
+publishing. Rejection restores the original slots and focus and discards
+any provisional window. For a gesture, pass the source manager to `CanDock`.
+Both profiles must allow dragging and the live instance resolved by the
+receiver must belong to that source. Equal keys in different sessions
+do not authorize a transfer.
+
+### Session ownership and invocation
+
+Create one [FGlobalTabManager](../../../Engine/Source/Runtime/Mona/Public/Docking/GlobalTabManager.h)
+per workspace session with its unmounted root manager and root window.
+Bind each local manager to a distinct Major in the root layout. The session
+owns the managers. Back-references and the root window reference are weak. Local
+managers can reuse the same panel identifiers and factories independently.
+
+A child mounted before its owner uses the root window initially. After
+root restore or relocation, the owning tab's area determines the child's
+parent. Reparent existing floats through `MWindow::SetParentWindow` before
+retiring the former parent. Closing an owner unmounts its child and
+disconnects the association. Session shutdown unmounts children first.
+
+Use `RegisterSpawner` on the declaring manager. Shared Nomad descriptors
+must be present in both participating profiles. The root holds their
+registry. Keep the returned token for the provider lifetime.
+[FDockSpawners](../../../Engine/Source/Runtime/Mona/Public/Docking/DockSpawners.h)
+caches widgets weakly and rejects recursive creation. Withdrawing a
+registration invalidates its queued actions even if the key is registered
+again. Recheck participating foreground providers before publishing edits.
+
+`FindLiveTool` returns the manager holding a Nomad, including a background
+tab, without changing selection. `InvokeTab` searches the same mounted areas. A fresh request at the root prefers the active eligible
+child. `GetActiveChild` considers focused floats and visible owners, with
+last activation as a fallback. Invocation reveals the owning Major and
+selects the target, then calls `MWindow::BringToFront` on its actual window.
+The window restores itself if minimized and requests native focus only
+when needed. The foreground callback chooses the widget to focus.
+`OpenTab` stays local. Creating a row cannot claim another manager's
+live Nomad, including during layout restore.
+
+`DockTool` opens a closed Nomad in a local primary area. Closing it records
+a weak reference to the surviving stack or sibling branch only after a
+successful edit. Reopening prefers the saved tab order or split side and
+share while that anchor remains legal. Otherwise the requested split wraps
+the local root. Use the first stack when size or depth prevents the split.
+A veto ends the edit. Reset and unmount discard the remembered position.
+A hidden key survives restart without holding an inactive widget tree.
+
+### Areas and publication
+
 [DockLayout](../../../Engine/Source/Runtime/MonaCore/Public/Docking/DockLayout.h) represents intent without widget pointers, platform handles or file access. Area zero uses the host's client size. Other areas store logical rectangles relative to a display work origin. A binary split stores the first child's share and derives the remainder. A stack holds ordered open keys and one selection. Closing a singleton panel keeps its key in the hidden list until it reopens. Closing a repeatable instance releases its key.
 
 [Dock::FTabManager](../../../Engine/Source/Runtime/Mona/Public/Docking/TabManager.h)
 owns the mounted areas for a profile. Create the manager with shared ownership.
-`Mount` takes a body resolver and optional tab caption factory. The manager
+Session members inherit their parent window and use registered factories.
+Standalone managers may supply a body resolver and parent at `Mount`.
+Both support a tab caption factory. The manager
 creates each [MDockingArea](../../../Engine/Source/Runtime/Mona/Public/Docking/MDockingArea.h)
 and binds it through a weak reference. Supply a parent window to enable floating. `OpenTab` activates an existing tab or opens it at
 the requested stack. Without a target, a panel with `bStandalone` opens in
@@ -38,6 +121,13 @@ Each accepted change restarts the manager's delayed save. `SetOnPersistLayout`
 binds the storage callback. `SavePersistentLayout` cancels the delay and writes
 pending changes. `Unmount` flushes the final snapshot. A failed write keeps
 the live layout and reset intent available for retry.
+
+For a global root and its main child, `RestoreWorkspace` validates both
+layouts and rejects overlapping open or hidden claims before adopting
+either. Bind `SetOnPersistWorkspace` to route both managers' requests to
+the root timer. The callback receives both snapshots and separate reset
+flags. Failure preserves both requests for retry. Other children keep
+their own storage callbacks.
 
 `FMonaApplication::DeferAfter` schedules a one-shot callback on the UI thread
 using a monotonic clock. `CancelDeferred` removes a pending callback by handle.
@@ -73,7 +163,21 @@ Only changed slots release their contents. A failed publication restores
 those slots and leaves tab order and selection intact. Retiring an area
 removes its callback targets.
 
-Tab drags keep capture on the source while the root under the pointer resolves insertion or an edge split. Only a desktop release can request a new floating area. Escape, a close request on the receiving surface or its destruction cancels the drag before a later release can publish a drop. The drag operation requires a common tab manager and rechecks the destination window and geometry before committing.
+A tab drag keeps native capture on the source. The innermost stack uses
+one hit calculation for insertion, stacking and edge splits. An active
+tab splitting its own stack anchors to a surviving row. An invalid hit
+stops at that stack. Only a release outside application windows can
+request `FloatTabAt`, which uses the same window creation path as
+`FloatTab`. Escape, capture loss or closing either surface cancels the
+gesture. After dispatch, recheck the source row and registration, window
+geometry, physical hit, target row and placement policy before transfer.
+
+`FMonaApplication::SetDragPreview` borrows the non-activating,
+input-transparent hint window. The drag positions a caption snapshot
+in desktop units using the pointer display's work area and scale.
+Renderers without native popups paint it inline. The preview owns no
+live body or saved area. Clear it on every completion path. Tab input
+stays in the client and publishes no native caption drag region.
 
 `Dock::Placement` converts desktop pixels to monitor-relative logical bounds.
 Window move and resize events update the area's last normal geometry and

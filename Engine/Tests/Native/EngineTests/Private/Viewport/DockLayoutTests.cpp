@@ -1,3 +1,4 @@
+#include "Docking/MDockingArea.h"
 #include "Docking/TabManager.h"
 #include "Widgets/MWidget.h"
 #include "gtest/gtest.h"
@@ -8,7 +9,7 @@ namespace Durin::Dock
 	{
 		const FKey A{"Test", "A"}, B{"Test", "B"}, C{"Test", "C"};
 		const FEnvironment Env{1200, 800, {{"Main", 1200, 800}}};
-		const FProfile Profile{"Test", 1, {{"A", true}, {"B"}, {"C"}, {"Doc", false, true}},
+		const FProfile Profile{"Test", 1, {{"A", true}, {"B"}, {"C"}, {.Id = "Doc", .bRepeatable = true, .Role = ETabRole::Document}},
 			Split(EKind::Horizontal, .6, Stack(A), Split(EKind::Vertical, .4, Stack(B), Stack(C)))};
 
 		auto Default() -> FLayout
@@ -54,10 +55,13 @@ namespace Durin::Dock
 			auto Foreign = std::make_shared<MSizeBox>();
 			ASSERT_TRUE(Foreign->SetContent(Shared));
 			const FKey Document{"Test", "Doc", "1"};
-			ASSERT_TRUE(Manager->Mount({.Resolve = [&](const FKey& Key) {
+			const FKey Ancestor{"Test", "Doc", "2"};
+			ASSERT_TRUE(Manager->Mount({.Resolve = [&](const FKey& Key) -> std::shared_ptr<MWidget> {
+				if (Key == Ancestor) return Manager->GetPrimaryArea();
 				return Key == Document ? Shared : std::make_shared<MSizeBox>();
 			}}));
 			const auto Initial = Manager->PersistLayout();
+			EXPECT_FALSE(Manager->OpenTab(Ancestor, A));
 			EXPECT_FALSE(Manager->OpenTab(Document));
 			EXPECT_EQ(Shared->GetParent(), Foreign);
 			EXPECT_EQ(Manager->PersistLayout(), Initial);
@@ -77,6 +81,89 @@ namespace Durin::Dock
 			EXPECT_FALSE(Manager->PlaceNode(B, A, EDockDirection::Left, 0));
 			EXPECT_FALSE(Manager->FloatTab(B));
 			EXPECT_EQ(Manager->PersistLayout(), Initial);
+		}
+
+		TEST(DockLayout, GlobalWellsProtectTheMainTabAndRejectSplits)
+		{
+			const FKey Tool{"Test", "Tool"};
+			FProfile Global{"Test", 1, {{.Id = "A", .Role = ETabRole::Major}, {.Id = "B", .Role = ETabRole::Major},
+				{.Id = "Tool", .Role = ETabRole::Nomad}}, Stack(A)};
+			Global.GlobalScope = Global.Scope;
+			Global.MainTab = A;
+			auto Manager = std::make_shared<FTabManager>(Global, Env);
+			EXPECT_FALSE(Manager->RestoreFrom(Env, {.Areas = {{Stack(B)}}}));
+			EXPECT_FALSE(Manager->RestoreFrom(Env, {.Areas = {{Split(EKind::Vertical, .5, Stack(A), Stack(Tool))}}}));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Manager->OpenTab(B));
+			ASSERT_TRUE(Manager->OpenTab(Tool));
+			const auto Before = Manager->PersistLayout();
+			EXPECT_FALSE(Manager->CanDragTab(A));
+			EXPECT_FALSE(Manager->MoveTab(A, B));
+			EXPECT_FALSE(Manager->CloseTab(A));
+			EXPECT_FALSE(Manager->CanDock(B, A, EPlacement::Body));
+			EXPECT_FALSE(Manager->CanDock(Tool, A, EPlacement::Split));
+			EXPECT_FALSE(Manager->PlaceNode(Tool, A, EDockDirection::Below));
+			EXPECT_EQ(Manager->PersistLayout(), Before);
+			EXPECT_TRUE(Manager->CanDock(Tool, A, EPlacement::TabWell));
+			EXPECT_TRUE(Manager->MoveTab(Tool, A, true));
+			EXPECT_TRUE(Manager->MoveTab(B, Tool));
+		}
+
+		TEST(DockLayout, SharedRegistrationKeepsItsIdentityBesideALocalNamesake)
+		{
+			auto Local = Profile;
+			Local.GlobalScope = "Global";
+			Local.Panels.push_back({.Id = "B", .Role = ETabRole::Nomad});
+			Local.Panels.push_back({.Id = "Tool", .Role = ETabRole::Nomad});
+			const FKey Shared{"Global", "B"};
+			auto Manager = std::make_shared<FTabManager>(Local, Env);
+			auto Saved = Default();
+			Saved.Hidden = {{"Test", "Tool"}};
+			EXPECT_FALSE(Manager->RestoreFrom(Env, Saved));
+			Saved.Hidden = {{"Global", "A"}};
+			EXPECT_FALSE(Manager->RestoreFrom(Env, Saved));
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); },
+				.bDocumentTabs = true}));
+			EXPECT_FALSE(Manager->OpenTab({"Global", "A"}));
+			EXPECT_FALSE(Manager->OpenTab({"Test", "Tool"}));
+			ASSERT_TRUE(Manager->OpenTab(Shared, B));
+			auto Foreign = std::make_shared<FTabManager>(Local, Env);
+			ASSERT_TRUE(Foreign->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			ASSERT_TRUE(Foreign->OpenTab(Shared, B));
+			EXPECT_FALSE(Manager->CanDock(Shared, B, EPlacement::Split, Foreign.get()));
+			EXPECT_FALSE(Manager->CanDock(A, B, EPlacement::TabWell, Foreign.get()));
+			EXPECT_TRUE(Manager->CanDock(Shared, B, EPlacement::Split, Manager.get()));
+			ASSERT_TRUE(Manager->PlaceNode(Shared, B, EDockDirection::Right));
+			EXPECT_TRUE(Manager->MoveTab(A, B));
+			EXPECT_FALSE(Manager->CloseTab(A));
+			EXPECT_FALSE(Local.Admit(Shared, {.Kind = EPlacement::TabWell, .bInsideSource = true}));
+			EXPECT_TRUE(Local.Admit(A, {EPlacement::Float}));
+			Saved = Manager->PersistLayout();
+			FTabManager Reloaded(Local, Env);
+			ASSERT_TRUE(Reloaded.RestoreFrom(Env, Saved));
+			EXPECT_EQ(Reloaded.PersistLayout(), Saved);
+			Saved.Hidden.push_back(Shared);
+			EXPECT_FALSE(Reloaded.RestoreFrom(Env, Saved));
+		}
+
+		TEST(DockLayout, SplitPreviewAndCommitRespectTheSameDepthLimit)
+		{
+			auto Manager = std::make_shared<FTabManager>(Profile, Env);
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			for (size_t Depth = 2; Depth < MaxDepth; ++Depth)
+				ASSERT_TRUE(Manager->PlaceNode({"Test", "Doc", std::to_string(Depth)}, A, EDockDirection::Left));
+			const auto Before = Manager->PersistLayout();
+			EXPECT_FALSE(Manager->CanDock(B, A, EPlacement::Split));
+			EXPECT_FALSE(Manager->PlaceNode(B, A, EDockDirection::Left));
+			EXPECT_EQ(Manager->PersistLayout(), Before);
+		}
+
+		TEST(DockLayout, LastOptionalPrimaryTabCannotLeave)
+		{
+			auto Manager = std::make_shared<FTabManager>(FProfile{"Test", 1, {{"B"}}, Stack(B)}, Env);
+			ASSERT_TRUE(Manager->Mount({.Resolve = [](const FKey&) { return std::make_shared<MSizeBox>(); }}));
+			EXPECT_FALSE(Manager->CloseTab(B));
+			EXPECT_TRUE(Manager->FindArea(B));
 		}
 
 		TEST(DockLayout, OnlyAcceptedEditsReachTheNextSave)

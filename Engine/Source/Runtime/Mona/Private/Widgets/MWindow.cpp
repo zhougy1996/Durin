@@ -336,6 +336,12 @@ namespace Durin
 		}
 	}
 
+	auto MWindow::BringToFront() -> void
+	{
+		if (IsMinimized()) RestoreWindow();
+		if (auto Native = GetNativeWindow(); Native && !Native->IsFocused()) Native->Focus();
+	}
+
 	auto MWindow::MinimizeWindow() -> void
 	{
 		if (NativeWindow != nullptr) NativeWindow->MinimizeWindow();

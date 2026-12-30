@@ -22,10 +22,23 @@ namespace Durin::Dock
 			return std::isfinite(Value) && Value > 0;
 		}
 
-		auto FindPanel(const FProfile& Profile, const FKey& Key) -> const FPanel*
+		// A missing local provider is recoverable on load. A malformed or foreign
+		// identity must never be silently reinterpreted as a missing panel.
+		auto Resolve(const FProfile& Profile, const FKey& Key, const FPanel*& Out) -> bool
 		{
-			const auto It = std::ranges::find(Profile.Panels, Key.Panel, &FPanel::Id);
-			return It == Profile.Panels.end() ? nullptr : &*It;
+			Out = nullptr;
+			if (Key.Scope.empty() || Key.Panel.empty() || Key.Panel.size() > 128 || Key.Instance.size() > 128) return false;
+			bool KnownName = false;
+			for (const auto& Panel : Profile.Panels)
+			{
+				if (Panel.Id != Key.Panel) continue;
+				KnownName = true;
+				if (Profile.RegistrationScope(Panel) != Key.Scope) continue;
+				if (!Panel.Accepts(Key) || (Panel.Role == ETabRole::Major && !Profile.IsGlobal())) return false;
+				Out = &Panel;
+				return true;
+			}
+			return !KnownName && Key.Scope == Profile.Scope;
 		}
 
 		auto Empty(const FNode& Node) -> bool
@@ -67,15 +80,17 @@ namespace Durin::Dock
 			auto CheckKeys(std::vector<FKey>& Keys) -> bool
 			{
 				if (Keys.size() > MaxTabs - Seen.size()) return false;
-				for (const auto& Key : Keys)
+				size_t Kept = 0;
+				for (size_t I = 0; I < Keys.size(); ++I)
 				{
-					if (Key.Scope != Profile.Scope || Key.Panel.empty() || Key.Panel.size() > 128
-						|| Key.Instance.size() > 128 || std::ranges::contains(Seen, Key)) return false;
-					Seen.push_back(Key);
-					const auto* Panel = FindPanel(Profile, Key);
-					if (Panel && !Panel->Accepts(Key)) return false;
+					const FPanel* Panel;
+					if (!Resolve(Profile, Keys[I], Panel) || std::ranges::contains(Seen, Keys[I])) return false;
+					Seen.push_back(Keys[I]);
+					if (!Panel) continue;
+					if (Kept != I) Keys[Kept] = std::move(Keys[I]);
+					++Kept;
 				}
-				std::erase_if(Keys, [&](const FKey& Key) { return !FindPanel(Profile, Key); });
+				Keys.resize(Kept);
 				return true;
 			}
 
@@ -85,12 +100,34 @@ namespace Durin::Dock
 				if (Node.Kind == EKind::Stack)
 					return Node.Children.empty() && !Node.Tabs.empty() && CheckKeys(Node.Tabs);
 
-				return (Node.Kind == EKind::Horizontal || Node.Kind == EKind::Vertical)
+				return Profile.AllowsSplit() && (Node.Kind == EKind::Horizontal || Node.Kind == EKind::Vertical)
 					&& Node.Children.size() == 2 && Node.Tabs.empty() && Node.Selected == FKey{}
 					&& Positive(Node.First) && Node.First < 1
 					&& CheckNode(Node.Children[0], Depth + 1) && CheckNode(Node.Children[1], Depth + 1);
 			}
 		};
+	}
+
+	auto FProfile::FindPanel(const FKey& Key) const -> const FPanel*
+	{
+		const FPanel* Panel;
+		return Resolve(*this, Key, Panel) ? Panel : nullptr;
+	}
+
+	auto FProfile::Admit(const FKey& Key, FPlacement Placement) const -> const FPanel*
+	{
+		const auto* Panel = FindPanel(Key);
+		if (!Panel || Key == MainTab || Placement.bInsideSource || Placement.bEmptiesPrimary) return nullptr;
+		switch (Placement.Kind)
+		{
+		case EPlacement::Close: return Panel->bRequired ? nullptr : Panel;
+		case EPlacement::Split: return AllowsSplit() ? Panel : nullptr;
+		case EPlacement::Body:
+			return Panel->Role == ETabRole::Major || (Panel->Role == ETabRole::Nomad && IsGlobal()) ? nullptr : Panel;
+		case EPlacement::TabWell:
+		case EPlacement::Float: return Panel;
+		}
+		return nullptr;
 	}
 
 	auto ClampPlacement(FBounds& Bounds, const FEnvironment& Env) -> const FDisplay*
@@ -122,9 +159,10 @@ namespace Durin::Dock
 		}
 		Compact(Layout);
 		if (Empty(Layout.Areas.front().Root)) return false;
+		if (Profile.MainTab != FKey{} && !Contains(Layout.Areas.front().Root, Profile.MainTab)) return false;
 		for (const auto& Panel : Profile.Panels)
 			if (Panel.bRequired && !std::ranges::any_of(Layout.Areas, [&](const FArea& Area) {
-				return Contains(Area.Root, {Profile.Scope, Panel.Id});
+				return Contains(Area.Root, {Profile.RegistrationScope(Panel), Panel.Id});
 			})) return false;
 
 		return true;

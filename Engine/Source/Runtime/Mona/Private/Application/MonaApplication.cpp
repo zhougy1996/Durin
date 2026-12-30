@@ -413,15 +413,30 @@ namespace Durin::Mona
 		return true;
 	}
 
+	auto FMonaApplication::SetDragPreview(FMonaPopupLayer Layer, FVector2f Desktop, float Scale) -> bool
+	{
+		auto Surface = User.PointerSurface.lock();
+		if (!Layer.Elements || Layer.MenuId || !IsDragDropping() || !Surface || !Surface->bNativePopups)
+		{
+			if (User.DragPreview.Elements) User.CloseToolTip();
+			User.DragPreview = {};
+			return false;
+		}
+		User.DragPreview = std::move(Layer);
+		User.PreviewPosition = Desktop;
+		User.PreviewScale = Scale;
+		return true;
+	}
+
 	auto FMonaApplication::PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
-		const FMonaPopupLayer& Layer, size_t Depth) -> bool
+		const FMonaPopupLayer& Layer, FVector2f Origin, float Scale, size_t Depth) -> bool
 	{
 		auto& Popups = Surface.Popups;
 		if (!Layer.Elements) return false;
 		const auto Logical = Layer.Bounds.Max - Layer.Bounds.Min;
-		const auto Size = Logical * Surface.DesktopScale;
+		const auto Size = Logical * Scale;
 		const FVector2f Pixels{std::ceil(Size.x), std::ceil(Size.y)};
-		const auto Start = Owner->GetScreenPosition() + Layer.Bounds.Min * Surface.DesktopScale;
+		const auto Start = Origin + Layer.Bounds.Min * Scale;
 		const FVector2f Position{std::round(Start.x), std::round(Start.y)};
 		const bool IsToolTip = !Layer.MenuId;
 		auto Popup = Popups.Acquire(Owner, Layer.MenuId, Depth, [&](const std::shared_ptr<MWindow>& Parent) -> std::shared_ptr<FPopupWindow> {
@@ -567,6 +582,11 @@ namespace Durin::Mona
 				if (!Surfaces.contains(Window.get())) return true;
 				if (User.PointerSurface.lock() == Surface)
 				{
+					if (IsDragDropping() && User.DragPreview.Elements && Surface->bNativePopups)
+					{
+						User.ToolTips.Close();
+						return PresentPopup(Window, *Surface, User.DragPreview, User.PreviewPosition, User.PreviewScale);
+					}
 					const auto Native = Window->GetNativeWindow();
 					if (Native && Native->IsVisible() && Native->GetCursorMode() == ECursorMode::Free && !IsDragDropping())
 						Paint = User.ToolTips.Update(Root, Now);
@@ -575,14 +595,14 @@ namespace Durin::Mona
 					if (User.ToolTips.GetPopupLayer().Elements)
 					{
 						RequestDestroyWindow(Surface->Popups.DetachFrom(0));
-						return PresentPopup(Window, *Surface, User.ToolTips.GetPopupLayer());
+						return PresentPopup(Window, *Surface, User.ToolTips.GetPopupLayer(), Window->GetScreenPosition(), Surface->DesktopScale);
 					}
 				}
 				const size_t Count = Root.GetPopupWorkArea() ? Root.GetMenuCount() : 0;
 				if (Surface->Popups.ToolTip) Surface->Popups.ToolTip->Hide();
 				RequestDestroyWindow(Surface->Popups.DetachObsolete(Root));
 				for (size_t I = 0; I < Count; ++I)
-					if (!PresentPopup(Window, *Surface, Root.GetPopupLayer(I), I)) return false;
+					if (!PresentPopup(Window, *Surface, Root.GetPopupLayer(I), Window->GetScreenPosition(), Surface->DesktopScale, I)) return false;
 				return true;
 			};
 			if (!PreparePopup())
@@ -848,7 +868,8 @@ namespace Durin::Mona
 			return;
 		}
 		// A deferred close must not allow a drop on that surface later in the same event pump.
-		if (auto Target = User.PointerSurface.lock(); Target && Target->Window.GetNativeWindow() == PlatformWindow)
+		if (auto Target = User.PointerSurface.lock(); Target && (Target->Window.GetNativeWindow() == PlatformWindow
+			|| GetPointerCaptureWindow() == PlatformWindow))
 			CancelDragDrop();
 		if (Modals.empty() && GameEventHandler && GameEventHandler->OnWindowCloseRequested(PlatformWindow)) return;
 

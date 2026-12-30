@@ -110,10 +110,31 @@ owns input, drag and modal state. Reopening preserves history and query state.
 A reveal is consumed once after the target projection settles. Removing the
 active mount clears both published ranges and the selection.
 
-Use the bottom **Content Browser** button or Ctrl+Space. The **Dock in Layout** icon moves the same
-body to a split below Level. **Window > Content Browser** toggles the split.
-Close the docked tab and reopen the drawer to return. The retained host stores the
-split in `MonaWorkspace/HostBrowser.dock`. The Level layout is independent. Use the left and right arrows for history. Choose
+The bottom **Content Browser** button and Ctrl+Space toggle the drawer
+when undocked. With a live tab they reveal it in its actual window.
+[MainFrame](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/BrowserDock.cpp)
+queries the global registration independently of foreground selection.
+The [shared workspace](../Framework/WorkspaceFramework.md#shared-placement-and-recovery)
+stores placement under the Host key even in a Level stack. The current
+presenter reuses the retained view. Callers can rely on continuous state
+and one live location per key, independent of widget identity.
+
+| Location under shared registration | Reveal or Ctrl+Space | Window > Content Browser |
+| --- | --- | --- |
+| Closed or drawer | Open or reuse the primary drawer and focus search | Dock as for **Dock in Layout** |
+| Background tab | Select it, expose its owning Major and focus search | Close that tab |
+| Foreground tab | Focus search in its owner | Close the tab |
+| Floating, including minimized | Restore and activate the actual window, select the tab and focus search | Close the tab and retire the area if empty |
+
+Dock into the active Major's child. Prefer its last surviving local slot
+in this session, then a lower split around the local root. Use a stack when space is limited.
+If there is no eligible child, keep the drawer available. On dismissal or
+activation veto preserve the original location and focus. On failed docking
+restore the drawer and its focus. After a successful close the next reveal
+can open the drawer. Preserve history, selection, query, pending operations
+and a single set of subscriptions across transfers.
+
+Use the left and right arrows for history. Choose
 the grid or list icon beside **Import**. Use Ctrl+wheel or the size buttons to resize unlocked
 tiles. When the result pane cannot fit a full tile row, it places names beside
 small previews and keeps the preferred size for taller panes. The browser footer shows size buttons
@@ -142,7 +163,7 @@ text, type and category in one projection, preserving the directory and sort.
 An empty filtered result reports no matches. Loading and enumeration errors
 take precedence over this message.
 
-The drawer uses the same browser projection above the footer. An active drag,
+The drawer presents the browser above the footer. An active drag,
 a pending command or a modal edit delays automatic focus-loss dismissal.
 Escape goes to the open popup or changed search draft first. Otherwise it
 closes the drawer and restores the previous live focus target, falling back

@@ -136,6 +136,8 @@ namespace Durin::Mona
 		auto GetFocusVersion() const -> uint64 { return User.FocusVersion; }
 		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto FindPointerWindow(FVector2d Desktop) const -> std::shared_ptr<MWindow>;
+		// A drag can borrow the non-interactive hint window until completion.
+		MONA_API auto SetDragPreview(FMonaPopupLayer Layer, FVector2f Desktop = {}, float Scale = 1) -> bool;
 		MONA_API auto CancelDragDrop() -> void;
 		MONA_API auto GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>;
@@ -204,6 +206,9 @@ namespace Durin::Mona
 			// Several native popup windows can route to the same retained root.
 			std::weak_ptr<FGenericWindow> PointerWindow;
 			FMonaToolTipPresenter ToolTips;
+			FMonaPopupLayer DragPreview;
+			FVector2f PreviewPosition{};
+			float PreviewScale = 1;
 			std::weak_ptr<FPopupWindow> ActiveToolTipWindow;
 			auto CloseToolTip() -> void;
 			uint64 FocusVersion = 0;
@@ -234,7 +239,7 @@ namespace Durin::Mona
 		std::unordered_map<MWindow*, std::shared_ptr<FNativeSurface>> Surfaces;
 		auto FindSurface(const std::shared_ptr<FGenericWindow>& Platform) const -> std::shared_ptr<FNativeSurface>;
 		auto PresentPopup(const std::shared_ptr<MWindow>& Owner, FNativeSurface& Surface,
-			const FMonaPopupLayer& Layer, size_t Depth = 0) -> bool;
+			const FMonaPopupLayer& Layer, FVector2f Origin, float Scale, size_t Depth = 0) -> bool;
 		auto MountNativeSurface(const std::shared_ptr<MWindow>& Window, bool bRegister) -> bool;
 
 		struct FGameWindowInput

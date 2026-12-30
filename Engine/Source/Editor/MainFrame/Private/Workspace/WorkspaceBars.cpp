@@ -34,7 +34,8 @@ namespace Durin::MainFrame
 		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
 		auto Commands = std::make_shared<MMultiBoxWidget>();
 		Menus->AddChild(Commands, FMonaBoxSize::Fill(), {.Padding = {5, 2, 5, 2}});
-		auto Toolbar = std::make_shared<MWorkspaceToolbar>(DockArea == LevelTabs->GetPrimaryArea());
+		const auto Manager = LevelTabs();
+		auto Toolbar = std::make_shared<MWorkspaceToolbar>(DockArea == Manager->GetPrimaryArea());
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
 		auto Command = [&](const char* Context, const char* Id) {
 			return FMonaMenuEntry::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {
@@ -89,15 +90,16 @@ namespace Durin::MainFrame
 		Group("Tools", {Command("MainFrame", "Python"), Command("MainFrame", "Upgrade")});
 
 		FMonaMenu Panels;
-		for (const auto& Panel : LevelTabs->GetProfile().Panels)
+		for (const auto& Panel : Manager->GetProfile().Panels)
 		{
-			Dock::FKey Key{LevelTabs->GetProfile().Scope, Panel.Id};
+			if (Panel.Role == Dock::ETabRole::Nomad) continue;
+			Dock::FKey Key{Manager->GetProfile().Scope, Panel.Id};
 			Panels.push_back({Key.Panel, {
-				.Execute = [Weak, Key] { if (auto Self = Weak.lock()) Self->Open(Key.Panel); },
+				.Execute = [Weak, Key] { if (auto Self = Weak.lock()) Self->Open(Key); },
 				.CanExecute = [Weak] { return !Weak.expired(); },
 				.IsChecked = [Weak, Key] {
 					auto Self = Weak.lock();
-					auto* Area = Self ? Self->LevelTabs->FindArea(Key) : nullptr;
+					auto* Area = Self ? Self->LevelTabs()->FindArea(Key) : nullptr;
 					return Area && Area->IsVisible(Key);
 				}}});
 		}
@@ -109,22 +111,23 @@ namespace Durin::MainFrame
 			FMonaMenu Entries;
 			auto Self = Weak.lock();
 			if (!Self) return Entries;
-			auto& Tabs = *Self->LevelTabs;
+			auto& Tabs = *Self->LevelTabs();
 			const auto Env = Dock::GetEnvironment(*Self->Windows.Primary);
 			for (size_t I = 0; I < Env.Displays.size(); ++I)
 			{
 				const auto& Display = Env.Displays[I];
 				for (const auto& Panel : Tabs.GetProfile().Panels)
 				{
-					Dock::FKey Key{Tabs.GetProfile().Scope, Panel.Id};
+					Dock::FKey Key{Tabs.GetProfile().RegistrationScope(Panel), Panel.Id};
+					auto Owner = Panel.Role == Dock::ETabRole::Nomad ? Self->GlobalTabs->FindLiveTool(Key) : Self->LevelTabs();
 					auto Text = std::format("{} on display {} ({:.0f}%)", Panel.Id, I + 1, Display.Scale * 100);
 					Entries.push_back({std::move(Text), {
-						.Execute = [Weak, Key, Id = Display.Id] {
-							Mona::FMonaApplication::Get().Defer([Weak, Key, Id] {
-								if (auto Shell = Weak.lock()) Shell->LevelTabs->FloatTab(Key, Id);
+						.Execute = [WeakOwner = std::weak_ptr(Owner), Key, Id = Display.Id, Current = Tabs.CaptureProvider(Key)] {
+							Mona::FMonaApplication::Get().Defer([WeakOwner, Key, Id, Current] {
+								if (auto Live = WeakOwner.lock(); Live && Live->FindArea(Key) && Current && Current()) Live->FloatTab(Key, Id);
 							});
 						},
-						.CanExecute = [Owner = Tabs.weak_from_this(), Key] {
+						.CanExecute = [Owner = std::weak_ptr(Owner), Key] {
 							auto Manager = Owner.lock();
 							return Manager && Manager->FindArea(Key);
 						}}});
