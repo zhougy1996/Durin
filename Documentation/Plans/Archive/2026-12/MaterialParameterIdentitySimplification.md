@@ -4,7 +4,7 @@ Summary: Separate scalar, vector and texture overrides with the same global name
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
@@ -12,7 +12,7 @@ Completed: 2026-12-30
 Completed on Win64 Debug with the changes over `75cf28e87`. Stages 2 and 3
 share a validation and commit boundary because the new API and the removal
 of name-only checks touch the same consumers. The
-[material contract](../Runtime/Rendering/Materials/MaterialSystem.md#authored-assets-and-parameters)
+[material contract](../../../Runtime/Rendering/Materials/MaterialSystem.md#authored-assets-and-parameters)
 owns the final rules. Existing typed records carry the selector through Cook.
 
 - Editor and Game built `all`. The timing target MaterialQualificationTests
@@ -81,8 +81,8 @@ This supersedes the cross-type restriction in the
 
 ### Stage 4: Qualify the contract
 
-- [x] Document the [material contract](../Runtime/Rendering/Materials/MaterialSystem.md).
-  Follow [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
+- [x] Document the [material contract](../../../Runtime/Rendering/Materials/MaterialSystem.md).
+  Follow [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md)
   workflows. Build Win64 Debug Editor and Game to cover public API and
   editor stripping. Run affected native suites and replay cooked material
   data in Game to verify typed binding across serialization.

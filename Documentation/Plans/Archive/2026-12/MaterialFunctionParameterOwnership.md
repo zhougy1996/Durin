@@ -4,19 +4,19 @@ Summary: Let functions own their editable parameters, collect them into the call
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
 
 Completed on Win64. Functions own the 22 defaults and expose only the
-two normal inputs across both calls. The [runtime contract](../Runtime/Rendering/Materials/MaterialSystem.md#reusable-functions)
-and [Water authoring guide](../Runtime/World/WaterSurfaces.md#surface-detail)
+two normal inputs across both calls. The [runtime contract](../../../Runtime/Rendering/Materials/MaterialSystem.md#reusable-functions)
+and [Water authoring guide](../../../Runtime/World/WaterSurfaces.md#surface-detail)
 describe the shipped behavior. Stage 3.5 supersedes the earlier duplicate
 and caller validation rules. Stage 0 reviewed UE 5.8.2 CL 56702186 against
 Durin `6736e4b9e`. Stage 3.5 rechecked local UE 5.8.0 CL 53629095 at `e83e76070d`.
 
-The [resource and proxy plan](MaterialResourceAndProxyOwnership.md) supplies
+The [resource and proxy plan](../../MaterialResourceAndProxyOwnership.md) supplies
 the runtime ownership model. Its native Metal qualification remains separate.
 
 ### Stage 6 evidence
@@ -414,13 +414,13 @@ Depends on Stage 5. This is the first shipped asset migration.
   and restored values, both qualities and both texture slots. Re-export and
   replay the migrated water material in Editor and Game with the Water plugin
   available. Editor-only WaterZoneTests cannot establish Game compatibility.
-- [x] Update [runtime ownership](../Runtime/Rendering/Materials/MaterialSystem.md),
-  [graph editing](../Editor/Architecture/Materials/MaterialGraphOperations.md),
-  [editor lifecycle](../Editor/Architecture/Materials/MaterialEditorLifecycle.md)
-  and [water authoring](../Runtime/World/WaterSurfaces.md) as behavior lands.
+- [x] Update [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md),
+  [graph editing](../../../Editor/Architecture/Materials/MaterialGraphOperations.md),
+  [editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md)
+  and [water authoring](../../../Runtime/World/WaterSurfaces.md) as behavior lands.
   Retire obsolete prohibitions and migration-only support.
 - [x] Close with tested revisions, configurations, asset identities, skipped
-  cases and final-input applicability. Follow the [build](../Agents/BuildAndRun.md),
-  [test](../Agents/Testing.md) and [documentation](../Agents/Documentation.md)
+  cases and final-input applicability. Follow the [build](../../../Agents/BuildAndRun.md),
+  [test](../../../Agents/Testing.md) and [documentation](../../../Agents/Documentation.md)
   workflows. Reuse unchanged evidence. Validate changed docs and all plans
   including archives. Record any outstanding platform or content gate explicitly.

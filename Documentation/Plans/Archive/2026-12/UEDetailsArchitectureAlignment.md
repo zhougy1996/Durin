@@ -4,14 +4,14 @@ Summary: Make the filtered Details nodes the direct model for Mona, align node a
 
 Last reviewed: 2026-12-30
 
-Status: Completed
+Status: Archived
 Completed: 2026-12-30
 
 ## Current Status
 
-Stages 0 through 4 are complete. Stage 0 established the Win64 Debug baseline. Stages 1 and 2 share a cutover because the prior presenter required projection methods on the old interface. The [previous migration](Archive/2026-12/DetailsPropertyTree.md) established measured virtualization. Its historical numbers remain comparison data.
+Stages 0 through 4 are complete. Stage 0 established the Win64 Debug baseline. Stages 1 and 2 share a cutover because the prior presenter required projection methods on the old interface. The [previous migration](DetailsPropertyTree.md) established measured virtualization. Its historical numbers remain comparison data.
 
-The [consumer interface](../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/IDetailTreeNode.h) now exposes shared traversal and handles. The [concrete nodes](../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailTreeNode.h) own children and generate table rows. The [view](../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsTree.cpp) supplies the measured tree with weak provider callbacks and a single occurrence lookup. Search and visibility choose references to the same nodes. The view holds permission and Modified watches independently of mounted rows.
+The [consumer interface](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/IDetailTreeNode.h) now exposes shared traversal and handles. The [concrete nodes](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailTreeNode.h) own children and generate table rows. The [view](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsTree.cpp) supplies the measured tree with weak provider callbacks and a single occurrence lookup. Search and visibility choose references to the same nodes. The view holds permission and Modified watches independently of mounted rows.
 
 Durin groups the selected builders in FDetailLayoutData so intersection precedes node filtering. Each builder retains its existing property roots and customization state. Mona uses integer occurrence IDs at the tree boundary. Inline axes and collection actions are cells inside a single table row. Only ordinary tree items participate in tree expansion. Live arrows read the tree, while inline visibility uses row-local layout and saved preferences. The handoff to a new source revokes the old provider before reusing the lookup.
 
@@ -104,7 +104,7 @@ Use the local `E:/Programs/Epic Games/UE_5.8/Engine/Source` installation. The fi
 | `Private/PropertyRowGenerator.h`, `Private/DetailLayoutBuilderImpl.h` | Group per-layout ownership in `FDetailLayoutData` with the builder, property maps and live customization instances where applicable. Move existing state into it once. Provide `FilterDetailLayout(const FDetailFilter&)`, `GetAllRootTreeNodes()` and `GetFilteredRootTreeNodes()`. Both lists refer to the same nodes. |
 | `Private/SDetailsView.cpp`, `Private/SDetailsViewBase.h` and `.cpp` | `MDetailsView` constructs the tree and updates property maps. `MDetailsViewBase` owns `DetailLayouts`, `RootTreeNodes`, `DetailTree`, filter state, saved preferences and edit settlement. Match `ConstructTreeView`, `UpdateFilteredDetails`, `OnGetChildrenForDetailTree`, `OnGenerateRowForDetailTree`, `OnRowReleasedForDetailTree`, `OnItemExpansionChanged` and `SetNodeExpansionState`. Remove `MDetailsRows`. |
 | `Private/SDetailTableRowBase.h`, `Private/SDetailCategoryTableRow.cpp`, `Private/SDetailSingleItemRow.cpp` | Use `MDetailTableRowBase : MTableRowBase` for common row lifetime, with `MDetailCategoryTableRow` and `MDetailSingleItemRow` for content. Nodes choose the row type. Move controls, menu guards and mounted subscriptions onto the row. Keep shared column sizing and value-editor construction in their respective owners. |
-| `Runtime/Slate/Public/Widgets/Views/STreeView.h` and `SListView.h` | Use [MTreeView](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeView.h) and [MListView](../../Engine/Source/Runtime/MonaCore/Public/Widgets/MListView.h) for visible order, depth, expansion, measurement, realization and recycling. UE's `SDetailTree` is a type alias. Use the existing tree directly. |
+| `Runtime/Slate/Public/Widgets/Views/STreeView.h` and `SListView.h` | Use [MTreeView](../../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTreeView.h) and [MListView](../../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MListView.h) for visible order, depth, expansion, measurement, realization and recycling. UE's `SDetailTree` is a type alias. Use the existing tree directly. |
 
 ### Data and signature rules
 
@@ -130,7 +130,7 @@ Keep an ID stable for a surviving occurrence through filtering and reordering. D
 ### Stage 0: Establish the interface and behavior baseline
 
 - [x] Remove the unused public child-filter query and decouple the nested filter and custom row tests from pointer reuse and factory counts. The Win64 Debug workspace build, `EditorPropertyTests` and `ViewportTests` passed on the Stage 0 cleanup based on `d81e53b3dd`.
-- [x] Compare the UE declarations above with Durin headers and call sites across Engine and Sandbox source and tests in [Durin.dworkspace](../../Durin.dworkspace). Record changed signatures, ownership, consumers, deletion points and justified differences here. Include public customizations, test helpers, asset toolkits and Level Details.
+- [x] Compare the UE declarations above with Durin headers and call sites across Engine and Sandbox source and tests in [Durin.dworkspace](../../../../Durin.dworkspace). Record changed signatures, ownership, consumers, deletion points and justified differences here. Include public customizations, test helpers, asset toolkits and Level Details.
 - [x] Record a fresh baseline with the same Debug settings, fixtures, 585 and 215 logical widths and 500-unit viewport height as the previous migration. Capture ordered nodes, allocated editors, mounted rows, subscriptions, filter cost and layout cost separately for 100 and 500 weighted blendables. Include a large custom group and a collapsed branch.
 - [x] Pin down nullable factories, duplicate paths, array reorder, selection changes during queued refresh and editor release during input. Identify existing tests and add only missing observable cases. Exit when every removed contract has a migration owner and an acceptance check.
 
@@ -161,9 +161,9 @@ Depends on Stage 2.
 
 ### Stage 4: Validate consumers and retire superseded contracts
 
-Depends on Stage 3. Follow the [test workflow](../Agents/Testing.md) and [build and editor workflow](../Agents/BuildAndRun.md).
+Depends on Stage 3. Follow the [test workflow](../../../Agents/Testing.md) and [build and editor workflow](../../../Agents/BuildAndRun.md).
 
 - [x] Run affected property, transaction, viewport, Mona, editor shell, Level, asset and Sandbox consumer targets. Include the workspace build when shared virtual interfaces or foundational headers make narrower ABI coverage unreliable. Record the actual target selection and tested revision.
 - [x] Exercise Level and asset editors docked and floating at wide → narrow → wide. Cover nested collision responses, Location/Rotation/Scale, Tags, material slots, variable-height diagnostics, multiple selection and filtered expansion. Check drag, keyboard drafts, map-key preview, color preview/cancel, undo/redo, picker closure and close during editing. Restore the user's layout. Distinguish in-process evidence from native window inspection.
 - [x] Repeat Stage 0 measurements over multiple end–middle–start cycles. Confirm that live ordinary editors track the visible range, releases balance remounts, collapsed branches create no editors and no anchor drift accumulates. Explain material regressions in filtering, layout, memory or custom content before acceptance.
-- [x] Search both projects for removed types, duplicate state and compatibility paths. Update [Property Details Views](../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md), [Reflected Property Editing](../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md), [Level Editor Details](../Editor/Architecture/LevelEditing/LevelEditorDetails.md) and [Mona Widgets](../Runtime/Application/MonaWidgets.md) with the implemented ownership and interfaces. Repair links to deleted sources. Remove probes, store raw evidence under `Build/` and record results and remaining UE differences here.
+- [x] Search both projects for removed types, duplicate state and compatibility paths. Update [Property Details Views](../../../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md), [Reflected Property Editing](../../../Editor/Architecture/PropertyEditing/ReflectedPropertyEditing.md), [Level Editor Details](../../../Editor/Architecture/LevelEditing/LevelEditorDetails.md) and [Mona Widgets](../../../Runtime/Application/MonaWidgets.md) with the implemented ownership and interfaces. Repair links to deleted sources. Remove probes, store raw evidence under `Build/` and record results and remaining UE differences here.

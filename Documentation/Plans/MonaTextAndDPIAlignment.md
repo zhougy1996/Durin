@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 2 passed. Stage 3 is in progress. Stages 3.0 through 3.4 passed on Windows. Stage 3.5 profiles rasterization, composition, batching and uploads. The [earlier Details comparison](UEDetailsArchitectureAlignment.md#stage-4-repeat-measurements) measured standalone roots. The repeated backend setup and loss of reuse explain why those timings cannot serve as the editor baseline.
+Stages 0 through 2 passed. Stage 3 is in progress. Stages 3.0 through 3.4 passed on Windows. Stage 3.5 profiles rasterization, composition, batching and uploads. The [earlier Details comparison](Archive/2026-12/UEDetailsArchitectureAlignment.md#stage-4-repeat-measurements) measured standalone roots. The repeated backend setup and loss of reuse explain why those timings cannot serve as the editor baseline.
 
 This plan owns shared text and image behavior. Coordinate consumer changes with [editor refinement](MonaEditorUIRefinement.md), [menus](MonaMenuSlateAlignment.md) and [docking](MonaDockingArchitecture.md). Keep Details virtualization, fresh callbacks and row release. No button pool, replacement font engine or editor dependencies in runtime modules.
 
