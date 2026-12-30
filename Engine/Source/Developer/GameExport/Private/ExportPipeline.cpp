@@ -2,6 +2,7 @@
 #include "Misc/FilePath.h"
 #include "ExportPipeline.h"
 #include "ExportComponent.h"
+#include "NativeDeployment.h"
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
 #include "Project/GameProduct.h"
@@ -203,6 +204,15 @@ namespace Durin
             if(Text(V,"Build")=="auto") Need(std::filesystem::is_directory(Resolve(Metadata,Text(B,"WorkingDirectory"))),"Missing source build directory");
             if(Text(V,"Cook")=="auto") Need(std::filesystem::is_regular_file(Resolve(Metadata,Text(B,"AssetTool"))),"Missing compatible Cook host component");
             Category="request"; Check(); Need(!std::filesystem::exists(Output),"Export destination already exists; choose a fresh invocation directory");
+            if (Target.Platform=="Win64")
+            {
+                // The loader and graphics driver see this path before Game code can diagnose it.
+                constexpr size_t MaxExecutableBytes=200;
+                const auto Exe=FilePathToUtf8(Target.Output/FilePathFromUtf8(NativeExecutableDestination(Target.Platform,ProjectName)));
+                if (Exe.size()>MaxExecutableBytes)
+                    throw std::runtime_error(std::format("Win64 Game executable path is {} UTF-8 bytes (maximum {}). Choose a shorter output directory: {}",
+                        Exe.size(),MaxExecutableBytes,Exe));
+            }
             if(Preview) {
                 Fingerprint.clear();
                 Progress("validate","Configuration checked; product freshness and closure are checked during execution");
@@ -230,7 +240,7 @@ namespace Durin
             StageGame(Target,Cancel,[&](std::string_view Phase,std::string_view Message,uint64 Completed,uint64 Total) {
                 Send("progress",[&](FJsonNodeRef E) { E.SetChildValue("Phase",Phase); E.SetChildValue("Completed",Completed); E.SetChildValue("Total",Total); E.SetChildValue("Message",Message); });
             },Category,Fingerprint);
-            const auto Delivery=Export?Output/"Delivery":Output;
+            const auto& Delivery=Target.Output;
             if(Verify) {
                 auto Runtime=Read(Delivery/"Runtime.json"); const auto Exe=ResolveDeploymentPath(Delivery,Text(Runtime.GetRootView(),"Executable"));
                 Run("verify",Exe,{"--user-data-root="+Path(Output.generic_string()+".verify").generic_string(),"--exit-after-ticks=30"},Output);

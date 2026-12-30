@@ -44,8 +44,9 @@ namespace Durin
             std::vector<std::string> Events;
             void SetUp() override
             {
-                Root=Testing::CreateTestFixtureDirectory("GameExport"); Engine=Root/"source/Engine";
-                Project=Root/"source/Example/Example.dproject"; Cook=Root/"cook"; Output=Root/"output";
+                // Leave room under the per-process sandbox for the Win64 executable path.
+                Root=Testing::CreateTestFixtureDirectory("GE"); Engine=Root/"source/Engine";
+                Project=Root/"source/Example/Example.dproject"; Cook=Root/"cook"; Output=Root/"out";
                 Runtime=Engine/"Binaries/Win64/Debug/Runtime/DurinGame";
                 Write(Engine/"Engine.dproject",R"({"ProjectName":"Engine","BaseModules":[]})");
                 Write(Project,R"({"ProjectName":"Example","BaseModules":[]})");
@@ -115,7 +116,7 @@ namespace Durin
             int Attempt=0;
             auto ExecuteFresh() -> int
             {
-                Request.GetMutableRoot().SetChildValue("Output",(Root/("attempt-"+std::to_string(++Attempt))).generic_string());
+                Request.GetMutableRoot().SetChildValue("Output",(Root/std::to_string(++Attempt)).generic_string());
                 return Execute();
             }
             auto Execute(const std::function<bool()>& Cancel={},const std::function<void(std::string_view)>& Observe={}) -> int
@@ -245,6 +246,33 @@ namespace Durin
         Write(Root/"build/TargetReceipt.json",Receipt.ToString()+"\n");
         EXPECT_NE(ExecuteFresh(),0);
     }
+    TEST_F(FGameExportTests, Win64ExecutableBudgetIncludesDeliveryAndCountsUtf8BeforeAllocation)
+    {
+        auto R=Request.GetMutableRoot();
+        const auto Prefix=Root/std::filesystem::path(u8"游");
+        for (const bool Export:{false,true})
+        {
+            R.SetChildValue("Operation",Export?"export":"stage");
+            const auto Relative=Export?"Delivery/Binaries/Win64/Example.exe":"Binaries/Win64/Example.exe";
+            const auto BaseBytes=(Prefix/Relative).generic_u8string().size();
+            ASSERT_LT(BaseBytes,200u);
+            auto Limit=Prefix;
+            Limit+=std::string(200-BaseBytes,'a');
+            auto Over=Limit;
+            Over+="b";
+            for (const bool Preview:{true,false})
+            {
+                R.SetChildValue("Preview",Preview);
+                R.SetChildValue("Output",Over.generic_string());
+                ASSERT_EQ(Execute(),2);
+                EXPECT_NE(Events.back().find("201 UTF-8 bytes (maximum 200)"),std::string::npos);
+                EXPECT_FALSE(std::filesystem::exists(Over));
+                R.SetChildValue("Output",Limit.generic_string());
+                ASSERT_EQ(Execute(),0) << Events.back();
+                EXPECT_EQ(std::filesystem::exists(Limit/Relative),!Preview);
+            }
+        }
+    }
     TEST_F(FGameExportTests, ExportUsesFreshDirectoryAndBindsCompletionMarker)
     {
         Request.GetMutableRoot().SetChildValue("Operation","export");
@@ -367,7 +395,7 @@ namespace Durin
                 PublishReceipt();
             }
             else Write(ReceiptFile,Receipt.ToString()+"\n");
-            const auto Delivery=Root/(Rebuild?"rebuilt-game":"reencoded-game");
+            const auto Delivery=Root/(Rebuild?"rebuilt":"encoded");
             Request.GetMutableRoot().SetChildValue("Output",Delivery.generic_string());
             ASSERT_EQ(Execute(),0) << Events.back();
             EXPECT_EQ(FileSha256(Delivery/"Content/Shaders/ShaderLibrary.dslb"),OriginalShader);
@@ -676,8 +704,8 @@ namespace Durin
         EXPECT_TRUE(std::filesystem::is_regular_file(Evidence/"ExportEvidence.json"));
         FJsonDocument Selected; ASSERT_TRUE(Selected.LoadFromFile(Evidence/"TargetReceipt.json"));
         EXPECT_EQ(Selected.GetRootView().GetView("Identity").GetView("EngineBuild").GetString(),Receipt.GetRootView().GetView("Identity").GetView("EngineBuild").GetString());
-        Request.GetMutableRoot().SetChildValue("Output",(Root/"RenamedExport").generic_string()); ASSERT_EQ(Execute(),0);
-        FJsonDocument A,B; ASSERT_TRUE(A.LoadFromFile(Output/"Runtime.json")); ASSERT_TRUE(B.LoadFromFile(Root/"RenamedExport/Runtime.json"));
+        Request.GetMutableRoot().SetChildValue("Output",(Root/"moved").generic_string()); ASSERT_EQ(Execute(),0);
+        FJsonDocument A,B; ASSERT_TRUE(A.LoadFromFile(Output/"Runtime.json")); ASSERT_TRUE(B.LoadFromFile(Root/"moved/Runtime.json"));
         EXPECT_EQ(A.ToString(),B.ToString());
     }
     TEST_F(FGameExportTests, MissingFrozenConfigOrRuntimeSnapshotPreservesOutput)

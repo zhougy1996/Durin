@@ -2,9 +2,9 @@
 
 Summary: Define application startup, frame execution, project admission, and shutdown ownership.
 
-Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona
+Modules: DurinLauncher, Launch, Projects, ApplicationCore, Engine, MonaCore, Mona
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.

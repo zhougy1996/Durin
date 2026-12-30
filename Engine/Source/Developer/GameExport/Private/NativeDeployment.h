@@ -48,5 +48,6 @@ namespace Durin
     // Pure graph selection/projection: no filesystem access or publication.
     auto SelectNativeDeployment(const FNativeReceipt& Receipt,FJsonNodeView Snapshot,
         const FPluginResolution& Selection) -> FNativeDeployment;
+    auto NativeExecutableDestination(std::string_view Platform, std::string_view Project) -> std::string;
     auto ValidateNativeDeployment(const FNativeDeployment& Deployment,FJsonNodeView Snapshot) -> void;
 }

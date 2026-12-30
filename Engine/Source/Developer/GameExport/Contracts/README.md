@@ -2,7 +2,7 @@
 
 Summary: Selected wire and deployment formats for the GameExportPipeline migration.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-30
 
 These are the selected pipeline contracts. Stages 1-4's implemented subset and
 temporary migration bindings are documented in
@@ -294,6 +294,10 @@ Cook keep their existing output/cache semantics; the worker adds no cross-phase
 transaction or rollback. Existing destinations are rejected; retry uses a new path.
 Low-level stage remains reuse-only and writes its payload and completion marker
 directly in the requested fresh directory.
+
+The [Win64 executable path limit](../../../../../Documentation/Runtime/Application/GameDeployment.md#startup-modes)
+applies to preview and execution. An over-limit request returns category
+`request` with the full executable path and byte counts before output allocation.
 
 All operations accept Preview=true; Operation=preview is the reuse-only alias.
 Preview checks configuration/capabilities/tools/paths and reports planned phases,

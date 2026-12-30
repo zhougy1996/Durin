@@ -2,9 +2,9 @@
 
 Summary: Explicit source Game and Runtime.json v2 startup paths and the native preview/stage worker.
 
-Modules: Core, Launch, Projects, GameExport
+Modules: Core, DurinLauncher, Launch, Projects, GameExport
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Startup modes
 
@@ -28,9 +28,22 @@ Neither launch mode builds or cooks implicitly.
 
 Standalone Game defaults to staged mode. `RunGame.bat` supplies an absolute
 `--runtime-manifest` argument. Direct executable launch without that argument
-uses only `../../Runtime.json` relative to the executable directory, the stable
-layout location. Staged launch rejects source project arguments;
+looks for Runtime.json two directories above the executable
+directory. Staged launch rejects source project arguments;
 Editor rejects Game path-mode arguments.
+
+GameExport limits the absolute Win64 Game executable path to **200 UTF-8
+bytes**. The Windows loader and graphics drivers can fail before Game code
+can report a diagnostic. The budget leaves room for longer DLL names and
+also bounds the parent working directory used for verification and archiving.
+Preview and execution check the resolved output plus
+`Delivery/Binaries/Win64/<Project>.exe` for export or
+`Binaries/Win64/<Project>.exe` for standalone Stage before allocating output.
+The limit applies to source and prebuilt backends. After copying or
+extracting the delivery, keep the executable within the same budget.
+The launcher does not shorten paths or enforce the limit after relocation.
+Cook workspaces, asset paths, caches and macOS deployments retain their
+existing path rules.
 
 Core reads Runtime.json schema v2 before profiling-session setup, logging,
 configuration or writable-storage consumers. It resolves relative bindings from
@@ -41,8 +54,7 @@ it never searches cwd or an enclosing source checkout. Aliases escaping the
 deployment root and conflicting Cook/Shader bindings are rejected.
 
 These diagnostics require entering the engine. Windows can reject a missing
-bootstrap dependency first: a missing Core DLL returns loader status `0xC0000135`
-before an engine log is available. Missing declared modules/configuration/Cook
+bootstrap dependency before an engine log is available. Missing declared modules/configuration/Cook
 files detected after entry use the engine's exit-2 admission diagnostics.
 
 Projects admits the detached `Project` view and existing frozen plugin selection

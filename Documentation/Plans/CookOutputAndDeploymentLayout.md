@@ -2,10 +2,10 @@
 
 Summary: Separate disposable Cook work, committed content and deployment evidence while preserving Game delivery and virtual asset paths.
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-30
 
 ## Current Status
 
@@ -53,7 +53,7 @@ checkout and Vulkan SDK denied. All four final Cooks ran without a dyld
 override. The initial override above was used only for the old baseline.
 Windows-only test sources are migrated but unexecuted on this host.
 
-Stage 3 is open only for Windows x64 qualification. On macOS arm64,
+Stage 3 passed on both platforms. On macOS arm64,
 `51541b4b6` plus this stage's GameExport fallback and test passed
 GameExportContractTests. A Debug Editor ExportComponent exported Sandbox
 with automatic build and Cook, archive enabled, and fresh Debug and Release
@@ -80,7 +80,56 @@ manifest bytes. The prebuilt worker exported from a Unicode path with spaces.
 All 18 content files matched across workspace, bundle and delivery, and
 the evidence retained the original manifest. See `Build/CookLayout/review-*.log`.
 
+### Stage 3 Win64 qualification
+
+Tested Sandbox Debug x64 at `d256c75e15` with Water enabled and disabled.
+The [receipt qualification](GameReceiptSimplification.md#stage-4-win64-results)
+records the shared Editor tests. AssetCookTests covered the Äpfel → äpfel
+package and bulk rename. One Cook and three cache symlink tests skipped
+for missing privileges. Separately, Stage rejected a real NTFS junction
+from Content/Game to another Cook tree. Both Water selection mismatches
+failed. Copying Debug Cook with a Release receipt failed before publishing
+a manifest. The Debug Game CookedWaterBodiesDemoTests target passed on
+GTX 1060 6GB, Vulkan 1.4.312 (`20261230-113504-101429-14052-ctest.log`).
+Pointed `DURIN_WATER_DEMO_COOK_DIR` at a separate 16-package Cook rooted
+at `/Game/Levels/WaterBodiesDemo` and `/Engine/Materials/DefaultMaterial`.
+
+**Revised Win64 acceptance.** CDB recorded a Windows activation context
+failure and a driver failure in nvoglv64.dll on long executable paths.
+The temporary junctions and second process tested in `4ca413fd0` have
+been retired. The [deployment limit](../Runtime/Application/GameDeployment.md#startup-modes)
+supersedes the earlier long executable path probes.
+
+Tested the replacement over `4ca413fd0` on Win64 x64 Debug. Source export
+and standalone Stage accepted 200 UTF-8 bytes and rejected 201 in preview
+and execution without creating the rejected destinations. The installed
+prebuilt worker passed the same execution boundary. Cook produced 11
+packages with file paths up to 330 characters. Both operations reused
+that workspace without changing its bytes. Extracting Game.zip into a new
+Unicode path with spaces put Sandbox.exe at exactly 200 UTF-8 bytes.
+Direct launch and RunGame.bat both loaded Water and Vulkan, completed
+30 ticks with a system-only PATH and exited cleanly. The delivery matched
+the original before and after launch. Archive and runtime manifest hashes
+matched the marker. Automatic builds verified Water disabled and restored.
+See `Build/R4/budget.py`, `sealedcap.py` and `Cap*` logs.
+
+Editor DurinLauncher, ExportComponent and SandboxGameReceipt built.
+DeploymentBootstrapTests, AssetCookTests, PluginResolutionTests,
+GameExportContractTests and CookFunctionalTests passed 148 cases.
+Two symlink cases skipped for missing host privileges
+(`20261230-121343-028071-17320-ctest.log`). CookedWaterBodiesDemoTests
+passed on the same GPU (`20261230-121410-215749-26868-ctest.log`).
+
+The earlier macOS evidence covers the unchanged Mac executable layout,
+startup and archive behavior. The new path limit selects Win64 only.
+No new macOS run was performed.
+
 ### Implementation decisions
+
+- Replace the Win64 launch workaround with a 200 UTF-8 byte limit on the
+  absolute deployed Game executable path. Check before allocation in both
+  preview and execution. This keeps the launcher single-process and leaves
+  Cook and content paths independent. Relocation must respect the same limit.
 
 - Projects owns shared Game target path selection. AssetTool and GameExport
   use absolute cache and log parent overrides via `DURIN_COOK_DDC_ROOT` and
@@ -303,11 +352,13 @@ Depends on Stage 2. GameExport resolves defaults once for all clients.
 - [x] Share portable path and Game Cook admission rules, reject redirects
   and physical name collisions, separate cache validation from workspace
   inventory and migrate the Water Game fixture.
-- [ ] Run the affected Windows x64 Cook, staging and relocated launch checks
-  after integration. Include NTFS junctions, Unicode case-only renames,
-  long paths with spaces, Water enabled and disabled, the Vulkan Water
-  fixture and mismatched prebuilt receipts. Record revisions and outstanding
-  platform gaps. Keep acceptance open until both platforms pass.
+- [x] Run Windows x64 Cook and Stage checks with NTFS junctions, Unicode
+  case-only renames, long content paths with spaces, Water enabled and
+  disabled, the Vulkan Water fixture and mismatched prebuilt receipts.
+- [x] Accept Win64 executable paths through 200 UTF-8 bytes and reject
+  longer paths before writing output. Check preview, export, Stage, long
+  resources and relocation with spaces, default manifest discovery,
+  30 ticks and clean shutdown.
 - [x] Update the owning Cook and export documentation with implemented
   defaults, cleanup ownership and recook guidance. Reconcile remaining
   dependencies with Game Export Pipeline and complete plan validation.

@@ -1,7 +1,7 @@
 # Exporting A Game
 
 Summary: Export a Win64 or macOS arm64 Game through the engine tool, DevTool, or Editor and identify a completed delivery.
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-30
 
 ## Prepare the project
 
@@ -13,6 +13,13 @@ See [Cook policy](../../Runtime/Assets/Build/Cooking.md#primary-asset-policy-and
 
 Use a new output directory for every job. An existing directory is rejected,
 including one left by a failed export. Build/Cook caches can still be reused.
+
+On Windows, keep the [full Game executable path](../../Runtime/Application/GameDeployment.md#startup-modes)
+within 200 UTF-8 bytes, including `Delivery/Binaries/Win64/<Project>.exe`.
+Non-ASCII characters can take several bytes. Run `--preview` to check the
+destination. If it is too long, choose a shorter output directory such as
+`D:/Games/Run01`. Use the same budget when moving or extracting a Game.
+You can keep your existing Cook directory.
 
 ## Choose a client
 

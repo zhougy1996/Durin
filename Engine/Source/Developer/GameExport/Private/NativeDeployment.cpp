@@ -173,12 +173,18 @@ namespace Durin
         return Result;
     }
 
+    auto NativeExecutableDestination(std::string_view Platform, std::string_view Project) -> std::string
+    {
+        return std::format("Binaries/{}/{}{}", Platform, Project, Platform=="MacOS" ? "" : ".exe");
+    }
+
     auto ValidateNativeDeployment(const FNativeDeployment& Deployment,FJsonNodeView Snapshot) -> void
     {
         std::set<std::string> LoaderNames; size_t Executables=0; std::string CoreHash;
         const auto Project=Str(Snapshot.GetView("Project"),"Name");
-        const bool Mac=Str(Snapshot,"Platform")=="MacOS";
-        const auto Directory="Binaries/"+Str(Snapshot,"Platform");
+        const auto Platform=Str(Snapshot,"Platform");
+        const bool Mac=Platform=="MacOS";
+        const auto Directory="Binaries/"+Platform;
         for(const auto& Product:Deployment.Products)
         {
             Need(FileSha256(Product.Source)==Product.Sha256,"Stale/missing native artifact: "+Product.Source.generic_string()+"; rebuild receipt");
@@ -187,7 +193,7 @@ namespace Durin
                 Need(LoaderNames.insert(StringUtils::FoldAscii(std::filesystem::path(Product.Destination).filename().generic_string())).second,"Colliding loader basename: "+Product.Destination);
                 Need(std::filesystem::path(Product.Destination).parent_path()==Directory,"Native product outside binary directory");
             }
-            if(Product.Kind=="Executable") { ++Executables; Need(Product.Module=="DurinLauncher" && Product.Destination==Directory+"/"+Project+(Mac?"":".exe"),"Wrong receipt executable"); }
+            if(Product.Kind=="Executable") { ++Executables; Need(Product.Module=="DurinLauncher" && Product.Destination==NativeExecutableDestination(Platform,Project),"Wrong receipt executable"); }
             if(Product.Module=="Core" && Product.Destination==Directory+(Mac?"/libDurinGame-Core.dylib":"/DurinGame-Core.dll")) CoreHash=Product.Sha256;
         }
         Need(Executables==1,"Missing required runtime executable");
