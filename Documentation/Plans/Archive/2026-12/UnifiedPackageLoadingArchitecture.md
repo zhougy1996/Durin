@@ -2,16 +2,23 @@
 
 Summary: Qualify Bistro level opening in the Release editor against a matched control.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
 
+Stages 1–8 passed. The owner canceled the Stage 9 matched Bistro Release
+comparison and its reporting requirements. No Release speedup is claimed.
+
+### Historical status and scope
+
+Unchecked items below record work withdrawn at closure.
+
 Stage 9 remains open. Stages 1–8 passed. Their implementation record is
-available in this file at `035f3adb9`. The [UE 5.8 loading plan](Archive/2026-12/UE58PackageLoadingArchitecture.md)
-completed [functional qualification](Archive/2026-12/UE58PackageLoadingArchitecture.md#integration-results).
+available in this file at `035f3adb9`. The [UE 5.8 loading plan](UE58PackageLoadingArchitecture.md)
+completed [functional qualification](UE58PackageLoadingArchitecture.md#integration-results).
 Its Sandbox Game trace has no matching Bistro Editor workload or control.
 The Debug pilot in `Build/Stage9` predates integration and cannot establish
 a Release improvement.
@@ -27,7 +34,7 @@ longest UI tick without regressing first presentation or memory use.
 
 - [ ] Run the [paired comparison](#bistro-acceptance-protocol) on final
   relevant inputs. Reuse matching traces and interaction checks from the
-  [host plan](RuntimeStartupAndSceneActivation.md).
+  [host plan](../../RuntimeStartupAndSceneActivation.md).
 - [ ] Record the results and remaining stalls. If the comparison is
   inconclusive or fails, identify the limiting phase and keep this gate open.
   Route fixes to the plan that owns that phase.

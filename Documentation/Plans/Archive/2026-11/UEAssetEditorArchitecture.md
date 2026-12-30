@@ -771,7 +771,7 @@ level must not remove it at the definition level.
 - [UE-Aligned Override Loading](../2026-10/UEAlignedOverrideLoading.md) owns loading
   semantics; editor opening consumes those services without changing package
   serialization or class override policy.
-- [DurinEditor SDK Packaging](../../DurinEditorSdkPackaging.md) owns external SDK
+- [DurinEditor SDK Packaging](../2026-12/DurinEditorSdkPackaging.md) owns external SDK
   packaging. New exported APIs and dependencies must be communicated there;
   this plan qualifies a project-defined editor without claiming SDK delivery.
 - [Async asset operations](../../../Editor/Architecture/Assets/AsyncAssetOperations.md)

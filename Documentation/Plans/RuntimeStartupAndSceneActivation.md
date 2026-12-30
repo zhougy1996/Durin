@@ -22,8 +22,9 @@ to commit. These are elapsed phases in one run. Inspect GameThread spans
 separately for stalls and measure first presentation at the host.
 
 [UE 5.8 package loading](Archive/2026-12/UE58PackageLoadingArchitecture.md#stage-5-budget-owner-work-and-isolate-publication-effects)
-owns decode, scheduling, publication and retry. Reuse matching
-[Bistro evidence](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
+owns decode, scheduling, publication and retry. The canceled
+[Bistro comparison](Archive/2026-12/UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol)
+provides no Release timing evidence.
 [Level lifecycle](../Roadmaps/LevelLifecycleAndRuntimeContracts.md#milestones)
 owns gameplay bootstrap and travel policy. [Game export](GameExportPipeline.md)
 owns deployment. This plan checks their observable effects in a running host.

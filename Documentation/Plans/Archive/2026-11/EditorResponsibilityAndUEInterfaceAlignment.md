@@ -179,7 +179,7 @@ companion-file policy, cancellation and recovery.
 - [Restart-Based Plugin System](../2026-12/RestartBasedPluginSystem.md) owns plugin
   enablement and loading. This plan adds no Python/MCP enablement policy or
   hot-reload guarantee.
-- [DurinEditor SDK Packaging](../../DurinEditorSdkPackaging.md) owns SDK distribution.
+- [DurinEditor SDK Packaging](../2026-12/DurinEditorSdkPackaging.md) owns SDK distribution.
   Export/include changes must be communicated there without claiming SDK
   packaging acceptance here.
 - The current [Content Browser contract](../../../Editor/Architecture/Assets/ContentBrowser.md#operations)

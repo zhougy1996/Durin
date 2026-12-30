@@ -2,7 +2,7 @@
 
 Summary: Align scene publication, visibility, mesh pass setup and RDG recording with UE 5.8 through one production rendering path.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 Status: Active
 Completed:
@@ -43,7 +43,8 @@ covers delayed recording and Vulkan replay in both RHI modes.
 The [P8 investigation](../Investigations/RendererVisibilityAndShadowScheduling.md)
 records Release application frames and the 1024-primitive scheduling cliff.
 Stage 3 and Stage 4 both show delayed shadow gathering on two workers.
-Exclusive timing, translation traces and independent qualifications remain open.
+P8 timing and translation traces remain open. The owner closed the separate
+static selection and render thread plans without further qualification.
 Stage 0 used UE 5.8.0 CL 53629095. Earlier 5.8.2 CL 56702186 evidence
 remains scoped to its recorded inputs.
 
@@ -71,11 +72,10 @@ and migrate callers together when existing APIs force earlier waits.
 - Separate command readiness and terminal failures from optional observations.
   Preserve output transactions, cache invalidation, resource retry, deterministic
   draw order and shutdown safety through every migration.
-- [Static selection qualification](../Plans/UEStaticMeshCommandSelection.md)
-  retains split-view, water and reload costs. [Render thread qualification](../Plans/UERenderThreadMechanismAlignment.md)
-  retains occlusion, backend and end-to-end gates. Preserve applicable P17
-  and P18 evidence from the [RHI roadmap](RHICommandRecordingAndTranslation.md).
-  Performance gates remain open independently of the structural migration.
+- Use [static selection](../Plans/Archive/2026-12/UEStaticMeshCommandSelection.md) and
+  [render thread alignment](../Plans/Archive/2026-12/UERenderThreadMechanismAlignment.md)
+  as historical evidence only. Preserve applicable P17 and P18 evidence
+  from the [RHI roadmap](RHICommandRecordingAndTranslation.md).
 
 ## Milestones
 
@@ -98,7 +98,6 @@ and migrate callers together when existing APIs force earlier waits.
 - [x] P2: [RDG Dispatch Pass and Recording Lifetime](../Plans/Archive/2026-12/RDGDispatchPassAndRecordingLifetime.md).
   Complete raster callbacks can return with pending child lists. RHI orders
   their replay and RDG drains CPU borrows through success and unwind.
-  Render thread alignment Stage 4 retains native qualification.
 - [x] P3: [Parallel Mesh Draw Command Pass Setup](../Plans/Archive/2026-12/ParallelMeshDrawCommandPassSetup.md). After P1 and P2, move dynamic
   command construction, sorting, instancing and CPU culling preparation into
   pass tasks. Accept visible command references and explicit build requests.

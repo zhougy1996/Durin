@@ -35,7 +35,7 @@ Follow UE 5.8.2 CL 56702186 at `D:/Programs/UE_5.8`.
 Use the existing parallel raster callback, recording tasks and RHI child
 publication gates. Keep graph execution synchronous at its outer boundary.
 Keep translation policy and native backend qualification in
-[render thread Stage 4](../../UERenderThreadMechanismAlignment.md#stage-4-separate-asynchronous-recording-native-translation-and-submission).
+[render thread Stage 4](UERenderThreadMechanismAlignment.md#stage-4-separate-asynchronous-recording-native-translation-and-submission).
 
 ## Implementation Stages
 

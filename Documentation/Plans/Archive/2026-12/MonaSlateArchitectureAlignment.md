@@ -15,7 +15,7 @@ Win64 Release DurinEditor passed the production build, sixteen ordinary targets 
 
 Source audit complete at Durin `686236d42`. The audit compared local UE 5.8.0, CL 53629095 (`Engine/Build/Build.version`), with Engine and Sandbox. UE paths below are relative to `Engine/Source/Runtime` under the inspected installation at `E:/Programs/Epic Games/UE_5.8`. The findings establish code paths and ownership. They do not measure performance or certify desktop behavior.
 
-The [migration roadmap](../../../Roadmaps/MonaRetainedEditorUI.md#m6-dependency-audit) records retirement of immediate editor implementations. Keep its outstanding host and performance checks, [UX replay](../../MonaEditorUXPolish.md#current-status) and [UI refinement](../../MonaEditorUIRefinement.md#current-status) independent.
+The [migration roadmap](../../../Roadmaps/MonaRetainedEditorUI.md#m6-dependency-audit) records retirement of immediate editor implementations. Keep its outstanding host and performance checks, [UX replay](MonaEditorUXPolish.md#current-status) and [UI refinement](../../MonaEditorUIRefinement.md#current-status) independent.
 
 ## Goal
 

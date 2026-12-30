@@ -75,7 +75,7 @@ Local reference `D:/Programs/UE_5.8`, 5.8.2 CL 56702186 from
 
 P1 owns the single [command publisher](SceneStaticMeshCommandPublication.md).
 P2 and P3 own recording joins and pass setup. P4 supplies their inputs. P5 owns
-[receiver command consumption](../../UEStaticMeshCommandSelection.md) and P6 owns
+[receiver command consumption](UEStaticMeshCommandSelection.md) and P6 owns
 remaining pass migration, including [cascade reuse](ShadowPreparationOptimization.md).
 P4 changes scheduling and relevance for those consumers without adding a
 second static selector, recording mechanism or command cache.
@@ -540,7 +540,7 @@ feedback analysis still applies. Neither check sets a performance gate.
    select the validated cached command and its retained bindings after the
    target layout is known, before per-section shader lookup. Preserve
    generation, layout, declaration, material and readiness checks. Keep the
-   [static selection gates](../../UEStaticMeshCommandSelection.md) for stale and
+   [static selection gates](UEStaticMeshCommandSelection.md) for stale and
    missing variants. Do not turn the diagnostic switch into a default.
 3. For misses, measure reuse of immutable shader selection and merged layout
    by exact shader stages, permutations and parameter overrides. Keep dynamic
@@ -775,7 +775,7 @@ PSO precache and feature-level selection. Metal execution remains unverified.
 
 #### Stage 0 static command follow-up, 2026-12-16
 
-The [static command migration](../../UEStaticMeshCommandSelection.md#stage-2-consume-retained-receiver-commands)
+The [static command migration](UEStaticMeshCommandSelection.md#stage-2-consume-retained-receiver-commands)
 changes command consumption on top of `f0952aa9f`. The same Release Vulkan
 fixture ran three times with 512 static meshes. Temporary render-thread
 counters covered `FMaterialShaderMap::TryGetShaders` and

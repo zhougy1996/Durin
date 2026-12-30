@@ -77,7 +77,7 @@ conflicting readers or reject obsolete work before it can record stale bindings.
 
 - [x] Trace publication, binding, update and release through the owner matrix above.
 - [x] Identify the [retained submission fixture](../../../../Engine/Tests/Native/EngineTests/Private/StaticMeshRenderPreparationVulkanTests.cpp#L853)
-  and [selection contract](../../UEStaticMeshCommandSelection.md) that currently require
+  and [selection contract](UEStaticMeshCommandSelection.md) that currently require
   separate Vulkan buffers for overlapping values under the original policy. Classify each assertion
   against the UE ordering model above.
 - [x] Separate explicit replacement and simultaneous section values from

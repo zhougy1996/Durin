@@ -2,16 +2,25 @@
 
 Summary: Separate the visible CPU light set from GPU admission and give forward and deferred passes a counted local-light buffer with an explicit budget.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
 
+The shared buffer and 32-record override passed their original checks.
+The [forward lighting contract](../../../Runtime/Rendering/Features/ForwardLighting.md)
+now describes the tiled light grid. The owner retired the earlier prototype
+decision and budget comparison without changing current lighting settings.
+
+### Historical status and scope
+
+Unchecked items below record work withdrawn at closure.
+
 Stage 0 audited Durin at `1dd30a3a5` and the installed UE 5.8 desktop renderer.
-The [previous plan](Archive/2026-11/LocalLightViewRequirements.md) established pass demand.
-The [forward lighting contract](../Runtime/Rendering/Features/ForwardLighting.md)
+The [previous plan](../2026-11/LocalLightViewRequirements.md) established pass demand.
+The [forward lighting contract](../../../Runtime/Rendering/Features/ForwardLighting.md)
 describes the shipping ABI. Stage 1 implements the shared view buffer. Stage 2 qualifies 32 records with a per-view override. The owner deferred selection of a new default until there is a representative target workload and hardware. Ordinary views continue to use four.
 
 The local-light captures and timings below are historical. The cloud scene tests no longer inject receiver or light proxies to collect them.
@@ -114,7 +123,7 @@ Gather/sort and record packing are render-thread CPU intervals. GPU timestamps c
 | dense | 32 | 4 | 124.05 / 7.40 | 256 / 256 | 1.321 | 0.795 | 19.456 / 25.300 |
 | dense | 32 | 32 | 134.40 / 13.10 | 2048 / 2048 | 5.394 | 3.924 | 27.361 / 43.206 |
 
-The original `VolumetricCloudSceneVulkanTests` fixture wrote these measurements to `DURIN_LOCAL_LIGHT_SAMPLES`. The [512 raw samples](../../Engine/Tests/Native/EngineTests/Data/ViewLocalLightResources/Stage2-GTX1060.csv) include all individual pass timings for recomputing medians and nearest-rank P95.
+The original `VolumetricCloudSceneVulkanTests` fixture wrote these measurements to `DURIN_LOCAL_LIGHT_SAMPLES`. The [512 raw samples](../../../../Engine/Tests/Native/EngineTests/Data/ViewLocalLightResources/Stage2-GTX1060.csv) include all individual pass timings for recomputing medians and nearest-rank P95.
 
 The counted shader visits every admitted record at every shaded receiver pixel. A spatial index could skip out-of-range lights in the sparse layout. The dense layout has co-located spheres that cover the same receivers, so sphere-based binning removes zero of those 32 entries in a covered cell. These samples do not measure index construction or supply a cross-device frame target.
 

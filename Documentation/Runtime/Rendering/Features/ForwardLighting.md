@@ -207,4 +207,4 @@ accepted incremental median for `1 + 4` over the single-directional baseline is
 1.0 ms across at least 120 measured frames. This historical forward-tier
 qualification selected `1 + 4` and rejected `1 + 8`. Current hybrid production
 timing gates belong to [Deferred Directional Lighting](DeferredDirectionalLighting.md#memory-and-qualification).
-These historical budget comparisons predate the tiled light grid. See the [view local light resources plan](../../../Plans/ViewLocalLightResources.md) for image checks and measurements.
+These historical budget comparisons predate the tiled light grid. See the [view local light resources plan](../../../Plans/Archive/2026-12/ViewLocalLightResources.md) for image checks and measurements.

@@ -15,7 +15,7 @@ Stages 2 through 5 passed targeted Editor and Game tests on v19.
 [Stage 6](#stage-6-remove-obsolete-contracts-and-qualify-the-result)
 completed functional integration on Win64 Debug. The
 [scene plan](../../RuntimeStartupAndSceneActivation.md) checks host behavior through
-first presentation. The [Bistro gate](../../UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol)
+first presentation. The [Bistro gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol)
 qualifies performance separately.
 
 ### Stage 0 findings
@@ -483,7 +483,7 @@ MaterialCompileLifecycleTests. Game also passed AssetCookTests. No full build.
   one worker and normal parallelism. Run the full ordinary native suite for
   final acceptance because object visibility and GC affect unrelated clients.
 - [x] Hand off validated loading behavior to scene activation. Share matching traces
-  with the [Bistro performance gate](../../UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
+  with the [Bistro performance gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
 
 ### Integration results
 
@@ -502,4 +502,4 @@ editor data loaded four maps, material, mesh and texture with the task
 scheduler absent, one worker and 14 workers. The staged executable opened
 GrayboxStage15 and exited cleanly. The [scene plan](../../RuntimeStartupAndSceneActivation.md#current-status)
 records the local capture. No matching Bistro trace was available for
-[Stage 9](../../UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
+[Stage 9](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).

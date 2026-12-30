@@ -24,10 +24,10 @@ static batches. Publish the same command identities, readiness and retries
 through one producer. Expose a dependency that later relevance tasks can consume
 without waiting for unrelated work.
 
-[UE Static Mesh Command Selection](../../UEStaticMeshCommandSelection.md)
+[UE Static Mesh Command Selection](UEStaticMeshCommandSelection.md)
 owns receiver and caster admission after publication. Preserve its baseline
 and parity gates. [Shadow Preparation Optimization](ShadowPreparationOptimization.md)
-owns cascade-specific work. [UE Render Thread Mechanism Alignment](../../UERenderThreadMechanismAlignment.md)
+owns cascade-specific work. [UE Render Thread Mechanism Alignment](UERenderThreadMechanismAlignment.md)
 owns recording and backend qualification.
 
 ## Selected design

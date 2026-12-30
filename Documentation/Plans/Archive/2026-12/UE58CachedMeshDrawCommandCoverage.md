@@ -2,12 +2,20 @@
 
 Summary: Extend scene-owned mesh draw commands to stable ISM, spline and picking draws while keeping view selection and instance addressing outside the cache.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
+
+The functional migration and workload checks passed through Stage 7.
+The owner withdrew the exclusive GPU rerun, shadow variance review and
+budget approval. The diagnostic samples establish no time or memory budget.
+
+### Historical status and scope
+
+Unchecked items below record work withdrawn at closure.
 
 Stage 0A source inventory is complete at Durin `f36798ddc31103ab8f04bf4c63a7ca477648d1e5`.
 Stage 0B Release coverage and diagnostic sampling passed on 2026-12-26.
@@ -34,13 +42,13 @@ the scoped IDs and cached buckets. There is no verified equivalence to that
 missing revision. The later `db51bcaec` changed mesh pipeline preparation
 before the reviewed HEAD. Keep historical samples separate.
 
-The [pipeline state migration](Archive/2026-12/UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
+The [pipeline state migration](UE58MeshDrawPipelineState.md#stage-4-architecture-audit)
 established packed IDs, direct command storage and per-source ownership.
 The bucket implementation in `58a8d03b4` supersedes that audit's account
-of unbucketed merging. The [current grouping contract](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
+of unbucketed merging. The [current grouping contract](../../../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
 requires a valid per-pass bucket. Keep that boundary.
 
-The [view ownership plan](Archive/2026-12/UE58RendererViewOwnership.md)
+The [view ownership plan](UE58RendererViewOwnership.md)
 owns frame integration and changed consumer checks. This plan owns
 cache eligibility, publication, selection, invalidation and the resulting
 changes in command construction and submission counts. Preserve historical
@@ -280,7 +288,7 @@ after its readers finish.
 
 **Controls for 0B.** Use the validation table below plus
 `ShadowGatherTests.cpp`, `SkyBoxVulkanTests.cpp`, `ViewportPickingContractTests.cpp`
-and the [editor picking contract](../Editor/Architecture/LevelEditing/ViewportEditing.md#semantic-picking-contract).
+and the [editor picking contract](../../../Editor/Architecture/LevelEditing/ViewportEditing.md#semantic-picking-contract).
 Keep `GeometrySubmissionTestSupport.h:122–161` and the parallel/thread-bound
 providers in `RendererSceneVulkanTests.cpp:819–917` as gathering controls.
 Preserve empty publication and shadow-only overrides in
@@ -303,7 +311,7 @@ these samples to an uninstrumented historical binary.
 
 Win64-Release-DurinEditor, MSVC, Core i7-14700KF, RTX 3090, driver 616.64,
 Vulkan 1.4.351, two fixture workers. Follow the
-[Release workflow](../Development/Build/RenderingPerformanceBaseline.md#selection)
+[Release workflow](../../../Development/Build/RenderingPerformanceBaseline.md#selection)
 with `DURIN_ENABLE_TRACY=OFF` (verified `NDEBUG`, `DURIN_WITH_TRACY=0`).
 Set `DISABLE_VULKAN_OBS_CAPTURE=1` and `DISABLE_LAYER_NV_GR2608_1=1`.
 Use the named material case in the validation table. Evidence below is
@@ -654,13 +662,13 @@ suppress dynamic fallback. Durin keeps the shadow gate per fitted view and
 allows a separate dynamic section to survive. The mixed proxy owns the
 partition of sections. Renderer owns cache selection within each pass.
 
-- The [frame preparation contract](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
+- The [frame preparation contract](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
   separates the five Engine participation flags from Renderer view work.
   Receiver and caster packets share LOD preparation, command selection and
   thread-bound collection. Bounds-only caster fixtures now explicitly
   request dynamic participation. Nonpublishing ISM remains dynamic until
   its publication stage.
-- The [publication contract](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
+- The [publication contract](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
   tracks the mesh index, destination mask and command revision. A failed
   eligible lookup stays empty. A changed revision rejects a published
   rebuild. Existing removal serial checks protect borrowed commands.
@@ -753,8 +761,8 @@ path and Instance Culling both receive the same immutable data.
   fallback under a constrained budget. The contract suite also exercises
   unbucketed slots, geometry offsets, slot reuse, failed dynamic writes,
   graph cancellation and parallel recording. See the
-  [publication rules](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
-  and [GPUScene lifetime](../Runtime/Rendering/Scene/GPUScene.md).
+  [publication rules](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md)
+  and [GPUScene lifetime](../../../Runtime/Rendering/Scene/GPUScene.md).
 
 Validation on 2026-12-26 used the Stage 2 changes over `d821a82c9`.
 Both Win64 Release presets built `all`. DurinEditor passed the same 11
@@ -815,7 +823,7 @@ builds separate SkyPass parameters. Durin retains its sky-first order.
   gets its own raster pass only when present. Forward and GBuffer use
   the selected receiver's parameters. ShadowDepth has per-cascade outputs.
   The scene color timing interval still includes sky. See
-  [GPUScene](../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
+  [GPUScene](../../../Runtime/Rendering/Scene/GPUScene.md#instance-culling-contexts).
 
 The 64-row single-section fixture uses one dynamic build and one native
 submission per active pass, with merging on or off. These are the
@@ -894,7 +902,7 @@ Spline decorates both in `SplineMeshSceneProxy.cpp:214–236`.
   of row count. Existing per-pass command slots and state buckets hold the
   commands. A parent mirror reselects the other sign. Empty and inactive
   groups contribute no draw. Neither current offsets nor run pages enter
-  the retained batch. See the [publication contract](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
+  the retained batch. See the [publication contract](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
 - Unsupported sections, picking and the per-row reference use one request
   per logical source. Expansion follows authored order and resolves each
   stable ID against the current GPUScene after submission binding. Wireframe
@@ -1187,9 +1195,9 @@ and `run4.xml`.
 
 ## Validation and handoff
 
-Follow the [build workflow](../Agents/BuildAndRun.md),
-[test selection and reuse policy](../Agents/Testing.md#choose-execution)
-and [documentation workflow](../Agents/Documentation.md). Select affected
+Follow the [build workflow](../../../Agents/BuildAndRun.md),
+[test selection and reuse policy](../../../Agents/Testing.md#choose-execution)
+and [documentation workflow](../../../Agents/Documentation.md). Select affected
 targets at each stage. Preserve passing evidence for unchanged inputs.
 
 | Risk | Starting coverage |
@@ -1202,7 +1210,7 @@ targets at each stage. Preserve passing evidence for unchanged inputs.
 Adjust tests that assume dynamic construction, fixed old draw counts or
 an exclusive relevance path. Retain checks for pixels, IDs, ordering,
 resource lifetime and failure handling. Keep raw samples under the ignored
-`Build/` tree or in CI artifacts. Update the [publication contract](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#static-command-relevance),
-[instance contract](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
-and [frame contract](../Runtime/Rendering/Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts)
+`Build/` tree or in CI artifacts. Update the [publication contract](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md#static-command-relevance),
+[instance contract](../../../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
+and [frame contract](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md#required-recording-and-invalidation-contracts)
 with their implementations.

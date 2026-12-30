@@ -29,7 +29,7 @@ Retained draw selection uses the submitted batch index and the pass variant. Rep
 The proxy builds section and unified shadow mesh elements from published LOD resources. Scene-owned static batches extend the submitted mesh batch directly. The Win64 Debug build, StaticMeshTests, RendererSceneContractTests and all 29 isolated StaticMeshRenderPreparationVulkanTests cases passed. The single-process Vulkan suite exited with an access violation. A debugger run stopped in an NVIDIA driver thread during repeated device initialization.
 
 Ordinary static meshes now share admitted batches between the receiver and its
-cascades. See [render-thread alignment Stage 2](../../UERenderThreadMechanismAlignment.md#stage-2-build-a-dependency-driven-preparation-pipeline)
+cascades. See [render-thread alignment Stage 2](UERenderThreadMechanismAlignment.md#stage-2-build-a-dependency-driven-preparation-pipeline)
 for the workload comparison. Stage 3 now projects unit-w orthographic bounds
 by center and half-extent, with the general path resolving ambiguous boundaries.
 The renderer reuses the existing pass bindings directly when the draw command
@@ -944,7 +944,7 @@ submissions. The test checks one draw per cascade, two admitted snapshots,
 shared batch and command identity for LOD 2 and a distinct slot and command
 for LOD 0. The wireframe and replaced-list controls remain in place.
 
-The [P5 run](../../UEStaticMeshCommandSelection.md#stage-4-separate-material-and-water-pass-bindings)
+The [P5 run](UEStaticMeshCommandSelection.md#stage-4-separate-material-and-water-pass-bindings)
 covers the final production inputs. The directional shadow fixture now
 initializes default materials before registering the sky dome and sends
 world updates before sky captures so the material override and light toggle

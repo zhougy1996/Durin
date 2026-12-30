@@ -2,13 +2,23 @@
 
 Summary: Qualify CPU costs, occlusion, backend behavior and ordered submission across Renderer ownership changes.
 
-Last reviewed: 2026-12-28
-Status: Active
-Completed:
+Last reviewed: 2026-12-30
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
 
-[Renderer view ownership](Archive/2026-12/UE58RendererViewOwnership.md) owns preparation,
+View ownership superseded the original implementation plan. The owner
+canceled the remaining timing, integration, backend and validation work in
+this plan. Existing evidence covers only the recorded configurations.
+The [renderer roadmap](../../../Roadmaps/UE58RendererArchitecture.md#milestones)
+retains its independent P8 checks.
+
+### Historical status and scope
+
+Unchecked items below record work withdrawn at closure.
+
+[Renderer view ownership](UE58RendererViewOwnership.md) owns preparation,
 dependencies and remaining Stage 4 recording implementation. This plan retains
 Stages 0–3 measurements, P17 controls, native backend qualification and Stage 5
 integration budgets. Use the final producer and consumer boundaries. Do not
@@ -26,24 +36,24 @@ costs. The capture has no GPU zones and cannot establish Release gains.
 
 Implemented contracts:
 
-- [Frame preparation and scene cache ownership](../Runtime/Rendering/Pipeline/RendererFramePreparation.md),
-  [retained mesh publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md),
-  and [directional-shadow caster preparation](../Runtime/Rendering/Features/DirectionalShadows.md#fitting-and-caster-preparation).
-- [Persistent view occlusion history](../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history)
-  and [GPUScene storage](../Runtime/Rendering/Scene/GPUScene.md).
-- [CPU task dependencies and wait policy](../Runtime/Core/TaskSystem.md#dependencies-waiting-and-cpu-policy),
-  [RDG execution](../Runtime/Rendering/Pipeline/RenderGraph.md), and
-  [RHI command lists, submission and completion](../Runtime/Rendering/RHI/RHICommandExecution.md).
+- [Frame preparation and scene cache ownership](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md),
+  [retained mesh publication](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md),
+  and [directional-shadow caster preparation](../../../Runtime/Rendering/Features/DirectionalShadows.md#fitting-and-caster-preparation).
+- [Persistent view occlusion history](../../../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history)
+  and [GPUScene storage](../../../Runtime/Rendering/Scene/GPUScene.md).
+- [CPU task dependencies and wait policy](../../../Runtime/Core/TaskSystem.md#dependencies-waiting-and-cpu-policy),
+  [RDG execution](../../../Runtime/Rendering/Pipeline/RenderGraph.md), and
+  [RHI command lists, submission and completion](../../../Runtime/Rendering/RHI/RHICommandExecution.md).
 
 ## Dependencies and scope
 
-- [GPUScene storage](../Runtime/Rendering/Scene/GPUScene.md) defines persistent
+- [GPUScene storage](../../../Runtime/Rendering/Scene/GPUScene.md) defines persistent
   scene data, command identity, and grouping. The
-  [UE-Aligned GPU Scene plan](Archive/2026-12/UEAlignedGPUScene.md) records the earlier implementation
+  [UE-Aligned GPU Scene plan](UEAlignedGPUScene.md) records the earlier implementation
   and qualification results.
-- [Shadow Preparation Optimization](Archive/2026-12/ShadowPreparationOptimization.md) owns
+- [Shadow Preparation Optimization](ShadowPreparationOptimization.md) owns
   receiver/cascade reuse and projection. Use its fixtures and shared results.
-- [RHI Creation Contract Tightening](Archive/2026-12/RHICreationContractTightening.md) owns
+- [RHI Creation Contract Tightening](RHICreationContractTightening.md) owns
   PSO readiness and terminal submission outcomes.
 - Preserve direct, CPU-instanced, indirect, and serial/inline routes.
   GPU async compute, multiple physical GPU queues, Nanite, bindless rendering,
@@ -58,7 +68,7 @@ Implemented contracts:
 ### Stage 0: Establish attribution, UE contracts and acceptance budgets
 
 Depends on the recording prerequisite `345a2fc30`. Use the
-[rendering baseline protocol](../Development/Build/RenderingPerformanceBaseline.md).
+[rendering baseline protocol](../../../Development/Build/RenderingPerformanceBaseline.md).
 
 - [ ] Freeze workloads and camera sequences. Use the five-box and high-overlap
   shadow controls, and add a small no-shadow control. Use disjoint A/B views
@@ -98,26 +108,26 @@ Depends on the recording prerequisite `345a2fc30`. Use the
   timing receipts predate this wait policy.
 
 The GBuffer feedback dispatch and result publication follow
-[the persistent-view contract](../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history)
-and [RHI readback completion](../Runtime/Rendering/RHI/RHICommandExecution.md#flush-and-synchronous-operations).
+[the persistent-view contract](../../../Runtime/Rendering/Scene/PersistentViewState.md#main-view-occlusion-history)
+and [RHI readback completion](../../../Runtime/Rendering/RHI/RHICommandExecution.md#flush-and-synchronous-operations).
 
 ### Stage 4: Separate asynchronous recording, native translation and submission
 
 Use Stage 0 attribution and Stage 3 visibility cases for qualification.
 
-- [x] [P2](Archive/2026-12/RDGDispatchPassAndRecordingLifetime.md) handed
+- [x] [P2](RDGDispatchPassAndRecordingLifetime.md) handed
   GBuffer recording and deferred observation to RDG. GBufferRendering.cpp
   still selects `AddParallelRasterPass` for eligible work.
 - [x] VulkanContext.cpp obtains a secondary context per child, transfers
   allocations on finalization and keeps attachment execution on the parent.
   VulkanPublicRHIConformanceTests.cpp exercises `SecondaryDraws`.
-- [x] [P17](Archive/2026-12/RHIParallelTranslation.md) and [P18](Archive/2026-12/RDGParallelPassSets.md)
+- [x] [P17](RHIParallelTranslation.md) and [P18](RDGParallelPassSets.md)
   cover eligible primary translation and raster grouping. RHICommandList.cpp
   schedules `RHI.TranslateJob` and collects through the ordered submit pipe.
   Reuse the failure, cancellation, PSO and retirement controls for unchanged paths.
 - [x] Keep Metal on the default serial capability in DynamicRHI.h.
   Native qualification remains subject to Stage 5 for changed contracts.
-The [frame integration audit](Archive/2026-12/UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
+The [frame integration audit](UE58RendererViewOwnership.md#stage-4-close-frame-ownership-and-verify-consumers)
 owns delayed recording, ordered output and failure drains.
 
 - [ ] Recheck affected P17 controls, capture scopes, indirect fallback,
@@ -146,7 +156,7 @@ Depends on Stages 0–4 and their applicable receipts.
 ## Validation records
 
 Reuse correctness only where relevant inputs and environment still match the
-[test workflow](../Agents/Testing.md). Historical timing locators below were
+[test workflow](../../../Agents/Testing.md). Historical timing locators below were
 recorded in the plan at `de335e8bf`. The dated artifacts are absent in this
 checkout. Retrieve them or rerun the pinned inputs before using their numbers
 for a gate.

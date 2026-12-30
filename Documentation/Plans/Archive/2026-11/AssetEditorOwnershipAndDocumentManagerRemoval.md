@@ -265,4 +265,4 @@ behavior gap when the existing cases do not exercise it.
 The existing [asset editor contract](../../../Editor/Architecture/Framework/AssetEditors.md)
 and [material editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md)
 remain authoritative until their implementations migrate. Coordinate shared
-public header removals with the [DurinEditor SDK packaging plan](../../DurinEditorSdkPackaging.md).
+public header removals with the [DurinEditor SDK packaging plan](../2026-12/DurinEditorSdkPackaging.md).

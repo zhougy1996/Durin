@@ -23,7 +23,7 @@ refreshed baseline. The 17 Editor targets and cooked Sandbox replay
 passed. The final audit below records the coverage and reference version.
 No temporary probes or unresolved behavioral differences remain.
 
-This work starts from the [cached command migration](../../UE58CachedMeshDrawCommandCoverage.md#stage-7-architecture-audit).
+This work starts from the [cached command migration](UE58CachedMeshDrawCommandCoverage.md#stage-7-architecture-audit).
 That plan owns cache coverage and its open exclusive-GPU budget review.
 This plan owns instance preparation, graph parameter construction, submission
 and retirement. The structural comparison makes no performance claim from
@@ -188,7 +188,7 @@ Both report zero failures, skips and disabled targets. No new build was needed.
 For the counts run use `MaterialRenderingVulkanTests` case
 `FMaterialCustomDataVulkanTests.StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping`
 with `DURIN_MESH_WORK_COUNTS=1`, an absolute `DURIN_MESH_COVERAGE_FILE`,
-timing off and the [Stage 0B layer settings](../../UE58CachedMeshDrawCommandCoverage.md#0b-release-measurement-receipt).
+timing off and the [Stage 0B layer settings](UE58CachedMeshDrawCommandCoverage.md#0b-release-measurement-receipt).
 `counts.xml` passed and all 62 rows of `final.csv` match `pass.csv` byte for
 byte. The temporary selection trace was removed before the final run.
 These are per active pass. The Unlit control has no shadow submissions.
@@ -204,7 +204,7 @@ These are per active pass. The Unlit control has no shadow submissions.
 `scene3.csv` and `scene4.csv` each contain 2,160 samples. Both peak at
 1,108 reported transient culling bytes. Each `family3.csv` and `family4.csv`
 contains 120 two-eye samples with one source and one indirect draw per eye.
-See the [Stage 7 measurement receipt](../../UE58CachedMeshDrawCommandCoverage.md#stage-7-workload-results)
+See the [Stage 7 measurement receipt](UE58CachedMeshDrawCommandCoverage.md#stage-7-workload-results)
 for independent CPU, GPU and memory definitions. Shared-GPU times remain
 diagnostic. Compare equivalent workloads and controls before claiming speedups.
 

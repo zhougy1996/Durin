@@ -9,7 +9,7 @@ Completed: 2026-12-28
 
 ## Current Status
 
-Browser presentation accepted on 2026-12-28. The agreed final gate covers retained browser behavior and platform text fitting. The remaining real-window checks moved to [Mona Editor UX Polish Stage 4](../../MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior) to keep native input and window lifecycle verification with MainFrame and avoid additional editor launches. These checks are still open there. Windows startup reached the Level workspace and exited normally. No Windows drawer or dock capture is claimed.
+Browser presentation accepted on 2026-12-28. The agreed final gate covers retained browser behavior and platform text fitting. The remaining real-window checks moved to [Mona Editor UX Polish Stage 4](MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior) to keep native input and window lifecycle verification with MainFrame and avoid additional editor launches. These checks are still open there. Windows startup reached the Level workspace and exited normally. No Windows drawer or dock capture is claimed.
 
 Stage 5 on Windows x64 MSVC Debug (base `085966766`, preset `Win64-Debug-DurinEditor`, plus the tests in this change)
 
@@ -63,7 +63,7 @@ Stage 5 on macOS arm64 Debug (base `a6f62003f`, Engine source diff SHA-256 prefi
 - Matched desktop captures in the review session (`desktop.log`, 1920 × 960 Sandbox, automatic tree, 88-unit grid) cover Light and Dark at 100% and 125% in both drawer and dock. Search, tree folders and breadcrumb arrows stayed visible. NormalDX survived live theme and scale changes and grid/list transfers. The 125% grid elided more of the prefixes but retained distinct map endings. The 100% list showed all four full names. Keyboard selection of Redirectors showed No matching items. Clear restored five items with search focus. Returned to Dark 100% docked at Metal.
 - Open at the macOS review: Windows desktop and DirectWrite matrix and native modified-wheel input in both hosts. One automated macOS click on Redirectors dismissed the popup with All still displayed. Keyboard Down and Return worked. Both pointer retries passed, including the same coordinates and default press duration. Track recurrence in MainFrame without assigning a cause. Native import and destructive operations were not exercised on project content.
 
-Coordinate with [Mona Editor UX Polish Stage 4](../../MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior). That plan owns cross-workspace appearance, native input, popup and lifecycle replay. This plan owns the browser layout and readability changes. Share matched evidence where inputs agree. Leave unrelated acceptance checks open.
+Coordinate with [Mona Editor UX Polish Stage 4](MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior). That plan owns cross-workspace appearance, native input, popup and lifecycle replay. This plan owns the browser layout and readability changes. Share matched evidence where inputs agree. Leave unrelated acceptance checks open.
 
 ## Goal
 
@@ -158,7 +158,7 @@ All dimensions are logical units. Compare the same content and focus state befor
 | --- | --- |
 | 800 × 160 and 800 × 420 retained surfaces | Extend [browser replay](../../../../Engine/Tests/Native/EngineTests/Private/Editor/ContentBrowserPanelExtensionTests.cpp) at 1, 1.25, 1.5 and 2 surface scales. Assert geometry, visible item keys, preview preference, hit targets and callbacks. |
 | 560 × 320, 1200 × 420 and 1920-wide dock | Check overflow, deepest breadcrumb, longest filter, default and manual tree sizes, grid/list alignment, empty folder versus filtered results and one-step clearing. Test around each layout transition. |
-| macOS and Windows desktop | See [Mona Editor UX Polish Stage 4](../../MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior) for the transferred desktop matrix. Keep native results separate from offscreen coverage. |
+| macOS and Windows desktop | See [Mona Editor UX Polish Stage 4](MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior) for the transferred desktop matrix. Keep native results separate from offscreen coverage. |
 | Large directory | Compare visible and recycled rows at two item counts with equal viewport size. Record live cards, paint visits, thumbnail requests and scroll timing. Visible work should stay bounded by the viewport and existing overscan. |
 
 Follow [build](../../../Agents/BuildAndRun.md) and [test selection](../../../Agents/Testing.md#choose-execution). Use ContentBrowserWorkflowTests for each presenter change, EditorShellTests for host and style integration, and the owning MonaCoreBoundaryTests or MonaViewportTests for shared primitives as applicable. For public changes search every workspace project and cover affected consumers. Broaden builds only when shared ABI or dynamically loaded modules prevent bounded coverage. Keep raw artifacts under `Build/MonaContentBrowserPresentation/<revision>/`.

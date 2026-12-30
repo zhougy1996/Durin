@@ -648,7 +648,7 @@ plugin-specific startup state machine. The implemented
 [Runtime lifecycle](../../../Runtime/Application/RuntimeLifecycle.md) remains the
 starting contract until that plan changes it.
 
-The [DurinEditor SDK Packaging plan](../../DurinEditorSdkPackaging.md) owns installed
+The [DurinEditor SDK Packaging plan](DurinEditorSdkPackaging.md) owns installed
 SDK layout, imported engine targets, and external C++ consumer distribution.
 This plan must expose reusable identity/inventory metadata without making the
 source-plugin milestone depend on completing that SDK plan.

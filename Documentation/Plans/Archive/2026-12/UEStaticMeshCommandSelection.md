@@ -2,15 +2,24 @@
 
 Summary: Qualify static command reuse, split-view and water costs and preserve historical receiver evidence.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
 
+View ownership superseded the original selection path and covered split
+views, water, reload and hit proxies. The owner withdrew the separate water
+and reload profiles, frozen budgets and final evidence reconciliation.
+No replacement timing result is claimed.
+
+### Historical status and scope
+
+Unchecked items below record work withdrawn at closure.
+
 Implementation moved to frame flow on 2026-12-23 and then to
-[view ownership](Archive/2026-12/UE58RendererViewOwnership.md) on 2026-12-28.
+[view ownership](UE58RendererViewOwnership.md) on 2026-12-28.
 This plan remains active for qualification only. The original design, ordering,
 switches and preparation structures below describe earlier revisions. They
 impose no implementation requirements on the replacement. Do not revive
@@ -24,14 +33,14 @@ an explicit disposition of each outstanding gate.
 
 ### Prior implementation
 
-[UE Texture Samplers and Material Uniform Updates](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md)
+[UE Texture Samplers and Material Uniform Updates](UETextureSamplersAndMaterialUniformUpdates.md)
 owns default resource borrowing, sampler ownership and texture-driven
 Uniform recaching. The Stage 2 proxy results below describe the baseline
 before that migration. P5 retains command selection and reuse coverage.
 
-[Mesh Draw Command Resource Ownership](Archive/2026-12/MeshDrawCommandResourceOwnership.md)
+[Mesh Draw Command Resource Ownership](MeshDrawCommandResourceOwnership.md)
 owns the transition from retained buffer address checks to stable compatible
-bindings. Follow its [test decisions](Archive/2026-12/MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
+bindings. Follow its [test decisions](MeshDrawCommandResourceOwnership.md#which-old-tests-define-the-new-contract)
 for ordered material updates and stale binding rejection.
 
 The direct migration supersedes the original consumer switch gate. Stage 2
@@ -43,24 +52,24 @@ on hits. Receivers and cascades now collect material requests while
 computing relevance. Earlier switches and packet descriptions document historical
 experiments only.
 
-The [P1 producer](Archive/2026-12/SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
+The [P1 producer](SceneStaticMeshCommandPublication.md#stage-4-qualify-the-producer-and-hand-off-to-relevance)
 publishes LOD section ranges, GPUScene demand
 and a compact command array per primitive. P3 supplies pass inputs.
 P4 selects mesh indices during relevance. P5 ranks variants in scene storage
 by mesh pass. Preserve
-the [split-view case](Archive/2026-12/UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
+the [split-view case](UE58VisibilityAndInitViews.md#stage-6-qualification-2026-12-19)
 when measuring the remaining per-view capture and binding costs.
 The late lookup below describes the intermediate implementation.
 
 Source review at `3384ede11` found water depth and shading recording from
 prepared mesh passes. The comparison switches are gone. A smaller selection
-trace remains. [Shadow preparation](Archive/2026-12/ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+trace remains. [Shadow preparation](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
 owns the shared-caster proof. Stage 2 receiver implementation and Win64
 qualification are complete. One platform check remains open for Metal MRT
 readback on macOS. Stage 3 has adopted common lookup. Stage 4 timing remains open.
 At `1c47fdbfc`, warmup and interactive rendering use the same family entry.
 Water depth and shading use independent pass admission under the
-[GBuffer contract](../Runtime/Rendering/Pipeline/GBuffer.md). The Win64
+[GBuffer contract](../../../Runtime/Rendering/Pipeline/GBuffer.md). The Win64
 Stage 4 correctness checks below passed, including the dynamic path.
 
 Stages 0 and 1 are complete. See the [Release baseline and budgets](#release-baseline-and-budgets),
@@ -81,7 +90,7 @@ or obsolete measurements and the reason for each change of metric.
 
 ## Selected design
 
-Historical reference only. [View ownership](Archive/2026-12/UE58RendererViewOwnership.md#selected-design)
+Historical reference only. [View ownership](UE58RendererViewOwnership.md#selected-design)
 governs current implementation and removal of earlier storage assumptions.
 
 Use UE 5.8 `Engine/Source/Runtime/Renderer/Private` as a behavioral reference.
@@ -98,7 +107,7 @@ The logical plan carries only frame-local source and selection facts. Use the
 current submitted list identity, mesh index and pass. Resolve the selection
 against the owning primitive before borrowing a
 command. Keep independent source metadata even when state buckets are shared.
-Preserve the [cache read phase](../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
+Preserve the [cache read phase](../../../Runtime/Rendering/Scene/GPUScene.md#cpu-dynamic-instancing)
 before compaction through recording. Complete permitted cache writes before
 that phase and release readers on success and failure. Never retain RDG handles
 in scene commands.
@@ -300,7 +309,7 @@ maximum minus minimum across runs. Rows have different scopes.
 Runs 1–3 already showed a 560.65 µs spread in overlap logical medians.
 The repeated spread rules out treating that phase as a stable pass/fail
 signal. Use the submission interval for its CPU budget. Also retain the
-[P4 split-view control](Archive/2026-12/UE58VisibilityAndInitViews.md#release-results)
+[P4 split-view control](UE58VisibilityAndInitViews.md#release-results)
 at the same production revision. Its three warm InitViews medians ranged
 from 9656.65 to 11056.50 µs. Reproduce both views for final comparisons.
 
@@ -363,7 +372,7 @@ removing any consumer checks.
   remain. Choose the smallest representation using existing command slots.
 - [x] Define how relevance distinguishes an ineligible pass, a missing variant,
   a stale source, pending shader or PSO work and a terminal error. Map each to
-  [load preparation](../Runtime/Rendering/Pipeline/LoadPreparation.md) and
+  [load preparation](../../../Runtime/Rendering/Pipeline/LoadPreparation.md) and
   interactive admission, including partial success and retry ownership.
 - [x] Instrument eligible draws, selected and validated hits, fallback reasons,
   section resolves, material group work, command builds and allocations by
@@ -753,7 +762,7 @@ Scene cache acquisition checks the
 resource generation before selection. Teardown releases the scene cache.
 No per-section epoch or cross-device survival contract is required.
 
-The [InitViews receipt](Archive/2026-12/UE58VisibilityAndInitViews.md#stage-0-static-command-follow-up-2026-12-16)
+The [InitViews receipt](UE58VisibilityAndInitViews.md#stage-0-static-command-follow-up-2026-12-16)
 covers all 720 static samples and a mixed control. The initial migration at
 `5b5dd3ec9` passed 234 cases. Its uninstrumented
 Win64 Release Editor build covered renderer scene contracts,
@@ -813,7 +822,7 @@ owner count immediately before and after each visible command insertion.
 It stayed unchanged. Local evidence is in `Build/BorrowVerify/`. This
 measures work and retained ownership, not elapsed time.
 
-The [group request measurements](Archive/2026-12/UE58VisibilityAndInitViews.md#stage-0-material-group-follow-up-2026-12-16)
+The [group request measurements](UE58VisibilityAndInitViews.md#stage-0-material-group-follow-up-2026-12-16)
 compare the combined traversal against `d9e71be74`. Like UE 5.8
 `FRelevancePacket::ComputeRelevance`, the renderer produces dependent work
 while deciding passes. Durin still resolves requested uniform groups in
@@ -857,8 +866,8 @@ rejected counts for one and two draws sharing a failed group.
 #### Stage 2 receiver verification (2026-12-19)
 
 Win64 Release on 1a15c7f30 plus the receiver changes, Tracy off. See
-[frame preparation](../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
-and [static publication](../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
+[frame preparation](../../../Runtime/Rendering/Pipeline/RendererFramePreparation.md)
+and [static publication](../../../Runtime/Rendering/Scene/StaticMeshBatchPublication.md).
 The selected segment now uses the cached description and current proxy values.
 The receiver no longer materializes a batch, a resolved batch slot or a
 section array on this path. Only misses advance the resolved batch cursor.
@@ -1101,7 +1110,7 @@ TextureCube.cpp:549 expose it on the same resource types as real uploads.
   replacement of the cube proxy without rebuilding the material binding.
 
 At the P5 handoff, proxies borrowed a RenderCore allocation. The
-[texture sampler plan](Archive/2026-12/UETextureSamplersAndMaterialUniformUpdates.md)
+[texture sampler plan](UETextureSamplersAndMaterialUniformUpdates.md)
 supersedes that implementation for both authored and cooked asynchronous
 loads.
 
@@ -1121,7 +1130,7 @@ Depends on Stage 2. Use the same selection and fallback decisions for shadows.
   shadow batches, masked casters, per-cascade visibility, bias and LOD.
   Keep separate source validation and current frame data for each pass.
 
-The [shadow plan](Archive/2026-12/ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
+The [shadow plan](ShadowPreparationOptimization.md#stage-4-final-acceptance-and-handoff)
 owns mixed-LOD reuse, invalidation, image and overlap acceptance. Link its
 results here before closing Stage 5.
 
@@ -1161,7 +1170,7 @@ same check and matches the retained result. MaterialRenderingVulkanTests
 samplers and material replacement. StaticMeshRenderPreparationVulkanTests
 (14), StaticMeshPreparationTests (3) and EditorRenderingTests (76) cover
 publication, resource replacement, admission and editor consumers.
-See the [cascade verification](Archive/2026-12/ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
+See the [cascade verification](ShadowPreparationOptimization.md#stage-2-reduce-command-hit-validation-and-batch-materialization)
 for the shared workload. This receipt makes no Release timing claim.
 
 ### Stage 5: Qualify and retire superseded preparation
@@ -1180,8 +1189,8 @@ Depends on Stages 0–4. Close only with evidence for the final relevant inputs.
 
 ## Verification and evidence
 
-Follow [build selection](../Agents/BuildAndRun.md) and
-[test selection and result reuse](../Agents/Testing.md#choose-execution).
+Follow [build selection](../../../Agents/BuildAndRun.md) and
+[test selection and result reuse](../../../Agents/Testing.md#choose-execution).
 Validate Renderer and affected consumers. For shared API edits inventory every
 workspace project. Select scene contracts and static mesh preparation Vulkan
 cases for Stages 1–2, directional shadow baselines for Stage 3, and material
@@ -1189,7 +1198,7 @@ animation, collection, custom data and water rendering cases for Stage 4.
 Cover GPUScene, resource replacement and dynamic fallback at each affected
 boundary. Record exact filters and any isolated runs.
 
-Use the [rendering performance baseline](../Development/Build/RenderingPerformanceBaseline.md)
+Use the [rendering performance baseline](../../../Development/Build/RenderingPerformanceBaseline.md)
 for paired Release measurements on an exclusive lane. Alternate reference and
 candidate for at least three warmed pairs per fixture. Include the fixed-camera
 offscreen water demo, small and high-overlap static scenes and a mixed dynamic control.

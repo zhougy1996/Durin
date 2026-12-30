@@ -1008,12 +1008,10 @@ macOS deployment qualification and evolves the already implemented Win64
 deployment envelope. [Runtime Startup And Scene Activation](RuntimeStartupAndSceneActivation.md)
 owns readiness, scene operations and shutdown; inject configuration through its
 existing bootstrap boundary without creating another startup state machine.
-[DurinEditor SDK Packaging](DurinEditorSdkPackaging.md) owns Editor SDK products,
-installed development interfaces and their layout. Share useful receipt and
-redistribution metadata, without changing the SDK's selected layout or adding
-SDK delivery to Game export. This plan supplies the export-tool component recipe
-and tests an isolated installed-style bundle; SDK packaging owns inclusion in
-its complete products. Neither the installed-style tool nor its Editor client
+The [Editor SDK proposal](Archive/2026-12/DurinEditorSdkPackaging.md) was canceled.
+SDK delivery remains outside Game export. This plan supplies the export-tool
+component recipe and tests an isolated installed-style bundle.
+Neither the installed-style tool nor its Editor client
 may delegate product export work back into source DevTool scripts.
 
 ## Implementation Stages

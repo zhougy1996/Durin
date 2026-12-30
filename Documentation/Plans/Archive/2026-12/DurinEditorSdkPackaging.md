@@ -2,12 +2,20 @@
 
 Summary: Produce relocatable Source and Binary SDK archives that let external C++ projects build reflected modules and load them in DurinEditor.
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-30
 
 ## Current Status
+
+The owner canceled this proposal before SDK delivery. The remaining
+implementation, packaging and acceptance work is withdrawn. No installed
+SDK, archive or external project compatibility is claimed.
+
+### Historical status and scope
+
+Unchecked items below record work withdrawn at closure.
 
 The repository builds DurinEditor and repository-owned projects from one source
 workspace, and the runtime can open an absolute `.dproject` outside that
@@ -228,7 +236,7 @@ requirements are reported separately.
 
 ### Foundations
 
-- The 2026-11-12 [browser data provider interface](../Editor/Architecture/Assets/ContentBrowserData.md)
+- The 2026-11-12 [browser data provider interface](../../../Editor/Architecture/Assets/ContentBrowserData.md)
   adds exported ContentBrowser data-source/subsystem/item headers and reflected
   class metadata in the existing module. SDK manifests must include these public
   headers and generated metadata with the matching import library. This adds no
@@ -501,9 +509,9 @@ requirements are reported separately.
 | Source SDK E2E | Clean extraction, setup, dependency preparation, full Release Editor build, external fixture build, launch, and second-project isolation |
 | Binary SDK E2E | Read-only SDK extraction, external reflected-module build, packaged Editor launch, and negative compatibility/corruption cases |
 | Regression | Affected Engine/Sandbox Debug targets plus risk-triggered affected Release Editor targets under the repository build and test guides; retain the full clean-extraction Release build for Source SDK E2E acceptance |
-| Documentation | Changed-document validation for content and progress updates; all-plan validation for the lifecycle operations required by [plan rules](AGENTS.md#status-maintenance) |
+| Documentation | Changed-document validation for content and progress updates; all-plan validation for the lifecycle operations required by [plan rules](../../AGENTS.md#status-maintenance) |
 
-Apply the [result reuse policy](AGENTS.md#writing-rules) to final acceptance.
+Apply the [result reuse policy](../../AGENTS.md#writing-rules) to final acceptance.
 Source SDK clean-extraction builds and Binary SDK read-only execution remain
 required package gates. Reuse their receipts only when the package inputs and
 contents, consumer fixture, toolchain, and required environment are unchanged;
@@ -544,27 +552,27 @@ ordinary progress or documentation edits alone do not require another E2E run.
 
 ## Related Documentation
 
-- [Build System](../Development/Build/BuildSystem.md)
-- [Build And Run](../Development/Build/BuildAndRun.md)
-- [Third-Party Dependency Preparation](../Development/Build/ThirdPartyBootstrap.md)
-- [DurinDevTool Command Interface](../Development/Tooling/DurinDevTool.md)
-- [Workspace And Projects](../Workspace/WorkspaceProjects.md)
-- [Code Modules](../Workspace/CodeModules.md)
+- [Build System](../../../Development/Build/BuildSystem.md)
+- [Build And Run](../../../Development/Build/BuildAndRun.md)
+- [Third-Party Dependency Preparation](../../../Development/Build/ThirdPartyBootstrap.md)
+- [DurinDevTool Command Interface](../../../Development/Tooling/DurinDevTool.md)
+- [Workspace And Projects](../../../Workspace/WorkspaceProjects.md)
+- [Code Modules](../../../Workspace/CodeModules.md)
 
 ## Related Code
 
-- [`CMakeLists.txt`](../../CMakeLists.txt)
-- [`CMake/DurinWorkspaceSetup.cmake`](../../CMake/DurinWorkspaceSetup.cmake)
-- [`CMake/DurinBuildApi.cmake`](../../CMake/DurinBuildApi.cmake)
-- [`CMake/Config/Toolchains.cmake`](../../CMake/Config/Toolchains.cmake)
-- [`CMake/Project/ProjectSetup.cmake`](../../CMake/Project/ProjectSetup.cmake)
-- [`CMake/Project/ProjectTargets.cmake`](../../CMake/Project/ProjectTargets.cmake)
-- [`CMake/Project/ProjectOutputs.cmake`](../../CMake/Project/ProjectOutputs.cmake)
-- [`Engine/CMakeLists.txt`](../../Engine/CMakeLists.txt)
-- [`Engine/CMake/EngineSetup.cmake`](../../Engine/CMake/EngineSetup.cmake)
-- [`Engine/Source/Programs/DurinHeaderTool`](../../Engine/Source/Programs/DurinHeaderTool)
-- [`Engine/Source/Runtime/Core/Private/Misc/Paths.cpp`](../../Engine/Source/Runtime/Core/Private/Misc/Paths.cpp)
-- [`Engine/Source/Runtime/Core/Private/Modules/ModuleManager.cpp`](../../Engine/Source/Runtime/Core/Private/Modules/ModuleManager.cpp)
-- [`Tools/DurinDevTool/durin_dev_tool`](../../Tools/DurinDevTool/durin_dev_tool)
-- [`Tools/DurinDevTool/tests`](../../Tools/DurinDevTool/tests)
-- [`Sandbox`](../../Sandbox)
+- [`CMakeLists.txt`](../../../../CMakeLists.txt)
+- [`CMake/DurinWorkspaceSetup.cmake`](../../../../CMake/DurinWorkspaceSetup.cmake)
+- [`CMake/DurinBuildApi.cmake`](../../../../CMake/DurinBuildApi.cmake)
+- [`CMake/Config/Toolchains.cmake`](../../../../CMake/Config/Toolchains.cmake)
+- [`CMake/Project/ProjectSetup.cmake`](../../../../CMake/Project/ProjectSetup.cmake)
+- [`CMake/Project/ProjectTargets.cmake`](../../../../CMake/Project/ProjectTargets.cmake)
+- [`CMake/Project/ProjectOutputs.cmake`](../../../../CMake/Project/ProjectOutputs.cmake)
+- [`Engine/CMakeLists.txt`](../../../../Engine/CMakeLists.txt)
+- [`Engine/CMake/EngineSetup.cmake`](../../../../Engine/CMake/EngineSetup.cmake)
+- [`Engine/Source/Programs/DurinHeaderTool`](../../../../Engine/Source/Programs/DurinHeaderTool)
+- [`Engine/Source/Runtime/Core/Private/Misc/Paths.cpp`](../../../../Engine/Source/Runtime/Core/Private/Misc/Paths.cpp)
+- [`Engine/Source/Runtime/Core/Private/Modules/ModuleManager.cpp`](../../../../Engine/Source/Runtime/Core/Private/Modules/ModuleManager.cpp)
+- [`Tools/DurinDevTool/durin_dev_tool`](../../../../Tools/DurinDevTool/durin_dev_tool)
+- [`Tools/DurinDevTool/tests`](../../../../Tools/DurinDevTool/tests)
+- [`Sandbox`](../../../../Sandbox)

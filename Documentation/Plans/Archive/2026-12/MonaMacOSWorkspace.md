@@ -61,7 +61,7 @@ M4.3 exits after common adoption and at least one verified legacy view removal. 
 
 ## Evidence
 
-Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows. Start with EditorShellTests, EditorHostToolTests and ContentBrowserWorkflowTests. Select additional platform, rendering and editor consumers from the changed paths. Record revision, fixture, host, flags, results and open checks by stage. Keep raw captures under `Build/MonaMacOSWorkspace/<revision>/<platform>/`. Reuse valid [UX replay](../../MonaEditorUXPolish.md#m4-handoff) evidence and apply the [roadmap performance scope](../../../Roadmaps/MonaRetainedEditorUI.md#evidence-and-closure).
+Follow the [build](../../../Agents/BuildAndRun.md) and [test](../../../Agents/Testing.md) workflows. Start with EditorShellTests, EditorHostToolTests and ContentBrowserWorkflowTests. Select additional platform, rendering and editor consumers from the changed paths. Record revision, fixture, host, flags, results and open checks by stage. Keep raw captures under `Build/MonaMacOSWorkspace/<revision>/<platform>/`. Reuse valid [UX replay](MonaEditorUXPolish.md#m4-handoff) evidence and apply the [roadmap performance scope](../../../Roadmaps/MonaRetainedEditorUI.md#evidence-and-closure).
 
 ### Stage 3 evidence
 
@@ -109,7 +109,7 @@ At `6e92eab98`, repeat the same Metal pilot with the disposable Sandbox and `DUR
 ### Stage 0 fixture
 
 - **Mac** · `9118c1950`, macOS 27.0.1 (26A434), Mac16,10, 16 GiB, arm64, Apple M4 (10 GPU cores, default Metal device Apple M4). PHL 27E1N5900 at 60 Hz, 3840 × 2160, AppKit 1920 × 1080 points at 2×, visible frame (0, 90, 1920, 960). Single display. Profile `macos-xcode-arm64`, preset `MacOS-arm64-Debug-DurinEditor`.
-- **Windows comparison** · Reuse the [M4 handoff](../../MonaEditorUXPolish.md#m4-handoff) Win64 Debug Vulkan Sandbox, GrayboxStage15, maximized 200% baseline. Use `DURIN_FORCE_IMGUI=1` for the corresponding immediate route and unset for the Mona control. The [replay set](MonaSharedToolsAndAssetEditors.md#stage-0-replay-set) records the Windows tool cases at `e8d95ee33` plus its Stage 0 changes. No fresh Windows run.
+- **Windows comparison** · Reuse the [M4 handoff](MonaEditorUXPolish.md#m4-handoff) Win64 Debug Vulkan Sandbox, GrayboxStage15, maximized 200% baseline. Use `DURIN_FORCE_IMGUI=1` for the corresponding immediate route and unset for the Mona control. The [replay set](MonaSharedToolsAndAssetEditors.md#stage-0-replay-set) records the Windows tool cases at `e8d95ee33` plus its Stage 0 changes. No fresh Windows run.
 
 #### Reproduction and receipts
 

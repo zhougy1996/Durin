@@ -26,9 +26,9 @@ Both Game runs used separately staged fresh Cook outputs on NVIDIA GeForce GTX
 1060 6GB with Vulkan validation enabled. Neither logged errors. Sandbox retained
 its known missing GrayboxPawn visual warning and discarded an incompatible
 pipeline cache. These are correctness checks, not GPU timing qualification.
-Cook outputs and JSON reports remain under `Build/TypedMaterialFinal/`; the
-[qualification report](../../TypedMaterialValuesAndExpressions.qualification.json)
-embeds both final Cook reports and records the exact commands and receipts.
+The original run wrote Cook outputs under `Build/TypedMaterialFinal/`.
+Git revision `5c1d8a60bf` retains both final Cook reports, commands and receipts
+in `Documentation/Plans/TypedMaterialValuesAndExpressions.qualification.json`.
 The first Cook launch after building only DurinAssetTool failed before logging;
 the Editor `all` build completed the runtime outputs and the fresh retry passed.
 
@@ -171,7 +171,8 @@ DefaultMaterial and all seven standard functions through fresh typed recipes,
 validated staged packages with fresh readers, and preserved package/leaf identities
 in both project inventories. The unreferenced GraphAuthoringV5 fixtures are retired;
 no mounted material instances require recreation. The exact before/after hashes
-and retired files are recorded in [the rebuild manifest](../../TypedMaterialValuesAndExpressions.rebuild.json).
+and retired files are recorded in Git revision `5c1d8a60bf` at
+`Documentation/Plans/TypedMaterialValuesAndExpressions.rebuild.json`.
 
 Cook now includes Engine service-owned roots such as DefaultMaterial. Fresh Sandbox
 and RoadWeaver Cook runs published 7 and 4 packages respectively, including the
@@ -194,7 +195,7 @@ bytes, owning-thread allocation requests and save/load medians against the recov
 baseline. The shipped total is 270,227 to 151,338 bytes, with exports increasing from
 8 to 224; object overhead is included in those totals.
 
-[The qualification report](../../TypedMaterialValuesAndExpressions.qualification.json)
+The qualification report at `5c1d8a60bf`
 retains all samples, section bytes, object counts, identity records, image hashes,
 Cook reports and exact receipts. Six Debug CRT samples per operation use sample zero
 as warmup; medians use samples 1-5. These are allocation requests, not retained or

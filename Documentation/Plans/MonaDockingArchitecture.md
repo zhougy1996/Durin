@@ -92,7 +92,7 @@ contract text accurate until each replacement ships.
 - [x] Inventory API consumers across every project in `Durin.dworkspace`.
   Map `FKey`, `FProfile`, `bAllowTabDrag`, `bDocumentTabs`, provider tokens,
   layout readers, direct commands and tests to the rules they enforce.
-  Coordinate browser actions with [UX Polish](MonaEditorUXPolish.md) and
+  Coordinate browser actions with [UX Polish](Archive/2026-12/MonaEditorUXPolish.md) and
   [UI Refinement](MonaEditorUIRefinement.md). Keep visual work there.
 - [x] Freeze legacy fixtures and expected outcomes for valid, hidden,
   corrupt and compact layouts. Record which tests retain safety guarantees
