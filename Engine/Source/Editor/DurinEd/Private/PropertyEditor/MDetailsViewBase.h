@@ -7,11 +7,13 @@
 #include "PropertyEditor/DetailFilters.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Delegates/Delegate.h"
+#include "PropertyEditor/MDetailRows.h"
+#include "Widgets/MTreeView.h"
 
-namespace Durin::PropertyEditor { struct FDetailRowInstance; }
 
 namespace Durin
 {
+	class FDetailItemNode;
 	class MDetailsViewBase : public MCompoundWidget, public IDetailsViewPrivate
 	{
 	public:
@@ -29,7 +31,7 @@ namespace Durin
 	protected:
 		virtual auto UpdatePropertyMaps(std::span<DObject* const> Objects) -> void = 0;
 		FDetailsViewArgs Args;
-		std::vector<std::shared_ptr<IDetailLayoutBuilder>> DetailLayouts;
+		FDetailLayoutData DetailLayouts;
 
 	private:
 		auto CanTick() const -> bool override { return true; }
@@ -40,10 +42,37 @@ namespace Durin
 		auto Prepare() -> bool;
 		auto ReportError(std::string Error) -> void;
 		auto Build() -> void;
-		auto ShowRows() -> void;
+		friend class FDetailTreeNode;
+		friend class FDetailItemNode;
+		auto ConstructTreeView() -> void;
+		auto UpdateFilteredDetails() -> void;
+		auto RetireTree() -> void;
+		auto HasCapturedRow() const -> bool;
+		auto HasDynamicChildren() const -> bool override { return true; }
+		auto UpdateChildrenAfterLayout() -> void override;
+		auto CategoryActions() -> std::vector<PropertyEditor::FDetailMenuItem>;
+		auto OnGetChildrenForDetailTree(FMonaListItemId Parent, std::vector<FMonaTreeItemsSource::FChild>& Out) const -> void;
+		auto OnGenerateRowForDetailTree(const std::shared_ptr<FDetailTreeNode>& Node, const std::shared_ptr<MTreeView>& OwnerTable)
+			-> std::shared_ptr<MDetailTableRowBase>;
+		auto OnRowReleasedForDetailTree(const std::shared_ptr<MDetailTableRowBase>& Row) -> void;
+		auto OnItemExpansionChanged(FMonaListItemId Id, bool Open) -> void;
+		auto SetNodeExpansionState(const std::shared_ptr<FDetailTreeNode>& Node, bool Open) -> void;
+		auto PublishDetails(bool Filtering) -> void;
+		std::shared_ptr<MTreeView> DetailTree;
+		FDetailNodeList RootTreeNodes;
+		std::unordered_map<uint64, std::shared_ptr<FDetailTreeNode>> Nodes;
+		std::shared_ptr<FMonaTreeItemsSource::FProvider> Provider;
+		std::optional<MListView::FScrollAnchor> Anchor;
+		uint64 NextId = 0;
+		float PreviousWidth = 0;
+		PropertyEditor::FDetailMenuHost MenuHost;
+		uint64 PermissionEpoch = 0;
+		std::vector<std::shared_ptr<FDetailItemNode>> Permissions;
+		std::unique_ptr<PropertyEditor::FDetailBindingSet> Watches;
+		PropertyEditor::FDetailRowBindings FilterBindings, EditorBindings;
 		class MDetailsForm;
 		using FBinding = PropertyEditor::FNumericPropertyEdit;
-		auto WidgetContext(DObject& Owner, std::weak_ptr<PropertyEditor::FDetailRowInstance> Row) -> FDetailWidgetContext;
+		auto WidgetContext(DObject& Owner, std::weak_ptr<MDetailTableRowBase> Row) -> FDetailWidgetContext;
 		auto Edit(const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue>;
 
 		std::vector<TWeakObjectPtr<DObject>> SelectedObjects;
@@ -59,7 +88,7 @@ namespace Durin
 		std::map<std::vector<std::string>, bool> Expansion;
 		FDelegateHandle PropertyChanged, Transacted;
 		std::shared_ptr<FBinding> Active;
-		std::weak_ptr<PropertyEditor::FDetailRowInstance> ActiveRow;
+		std::weak_ptr<MDetailTableRowBase> ActiveRow;
 		uint64 RowGeneration = 0;
 	};
 }

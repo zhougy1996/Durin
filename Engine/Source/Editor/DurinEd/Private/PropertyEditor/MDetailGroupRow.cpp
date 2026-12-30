@@ -22,14 +22,14 @@ namespace Durin::PropertyEditor
 		}
 	};
 
-	auto MDetailGroupRow::Initialize(const FDetailGroup& Group, size_t Depth, bool Expanded, std::function<void(bool)> InSave,
+	auto MDetailGroupRow::Initialize(const FDetailGroup& Group, size_t Depth, TAttribute<bool> Expanded, std::function<void(bool)> InSave,
 		bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void
 	{
 		Band = std::make_shared<MDetailHeader>(Group.bInlineComponents);
 		bFavorite = Favorite;
 		Save = std::move(InSave);
 		GroupDepth = Depth;
-		bExpanded = Expanded;
+		IsExpanded = std::move(Expanded);
 		Header = MNew<MHorizontalBox>({});
 		Caption = MNew<MEllipsisLabel>({.Text = Favorite ? "★ " + Group.Label : Group.Label,
 			.Role = Depth ? &FMonaStyles::Label : &FMonaStyles::Heading});
@@ -43,8 +43,7 @@ namespace Durin::PropertyEditor
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this()] {
 				if (auto Self = std::static_pointer_cast<MDetailGroupRow>(Weak.lock()))
 				{
-					Self->SetExpanded(!Self->bExpanded);
-					Self->Save(Self->bExpanded);
+					Self->Save(!Self->IsExpanded.Get());
 				}
 			}});
 			Button->SetName("DetailsGroup");
@@ -69,7 +68,7 @@ namespace Durin::PropertyEditor
 		if (Group.bInlineComponents)
 		{
 			Body = MNew<MVerticalBox>({});
-			Body->SetCollapsed(!bExpanded);
+			Body->SetCollapsed(!IsExpanded.Get());
 			Components = std::make_shared<MDetailColumns>(Size);
 			Components->SetComponents(Band, Body);
 			AddChild(Components, {}, {.Padding = {0, 1, 0, 1}});
@@ -109,19 +108,19 @@ namespace Durin::PropertyEditor
 		const bool Hovered = Title->IsHovered();
 		if (!Hovered) Text.Text.Foreground = Styles.SecondaryText.Text.Foreground;
 		Caption->SetStyle(Text);
-		Arrow->SetBrush(EditorIcon(bExpanded ? EEditorIcon::Collapse : EEditorIcon::Expand,
+		Arrow->SetBrush(EditorIcon(IsExpanded.Get() ? EEditorIcon::Collapse : EEditorIcon::Expand,
 			Hovered ? Text.Text.Foreground : Styles.Caption.Text.Foreground));
 	}
 
-	auto MDetailGroupRow::SetExpanded(bool Open) -> void
+	auto MDetailGroupRow::RefreshHeader(const FDetailGroup& Group, bool Favorite) -> void
 	{
-		if (!Save || bExpanded == Open) return;
-		bExpanded = Open;
-		if (Body) Body->SetCollapsed(!Open);
+		if (std::exchange(bFavorite, Favorite) != Favorite) Wide.reset();
+		Caption->SetText(Favorite ? "★ " + Group.Label : Group.Label);
+		if (Body) Body->SetCollapsed(!IsExpanded.Get());
 		UpdateCaption();
 	}
 
-	auto MDetailCategoryTableRow::SetMenu(FDetailMenuHost Menu, std::function<std::vector<FDetailMenuItem>()> Actions) -> void
+	auto MDetailCategoryHeader::SetMenu(FDetailMenuHost Menu, std::function<std::vector<FDetailMenuItem>()> Actions) -> void
 	{
 		Band->Open = [Menu, Title = Title, Actions = std::move(Actions)](FVector2f Point) {
 			Menu.Open(Point, Title, Actions());

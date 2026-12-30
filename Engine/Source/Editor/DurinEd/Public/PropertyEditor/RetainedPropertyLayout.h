@@ -127,12 +127,12 @@ namespace Durin::PropertyEditor
 		uint64 Revision;
 	};
 
-	struct FRetainedPropertyRow
+	struct FDetailPropertyBinding
 	{
 		using FBinding = std::variant<std::shared_ptr<FNumericPropertyEdit>, std::shared_ptr<FBoolPropertyEdit>,
 			std::shared_ptr<FColorPropertyEdit>, std::shared_ptr<FEnumPropertyEdit>, std::shared_ptr<FObjectPropertyEdit>,
 			std::shared_ptr<FNamePropertyEdit>, std::shared_ptr<FStringPropertyEdit>, std::shared_ptr<FCollectionPropertyEdit>>;
-		FRetainedPropertyRow(DObject& InOwner, std::string_view InLabel, FBinding InBinding);
+		FDetailPropertyBinding(DObject& InOwner, std::string_view InLabel, FBinding InBinding);
 		auto GetMemberProperty() const -> const FProperty*
 		{
 			return std::visit([](const auto& Edit) { return Edit->GetMemberProperty(); }, Binding);

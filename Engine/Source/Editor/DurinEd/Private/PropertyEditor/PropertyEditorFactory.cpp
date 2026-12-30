@@ -1,5 +1,6 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
 #include "PropertyEditor/DetailRowMenu.h"
+#include "PropertyEditor/PropertyHandleImpl.h"
 #include "Widgets/MColorPicker.h"
 #include "EditorIcons.h"
 #include "Styling/MonaBrush.h"
@@ -42,7 +43,7 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	auto FPropertyEditorFactory::Create(const FRetainedPropertyRow& Row, const std::string& Axis, std::shared_ptr<MButton>& Reset) const
+	auto FPropertyEditorFactory::Create(const FDetailPropertyBinding& Row, const std::string& Axis, std::shared_ptr<MButton>& Reset) const
 		-> FPropertyValueWidget
 	{
 		FPropertyValueWidget Result;
@@ -55,11 +56,13 @@ namespace Durin::PropertyEditor
 			else
 			{
 				auto Initial = Binding->ReadState();
-				if (!Initial.IsAvailable() || Context.bReadOnly || !Binding->IsEditable())
+				// The read resolved the path. Presentation also needs a supported writer,
+				// while submission rechecks permissions against the live target.
+				if (!Initial.IsAvailable() || Context.bReadOnly || EditState != EPropertyEditState::Editable
+					|| !SupportsPropertyEditing(Binding->GetLeaf()))
 				{
 					auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-					const bool Disabled = !Context.bReadOnly && Binding->GetHandle()
-						&& Binding->GetHandle()->GetEditState() == EPropertyEditState::ConditionDisabled;
+					const bool Disabled = !Context.bReadOnly && EditState == EPropertyEditState::ConditionDisabled;
 					Rows.Observe(Binding, std::move(Initial), [Label, Binding, Disabled, Prefix = Axis.empty() ? "" : Axis + "  "](const auto& State) {
 						if (!State.IsAvailable()) return Label->SetText(Prefix + "unavailable");
 						Label->SetText(Prefix + ReadOnlyText(*Binding, State) + (Disabled ? " (condition not met)" : " (read only)"));

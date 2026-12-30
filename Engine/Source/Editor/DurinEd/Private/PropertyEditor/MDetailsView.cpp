@@ -17,7 +17,7 @@ namespace Durin
 				if (Args.CustomizeLayout) Args.CustomizeLayout(*Layout);
 				Layout->AddDefaultProperties(Object, Args.bIncludeTransient);
 				if (Args.bShowFunctions) Layout->AddDefaultFunctions();
-				DetailLayouts.push_back(std::move(Layout));
+				DetailLayouts.Builders.push_back(std::move(Layout));
 			}
 		}
 	};

@@ -21,6 +21,6 @@ namespace Durin::PropertyEditor
 
 	auto ResetAction(const FDetailWidgetContext& Context, const std::shared_ptr<IPropertyHandle>& Handle)
 		-> std::function<void()>;
-	auto PropertyMenu(FDetailMenuHost Host, FDetailWidgetContext Context, const FRetainedPropertyRow& Row,
+	auto PropertyMenu(FDetailMenuHost Host, FDetailWidgetContext Context, const FDetailPropertyBinding& Row,
 		const std::shared_ptr<MWidget>& Control, FDetailMenuItem Favorite, std::string Axis = {}) -> std::function<void(FVector2f)>;
 }

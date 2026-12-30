@@ -42,10 +42,10 @@ namespace Durin::PropertyEditor
 		auto operator=(const FDetailBindingSet&) -> FDetailBindingSet& = delete;
 		auto NeedsRebuild() const -> bool { return bRebuild; }
 		bool Current = true;
+		auto Clear() -> void { Rows.clear(); }
 
-		// A hidden row only depends on permissions. A filtered row may also need
-		// to re-evaluate its predicate even though it has no display widget.
-		auto Bind(const std::shared_ptr<IPropertyHandle>& Handle, std::function<bool(bool)> Update = {}, bool Live = false) -> void;
+		// Mounted values and Modified predicates both receive owner notifications.
+		auto Bind(const std::shared_ptr<IPropertyHandle>& Handle, std::function<bool(bool)> Update, bool Live = false) -> void;
 
 	private:
 		friend class FDetailRowBindings;
@@ -54,7 +54,6 @@ namespace Durin::PropertyEditor
 		{
 			std::shared_ptr<IPropertyHandle> Handle;
 			const FProperty* Member;
-			EPropertyEditState State;
 			std::function<bool(bool)> Publish;
 			FDetailBindingSet& Owner;
 			bool Live;
@@ -74,10 +73,8 @@ namespace Durin::PropertyEditor
 
 	private:
 		using FRow = FDetailBindingSet::FRow;
-		std::vector<FRow*> Observed;
 		std::unordered_multimap<FObjectKey, FRow*, FObjectKeyHash> ByOwner;
 		std::vector<FRow*> Pending;
 		std::vector<FRow*> LiveRows;
-		uint64 EditStateEpoch = 0;
 	};
 }

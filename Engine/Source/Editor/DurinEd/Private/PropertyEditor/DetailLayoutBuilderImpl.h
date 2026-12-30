@@ -52,7 +52,8 @@ namespace Durin
 		auto AddFunction(const DFunction& Function) -> void override;
 		auto GetVisibleRowCount() const -> uint32 override;
 
-		auto GetRootTreeNodes() const -> FDetailTreeNodes override;
+		auto GetAllRootTreeNodes() const -> const FDetailNodeList& override;
+		auto GetFilteredRootTreeNodes() const -> const FDetailNodeList& override;
 		auto CreateChildLayout(std::shared_ptr<IDetailHostContext> Host) const -> std::shared_ptr<IDetailLayoutBuilder> override;
 
 	private:
@@ -85,24 +86,22 @@ namespace Durin
 		auto FilterDetailLayout() const -> void;
 
 		std::string SearchText;
-		std::deque<FDetailItemNode> Rows;
+		std::vector<std::shared_ptr<FDetailItemNode>> Rows;
 		std::unordered_set<FPropertyRowKey, FPropertyRowKeyHash> SuppressedDefaultRows;
-		struct FGeneralCategory final : FDetailLayoutNode
+		struct FGeneralCategory final : FDetailTreeNode
 		{
 			auto GetNodeType() const -> EDetailNodeType override { return EDetailNodeType::Category; }
 			auto GetGroup() const -> FDetailGroup override { return {"General", "General"}; }
-			auto GetChildren() const -> FDetailTreeNodes override { return Items; }
-			std::vector<const IDetailTreeNode*> Items;
 		};
-		mutable std::map<const FDetailItemNode*, FGeneralCategory> ImplicitCategories;
-		mutable std::vector<const IDetailTreeNode*> FilteredRootTreeNodes;
+		mutable std::map<const FDetailItemNode*, std::shared_ptr<FGeneralCategory>> ImplicitCategories;
+		mutable FDetailNodeList AllRootTreeNodes, FilteredRootTreeNodes;
 		mutable std::vector<const FDetailItemNode*> SearchDependencies;
 		mutable uint32 VisibleRowCount = 0;
 		mutable bool bFilterDirty = true;
 		std::unordered_set<const FProperty*> HiddenProperties;
 		std::vector<FName> PlacedFunctionNames;
 		bool bReplaceDefaultProperties = false;
-		std::vector<std::unique_ptr<FDetailCategoryImpl>> Categories;
+		std::vector<std::shared_ptr<FDetailCategoryImpl>> Categories;
 		std::unordered_set<std::string> HiddenCategories;
 		auto BindProperty(DObject* Owner, FName Member, std::optional<uint32> Index = {}) const
 			-> std::shared_ptr<PropertyEditor::IPropertyHandle>;

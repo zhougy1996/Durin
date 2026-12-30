@@ -9,7 +9,7 @@ namespace Durin::PropertyEditor
 
 	struct FDetailFilterTarget
 	{
-		explicit FDetailFilterTarget(const FRetainedPropertyRow& Row, bool Inline);
+		explicit FDetailFilterTarget(const FDetailPropertyBinding& Row, bool Inline);
 		std::string Key;
 		bool Advanced = false;
 		auto MatchesModified(FDetailBindingSet& Rows, std::function<void()> OnChanged) const -> bool;

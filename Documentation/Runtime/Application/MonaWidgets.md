@@ -344,8 +344,9 @@ In Mona, mount [`MNew<MTableView>({.Body = List, .Header = Header})`](../../../E
 
 Use `MNew<MListView>({.ItemHeight = Height, .ListItemsSource = Order, .OnGenerateRow = Generate})`
 or supply `TreeItemsSource` to `MNew<MTreeView>`. The tree projects the expanded
-order into the same row generator. `OnRowReleased` receives the detached row
-after its binding is reset. A subsequent generation may reuse it.
+order into the same row generator. The list removes the item mapping before
+`ResetRow`. Use the detached row passed to `OnRowReleased` for cleanup.
+A later generation can supply a different row for the same item.
 
 [MTileView](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTileView.h)
 takes a minimum width and fixed line height, for example
@@ -366,9 +367,10 @@ until the corresponding rows return to the viewport. Widgets attached during
 dynamic layout evaluate their bound attributes before first measurement.
 Existing controls keep their regular evaluation schedule.
 
-Forms can call `SetTabThroughRows(true)` to let Tab and Shift+Tab reveal an
-adjacent virtual row after exhausting the mounted focus targets. By default,
-Tab visits only mounted controls before continuing in the enclosing scope.
+Forms can call `SetTabThroughRows(true)` to let Tab and Shift+Tab reveal
+additional rows after exhausting mounted focus targets. Navigation continues
+past disabled and nonfocusable rows in either direction and resumes in the
+enclosing scope at the list boundary. The default visits only mounted controls.
 
 Keep IDs stable across sorting and filtering. Use `FindIndex` for the current position. Bind callbacks to IDs by value and resolve the current model value when invoked. Publishing the same snapshot again is a no-op. A surviving focused item stays at its previous screen position within scroll limits. Preserve focus, drafts and capture for surviving visible items. Removing an item, hiding the list or scrolling a row out cancels ownership before reuse. Returning an item later does not restore a cancelled interaction.
 
@@ -1072,7 +1074,7 @@ OnNavigation is a read-only query from the leaf upward. Escape continues the sea
 
 Tab follows child order and wraps at the surface. Reverse Tab walks the same order backwards. Arrows scan the current arrangement within the boundary. Candidates need positive perpendicular overlap and a facing edge beyond or touching the source edge. The nearest edge wins, followed by greater overlap and then reverse paint order. An arrow miss at the surface is unhandled. The search uses clipped logical rectangles.
 
-Up and Down search inside the nearest vertical scroll owner first. After a spatial miss the owner can continue to an unarranged focus stop in tree order. At the edge of a fixed-height list, navigation requests one adjacent index in the current data generation. The root reveals its projected row bounds, settles layout and searches the realized row from the leading or trailing end. Tab only visits mounted rows. A new data generation, owner loss, cancellation and a competing focus transfer revoke this navigation request. A one-row viewport can recycle the source during this operation. The destination always comes from the requested index after layout.
+Up and Down search inside the nearest vertical scroll owner first. After a spatial miss the owner can continue to an unarranged focus stop in tree order. At the edge of a fixed-height list, navigation requests one adjacent index in the current data generation. The root reveals its projected row bounds, settles layout and searches the realized row from the leading or trailing end. Lists with virtual Tab traversal enabled repeat this search until they find a focus stop or reach the boundary. A new data generation, owner loss, capture, cancellation or a competing focus transfer revokes the request. A one-row viewport can recycle the source during this operation. The destination always comes from the requested index after layout.
 
 Direct and navigation focus reveal a target through nested scroll owners. A visible target stays put. An oversized target aligns at the top. `MScrollBox` accepts optional reveal padding in logical units, capped at half the spare height. Pointer focus and subsequent wheel movement do not schedule a reveal. Responsive containers may call `RequestRevealFocus()` after replacing slot geometry in `UpdateChildrenAfterLayout`. Reveal follows the current focus without sending focus notifications and stops when scrolling cannot make progress. Editable text keeps its own caret scroll.
 

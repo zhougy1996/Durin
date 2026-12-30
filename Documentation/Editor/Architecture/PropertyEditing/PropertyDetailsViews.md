@@ -16,26 +16,25 @@ is visible. Collapsed branches retain pending refreshes until expansion.
 Headless hosts call `FMonaWidgetRoot::TickWidgets()` before `Update()`.
 The view retains weak targets in selection order and ignores duplicates.
 
-`GenerateDetailNodes` returns the first layout's filtered roots. Multi-object
-selection matches placements by identity and path before `FDetailItemNode`
-combines their handles. `IDetailTreeNode::GenerateChildren` delegates to each
-item to generate its own binding and reflected children. Adjacent fixed slots share a count under the first matching item.
+`FDetailLayoutData` coordinates the selected objects' builders. Search selects
+ordered references to existing nodes. Multi-object selection matches occurrences
+by property, fixed index, owner and path before the item combines handles.
+Adjacent fixed slots share a heading. Read the [node interface](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/IDetailTreeNode.h)
+for model inspection without mounting a widget.
 
-`IDetailTreeNode::ProjectRows` visits eligible placements in display order.
-Each layout placement owns a view-local ID. A rebuilt collection branch gets
-fresh IDs even when indices repeat. Inline axes and collection actions share
-their heading's ID. Empty groups disappear. Custom factories can decline a
-row, so projection evaluates them before pruning the group. A surviving
-custom placement keeps its widget, including while offscreen.
+A filtered node owns its display children and has a weak parent. A rebuilt
+collection branch gets fresh identities even when indices repeat. Inline axes
+and collection actions share their heading's row. Empty groups disappear.
+Custom declarations determine eligibility without invoking a widget factory.
+A collapsed branch creates no controls. Row release retires its callbacks.
 
-`MDetailsRows` publishes the hierarchy and expansion to one nonselectable
-[measured tree](../../../Runtime/Application/MonaWidgets.md#tree-views).
-Mona supplies depth, scrolling and row lifetime. Details applies the category
-offset and compact padding. `MDetailCategoryTableRow` and `MDetailGroupRow`
-render independent headings. Filtering opens matches temporarily. Ordinary
-expansion persists by group path across layout rebuilds.
+The [view](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsTree.cpp)
+binds one nonselectable [measured tree](../../../Runtime/Application/MonaWidgets.md#tree-views)
+to the active node revision. Mona supplies depth, scrolling and live expansion.
+The view stores ordinary expansion preferences by group path. Search expands
+matching branches temporarily. The item chooses a table row when it enters
+the realized range. Category and single-item rows share a binding lifetime.
 
-`MDetailSingleItemRow` combines the property editor with its caption and actions.
 `MDetailColumns` arranges existing cells at the row's available width, preserving
 mounted controls and drafts across reflow. A captured value drag defers
 reflow until capture ends. The next tick resumes layout even if the host
@@ -102,7 +101,7 @@ subscriptions and the active numeric gesture. DurinEd uses EditorStyle
 privately for group arrows and reset icons.
 
 The private [property editor factory](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/PropertyEditorFactory.cpp)
-selects a value editor from the retained row's typed binding. It supplies the
+selects a value editor from the node's typed binding. It supplies the
 read-only presentation and reset action. Inline axes share a reset button for
 the entire struct. A collection occupies the whole row. A color can add a
 swatch and hex editor before its first channel.
@@ -111,8 +110,8 @@ The numeric, text, choice, object and collection factories build Mona controls
 without retaining the view or the factory. Discrete edits go through the row's
 `PrepareWrite` callback. Numeric gestures use the view's generation-checked edit
 callback so switching rows or closing the view can settle the active transaction.
-Keep type-specific control construction in these factories and row placement in
-`MDetailsRows` when adding a new editor.
+Keep type-specific control construction in these factories and row composition in
+`FDetailTreeNode::GenerateWidgetForTableView` when adding a new editor.
 
 The view drains deferred actions in order before checking live targets. Nested
 ticks cannot traverse a partially updated form. Layout invalidation requests
@@ -124,17 +123,21 @@ validation pass. Multiple requests coalesce. A structure change checks collectio
 counts and revisions, including nested containers and changes on secondary
 owners. A captured map-key edit defers validation until release.
 
-Search and filter changes publish a new snapshot and restore the scroll
+Search and filter changes publish a new tree revision and restore the scroll
 anchor after projection. A surviving visible editor keeps focus, drafts and
 pending notifications. Inline axes share one reset and retire together.
-`MDetailsRows` generates reflected editors on demand. Detach settles focus
+Table rows generate editors on demand. Detach settles focus
 and cancels a captured drag before `OnRowReleased` invalidates callbacks
-and removes the editor's subscriptions. A later mount reads current values.
+and removes the editor's subscriptions. A later mount reads current values
+and binds fresh callbacks to the new row.
 `ForceRefresh` retires the entire generation.
 
-Permission and Modified watches have a separate index for the projection.
-They continue to cover collapsed and offscreen properties. Scrolling only
-updates the mounted editor index.
+The view checks edit permissions when the property edit epoch changes.
+Each watched node supplies the same permission result to filtering and row
+presentation. A changed permission retires the affected row, including the
+shared heading for inline controls. Write operations still validate live targets.
+Hidden properties remain observable. Modified predicates track owner changes
+and undo even for excluded rows. Scrolling only updates mounted subscriptions.
 
 Property notifications queue the affected member on every matching row. A
 whole-object notification or transaction replay queues the affected owner's rows.
@@ -232,15 +235,16 @@ Both `CustomizeDetails` and `FinalizeDetails` receive `IDetailLayoutBuilder&`.
 `FDetailLayoutBuilderImpl` owns stable `FDetailCategoryImpl` and `FDetailItemNode`
 instances. A property item stores its `FDetailPropertyRow` with a view-bound
 member handle and a separate fixed slot index. Search updates filtered child
-lists. Reacquire the spans from `GetRootTreeNodes` and `GetChildren` after a
-filter change. Expansion belongs to the host and leaves property nodes intact.
+lists. Read `GetFilteredRootTreeNodes` after a filter change. Both overloads of
+`GetChildren` append to the supplied list. Pass true to inspect unfiltered children.
 
 `WalkDetailTree` indexes layout placements for multi-selection. It stops at
 items because their generated descendants belong to the previous selection.
 `GetRow` and `GetWidgetRow` expose the original declaration. After generation,
-`GetPropertyEditor` exposes the current typed editor on a property leaf.
-Reacquire generated children and editor pointers after refreshing their branch.
-Filtering out an item releases its generated content.
+`CreatePropertyHandle` resolves a property leaf. Reacquire generated children
+after refreshing their branch.
+Filtering out an item retires mounted controls. The layout can retain generated
+nodes for a later match. Replacing a collection invalidates its old children.
 
 Reflected `CallInEditor`
 buttons use shared action validation and one transaction across common targets.
@@ -344,8 +348,8 @@ The storage and retention rules live in
 - `Engine/Source/Editor/DurinEd/Public/PropertyEditor/MonaDetailsView.h`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsViewBase.cpp`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsView.cpp`
-- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsView.cpp`
+- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsTree.cpp`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailLayoutBuilder.cpp`
 - `Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailCustomization.h`
-- `Engine/Source/Editor/DurinEd/Public/PropertyEditor/MonaDetailsView.h`
+- `Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailTreeNode.h`
 - `Engine/Tests/Native/EngineTests/Private/Editor/DetailCustomizationTests.cpp`

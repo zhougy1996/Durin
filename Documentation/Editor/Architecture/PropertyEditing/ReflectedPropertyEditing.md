@@ -4,7 +4,7 @@ Summary: Define detached property validation, stable edit targets, notifications
 
 Modules: DurinEd, CoreDObject
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
 ## Scope And Ownership
 
@@ -318,15 +318,17 @@ Outside an update, finishing during a protected transaction operation is invalid
 
 ## Retained Property Rows
 
-DurinEd's [BuildRetainedPropertyRows](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/RetainedPropertyLayout.cpp) walks inherited fields once per form build, base first. It binds bool, enum, name, string, float, double, all signed and unsigned integer widths and hard, soft or weak object fields directly, inside editable structs or in fixed arrays, dynamic arrays and maps. It skips arbitrary accessors. Intrinsic vector axes use reflected accessors. Both persistent and transient weak references with Edit support inspection, assignment and clearing. Other transient fields stay hidden. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
+DurinEd's [layout builder](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailLayoutBuilder.cpp) adds inherited fields to the layout. [Item nodes](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailItemNode.cpp) bind bool, enum, name, string, float, double, all signed and unsigned integer widths and hard, soft or weak object fields directly, inside editable structs or in fixed arrays, dynamic arrays and maps. They skip arbitrary accessors. Intrinsic vector axes use reflected accessors. Both persistent and transient weak references with Edit support inspection, assignment and clearing. The host chooses whether to include other transient fields. Explicit rows precede default rows and claim their reflected members. Each remaining handle must resolve to the enumerated member. Labels can repeat.
 
 [Struct traversal](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/StructPropertyChildren.h) requires complete field descriptors. Follow editable children and the intrinsic fields of transforms, vectors and linear colors. For a quaternion use its [angle children](#quaternion-editing). A matching group admits its subtree. A matching leaf keeps its ancestors. Resolve each path with `GetChildHandle` so reset, validation and history retain the root member and the selected leaf.
 
-Group by full category path in first-seen order and retain reflection order within each group. Empty categories use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. The layout carries no controls or draw callbacks.
+Sort sibling categories by priority and name. Keep declaration order for direct items. Uncategorized properties use General. Retain the tooltip and use DisplayName with a fallback to the reflected name. Custom declarations hold factories until realization.
 
-A customized Details view uses the [filtered layout tree](PropertyDetailsViews.md#layout-cache-and-search) for both reflected properties and custom widgets. `GenerateDetailNodes` resolves common placements and regenerates the property children on that tree. Each leaf exposes its binding through `IDetailTreeNode::GetPropertyEditor` and keeps a weak reference to its actual owner.
+A customized Details view uses the [filtered layout tree](PropertyDetailsViews.md#layout-cache-and-search) for both reflected properties and custom widgets. `FDetailLayoutData` resolves common placements and regenerates property children. Property leaves expose handles through `IDetailTreeNode::CreatePropertyHandle` and keep weak references to their actual owners.
 
-Each [retained row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve object and enum descriptors before binding booleans or numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
+A property handle identifies the target independently of the row that displays it. The layout retains typed bindings across scrolling. The mounted row owns the value controls and their subscriptions. Remounting reads the current value and installs fresh callbacks.
+
+Each [property leaf](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/RetainedPropertyLayout.h) holds one typed binding. Resolve object and enum descriptors before binding booleans or numbers. Unsupported fields produce no default row. Keep option values, control indices and display labels separate. Enum writes require the exact DEnum and a declared uint64 representation, including sign extension for negative values. Unknown stored values remain visible without a write. Duplicate captions do not merge options.
 
 Boolean activation, enum selection and reference assignment each use one typed handle write. Hard references use `FObjectKey`, soft references use the authored `FSoftObjectPath` and weak references use `FWeakObjectPtr`. Clear submits the empty value of the same type. Direct weak snapshots compare the stored keys so clearing an expired reference is observable. Ordinary object comparison still treats two unresolved weak values as equal. Undo can restore a weak target only while it remains available. Preserve owner validation and any enclosing transaction. Selection highlights and dismissed choices do not publish.
 

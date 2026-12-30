@@ -307,7 +307,7 @@ TEST(FSharedDetailCustomizationTests, ContainerBranchesShareLiveElementsAndRelea
 	EXPECT_TRUE(Element.expired());
 }
 
-TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditIdentity)
+TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedCategoriesAndFixedSlotEditTarget)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -317,49 +317,56 @@ TEST(FSharedDetailCustomizationTests, FilteringKeepsNestedItemsAndFixedSlotEditI
 	Layout->ApplyCustomization(Owner.Get(), Customization);
 	auto& Category = Layout->EditCategory("Parent|Nested");
 	Category.SetInitiallyCollapsed(true);
-	const auto Slot = Layout->GetProperty("Values", 1);
-	ASSERT_TRUE(Category.AddProperty(Slot, {}, "needle"));
-	Category.AddCustomRow("other");
+	ASSERT_TRUE(Category.AddProperty(Layout->GetProperty("Values", 1), {}, "needle"));
+	Category.AddCustomRow("other").WholeRowContent([](const FDetailWidgetContext& Context) {
+		return Context.Button("Other", [] {});
+	});
 
-	Layout->SetSearchText("needle");
-	const auto Roots = Layout->GetRootTreeNodes();
-	ASSERT_EQ(Roots.size(), 1u);
-	ASSERT_EQ(Roots.front()->GetChildren().size(), 1u);
-	const auto* Parent = Roots.front();
-	const auto* Nested = Parent->GetChildren().front();
-	EXPECT_TRUE(Nested->GetGroup().bInitiallyCollapsed);
-	ASSERT_EQ(Nested->GetChildren().size(), 1u);
-	const auto* Item = Nested->GetChildren().front();
-	const auto* Row = Item->GetRow();
-	ASSERT_NE(Row, nullptr);
-	EXPECT_EQ(Row->GetArrayIndex(), 1u);
-	const auto Member = Row->GetPropertyHandle();
+	auto CheckFilteredCategory = [&](std::string_view Query, bool Property) {
+		Layout->SetSearchText(Query);
+		const auto Roots = Layout->GetFilteredRootTreeNodes();
+		ASSERT_EQ(Roots.size(), 1u);
+		FDetailNodeList Children;
+		Roots.front()->GetChildren(Children);
+		ASSERT_EQ(Children.size(), 1u);
+		const auto Nested = Children.front();
+		EXPECT_TRUE(Nested->GetGroup().bInitiallyCollapsed);
+		Children.clear();
+		Nested->GetChildren(Children);
+		ASSERT_EQ(Children.size(), 1u);
+		const auto Item = Children.front();
+		if (Property)
+		{
+			ASSERT_TRUE(Item->GetRow());
+			ASSERT_TRUE(Item->CreatePropertyHandle());
+			EXPECT_EQ(Item->CreatePropertyHandle()->GetIndexInArray(), 1u);
+		}
+		else EXPECT_TRUE(Item->GetWidgetRow());
+	};
 
-	Layout->SetSearchText("other");
-	ASSERT_EQ(Layout->GetVisibleRowCount(), 1u);
-	ASSERT_EQ(Nested->GetChildren().size(), 1u);
-	EXPECT_NE(Nested->GetChildren().front()->GetWidgetRow(), nullptr);
+	auto CheckEditTarget = [&] {
+		std::vector<uint64> Indices;
+		for (const auto& Row : Tests::PropertyRows(Layout))
+		{
+			const auto Handle = Row.GetHandle();
+			if (const auto Index = Handle->GetIndexInArray())
+			{
+				Indices.push_back(*Index);
+				int32 Value = 0;
+				ASSERT_EQ(Handle->GetValue(Value), FPropertyAccess::Success);
+				EXPECT_EQ(Value, Owner->Values[1]);
+			}
+		}
+		EXPECT_EQ(Indices, std::vector<uint64>{1});
+	};
+	CheckFilteredCategory("needle", true);
+	CheckEditTarget();
+	CheckFilteredCategory("other", false);
+	EXPECT_TRUE(Tests::PropertyRows(Layout).empty());
 	Layout->SetSearchText({});
-	const auto Tree = GenerateDetailNodes(std::array{Layout});
-	ASSERT_EQ(Nested->GetChildren().size(), 2u);
-	EXPECT_EQ(Nested->GetChildren().front(), Item);
-	EXPECT_EQ(Item->GetRow()->GetPropertyHandle(), Member);
-	ASSERT_TRUE(std::ranges::contains(Tree, Parent));
-	ASSERT_EQ(Parent->GetChildren().front(), Nested);
-	ASSERT_EQ(Item->GetChildren().size(), 2u);
-	const auto* Element = Item->GetChildren().back()->GetPropertyEditor();
-	ASSERT_NE(Element, nullptr);
-	EXPECT_EQ(NodeOf(Element->GetHandle()), NodeOf(Slot));
-
-	Layout->SetSearchText("other");
-	GenerateDetailNodes(std::array{Layout});
-	EXPECT_TRUE(Item->GetChildren().empty());
-	Layout->SetSearchText("needle");
-	GenerateDetailNodes(std::array{Layout});
-	ASSERT_EQ(Nested->GetChildren().front(), Item);
-	ASSERT_EQ(Item->GetChildren().size(), 2u);
-	ASSERT_NE(Item->GetChildren().back()->GetPropertyEditor(), nullptr);
-	EXPECT_EQ(NodeOf(Item->GetChildren().back()->GetPropertyEditor()->GetHandle()), NodeOf(Slot));
+	CheckEditTarget();
+	CheckFilteredCategory("needle", true);
+	CheckEditTarget();
 }
 
 TEST(FSharedDetailCustomizationTests, EmbeddedLayoutsShareOwnerRootsAndRetireHandlesTogether)

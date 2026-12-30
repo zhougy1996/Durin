@@ -678,7 +678,7 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
 	auto Find = [&](FName Name) -> std::shared_ptr<FObjectPropertyEdit> {
 		const auto Field = Object->GetClass()->FindPropertyByName(Name);
-		const auto It = std::ranges::find(Rows, Field, &FRetainedPropertyRow::GetMemberProperty);
+		const auto It = std::ranges::find(Rows, Field, &FDetailPropertyBinding::GetMemberProperty);
 		if (It == Rows.end()) return {};
 		return std::get<std::shared_ptr<FObjectPropertyEdit>>(It->Binding);
 	};
@@ -689,9 +689,9 @@ TEST(FReflectedPropertyViewTests, RetainedReferencesPreserveAuthoredPathsAndWeak
 	Layout->AddDefaultProperties(Object.Get(), false);
 	const auto Filtered = Durin::Tests::PropertyRows(Layout);
 	ASSERT_EQ(Filtered.size(), 4u);
-	EXPECT_EQ(std::ranges::count(Filtered, Weak->GetMemberProperty(), &FRetainedPropertyRow::GetMemberProperty), 1);
+	EXPECT_EQ(std::ranges::count(Filtered, Weak->GetMemberProperty(), &FDetailPropertyBinding::GetMemberProperty), 1);
 	EXPECT_EQ(std::ranges::count(Filtered, GetPropertyViewHostTestReflection().WeakProperty,
-		&FRetainedPropertyRow::GetMemberProperty), 3);
+		&FDetailPropertyBinding::GetMemberProperty), 3);
 	const auto Path = MakeSoftObjectPropertyViewPath("NotLoaded");
 	std::string Error;
 	ASSERT_TRUE(Soft->Submit(Path, Error)) << Error;
@@ -777,7 +777,7 @@ TEST(FReflectedPropertyViewTests, EnumChoicesPreserveSignedAndSparseIdentityAcro
 	const auto DefaultLayout = CreateDetailLayoutBuilder();
 	DefaultLayout->AddDefaultProperties(Object.Get(), false);
 	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
-	const auto Choice = std::ranges::find(Rows, Object->GetClass()->FindPropertyByName("Choice"), &FRetainedPropertyRow::GetMemberProperty);
+	const auto Choice = std::ranges::find(Rows, Object->GetClass()->FindPropertyByName("Choice"), &FDetailPropertyBinding::GetMemberProperty);
 	ASSERT_NE(Choice, Rows.end());
 	const auto& Binding = std::get<std::shared_ptr<FEnumPropertyEdit>>(Choice->Binding);
 	const auto& Options = Binding->GetOptions();

@@ -13,11 +13,11 @@ namespace Durin
 	using namespace PropertyEditor;
 	namespace
 	{
-		auto BindScalar(const std::shared_ptr<IPropertyHandle>& Handle) -> std::optional<FRetainedPropertyRow::FBinding>
+		auto BindScalar(const std::shared_ptr<IPropertyHandle>& Handle) -> std::optional<FDetailPropertyBinding::FBinding>
 		{
 			const auto* Property = Handle->GetProperty();
 			if (!Property) return {};
-			FRetainedPropertyRow::FBinding Binding;
+			FDetailPropertyBinding::FBinding Binding;
 			using DurinCodeGen::EPropertyGenFlags;
 			if ((Property->GetKind() == EPropertyGenFlags::Object || Property->GetKind() == EPropertyGenFlags::SoftObject
 				|| Property->GetKind() == EPropertyGenFlags::WeakObject) && Property->GetReferencedClass())
@@ -47,18 +47,18 @@ namespace Durin
 
 	auto FDetailItemNode::AddChild() const -> FDetailItemNode&
 	{
-		auto& Child = Children.emplace_back(std::make_unique<FDetailItemNode>(Roots));
-		ChildNodes.push_back(Child.get());
+		auto Child = std::make_shared<FDetailItemNode>(Roots);
+		Children.push_back(Child);
 		return *Child;
 	}
 
 	auto FDetailItemNode::ClearChildren() const -> void
 	{
-		Widget.reset();
-		PlacementId = 0;
-		ChildNodes.clear();
+		ItemId = 0;
 		Children.clear();
+		FilteredChildren.clear();
 		Editor.reset();
+		PermissionEpoch.reset();
 		Branch.reset();
 		CustomWidget.reset();
 		PropertyGroup = {};
@@ -73,9 +73,9 @@ namespace Durin
 	auto FDetailItemNode::RequestRebuildChildren() const -> void
 	{
 		if (GetNodeType() == EDetailNodeType::Object)
-			return FDetailLayoutNode::RequestRebuildChildren();
+			return FDetailTreeNode::RequestRebuildChildren();
 		++RebuildRevision;
-		Roots.bRebuildRequested = true;
+		if (auto Root = Roots.lock()) Root->bRebuildRequested = true;
 	}
 
 	auto FDetailItemNode::ResolveHandle() const -> std::shared_ptr<IPropertyHandle>
@@ -101,10 +101,9 @@ namespace Durin
 		}
 		if (Requested)
 		{
-			Widget.reset();
-			PlacementId = 0;
+			ItemId = 0;
 		}
-		for (const auto& Child : Children) Child->RefreshSubtree();
+		for (const auto& Child : Children) static_cast<FDetailItemNode&>(*Child).RefreshSubtree();
 	}
 
 	auto FDetailNodeGeneration::FlushFixed() -> void
@@ -120,7 +119,7 @@ namespace Durin
 				Slot->Generated->Slots.clear();
 				Slot->Generated->Rebuild = false;
 				if (auto Handle = Slot->ResolveHandle())
-					First->GenerateFixedArray(*Slot->GetObject(), Handle, Slot->ChildFilter, 0, Slot->GetRow());
+					First->GenerateFixedArray(*Slot->GetObject(), Handle, Slot->ChildFilter, 0, Slot->GetRow().get());
 			}
 			Slots = FixedSlots;
 		}
@@ -130,7 +129,7 @@ namespace Durin
 
 	auto FDetailItemNode::GenerateChildren(FDetailNodeGeneration& Generation) const -> void
 	{
-		if (GetNodeType() == EDetailNodeType::Object) return FDetailLayoutNode::GenerateChildren(Generation);
+		if (GetNodeType() == EDetailNodeType::Object) return FDetailTreeNode::GenerateChildren(Generation);
 		auto* Owner = GetObject();
 		if (Generation.Matches.empty() || !IsValid(Owner))
 		{
@@ -159,7 +158,7 @@ namespace Durin
 			Generated->Filter = ChildFilter;
 			Generated->Rebuild = true;
 		}
-		const auto* Row = GetRow();
+		const auto Row = GetRow();
 		const auto* Field = Row ? Row->GetPropertyHandle()->GetProperty() : nullptr;
 		if (Field && Field->GetArrayDim() > 1 && !Row->GetPropertyHandle()->GetIndexInArray() && !Field->HasValueAccessors())
 		{
@@ -198,7 +197,6 @@ namespace Durin
 		auto& Child = AddChild();
 		Child.GenerateProperty(Owner, Handle, Label, Filter, Depth);
 		if (Child.Editor || !Child.Children.empty()) return &Child;
-		ChildNodes.pop_back();
 		Children.pop_back();
 		return nullptr;
 	}
@@ -312,15 +310,16 @@ namespace Durin
 		const auto& Handle = Branch->Handle;
 		auto* Owner = Branch->Owner.Get();
 		if (!Owner) return;
-		std::unordered_map<const FProperty*, std::unique_ptr<FDetailItemNode>> Previous;
-		for (auto& Child : Children)
+		std::unordered_map<const FProperty*, std::shared_ptr<FDetailItemNode>> Previous;
+		for (auto& Node : Children)
 		{
+			auto Child = std::static_pointer_cast<FDetailItemNode>(Node);
 			if (!Child->Branch && !Child->Editor) continue;
 			const auto* Field = Child->Branch ? Child->Branch->Handle->GetProperty() : Child->Editor->GetHandle()->GetProperty();
 			Previous.emplace(Field, std::move(Child));
 		}
-		ChildNodes.clear();
 		Children.clear();
+		FilteredChildren.clear();
 		VisitStructChildren(*Handle->GetProperty(), Branch->Filter, [&](const FProperty& Child, std::string_view Query) {
 			const auto It = Previous.find(&Child);
 			if (It != Previous.end())
@@ -329,7 +328,6 @@ namespace Durin
 				if ((!Old->Branch && Query.empty()) || (Old->Branch && Old->Branch->Filter == Query))
 				{
 					Old->RefreshSubtree();
-					ChildNodes.push_back(Old.get());
 					Children.push_back(std::move(Old));
 					return false;
 				}

@@ -25,11 +25,12 @@ namespace Durin::PropertyEditor
 		const FEditNumber& EditNumber;
 		const FDetailGroup* ParentGroup;
 		std::shared_ptr<FCollectionPropertyEdit> ElementActions;
+		EPropertyEditState EditState;
 
-		auto MakeArrayRow(const std::shared_ptr<FCollectionPropertyEdit>& Binding, const std::string& Label,
+		auto MakeArrayRow(const std::shared_ptr<FCollectionPropertyEdit>& Binding, TAttribute<std::string> Label,
 			const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>;
 
-		auto Create(const FRetainedPropertyRow& Row, const std::string& Axis, std::shared_ptr<MButton>& Reset) const
+		auto Create(const FDetailPropertyBinding& Row, const std::string& Axis, std::shared_ptr<MButton>& Reset) const
 			-> FPropertyValueWidget;
 
 	private:

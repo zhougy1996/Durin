@@ -150,7 +150,7 @@ namespace Durin::LevelEditor
 				for (const auto& Weak : Context.Objects) Components.push_back(Weak.Get());
 				auto Handle = PropertyEditor::MakePropertyHandle(Components, "OverrideMaterials");
 				auto Array = Handle ? Handle->AsArray() : nullptr;
-				if (!Array) return {};
+				if (!Array) return MNew<MEllipsisLabel>({.Text = "Material overrides unavailable"});
 				struct MOverrideHost final : MSizeBox
 				{
 					TMonaAttribute<std::optional<bool>, EMonaInvalidateWidgetReason::None> HasOverrides;

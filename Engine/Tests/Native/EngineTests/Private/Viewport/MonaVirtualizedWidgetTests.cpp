@@ -58,6 +58,78 @@ namespace
 		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0));
 	}
 
+	TEST(MonaVirtualizedWidgetTests, TabCrossesNonFocusablePagesAndExitsAtTheBoundary)
+	{
+		auto List = MNew<MListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+			if (Index == 2) return MNew<MLabel>({.Text = "Read only"});
+			if (Index == 3 || Index == 5) return MNew<MSizeBox>({});
+			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
+			Button->SetEnabled(Index != 1);
+			return Button;
+		}});
+		ASSERT_TRUE(List->RefreshItems(6));
+		auto Form = MNew<MVerticalBox>({});
+		auto After = MNew<MButton>({.Caption = "After"});
+		Form->AddChild(List, {.Limits = {32, 32}});
+		Form->AddChild(After);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({160, 96}, 1));
+		ASSERT_TRUE(Root.SetContent(Form));
+		Root.Update();
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		EXPECT_EQ(Root.GetFocus(), After);
+		List->SetTabThroughRows(true);
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		auto Tab = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}); };
+		ASSERT_TRUE(Tab());
+		ASSERT_TRUE(Root.GetFocus());
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(4));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
+		ASSERT_TRUE(Root.GetFocus());
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0));
+		ASSERT_TRUE(Tab());
+		ASSERT_TRUE(Tab());
+		EXPECT_EQ(Root.GetFocus(), After);
+	}
+
+	TEST(MonaVirtualizedWidgetTests, VirtualTabStopsWhenAnotherActionTakesOver)
+	{
+		FMonaWidgetRoot Root;
+		std::function<void()> Interrupt;
+		auto List = MNew<MListView>({.ItemHeight = 32, .OnGenerateRow = [&](int32 Index, std::shared_ptr<MWidget>) {
+			if (Index == 2 && Interrupt) std::exchange(Interrupt, {})();
+			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
+			Button->SetEnabled(Index != 1);
+			return Button;
+		}});
+		List->SetTabThroughRows(true);
+		ASSERT_TRUE(List->RefreshItems(4));
+		auto Form = MNew<MVerticalBox>({});
+		auto Other = MNew<MButton>({.Caption = "Other"});
+		Form->AddChild(List, {.Limits = {32, 32}});
+		Form->AddChild(Other);
+		ASSERT_TRUE(Root.SetSurface({160, 96}, 1) && Root.SetContent(Form));
+		Root.Update();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
+		ASSERT_TRUE(Root.GetCapture());
+		EXPECT_FALSE(Root.Navigate(EMonaNavigation::Next));
+		Root.LoseCapture();
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		Interrupt = [&] { Root.SetFocus(Other); };
+		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+		EXPECT_EQ(Root.GetFocus(), Other);
+
+		List->SetScrollOffset(0);
+		Root.Update();
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		Interrupt = [&] { List->RefreshItems(1); };
+		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+		Root.Update();
+		EXPECT_FALSE(Root.GetFocus());
+		EXPECT_TRUE(List->GetVisibleRow(0));
+	}
+
 	TEST(MonaVirtualizedWidgetTests, TilesNavigateAndReflowByItemWithoutBuildingTheWholeSource)
 	{
 		std::vector<FMonaListItemId> Items;
@@ -184,6 +256,25 @@ namespace
 		Open.front().Execute();
 		EXPECT_EQ(Calls, 1);
 		EXPECT_TRUE(A.MakeMenu("File").empty());
+	}
+
+	TEST(MonaVirtualizedWidgetTests, MeasuredRowsUseBoundTextOnFirstLayout)
+	{
+		const FMonaListItemId Items[] = {{1}, {2}};
+		const std::string Text = "A label wide enough to wrap across several lines";
+		auto List = MNew<MListView>({.ItemHeight = 12, .ListItemsSource = FMonaListItemsSource::Create(Items),
+			.OnGenerateRow = [&](FMonaListItemId Id, std::shared_ptr<MWidget>) {
+				auto Caption = Id.Value == 1 ? TAttribute<std::string>::CreateLambda([&] { return Text; })
+					: TAttribute<std::string>(Text);
+				return MNew<MWrappedLabel>({.Text = std::move(Caption)});
+			}});
+		List->EnableMeasuredRows();
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({120, 400}, 1) && Root.SetContent(List));
+		Root.Update();
+		const float First = List->GetLineOffset(1);
+		EXPECT_GT(First, 24.f);
+		EXPECT_FLOAT_EQ(List->GetContentHeight(), 2 * First);
 	}
 
 	TEST(MonaVirtualizedWidgetTests, MeasuredRowsKeepHeightsByIdentityAndRespectExactEdges)

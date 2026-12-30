@@ -56,7 +56,7 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	FDetailFilterTarget::FDetailFilterTarget(const FRetainedPropertyRow& Row, bool Inline)
+	FDetailFilterTarget::FDetailFilterTarget(const FDetailPropertyBinding& Row, bool Inline)
 	{
 		// Treat one vector or rotator as one property, even when search projects a single axis.
 		Handle = std::dynamic_pointer_cast<FPropertyHandleBase>(Inline ? Row.StructHandle : Row.GetHandle());

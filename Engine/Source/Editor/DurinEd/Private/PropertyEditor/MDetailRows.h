@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PropertyEditor/DetailColumns.h"
+#include "Widgets/MListView.h"
 #include "PropertyEditor/DetailFilters.h"
 #include "PropertyEditor/PropertyEditorFactory.h"
 
@@ -9,9 +10,10 @@ namespace Durin::PropertyEditor
 	class MDetailGroupRow : public MVerticalBox
 	{
 	public:
-		auto Initialize(const FDetailGroup& Group, size_t Depth, bool Expanded, std::function<void(bool)> InSave,
+		auto Initialize(const FDetailGroup& Group, size_t Depth, TAttribute<bool> Expanded, std::function<void(bool)> InSave,
 			bool Favorite, const std::shared_ptr<FDetailColumnSizeData>& Size) -> void;
-		auto SetExpanded(bool Open) -> void;
+		auto RefreshHeader(const FDetailGroup& Group, bool Favorite) -> void;
+		auto CanExpand() const -> bool { return bool(Save); }
 		auto AddCell(const std::shared_ptr<MWidget>& Cell) -> void;
 		auto ComponentReset(const FDetailMenuHost& Menu, const FDetailWidgetContext& Context,
 			const FDetailFilterTarget& Target) -> std::shared_ptr<MButton>&;
@@ -22,7 +24,7 @@ namespace Durin::PropertyEditor
 		auto OnStyleChanged() -> void override;
 		auto UpdateCaption() -> void;
 		// Widget visibility changes are deferred while input is dispatched.
-		bool bExpanded = true;
+		TAttribute<bool> IsExpanded;
 		auto HasDynamicChildren() const -> bool override { return true; }
 		auto UpdateChildrenAfterLayout() -> void override;
 		size_t GroupDepth = 0;
@@ -40,13 +42,13 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<MWidget> Title;
 	};
 
-	class MDetailCategoryTableRow final : public MDetailGroupRow
+	class MDetailCategoryHeader final : public MDetailGroupRow
 	{
 	public:
 		auto SetMenu(FDetailMenuHost Menu, std::function<std::vector<FDetailMenuItem>()> Actions) -> void;
 	};
 
-	class MDetailSingleItemRow final : public MDetailRow
+	class MDetailValueCell final : public MDetailRow
 	{
 	public:
 		struct FItem
@@ -55,15 +57,35 @@ namespace Durin::PropertyEditor
 			std::shared_ptr<MWidget> Widget;
 		};
 
-		static auto Create(const FRetainedPropertyRow& Property, const FDetailFilterTarget& Target, bool Starred,
+		static auto Create(const FDetailPropertyBinding& Property, const FDetailFilterTarget& Target, TAttribute<bool> Starred,
 			const FPropertyEditorFactory& Factory, const FDetailMenuHost& Menu,
 			const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup, size_t Depth) -> FItem;
 	};
 
-	struct FDetailRowInstance
+}
+namespace Durin
+{
+	class MDetailTableRowBase : public MTableRowBase
 	{
-		FDetailBindingSet Bindings;
+	public:
+		PropertyEditor::FDetailBindingSet Bindings;
 		std::vector<std::shared_ptr<MWidget>> Controls;
-		std::shared_ptr<MWidget> Custom;
+		std::shared_ptr<PropertyEditor::MDetailGroupRow> Header;
+		uint64 NodeId = 0;
+		auto HasCapturedControl() const -> bool
+		{
+			return std::ranges::any_of(Controls, [](const auto& Control) { return Control->HasCapture(); });
+		}
+		auto ResetRow() -> void override { Bindings.Current = false; }
+		auto ReleaseContent() -> void
+		{
+			SetContent(nullptr);
+			Controls.clear();
+			Header.reset();
+			Bindings.Clear();
+		}
 	};
+
+	class MDetailCategoryTableRow final : public MDetailTableRowBase {};
+	class MDetailSingleItemRow final : public MDetailTableRowBase {};
 }

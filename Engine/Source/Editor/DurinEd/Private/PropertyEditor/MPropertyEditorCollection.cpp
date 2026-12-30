@@ -6,7 +6,7 @@ namespace Durin::PropertyEditor
 	using Action = FCollectionPropertyEdit::EAction;
 
 	auto FPropertyEditorFactory::MakeArrayRow(const std::shared_ptr<FCollectionPropertyEdit>& Binding,
-		const std::string& Label, const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>
+		TAttribute<std::string> Label, const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>
 	{
 		auto Line = MNew<MHorizontalBox>({});
 		Line->AddChild(MNew<MEllipsisLabel>({.Text = Label, .Role = &FMonaStyles::SecondaryText}),
@@ -27,7 +27,7 @@ namespace Durin::PropertyEditor
 		Add("Remove", Action::Remove);
 		auto Actions = MNew<SMenuAnchor>({.Caption = "…", .Entries = std::move(Items)});
 		Actions->SetName("ArrayElementActions");
-		Actions->SetToolTipText("Element actions " + Label);
+		Actions->SetToolTipText("Element actions " + Label.Get());
 		Line->AddChild(Actions, {}, {.Padding = {.Right = DetailContentInset}, .Vertical = EMonaAlign::Center});
 		return Line;
 	}

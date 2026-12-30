@@ -10,7 +10,6 @@ namespace Durin
 	namespace PropertyEditor
 	{
 		struct FRootPropertyNodeList;
-		struct FDetailRowInstance;
 	}
 	class FDetailLayoutBuilderImpl;
 	class FDetailItemNode;
@@ -20,31 +19,13 @@ namespace Durin
 	struct FDetailNodeGeneration
 	{
 		const FDetailIntersection& Selection;
-		FDetailTreeNodes Matches;
+		std::span<const FDetailTreeNode* const> Matches;
 		std::vector<const FDetailItemNode*> FixedSlots;
 		auto FlushFixed() -> void;
 	};
 
-	class FDetailLayoutNode : public IDetailTreeNode
-	{
-	public:
-		auto RequestRebuildChildren() const -> void override;
-		auto GenerateChildren(FDetailNodeGeneration& Generation) const -> void override;
-		auto GetPropertyEditor() const -> const PropertyEditor::FRetainedPropertyRow* override { return nullptr; }
-		auto ProjectRows(PropertyEditor::FDetailRowContext& Context) const -> void override;
-		auto GetChildren() const -> FDetailTreeNodes override { return {}; }
-		auto GetRow() const -> const IDetailPropertyRow* override { return nullptr; }
-		auto GetWidgetRow() const -> const FDetailWidgetRow* override { return nullptr; }
-		auto GetObject() const -> DObject* override { return nullptr; }
-		auto GetGroup() const -> FDetailGroup override { return {}; }
-		auto GetChildFilter() const -> std::string_view override { return {}; }
-
-	protected:
-		mutable uint64 PlacementId = 0;
-	};
-
 	// Stores category presentation and forwards its rows to the host layout.
-	class FDetailCategoryImpl final : public IDetailCategoryBuilder, public FDetailLayoutNode
+	class FDetailCategoryImpl final : public IDetailCategoryBuilder, public FDetailTreeNode
 	{
 	public:
 		FDetailCategoryImpl(FDetailLayoutBuilderImpl& InOwner, std::string_view InName, std::string_view InLabel,
@@ -63,11 +44,9 @@ namespace Durin
 		FDetailLayoutBuilderImpl& Owner;
 		std::string Name;
 		std::string Label;
-		std::vector<const FDetailCategoryImpl*> Path;
+		std::vector<FDetailCategoryImpl*> Path;
 		auto GetNodeType() const -> EDetailNodeType override { return EDetailNodeType::Category; }
 		auto GetGroup() const -> FDetailGroup override { return {"Category:" + Name, Label, bInitiallyCollapsed}; }
-		auto GetChildren() const -> FDetailTreeNodes override { return FilteredChildren; }
-		mutable std::vector<const IDetailTreeNode*> FilteredChildren;
 		int32 SortOrder = 0;
 		bool bInitiallyCollapsed = false;
 	};
@@ -114,30 +93,40 @@ namespace Durin
 		std::string GroupLabel;
 	};
 
-	class FDetailItemNode final : public FDetailLayoutNode
+	using FDetailLayoutCustomization = std::variant<std::monostate, std::shared_ptr<FDetailPropertyRow>, FCustomRow, FFunctionGroup, FChildLayoutRow>;
+
+	class FDetailItemNode final : public FDetailTreeNode
 	{
 	public:
-		using FContent = std::variant<std::monostate, FDetailPropertyRow, FCustomRow, FFunctionGroup, FChildLayoutRow>;
-		explicit FDetailItemNode(PropertyEditor::FRootPropertyNodeList& InRoots) : Roots(InRoots) {}
-		FDetailItemNode(PropertyEditor::FRootPropertyNodeList& InRoots, const FDetailCategoryImpl* InCategory, std::string_view Keywords, FContent InContent)
+		explicit FDetailItemNode(std::weak_ptr<PropertyEditor::FRootPropertyNodeList> InRoots) : Roots(InRoots) {}
+		FDetailItemNode(std::weak_ptr<PropertyEditor::FRootPropertyNodeList> InRoots, const FDetailCategoryImpl* InCategory, std::string_view Keywords, FDetailLayoutCustomization InContent)
 			: Category(InCategory), SearchText(Keywords), Content(std::move(InContent)), Roots(InRoots) {}
 
 		auto GetNodeType() const -> EDetailNodeType override
 		{
 			return std::holds_alternative<FChildLayoutRow>(Content) ? EDetailNodeType::Object : EDetailNodeType::Item;
 		}
-		auto GetChildren() const -> FDetailTreeNodes override;
-		auto GetRow() const -> const IDetailPropertyRow* override { return std::get_if<FDetailPropertyRow>(&Content); }
+		auto GetRow() const -> std::shared_ptr<IDetailPropertyRow> override
+		{
+			if (auto* Row = std::get_if<std::shared_ptr<FDetailPropertyRow>>(&Content)) return *Row;
+			return {};
+		}
 		auto GetWidgetRow() const -> const FDetailWidgetRow* override;
 		auto GetObject() const -> DObject* override;
 		auto GetGroup() const -> FDetailGroup override;
-		auto GetChildFilter() const -> std::string_view override { return ChildFilter; }
 
-		auto GetPropertyEditor() const -> const PropertyEditor::FRetainedPropertyRow* override
+		auto GetPropertyBinding() const -> const PropertyEditor::FDetailPropertyBinding* override
 		{
 			return Editor ? &*Editor : nullptr;
 		}
-		auto ProjectRows(PropertyEditor::FDetailRowContext& Context) const -> void override;
+		auto FilterNode(const FDetailFilter& Filter) -> void override;
+		auto GenerateWidgetForTableView(const std::shared_ptr<MTableViewBase>& OwnerTable, bool AllowFavorites)
+			-> std::shared_ptr<MDetailTableRowBase> override;
+		auto IsHeadingCell() const -> bool { return bCollectionHeader; }
+		bool Starred = false;
+		auto RefreshPermission(uint64 Epoch) -> bool;
+		auto MakeValue(const std::shared_ptr<MDetailTableRowBase>& Row, size_t Depth,
+			const FDetailGroup* Group, bool AllowFavorites) -> std::shared_ptr<MWidget>;
 		auto ResetGeneratedContent() const -> void;
 		auto GetRebuildRevision() const -> uint64 override { return RebuildRevision; }
 		auto RequestRebuildChildren() const -> void override;
@@ -145,14 +134,13 @@ namespace Durin
 
 		const FDetailCategoryImpl* Category = nullptr;
 		std::string SearchText;
-		FContent Content;
+		FDetailLayoutCustomization Content;
 		mutable std::string_view ChildFilter;
 
 	private:
+		friend class FDetailTreeNode;
 		friend struct FDetailNodeGeneration;
 		auto RefreshSubtree() const -> void;
-		auto ProjectProperty(PropertyEditor::FDetailRowContext& Context) const -> void;
-		auto ProjectCustom(PropertyEditor::FDetailRowContext& Context) const -> void;
 		auto AddChild() const -> FDetailItemNode&;
 		auto AddPropertyChild(DObject& Owner, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 			std::string_view Label, std::string_view Filter, size_t Depth) const -> FDetailItemNode*;
@@ -160,10 +148,10 @@ namespace Durin
 			std::string_view Filter, size_t Depth, const IDetailPropertyRow* Placement) const -> void;
 		auto GenerateProperty(DObject& Owner, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
 			std::string_view Label, std::string_view Filter, size_t Depth) const -> void;
-		PropertyEditor::FRootPropertyNodeList& Roots;
+		std::weak_ptr<PropertyEditor::FRootPropertyNodeList> Roots;
 		struct FGeneration
 		{
-			std::vector<const IDetailTreeNode*> Matches;
+			std::vector<const FDetailTreeNode*> Matches;
 			std::string Filter;
 			std::vector<const FDetailItemNode*> Slots;
 			uint64 Revision = 0;
@@ -185,13 +173,13 @@ namespace Durin
 		auto ResolveHandle() const -> std::shared_ptr<PropertyEditor::IPropertyHandle>;
 		auto ClearChildren() const -> void;
 		auto GenerateStructChildren() const -> void;
-		mutable std::weak_ptr<PropertyEditor::FDetailRowInstance> Widget;
 		mutable FDetailGroup PropertyGroup;
 		bool bCollectionHeader = false;
 		std::shared_ptr<PropertyEditor::FCollectionPropertyEdit> ElementActions;
-		mutable std::optional<PropertyEditor::FRetainedPropertyRow> Editor;
+		mutable std::optional<PropertyEditor::FDetailPropertyBinding> Editor;
+		mutable std::optional<uint64> PermissionEpoch;
+		EPropertyEditState EditState = EPropertyEditState::ReadOnly;
+		bool bPermissionChanged = false;
 		mutable std::unique_ptr<FDetailWidgetRow> CustomWidget;
-		mutable std::vector<std::unique_ptr<FDetailItemNode>> Children;
-		mutable std::vector<const IDetailTreeNode*> ChildNodes;
 	};
 }

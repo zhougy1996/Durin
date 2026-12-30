@@ -455,7 +455,7 @@ TEST(FReflectedPropertyHandleTests, StructLeavesUseTypedWritesResetAndIndependen
 	const auto DefaultLayout = CreateDetailLayoutBuilder();
 	DefaultLayout->AddDefaultProperties(Camera.Get(), false);
 	const auto Rows = Durin::Tests::PropertyRows(DefaultLayout);
-	auto Find = [&](FName Member, FName Leaf) -> const FRetainedPropertyRow* {
+	auto Find = [&](FName Member, FName Leaf) -> const FDetailPropertyBinding* {
 		for (const auto& Row : Rows)
 			if (Row.GetMemberProperty()->NamePrivate == Member && Row.GetHandle()->GetProperty()->NamePrivate == Leaf)
 				return &Row;

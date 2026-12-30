@@ -61,6 +61,12 @@ namespace Durin
 		auto SetChildFilter(std::string_view Filter) -> void { ChildFilter = Filter; }
 		auto SetSearchValidator(std::function<bool()> Validator) -> void { SearchValidator = std::move(Validator); }
 		auto GetSearchValidator() const -> const std::function<bool()>& { return SearchValidator; }
+		auto IsAvailable(bool ShowFunctions) const -> bool
+		{
+			return Build && (!bRequiresFunctions || ShowFunctions)
+				&& std::ranges::all_of(Objects, [](const auto& Target) { return Target.IsValid(); });
+		}
+		auto RequireFunctions() -> void { bRequiresFunctions = true; }
 		auto HasContent() const -> bool { return bool(Build); }
 		DURINED_API auto Create(const FDetailWidgetContext& Context) const -> std::shared_ptr<MWidget>;
 
@@ -68,6 +74,7 @@ namespace Durin
 		std::string Label, ChildFilter;
 		std::function<bool()> SearchValidator;
 		FFactory Build, MultiBuild;
+		bool bRequiresFunctions = false;
 		std::string MultiId;
 		std::vector<TWeakObjectPtr<DObject>> Objects;
 	};

@@ -82,24 +82,6 @@ namespace Durin::PropertyEditor
 			return Target.GetEditState() == EPropertyEditState::Editable;
 		}
 
-		auto IsSupportedMember(const FProperty* Property) -> bool
-		{
-			if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
-			{
-				const auto* Array = static_cast<const FArrayProperty*>(Property);
-				return Array->GetInner() && Array->HasArrayOps()
-					&& Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess);
-			}
-			if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map)
-				return SupportsMap(*static_cast<const FMapProperty*>(Property));
-			if (MatchesValueType<FObjectKey>(Property))
-				return static_cast<const FObjectProperty*>(Property)->HasObjectValueWriter();
-			return (Property && DurinCodeGen::IsNumericKind(Property->GetKind()) && (!Property->HasValueAccessors() || IsVectorAxis(*Property)))
-				|| MatchesValueType<bool>(Property) || MatchesValueType<FName>(Property) || MatchesValueType<std::string>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
-				|| MatchesValueType<FSoftObjectPath>(Property) || MatchesValueType<FWeakObjectPtr>(Property)
-				|| MatchesValueType<FStructValue>(Property);
-		}
-
 		auto ResolveBoundPath(DObject* Owner, const FPropertyEditTarget& Target, FResolvedPropertyValue& OutValue) -> bool
 		{
 			return Owner && Target.SnapshotContainer == Owner && ResolveReflectedPropertyValue(Target, OutValue).has_value();
@@ -121,7 +103,7 @@ namespace Durin::PropertyEditor
 				|| Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate) != Target.MemberProperty
 				|| (RequireEditable && Target.GetEditState() != EPropertyEditState::Editable)) return {};
 			const auto* Field = Target.LeafProperty;
-			if (!IsSupportedMember(Field) || Field->GetKind() == Kind::Array || Field->GetKind() == Kind::Map
+			if (!SupportsPropertyEditing(Field) || Field->GetKind() == Kind::Array || Field->GetKind() == Kind::Map
 				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field)
 					&& !MatchesValueType<FLinearColor>(Field) && !IsVectorStruct(GetChildStruct(*Field)))) return {};
 			const DObject* Root = Target.Object;
@@ -167,6 +149,24 @@ namespace Durin::PropertyEditor
 				Default.Container, Default.Index, Graph) != EPropertyIdentityResult::Different) return {};
 			return Default;
 		}
+	}
+
+	auto SupportsPropertyEditing(const FProperty* Property) -> bool
+	{
+		if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
+		{
+			const auto* Array = static_cast<const FArrayProperty*>(Property);
+			return Array->GetInner() && Array->HasArrayOps()
+				&& Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess);
+		}
+		if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map)
+			return SupportsMap(*static_cast<const FMapProperty*>(Property));
+		if (MatchesValueType<FObjectKey>(Property))
+			return static_cast<const FObjectProperty*>(Property)->HasObjectValueWriter();
+		return (Property && DurinCodeGen::IsNumericKind(Property->GetKind()) && (!Property->HasValueAccessors() || IsVectorAxis(*Property)))
+			|| MatchesValueType<bool>(Property) || MatchesValueType<FName>(Property) || MatchesValueType<std::string>(Property) || MatchesValueType<FPropertyEnumValue>(Property)
+			|| MatchesValueType<FSoftObjectPath>(Property) || MatchesValueType<FWeakObjectPtr>(Property)
+			|| MatchesValueType<FStructValue>(Property);
 	}
 
 	// All three handles share the authored Euler branch until the stored orientation changes.
@@ -664,7 +664,7 @@ namespace Durin::PropertyEditor
 		if (!PerObject.empty()) return std::ranges::all_of(PerObject, [](const auto& H) { return H->IsEditable(); });
 		const auto Target = ResolveTarget();
 		FResolvedPropertyValue Leaf;
-		return ResolveBoundPath(Target.Object, Target, Leaf) && IsEditablePath(Target) && IsSupportedMember(Target.LeafProperty);
+		return ResolveBoundPath(Target.Object, Target, Leaf) && IsEditablePath(Target) && SupportsPropertyEditing(Target.LeafProperty);
 	}
 
 	auto FPropertyHandleBase::ResolveTarget() const -> FPropertyEditTarget

@@ -40,7 +40,7 @@ namespace Durin::PropertyEditor
 		};
 	}
 
-	auto MDetailSingleItemRow::Create(const FRetainedPropertyRow& Property, const FDetailFilterTarget& Target, bool Starred,
+	auto MDetailValueCell::Create(const FDetailPropertyBinding& Property, const FDetailFilterTarget& Target, TAttribute<bool> Starred,
 		const FPropertyEditorFactory& Factory, const FDetailMenuHost& Menu,
 		const std::shared_ptr<FDetailColumnSizeData>& Size, MDetailGroupRow* InlineGroup, size_t Depth) -> FItem
 	{
@@ -64,7 +64,7 @@ namespace Durin::PropertyEditor
 		if (!Control->GetToolTip()) Control->SetToolTipText(Tip);
 		auto Content = Reset ? MDetailColumns::WithResetSlot(Control, Reset) : Control;
 
-		auto Surface = std::make_shared<MDetailSingleItemRow>();
+		auto Surface = std::make_shared<MDetailValueCell>();
 		Surface->Open = PropertyMenu(Menu, Context, Property, Control, Target.FavoriteAction(Context));
 		auto Caption = Property.Label;
 		const auto Handle = Property.GetHandle();
@@ -74,16 +74,18 @@ namespace Durin::PropertyEditor
 			if (auto Index = Handle->GetIndexInArray(); Index && Caption == MakePropertyLabel(*Field, *Index))
 				Caption = std::format("[{}]", *Index);
 		}
+		auto Display = [&](const std::string& Text) {
+			return Starred.Transform([Text](bool Favorite) { return Favorite ? "★ " + Text : Text; });
+		};
 		if (Factory.ElementActions || Caption != Property.Label)
 		{
-			Surface->ReplaceContent(Factory.MakeArrayRow(Factory.ElementActions, Starred ? "★ " + Caption : Caption, Content));
+			Surface->ReplaceContent(Factory.MakeArrayRow(Factory.ElementActions, Display(Caption), Content));
 			return {Control, Surface};
 		}
 
 		if (Factory.ParentGroup && Caption.starts_with(Factory.ParentGroup->Label + " "))
 			Caption.erase(0, Factory.ParentGroup->Label.size() + 1);
-		if (Starred) Caption = "★ " + Caption;
-		auto Label = MNew<MEllipsisLabel>({.Text = Caption});
+		auto Label = MNew<MEllipsisLabel>({.Text = Display(Caption)});
 		Label->SetToolTipText(Tip);
 		auto Columns = std::make_shared<MDetailColumns>(Size);
 		Columns->SetCells(Label, Content, Depth);

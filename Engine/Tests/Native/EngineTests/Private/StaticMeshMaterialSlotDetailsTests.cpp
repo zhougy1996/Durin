@@ -34,7 +34,7 @@ namespace
 	{
 		auto* Slots = static_cast<Durin::FArrayProperty*>(Mesh->GetClass()->FindPropertyByName("MaterialSlots"));
 		const uint64 Index = Slots->Num(Mesh);
-		Slots->Resize(Mesh, Index + 1);
+		Slots->Resize(Mesh, Index + 1).value();
 		auto* Slot = static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, Index));
 		Slot->Name = Durin::FName(Name);
 		Slot->SourceName = std::string(Name);

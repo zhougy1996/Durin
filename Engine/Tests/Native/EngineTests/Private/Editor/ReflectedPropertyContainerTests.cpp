@@ -25,10 +25,12 @@ TEST(FReflectedPropertyHandleTests, SecondaryRebuildRequestOnlyReplacesMatchedEd
 	AddFields(*Layouts[1], B.Get());
 	const auto Before = Tests::PropertyRows(Layouts);
 	ASSERT_EQ(Before.size(), 2u);
-	const auto Secondary = Layouts[1]->GetRootTreeNodes();
+	const auto Secondary = Layouts[1]->GetFilteredRootTreeNodes();
 	ASSERT_EQ(Secondary.size(), 1u);
-	ASSERT_EQ(Secondary.front()->GetChildren().size(), 2u);
-	Secondary.front()->GetChildren().front()->RequestRebuildChildren();
+	FDetailTreeNodes Children;
+	Secondary.front()->GetChildren(Children);
+	ASSERT_EQ(Children.size(), 2u);
+	Children.front()->RequestRebuildChildren();
 	const auto After = Tests::PropertyRows(Layouts);
 	ASSERT_EQ(After.size(), 2u);
 	EXPECT_NE(Before[0].Binding, After[0].Binding);

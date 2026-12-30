@@ -53,8 +53,9 @@ namespace Durin
 		};
 		if (Path.empty()) return Find(Find, Scope);
 
-		if (!Reverse)
-			for (const auto& Child : Path.front().Widget->GetChildren())
+		const auto& Start = *Path.front().Widget;
+		if (!Reverse && Start.IsEnabled() && Start.IsVisible() && Start.RenderTransform.Inverse())
+			for (const auto& Child : Start.GetChildren())
 				if (auto* Hit = Find(Find, *Child)) return Hit;
 
 		for (size_t I = 0; Path[I].Widget.get() != &Scope; ++I)
@@ -113,15 +114,19 @@ namespace Durin
 	}
 
 	// A realized destination or a consumed virtual request ends the search.
-	auto FMonaWidgetRoot::FindInScrollOwner(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction,
+	auto FMonaWidgetRoot::FindInScrollOwner(FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction,
 		MWidget*& Found) -> bool
 	{
 		const bool Reverse = Direction == EMonaNavigation::Up || Direction == EMonaNavigation::Previous;
 		const bool Sequential = Direction == EMonaNavigation::Next || Direction == EMonaNavigation::Previous;
-		for (size_t I = 1; I < Path.size() && Path[I - 1].Widget.get() != &Scope; ++I)
+		for (size_t I = 1; I < Path.size() && Path[I - 1].Widget.get() != &Scope;)
 		{
 			auto& Owner = *Path[I].Widget;
-			if (!Owner.IsVerticalScrollOwner()) continue;
+			if (!Owner.IsVerticalScrollOwner())
+			{
+				++I;
+				continue;
+			}
 			Found = Sequential ? FindSequential(Path, Owner, Reverse, false)
 				: FindDirectional(*Path.front().Widget, Owner, Direction, false);
 			if (Found) return true;
@@ -134,7 +139,11 @@ namespace Durin
 				return true;
 			}
 			auto Request = Owner.RequestAdjacentChild(*Path[I - 1].Widget, Direction);
-			if (!Request.Resolve || !RevealPath(Path, I, Request.Bounds)) continue;
+			if (!Request.Resolve || !RevealPath(Path, I, Request.Bounds))
+			{
+				++I;
+				continue;
+			}
 
 			// A one-row viewport can recycle the source itself. The owner must
 			// survive layout, and no other transfer may intervene.
@@ -146,8 +155,20 @@ namespace Durin
 			const bool LostSource = User().FocusVersion == Before + 1 && !GetFocus()
 				&& User().FocusCause == EMonaFocusCause::Cancel;
 			if (!Live || GetCapture() || (User().FocusVersion != Before && !LostSource)) return true;
-			if (auto Row = Request.Resolve(LostSource)) Found = FindSequential({}, *Row, Reverse, false);
-			return true;
+			auto Row = Request.Resolve(LostSource);
+			if (!Row) return true;
+			Found = FindSequential({}, *Row, Reverse, false);
+			if (Found || !Sequential) return true;
+
+			// A tab stop can be several pages away. Once the source scrolls out,
+			// continue from the revealed row without focusing intermediate controls.
+			// Keep the outer path so traversal can also leave the list at its boundary.
+			if (!GetFocus())
+			{
+				Path.erase(Path.begin(), Path.begin() + (I - 1));
+				Path.front() = {Row, Row->GetArrangedGeometry()};
+				I = 1;
+			}
 		}
 		return false;
 	}

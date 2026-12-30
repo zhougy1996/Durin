@@ -140,9 +140,9 @@ TEST(FActorComponentDetailsTests, CameraFramingPrecedesPostProcessing)
 	auto* Camera = NewObject<DCameraComponent>();
 	Layout->ApplyCustomization(Camera, *LevelEditor::CreateComponentDetailsCustomization());
 	Layout->AddDefaultProperties(Camera, false);
-	const auto Nodes = Layout->GetRootTreeNodes();
+	const auto Nodes = Layout->GetFilteredRootTreeNodes();
 	auto Category = [&](std::string_view Label) {
-		return std::ranges::find_if(Nodes, [&](const auto* Node) { return Node->GetGroup().Label == Label; });
+		return std::ranges::find_if(Nodes, [&](const auto& Node) { return Node->GetGroup().Label == Label; });
 	};
 	ASSERT_NE(Category("Post Process"), Nodes.end());
 	EXPECT_LT(Category("Projection"), Category("View Distance"));
@@ -328,7 +328,7 @@ TEST(IDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 	EXPECT_EQ(Customization.Object, Actor);
 	EXPECT_EQ(Customization.Host, &Editor);
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 2u);
-	const auto Categories = Layout->GetRootTreeNodes();
+	const auto Categories = Layout->GetFilteredRootTreeNodes();
 	ASSERT_EQ(Categories.size(), 2u);
 	EXPECT_EQ(Categories[0]->GetGroup().Label, "Earlier");
 	EXPECT_EQ(Categories[1]->GetGroup().Label, "Later");

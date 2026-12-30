@@ -5,7 +5,7 @@
 #include "PropertyEditor/DetailWidgetRow.h"
 #include "DObject/Function.h"
 #include "PropertyEditor/EditorFunctionAction.h"
-#include "PropertyEditor/IDetailTreeNode.h"
+#include "PropertyEditor/DetailTreeNode.h"
 
 namespace Durin::PropertyEditor { enum class EPropertyDataValidationResult : uint8; }
 
@@ -76,14 +76,19 @@ namespace Durin
 		virtual auto AddDefaultFunctions() -> void = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;
 		virtual auto GetVisibleRowCount() const -> uint32 = 0;
-		virtual auto GetRootTreeNodes() const -> FDetailTreeNodes = 0;
+		virtual auto GetAllRootTreeNodes() const -> const FDetailNodeList& = 0;
+		virtual auto GetFilteredRootTreeNodes() const -> const FDetailNodeList& = 0;
 		virtual auto CreateChildLayout(std::shared_ptr<IDetailHostContext> Host = {}) const
 			-> std::shared_ptr<IDetailLayoutBuilder> = 0;
 	};
 
-	// Regenerate bindings and reflected children on the first layout's existing nodes.
-	// The returned span borrows the layout until its filter or selection changes.
-	DURINED_API auto GenerateDetailNodes(std::span<const std::shared_ptr<IDetailLayoutBuilder>> Layouts) -> FDetailTreeNodes;
+	// Layout builders own property maps and customization lifetime for each selected object.
+	struct FDetailLayoutData
+	{
+		std::vector<std::shared_ptr<IDetailLayoutBuilder>> Builders;
+		auto FilterDetailLayout(const FDetailFilter& Filter) const -> FDetailNodeList;
+		DURINED_API auto GetRootTreeNodes() const -> FDetailNodeList;
+	};
 
 	DURINED_API auto CreateDetailLayoutBuilder(std::string_view SearchText = {}, std::shared_ptr<IDetailHostContext> Host = {})
 		-> std::shared_ptr<IDetailLayoutBuilder>;

@@ -95,7 +95,7 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	auto PropertyMenu(FDetailMenuHost Host, FDetailWidgetContext Context, const FRetainedPropertyRow& Row,
+	auto PropertyMenu(FDetailMenuHost Host, FDetailWidgetContext Context, const FDetailPropertyBinding& Row,
 		const std::shared_ptr<MWidget>& Control, FDetailMenuItem Favorite, std::string Axis) -> std::function<void(FVector2f)>
 	{
 		return [Host, Context = std::move(Context), Binding = Row.Binding, Name = Row.Label, Control, Axis, Favorite = std::move(Favorite)](FVector2f Point) {

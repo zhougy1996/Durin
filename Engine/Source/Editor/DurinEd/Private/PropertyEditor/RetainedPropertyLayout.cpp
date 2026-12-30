@@ -7,7 +7,6 @@
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Property.h"
-#include "DObject/ObjectDelegates.h"
 #include "Components/SceneComponent.h"
 #include "PropertyEditor/DetailRowBindings.h"
 #include "Widgets/MWidget.h"
@@ -146,7 +145,7 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	FRetainedPropertyRow::FRetainedPropertyRow(DObject& InOwner, std::string_view InLabel, FBinding InBinding)
+	FDetailPropertyBinding::FDetailPropertyBinding(DObject& InOwner, std::string_view InLabel, FBinding InBinding)
 		: Label(InLabel), Binding(std::move(InBinding)), Owner(&InOwner)
 	{
 		if (const auto* Leaf = std::visit([](const auto& Edit) { return Edit->GetLeaf(); }, Binding))
@@ -156,15 +155,13 @@ namespace Durin::PropertyEditor
 	auto FDetailBindingSet::Bind(const std::shared_ptr<IPropertyHandle>& Handle, std::function<bool(bool)> Update, bool Live) -> void
 	{
 		if (!Handle) return;
-		Rows.emplace_back(FRow{Handle, Handle->GetMemberProperty(), Handle->GetEditState(), std::move(Update), *this, Live});
+		Rows.emplace_back(FRow{Handle, Handle->GetMemberProperty(), std::move(Update), *this, Live});
 	}
 
 	auto FDetailRowBindings::Include(FDetailBindingSet& Set) -> void
 	{
 		for (auto& Row : Set.Rows)
 		{
-			Observed.push_back(&Row);
-			if (!Row.Publish) continue;
 			bool Live = Row.Live;
 			// A mixed row depends on every selected owner, including child component layouts.
 			for (const auto& Binding : static_cast<const FPropertyHandleBase&>(*Row.Handle).GetNodeBindings())
@@ -186,7 +183,6 @@ namespace Durin::PropertyEditor
 	auto FDetailRowBindings::RemoveRetired() -> void
 	{
 		auto Retired = [](const FRow* Row) { return !Row->Owner.Current; };
-		std::erase_if(Observed, Retired);
 		std::erase_if(Pending, Retired);
 		std::erase_if(LiveRows, Retired);
 		std::erase_if(ByOwner, [&](const auto& Entry) { return Retired(Entry.second); });
@@ -205,18 +201,11 @@ namespace Durin::PropertyEditor
 
 	auto FDetailRowBindings::Update() -> bool
 	{
-		// Conditions may depend on another object. A permission change alters the
-		// projected controls, but leaves the property maps intact.
 		bool Current = true;
 		auto Retire = [&](FRow* Row) {
 			Row->Owner.bRebuild = true;
 			Current = false;
 		};
-		const auto Epoch = GetPropertyEditStateEpoch();
-		if (std::exchange(EditStateEpoch, Epoch) != Epoch)
-			for (auto* Row : Observed)
-				if (Row->State != Row->Handle->GetEditState()) Retire(Row);
-
 		// Drain all owners even if one branch needs different controls.
 		for (auto* Row : LiveRows)
 			if (!Row->Dirty && !Row->Owner.bRebuild && !Row->Publish(false)) Retire(Row);

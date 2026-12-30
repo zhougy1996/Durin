@@ -186,7 +186,7 @@ namespace Durin
 		auto RequestRevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealFocus(const FWidgetPath& Path) -> void;
 		auto RevealPath(const FWidgetPath& Path, size_t First, FMonaRect Target) -> bool;
-		auto FindInScrollOwner(const FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
+		auto FindInScrollOwner(FWidgetPath& Path, MWidget& Scope, EMonaNavigation Direction, MWidget*& Found) -> bool;
 		auto DetectDrag(const FMonaInput& Event) -> bool;
 		auto RouteDrag(const FMonaInput& Event) -> void;
 		auto ChangeDragTarget(const FWidgetPath& Next) -> void;

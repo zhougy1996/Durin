@@ -51,11 +51,11 @@ namespace
 	template<typename T>
 	auto FindControl(FMonaWidgetRoot& Root, auto Matches) -> std::shared_ptr<T>
 	{
-		std::unordered_set<MWidget*> Visited;
+		std::set<std::weak_ptr<MWidget>, std::owner_less<>> Visited;
 		while (Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}))
 		{
 			const auto Focus = Root.GetFocus();
-			if (!Focus || !Visited.insert(Focus.get()).second) break;
+			if (!Focus || !Visited.emplace(Focus).second) break;
 			if (auto Field = std::dynamic_pointer_cast<T>(Focus); Field && Matches(*Field)) return Field;
 		}
 		return {};
@@ -115,7 +115,7 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceRejectsInvalidTargetsAndSupport
 	TStrongObjectPtr<DTextureCube> Second(NewObject<DTextureCube>());
 	const auto Layout = BuildComponentLayout(*Sky);
 	auto Fields = Durin::Tests::PropertyRows(Layout);
-	const auto It = std::ranges::find(Fields, Sky->GetClass()->FindPropertyByName("TextureCube"), &FRetainedPropertyRow::GetMemberProperty);
+	const auto It = std::ranges::find(Fields, Sky->GetClass()->FindPropertyByName("TextureCube"), &FDetailPropertyBinding::GetMemberProperty);
 	ASSERT_NE(It, Fields.end());
 	auto Binding = std::get<std::shared_ptr<FObjectPropertyEdit>>(It->Binding);
 	ASSERT_TRUE(std::get<FObjectKey>(Binding->Read()->Value).IsNull());
@@ -181,6 +181,46 @@ TEST(FDetailsPanelTargetingTests, ConditionsGateWritesAndResetAtSubmission)
 	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Hidden);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Editable);
+}
+
+TEST(FDetailsPanelTargetingTests, ModifiedFilterTracksHiddenConditionsAndUndo)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
+	auto View = CreateDetailView({.CustomizeLayout = [](IDetailLayoutBuilder& Layout) {
+		Layout.ReplaceDefaultProperties();
+		Layout.EditCategory("Cloud").AddProperty(Layout.GetProperty("CloudShadowStrength"));
+	}});
+	View->SetObject(Light.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({585, 500}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
+	Refresh();
+	auto Modified = FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("Modified"); });
+	ASSERT_TRUE(Modified);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	auto FindStrength = [&] {
+		Refresh();
+		View->FocusSearch();
+		return FindControl<MNumericDrag>(Root, [](auto&) { return true; });
+	};
+	Light->SetCastCloudShadows(true);
+	EXPECT_FALSE(FindStrength());
+	auto Strength = MakePropertyHandle(*Light.Get(), "CloudShadowStrength");
+	ASSERT_EQ(Strength->SetValue(0.5f), FPropertyAccess::Success);
+	ASSERT_TRUE(FindStrength());
+	Light->SetCastCloudShadows(false);
+	EXPECT_FALSE(FindStrength());
+	Light->SetCastCloudShadows(true);
+	ASSERT_TRUE(FindStrength());
+	ASSERT_TRUE(History->Undo());
+	EXPECT_FALSE(FindStrength());
+	ASSERT_TRUE(History->Redo());
+	ASSERT_TRUE(FindStrength());
+	View->Close();
 }
 
 TEST(FDetailsPanelTargetingTests, CombinedTransformResetUsesEachDefaultAndOneUndoPerGroup)
@@ -461,23 +501,20 @@ TEST(FDetailsPanelTargetingTests, ScrollingAwayCancelsDragAndRemountReadsCurrent
 	View->Close();
 }
 
-TEST(FDetailsPanelTargetingTests, RebuildAndSearchRetainUnchangedSiblingWidgets)
+TEST(FDetailsPanelTargetingTests, RebuildAndSearchPreserveSiblingFocusAndRetireStaleActions)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
 	IDetailLayoutBuilder* Layout = nullptr;
-	int Kept = 0, Changed = 0;
 	std::shared_ptr<MWidget> First, Second;
 	std::function<bool()> Current;
 	auto View = CreateDetailView({.CustomizeLayout = [&](IDetailLayoutBuilder& Builder) {
 		Layout = &Builder;
 		auto& Category = Builder.EditCategory("Probe");
 		Category.AddCustomRow("Keep").WholeRowContent([&](const FDetailWidgetContext& Context) {
-			++Kept;
 			return First = Context.Button("Keep", [] {});
 		});
 		Category.AddCustomRow("Other").WholeRowContent([&](const FDetailWidgetContext& Context) {
-			++Changed;
 			Current = Context.IsCurrent;
 			return Second = Context.Button("Other", [] {});
 		});
@@ -489,20 +526,20 @@ TEST(FDetailsPanelTargetingTests, RebuildAndSearchRetainUnchangedSiblingWidgets)
 	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
 	Refresh();
 	ASSERT_TRUE(Layout && First && Second);
-	const auto Roots = Layout->GetRootTreeNodes();
-	const auto Category = std::ranges::find_if(Roots, [](auto* Node) { return Node->GetGroup().Id == "Category:Probe"; });
+	const auto Roots = Layout->GetFilteredRootTreeNodes();
+	const auto Category = std::ranges::find_if(Roots, [](const auto& Node) { return Node->GetGroup().Label == "Probe"; });
 	ASSERT_NE(Category, Roots.end());
-	ASSERT_EQ((*Category)->GetChildren().size(), 2u);
-	auto* Target = (*Category)->GetChildren().back();
-	const auto Old = Second;
+	FDetailTreeNodes Children;
+	(*Category)->GetChildren(Children);
+	ASSERT_EQ(Children.size(), 2u);
+	auto Target = Children.back();
 	const auto Retired = Current;
+	ASSERT_TRUE(Retired());
 	First->RequestFocus();
 	Target->RequestRebuildChildren();
 	Target->RequestRebuildChildren();
-	EXPECT_EQ(Changed, 1);
 	Refresh();
-	EXPECT_EQ(Changed, 2);
-	EXPECT_FALSE(Old->IsMounted());
+	ASSERT_TRUE(Second->IsMounted());
 	EXPECT_FALSE(Retired());
 	EXPECT_TRUE(Current());
 	EXPECT_EQ(Root.GetFocus(), First);
@@ -515,17 +552,101 @@ TEST(FDetailsPanelTargetingTests, RebuildAndSearchRetainUnchangedSiblingWidgets)
 	EXPECT_TRUE(Second->IsMounted());
 	Search->CancelComposition();
 	Search->SetMarkedText("k", {1});
+	const auto BeforeFilter = Current;
 	Search->CommitText("k");
 	Refresh();
 	EXPECT_FALSE(Second->IsMounted());
-	EXPECT_FALSE(Current());
+	EXPECT_FALSE(BeforeFilter());
 	EXPECT_TRUE(First->IsMounted());
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Backspace}));
 	Refresh();
-	EXPECT_EQ(Kept, 1);
-	EXPECT_EQ(Changed, 3);
+	EXPECT_TRUE(Current());
+	EXPECT_FALSE(BeforeFilter());
 	EXPECT_TRUE(Second->IsMounted());
 	View->Close();
+}
+
+
+TEST(FDetailsPanelTargetingTests, CustomRowsAreRealizedOnlyInsideExpandedViewport)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DSceneComponent> Owner(NewObject<DSceneComponent>());
+	int Created = 0;
+	std::function<bool()> Current;
+	auto View = CreateDetailView({.CustomizeLayout = [&](IDetailLayoutBuilder& Layout) {
+		Layout.ReplaceDefaultProperties();
+		auto& Group = Layout.EditCategory("Large");
+		Group.SetInitiallyCollapsed(true);
+		for (int I = 0; I < 500; ++I)
+			Group.AddCustomRow("Entry").WholeRowContent([&](const FDetailWidgetContext& Context) {
+				++Created;
+				Current = Context.IsCurrent;
+				return Context.Button("Entry", [] {});
+			});
+	}});
+	View->SetObject(Owner.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({585, 500}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	auto Refresh = [&] { Root.TickWidgets(); Root.Update(); };
+	Refresh();
+	EXPECT_EQ(Created, 0);
+	View->FocusSearch();
+	Root.Update();
+	auto Heading = FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("DetailsGroup"); });
+	ASSERT_TRUE(Heading);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	ASSERT_GT(Created, 0);
+	EXPECT_LT(Created, 500);
+	ASSERT_TRUE(Root.SetFocus(Heading));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Refresh();
+	EXPECT_FALSE(Current());
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, DuplicateRowsRetireTogetherWhenSelectionChangesBeforeLayout)
+{
+	using namespace Durin;
+	TStrongObjectPtr<DSceneComponent> First(NewObject<DSceneComponent>());
+	TStrongObjectPtr<DSceneComponent> Second(NewObject<DSceneComponent>());
+	std::array<std::function<bool()>, 2> Current;
+	std::array<std::weak_ptr<MWidget>, 2> Controls;
+	auto View = CreateDetailView({.CustomizeLayout = [&](IDetailLayoutBuilder& Layout) {
+		Layout.ReplaceDefaultProperties();
+		auto& Group = Layout.EditCategory("Probe");
+		for (size_t I = 0; I < Controls.size(); ++I)
+			Group.AddCustomRow("Same").WholeRowContent([&, I](const FDetailWidgetContext& Context) {
+				Current[I] = Context.IsCurrent;
+				auto Control = Context.Button("Same", [] {});
+				Controls[I] = Control;
+				return Control;
+			});
+	}});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({585, 500}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	View->SetObject(First.Get());
+	Root.TickWidgets();
+	Root.Update();
+	auto A = Controls[0].lock(), B = Controls[1].lock();
+	ASSERT_TRUE(A && B && A != B && A->IsMounted() && B->IsMounted());
+	const auto Previous = Current;
+	ASSERT_TRUE(Previous[0]() && Previous[1]());
+	View->ForceRefresh();
+	Root.TickWidgets();
+	View->SetObject(Second.Get());
+	EXPECT_FALSE(Previous[0]());
+	EXPECT_FALSE(Previous[1]());
+	Root.TickWidgets();
+	Root.Update();
+	EXPECT_FALSE(A->IsMounted());
+	EXPECT_FALSE(B->IsMounted());
+	ASSERT_TRUE(Current[0]() && Current[1]());
+	View->Close();
+	EXPECT_FALSE(Current[0]());
+	EXPECT_FALSE(Current[1]());
 }
 
 TEST(FDetailsPanelTargetingTests, CategoryExpansionSurvivesDetailsRebuild)
@@ -590,6 +711,16 @@ TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueCh
 	ASSERT_TRUE(Scale);
 	auto Left = [](const auto& Field) { return Field->GetArrangedGeometry().Bounds.Min.x; };
 	const auto Initial = Left(Location);
+	auto FindReset = [&] {
+		return FindControl<MButton>(Root, [](auto& Button) { return Button.GetName() == FName("ResetToDefault"); });
+	};
+	ASSERT_TRUE(Root.SetFocus(Location));
+	auto LocationReset = FindReset();
+	ASSERT_TRUE(LocationReset);
+	ASSERT_TRUE(Root.SetFocus(Rotation));
+	auto RotationReset = FindReset();
+	ASSERT_TRUE(RotationReset);
+	ASSERT_NE(LocationReset, RotationReset);
 	Scene->SetRelativeLocation({-123456.75, 12, 0});
 	Root.TickWidgets();
 	Root.Update();
@@ -604,6 +735,8 @@ TEST(FDetailsPanelTargetingTests, TransformAxesStayAlignedAcrossWidthsAndValueCh
 			ASSERT_TRUE(Field->GetArrangedGeometry().IsArranged());
 		EXPECT_FLOAT_EQ(Left(Location), Left(Rotation));
 		EXPECT_FLOAT_EQ(Left(Location), Left(Scale));
+		EXPECT_FLOAT_EQ(Left(LocationReset), Left(RotationReset));
+		EXPECT_GE(Left(LocationReset), Location->GetArrangedGeometry().Bounds.Max.x);
 		if (Width <= 300) EXPECT_FLOAT_EQ(Left(Location), Left(X));
 		else EXPECT_GT(Left(Location), Left(X));
 		if (Width <= 310) EXPECT_FLOAT_EQ(Left(X->GetParent()), PropertyEditor::DetailContentInset);
@@ -715,7 +848,17 @@ TEST(FDetailsPanelTargetingTests, PanelHandoffCancelsSliderBeforePointerRelease)
 	Root.Dispatch({EMonaInput::Up, End});
 	EXPECT_EQ(Component->GetRelativeLocation().x, 37.);
 	EXPECT_EQ(History->GetQueueLength(), 0u);
+
+	Root.TickWidgets();
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Start}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
+	ASSERT_NE(Component->GetRelativeLocation().x, 37.);
 	View->Close();
+	Root.Update();
+	EXPECT_FALSE(Root.GetCapture());
+	EXPECT_EQ(Component->GetRelativeLocation().x, 37.);
+	EXPECT_EQ(History->GetQueueLength(), 0u);
 }
 
 TEST(FDetailsPanelTargetingTests, SecondaryOwnerNotificationsUpdateMixedChoicesInPlace)

@@ -9,6 +9,7 @@ namespace Durin { class FPropertyValueDraft; class FMapProperty; }
 namespace Durin::PropertyEditor
 {
 	auto SupportsMap(const FMapProperty& Map) -> bool;
+	auto SupportsPropertyEditing(const FProperty* Property) -> bool;
 
 	// The node owns the address. Only standalone bindings retain their root.
 	class FPropertyValueImpl

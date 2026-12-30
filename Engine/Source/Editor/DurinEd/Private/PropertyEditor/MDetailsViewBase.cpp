@@ -1,6 +1,7 @@
 #include "PropertyEditor/MDetailsViewBase.h"
 #include "PropertyEditor/DetailRowLayout.h"
-#include "PropertyEditor/MDetailsRows.h"
+#include "PropertyEditor/DetailFilter.h"
+#include "PropertyEditor/DetailLayoutNode.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
 #include "DObject/ObjectDelegates.h"
@@ -33,12 +34,13 @@ namespace Durin
 		std::shared_ptr<MSizeBox> ResultsSlot = MNew<MSizeBox>({});
 		using FToggle = bool PropertyEditor::FDetailFilters::*;
 		std::vector<std::pair<std::shared_ptr<MButton>, FToggle>> Toggles;
-		std::shared_ptr<PropertyEditor::MDetailsRows> Results;
+		std::weak_ptr<MDetailsViewBase> View;
 
 	private:
 		auto GetCommandList() const -> std::shared_ptr<const FUICommandList> override
 		{
-			return Results && Results->HasCapturedRow() ? nullptr : History.lock();
+			auto Owner = View.lock();
+			return Owner && Owner->HasCapturedRow() ? nullptr : History.lock();
 		}
 
 		std::weak_ptr<const FUICommandList> History;
@@ -83,13 +85,19 @@ namespace Durin
 		Args = std::move(InArgs);
 		const auto Weak = WeakView();
 		PropertyChanged = OnObjectPropertyChanged().AddLambda([Weak](DObject& Object, const auto& Event) {
-			if (auto Self = Weak.lock(); Self && Self->Form && Self->Form->Results)
-				Self->Form->Results->InvalidateProperty(Object, Event.MemberProperty);
+			if (auto Self = Weak.lock(); Self && Self->DetailTree)
+			{
+				Self->FilterBindings.Invalidate(Object, Event.MemberProperty);
+				Self->EditorBindings.Invalidate(Object, Event.MemberProperty);
+			}
 		});
 		Transacted = OnObjectTransacted().AddLambda([Weak](DObject& Object, const FTransactionObjectEvent& Event) {
 			if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
-			if (auto Self = Weak.lock(); Self && Self->Form && Self->Form->Results)
-				Self->Form->Results->InvalidateProperty(Object);
+			if (auto Self = Weak.lock(); Self && Self->DetailTree)
+			{
+				Self->FilterBindings.Invalidate(Object);
+				Self->EditorBindings.Invalidate(Object);
+			}
 		});
 	}
 
@@ -105,16 +113,17 @@ namespace Durin
 		++RowGeneration;
 		if (IsMounted()) ReplaceContent(nullptr);
 		Form.reset();
-		DetailLayouts.clear();
+		RetireTree();
+		DetailLayouts.Builders.clear();
 		SelectedObjects.clear();
 	}
 
 	auto MDetailsViewBase::IsCurrent() const -> bool
 	{
-		return !bClosed && IsMounted() && !DetailLayouts.empty() && (!Args.IsCurrent || Args.IsCurrent())
+		return !bClosed && IsMounted() && !DetailLayouts.Builders.empty() && (!Args.IsCurrent || Args.IsCurrent())
 			&& bReadOnly == (Args.IsReadOnly && Args.IsReadOnly())
 			&& std::ranges::all_of(SelectedObjects, [](const auto& Target) { return Target.IsValid(); })
-			&& std::ranges::all_of(DetailLayouts, [](const auto& Layout) { return IsLayoutCurrent(*Layout); });
+			&& std::ranges::all_of(DetailLayouts.Builders, [](const auto& Layout) { return IsLayoutCurrent(*Layout); });
 	}
 
 	auto MDetailsViewBase::Prepare() -> bool
@@ -147,11 +156,11 @@ namespace Durin
 		using EValidation = PropertyEditor::EPropertyDataValidationResult;
 		auto Validation = EValidation::DataValid;
 		const bool Rebuild = ConsumeRefreshRequest() || bReadOnly != (Args.IsReadOnly && Args.IsReadOnly())
-			|| !std::ranges::all_of(DetailLayouts, [](const auto& Layout) { return IsLayoutCurrent(*Layout); });
+			|| !std::ranges::all_of(DetailLayouts.Builders, [](const auto& Layout) { return IsLayoutCurrent(*Layout); });
 		// A map-key preview retires its value row. Keep capture until the gesture finishes.
 		const bool EditingKey = Active && Active->GetHandle() && Active->GetHandle()->IsMapKey();
 		if (!Rebuild && !EditingKey)
-			for (const auto& Layout : DetailLayouts)
+			for (const auto& Layout : DetailLayouts.Builders)
 				Validation = std::max(Validation, Layout->EnsureDataIsValid());
 
 		if (Rebuild || Validation >= EValidation::PropertiesChanged)
@@ -162,14 +171,22 @@ namespace Durin
 		}
 		if (EditingKey || !Form || !Form->Search) return;
 		// Releasing capture only invalidates paint. Finish any column reflow deferred during the drag.
-		if (ColumnSize->bDeferReflow && !Form->Results->HasCapturedRow())
+		if (ColumnSize->bDeferReflow && !HasCapturedRow())
 			Invalidate(EMonaInvalidateWidgetReason::Arrange);
-		const bool Project = !Form->Results->UpdateBindings() || Validation != EValidation::DataValid
+		// Conditions can depend on owners outside the selection. Only a new epoch
+		// needs a permission pass, including filtered and offscreen properties.
+		bool PermissionsChanged = false;
+		const auto Epoch = GetPropertyEditStateEpoch();
+		if (std::exchange(PermissionEpoch, Epoch) != Epoch)
+			for (const auto& Node : Permissions)
+				PermissionsChanged |= Node->RefreshPermission(Epoch);
+		const bool FilterCurrent = FilterBindings.Update();
+		const bool Project = !EditorBindings.Update() || !FilterCurrent || PermissionsChanged || Validation != EValidation::DataValid
 			|| (!Active && Filters.NeedsRefresh())
-			|| (!Filter.empty() && std::ranges::any_of(DetailLayouts, [](const auto& Layout) { return Layout->RefreshSearchData(); }));
+			|| (!Filter.empty() && std::ranges::any_of(DetailLayouts.Builders, [](const auto& Layout) { return Layout->RefreshSearchData(); }));
 		if (Project)
 		{
-			ShowRows();
+			UpdateFilteredDetails();
 			if (Active && ActiveRow.expired()) FinishActiveEdit(false);
 		}
 	}
@@ -220,13 +237,13 @@ namespace Durin
 		return Binding->Read();
 	}
 
-	auto MDetailsViewBase::WidgetContext(DObject& Owner, std::weak_ptr<PropertyEditor::FDetailRowInstance> Row) -> FDetailWidgetContext
+	auto MDetailsViewBase::WidgetContext(DObject& Owner, std::weak_ptr<MDetailTableRowBase> Row) -> FDetailWidgetContext
 	{
 		const auto Weak = WeakView();
 		auto Current = [Weak, Row, Version = RowGeneration, Target = TWeakObjectPtr<DObject>(&Owner)] {
 			auto Self = Weak.lock();
 			const auto Item = Row.lock();
-			return Self && Item && Item->Bindings.Current && Self->RowGeneration == Version && Target.Get() && Self->IsCurrent();
+			return Self && Item && Item->Bindings.Current && Self->Nodes.contains(Item->NodeId) && Self->RowGeneration == Version && Target.Get() && Self->IsCurrent();
 		};
 		return {
 			.bReadOnly = bReadOnly,
@@ -247,8 +264,11 @@ namespace Durin
 	auto MDetailsViewBase::Build() -> void
 	{
 		++RowGeneration;
-		DetailLayouts.clear();
+		if (Form) ReplaceContent(nullptr);
+		RetireTree();
+		DetailLayouts.Builders.clear();
 		Form = std::make_shared<MDetailsForm>(Args.Commands);
+		Form->View = WeakView();
 		bReadOnly = Args.IsReadOnly && Args.IsReadOnly();
 		auto Header = Args.BuildHeader ? Args.BuildHeader(Form) : FDetailsViewHeader{};
 		ContextActor = Header.ContextActor;
@@ -300,7 +320,7 @@ namespace Durin
 				Add("Favorites", &FFilters::Favorites);
 				Add("Modified", &FFilters::Modified);
 				Add("Advanced", &FFilters::Advanced);
-				for (auto& Item : Panel->Results->CategoryActions())
+				for (auto& Item : Self->CategoryActions())
 					Items.push_back({std::move(Item.Label), {std::move(Item.Execute)}});
 				return Items;
 			};
@@ -326,13 +346,18 @@ namespace Durin
 				.Choices = {{Tools, 96, FullOptions}, {Form->Options, MSearchBox::MinWidth}}}),
 				{}, {.Padding = {6, 3, 6, 3}});
 			Form->AddChild(Form->ResultsSlot, FMonaBoxSize::Fill());
-			ShowRows();
+			MenuHost = {Form, Form->Search->GetInput()};
+			ConstructTreeView();
+			Form->ResultsSlot->SetContent(DetailTree);
+			UpdateFilteredDetails();
 		}
 		ReplaceContent(Form);
 	}
 
-	auto MDetailsViewBase::ShowRows() -> void
+	auto MDetailsViewBase::UpdateFilteredDetails() -> void
 	{
+		if (!Anchor) Anchor = DetailTree->CaptureScrollAnchor();
+		Provider.reset();
 		Filters.BeginProjection();
 		const bool Filtered = Filters.RestrictsRows() || Filters.Advanced;
 		if (std::exchange(Form->FiltersActive, Filtered) != Filtered) Form->OnStyleChanged();
@@ -340,42 +365,22 @@ namespace Durin
 			Button->SetStyleRole(Filters.*Flag ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
 		const auto Weak = WeakView();
 		const auto Version = RowGeneration;
-		for (const auto& Layout : DetailLayouts)
+		for (const auto& Layout : DetailLayouts.Builders)
 		{
 			Layout->SetSearchText(Filter);
 			Layout->RefreshSearchData();
 		}
-		const bool First = !Form->Results;
-		if (First) Form->Results = std::make_shared<PropertyEditor::MDetailsRows>();
-		const auto& Results = Form->Results;
-		Results->Populate(GenerateDetailNodes(DetailLayouts),
-			DetailLayouts.front()->GetObject()->GetClass()->GetQualifiedName().ToString(), {
-				.Filters = Filters, .Searching = !Filter.empty(),
-				.Expansion = Expansion, .Factory = {
-					.ColumnSize = ColumnSize,
-					.Menu = {Form, Form->Search->GetInput()}, .ContextActor = ContextActor,
-					.WidgetContext = [Weak, Version](DObject& Owner, auto Row) {
-						auto Self = Weak.lock();
-						if (!Self || Version != Self->RowGeneration) return FDetailWidgetContext{.IsCurrent = [] { return false; }};
-						return Self->WidgetContext(Owner, Row);
-					},
-					.EditNumber = [Weak, Version](auto Row, const std::shared_ptr<FBinding>& Binding, EMonaEdit Phase, FNumericValue Next)
-						-> std::optional<FNumericValue> {
-						const auto Item = Row.lock();
-						auto Self = Weak.lock();
-						if (!Item || !Item->Bindings.Current || !Self || Version != Self->RowGeneration) return {};
-						auto Result = Self->Edit(Binding, Phase, Next);
-						if (Phase == EMonaEdit::Begin && Result) Self->ActiveRow = Item;
-						return Result;
-					},
-					.SaveExpansion = [Weak, Version](const auto& Path, bool Open) {
-						if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Expansion[Path] = Open;
-					},
-				},
-				.ModifiedChanged = [Weak, Version] {
-					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Filters.Dirty = true;
-				}
-			});
-		if (First) Form->ResultsSlot->SetContent(Results);
+		auto Next = std::make_unique<PropertyEditor::FDetailBindingSet>();
+		Permissions.clear();
+		PermissionEpoch = GetPropertyEditStateEpoch();
+		FDetailFilter Query{Filters, !Filter.empty(), Args.bShowFunctions, PermissionEpoch, Permissions, *Next, [Weak, Version] {
+			if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration) Self->Filters.Dirty = true;
+		}};
+		Nodes.clear();
+		RootTreeNodes = DetailLayouts.FilterDetailLayout(Query);
+		FilterBindings = {};
+		Watches = std::move(Next);
+		FilterBindings.Include(*Watches);
+		PublishDetails(Query.Filtering());
 	}
 }

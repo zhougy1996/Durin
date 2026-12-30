@@ -11,7 +11,6 @@ namespace Durin
 		for (const auto& Entry : *Buttons)
 			Id += std::format("|{}::{}", Entry.Request.DeclaringOwner, Entry.Request.FunctionName);
 		auto Build = [Entries = Buttons](const FDetailWidgetContext& Context) -> std::shared_ptr<MWidget> {
-			if (!Context.bShowFunctions) return {};
 			auto Box = MNew<MVerticalBox>({});
 			for (const auto& Entry : *Entries)
 			{
@@ -32,6 +31,7 @@ namespace Durin
 			}
 			return Box;
 		};
+		Widget.RequireFunctions();
 		Widget.WholeRowContent(Build).MultiObjectContent(Id, Owner, Build);
 	}
 }
