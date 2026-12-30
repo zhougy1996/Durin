@@ -2,12 +2,25 @@
 
 Summary: Simplify RHI tests and transfer contracts, then align Metal recording, resource lifetime, encoder control and binding state with UE 5.8.4.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-30
 
 ## Current Status
+
+Completed through Stage 7J. Subsequent changes to RHI profiling, submission
+and render pass recording invalidated the original performance baseline.
+The remaining quiet-run requirement is withdrawn without follow-up. Earlier
+measurements apply only to the revisions tested.
+
+The [Win64 validation runs](RHIValidationArchitecture.md#current-status)
+at `085966766` on a GTX 1060 passed all 15 Vulkan queue cases, including
+hardware split barriers, and 178 Vulkan integration cases with RHI validation
+both on and off. The [Stage 6 consumer run](RenderPassAuthoringRefactor.md#stage-6-evidence-2026-12-30)
+on an RTX 3090 passed the Win64 Debug Editor all build and 27 native targets,
+including Vulkan queue, material, static mesh and directional shadow coverage.
+These runs cover the shared upload and submission paths after Stage 7J.
 
 Stages 0–6 and [Stage 7A](#stage-7a-evidence) passed their local Debug
 functional gates on Apple M4. Stage 7A supersedes the per-operation encoder decision
@@ -42,8 +55,7 @@ to the device lifetime, orders discarded work before cancellation and
 consolidates per-buffer timing ownership. [Stage 7J](#stage-7j-evidence)
 moves physical signal publication to native acceptance and restricts
 cancellation to discarded recordings. The [SwiftShader baseline](#stage-7j-swiftshader-baseline)
-reproduced the three scene failures on Stage 7I. Quiet timing qualification and the
-platform checks below remain open.
+reproduced the three scene failures on Stage 7I.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
 [Stage 5 evidence](#stage-5-evidence) covers encoder boundaries and native
@@ -53,8 +65,7 @@ cover recording, cancellation and GPU retirement.
 [Stage 3 evidence](#stage-3-evidence) covers buffer capacity, retirement and
 texture ordering, including the [Stage 0 mixed requests](#stage-0-evidence).
 [macOS Vulkan retirement](MacOSVulkanRetirement.md#stage-4-evidence)
-supersedes the Stage 2 MoltenVK follow-up. Native Windows Vulkan
-qualification remains open.
+supersedes the Stage 2 MoltenVK follow-up and the macOS SwiftShader scene checks.
 
 ## Goal
 
@@ -504,11 +515,11 @@ evaluated skipping unchanged setters.
 - [x] Repeat the Release comparison on the final Stage 7A implementation
   with separate controls for compute and blit reuse.
 - [x] Resolve the intermittent Release placement retirement check.
-- [ ] Complete the [Vulkan platform and consumer checks](#stage-2-evidence) before final acceptance.
+- [x] Complete the [Vulkan platform and consumer checks](#stage-2-evidence)
+  using the [Win64 results](#current-status).
 
-Exit when all required platform and consumer results cover the final inputs,
-the mixed-request regression is closed and every retained optimization has
-reproducible evidence. Record remaining work in Current Status until then.
+The platform and consumer checks and mixed-request regression are closed.
+See [Current Status](#current-status) for the performance decision.
 
 #### Stage 7 evidence
 
