@@ -496,7 +496,7 @@ namespace Durin::LevelEditor
 				return Row;
 			};
 			auto Minimal = std::make_shared<MSizeBox>();
-			Minimal->SetConstraints({.Override = 0}, {});
+			Minimal->SetConstraints({.Override = 0.f}, {});
 			Minimal->SetContent(Count);
 			Root->AddChild(MNew<MResponsiveRow>({.Choices = {
 				{Footer(Status, ToggleVisibility), 0, ToggleVisibility},

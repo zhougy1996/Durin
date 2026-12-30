@@ -325,7 +325,7 @@ namespace Durin::LevelEditor
 				}
 				auto Line = std::make_shared<MHorizontalBox>();
 				Line->AddChild(Label, FMonaBoxSize::Fill());
-				Widget.Value = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Label, EMonaAlign::End, 0);
+				Widget.Value = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Label, EMonaAlign::End, 0.f);
 				Line->AddChild(Widget.Value, FMonaBoxSize::Fill(), {.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center});
 				Group->AddChild(Line, {}, {.Padding = {8, 2, 8, 2}});
 			}

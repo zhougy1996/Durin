@@ -485,8 +485,9 @@ namespace Durin::MainFrame
 		std::shared_ptr<MEditorSlider> Slider;
 		if (Format.Slider)
 		{
-			Slider = std::make_shared<MEditorSlider>(Format.Min, Format.Max, Format.Step);
-			Slider->SetValue(Value);
+			Slider = std::make_shared<MEditorSlider>(static_cast<float>(Format.Min),
+				static_cast<float>(Format.Max), static_cast<float>(Format.Step));
+			Slider->SetValue(static_cast<float>(Value));
 		}
 		auto Submit = [Current = Guard(), Save = std::move(Save), Track = std::weak_ptr(Slider)](FNumericValue Next) {
 			auto Self = Current();

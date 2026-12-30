@@ -1393,7 +1393,7 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<MTableView> Details;
 		std::shared_ptr<MComboBox> Sort;
 		std::shared_ptr<MEditorSlider> ZoomTrack = std::make_shared<MEditorSlider>(
-			FPresentationSettings::MinimumIconSize, FPresentationSettings::MaximumIconSize, 1);
+			FPresentationSettings::MinimumIconSize, FPresentationSettings::MaximumIconSize, 1.f);
 		std::shared_ptr<MBrowserGrid> Grid;
 		MListView::FSelectionIntent IntentHandler;
 		MListView::FOnMouseButtonDoubleClick DoubleClickHandler;

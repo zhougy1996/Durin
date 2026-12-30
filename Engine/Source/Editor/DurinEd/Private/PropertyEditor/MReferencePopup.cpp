@@ -110,14 +110,14 @@ namespace Durin::PropertyEditor
 		Body->AddChild(Search, {}, {.Padding = {6, 6, 6, 5}});
 		Body->AddChild(Results, FMonaBoxSize::Fill(), {.Padding = {3, 0, 3, 0}});
 		auto Divider = std::make_shared<MSizeBox>();
-		Divider->SetConstraints({}, {.Override = 1});
+		Divider->SetConstraints({}, {.Override = 1.f});
 		Divider->SetContent(std::make_shared<MSeparator>());
 		Body->AddChild(Divider);
 		Body->AddChild(Status, {}, {.Padding = {7, 2, 7, 2}});
 		auto Frame = std::make_shared<MBorder>();
 		Frame->SetContent(Body);
 		SetContent(Frame);
-		SetConstraints({.Override = 384}, {.Limits = {.Min = 130, .Max = 414}});
+		SetConstraints({.Override = 384.f}, {.Limits = {.Min = 130.f, .Max = 414.f}});
 		Refresh();
 		return Input;
 	}
@@ -148,7 +148,7 @@ namespace Durin::PropertyEditor
 		for (const auto& Choice : Choices)
 		{
 			auto Line = std::make_shared<MHorizontalBox>();
-			auto Preview = std::make_shared<MReferencePreview>(40, Owner->Required);
+			auto Preview = std::make_shared<MReferencePreview>(40.f, Owner->Required);
 			if (!Actors) Preview->Bind(Choice.Path);
 			Line->AddChild(Preview, {}, {.Padding = {.Right = 8}, .Vertical = EMonaAlign::Center});
 			auto Text = std::make_shared<MVerticalBox>();

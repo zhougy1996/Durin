@@ -71,7 +71,7 @@ namespace Durin::LevelEditor
 			}
 			auto Readouts = std::make_shared<MHorizontalBox>();
 			auto Flexible = std::make_shared<MSizeBox>();
-			Flexible->SetConstraints({.Override = 0}, {});
+			Flexible->SetConstraints({.Override = 0.f}, {});
 			Flexible->SetContent(Status, {.Horizontal = EMonaAlign::End});
 			Readouts->AddChild(Flexible, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
 				.Vertical = EMonaAlign::Center});
