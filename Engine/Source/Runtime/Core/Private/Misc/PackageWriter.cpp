@@ -2,7 +2,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Logging/LogMacros.h"
-#include <cwctype>
+#include "Misc/Paths.h"
 
 namespace Durin
 {
@@ -59,8 +59,12 @@ namespace Durin
 		for (auto& File : Files)
 		{
 			const auto& R = File.Replacement;
-			if (R.Destination.empty() || !Paths.insert(R.Destination.lexically_normal()).second)
-				return Failure(PackageWriteErrors::InvalidState, "Writer destinations must be nonempty and distinct.");
+			if (R.Destination.empty()) return Failure(PackageWriteErrors::InvalidState, "Writer destination is empty.");
+			std::error_code Error;
+			const auto Absolute = std::filesystem::absolute(R.Destination, Error);
+			if (Error) return {.Error = ToError(FFileSystemError{"Cannot make writer destination absolute", Error})};
+			if (!Paths.insert(FPaths::MakePathComparisonKey(Absolute.lexically_normal())).second)
+				return Failure(PackageWriteErrors::InvalidState, "Writer destinations must be distinct.");
 			if (R.Staged.empty()) continue;
 			auto Saved = FFileHelper::SaveArrayToNewFile(File.Bytes, R.Staged);
 			if (!Saved) return {.Error = ToError(Saved.error())};
@@ -86,6 +90,8 @@ namespace Durin
 		for (const auto& File : Files) Paths.push_back(File.Replacement.Destination);
 		auto Access = FPackageFileAccess::TryAcquire(Paths, true);
 		if (!Access) return Failure(PackageWriteErrors::InvalidState, "Package output is in use.");
+		if (Access->GetPathCount() != Files.size())
+			return Failure(PackageWriteErrors::InvalidState, "Multiple outputs resolve to the same destination.");
 		for (const auto& File : Files)
 		{
 			FFilePublicationStamp Current;
@@ -155,12 +161,8 @@ namespace Durin
 			if (std::filesystem::exists(Normalized, Ec)
 				&& std::filesystem::hard_link_count(Normalized, Ec) > 1) return {};
 			if (Ec) return {};
-#if defined(_WIN32)
-			auto Native = Normalized.native();
-			std::ranges::transform(Native, Native.begin(), [](wchar_t C) { return static_cast<wchar_t>(std::towlower(C)); });
-			Normalized = Native;
-#endif
-			if (!std::ranges::contains(Access->Paths, Normalized)) Access->Paths.push_back(std::move(Normalized));
+			auto Key = FPaths::MakePathComparisonKey(Normalized);
+			if (!std::ranges::contains(Access->Paths, Key)) Access->Paths.push_back(std::move(Key));
 		}
 		std::lock_guard Lock(FileAccessMutex);
 		for (const auto& Path : Access->Paths)

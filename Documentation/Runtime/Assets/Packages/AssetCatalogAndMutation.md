@@ -492,13 +492,20 @@ Deletion never writes the settings file.
 
 An authored main file and its derived `.dbulk` have one owner. Registry
 `CaptureCompanionCandidates` matches exact normalized physical files using
-platform path comparison. A private index maps each derived bulk path to
-all registered package paths that could claim it. Full publication swaps
-the index with the catalog. Deltas maintain changed bindings. Exact queries
+[Core comparison keys](../../Core/FileIO.md#physical-path-contract) on
+absolute lexical paths. A private index maps each derived bulk path to
+all registered package paths that could claim it, including records with
+zero cached extent. Full publication swaps the index with the catalog.
+Deltas maintain changed bindings. Exact queries
 exclude selected owners and return each outside package once for inspection
-after unlocking. Folder subtree queries remain separate. Whole packages and partial saves share a batch
-check at analysis and again before release at the accepted revision. For
-outside records and individual folder entries, inspect current bounded
+after unlocking. Folder subtree queries remain separate.
+
+At analysis and again before release, whole packages and partial saves
+must have distinct companion keys before their owners can be excluded
+from the outside query at the accepted revision. Inspection, hashing and
+deletion use the original filenames.
+
+For outside records and individual folder entries, inspect current bounded
 headers and physical bulk extents even when cached bulk extent is zero.
 A missing main file has no claim. An unreadable potential owner or multiple
 claims block destruction. Unrelated files and unrelated owner metadata do

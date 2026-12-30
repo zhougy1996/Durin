@@ -107,24 +107,10 @@ namespace Durin
 		std::vector<FMountPoint> ProjectMountDefinitions;
 		using StringUtils::FoldAscii;
 
-		auto SamePathComponent(const std::filesystem::path& A, const std::filesystem::path& B) -> bool
+		auto ContainsCanonicalPath(const std::filesystem::path& Root, const std::filesystem::path& Candidate) -> bool
 		{
-#if PLATFORM_WINDOWS
-			return FoldAscii(A.generic_string()) == FoldAscii(B.generic_string());
-#else
-			return A == B;
-#endif
-		}
-
-		auto IsPathWithin(const std::filesystem::path& Root, const std::filesystem::path& Candidate) -> bool
-		{
-			auto RootIt = Root.begin();
-			auto CandidateIt = Candidate.begin();
-			for (; RootIt != Root.end(); ++RootIt, ++CandidateIt)
-			{
-				if (CandidateIt == Candidate.end() || !SamePathComponent(*RootIt, *CandidateIt)) return false;
-			}
-			return true;
+			std::filesystem::path Relative;
+			return FPaths::TryMakeLexicalRelativePath(Candidate, Root, Relative);
 		}
 
 		auto ValidateVirtualRoot(std::string_view Root, std::string* OutError) -> bool
@@ -236,7 +222,7 @@ namespace Durin
 			const std::filesystem::path Candidate = (Root / Lookup->RelativePath).lexically_normal();
 			const std::filesystem::path CanonicalCandidate = CanonicalCandidateForContainment(Candidate, Error);
 			if (Error || CanonicalCandidate.empty()) return Fail(EMountPathError::IoFailure, Error);
-			if (!IsPathWithin(CanonicalMountRoot, CanonicalCandidate)) return Fail(EMountPathError::EscapedRoot);
+			if (!ContainsCanonicalPath(CanonicalMountRoot, CanonicalCandidate)) return Fail(EMountPathError::EscapedRoot);
 			if (Existence == EMountPathExistence::RequireFile && !std::filesystem::is_regular_file(Candidate, Error))
 			{
 				if (Error == std::errc::no_such_file_or_directory || Error == std::errc::not_a_directory) Error.clear();
@@ -255,24 +241,24 @@ namespace Durin
 				return std::unexpected(FMountPathError{.Code = EMountPathError::IoFailure,
 					.Path = PhysicalPath.generic_string(), .SystemError = Error});
 			const FMountPoint* Best = nullptr;
-			std::filesystem::path BestRoot;
+			size_t BestLength = 0;
+			std::filesystem::path Relative;
 			for (const FMountPoint& Mount : MountPoints)
 			{
 				const std::filesystem::path ContentDir = Mount.GetContentDir();
 				if (!std::filesystem::exists(ContentDir, Error)) { Error.clear(); continue; }
 				const std::filesystem::path CanonicalMountRoot = CanonicalRoot(ContentDir, Error);
 				if (Error) { Error.clear(); continue; }
-				if (IsPathWithin(CanonicalMountRoot, Candidate)
-					&& (!Best || CanonicalMountRoot.native().size() > BestRoot.native().size()))
-				{
-					Best = &Mount;
-					BestRoot = CanonicalMountRoot;
-				}
+				if (Best && CanonicalMountRoot.native().size() <= BestLength) continue;
+				std::filesystem::path Suffix;
+				if (!FPaths::TryMakeLexicalRelativePath(Candidate, CanonicalMountRoot, Suffix)) continue;
+				Best = &Mount;
+				BestLength = CanonicalMountRoot.native().size();
+				Relative = std::move(Suffix);
 			}
 			if (!Best) return std::unexpected(FMountPathError{.Code = EMountPathError::UnknownMount,
 				.Path = PhysicalPath.generic_string()});
-			std::filesystem::path Relative = Candidate.lexically_relative(BestRoot);
-			if (Relative == ".") Relative.clear();
+			if (!Relative.empty() && Candidate.filename().empty()) Relative /= "";
 			return FMountPath{.Mount = Best,
 				.NormalizedVirtualPath = Relative.empty() ? Best->VirtualRoot : Best->VirtualRoot + Relative.generic_string(),
 				.RelativePath = Relative, .PhysicalPath = PhysicalPath.lexically_normal()};
@@ -447,7 +433,7 @@ namespace Durin
 			if (Error) { if (OutError) *OutError = Error.message(); return false; }
 			const std::filesystem::path CanonicalContentDir = ComparableRoot(Definition.GetContentDir(), Error);
 			if (Error) { if (OutError) *OutError = Error.message(); return false; }
-			if (!IsPathWithin(CanonicalRootPath, CanonicalContentDir))
+			if (!ContainsCanonicalPath(CanonicalRootPath, CanonicalContentDir))
 			{
 				if (OutError) *OutError = std::format(
 					"Mount '{}' content directory escapes its root.", Definition.VirtualRoot);
@@ -463,8 +449,8 @@ namespace Durin
 				if (Error) { if (OutError) *OutError = Error.message(); return false; }
 				const std::filesystem::path ExistingCanonical = ComparableRoot(Existing.GetContentDir(), Error);
 				if (Error) { if (OutError) *OutError = Error.message(); return false; }
-				if (IsPathWithin(NewCanonical, ExistingCanonical)
-					|| IsPathWithin(ExistingCanonical, NewCanonical))
+				if (ContainsCanonicalPath(NewCanonical, ExistingCanonical)
+					|| ContainsCanonicalPath(ExistingCanonical, NewCanonical))
 				{
 					if (OutError) *OutError = std::format(
 						"Mounts '{}' and '{}' declare overlapping canonical content directories.",

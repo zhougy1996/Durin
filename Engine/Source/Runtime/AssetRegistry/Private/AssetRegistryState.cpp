@@ -3,28 +3,14 @@
 #include "Misc/Paths.h"
 #include "DObject/SoftObjectPathServices.h"
 
-#include <cwctype>
-
 namespace Durin
 {
 	namespace
 	{
-		// Match the platform case rules used by FPaths for lexical paths.
-		auto CompanionKey(const std::filesystem::path& Normalized) -> std::filesystem::path
-		{
-#ifdef _WIN32
-			auto Key = Normalized.native();
-			std::ranges::transform(Key, Key.begin(), [](wchar_t C) { return static_cast<wchar_t>(std::towlower(C)); });
-			return Key;
-#else
-			return Normalized;
-#endif
-		}
-
 		// Even a package with a cached extent of zero may acquire bulk data externally.
 		auto PackageCompanionKey(const FPackageData& Data) -> std::filesystem::path
 		{
-			return CompanionKey(PackageFiles::Bulk(std::filesystem::absolute(Data.PhysicalPath).lexically_normal()));
+			return FPaths::MakePathComparisonKey(PackageFiles::Bulk(std::filesystem::absolute(Data.PhysicalPath).lexically_normal()));
 		}
 
 		constexpr std::string_view RedirectorClassName =
@@ -311,7 +297,7 @@ namespace Durin
 		FAssetCatalogSnapshot Result{.Revision = Revision};
 		for (const auto& File : NormalizedFiles)
 		{
-			const auto [First, Last] = Companions.equal_range(CompanionKey(File));
+			const auto [First, Last] = Companions.equal_range(FPaths::MakePathComparisonKey(File));
 			for (auto It = First; It != Last; ++It)
 			{
 				const auto& Path = It->second;

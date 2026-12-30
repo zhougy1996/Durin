@@ -1018,13 +1018,20 @@ TEST_F(FPackagePersistenceTests, PhysicalClosureAdmissionIsAtomicAndNormalizesAl
 	const auto Bulk = Root / "Alias.dbulk";
 	const std::array MainPaths{Main};
 	const std::array BulkPaths{Bulk};
-	const std::array Both{Bulk, Root / "Unused" / ".." / "Alias.dasset"};
+	const auto MainAlias = Root / "Unused" / ".." / "Alias.dasset";
+	const std::array Both{Bulk, MainAlias};
 	auto MainOwner = FPackageFileAccess::TryAcquire(MainPaths, true);
 	ASSERT_TRUE(MainOwner);
 	EXPECT_FALSE(FPackageFileAccess::TryAcquire(Both, true));
 	// Failed multi-file admission must not retain its non-conflicting prefix.
 	EXPECT_TRUE(FPackageFileAccess::TryAcquire(BulkPaths, true));
 	MainOwner.reset();
+	{
+		const std::array Aliases{Main, MainAlias};
+		const auto Read = FPackageFileAccess::TryAcquire(Aliases, false);
+		ASSERT_TRUE(Read);
+		EXPECT_EQ(Read->GetPathCount(), 1u);
+	}
 	EXPECT_TRUE(FPackageFileAccess::TryAcquire(Both, true));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, Main));
 	std::error_code Ec;
@@ -1036,6 +1043,63 @@ TEST_F(FPackagePersistenceTests, PhysicalClosureAdmissionIsAtomicAndNormalizesAl
 		const std::array AliasPaths{Alias};
 		EXPECT_FALSE(FPackageFileAccess::TryAcquire(AliasPaths, true));
 	}
+}
+
+TEST_F(FPackagePersistenceTests, WriterRejectsDuplicateDestinationsDuringStaging)
+{
+	const auto File = Root / "Same.bin";
+	const FByteBuffer Original{std::byte{7}};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Original, File));
+	FFilePublicationStamp Stamp;
+	ASSERT_TRUE(FFilePublicationStamp::Inspect(File, Stamp));
+	std::vector<std::filesystem::path> Aliases{Root / "." / "Same.bin"};
+	const auto Relative = File.lexically_relative(std::filesystem::current_path());
+	if (!Relative.empty()) Aliases.push_back(Relative);
+#ifdef _WIN32
+	Aliases.push_back(Root / "sAME.bin");
+#endif
+	for (const auto& Alias : Aliases)
+	{
+		for (bool RemoveFirst : {false, true})
+		{
+			std::vector<FPackageWriteFile> Files{{File, Stamp, FByteBuffer{}}, {Alias, Stamp, std::nullopt}};
+			if (RemoveFirst) std::ranges::reverse(Files);
+			const auto Result = FPackageFileTransaction(std::move(Files)).Stage();
+			ASSERT_TRUE(Result.Error);
+			EXPECT_TRUE(Result.Error->Is(PackageWriteErrors::InvalidState));
+			EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator(Root)), 1);
+			const auto Current = FFileHelper::LoadFileToArray(File);
+			ASSERT_TRUE(Current);
+			EXPECT_EQ(*Current, Original);
+		}
+	}
+}
+
+TEST_F(FPackagePersistenceTests, WriterRejectsResolvedAliasesBeforePublishingAnyMember)
+{
+	const auto Directory = Root / "Actual";
+	const auto Link = Root / "Alias";
+	std::filesystem::create_directory(Directory);
+	std::error_code Error;
+	std::filesystem::create_directory_symlink(Directory, Link, Error);
+	if (Error) GTEST_SKIP() << "Directory symlinks are unavailable: " << Error.message();
+
+	const auto First = Directory / "First.bin";
+	const auto File = Directory / "Missing.bin";
+	const auto Alias = Link / "Missing.bin";
+	const std::array Paths{First, File, Alias};
+	const FByteBuffer Bytes{std::byte{7}};
+	{
+		FPackageFileTransaction Write({{First, {}, Bytes}, {File, {}, Bytes}, {Alias, {}, std::nullopt}});
+		ASSERT_TRUE(Write.Stage());
+		const auto Result = Write.Commit();
+		ASSERT_TRUE(Result.Error);
+		EXPECT_TRUE(Result.Error->Is(PackageWriteErrors::InvalidState));
+		EXPECT_FALSE(std::filesystem::exists(First));
+		EXPECT_FALSE(std::filesystem::exists(File));
+		EXPECT_TRUE(FPackageFileAccess::TryAcquire(Paths, true));
+	}
+	EXPECT_TRUE(std::filesystem::is_empty(Directory));
 }
 
 TEST_F(FPackagePersistenceTests, WriterRejectsMissingResizedOrRetimedStages)
@@ -1072,7 +1136,7 @@ TEST_F(FPackagePersistenceTests, WriterRejectsMissingResizedOrRetimedStages)
 		ASSERT_TRUE(Current) << Current.error().GetMessage();
 		EXPECT_EQ(*Current, Original);
 		Write.reset();
-		EXPECT_TRUE(FindOtherFile(Destination).empty());
+		EXPECT_EQ(std::ranges::distance(std::filesystem::directory_iterator(Root)), 1);
 		EXPECT_FALSE(std::filesystem::exists(Stage));
 	}
 }

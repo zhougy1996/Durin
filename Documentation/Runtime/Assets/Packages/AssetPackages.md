@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 Durin object assets are stored as versioned DAST packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -103,9 +103,11 @@ may append a relative Outer chain such as
 `FSoftObjectPath` also represents the package itself when the asset name and
 subobject path are absent. `IsPackage()` identifies that form. The first
 package-path segment must match a registered mount and resolves relative to
-that mount's single content directory. Optional importer source hints use a
-separate explicitly based physical-path contract and never resolve through
-package mounts.
+that mount's single content directory. Physical paths map back through
+[Core mount classification](../../Core/FileIO.md#mounted-path-results).
+Its platform case rule applies only to physical components. Optional
+importer source hints have their own physical base directory and never
+resolve through package mounts.
 
 `FPackagePath::GetPackageId()` derives a [stable logical ID](../../Core/FileIO.md#logical-package-ids)
 without growing the path or requiring a mounted source. Renaming a package

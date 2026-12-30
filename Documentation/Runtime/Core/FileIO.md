@@ -147,6 +147,13 @@ branches. Missing files remain errors only when `RequireFile` was requested.
 `ToString` lives in `Paths.cpp`; import destination reports can retain mount
 identity even when its physical root is unavailable.
 
+Physical classification resolves the existing prefix before matching the
+candidate against canonical mount roots. Missing components remain in the
+candidate. The longest matching root supplies both membership and the
+relative suffix using the [physical comparison rule](#physical-path-contract).
+The root itself maps to an empty relative path. A nonempty suffix retains
+its spelling and any trailing separator present after resolution.
+
 Startup registry publication/default configuration still exposes its existing
 boolean and textual diagnostic adapter. Its callers display configuration
 errors; they do not branch on generated strings.
@@ -211,7 +218,8 @@ no filesystem lookup and cannot establish whether two names alias one file.
 
 `TryMakeLexicalRelativePath` uses the same case rule for each component
 and preserves the candidate's suffix spelling. It accepts the root itself
-with an empty suffix. `IsLexicalDescendantPath` requires a strict descendant.
+with an empty suffix. It strips trailing separators for lexical comparison
+and output. `IsLexicalDescendantPath` requires a strict descendant.
 Use `TryResolveContainedPath` when existing links must be resolved before
 checking strict containment.
 

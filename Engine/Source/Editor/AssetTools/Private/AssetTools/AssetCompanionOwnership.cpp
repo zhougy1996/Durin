@@ -22,12 +22,7 @@ namespace Durin
 				Data.PhysicalPath, Data.PackagePath, Header);
 			if (!HeaderResult) return Durin::ToError(HeaderResult);
 			if (Header.BulkSegmentExtent != 0)
-			{
-				std::filesystem::path BulkPath =
-					std::filesystem::absolute(Data.PhysicalPath).lexically_normal();
-				BulkPath.replace_extension(PackageFiles::BulkExtension);
-				OutFiles.push_back(std::move(BulkPath));
-			}
+				OutFiles.push_back(PackageFiles::Bulk(std::filesystem::absolute(Data.PhysicalPath).lexically_normal()));
 			return {};
 		}
 

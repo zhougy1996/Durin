@@ -83,8 +83,18 @@ namespace
 		ASSERT_EQ(Outside.Assets.size(), 1u);
 		EXPECT_TRUE(Outside.Assets.contains(B));
 
-		First.PhysicalPath = (Root / "Moved.dasset").generic_string();
+		First.PhysicalPath = (Root / "sHARED.dasset").generic_string();
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = Outside.Revision, .Replaces = {First}}));
+		const std::array Recased{Root / "sHARED.dbulk"};
+#ifdef _WIN32
+		EXPECT_EQ(CaptureCompanionCandidates(Recased).Assets.size(), 2u);
+#else
+		EXPECT_EQ(CaptureCompanionCandidates(Recased).Assets.size(), 1u);
+		EXPECT_FALSE(CaptureCompanionCandidates(Shared).Assets.contains(A));
+#endif
+		First.PhysicalPath = (Root / "Moved.dasset").generic_string();
+		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Replaces = {First}}));
+		EXPECT_FALSE(CaptureCompanionCandidates(Recased).Assets.contains(A));
 		EXPECT_TRUE(CaptureCompanionCandidates(Shared, {B}).Assets.empty());
 		EXPECT_TRUE(CaptureCompanionCandidates(Moved).Assets.contains(A));
 		ASSERT_TRUE(PublishAssetRegistryDelta({.ExpectedRevision = GetAssetCatalogRevision(), .Removes = {B}}));

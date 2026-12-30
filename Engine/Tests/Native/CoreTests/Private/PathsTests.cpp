@@ -242,6 +242,17 @@ TEST_F(FMountRegistryTests, ResolvesTypedPathsClassifiesRootsAndEnforcesPolicy)
 		FMountPaths::ClassifyAssetPath(Root / "Game/Content");
 	ASSERT_TRUE(ClassifiedGameRoot) << (ClassifiedGameRoot ? std::string{} : Durin::ToString(ClassifiedGameRoot.error()));
 	EXPECT_EQ(ClassifiedGameRoot->NormalizedVirtualPath, "/Game/");
+	EXPECT_TRUE(ClassifiedGameRoot->RelativePath.empty());
+	EXPECT_FALSE(FMountPaths::ClassifyAssetPath(Root / "Game/ContentAdjacent/File"));
+#ifdef _WIN32
+	const auto Content = Root / "gAmE/cOnTeNt";
+#else
+	const auto Content = Root / "Game/Content";
+#endif
+	const auto Missing = FMountPaths::ClassifyAssetPath(Content / "Missing/MiXeD/");
+	ASSERT_TRUE(Missing);
+	EXPECT_EQ(Missing->RelativePath.generic_string(), "Missing/MiXeD/");
+	EXPECT_EQ(Missing->NormalizedVirtualPath, "/Game/Missing/MiXeD/");
 
 	EXPECT_TRUE(FMountPaths::ResolveAssetPath("/Libraries/StudioArt/Texture"));
 	const auto ExternalSource = FMountPaths::ResolveAssetPath(
@@ -344,6 +355,7 @@ TEST_F(FMountRegistryTests, RejectsNestedLinkEscapesOverlappingRootsAndAcceptsLi
 	EXPECT_EQ(
 		FMountPaths::ResolveAssetPath("/Game/Escape/Escape.png", EMountPathExistence::RequireFile).error().Code,
 		EMountPathError::EscapedRoot);
+	EXPECT_FALSE(FMountPaths::ClassifyAssetPath(Root / "Game/Content/Escape/Missing"));
 
 	const std::filesystem::path LinkedRoot = Root / "StudioLink";
 	std::filesystem::create_directory_symlink(Root / "StudioArt", LinkedRoot, Error);

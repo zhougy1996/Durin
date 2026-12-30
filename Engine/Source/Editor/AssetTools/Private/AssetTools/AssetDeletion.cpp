@@ -17,6 +17,7 @@
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/ContentPathInspection.h"
 #include "Templates/GuardValue.h"
 
@@ -402,9 +403,13 @@ namespace Durin
 			for (const auto& File : std::span{Selection.Files}.subspan(1)) Files.push_back(File.Path);
 		}
 		if (Files.empty()) return {};
-		const std::unordered_set<std::filesystem::path> Unique(Files.begin(), Files.end());
-		if (Unique.size() != Files.size())
-			return UnifiedError::FError{AssetWriteErrors::InUse, "Selected assets share a companion file."};
+		if (Files.size() > 1)
+		{
+			std::unordered_set<std::filesystem::path> Unique;
+			for (const auto& File : Files)
+				if (!Unique.insert(FPaths::MakePathComparisonKey(File)).second)
+					return UnifiedError::FError{AssetWriteErrors::InUse, "Selected assets share a companion file."};
+		}
 
 		const auto Outside = CaptureCompanionCandidates(Files, Owners);
 		if (Outside.Revision != Revision)

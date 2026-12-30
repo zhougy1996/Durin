@@ -4,15 +4,12 @@ Summary: Centralize physical path comparison in Core and align mount classificat
 
 Last reviewed: 2026-12-30
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-30
 
 ## Current Status
 
-Stages 0 and 1 are complete. Stage 2 is next. On Windows a mixed write and
-removal reached commit with one lock key for two outputs. The tested
-deletion alias was rejected by header validation. The [deletion plan](Archive/2026-12/AssetDeletionContractSimplification.md#stage-6-evidence)
-supplies the exact ownership query baseline.
+Stages 0 through 5 are complete.
 
 ## Goal
 
@@ -20,7 +17,7 @@ Make equal physical paths compare and hash consistently for the same prepared
 inputs. Use one component comparison for mount membership and relative output.
 Keep filesystem resolution at the boundaries that require it.
 
-| Boundary | Current divergence | Selected change |
+| Boundary | Stage 0 divergence | Selected change |
 | --- | --- | --- |
 | Core | [Mounts](../../Engine/Source/Runtime/Core/Private/Misc/Paths.cpp) fold ASCII and later call `lexically_relative`. [Lexical paths](../../Engine/Source/Runtime/Core/Private/Misc/LexicalPath.cpp) compare wide characters on Windows. | Share the platform rule and produce the suffix during the successful component match. |
 | Ownership | [Registry](../../Engine/Source/Runtime/AssetRegistry/Private/AssetRegistryState.cpp) folds Windows keys. [Deletion](../../Engine/Source/Editor/AssetTools/Private/AssetTools/AssetDeletion.cpp) compares raw selected paths before excluding their owners. | Use the same key for exact index operations and selected companion uniqueness. |
@@ -91,6 +88,62 @@ probe also passed after the change (`Build/RegistryBaseline/path1junction.log`).
 The Stage 0 platform limitations still apply. Mounts, Registry, deletion and
 writer migration remain in Stages 2 through 4.
 
+## Stage 2 evidence
+
+On 1f46a3cb9d plus Stage 2, Win64-Debug-DurinEditor passed
+CoreFileSystemTests (Build/path2.log). Mount classification retains the
+winning suffix including a trailing separator. Three symlink cases skipped
+on Windows. A temporary junction test covered missing-leaf escape in both
+directions and overlapping roots (Build/path2junction.log). Non-Windows
+hosts were not run.
+
+## Stage 3 evidence
+
+On b49bb0713 plus Stage 3, Win64-Debug-DurinEditor passed
+AssetMetadataQueryTests, PackageRegistryContractTests, EditorOperationTests
+and ContentBrowserDataTests (Build/path3b.log). Two deletion symlink cases
+skipped. A prepared partial selection and an inspected whole package sharing
+a companion failed before release. Publication, case changes, moves, removals
+and outside aliases passed. Review confirmed the no-bulk early return and
+indexed lookup with unchanged header and hash sites. Stage 5 measures counts.
+
+## Stage 4 evidence
+
+On a865194cd plus Stage 4, Win64-Debug-DurinEditor passed
+CoreFileSystemTests, PackagePersistenceTests and AssetPackageTests
+(Build/path4.log). Three Core symlink cases and the new writer symlink
+case skipped. The same writer assertions passed with a temporary Windows
+junction (Build/path4junction.log). A missing file and its alias shared
+one read key. Commit rejected the batch before publishing its independent
+member, released admission and left no stages after destruction.
+
+## Stage 5 evidence
+
+On 1653f1730 plus Stage 5, Windows Win64-Debug-DurinEditor passed the
+same 13 targets listed in Stage 1 with all probes removed (Build/path5final.log).
+The Content Browser directory index now compares components of a single
+Core key per path. Original spellings still drive display and case-only
+changes. Writer admission, post-callback ownership and final byte checks
+remain independent. Engine and Sandbox searches found no direct Sandbox
+calls to the shared key or lexical relative operation.
+
+Temporary EditorOperationTests counters on 1653f1730 reproduced the
+[deletion baseline](Archive/2026-12/AssetDeletionContractSimplification.md#stage-6-evidence)
+with real selected packages and unrelated synthetic records at 1k, 10k
+and 100k registered packages. Each selection ran one scan and one accepted
+deletion per size. All 15 runs matched every baseline phase for index visits,
+header inspections and hash passes. Outside candidate copies were zero.
+Analysis visited 0 entries for plain whole deletion, 1 for whole with bulk,
+1 or 4 for partials and 5 for mixed. Plain deletion issued no ownership
+query. Raw events and receipt are in Build/pathMetrics/events.txt and
+Build/path5counts.log.
+
+Final CTest receipt: Build/.agent-state/logs/20261230-113250-579784-11564-ctest.log.
+1,065 cases passed. Windows symlink privileges were unavailable for seven
+cases (three Core, one persistence, one cook and two deletion). The Stage 2
+and 4 junction probes cover mount escape and writer aliasing on this host.
+Non-Windows hosts were not tested.
+
 ## Implementation Stages
 
 Stages run in order. Each depends on the preceding exit checks.
@@ -125,53 +178,53 @@ Stages run in order. Each depends on the preceding exit checks.
 
 ### Stage 2: Remove duplicate mount comparisons
 
-- [ ] Replace physical `SamePathComponent` and `IsPathWithin` with the
+- [x] Replace physical `SamePathComponent` and `IsPathWithin` with the
   shared component walk. Retain the suffix for the winning mount and remove
   the second `lexically_relative` pass. Keep virtual-root folding separate.
-- [ ] Preserve canonical containment, missing suffix handling, overlap
+- [x] Preserve canonical containment, missing suffix handling, overlap
   rejection, longest matching root and existing error reporting.
-- [ ] Exit when [mount tests](../../Engine/Tests/Native/CoreTests/Private/PathsTests.cpp)
+- [x] Exit when [mount tests](../../Engine/Tests/Native/CoreTests/Private/PathsTests.cpp)
   cover mixed-case input, the mount root itself, adjacent directory names,
   a missing leaf and link escape. A successful classification must produce
   the expected relative path without parent traversal.
 
 ### Stage 3: Align companion indexing and deletion
 
-- [ ] Remove Registry's local `CompanionKey`. Use the Core key for full
+- [x] Remove Registry's local `CompanionKey`. Use the Core key for full
   publication, delta insertion and removal, and exact lookup. Preserve all
   aliases including cached zero-extent packages. Keep folder queries separate.
-- [ ] Check selected companions with the same key before excluding selected
+- [x] Check selected companions with the same key before excluding selected
   owners. Pass original paths to inspection, hashing and deletion. Reuse
   `PackageFiles::Bulk` for identical extension derivations.
-- [ ] Exit when shared selected files are rejected before release, outside
+- [x] Exit when shared selected files are rejected before release, outside
   aliases still block unsafe operations, and moves, case-only updates and
   removals leave no stale bindings. Verify no ownership query without bulk,
   no full walk for exact files and no new header or hash passes.
 
 ### Stage 4: Reject duplicate package outputs
 
-- [ ] Check nonempty, distinct absolute lexical destinations at staging.
+- [x] Check nonempty, distinct absolute lexical destinations at staging.
   Preserve filesystem errors and cleanup of owned stages. Keep staging
   optimistic and preserve the original destination spelling.
-- [ ] Replace the writer's local case conversion after weak canonicalization.
+- [x] Replace the writer's local case conversion after weak canonicalization.
   At commit compare the acquired token's existing `GetPathCount()` with
   the output count before any replacement. Reject collisions without
   resolving paths twice or changing shared read deduplication.
-- [ ] Exit when lexical duplicates and resolved aliases cannot publish any
+- [x] Exit when lexical duplicates and resolved aliases cannot publish any
   member, destinations remain unchanged and reservations are released.
   Cover missing destinations, hard links, aliasing parents, competing readers,
   rollback and valid main/bulk writes under [physical file admission](../Runtime/ObjectSystem/PackagePersistence.md#physical-file-admission).
 
 ### Stage 5: Verify consumers and retire redundant work
 
-- [ ] Review remaining conversions and raw comparisons. Remove repeated work
+- [x] Review remaining conversions and raw comparisons. Remove repeated work
   only for identical inputs within one phase. Preserve fresh resolution at
   commit, callback revalidation and final byte checks.
-- [ ] Compare the deletion baseline at 1k, 10k and 100k packages for plain,
+- [x] Compare the deletion baseline at 1k, 10k and 100k packages for plain,
   bulk, partial and mixed selections. Verify visits scale with requested
   files and matched aliases. Record candidate copies, header inspections
   and hash passes. Explain any change before closing the stage.
-- [ ] Update [Core file I/O](../Runtime/Core/FileIO.md#physical-path-contract),
+- [x] Update [Core file I/O](../Runtime/Core/FileIO.md#physical-path-contract),
   mount, writer and [asset mutation](../Runtime/Assets/Packages/AssetCatalogAndMutation.md)
   contracts where behavior changed. Exit with the final evidence below and
   all applicable [documentation checks](../Agents/Documentation.md#validate-changes) passing.

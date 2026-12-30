@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 ## Ownership and Entry Points
 
@@ -272,11 +272,17 @@ context, including native causes or field routes, together with any
 
 `FPackageFileAccess` atomically admits a set of physical paths for shared reading
 or exclusive writing. Tokens can cross threads and release without thread-affine
-mutex ownership. Keys use absolute, weakly canonical paths and Windows case
-normalization; hard-linked files are rejected because their aliases cannot safely
-be represented by independent path keys. Package writers acquire before
-commit and retain ownership through finalization or rollback; staging remains
-optimistic. Conflicts reject without blocking or retaining a partial reservation.
+mutex ownership. Admission uses [Core comparison keys](../Core/FileIO.md#physical-path-contract)
+on absolute, weakly canonical paths. Hard-linked files are rejected because
+independent path keys cannot represent their aliases safely. Repeated read
+paths share one reservation.
+
+Staging rejects empty destinations and duplicate absolute lexical keys
+across writes and removals. It takes no reservation. Commit resolves
+the original destinations at admission. If fewer keys were acquired than
+outputs, commit rejects the whole batch before replacement. Successful
+admission holds through finalization or rollback.
+Conflicts reject without blocking or retaining a partial reservation.
 This is process-local cooperation, not an OS lock. Engine load, inspection,
 resource registration and loose-resource reads participate in shared admission;
 `TryReadPackage` reserves the main and companion together. Explicit bundles reserve
