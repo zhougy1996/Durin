@@ -12,7 +12,6 @@ namespace Durin::ShaderSharedOutput
 	SHADERBUILD_API auto ReadErrors(const DerivedData::FBuildOutput& Output) -> std::vector<FShaderCompilerError>;
 	SHADERBUILD_API auto Write(DerivedData::FBuildContext& Context, const FShaderCompileOptions& Options,
 		const FShaderCompilerResult& Product) -> void;
-	SHADERBUILD_API auto Assemble(const FShaderCompileOptions& Options, const DerivedData::FBuildOutput& Output,
-		const std::function<bool()>& ShouldCancel = {})
+	SHADERBUILD_API auto Assemble(const FShaderCompileOptions& Options, const DerivedData::FBuildOutput& Output)
 		-> FShaderCompilerResult;
 }

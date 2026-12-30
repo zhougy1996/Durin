@@ -8,7 +8,8 @@
 
 namespace Durin::Testing
 {
-	// Share the headless device and lazy renderer. Finish each case's queued scene releases.
+	// GoogleTest runs suite setup once per suite name, even for aliases of this fixture.
+	// Keep one rendering suite per binary. Multiple aliases would restart the RHI.
 	class FRenderingTest : public testing::Test
 	{
 	protected:

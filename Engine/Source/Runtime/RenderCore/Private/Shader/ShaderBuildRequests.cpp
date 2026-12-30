@@ -8,28 +8,6 @@ namespace Durin
 		return static_cast<IShaderBuildModule*>(FModuleManager::Get().GetModule("ShaderBuild"));
 	}
 
-	auto BuildShaderSourceDependencyManifest(
-		std::string_view VirtualShaderPath,
-		const FShaderCompileOptions& Options,
-		std::vector<FShaderSourceDependencyFingerprint>& OutDependencies) -> FShaderOperationResult
-	{
-		if (auto* Module = IShaderBuildModule::Get())
-			return Module->BuildSourceDependencyManifest(VirtualShaderPath, Options, OutDependencies);
-		OutDependencies.clear();
-		return std::unexpected(std::string("ShaderBuild module is unavailable."));
-	}
-
-	auto BuildShaderSourceTreeFingerprint(
-		std::string_view VirtualShaderPath,
-		const FShaderCompileOptions& Options,
-		FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult
-	{
-		if (auto* Module = IShaderBuildModule::Get())
-			return Module->BuildSourceTreeFingerprint(VirtualShaderPath, Options, OutFingerprint);
-		OutFingerprint = {};
-		return std::unexpected(std::string("ShaderBuild module is unavailable."));
-	}
-
 	auto GetShaderCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled) -> FShaderCompletion
 	{
 		if (auto* Module = IShaderBuildModule::Get()) return Module->GetCookInputIdentity(OutIdentity, IsCancelled);

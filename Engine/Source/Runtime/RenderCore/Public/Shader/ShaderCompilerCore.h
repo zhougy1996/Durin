@@ -179,21 +179,7 @@ namespace Durin
 		uint64 MaximumOutputBytes = 256ull * 1024 * 1024;
 	};
 
-	// Produces value-owned compiler and reachable-source identity without
-	// exposing physical cache paths to higher-level compilers.
-	RENDERCORE_API auto BuildShaderSourceDependencyManifest(
-		std::string_view VirtualShaderPath,
-		const FShaderCompileOptions& Options,
-		std::vector<FShaderSourceDependencyFingerprint>& OutDependencies) -> FShaderOperationResult;
-	// Returns one stable fingerprint for the entire reachable source tree. The
-	// ordinary shader dependency manifest is reused so warm calls only validate
-	// persisted file metadata instead of parsing imports again.
-	RENDERCORE_API auto BuildShaderSourceTreeFingerprint(
-		std::string_view VirtualShaderPath,
-		const FShaderCompileOptions& Options,
-		FShaderSourceDependencyFingerprint& OutFingerprint) -> FShaderOperationResult;
-	// Source-tree fingerprints are memoized within this generation. Explicit
-	// shader reload advances it so the next request revalidates persisted state.
+	// Explicit reload advances the generation observed by shader consumers.
 	RENDERCORE_API auto GetShaderReloadGeneration() -> uint64;
 	RENDERCORE_API auto AdvanceShaderReloadGeneration() -> uint64;
 }

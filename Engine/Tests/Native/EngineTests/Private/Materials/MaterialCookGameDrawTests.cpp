@@ -6,7 +6,7 @@
 #include "Engine/WorldSubsystem.h"
 #include "VolumeTrackTestSupport.h"
 #include "EngineTestEnvironment.h"
-#include "NativeRenderingEnvironment.h"
+#include "RenderingTest.h"
 #include "Asset/Load.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/Cook.h"
@@ -34,8 +34,25 @@
 
 enum class ECookedInstanceVariant { Inherited, StaticSwitch, SingleSided, Masked, NoDepthWrite };
 
-static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant Variant,
-	const char* FaultLibrary = nullptr)
+// Each case opens its own cooked library. All cases share one device.
+class FMaterialCookGameDrawTests : public Durin::Testing::FRenderingTest
+{
+protected:
+	Durin::Testing::FCookedMaterialShaderScope ShaderScope;
+
+	static void SetUpTestSuite()
+	{
+		Durin::FModuleManager::Get().LoadModuleChecked("Engine");
+		FRenderingTest::SetUpTestSuite();
+	}
+
+	void TearDown() override { Rendering->ReleaseRenderer(); }
+
+	void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant Variant, const char* FaultLibrary = nullptr);
+};
+
+void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant Variant,
+	const char* FaultLibrary)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -53,13 +70,9 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 		.Root = Output / "Content/Engine", .bAutoScan = true});
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
-	Testing::FCookedMaterialShaderScope ShaderScope;
 	const auto Shaders = ShaderScope.Start(FaultLibrary ? Output.parent_path() / FaultLibrary : Output / "Content");
 	ASSERT_TRUE(Shaders) << Shaders.error();
-	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	FModuleManager::Get().LoadModuleChecked("Engine");
-	Durin::Testing::FScopedRenderingEnvironment Rendering;
-	auto& Renderer = Rendering.GetRenderer();
+	auto& Renderer = Rendering->GetRenderer();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
@@ -308,7 +321,7 @@ static void VerifyCookedInstances(const char* Snapshot, ECookedInstanceVariant V
 	}
 }
 
-TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDependencies)
+TEST_F(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDependencies)
 {
 	using namespace Durin;
 	const auto* Directory = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
@@ -319,12 +332,8 @@ TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDepen
 		.Root = Root / "Content/NestedSurface", .bAutoScan = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
-	Testing::FCookedMaterialShaderScope ShaderScope;
 	const auto Shaders = ShaderScope.Start(Root / "Content");
 	ASSERT_TRUE(Shaders) << Shaders.error();
-	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	FModuleManager::Get().LoadModuleChecked("Engine");
-	Testing::FScopedRenderingEnvironment Rendering;
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Root));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
@@ -347,47 +356,47 @@ TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDepen
 #endif
 }
 
-TEST(FMaterialCookGameDrawTests, CookedInstancesResolveTextures)
+TEST_F(FMaterialCookGameDrawTests, CookedInstancesResolveTextures)
 {
 	VerifyCookedInstances("Enabled", ECookedInstanceVariant::StaticSwitch);
 }
 
-TEST(FMaterialCookGameDrawTests, SharedSourcesOverridePointSamplingAndTextureAddressing)
+TEST_F(FMaterialCookGameDrawTests, SharedSourcesOverridePointSamplingAndTextureAddressing)
 {
 	VerifyCookedInstances("Shared", ECookedInstanceVariant::StaticSwitch);
 }
 
-TEST(FMaterialCookGameDrawTests, DisabledStaticOverrideKeepsLeafTexture)
+TEST_F(FMaterialCookGameDrawTests, DisabledStaticOverrideKeepsLeafTexture)
 {
 	VerifyCookedInstances("Disabled", ECookedInstanceVariant::Inherited);
 }
 
-TEST(FMaterialCookGameDrawTests, ClearingStaticOverrideKeepsLeafTexture)
+TEST_F(FMaterialCookGameDrawTests, ClearingStaticOverrideKeepsLeafTexture)
 {
 	VerifyCookedInstances("Cooked", ECookedInstanceVariant::Inherited);
 }
 
-TEST(FMaterialCookGameDrawTests, LeafRestoresTwoSidedRendering)
+TEST_F(FMaterialCookGameDrawTests, LeafRestoresTwoSidedRendering)
 {
 	VerifyCookedInstances("SingleSided", ECookedInstanceVariant::SingleSided);
 }
 
-TEST(FMaterialCookGameDrawTests, MaskedOverrideAppliesToBothInstances)
+TEST_F(FMaterialCookGameDrawTests, MaskedOverrideAppliesToBothInstances)
 {
 	VerifyCookedInstances("Masked", ECookedInstanceVariant::Masked);
 }
 
-TEST(FMaterialCookGameDrawTests, LeafInheritsDisabledDepthWrites)
+TEST_F(FMaterialCookGameDrawTests, LeafInheritsDisabledDepthWrites)
 {
 	VerifyCookedInstances("NoDepthWrite", ECookedInstanceVariant::NoDepthWrite);
 }
 
-TEST(FMaterialCookGameDrawTests, MissingRequiredStageRejectsLeafUntilLibraryIsRestored)
+TEST_F(FMaterialCookGameDrawTests, MissingRequiredStageRejectsLeafUntilLibraryIsRestored)
 {
 	VerifyCookedInstances("SingleSided", ECookedInstanceVariant::SingleSided, "MissingStage");
 }
 
-TEST(FMaterialCookGameDrawTests, CorruptStageFailsOnDemand)
+TEST_F(FMaterialCookGameDrawTests, CorruptStageFailsOnDemand)
 {
 	VerifyCookedInstances("SingleSided", ECookedInstanceVariant::SingleSided, "CorruptStage");
 }

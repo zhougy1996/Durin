@@ -1,13 +1,11 @@
 #if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilerCore.h"
-#include "Shader/ShaderData.h"
 #include "Shader/Shader.h"
-#include "ShaderFormat.h"
 #include "Materials/Material.h"
 #include "Texture/Texture.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "MaterialTranslatedProgram.h"
+#include "MaterialShaderMapLayout.h"
 #include "DObject/ObjectKey.h"
 
 #include "Asset/Asset.h"
@@ -30,31 +28,30 @@ namespace Durin
 
 		struct FMaterialCookWork
 		{
-			std::vector<FMaterialCookRequest> Requests;
+			std::vector<std::shared_ptr<FMaterialResource>> Resources;
 			// A canceled batch drains only tasks that lost their last consumer.
 			std::vector<uint64> Draining;
 
 			auto Cancel() -> void
 			{
 				auto& Manager = FShaderCompilingManager::Get();
-				for (const auto& Request : Requests)
-					if (const auto Id = Manager.RemoveCompilingDependency(Request.Resource)) Draining.push_back(Id);
+				for (const auto& Resource : Resources)
+					if (const auto Id = Manager.RemoveCompilingDependency(Resource)) Draining.push_back(Id);
 			}
 		};
 		auto Work = std::make_shared<FMaterialCookWork>();
-		Work->Requests.reserve(Count);
+		Work->Resources.reserve(Count);
 		Preparation.CancelWork = [Work] { Work->Cancel(); };
 		Preparation.WaitWork = [Work] {
 			for (const auto Id : Work->Draining) FShaderCompilingManager::Get().FinishCompilation(Id);
 		};
-		Preparation.PollWork = [Work, &Preparation, Platform = Preparation.GetTargetPlatform()] {
+		Preparation.PollWork = [Work, OwnerKey = FObjectKey(this), &Preparation, Platform = Preparation.GetTargetPlatform()] {
 			auto& Manager = FShaderCompilingManager::Get();
 			if (Preparation.Result && !Preparation.CheckCancellation())
 			{
 				bool Pending = false;
-				for (const auto& Request : Work->Requests)
+				for (const auto& Resource : Work->Resources)
 				{
-					const auto& Resource = Request.Resource;
 					const auto Id = Resource->GetGameThreadCompilingShaderMapId();
 					if (Id && Manager.IsCompiling(Id)) { Pending = true; continue; }
 					if (Id) Resource->FinishCompilation();
@@ -76,14 +73,26 @@ namespace Durin
 				return true;
 			}
 			FByteBuffer Bytes;
-			const auto Encoded = FMaterialCookedMapCodec::Encode(Work->Requests, Platform, Bytes);
+			const auto* Owner = Cast<DMaterialInterface>(OwnerKey.ResolveObjectPtr());
+			if (!IsValid(Owner))
+			{
+				Preparation.Result = {EObjectCookError::Preparation, "Material Cook owner is unavailable."};
+				return true;
+			}
+			const auto Encoded = FMaterialCookedMapCodec::Encode(*Owner, Work->Resources, Platform, Bytes);
 			if (!Encoded) { Preparation.Result = {EObjectCookError::Preparation, Encoded.error()}; return true; }
 			auto Bulk = FBulkData::TryCreateDetached(Bytes);
 			if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
 			Preparation.Primary = std::move(*Bulk);
-			for (const auto& Request : Work->Requests)
-				for (const auto& Shader : Request.Resource->GetGameThreadShaderMap()->CompiledShaders)
-					Preparation.MaterialShaderCode.try_emplace(Shader.GetCodeHash(), Shader.GetCode());
+			for (const auto& Resource : Work->Resources)
+			{
+				const auto* MapResource = Resource->GetGameThreadShaderMap()->GetResource();
+				if (auto Result = MapResource->CollectShaderCode(Preparation.MaterialShaderCode); !Result)
+				{
+					Preparation.Result = {EObjectCookError::Preparation, Result.error()};
+					return true;
+				}
+			}
 			return true;
 		};
 
@@ -93,28 +102,15 @@ namespace Durin
 		{
 			if (Preparation.CheckCancellation()) return;
 			const FMaterialCompilationConfiguration Configuration{Level, Quality, Backend};
-			FMaterialCompilerEnvironment Environment;
-			FMaterialShaderMapLayoutPtr Selection;
-			const auto Built = BuildMaterialShaderMapId(Environment, *this, Configuration, Selection, ShaderTarget);
+			auto Built = ResolveMaterialShaderMapInputs(*this, Configuration, ShaderTarget);
 			if (!Built)
 			{
 				Preparation.Result = {EObjectCookError::Preparation, Built.error()};
 				Work->Cancel();
 				return;
 			}
-			auto Snapshot = CaptureMaterialGraph(*this, Environment, *Selection);
-			if (!Snapshot)
-			{
-				Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.error(), "Material Cook snapshot failed.")};
-				Work->Cancel();
-				return;
-			}
-			auto& Request = Work->Requests.emplace_back();
-			Request.Collections = Snapshot->Collections;
-			auto& Resource = Request.Resource;
-			Resource = std::make_shared<FMaterialResource>(Configuration);
-			auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(*Snapshot));
-			Resource->BeginCompileShaderMap(std::move(Capture), std::move(Environment), nullptr, std::move(Selection), *Built);
+			auto& Resource = Work->Resources.emplace_back(std::make_shared<FMaterialResource>(Configuration));
+			Resource->BeginCompileShaderMap(*this, std::move(*Built), nullptr);
 			if (Resource->GetResourceStatus().State == EMaterialResourceState::Failed)
 			{
 				Preparation.Result = {EObjectCookError::Preparation,
@@ -172,15 +168,13 @@ namespace Durin
 		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
 			if (Context.CheckCancellation()) return;
-			FMaterialCompilerEnvironment Environment;
-			FMaterialShaderMapLayoutPtr Selection;
-			const auto Built = BuildMaterialShaderMapId(Environment, *this, {Level, Quality}, Selection, Target->GetCookedShaderTarget());
+			const auto Built = ResolveMaterialShaderMapInputs(*this, {Level, Quality}, Target->GetCookedShaderTarget());
 			if (!Built)
 			{
 				Context.Result = {EObjectCookError::Preparation, Built.error()};
 				return;
 			}
-			Recipe.WriteHash128(Built->Digest);
+			Recipe.WriteHash128(Built->Id.Digest);
 		}
 		Context.Dependencies.push_back({ECookBuildDependencyKind::ConfigurationValue,
 			"material/shaders/" + GetObjectPath(), {}, Recipe.TakeBytes()});
@@ -188,27 +182,13 @@ namespace Durin
 
 	auto FMaterialCookedMapCodec::CopyShaderCode(FCookedPlatformData& Context) const -> std::expected<void, std::string>
 	{
-		const auto Library = GetCookedShaderLibrary();
-		if (!Library) return std::unexpected(Library.error());
 		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
 			if (Context.CheckCancellation()) return std::unexpected("Material transfer canceled.");
 			const auto Decoded = Decode(Level, Quality);
 			if (!Decoded) return std::unexpected(Decoded.error());
-			// Finalization moved the stage metadata into the shared map resource.
-			const auto* Resource = Decoded->Map->ShaderContent->GetResource();
-			for (uint32 Index = 0; Index < Resource->GetNumShaders(); ++Index)
-			{
-				const auto& Stage = Resource->GetStage(Index);
-				const auto Hash = Stage.GetCodeHash();
-				std::string Error;
-				const auto Found = Context.MaterialShaderCode.find(Hash);
-				auto Code = Found == Context.MaterialShaderCode.end() ? Library->LoadShaderCode(Hash, &Error) : Found->second;
-				if (Code.IsEmpty()) return std::unexpected(std::move(Error));
-				if (!ShaderFormat::ResolveSharedShaderCode(Stage, Code))
-					return std::unexpected("Cooked material stage identity mismatch.");
-				Context.MaterialShaderCode.try_emplace(Hash, std::move(Code));
-			}
+			if (auto Result = Decoded->Map->GetResource()->CollectShaderCode(Context.MaterialShaderCode); !Result)
+				return Result;
 		}
 		return {};
 	}

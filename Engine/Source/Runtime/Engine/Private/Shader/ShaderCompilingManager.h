@@ -12,26 +12,22 @@
 
 namespace Durin
 {
+	class DMaterial;
+	struct FMaterialShaderMapInputs;
 	class FObjectCacheContext;
-	// Owns shader-map compilation, shared Shader jobs and asset-framework integration.
+	struct FMaterialShaderMapCompilation;
+	namespace DerivedData { class FRequestOwner; }
+	// Coordinates Engine requests and delivers completed maps to their consumers.
 	class ENGINE_API FShaderCompilingManager final : public IAssetCompilingManager
 	{
 	public:
 		static auto Get() -> FShaderCompilingManager&;
 		~FShaderCompilingManager();
-		auto PrepareJobs(std::vector<FGeneratedShaderCompileRequest> Jobs, uint64 MaximumOutputBytes,
-			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
-			-> FShaderBuildHandle;
-		auto PrepareJobs(std::string_view Path, const FShaderCompileOptions& CompileOptions,
-			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
-			-> FShaderBuildHandle;
-		// Accepts a job group prepared by this manager; repeated submission is inert.
-		auto SubmitJobs(const FShaderBuildHandle& Jobs) -> void;
+		auto SubmitMounted(std::string_view Path, const FShaderCompileOptions& CompileOptions,
+			EShaderBuildPriority Priority, FShaderBuildCompletion Completion) -> FShaderBuildHandle;
 		// Explicit blocking startup/tool operations; rendering-thread calls fail.
 		auto CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerResult;
 		auto CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerResult;
-		auto FinishCompilation(const FShaderBuildHandle& Handle) -> EShaderBuildWaitResult;
-		auto CancelAllCompilation() -> void;
 
 		auto Start() -> FAssetCompilerStartResult override;
 		auto GetNumRemainingAssets() const -> uint64 override;
@@ -41,7 +37,8 @@ namespace Durin
 		auto FinishAllCompilation() -> void override;
 		auto Shutdown() -> void override;
 	private:
-		friend class FMaterialShaderMap;
+		struct FMaterialShaderJobs;
+		friend struct FMaterialShaderMapCompilation;
 		friend class DMaterialInterface;
 		friend struct FMaterial;
 		friend ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
@@ -49,18 +46,19 @@ namespace Durin
 		auto FinishCompilation(uint64 CompilingId) -> void;
 		auto IsCompiling(uint64 CompilingId) const -> bool;
 		FShaderCompilingManager();
-		struct FJobGroup;
+		std::unique_ptr<DerivedData::FRequestOwner> Submissions;
 		auto FinishShaderJobs() -> void;
-		auto GetNumRemainingShaderJobs() const -> uint64;
+		auto PendingShaderJobs() const -> std::vector<std::shared_ptr<IShaderBuildRequest>>;
 		mutable std::mutex JobMutex;
-		std::vector<std::weak_ptr<FJobGroup>> Groups;
+		std::vector<std::weak_ptr<IShaderBuildRequest>> Jobs;
 		std::atomic_bool Accepting = true;
-		mutable std::mutex MaterialMutex;
-		// Content lookup ends at publication. ID lookup survives until the last consumer detaches.
-		std::unordered_map<uint64, std::shared_ptr<FMaterialShaderMap>> CompilingShaderMaps;
+		// Transactions outlive publication until the last consumer detaches.
+		std::unordered_map<uint64, std::shared_ptr<FMaterialShaderMapCompilation>> CompilingShaderMaps;
 		uint64 NextCompilingId = 1;
-		std::unordered_map<FMaterialShaderMapId, uint64> CompilingPrograms;
 		std::deque<uint64> ShaderMapsToUpdate;
+		auto FindOrBeginShaderMap(const std::shared_ptr<FMaterial>& Resource,
+			const DMaterial& Source, FMaterialShaderMapInputs&& Inputs)
+			-> std::shared_ptr<const FMaterialShaderMap>;
 		auto IsAcceptingMaterialRequests() const -> bool;
 		auto ProcessMaterialResults(uint32 MaximumCompletions,
 			std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
@@ -68,14 +66,9 @@ namespace Durin
 		auto RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource) -> uint64;
 		auto GetPendingShaderMapId(uint64 CompilingId) const -> FMaterialShaderMapId;
 		auto FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void;
-		auto CancelIfUnused(const std::shared_ptr<FMaterialShaderMap>& Compilation) -> void;
 		auto CleanupFinishedShaderMaps() -> void;
 		auto FinishMaterialCompilation() -> void;
-		auto CancelMaterialCompilation() -> void;
 		auto GetNumRemainingMaterialCompilations() const -> uint64;
-		static auto LaunchTask(std::shared_ptr<FMaterialShaderMap> Compilation, std::function<void()> Work) -> void;
-		static auto SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
-			std::shared_ptr<FMaterialTranslatedProgram> Translation) -> void;
 	};
 }
 #endif

@@ -298,7 +298,7 @@ namespace Durin::RendererPrivate
 		Shared.DebugData = {.VertexFactoryType = Vertex->GetVertexFactoryType(), .PSOCollectorIndex = PSOCollectorIndex};
 #endif
 #if DURIN_WITH_EDITOR
-		Shared.bUsesMaterialView = Shaders.UsesMaterialView();
+		Shared.bUsesMaterialTime = GetPass() == EMeshPipelinePass::HitProxy && Shaders.UsesMaterialTime();
 #endif
 		if (GetPass() == EMeshPipelinePass::ShadowDepth)
 			Shared.DepthBias = {DirectionalShadowDepthBiasConstant, DirectionalShadowDepthBiasSlope, DirectionalShadowDepthBiasClamp};

@@ -9,6 +9,7 @@
 #include "ShaderBuildVersion.h"
 #include "ShaderSharedOutput.h"
 #include "ShaderCaptureLimits.h"
+#include "ShaderCompileUtilities.h"
 #include "SlangShaderCompiler.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Serialization/BinaryFormat.h"
@@ -21,7 +22,7 @@ namespace Durin
 		struct FShaderCompilerState
 		{
 			FSlangShaderCompiler Compiler;
-			FSlangModuleCache MaterialModules;
+			FSlangModuleCache Modules;
 			const std::string Environment = Compiler.GetEnvironmentIdentity();
 			const uint64 BuildVersion = ShaderBuildPrivate::BuildVersion(Environment);
 		};
@@ -44,11 +45,19 @@ namespace Durin
 			const auto Found = std::ranges::lower_bound(Input.Values, Id, {}, &FBuildInputValue::Name);
 			return Found != Input.Values.end() && Found->Name == Id ? &*Found : nullptr;
 		}
-		auto Boundary(std::string Error) -> std::string { return {std::string(Error)}; }
-		auto Invalid() -> std::string { return Boundary(std::string("Captured shader paths or bytes exceed canonical input limits.")); }
-		auto Descriptor() -> FBuildFunctionDescriptor { return GetShaderBuildDescriptor(); }
-		auto Reference(const FShaderVariantKey& Variant) -> FBuildInputReference
-			{ return {"Closure", Variant.Value, "ShaderVariant", 9, "Shader.SourceClosure", 2}; }
+		auto Invalid() -> std::string { return "Captured shader paths or bytes exceed canonical input limits."; }
+		auto Reference(FXxHash128 Tree, std::string_view Generated = {}) -> FBuildInputReference
+		{
+			if (!Generated.empty())
+			{
+				FXxHash128Builder Combined;
+				Combined.Update("DurinGeneratedShaderSourceTree_v1");
+				UpdateCanonicalHash(Combined, FXxHash128::HashBuffer(Generated));
+				UpdateCanonicalHash(Combined, Tree);
+				Tree = Combined.Finalize();
+			}
+			return {"Closure", Tree, "ShaderSourceTree", 1, "Shader.SourceClosure", 2};
+		}
 		struct FOptions
 		{
 			FShaderCompileOptions Value;
@@ -126,36 +135,41 @@ namespace Durin
 			if (FShaderPaths::TryMakeVirtualSourcePath(Path, Mounted)) return Mounted;
 			return Path.ends_with(".slang") ? Path.substr(0, Path.size() - 6) : Path;
 		}
-		class FResolver final : public IBuildInputResolver
+		class FClosureResolver final : public IBuildInputResolver
 		{
 		public:
-			explicit FResolver(std::shared_ptr<const FShaderSessionRecipe> InRecipe)
-				: Recipe(std::move(InRecipe)), Identity(Reference(Recipe->Variant)) {}
+			FClosureResolver(FBuildInputReference InIdentity, FShaderMetaData InSources,
+				std::shared_ptr<const FShaderSourceArtifacts> InArtifacts, std::shared_ptr<const std::string> InGenerated)
+				: Identity(std::move(InIdentity)), Sources(std::move(InSources)),
+				  Captured(std::move(InArtifacts)), Generated(std::move(InGenerated)) {}
 		private:
-			std::shared_ptr<const FShaderSessionRecipe> Recipe;
 			FBuildInputReference Identity;
+			FShaderMetaData Sources;
+			std::shared_ptr<const FShaderSourceArtifacts> Captured;
+			std::shared_ptr<const std::string> Generated;
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
-				const auto& Sources = Definition.GetSources();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
-				if (Sources.size() != 1 || Sources[0] != FBuildSourceReference{"Closure", "CapturedShaderClosure"}) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{Identity}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+				const auto& Inputs = Definition.GetSources();
+				if (Inputs.size() != 1 || Inputs[0] != FBuildSourceReference{"Closure", "CapturedShaderClosure"})
+					return OnResolved({{}, EStatus::Error});
+				return OnResolved({std::vector{Identity}, EStatus::Ok});
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
-				const auto& Sources = Recipe->Sources;
-				const auto& Dependencies = Sources.Dependencies;
-				const auto& Generated = Sources.GeneratedSource;
+				const auto& Dependencies = Sources.PortableDependencies;
 				const auto& Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 				if (Inputs.size() != 1 || Inputs[0] != Identity || Dependencies.size() > ShaderCaptureLimits::MaximumFiles) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
-				auto Artifacts = Sources.Capture();
-				if (!Artifacts) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				if (!*Artifacts) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+				auto Artifacts = Captured;
+				if (!Artifacts)
+				{
+					auto Loaded = ShaderCompileUtilities::CaptureSourceArtifacts(Sources);
+					if (!Loaded) return OnResolved({{}, EStatus::Error});
+					Artifacts = std::move(*Loaded);
+				}
 				std::map<std::string, std::pair<std::string, const FSharedByteBuffer*>> Files;
-				for (const auto& [Path, Bytes] : (*Artifacts)->GetFiles())
+				for (const auto& [Path, Bytes] : Artifacts->GetFiles())
 				{
 					const auto Name = Portable(Path);
 					if (!Files.emplace(Name, std::pair{Name + (Path.ends_with(".slang") ? ".slang" : ""), &Bytes}).second)
@@ -167,7 +181,7 @@ namespace Durin
 				Metadata.WriteU32(uint32(Dependencies.size())); uint64 Bytes = 0;
 				for (size_t Index = 0; Index < Dependencies.size(); ++Index)
 				{
-					if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+					if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 					const auto& Dependency = Dependencies[Index]; const auto Found = Files.find(Dependency.VirtualPath);
 					if (Found == Files.end()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 					const auto& Data = *Found->second.second;
@@ -192,7 +206,7 @@ namespace Durin
 			auto GetName() const -> std::string_view override { return "Durin.Shader.Compile"; }
 			auto GetVersion() const -> uint32 override { return ShaderCompileBuildFunctionVersion; }
 			auto Configure(FBuildConfigContext& Context) const -> void override
-			{ const auto D = Descriptor(); Context.SetConstantsSchema(D.ConstantsSchema); Context.SetOutput(D.OutputType, D.OutputSchema); Context.SetCacheBucket(D.Bucket); }
+			{ const auto D = GetShaderBuildDescriptor(); Context.SetConstantsSchema(D.ConstantsSchema); Context.SetOutput(D.OutputType, D.OutputSchema); Context.SetCacheBucket(D.Bucket); }
 			auto Build(FBuildContext& Context) const -> void override
 			{
 				auto Fail = [&](std::string Text) { Context.AddError(std::move(Text)); };
@@ -202,7 +216,6 @@ namespace Durin
 				auto Options = ReadOptions(Context); const auto* InputPtr = Context.FindInput("Closure");
 				if (!Options || !InputPtr) return Fail(Invalid());
 				const auto& Input = *InputPtr;
-				if (Input.Identity != Reference({.Value = Input.Identity.Identity})) return Fail(Invalid());
 				const auto* Table = FindInputValue(Input, "FileTable");
 				if (!Input.Metadata.IsEmpty() || !Table) return Fail(Invalid());
 				FBinaryReader Reader(Table->Data.GetBytes(), {.MaximumTotalBytes = ShaderCaptureLimits::MaximumFileTableBytes}); uint32 Count = 0;
@@ -225,29 +238,21 @@ namespace Durin
 					if (!Files.emplace(Path, Found->Data).second) return Fail(Invalid());
 				}
 				if (!Reader.IsAtEnd()) return Fail(Invalid());
-				FXxHash128Builder Tree; UpdateCanonicalHashString(Tree, "DurinShaderPortableSourceTree_v1");
-				UpdateCanonicalHash(Tree, uint64(Meta.PortableDependencies.size()));
-				for (const auto& Dependency : Meta.PortableDependencies) { UpdateCanonicalHashString(Tree, Dependency.VirtualPath); UpdateCanonicalHash(Tree, Dependency.ContentHash); }
-				Meta.SourceTreeSignature = Tree.Finalize();
+				Meta.SourceTreeSignature = ShaderCompileUtilities::SourceTreeSignature(Meta.PortableDependencies);
 				std::string Generated;
 				if (Options->Generated)
 				{
 					const auto* Found = FindInputValue(Input, "Generated");
 					if (!Found || Found->Data.IsEmpty() || Found->Data.size() > 1024 * 1024) return Fail(Invalid());
 					Generated.assign(reinterpret_cast<const char*>(Found->Data.data()), Found->Data.size());
-					FXxHash128Builder Combined; Combined.Update("DurinGeneratedShaderSourceTree_v1");
-					UpdateCanonicalHash(Combined, FXxHash128::HashBuffer(Generated)); UpdateCanonicalHash(Combined, Meta.SourceTreeSignature);
-					Meta.SourceTreeSignature = Combined.Finalize();
 				}
-				FShaderVariantKey Variant;
-				ShaderCompileUtilities::BuildVariantKey(Options->Value, Meta.SourceTreeSignature, Variant);
-				if (Variant.Value != Input.Identity.Identity || Options->Value.CompilerEnvironment != Compiler->Environment)
+				if (Reference(Meta.SourceTreeSignature, Generated) != Input.Identity || Options->Value.CompilerEnvironment != Compiler->Environment)
 					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerResult::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
 				Options->Value.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Options->Roots));
 				if (Context.IsCanceled()) return;
 				auto Product = Options->Generated
 					? Compiler->Compiler.CompileSource(Options->Value.VirtualShaderPath.substr(1), Options->Value.VirtualShaderPath, Generated, Options->Value,
-						Options->Value.VirtualShaderPath.starts_with("/Generated/MaterialStages/") ? &Compiler->MaterialModules : nullptr)
+						&Compiler->Modules)
 					: Compiler->Compiler.Compile(Options->Value.VirtualShaderPath, Options->Value);
 				ShaderSharedOutput::Write(Context, Options->Value, Product);
 			}
@@ -256,8 +261,7 @@ namespace Durin
 	}
 	namespace
 	{
-		template<class TWriter>
-		auto WriteSessionOptions(TWriter& Writer, const FShaderCompileOptions& Options,
+		auto WriteSessionOptions(FBinaryWriter& Writer, const FShaderCompileOptions& Options,
 			const std::vector<std::string>& Roots, bool Generated) -> void
 		{
 			Writer.WriteU32(ShaderCompileConstantsSchemaVersion);
@@ -289,16 +293,10 @@ namespace Durin
 			}
 			Writer.WriteU32(uint32(Roots.size())); for (const auto& Root : Roots) Writer.WriteString(Root);
 		}
-		struct FOptionsSizeWriter
-		{
-			uint64 Bytes = 0;
-			auto WriteU32(uint32) -> void { Bytes += 4; }
-			auto WriteU64(uint64) -> void { Bytes += 8; }
-			auto WriteString(std::string_view Value) -> void { Bytes += 8 + Value.size(); }
-		};
 	}
-	auto PrepareShaderSessionRecipe(FShaderCompileOptions Options, const FShaderVariantKey& Variant,
-		uint64 BuilderVersion, FResolvedShaderSources Sources) -> std::expected<std::shared_ptr<const FShaderSessionRecipe>, std::string>
+	auto MakeShaderSessionRequest(const FShaderCompileOptions& Options, uint64 BuilderVersion,
+		FShaderMetaData Sources, std::shared_ptr<const std::string> GeneratedSource)
+		-> std::expected<FShaderSessionRequest, std::string>
 	{
 		std::vector<std::string> Roots;
 		if (Options.SourceArtifacts) Roots = Options.SourceArtifacts->GetSearchRoots();
@@ -310,7 +308,10 @@ namespace Durin
 		}
 		if (!BuilderVersion || Options.VirtualShaderPath.empty() || Options.VirtualShaderPath.size() > ShaderCaptureLimits::MaximumPathBytes
 			|| Options.EntryPoints.empty() || Options.EntryPoints.size() > 32 || Options.EntryPoints.size() != Options.Frequencies.size()
-			|| Options.StaticUniforms.size() > 256 || Options.Macros.size() > 512 || Roots.size() > 256 || Variant.Value.IsZero() || !Sources.Capture)
+			|| Options.StaticUniforms.size() > 256 || Options.Macros.size() > 512 || Roots.size() > 256
+			|| Options.CompilerEnvironment.size() > 32768 || Sources.SourceTreeSignature.IsZero()
+			|| Sources.PortableDependencies.size() > ShaderCaptureLimits::MaximumFiles
+			|| (GeneratedSource && (GeneratedSource->empty() || GeneratedSource->size() > 1024 * 1024)))
 			return std::unexpected(std::string("Shader entry-point request is invalid."));
 		std::set<std::pair<std::string_view, EShaderFrequency>> UniqueEntries;
 		for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
@@ -328,31 +329,33 @@ namespace Durin
 		for (const auto& Macro : Options.Macros)
 			if (Macro.Name.size() > 32768 || (Macro.Value && Macro.Value->size() > 32768))
 				return std::unexpected(std::string("Shader entry-point request is invalid."));
-		FOptionsSizeWriter Size; WriteSessionOptions(Size, Options, Roots, bool(Sources.GeneratedSource));
-		if (Size.Bytes > 1024 * 1024 || Options.CompilerEnvironment.size() > 32768)
-			return std::unexpected(std::string("Shader entry-point request is invalid."));
-		return std::make_shared<const FShaderSessionRecipe>(std::move(Options), Variant, BuilderVersion, std::move(Roots), std::move(Sources));
-	}
-	auto MakeShaderSessionRequest(std::shared_ptr<const FShaderSessionRecipe> Recipe) -> std::expected<FShaderSessionRequest, std::string>
-	{
-		FBinaryWriter Writer({.MaximumTotalBytes = 1024 * 1024}); Writer.Reserve(512);
-		WriteSessionOptions(Writer, Recipe->Options, Recipe->Roots, bool(Recipe->Sources.GeneratedSource));
+		for (const auto& [Name, Member] : Options.StaticUniforms)
+			if (Name.empty() || Name.size() > 32768 || uint32(Member.Slot) >= uint32(ERHIUniformBufferStaticSlot::Count))
+				return std::unexpected("Invalid shader static uniform assignment.");
+		FBinaryWriter Writer({.MaximumTotalBytes = 1024 * 1024});
+		WriteSessionOptions(Writer, Options, Roots, bool(GeneratedSource));
 		if (Writer.HasError()) return std::unexpected(std::string("Shader entry-point request is invalid."));
 		const auto Encoded = Writer.TakeBytes();
-		FBuildDefinitionBuilder DefinitionBuilder("Durin.Shader.Compile");
-		DefinitionBuilder.AddConstant("BuilderVersion", Recipe->BuilderVersion);
+		auto Descriptor = GetShaderBuildDescriptor();
+		FBuildDefinitionBuilder DefinitionBuilder(Descriptor.Name);
+		DefinitionBuilder.AddConstant("BuilderVersion", BuilderVersion);
 		DefinitionBuilder.AddConstant("Options", std::string(reinterpret_cast<const char*>(Encoded.data()), Encoded.size()))
 			.AddInput("Closure", "CapturedShaderClosure");
 		auto Definition = std::move(DefinitionBuilder).Build();
 		if (!Definition) return std::unexpected(std::string("Shader entry-point request is invalid."));
-		return FShaderSessionRequest{std::move(*Definition), std::make_shared<FResolver>(std::move(Recipe))};
+		auto Identity = Reference(Sources.SourceTreeSignature, GeneratedSource ? std::string_view(*GeneratedSource) : std::string_view{});
+		FBuildActionBuilder Builder(std::move(*Definition), std::move(Descriptor));
+		Builder.AddInput(Identity);
+		auto Action = std::move(Builder).Build();
+		if (!Action) return std::unexpected("Invalid shader compile action.");
+		return FShaderSessionRequest{std::move(*Action), std::make_shared<FClosureResolver>(
+			std::move(Identity), std::move(Sources), Options.SourceArtifacts, std::move(GeneratedSource))};
 	}
 
 	struct FShaderBuildService::FState
 	{
 		const std::shared_ptr<FShaderCompilerState> Compiler = std::make_shared<FShaderCompilerState>();
 		std::shared_ptr<IBuild> Build;
-		std::mutex Mutex;
 		explicit FState(std::shared_ptr<ICacheBackend> Backend)
 		{
 			FBuildRequestLimits Limits;
@@ -366,21 +369,15 @@ namespace Durin
 	};
 	FShaderBuildService::FShaderBuildService(std::shared_ptr<ICacheBackend> Cache)
 		: State(std::make_unique<FState>(std::move(Cache))) {}
-	FShaderBuildService::~FShaderBuildService() { Close(); }
+	FShaderBuildService::~FShaderBuildService() = default;
 	auto FShaderBuildService::GetBuildVersion() const -> uint64 { return State->Compiler->BuildVersion; }
 	auto FShaderBuildService::GetCompilerEnvironmentIdentity() const -> const std::string& { return State->Compiler->Environment; }
 	auto FShaderBuildService::Submit(FShaderSessionRequest Request, IRequestOwner& Owner, FBuildCompletionCallback Completion, FBuildPolicy Policy)
 		-> void
 	{
-		std::shared_ptr<IBuild> Build;
-		{
-			std::lock_guard Lock(State->Mutex);
-			Build = State->Build;
-		}
-		if (!Build) { Completion(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
-		auto Session = Build->CreateSession("ShaderBuild", std::move(Request.Resolver), {},
+		auto Session = State->Build->CreateSession("ShaderBuild", std::move(Request.Resolver), {},
 			{.ValidateOutput = std::move(Request.ValidateOutput)});
-		Session.Build(std::move(Request.Definition), {}, Policy, Owner, std::move(Completion));
+		Session.Build(Request.Action, {}, Policy, Owner, std::move(Completion));
 	}
 	auto FShaderBuildService::Execute(FShaderSessionRequest Request, FBuildPolicy Policy)
 		-> FBuildCompleteParams
@@ -393,13 +390,5 @@ namespace Durin
 		Owner.Wait();
 		require(Completion.has_value());
 		return std::move(*Completion);
-	}
-	auto FShaderBuildService::Close() -> void
-	{
-		std::shared_ptr<IBuild> Retired;
-		{
-			std::lock_guard Lock(State->Mutex);
-			Retired = std::move(State->Build);
-		}
 	}
 }

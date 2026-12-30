@@ -10,82 +10,6 @@
 
 namespace Durin
 {
-	static auto AccumulateMaterialContext(FMaterialProgramRequirements& Result, const MIR::FValue& Node) -> void
-	{
-		if (const auto* External = Node.As<MIR::FExternal>())
-		{
-			switch (External->Op)
-			{
-			case MIR::EExternal::Time:
-			case MIR::EExternal::ViewOriginHigh:
-			case MIR::EExternal::ViewOriginLow:
-				Result.bMaterialView = true;
-				break;
-			case MIR::EExternal::CameraPosition:
-			case MIR::EExternal::CameraVector:
-				Result.bMaterialView = true;
-				Result.bCameraPosition = true;
-				break;
-			case MIR::EExternal::ScreenPosition:
-			case MIR::EExternal::ViewSize:
-				Result.bMaterialView = true;
-				Result.bViewport = true;
-				break;
-			case MIR::EExternal::ObjectPosition:
-				Result.bMaterialPrimitive = true;
-				Result.bBoundsCenter = true;
-				break;
-			case MIR::EExternal::VertexNormal: Result.bVertexNormal = true; break;
-			default: break;
-			}
-		}
-		else if (const auto* Transform = Node.As<MIR::FTransform>())
-		{
-			if (Transform->Spaces.Source == EMaterialCoordinateSpace::View
-				|| Transform->Spaces.Destination == EMaterialCoordinateSpace::View)
-			{
-				Result.bMaterialView = true;
-				Result.bViewTransforms = true;
-			}
-			if (Transform->Spaces.Source == EMaterialCoordinateSpace::Object
-				|| Transform->Spaces.Destination == EMaterialCoordinateSpace::Object)
-			{
-				Result.bMaterialPrimitive = true;
-				Result.bObjectTransforms = true;
-			}
-			if (Transform->Spaces.Source == EMaterialCoordinateSpace::Tangent
-				|| Transform->Spaces.Destination == EMaterialCoordinateSpace::Tangent)
-			{
-				Result.bTangentFrame = true;
-			}
-		}
-	}
-
-	static auto CollectEntryUse(FMaterialEntryRequirements& Requirements, const MIR::FValue& Node) -> void
-	{
-		AccumulateMaterialContext(Requirements.Context, Node);
-		if (const auto* Read = Node.As<MIR::FSceneTextureRead>())
-			Requirements.SceneTextures.push_back({Read->SceneTextureId, Read->Filter, true});
-		if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
-			Requirements.CollectionIDs.push_back(Collection->CollectionId);
-		if (Node.As<MIR::FVertexInterpolator>())
-			Requirements.Interpolators.push_back(Node.GetSemantics());
-	}
-
-	static auto FinalizeResources(FMaterialEntryRequirements& Requirements) -> void
-	{
-		const auto Unique = [](auto& Values) {
-			std::ranges::sort(Values);
-			Values.erase(std::ranges::unique(Values).begin(), Values.end());
-		};
-		std::ranges::sort(Requirements.SceneTextures, [](const auto& A, const auto& B) {
-			return std::tie(A.InputId, A.Filter) < std::tie(B.InputId, B.Filter);
-		});
-		Requirements.SceneTextures.erase(std::ranges::unique(Requirements.SceneTextures).begin(), Requirements.SceneTextures.end());
-		Unique(Requirements.CollectionIDs);
-		Unique(Requirements.ResourceIndices);
-	}
-
 	static auto SelectRoots(const MIR::FModule& IR, const FMaterialShaderMapLayout& Selection, FLinkedMaterialEntry& Whole) -> void
 	{
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
@@ -112,8 +36,6 @@ namespace Durin
 		FLinkedMaterialEvaluation Evaluation;
 		Evaluation.Domain = IR.GetDomain();
 		const bool PostProcess = IR.GetDomain() == EMaterialDomain::PostProcess;
-		auto& Context = Evaluation.ModuleRequirements;
-		Context.bMaterialView = Context.bViewport = PostProcess;
 		FLinkedMaterialEntry Whole;
 		SelectRoots(IR, Selection, Whole);
 		const auto& Values = IR.GetValues();
@@ -127,8 +49,6 @@ namespace Durin
 			const bool Vertex = Use == Stage::Vertex;
 			Entry.bVertex = Vertex;
 			const uint8 Bit = Vertex ? 1 : 2;
-			auto& Requirements = Entry.Requirements;
-			Requirements.Context.bMaterialView = Requirements.Context.bViewport = PostProcess;
 			const auto Visit = [&](this auto&& Self, uint32 Index) -> void {
 				if (Visited[Index] || !Error.empty()) return;
 				Visited[Index] = true;
@@ -143,16 +63,27 @@ namespace Durin
 					for (const auto Input : Node.GetUses()) Self(Input);
 				if (!Error.empty()) return;
 				Entry.Nodes.push_back(Index);
-				CollectEntryUse(Requirements, Node);
+				const auto* External = Node.As<MIR::FExternal>();
+				const auto* Transform = Node.As<MIR::FTransform>();
+				const auto UsesSpace = [&](EMaterialCoordinateSpace Space) {
+					return Transform && (Transform->Spaces.Source == Space || Transform->Spaces.Destination == Space);
+				};
+				Entry.bUsesMaterialTime |= External && External->Op == MIR::EExternal::Time;
+				Entry.bMaterialPrimitive |= (External && External->Op == MIR::EExternal::ObjectPosition)
+					|| UsesSpace(EMaterialCoordinateSpace::Object);
+				if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
+					Entry.CollectionIDs.push_back(Collection->CollectionId);
 				if (Live[Index] & Bit) return;
 				if (!Live[Index])
 				{
 					Evaluation.LiveNodes.push_back(Index);
-					AccumulateMaterialContext(Context, Node);
-					if (!PostProcess && Node.As<MIR::FSceneTextureRead>())
-						Error = "Scene textures require the PostProcess domain.";
-					const auto* External = Node.As<MIR::FExternal>();
-					if (PostProcess && (Context.bMaterialPrimitive || Context.bVertexNormal || Context.bTangentFrame
+					if (const auto* Read = Node.As<MIR::FSceneTextureRead>())
+					{
+						if (!PostProcess) Error = "Scene textures require the PostProcess domain.";
+						Evaluation.SceneTextures.push_back({Read->SceneTextureId, Read->Filter});
+					}
+					if (PostProcess && (Entry.bMaterialPrimitive || UsesSpace(EMaterialCoordinateSpace::Tangent)
+						|| (External && External->Op == MIR::EExternal::VertexNormal)
 						|| Crossing || Node.As<MIR::FCustomDataRead>() || (External &&
 							(External->Op == MIR::EExternal::CameraVector || External->Op == MIR::EExternal::WorldPosition
 								|| External->Op == MIR::EExternal::UVChannel))))
@@ -180,12 +111,8 @@ namespace Durin
 					if (Root.bExpression) Visit(Root.ExpressionIndex);
 				}
 			if (Vertex)
-				for (const auto& Interpolator : Evaluation.Interpolators)
-				{
-					Requirements.Interpolators.push_back(Interpolator.Semantics);
-					Visit(Interpolator.VertexValue);
-				}
-			else Evaluation.bVertexSuppliesSceneInstanceId |= Requirements.Context.bMaterialPrimitive;
+				for (const auto& Interpolator : Evaluation.Interpolators) Visit(Interpolator.VertexValue);
+			else Evaluation.bVertexSuppliesSceneInstanceId |= Entry.bMaterialPrimitive;
 		};
 
 		for (const auto Use : {Stage::Pixel, Stage::Vertex})
@@ -195,20 +122,18 @@ namespace Durin
 				const auto& Descriptor = Selected.Descriptor;
 				if ((Use == Stage::Vertex) != (Descriptor.Frequency == EShaderFrequency::Vertex)) continue;
 				auto& Entry = Evaluation.Entries[Name];
-				auto& Requirements = Entry.Requirements;
-				Requirements.AttributeIDs = Selected.Roots.GetRequiredIDs();
-				const auto Demands = [&](FGuid Id) { return std::ranges::binary_search(Requirements.AttributeIDs, Id); };
+				const auto IDs = Selected.Roots.GetRequiredIDs();
+				const auto Demands = [&](FGuid Id) { return std::ranges::binary_search(IDs, Id); };
 				for (const auto& Root : Whole.AttributeRoots)
 					if (Demands(Root.AttributeID)) Entry.AttributeRoots.push_back(Root);
 				for (const auto& Root : Whole.CustomOutputRoots)
 					if (Demands(Root.AttributeID)) Entry.CustomOutputRoots.push_back(Root);
 				const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
-				Requirements.bUsesMask = Demands(FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask));
-				Requirements.bUsesWPO = Demands(Offset.AttributeID) && (Offset.bExpression || Offset.Literal != FMaterialProgramLiteral{});
+				Evaluation.bModifiesMeshPosition |= Demands(Offset.AttributeID) && (Offset.bExpression || Offset.Literal != FMaterialProgramLiteral{});
 				if (Descriptor.Entry == EMaterialShaderEntry::PostProcess)
-					Requirements.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0,
+					Evaluation.SceneTextures.push_back({EMaterialSceneTextureId::PostProcessInput0,
 						Demands(FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Opacity))
-							? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, true});
+							? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear});
 				Walk(Entry, Use);
 				if (!Error.empty()) return std::unexpected(Error);
 			}
@@ -218,32 +143,37 @@ namespace Durin
 		return Evaluation;
 	}
 
-	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FUniformProgram Uniforms,
-		std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment) -> FShaderOperationResult
+	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FPreparedMaterialProgram& Prepared,
+		const FMaterialCompilerEnvironment& Environment) -> FShaderOperationResult
 	{
-		const auto& Evaluation = Result.Evaluation;
+		auto& Evaluation = Prepared.Evaluation;
+		auto& Output = Result.Output;
 		const auto& Shaders = *Result.Selection;
-		Result.Domain = Evaluation.Domain;
-		Result.bIncludeEditorPasses = Environment.bIncludeEditorPasses;
-		Result.Quality = Environment.Quality;
-		Result.FeatureLevel = Environment.FeatureLevel;
-		Result.StaticProperties = CanonicalizeMaterialShaderProperties(Properties);
-		Result.Requirements = Evaluation.ModuleRequirements;
-		Result.UniformProgram = std::move(Uniforms);
-		Result.CollectionLayouts = BuildCollectionSchemas(Collections);
-		const auto& Schemas = Result.CollectionLayouts;
+		Output.Domain = Evaluation.Domain;
+		Output.bIncludeEditorPasses = Environment.bIncludeEditorPasses;
+		Output.Quality = Environment.Quality;
+		Output.FeatureLevel = Environment.FeatureLevel;
+		Output.StaticProperties = Shaders.ShaderProperties;
+		Output.bModifiesMeshPosition = Evaluation.bModifiesMeshPosition;
+		Output.SceneTextures = std::move(Evaluation.SceneTextures);
+		std::ranges::sort(Output.SceneTextures);
+		Output.SceneTextures.erase(std::ranges::unique(Output.SceneTextures).begin(), Output.SceneTextures.end());
+		Result.UniformProgram = std::move(Prepared.Uniforms);
+		Output.CollectionLayouts = std::move(Prepared.ActiveCollections);
+		const auto& Schemas = Output.CollectionLayouts;
 		Result.ResourceDeclarations = BuildMaterialResourceDeclarations(*Result.UniformProgram, Schemas);
-		for (const auto& [Name, Plan] : Evaluation.Entries)
+		for (auto& [Name, Plan] : Evaluation.Entries)
 		{
-			auto Entry = DescribeMaterialEntry(Name, Shaders.Entries.at(Name).Descriptor, Properties, Environment.Target);
-			Entry.Requirements = Plan.Requirements;
-			FinalizeResources(Entry.Requirements);
+			auto& Stage = Result.Stages.emplace_back();
+			Stage.ResourceIndices = std::move(Plan.ResourceIndices);
+			Stage.CollectionIDs = std::move(Plan.CollectionIDs);
+			auto& Entry = Stage.Shader;
+			Entry.Variant = Name;
+			Entry.bUsesMaterialTime = Environment.bIncludeEditorPasses && Plan.bUsesMaterialTime;
 			const auto& Descriptor = Shaders.Entries.at(Name).Descriptor;
 			if (Descriptor.ParameterSignature.IsZero())
 				return std::unexpected("Invalid material parameter registration: " + Name.ShaderType);
-			Entry.Content.SchemaIdentity = MaterialBindingSignature(Descriptor, Result.UniformProgram->Layout, Schemas);
-			Result.Entries.push_back(std::move(Entry));
+			Entry.Bindings.SchemaIdentity = MaterialBindingSignature(Descriptor, Result.UniformProgram->Layout, Schemas);
 		}
 		return {};
 	}

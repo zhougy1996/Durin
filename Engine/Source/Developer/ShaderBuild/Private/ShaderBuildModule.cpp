@@ -39,52 +39,17 @@ namespace Durin
 		auto TakeSourceChanges() -> FShaderSourceChangeBatch override
 		{
 			auto Changes = SourceChanges->Take();
-			Builder->ApplySourceChanges(Changes);
+			Builder->Sources().ApplySourceChanges(Changes);
 			return Changes;
 		}
-		auto BuildSourceDependencyManifest(
-			std::string_view VirtualShaderPath,
-			const FShaderCompileOptions& Options,
-			std::vector<FShaderSourceDependencyFingerprint>& OutDependencies) -> FShaderOperationResult override
-		{
-			return Builder->BuildSourceDependencyManifest(VirtualShaderPath, Options, OutDependencies);
-		}
-
 		auto BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
 			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> override
 		{
-			std::shared_future<void> Pending;
-			{
-				std::lock_guard Lock(WarmupMutex);
-				if (Warmup.valid() && !Options.SourceArtifacts && WarmupOptions->VirtualShaderPath == VirtualShaderPath
-					&& WarmupOptions->Target == Options.Target
-					&& std::ranges::equal(WarmupOptions->Macros, Options.Macros, [](const auto& A, const auto& B) {
-						return A.Name == B.Name && A.Value == B.Value;
-					}))
-					Pending = Warmup;
-			}
-			if (Pending.valid()) Pending.wait();
-			// Re-enter the cache so source changes applied during warmup are respected.
-			return Builder->BuildSourceTree(VirtualShaderPath, Options);
+			return Builder->Sources().BuildSourceTree(VirtualShaderPath, Options);
 		}
 
 		auto StartSourceTreeWarmup(std::string_view VirtualShaderPath, FShaderCompileOptions Options) -> void override
-		{
-			std::lock_guard Lock(WarmupMutex);
-			if (Warmup.valid() || VirtualShaderPath.empty() || Options.SourceArtifacts) return;
-			Options.VirtualShaderPath = VirtualShaderPath;
-			try
-			{
-				WarmupOptions = Options;
-				Warmup = std::async(std::launch::async, [Builder = Builder.get(), Options = std::move(Options)] {
-					static_cast<void>(Builder->BuildSourceTree(Options.VirtualShaderPath, Options));
-				}).share();
-			}
-			catch (const std::system_error& Error)
-			{
-				DURIN_WARN("Shader source warmup could not start: {}", Error.what());
-			}
-		}
+		{ Builder->StartSourceTreeWarmup(VirtualShaderPath, std::move(Options)); }
 
 		auto GetNativeLibraryProducerIdentity() -> std::expected<std::string, std::string> override
 		{ return GetMetalLibraryProducerIdentity(); }
@@ -127,20 +92,12 @@ namespace Durin
 
 		auto ShutdownModule() -> void override
 		{
-			if (Warmup.valid())
-			{
-				Warmup.wait();
-				Warmup = {};
-			}
 			Builder.reset();
 			ShutdownShaderData();
 		}
 	private:
 		std::unique_ptr<FShaderSourceChanges> SourceChanges;
 		std::unique_ptr<FShaderBuilder> Builder;
-		std::mutex WarmupMutex;
-		std::optional<FShaderCompileOptions> WarmupOptions;
-		std::shared_future<void> Warmup;
 	};
 	IMPLEMENT_MODULE(FShaderBuildModule, ShaderBuild)
 }

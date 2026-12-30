@@ -1,3 +1,4 @@
+#include "Materials/MaterialShaderMapRegistry.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialProgramCompiler.h"
 #include "MaterialTranslatedProgram.h"
@@ -116,7 +117,7 @@ namespace Durin
 		if (HasPendingPreparation()) return {EMaterialResourceState::Preparing};
 #endif
 		if (Failure != EMaterialResourceFailure::None) return {EMaterialResourceState::Failed, Failure};
-		if (!ShaderMap) return {};
+		if (!ShaderMap || !ShaderMap->IsComplete()) return {};
 #if DURIN_WITH_EDITOR
 		if (!bForCooking && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
 			&& !MaterialReload::AreCurrent(ShaderMap->Target, ShaderMap->Dependencies)) return {};
@@ -203,7 +204,9 @@ namespace Durin
 				Owner.CookedCollections.emplace_back(Asset);
 		}
 		Diagnostics.clear();
-		SetGameThreadShaderMap(&Owner, FMaterialShaderMap::Register(std::move(Decoded->Map)), Context);
+		auto Registered = FMaterialShaderMapRegistry::RegisterCooked(std::move(Decoded->Map));
+		if (!Registered) return Fail(EMaterialResourceFailure::InvalidPayload, "Cannot register cooked material shader map.");
+		SetGameThreadShaderMap(&Owner, std::move(Registered), Context);
 		return true;
 	}
 
@@ -309,12 +312,6 @@ namespace Durin
 		return RenderingThreadShaderMap;
 	}
 
-	auto FMaterial::IsRenderingThreadShaderMapComplete() const -> bool
-	{
-		check(!IsInGameThread());
-		return bRenderingThreadShaderMapIsComplete;
-	}
-
 	static auto UsesGameThreadMaterialState() -> bool
 	{
 		if (IsInGameThread()) return true;
@@ -333,16 +330,6 @@ namespace Durin
 		if (const auto* Map = GetShaderMapToUse()) return Map->TryGetShaders(Types, Factory, Out);
 		Out = {};
 		return false;
-	}
-
-	auto FMaterial::SetRenderingThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map, bool Preparing) -> void
-	{
-		CheckRenderingThread();
-		bRenderingThreadPreparing = Preparing;
-		if (RenderingThreadShaderMap == Map) return;
-		RenderingThreadShaderMap = std::move(Map);
-		bRenderingThreadShaderMapIsComplete = RenderingThreadShaderMap
-			&& RenderingThreadShaderMap->IsComplete(RenderingThreadShaderMap->RequiredEntries);
 	}
 
 	auto FMaterial::DeferredDelete(FMaterial* Material) -> void

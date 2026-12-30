@@ -1,4 +1,6 @@
 #if DURIN_WITH_EDITOR
+#include "Materials/MaterialShaderMapRegistry.h"
+#include "DerivedDataRequestOwner.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialShaderReload.h"
@@ -10,7 +12,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialEditCompileQueue.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "DObject/DObjectArray.h"
@@ -42,7 +43,7 @@ namespace Durin
 	auto FShaderCompilingManager::GetNumRemainingAssets() const -> uint64
 	{
 		return Private::GetMaterialEditCompileQueue().Num()
-			+ GetNumRemainingShaderJobs() + GetNumRemainingMaterialCompilations();
+			+ PendingShaderJobs().size() + GetNumRemainingMaterialCompilations();
 	}
 	auto FShaderCompilingManager::FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void
 	{
@@ -141,33 +142,15 @@ namespace Durin
 	}
 	auto FShaderCompilingManager::Shutdown() -> void
 	{
-		{ std::lock_guard Lock(JobMutex); Accepting = false; }
+		Accepting = false;
 		auto& EditQueue = Private::GetMaterialEditCompileQueue();
 		EditQueue.Process(EditQueue.Num(), [](FWeakObjectPtr Owner) {
 			if (auto* Material = Cast<DMaterialInterface>(Owner.Get()); IsValid(Material))
 				Material->CompilationState.EditCompileDeadline.reset();
 			return false;
 		});
-		if (GetNumRemainingAssets() != 0) FinishAllCompilation();
-		CancelAllCompilation();
-		FinishMaterialCompilation();
-		FinishShaderJobs();
-		{
-			std::lock_guard Lock(MaterialMutex);
-			for (auto& [Id, Compilation] : CompilingShaderMaps)
-			{
-				for (const auto& Resource : Compilation->CompilingMaterialDependencies)
-				{
-					Resource->GameThreadCompilingShaderMapId = 0;
-					Resource->PendingShaderMapLayout.reset();
-					Resource->PendingGraphCapture.reset();
-				}
-				Compilation->CompilingMaterialDependencies.clear();
-			}
-			ShaderMapsToUpdate.clear();
-		}
-		CleanupFinishedShaderMaps();
-		FMaterialShaderMap::ClearCache();
+		FinishAllCompilation();
+		FMaterialShaderMapRegistry::Clear();
 		ClearShaderMapPreparations();
 	}
 	auto FShaderCompilingManager::IsAcceptingMaterialRequests() const -> bool

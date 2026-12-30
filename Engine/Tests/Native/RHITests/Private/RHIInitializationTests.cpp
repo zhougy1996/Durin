@@ -174,6 +174,8 @@ namespace Durin
 		};
 	}
 
+	// These stub backends check startup and shutdown in isolation. Never test device restart
+	// or carry engine resources across RHIExit. Hardware cases share one device per process.
 	TEST(FRHIInitializationTests, LifecycleUsesStoppedRenderingThreadAndJoinedRuntimeExecution)
 	{
 		for (const bool bThreaded : {false, true})

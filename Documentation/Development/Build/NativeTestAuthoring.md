@@ -457,20 +457,17 @@ a subsystem twice when its production module already owns the registration.
   updates for structural changes. Verify retirement releases acquisitions
   without forcing dependencies to finish or replacing published proxies.
   Exercise fallback and recovery in separate Game and Editor host fixtures.
-- Sequential RHI environments simulate separate application runs. Each
-  fixture must release device resources and discard device-local IDs before
-  teardown. Never pass a previous environment's IDs to a new one or require
-  distinct ID values across runs. Tests may verify persistent data such as
-  a driver cache on disk across these [device lifetimes](../../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#device-and-queue-publication).
+- Share [one hardware device](../../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#device-and-queue-publication)
+  per test process. Never test RHI restart or device replacement. Run
+  incompatible settings or independent startup scenarios in separate
+  processes. Only persistent data may cross that boundary.
 - For headless Vulkan RHI cases with fixed settings, use `TVulkanRHITest`
   and `RunVulkanTestFrame` to share a device and drain each frame. Let local
   RHI references fall out of scope when the callback returns. The helper
   ends the frame, waits for GPU completion and flushes released resources.
   Wait inside the callback when a check depends on replay or completion.
   Raw Vulkan handles must survive their last GPU use.
-  Use a local environment when switching device settings within a case or
-  controlling the rendering thread lifecycle. Use `FVulkanValidationTests`
-  for a fresh threaded device with validation forced on in every build.
+  Use `FVulkanValidationTests` for threaded execution with validation forced on.
 - Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
   for hardware drawing. Request `GetRenderer()` only for scenes that need it.
   In EngineTests, `FRenderingTest` keeps the renderer for the suite

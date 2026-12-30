@@ -279,7 +279,8 @@ namespace Durin::MIR
 		{
 			if (Result.Collections.size() >= MaterialParameterCollectionMaxPerMaterial)
 				return Builder.Fail("A material closure may reference at most four parameter collections.");
-			Result.Collections.push_back(std::move(*Layout));
+			Result.Collections.push_back({.CollectionId = Layout->CollectionId, .UniformLayout = std::move(Layout->UniformLayout),
+				.SchemaVersion = Layout->SchemaVersion});
 		}
 		EMaterialProgramValueType ValueType;
 		switch (Declaration->Type)

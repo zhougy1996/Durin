@@ -1,317 +1,98 @@
 #if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilingManager.h"
-#include "ShaderCore.h"
+#include "DerivedDataRequestOwner.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Threading/RunnableThread.h"
-#include "Materials/MaterialTranslatedProgram.h"
-#include "Materials/MaterialCompileLifecycle.h"
-#include "DerivedDataRequestOwner.h"
 
 namespace Durin
 {
-	namespace
+	FShaderCompilingManager::FShaderCompilingManager()
+		: Submissions(std::make_unique<DerivedData::FRequestOwner>()) {}
+	FShaderCompilingManager::~FShaderCompilingManager() = default;
+
+	auto FShaderCompilingManager::Get() -> FShaderCompilingManager&
 	{
-		thread_local std::vector<const IShaderBuildRequest*> ShaderGroupCallbacks;
-	}
-	class FShaderJobsRequest final : public DerivedData::IRequest
-	{
-	public:
-		std::shared_ptr<FShaderBuildHandle> Jobs;
-		DerivedData::IRequestOwner* Owner = nullptr;
-		auto Cancel() -> void override { Jobs->RequestCancel(); Wait(); }
-		auto Wait() -> void override { require(Jobs->Wait() == EShaderBuildWaitResult::Completed); }
-		auto SetPriority(DerivedData::ERequestPriority Priority) -> void override
-		{ Jobs->SetPriority(static_cast<EShaderBuildPriority>(Priority)); }
-	};
-	// One common dispatch window and ordered result set for a ShaderMap or global request.
-	struct FShaderCompilingManager::FJobGroup final : IShaderBuildRequest, std::enable_shared_from_this<FJobGroup>
-	{
-		FShaderCompilingManager* Manager = nullptr;
-		IShaderBuildModule* Backend = nullptr;
-		mutable std::mutex Mutex;
-		std::condition_variable Condition;
-		std::vector<FGeneratedShaderCompileRequest> Jobs;
-		std::vector<std::optional<FShaderCompilerResult>> Outputs;
-		std::vector<std::shared_ptr<FShaderBuildHandle>> Handles;
-		std::string MountedPath;
-		std::optional<FShaderCompileOptions> MountedOptions;
-		FShaderBuildRequestOptions Options;
-		FShaderBuildCompletion Completion;
-		uint64 MaximumBytes = 0, Retained = 0;
-		bool bMaterialCompilation = false;
-		size_t Next = 0, Active = 0;
-		bool Dispatching = false, Delivering = false, Completed = false, Published = false;
-		std::atomic_bool Canceled = false, Submitted = false;
-		auto RequestCancel() -> bool override
-		{
-			const bool Changed = !Canceled.exchange(true);
-			std::vector<std::shared_ptr<FShaderBuildHandle>> Pending;
-			{ std::lock_guard Lock(Mutex); Pending = Handles; }
-			for (const auto& Handle : Pending) Handle->RequestCancel();
-			if (!Submitted.exchange(true)) {
-				Drive();
-				{ std::lock_guard Lock(Mutex); Published = true; }
-				Condition.notify_all();
-			}
-			return Changed;
-		}
-		auto SetPriority(EShaderBuildPriority Priority) -> void override
-		{
-			std::vector<std::shared_ptr<FShaderBuildHandle>> Pending;
-			{ std::lock_guard Lock(Mutex); Options.Priority = Priority; Pending = Handles; }
-			for (const auto& Handle : Pending) ApplyPriority(*Handle);
-		}
-		auto ApplyPriority(FShaderBuildHandle& Handle) -> void
-		{
-			for (;;) {
-				EShaderBuildPriority Priority;
-				{ std::lock_guard Lock(Mutex); Priority = Options.Priority; }
-				Handle.SetPriority(Priority);
-				{ std::lock_guard Lock(Mutex); if (Priority == Options.Priority) return; }
-			}
-		}
-		auto IsComplete() const -> bool override
-		{
-			std::vector<std::shared_ptr<FShaderBuildHandle>> Pending;
-			{ std::lock_guard Lock(Mutex); if (!Completed || !Published) return false; Pending = Handles; }
-			return std::ranges::all_of(Pending, [](const auto& Handle) { return Handle->IsComplete(); });
-		}
-		auto Wait() -> EShaderBuildWaitResult override
-		{
-			if (!IsComplete() && (std::ranges::contains(ShaderGroupCallbacks, this) || IsInRenderingThread())) return EShaderBuildWaitResult::WouldBlock;
-			size_t Joined = 0;
-			for (;;) {
-				std::vector<std::shared_ptr<FShaderBuildHandle>> Pending;
-				bool Done;
-				{ std::unique_lock Lock(Mutex); Condition.wait(Lock, [&] { return Published && (Completed || Handles.size() > Joined); }); Pending = Handles; Done = Completed; }
-				for (; Joined < Pending.size(); ++Joined)
-					if (Pending[Joined]->Wait() != EShaderBuildWaitResult::Completed) return EShaderBuildWaitResult::WouldBlock;
-				if (Done) return EShaderBuildWaitResult::Completed;
-			}
-		}
-		auto FinishJob(size_t Index, FShaderCompilerResult Output) -> void
-		{
-			{
-				std::lock_guard Lock(Mutex);
-				if (Output) {
-					const auto Bytes = Output.GetRetainedSize();
-					if (Bytes > MaximumBytes - Retained) Output = FShaderCompilerResult::Failure(std::format("Shader job group exceeds retained-output byte limit: maximum {}, actual {}.", MaximumBytes, Retained + Bytes));
-					else Retained += Bytes;
-				}
-				if (Output && bMaterialCompilation && Output.CompiledShaders.size() != 1)
-					Output = FShaderCompilerResult::Failure("Expected one compiled shader per material job.");
-				Outputs[Index] = std::move(Output); --Active;
-			}
-			Drive();
-		}
-		auto Drive() -> void
-		{
-			{ std::lock_guard Lock(Mutex); if (Dispatching || Delivering || Completed) return; Dispatching = true; }
-			for (;;) {
-				try { if (Options.IsCancelled && Options.IsCancelled()) Canceled = true; }
-				catch (...) { Canceled = true; }
-				size_t Index;
-				uint64 Allowance;
-				FShaderBuildRequestOptions RequestOptions;
-				FShaderBuildCompletion Callback;
-				FShaderCompilerResult Result{.Status = EShaderBuildStatus::Ok};
-				{
-					std::lock_guard Lock(Mutex);
-					const bool Failed = std::ranges::any_of(Outputs, [](const auto& Output) { return Output && !*Output; });
-					if (!Active && (Canceled || Failed || Next == Outputs.size())) {
-						Delivering = true; Dispatching = false; Callback = std::move(Completion);
-						for (auto& Output : Outputs) {
-							if (!Output) continue;
-							if (!*Output && Result.Status == EShaderBuildStatus::Ok) Result.Status = Output->Status;
-							for (auto& Error : Output->Errors) if (Result.Errors.size() < ShaderCompilerMaxDiagnostics) Result.Errors.push_back(std::move(Error));
-							if (*Output) for (auto& Shader : Output->CompiledShaders) Result.CompiledShaders.push_back(std::move(Shader));
-						}
-						if (!Result) Result.CompiledShaders.clear();
-						if (Canceled || Result.Status == EShaderBuildStatus::Canceled) Result = {.Status = EShaderBuildStatus::Canceled};
-						Jobs.clear(); Outputs.clear();
-					}
-					else {
-						if (Canceled || Failed || Active == 2 || Next == Outputs.size()) { Dispatching = false; return; }
-						Index = Next++; ++Active;
-						Allowance = MountedPath.empty() ? std::min(Jobs[Index].MaximumOutputBytes, MaximumBytes - Retained) : MaximumBytes;
-						RequestOptions = Options;
-					}
-				}
-				if (Callback) {
-					ShaderGroupCallbacks.push_back(this);
-					try { Callback(std::move(Result)); } catch (...) {}
-					ShaderGroupCallbacks.pop_back();
-					std::function<bool()> RetiredObserver;
-					std::shared_ptr<const FShaderSourceArtifacts> RetiredSources;
-					{ std::lock_guard Lock(Mutex); Completed = true; RetiredObserver = std::move(Options.IsCancelled); if (MountedOptions) RetiredSources = std::move(MountedOptions->SourceArtifacts); }
-					Callback = {}; RetiredObserver = {}; RetiredSources.reset();
-					Condition.notify_all(); return;
-				}
-				const auto Observer = std::move(RequestOptions.IsCancelled);
-				RequestOptions.IsCancelled = [Weak = weak_from_this(), Observer] {
-					const auto Group = Weak.lock(); return !Group || Group->Canceled || (Observer && Observer());
-				};
-				auto Complete = [Self = shared_from_this(), Index](FShaderCompilerResult Output) { Self->FinishJob(Index, std::move(Output)); };
-				auto Submitted = [&] {
-					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, *MountedOptions, std::move(RequestOptions), std::move(Complete));
-					Jobs[Index].MaximumOutputBytes = Allowance;
-					return Backend->CompileGenerated(std::move(Jobs[Index]), std::move(RequestOptions), std::move(Complete));
-				}();
-				auto Handle = std::make_shared<FShaderBuildHandle>(std::move(Submitted));
-				{ std::lock_guard Lock(Mutex); Handles.push_back(Handle); }
-				ApplyPriority(*Handle);
-				if (Canceled) Handle->RequestCancel();
-				Condition.notify_all();
-			}
-		}
-	};
-	auto FShaderCompilingManager::Get() -> FShaderCompilingManager& { static FShaderCompilingManager Manager; return Manager; }
-	auto FShaderCompilingManager::SubmitJobs(const FShaderBuildHandle& Jobs) -> void
-	{
-		const auto Group = std::dynamic_pointer_cast<FJobGroup>(Jobs.Request);
-		require(Group && Group->Manager == this);
-		if (Group->Submitted.exchange(true)) return;
-		require(Group->Completion);
-		Group->Backend = IShaderBuildModule::Get();
-		std::vector<std::shared_ptr<FJobGroup>> Retired;
-		{ std::lock_guard Lock(JobMutex); for (const auto& Item : Groups) if (auto Existing = Item.lock()) Retired.push_back(std::move(Existing)); }
-		std::erase_if(Retired, [](const auto& Item) { return !Item->IsComplete(); });
-		{
-			std::lock_guard Lock(JobMutex);
-			if (!Accepting && !Group->bMaterialCompilation) Group->Canceled = true;
-			std::erase_if(Groups, [&](const auto& Item) { const auto Existing = Item.lock(); return !Existing || std::ranges::contains(Retired, Existing); });
-			Groups.push_back(Group);
-		}
-		const bool ForbiddenInline = Group->Options.bInlineExecution && IsInRenderingThread();
-		if (ForbiddenInline || !Group->Backend || !Group->MaximumBytes || Group->Outputs.empty() || Group->Outputs.size() > 128
-			|| (Group->MountedPath.empty() && Group->Jobs.empty())) {
-			Group->Jobs.clear(); Group->Outputs.clear();
-			Group->Outputs.emplace_back(FShaderCompilerResult::Failure(ForbiddenInline
-				? "Synchronous shader compilation is forbidden on the rendering thread."
-				: "Shader job input or compiler backend is unavailable."));
-			Group->Next = 1;
-		}
-		Group->Drive();
-		{ std::lock_guard Lock(Group->Mutex); Group->Published = true; }
-		Group->Condition.notify_all();
-	}
-	auto FShaderCompilingManager::PrepareJobs(std::vector<FGeneratedShaderCompileRequest> Jobs, uint64 MaximumOutputBytes,
-		FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion) -> FShaderBuildHandle
-	{
-		auto Group = std::make_shared<FJobGroup>(); Group->Manager = this; Group->Outputs.resize(Jobs.size() <= 128 ? Jobs.size() : 0);
-		if (!Group->Outputs.empty()) Group->Jobs = std::move(Jobs);
-		Group->MaximumBytes = MaximumOutputBytes;
-		Group->Options = std::move(Options); Group->Completion = std::move(Completion);
-		require(Group->Completion);
-		return FShaderBuildHandle(std::move(Group));
-	}
-	auto FShaderCompilingManager::PrepareJobs(std::string_view Path, const FShaderCompileOptions& CompileOptions,
-		FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion) -> FShaderBuildHandle
-	{
-		auto Group = std::make_shared<FJobGroup>(); Group->Manager = this; Group->Outputs.resize(1);
-		Group->MountedPath = Path; Group->MountedOptions = CompileOptions; Group->MaximumBytes = 256ull * 1024 * 1024;
-		Group->Options = std::move(Options); Group->Completion = std::move(Completion);
-		require(Group->Completion);
-		return FShaderBuildHandle(std::move(Group));
-	}
-	auto FShaderCompilingManager::CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerResult
-	{
-		if (IsInRenderingThread())
-			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		FShaderCompilerResult Output;
-		auto Submitted = PrepareJobs(std::vector{Job}, Job.MaximumOutputBytes, {.bInlineExecution = true}, [&](auto Value) { Output = std::move(Value); });
-		SubmitJobs(Submitted);
-		require(FinishCompilation(Submitted) == EShaderBuildWaitResult::Completed); return Output;
-	}
-	auto FShaderCompilingManager::CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerResult
-	{
-		if (IsInRenderingThread())
-			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		const auto Started = std::chrono::steady_clock::now();
-		FShaderCompilerResult Output;
-		auto Submitted = PrepareJobs(Path, Options, {.bInlineExecution = true}, [&](auto Value) { Output = std::move(Value); });
-		const auto PreparedAt = std::chrono::steady_clock::now();
-		SubmitJobs(Submitted);
-		const auto SubmittedAt = std::chrono::steady_clock::now();
-		require(FinishCompilation(Submitted) == EShaderBuildWaitResult::Completed);
-		const auto CompletedAt = std::chrono::steady_clock::now();
-		const auto Milliseconds = [](auto Duration) {
-			return std::chrono::duration<double, std::milli>(Duration).count();
-		};
-		const double TotalMilliseconds = Milliseconds(CompletedAt - Started);
-		if (TotalMilliseconds >= 100.0)
-			DURIN_DEBUG("Slow synchronous mounted shader compile: path={}, total_ms={:.3f}, prepare_ms={:.3f}, submit_ms={:.3f}, finish_ms={:.3f}",
-				Path, TotalMilliseconds, Milliseconds(PreparedAt - Started),
-				Milliseconds(SubmittedAt - PreparedAt), Milliseconds(CompletedAt - SubmittedAt));
-		return Output;
-	}
-	auto FShaderCompilingManager::FinishCompilation(const FShaderBuildHandle& Handle) -> EShaderBuildWaitResult
-	{ Handle.SetPriority(EShaderBuildPriority::High); return Handle.Wait(); }
-	auto FShaderCompilingManager::FinishShaderJobs() -> void
-	{
-		for (;;) {
-			std::vector<std::shared_ptr<FJobGroup>> Pending;
-			{ std::lock_guard Lock(JobMutex); for (const auto& Item : Groups) if (auto Group = Item.lock()) Pending.push_back(std::move(Group)); }
-			std::erase_if(Pending, [](const auto& Group) { return Group->IsComplete(); });
-			if (Pending.empty()) return;
-			for (const auto& Group : Pending) require(Group->Wait() == EShaderBuildWaitResult::Completed);
-		}
-	}
-	auto FShaderCompilingManager::CancelAllCompilation() -> void
-	{
-		std::vector<std::shared_ptr<FJobGroup>> Pending;
-		{ std::lock_guard Lock(JobMutex); for (const auto& Item : Groups) if (auto Group = Item.lock()) Pending.push_back(std::move(Group)); }
-		for (const auto& Group : Pending) Group->RequestCancel();
-		CancelMaterialCompilation();
+		static FShaderCompilingManager Manager;
+		return Manager;
 	}
 
-	FShaderCompilingManager::FShaderCompilingManager() = default;
-	FShaderCompilingManager::~FShaderCompilingManager() = default;
-	auto FShaderCompilingManager::GetNumRemainingShaderJobs() const -> uint64
+	auto FShaderCompilingManager::SubmitMounted(std::string_view Path, const FShaderCompileOptions& Options,
+		EShaderBuildPriority Priority, FShaderBuildCompletion Completion) -> FShaderBuildHandle
 	{
-		std::vector<std::shared_ptr<FJobGroup>> Pending;
-		{ std::lock_guard Lock(JobMutex); for (const auto& Item : Groups) if (auto Group = Item.lock()) Pending.push_back(std::move(Group)); }
-		return std::ranges::count_if(Pending, [](const auto& Group) { return !Group->bMaterialCompilation && !Group->IsComplete(); });
-	}
-	auto FShaderCompilingManager::SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
-		std::shared_ptr<FMaterialTranslatedProgram> Translation) -> void
-	{
-		const auto Begin = std::chrono::steady_clock::now();
-		DerivedData::FRequestBarrier Submission(*Map->Owner, DerivedData::ERequestBarrierFlags::Priority);
-		const auto Priority = static_cast<EShaderBuildPriority>(Map->Owner->GetPriority());
-		auto Group = std::make_shared<FJobGroup>();
-		Group->Manager = &Get(); Group->bMaterialCompilation = true;
-		auto Pending = PrepareMaterialShaderJobs(*Translation);
-		Group->Options = {.Priority = Priority, .IsCancelled = [Weak = std::weak_ptr(Map)] {
-			const auto Value = Weak.lock();
-			return !Value || Value->bCanceled;
-		}, .bInlineExecution = Map->Inline};
-		// The group delivers physical products in request order. Logical entries carry their indices.
-		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerResult Output) {
-			Translation->CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
-			LaunchTask(Map, [Map, Translation, Output = std::move(Output)]() mutable {
-				Map->CompleteCompilation(Map->ProcessCompilationResults(std::move(*Translation), std::move(Output)));
-			});
-		};
-		if (!Pending || Pending->empty())
+		// Protect the gap between admission and receiving the backend handle, including inline completion.
+		DerivedData::FRequestBarrier Submission(*Submissions);
+		if (!Accepting)
 		{
-			Group->Completion(FShaderCompilerResult::Failure(Pending ? "Empty material shader job set." : Pending.error()));
-			return;
+			Completion({.Status = EShaderBuildStatus::Canceled});
+			return {};
 		}
-		Group->Jobs = std::move(*Pending);
-		Group->Outputs.resize(Group->Jobs.size());
-		Group->MaximumBytes = std::numeric_limits<uint64>::max();
-		auto Jobs = std::make_shared<FShaderBuildHandle>(Group);
-		auto Request = MakeRefCount<FShaderJobsRequest>(); Request->Jobs = Jobs;
-		Request->Owner = &static_cast<DerivedData::IRequestOwner&>(*Map->Owner);
-		auto Notify = std::move(Group->Completion);
-		Group->Completion = [Request, Notify = std::move(Notify)](FShaderCompilerResult Output) mutable {
-			Request->Owner->End(Request.GetReference(), [&] { Notify(std::move(Output)); Notify = {}; });
-		};
-		Request->Owner->Begin(Request.GetReference());
-		{ std::lock_guard Lock(Get().MaterialMutex); Map->ShaderJobs = Jobs; }
-		if (Map->bCanceled) Jobs->RequestCancel();
-		Get().SubmitJobs(*Jobs);
+		auto* Backend = IShaderBuildModule::Get();
+		if (!Backend)
+		{
+			Completion(FShaderCompilerResult::Failure("ShaderBuild module is unavailable."));
+			return {};
+		}
+		auto Job = Backend->CompileMounted(Path, Options, {.Priority = Priority}, std::move(Completion));
+		if (!Job.IsComplete())
+		{
+			std::lock_guard Lock(JobMutex);
+			if (Jobs.size() == Jobs.capacity()) std::erase_if(Jobs, [](const auto& Item) { return Item.expired(); });
+			Jobs.emplace_back(Job.Request);
+		}
+		return Job;
+	}
+
+	namespace
+	{
+		template<class F>
+		auto CompileSync(DerivedData::FRequestOwner& Submissions, const std::atomic_bool& Accepting, F&& Submit)
+			-> FShaderCompilerResult
+		{
+			if (IsInRenderingThread())
+				return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
+			DerivedData::FRequestBarrier Submission(Submissions);
+			if (!Accepting) return {.Status = EShaderBuildStatus::Canceled};
+			auto* Backend = IShaderBuildModule::Get();
+			if (!Backend) return FShaderCompilerResult::Failure("ShaderBuild module is unavailable.");
+			FShaderCompilerResult Output;
+			auto Handle = Submit(*Backend, FShaderBuildRequestOptions{.Priority = EShaderBuildPriority::High, .bInlineExecution = true},
+				[&](FShaderCompilerResult Result) { Output = std::move(Result); });
+			require(Handle.Wait() == EShaderBuildWaitResult::Completed);
+			return Output;
+		}
+	}
+
+	auto FShaderCompilingManager::CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerResult
+	{
+		return CompileSync(*Submissions, Accepting, [&](auto& Backend, auto Settings, auto Callback) {
+			return Backend.CompileGenerated(Job, std::move(Settings), std::move(Callback));
+		});
+	}
+
+	auto FShaderCompilingManager::CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerResult
+	{
+		return CompileSync(*Submissions, Accepting, [&](auto& Backend, auto Settings, auto Callback) {
+			return Backend.CompileMounted(Path, Options, std::move(Settings), std::move(Callback));
+		});
+	}
+
+	auto FShaderCompilingManager::PendingShaderJobs() const -> std::vector<std::shared_ptr<IShaderBuildRequest>>
+	{
+		std::vector<std::shared_ptr<IShaderBuildRequest>> Pending;
+		{
+			std::lock_guard Lock(JobMutex);
+			for (const auto& Item : Jobs)
+				if (auto Job = Item.lock()) Pending.push_back(std::move(Job));
+		}
+		std::erase_if(Pending, [](const auto& Job) { return Job->IsComplete(); });
+		return Pending;
+	}
+
+	auto FShaderCompilingManager::FinishShaderJobs() -> void
+	{
+		Submissions->Wait();
+		for (const auto& Job : PendingShaderJobs())
+			require(Job->Wait() == EShaderBuildWaitResult::Completed);
 	}
 }
 #endif

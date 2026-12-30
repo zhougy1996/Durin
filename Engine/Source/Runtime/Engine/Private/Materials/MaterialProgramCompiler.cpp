@@ -1,4 +1,5 @@
 #if DURIN_WITH_EDITOR
+#include "MaterialShaderReload.h"
 #include "Shader/ShaderData.h"
 #include "Shader/MaterialShader.h"
 #include "VertexFactory.h"
@@ -39,60 +40,6 @@ namespace Durin
 			return Hash ? Hash : uint64{1};
 		}();
 		return Version;
-	}
-
-	namespace
-	{
-		template <typename TValue, bool = std::is_enum_v<TValue>>
-		struct TCanonicalIntegerType
-		{
-			using Type = TValue;
-		};
-
-		template <typename TValue>
-		struct TCanonicalIntegerType<TValue, true>
-		{
-			using Type = std::underlying_type_t<TValue>;
-		};
-
-		template <typename TValue>
-		auto AppendLittleEndian(FByteBuffer& Bytes, TValue Value)
-			-> void
-			requires std::is_integral_v<TValue> || std::is_enum_v<TValue>
-		{
-			using TRaw = typename TCanonicalIntegerType<TValue>::Type;
-			using TUnsigned = std::make_unsigned_t<TRaw>;
-			static_assert(sizeof(TUnsigned) <= sizeof(uint64));
-			uint64 Raw = static_cast<TUnsigned>(Value);
-			for (size_t Index = 0; Index < sizeof(TUnsigned); ++Index)
-			{
-				Bytes.push_back(static_cast<std::byte>(Raw & 0xffu));
-				Raw >>= 8u;
-			}
-		}
-
-		auto AppendString(
-			FByteBuffer& Bytes,
-			std::string_view Value) -> void
-		{
-			AppendLittleEndian(Bytes, static_cast<uint64>(Value.size()));
-			Bytes.insert(Bytes.end(),
-				reinterpret_cast<const std::byte*>(Value.data()),
-				reinterpret_cast<const std::byte*>(Value.data() + Value.size()));
-		}
-
-		auto AppendGuid(FByteBuffer& Bytes, const FGuid& Guid) -> void
-		{
-			AppendLittleEndian(Bytes, Guid.A);
-			AppendLittleEndian(Bytes, Guid.B);
-			AppendLittleEndian(Bytes, Guid.C);
-			AppendLittleEndian(Bytes, Guid.D);
-		}
-
-		auto CanonicalFloatBits(float Value) -> uint32
-		{
-			return Value == 0.0f ? 0u : std::bit_cast<uint32>(Value);
-		}
 	}
 
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
@@ -162,55 +109,6 @@ namespace Durin
 				MakeMaterialShaderMacroOptions(GetRuntimeShaderTarget(), {.OpacityMaskThreshold = 0.5f}));
 	}
 
-	static auto BuildCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, std::optional<FShaderTargetIdentity> Target,
-		const FMaterialStaticProperties& Properties, EMaterialDomain Domain, const FMaterialCompilationConfiguration& Configuration,
-		FMaterialShaderMapLayoutPtr& Selection, const DMaterialInterface& Material) -> std::expected<void, std::string>
-	{
-		auto* ShaderBuild = IShaderBuildModule::Get();
-		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
-		const auto SelectedTarget = Target ? *Target : GetRuntimeShaderTarget();
-		const auto Platform = ToCookTargetPlatform(SelectedTarget.Platform);
-		const auto Resolved = Platform ? ResolveTargetPlatform(*Platform)
-			: nullptr;
-		if (!Resolved || (Resolved->GetShaderTarget() != SelectedTarget && Resolved->GetCookedShaderTarget() != SelectedTarget)) return std::unexpected("Material shader target is unsupported.");
-		if (GetMaterialTargetLabel(SelectedTarget).empty()) return std::unexpected("Unsupported material target profile.");
-		auto Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
-		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
-		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
-
-		FMaterialCompilerEnvironment Environment;
-		Environment.Target = SelectedTarget;
-		if (const auto* Capabilities = !Target && GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr)
-			Environment.ResourceLimits = GetMaterialResourceLimits(Capabilities);
-		const uint64 ShaderBuildVersion = ShaderBuild->GetBuildVersion();
-		if (!ShaderBuildVersion)
-			return std::unexpected("Shader build identity is unavailable.");
-		const auto Adapter = ShaderBuild->GetCompileAdapterVersion();
-		Environment.CompilerIdentity = std::format("ShaderBuild:{:016x};adapter={}:{}:{}",
-			ShaderBuildVersion, Adapter.FunctionVersion, Adapter.ConstantsSchema, Adapter.OutputSchema);
-		const auto Producer = ShaderBuild->GetTargetProducerIdentity(SelectedTarget);
-		if (!Producer) return std::unexpected(Producer.error());
-		Environment.CompilerIdentity += ";producer=" + *Producer;
-		Environment.Quality = Configuration.Quality;
-		Environment.FeatureLevel = Configuration.FeatureLevel;
-		Environment.bIncludeEditorPasses = !Target;
-		const auto& Base = **BaseTree;
-		Environment.Dependencies.push_back({Base.Fingerprint.VirtualPath, Base.Fingerprint.ContentHash});
-		Selection = AcquireMaterialShaderMapLayout(Properties, Environment.GetShaderSelection(), Domain);
-		for (const auto& Root : Selection->SourceRoots)
-		{
-			if (std::ranges::binary_search(Base.DependencyPaths, Root)) continue;
-			FShaderSourceDependencyFingerprint Extra;
-			if (auto R = ShaderBuild->BuildSourceTreeFingerprint(Root, Options, Extra); !R) return std::unexpected(R.error());
-			Environment.Dependencies.push_back({Extra.VirtualPath, Extra.ContentHash});
-		}
-		// File-backed functions contribute to both the authored key and the Cook recipe.
-		if (auto Result = ResolveMaterialExpressionDependencies(Material, Environment); !Result) return Result;
-		std::ranges::sort(Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
-		OutEnvironment = std::move(Environment);
-		return {};
-	}
-
 	static auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialShaderMapId
 	{
@@ -219,7 +117,7 @@ namespace Durin
 			|| !IsSupportedMaterialQualityLevel(Environment.Quality) || !IsSupportedMaterialFeatureLevel(Environment.FeatureLevel))
 			return {};
 		FBinaryWriter Key;
-		Key.WriteString("Durin.AuthoredMaterialShaderMap.v6");
+		Key.WriteString("Durin.AuthoredMaterialShaderMap.v7");
 		Key.WriteGuid(Environment.BaseMaterialId);
 		Key.WriteHash128(Selection.ContractHash);
 		Key.WriteU64(GetMaterialBuildVersion());
@@ -241,6 +139,7 @@ namespace Durin
 			Key.WriteGuid(Value.DeclarationId);
 			Key.WriteU8(Value.Value);
 		}
+		Key.WriteU32(static_cast<uint32>(Environment.Dependencies.size()));
 		for (const auto& Dependency : Environment.Dependencies)
 		{
 			Key.WriteString(Dependency.VirtualPath);
@@ -249,26 +148,68 @@ namespace Durin
 		return {.Digest = FXxHash128::HashBuffer(Key.GetBytes())};
 	}
 
-	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection, std::optional<FShaderTargetIdentity> CookTarget) -> std::expected<FMaterialShaderMapId, std::string>
+	auto ResolveMaterialShaderMapInputs(const DMaterialInterface& Material, const FMaterialCompilationConfiguration& Configuration,
+		std::optional<FShaderTargetIdentity> CookTarget) -> std::expected<FMaterialShaderMapInputs, std::string>
 	{
-		FResolvedMaterialProperties Resolved;
-		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return std::unexpected(Result.error());
-		const auto* Root = Cast<DMaterial>(Resolved.Root.ResolveObjectPtr());
-		if (!Root) return std::unexpected("Material compiler root is unavailable.");
-		if (auto Result = BuildCompilerEnvironment(OutEnvironment, CookTarget, Resolved.Properties, Root->GetDomain(),
-			Configuration, Selection, Material); !Result) return std::unexpected(Result.error());
-		const auto Id = BuildAuthoredShaderMapId(OutEnvironment, *Selection);
-		if (!Id.IsValid()) return std::unexpected("Material compilation requires a valid shader map ID.");
-		return Id;
+		MaterialReload::Discover();
+		FResolvedMaterialProperties MaterialProperties;
+		if (auto Result = ResolveMaterialProperties(Material, MaterialProperties); !Result) return std::unexpected(Result.error());
+		const auto* BaseMaterial = Cast<DMaterial>(MaterialProperties.Root.ResolveObjectPtr());
+		if (!BaseMaterial) return std::unexpected("Material compiler root is unavailable.");
+		if (auto Valid = ValidateMaterialConfiguration(BaseMaterial->GetDomain(), MaterialProperties.Properties); !Valid)
+			return std::unexpected(Valid.error());
+		FMaterialShaderMapInputs Inputs;
+		auto& Environment = Inputs.Environment;
+		auto* ShaderBuild = IShaderBuildModule::Get();
+		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
+		const auto SelectedTarget = CookTarget ? *CookTarget : GetRuntimeShaderTarget();
+		const auto Platform = ToCookTargetPlatform(SelectedTarget.Platform);
+		const auto Resolved = Platform ? ResolveTargetPlatform(*Platform)
+			: nullptr;
+		if (!Resolved || (Resolved->GetShaderTarget() != SelectedTarget && Resolved->GetCookedShaderTarget() != SelectedTarget)) return std::unexpected("Material shader target is unsupported.");
+		if (GetMaterialTargetLabel(SelectedTarget).empty()) return std::unexpected("Unsupported material target profile.");
+		Environment.Target = SelectedTarget;
+		if (const auto* Capabilities = !CookTarget && GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr)
+			Environment.ResourceLimits = GetMaterialResourceLimits(Capabilities);
+		const uint64 ShaderBuildVersion = ShaderBuild->GetBuildVersion();
+		if (!ShaderBuildVersion)
+			return std::unexpected("Shader build identity is unavailable.");
+		const auto Adapter = ShaderBuild->GetCompileAdapterVersion();
+		Environment.CompilerIdentity = std::format("ShaderBuild:{:016x};adapter={}:{}:{}",
+			ShaderBuildVersion, Adapter.FunctionVersion, Adapter.ConstantsSchema, Adapter.OutputSchema);
+		const auto Producer = ShaderBuild->GetTargetProducerIdentity(SelectedTarget);
+		if (!Producer) return std::unexpected(Producer.error());
+		Environment.CompilerIdentity += ";producer=" + *Producer;
+		Environment.Quality = Configuration.Quality;
+		Environment.FeatureLevel = Configuration.FeatureLevel;
+		Environment.bIncludeEditorPasses = !CookTarget;
+		Inputs.Layout = AcquireMaterialShaderMapLayout(MaterialProperties.Properties, Environment.GetShaderSelection(), BaseMaterial->GetDomain());
+		const auto& Options = Inputs.Layout->ManifestOptions;
+		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
+		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
+		const auto& Base = **BaseTree;
+		Environment.Dependencies.push_back({Base.Fingerprint.VirtualPath, Base.Fingerprint.ContentHash});
+		for (const auto& Root : Inputs.Layout->SourceRoots)
+		{
+			if (std::ranges::binary_search(Base.DependencyPaths, Root)) continue;
+			FShaderSourceDependencyFingerprint Extra;
+			if (auto R = ShaderBuild->BuildSourceTreeFingerprint(Root, Options, Extra); !R) return std::unexpected(R.error());
+			Environment.Dependencies.push_back({Extra.VirtualPath, Extra.ContentHash});
+		}
+		// File-backed functions contribute to both the authored key and the Cook recipe.
+		if (auto Result = ResolveMaterialExpressionDependencies(Material, Environment); !Result) return std::unexpected(Result.error());
+		std::ranges::sort(Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
+		Inputs.Id = BuildAuthoredShaderMapId(Inputs.Environment, *Inputs.Layout);
+		if (!Inputs.Id.IsValid()) return std::unexpected("Material compilation requires a valid shader map ID.");
+		return Inputs;
 	}
 
-	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
+	auto PrepareMaterialProgram(const MIR::FBuildResult& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> std::expected<FPreparedMaterialProgram, std::string>
 	{
 		FPreparedMaterialProgram Result;
-		if (Selection.GetVariants().size() > MaterialProgramMaxShaderEntries ||
-			std::ranges::any_of(Selection.GetVariants(), [](const auto& Variant) {
+		if (Selection.Entries.size() > MaterialProgramMaxShaderEntries ||
+			std::ranges::any_of(Selection.Entries | std::views::keys, [](const auto& Variant) {
 				return Variant.ShaderType.size() > 128 || Variant.VertexFactoryType.size() > 128;
 			}))
 			return std::unexpected("Material shader selection exceeds the supported bounds.");
@@ -350,62 +291,62 @@ namespace Durin
 	// Hash the immutable selection once for all maps sharing this layout.
 	FMaterialShaderMapLayout::FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties,
 		const FMaterialShaderSelectionContext& Context, EMaterialDomain Domain)
-		: ManifestOptions(MakeMaterialShaderCompileOptions(Context.Target, {.OpacityMaskThreshold = 0.5f}))
+		: ManifestOptions(MakeMaterialManifestOptions(Context.Target))
 	{
 		ShaderProperties = Properties;
 		Select(Properties, Context, Domain);
-		FByteBuffer Contract;
-		AppendLittleEndian(Contract, Domain);
-		AppendLittleEndian(Contract, ShaderProperties.GeometryUsage);
-		AppendLittleEndian(Contract, ShaderProperties.PassUsage);
-		AppendLittleEndian(Contract, ShaderProperties.RefractionMethod);
-		AppendLittleEndian(Contract, std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
-		AppendLittleEndian(Contract, uint8(Context.bIncludeEditorPasses));
-		AppendLittleEndian(Contract, ShaderProperties.BlendMode);
-		AppendLittleEndian(Contract, ShaderProperties.ShadingModel);
-		AppendLittleEndian(Contract, uint8(ShaderProperties.bTwoSided));
-		AppendLittleEndian(Contract, uint8(ShaderProperties.bBlendableOutputAlpha));
-		AppendLittleEndian(Contract, CanonicalFloatBits(
-			ShaderProperties.OpacityMaskThreshold));
-		AppendLittleEndian(Contract, static_cast<uint32>(GraphRoots.RequiredCustomOutputs.size()));
+		FBinaryWriter Contract;
+		Contract.WriteU32(uint32(Domain));
+		Contract.WriteU8(ShaderProperties.GeometryUsage);
+		Contract.WriteU8(ShaderProperties.PassUsage);
+		Contract.WriteU32(uint32(ShaderProperties.RefractionMethod));
+		Contract.WriteU32(std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
+		Contract.WriteU8(Context.bIncludeEditorPasses);
+		Contract.WriteU32(uint32(ShaderProperties.BlendMode));
+		Contract.WriteU32(uint32(ShaderProperties.ShadingModel));
+		Contract.WriteU8(ShaderProperties.bTwoSided);
+		Contract.WriteU8(ShaderProperties.bBlendableOutputAlpha);
+		Contract.WriteU32(std::bit_cast<uint32>(ShaderProperties.OpacityMaskThreshold));
+		Contract.WriteU32(static_cast<uint32>(GraphRoots.RequiredCustomOutputs.size()));
 		for (const auto& Family : GraphRoots.RequiredCustomOutputs)
 		{
-			AppendLittleEndian(Contract, static_cast<uint32>(Family.Outputs.size()));
-			for (const auto& Slot : Family.Outputs) AppendGuid(Contract, Slot.Id);
+			Contract.WriteU32(static_cast<uint32>(Family.Outputs.size()));
+			for (const auto& Slot : Family.Outputs) Contract.WriteGuid(Slot.Id);
 		}
-		AppendLittleEndian(Contract, static_cast<uint32>(Variants.size()));
-		for (const auto& Variant : Variants)
+		Contract.WriteU32(static_cast<uint32>(Entries.size()));
+		for (auto& [Variant, Entry] : Entries)
 		{
-			auto& Entry = Entries.at(Variant);
 			const auto& D = Entry.Descriptor;
 			Entry.SourceRoots = GetMaterialShaderSourceRoots(D);
 			SourceRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
 			const auto Schema = D.ParameterSignature;
-			AppendString(Contract, D.ShaderType);
-			AppendString(Contract, D.Name);
-			AppendString(Contract, D.PassSource);
-			AppendLittleEndian(Contract, Schema.HashLow);
-			AppendLittleEndian(Contract, Schema.HashHigh);
-			AppendLittleEndian(Contract, static_cast<uint8>(D.Frequency));
-			AppendLittleEndian(Contract, Variant.PermutationId);
+			Contract.WriteString(D.ShaderType);
+			Contract.WriteString(D.Name);
+			Contract.WriteString(D.PassSource);
+			Contract.WriteHash128(Schema);
+			Contract.WriteU8(static_cast<uint8>(D.Frequency));
+			Contract.WriteU32(Variant.PermutationId);
 			const auto Required = Entry.Roots.GetRequiredIDs();
-			AppendLittleEndian(Contract, static_cast<uint32>(Required.size()));
-			for (const auto& Id : Required) AppendGuid(Contract, Id);
-			AppendLittleEndian(Contract, uint32(Entry.Macros.size()));
+			Contract.WriteU32(static_cast<uint32>(Required.size()));
+			for (const auto& Id : Required) Contract.WriteGuid(Id);
+			Contract.WriteU32(uint32(Entry.Macros.size()));
 			for (const auto& Macro : Entry.Macros)
 			{
-				AppendString(Contract, Macro.Name);
-				AppendLittleEndian(Contract, uint8(Macro.Value.has_value()));
-				if (Macro.Value) AppendString(Contract, *Macro.Value);
+				Contract.WriteString(Macro.Name);
+				Contract.WriteU8(Macro.Value.has_value());
+				if (Macro.Value) Contract.WriteString(*Macro.Value);
 			}
+			Contract.WriteU8(D.VertexFactory != nullptr);
 			if (const auto* VF = D.VertexFactory)
 			{
-				AppendString(Contract, Variant.VertexFactoryType);
-				for (const auto Module : VF->GetShaderDescription().ShaderModules) AppendString(Contract, Module);
-				AppendString(Contract, VF->GetShaderDescription().MaterialEntryInclude);
+				Contract.WriteString(Variant.VertexFactoryType);
+				const auto& Modules = VF->GetShaderDescription().ShaderModules;
+				Contract.WriteU32(uint32(Modules.size()));
+				for (const auto Module : Modules) Contract.WriteString(Module);
+				Contract.WriteString(VF->GetShaderDescription().MaterialEntryInclude);
 			}
 		}
-		ContractHash = FXxHash128::HashBuffer(Contract);
+		ContractHash = FXxHash128::HashBuffer(Contract.GetBytes());
 	}
 }
 #endif

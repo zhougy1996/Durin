@@ -187,17 +187,14 @@ namespace Durin::ShaderSharedOutput
 		}
 	}
 
-	auto Assemble(const FShaderCompileOptions& Options, const FBuildOutput& Output,
-		const std::function<bool()>& Cancel)
+	auto Assemble(const FShaderCompileOptions& Options, const FBuildOutput& Output)
 		-> FShaderCompilerResult
 	{
-		if (Cancel && Cancel()) return {.Status = EShaderBuildStatus::Canceled};
 		auto Entries = ReadLayout(Options, Output); if (!Entries) return FShaderCompilerResult::Failure(Entries.error());
 		FShaderCompilerResult Product{.Status = EShaderBuildStatus::Ok}; Product.CompiledShaders.reserve(Entries->size());
 		Product.Errors = ReadErrors(Output);
 		for (size_t Index = 0; Index < Entries->size(); ++Index)
 		{
-			if (Cancel && Cancel()) return {.Status = EShaderBuildStatus::Canceled};
 			auto& Entry = (*Entries)[Index];
 			FShaderStageBuilder Shader;
 			Shader.Target = Options.Target; Shader.CodeFormat = Options.Target.OutputFormat;
@@ -212,7 +209,6 @@ namespace Durin::ShaderSharedOutput
 			if (!Reader.IsAtEnd()) return FShaderCompilerResult::Failure("Trailing shader descriptor data");
 			Product.CompiledShaders.push_back(std::move(*Stage));
 		}
-		if (Cancel && Cancel()) return {.Status = EShaderBuildStatus::Canceled};
 		return Product;
 	}
 }

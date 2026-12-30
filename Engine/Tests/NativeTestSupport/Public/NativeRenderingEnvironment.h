@@ -9,7 +9,8 @@
 
 namespace Durin::Testing
 {
-	// The scope owns the device and render queue. The renderer can be released between cases.
+	// Share this environment across cases. Never recreate the RHI between tests.
+	// ReleaseRenderer() can tear down the renderer while the device stays alive.
 	class FScopedRenderingEnvironment final
 	{
 	public:

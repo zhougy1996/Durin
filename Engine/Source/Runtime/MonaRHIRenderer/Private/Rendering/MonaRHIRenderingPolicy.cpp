@@ -92,8 +92,8 @@ namespace Durin::Mona
 			}
 		}
 		else if (!Prepare || !Prepare(R->Map, Types)) return {};
-		R->VS = TShaderRef<FMonaSurfaceVS>(static_cast<FMonaSurfaceVS*>(R->Map.GetShader(Types[0])), &R->Map);
-		R->PS = TShaderRef<FMonaSurfacePS>(static_cast<FMonaSurfacePS*>(R->Map.GetShader(Types[1])), &R->Map);
+		R->VS = TShaderRef<FMonaSurfaceVS>(static_cast<FMonaSurfaceVS*>(R->Map.GetShader(Types[0])));
+		R->PS = TShaderRef<FMonaSurfacePS>(static_cast<FMonaSurfacePS*>(R->Map.GetShader(Types[1])));
 		ENQUEUE_RENDER_COMMAND(CreateSurfaceDefaults)([R](FRHICommandListImmediate& Cmd) {
 			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
 			R->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());

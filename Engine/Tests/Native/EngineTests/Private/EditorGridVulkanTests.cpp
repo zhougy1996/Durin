@@ -962,8 +962,8 @@ namespace Durin
         ASSERT_TRUE(Prepared) << Prepared.Error;
         EnqueueRenderCommand("TexturedQuadAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             FValidationFrame Frame(Commands);
-            const TShaderRef<VS> Vertex(static_cast<VS*>(Map.GetShader(Types[0])), &Map);
-            const TShaderRef<PS> Fragment(static_cast<PS*>(Map.GetShader(Types[1])), &Map);
+            const TShaderRef<VS> Vertex(static_cast<VS*>(Map.GetShader(Types[0])));
+            const TShaderRef<PS> Fragment(static_cast<PS*>(Map.GetShader(Types[1])));
 				struct FTexturedQuadVertex
 				{
 					float Position[2];

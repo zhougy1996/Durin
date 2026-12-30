@@ -156,8 +156,8 @@ namespace Durin
 		constexpr std::string_view DeferredOnly = "Deferred scene textures unavailable. Select Lit and Solid to inspect this channel.";
 		if (!Material) return "Material unavailable";
 		const auto Map = Material->GetGameThreadShaderMap();
-		if (!Map || Map->GetCompilationOutput().Entries.empty()) return "Material shader unavailable or compiling";
-		if (!Settings.Mode.UsesDeferredSceneColor() && Map->GetCompilationOutput().Entries.front().Requirements.RequiresDeferredSceneTextures())
+		if (!Map) return "Material shader unavailable or compiling";
+		if (!Settings.Mode.UsesDeferredSceneColor() && Map->GetCompilationOutput().RequiresDeferredSceneTextures())
 			return DeferredOnly;
 		return {};
 	}

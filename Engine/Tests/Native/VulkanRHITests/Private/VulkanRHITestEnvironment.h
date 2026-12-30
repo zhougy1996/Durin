@@ -10,7 +10,8 @@ namespace Durin::VulkanRHI
 {
 	auto RunVulkanTestFrame(const std::function<void()>& Body) -> void;
 
-	// Only for headless tests with fixed settings. RunVulkanTestFrame drains each case.
+	// One headless device per process. Never cycle the RHI between suites or cases.
+	// Use RunVulkanTestFrame to drain a case and separate processes for different settings.
 	template<ERHIExecutionMode Mode>
 	class TVulkanRHITest : public testing::Test
 	{

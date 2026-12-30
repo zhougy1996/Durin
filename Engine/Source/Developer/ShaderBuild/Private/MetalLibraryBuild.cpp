@@ -127,6 +127,12 @@ namespace Durin
 		std::condition_variable ProducerChanged;
 		uint32 ActiveProducers = 0;
 	#endif
+		auto MetalDescriptor() -> DerivedData::FBuildFunctionDescriptor
+		{
+			return {std::string(FunctionName), MetalLibraryBuildVersion, 1, "Metal.Library", 1,
+				DerivedData::FCacheBucket::FromString("Shader")};
+		}
+
 		class FMetalLibraryFunction final : public DerivedData::IBuildFunction
 		{
 		public:
@@ -134,8 +140,10 @@ namespace Durin
 			auto GetVersion() const -> uint32 override { return MetalLibraryBuildVersion; }
 			auto Configure(DerivedData::FBuildConfigContext& Context) const -> void override
 			{
-				Context.SetConstantsSchema(1); Context.SetOutput("Metal.Library", 1);
-				Context.SetCacheBucket(DerivedData::FCacheBucket::FromString("Shader"));
+				const auto Descriptor = MetalDescriptor();
+				Context.SetConstantsSchema(Descriptor.ConstantsSchema);
+				Context.SetOutput(Descriptor.OutputType, Descriptor.OutputSchema);
+				Context.SetCacheBucket(Descriptor.Bucket);
 			}
 			auto Build(DerivedData::FBuildContext& Context) const -> void override
 			{
@@ -241,6 +249,8 @@ namespace Durin
 		Builder.AddConstant("Profile", MetalLibraryShaderTarget.SettingsDigest);
 		auto Definition = std::move(Builder).Build();
 		if (!Definition) return std::unexpected("Cannot encode Metal library build definition.");
-		return FShaderSessionRequest{.Definition = std::move(*Definition)};
+		auto Action = DerivedData::FBuildActionBuilder(std::move(*Definition), MetalDescriptor()).Build();
+		if (!Action) return std::unexpected("Cannot encode Metal library build action.");
+		return FShaderSessionRequest{.Action = std::move(*Action)};
 	}
 }

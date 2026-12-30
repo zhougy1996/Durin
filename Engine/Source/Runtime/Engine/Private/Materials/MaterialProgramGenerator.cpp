@@ -69,7 +69,7 @@ namespace Durin
 		const auto& Plan = Evaluation.Entries.at(Variant);
 		const bool bVertex = Plan.bVertex;
 		const bool PixelNeedsPrimitiveData = bVertex
-			? Evaluation.bVertexSuppliesSceneInstanceId : Plan.Requirements.Context.bMaterialPrimitive;
+			? Evaluation.bVertexSuppliesSceneInstanceId : Plan.bMaterialPrimitive;
 		const auto& Interpolators = Evaluation.Interpolators;
 		const auto GetRoot = [&](EMaterialProperty Property) -> MIR::FModule::FAttributeRoot {
 			const auto& Definition = *FMaterialAttributeDefinitionMap::Find(Property);
@@ -610,14 +610,16 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	struct FMaterialIRToSlangTranslation
 	{
 		const FMaterialTranslatedProgram& Translation;
-		const FMaterialShaderEntryRequest& Contract;
+		const FMaterialShaderRecord& Contract;
+		const MIR::FModule& IR;
+		const FLinkedMaterialEvaluation& Evaluation;
 
 		auto Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>;
 	};
 
 	auto FMaterialIRToSlangTranslation::Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>
 	{
-		const auto Variant = Contract.GetVariant();
+		const auto& Variant = Contract.Variant;
 		const auto& Resolved = Translation.Selection->Entries.at(Variant);
 		FGeneratedShaderCompileRequest Request;
 		Request.Target = Translation.Target;
@@ -639,32 +641,39 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (IsMaterialEnvironment) Request.ExpectedSourceTree = std::move(Tree);
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
-		if (const auto Generated = GenerateMaterialEntrySlang(Translation.IR,
-			*Translation.UniformProgram, Translation.CollectionLayouts, Translation.ResourceDeclarations, Request.Source,
-			Translation.Evaluation, Variant, Resolved.Descriptor); !Generated)
+		if (const auto Generated = GenerateMaterialEntrySlang(IR,
+			*Translation.UniformProgram, Translation.Output.CollectionLayouts, Translation.ResourceDeclarations, Request.Source,
+			Evaluation, Variant, Resolved.Descriptor); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
-		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
+		Request.EntryPoints = {std::string(Resolved.Descriptor.Name)}; Request.Frequencies = {Resolved.Descriptor.Frequency};
 		for (const auto& Field : Resolved.Descriptor.Fields())
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;
-		Request.ParameterSignatures.emplace(std::pair{Contract.Shader.EntryPoint, Contract.Shader.Frequency},
-			Contract.Content.SchemaIdentity);
+		Request.ParameterSignatures.emplace(std::pair{std::string(Resolved.Descriptor.Name), Resolved.Descriptor.Frequency},
+			Contract.Bindings.SchemaIdentity);
 		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
 			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
 		return Request;
 	}
 
-	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
+	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
+		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
 	{
 		std::vector<FGeneratedShaderCompileRequest> Jobs;
-		Jobs.reserve(Translation.Entries.size());
-		for (auto& Contract : Translation.Entries)
+		Jobs.reserve(Translation.Stages.size());
+		// Submit shared vertices early so the first fragments can already form mesh passes.
+		if (Translation.Output.bIncludeEditorPasses)
+			std::ranges::stable_partition(Translation.Stages, [&](const auto& Stage) {
+				return Translation.Selection->Entries.at(Stage.Shader.Variant).Descriptor.Frequency == EShaderFrequency::Vertex;
+			});
+		for (auto& Stage : Translation.Stages)
 		{
-			const FMaterialIRToSlangTranslation Translator{Translation, Contract};
+			auto& Contract = Stage.Shader;
+			const FMaterialIRToSlangTranslation Translator{Translation, Contract, IR, Evaluation};
 			auto Request = Translator.Generate();
-			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Contract.Shader.ShaderType + ". " + Request.error());
+			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Contract.Variant.ShaderType + ". " + Request.error());
 			// Compare the entire generated request, including the verified dependency closure.
 			const auto Existing = std::ranges::find(Jobs, *Request);
 			Contract.ResourceIndex = uint32(Existing - Jobs.begin());

@@ -1,16 +1,9 @@
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialShaderSelection.h"
+#include "MaterialShaderMapRegistry.h"
 #include "Materials/Material.h"
-#include "Shader/MaterialShader.h"
-#include "Shader/ShaderData.h"
-#include "VertexFactory.h"
-#if DURIN_WITH_EDITOR
-#include "DerivedDataRequestOwner.h"
-#endif
+
 namespace Durin
 {
-	FMaterialShaderMap::FMaterialShaderMap() = default;
-	FMaterialShaderMap::~FMaterialShaderMap() = default;
 	auto FMaterialShaderMap::HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool
 	{
 		FResolvedMaterialProperties Properties;
@@ -26,23 +19,6 @@ namespace Durin
 		});
 		return Compatible;
 	}
-	auto FMaterialShaderMap::IsCompleteDefaultSurface() const -> bool
-	{
-		const auto& Output = CompilationOutput;
-		const auto& Properties = Output.StaticProperties;
-		if (!ShaderContent || Target != GetRuntimeShaderTarget() || Output.Domain != EMaterialDomain::Surface
-			|| Properties.BlendMode != EMaterialBlendMode::Opaque || Properties.ShadingModel != EMaterialShadingModel::DefaultLit
-			|| Properties.bIsSky || MaterialModifiesMeshPosition())
-			return false;
-		// Editor can replay a cooked map. Admission already checked its pass policy.
-		return IsComplete(SelectMaterialShaderEntries({}, Output.Domain, Output.GetShaderSelection(Target)));
-	}
-
-	auto FMaterialShaderMap::IsComplete(const FMaterialShaderEntrySet& Required) const -> bool
-	{
-		return ShaderMapId.IsValid() && !Required.empty() && RequiredEntries == Required
-			&& ShaderContent && CompilationOutput.Entries.size() == Required.size();
-	}
 	auto FMaterialShaderMap::FindParameterInput(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>
 	{
 		if (!Info.IsGlobal()) return {};
@@ -51,7 +27,7 @@ namespace Durin
 	}
 	auto FMaterialShaderMap::CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool
 	{
-		if (!A || !B || !A->ShaderContent || !B->ShaderContent || !A->ShaderMapId.IsValid() || !B->ShaderMapId.IsValid()
+		if (!A || !B
 			|| A->CompilationOutput.Domain != EMaterialDomain::PostProcess || B->CompilationOutput.Domain != EMaterialDomain::PostProcess)
 			return false;
 		return A->ShaderMapId == B->ShaderMapId;
@@ -62,98 +38,54 @@ namespace Durin
 		return ShaderMapId;
 	}
 
+	std::mutex FMaterialShaderMapRegistry::Mutex;
 	namespace
 	{
-		std::mutex CacheMutex;
-		constexpr uint64 MaxMapBytes = 8ull * 1024 * 1024;
-		constexpr uint64 MaxCacheBytes = 256ull * 1024 * 1024;
-		struct FRetainedEntry {
-			std::shared_ptr<const FMaterialShaderMap> Map;
-			uint64 MapBytes;
-		};
-		std::unordered_map<FMaterialShaderMapId, FRetainedEntry> Programs;
-		std::deque<FMaterialShaderMapId> Order;
-		uint64 Bytes = 0;
-
-		auto CollectionBytes(std::span<const FMaterialParameterCollectionLayout> Collections) -> uint64
-		{
-			uint64 Bytes = 0;
-			for (const auto& Collection : Collections) Bytes += sizeof(Collection) + Collection.AssetPath.capacity()
-				+ Collection.DefaultPayload.capacity() + Collection.UniformLayout.Fields.capacity() * sizeof(FMaterialCollectionField);
-			return Bytes;
-		}
+		std::unordered_map<FMaterialShaderMapId, FMaterialShaderMapRegistry::FEntry> Maps;
+		size_t NextSweep = 64;
 	}
 
-	auto FMaterialShaderMap::GetRetainedBytes() const -> uint64
+	auto FMaterialShaderMapRegistry::Find(FMaterialShaderMapId Id) -> FEntry*
 	{
-		uint64 Size = sizeof(*this)
-			+ CollectionBytes(CompilationOutput.CollectionLayouts)
-			+ CompiledShaders.capacity() * sizeof(FShaderCode);
-		Size += RequiredEntries.capacity() * sizeof(FMaterialShaderVariant) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
-		if (UniformProgram)
-		{
-			const auto& Uniforms = *UniformProgram;
-			Size += sizeof(Uniforms)
-				+ Uniforms.NumericParameters.capacity() * sizeof(FMaterialNumericParameter)
-				+ Uniforms.TextureParameters.capacity() * sizeof(FMaterialTextureParameter)
-				+ Uniforms.Preshader.OutputWidths.capacity() * sizeof(uint8)
-				+ Uniforms.Preshader.Loads.capacity() * sizeof(FMaterialNumericLoad)
-				+ Uniforms.Preshader.Constants.capacity() * sizeof(FPreshaderConstant)
-				+ Uniforms.Preshader.Instructions.capacity() * sizeof(FPreshaderInstruction)
-				+ Uniforms.Layout.Resources.capacity() * sizeof(EMaterialTextureDimension);
-			for (const auto& Parameter : Uniforms.NumericParameters)
-				if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
-			for (const auto& Parameter : Uniforms.TextureParameters)
-				if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
-		}
-		for (const auto& Variant : RequiredEntries) Size += Variant.ShaderType.capacity() + Variant.VertexFactoryType.capacity();
-		for (const auto& Entry : CompilationOutput.Entries)
-		{
-			const auto& Key = Entry.Shader; const auto& Q = Entry.Requirements;
-			Size += Key.ShaderType.capacity() + Key.EntryPoint.capacity();
-			Size += Entry.VertexFactoryType.capacity();
-			Size += (Q.AttributeIDs.capacity() + Q.CollectionIDs.capacity()) * sizeof(FGuid)
-				+ Q.ResourceIndices.capacity() * sizeof(uint16) + Q.SceneTextures.capacity() * sizeof(FMaterialSceneTextureRequirement)
-				+ Q.Interpolators.capacity() * sizeof(FMaterialValueSemantics) + Entry.Content.Members.capacity() * sizeof(FShaderBindingContent::FMember);
-		}
-#if DURIN_WITH_EDITOR
-		for (const auto& Dependency : Dependencies) Size += sizeof(Dependency) + Dependency.VirtualPath.capacity();
-#endif
-		for (const auto& Shader : CompiledShaders)
-		{
-			Size += Shader.GetCode().GetRetainedCapacityBytes();
-			if (!ShaderContent && Shader) Size += Shader->GetRetainedSize();
-		}
-		if (ShaderContent)
-		{
-			const auto* Resource = ShaderContent->GetResource();
-			for (uint32 Index = 0; Index < Resource->GetNumShaders(); ++Index)
-				Size += Resource->GetStage(Index)->GetRetainedSize();
-		}
-		return Size;
-	}
-	auto FMaterialShaderMap::FindId(FMaterialShaderMapId Identity) -> std::shared_ptr<const FMaterialShaderMap>
-	{
-		if (!Identity.IsValid()) return {};
-		std::lock_guard Lock(CacheMutex);
-		const auto Found = Programs.find(Identity);
-		return Found == Programs.end() ? nullptr : Found->second.Map;
+		const auto It = Maps.find(Id);
+		return It == Maps.end() ? nullptr : &It->second;
 	}
 
-	auto FMaterialShaderMap::Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap)
+	auto FMaterialShaderMapRegistry::FindOrAdd(FMaterialShaderMapId Id) -> FEntry&
+	{
+		if (auto* Entry = Find(Id)) return *Entry;
+		if (Maps.size() >= NextSweep)
+		{
+			std::erase_if(Maps, [](const auto& Pair) {
+				return !Pair.second.CompilingId && Pair.second.Resident.expired();
+			});
+			NextSweep = std::max<size_t>(64, Maps.size() * 2);
+		}
+		return Maps[Id];
+	}
+
+	auto FMaterialShaderMapRegistry::FEntry::Publish(std::shared_ptr<const FMaterialShaderMap> Map)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (!ShaderMap || !ShaderMap->ShaderMapId.IsValid() || !ShaderMap->ShaderContent) return {};
-		const auto Size = ShaderMap->GetRetainedBytes();
-		std::lock_guard Lock(CacheMutex);
-		if (const auto Found = Programs.find(ShaderMap->ShaderMapId); Found != Programs.end()) return Found->second.Map;
-		if (Size > MaxMapBytes) return ShaderMap;
-		while (!Order.empty() && (Programs.size() >= 128 || Bytes + Size > MaxCacheBytes)) {
-			const auto Old = Order.front(); Order.pop_front(); Bytes -= Programs.at(Old).MapBytes; Programs.erase(Old);
-		}
-		Bytes += Size; Programs.emplace(ShaderMap->ShaderMapId, FRetainedEntry{ShaderMap, Size}); Order.push_back(ShaderMap->ShaderMapId); return ShaderMap;
+		if (!Map->IsComplete()) return Map;
+		if (auto Existing = Resident.lock()) return Existing;
+		Resident = Map;
+		return Map;
 	}
 
-	auto FMaterialShaderMap::ClearCache() -> void { std::lock_guard Lock(CacheMutex); Programs.clear(); Order.clear(); Bytes = 0; }
+	auto FMaterialShaderMapRegistry::RegisterCooked(std::shared_ptr<const FMaterialShaderMap> Map)
+		-> std::shared_ptr<const FMaterialShaderMap>
+	{
+		if (!Map || !Map->GetShaderMapId().IsValid()) return {};
+		std::lock_guard Lock(Mutex);
+		return FindOrAdd(Map->GetShaderMapId()).Publish(std::move(Map));
+	}
+
+	auto FMaterialShaderMapRegistry::Clear() -> void
+	{
+		std::lock_guard Lock(Mutex);
+		Maps.clear();
+		NextSweep = 64;
+	}
 
 }

@@ -4,6 +4,8 @@
 #include "ShaderCore.h"
 
 #include "Shader/ShaderDiagnostics.h"
+#include "Shader/ShaderCookedLibrary.h"
+#include "Serialization/SharedByteBuffer.h"
 #include "Shader/ShaderMapContent.h"
 #include "Shader/ShaderParameterMap.h"
 #include "Shader/ShaderParameterSchema.h"
@@ -544,14 +546,16 @@ namespace Durin
 	#define DURIN_DECLARE_SHADER_TYPE_WITH_PARAMETERS(ShaderClass, TypeNameLiteral, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \
 		DURIN_DECLARE_SHADER_NAMED(ShaderClass, FShader, TypeNameLiteral, VirtualPathLiteral, FrequencyValue, EntryPointLiteral)
 
-	class FShaderCookedLibrary;
-	// Provides indexed access to the RHI shaders created for one shader map.
-	class FShaderMapResource
+	class FShaderMapResource final
 	{
 	public:
-		RENDERCORE_API virtual ~FShaderMapResource();
+		RENDERCORE_API ~FShaderMapResource();
 		auto GetNumShaders() const -> uint32 { return static_cast<uint32>(Stages.size()); }
+		auto GetStages() const -> std::span<const FShaderCode> { return Stages; }
 		auto GetStage(uint32 Index) const -> const FShaderCode& { return Stages[Index]; }
+#if DURIN_WITH_EDITOR
+		RENDERCORE_API auto CollectShaderCode(FMaterialShaderCodeTable& Out) const -> FShaderOperationResult;
+#endif
 
 		// The caller retains the resource through use. Shutdown drains users before ReleaseRHI.
 		auto GetShader(uint32 Index, bool bRequired = true) const -> FRHIShader*
@@ -562,13 +566,14 @@ namespace Durin
 		}
 
 	private:
-		friend class FShaderMapResource_InlineCode;
-		friend class FShaderMapResource_SharedCode;
-		explicit FShaderMapResource(std::vector<FShaderCode> InStages);
+		friend class FShaderMapBase;
+		FShaderMapResource(std::vector<FShaderCode> InStages, const FShaderCookedLibrary* InLibrary);
+		const FShaderCookedLibrary Library;
 		const std::vector<FShaderCode> Stages;
 		auto ReleaseRHI() -> void;
 		RENDERCORE_API auto CreateShader(uint32 Index, bool bRequired) const -> FRHIShader*;
-		virtual auto ResolveStage(uint32 Index) const -> FShaderCode = 0;
+		auto ResolveStage(const FShaderCode& Stage, FSharedByteBuffer Code = {}) const
+			-> std::expected<FShaderCode, std::string>;
 		std::unique_ptr<std::atomic<FRHIShader*>[]> Shaders;
 	};
 
@@ -624,26 +629,22 @@ namespace Durin
 	};
 
 	template<typename ShaderType>
-	// Provides typed access to a shader instance while retaining its owning shader map.
+	// Non-owning reference. The caller keeps the shader map alive.
 	class TShaderRef
 	{
 	public:
 		TShaderRef() = default;
 
-		TShaderRef(ShaderType* InShader, FShaderMapBase* InShaderMap)
-			: ShaderContent(InShader)
-			, ShaderMap(InShaderMap)
-		{
-		}
+		explicit TShaderRef(ShaderType* InShader) : ShaderContent(InShader) {}
 
 		auto GetResource() const -> FShaderMapResource*
 		{
-			check(ShaderMap);
-			return ShaderMap->GetResource();
+			check(ShaderContent);
+			return GetShaderMap()->GetResource();
 		}
 
 		auto GetShader() const -> ShaderType* { return ShaderContent; }
-		auto GetShaderMap() const -> FShaderMapBase* { return ShaderMap; }
+		auto GetShaderMap() const -> FShaderMapBase* { return ShaderContent ? ShaderContent->GetShaderMap() : nullptr; }
 
 		auto GetRHIShader(bool bRequired = true) const -> FRHIShader*
 		{
@@ -659,7 +660,6 @@ namespace Durin
 
 	private:
 		ShaderType* ShaderContent = nullptr;
-		FShaderMapBase* ShaderMap = nullptr;
 	};
 
 	template<typename ShaderType>

@@ -415,8 +415,7 @@ For each batch element, `GetElementShaderBindings` dispatches through the
 selected factory and frequency. Spline supplies its deformation buffer.
 Local has no draw fields and consumes GPU Scene data through the pass.
 The stream snapshot, material ranges, collections and pass slots have
-separate owners. Selection retains the typed shaders. No extra binding object
-is created on lookup. Shader replacement builds a new layout.
+separate owners. Pass setup borrows typed shaders from the current map.
 
 `ValidateStaticMeshMaterialOverrides` returns `std::expected<void, FStaticMeshMaterialOverrideError>`.
 Slot-limit errors retain actual/maximum counts; incompatible-object errors own

@@ -167,10 +167,9 @@ does not publish world changes. World teardown discards unpublished values.
 
 Collection layout changes invalidate dependent material configurations. Default
 and per-world value changes update the collection buffers without rebuilding
-shader maps, PSOs, or material proxies. Cook uses the request's captured
-defaults. Authored rendering resolves collections through the owning graph,
-including resident map hits without a new capture. Cooked loading uses
-each serialized asset path and verifies the loaded collection ID and layout
+shader maps, PSOs, or material proxies. Authored rendering and Cook resolve
+each active collection from the requesting asset. Cook writes its path and
+defaults. Cooked loading verifies the loaded collection ID and layout
 before registering the map. An unrelated loaded object cannot supply a
 missing binding. Renderer binds the accepted layout with the scene
 snapshot, using compatible defaults when world values are absent.
@@ -188,8 +187,7 @@ ignore the change. Other scenes check captured material layouts and the
 default material because pass selection may fall back during command build.
 Removing an older definition cannot unregister a newer owner.
 Device initialization restores the live defaults. Shader maps provide the
-ordered collection IDs and schemas. The Cook request retains captured values
-until encoding. Material resources keep no copies of collection defaults.
+ordered collection IDs and schemas. Material resources keep no copies of collection defaults.
 Cooked materials retain loaded assets through reflected references because
 the editor expression graph is absent.
 
@@ -222,8 +220,8 @@ to branches used by other quality levels, feature levels, or static overrides.
 An equivalent replacement can trigger a refresh. Direct parameter value changes
 and presentation edits have separate notification paths. The authored map ID includes the base
 state ID, selected configuration, producer versions and source dependencies.
-It also keys weak capture sharing among concurrent requests on the same
-expression summary. No graph walk is needed to construct a second key.
+Engine reuses a resident map or joins an active compilation by this ID
+before building the selected graph.
 [Expression construction](MaterialExpressionBuilding.md#validation-and-publication)
 validates MIR before publication. A shader-affecting edit advances the owner state
 even when the resulting stage requests can hit ShaderBuild's caches.
@@ -334,11 +332,10 @@ valid only while those inputs match. The [shader cache](../Shaders/ShaderCache.m
 owns persisted stage data and recovery from cache corruption. The editor can
 [reconstruct source on demand](MaterialShaderStages.md#independent-stage-products).
 
-Workers operate on captured inputs. Before publication, Engine validates the
-complete set of required stages and bindings and checks that the request
-still belongs to the current owner and configuration. Cooked stages undergo
-the same validation. Offline preparation finishes synchronously. Cook verifies
-collection schemas and skips render proxy updates and editor notifications.
+Workers translate detached inputs. Engine checks stages and bindings before
+publication and discards stale results. Cooked stages undergo the same
+validation. Offline preparation finishes synchronously. Cook skips render
+proxy updates and editor notifications.
 
 Canceling a request leaves installed results and other consumers intact.
 Failed, canceled and discarded requests can be retried. Submission failure
@@ -355,13 +352,15 @@ Scheduling a shader-affecting edit detaches obsolete requests and reload
 subscriptions, clears the affected resources and updates their proxies.
 Manual and deferred edits can therefore show fallback before submission.
 Dynamic parameter updates keep their existing bindings. A recompile without a
-graph edit can use its installed map while pending. Capture, entry analysis
-or compilation failure retires the affected program and keeps diagnostics.
+graph edit can use its installed map while pending. Editor keeps usable passes if an independent
+stage fails. A failed graph or a result with no valid stages retires the program.
 Obsolete and canceled completions cannot retire a newer map.
-Changed shader sources refresh pending or actively
-bound resources. A full reload checks the complete shader map ID of prepared
-resources, including the compiler and permutation environment, even when
-source hashes match.
+
+ShaderBuild tracks file dependencies. Engine checks the source roots of
+installed and pending maps. Changed sources refresh pending or actively
+bound resources. An unresolved dependency prevents installation. A full
+reload checks the complete ID of prepared resources, even when source
+hashes match.
 
 Authored packages can load and ordinary instances can change parents without
 ShaderBuild. In that environment, instance loading skips shader preparation and
@@ -380,7 +379,7 @@ are reported per resource. Proxy publication alone never requests compilation.
 Mesh and water scene bindings call `GetRenderBindingForScene`. The shader owner
 starts a missing feature-level and quality configuration before acquiring the
 binding. The same entry handles authored and cooked programs with automatic PSO
-warming enabled or disabled. Scene binding skips pending and failed resources
+warming enabled or disabled. Scene binding avoids resubmitting pending work, failed resources
 and unsubmitted edits. An explicit request can retry a failed resource. Plain `GetRenderProxy` and `GetRenderBinding`
 lookups remain passive. A missing program uses normal material fallback until
 publication. Thumbnail content checks still require the requested material.
@@ -410,15 +409,14 @@ On the game thread, `GetMaterialResourceStatus` and
 create a resource or begin preparation. A preview or Cook handle exposes
 `GetResourceStatus` and `GetResourceDiagnostics` directly.
 
-- `Unrequested` means no current map or active request. A canceled Editor
-  request returns here unless an installed map remains current.
-- `Preparing` covers Editor work through game-thread delivery.
-- `Ready` means the selected map has been installed. Render-thread publication
-  follows command order. PSO completion and texture residency are independent.
-- `Failed` carries a failure category. Missing, unreadable and rejected
-  payloads are distinct. Game loads cooked programs synchronously, falls
-  back on failure and never submits source jobs. Successful installation
-  clears the failure. A failed candidate cannot publish a partial map.
+- `Unrequested` means no active request or current final result. A canceled
+  compilation may leave usable passes installed. A new request can retry.
+- `Preparing` covers Editor compilation through final delivery. Individual
+  passes may already draw from an immutable snapshot.
+- `Ready` means the requested shader set is installed on the game thread.
+  Render commands, PSO completion and texture residency progress independently.
+- `Failed` carries a failure category. Check individual passes for draw availability.
+  Game loads cooked programs synchronously and never submits source jobs.
 
 Diagnostics are borrowed until the next edit, request, result or release.
 Game retains messages. Editor also records available expression node IDs,
@@ -538,12 +536,9 @@ can report a local failure but cannot expose a previously accepted map.
 - `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
   `FUniformExpressionSet`. It carries exact stage requirements and bindings.
   Identical stage code can share storage across maps.
-- `FMaterial` owns the game-thread map and pending
-  shader layout. It installs the render-thread map and
-  computes completeness when that map changes. Use `GetRenderingThreadShaderMap`
-  and `IsRenderingThreadShaderMapComplete` only on the render thread.
-  `BeginCacheShaders` starts or joins preparation. `FinishCompilation`
-  waits for existing work.
+- `FMaterial` tracks compilation on the game thread. The render thread
+  receives immutable maps in command order. `FinishCompilation` waits for
+  existing work, including any stages still missing from the installed map.
 - `FMaterialResource` derives from `FMaterial` and binds one weak asset owner.
   Editor graph capture asks the requesting interface for its current base
   through `DMaterialInterface::GetMaterial()`. A resource does not cache a
@@ -653,11 +648,8 @@ empty program produces the reserved header. The fallback snapshot has no
 program and uses the empty layout. Collection schemas belong to the
 compilation output and remain independent of executable storage.
 
-Translation, the ShaderMap and retained CPU snapshots share the admitted
-program. CPU evaluation can precede GPU readiness. A ShaderMap is
-noncopyable. Compilation transfers completed content to a new map for
-publication. Map inspection, resident reuse and owner binding do not
-repeat program validation.
+Published versions share the admitted uniform program. CPU evaluation
+can precede GPU readiness. Map reuse does not repeat program validation.
 
 `MaterialRuntimeTests` exercises ordinary instance overrides, dependencies,
 parameter collections and lighting math without starting ShaderBuild.
@@ -759,17 +751,15 @@ depth validation, a finite numeric edit can preserve occlusion history
 when the program uses only direct loads. Computed expressions can overflow
 even with finite inputs. Scene depth checks can demand immediate evaluation
 for these edits. Full replacements and uncertain coverage invalidate history. A depth eligibility change also
-retires cached draws. Materials with world position offset cannot qualify
-for stable opaque depth. Explicitly disabling depth writes also excludes a
-material from this conservative test.
+retires cached draws. Partial maps, world position offset and disabled
+depth writes exclude a material from this conservative test.
 
 Scene registration and first use request a uniform expression update.
 The render thread drains the set of dirty bindings before static mesh
 addition and again after view collection for late dynamic and post-process
 materials. Hit-proxy preparation uses the same producer. A drain takes the
 current requests, leaving new invalidations queued for the next drain.
-Pending programs defer publication until a shader map arrives. Retirement
-cancels the request and device recovery requests fresh bindings.
+Bindings wait for a published map. Retirement cancels the request.
 
 Each configuration binding owns one logical material uniform buffer. Compatible scalar,
 vector and texture changes preserve its identity regardless of retained
@@ -816,23 +806,16 @@ the registered factory permutations for both qualities at each supported
 feature level up to the device limit. Initialization fails if the
 asset or map is unavailable. Shutdown releases the proxy and root.
 
-`GetMaterialNoFallback(Level)` returns the assigned `FMaterial` when a map
-exists for that configuration. Callers must check completeness before drawing.
-`GetDrawBinding(Level)` requires a complete map. It returns the selected
-material, its configuration binding and effective properties together. Use the selected
-binding's uniform cache with that material. `GetMaterialWithFallback(Level)`
-selects a complete binding including the default's policy and uniforms when
-needed. An instance can use its parent's resource while retaining its own
-proxy. These queries are read-only
-on the render thread and its joined mesh workers. Missing or incomplete
-maps select the matching feature-level and quality default through `GetFallback`. Uniform
-evaluation and publication stay on the render thread. Rejected writes leave the
+A draw binding pairs the installed map with its effective policy and
+uniform cache. Each mesh pass queries the shader types it needs. Missing
+permutations can use the matching feature-level and quality default.
+An instance can share its parent's map while retaining its own proxy.
+Render workers only read published bindings. Uniform evaluation and
+publication stay on the render thread. Rejected writes leave the
 installed inputs intact. Incomplete numeric inputs or computed overflow
 prevent binding until corrected.
-An installed map stays drawable until retirement or replacement. Mesh drawing routes
-missing proxies to the same default. The default must be available when
-needed. Exhausting the chain is a contract violation. Shader publication
-invalidates affected static draw lists.
+Missing mesh proxies use the same default. Replacing a map invalidates
+affected static draw lists.
 
 Each deferred request is consumed once. Publication takes validated input.
 Surface, expression cache and RenderCore uniform updates return no status.
@@ -864,9 +847,8 @@ incoming layout with `PublishedLayout` even after the CPU result has been
 discarded. This permits reuse of a compatible logical buffer. Incompatible
 installation and RHI teardown release the binding explicitly.
 
-CPU evaluation can run before a map is complete for drawing. The deferred drain selects
-a complete map once and uses it for evaluation and publication outside
-render passes. A current GPU binding needs no further work.
+The deferred drain uses one installed map for evaluation and publication
+outside render passes. A current GPU binding needs no further work.
 Failure prevents publication and selects fallback during mesh drawing.
 An absent map is separate from invalid parameter data. Missing textures use
 the declared white, black or flat-normal values. A resolved texture of the
@@ -924,7 +906,7 @@ the original proxy's binding ID before returning a material for blending or
 drawing. Named overwrite can reuse both the object key and proxy address.
 A pinned node keeps its feature level and quality. An explicit view quality
 override uses the submitting view's feature level. Otherwise the node uses
-the default scene level and global quality. Device release preserves the installation for later requests.
+the default scene level and global quality.
 
 The material owns its proxy through `FMaterialRenderProxyOwner`. Both
 `GetRenderProxy` and `GetRenderBinding` return borrowed pointers.

@@ -229,7 +229,7 @@ namespace Durin
 				{
 					if (Parameter->Op != MIR::EParameter::TextureParameter) continue;
 					const auto Texture = Uniforms.FindInput(Parameter->GetParameterType(), Parameter->GetId()).value();
-					Entry.Requirements.ResourceIndices.push_back(Uniforms.TextureParameters[Texture.Index].ResourceIndex);
+					Entry.ResourceIndices.push_back(Uniforms.TextureParameters[Texture.Index].ResourceIndex);
 				}
 
 		// MIR admission bounds the whole graph. Each owner takes at most one scratch slot.

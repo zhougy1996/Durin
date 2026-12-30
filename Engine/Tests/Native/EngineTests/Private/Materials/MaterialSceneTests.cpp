@@ -214,7 +214,6 @@ TEST_F(FMaterialSceneTests, FailedLowQualityFallsBackWithoutDisplacingHighAndRec
 			if (Input == FName{})
 			{
 				EXPECT_EQ(&Draw.Binding, FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level, View->Configuration.Quality));
-				EXPECT_TRUE(Draw.Material.IsRenderingThreadShaderMapComplete());
 			}
 			else
 				EXPECT_TRUE(Draw.Material.GetRenderingThreadShaderMap()->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Input}));

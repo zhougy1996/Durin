@@ -164,9 +164,7 @@ namespace Durin
 				ViewInfo.ViewState = nullptr;
 			}
 			ViewInfo.FeatureLevel = Config.FeatureLevel;
-			if (!std::isfinite(ViewInfo.MaterialTimeSeconds)
-				|| ViewInfo.MaterialTimeSeconds < 0.0)
-				ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
+			RendererPrivate::ResolveMaterialTime(ViewInfo);
 		}
 		FVisibilityTaskData Visibility(Publication);
 		if (!LaunchVisibilityAndPrepareLights(Visibility)) return ERenderViewResult::RendererResourcesUnavailable;

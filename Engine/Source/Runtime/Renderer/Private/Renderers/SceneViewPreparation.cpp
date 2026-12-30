@@ -1,11 +1,20 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "SceneView.h"
+#include "CoreGlobals.h"
+#include "Misc/Time.h"
 #include "RDG/RDG.h"
 #include "Math/Operations.h"
 #include "RHICommandList.h"
 
 namespace Durin::RendererPrivate
 {
+	auto ResolveMaterialTime(FSceneView& View) -> bool
+	{
+		if (std::isfinite(View.MaterialTimeSeconds) && View.MaterialTimeSeconds >= 0.0) return false;
+		View.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
+		return true;
+	}
+
 	auto SetViewportAndScissor(FRHICommandList& Commands, const FSceneViewRect& Rect, float MinDepth, float MaxDepth) -> void
 	{
 		Commands.SetViewport(float(Rect.X), float(Rect.Y), MinDepth, float(Rect.X + Rect.Width), float(Rect.Y + Rect.Height), MaxDepth);

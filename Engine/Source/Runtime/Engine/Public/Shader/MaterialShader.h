@@ -15,7 +15,7 @@ namespace Durin
 {
 	class FMaterialShaderMap;
 	class FShaderMapBase;
-	struct FMaterialShaderEntryRequest;
+	struct FMaterialCompilationOutput;
 	struct FMaterialRenderLayout;
 	struct FMaterialParameterCollectionLayout;
 
@@ -74,8 +74,6 @@ namespace Durin
 		bool bIncludeEditorPasses = true;
 	};
 
-	ENGINE_API auto GetMaterialShaderOutputLayout(const FMaterialShaderEntryDescriptor& Descriptor,
-		const FMaterialStaticProperties& Properties) -> FMaterialRenderLayoutIdentity;
 	ENGINE_API auto GetMaterialShaderEntries() -> std::vector<FMaterialShaderEntryDescriptor>;
 	ENGINE_API auto ResolveMaterialShaderEntry(const FMaterialShaderVariant& Variant)
 		-> std::optional<FMaterialShaderEntryDescriptor>;
@@ -103,17 +101,14 @@ namespace Durin
 		auto UsesSceneProvider(EMaterialPassProvider Role) const -> bool
 		{ return (SceneMask & (1u << uint8(Role))) != 0; }
 		auto GetSceneEntries() const -> const std::vector<FSceneEntry>& { return SceneEntries; }
-		auto UsesMaterialView() const -> bool { return bUsesMaterialView; }
 		auto GetEntries() const -> const std::vector<FEntry>& { return Entries; }
 	private:
 		friend class FMaterialShader;
-		bool bUsesMaterialView = false;
 		std::vector<FEntry> Entries;
 		uint32 SceneMask = 0;
 		std::vector<FSceneEntry> SceneEntries;
 		auto Initialize(const FResolvedShaderBindings& Bindings, const FMaterialShaderEntryDescriptor& Descriptor,
-			const FMaterialShaderEntryRequest& Entry, const FMaterialRenderLayout& Layout,
-			std::span<const FMaterialParameterCollectionLayout> Collections) -> FShaderOperationResult;
+			const FMaterialCompilationOutput& Output, const FMaterialRenderLayout& Layout) -> FShaderOperationResult;
 	};
 
 	class FMaterialShader : public FShader
@@ -122,7 +117,13 @@ namespace Durin
 		ENGINE_API FMaterialShader(CompiledShaderInitializerType&& Initializer);
 		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return MaterialBindings; }
 		auto GetPermutationId() const -> uint32 { return PermutationId; }
+#if DURIN_WITH_EDITOR
+		auto UsesMaterialTime() const -> bool { return bUsesMaterialTime; }
+#endif
 	private:
+#if DURIN_WITH_EDITOR
+		bool bUsesMaterialTime = false;
+#endif
 		uint32 PermutationId;
 		FMaterialShaderBindingLayout MaterialBindings;
 	};
@@ -402,12 +403,10 @@ namespace Durin
 		std::array<uint32, NumFrequencies> PermutationId{};
 	};
 
-	template<typename ShaderType> class TMaterialShaderRef;
-
-	// All selected stages share one immutable shader map.
+	// Borrowed from one material map for the duration of pass setup.
 	struct FMaterialShaders
 	{
-		explicit operator bool() const { return bool(Owner); }
+		explicit operator bool() const { return std::ranges::any_of(Shaders, [](auto* Shader) { return Shader != nullptr; }); }
 		ENGINE_API auto GetShader(EShaderFrequency Frequency) const -> FMaterialShader*;
 		auto GetMeshShader(EShaderFrequency Frequency) const -> FMeshMaterialShader*
 		{
@@ -415,47 +414,12 @@ namespace Durin
 			return Shader && Shader->GetType()->GetCategory() == EShaderTypeCategory::MeshMaterial
 				? static_cast<FMeshMaterialShader*>(Shader) : nullptr;
 		}
-		ENGINE_API auto UsesMaterialView() const -> bool;
-
-		template<typename ShaderType>
-		auto TryGetShader(EShaderFrequency Frequency, TMaterialShaderRef<ShaderType>& OutShader) const -> bool
-		{
-			if (Frequency != ShaderType::StaticType().GetFrequency()) return false;
-			OutShader = TMaterialShaderRef<ShaderType>(*this);
-			return bool(OutShader);
-		}
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto UsesMaterialTime() const -> bool;
+#endif
 
 	private:
 		friend class FMaterialShaderMap;
-		template<typename> friend class TMaterialShaderRef;
-		std::shared_ptr<const FShaderMapBase> Owner;
 		std::array<FMaterialShader*, static_cast<size_t>(EShaderFrequency::Count)> Shaders{};
-		bool bUsesMaterialView = false;
-	};
-
-	template<typename ShaderType>
-	class TMaterialShaderRef
-	{
-	public:
-		TMaterialShaderRef() = default;
-		explicit TMaterialShaderRef(const FMaterialShaders& Map)
-			: Owner(Map.Owner)
-		{
-			static_assert(std::derived_from<ShaderType, FMaterialShader>);
-			const auto& Type = ShaderType::StaticType();
-			auto* Base = Map.GetShader(Type.GetFrequency());
-			if (Base && Base->GetType() == &Type) Shader = dynamic_cast<ShaderType*>(Base);
-		}
-
-		auto GetShader() const -> ShaderType* { return Shader; }
-		auto GetRHIShader(bool bRequired = true) const -> FRHIShader*
-		{
-			return Shader ? Shader->GetOrCreateRHIShader(bRequired) : nullptr;
-		}
-		explicit operator bool() const { return Shader != nullptr; }
-
-	private:
-		std::shared_ptr<const FShaderMapBase> Owner;
-		ShaderType* Shader = nullptr;
 	};
 }

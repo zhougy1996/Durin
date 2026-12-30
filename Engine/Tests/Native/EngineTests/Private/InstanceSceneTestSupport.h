@@ -1,7 +1,7 @@
 #pragma once
 
 #include "EngineTestEnvironment.h"
-#include "AssetSceneTest.h"
+#include <gtest/gtest.h>
 #include "SceneQualificationFrame.h"
 #include "Actors/StaticMeshActor.h"
 #include "Asset/AssetCompilingManager.h"
@@ -24,10 +24,11 @@
 
 namespace Durin::Tests
 {
-	class FMaterialCustomDataVulkanTests : public Testing::FAssetSceneTest
+	struct FInstanceScene
 	{
-	protected:
-		FRendererModule& Renderer = Rendering->GetRenderer();
+		explicit FInstanceScene(FRendererModule& InRenderer) : Renderer(InRenderer) {}
+
+		FRendererModule& Renderer;
 		Testing::FEngineTestEnvironment Engine;
 		TStrongObjectPtr<DWorld> World;
 		FSceneInterface* Scene = nullptr;
@@ -35,7 +36,7 @@ namespace Durin::Tests
 		FSceneViewInitOptions View;
 		FTextureRHIRef Target;
 
-		void SetUp() override
+		void Initialize()
 		{
 			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
@@ -101,11 +102,11 @@ namespace Durin::Tests
 			ASSERT_TRUE(Target);
 		}
 
-		void TearDown() override
+		~FInstanceScene()
 		{
 			Target = nullptr;
 			if (World) World->CleanupWorld();
-			FRenderingTest::TearDown();
+			FlushRenderingCommands();
 		}
 
 		auto Draw(FRHICommandListImmediate& Commands) -> ERenderViewResult

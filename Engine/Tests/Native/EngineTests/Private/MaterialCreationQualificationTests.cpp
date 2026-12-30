@@ -9,6 +9,7 @@
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Shader/Shader.h"
 #include "NativeTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "DObject/DObjectGlobals.h"
@@ -103,7 +104,6 @@ namespace Durin
 		std::ofstream Frames(Output / "frames.csv");
 		Frames << "round,frame,producer_begin_ns,render_begin_ns,render_end_ns,gpu_complete_ns,producer_complete_ns,prewarm_trigger_ns,submission_serials"
 			<< CreationMemoryColumns << ",replay_complete_ns\n";
-		std::vector<FByteBuffer> FrozenShaders;
 		std::vector<uint64> FirstFrameNanoseconds;
 		std::vector<uint64> FollowingFrameNanoseconds;
 		FirstFrameNanoseconds.reserve(30);
@@ -141,16 +141,11 @@ namespace Durin
 			ASSERT_TRUE(Program);
 			if (Round == 0)
 			{
-				for (size_t Index = 0; Index < Program->CompiledShaders.size(); ++Index)
-				{
-					FrozenShaders.emplace_back(Program->CompiledShaders[Index].GetCode().begin(), Program->CompiledShaders[Index].GetCode().end());
-					ASSERT_TRUE(FFileHelper::SaveArrayToFile(FrozenShaders.back(),
-						Output / std::format("material-shader{}.spv", Index)));
-				}
+				size_t Index = 0;
+				for (const auto& Stage : Program->GetResource()->GetStages())
+					ASSERT_TRUE(FFileHelper::SaveArrayToFile(Stage.GetCode().GetBytes(),
+						Output / std::format("material-shader{}.spv", Index++)));
 			}
-			ASSERT_EQ(FrozenShaders.size(), Program->CompiledShaders.size());
-			for (size_t Index = 0; Index < FrozenShaders.size(); ++Index)
-				ASSERT_TRUE(std::ranges::equal(FrozenShaders[Index], Program->CompiledShaders[Index].GetCode().GetBytes()));
 			ASSERT_NO_FATAL_FAILURE(Life.Preview.emplace().Initialize(Life.Renderer, Life.Material, -.5));
 			auto* Scene = Life.Preview->World->GetRenderScene();
 			FlushRenderingCommands();

@@ -1,6 +1,6 @@
 # Material Shader Stage Selection and Sharing
 
-Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
+Summary: Material pass and geometry selection, independent stage compilation, and shader availability for drawing and Cook.
 Modules: Engine, RenderCore, Renderer, RHI, ShaderBuild
 
 Last reviewed: 2026-12-28
@@ -37,24 +37,16 @@ output roots. The ordinary Forward view does not demand those optical roots.
 directly from `FShaderType`. Material descriptors share a compilation policy.
 Post-process shaders use Material. Both frequencies of mesh passes use
 MeshMaterial, including opaque shadow fragments. Material descriptions own
-Shader type/source-entry pairs, frequency, domain, geometry/pass eligibility,
-blend applicability, permutation ID and editor selection. The type constructor
-supplies its registered name, source entry and frequency. `SelectMaterialShaderEntries`
-returns selected variants in deterministic order. Each variant identifies its registered
-shader type and local permutation ID. Every mesh variant also identifies its factory.
-A type may declare additional local permutation IDs. Type and factory policies
-evaluate each ID independently. Selection, stage compilation, reuse, map
-completeness and runtime lookup preserve that identity within the map. Semantic entry roles
-remain only for attribute/resource analysis.
+the domain and pass eligibility. Each variant is keyed by registered shader
+type, permutation ID and, for mesh shaders, vertex factory. Multiple keys
+can share a compiled stage.
 
 `FMaterialShaderSelectionContext` supplies the target, quality, feature
 level and editor-pass policy. Static properties and domain are explicit
 inputs. Authored layout selection and cooked admission apply the same
 permutation rules. The layout cache keys this context with domain and
-canonical properties. Cooked validation reads the context from the map
-target and compilation output. Default surface completeness checks the
-pass policy of the admitted output, including during Editor cooked replay. Entry identity uses
-`MaterialPassContractVersion` independently of compiler build versions.
+canonical properties. Default surface fallback requires coverage of the
+default passes for the admitted configuration.
 
 `FShaderPermutationParameters` carries target, permutation ID and optional VF.
 `FMaterialShaderPermutationParameters` adds detached domain, static material
@@ -66,14 +58,9 @@ RenderCore applies the parameter schema and stage spaces once the type's
 callback has run. Game retains eligibility and binding registration.
 Callbacks preserve the registered target, entry and frequency.
 
-The material map owns its ID, canonical static properties and uniform layout.
-`FMaterialCompilationOutput::Entries` orders variants by registered shader type,
-permutation ID and stable factory name. Both mesh frequencies require a factory.
-Each entry retains its target, entry point, frequency, pass and output ABI,
-requirements, portable bindings and an explicit resource index.
-The runtime lookup uses a registered type and permutation
-in the selected partition. Equal entry names cannot substitute for type or
-factory selection. Local and Spline use
+The material map owns its identity, uniform layout and runtime semantics,
+including logical scene reads and mesh displacement. Draws look up the
+selected shader within its factory partition. Local and Spline use
 `FStaticMeshVertexShader` and `FSplineMeshVertexShader` across all passes; GBuffer
 has no duplicate vertex types. Opaque and masked shadow fragments use their
 respective registered types with the canonical `ShadowFragmentMain` entry.
@@ -96,8 +83,8 @@ authored properties, shader and factory policies. Each accepted permutation
 contributes its own key. Cook records the stable factory name.
 
 Opaque mask thresholds canonicalize before key comparison.
-HitProxy detects live-time dependencies from the coverage and selected vertex
-entry contexts so the viewport can bypass reuse.
+HitProxy bypasses reuse for a running clock when a selected stage uses
+material time. Camera and viewport reads alone do not imply animation.
 Pixel products can be shared across factories when the generated requests
 agree. The compiler excludes HitProxy when the environment disables editor
 passes. The built-in default selects ten logical shaders and six physical
@@ -113,28 +100,20 @@ contribute additional usage bits.
 
 ## Independent stage products
 
-Each material job contributes one entry to an ordered
-[`FShaderCompilerResult`](../Shaders/ShaderCache.md#results-and-diagnostics).
-The job group retains individual outputs until the group succeeds. Material
-assembly binds every selected owner against its referenced immutable output.
-The map does not retain compiler allocation tables.
+Editor and Cook resolve the shader map ID from the same material inputs,
+including the selected layout, target, compiler and source dependencies.
+Requests for the same ID share compilation and its latest rendering
+snapshot. Only complete results enter the resident cache.
 
-Engine computes authored map IDs and tracks source dependencies only in
-Editor. The compiler identity contributes to the key and is discarded
-after production. The admitted map carries the opaque ID, target, layout,
-stage identities and code references. Both profiles use the same resident
-registry. A cooked lookup reads the installed ID without rebuilding a key
-or consulting source freshness. Only Editor maps can carry source dependency
-manifests and compilation timing.
+Cooked runtime validates the installed map and uses its stored ID without
+accessing source files or the compiler.
 
 The active translation owns the module and selected entry analysis.
 Each generated source targets one selected entry with its own macros,
 pass source and vertex factory imports.
 
-`PrepareMaterialShaderJobs` generates a request for each logical entry, assigns
-the entry its physical resource index and returns the unique requests in
-first-use order. Generation failure or an empty group rejects the map
-before submission. No job holds a pointer into the translation.
+Logical entries can share a physical stage. Each pass requires its own
+selected shaders and valid bindings.
 
 `Material/SurfacePasses.slang` owns fragment entry bodies, GBuffer packing and
 lighting execution; `Material/SurfacePassResources.slang` owns pass resource
@@ -151,11 +130,8 @@ remains conservative and reads no uncaptured filesystem fallback. Registered
 VF sources need not reside in the built-in VertexFactory directory. The Engine
 mount prefix bounds imports; the verified capture determines the available files.
 
-Before graph capture, `FMaterialShaderMapLayout` resolves the ordered variants,
-registered descriptors, factories, macros, source roots and attribute and custom
-output roots. The compiler binds current source fingerprints before sharing the
-immutable layout. Capture, identity, stage projection and finalization consume
-that layout. Completed maps keep the required variants for completeness checks.
+The compiler uses one layout for shader map identity, graph root selection,
+stage generation and binding checks.
 Generation compares the full request, including source, entry, frequency,
 target, macros, static uniforms, parameter signatures and source dependency
 trees. Equal requests share one compiler output. Each owner independently
@@ -173,11 +149,8 @@ Only reachable expressions contribute domain restrictions, interpolators
 and custom-data requirements.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
-VertexInterpolator boundaries. Each closure records active attribute IDs,
-compact resource indices, collection IDs, interpolator semantics, WPO/mask flags
-and material evaluation context. Logical scene inputs remain empty for Surface.
-The whole-module layout and context are conservative; they do not replace these
-per-entry requirements or the pass adapter's own camera/lighting bindings.
+VertexInterpolator boundaries. The compiler discards traversal state
+and per-stage resource analysis after checking the generated bindings.
 
 After stage validation, Preshader analysis classifies each live value by
 its operands and operation. A parameter-dependent expression becomes a
@@ -194,8 +167,7 @@ leave the shader evaluation order. The compiler counts reads through
 aliases and releases temporary ranges after their last use. It reserves
 all loads and constants before allocating instruction results and never
 reclaims an output. The map stores the resulting program and physical
-layout together in one immutable uniform expression set. Entry contracts
-retain resource indices without duplicating numeric input identities.
+layout together in one immutable uniform expression set.
 The translation-only mapping and admission tables are discarded. Scratch
 contributes a slot count to the program. Its contents never enter a stage
 key, cooked record or retained snapshot.
@@ -214,11 +186,10 @@ Stage generation reads values from the captured module through the linked
 plan. Source reloads that miss the registered map cache translate again
 and generate ordinary requests for every selected variant. ShaderBuild resolves
 each effective request through its memory cache, in-flight work or DDC.
-Only a miss or forced build requires local compilation. Finalization binds the complete declaration set
-against each immutable stage parameter map before releasing compiler outputs. Job inspection and compilation use
+A cache miss or forced build requires local compilation. Each result is bound
+against its declarations before publication. Job inspection and compilation use
 the same stage projection. Only explicit source inspection emits the whole
-material on demand. The returned source belongs to the caller. Cooked admission derives expected entry and root
-identities from descriptors and validates the stored contract and physical interface.
+material on demand. The returned source belongs to the caller.
 Shadow and HitProxy entries only acquire bindings from their own expressions.
 Both vertex and pixel stages name temporary values in local dependency order.
 Changing another entry's local numbering leaves their source intact. The shared
@@ -230,24 +201,12 @@ whole-material identity. ShaderBuild additionally keys entry/frequency, effectiv
 macros, static uniform bindings, target, compiler environment and immutable module dependencies. Vertex
 requests use neutral pixel macros plus the selected type/VF environment.
 
-ShaderBuild's existing bounded memory cache (128 outputs / 256 MiB) and DDC own
-stage retention. Immutable `FSharedByteBuffer` allocations share across accepted
-programs. Whole-map joining by authored ID and its existing retention bounds
-remain in place. The program compiling manager submits at most two selected stages
-concurrently through a reentrancy-safe dispatch loop, tracks each request in a
-plain compile record for cancellation/priority/draining, and never
-blocks a material worker on ShaderBuild I/O. The built-in default selects six requests; registered extensions may add
-requests within the selected entry limit. Each generated material request
-allows up to 8 MiB of output. The registry independently excludes maps with
-an estimated retained size above 8 MiB from resident caching.
+[ShaderBuild](../Shaders/ShaderCache.md#storage-layers-and-ownership) handles
+stage reuse independently of the lifetime of a material shader map.
 
-The manager keeps results in submission order even when callbacks arrive
-out of order. Failure stops new submissions and drains accepted requests.
-Cancellation also drains accepted requests. Assembly rejects missing or
-extra products and verifies the variant, target, entry point, frequency,
-binding signature and compiler allocations in each slot. Cooked admission checks the
-single canonical entry sequence against current registered selection before validating the
-same output contract.
+Editor can publish a new immutable version as validated stages arrive.
+Publishing a version leaves outstanding jobs and consumers attached.
+Cook requires all selected stages. Each draw uses one version throughout.
 
 On a generated material stage miss, ShaderBuild can supply serialized Slang
 imports to a fresh compiler session. Its process-local FIFO retains up to 128
@@ -296,80 +255,50 @@ and set 1 for fragment products, keeping independently optimized stages disjoint
 It rewrites SPIR-V and reflection together, rejects collisions and preserves
 explicit nonzero spaces. Resources within each stage retain compiler allocation.
 
-Each entry retains portable `FShaderBindingContent`. Compilation records
-only live ranks and compiler locations. Game reads the same content codec
-as global shaders and checks the signature against current registrations
-and package layouts. Neither path needs a second material schema.
-
-Engine supplies the uniform expression set and collection declarations to
-RenderCore for both inline and cooked construction. RenderCore checks the
-registered shader and factory fields together with those declarations,
-including static membership, resource shape and constant layout. It resolves
-portable ranks once. Missing required members, unclaimed locations and
-incompatible resource types reject the whole candidate.
+Engine supplies the material and collection declarations. RenderCore
+resolves portable bindings against the registered shader and vertex
+factory fields before publishing the map. Missing required members,
+unclaimed locations or incompatible resource types reject the candidate.
+Cook preserves portable records for serialization. Rendering uses the
+resolved layouts.
 
 `FMaterialShader` maps live owner slots to indexed material and collection
-resources, view constants and scene providers. Reads must belong to the
-entry's analyzed closure. Optimization may remove optional reads.
-Each shader owns its draw layout and material view requirement, including
-fragment instances that share code. `FMeshMaterialShader` owns the relocated
+resources, view constants and scene providers. Optimization may remove
+optional reads. Each shader owns its draw layout and material time dependency.
+`FMeshMaterialShader` owns the relocated
 parameters for its factory and frequency. Post-processing retains the map
 and uses the selected layout's scene mask and registered offsets.
 The graph supplies current resources at execution.
-The selected shader indexes its own resource code directly.
-Finalization works without a device.
 
-Pass selection retains the typed shaders and one owning map. The first
-RHI lookup uses the shader's resource index. The resource publishes one
-pointer per index. Authored and Cooked maps share the device's live shader
-for the same validated compiled stage. Pipeline state holds its own shader
-references through command recording and submission.
+The material shader map owns the typed shader instances. Its resource
+owns the stages and creates device shaders on demand. Several entries
+can select the same stage.
 
-A pass retains the selected content. Backends prepare bindings from the
-selected stages at native PSO creation. Renderer uses the accepted physical locations.
 Renderer resolves static uniform membership from RDG metadata at shader
 registration. Generated compile requests carry the static slots
 and resource indices by shader name. ShaderBuild assigns static slots
-before publishing the stage identity. Material assembly matches every
-portable location to a unique physical descriptor. Each
-entry references a stage by index. The stage owns the code reference.
-Map dependencies remain available for reload tracking. Cooked map schema 21
-stores bounded binding content per entry, numeric and texture declarations, the Preshader
-program, resource slots and collection layouts. The program header bounds
-output slot, load, constant, instruction and scratch counts and the total record bytes
-before allocation. Compile and Cook admission enforce the same operand
-types, initialized reads, lane selection, output coverage and storage limits.
-Shader instances use their owning map to access stage data. Their
-material layouts retain direct material resources and fullscreen view constants.
+before publishing the stage identity. Cook and runtime validate binding
+locations, uniform layouts and Preshader limits before use. Editor maps
+keep their source dependencies for reload. Shader layouts retain direct material
+resources and fullscreen view constants.
 Mesh view constants and the editor HitProxy uniform use static slots.
 PostProcess consumes the accepted description directly for material and scene
 bindings. Mesh pass/material lifetime filtering follows provider semantics rather
 than descriptor set numbers; instance-selection replacement retains its accepted
 location instead of assuming set 0/binding 31. RDG continues to own declared scene reads, texture views and resource
 lifetimes; physical binding metadata does not manufacture graph dependencies.
-Failure rejects the complete candidate and preserves existing published content.
 
 ## Atomic admission
 
-The compilation output records typed entry selections and requirements.
-Admission checks the canonical full-key sequence, exact supported
-selection, target, pass/output ABI, factory and layout identity. Each resource reference must resolve to a stage with the correct entry and
-frequency. Every physical stage must have at least one owner. Missing,
-extra, duplicate or mistyped entries reject the candidate. Construction validates
-the registered pass providers and requires material resource/collection bindings to
-belong to that entry's analyzed closure. Optimization may remove conservative
-requirements; it may not introduce unrelated bindings. No partial set publishes.
+Cook stores runtime material semantics, keyed shader bindings and stage
+references. Loading checks the keys against the registered pass policy
+independently of record order. Missing, duplicate or unsupported variants,
+unclaimed stages and incompatible interfaces reject the entire candidate.
 
-Mesh draw commands, PSO collection, hit proxies and post processing use
-`FMaterialShaderMap::TryGetShaders`. The selection retains one map and
-its typed stage references. A mesh query requires a factory even when
-selecting only a fragment. A non-mesh query uses the root content. A mesh
-query selects one factory partition before looking up any stage.
-Every lookup in that partition uses the registered type and permutation.
-Publication validates each reference and builds the typed lookup domains.
-A failed query clears the entire selection. A shared fragment has a separate
-instance in each eligible partition. The instances can share bytecode and
-lazy RHI creation.
+Mesh draws, PSO collection, hit proxies and post processing select
+shaders by registered type and permutation. Mesh passes also select the
+vertex factory partition. Lookup borrows the instances from the current
+map. A failed query returns no shaders.
 
 Selection uses the prepared layout without creating device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
@@ -388,11 +317,6 @@ Ordinary collectors skip absent permutations. Shadow depth can substitute
 the default for opaque non-water casters without vertex displacement in
 both paths, retaining the requested material's raster settings.
 
-`FMaterial::TryGetShaders` queries the current installation. The shader map
-resolves types and permutations in the requested vertex factory partition.
-`FMaterialShaders` retains the selected content. `SetupBoundShaderState`
-stores the declaration, shader map resource and stage indices.
-
 `BuildMeshDrawCommands` prepares parameters and reuses one minimal pipeline
 ID across the selected elements of a batch. Recording resolves device shaders
 from the resource when it needs a full graphics initializer. The command list
@@ -403,11 +327,7 @@ skips the initializer. Neither path changes the material selection.
 
 Count logical instances across the root and all eligible factory partitions.
 Count compiled variants by resource slot and distinct binaries by code hash.
-A cache hit can supply a slot without a compiler invocation. For memory
-accounting, `FMaterialShaderMap::GetRetainedBytes()` charges each map for
-its compiled code capacity and estimated metadata. Two maps can charge
-the same backing storage. This estimate excludes separate typed content
-allocations and device memory. Measure sharing by storage identity.
+A cache hit can supply a slot without a compiler invocation.
 
 The accepted program supplies the opaque or masked shadow fragment selected
 by the pass. The same partition must supply its vertex stage. A missing
@@ -424,17 +344,9 @@ properties and maps. It queries the existing default resource for the requested
 feature level, quality and backend without creating a configuration. Without a
 matching default, the requested material must supply its own pass shaders.
 
-Cook stores material map metadata in the package and shares each binary by
-code hash across the library. Count the library once per Cook output.
-Measure package program records by logical bulk length, including zero for
-inherited records without a stored program. Cooked publication transfers
-stage metadata to the shared map resource and discards the temporary stage
-records and portable binding arrays. The published map keeps the resolved
-target layouts. Completeness follows the finalized logical inventory.
-The runtime program inventory excludes material shader types. Material schema
-21 and pass contract 43 require a new Cook of packages and their shader library.
-Reload replaces the publication as a unit. Retained selections keep their
-original map content alive through draw recording.
+Cook stores map metadata in the package and shares binaries by code
+hash across the library. Reload replaces the publication as a unit.
+Recorded mesh pipelines retain the resource. Post processing retains the map while it uses the layout.
 
 Mesh draw and PSO precache preparation resolve the same vertex and fragment
 pair before creating RHI shaders. Post processing pairs each effect or copy
@@ -446,9 +358,7 @@ existing commands can finish with their original owners.
 
 Compatible dynamic instances share the accepted shader map and allocation
 records; numeric updates replace parameter payloads without compiling another
-program. Optimized stages may retain no bindings when their entire parameter
-closure is unused; required-resource validation follows the accepted per-entry
-contract rather than a blanket nonempty-binding rule.
+program. Optimized stages may have no live bindings.
 
 ShaderBuild owns persistent stage caching. Material translation runs in memory.
 For the current Material Cook support boundary, see the

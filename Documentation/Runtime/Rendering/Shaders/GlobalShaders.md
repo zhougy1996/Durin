@@ -44,9 +44,9 @@ Renderer startup prepares the registered global sets eligible for the active pro
 It joins authored compilation or loads cooked outputs, then queues publication before
 renderer startup resources. The render thread publishes the complete map only after
 every section passes shader-map initialization. Each pass obtains its stages through
-`GetGlobalShaderMap().GetShader<T>()`. A `TShaderMapRef<T>` retains the
-section that owns the shader, including its parameter bindings and code.
-Pass owners retain the references used during submission.
+`GetGlobalShaderMap().GetShader<T>()`. A `TShaderMapRef<T>` retains its
+published section. A plain `TShaderRef<T>` borrows the shader from
+its map. Callers keep that map alive through use.
 
 The cook registry supplies each eligible program's exact entry points. A
 graphics pipeline uses both stages, so programs sharing a fullscreen vertex
@@ -113,22 +113,10 @@ shader data shutdown. A different target or profile requires a fresh
 process. In Game the registration still supplies permutation eligibility
 while the compilation environment callback is absent.
 
-`FShaderCompilingManager::PrepareJobs` creates an existing job-group control without
-starting compilation or invoking its completion. `SubmitJobs` returns `void` and
-is the sole entry that starts the prepared group. ShaderBuild starts its existing
-subscriber immediately through the private backend compile entry points; it has no
-separate prepared/submitted phase. Handles only cancel, prioritize, query and wait.
-Submitted controls remain waitable through completion. Canceling an unsubmitted
-group completes it locally without registering it or consulting ShaderBuild.
-Repeated submission, including after cancellation, does not start duplicate work.
-
-Fixed aggregate Shader admission thresholds no longer reject requests. Existing
-execution windows and Task scheduling control execution; single-request source and output limits remain
-validated. Failed dispatch and invalid inputs arrive through `FShaderCompilerResult`.
-Submission after shutdown or owner retirement completes as canceled. Callbacks run
-outside state locks, may run synchronously during submission or cancellation, and
-finish once. Waits from callbacks return `WouldBlock`. ShaderBuild retains source,
-cache and compiler ownership without depending on Engine.
+Engine submits mounted shaders through the shader compiling manager. Requests
+start on submission and can complete immediately. Their handles track the
+backend work through completion. Startup and tools may wait explicitly.
+Render-thread demand stays nonblocking. See [shader request lifetime](ShaderCache.md#concurrency-and-lifecycle).
 
 `FShaderMapPreparation` can prepare exact registered programs before a thumbnail
 submission. Engine submits it through `FShaderCompilingManager`, sharing

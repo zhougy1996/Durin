@@ -7,45 +7,43 @@
 
 namespace Durin
 {
-	FShaderMapResource::FShaderMapResource(std::vector<FShaderCode> InStages)
-		: Stages(std::move(InStages)), Shaders(std::make_unique<std::atomic<FRHIShader*>[]>(Stages.size()))
+	FShaderMapResource::FShaderMapResource(std::vector<FShaderCode> InStages, const FShaderCookedLibrary* InLibrary)
+		: Library(InLibrary ? *InLibrary : FShaderCookedLibrary{})
+		, Stages(std::move(InStages))
+		, Shaders(std::make_unique<std::atomic<FRHIShader*>[]>(Stages.size()))
 	{
 	}
 
-	class FShaderMapResource_InlineCode final : public FShaderMapResource
+	auto FShaderMapResource::ResolveStage(const FShaderCode& Stage, FSharedByteBuffer Code) const
+		-> std::expected<FShaderCode, std::string>
 	{
-	public:
-		explicit FShaderMapResource_InlineCode(std::vector<FShaderCode> InStages)
-			: FShaderMapResource(std::move(InStages)) {}
-	private:
-		auto ResolveStage(uint32 Index) const -> FShaderCode override { return Stages[Index]; }
-	};
-
-	class FShaderMapResource_SharedCode final : public FShaderMapResource
-	{
-	public:
-		FShaderMapResource_SharedCode(std::vector<FShaderCode> Metadata, const FShaderCookedLibrary& InLibrary)
-			: FShaderMapResource(std::move(Metadata)), Library(InLibrary)
-			{
-			}
-
-	private:
-		auto ResolveStage(uint32 Index) const -> FShaderCode override
+		if (!Library.IsOpen()) return Stage;
+		if (Code.IsEmpty())
 		{
 			std::string Error;
-			auto Code = Library.LoadShaderCode(Stages[Index].GetCodeHash(), &Error);
-			if (Code.IsEmpty())
-			{
-				DURIN_ERROR("{}", Error);
-				return {};
-			}
-			auto Stage = ShaderFormat::ResolveSharedShaderCode(Stages[Index], std::move(Code));
-			if (!Stage) DURIN_ERROR("Invalid shared shader stage {}", Stages[Index].GetCodeHash().ToString());
-			return Stage;
+			Code = Library.LoadShaderCode(Stage.GetCodeHash(), &Error);
+			if (Code.IsEmpty()) return std::unexpected(std::move(Error));
 		}
+		auto Resolved = ShaderFormat::ResolveSharedShaderCode(Stage, std::move(Code));
+		if (!Resolved) return std::unexpected(std::format("Invalid shared shader stage {}", Stage.GetCodeHash().ToString()));
+		return Resolved;
+	}
 
-		FShaderCookedLibrary Library;
-	};
+#if DURIN_WITH_EDITOR
+	auto FShaderMapResource::CollectShaderCode(FMaterialShaderCodeTable& Out) const -> FShaderOperationResult
+	{
+		for (const auto& Stage : Stages)
+		{
+			const auto Hash = Stage.GetCodeHash();
+			const auto Found = Out.find(Hash);
+			// Different stage metadata can refer to the same binary. Validate each use.
+			auto Resolved = ResolveStage(Stage, Found == Out.end() ? FSharedByteBuffer{} : Found->second);
+			if (!Resolved) return std::unexpected(std::move(Resolved.error()));
+			Out.try_emplace(Hash, Resolved->GetCode());
+		}
+		return {};
+	}
+#endif
 
 	FShaderMapResource::~FShaderMapResource()
 	{
@@ -56,9 +54,10 @@ namespace Durin
 	{
 		checkf(GDynamicRHI, "Cannot create an RHI shader without an active RHI");
 		// Keep the read alive only across native creation, including a lost publication race.
-		auto Stage = ResolveStage(Index);
+		auto Stage = ResolveStage(Stages[Index]);
 		FShaderRHIRef Candidate;
-		if (Stage) Candidate = GDynamicRHI->RHICreateShader(Stage);
+		if (Stage) Candidate = GDynamicRHI->RHICreateShader(*Stage);
+		else DURIN_ERROR("{}", Stage.error());
 		FRHIShader* Published = nullptr;
 		if (Candidate)
 		{
@@ -80,10 +79,7 @@ namespace Durin
 			if (auto* Shader = Shaders[Index].exchange(nullptr, std::memory_order_acq_rel)) Shader->Release();
 	}
 
-	FShaderMapBase::FShaderMapBase()
-	{
-		Reset();
-	}
+	FShaderMapBase::FShaderMapBase() = default;
 
 #if DURIN_WITH_EDITOR
 	// A compiler job produces one artifact per source entry and frequency. Multiple
@@ -178,11 +174,7 @@ namespace Durin
 		const FShaderCompilerResult& Output, const FShaderTargetIdentity& Target) -> FShaderOperationResult
 	{
 		auto Candidate = FShaderMapBuildContent::Build(ShaderTypes, Output, Target);
-		if (!Candidate)
-		{
-			Reset();
-			return std::unexpected(Candidate.error());
-		}
+		if (!Candidate) return std::unexpected(Candidate.error());
 		return InitializeContent(std::move(*Candidate), Target);
 	}
 #endif
@@ -190,7 +182,6 @@ namespace Durin
 	auto FShaderMapBase::InitializeContent(FShaderMapBuildContent Input, const FShaderTargetIdentity& Target,
 		const FShaderCookedLibrary* Library) -> FShaderOperationResult
 	{
-		Reset();
 		if (Input.Entries.empty() || Input.Resources.empty() || (Library && Library->GetTarget() != Target))
 			return std::unexpected("Empty shader map or incompatible library target");
 		for (const auto& Stage : Input.Resources)
@@ -216,8 +207,7 @@ namespace Durin
 			if (!Shader) return std::unexpected(std::format("Shader type '{}': {}", Key.Type->GetName(), Shader.error()));
 			It->second = std::move(*Shader);
 		}
-		if (Library) Resource = std::make_shared<FShaderMapResource_SharedCode>(std::move(Input.Resources), *Library);
-		else Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Input.Resources));
+		Resource.reset(new FShaderMapResource(std::move(Input.Resources), Library));
 		Content = std::move(Candidate);
 		MeshShaderMaps = std::move(Mesh);
 		return {};

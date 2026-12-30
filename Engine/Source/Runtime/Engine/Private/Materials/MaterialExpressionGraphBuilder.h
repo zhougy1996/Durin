@@ -16,14 +16,6 @@ namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
 namespace Durin::MIR
 {
-	struct FBuildResult
-	{
-		FModule IR;
-		std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-		std::vector<FMaterialParameterCollectionLayout> Collections;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-	};
-
 	// One synchronous build owns the IR and every function invocation.
 	class FGraphBuilderImpl
 	{

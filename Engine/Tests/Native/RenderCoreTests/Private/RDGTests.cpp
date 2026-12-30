@@ -428,7 +428,7 @@ namespace Durin
 				auto Result = Map.Initialize(Entries,
 					{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 				require(Result.has_value());
-				Shader = {static_cast<FTextureArrayShader*>(Map.GetShader(&Type)), &Map};
+				Shader = TShaderRef<FTextureArrayShader>(static_cast<FTextureArrayShader*>(Map.GetShader(&Type)));
 			}
 		};
 
@@ -2139,14 +2139,14 @@ namespace Durin
 		ASSERT_TRUE(Result) << Result.error();
 
 		bool bExecuted = false;
-		ClearUnusedGraphResources(TShaderRef<FPruningShader>(static_cast<FPruningShader*>(Map.GetShader(&Shader)), &Map), Parameters);
+		ClearUnusedGraphResources(TShaderRef<FPruningShader>(static_cast<FPruningShader*>(Map.GetShader(&Shader))), Parameters);
 		Builder.AddPass("Consume", Parameters, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull,
 			[&](FRHICommandListImmediate& Commands, const FPruningShader::FParameters& Frozen) {
 				FPruningShader::FParameters Draw{};
 				Draw.InputSampler = Sampler.GetReference();
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				SetShaderParameters(Commands, TShaderRef<FPruningShader>(
-					static_cast<FPruningShader*>(Map.GetShader(&Shader)), &Map), Frozen, Draw);
+					static_cast<FPruningShader*>(Map.GetShader(&Shader))), Frozen, Draw);
 				for (const auto& Element : Frozen.Nested.Textures)
 					EXPECT_EQ(Element, nullptr);
 				EXPECT_EQ(Frozen.FirstInput, InputView);
@@ -2193,7 +2193,7 @@ namespace Durin
 			{FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Compute, {}, {})).value()}},
 			VulkanShaderTarget);
 		ASSERT_TRUE(Result) << Result.error();
-		const TShaderRef<FComputeBufferShader> Shader(static_cast<FComputeBufferShader*>(Map.GetShader(&Type)), &Map);
+		const TShaderRef<FComputeBufferShader> Shader(static_cast<FComputeBufferShader*>(Map.GetShader(&Type)));
 		EXPECT_FALSE(FComputeShaderUtils::TryPrepare(TShaderRef<FComputeBufferShader>{}, "Missing"));
 		FRDGBuilder Graph;
 		Graph.BeginCapture();
@@ -2277,7 +2277,7 @@ namespace Durin
 
 		bool bExecuted = false;
 		ClearUnusedGraphResources(TShaderRef<FComputeBufferShader>(
-			static_cast<FComputeBufferShader*>(Map.GetShader(&Shader)), &Map), Parameters);
+			static_cast<FComputeBufferShader*>(Map.GetShader(&Shader))), Parameters);
 		Builder.AddPass("Compute", Parameters, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull,
 			[&](FRHICommandListImmediate&, const FComputeBufferShader::FParameters& Frozen) {
 				ASSERT_TRUE(Frozen.InputBuffer);

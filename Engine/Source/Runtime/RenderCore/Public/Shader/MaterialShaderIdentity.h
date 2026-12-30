@@ -36,44 +36,4 @@ namespace Durin
 
 		auto operator<=>(const FMaterialRenderLayoutIdentity&) const = default;
 	};
-
-	struct FMaterialShaderPermutationIdentity
-	{
-		std::string ShaderType;
-		std::string EntryPoint;
-		FShaderTargetIdentity Target;
-		uint32 PermutationId = 0;
-		EShaderFrequency Frequency = EShaderFrequency::Vertex;
-		uint32 PassContractVersion = 0;
-		FMaterialRenderLayoutIdentity OutputLayout;
-
-		auto operator==(const FMaterialShaderPermutationIdentity&) const
-			-> bool = default;
-	};
-
-	struct FMeshMaterialShaderPermutationIdentity
-	{
-		FMaterialShaderPermutationIdentity Material;
-		std::string VertexFactoryType;
-		uint32 MeshPassKey = 0;
-		uint32 MeshPermutationId = 0;
-
-		auto operator==(const FMeshMaterialShaderPermutationIdentity&) const
-			-> bool = default;
-	};
-
-	RENDERCORE_API auto GetMaterialShaderIdentityHash(
-		const FMaterialShaderPermutationIdentity& Identity) -> FXxHash128;
-	RENDERCORE_API auto GetMaterialShaderIdentityHash(
-		const FMeshMaterialShaderPermutationIdentity& Identity) -> FXxHash128;
-	RENDERCORE_API auto GetMaterialShaderIdentityText(
-		const FMaterialShaderPermutationIdentity& Identity) -> std::string;
-	RENDERCORE_API auto GetMaterialShaderIdentityText(
-		const FMeshMaterialShaderPermutationIdentity& Identity) -> std::string;
-	RENDERCORE_API auto MaterialShaderIdentityLess(
-		const FMaterialShaderPermutationIdentity& Left,
-		const FMaterialShaderPermutationIdentity& Right) -> bool;
-	RENDERCORE_API auto MaterialShaderIdentityLess(
-		const FMeshMaterialShaderPermutationIdentity& Left,
-		const FMeshMaterialShaderPermutationIdentity& Right) -> bool;
 }

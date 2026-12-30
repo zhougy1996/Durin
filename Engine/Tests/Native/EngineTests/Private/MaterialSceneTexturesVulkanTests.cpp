@@ -1,4 +1,5 @@
 #include "Shader/MaterialShader.h"
+#include "Materials/MaterialDrawBindings.h"
 #include "../../MaterialTestGraph.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -312,14 +313,9 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			}
 			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,.1f,1.1f),FVector4f(0,0,-1,0)};
 			if (GenericDepth) Inputs.ProjectionRows[2] = FVector4f(0, 0, .1f, Offset);
-			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetCompilationOutput().Entries[0];
-			const auto& Types = FShaderType::GetTypeList();
-			const auto Found = std::ranges::find(Types, Entry.Shader.ShaderType, &FShaderType::GetName);
-			ASSERT_NE(Found, Types.end());
-			FMaterialShaderTypes Selection;
-			Selection.AddShaderType(*Found, Entry.Shader.PermutationId);
-			FMaterialShaders Shaders;
-			ASSERT_TRUE(Program.TryGetShaders(Selection, nullptr, Shaders));
+			const auto& Program = *Programs[MaterialMode];
+			const auto Shaders = Testing::SelectDrawShader(Program, {"FPostProcessMaterialShader", 0, ""});
+			ASSERT_TRUE(Shaders);
 			const auto& Layout = Shaders.GetShader(EShaderFrequency::Fragment)->GetMaterialBindingLayout();
 			auto Parameters = MakeMaterialTestParameters(Graph);
 			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Layout, Missing, Parameters->Scene));
@@ -345,7 +341,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			if (Depth) EXPECT_EQ(Parameters->Scene.MaterialSceneDepth->Texture, DepthHandle);
 			const auto OutputHandle = Parameters->RenderTargets[0].Texture;
 			const FShaderRHIRef Vertex(VertexMap.GetShader(VertexTypes[0])->GetOrCreateRHIShader());
-			const auto Fragment = GDynamicRHI->RHICreateShader(Program.CompiledShaders[Entry.ResourceIndex]);
+			const FShaderRHIRef Fragment(Shaders.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader());
 			ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 			FGraphicsPipelineStateInitializer Init; Init.BoundShaders={Vertex,Fragment};
 			Init.VertexDeclaration=Geometry.GetVertexDeclaration_RenderThread();

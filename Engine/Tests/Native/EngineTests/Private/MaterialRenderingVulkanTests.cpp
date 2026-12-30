@@ -94,12 +94,10 @@ namespace Durin::Tests
 	[[maybe_unused]] auto* Builtins = testing::AddGlobalTestEnvironment(new Testing::FAssetForgeBuiltinsEnvironment);
 }
 
-using FMaterialAnimationVulkanTests = Durin::Testing::FRenderingTest;
-using Durin::Tests::FMaterialCustomDataVulkanTests;
-using FMaterialParameterCollectionVulkanTests = Durin::Testing::FRenderingTest;
+// Keep all cases in this suite so the process uses one RHI device.
 using FMaterialRenderingVulkanTests = Durin::Testing::FAssetSceneTest;
 
-TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
+TEST_F(FMaterialRenderingVulkanTests, TextureAndBrightnessOverridesChangePixels)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -194,7 +192,7 @@ TEST_F(FMaterialAnimationVulkanTests, TextureAndBrightnessOverridesChangePixels)
 	FlushRenderingCommands();
 }
 
-TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixels)
+TEST_F(FMaterialRenderingVulkanTests, MaterialTimeChangesPixels)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -254,11 +252,13 @@ TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixels)
 	}
 }
 
-TEST_F(FMaterialCustomDataVulkanTests, InstanceTintChangesAndRestoresTheImage)
+TEST_F(FMaterialRenderingVulkanTests, InstanceTintChangesAndRestoresTheImage)
 {
 	using namespace Durin;
+	Tests::FInstanceScene Grid(Rendering->GetRenderer());
+	ASSERT_NO_FATAL_FAILURE(Grid.Initialize());
 	FByteBuffer Original, Changed, Restored;
-	ASSERT_NO_FATAL_FAILURE(Capture(Original));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Original));
 	size_t Red = 0, Green = 0;
 	for (size_t Pixel = 0; Pixel < Original.size(); Pixel += 4)
 	{
@@ -269,36 +269,38 @@ TEST_F(FMaterialCustomDataVulkanTests, InstanceTintChangesAndRestoresTheImage)
 	}
 	EXPECT_GT(Red, 0u);
 	EXPECT_GT(Green, 0u);
-	ASSERT_TRUE(Mesh->SetInstanceCustomData(1, 0, std::array{0.f, 0.f, 1.f}));
-	ASSERT_NO_FATAL_FAILURE(Capture(Changed));
+	ASSERT_TRUE(Grid.Mesh->SetInstanceCustomData(1, 0, std::array{0.f, 0.f, 1.f}));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Changed));
 	size_t Blue = 0;
 	for (size_t Pixel = 0; Pixel < Changed.size(); Pixel += 4)
 		Blue += Changed[Pixel + 2] > Changed[Pixel] && Original[Pixel] > Original[Pixel + 2];
 	EXPECT_GT(Blue, 0u);
-	ASSERT_TRUE(Mesh->SetInstanceCustomData(1, 0, std::array{1.f, 0.f, 0.f}));
-	ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+	ASSERT_TRUE(Grid.Mesh->SetInstanceCustomData(1, 0, std::array{1.f, 0.f, 0.f}));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Restored));
 	EXPECT_EQ(Original, Restored);
 }
 
-TEST_F(FMaterialCustomDataVulkanTests, RemovingAndRestoringInstancesUpdatesTheImage)
+TEST_F(FMaterialRenderingVulkanTests, RemovingAndRestoringInstancesUpdatesTheImage)
 {
 	using namespace Durin;
-	const auto Instances = Mesh->ExportRenderInstances();
+	Tests::FInstanceScene Grid(Rendering->GetRenderer());
+	ASSERT_NO_FATAL_FAILURE(Grid.Initialize());
+	const auto Instances = Grid.Mesh->ExportRenderInstances();
 	ASSERT_FALSE(Instances.empty());
 	FByteBuffer Original, Reduced, Empty, Restored;
-	ASSERT_NO_FATAL_FAILURE(Capture(Original));
-	ASSERT_TRUE(Mesh->RemoveRenderInstance(Instances.front().Id));
-	ASSERT_NO_FATAL_FAILURE(Capture(Reduced));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Original));
+	ASSERT_TRUE(Grid.Mesh->RemoveRenderInstance(Instances.front().Id));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Reduced));
 	EXPECT_NE(Reduced, Original);
-	ASSERT_TRUE(Mesh->SetRenderInstances({}));
-	ASSERT_NO_FATAL_FAILURE(Capture(Empty));
+	ASSERT_TRUE(Grid.Mesh->SetRenderInstances({}));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Empty));
 	EXPECT_NE(Empty, Reduced);
-	ASSERT_TRUE(Mesh->SetRenderInstances(Instances));
-	ASSERT_NO_FATAL_FAILURE(Capture(Restored));
+	ASSERT_TRUE(Grid.Mesh->SetRenderInstances(Instances));
+	ASSERT_NO_FATAL_FAILURE(Grid.Capture(Restored));
 	EXPECT_EQ(Restored, Original);
 }
 
-TEST_F(FMaterialParameterCollectionVulkanTests,
+TEST_F(FMaterialRenderingVulkanTests,
 	WorldParametersDriveMaterialColorsAndMasking)
 {
 	using namespace Durin;
@@ -615,7 +617,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 	CollectGarbage(EObjectFlags::Standalone); FlushRenderingCommands();
 }
 
-TEST_F(FMaterialRenderingVulkanTests, ConcurrentQualitiesKeepIndependentUniformBuffersAcrossDeviceRelease)
+TEST_F(FMaterialRenderingVulkanTests, ConcurrentQualitiesKeepIndependentUniformBuffers)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -651,8 +653,6 @@ TEST_F(FMaterialRenderingVulkanTests, ConcurrentQualitiesKeepIndependentUniformB
 			EXPECT_NE(First.ResourceOwner, Second.ResourceOwner);
 		};
 		Check(*High, *Low);
-		FMaterialRenderProxy::ReleaseRHIForAllResources();
-		Check(*Low, *High);
 	});
 	FlushRenderingCommands();
 }

@@ -38,9 +38,9 @@ continues to return a rejection result to its caller.
 Aggregate diagnostic snapshots contain counters, lifecycle state and compiler
 observations; they have no unused message collection.
 
-The built-in compilers are `Durin.Material`, routed from `DMaterial` and `DMaterialInstance`, and
-`Durin.Texture`, routed from `DTexture`, and `Durin.StaticMesh`, routed from
-`DStaticMesh`. Optional modules may register additional
+The built-in compilers are `Durin.Shader` for `DMaterial` and `DMaterialInstance`,
+`Durin.Texture` for `DTexture` and `Durin.StaticMesh` for `DStaticMesh`.
+Optional modules may register additional
 compilers and class routes while the aggregate is accepting requests. Runtime Engine does not require
 TextureCompressor or DerivedDataCache in Game: editor-enabled Engine optionally links
 DDC, and authoring targets load `TextureCompressor` through the Engine-declared
@@ -166,33 +166,14 @@ services stop. See [Derived Data Build Protocol](DerivedDataBuild.md#ownership).
 
 ## Initial Compiling Managers
 
-Material compilation remains Engine-owned. Its operation captures on GameThread,
-submits detached cached translation, merges normalized program flights, subscribes
-to asynchronous ShaderBuild, and assembles a candidate on CPU before mailbox
-publication. Cancellation is consumer-scoped; last-consumer cancellation latches
-the operation and prevents reattachment. Request cancellation and shared-build
-cancellation are separate scopes; CPU work uses the shared-build state rather
-than another cancellation source. Explicit cancellation, external observers and
-asset-owner detachment enter the same manager cancellation path, which withdraws
-shader jobs outside manager locks. Accepted DDC work may finish; its owner and
-captured inputs remain alive until completion. External observers are
-polled at stage boundaries, result processing and before blocking finish.
-Selected finish raises downstream DDC
-and Shader priority and joins all dispatch publication, cache owners, subscribers
-and CPU tasks. Shutdown closes admission before draining those controls; progress
-before final application requires no GameThread pump. Count and byte reservations
-remain held until retirement. It preserves program-identity
-single-flight sharing, retained program results, last-known-good visibility,
-generation-safe admission, Renderer publication, reload behavior, and cooked
-program rules. Remaining count is the number of live outstanding material
-consumers plus owners deferred by capacity, rather than shared worker flights.
-Both material asset kinds use the same owner state, selected finish/cancel, reload
-and offline preparation boundary. Deferred owners retain only retry intent; each
-pump retries at most 256 owners in rotating handle order using fresh snapshots.
-Stop-admission and cancellation clear that intent. Each owner admits a complete
-program, parameter contract and render configuration together; equal compiler
-inputs share immutable code while retaining independent status and admission
-tokens. Cooked runtime does not submit material compiler work.
+Engine resolves material inputs on the game thread. Consumers with the same
+shader map ID can share a compilation. Each consumer can detach independently.
+The last detachment cancels unfinished work while submitted jobs drain.
+
+Workers publish complete maps. The game thread checks freshness before
+installing each result. Selected finish waits for that work and delivers the
+requested result. Shutdown stops admission and drains outstanding work.
+Cooked runtime uses installed maps. See [material compilation](../../Rendering/Materials/MaterialShaderStages.md#independent-stage-products).
 
 Texture compilation is Engine-owned. One `FTextureCompilingManager` owns
 typed asset state, worker admission, priority fairness, memory budget,

@@ -8,17 +8,6 @@
 
 namespace Durin
 {
-	struct FMaterialGraphCapture
-	{
-		FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, std::weak_ptr<const FMaterialCachedExpressionData> Summary = {});
-		auto MatchesExpressionData(const DMaterialInterface& Material) const -> bool;
-
-		MIR::FGraphSnapshot Graph;
-		std::weak_ptr<const FMaterialCachedExpressionData> ExpressionData;
-	};
-	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
-		-> DMaterialParameterCollection*;
-
 	// Dependency order refers directly to the captured module. Only demanded roots are present.
 	struct FLinkedMaterialEntry
 	{
@@ -26,12 +15,16 @@ namespace Durin
 		std::vector<uint32> Nodes;
 		std::vector<MIR::FModule::FAttributeRoot> AttributeRoots;
 		std::vector<MIR::FModule::FAttributeRoot> CustomOutputRoots;
-		FMaterialEntryRequirements Requirements;
+		bool bMaterialPrimitive = false;
+		bool bUsesMaterialTime = false;
+		std::vector<uint16> ResourceIndices;
+		std::vector<FGuid> CollectionIDs;
 	};
 	struct FLinkedMaterialEvaluation
 	{
 		EMaterialDomain Domain = EMaterialDomain::Surface;
-		FMaterialProgramRequirements ModuleRequirements;
+		bool bModifiesMeshPosition = false;
+		std::vector<FMaterialSceneTextureRequirement> SceneTextures;
 		struct FInterpolator
 		{
 			uint32 ReadNode;
@@ -55,19 +48,26 @@ namespace Durin
 		-> FUniformProgramResult;
 
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
-	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
+	struct FMaterialTranslatedProgram
 	{
+		FMaterialCompilationOutput Output;
+		struct FStage
+		{
+			FMaterialShaderRecord Shader;
+			std::vector<uint16> ResourceIndices;
+			std::vector<FGuid> CollectionIDs;
+		};
+		std::vector<FStage> Stages;
 		FUniformProgram UniformProgram;
 		std::vector<FShaderParameterField> ResourceDeclarations;
 		FShaderTargetIdentity Target;
 		FMaterialShaderMapLayoutPtr Selection;
 		std::vector<FMaterialCompilerDependency> Dependencies;
-		MIR::FModule IR;
-		FLinkedMaterialEvaluation Evaluation;
 		float CompileTime = 0;
 	};
 
-	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation)
+	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
+		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
 		-> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>;
 	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>;
@@ -78,13 +78,11 @@ namespace Durin
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 	};
 
-	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
+	auto PrepareMaterialProgram(const MIR::FBuildResult& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> std::expected<FPreparedMaterialProgram, std::string>;
-	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FShaderCode> Stages,
-		std::span<const FShaderCompilerOutput> Products,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
-	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FUniformProgram Uniforms,
-		std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment) -> FShaderOperationResult;
+	auto BindMaterialShaderOutput(FMaterialTranslatedProgram& Translation, size_t Index,
+		const FShaderCompilerOutput& Product) -> FShaderOperationResult;
+	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FPreparedMaterialProgram& Prepared,
+		const FMaterialCompilerEnvironment& Environment) -> FShaderOperationResult;
 }
 #endif

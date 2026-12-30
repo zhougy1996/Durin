@@ -68,10 +68,6 @@ namespace Durin
 			if (Target == VulkanShaderTarget || Target == MetalShaderTarget) return GetCompilerEnvironmentIdentity();
 			return std::unexpected("Native shader producer identity is unavailable.");
 		}
-		virtual auto BuildSourceDependencyManifest(
-			std::string_view VirtualShaderPath,
-			const FShaderCompileOptions& Options,
-			std::vector<FShaderSourceDependencyFingerprint>& OutDependencies) -> FShaderOperationResult = 0;
 		virtual auto BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
 			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> = 0;
 		auto BuildSourceTreeFingerprint(

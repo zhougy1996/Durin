@@ -208,7 +208,7 @@ namespace Durin
 			if (!Target.bActive && !bOverview && !bOutput) continue;
 			FScreenPassTexture Buffer;
 			const bool bUnavailable = !View.Settings.Mode.UsesDeferredSceneColor() &&
-				Material->ShaderMap->GetCompilationOutput().Entries.front().Requirements.RequiresDeferredSceneTextures();
+				Material->ShaderMap->GetCompilationOutput().RequiresDeferredSceneTextures();
 			if (bUnavailable)
 			{
 				Buffer = MaterialInputs.GetSceneColorOutput();

@@ -30,9 +30,7 @@ namespace Durin
 		virtual auto Wait() -> EShaderBuildWaitResult = 0;
 		virtual auto IsComplete() const -> bool = 0;
 	};
-	// Engine jobs are submitted only through FShaderCompilingManager.
-	// Moving transfers cancellation authority; backend handles already represent started work.
-	// Cancellation also completes an unsubmitted request; Wait joins request end.
+	// A handle owns cancellation of one started request. Moving transfers that responsibility.
 	class FShaderBuildHandle
 	{
 	public:

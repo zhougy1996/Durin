@@ -42,13 +42,13 @@ namespace Durin
 
 	namespace MIR
 	{
-		// Graph data is immutable once published and can outlive a shader source revision.
-		struct FGraphSnapshot
+		// Detached result of one game-thread traversal.
+		struct FBuildResult
 		{
 			FModule IR;
 			std::vector<FMaterialCompilerParameterDeclaration> Parameters;
 			std::vector<FMaterialParameterCollectionLayout> Collections;
-			FMaterialStaticProperties StaticProperties;
+			std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		};
 	}
 }

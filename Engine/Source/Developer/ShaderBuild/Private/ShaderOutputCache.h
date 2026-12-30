@@ -5,6 +5,7 @@
 
 namespace Durin
 {
+	// Accessed under the compile job table lock.
 	class FShaderOutputCache
 	{
 	public:
@@ -18,7 +19,6 @@ namespace Durin
 			std::list<FXxHash128>::iterator Recency;
 			uint64 Bytes = 0;
 		};
-		std::mutex Mutex;
 		std::list<FXxHash128> Recency;
 		std::unordered_map<FXxHash128, FEntry> Entries;
 		uint64 BytesRetained = 0;

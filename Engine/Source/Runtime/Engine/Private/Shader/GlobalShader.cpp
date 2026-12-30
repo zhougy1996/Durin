@@ -99,9 +99,8 @@ namespace Durin
 				if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
 				auto& Manager = FShaderCompilingManager::Get();
 				Output = std::make_shared<FShaderCompilerResult>();
-				Job = Manager.PrepareJobs(Options.VirtualShaderPath, Options, {.Priority = EShaderBuildPriority::High},
+				Job = Manager.SubmitMounted(Options.VirtualShaderPath, Options, EShaderBuildPriority::High,
 					[Dest = Output](FShaderCompilerResult Result) { *Dest = std::move(Result); });
-				Manager.SubmitJobs(Job);
 				return {};
 			}
 #endif

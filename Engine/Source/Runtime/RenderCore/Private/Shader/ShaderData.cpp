@@ -165,7 +165,6 @@ namespace Durin
 		std::span<const FShaderType* const> ShaderTypes,
 		FShaderMapBase& Map) -> FShaderOperationResult
 	{
-		Map.Reset();
 		FShaderDataState& State = ShaderDataState();
 		std::unique_lock Lock(State.Mutex);
 		if (auto Result = OpenCookedLibrary(State); !Result) return Result;

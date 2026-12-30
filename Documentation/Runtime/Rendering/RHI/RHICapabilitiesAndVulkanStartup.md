@@ -131,8 +131,8 @@ to request them before instance creation.
 
 Durin uses one RHI device per application run. Device loss is terminal.
 The runtime does not replace the device or restart the RHI. Owners release
-device resources and discard device-local IDs before RHI shutdown. A later
-initialization in a test process may reuse the same ID values.
+device resources and discard device-local IDs before RHI shutdown.
+Hardware tests follow the same lifetime. Use a separate process for a new device.
 
 A test RHI that substitutes for an initialized device must publish its
 capabilities before exposing itself through `GDynamicRHI`. Initializing the

@@ -344,7 +344,6 @@ namespace Durin
 		std::string VertexFactoryType;
 		auto operator<=>(const FMaterialShaderVariant&) const = default;
 	};
-	using FMaterialShaderEntrySet = std::vector<FMaterialShaderVariant>;
 
 	struct FMaterialProgramDiagnostic
 	{

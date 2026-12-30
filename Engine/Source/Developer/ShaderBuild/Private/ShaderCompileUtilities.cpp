@@ -14,8 +14,7 @@ namespace Durin::ShaderCompileUtilities
 	namespace
 	{
 		constexpr std::string_view GShaderSourceTreeSignatureVersion = "DurinShaderPortableSourceTree_v1";
-		constexpr std::string_view GShaderVariantKeyVersion = "DurinShaderVariantKey_v11";
-		constexpr std::string_view GShaderDependencyKeyVersion = "DurinShaderDependencyKey_v4";
+		constexpr std::string_view GShaderDependencyKeyVersion = "DurinShaderDependencyKey_v5";
 		auto HashTarget(FXxHash128Builder& Builder, const FShaderTargetIdentity& Target) -> void
 		{
 			UpdateCanonicalHash(Builder, Target.Platform);
@@ -27,7 +26,6 @@ namespace Durin::ShaderCompileUtilities
 		}
 	}
 
-	// Resolve only the dependency generation used to construct the variant key.
 	auto CaptureSourceArtifacts(const FShaderMetaData& MetaData) -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string>
 	{
 		if (MetaData.Dependencies.size() != MetaData.PortableDependencies.size()
@@ -66,6 +64,19 @@ namespace Durin::ShaderCompileUtilities
 	auto NormalizeMacros(const FShaderCompileOptions& Options, std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult
 	{
 		return FSlangSessionEnvironment::NormalizeMacros(Options, OutMacros);
+	}
+
+	auto SourceTreeSignature(std::span<const FShaderPortableDependency> Dependencies) -> FXxHash128
+	{
+		FXxHash128Builder Builder;
+		UpdateCanonicalHashString(Builder, GShaderSourceTreeSignatureVersion);
+		UpdateCanonicalHash(Builder, uint64(Dependencies.size()));
+		for (const auto& Dependency : Dependencies)
+		{
+			UpdateCanonicalHashString(Builder, Dependency.VirtualPath);
+			UpdateCanonicalHash(Builder, Dependency.ContentHash);
+		}
+		return Builder.Finalize();
 	}
 
 	auto BuildShaderMetaData(
@@ -124,75 +135,32 @@ namespace Durin::ShaderCompileUtilities
 				std::move(OutMetaData.PortableDependencies[Index]));
 		}
 
-		FXxHash128Builder TreeSignatureBuilder;
-		UpdateCanonicalHashString(TreeSignatureBuilder,
-			GShaderSourceTreeSignatureVersion);
-		UpdateCanonicalHash(TreeSignatureBuilder,
-			static_cast<uint64>(Sorted.PortableDependencies.size()));
-		for (const FShaderPortableDependency& Dependency
-			: Sorted.PortableDependencies)
-		{
-			UpdateCanonicalHashString(TreeSignatureBuilder, Dependency.VirtualPath);
-			UpdateCanonicalHash(TreeSignatureBuilder, Dependency.ContentHash);
-		}
-
-		Sorted.SourceTreeSignature = TreeSignatureBuilder.Finalize();
+		Sorted.SourceTreeSignature = SourceTreeSignature(Sorted.PortableDependencies);
 		OutMetaData = std::move(Sorted);
 		return {};
 	}
 
-	auto BuildVariantKey(const FShaderCompileOptions& Options, FXxHash128 SourceTreeSignature,
-			FShaderVariantKey& OutVariantKey) -> void
-	{
-		FXxHash128Builder Builder;
-		UpdateCanonicalHashString(Builder, GShaderVariantKeyVersion);
-		UpdateCanonicalHashString(Builder, FSlangSessionEnvironment::BackendName);
-		UpdateCanonicalHashString(Builder, FSlangSessionEnvironment::TargetFormatName);
-		UpdateCanonicalHashString(Builder, FSlangSessionEnvironment::TargetProfileName);
-		HashTarget(Builder, Options.Target);
-		UpdateCanonicalHashString(Builder, Options.CompilerEnvironment);
-		UpdateCanonicalHash(Builder, ShaderBuildPrivate::BuildVersion(Options.CompilerEnvironment));
-		UpdateCanonicalHashString(Builder, Options.VirtualShaderPath);
-		UpdateCanonicalHash(Builder, SourceTreeSignature);
-
-		const uint64 MacroCount = static_cast<uint64>(Options.Macros.size());
-		UpdateCanonicalHash(Builder, MacroCount);
-		for (const FShaderMacroDefinition& Macro : Options.Macros)
-		{
-			UpdateCanonicalHashString(Builder, Macro.Name);
-			UpdateCanonicalHash(Builder, Macro.HasValue());
-			if (Macro.Value)
-			{
-				UpdateCanonicalHashString(Builder, *Macro.Value);
-			}
-		}
-
-		UpdateCanonicalHash(Builder, uint32(Options.ParameterSignatures.size()));
-		for (const auto& [Entry, Signature] : Options.ParameterSignatures)
-		{
-			UpdateCanonicalHashString(Builder, Entry.first);
-			UpdateCanonicalHash(Builder, Entry.second);
-			UpdateCanonicalHash(Builder, Signature);
-		}
-		OutVariantKey.Value = Builder.Finalize();
-	}
-
-	auto BuildDependencyKey(
-		std::string_view VirtualShaderPath,
-		const std::vector<FShaderMacroDefinition>& Macros,
-		std::string_view CompilerEnvironment,
-		const FShaderTargetIdentity& Target,
-		FShaderDependencyKey& OutDependencyKey
-	) -> void
+	auto BuildDependencyKey(const FShaderCompileOptions& Options, std::string_view SourceHint,
+		std::string_view Generated) -> FShaderDependencyKey
 	{
 		FXxHash128Builder Builder;
 		UpdateCanonicalHashString(Builder, GShaderDependencyKeyVersion);
-		HashTarget(Builder, Target);
-		UpdateCanonicalHashString(Builder, VirtualShaderPath);
-		UpdateCanonicalHashString(Builder, CompilerEnvironment);
-		UpdateCanonicalHash(Builder, ShaderBuildPrivate::BuildVersion(CompilerEnvironment));
-		UpdateCanonicalHash(Builder, static_cast<uint64>(Macros.size()));
-		for (const FShaderMacroDefinition& Macro : Macros)
+		HashTarget(Builder, Options.Target);
+		UpdateCanonicalHashString(Builder, Options.VirtualShaderPath);
+		UpdateCanonicalHashString(Builder, Options.CompilerEnvironment);
+		UpdateCanonicalHash(Builder, ShaderBuildPrivate::BuildVersion(Options.CompilerEnvironment));
+		// Local discovery depends on the physical search order, including shadowing.
+		const auto& Mounts = FShaderPaths::GetRegisteredMountPoints();
+		UpdateCanonicalHash(Builder, uint64(Mounts.size()));
+		for (const auto& Mount : Mounts)
+		{
+			UpdateCanonicalHashString(Builder, Mount.VirtualRoot);
+			UpdateCanonicalHashString(Builder, Mount.SourceDir);
+		}
+		UpdateCanonicalHashString(Builder, SourceHint);
+		UpdateCanonicalHashString(Builder, Generated);
+		UpdateCanonicalHash(Builder, uint64(Options.Macros.size()));
+		for (const auto& Macro : Options.Macros)
 		{
 			UpdateCanonicalHashString(Builder, Macro.Name);
 			UpdateCanonicalHash(Builder, Macro.HasValue());
@@ -201,56 +169,6 @@ namespace Durin::ShaderCompileUtilities
 				UpdateCanonicalHashString(Builder, *Macro.Value);
 			}
 		}
-		OutDependencyKey.Value = Builder.Finalize();
-	}
-
-	auto TryReuseMetaData(
-		const FShaderMetaData& CachedMetaData,
-		FFileFingerprintCache& FileFingerprintCache
-	) -> FMetaDataReuseResult
-	{
-		if (CachedMetaData.SourceTreeSignature.IsZero()
-			|| CachedMetaData.Dependencies.size()
-				!= CachedMetaData.PortableDependencies.size())
-		{
-			return {.Status = EMetaDataReuseStatus::Stale};
-		}
-
-		for (const FFileFingerprint& Fingerprint : CachedMetaData.Dependencies)
-		{
-			FFileFingerprintReuseResult ReuseResult =
-				FileFingerprintCache.TryReuse(Fingerprint);
-			if (!ReuseResult)
-			{
-				return {.Status = EMetaDataReuseStatus::Failed,
-					.Error = (std::move(ReuseResult.error())).GetMessage()};
-			}
-			if (*ReuseResult == EFileFingerprintReuseStatus::Stale)
-			{
-				return {.Status = EMetaDataReuseStatus::Stale};
-			}
-		}
-
-		FXxHash128Builder SignatureBuilder;
-		UpdateCanonicalHashString(SignatureBuilder, GShaderSourceTreeSignatureVersion);
-		UpdateCanonicalHash(SignatureBuilder, static_cast<uint64>(
-			CachedMetaData.PortableDependencies.size()));
-		for (size_t Index = 0;
-			Index < CachedMetaData.PortableDependencies.size(); ++Index)
-		{
-			const FShaderPortableDependency& Dependency =
-				CachedMetaData.PortableDependencies[Index];
-			if (Dependency.ContentHash
-				!= CachedMetaData.Dependencies[Index].ContentHash)
-				return {.Status = EMetaDataReuseStatus::Stale};
-			UpdateCanonicalHashString(SignatureBuilder, Dependency.VirtualPath);
-			UpdateCanonicalHash(SignatureBuilder, Dependency.ContentHash);
-		}
-		if (SignatureBuilder.Finalize() != CachedMetaData.SourceTreeSignature)
-		{
-			return {.Status = EMetaDataReuseStatus::Stale};
-		}
-
-		return {.Status = EMetaDataReuseStatus::Current};
+		return {Builder.Finalize()};
 	}
 } // namespace Durin::ShaderCompileUtilities

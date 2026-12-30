@@ -362,9 +362,8 @@ payloads retain typed shader references from the published map for
 pipeline creation and parameter binding. Graphics and compute initializers identify
 PSOs through the RHI cache. StaticMesh, Shadow and GBuffer use the same mesh
 pass initializer for drawing and precaching. Commands retain native pipeline state.
-Scene and pass owners keep binding resources alive through recording. Material and vertex-factory/mesh combinations use
-`TMaterialShaderRef` over the selected stages. Shader lookup uses the
-published content directly. Scene updates join cached command work before
+Scene and pass owners keep binding resources alive through recording.
+Scene updates join cached command work before
 mutation. Deferred publication checks primitive identity, mesh list and
 command revision.
 

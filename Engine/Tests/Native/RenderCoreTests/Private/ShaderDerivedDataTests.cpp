@@ -1,6 +1,5 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
-#include "NativeTaskEnvironment.h"
 #include "BuildCacheRecordPrivate.h"
 #include "MetalShaderFormat.h"
 #include "Shader/ShaderCompilerCore.h"
@@ -18,9 +17,6 @@
 #include "Shader/ShaderCompiledOutput.h"
 #include "ShaderBuildSession.h"
 #include "ShaderOutputTestSupport.h"
-#include "Tasks/Task.h"
-#include "Tasks/TaskScheduler.h"
-#include "Threading/ThreadEvent.h"
 
 #include "gtest/gtest.h"
 
@@ -66,16 +62,11 @@ namespace Durin
 			return Options;
 		}
 
-		auto MakeEmptySessionRequest(FShaderCompileOptions Options, const FShaderVariantKey& Variant, uint64 BuilderVersion)
+		auto MakeEmptySessionRequest(const FShaderCompileOptions& Options, uint64 BuilderVersion)
 			-> std::expected<FShaderSessionRequest, std::string>
 		{
-			FResolvedShaderSources Sources;
-			Sources.Capture = []() -> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string> {
-				return std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
-			};
-			auto Recipe = PrepareShaderSessionRecipe(std::move(Options), Variant, BuilderVersion, std::move(Sources));
-			if (!Recipe) return std::unexpected(Recipe.error());
-			return MakeShaderSessionRequest(std::move(*Recipe));
+			return MakeShaderSessionRequest(Options, BuilderVersion,
+				{.SourceTreeSignature = ShaderCompileUtilities::SourceTreeSignature({})});
 		}
 
 		auto MakeShader(std::string_view EntryPoint,
@@ -252,7 +243,7 @@ namespace Durin
 		EXPECT_TRUE(Testing::WriteShaderOutput(Options, Product).GetValues().empty());
 	}
 
-	TEST_F(FShaderDerivedDataTests, SessionRejectsMismatchedIdentityBeforeOptionsDecoding)
+	TEST_F(FShaderDerivedDataTests, SessionRejectsMismatchedBuilderIdentity)
 	{
 		FShaderBuildService Service;
 		const uint64 Version = Service.GetBuildVersion();
@@ -260,68 +251,12 @@ namespace Durin
 		EXPECT_EQ(Version, Service.GetBuildVersion());
 		auto Options = MakeOptions();
 		Options.CompilerEnvironment = Service.GetCompilerEnvironmentIdentity();
-		const FShaderVariantKey Variant{.Value = {17, 29}};
-		auto Request = MakeEmptySessionRequest(Options, Variant, Version ^ (uint64{1} << 63));
+		auto Request = MakeEmptySessionRequest(Options, Version ^ (uint64{1} << 63));
 		ASSERT_TRUE(Request);
-		DerivedData::FBuildDefinitionBuilder Definition("Durin.Shader.Compile");
-		Definition.AddConstant("BuilderVersion", Version ^ (uint64{1} << 63))
-			.AddConstant("Options", std::string("invalid"))
-			.AddInput("Closure", "CapturedShaderClosure");
-		auto InvalidOptions = std::move(Definition).Build();
-		ASSERT_TRUE(InvalidOptions);
-		Request->Definition = std::move(*InvalidOptions);
 		const auto Result = Service.Execute(std::move(*Request), DerivedData::EBuildPolicy::Build);
 		EXPECT_EQ(Result.Status, DerivedData::EStatus::Error);
 		EXPECT_TRUE(Result.Output.HasError());
 		EXPECT_TRUE(Result.Output.GetValues().empty());
-	}
-
-	TEST_F(FShaderDerivedDataTests, ClosingShaderSubmissionRetainsAdmittedCompilerState)
-	{
-		using namespace DerivedData;
-		ASSERT_FALSE(IsTaskSchedulerRunning());
-		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 2});
-		class FBlockedCache final : public ICacheBackend
-		{
-		public:
-			mutable FThreadEvent Entered;
-			mutable FThreadEvent Release;
-			auto Get(const FCacheGetBackendRequest&) const -> FCacheGetResult override
-			{
-				Entered.Trigger();
-				EXPECT_TRUE(Release.WaitFor(10));
-				return std::optional<FCacheRecord>{};
-			}
-			auto Put(const FCachePutBackendRequest&) const -> FCachePutResult override
-			{
-				ADD_FAILURE() << "Invalid build should not be cached";
-				return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Unexpected store"});
-			}
-		};
-		auto Cache = std::make_shared<FBlockedCache>();
-		std::optional<FBuildCompleteParams> Admitted, Rejected;
-		FRequestOwner AdmittedOwner, RejectedOwner;
-		struct FReleaseCache { FThreadEvent& Event; ~FReleaseCache() { Event.Trigger(); } } ReleaseCache{Cache->Release};
-
-		auto Service = std::make_unique<FShaderBuildService>(Cache);
-		auto Options = MakeOptions();
-		Options.CompilerEnvironment = Service->GetCompilerEnvironmentIdentity();
-		auto Request = MakeEmptySessionRequest(Options, FShaderVariantKey{.Value = {17, 29}}, Service->GetBuildVersion() ^ (uint64{1} << 63));
-		ASSERT_TRUE(Request);
-
-		Service->Submit(*Request, AdmittedOwner, [&](auto Result) { Admitted = std::move(Result); });
-		ASSERT_TRUE(Cache->Entered.WaitFor(5));
-		Service->Close();
-		Service->Submit(std::move(*Request), RejectedOwner, [&](auto Result) { Rejected = std::move(Result); });
-		Service.reset();
-		ASSERT_TRUE(Rejected);
-		EXPECT_EQ(Rejected->Status, EStatus::Canceled);
-
-		Cache->Release.Trigger();
-		AdmittedOwner.Wait();
-		ASSERT_TRUE(Admitted);
-		EXPECT_EQ(Admitted->Status, EStatus::Error);
-		EXPECT_TRUE(Admitted->Output.HasError());
 	}
 
 	TEST(ShaderTargetEncoding, PreservesFieldOrderAndRejectsTruncation)
@@ -449,29 +384,26 @@ namespace Durin
 
 	TEST_F(FShaderDerivedDataTests, OutputKeyIncludesExactRequestButNotForcePolicy)
 	{
-		const FShaderVariantKey Variant{
-			.Value = FXxHash128::FromString(
-				"00112233445566778899aabbccddeeff")};
 		FShaderCompileOptions Options = MakeOptions();
 		Options.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::map<std::string, FSharedByteBuffer>{});
-		auto Key = [&](const FShaderCompileOptions& RequestOptions, uint64 BuilderVersion = 0x123456789abcdef0ull,
-			uint32 FunctionVersion = ShaderCompileBuildFunctionVersion) -> DerivedData::FCacheKey {
-			auto Request = MakeEmptySessionRequest(RequestOptions, Variant, BuilderVersion);
-			if (!Request) return {};
-			DerivedData::FRequestOwner Owner; DerivedData::FBuildInputMetaResolvedParams Metadata;
-			Request->Resolver->ResolveInputMeta(Request->Definition, Owner, [&](auto&& Params) { Metadata = std::move(Params); }); Owner.Wait();
-			if (Metadata.Status != DerivedData::EStatus::Ok) return {};
-			auto Descriptor = GetShaderBuildDescriptor();
-			Descriptor.Version = FunctionVersion;
-			DerivedData::FBuildActionBuilder Builder(Request->Definition, Descriptor);
-			for (const auto& Identity : Metadata.Inputs) Builder.AddInput(Identity);
-			auto Action = std::move(Builder).Build();
-			return Action ? Action->GetKey() : DerivedData::FCacheKey{};
+		auto Key = [](const FShaderCompileOptions& RequestOptions, uint64 BuilderVersion = 0x123456789abcdef0ull) {
+			auto Request = MakeEmptySessionRequest(RequestOptions, BuilderVersion);
+			return Request ? Request->Action.GetKey() : DerivedData::FCacheKey{};
 		};
 		const auto First = Key(Options);
 		ASSERT_TRUE(First.IsValid());
 		EXPECT_NE(Key(Options, 0x123456789abcdef0ull ^ (uint64{1} << 63)), First);
-		EXPECT_NE(Key(Options, 0x123456789abcdef0ull, ShaderCompileBuildFunctionVersion + 1), First);
+		auto OtherTarget = Options;
+		OtherTarget.Target = MetalShaderTarget;
+		EXPECT_NE(Key(OtherTarget), First);
+		auto Search = Options;
+		Search.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(
+			std::map<std::string, FSharedByteBuffer>{}, std::vector<std::string>{"/A/", "/B/"});
+		const auto Ordered = Key(Search);
+		ASSERT_TRUE(Ordered.IsValid());
+		Search.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(
+			std::map<std::string, FSharedByteBuffer>{}, std::vector<std::string>{"/B/", "/A/"});
+		EXPECT_NE(Key(Search), Ordered);
 		EXPECT_FALSE(Key(Options, 0).IsValid());
 		auto OtherCompiler = Options;
 		OtherCompiler.CompilerEnvironment += "-other";
@@ -499,48 +431,6 @@ namespace Durin
 		EXPECT_FALSE(Key(Options).IsValid());
 	}
 
-	TEST_F(FShaderDerivedDataTests, PortableIdentityIgnoresPhysicalFingerprintFacts)
-	{
-		FShaderMetaData First;
-		First.SourceTreeSignature = FXxHash128::FromString(
-			"ffeeddccbbaa99887766554433221100");
-		First.Dependencies.push_back({
-			.NormalizedPath = "C:/checkout-a/Shaders/Common.slang",
-			.LastWriteTime = std::filesystem::file_time_type(
-				std::filesystem::file_time_type::duration(10)),
-			.FileSize = 10,
-			.ContentHash = FXxHash64::FromString("abcdefabcdefabcd")});
-		First.PortableDependencies.push_back({
-			.VirtualPath = "/Engine/Common.slang",
-			.ContentHash = First.Dependencies.front().ContentHash});
-		FShaderMetaData Second = First;
-		Second.Dependencies.front().NormalizedPath =
-			"D:/checkout-b/Shaders/Common.slang";
-		Second.Dependencies.front().LastWriteTime =
-			std::filesystem::file_time_type(
-				std::filesystem::file_time_type::duration(999));
-		std::vector<FShaderMacroDefinition> Macros;
-		FShaderVariantKey FirstKey;
-		FShaderVariantKey SecondKey;
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/Test";
-		Options.CompilerEnvironment = "compiler";
-		ShaderCompileUtilities::BuildVariantKey(Options, First.SourceTreeSignature, FirstKey);
-		ShaderCompileUtilities::BuildVariantKey(Options, Second.SourceTreeSignature, SecondKey);
-		EXPECT_EQ(FirstKey.Value, SecondKey.Value);
-		FShaderVariantKey MetalKey;
-		Options.Target = MetalShaderTarget;
-		ShaderCompileUtilities::BuildVariantKey(Options, First.SourceTreeSignature, MetalKey);
-		EXPECT_NE(FirstKey.Value, MetalKey.Value);
-		FShaderDependencyKey VulkanDependency;
-		FShaderDependencyKey MetalDependency;
-		ShaderCompileUtilities::BuildDependencyKey(
-			"/Engine/Test", Macros, "compiler", VulkanShaderTarget, VulkanDependency);
-		ShaderCompileUtilities::BuildDependencyKey(
-			"/Engine/Test", Macros, "compiler", MetalShaderTarget, MetalDependency);
-		EXPECT_NE(VulkanDependency.Value, MetalDependency.Value);
-	}
-
 	TEST_F(FShaderDerivedDataTests, LocalManifestRoundTripsAndRejectsStaleDependencyHashes)
 	{
 		const std::filesystem::path Dependency =
@@ -557,51 +447,46 @@ namespace Durin
 		EXPECT_EQ(MetaData.PortableDependencies.front().VirtualPath,
 			"/ShaderDerivedDataTests/Common");
 
-		FShaderDependencyKey Key;
-		ShaderCompileUtilities::BuildDependencyKey(
-			"/ShaderDerivedDataTests/Test", {}, "compiler", VulkanShaderTarget, Key);
+		auto Options = MakeOptions();
+		Options.VirtualShaderPath = "/ShaderDerivedDataTests/Test";
+		const auto Key = ShaderCompileUtilities::BuildDependencyKey(Options);
 		FShaderDependencyManifestStore Store;
 		const auto Path = FShaderDependencyManifestStore::MakePath("/ShaderDerivedDataTests/Test", Key);
 		ASSERT_TRUE(Store.Save(Path, MetaData));
 		FShaderMetaData Loaded;
 		ASSERT_TRUE(Store.Load(Path, Loaded));
-		FFileFingerprintCache Warm;
-		const ShaderCompileUtilities::FMetaDataReuseResult ReuseResult =
-			ShaderCompileUtilities::TryReuseMetaData(Loaded, Warm);
-		EXPECT_EQ(ReuseResult.Status,
-			ShaderCompileUtilities::EMetaDataReuseStatus::Current);
-		EXPECT_TRUE(ReuseResult.Error.empty());
-
-		Loaded.PortableDependencies.front().ContentHash = {};
-		const ShaderCompileUtilities::FMetaDataReuseResult StaleResult =
-			ShaderCompileUtilities::TryReuseMetaData(Loaded, Warm);
-		EXPECT_EQ(StaleResult.Status,
-			ShaderCompileUtilities::EMetaDataReuseStatus::Stale);
-		EXPECT_TRUE(StaleResult.Error.empty());
+		EXPECT_EQ(Loaded.SourceTreeSignature, MetaData.SourceTreeSignature);
+		{
+			std::ofstream Stream(Dependency, std::ios::app);
+			Stream << "// edited\n";
+			ASSERT_TRUE(Stream.good());
+		}
+		EXPECT_FALSE(Store.Load(Path, Loaded));
 	}
-	TEST_F(FShaderDerivedDataTests, SharedOutputRetainsImmutableAllocationsAndCodeAcrossWaiters)
+	TEST_F(FShaderDerivedDataTests, DecodedStagesRemainValidAfterSourceAndRecordRelease)
 	{
 		static_assert(!std::is_constructible_v<FShaderCode, FShaderCodeBuilder>);
 		const auto Options = MakeOptions();
 		auto Product = MakeOutput();
-		const auto* Bytes = Product.CompiledShaders[0].GetShaderCode().GetCode().data();
 		auto Output = Testing::WriteShaderOutput(Options, Product); ASSERT_FALSE(Output.GetValues().empty());
-		EXPECT_EQ(Output.FindValue(ShaderValueId(0, false))->GetData().data(), Bytes);
 		Product = {};
 		auto Assembled = ShaderSharedOutput::Assemble(Options, Output); ASSERT_TRUE(Assembled);
 		auto Waiter = Assembled;
+		Output = {};
+		Assembled = {};
+		const auto Expected = MakeOutput();
+		ASSERT_EQ(Waiter.CompiledShaders.size(), Expected.CompiledShaders.size());
 		for (size_t Index = 0; Index < Waiter.CompiledShaders.size(); ++Index)
 		{
 			const auto& Stage = Waiter.CompiledShaders[Index];
-			EXPECT_EQ(&Stage.GetParameterMap(), &Assembled.CompiledShaders[Index].GetParameterMap());
-			EXPECT_EQ(Stage.GetOutputHash(), MakeOutput().CompiledShaders[Index].GetOutputHash());
+			const auto* Allocation = Stage.GetParameterMap().FindParameterAllocation("Scene");
+			ASSERT_NE(Allocation, nullptr);
+			EXPECT_EQ(Allocation->BaseIndex, Expected.CompiledShaders[Index].GetParameterMap().FindParameterAllocation("Scene")->BaseIndex);
+			EXPECT_EQ(Stage.GetOutputHash(), Expected.CompiledShaders[Index].GetOutputHash());
 		}
-		Output = {}; Assembled = FShaderCompilerResult{};
-		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode().GetCode().data(), Bytes);
-		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode().GetShaderIdentity(), MakeOutput().CompiledShaders[0].GetShaderCode().GetShaderIdentity());
 		EXPECT_EQ(FXxHash128::HashBuffer(Waiter.CompiledShaders[0].GetShaderCode().GetCode()), Waiter.CompiledShaders[0].GetShaderCode().GetCodeHash());
 		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode()->DebugName, Options.VirtualShaderPath + "::VertexMain");
-		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode()->Descriptors, MakeOutput().CompiledShaders[0].GetShaderCode()->Descriptors);
+		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode()->Descriptors, Expected.CompiledShaders[0].GetShaderCode()->Descriptors);
 	}
 
 	TEST_F(FShaderDerivedDataTests, MetalSharedOutputRoundTripsAndRejectsStaleRemaps)
@@ -699,36 +584,6 @@ namespace Durin
 		EXPECT_EQ(RejectedMetadata.Status, EShaderBuildStatus::Error); EXPECT_FALSE(RejectedMetadata.Errors.empty());
 	}
 
-	TEST_F(FShaderDerivedDataTests, CancellationBeforeEncodingOrDuringSecondEntryLeavesContextEmpty)
-	{
-		using namespace DerivedData;
-		class FCancelOwner final : public IRequestOwner
-		{
-		public:
-			auto Begin(IRequest*) -> void override { ADD_FAILURE(); }
-			auto End(IRequest*) -> TRefCountPtr<IRequest> override { ADD_FAILURE(); return {}; }
-			auto BeginBarrier(const FRequestBarrier&) -> void override { ADD_FAILURE(); }
-			auto EndBarrier(const FRequestBarrier&) -> void override { ADD_FAILURE(); }
-			auto GetPriority() const -> ERequestPriority override { return ERequestPriority::Normal; }
-			explicit FCancelOwner(uint32 Limit) : CancelAt(Limit) {}
-			auto IsCanceled() const -> bool override { return ++Polls >= CancelAt; }
-			const uint32 CancelAt;
-			mutable uint32 Polls = 0;
-		};
-		auto Product = MakeOutput();
-		Product.AddDiagnostics("warning before cancellation");
-		for (const uint32 CancelAt : {1u, 5u}) {
-			SCOPED_TRACE(CancelAt);
-			FCancelOwner Owner(CancelAt);
-			const auto Output = Testing::WriteShaderOutput(MakeOptions(), Product, Owner);
-			EXPECT_EQ(Owner.Polls, CancelAt);
-			EXPECT_TRUE(Output.GetValues().empty());
-			EXPECT_TRUE(Output.GetMetadata().empty());
-			EXPECT_TRUE(Output.GetObservations().empty());
-			EXPECT_FALSE(Output.HasError());
-		}
-	}
-
 	TEST_F(FShaderDerivedDataTests, SharedOutputRejectsMalformedMetadataCodeAndReflection)
 	{
 		using namespace DerivedData;
@@ -758,11 +613,6 @@ namespace Durin
 			auto Bad = std::move(Data).Build(); ASSERT_TRUE(Bad);
 			EXPECT_FALSE(ShaderSharedOutput::Assemble(Options, *Bad));
 		}
-		uint32 Checks = 0;
-		auto Cancelled = ShaderSharedOutput::Assemble(Options, Output, [&] { return ++Checks == 3; });
-		ASSERT_FALSE(Cancelled); EXPECT_EQ(Cancelled.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(Cancelled.Errors.empty());
-		const auto CanceledAssembly = ShaderSharedOutput::Assemble(Options, Output, [] { return true; });
-		EXPECT_EQ(CanceledAssembly.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(CanceledAssembly.CompiledShaders.empty()); EXPECT_TRUE(CanceledAssembly.Errors.empty());
 	}
 
 }

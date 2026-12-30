@@ -1,7 +1,4 @@
 #include "MaterialShaderSelection.h"
-#if DURIN_WITH_EDITOR
-#include "MaterialTranslatedProgram.h"
-#endif
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialCustomOutput.h"
@@ -9,12 +6,6 @@
 
 namespace Durin
 {
-	auto GetMaterialShaderOutputLayout(const FMaterialShaderEntryDescriptor& D, const FMaterialStaticProperties& P) -> FMaterialRenderLayoutIdentity
-	{
-		const uint32 Tag = D.Frequency == EShaderFrequency::Vertex ? 0u : uint32(D.Entry) + 1
-			+ (D.Entry == EMaterialShaderEntry::GBuffer && P.ShadingModel == EMaterialShadingModel::ClearCoat ? 0x100u : 0u);
-		return {MaterialPassContractVersion, {0x4d415450, 0x4f555450, 1, Tag}};
-	}
 	auto ResolveMaterialEntryRoots(const FMaterialShaderEntryDescriptor& Entry,
 		const FMaterialStaticProperties& Properties) -> FMaterialEntryRootSelection
 	{
@@ -36,133 +27,34 @@ namespace Durin
 		return IDs;
 	}
 
-	auto DescribeMaterialEntry(const FMaterialShaderVariant& Variant, const FMaterialShaderEntryDescriptor& Descriptor,
-		const FMaterialStaticProperties& Properties, FShaderTargetIdentity Target) -> FMaterialShaderEntryRequest
+	auto ValidateCookedMaterial(const FMaterialShaderMap& Map, std::span<const FMaterialShaderRecord> Shaders,
+		size_t StageCount) -> bool
 	{
-		FMaterialShaderEntryRequest Request;
-		Request.Shader = {
-			.ShaderType = std::string(Descriptor.ShaderType), .EntryPoint = std::string(Descriptor.Name),
-			.Target = Target, .PermutationId = Variant.PermutationId, .Frequency = Descriptor.Frequency,
-			.PassContractVersion = MaterialPassContractVersion, .OutputLayout = GetMaterialShaderOutputLayout(Descriptor, Properties)};
-		Request.VertexFactoryType = Variant.VertexFactoryType;
-		return Request;
-	}
+		const auto& Output = Map.GetCompilationOutput();
+		if (!ValidateMaterialConfiguration(Output.Domain, Output.StaticProperties)
+			|| Output.StaticProperties != CanonicalizeMaterialShaderProperties(Output.StaticProperties)
+			|| (Output.Domain == EMaterialDomain::Surface && !Output.SceneTextures.empty())
+			|| (Output.Domain == EMaterialDomain::PostProcess && Output.bModifiesMeshPosition)
+			|| !StageCount || StageCount > Shaders.size()) return false;
+		for (const auto& Read : Output.SceneTextures)
+			if (!IsValidMaterialSceneTextureRead(Read.InputId, Read.Filter)) return false;
 
-	template<class TSelection>
-	static auto CheckMaterialCompilationOutput(const auto& Output, const FMaterialRenderLayout& Layout,
-		const FShaderTargetIdentity& Target, const auto& Stages, const FMaterialShaderEntrySet& RequiredEntries, TSelection&& Resolve)
-		-> FMaterialLayoutValidationResult
-	{
-		const FMaterialLayoutValidationResult InvalidOutput{.Error = EMaterialLayoutError::InvalidShaderInterface};
-		if (GetMaterialTargetLabel(Target).empty() || !IsSupportedMaterialQualityLevel(Output.Quality) || !IsSupportedMaterialFeatureLevel(Output.FeatureLevel)
-			|| !ValidateMaterialConfiguration(Output.Domain, Output.StaticProperties)
-			|| Output.StaticProperties != CanonicalizeMaterialShaderProperties(Output.StaticProperties)) return InvalidOutput;
-		const auto& Collections = Output.CollectionLayouts;
-		if (Collections.size() > MaterialParameterCollectionMaxPerMaterial)
-			return {.Error = EMaterialLayoutError::ResourceLimit};
 		FGuid Previous;
-		for (const auto& Collection : Collections)
+		for (const auto& Collection : Output.CollectionLayouts)
 		{
 			if (!Collection.CollectionId.IsValid() || (Previous.IsValid() && !(Previous < Collection.CollectionId))
 				|| Collection.SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
-				|| !ValidateCollectionLayout(Collection.UniformLayout))
-				return {.Error = EMaterialLayoutError::InvalidField};
+				|| !ValidateCollectionLayout(Collection.UniformLayout)) return false;
 			Previous = Collection.CollectionId;
 		}
-		if (RequiredEntries.empty() || Output.Entries.size() > MaterialProgramMaxShaderEntries
-			|| Output.Entries.size() != RequiredEntries.size() || Stages.empty() || Stages.size() > Output.Entries.size()) return InvalidOutput;
-		bool HasVertex = false, HasFragment = false;
-		std::vector<bool> Used(Stages.size());
-		const auto Canonical = [](const auto& Values) {
-			return std::ranges::is_sorted(Values) && std::adjacent_find(Values.begin(), Values.end()) == Values.end();
-		};
-		for (size_t Index = 0; Index < Output.Entries.size(); ++Index)
-		{
-			const FMaterialLayoutValidationResult Rejected{.Error = EMaterialLayoutError::InvalidShaderInterface, .FieldIndex = static_cast<uint32>(Index)};
-			const auto& Entry = Output.Entries[Index];
-			const auto& Required = Entry.Requirements;
-			const auto& Variant = RequiredEntries[Index];
-			if (!Entry.MatchesVariant(Variant)) return Rejected;
-			const auto& [Descriptor, Roots] = Resolve(Variant);
-			HasVertex |= Descriptor.Frequency == EShaderFrequency::Vertex;
-			HasFragment |= Descriptor.Frequency == EShaderFrequency::Fragment;
-			const auto Expected = DescribeMaterialEntry(Variant, Descriptor, Output.StaticProperties, Target);
-			if (Entry.Shader != Expected.Shader || Required.AttributeIDs != Roots.GetRequiredIDs()
-				|| !Canonical(Required.ResourceIndices) || !Canonical(Required.CollectionIDs)
-				|| (Output.Domain == EMaterialDomain::Surface && !Required.SceneTextures.empty()) || Required.Interpolators.size() > MaterialProgramMaxVertexInterpolators) return Rejected;
-			if ((Required.bUsesWPO && Entry.Shader.Frequency != EShaderFrequency::Vertex)
-				|| Required.bUsesMask != std::ranges::binary_search(Required.AttributeIDs,
-					FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask))
-				|| !std::ranges::all_of(Required.Interpolators, IsValidMaterialValueSemantics)) return Rejected;
-			if (Output.Domain == EMaterialDomain::PostProcess && (!Required.Context.bMaterialView || !Required.Context.bViewport
-				|| Required.Context.bMaterialPrimitive || Required.Context.bObjectTransforms || Required.Context.bBoundsCenter
-				|| Required.Context.bTangentFrame || Required.Context.bVertexNormal || !Required.Interpolators.empty())) return Rejected;
-			for (size_t S = 0; S < Required.SceneTextures.size(); ++S)
-			{
-				const auto& Read = Required.SceneTextures[S];
-				if (!Read.bRequired || !IsValidMaterialSceneTextureRead(Read.InputId, Read.Filter)
-					|| (S && std::tie(Required.SceneTextures[S-1].InputId, Required.SceneTextures[S-1].Filter) >= std::tie(Read.InputId, Read.Filter))) return Rejected;
-			}
-			if (!Required.ResourceIndices.empty() && Required.ResourceIndices.back() >= Layout.Resources.size())
-				return Rejected;
-			for (const auto Id : Required.CollectionIDs)
-				if (std::ranges::find(Output.CollectionLayouts, Id, &FMaterialParameterCollectionLayout::CollectionId) == Output.CollectionLayouts.end()) return Rejected;
-			if (Entry.ResourceIndex >= Stages.size()) return Rejected;
-			Used[Entry.ResourceIndex] = true;
-			const auto& Shader = Stages[Entry.ResourceIndex];
-			if (!Shader || Shader.GetTarget() != Target) return Rejected;
-			if (Shader->SourceEntryPoint != Entry.Shader.EntryPoint || Shader->Frequency != Entry.Shader.Frequency) return Rejected;
-		}
-		if (!HasFragment || (Output.Domain == EMaterialDomain::Surface && !HasVertex) || std::ranges::contains(Used, false)) return InvalidOutput;
-		return {};
-	}
 
-#if DURIN_WITH_EDITOR
-	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FShaderCode> Stages,
-		std::span<const FShaderCompilerOutput> Products,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool
-	{
-		const auto& Selected = *Output.Selection;
-		const auto Validation = CheckMaterialCompilationOutput(Output, Output.UniformProgram->Layout,
-			Output.Target, Stages, Selected.GetVariants(), [&](const auto& Name) {
-				const auto& Entry = Selected.Entries.at(Name);
-				return std::tie(Entry.Descriptor, Entry.Roots);
-			});
-		if (!Validation)
+		auto Required = SelectMaterialShaderEntries(Output.StaticProperties, Output.Domain, Output.GetShaderSelection(Map.Target));
+		std::vector<bool> Used(StageCount);
+		for (const auto& Shader : Shaders)
 		{
-			Diagnostics.push_back({.Message = std::format("{} [index {}]",
-				GetMaterialLayoutErrorText(Validation.Error), Validation.FieldIndex)});
-			return false;
+			if (Shader.ResourceIndex >= StageCount || !Required.erase(Shader.Variant)) return false;
+			Used[Shader.ResourceIndex] = true;
 		}
-		for (size_t Index = 0; Index < Output.Entries.size(); ++Index)
-		{
-			auto& Entry = Output.Entries[Index];
-			const auto& D = Selected.Entries.at(Entry.GetVariant()).Descriptor;
-			auto Matches = Products[Entry.ResourceIndex].BindParameters({Output.ResourceDeclarations, D.Fields(), D.FactoryFields()});
-			if (!Matches || Matches->size() > 256)
-			{
-				Diagnostics.push_back({.Message = std::format("{}: {}", Entry.Shader.ShaderType,
-					Matches ? "Too many material bindings" : Matches.error())});
-				return false;
-			}
-			Entry.Content.Members = std::move(*Matches);
-		}
-		return true;
-	}
-
-#endif
-
-	auto CheckCookedMaterialEntries(FMaterialShaderMap& Map) -> FMaterialLayoutValidationResult
-	{
-		if (!Map.GetUniformProgram() || !Map.ShaderMapId.IsValid() || Map.PassContractVersion != MaterialPassContractVersion)
-			return {.Error = EMaterialLayoutError::InvalidIdentity};
-		const auto& Output = Map.GetCompilationOutput();
-		Map.RequiredEntries = SelectMaterialShaderEntries(Output.StaticProperties, Output.Domain, Output.GetShaderSelection(Map.Target));
-		return CheckMaterialCompilationOutput(Output, Map.GetUniformExpressionSet().Layout,
-			Map.Target, Map.CompiledShaders, Map.RequiredEntries, [&](const auto& Name) {
-				const auto Descriptor = ResolveMaterialShaderEntry(Name).value();
-				return std::pair<FMaterialShaderEntryDescriptor, FMaterialEntryRootSelection>{
-					Descriptor, ResolveMaterialEntryRoots(Descriptor, Output.StaticProperties)};
-			});
+		return Required.empty() && !std::ranges::contains(Used, false);
 	}
 }

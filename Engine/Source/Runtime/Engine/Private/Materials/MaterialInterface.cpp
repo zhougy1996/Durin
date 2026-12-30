@@ -13,6 +13,7 @@
 #include "ShaderCore.h"
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Shader/Shader.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
@@ -278,9 +279,10 @@ namespace Durin
 		Result.TextureCount = Uniforms.TextureParameters.size();
 		Result.PreshaderInstructionCount = Uniforms.Preshader.Instructions.size();
 		Result.UniformPayloadBytes = Uniforms.Layout.UniformPayloadSize;
-		Result.CompiledShaderCount = Program->CompiledShaders.size();
+		const auto Stages = Program->GetResource()->GetStages();
+		Result.CompiledShaderCount = Stages.size();
 		Result.CompileTime = Program->CompileTime;
-		for (const auto& Shader : Program->CompiledShaders)
+		for (const auto& Shader : Stages)
 		{
 			const uint64 Bytes = Shader.GetCode().size();
 			if (Bytes > std::numeric_limits<uint64>::max() - Result.CompiledCodeBytes)

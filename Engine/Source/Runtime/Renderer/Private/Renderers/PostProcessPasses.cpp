@@ -222,9 +222,9 @@ namespace Durin::PostProcess
 		using namespace RendererPrivate;
 		if (!Proxy) return {};
 		const auto* Material = Proxy->GetMaterialNoFallback(View.GetFeatureLevel());
-		if (!Material || !Material->IsRenderingThreadShaderMapComplete() || !Proxy->EvaluateUniformExpressions_RenderThread())
+		if (!Material || !Proxy->EvaluateUniformExpressions_RenderThread())
 		{
-			const std::string Diagnostic = "no complete material with valid uniform parameters";
+			const std::string Diagnostic = "no published material with valid uniform parameters";
 			if (Resources.MaterialDiagnostic != Diagnostic)
 				DURIN_WARN("PostProcess material bypassed: {}. Material compiler diagnostics remain on the material.", Diagnostic);
 			Resources.MaterialDiagnostic = Diagnostic;
@@ -233,24 +233,22 @@ namespace Durin::PostProcess
 		Resources.MaterialDiagnostic.clear();
 		const auto& Program = Material->GetRenderingThreadShaderMap();
 		if (Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()
-			|| Program->GetCompilationOutput().Domain != EMaterialDomain::PostProcess
-			|| Program->GetCompilationOutput().Entries.size() != 1) return {};
+			|| Program->GetCompilationOutput().Domain != EMaterialDomain::PostProcess) return {};
 		FMaterialShaders Shaders;
 		FMaterialShaderTypes Types;
 		Types.AddShaderType<FPostProcessMaterialShader>();
 		if (!Program->TryGetShaders(Types, nullptr, Shaders)) return {};
-		TMaterialShaderRef<FPostProcessMaterialShader> Pixel;
-		if (!Shaders.TryGetShader(EShaderFrequency::Fragment, Pixel)) return {};
+		auto* Pixel = Shaders.GetShader(EShaderFrequency::Fragment);
 		const auto Vertex = GetGlobalShaderMap().GetShader<FPostProcessVertexShader>();
 		auto MaterialDraw = std::make_shared<FPreparedPostProcessMaterial>();
 		MaterialDraw->ShaderMap = Program;
 		MaterialDraw->Vertex = Vertex.GetRHIShader(false);
-		MaterialDraw->Fragment = Pixel.GetRHIShader(false);
+		MaterialDraw->Fragment = Pixel->GetOrCreateRHIShader(false);
 		if (!MaterialDraw->Vertex || !MaterialDraw->Fragment) return {};
 		const auto& Cache = Proxy->GetUniformExpressionCache();
 		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
 		if (!Uniform.Buffer) return {};
-		const auto& Layout = Pixel.GetShader()->GetMaterialBindingLayout();
+		const auto& Layout = Pixel->GetMaterialBindingLayout();
 		MaterialDraw->Layout = &Layout;
 
 		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);

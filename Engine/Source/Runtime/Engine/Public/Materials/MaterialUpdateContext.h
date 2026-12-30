@@ -33,14 +33,8 @@ namespace Durin
 		auto AddBinding(const DMaterialInterface& Owner, FMaterialRenderBinding& Binding, const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto Submit() -> void;
 		auto AddResource(const std::shared_ptr<FMaterial>& Resource) -> void;
-		struct FPublication
-		{
-			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-			bool Preparing;
-			auto operator==(const FPublication&) const -> bool = default;
-		};
 		std::unordered_set<DMaterialInterface*> UpdatedMaterials;
-		using FResources = std::unordered_map<std::shared_ptr<FMaterial>, FPublication>;
+		using FResources = std::unordered_map<std::shared_ptr<FMaterial>, std::shared_ptr<const FMaterialShaderMap>>;
 		// Submit precedes GC. The owner transfers its entries to a later retirement command.
 		using FBinding = std::tuple<FMaterialRenderBinding*, std::shared_ptr<const FMaterial>, FMaterialDrawPolicy>;
 		using FParameters = std::pair<FMaterialRenderProxy*, FMaterialProxyParameters>;

@@ -604,27 +604,6 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FShaderFoundationTests, MaterialShaderIdentityDistinguishesPermutationPassAndOutput)
-	{
-		FMaterialShaderPermutationIdentity First{
-			.ShaderType = "Fixture",
-			.EntryPoint = "fragmentMain",
-			.Target = Durin::VulkanShaderTarget,
-			.PermutationId = 3,
-			.Frequency = EShaderFrequency::Fragment};
-		FMaterialShaderPermutationIdentity Later = First;
-		Later.PermutationId = 4;
-		EXPECT_NE(GetMaterialShaderIdentityHash(First),
-			GetMaterialShaderIdentityHash(Later));
-		EXPECT_TRUE(MaterialShaderIdentityLess(First, Later));
-		auto NewPass = First; NewPass.PassContractVersion = MaterialPassContractVersion;
-		EXPECT_NE(GetMaterialShaderIdentityHash(First), GetMaterialShaderIdentityHash(NewPass));
-		EXPECT_TRUE(MaterialShaderIdentityLess(First, NewPass));
-		auto NewOutput = NewPass; NewOutput.OutputLayout.Id = FGuid(1, 2, 3, 4);
-		EXPECT_NE(GetMaterialShaderIdentityHash(NewPass), GetMaterialShaderIdentityHash(NewOutput));
-		EXPECT_TRUE(MaterialShaderIdentityLess(NewPass, NewOutput));
-	}
-
 	TEST_F(FShaderFoundationTests, ShaderMapLookupByTypeIsStable)
 	{
 		FShaderType VertexShaderType("UnitVertexShader", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
@@ -652,7 +631,7 @@ namespace Durin
 
 		auto* FragmentShader = ShaderMap.GetShader(&FragmentShaderType);
 		ASSERT_NE(FragmentShader, nullptr);
-		TShaderRef<FShader> FragmentShaderRef(FragmentShader, &ShaderMap);
+		TShaderRef<FShader> FragmentShaderRef(FragmentShader);
 		ASSERT_TRUE(FragmentShaderRef);
 		EXPECT_EQ(FragmentShaderRef.GetShader()->GetType(), &FragmentShaderType);
 	}
@@ -941,55 +920,46 @@ namespace Durin
 		{
 			uint32* WaitCalls = nullptr;
 			std::vector<EShaderBuildPriority>* Priorities = nullptr;
-			std::function<void(EShaderBuildPriority)>* OnPriority = nullptr;
+			bool Finished = false;
 			auto RequestCancel() -> bool override { return false; }
-			auto SetPriority(EShaderBuildPriority Priority) -> void override { if (OnPriority && *OnPriority) (*OnPriority)(Priority); if (Priorities) Priorities->push_back(Priority); }
+			auto SetPriority(EShaderBuildPriority Priority) -> void override { if (Priorities) Priorities->push_back(Priority); }
 			auto Wait() -> EShaderBuildWaitResult override { if (WaitCalls) ++*WaitCalls; return EShaderBuildWaitResult::Completed; }
-			auto IsComplete() const -> bool override { return true; }
+			auto IsComplete() const -> bool override { return Finished; }
 
 		};
 		uint32 Compiles = 0;
 		uint32 Waits = 0;
 		std::vector<EShaderBuildPriority> Priorities;
-		std::function<void(EShaderBuildPriority)> OnPriority;
 		bool LastInlineExecution = false;
-		bool Defer = false;
 		bool DeferMounted = false;
-		std::vector<std::string> MountedEntryPoints;
 		std::vector<std::function<void()>> Pending;
 		FShaderCompilerResult Completion{.Status = EShaderBuildStatus::Canceled};
 		auto GetBuildVersion() const -> uint64 override { return 1; }
 		auto GetCompileAdapterVersion() const -> FShaderCompileAdapterVersion override { return {}; }
-		auto CompileMounted(std::string_view, const FShaderCompileOptions& Input, FShaderBuildRequestOptions Options, FShaderBuildCompletion Callback)
+		auto CompileMounted(std::string_view, const FShaderCompileOptions&, FShaderBuildRequestOptions Options, FShaderBuildCompletion Callback)
 			-> FShaderBuildHandle override
 		{
 			auto Job = std::make_shared<FCompletedRequest>();
 			Job->WaitCalls = &Waits;
-			Job->Priorities = &Priorities; Job->OnPriority = &OnPriority;
-			MountedEntryPoints.assign(Input.EntryPoints.begin(), Input.EntryPoints.end());
+			Job->Priorities = &Priorities;
 			LastInlineExecution = Options.bInlineExecution;
 			++Compiles;
-			auto Deliver = [Callback = std::move(Callback), Output = Completion]() mutable { Callback(std::move(Output)); };
+			auto Deliver = [Job, Callback = std::move(Callback), Output = Completion]() mutable {
+				Callback(std::move(Output));
+				Job->Finished = true;
+			};
 			if (DeferMounted) Pending.push_back(std::move(Deliver)); else Deliver();
 			return FShaderBuildHandle(std::move(Job));
 		}
-		auto CompileGenerated(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions, FShaderBuildCompletion Callback)
+		auto CompileGenerated(FGeneratedShaderCompileRequest, FShaderBuildRequestOptions, FShaderBuildCompletion Callback)
 			-> FShaderBuildHandle override
 		{
-			auto Job = std::make_shared<FCompletedRequest>();
-			++Compiles; auto Output = Completion;
-			for (auto& Shader : Output.CompiledShaders)
-				Shader = MakeCompiledShader(Shader.GetShaderCode()->Frequency, Shader.GetShaderCode()->SourceEntryPoint, Request.VirtualPath, 1);
-			auto Deliver = [Callback = std::move(Callback), Output = std::move(Output)]() mutable { Callback(std::move(Output)); };
-			if (Defer) Pending.push_back(std::move(Deliver)); else Deliver();
-			return FShaderBuildHandle(std::move(Job));
+			Callback(Completion);
+			return {};
 		}
 		auto GetCompilerEnvironmentIdentity() -> std::string override { return {}; }
 		auto GetCookInputIdentity(std::string&, const std::function<bool()>&) -> FShaderCompletion override
 		{ return FShaderCompletion::Failure("Unsupported fixture operation."); }
-		auto BuildSourceDependencyManifest(std::string_view, const FShaderCompileOptions&,
-			std::vector<FShaderSourceDependencyFingerprint>&) -> FShaderOperationResult override
-		{ return std::unexpected(std::string("ShaderBuild module is unavailable.")); }
 		auto BuildSourceTree(std::string_view, const FShaderCompileOptions&)
 			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> override
 		{ return std::unexpected(std::string("ShaderBuild module is unavailable.")); }
@@ -1034,36 +1004,6 @@ namespace Durin
 		}
 	};
 
-	TEST_F(FShaderFoundationTests, CallbackWaitsAreScopedToTheirOwnRequest)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Backend;
-		auto& Manager = FShaderCompilingManager::Get();
-		auto First = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [](auto) {});
-		Manager.SubmitJobs(First); EXPECT_TRUE(First.IsComplete());
-		FShaderBuildHandle Second; uint32 Calls = 0;
-		Second = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto) {
-			EXPECT_EQ(First.Wait(), EShaderBuildWaitResult::Completed);
-			EXPECT_EQ(Second.Wait(), EShaderBuildWaitResult::WouldBlock); ++Calls;
-		});
-		Manager.SubmitJobs(Second); EXPECT_EQ(Second.Wait(), EShaderBuildWaitResult::Completed); EXPECT_EQ(Calls, 1u);
-	}
-
-	TEST_F(FShaderFoundationTests, PublishedJobPriorityConvergesAfterReentrantUpdate)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Backend;
-		Backend.Stub->DeferMounted = true;
-		auto& Manager = FShaderCompilingManager::Get(); uint32 Calls = 0;
-		auto Group = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.Priority = EShaderBuildPriority::Low}, [&](auto) { ++Calls; });
-		bool Raised = false;
-		Backend.Stub->OnPriority = [&](auto) { if (!std::exchange(Raised, true)) Group.SetPriority(EShaderBuildPriority::High); };
-		Manager.SubmitJobs(Group);
-		ASSERT_TRUE(Raised); ASSERT_FALSE(Backend.Stub->Priorities.empty());
-		EXPECT_EQ(Backend.Stub->Priorities.back(), EShaderBuildPriority::High);
-		Backend.Stub->OnPriority = {};
-		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
-		EXPECT_EQ(Group.Wait(), EShaderBuildWaitResult::Completed); EXPECT_EQ(Calls, 1u);
-	}
-
 	TEST_F(FShaderFoundationTests, ExplicitSyncIsHostOnlyAndRenderWaitsNeverBlock)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
@@ -1087,7 +1027,6 @@ namespace Durin
 		EXPECT_FALSE(Backend.Stub->LastInlineExecution);
 		EXPECT_EQ(Backend.Stub->Waits, 1u);
 		auto& Manager = FShaderCompilingManager::Get();
-		auto Unsubmitted = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {}, [](auto) {});
 		class FRenderInvocation final : public FRunnable
 		{
 		public:
@@ -1098,23 +1037,12 @@ namespace Durin
 			EXPECT_EQ(Manager.CompileMountedSync("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Manager.CompileGeneratedSync({}).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
-			EXPECT_EQ(Unsubmitted.Wait(), EShaderBuildWaitResult::WouldBlock);
-			EXPECT_EQ(Manager.FinishCompilation(Unsubmitted), EShaderBuildWaitResult::WouldBlock);
-			uint32 Delivered = 0;
-			auto Inline = Manager.PrepareJobs("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto Output) {
-				EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
-				EXPECT_NE(FormatShaderCompilerErrors(Output.Errors).find("rendering thread"), std::string::npos);
-				++Delivered;
-			});
-			Manager.SubmitJobs(Inline);
-			EXPECT_EQ(Delivered, 1u);
 			EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		};
 		std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Invocation, "ShaderSyncContract", 0,
 			EThreadPriority::Normal, EThreadRole::RenderingThread));
 		ASSERT_NE(Thread, nullptr);
 		Thread->WaitForCompletion();
-		Unsubmitted.RequestCancel();
 		for (auto& Pending : Backend.Stub->Pending) if (auto Callback = std::move(Pending)) Callback();
 		ClearShaderMapPreparations();
 	}
@@ -1335,134 +1263,23 @@ namespace Durin
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 	}
 
-	TEST_F(FShaderFoundationTests, PreparedMountedJobOwnsEntryPointNames)
+	TEST_F(FShaderFoundationTests, AssetCompilerTracksPendingMountedWork)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
 		FScopedShaderCompletionStub Scope;
+		Scope.Stub->DeferMounted = true;
 		auto& Manager = FShaderCompilingManager::Get();
-		std::string Name = "VertexMain";
-		auto Job = [&] {
-			FShaderCompileOptions Options(VulkanShaderTarget);
-			Options.EntryPoints = {Name.c_str(), "PixelMain"};
-			Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
-			return Manager.PrepareJobs("/Mounted", Options, {.bInlineExecution = true}, [](auto) {});
-		}();
-		Name.front() = 'X';
-		Manager.SubmitJobs(Job);
-		ASSERT_EQ(Manager.FinishCompilation(Job), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Scope.Stub->MountedEntryPoints, (std::vector<std::string>{"VertexMain", "PixelMain"}));
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderJobGroupsPreserveSubmissionOrderAcrossOutOfOrderCompletion)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		FScopedShaderCompletionStub Scope; Scope.Stub->Defer = true;
-		FShaderCompilerResult Output; uint32 Calls = 0;
-		auto& Manager = FShaderCompilingManager::Get();
-		Scope.Stub->Completion.AddDiagnostics("warning from stage");
-		auto Group = Manager.PrepareJobs({{.VirtualPath = "A"}, {.VirtualPath = "B"}, {.VirtualPath = "C"}},
-			1024 * 1024, {.bInlineExecution = true}, [&](auto Result) { Output = std::move(Result); ++Calls; });
-		EXPECT_TRUE(Scope.Stub->Pending.empty());
-		FShaderCompilingManager::Get().SubmitJobs(Group);
-		ASSERT_EQ(Scope.Stub->Pending.size(), 2u);
-		auto Deliver = [&](size_t Index) { auto Callback = std::move(Scope.Stub->Pending[Index]); Callback(); };
-		Deliver(1); ASSERT_EQ(Scope.Stub->Pending.size(), 3u); Deliver(2); Deliver(0);
-		EXPECT_EQ(Manager.FinishCompilation(Group), EShaderBuildWaitResult::Completed);
-		ASSERT_TRUE(Output);
-		ASSERT_EQ(Output.Errors.size(), 3u);
-		for (const auto& Warning : Output.Errors) EXPECT_EQ(Warning.StrippedErrorMessage, "warning from stage");
-		ASSERT_EQ(Output.CompiledShaders.size(), 3u); EXPECT_EQ(Calls, 1u);
-		for (size_t Index = 0; Index < 3; ++Index) EXPECT_EQ(Output.CompiledShaders[Index].GetShaderCode()->DebugName, std::string(1, char('A' + Index)));
-		auto Mounted = Manager.PrepareJobs("/Mounted", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto Result) { EXPECT_TRUE(Result); ++Calls; });
-		FShaderCompilingManager::Get().SubmitJobs(Mounted);
-		Manager.SubmitJobs(Mounted);
-		EXPECT_EQ(Manager.FinishCompilation(Mounted), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Calls, 2u); EXPECT_EQ(Scope.Stub->Compiles, 4u);
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderJobGroupCollectsAllStartedJobDiagnosticsInRequestOrder)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Scope;
-		Scope.Stub->Defer = true; Scope.Stub->Completion = FShaderCompilerResult::Failure("first error\nsecond error");
-		FShaderCompilerResult Output;
-		auto Group = FShaderCompilingManager::Get().PrepareJobs({{.VirtualPath = "A"}, {.VirtualPath = "B"}, {.VirtualPath = "C"}},
-			1024 * 1024, {.bInlineExecution = true}, [&](auto Result) { Output = std::move(Result); });
-		FShaderCompilingManager::Get().SubmitJobs(Group);
-		ASSERT_EQ(Scope.Stub->Pending.size(), 2u);
-		auto Second = std::move(Scope.Stub->Pending[1]); auto First = std::move(Scope.Stub->Pending[0]);
-		Second(); First();
-		EXPECT_EQ(Group.Wait(), EShaderBuildWaitResult::Completed); EXPECT_FALSE(Output);
-		ASSERT_EQ(Output.Errors.size(), 4u); EXPECT_TRUE(Output.CompiledShaders.empty()); EXPECT_EQ(Scope.Stub->Compiles, 2u);
-		EXPECT_EQ(Output.Errors[0].StrippedErrorMessage, "first error"); EXPECT_EQ(Output.Errors[3].StrippedErrorMessage, "second error");
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderJobGroupBudgetRejectsOversizedResultsBeforeFurtherDispatch)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		FScopedShaderCompletionStub Scope;
-		FShaderCompilerResult Output; uint32 Calls = 0;
-		auto Group = FShaderCompilingManager::Get().PrepareJobs({{.VirtualPath = "A"}, {.VirtualPath = "B"}},
-			32, {.bInlineExecution = true}, [&](auto Result) { Output = std::move(Result); ++Calls; });
-		FShaderCompilingManager::Get().SubmitJobs(Group);
-		EXPECT_EQ(Group.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Output.Status, EShaderBuildStatus::Error); EXPECT_TRUE(Output.CompiledShaders.empty());
-		EXPECT_FALSE(Output.Errors.empty());
-		EXPECT_EQ(Calls, 1u); EXPECT_EQ(Scope.Stub->Compiles, 1u);
-	}
-
-	TEST_F(FShaderFoundationTests, AssetCompilerInterfaceCountsAndDrainsGlobalJobGroups)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		FScopedShaderCompletionStub Scope;
-		Scope.Stub->Defer = true;
-		auto& Manager = FShaderCompilingManager::Get();
-		IAssetCompilingManager& Compiler = Manager;
 		uint32 Calls = 0;
-		auto Group = Manager.PrepareJobs({{.VirtualPath = "GlobalA"}, {.VirtualPath = "GlobalB"}},
-			1024 * 1024, {.bInlineExecution = true}, [&](auto Output) { EXPECT_TRUE(Output); ++Calls; });
-		FShaderCompilingManager::Get().SubmitJobs(Group);
-		ASSERT_EQ(Scope.Stub->Pending.size(), 2u);
-		EXPECT_EQ(Compiler.GetNumRemainingAssets(), 1u);
-		Compiler.ProcessAsyncTasks({});
-		EXPECT_EQ(Compiler.GetNumRemainingAssets(), 1u);
-		for (auto& Pending : Scope.Stub->Pending) { auto Callback = std::move(Pending); Callback(); }
-		Compiler.FinishAllCompilation();
+		auto Job = Manager.SubmitMounted("/Mounted", FShaderCompileOptions(VulkanShaderTarget),
+			EShaderBuildPriority::Normal, [&](auto Output) { EXPECT_TRUE(Output); ++Calls; });
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 1u);
+		ASSERT_EQ(Scope.Stub->Pending.size(), 1u);
+		auto Complete = std::move(Scope.Stub->Pending.front());
+		Complete();
+		Manager.FinishAllCompilation();
 		EXPECT_EQ(Calls, 1u);
-		EXPECT_TRUE(Group.IsComplete());
-		EXPECT_EQ(Compiler.GetNumRemainingAssets(), 0u);
-	}
-
-	TEST_F(FShaderFoundationTests, ShaderJobGroupCancellationDoesNotCancelAnotherGroup)
-	{
-		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		FScopedShaderCompletionStub Scope; Scope.Stub->Defer = true;
-		std::array<FShaderCompilerResult, 2> Outputs; std::array<uint32, 2> Calls{};
-		auto& Manager = FShaderCompilingManager::Get();
-		uint32 PreparedCanceled = 0;
-		auto Prepared = Manager.PrepareJobs({{.VirtualPath = "Prepared"}}, 1024 * 1024, {},
-			[&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); ++PreparedCanceled; });
-		EXPECT_TRUE(Scope.Stub->Pending.empty());
-		Prepared.RequestCancel();
-		EXPECT_TRUE(Prepared.IsComplete());
-		EXPECT_EQ(PreparedCanceled, 1u);
-		EXPECT_EQ(Scope.Stub->Compiles, 0u);
-		FShaderCompilingManager::Get().SubmitJobs(Prepared);
-		FShaderCompilingManager::Get().SubmitJobs(Prepared);
-		EXPECT_EQ(Prepared.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(PreparedCanceled, 1u);
-		EXPECT_TRUE(Scope.Stub->Pending.empty());
-		auto First = Manager.PrepareJobs({{.VirtualPath = "A"}}, 1024 * 1024, {.bInlineExecution = true},
-			[&](auto Output) { Outputs[0] = std::move(Output); ++Calls[0]; });
-		FShaderCompilingManager::Get().SubmitJobs(First);
-		auto Second = Manager.PrepareJobs({{.VirtualPath = "B"}}, 1024 * 1024, {.bInlineExecution = true},
-			[&](auto Output) { Outputs[1] = std::move(Output); ++Calls[1]; });
-		FShaderCompilingManager::Get().SubmitJobs(Second);
-		First.RequestCancel();
-		ASSERT_EQ(Scope.Stub->Pending.size(), 2u);
-		for (auto& Pending : Scope.Stub->Pending) { auto Callback = std::move(Pending); Callback(); }
-		EXPECT_EQ(First.Wait(), EShaderBuildWaitResult::Completed); EXPECT_EQ(Second.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Outputs[0].Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(Outputs[1]);
-		EXPECT_EQ(Calls[0], 1u); EXPECT_EQ(Calls[1], 1u);
+		EXPECT_TRUE(Job.IsComplete());
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 0u);
 	}
 
 	TEST_F(FShaderFoundationTests, RegisteredGlobalShadersStayPublishedUntilACompleteReload)

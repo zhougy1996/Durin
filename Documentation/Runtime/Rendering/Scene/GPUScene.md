@@ -371,7 +371,7 @@ per batch and remain valid through recording in their destination pass.
 Each direct entry or shared state bucket stores an `FMeshDrawCommand`.
 Commands in the same scene and pass can share a bucket when their draw
 state matches, including the original `FirstInstance`. Editor builds also
-match material view usage for hit proxy invalidation. Validation builds
+match material time dependencies for hit proxy invalidation. Validation builds
 preserve the distinction between tracked and unsupported factories.
 The bucket count determines when the command is erased. Each published source separately retains its persistent ID.
 A visibility packet borrows the canonical command. The receiver verifies

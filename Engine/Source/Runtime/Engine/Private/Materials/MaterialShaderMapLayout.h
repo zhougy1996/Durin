@@ -17,8 +17,7 @@ namespace Durin
 	class FVertexFactoryType;
 	struct FMaterialShaderEntryDescriptor;
 	struct FMaterialCompilationConfiguration;
-	struct FMaterialCachedExpressionData;
-	class DMaterialParameterCollection;
+	class DMaterial;
 	struct FMaterialGraphRoots
 	{
 		std::set<FGuid> Attributes;
@@ -40,7 +39,6 @@ namespace Durin
 			}
 			std::vector<FShaderMacroDefinition> Macros;
 		};
-		auto GetVariants() const -> const FMaterialShaderEntrySet& { return Variants; }
 		FXxHash128 ContractHash{};
 		FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 			EMaterialDomain Domain);
@@ -52,17 +50,22 @@ namespace Durin
 	private:
 		auto Select(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 			EMaterialDomain Domain) -> void;
-		FMaterialShaderEntrySet Variants;
 	};
 	using FMaterialShaderMapLayoutPtr = std::shared_ptr<const FMaterialShaderMapLayout>;
 	auto ClearMaterialShaderMapLayouts() -> void;
-	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
-		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;
-	auto CaptureMaterialGraph(const DMaterialInterface& Material, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialShaderMapLayout& Selection)
-		-> std::expected<MIR::FGraphSnapshot, std::vector<FMaterialProgramDiagnostic>>;
+	struct FMaterialShaderMapInputs
+	{
+		FMaterialShaderMapId Id;
+		FMaterialCompilerEnvironment Environment;
+		FMaterialShaderMapLayoutPtr Layout;
+	};
+	auto ResolveMaterialShaderMapInputs(const DMaterialInterface& Material, const FMaterialCompilationConfiguration& Configuration,
+		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapInputs, std::string>;
+	auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult;
+	auto ResolveMaterialCollection(const DMaterialInterface& Material, const FMaterialParameterCollectionLayout& Schema)
+		-> std::expected<FMaterialParameterCollectionLayout, std::string>;
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
-	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
+	auto MakeMaterialManifestOptions(FShaderTargetIdentity Target) -> FShaderCompileOptions;
 }
 #endif

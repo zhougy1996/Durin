@@ -1,6 +1,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialShaderSelection.h"
 #include "ShaderCore.h"
+#include "Shader/ShaderData.h"
 #include "CoreGlobals.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialTranslatedProgram.h"
@@ -13,18 +14,18 @@ namespace Durin
 	{
 		struct FMaterialBindingContext final : FShaderBindingContext
 		{
-			FMaterialBindingContext(FMaterialShaderEntryDescriptor InDescriptor, const FMaterialShaderEntryRequest& InEntry,
-				const FMaterialRenderLayout& InLayout, std::span<const FMaterialParameterCollectionLayout> InCollections,
-				std::span<const FShaderParameterField> Fields)
-				: Descriptor(std::move(InDescriptor)), Entry(InEntry), Layout(InLayout), Collections(InCollections)
+			FMaterialBindingContext(FMaterialShaderEntryDescriptor InDescriptor, const FMaterialShaderMap& Map,
+				std::span<const FShaderParameterField> Fields, const FMaterialShaderRecord& InShader)
+				: Descriptor(std::move(InDescriptor)), Output(Map.GetCompilationOutput()),
+				  Layout(Map.GetUniformExpressionSet().Layout), Shader(InShader)
 			{
-				Identity = MaterialBindingSignature(Descriptor, Layout, Collections);
+				Identity = MaterialBindingSignature(Descriptor, Layout, Output.CollectionLayouts);
 				Generated = Fields;
 			}
 			FMaterialShaderEntryDescriptor Descriptor;
-			const FMaterialShaderEntryRequest& Entry;
+			const FMaterialCompilationOutput& Output;
 			const FMaterialRenderLayout& Layout;
-			std::span<const FMaterialParameterCollectionLayout> Collections;
+			const FMaterialShaderRecord& Shader;
 		};
 	}
 
@@ -32,12 +33,17 @@ namespace Durin
 		: FShader(std::move(Initializer))
 		, PermutationId(Initializer.Entry.Key.PermutationId)
 	{
-		const auto* Context = dynamic_cast<const FMaterialBindingContext*>(Initializer.Entry.Context.get());
+		const auto* Context = dynamic_cast<const FMaterialBindingContext*>(Initializer.Entry.Context);
 		if (!Context)
+		{
 			Initializer.Status = std::unexpected("Missing material binding owners");
-		else
-			Initializer.Status = MaterialBindings.Initialize(Initializer.Bindings, Context->Descriptor,
-				Context->Entry, Context->Layout, Context->Collections);
+			return;
+		}
+#if DURIN_WITH_EDITOR
+		bUsesMaterialTime = Context->Shader.bUsesMaterialTime;
+#endif
+		Initializer.Status = MaterialBindings.Initialize(Initializer.Bindings, Context->Descriptor,
+			Context->Output, Context->Layout);
 	}
 
 	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
@@ -329,20 +335,36 @@ namespace Durin
 		}
 	}
 
-	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
-		const FMaterialShaderSelectionContext& Context) -> FMaterialShaderEntrySet
+	auto FMaterialShaderMap::IsCompleteDefaultSurface() const -> bool
 	{
-		FMaterialShaderEntrySet Result;
+		const auto& P = CompilationOutput.StaticProperties;
+		if (Target != GetRuntimeShaderTarget() || CompilationOutput.Domain != EMaterialDomain::Surface
+			|| P.BlendMode != EMaterialBlendMode::Opaque || P.ShadingModel != EMaterialShadingModel::DefaultLit
+			|| P.bIsSky || MaterialModifiesMeshPosition()) return false;
+		bool Any = false, Complete = true;
+		VisitMaterialPermutations({}, CompilationOutput.Domain, CompilationOutput.GetShaderSelection(Target),
+			[&](const auto&, const auto& Policy, const auto&, const auto& Params) {
+				const auto* Domain = GetContent(Params.VertexFactoryType);
+				Complete &= Domain && Domain->GetShader(&Policy.Type, Params.PermutationId);
+				Any = true;
+			});
+		return Any && Complete;
+	}
+
+	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
+		const FMaterialShaderSelectionContext& Context) -> std::set<FMaterialShaderVariant>
+	{
+		std::set<FMaterialShaderVariant> Result;
 		VisitMaterialPermutations(Properties, Domain, Context,
-			[&](auto Variant, const auto&, const auto&, const auto&) { Result.push_back(std::move(Variant)); });
+			[&](auto Variant, const auto&, const auto&, const auto&) { Result.insert(std::move(Variant)); });
 		return Result;
 	}
 
 #if DURIN_WITH_EDITOR
 	// Source manifests use the stable default inventory, independent of the requested material.
-	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
+	auto MakeMaterialManifestOptions(FShaderTargetIdentity Target) -> FShaderCompileOptions
 	{
-		auto Options = MakeMaterialShaderMacroOptions(Target, Properties);
+		auto Options = MakeMaterialShaderMacroOptions(Target, {.OpacityMaskThreshold = 0.5f});
 		VisitMaterialPermutations({}, EMaterialDomain::Surface, {Target, EMaterialQualityLevel::High, ERHIFeatureLevel::SM5, true},
 			[&](const auto&, const auto&, const auto& Entry, const auto&) {
 				if (std::ranges::contains(Options.EntryPoints, Entry.Name)) return;
@@ -376,51 +398,47 @@ namespace Durin
 				Entry.Macros = std::move(Options.Macros);
 				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
 				GraphRoots.Attributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
-				Variants.push_back(std::move(Variant));
 			});
 	}
 #endif
 
-	auto FMaterialShaderMap::BuildShaderContent(const FShaderCookedLibrary* Library) -> FShaderOperationResult
+	FMaterialShaderMap::FMaterialShaderMap() = default;
+	FMaterialShaderMap::~FMaterialShaderMap() = default;
+
+	auto FMaterialShaderMap::Finalize(std::vector<FMaterialShaderRecord> Shaders,
+		std::vector<FShaderCode> Stages, const FShaderCookedLibrary* Library) -> FShaderOperationResult
 	{
-		// A copied candidate must not publish the source map's content on failure.
-		ShaderContent.reset();
-		if (!UniformProgram) return std::unexpected("Missing admitted material uniform program.");
-		const auto& Entries = CompilationOutput.Entries;
-		auto Content = std::make_shared<FShaderMapBase>();
-		FShaderMapBuildContent Input;
-		Input.Resources = CompiledShaders;
-		Input.Entries.reserve(Entries.size());
+		if (!UniformProgram || !ShaderMapId.IsValid()) return std::unexpected("Incomplete material shader map inputs.");
+		const bool ForCook = !Library && !CompilationOutput.bIncludeEditorPasses;
 		const auto Fields = BuildMaterialResourceDeclarations(*UniformProgram, CompilationOutput.CollectionLayouts);
-		for (const auto& Entry : Entries)
+		std::vector<FMaterialBindingContext> Contexts;
+		Contexts.reserve(Shaders.size());
+		FShaderMapBuildContent Input;
+		Input.Resources = std::move(Stages);
+		Input.Entries.reserve(Shaders.size());
+		for (auto& Shader : Shaders)
 		{
-			auto Descriptor = ResolveMaterialShaderEntry(Entry.GetVariant());
-			if (!Descriptor || Entry.ResourceIndex >= Input.Resources.size())
-				return std::unexpected("Missing registered material variant or invalid resource reference");
-			const auto& Registered = MaterialPolicies().at(Entry.Shader.ShaderType)->Type;
-			Input.Entries.push_back({{&Registered, Entry.Shader.PermutationId, Descriptor->VertexFactory},
-				Entry.ResourceIndex, Entry.Content, std::make_shared<FMaterialBindingContext>(std::move(*Descriptor),
-					Entry, UniformProgram->Layout, CompilationOutput.CollectionLayouts, Fields)});
+			const auto& Key = Shader.Variant;
+			auto Descriptor = ResolveMaterialShaderEntry(Key);
+			if (!Descriptor) return std::unexpected("Missing registered material variant");
+			const auto& Registered = MaterialPolicies().at(Key.ShaderType)->Type;
+			const auto& Context = Contexts.emplace_back(std::move(*Descriptor), *this, Fields, Shader);
+			Input.Entries.push_back({{&Registered, Key.PermutationId, Context.Descriptor.VertexFactory},
+				Shader.ResourceIndex, ForCook ? Shader.Bindings : std::move(Shader.Bindings), &Context});
 		}
-		if (auto Result = Content->InitializeContent(std::move(Input), Target, Library); !Result) return Result;
-		if (Library)
-		{
-			std::vector<FShaderCode>{}.swap(CompiledShaders);
-			for (auto& Entry : CompilationOutput.Entries) Entry.Content = {};
-		}
-		bModifiesMeshPosition = std::ranges::any_of(Entries, [](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
-		ShaderContent = std::move(Content);
-		return {};
+#if DURIN_WITH_EDITOR
+		if (ForCook) CookShaders = std::move(Shaders);
+#endif
+		return InitializeContent(std::move(Input), Target, Library);
 	}
 
 	auto FMaterialShaderMap::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
 		FMaterialShaders& Out) const -> bool
 	{
 		Out = {};
-		const auto* Domain = ShaderContent ? ShaderContent->GetContent(Factory) : nullptr;
+		const auto* Domain = GetContent(Factory);
 		if (!Domain) return false;
 		FMaterialShaders Selection;
-		bool Selected = false;
 		for (const auto* Type : Types.ShaderType)
 		{
 			if (!Type) continue;
@@ -432,23 +450,23 @@ namespace Durin
 			auto* Shader = Domain->GetShader(Type, Permutation);
 			if (!Shader) return false;
 			Selection.Shaders[Index] = static_cast<FMaterialShader*>(Shader);
-			Selection.bUsesMaterialView |= Selection.Shaders[Index]->GetMaterialBindingLayout().UsesMaterialView();
-			Selected = true;
 		}
-		if (!Selected) return false;
-		Selection.Owner = ShaderContent;
-		Out = std::move(Selection);
-		return true;
+		Out = Selection;
+		return bool(Out);
 	}
 
 	auto FMaterialShaders::GetShader(EShaderFrequency Frequency) const -> FMaterialShader*
 	{
 		const auto Index = static_cast<size_t>(Frequency);
-		return Owner && Index < Shaders.size() ? Shaders[Index] : nullptr;
+		return Index < Shaders.size() ? Shaders[Index] : nullptr;
 	}
 
-	auto FMaterialShaders::UsesMaterialView() const -> bool
+#if DURIN_WITH_EDITOR
+	auto FMaterialShaders::UsesMaterialTime() const -> bool
 	{
-		return Owner && bUsesMaterialView;
+		return std::ranges::any_of(Shaders, [](const auto* Shader) {
+			return Shader && Shader->UsesMaterialTime();
+		});
 	}
+#endif
 }

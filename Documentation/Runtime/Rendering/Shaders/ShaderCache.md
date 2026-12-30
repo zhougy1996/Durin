@@ -4,24 +4,14 @@ Summary: Define authored ShaderBuild caching and compiler-free cooked Shader del
 
 Modules: Engine, RenderCore, ShaderBuild, DerivedDataCache, RHI
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-30
 
-ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
-dependency manifests, DDC orchestration, and cooked-library production.
-RenderCore owns runtime requests, the `DSLB` reader, shader-map resource
-code and RHI publication. Its compiler result conversion, `DSHD` encoding
-and cooked-library writer are Editor-only. ShaderFormat retains metadata
-decoding and shared code resolution in both variants. Cache decoding and
-Metal library conversion require Editor. Engine owns typed Global/Material
-maps and their preparation. Editor Engine registers `FShaderCompilingManager`
-directly with the asset compilation framework.
-DerivedDataCache owns immutable build definitions, build sessions, and the
-shared lookup/resolve/build/validate/cache protocol. Its public cache boundary
-uses structured `FCacheRecord` values; encoding, compression, validation, and byte
-storage remain private. Sessions accept inline or Core task scheduler adapters.
-ShaderBuild registers its Shader compilation and Metal library functions under
-the [shared protocol](../../Assets/Build/DerivedDataBuild.md#ownership) and owns
-Shader policy, compiler scheduling, and single-flight.
+Engine owns Global and Material Shader maps and submits live work through
+`FShaderCompilingManager`. ShaderBuild owns source resolution, Slang compilation,
+job reuse and cooked library production. It uses the
+[shared DDC protocol](../../Assets/Build/DerivedDataBuild.md#ownership).
+RenderCore owns request values, runtime shader resources and cooked delivery.
+ShaderFormat validates target artifacts.
 
 Plugin shader source roots are descriptor-derived `/Plugins/<Id>/` mounts,
 published from Projects' frozen resource snapshot before ShaderBuild freezes
@@ -31,173 +21,55 @@ no derived writes. See [plugin resources](../../../Workspace/Plugins.md#plugin-c
 
 ## Results and diagnostics
 
-`FShaderCompilerResult` is shared by direct compilation, synchronous ShaderBuild,
-asynchronous completion, shared-output assembly, and manager job groups. It owns
-compiled stages, a terminal `EShaderBuildStatus`, and an ordered
-`std::vector<FShaderCompilerError> Errors`. Success can include warnings; failure
-and cancellation do not publish partial stages. Cancellation carries no diagnostics.
-Each compiler diagnostic owns its message and optional source path, line and
-highlighting fields. Compiler messages retain their wording rather than acquiring
-a second Shader-wide error-code taxonomy. Source extraction is for navigation,
-not control-flow classification. Diagnostic count and external text are bounded.
+Each request returns a terminal `EShaderBuildStatus`, ordered diagnostics and,
+on success, the complete set of requested stages. Success may include warnings.
+Failure and cancellation publish no partial stages. Cancellation carries no
+diagnostics and permits retry. Cook and Material preparation preserve this
+distinction and propagate compiler diagnostics, including source locations.
+Bound diagnostic counts and text. Use structured status for control flow.
 
-Each requested entry publishes an `FShaderCompilerOutput`. Its code carries
-the immutable stage, entry and target. Its shared `FShaderParameterMap` maps
-unique emitted names to set, binding, extent and descriptor type. The output
-hash covers the byte digest, output format, frequency, source entry and
-name-ordered allocations. Code deduplication uses only the byte digest.
-Native Metal publication shares the MSL parameter map and metadata and
-recomputes the artifact and output hashes.
+Each `FShaderCompilerOutput` identifies its stage, entry point and target.
+Its parameter map associates unique emitted names with set, binding, extent
+and descriptor type. The output hash covers the byte digest, output format,
+frequency, source entry and name-ordered allocations. Successful diagnostics
+survive cache round trips.
 
-`FShaderOperationResult` is `std::expected<void, std::string>` for non-compilation
-validation. Filesystem adapters format the `FFileSystemError` at that boundary.
-Shader map lookups use render resource availability to report pending preparation.
-Cook returns its own result and writes the prepared bulk data on success.
-Runtime resource creation uses its existing category, reason, identity and retry
-dependencies for control flow and failure fingerprints. Diagnostic wording does
-not determine retries or resource failure identity.
+Failed map initialization discards the candidate. The registered
+inventory and target remain frozen for the lifetime of the process.
 
-Compile execution failures transport the same diagnostic array through transient
-DDC observations; partial products and failures are never persisted. Successful
-output diagnostics use build metadata and survive cache-record round trips.
-Material assembly copies each compiler message into its existing qualified
-material diagnostics without a nested Shader cause or a generic failure prefix.
-Material Cook preparation preserves cancellation independently of its payload.
-
-Cook stops discovery when Shader input capture fails and preserves its diagnostic;
-it propagates Shader cancellation directly rather than polling again to classify
-it. Material compilation uses `EShaderBuildStatus` internally. Cancellation
-produces no error diagnostic or cacheable product. Render-resource
-slots also retain cancellation separately, report no failure and permit retry.
-
-Binding may retain a valid prefix on failure; layouts and MaterialShaderMaps
-publish only complete candidates, and failed ShaderMap initialization resets
-the map. Payload codecs and cooked registration clear failed output; retirement
-after inventory freeze retains the registration handle on failure.
-The frozen target and requests survive `ShutdownShaderData` for the
-lifetime of the process. Tests that require a fresh inventory run in
-separate processes under `RenderShaderInventoryCharacterizationTests`.
-
-Behavior tests assert completion state, publication, cancellation and structured
-source locations. Text assertions are limited to diagnostic formatting and transport
-contracts; diagnostic wording never substitutes for a control-flow reason.
 
 ## Storage layers and ownership
 
-The runtime uses bounded or reclaimable layers:
+Dependency manifests are disposable machine-local hints. Missing, stale or
+invalid data requires fresh resolution. Portable compiled stages and native
+libraries can be reused across sessions. In-process caches must remain bounded.
 
-- ShaderBuild-private, machine-local dependency manifests;
-- one portable DDC value for each exact compiled-output request;
-- an independent native-library DDC product for each source/profile/producer recipe;
-- a 128-entry in-process compiled-output LRU;
-- weak Shader-map resource entries retained only by live Shader maps.
-
-Dependency manifests remain beneath the registered mount's private cache root:
-
-```text
-<MountCache>/<VirtualShader>.slang/Manifests/<DependencyKey>.json
-```
-
-They store normalized physical paths, sizes, modification times, content hashes,
-and the paired virtual dependency identities. They are a local fingerprint-reuse
-optimization, not portable DDC data. Missing, old-schema, malformed, or stale
-manifests are reparsed and replaced atomically. A warm manifest validates
-unchanged size/time facts without reading source contents.
-
-Compiled output uses the generic DDC bucket `Shader`. Its key is
-a canonical lowercase XXH3-128 identity and its filesystem backend currently
-maps that opaque key to the ordinary two-character-sharded `.bin` object layout.
-RenderCore never constructs or observes that physical path; ShaderBuild uses
-the build protocol for compiled outputs.
-
-`FShaderCode::GetCode()` exposes an immutable `FSharedByteBuffer` by reference.
-Stage copies share physical metadata and bytecode. Compiler
-output, LRU entries, single-flight results, cooked inputs and RHI readers share
-immutable bytecode. Slang adopts its copied blob buffer; its reflection word
-conversion remains a separate recipe cost. Package decoding adopts decoded
-bytes without changing the package format.
-
-ShaderBuild finalizes each stage after parameter-space relocation, static
-uniform assignment and target translation. Only explicit compile options assign
-static membership to reflected resources. The ordered mapping from shader
-names to static slots and resource indices participates in both the memory
-output key and the serialized compile options. A native Metal library is a new stage and gets its own identity.
-`ShaderFormat::FinalizeShaderCode` checks the final artifact and publishes
-`CodeHash` and `ShaderIdentity`. It consumes an `FShaderStageBuilder` and returns
-a complete `FShaderCode` or an error. Published stages can only be replaced
-as a whole. Native Metal library production shares the immutable MSL metadata,
-including physical descriptors and the native binding map. It retains separate library
-bytes, target and hashes. Neither stage depends on the other remaining alive.
-
-Paths and macros select compiler jobs. Each initialized map owns its resource
-and indexes the published stages. The device shares shaders by stage identity
-across independent maps. An existing map slot returns its device shader
-directly. Minimal pipeline IDs can still be reused within a mesh batch.
-ShaderBuild also provides the private `Shader.Output` representation.
-Bounded metadata describes ordered source/binary entries, frequencies and hashes;
-even indexed values retain code storage and odd indexed values hold the
-per-entry descriptor. Each compiler record stores the physical interface
-once, followed by parameter names in descriptor order and the compiler output
-hash. Assembly reconstructs the compiler map and validates its canonical
-allocations. Names affect compiler output identity. Changing a resource name
-alone leaves the physical shader identity unchanged.
-It retains shared code blocks, including cache-record subviews. Local and
-cached results use the same validator for code, interface, artifact identity
-and output hash before dispatch to subscribers.
-Production sessions return this representation directly. The compiled-output
-archive remains a separate package/Cook codec.
+Published stages are immutable and remain usable after the builder, cache entry
+or another consumer releases its copy. Local and cached results must agree on
+code, reflected parameters, physical interface and identity. Parameter names
+affect compiler output identity. Renaming a resource alone preserves its
+physical shader identity. Static uniform membership requires explicit compile
+options. Translation to a native library produces a distinct stage.
 
 ## Portable identity
 
-The source-tree signature is built from the sorted registered virtual dependency
-paths and their content hashes. It excludes physical checkout paths, mount cache
-roots, timestamps, cache locations, dependency discovery order, and worker order.
-Equivalent source closures mounted from different physical roots therefore have
-the same portable identity.
+ShaderBuild resolves mounted files, generated sources and immutable snapshots
+under the same dependency rules. A source tree identifies sorted virtual paths
+and their content. Generated source contributes its own bytes. Physical mount
+locations and file timestamps can guide local discovery only.
 
-ShaderBuild's `IShaderBuildModule::GetBuildVersion()` returns a nonzero opaque
-64-bit producer identity, stable until shutdown and compared for equality only.
-It combines private compile/reflection revisions with the Slang build tag and,
-on macOS, the SPIRV-Cross dependency and private Metal translation revision.
-Compiler environment text identifies the toolchain; algorithm revisions remain
-private to ShaderBuild. Variant (version 11), dependency (version 4), request and
-memory-cache identities include the composed build identity.
+The compiler, in-memory cache and DDC use one compile action identity. It covers
+the source tree, virtual root, ordered search paths, target settings, producer
+and adapter versions, entry points and frequencies, normalized macros,
+parameter signatures and static uniform assignments. A change to discovery
+alone need not invalidate an equivalent compiled result.
 
-The session carries a named 64-bit `BuilderVersion` constant and verifies it
-against the compiler service before decoding recipe options. Adapter function
-version 9, constants schema 9 and `Shader.Output` schema 17 have independent
-ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
-Material fingerprints separately from the build identity. One descriptor supplies
-registration and test action construction.
-The `Options` byte constant has a 1 MiB bound. It stores the version,
-root virtual path, compiler environment, target
-identity, generated-source flag, ordered entry-point/frequency
-pairs with a 128-bit parameter signature per entry (zero on disk denotes
-absence), up to 256 static uniform assignments in shader-name order, normalized
-macro name/value-presence/value triples, and ordered virtual search roots. Counts and integers are fixed-width little endian; strings are
-length-prefixed. Force policy remains outside production identity.
+Generated requests can declare up to 64 source trees. Verify each fingerprint
+in its declared environment and reject conflicting files. Every caller must
+be allowed to import the resolved dependencies, including on shared work.
+The generated source replaces the environment root in a complete closure.
+Source location and naming conventions grant no extra permissions.
 
-`Options`, `Shader.Output` and `DSHD` use the same 32-byte target identity.
-`ShaderCompiledOutput::WriteTarget` and `ReadTarget` encode four 32-bit tags
-(platform, backend, intermediate format, output format) followed by the low
-and high 64-bit halves of the settings digest. Each container checks its own
-schema and allowed target.
-
-Generated Shader roots add the generated source-content hash to the portable
-source-tree signature. Imported files still use sorted registered virtual paths
-and content hashes. The local import manifest may use physical facts and a source
-path hint, but those values do not enter the compiled-output DDC identity.
-Recovered imports are rechecked against the caller's virtual-prefix allowlist.
-
-Generated requests may declare `ExpectedSourceTree` and up to 64 total source
-roots through `AdditionalSourceTrees`. ShaderBuild verifies each root under its
-declared entry/macro context, then merges the captured files and search roots
-within the existing file/byte limits. Conflicting duplicate contents reject.
-Caller-supplied artifacts must contain every declared root; verification never
-fills missing captured files from disk. The complete verified union enters the
-portable source identity and supplies the compiler's immutable filesystem.
-Material VF registration uses this contract for geometry sources outside the
-base compiler-environment closure.
 
 ## Package compiled-output payload
 
@@ -220,176 +92,49 @@ fields, target code shape, recomputed code hashes, descriptor bounds, opaque
 metadata compatibility, complete shader identity, and complete byte consumption
 before publishing a candidate. ShaderFormat owns code and metadata admission.
 
-Archive decode failure leaves the caller output empty; code and stage metadata
-are never independently published or accepted. Session cache records instead
-use the shared-output validator; rejection triggers one uncached compile.
+Archive decode failure leaves the caller output empty. Code and stage metadata
+must be accepted together.
 
 ## Request flow and failure policy
 
-The ShaderBuild compile service performs:
+Validate the request and its import permissions even on cache hits. Explicit
+source snapshots supply immutable bytes with no live-file fallback. An expected
+fingerprint constrains the accepted content. It does not reserve a cached
+snapshot. After a reload, revalidate affected sources. Incomplete change
+information or changes to import resolution require conservative invalidation.
+Never compile changed bytes under an earlier identity.
 
-1. macro validation and existing identical-request single-flight admission;
-2. local dependency-manifest validation or captured-artifact dependency resolution;
-3. explicit definition/action construction and in-process output-LRU query;
-4. session lookup, cache-record integrity and shader metadata/block validation;
-5. on a miss, bounded capture and verification of the identified closure;
-6. registered compilation using only explicit constants and captured byte inputs;
-7. immutable shared output and optional cache-record persistence;
-8. compiler-output assembly retaining bytecode, then LRU admission.
+Force recompilation bypasses final output reuse while preserving source
+validation. Reject invalid cached products. When local building is allowed,
+recover with a bounded rebuild and report its diagnostic on failure. Only
+successful products may enter the cache. A failed cache write leaves a usable
+compiler result valid.
 
-Mounted-source resolution checks expected size and content hash before binding
-immutable files to the compiler. A changed file fails with
-`DependencyContentConflict`; newer bytes never compile under the earlier key.
-The compiler uses the captured filesystem without a live-file fallback. Already
-captured source requests and generated roots use the same definition/executor;
-physical source paths are mapped to registered virtual identities when available.
-Module identities omit `.slang`; captured file names retain it. The resolver
-stores ordered virtual paths in the bounded `FileTable` input value, with empty
-generic metadata, and aliases immutable capture buffers into `File/<ordinal>`
-values. Optional generated source occupies its own value. Explicit admission
-supports the existing 65,536-file limit and 4,096-byte path bound; descriptor
-bytes count against the aggregate input byte budget. The
-function restores the compiler filesystem map by retaining the same immutable
-blocks, without copying file contents. It recomputes the
-portable closure/variant identity before compiling, including generated root
-bytes, and rejects mismatches. No typed options or product sidecar crosses DDC.
-Warm hits skip capture/compilation; manifest validation still inspects file facts.
-
-Force recompile bypasses memory and persistent output reuse, retains dependency
-validation, and best-effort replaces the same key. Compiler or validation failure
-never enters cache or LRU. Encode/Put failure is diagnosed and counted without
-invalidating a usable compiler result. Statistics distinguish memory hits,
-validated cache hits, compilations, corrupt misses, and store failures. The
-`ContentReads` statistic counts fingerprint-cache hashing reads, not all compiler
-or capture filesystem reads. Requests perform no cache scan, eviction or Trim.
+The source closure allows up to 65,536 files, 64 MiB per file and 512 MiB total.
+Generated roots are limited to 1 MiB. Apply `MaximumOutputBytes` to the complete
+product, including metadata, on every path. Engine also bounds aggregate
+retained output.
 
 ## Concurrency and lifecycle
 
-DDC Get and Put hold a shared lock for their logical bucket. The weak-entry lock
-registry does not grow with every historical bucket, and its short mutex never
-covers filesystem I/O. Different buckets and same-bucket operations may progress
-concurrently. Atomic replacement gives identical writers last-writer-wins
-publication and readers a prior or new complete object.
+Engine controls group order, concurrency and publication. ShaderBuild shares
+equivalent compile jobs and applies import permissions, output budgets and
+cancellation per consumer. Forced builds stay separate from ordinary reuse.
+DDC schedules the work and tracks requests through their callbacks. Cache I/O
+must leave workers available. Respect Slang context ownership and thread affinity.
 
-ShaderBuild owns single-flight records, compiler contexts, memory caching, and
-shutdown. Mounted and generated requests share subscriber admission, compiler
-flights, completion/repair and the output LRU. Public live jobs enter through
-Engine's `FShaderCompilingManager::SubmitJobs`; generated batches and mounted
-global Shader requests share bounded dispatch, indexed result assembly, priority,
-cancellation and end-boundary waits. Engine admits up to 128 jobs per group and
-runs up to two of its jobs concurrently. It passes the remaining retained-output
-allowance to generated jobs and checks aggregate retained output as jobs finish.
-ShaderBuild tracks subscribers and compiler flights across groups for coalescing
-and retirement.
-Synchronous compilation submits through the same manager and waits at the caller
-boundary. Backend submission methods on `IShaderBuildModule` are private to the
-manager; the old public synchronous module entry points are removed.
-Callers own their material/asset operations. Filesystem-backed
-mounted source discovery uses a per-input identity gate; it covers neither
-compilation nor DDC I/O. Other source identities prepare independently.
-Each Slang compiler/resolver call exclusively leases a global session; all derived
-objects are destroyed before returning that lease. Idle contexts are reused only
-within their originating thread lifetime; asynchronous continuations never migrate
-a pooled Slang context between threads. Pool locks cover only the idle
-inventory, with at most four idle sessions retained per pool. Active contexts follow
-the caller's worker/admission budget; acquisition creates a context when none is
-idle instead of blocking a worker behind another compilation.
-Thread identity uses a retained per-thread token rather than `std::thread::id`,
-which may be recycled after a thread exits. A new thread therefore cannot inherit
-a departed thread's Slang context even if the OS reuses its identifier.
-Shutdown requires all calls and their leases to drain before destroying the builder. Module startup
-constructs the compiler service and freezes registration before constructing the
-builder. Shutdown closes admission, cancels accepted subscribers, drains the shared
-compiler-flight owners once, and joins each subscriber's own preparation and delivery
-before releasing service sessions and compiler contexts.
-Requests retain captured resolvers; their input description runs in the build
-session. Synchronous callers use a DDC request owner and wait before reading
-completion, independently of whether the session executes inline.
+Each request delivers one terminal result, possibly before submission returns.
+Canceling a consumer withdraws its demand without waiting for compilation.
+Shared work may finish and supply other consumers. Canceled results carry no
+stages. A completed wait guarantees the callback and use of caller-owned state
+have ended. Wait outside callbacks and never block the rendering thread.
+Shutdown closes admission and drains admitted work before releasing compiler
+resources.
 
-Filesystem-backed generated requests validate dependencies and imports before
-single-flight admission using the complete output identity. Captured-source requests
-include source contents, artifact contents, ordered search roots, normalized macros,
-entry points/stages, compiler identity, and import policy in their flight identity.
-Generated roots use the `/Generated/` namespace. Optional source-tree descriptions
-carry the caller's fingerprint, entry points/stages, macros and complete-closure
-declaration; ShaderBuild verifies those bytes without material-specific defaults.
-Compiler flights use a request-owner submission barrier acquired before publishing
-the joinable flight, preserving request end across inline completion and hit repair.
-Forced and ordinary requests have separate flights. Each subscriber owns
-one move-only handle with nonblocking cancellation, mutable priority and explicit
-wait. Each subscriber receives one terminal callback, which can run inline before
-submission returns. Source validation returns a validated recipe before output
-lookup. Only a newly admitted flight leader
-encodes its DDC definition and creates the captured resolver. Macro options are
-normalized once for that recipe. Flight priority is the highest
-live subscriber priority. Task-backed DDC sessions release dispatch workers while
-cache I/O progresses. Synchronous APIs submit through the same pipeline
-and wait at their caller boundary. With Core scheduling available, shared results
-publish independent delivery tasks on each subscriber's own owner; producer completion
-does not execute peer business callbacks. The Core-off fallback delivers inline.
-Delivery publication begins a barrier under the flight membership lock before removing
-the subscriber and clearing its producer reference. Wait uses that reference to
-help an attached producer, then joins the subscriber owner and callback. The
-publication barrier keeps Wait pending until delivery is registered.
-
-The subscriber records cancellation atomically, detaches under the flight membership
-lock, and delivers a canceled result. Other subscribers can continue to receive the
-flight's output. The last cancellation removes the flight from joinable lookup.
-ShaderBuild retains an already submitted producer through DDC completion. A
-successful producer can still populate DDC when its build policy allows storage.
-A detached subscriber can finish waiting before the producer retires, and builder
-shutdown drains the remaining producer owners. The subscriber request owner tracks
-delivery and native work through retirement. Terminal subscribers reject late
-results before entering native compilation. Self/ancestor callback waits return
-`WouldBlock`, and waiting for a completed peer is supported.
-
-ShaderBuild bounds the materialized dependency closure for each build to 65,536
-files, 64 MiB per file, and 512 MiB total. A generated root source has its own
-1 MiB limit. The DDC session input budget covers the dependency bytes, the
-generated source, and the bounded file table. Cache dispatch has independent
-[operation and retained-byte budgets](../../Assets/Build/DerivedDataBuild.md#sessions-and-lifecycle).
-
-The ShaderBuild output LRU retains up to 128 entries and 256 MiB of output data.
-`MaximumOutputBytes` applies to the complete build product on both DDC and LRU
-paths through the same output-limit validation, including descriptors and names.
-The LRU retains the immutable build output alongside the typed result and charges
-serialized data, physical descriptors and Metal binding allocations.
-Shader code buffers remain shared.
-Material scheduling coalesces consumers before launching work. Success and failure completion wake waiters and remove the record, allowing
-retries. Unexpected recipe exceptions become generic failure completions; source-preparation
-exceptions also deliver terminal failures through the subscriber.
-Reload generation invalidates memoized source fingerprints and refreshes their
-content hashes. Material generated requests verify their expected environment
-fingerprint against immutable captured bytes before output lookup, including
-caller-supplied artifacts; changed dependencies cannot compile under an old
-material identity. Shader and Metal library builds retry a rejected typed cache
-hit once with cache queries disabled when local building is allowed and the build
-owner is active. A failed retry completes with the rebuild diagnostic. Cache writes
-require successful output. Source preparation, retained output caching, Cook input
-capture and shared-build adaptation are separate private components within
-ShaderBuild; Slang remains the compiler backend. Test cache reset reuses service
-initialization while retaining the resident, thread-affine compiler pool.
-
-Global and Material Shader owners publish complete typed sets atomically.
-Consumers use the published set for binding. Accepted Material program
-installation remains a separate owner transaction.
-
-DurinEditor and Cook-capable tools select ShaderBuild. Its resident
-`IShaderBuildModule` is the independent live-build backend; module absence is an explicit
-authored failure. Like MeshBuilder and TextureCompressor, it does not support runtime
-unloading. Consumers drain their work before normal module shutdown releases
-compiler and Shader-data state. The module owns a private `FShaderBuilder`;
-its instance contains compiler/cache state and is also passed to cooked-library
-production. Tests construct independent builders without replacing module state.
-Engine compilation entry points invoke the backend through the shared manager.
-Engine selects ShaderBuild as an optional private dependency, so Engine shutdown
-closes admission and drains manager work before ShaderBuild destroys compiler/cache
-state. The backend closes and joins its own requests independently. Test service
-reset advances the existing Shader reload generation, invalidating prepared CPU
-outputs without depending on Engine. Neither RenderCore nor ShaderBuild depends
-on Engine.
-RenderCore has no Slang or
-DerivedDataCache dependency, and DurinGame selects neither ShaderBuild nor DDC.
+Engine rejects obsolete results. Global shaders publish as a complete set.
+[Material maps](../Materials/MaterialShaderStages.md#independent-stage-products)
+can publish in stages. Authored compilation requires ShaderBuild. RenderCore has no Slang or DerivedDataCache dependency,
+and DurinGame requires neither ShaderBuild nor DDC.
 
 ## Cooked delivery
 
@@ -442,21 +187,15 @@ parameter signature v4 includes the logical parameter type. Rebuild packages
 and libraries together after changing the physical interface codec. Incremental Cook verifies and carries forward the binary
 of each referenced hit. A missing or corrupt stage invalidates that hit.
 
-Open validates the header, directory digest, ranges, alignment and required
-request membership. Loading a map validates its metadata and checks that each
-referenced stage exists. An authored `FShaderMapResource_InlineCode` holds its
-immutable bytes. A cooked `FShaderMapResource_SharedCode` pins the open library
-and reads a stage on the first unresolved device request. The read verifies its
-digest and releases the buffer after synchronous RHI creation. Concurrent cold
-lookups can read the same stage. Publication retains one device object per slot.
-The directory retains no payloads. Typed shaders and device creation share
-immutable metadata independently of bytecode.
+Library admission checks the header, directory digest, ranges and required
+membership. The shader map resource owns either inline stages or stage
+metadata with a reference to the original library. Cook transfer and
+runtime creation resolve shared code through that resource. It checks each
+stage against its binary and publishes one device shader per slot.
+The resource can outlive the typed map while pipelines still use it.
 
-At RHI exit the Engine module clears resident material maps and releases
-global shader resources after the rendering thread has stopped. A test that
-runs several Cooked sessions in one process must start the Engine module so
-its shutdown handler runs between sessions. Each live shared resource pins
-its original library until its last owner releases it.
+At RHI exit Engine clears the material map registry and releases global
+shader resources after the rendering thread stops.
 
 Launch selects one immutable Shader-data domain before demand. Authored mode
 uses the module; Cooked Game mode opens only the qualified library below the

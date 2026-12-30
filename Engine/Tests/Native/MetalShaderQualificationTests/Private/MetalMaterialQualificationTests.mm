@@ -6,6 +6,7 @@
 #include "PrimitiveSceneShaderData.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Shader/Shader.h"
 #include "Materials/MaterialParameterValues.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "MetalShaderFormat.h"
@@ -57,8 +58,9 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialMslLoadsEveryStage)
 			const auto Compiled = CompileTestMaterial(bTextured, bTextured
 				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
-			ASSERT_FALSE(Compiled->CompiledShaders.empty());
-			for (const auto& Shader : Compiled->CompiledShaders)
+			const auto Stages = Compiled->GetResource()->GetStages();
+			ASSERT_FALSE(Stages.empty());
+			for (const auto& Shader : Stages)
 			{
 				SCOPED_TRACE(Shader->SourceEntryPoint);
 				id<MTLFunction> Function = LoadFunction(Device, Shader);
@@ -81,15 +83,16 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			const auto Compiled = CompileTestMaterial(false, bLit
 				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
+			const auto Stages = Compiled->GetResource()->GetStages();
 			id<MTLDevice> Device = MTLCreateSystemDefaultDevice();
 			ASSERT_NE(Device, nil);
 			const auto Find = [&](std::string_view Entry) {
-				return std::ranges::find(Compiled->CompiledShaders, Entry, [](const auto& Product) { return Product->SourceEntryPoint; });
+				return std::ranges::find(Stages, Entry, [](const auto& Product) { return Product->SourceEntryPoint; });
 			};
 			const auto VertexStage = Find("VertexMain");
 			const auto FragmentStage = Find(bLit ? "GeometryFragmentMain" : "FragmentMain");
-			ASSERT_NE(VertexStage, Compiled->CompiledShaders.end());
-			ASSERT_NE(FragmentStage, Compiled->CompiledShaders.end());
+			ASSERT_NE(VertexStage, Stages.end());
+			ASSERT_NE(FragmentStage, Stages.end());
 			id<MTLFunction> VertexFunction = LoadFunction(Device, *VertexStage);
 			id<MTLFunction> FragmentFunction = LoadFunction(Device, *FragmentStage);
 			ASSERT_NE(VertexFunction, nil);
@@ -245,8 +248,9 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 	{
 		const auto Compiled = CompileTestMaterial(true, Durin::EMaterialShadingModel::Unlit);
 		ASSERT_TRUE(Compiled);
-		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", [](const auto& Product) { return Product->SourceEntryPoint; });
-		ASSERT_NE(Stage, Compiled->CompiledShaders.end());
+		const auto Stages = Compiled->GetResource()->GetStages();
+		const auto Stage = std::ranges::find(Stages, "FragmentMain", [](const auto& Product) { return Product->SourceEntryPoint; });
+		ASSERT_NE(Stage, Stages.end());
 		const auto& Shader = *Stage;
 		const auto Map = Durin::ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes());
 		ASSERT_TRUE(Map);

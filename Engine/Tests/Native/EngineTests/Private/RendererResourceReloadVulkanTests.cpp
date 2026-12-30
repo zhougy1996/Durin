@@ -265,14 +265,8 @@ float4 FragmentMain() : SV_Target
 					ASSERT_NE(FragmentShader, nullptr);
 					FReloadTestPayload Candidate;
 					Candidate.ShaderMap = std::move(ShaderMap);
-					Candidate.VertexShader =
-						TShaderRef<FReloadTestVertexShader>(
-							VertexShader,
-							Candidate.ShaderMap.get());
-					Candidate.FragmentShader =
-						TShaderRef<FReloadTestFragmentShader>(
-							FragmentShader,
-							Candidate.ShaderMap.get());
+					Candidate.VertexShader = TShaderRef<FReloadTestVertexShader>(VertexShader);
+					Candidate.FragmentShader = TShaderRef<FReloadTestFragmentShader>(FragmentShader);
 					FVertexDeclarationElementList Elements{};
 					Elements[0] = FVertexElement(
 						0, 0, EVertexElementType::Float1, 0, sizeof(float),

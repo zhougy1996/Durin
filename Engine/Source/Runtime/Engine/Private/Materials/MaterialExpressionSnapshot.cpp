@@ -176,7 +176,7 @@ namespace Durin
 		return Built;
 	}
 
-	static auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
+	auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialGraphRoots* Demanded) -> MIR::FBuildResult
 	{
 		auto Built = BuildMaterialGraphOutputs(Owner, Environment, Demanded);
@@ -190,18 +190,6 @@ namespace Durin
 				return {.Diagnostics = {{.Message = std::format("Emitted parameter '{}' disagrees with the material schema.", Input.Id.ToString())}}};
 		}
 		return Built;
-	}
-
-	auto CaptureMaterialGraph(const DMaterialInterface& Material, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialShaderMapLayout& Selection) -> std::expected<MIR::FGraphSnapshot, std::vector<FMaterialProgramDiagnostic>>
-	{
-		const auto* Owner = Material.GetMaterial();
-		if (!Owner)
-			return std::unexpected(std::vector<FMaterialProgramDiagnostic>{{.Message = "Material has no typed expression owner."}});
-		auto Built = BuildMaterialGraph(*Owner, Environment, &Selection.GraphRoots);
-		if (!Built.Diagnostics.empty()) return std::unexpected(std::move(Built.Diagnostics));
-		return MIR::FGraphSnapshot{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
-			.Collections = std::move(Built.Collections), .StaticProperties = Selection.ShaderProperties};
 	}
 
 	struct FMaterialCachedExpressionData
@@ -226,8 +214,6 @@ namespace Durin
 		std::vector<FFunction> Functions;
 		std::vector<FCollection> Collections;
 		mutable std::shared_ptr<const FMaterialParameterReachability> Reachability;
-		// Resources own the captures for this graph generation.
-		mutable std::unordered_map<FXxHash128, std::weak_ptr<const FMaterialGraphCapture>> Captures;
 
 		auto IsCurrent() const -> bool
 		{
@@ -384,22 +370,14 @@ namespace Durin
 		if (!Summary->Error.empty()) return std::unexpected(Summary->Error);
 		Environment.BaseMaterialId = Owner->GetStateId();
 		Environment.ExpressionDependencies = Summary->DependencyHash;
-		FBinaryWriter Sources;
 		for (const auto& Path : Summary->ShaderFunctions)
 		{
 			const auto Body = MaterialReload::LoadFunctionBody(Path);
 			if (!Body) return std::unexpected(Body.error());
 			const auto Hash = FXxHash128::HashBuffer(*Body);
-			Sources.WriteString(Path);
-			Sources.WriteHash128(Hash);
 			auto It = std::ranges::find(Environment.Dependencies, Path, &FMaterialCompilerDependency::VirtualPath);
 			if (It == Environment.Dependencies.end()) Environment.Dependencies.push_back({Path, Hash});
 			else It->ContentHash = Hash;
-		}
-		if (!Summary->ShaderFunctions.empty())
-		{
-			Sources.WriteHash128(Summary->DependencyHash);
-			Environment.ExpressionDependencies = FXxHash128::HashBuffer(Sources.GetBytes());
 		}
 		auto& StaticBools = Environment.StaticBools;
 		StaticBools = Summary->StaticBools;
@@ -422,46 +400,22 @@ namespace Durin
 		return {};
 	}
 
-	FMaterialGraphCapture::FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, std::weak_ptr<const FMaterialCachedExpressionData> Summary)
-		: Graph(std::move(Input))
-		, ExpressionData(std::move(Summary))
-	{
-	}
-
-	auto FMaterialGraphCapture::MatchesExpressionData(const DMaterialInterface& Material) const -> bool
-	{
-		const auto* Base = Material.GetMaterial();
-		return Base && Base->GetCachedExpressionData() == ExpressionData.lock();
-	}
-
-	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
-		-> DMaterialParameterCollection*
+	auto ResolveMaterialCollection(const DMaterialInterface& Material, const FMaterialParameterCollectionLayout& Schema)
+		-> std::expected<FMaterialParameterCollectionLayout, std::string>
 	{
 		if (const auto* Base = Material.GetMaterial())
 		{
-			for (const auto& Stamp : Base->GetCachedExpressionData()->Collections)
-				if (auto* Collection = Cast<DMaterialParameterCollection>(Stamp.Owner.Get()); IsValid(Collection)
-					&& Collection->GetCollectionId() == Id && (AssetPath.empty() || Stamp.Path == AssetPath))
-					return Collection;
+			const auto Summary = Base->GetCachedExpressionData();
+			for (const auto& Stamp : Summary->Collections)
+			{
+				auto* Asset = Cast<DMaterialParameterCollection>(Stamp.Owner.Get());
+				if (!IsValid(Asset) || Asset->GetCollectionId() != Schema.CollectionId) continue;
+				auto Current = Asset->BuildLayout();
+				if (Current && Schema.HasCompatibleSchema(*Current)) return std::move(*Current);
+				return std::unexpected(std::format("Material parameter collection {} schema differs from the shader map.", Schema.CollectionId.ToString()));
+			}
 		}
-		return nullptr;
-	}
-
-	auto FMaterial::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
-		const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> std::shared_ptr<const FMaterialGraphCapture>
-	{
-		const auto* Base = Owner.GetMaterial();
-		if (!Base) { Diagnostics.push_back({.Message = "Material has no typed expression owner."}); return {}; }
-		const auto Summary = Base->GetCachedExpressionData();
-		if (const auto Found = Summary->Captures.find(MapKey); Found != Summary->Captures.end())
-			if (auto Capture = Found->second.lock()) return Capture;
-		auto Graph = CaptureMaterialGraph(Owner, Environment, Selection);
-		if (!Graph) { Diagnostics = std::move(Graph.error()); return {}; }
-		auto Cached = std::make_shared<const FMaterialGraphCapture>(std::move(*Graph), Summary);
-		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
-		Summary->Captures.insert_or_assign(MapKey, Cached);
-		return Cached;
+		return std::unexpected(std::format("Missing material parameter collection {}.", Schema.CollectionId.ToString()));
 	}
 
 	auto DMaterialInterface::GetAuthoredParameterReachability() const

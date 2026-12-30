@@ -1,4 +1,7 @@
 #include "MaterialShaderSelection.h"
+#if DURIN_WITH_EDITOR
+#include "MaterialTranslatedProgram.h"
+#endif
 #include "Shader/MaterialShader.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Hash/CanonicalHash.h"
@@ -29,10 +32,10 @@ namespace Durin
 				? EShaderResourceShape::TextureCube : EShaderResourceShape::Texture2D;
 		}
 
-		auto UsesProvider(EProvider Role, const FMaterialEntryRequirements& Required) -> bool
+		auto UsesProvider(EProvider Role, const FMaterialCompilationOutput& Output) -> bool
 		{
 			if (Role == EProvider::Uniform) return true;
-			return std::ranges::any_of(Required.SceneTextures, [Role](const auto& Read) {
+			return std::ranges::any_of(Output.SceneTextures, [Role](const auto& Read) {
 				using Id = EMaterialSceneTextureId;
 				const auto Source = MaterialSceneTextures[size_t(Read.InputId)].GBuffer;
 				switch (Role)
@@ -119,23 +122,16 @@ namespace Durin
 	}
 
 	auto FMaterialShaderBindingLayout::Initialize(const FResolvedShaderBindings& Bindings,
-		const FMaterialShaderEntryDescriptor& D, const FMaterialShaderEntryRequest& Entry,
-		const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
+		const FMaterialShaderEntryDescriptor& D, const FMaterialCompilationOutput& Output,
+		const FMaterialRenderLayout& Layout)
 		-> FShaderOperationResult
 	{
-		const auto& Required = Entry.Requirements;
 		auto Resource = Bindings.Generated.begin();
-		bool Valid = true;
-		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType) {
+		VisitResources(Layout, Output.CollectionLayouts.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType) {
 			const auto* Fact = *Resource++;
 			if (!Fact) return;
-			if (Storage == EStorage::Collection)
-				Valid &= std::ranges::contains(Required.CollectionIDs, Collections[Index].CollectionId);
-			if (Storage == EStorage::Sampler || Storage == EStorage::Texture)
-				Valid &= std::ranges::contains(Required.ResourceIndices, Index);
 			Entries.push_back({Fact->SetIndex, Fact->BindingIndex, Index, Fact->ConstantBufferSize, Fact->Type, Storage});
 		});
-		if (!Valid) return std::unexpected("Material binding outside the entry resource requirements");
 		if (D.Providers.size() != Bindings.Pass.size()) return std::unexpected("Incomplete material pass providers");
 		for (const auto& [Provider, Fact] : std::views::zip(D.Providers, Bindings.Pass))
 		{
@@ -146,12 +142,46 @@ namespace Durin
 				Entries.push_back({Fact->SetIndex, Fact->BindingIndex, 0, Fact->ConstantBufferSize, Fact->Type, EStorage::View});
 			else
 			{
-				if (!UsesProvider(Provider.Role, Required)) return std::unexpected("Missing material pass provider");
+				if (!UsesProvider(Provider.Role, Output)) return std::unexpected("Missing material pass provider");
 				SceneMask |= 1u << uint8(Provider.Role);
 				SceneEntries.push_back({Provider, Fact->SetIndex, Fact->BindingIndex, Fact->Type});
 			}
 		}
-		bUsesMaterialView = Required.Context.bMaterialView;
 		return {};
 	}
+
+#if DURIN_WITH_EDITOR
+	auto BindMaterialShaderOutput(FMaterialTranslatedProgram& Translation, size_t JobIndex,
+		const FShaderCompilerOutput& Product) -> FShaderOperationResult
+	{
+		const auto& Collections = Translation.Output.CollectionLayouts;
+		for (auto& Plan : Translation.Stages)
+		{
+			auto& Shader = Plan.Shader;
+			if (Shader.ResourceIndex != JobIndex) continue;
+			const auto& D = Translation.Selection->Entries.at(Shader.Variant).Descriptor;
+			auto Matches = Product.BindParameters({Translation.ResourceDeclarations, D.Fields(), D.FactoryFields()});
+			if (!Matches || Matches->size() > 256)
+				return std::unexpected(std::format("{}: {}", D.ShaderType,
+					Matches ? "Too many material bindings" : Matches.error()));
+			// Optimizers may prune reads, but cannot introduce resources outside this stage's graph.
+			auto Member = Matches->begin();
+			uint32 Rank = 0;
+			bool Valid = true;
+			VisitResources(Translation.UniformProgram->Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType) {
+				const uint32 Current = Rank++;
+				if (Member == Matches->end() || Member->MemberIndex != Current) return;
+				++Member;
+				if (Storage == EStorage::Collection)
+					Valid &= std::ranges::contains(Plan.CollectionIDs, Collections[Index].CollectionId);
+				if (Storage == EStorage::Sampler || Storage == EStorage::Texture)
+					Valid &= std::ranges::contains(Plan.ResourceIndices, Index);
+			});
+			if (!Valid)
+				return std::unexpected(std::format("{}: unexpected material resource", D.ShaderType));
+			Shader.Bindings.Members = std::move(*Matches);
+		}
+		return {};
+	}
+#endif
 }

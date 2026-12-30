@@ -64,7 +64,6 @@ namespace Durin
 		{
 			std::vector<std::shared_ptr<FPreparedShaderMapState>> Retired;
 			std::shared_ptr<FPreparedShaderMapState> State;
-			bool bSubmit = false;
 			{
 				std::lock_guard Lock(PreparationMutex);
 				std::erase_if(Preparations, [&](const auto& Entry) {
@@ -87,8 +86,8 @@ namespace Durin
 					State->Epoch = PreparationEpoch.load();
 					State->Priority = Priority;
 					State->Types.assign(Types.begin(), Types.end());
-					State->Handle = FShaderCompilingManager::Get().PrepareJobs(State->Options.VirtualShaderPath,
-						State->Options, {.Priority = Priority}, [Weak = std::weak_ptr(State)](FShaderCompilerResult Output) {
+					State->Handle = FShaderCompilingManager::Get().SubmitMounted(State->Options.VirtualShaderPath,
+						State->Options, Priority, [Weak = std::weak_ptr(State)](FShaderCompilerResult Output) {
 							if (const auto Owner = Weak.lock())
 							{
 								std::lock_guard ResultLock(Owner->Mutex);
@@ -96,11 +95,9 @@ namespace Durin
 							}
 						});
 					Preparations.push_back(State);
-					bSubmit = true;
 				}
 			}
 			for (const auto& Old : Retired) Old->Handle.RequestCancel();
-			if (bSubmit) FShaderCompilingManager::Get().SubmitJobs(State->Handle);
 			return State;
 		}
 	}
@@ -195,7 +192,6 @@ namespace Durin
 		auto EffectiveCompileOptions = CompileOptions;
 		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions)))
 		{
-			Map.Reset();
 			return Result;
 		}
 
@@ -236,7 +232,6 @@ namespace Durin
 		auto EffectiveCompileOptions = CompileOptions;
 		if (auto Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions); !Result)
 		{
-			Map.Reset();
 			return Result;
 		}
 		std::vector<FShaderMacroDefinition> Macros;
@@ -245,13 +240,11 @@ namespace Durin
 		auto* Module = IShaderBuildModule::Get();
 		if (!Module)
 		{
-			Map.Reset();
 			return std::unexpected(std::string("ShaderBuild module is unavailable."));
 		}
 		FShaderCompilerResult Output = FShaderCompilingManager::Get().CompileMountedSync(EffectiveCompileOptions.VirtualShaderPath, EffectiveCompileOptions);
 		if (!Output)
 		{
-			Map.Reset();
 			return {Output.Status, FormatShaderCompilerErrors(Output.Errors)};
 		}
 

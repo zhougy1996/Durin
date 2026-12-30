@@ -71,8 +71,8 @@ independently. `FShaderMapBuildContent` groups keyed entries with a separate
 resource table. Each entry carries its own portable bindings and resource
 reference. Map construction validates the target, frequency, entry, physical
 addresses, static assignments, declared shapes and constant layouts before
-publishing the completed lookup domains. Failed construction leaves the map
-empty. See [cooked library storage](ShaderCache.md) for the on-disk ordering.
+publishing the completed lookup domains. The owner decides how to handle
+a rejected candidate. See [cooked library storage](ShaderCache.md).
 
 For registered ordinary and global parameters, `BindParameters` joins the
 map derived from stage reflection to registered fields and produces
@@ -128,7 +128,7 @@ state or constant member lists travel in the allocations. Admission rejects unkn
 resources or locations, missing required fields, incompatible kind/shape/array/
 stage, and declared constant-layout mismatches. Optional fields may be optimized
 out. Uniform ranges use the physical uniform buffer descriptor. Failure clears
-bindings. Complete maps publish atomically.
+bindings. Each published map contains only validated bindings.
 
 Ordinary shaders validate compiler locations against their registered schema
 during shader map initialization. Material-specific composition and Cook acceptance belong to

@@ -122,6 +122,7 @@ namespace Durin
 				TRefCountPtr<FRHIUniformBuffer> Uniform;
 			};
 			std::unordered_map<uint64, FTarget> Targets;
+			bool bRunningClock = false;
 			bool bFrameDependent = false;
 
 			std::vector<FRHIUniformBuffer*> Uniforms;
@@ -140,7 +141,7 @@ namespace Durin
 					Culling.Scene = Scene.GetBuffer(Graph);
 					// Request IDs are bound per command, so instance merging would lose identity.
 					if (!Pass->DispatchInstanceSetup(Graph, Dynamic, false, Culling.Scene->GPUSceneNumAllocatedInstances)
-						|| !Pass->BuildRenderingCommands(Graph, Culling) || !Prepare(Commands, *Pass, View)) return false;
+						|| !Pass->BuildRenderingCommands(Graph, Culling) || !Prepare(Commands, *Pass)) return false;
 				}
 				else Pass = nullptr;
 				Graph.AddPass(RDG_EVENT_NAME("HitProxies"), Parameters, ERDGPassFlags::Raster,
@@ -161,8 +162,7 @@ namespace Durin
 				return true;
 			}
 
-			bool Prepare(FRHICommandListImmediate& Commands, const FParallelMeshDrawCommandPass& Pass,
-				const FSceneView& View)
+			bool Prepare(FRHICommandListImmediate& Commands, const FParallelMeshDrawCommandPass& Pass)
 			{
 				const auto& Draws = Pass.GetMeshDrawCommands();
 				Uniforms.reserve(Draws.size());
@@ -180,7 +180,7 @@ namespace Durin
 					}
 					Uniforms.push_back(Target.Uniform.GetReference());
 					const auto& Mesh = *Draw.Command;
-					bFrameDependent = bFrameDependent || (View.MaterialTimeSeconds < 0 && Mesh.bUsesMaterialView)
+					bFrameDependent = bFrameDependent || (bRunningClock && Mesh.bUsesMaterialTime)
 						|| UsesChangingTexture(Mesh.VertexBindings) || UsesChangingTexture(Mesh.FragmentBindings);
 				}
 				return true;
@@ -305,6 +305,7 @@ namespace Durin
 		if (!GDynamicRHI || !GDynamicRHI->RHIIsTextureSupported(ColorDesc)
 			|| !GDynamicRHI->RHIIsTextureSupported(DepthDesc)) return {};
 		FHitProxySceneDraw Picking;
+		Picking.bRunningClock = ResolveMaterialTime(View);
 		for (const auto& Entry : Request.Primitives)
 		{
 			if (!Entry.Id || !Entry.PrimitiveId || !Picking.Targets.try_emplace(Entry.PrimitiveId, Entry.Id.Value).second) return {};

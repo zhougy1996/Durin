@@ -136,7 +136,7 @@ namespace Durin
 	private:
 		explicit TShaderMapRef(std::shared_ptr<FShaderMapBase> InSection)
 			: TShaderRef<ShaderType>(InSection ? static_cast<ShaderType*>(
-				InSection->GetShader(&ShaderType::StaticType())) : nullptr, InSection.get())
+				InSection->GetShader(&ShaderType::StaticType())) : nullptr)
 			, Section(std::move(InSection)) {}
 		std::shared_ptr<FShaderMapBase> Section;
 	};

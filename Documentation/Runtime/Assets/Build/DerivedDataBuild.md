@@ -34,10 +34,10 @@ startup through shutdown. Physics publishes a static factory in the
 process-resident Engine code so standalone native clients can build without
 starting an editor host. ShaderBuild owns the Shader compilation and Metal
 library build functions.
-Each family owns typed assembly, business-error translation, scheduling,
-reservations, object mutation/freshness checks, and publication. TextureCompressor and MeshBuilder
-remain pure recipe modules; ShaderBuild retains compiler scheduling, LRU, and
-single-flight.
+Each family owns typed assembly, business-error translation, admission policy,
+reservations, object mutation and publication. DDC schedules admitted builds
+and tracks work through completion. TextureCompressor and MeshBuilder remain
+pure recipe modules.
 
 Texture, StaticMesh and physics each configure a DDC `FBuildSessionFactory`
 with family product and dispatch limits. DDC creates a dispatcher lazily per
@@ -45,13 +45,10 @@ factory and uses the module-wide `GetBuild()` registry for every submission.
 Resetting a factory replaces only its cache. Previously created sessions retain
 their cache. Asset managers drain request owners before module unload.
 
-ShaderBuild owns the Slang compiler state and Slang module cache at module
-lifetime. Its build service registers the Shader and Metal library functions
-with an isolated `IBuild`. Each submission creates a session with the request's
-resolver when one is supplied, using the service's shared scheduler and cache.
-Accepted Shader requests retain the compiler state through their registered
-function. The Shader builder drains request owners before module shutdown
-releases that state. Closing the build service stops admission.
+ShaderBuild owns Slang state, shader job sharing and in-memory result reuse.
+It registers shader and Metal library functions on an isolated build service.
+Consumer cancellation does not cancel shared execution. ShaderBuild drains
+outstanding requests before releasing compiler resources.
 
 ## Definitions, actions, and identity
 

@@ -259,8 +259,8 @@ namespace Durin::MaterialEditor
 		void AppendWarnings(const DMaterialInterface& Material, std::string& Text) const
 		{
 			const auto Map = Material.GetGameThreadShaderMap(PreviewFeatureLevel, PreviewQuality);
-			if (!Map || Map->GetCompilationOutput().Entries.size() != 1) return;
-			const auto& Reads = Map->GetCompilationOutput().Entries.front().Requirements.SceneTextures;
+			if (!Map) return;
+			const auto& Reads = Map->GetCompilationOutput().SceneTextures;
 			using Id = EMaterialSceneTextureId;
 			using L = EBlendableLocation;
 			if (Location == L::BL_SceneColorBeforeBloom &&

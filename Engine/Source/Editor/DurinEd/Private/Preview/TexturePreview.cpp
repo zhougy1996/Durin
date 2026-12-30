@@ -170,12 +170,8 @@ namespace Durin
 				return Fail(std::format("Missing preview shader '{}'.", !VertexShader ? VertexShaderType.GetName() : FragmentShaderType.GetName()));
 			FPayload Candidate;
 			Candidate.ShaderMap = ShaderMap;
-			Candidate.VertexShader =
-				TShaderRef<TVertex>(
-					VertexShader, Candidate.ShaderMap.get());
-			Candidate.FragmentShader =
-				TShaderRef<TFragment>(
-					FragmentShader, Candidate.ShaderMap.get());
+			Candidate.VertexShader = TShaderRef<TVertex>(VertexShader);
+			Candidate.FragmentShader = TShaderRef<TFragment>(FragmentShader);
 			FRHIShader* VertexRHI =
 				Candidate.VertexShader.GetRHIShader(false);
 			FRHIShader* FragmentRHI =

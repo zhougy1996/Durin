@@ -117,7 +117,7 @@ namespace
 		static auto ModifyMaterialCompilationEnvironment(const FMaterialShaderPermutationParameters& P,
 			FShaderCompileOptions& Options) -> void
 		{
-			if (P.Quality == EMaterialQualityLevel::Low) Options.Macros.emplace_back("M15_OMIT_OFFSET", "1");
+			if (Pass == 2 && P.Quality == EMaterialQualityLevel::Low) Options.Macros.emplace_back("M15_OMIT_OFFSET", "1");
 		}
 	};
 }
@@ -173,10 +173,15 @@ TEST(FMaterialShaderStageTests, MeshPassSelectsVariantsAndBindsEachFactory)
 	EXPECT_EQ(Shaders.GetMeshShader(EShaderFrequency::Vertex)->GetPermutationId(), 38u);
 	EXPECT_FALSE(Map->TryGetShaders(Types, &B, Shaders));
 
-	// Low quality omits the offset required by this factory.
+	// Only the coverage pass omits the required factory offset at low quality.
 	constexpr auto Level = ERHIFeatureLevel::SM5;
 	constexpr auto Low = EMaterialQualityLevel::Low;
-	EXPECT_FALSE(Testing::CompileForRendering(*Material, Low));
+	const auto LowMap = Testing::CompileForRendering(*Material, Low);
+	ASSERT_TRUE(LowMap);
+	ASSERT_TRUE(Types.SelectMeshPass(A, Coverage));
+	EXPECT_FALSE(LowMap->TryGetShaders(Types, &A, Shaders));
+	ASSERT_TRUE(Types.SelectMeshPass(A, Forward));
+	EXPECT_TRUE(LowMap->TryGetShaders(Types, &A, Shaders));
 	EXPECT_EQ(Material->GetMaterialResourceStatus(Level, Low).State, EMaterialResourceState::Failed);
 	EXPECT_FALSE(Material->GetMaterialResourceDiagnostics(Level, Low).empty());
 	EXPECT_EQ(Material->GetGameThreadShaderMap(Level, EMaterialQualityLevel::High), Map);
@@ -223,7 +228,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	FMaterialShaders Accepted;
 	ASSERT_TRUE(Compiled->TryGetShaders(Admission, GetM15TestFactory(), Accepted));
 	ASSERT_TRUE(Accepted);
-	const auto* Runtime = TMaterialShaderRef<FM15TestVertexShader>(Accepted).GetShader();
+	const auto* Runtime = Accepted.GetMeshShader(EShaderFrequency::Vertex);
 	ASSERT_NE(Runtime, nullptr);
 	auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("VFExtension", 64, 16, EBufferUsageFlags::UniformBuffer));
 	FM15Binding Element;
@@ -264,7 +269,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	EXPECT_TRUE(SameEntry->TryGetShaders(Admission, GetM15TestFactory(), Accepted));
 }
 
-TEST(FMaterialShaderStageTests, PixelTimeRequiresViewOnlyForTheConsumingPass)
+TEST(FMaterialShaderStageTests, MaterialTimeDependsOnTheSelectedStage)
 {
 	using namespace Durin;
 	Testing::FMaterialTestGraph Graph;
@@ -274,8 +279,15 @@ TEST(FMaterialShaderStageTests, PixelTimeRequiresViewOnlyForTheConsumingPass)
 	const auto Surface = Testing::SelectDrawShader(*Compiled, {"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
 	const auto Vertex = Testing::SelectDrawShader(*Compiled, {"FStaticMeshVertexShader", 0, "LocalVertexFactory"});
 	ASSERT_TRUE(Surface && Vertex);
-	EXPECT_TRUE(Surface.UsesMaterialView());
-	EXPECT_FALSE(Vertex.UsesMaterialView());
+	EXPECT_TRUE(Surface.UsesMaterialTime());
+	EXPECT_FALSE(Vertex.UsesMaterialTime());
+
+	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor).Connection = {Graph.Add<DMaterialExpressionCameraPosition>()};
+	const auto Static = Graph.Compile();
+	ASSERT_TRUE(Static);
+	const auto Camera = Testing::SelectDrawShader(*Static, {"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
+	ASSERT_TRUE(Camera);
+	EXPECT_FALSE(Camera.UsesMaterialTime());
 }
 
 TEST(FMaterialCustomDataTests, CrossSlotReadsCompileWithinTheAvailableRange)

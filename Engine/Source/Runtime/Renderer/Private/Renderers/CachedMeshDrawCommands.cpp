@@ -41,7 +41,7 @@ namespace Durin::RendererPrivate
 		if (!CanMatch(*this) || !CanMatch(Other) || CachedPipelineId != Other.CachedPipelineId)
 			return false;
 #if DURIN_WITH_EDITOR
-		if (bUsesMaterialView != Other.bUsesMaterialView) return false;
+		if (bUsesMaterialTime != Other.bUsesMaterialTime) return false;
 #endif
 #if PSO_PRECACHING_VALIDATE && MESH_DRAW_COMMAND_DEBUG_DATA
 		// Only uncovered PSOs use the submitting factory to classify a miss.

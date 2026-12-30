@@ -11,43 +11,19 @@ namespace Durin
 
 	namespace ShaderCompileUtilities
 	{
-		enum class EMetaDataReuseStatus : uint8
-		{
-			Current,
-			Stale,
-			Failed
-		};
-
-		struct FMetaDataReuseResult
-		{
-			EMetaDataReuseStatus Status = EMetaDataReuseStatus::Failed;
-			std::string Error;
-		};
-
 		auto CaptureSourceArtifacts(const FShaderMetaData& MetaData)
 			-> std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string>;
 
 		auto NormalizeMacros(const FShaderCompileOptions& Options, std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult;
+
+		auto SourceTreeSignature(std::span<const FShaderPortableDependency> Dependencies) -> FXxHash128;
 
 		auto BuildShaderMetaData(
 			const std::vector<std::string>& InDependencyPaths,
 			FFileFingerprintCache& FileFingerprintCache,
 			FShaderMetaData& OutMetaData) -> FShaderOperationResult;
 
-		auto BuildVariantKey(const FShaderCompileOptions& Options, FXxHash128 SourceTreeSignature,
-			FShaderVariantKey& OutVariantKey) -> void;
-
-		auto BuildDependencyKey(
-			std::string_view VirtualShaderPath,
-			const std::vector<FShaderMacroDefinition>& Macros,
-			std::string_view CompilerEnvironment,
-			const FShaderTargetIdentity& Target,
-			FShaderDependencyKey& OutDependencyKey
-		) -> void;
-
-		auto TryReuseMetaData(
-			const FShaderMetaData& CachedMetaData,
-			FFileFingerprintCache& FileFingerprintCache
-		) -> FMetaDataReuseResult;
+		auto BuildDependencyKey(const FShaderCompileOptions& Options, std::string_view SourceHint = {},
+			std::string_view Generated = {}) -> FShaderDependencyKey;
 	} // namespace ShaderCompileUtilities
 } // namespace Durin

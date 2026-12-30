@@ -124,8 +124,8 @@ GPUScene owns the attribute buffers. Cached commands borrow those resources.
 Vertex-factory input bindings own deformation
 buffers. Cached HitProxy draws retain material and collection resources and
 describe a late uniform slot. The request owns token ranges, overlay data
-and fallback pipelines through recording. Each pick checks material view
-usage and live texture references for frame-dependent results. Cached
+and fallback pipelines through recording. Picking checks live textures
+and [material time dependencies](../Materials/MaterialShaderStages.md). Cached
 `FMeshDrawCommand` values borrow these resources directly and
 store non-owning `FMeshDrawShaderBindings`. Each pass owns its dynamic commands by value.
 The [scene cache](../Scene/GPUScene.md#cpu-dynamic-instancing) owns direct

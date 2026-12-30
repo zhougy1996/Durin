@@ -56,7 +56,7 @@ namespace Durin
 		for (auto* Binding : std::exchange(DeferredUniformExpressions, {}))
 		{
 			const auto& Material = Binding->MaterialResource;
-			if (!Binding->bUniformsRequested || !Material || !Material->IsRenderingThreadShaderMapComplete()) continue;
+			if (!Binding->bUniformsRequested || !Material || !Material->GetRenderingThreadShaderMap()) continue;
 			const auto& Map = Material->GetRenderingThreadShaderMap();
 			auto& Cache = Binding->UniformExpressionCache;
 			if (Cache.IsUpToDate(Map.get()) || !Binding->EvaluateUniformExpressions(Map)) continue;
@@ -176,12 +176,9 @@ namespace Durin
 		// Compare against the incoming state before changing a shared resource. A
 		// direct caller may already have replaced the map on the same resource.
 		std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderBinding*>> Scenes;
-		const auto Installed = [](const FMaterial& Material) {
-			return FPublication{Material.GetRenderingThreadShaderMap(), Material.IsPreparing_RenderThread()};
-		};
 		const auto Incoming = [&](const std::shared_ptr<const FMaterial>& Material) {
 			const auto It = Updates.find(std::const_pointer_cast<FMaterial>(Material));
-			return It == Updates.end() ? Installed(*Material) : It->second;
+			return It == Updates.end() ? Material->GetRenderingThreadShaderMap() : It->second;
 		};
 		const auto Collect = [&](FMaterialRenderBinding* Binding, bool RetireDraws) {
 			for (const auto& [Scene, References] : Binding->SceneReferences)
@@ -197,9 +194,9 @@ namespace Durin
 			const auto& Old = Binding->MaterialResource;
 			if (Old && Material && Old != Material && Binding->DrawPolicy == Policy)
 			{
-				const auto Current = Installed(*Old);
+				const auto& Current = Old->GetRenderingThreadShaderMap();
 				// Cached commands may still hold the old resource after the switch.
-				if (Current.ShaderMap && Current == Incoming(Material) && Current == Incoming(Old))
+				if (Current && Current == Incoming(Material) && Current == Incoming(Old))
 					Reused.emplace(Binding, !Binding->SceneReferences.empty() && Binding->HasStableOpaqueDepth_RenderThread());
 			}
 			Binding->InvalidateParameters_RenderThread();
@@ -214,8 +211,8 @@ namespace Durin
 			if (!Materials.empty()) Scene->UpdateStaticDrawListsForMaterials(Materials);
 			Scene->InvalidateOcclusionHistory_RenderThread();
 		}
-		for (auto& [Material, State] : Updates)
-			Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Preparing);
+		for (auto& [Material, Map] : Updates)
+			Material->RenderingThreadShaderMap = std::move(Map);
 		for (auto& [Binding, Material, Policy] : Items)
 		{
 			if (Binding->Proxy.bOwnerReleased) continue;
@@ -328,7 +325,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		const auto* Map = GetShaderMap_RenderThread();
-		if (!Map || MaterialResource->IsPreparing_RenderThread() || Map->MaterialModifiesMeshPosition()) return false;
+		if (!Map || !Map->IsComplete() || Map->MaterialModifiesMeshPosition()) return false;
 		const auto Draw = GetDrawBinding(GetFeatureLevel());
 		bHasValidatedOpaqueDepth = Draw && !Draw->Properties.bIsSky
 			&& Draw->Properties.BlendMode == EMaterialBlendMode::Opaque
@@ -354,7 +351,7 @@ namespace Durin
 	auto FMaterialRenderBinding::GetDrawBinding(ERHIFeatureLevel Level) const -> std::optional<FMaterialDrawBinding>
 	{
 		const auto* Material = GetMaterialNoFallback(Level);
-		if (!Material || !Material->IsRenderingThreadShaderMapComplete()) return {};
+		if (!Material) return {};
 		const auto& Compiled = Material->GetRenderingThreadShaderMap()->GetCompilationOutput().StaticProperties;
 		return FMaterialDrawBinding{*this, *Material, DrawPolicy.Apply(Compiled)};
 	}

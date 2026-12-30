@@ -4,6 +4,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/StringConvert.h"
 #include "ShaderBuild/ShaderPaths.h"
+#include "ShaderCompileUtilities.h"
 
 namespace Durin
 {
@@ -27,6 +28,9 @@ namespace Durin
 		if (!Root.IsObject()
 			|| Root.GetView("Version").GetUInt() != GShaderManifestVersion)
 			return false;
+		// At startup, accept manifests from prior sessions. After reload, only trust
+		// discovery performed in this generation, even if an older writer finishes late.
+		if (!Generation.empty() && Root.GetView("Generation").GetString() != Generation) return false;
 
 		FShaderMetaData Candidate;
 		const std::string Signature =
@@ -58,6 +62,9 @@ namespace Durin
 				|| PortablePath.size() > GMaximumDependencyPathLength
 				|| !PortablePath.starts_with('/')
 				|| !StringUtils::IsHex(Hash, 16)) return false;
+			std::string ResolvedPath;
+			if (!FShaderPaths::TryMakeVirtualSourcePath(PhysicalPath, ResolvedPath)
+				|| ResolvedPath != PortablePath) return false;
 
 			FFileFingerprint Fingerprint;
 			Fingerprint.NormalizedPath = PhysicalPath;
@@ -74,6 +81,14 @@ namespace Durin
 		}
 		if (!std::ranges::is_sorted(Candidate.PortableDependencies, {},
 			&FShaderPortableDependency::VirtualPath)) return false;
+		if (Candidate.SourceTreeSignature.IsZero()
+			|| ShaderCompileUtilities::SourceTreeSignature(Candidate.PortableDependencies) != Candidate.SourceTreeSignature)
+			return false;
+		for (const auto& Fingerprint : Candidate.Dependencies)
+		{
+			const auto Reused = Files.TryReuse(Fingerprint);
+			if (!Reused || *Reused != EFileFingerprintReuseStatus::Current) return false;
+		}
 		OutMetaData = std::move(Candidate);
 		return true;
 	}
@@ -88,6 +103,7 @@ namespace Durin
 		FJsonNodeRef Root = Document.GetMutableRoot();
 		Root.EnsureObject();
 		Root.SetChildValue("Version", GShaderManifestVersion);
+		if (!Generation.empty()) Root.SetChildValue("Generation", Generation);
 		Root.SetChildValue("SourceTreeSignature",
 			MetaData.SourceTreeSignature.ToString());
 		FJsonNodeRef Dependencies = Root.AddArray("Dependencies");

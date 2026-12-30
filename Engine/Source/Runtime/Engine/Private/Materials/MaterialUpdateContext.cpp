@@ -67,8 +67,7 @@ namespace Durin
 
 	auto FMaterialUpdateContext::AddResource(const std::shared_ptr<FMaterial>& Resource) -> void
 	{
-		Resources.try_emplace(Resource, Resource->GetGameThreadShaderMap(),
-			Resource->GetResourceStatus().State == EMaterialResourceState::Preparing);
+		Resources.insert_or_assign(Resource, Resource->GetGameThreadShaderMap());
 	}
 
 #if DURIN_WITH_EDITOR

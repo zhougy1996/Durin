@@ -69,8 +69,6 @@ namespace Durin::Testing
 			OutIdentity = "cook-fixture-input-v1";
 			return {};
 		}
-		auto BuildSourceDependencyManifest(std::string_view, const Durin::FShaderCompileOptions&,
-			std::vector<Durin::FShaderSourceDependencyFingerprint>&) -> Durin::FShaderOperationResult override { return std::unexpected("ShaderBuild module is unavailable."); }
 		auto BuildSourceTree(std::string_view, const Durin::FShaderCompileOptions&)
 			-> std::expected<std::shared_ptr<const Durin::FShaderSourceTree>, std::string> override { return std::unexpected("ShaderBuild module is unavailable."); }
 		auto BuildCookedLibrary(Durin::EShaderTargetPlatform, Durin::EShaderTargetProfile, Durin::FByteBuffer& Out, std::shared_ptr<const Durin::FShaderSourceArtifacts> Sources, const std::function<bool()>&, const Durin::FMaterialShaderCodeTable&) -> Durin::FShaderCompletion override

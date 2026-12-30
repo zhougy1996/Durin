@@ -6,160 +6,179 @@
 #include "MetalLibraryBuild.h"
 #include "MetalShaderFormat.h"
 #include "ShaderSharedOutput.h"
-#include "ShaderCaptureLimits.h"
+#include "ShaderOutputCache.h"
 #include "Shader/ShaderCompiledOutput.h"
-#include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 
 namespace Durin
 {
 	namespace
 	{
-		thread_local std::vector<const IShaderBuildRequest*> ShaderCallbacks;
 		auto CanceledShader() -> FShaderCompilerResult { return {.Status = EShaderBuildStatus::Canceled}; }
-	}
-
-	auto ShaderBuildPrivate::GetInitialMetalLibraryBuildPolicy(bool bForceRecompile, bool bCacheOnly) -> DerivedData::FBuildPolicy
-	{
-		using DerivedData::EBuildPolicy;
-		const auto Query = bForceRecompile ? EBuildPolicy::None : EBuildPolicy::CacheQuery;
-		const auto Build = bCacheOnly ? EBuildPolicy::None : EBuildPolicy::BuildLocal;
-		return Query | Build | EBuildPolicy::CacheStoreOnBuild;
 	}
 
 	struct FShaderBuilder::FAsyncState : std::enable_shared_from_this<FAsyncState>
 	{
-		struct FFlightKey
-		{
-			FXxHash128 OutputKey;
-			uint64 MaximumOutputBytes = 0;
-			bool bForceRecompile = false;
-
-			auto operator==(const FFlightKey&) const -> bool = default;
-		};
-		struct FFlightKeyHash
-		{
-			auto operator()(const FFlightKey& Key) const noexcept -> size_t
-			{
-				return std::hash<FXxHash128>{}({Key.OutputKey.HashLow ^ Key.MaximumOutputBytes,
-					Key.OutputKey.HashHigh ^ uint64(Key.bForceRecompile)});
-			}
-		};
-		struct FFlight;
+		using FOwner = DerivedData::FRequestOwner;
+		using EPriority = DerivedData::ERequestPriority;
+		struct FJob;
 		struct FSubscriber final : IShaderBuildRequest, std::enable_shared_from_this<FSubscriber>
 		{
 			std::weak_ptr<FAsyncState> State;
+			std::shared_ptr<FOwner> Owner = std::make_shared<FOwner>();
+			std::weak_ptr<FJob> Job; // Protected by the job table lock.
 			std::shared_ptr<const FGeneratedShaderCompileRequest> Request;
 			FShaderBuildRequestOptions Options;
 			ESourceKind SourceKind = ESourceKind::Generated;
 			FShaderBuildCompletion Completion;
-			mutable std::mutex Mutex;
-			std::condition_variable Condition;
-			Tasks::FTask Preparation;
-			std::shared_ptr<FFlight> Flight;
-			enum class EDelivery { Pending, Delivering, Completed };
-			EDelivery Delivery = EDelivery::Pending;
-			bool Published = false;
 			bool BinaryMetal = false;
-			std::atomic_bool NativeStarted = false;
 			std::atomic_bool Canceled = false;
 			std::string NativeProducer;
 			DerivedData::FBuildPolicy NativePolicy;
-			DerivedData::FRequestOwner RequestOwner;
 			FShaderCompilerResult NativeOutput;
 			size_t NativeIndex = 0;
 			auto Finish(FShaderCompilerResult Output) -> void
 			{
-				{ std::lock_guard Lock(Mutex); if (Delivery != EDelivery::Pending) return; }
-				if (BinaryMetal && Output && !NativeStarted.exchange(true))
+				auto Callback = std::exchange(Completion, {});
+				if (!Callback) return;
+				try
 				{
-					if (Output.GetRetainedSize() > Request->MaximumOutputBytes)
-						Output = FShaderCompilerResult::Failure("Metal source result exceeds retained-output budget.");
-					else if (auto Owner = State.lock())
-					{
-						NativeOutput = std::move(Output);
-						return Owner->SubmitNative(shared_from_this());
-					}
-					else Output = FShaderCompilerResult::Failure("Shader build owner was retired.");
+					if (Canceled || (Options.IsCancelled && Options.IsCancelled())) Output = CanceledShader();
 				}
-				FShaderBuildCompletion Callback;
-				{
-					std::lock_guard Lock(Mutex);
-					if (Delivery != EDelivery::Pending) return;
-					Delivery = EDelivery::Delivering;
-					Callback = std::move(Completion);
-				}
-				try { if (Canceled.load() || (Options.IsCancelled && Options.IsCancelled())) Output = CanceledShader(); } catch (...) { Output = FShaderCompilerResult::Failure("Shader cancellation observer failed."); }
-				ShaderCallbacks.push_back(this);
-				try { if (Callback) Callback(std::move(Output)); } catch (...) { }
-				Callback = {};
-				ShaderCallbacks.pop_back();
-				{ std::lock_guard Lock(Mutex); Delivery = EDelivery::Completed; }
-				Condition.notify_all();
+				catch (...) { Output = FShaderCompilerResult::Failure("Shader cancellation observer failed."); }
+				Request.reset();
+				Options.IsCancelled = {};
+				NativeOutput = {};
+				try { Callback(std::move(Output)); } catch (...) {}
 			}
-			auto ReleaseCaptures() -> void
+			auto Accept(FShaderCompilerResult Output) -> void
 			{
-				std::shared_ptr<const FGeneratedShaderCompileRequest> RetiredRequest;
-				std::function<bool()> RetiredObserver;
-				{ std::lock_guard Lock(Mutex); RetiredRequest = std::move(Request); RetiredObserver = std::move(Options.IsCancelled); NativeOutput = {}; }
+				if (!BinaryMetal || !Output || Canceled) return Finish(std::move(Output));
+				if (Output.GetRetainedSize() > Request->MaximumOutputBytes)
+					return Finish(FShaderCompilerResult::Failure("Metal source result exceeds retained-output budget."));
+				NativeOutput = std::move(Output);
+				if (auto Queue = State.lock()) return Queue->SubmitNative(shared_from_this());
+				Finish(CanceledShader());
 			}
-			auto Start() -> void;
+			auto Deliver(FJob& Producer, FShaderCompilerResult Output) -> void;
 			auto RequestCancel() -> bool override;
 			auto SetPriority(EShaderBuildPriority Priority) -> void override;
-			auto Wait() -> EShaderBuildWaitResult override;
-			auto IsComplete() const -> bool override;
+			auto IsComplete() const -> bool override { return Owner->Poll(); }
+			auto Wait() -> EShaderBuildWaitResult override
+			{
+				if (!IsComplete() && (IsInRenderingThread() || DerivedData::FRequestBarrier::HasBarrierForOwnerOnCallingThread(*Owner)))
+					return EShaderBuildWaitResult::WouldBlock;
+				Owner->Wait();
+				return EShaderBuildWaitResult::Completed;
+			}
 		};
-		struct FFlight
+
+		struct FJob
 		{
-			FFlightKey Key;
-			std::shared_ptr<const FShaderSessionRecipe> Recipe;
+			FXxHash128 Key;
+			bool Forced;
+			FShaderCompileOptions Options;
+			std::shared_ptr<FOwner> Owner = std::make_shared<FOwner>();
 			std::optional<FShaderCompilerResult> CachedProduct;
 			std::vector<std::shared_ptr<FSubscriber>> Subscribers;
-			DerivedData::FRequestOwner Owner;
+
+			auto ReadResult(const DerivedData::FBuildCompleteParams& Completion) -> FShaderCompilerResult
+			{
+				using namespace DerivedData;
+				if (Completion.Status == EStatus::Canceled) return CanceledShader();
+				if (Completion.Status == EStatus::Ok)
+					return CachedProduct ? std::move(*CachedProduct) : ShaderSharedOutput::Assemble(Options, Completion.Output);
+
+				FShaderCompilerResult Output;
+				Output.Errors = ShaderSharedOutput::ReadErrors(Completion.Output);
+				if (!Output.Errors.empty()) return Output;
+				std::string Diagnostic;
+				if (!Completion.Output.GetLogs().empty())
+					Diagnostic = Completion.Output.GetLogs().front().Text.substr(0, ShaderBuildDiagnosticMaxBytes);
+				for (const auto& Message : Completion.Output.GetMessages())
+				{
+					if (Diagnostic.size() >= ShaderBuildDiagnosticMaxBytes) break;
+					if (!Diagnostic.empty()) Diagnostic += '\n';
+					Diagnostic.append(Message.Text, 0, ShaderBuildDiagnosticMaxBytes - Diagnostic.size());
+				}
+				Output.AddError(std::move(Diagnostic));
+				return Output;
+			}
+
+			auto UpdatePriority() -> void
+			{
+				auto Priority = EPriority::Low;
+				for (const auto& Item : Subscribers) Priority = std::min(Priority, Item->Owner->GetPriority());
+				Owner->SetPriority(Priority);
+			}
 		};
-		FShaderBuilder* Builder;
-		mutable std::mutex Mutex;
-		bool Closed = false;
-		std::vector<std::shared_ptr<FSubscriber>> Operations;
-		std::unordered_map<FFlightKey, std::shared_ptr<FFlight>, FFlightKeyHash> Flights;
-		std::vector<std::shared_ptr<FFlight>> CompilerOperations;
+
 		explicit FAsyncState(FShaderBuilder* InBuilder) : Builder(InBuilder) {}
-		auto PruneCompilerOperations() -> void
+		FShaderBuilder* Builder;
+		std::mutex Mutex;
+		bool Closed = false;
+		bool WarmupStarted = false;
+		FShaderOutputCache OutputCache;
+		std::unordered_map<FXxHash128, std::shared_ptr<FJob>> Jobs, ForcedJobs;
+
+		// Retain only DDC owners for shutdown, never completed requests or their payloads.
+		std::vector<std::shared_ptr<FOwner>> Owners;
+		auto Track(const std::shared_ptr<FOwner>& Owner) -> void
 		{
-			std::erase_if(CompilerOperations, [&](const auto& Flight) {
-				if (!Flight->Owner.Poll()) return false;
-				Flight->Recipe.reset(); return true;
-			});
+			if (Owners.size() == Owners.capacity())
+				std::erase_if(Owners, [](const auto& Item) { return Item->Poll(); });
+			Owners.push_back(Owner);
 		}
-		auto Priority(const std::shared_ptr<FFlight>& Flight) -> void
+
+		auto Complete(const std::shared_ptr<FJob>& Job, FShaderCompilerResult Output,
+			const DerivedData::FBuildOutput& Product = {}) -> void
 		{
-			auto Priority = EShaderBuildPriority::Low;
-			for (const auto& Subscriber : Flight->Subscribers) Priority = std::min(Priority, Subscriber->Options.Priority);
-			Flight->Owner.SetPriority(static_cast<DerivedData::ERequestPriority>(Priority));
-		}
-		auto Complete(const std::shared_ptr<FFlight>& Flight, FShaderCompilerResult Output) -> void
-		{
+			std::vector<std::shared_ptr<FSubscriber>> Subscribers;
 			{
 				std::lock_guard Lock(Mutex);
-				const auto It = Flights.find(Flight->Key);
-				if (It != Flights.end() && It->second == Flight) Flights.erase(It);
+				if (Output) OutputCache.Store(Job->Key, Output, Product);
+				(Job->Forced ? ForcedJobs : Jobs).erase(Job->Key);
+				Subscribers.swap(Job->Subscribers);
+				for (const auto& Item : Subscribers) Item->Job.reset();
 			}
-			for (;;) {
-				std::shared_ptr<FSubscriber> Subscriber;
-				std::optional<DerivedData::FRequestBarrier> Publication;
-				{
-					std::lock_guard Lock(Mutex);
-					if (Flight->Subscribers.empty()) break;
-					Subscriber = Flight->Subscribers.back();
-					// Publish delivery before releasing the producer dependency seen by Wait/Cancel.
-					Publication.emplace(Subscriber->RequestOwner, DerivedData::ERequestBarrierFlags::Priority);
-					Flight->Subscribers.pop_back();
-					Subscriber->Flight.reset();
-				}
-				try { Subscriber->RequestOwner.LaunchTask("ShaderBuildCompletion", [Subscriber, Output]() mutable { Subscriber->Finish(std::move(Output)); }); }
-				catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Shader completion dispatch failed.")); }
+			for (const auto& Item : Subscribers)
+			{
+				if (Output && !Product.CheckLimits({.MaximumTotalBytes = Item->Request->MaximumOutputBytes}))
+					Item->Deliver(*Job, FShaderCompilerResult::Failure("Shader output exceeds the request output budget."));
+				else Item->Deliver(*Job, Output);
 			}
 		}
+
+		auto Start(const std::shared_ptr<FSubscriber>& Subscriber) -> void
+		{
+			DerivedData::FRequestBarrier Admission(*Subscriber->Owner, DerivedData::ERequestBarrierFlags::Priority);
+			bool Rejected;
+			{
+				std::lock_guard Lock(Mutex);
+				Rejected = Closed;
+				if (!Rejected) Track(Subscriber->Owner);
+			}
+			if (Rejected) return Subscriber->Finish(CanceledShader());
+			const auto& Settings = Subscriber->Options;
+			if ((!Subscriber->BinaryMetal && (!Settings.NativeProducerIdentity.empty() || Settings.bNativeCacheOnly))
+				|| Settings.NativeProducerIdentity.size() > 512
+				|| std::ranges::any_of(Settings.NativeProducerIdentity, [](unsigned char Value) { return Value < 32 || Value > 126; })
+				|| (Settings.bNativeCacheOnly && (Settings.NativeProducerIdentity.empty() || Subscriber->Request->bForceRecompile)))
+				return Subscriber->Finish(FShaderCompilerResult::Failure("Shader native producer options are invalid."));
+			if (Subscriber->BinaryMetal && Subscriber->Request->MaximumOutputBytes > ShaderCompiledOutput::MaximumValueBytes)
+				return Subscriber->Finish(FShaderCompilerResult::Failure("Shader output exceeds the supported byte limit."));
+			if (Settings.bInlineExecution && IsInRenderingThread())
+				return Subscriber->Finish(FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread."));
+			if (!Settings.bInlineExecution && !IsTaskSchedulerRunning())
+				return Subscriber->Finish(FShaderCompilerResult::Failure("Shader preparation task scheduler is unavailable."));
+			auto Work = [Queue = shared_from_this(), Subscriber] {
+				try { Queue->Prepare(Subscriber); }
+				catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Shader preparation failed.")); }
+			};
+			if (Settings.bInlineExecution) Work();
+			else Subscriber->Owner->LaunchTask("ShaderPrepare", std::move(Work));
+		}
+
 		auto Prepare(const std::shared_ptr<FSubscriber>& Subscriber) -> void
 		{
 			if (Subscriber->Canceled.load() || (Subscriber->Options.IsCancelled && Subscriber->Options.IsCancelled())) return Subscriber->Finish(CanceledShader());
@@ -177,44 +196,41 @@ namespace Durin
 			auto Prepared = Builder->PrepareBuild(Subscriber->Request, Subscriber->SourceKind);
 			if (!Prepared) return Subscriber->Finish(FShaderCompilerResult::Failure(Prepared.error()));
 			if (Subscriber->Canceled.load()) return Subscriber->Finish(CanceledShader());
-			if (!Subscriber->Request->bForceRecompile)
-			{
-				auto Retained = Builder->OutputCache.Find(Prepared->OutputKey, std::min(ShaderCompiledOutput::MaximumValueBytes, Subscriber->Request->MaximumOutputBytes));
-				if (Retained) return Subscriber->Finish(std::move(*Retained));
-			}
-			std::shared_ptr<FFlight> Flight;
-			std::unique_ptr<DerivedData::FRequestBarrier> AdmissionBarrier;
-			bool Leader = false;
+			const auto OutputKey = Prepared->Request.Action.GetKey().GetHash();
+			const bool Forced = Subscriber->Request->bForceRecompile;
+			std::optional<DerivedData::FRequestBarrier> Admission;
+			std::optional<FShaderCompilerResult> Cached;
+			std::shared_ptr<FJob> Job;
 			{
 				std::lock_guard Lock(Mutex);
-				PruneCompilerOperations();
-				if (Subscriber->Canceled.load() || Closed) { }
-				else
+				if (Closed || Subscriber->Canceled) Cached = CanceledShader();
+				else if (!Forced) Cached = OutputCache.Find(OutputKey, Subscriber->Request->MaximumOutputBytes);
+				if (!Cached)
 				{
-					const FFlightKey Key{.OutputKey = Prepared->OutputKey,
-						.MaximumOutputBytes = Subscriber->Request->MaximumOutputBytes,
-						.bForceRecompile = Subscriber->Request->bForceRecompile};
-					const auto Existing = Flights.find(Key);
-					if (Existing != Flights.end()) Flight = Existing->second;
-					else
+					auto& Table = Forced ? ForcedJobs : Jobs;
+					auto& Entry = Table[OutputKey];
+					if (!Entry)
 					{
-						Flight = std::make_shared<FFlight>();
-						AdmissionBarrier = std::make_unique<DerivedData::FRequestBarrier>(Flight->Owner);
-						Flight->Key = Key; Flight->Recipe = std::move(Prepared->Recipe);
-
-						Flights.emplace(Key, Flight); CompilerOperations.push_back(Flight); Leader = true;
+						Entry = std::make_shared<FJob>(OutputKey, Forced, std::move(Prepared->Options));
+						Admission.emplace(*Entry->Owner, DerivedData::ERequestBarrierFlags::Priority);
+						Track(Entry->Owner);
 					}
-					if (Flight) { Flight->Subscribers.push_back(Subscriber); Subscriber->Flight = Flight; Priority(Flight); }
+					Job = Entry;
+					Job->Subscribers.push_back(Subscriber);
+					Subscriber->Job = Job;
+					// The shared owner is a dependency, not a task waiting on another task.
+					DerivedData::IRequestOwner& Consumer = *Subscriber->Owner;
+					Consumer.Begin(*Job->Owner);
+					Job->UpdatePriority();
 				}
 			}
-			if (!Flight) return Subscriber->Finish(CanceledShader());
-			if (!Leader) return;
-			SubmitFlight(Flight);
+			if (Cached) return Subscriber->Accept(std::move(*Cached));
+			if (Admission) SubmitJob(Job, std::move(Prepared->Request));
 		}
+
 		auto SubmitNative(const std::shared_ptr<FSubscriber>& Subscriber) -> void
 		{
 			using namespace DerivedData;
-			FRequestBarrier Barrier(Subscriber->RequestOwner);
 			if (Subscriber->Canceled.load()) return Subscriber->Finish(CanceledShader());
 			if (Subscriber->NativeIndex == Subscriber->NativeOutput.CompiledShaders.size())
 				return Subscriber->Finish(std::move(Subscriber->NativeOutput));
@@ -226,7 +242,7 @@ namespace Durin
 				const auto* Value = Output.FindValue(FValueId::FromName("Library"));
 				return Value && ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes()) ? "" : "Invalid cached Metal library.";
 			};
-			Builder->BuildService->Submit(std::move(*Request), Subscriber->RequestOwner,
+			Builder->BuildService.Submit(std::move(*Request), *Subscriber->Owner,
 				[Self = shared_from_this(), Subscriber](FBuildCompleteParams Completion) {
 					try
 					{
@@ -251,112 +267,76 @@ namespace Durin
 					catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Metal library completion failed.")); }
 				}, Subscriber->NativePolicy);
 		}
-		auto SubmitFlight(const std::shared_ptr<FFlight>& Flight) -> void
+		auto SubmitJob(const std::shared_ptr<FJob>& Job, FShaderSessionRequest Request) -> void
 		{
 			using namespace DerivedData;
 			try
 			{
-				auto Request = MakeShaderSessionRequest(Flight->Recipe);
-				if (!Request) return Complete(Flight, FShaderCompilerResult::Failure(Request.error()));
-				Request->ValidateOutput = [Flight](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
-					if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes})) return {};
-					auto Product = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Output);
+				Request.ValidateOutput = [Job](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
+					if (Source == EBuildOutputSource::Local) return {};
+					auto Product = ShaderSharedOutput::Assemble(Job->Options, Output);
 					if (!Product) return "Invalid cached shader product.";
-					Flight->CachedProduct.emplace(std::move(Product));
+					Job->CachedProduct.emplace(std::move(Product));
 					return {};
 				};
-				const auto Policy = Flight->Key.bForceRecompile ? EBuildPolicy::BuildLocal | EBuildPolicy::CacheStoreOnBuild : EBuildPolicy::Default;
-				Builder->BuildService->Submit(std::move(*Request), Flight->Owner,
-					[Self = shared_from_this(), Flight](FBuildCompleteParams Completion) {
-						try
-						{
-							FShaderCompilerResult Output;
-							if (Completion.Status == EStatus::Canceled) Output = CanceledShader();
-							else if (Completion.Status == EStatus::Ok)
-							{
-								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes}))
-									return Self->Complete(Flight, FShaderCompilerResult::Failure("Shader output exceeds the request output budget."));
-								Output = Flight->CachedProduct ? std::move(*Flight->CachedProduct)
-									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
-								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Key.OutputKey, Output, Completion.Output);
-							}
-							else
-							{
-								std::string Diagnostic(Completion.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Completion.Output.GetLogs().front().Text));
-								for (const auto& Message : Completion.Output.GetMessages())
-								{
-									if (!Diagnostic.empty()) Diagnostic += '\n';
-									Diagnostic.append(Message.Text, 0, ShaderBuildDiagnosticMaxBytes - std::min(Diagnostic.size(), ShaderBuildDiagnosticMaxBytes));
-									if (Diagnostic.size() >= ShaderBuildDiagnosticMaxBytes) break;
-								}
-								Output.Errors = ShaderSharedOutput::ReadErrors(Completion.Output);
-								if (Output.Errors.empty()) Output.AddError(std::move(Diagnostic));
-							}
-							Self->Complete(Flight, std::move(Output));
-						}
-						catch (...) { Self->Complete(Flight, FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
+				const auto Policy = Job->Forced ? EBuildPolicy::BuildLocal | EBuildPolicy::CacheStoreOnBuild : EBuildPolicy::Default;
+				Builder->BuildService.Submit(std::move(Request), *Job->Owner,
+					[Self = shared_from_this(), Job](FBuildCompleteParams Completion) {
+						FShaderCompilerResult Output;
+						try { Output = Job->ReadResult(Completion); }
+						catch (...) { Output = FShaderCompilerResult::Failure("Shader product assembly failed."); }
+						Self->Complete(Job, std::move(Output), Completion.Output);
 					}, Policy);
 			}
-			catch (...) { Complete(Flight, FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
+			catch (...) { Complete(Job, FShaderCompilerResult::Failure("Shader submission failed.")); }
 		}
 	};
+
+	auto FShaderBuilder::FAsyncState::FSubscriber::Deliver(FJob& Producer, FShaderCompilerResult Output) -> void
+	{
+		DerivedData::IRequestOwner& Consumer = *Owner;
+		Consumer.End(*Producer.Owner, [&] {
+			try
+			{
+				Consumer.LaunchTask("ShaderBuildCompletion", [Self = shared_from_this(), Result = std::move(Output)]() mutable {
+					try { Self->Accept(std::move(Result)); }
+					catch (...) { Self->Finish(FShaderCompilerResult::Failure("Shader completion failed.")); }
+				});
+			}
+			catch (...) { Finish(FShaderCompilerResult::Failure("Shader completion dispatch failed.")); }
+		});
+	}
+
 	auto FShaderBuilder::FAsyncState::FSubscriber::RequestCancel() -> bool
 	{
-		if (Canceled.exchange(true)) return false;
-		if (auto Owner = State.lock())
+		if (IsComplete() || Canceled.exchange(true)) return false;
+		std::shared_ptr<FJob> Pending;
+		if (auto Queue = State.lock())
 		{
-			std::lock_guard Lock(Owner->Mutex);
-			if (auto Pending = std::exchange(Flight, {}))
+			std::lock_guard Lock(Queue->Mutex);
+			Pending = Job.lock();
+			Job.reset();
+			if (Pending)
 			{
-				std::erase_if(Pending->Subscribers, [&](const auto& Item) { return Item.get() == this; });
-				if (Pending->Subscribers.empty())
-				{
-					const auto It = Owner->Flights.find(Pending->Key);
-					if (It != Owner->Flights.end() && It->second == Pending) {
-						Owner->Flights.erase(It);
-					}
-				}
-				else Owner->Priority(Pending);
+				std::erase(Pending->Subscribers, shared_from_this());
+				Pending->UpdatePriority();
 			}
 		}
-		// CompilerOperations retains abandoned producers until their owner and callbacks finish.
-		bool PublishedNow;
-		{ std::lock_guard Lock(Mutex); PublishedNow = Published; }
-		if (PublishedNow) Finish(CanceledShader());
+		// Withdrawing demand never cancels a shared DDC owner. New requests can still join.
+		if (Pending) Deliver(*Pending, CanceledShader());
 		return true;
 	}
+
 	auto FShaderBuilder::FAsyncState::FSubscriber::SetPriority(EShaderBuildPriority Priority) -> void
 	{
-		if (auto Owner = State.lock()) {
-			{ std::lock_guard Lock(Owner->Mutex); Options.Priority = Priority; if (Flight) Owner->Priority(Flight); }
-			for (;;) {
-				{ std::lock_guard Lock(Owner->Mutex); Priority = Options.Priority; }
-				RequestOwner.SetPriority(static_cast<DerivedData::ERequestPriority>(Priority));
-				{ std::lock_guard Lock(Owner->Mutex); if (Priority == Options.Priority) return; }
-			}
+		Owner->SetPriority(static_cast<EPriority>(Priority));
+		if (auto Queue = State.lock())
+		{
+			std::lock_guard Lock(Queue->Mutex);
+			if (auto Pending = Job.lock()) Pending->UpdatePriority();
 		}
-		RequestOwner.SetPriority(static_cast<DerivedData::ERequestPriority>(Priority));
 	}
-	auto FShaderBuilder::FAsyncState::FSubscriber::IsComplete() const -> bool
-	{
-		{ std::lock_guard Lock(Mutex); if (Delivery != EDelivery::Completed || !Published || (Preparation.IsValid() && !Preparation.IsCompleted())) return false; }
-		return RequestOwner.Poll();
-	}
-	auto FShaderBuilder::FAsyncState::FSubscriber::Wait() -> EShaderBuildWaitResult
-	{
-		if (!IsComplete() && (std::ranges::contains(ShaderCallbacks, this) || IsInRenderingThread())) return EShaderBuildWaitResult::WouldBlock;
-		Tasks::FTask Task;
-		{ std::unique_lock Lock(Mutex); Condition.wait(Lock, [&] { return Published; }); Task = Preparation; }
-		if (Task.IsValid() && !Task.Wait()) return EShaderBuildWaitResult::WouldBlock;
-		std::shared_ptr<FFlight> Pending;
-		if (auto Owner = State.lock()) { std::lock_guard Lock(Owner->Mutex); Pending = Flight; }
-		if (Pending) Pending->Owner.Wait();
-		RequestOwner.Wait();
-		{ std::unique_lock Lock(Mutex); Condition.wait(Lock, [&] { return Delivery == EDelivery::Completed; }); }
-		ReleaseCaptures();
-		if (auto Owner = State.lock()) { std::lock_guard Lock(Owner->Mutex); Owner->PruneCompilerOperations(); }
-		return EShaderBuildWaitResult::Completed;
-	}
+
 	auto FShaderBuilder::CompileRequest(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
 		FShaderBuildCompletion Completion, ESourceKind SourceKind) -> FShaderBuildHandle
 	{
@@ -365,78 +345,20 @@ namespace Durin
 		Subscriber->BinaryMetal = Request.Target == MetalLibraryShaderTarget;
 		if (Subscriber->BinaryMetal)
 		{
-			Subscriber->NativePolicy = ShaderBuildPrivate::GetInitialMetalLibraryBuildPolicy(
-				Request.bForceRecompile, Options.bNativeCacheOnly);
+			using DerivedData::EBuildPolicy;
+			const auto Query = Request.bForceRecompile ? EBuildPolicy::None : EBuildPolicy::CacheQuery;
+			const auto Build = Options.bNativeCacheOnly ? EBuildPolicy::None : EBuildPolicy::BuildLocal;
+			Subscriber->NativePolicy = Query | Build | EBuildPolicy::CacheStoreOnBuild;
 			Request.Target = MetalShaderTarget;
 		}
 		Subscriber->SourceKind = SourceKind; Subscriber->State = Async;
 		Subscriber->Request = std::make_shared<const FGeneratedShaderCompileRequest>(std::move(Request));
 		Subscriber->Options = std::move(Options); Subscriber->Completion = std::move(Completion);
-		Subscriber->RequestOwner.SetPriority(static_cast<DerivedData::ERequestPriority>(Subscriber->Options.Priority));
-		Subscriber->Start();
+		Subscriber->Owner->SetPriority(static_cast<DerivedData::ERequestPriority>(Subscriber->Options.Priority));
+		Async->Start(Subscriber);
 		return FShaderBuildHandle(std::move(Subscriber));
 	}
-	auto FShaderBuilder::FAsyncState::FSubscriber::Start() -> void
-	{
-		const auto Subscriber = shared_from_this();
-		const auto Owner = State.lock();
-		const auto Publish = [this] {
-			{ std::lock_guard Lock(Mutex); Published = true; }
-			Condition.notify_all();
-		};
-		const auto Complete = [this, &Publish](FShaderCompilerResult Output) { Finish(std::move(Output)); Publish(); };
-		if (!Owner) { Canceled = true; return Complete(CanceledShader()); }
-		bool Closed;
-		{
-			std::lock_guard Lock(Owner->Mutex);
-			Closed = Owner->Closed;
-		}
-		if (Closed) Canceled = true;
-		if (Canceled.load()) return Complete(CanceledShader());
-		if ((!BinaryMetal && (!Options.NativeProducerIdentity.empty() || Options.bNativeCacheOnly))
-			|| Options.NativeProducerIdentity.size() > 512
-			|| std::ranges::any_of(Options.NativeProducerIdentity, [](unsigned char Value) { return Value < 32 || Value > 126; })
-			|| (Options.bNativeCacheOnly && (Options.NativeProducerIdentity.empty() || Request->bForceRecompile)))
-			return Complete(FShaderCompilerResult::Failure("Shader native producer options are invalid."));
-		if (BinaryMetal && Request->MaximumOutputBytes > ShaderCompiledOutput::MaximumValueBytes)
-			return Complete(FShaderCompilerResult::Failure("Shader output exceeds the supported byte limit."));
-		if (Options.bInlineExecution && IsInRenderingThread())
-			return Complete(FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread."));
-		if (!Options.bInlineExecution && !IsTaskSchedulerRunning())
-			return Complete(FShaderCompilerResult::Failure("Shader preparation task scheduler is unavailable."));
-		std::vector<std::shared_ptr<FSubscriber>> Retired;
-		{ std::lock_guard Lock(Owner->Mutex); Retired = Owner->Operations; }
-		std::erase_if(Retired, [](const auto& Item) { return !Item->IsComplete(); });
-		{
-			std::lock_guard Lock(Owner->Mutex);
-			for (const auto& Item : Retired) {
-				Item->ReleaseCaptures();
-				const auto It = std::ranges::find(Owner->Operations, Item);
-				if (It != Owner->Operations.end()) { Owner->Operations.erase(It); }
-			}
-			Owner->PruneCompilerOperations();
-			Closed = Owner->Closed;
-			if (!Closed) Owner->Operations.push_back(Subscriber);
-		}
-		if (Closed) Canceled = true;
-		if (Canceled.load()) return Complete(CanceledShader());
-		if (Options.bInlineExecution) {
-			try { Owner->Prepare(Subscriber); }
-			catch (...) { Finish(FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
-		}
-		else {
-			EShaderBuildPriority Priority;
-			{ std::lock_guard Lock(Owner->Mutex); Priority = Options.Priority; }
-			auto Dispatch = Tasks::Launch("ShaderPrepare",
-				[Owner, Subscriber]() {
-					try { if (Subscriber->Canceled.load()) Subscriber->Finish(CanceledShader()); else Owner->Prepare(Subscriber); }
-					catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
-				}, Priority == EShaderBuildPriority::High ? Tasks::ETaskPriority::High
-					: Priority == EShaderBuildPriority::Low ? Tasks::ETaskPriority::BackgroundLow : Tasks::ETaskPriority::Normal);
-			{ std::lock_guard Lock(Mutex); Preparation = Dispatch; }
-		}
-		Publish();
-	}
+
 	auto FShaderBuilder::CompileGenerated(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
 		FShaderBuildCompletion Completion) -> FShaderBuildHandle
 	{ return CompileRequest(std::move(Request), std::move(Options), std::move(Completion), ESourceKind::Generated); }
@@ -449,16 +371,34 @@ namespace Durin
 		require(Job.Wait() == EShaderBuildWaitResult::Completed);
 		return Output;
 	}
+	auto FShaderBuilder::StartSourceTreeWarmup(std::string_view Path, FShaderCompileOptions Options) -> void
+	{
+		if (Path.empty() || Options.SourceArtifacts || !IsTaskSchedulerRunning()) return;
+		auto Owner = std::make_shared<DerivedData::FRequestOwner>(DerivedData::ERequestPriority::Low);
+		DerivedData::FRequestBarrier Admission(*Owner);
+		{
+			std::lock_guard Lock(Async->Mutex);
+			if (Async->Closed || Async->WarmupStarted) return;
+			Async->WarmupStarted = true;
+			Async->Track(Owner);
+		}
+		Options.VirtualShaderPath = Path;
+		Owner->LaunchTask("ShaderSourceWarmup", [this, Options = std::move(Options)] {
+			static_cast<void>(SourceResolver.BuildSourceTree(Options.VirtualShaderPath, Options));
+		});
+	}
+
 	auto FShaderBuilder::Close() -> void
 	{
-		if (!Async) return;
-		std::vector<std::shared_ptr<FAsyncState::FSubscriber>> Pending;
-		std::vector<std::shared_ptr<FAsyncState::FFlight>> Producers;
-		{ std::lock_guard Lock(Async->Mutex); Async->Closed = true; Pending = Async->Operations; Producers = Async->CompilerOperations; }
-		for (const auto& Subscriber : Pending) Subscriber->RequestCancel();
-		for (const auto& Producer : Producers) Producer->Owner.Wait();
-		for (const auto& Subscriber : Pending) require(Subscriber->Wait() == EShaderBuildWaitResult::Completed);
-		{ std::lock_guard Lock(Async->Mutex); Async->Operations.clear(); Async->Flights.clear(); Async->CompilerOperations.clear(); }
+		std::vector<std::shared_ptr<DerivedData::FRequestOwner>> Pending;
+		{
+			std::lock_guard Lock(Async->Mutex);
+			Async->Closed = true;
+			Pending = Async->Owners;
+		}
+		for (const auto& Owner : Pending) Owner->Wait();
+		std::lock_guard Lock(Async->Mutex);
+		Async->Owners.clear();
 	}
 	auto FShaderBuilder::InitializeAsync() -> void { Async = std::make_shared<FAsyncState>(this); }
 }

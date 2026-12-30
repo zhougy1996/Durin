@@ -43,7 +43,7 @@ namespace Durin
 		FShaderMapKey Key;
 		uint32 ResourceIndex = INDEX_NONE_U32;
 		FShaderBindingContent Bindings;
-		std::shared_ptr<const FShaderBindingContext> Context;
+		const FShaderBindingContext* Context = nullptr;
 
 		RENDERCORE_API auto Resolve(const FShaderCode& Stage) const -> std::expected<FResolvedShaderBindings, std::string>;
 	};

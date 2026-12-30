@@ -183,10 +183,8 @@ namespace Durin
 		Unregistered.Entries.front().Key.Type = &Missing;
 		Unregistered.Entries.front().Bindings = {};
 		EXPECT_FALSE(Map.InitializeContent(std::move(Unregistered), Library.GetTarget(), &Library));
-		EXPECT_EQ(Map.GetShader(&Missing), nullptr);
 		Content.Entries.front().Bindings.Members.front().MemberIndex = 1;
 		EXPECT_FALSE(Restore());
-		EXPECT_EQ(Map.GetShader(&Target), nullptr);
 	}
 
 	TEST(FShaderCookedLibraryTests, SharedEntryKeepsLogicalBindingsAcrossReorderedCompilerProducts)
@@ -263,8 +261,6 @@ namespace Durin
 		const auto Original = Last;
 		Last.ResourceIndex = Content.Entries.front().ResourceIndex;
 		EXPECT_FALSE(Restore());
-		EXPECT_EQ(Map.GetResource(), nullptr);
-		EXPECT_EQ(Map.GetShader(&Owners.Vertex), nullptr);
 		Last.ResourceIndex = INDEX_NONE_U32;
 		EXPECT_FALSE(Restore());
 		Last = Content.Entries.front();
@@ -272,10 +268,18 @@ namespace Durin
 		Last = Original;
 		Last.Bindings.Members.front().BindingIndex++;
 		EXPECT_FALSE(Restore());
-		EXPECT_EQ(Map.GetShader(&Other), nullptr);
 		Last = Original;
 		ASSERT_TRUE(Map.InitializeContent(std::move(Content), Library.GetTarget(), &Library));
 		Check(Map);
+
+		// A retained resource can still supply Cook after its map and the original library handle are gone.
+		const auto Resource = Map.GetResourceRef();
+		Map.Reset();
+		Library = {};
+		FMaterialShaderCodeTable Code;
+		ASSERT_TRUE(Resource->CollectShaderCode(Code));
+		ASSERT_EQ(Code.size(), 1u);
+		EXPECT_EQ(FXxHash128::HashBuffer(Code.begin()->second), Code.begin()->first);
 	}
 
 	TEST(FShaderCookedLibraryTests, EqualBytesAndEntryNamesKeepDifferentPhysicalInterfaces)
@@ -316,7 +320,6 @@ namespace Durin
 		EXPECT_EQ(Map.GetShader(&Owners.Fragment)->GetBindings().GetUniformBuffers().front().BindingIndex, 5u);
 		std::swap(Loaded.Entries[0].ResourceIndex, Loaded.Entries[1].ResourceIndex);
 		EXPECT_FALSE(Map.InitializeContent(std::move(Loaded), Library.GetTarget(), &Library));
-		EXPECT_EQ(Map.GetResource(), nullptr);
 		std::swap(Record.Content.Entries[0].ResourceIndex, Record.Content.Entries[1].ResourceIndex);
 		EXPECT_FALSE(Encode());
 	}

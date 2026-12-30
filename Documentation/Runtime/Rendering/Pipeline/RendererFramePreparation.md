@@ -247,9 +247,8 @@ empty face succeeds. Capture also requires successful GPUScene graph registratio
   [material map](../Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).
   A lookup cannot enqueue work or subscribe a proxy to stage completion.
   Material publication invalidates dependent static draw lists through the
-  normal material update path. Pass selection retains the map and its typed
-  shaders. Pipeline construction obtains RHI references lazily from each
-  shader's map resource. The command builder packs factory
+  normal material update path. Mesh pipelines retain the resource and stage
+  indices for lazy device creation. The command builder packs factory
   parameters from retained inputs without a command list. Static, dynamic
   and hit-proxy draws use the same binding call.
   Changing forward, hybrid or hit-proxy support marks each scene for a full

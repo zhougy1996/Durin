@@ -1,3 +1,4 @@
+#include "Materials/MaterialShaderMapRegistry.h"
 #include "Modules/ModuleManager.h"
 #if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilingManager.h"
@@ -7,7 +8,6 @@
 #include "Collision/CollisionDebugSubsystem.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialShaderMap.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildSession.h"
 #include "Physics/PhysicsBuildFunction.h"
@@ -51,7 +51,7 @@ namespace Durin
 	private:
 		static auto ReleaseShaderMaps() -> void
 		{
-			FMaterialShaderMap::ClearCache();
+			FMaterialShaderMapRegistry::Clear();
 			GetGlobalShaderMap().Shutdown_RenderThread();
 		}
 		FDelegateHandle RHIReleaseResourcesHandle;

@@ -30,18 +30,17 @@ namespace Durin
 		FXxHash128 Value{};
 	};
 
-	// Identifies one portable shader variant before requested outputs are appended.
-	struct FShaderVariantKey
-	{
-		FXxHash128 Value{};
-	};
-
 	// Persists machine-local dependency fingerprints; compiled output is not owned here.
 	class FShaderDependencyManifestStore
 	{
 	public:
+		explicit FShaderDependencyManifestStore(std::string InGeneration = {}) : Generation(std::move(InGeneration)) {}
+		FFileFingerprintCache Files;
+
 		static auto MakePath(std::string_view VirtualShaderPath, const FShaderDependencyKey& DependencyKey) -> FFilePath;
 		auto Load(const FFilePath& Path, FShaderMetaData& OutMetaData) -> bool;
 		auto Save(const FFilePath& Path, const FShaderMetaData& MetaData) -> bool;
+	private:
+		const std::string Generation;
 	};
 }

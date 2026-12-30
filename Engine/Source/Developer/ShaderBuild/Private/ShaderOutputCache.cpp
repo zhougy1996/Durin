@@ -5,7 +5,6 @@ namespace Durin
 {
 	auto FShaderOutputCache::Find(FXxHash128 Key, uint64 MaximumOutputBytes) -> std::optional<FShaderCompilerResult>
 	{
-		std::lock_guard Lock(Mutex);
 		const auto Found = Entries.find(Key);
 		if (Found == Entries.end()) return {};
 		Recency.splice(Recency.begin(), Recency, Found->second.Recency);
@@ -27,7 +26,6 @@ namespace Durin
 		for (const auto& Shader : Output.CompiledShaders)
 			Bytes += Shader.GetParameterMap().GetRetainedSize() + Shader.GetShaderCode()->GetRetainedSize();
 		if (Bytes > 256ull * 1024 * 1024) return;
-		std::lock_guard Lock(Mutex);
 		if (auto FoundIt = Entries.find(Key); FoundIt != Entries.end())
 		{
 			BytesRetained -= FoundIt->second.Bytes;

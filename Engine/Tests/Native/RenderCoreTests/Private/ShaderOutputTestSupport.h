@@ -8,10 +8,10 @@
 
 namespace Durin::Testing
 {
-	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerResult& Product,
-		DerivedData::IRequestOwner& Owner) -> DerivedData::FBuildOutput
+	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerResult& Product) -> DerivedData::FBuildOutput
 	{
 		using namespace DerivedData;
+		FRequestOwner Owner;
 		const auto Descriptor = GetShaderBuildDescriptor();
 		const auto Definition = FBuildDefinitionBuilder(Descriptor.Name).Build().value();
 		const auto Action = FBuildActionBuilder(Definition, Descriptor).Build().value();
@@ -23,11 +23,5 @@ namespace Durin::Testing
 		EXPECT_EQ(DerivedData::Private::FBuildExecutionAccess::GetExecutionFailure(Context).has_value(),
 			!Output.GetObservations().empty());
 		return Output;
-	}
-
-	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerResult& Product) -> DerivedData::FBuildOutput
-	{
-		DerivedData::FRequestOwner Owner;
-		return WriteShaderOutput(Options, Product, Owner);
 	}
 }

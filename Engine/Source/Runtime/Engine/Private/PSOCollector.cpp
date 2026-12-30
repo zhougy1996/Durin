@@ -52,7 +52,7 @@ namespace Durin
     auto FMaterialShaderMap::CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params) const -> FPSOPrecacheDataArray
     {
         CheckGameThread();
-        if (!Params.Material || Params.Material->GetGameThreadShaderMap().get() != this || !IsComplete(RequiredEntries))
+        if (!Params.Material || Params.Material->GetGameThreadShaderMap().get() != this)
             return {};
 
         FPSOPrecacheDataArray Initializers;

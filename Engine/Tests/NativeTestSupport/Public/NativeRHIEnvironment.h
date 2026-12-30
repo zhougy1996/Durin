@@ -7,7 +7,9 @@
 
 namespace Durin::Testing
 {
-	// Own the RHI device and restore the execution settings when the scope ends.
+	// One hardware RHI lifetime per test process. Never restart or replace the device
+	// to reset a test or exercise recovery. Run incompatible settings in separate processes.
+	// See Documentation/Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md (Device and Queue Publication).
 	class FScopedRHIEnvironment final
 	{
 	public:

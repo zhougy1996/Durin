@@ -498,18 +498,11 @@ or display edit preserves the expression summary and its reachability data.
 Before detaching a graph, Engine checks each emitted parameter name, type
 and texture dimension against the base material's effective schema. Unused
 declarations add no inputs to the selected program.
-An active compilation owns a detached `MIR::FGraphSnapshot` containing
-the selected IR, declarations and collections. Matching concurrent requests
-can share it through a weak index on the current expression summary. The
-translation task and pending consumers retain their inputs independently.
-Each consumer releases its capture on delivery or cancellation. Owner
-references stay on the owning thread. Publication retains no graph data.
-A resident shader map can be installed without capturing the graph.
+Only a new compilation builds the selected graph. Translation uses detached
+MIR and declarations. Consumers track the compilation without retaining the
+graph. Asset references stay on the owning thread.
 
 Authoring parameter reachability uses the owner's stored mode independently of
 shader entry selection. It shares the expression summary and its freshness checks.
-Collection capture stores only detached asset path, collection GUID, schema,
-uniform layout and default bytes. Workers consume the detached record. The
-collection GUID, schema and layout participate in the IR and shader cache
-identity. Changing authored defaults or per-world values can reuse the accepted
-shader artifact.
+Compilation uses collection IDs and schemas. Defaults and per-world values
+can change without recompiling shaders.
