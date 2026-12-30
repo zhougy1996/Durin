@@ -15,7 +15,7 @@ namespace Durin::MaterialEditor
 
 		auto Update(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> void
 		{
-			Pending = FMaterialDynamicParameterUpdate::SetByInfo(Info, Value);
+			Pending.emplace(Info, Value);
 		}
 
 		auto Clear() -> void
@@ -33,7 +33,7 @@ namespace Durin::MaterialEditor
 			if (auto Change = std::exchange(Pending, {}))
 			{
 				if (!Instance) Instance.Reset(DMaterialInstanceDynamic::Create(Material));
-				if (!Instance || !Instance->ApplyDynamicParameterUpdates(std::span(&*Change, 1)))
+				if (!Instance || !Instance->SetParameterValueByInfo(Change->first, Change->second))
 				{
 					Instance.Reset();
 					bUnavailable = true;
@@ -44,7 +44,7 @@ namespace Durin::MaterialEditor
 
 	private:
 		bool bUnavailable = false;
-		std::optional<FMaterialDynamicParameterUpdate> Pending;
+		std::optional<std::pair<FMaterialParameterInfo, FMaterialParameterValue>> Pending;
 		TWeakObjectPtr<DMaterialInterface> Parent;
 		TStrongObjectPtr<DMaterialInstanceDynamic> Instance;
 	};

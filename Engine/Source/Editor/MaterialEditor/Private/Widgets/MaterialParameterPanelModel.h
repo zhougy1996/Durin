@@ -34,15 +34,12 @@ namespace Durin::MaterialEditor
 	{
 		// Rows own a schema snapshot because applying a reflected collection-root
 		// edit may reallocate the material's live definition array.
-		std::optional<FMaterialParameterMetadata> Definition;
-		FGuid ParameterId;
-		FMaterialParameterInfo ParameterInfo;
+		FMaterialParameterMetadata Definition;
 		FMaterialParameterValue Value;
 		DMaterialInterface* Source = nullptr;
 		EMaterialParameterControlKind Control = EMaterialParameterControlKind::Unsupported;
 		bool bCanOverride = false;
 		bool bHasLocalOverride = false;
-		bool bOrphan = false;
 	};
 
 	// Translates the runtime-owned schema and resolution state into editor rows.
@@ -67,10 +64,6 @@ namespace Durin::MaterialEditor
 			const std::function<void(std::string)>& Error,
 			const FMaterialParameterPanelEntry& Entry,
 			bool bEnabled
-		) const -> bool;
-		auto RemoveOrphan(
-			const std::function<void(std::string)>& Error,
-			const FMaterialParameterPanelEntry& Entry
 		) const -> bool;
 
 	private:

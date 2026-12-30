@@ -75,7 +75,6 @@ Parameter defaults and display metadata stay outside shader identity. Editing a
 shared default updates its references within the edited owner. The accepted
 uniform expression set contains only declarations reachable in the selected configuration.
 Editor controls use the [parameter views](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#parameter-views).
-Unmatched or incompatible overrides remain available for inspection and removal.
 
 ### Material instances
 
@@ -88,9 +87,11 @@ Setting an override requires a compatible typed declaration. Disconnected
 parameters and parameters used by other permutations remain editable.
 Use `ResolveParameterValueByInfo` for the effective value and its source,
 and `GetLocalParameterValueByInfo` for the stored override.
-A compatible named override can survive a change of
-parent, and an editor rename can preserve an override through its declaration
-GUID. Unmatched or retyped overrides are excluded from the active render values.
+Editor loads and structural edits repair names by matching the declaration GUID
+within the parameter type, then refresh GUIDs by typed name. A surviving
+rename takes precedence over a stale record using its new name. Unmatched
+values may remain in storage. Only compatible inputs affect uniforms.
+Static switch edits and loads discard disabled records before resource selection.
 
 `DMaterialInstanceDynamic::Create` creates a transient instance with a fixed
 non-dynamic parent. Retain it through a reflected reference or an explicit GC
@@ -99,18 +100,13 @@ accepted shader map and binds compatible local parameter values. It has no
 authored editor data or independent compilation. Its parent may be unprepared
 at creation.
 
-Instance writes, copy and interpolation use declared types and texture
-dimensions independently of shader preparation. An override becomes orphaned
-when its declaration disappears or becomes incompatible. Clearing a local
-override works even without a parent program. Only the selected program's
-inputs participate in uniform evaluation. Editor cooked
-replay uses the admitted pass policy, including for default materials.
-
-`ApplyDynamicParameterUpdates` validates every Set/Clear record before
-publishing. Repeated type and info pairs or invalid values reject the batch. A changed
-batch publishes once. An unchanged batch skips publication.
-Dynamic edits leave packages clean and reuse the shader map. A
-counted external texture reference is a transient dynamic value.
+Dynamic scalar and vector setters update a typed local entry by name even
+without a declaration or compiled program. Local lookup sees these writes.
+Effective queries use declarations and uniform evaluation uses the selected
+program's inputs. Texture writes require a compatible declared dimension.
+A counted external reference is valid only on a dynamic instance.
+Clearing a local entry requires no declaration. A changed entry updates the
+proxy without dirtying the package or requesting shader compilation.
 
 On the game thread, `ClearParameterValues` removes local overrides.
 `CopyInterpParameters` copies active local overrides from an instance,
@@ -119,10 +115,8 @@ effective numeric values through the source's inheritance chain.
 `InterpolateMaterialInstanceParams(A, B, Alpha)` resolves numeric values
 from two sources with the same base as the destination. Alpha is in
 [0, 1]. Either source may be the destination. Numeric operations leave
-texture choices intact and use the destination's accepted program.
-
-Each operation commits one validated batch. Failed interpolation leaves
-the preceding result intact.
+texture choices intact. Copy and interpolation apply individual writes. Interpolation validates the
+blended values first so a rejected source preserves the accumulated result.
 
 ### Mesh component materials
 
@@ -413,7 +407,9 @@ for location contracts.
 Authored serialization stores typed expressions, links, and overrides under the
 [material package version domains](../../ObjectSystem/Versioning.md#material-package-versions).
 The version table and its linked declarations are the source of truth for
-accepted authored versions.
+accepted authored versions. Stored overrides require a global name, unique
+within their type. A GUID alone cannot address a value. Editor cooked replay
+uses the admitted pass policy, including for default materials.
 MIR lives only in memory. The
 [material build revisions](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialBuildVersion.h)
 track compiler semantics and Slang generation in the builder identity, with a
@@ -572,8 +568,9 @@ writes invalidate occlusion history without withdrawing static commands.
 Recorded draws keep their own references. See
 [static mesh publication](../Scene/StaticMeshBatchPublication.md#static-command-relevance).
 
-A changed batch publishes the writer's complete local parameter table
-and parent link once. A single override and a full refresh use the same path.
+A single setter publishes its typed key and stored value. Clearing one
+override erases that key. Clearing all overrides, replacing declarations or
+rebuilding a binding can replace the complete local table and parent link.
 The game thread follows live parent links to find existing dependent proxies.
 Dynamic instances skip discovery. The render thread invalidates all feature-level caches
 on the writer and its dependents. Evaluation resolves
@@ -709,7 +706,7 @@ Cook admission check input uniqueness, load coverage, destinations, resource
 bindings, device limits and layout identity. An absent numeric input fails
 evaluation. A missing texture retains its declared dimension and fallback.
 
-Changed parameter batches invalidate occlusion history for attached
+Parameter changes invalidate occlusion history for attached
 scenes. Scene preparation recomputes opaque depth eligibility. Missing maps,
 world position offset and disabled depth writes exclude a material from this test.
 

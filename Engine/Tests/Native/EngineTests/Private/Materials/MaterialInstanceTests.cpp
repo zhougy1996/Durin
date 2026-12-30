@@ -70,7 +70,7 @@ TEST(FMaterialInstanceTests, TypedValueAlternativesAndReferenceRewriting)
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTypeDuplicates)
+TEST(FMaterialInstanceTests, TypedOverridesRoundTripAndRejectDuplicateNames)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -93,6 +93,7 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 			auto* Records = Property->template ContainerPtrToValuePtr<std::vector<TRecord>>(Instance);
 			TRecord Record;
 			Record.ParameterId = {0x47ddc368, 1, 2, ++Index};
+			Record.ParameterInfo.Name = "Shared";
 			if constexpr (std::is_same_v<TRecord, FMaterialScalarParameterValue>) Record.Value = .75f;
 			else if constexpr (std::is_same_v<TRecord, FMaterialTextureParameterValue>)
 			{
@@ -115,7 +116,7 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 	};
 	const auto Before = Capture(*Instance);
 	ASSERT_EQ(Before.size(), 3u);
-	Instance->VisitLocalParameterOverrides([](const auto& Info, const FGuid& Id, const auto&) { EXPECT_FALSE(Info.IsGlobal()); EXPECT_TRUE(Id.IsValid()); });
+	Instance->VisitLocalParameterOverrides([](const auto& Info, const FGuid& Id, const auto&) { EXPECT_TRUE(Info.IsGlobal()); EXPECT_TRUE(Id.IsValid()); });
 	ASSERT_TRUE(UnloadPackage(Path));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	Instance = nullptr;
@@ -127,8 +128,7 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 	EXPECT_EQ(Capture(*Instance), Before);
 	auto* Property = Instance->GetClass()->FindPropertyByName("VectorParameterValues");
 	auto* Records = Property->ContainerPtrToValuePtr<std::vector<FMaterialVectorParameterValue>>(Instance);
-	const auto Id = Records->front().ParameterId;
-	Records->front().ParameterId = Before.front().first;
+	Records->push_back(Records->front());
 	FByteBuffer Rejected;
 	EXPECT_FALSE(SerializeAssetPackageBytes(Instance->GetPackage(), Rejected));
 	FPropertyEditProposal Proposal;
@@ -142,7 +142,7 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 	ObjectPackage::FLinkerTables Linker;
 	const auto Captured = CapturePackage(Instance->GetPackage(), Linker);
 	ASSERT_FALSE(Captured);
-	Records->front().ParameterId = Id;
+	Records->pop_back();
 	const auto FiniteValue = Records->front().Value;
 	Records->front().Value.x = std::numeric_limits<float>::infinity();
 	EXPECT_FALSE(Instance->PreEditChangeProperty(Proposal));
@@ -152,34 +152,6 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 	ASSERT_TRUE(Resaved) << Resaved.Error->ToString();
 	ASSERT_TRUE(UnloadPackage(Path));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialInstanceTests, NamedOrphanRoundTripsAndClearsWithoutAnExpressionGuid)
-{
-	using namespace Durin;
-	const auto Root = Testing::CreateTestFixtureDirectory("NamedMaterialOrphan");
-	const std::array Mounts{FMountPoint{.VirtualRoot = "/NamedMaterialOrphan/", .Owner = EMountOwner::Test,
-		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
-	Testing::FScopedMountRegistryFixture Registry(Mounts);
-	ASSERT_TRUE(Registry.IsValid());
-	ASSERT_TRUE(RefreshAssetRegistry());
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/NamedMaterialOrphan/Instance", Path));
-	DMaterialInstanceConstant* Instance = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Instance));
-	auto* Property = Instance->GetClass()->FindPropertyByName(FMaterialScalarParameterValue::PropertyName());
-	ASSERT_NE(Property, nullptr);
-	const FMaterialParameterInfo Info{.Name = "LostParameter"};
-	auto* Records = Property->ContainerPtrToValuePtr<std::vector<FMaterialScalarParameterValue>>(Instance);
-	Records->push_back({.Value = .375f, .ParameterInfo = Info});
-	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
-	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
-	Instance = LoadObject<DMaterialInstanceConstant>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
-	ASSERT_NE(Instance, nullptr);
-	FMaterialParameterValue Value;
-	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, Info, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), .375f);
-	EXPECT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Info));
 }
 
 TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation)

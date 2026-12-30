@@ -78,6 +78,8 @@ namespace Durin
 		~FMaterialRenderProxy() override = default;
 		void ReleaseOwner();
 		const std::shared_ptr<FMaterialProxyParameters> Parameters = std::make_shared<FMaterialProxyParameters>();
+		template<class F> void EditParameters(F Edit, std::vector<FMaterialRenderProxy*> Dependents);
+		void UpdateParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value, std::vector<FMaterialRenderProxy*> Dependents);
 		void RebindParameters(FMaterialProxyParameters State, std::vector<FMaterialRenderProxy*> Dependents = {});
 		void RefreshTextureBindings();
 		FMaterialDrawPolicy Policy;

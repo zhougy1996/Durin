@@ -46,41 +46,6 @@ namespace Durin
 
 	class DTexture;
 
-	enum class EMaterialDynamicParameterUpdateOperation : uint8
-	{
-		Set,
-		Clear,
-		SetTextureReference,
-	};
-
-	// Borrowed by ApplyDynamicParameterUpdates for one GameThread call.
-	struct FMaterialDynamicParameterUpdate
-	{
-		EMaterialDynamicParameterUpdateOperation Operation =
-			EMaterialDynamicParameterUpdateOperation::Set;
-		FMaterialParameterValue Value;
-		EMaterialParameterType ClearType = EMaterialParameterType::Scalar;
-		FMaterialParameterInfo ParameterInfo;
-
-		static auto SetByInfo(FMaterialParameterInfo Info, FMaterialParameterValue InValue) -> FMaterialDynamicParameterUpdate
-		{
-			return {.Value = std::move(InValue), .ParameterInfo = Info};
-		}
-		// Bind an external texture to a transient instance using the declared dimension and sampler.
-		static auto SetTextureReferenceByInfo(FMaterialParameterInfo Info, FRHITextureReferenceRef Reference) -> FMaterialDynamicParameterUpdate
-		{
-			FMaterialTextureValue Texture;
-			Texture.TextureReference = std::move(Reference);
-			return {.Operation = EMaterialDynamicParameterUpdateOperation::SetTextureReference,
-				.Value = FMaterialParameterValue(Texture), .ParameterInfo = Info};
-		}
-		static auto ClearByInfo(EMaterialParameterType Type, FMaterialParameterInfo Info) -> FMaterialDynamicParameterUpdate
-		{
-			return {.Operation = EMaterialDynamicParameterUpdateOperation::Clear, .ClearType = Type, .ParameterInfo = Info};
-		}
-
-	};
-
 	DCLASS()
 	class DMaterialInstanceEditorOnlyData : public DMaterialInterfaceEditorOnlyData
 	{
@@ -111,9 +76,8 @@ namespace Durin
 			FMaterialParameterValue Value;
 			return GetLocalParameterValueByInfo(Type, Info, Value);
 		}
-		ENGINE_API virtual auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool;
-		ENGINE_API auto IsParameterValueOrphanByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> bool;
-		// Visits selected values directly from typed storage; no cached alternate record array.
+		ENGINE_API auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool;
+
 		template<typename TVisitor> auto VisitLocalParameterOverrides(TVisitor&& Visitor) const -> void
 		{
 			VisitParameterValueArrays([&](const auto& Records) {
@@ -128,18 +92,13 @@ namespace Durin
 		{
 			return StaticParametersRuntime.StaticSwitchParameters;
 		}
-		auto GetEnabledStaticBoolOverrides() const
-		{
-			return GetStaticBoolOverrides() | std::views::filter(&FMaterialStaticBoolOverride::bOverride);
-		}
 #if DURIN_WITH_EDITORONLY_DATA
-		ENGINE_API auto SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride = true) -> bool;
+		ENGINE_API auto SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value) -> bool;
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
-		ENGINE_API auto ClearOrphanedStaticBoolOverride(FGuid DeclarationId) -> bool;
 #endif
 		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool override;
 		// Authored assets admit edits before compilation.
-		ENGINE_API virtual auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
+		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVector2ParameterValue(FName Name, const FVector2& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
@@ -161,7 +120,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		friend class DMaterialInstanceConstant;
 		auto ApplyParentAndPropertyOverrides(DMaterialInterface* InParent, const FMaterialPropertyOverrides& Overrides) -> bool;
-		auto RefreshParameterBindings(bool bParentChanged = false) -> bool;
+		auto RefreshParameterBindings() -> bool;
 #endif
 #if DURIN_WITH_EDITORONLY_DATA
 		// Reflected edits and transaction replay notify us after the authored records change.
@@ -237,18 +196,11 @@ namespace Durin
 		// GameThread only. Parent must be a valid non-dynamic material. Outer does
 		// not retain this object: callers must keep an ordinary strong reference.
 		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;
-		ENGINE_API auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool override;
-		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string> override;
 		// Copy local overrides only. Numeric copies and interpolation resolve inherited values.
 		ENGINE_API auto CopyInterpParameters(const DMaterialInstance& Source) -> bool;
 		ENGINE_API auto ClearParameterValues() -> void;
 		ENGINE_API auto CopyScalarAndVectorParameters(const DMaterialInterface& Source) -> bool;
 		ENGINE_API auto InterpolateMaterialInstanceParams(const DMaterialInterface& SourceA,
 			const DMaterialInterface& SourceB, float Alpha) -> bool;
-		// Set requires an active field in an accepted parent program. Clear also accepts orphaned names.
-		// The complete batch commits and publishes at most once.
-		ENGINE_API auto ApplyDynamicParameterUpdates(
-			std::span<const FMaterialDynamicParameterUpdate> Updates)
-			-> std::expected<void, std::string>;
 	};
 }

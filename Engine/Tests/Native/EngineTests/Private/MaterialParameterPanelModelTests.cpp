@@ -43,7 +43,7 @@ namespace
 	) -> const Durin::MaterialEditor::FMaterialParameterPanelEntry*
 	{
 		const auto& Entries = Model.GetEntries();
-		const auto It = std::ranges::find(Entries, ParameterId, &Durin::MaterialEditor::FMaterialParameterPanelEntry::ParameterId);
+		const auto It = std::ranges::find(Entries, ParameterId, [](const auto& Row) { return Row.Definition.Id; });
 		return It == Entries.end() ? nullptr : &*It;
 	}
 
@@ -96,14 +96,18 @@ TEST(FMaterialParameterPanelModelTests, IntegerPresentationCanonicalizesSubmitte
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
+TEST(FMaterialParameterPanelModelTests, ResetAndStaleValueCleanupShareUndo)
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Durin::Testing::FMaterialTestGraph Graph;
 	const auto Id = AddOpacity(Graph);
-	ASSERT_TRUE(Graph.ApplyTo(*Base));
+	Durin::Testing::FMaterialTestGraph Previous;
+	Previous.Parameter("Stale");
+	ASSERT_TRUE(Previous.ApplyTo(*Base));
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
+	ASSERT_TRUE(Instance->SetScalarParameterValue("Stale", .5f));
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	ASSERT_TRUE(Base->SetScalarParameterValue("Opacity", 0.65f));
 	ASSERT_TRUE(Instance->SetScalarParameterValue("Opacity", 0.3f));
 
@@ -122,22 +126,17 @@ TEST(FMaterialParameterPanelModelTests, ResetAndOrphanRemovalAreTransactional)
 	};
 	ASSERT_TRUE(OverrideModel.SetOverrideEnabled(Report, *Opacity, false));
 	ExpectOpacity(0.65f, Base);
+	const Durin::FMaterialParameterInfo Stale{.Name = "Stale"};
+	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, Stale));
 	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, Stale));
 	ExpectOpacity(0.3f, Instance);
 	ASSERT_TRUE(Transactions->Redo());
 	ExpectOpacity(0.65f, Base);
 
 	ASSERT_TRUE(Instance->SetScalarParameterValue("Opacity", 0.3f));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
-	Durin::MaterialEditor::FMaterialParameterPanelModel OrphanModel(Instance);
-	ASSERT_EQ(OrphanModel.GetEntries().size(), 1u);
-	const auto& Orphan = OrphanModel.GetEntries().front();
-	EXPECT_TRUE(Orphan.bOrphan);
-	EXPECT_EQ(Orphan.ParameterId, Id);
-	ASSERT_TRUE(OrphanModel.RemoveOrphan(Report, Orphan));
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo(Durin::EMaterialParameterType::Scalar, {.Name = "Opacity"}));
-	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_TRUE(Durin::MaterialEditor::FMaterialParameterPanelModel(Instance).GetEntries().empty());
 	EXPECT_TRUE(Error.empty());
 
 	Transactions->Reset();
@@ -165,7 +164,7 @@ TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoH
 	Durin::MaterialEditor::FMaterialParameterPanelModel BaseModel(Base);
 	const auto* BaseOpacity = FindEntry(BaseModel, Id);
 	ASSERT_NE(BaseOpacity, nullptr);
-	ASSERT_TRUE(Durin::MaterialEditor::MaterialEditing::SetParameterDefault(*Base, BaseOpacity->ParameterId, .7f));
+	ASSERT_TRUE(Durin::MaterialEditor::MaterialEditing::SetParameterDefault(*Base, BaseOpacity->Definition.Id, .7f));
 	float Opacity = 0.0f;
 	ASSERT_TRUE(Base->GetScalarParameterValue("Opacity", Opacity));
 	EXPECT_FLOAT_EQ(Opacity, 0.7f);
@@ -193,21 +192,21 @@ TEST(FMaterialParameterPanelModelTests, BaseAndTexturePickerValuesUseSharedUndoH
 		"Texture", ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, Texture);
 	Durin::FMaterialParameterMetadata Resolved;
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->ParameterInfo, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Instance->GetTextureParameterValue(
 		"Texture", ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, nullptr);
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->ParameterInfo, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, Durin::ESamplerSourceMode::FromTextureAsset);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::White);
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_TRUE(Instance->GetTextureParameterValue(
 		"Texture", ResolvedTexture));
 	EXPECT_EQ(ResolvedTexture, Texture);
-	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->ParameterInfo, Resolved));
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Durin::EMaterialParameterType::Texture, TextureEntry->Definition.GetParameterInfo(), Resolved));
 	EXPECT_EQ(Resolved.Value.GetTexture().SamplerSource, TextureValue.GetTexture().SamplerSource);
 	EXPECT_EQ(Resolved.Value.GetTexture().TextureFallback, Durin::EMaterialTextureFallback::Black);
 
@@ -241,7 +240,7 @@ TEST(FMaterialParameterPanelModelTests, SwitchingOverrideCommitsEachParameterSep
 	Transactions->Reset();
 	const auto Read = [&](const FGuid& Id) {
 		FMaterialParameterValue Value;
-		EXPECT_TRUE(Instance->GetLocalParameterValueByInfo(FindEntry(Model, Id)->Value.GetType(), FindEntry(Model, Id)->ParameterInfo, Value));
+		EXPECT_TRUE(Instance->GetLocalParameterValueByInfo(FindEntry(Model, Id)->Value.GetType(), FindEntry(Model, Id)->Definition.GetParameterInfo(), Value));
 		return Value;
 	};
 	const auto BeforeAlpha = Read(Alpha), BeforeBeta = Read(Beta);
@@ -287,19 +286,17 @@ TEST(FMaterialParameterPanelModelTests, RowsFollowParentOverridesAndGraphChanges
 
 	ASSERT_TRUE(Base->SetMaterialExpressions({}, {}));
 	Model.Refresh();
-	ASSERT_EQ(Model.GetEntries().size(), 1u);
-	EXPECT_TRUE(Model.GetEntries().front().bOrphan);
+	EXPECT_TRUE(Model.GetEntries().empty());
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	Model.Refresh();
-	EXPECT_FALSE(FindEntry(Model, Id)->bOrphan);
+	ASSERT_NE(FindEntry(Model, Id), nullptr);
 	ASSERT_TRUE(Parent->SetParentEditorOnly(OtherBase));
 	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, Id), nullptr);
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 0.2f);
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
 	Model.Refresh();
-	ASSERT_EQ(Model.GetEntries().size(), 1u);
-	EXPECT_TRUE(Model.GetEntries().front().bOrphan);
+	EXPECT_TRUE(Model.GetEntries().empty());
 
 	Durin::MarkAsGarbage(Child);
 	Durin::MarkAsGarbage(Parent);
@@ -330,7 +327,7 @@ TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValu
 	Model.Refresh();
 	BaseModel.Refresh();
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 0.35f);
-	EXPECT_FLOAT_EQ(FindEntry(BaseModel, Id)->Definition->Value.GetScalar(), 0.35f);
+	EXPECT_FLOAT_EQ(FindEntry(BaseModel, Id)->Definition.Value.GetScalar(), 0.35f);
 	ASSERT_TRUE(EditedHandle->CommitInteractiveChange());
 	ASSERT_TRUE(Transactions->Undo());
 	Model.Refresh();
@@ -351,10 +348,9 @@ TEST(FMaterialParameterPanelModelTests, RootPanelIncludesUnreachableCustomDefaul
 	const Durin::MaterialEditor::FMaterialParameterPanelModel Model(Material);
 	ASSERT_EQ(Model.GetEntries().size(), 1u);
 	const auto& Entry = Model.GetEntries().front();
-	EXPECT_EQ(Entry.ParameterId, Tint->Metadata.Id);
+	EXPECT_EQ(Entry.Definition.Id, Tint->Metadata.Id);
 	EXPECT_EQ(Entry.Control, Durin::MaterialEditor::EMaterialParameterControlKind::Vector);
 	EXPECT_EQ(Entry.Value.GetVector4(), Durin::FVector4(1, 2, 3, 4));
-	EXPECT_FALSE(Entry.bOrphan);
 	Durin::MarkAsGarbage(Material);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -386,16 +382,16 @@ TEST(FMaterialParameterPanelModelTests, ParameterRowsTrackTransitiveFunctionEdit
 	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 2>{Internal, Output}));
 	Model.Refresh();
 	const auto* Row = FindEntry(Model, Id);
-	ASSERT_TRUE(Row && Row->Definition);
-	EXPECT_EQ(Row->Definition->GroupName, FName("Controls"));
-	EXPECT_EQ(Row->Definition->DeclarationPath, Function->GetObjectPath());
+	ASSERT_TRUE(Row);
+	EXPECT_EQ(Row->Definition.GroupName, FName("Controls"));
+	EXPECT_EQ(Row->Definition.DeclarationPath, Function->GetObjectPath());
 	EXPECT_EQ(Row->Source, Base.Get());
 
 	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 1>{Output}));
 	Model.Refresh();
 	EXPECT_EQ(FindEntry(Model, Id), nullptr);
 	const auto* Inactive = FindEntry(Model, InactiveId);
-	ASSERT_TRUE(Inactive && !Inactive->bOrphan);
+	ASSERT_TRUE(Inactive);
 	EXPECT_FLOAT_EQ(Inactive->Value.GetScalar(), 0.4f);
 }
 
@@ -414,13 +410,13 @@ TEST(FMaterialParameterPanelModelTests, RefreshedRowsReflectMetadataUndoRedo)
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Base, Id, "Coverage"));
 	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, Id), nullptr);
-	EXPECT_EQ(FindEntry(Model, Id)->Definition->Name, FName("Coverage"));
+	EXPECT_EQ(FindEntry(Model, Id)->Definition.Name, FName("Coverage"));
 	ASSERT_TRUE(Transactions->Undo());
 	Model.Refresh();
-	EXPECT_EQ(FindEntry(Model, Id)->Definition->Name, "Opacity");
+	EXPECT_EQ(FindEntry(Model, Id)->Definition.Name, "Opacity");
 	ASSERT_TRUE(Transactions->Redo());
 	Model.Refresh();
-	EXPECT_EQ(FindEntry(Model, Id)->Definition->Name, FName("Coverage"));
+	EXPECT_EQ(FindEntry(Model, Id)->Definition.Name, FName("Coverage"));
 	Transactions->Reset();
 }
 

@@ -47,8 +47,7 @@ namespace
 		constexpr bool WithEditorData = bool(DURIN_WITH_EDITORONLY_DATA);
 		return requires(const T& Instance) { Instance.GetStaticBoolOverrides(); }
 			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.SetStaticBoolOverrideByInfo(Info, true); } == WithEditorData)
-			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.ClearStaticBoolOverrideByInfo(Info); } == WithEditorData)
-			&& (requires(T& Instance, FGuid Id) { Instance.ClearOrphanedStaticBoolOverride(Id); } == WithEditorData);
+			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.ClearStaticBoolOverrideByInfo(Info); } == WithEditorData);
 	}
 
 	static_assert(HasExpectedStaticSwitchAPI<DMaterialInstance>());

@@ -507,7 +507,7 @@ namespace Durin
 			const auto* Instance = Chain.Instances[--Chain.Count];
 			if (Instance->IsDynamicInstance()) continue;
 			const auto& Overrides = Instance->GetPropertyOverrides();
-			if (!Instance->GetEnabledStaticBoolOverrides().empty()) Owner = Instance;
+			if (!Instance->GetStaticBoolOverrides().empty()) Owner = Instance;
 			if (!Overrides.HasAnyOverride()) continue;
 			const auto Parent = CanonicalizeMaterialShaderProperties(Properties);
 			Overrides.ApplyTo(Properties);
@@ -646,7 +646,7 @@ namespace Durin
 	}
 #endif
 
-	void DMaterialInterface::UpdateMaterialParameters()
+	void DMaterialInterface::UpdateMaterialParameters(std::optional<FMaterialParameterKey> Key, const FMaterialParameterValue* Value)
 	{
 		if (!RenderProxy) return;
 		std::vector<FMaterialRenderProxy*> Proxies;
@@ -656,6 +656,7 @@ namespace Durin
 			for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
 				if (Owner != this && Owner->RenderProxy) Proxies.push_back(Owner->RenderProxy.get());
 		}
-		RenderProxy->RebindParameters(CaptureProxyParameters(), std::move(Proxies));
+		if (Key) RenderProxy->UpdateParameter(*Key, Value, std::move(Proxies));
+		else RenderProxy->RebindParameters(CaptureProxyParameters(), std::move(Proxies));
 	}
 }

@@ -34,7 +34,6 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	auto Removed = Testing::MakeGraphExpression<DMaterialExpressionStaticBool>();
 	Removed->DeclarationId = FGuid::NewGuid();
 	Removed->Name = "UseDetail";
-	const FGuid RemovedId = Removed->DeclarationId;
 	ASSERT_TRUE(Parent->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Survivor.Get(), Removed.Get()}, {}));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = Survivor->Name}, true));
@@ -45,12 +44,8 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	Survivor->Name = "UseDetail";
 	ASSERT_TRUE(Parent->SetMaterialExpressions(Remaining, {}));
 	const auto& Overrides = Instance->GetStaticBoolOverrides();
-	ASSERT_EQ(Overrides.size(), 2u);
-	EXPECT_EQ(Overrides[0], (FMaterialStaticBoolOverride{Survivor->DeclarationId, true, {.Name = Survivor->Name}, true}));
-	EXPECT_EQ(Overrides[1], (FMaterialStaticBoolOverride{RemovedId, false, {}, true}));
-	EXPECT_FALSE(Instance->ClearOrphanedStaticBoolOverride(Survivor->DeclarationId));
-	ASSERT_TRUE(Instance->ClearOrphanedStaticBoolOverride(RemovedId));
-	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
+	ASSERT_EQ(Overrides.size(), 1u);
+	EXPECT_EQ(Overrides.front(), (FMaterialStaticBoolOverride{Survivor->DeclarationId, true, {.Name = Survivor->Name}}));
 	EXPECT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = Survivor->Name}));
 }
 

@@ -5,7 +5,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceParameters.h"
 #include "Materials/MaterialInstance.h"
-#include "Misc/AssertionMacros.h"
 
 namespace Durin::MaterialEditor
 {
@@ -52,34 +51,6 @@ namespace Durin::MaterialEditor
 			if (Error) Error(Handle->GetLastError());
 			return false;
 		}
-
-		template<typename TRecord>
-		auto RemoveScratchOverride(
-			const FArrayProperty& Property,
-			void* Container,
-			uint32 ArrayIndex,
-			const FGuid& ParameterId, const FMaterialParameterInfo& Info
-		) -> void
-		{
-			const uint64 Count = Property.Num(Container, ArrayIndex);
-			for (uint64 Index = 0; Index < Count; ++Index)
-			{
-				auto* Entry = static_cast<TRecord*>(
-					Property.GetMutableElementPtr(Container, Index, ArrayIndex));
-				if (!Entry || (Info.IsGlobal() ? Entry->ParameterInfo != Info : (Entry->ParameterInfo.IsGlobal() || Entry->ParameterId != ParameterId))) continue;
-				for (uint64 MoveIndex = Index + 1; MoveIndex < Count; ++MoveIndex)
-				{
-					auto* Destination = static_cast<TRecord*>(
-						Property.GetMutableElementPtr(Container, MoveIndex - 1, ArrayIndex));
-					auto* Source = static_cast<TRecord*>(
-						Property.GetMutableElementPtr(Container, MoveIndex, ArrayIndex));
-					*Destination = std::move(*Source);
-				}
-				const auto Resized = Property.Resize(Container, Count - 1, ArrayIndex);
-				requiref(Resized.has_value(), "Failed to remove material parameter override: {}", ToString(Resized.error()));
-				return;
-			}
-		}
 	}
 
 	FMaterialParameterPanelModel::FMaterialParameterPanelModel(DMaterialInterface* InMaterial)
@@ -94,31 +65,21 @@ namespace Durin::MaterialEditor
 		Instance = Cast<DMaterialInstance>(Material);
 		Entries.clear();
 		if (!Material) return;
-		for (const auto& Item : Material->GetParameterDefinitions())
+		for (const auto& Definition : Material->GetParameterDefinitions())
 		{
-			if (!IsDynamicMaterialParameterType(Item.GetType())) continue;
-			const auto* Definition = &Item;
+			if (!IsDynamicMaterialParameterType(Definition.GetType())) continue;
 			FMaterialParameterMetadata Resolved;
-			if (!Material->ResolveParameterValueByInfo(Definition->GetType(), Definition->GetParameterInfo(), Resolved)) continue;
+			if (!Material->ResolveParameterValueByInfo(Definition.GetType(), Definition.GetParameterInfo(), Resolved)) continue;
 			Entries.push_back({
-				.Definition = *Definition,
-				.ParameterId = Definition->Id,
-				.ParameterInfo = Definition->GetParameterInfo(),
+				.Definition = Definition,
 				.Value = Resolved.Value,
 				.Source = Resolved.Source,
-				.Control = SelectControl(*Definition),
+				.Control = SelectControl(Definition),
 				.bCanOverride = Instance != nullptr,
 				.bHasLocalOverride = Resolved.bHasLocalOverride,
 			});
 		}
-		std::ranges::stable_sort(Entries, {}, [](const auto& Entry) { return Entry.Definition->SortOrder; });
-		if (!Instance) return;
-		Instance->VisitLocalParameterOverrides([&](const FMaterialParameterInfo& Info, const FGuid& Id, const FMaterialParameterValue& Value) {
-			const auto* Definition = Material->FindParameterDefinitionByInfo(Value.GetType(), Info);
-			if (Definition && Definition->Value.HasSameType(Value)) return;
-			Entries.push_back({.ParameterId = Id, .ParameterInfo = Info, .Value = Value, .bCanOverride = true,
-				.bHasLocalOverride = true, .bOrphan = true});
-		});
+		std::ranges::stable_sort(Entries, {}, [](const auto& Entry) { return Entry.Definition.SortOrder; });
 	}
 
 	auto FMaterialParameterPanelModel::SelectControl(const FMaterialParameterMetadata& Definition)
@@ -161,10 +122,10 @@ namespace Durin::MaterialEditor
 		const FMaterialParameterValue& Value
 	) const -> bool
 	{
-		if (!Entry.Definition || Entry.bOrphan || !Material || !Instance || !Entry.bHasLocalOverride) return false;
-		if (Entry.Definition->GetType() != Value.GetType()
+		if (!Material || !Instance || !Entry.bHasLocalOverride) return false;
+		if (Entry.Definition.GetType() != Value.GetType()
 			|| (Value.GetType() == EMaterialParameterType::Texture && !Value.GetTexture().IsValid())) return false;
-		return VisitMaterialParameterValueType(Entry.Definition->GetType(), [&]<typename TRecord>() {
+		return VisitMaterialParameterValueType(Entry.Definition.GetType(), [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			if (!Property || !Property->GetInner() || Property->GetInner()->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return false;
 			const auto* Record = static_cast<const FStructProperty*>(Property->GetInner());
@@ -175,11 +136,11 @@ namespace Durin::MaterialEditor
 			for (uint64 Index = 0; Index < Count; ++Index)
 			{
 				const auto* Row = static_cast<const TRecord*>(Property->GetMutableElementPtr(Instance, Index, 0));
-				if (!Row || Row->ParameterInfo != Entry.ParameterInfo || Row->ParameterId != Entry.ParameterId) continue;
+				if (!Row || Row->ParameterInfo != Entry.Definition.GetParameterInfo() || Row->ParameterId != Entry.Definition.Id) continue;
 				auto Target = FPropertyEditTarget::ForMember(Instance, Property).ForArrayElement(Record, Index).ForStructMember(Field);
 				Target.BindArrayRow(&TRecord::ParameterInfo, Row->ParameterInfo, &TRecord::ParameterId, Row->ParameterId);
 				TRecord Proposed;
-				Proposed.SetValue(CanonicalizeValue(*Entry.Definition, Value));
+				Proposed.SetValue(CanonicalizeValue(Entry.Definition, Value));
 				auto Handle = PropertyEditor::MakePropertyHandle(std::move(Target));
 				if (Handle->SetValueFromCallback([Edited = Proposed.Value](FProperty*, void* Container, uint32) {
 					static_cast<TRecord*>(Container)->Value = Edited;
@@ -197,43 +158,28 @@ namespace Durin::MaterialEditor
 		bool bEnabled
 	) const -> bool
 	{
-		if (!Instance || !Entry.Definition || Entry.bOrphan || Entry.bHasLocalOverride == bEnabled) return false;
-		return VisitMaterialParameterValueType(Entry.Definition->GetType(), [&]<typename TRecord>() {
+		if (!Instance || Entry.bHasLocalOverride == bEnabled) return false;
+		return VisitMaterialParameterValueType(Entry.Definition.GetType(), [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			return SubmitRootArrayEdit(Error, Instance, Property,
 				bEnabled ? EPropertyChangeType::ArrayAdd : EPropertyChangeType::ArrayRemove,
-				[Id = Entry.ParameterId, Info = Entry.Definition->GetParameterInfo(), Value = CanonicalizeValue(*Entry.Definition, Entry.Value), bEnabled](
+				[Owner = Instance, Id = Entry.Definition.Id, Info = Entry.Definition.GetParameterInfo(), Value = CanonicalizeValue(Entry.Definition, Entry.Value), bEnabled](
 					const FArrayProperty& ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
+					auto& Records = *ScratchProperty.ContainerPtrToValuePtr<std::vector<TRecord>>(ScratchContainer, ScratchArrayIndex);
+					const auto Definitions = Owner->GetParameterDefinitions();
+					std::erase_if(Records, [&](const TRecord& Record) {
+						if (Record.ParameterInfo == Info) return true;
+						const FMaterialParameterKey Key{TRecord::Type, Record.ParameterInfo.Name};
+						const auto It = std::ranges::find(Definitions, Key, &FMaterialParameterMetadata::GetKey);
+						return It == Definitions.end() || !It->Value.HasSameType(Record.GetValue());
+					});
 					if (bEnabled)
 					{
-						const uint64 Count = ScratchProperty.Num(ScratchContainer, ScratchArrayIndex);
-						const auto Resized = ScratchProperty.Resize(ScratchContainer, Count + 1, ScratchArrayIndex);
-						requiref(Resized.has_value(), "Failed to add material parameter override: {}", ToString(Resized.error()));
-						auto* Override = static_cast<TRecord*>(
-							ScratchProperty.GetMutableElementPtr(ScratchContainer, Count, ScratchArrayIndex));
-						Override->ParameterId = Id;
-						Override->ParameterInfo = Info;
-						Override->SetValue(Value);
+						auto& Override = Records.emplace_back();
+						Override.ParameterId = Id;
+						Override.ParameterInfo = Info;
+						Override.SetValue(Value);
 					}
-					else RemoveScratchOverride<TRecord>(ScratchProperty, ScratchContainer, ScratchArrayIndex, Id, Info);
-				});
-		});
-	}
-
-	auto FMaterialParameterPanelModel::RemoveOrphan(
-		const std::function<void(std::string)>& Error,
-		const FMaterialParameterPanelEntry& Entry
-	) const -> bool
-	{
-		if (!Instance || !Entry.bOrphan) return false;
-		if (Entry.ParameterInfo.IsGlobal() && !Instance->IsParameterValueOrphanByInfo(Entry.Value.GetType(), Entry.ParameterInfo)) return false;
-		return VisitMaterialParameterValueType(Entry.Value.GetType(), [&]<typename TRecord>() {
-			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
-			return SubmitRootArrayEdit(Error, Instance, Property,
-				EPropertyChangeType::ArrayRemove,
-				[Id = Entry.ParameterId, Info = Entry.ParameterInfo](const FArrayProperty& ScratchProperty,
-					void* ScratchContainer, uint32 ScratchArrayIndex) {
-					RemoveScratchOverride<TRecord>(ScratchProperty, ScratchContainer, ScratchArrayIndex, Id, Info);
 				});
 		});
 	}

@@ -27,13 +27,13 @@ namespace Durin::MaterialEditor
 		size_t EntryIndex
 	) -> void
 	{
-		if (!Entry.Definition || Entry.Definition->GroupName.IsNone())
+		if (Entry.Definition.GroupName.IsNone())
 		{
 			Root.EntryIndices.push_back(EntryIndex);
 			return;
 		}
 
-		const std::string GroupName = Entry.Definition->GroupName.ToString();
+		const std::string GroupName = Entry.Definition.GroupName.ToString();
 		FMaterialParameterGroup* Group = &Root;
 		std::string Path;
 		for (size_t Begin = 0; Begin < GroupName.size();)

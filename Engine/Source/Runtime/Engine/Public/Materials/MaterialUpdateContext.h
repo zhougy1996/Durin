@@ -13,7 +13,6 @@ namespace Durin
 		bool Recompile = false;
 		bool OnlyIfShaderChanged = false;
 		bool RefreshBindings = false;
-		bool ParentChanged = false;
 		void Update(DMaterialInterface& Root) const;
 		static void Refresh(std::span<DMaterialInterface* const> Materials);
 	};

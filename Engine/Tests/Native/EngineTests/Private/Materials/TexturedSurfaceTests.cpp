@@ -40,31 +40,21 @@ namespace
 	};
 }
 
-TEST_F(FTexturedSurfaceTests, LegacyStaticSwitchRecoversNameAndOrphanCanBeRemoved)
+TEST_F(FTexturedSurfaceTests, DisabledStaticSwitchIsTrimmedOnLoad)
 {
 	auto* Instance = LoadInstance();
 	ASSERT_TRUE(Instance);
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true, false));
+	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
 	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
-	const auto StaticBoolId = Instance->GetStaticBoolOverrides().front().DeclarationId;
-	// Reproduce a source record written before overrides stored parameter info.
 	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
 	ASSERT_NE(Property, nullptr);
 	auto& Legacy = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance)->StaticSwitchParameters;
-	EXPECT_FALSE(Instance->ClearOrphanedStaticBoolOverride(StaticBoolId));
-	Legacy.front().ParameterInfo = {};
-	const auto OrphanId = FGuid::NewGuid();
-	Legacy.push_back({OrphanId, false, {}, false});
+	Legacy.front().bOverride = false;
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(Unload(EAssetPackageUnloadPolicy::RejectUnsaved));
 	auto* Loaded = LoadInstance();
 	ASSERT_TRUE(Loaded);
-	ASSERT_EQ(Loaded->GetStaticBoolOverrides().size(), 2u);
-	ASSERT_TRUE(Loaded->ClearOrphanedStaticBoolOverride(OrphanId));
-	EXPECT_FALSE(Loaded->ClearOrphanedStaticBoolOverride(StaticBoolId));
-	ASSERT_TRUE(SavePackage(Loaded->GetPackage()));
-	EXPECT_EQ(Loaded->GetStaticBoolOverrides().front(),
-		(FMaterialStaticBoolOverride{StaticBoolId, true, {.Name = "UseDetail"}, false}));
+	EXPECT_TRUE(Loaded->GetStaticBoolOverrides().empty());
 }
 
 TEST_F(FTexturedSurfaceTests, MaterialInstanceAssetsRoundTripParentAndOverrides)

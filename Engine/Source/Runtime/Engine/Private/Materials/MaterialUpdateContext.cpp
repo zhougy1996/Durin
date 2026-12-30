@@ -23,7 +23,7 @@ namespace Durin
 			if (auto* Parent = Owner->GetParent()) Self(Self, Parent);
 #if DURIN_WITH_EDITOR
 			if (RefreshBindings && Owner != &Root)
-				if (auto* Instance = Cast<DMaterialInstance>(Owner)) Instance->RefreshParameterBindings(ParentChanged);
+				if (auto* Instance = Cast<DMaterialInstance>(Owner)) Instance->RefreshParameterBindings();
 			if (Recompile)
 				Owner->InvalidateMaterialCompilation(OnlyIfShaderChanged && (Owner != &Root || Cast<DMaterialInstance>(Owner)));
 #endif

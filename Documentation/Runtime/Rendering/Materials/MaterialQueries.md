@@ -44,7 +44,7 @@ reachable objects that ordinary discovery excludes.
   for deferred work and check validity again when the work runs.
 
 Ordinary parameter edits use this closure to locate
-existing dependent proxies. Only the edited interface publishes its local
+existing dependent proxies. Only the edited interface publishes changed entries or a replacement
 parameter table. The ordered render command borrows proxy addresses until retirement
 and invalidates affected feature-level caches. It never carries the query
 results or a descendant's resolved input array. Dynamic leaves skip

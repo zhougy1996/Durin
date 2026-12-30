@@ -150,9 +150,9 @@ not request shader compilation.
 The instance inspector checks the identities and package revisions of the
 instance and its ancestors. A change, reload or material function edit
 requests a widget refresh. The panel reads current definitions and inherited
-values when rebuilding its rows. An override with a missing or incompatible declaration moves to a
-removal row. Restoring the compatible declaration makes the value available
-again. Changing the selected output alone leaves the override intact.
+values when rebuilding its rows. Rows come from current declarations.
+Toggling an override drops stale entries in the edited typed array as part of
+the same undoable edit. Changing the selected output alone leaves the override intact.
 
 Parameter controls use the shared
 [property view and submission API](../PropertyEditing/PropertyDetailsViews.md#view-ownership-and-submission).

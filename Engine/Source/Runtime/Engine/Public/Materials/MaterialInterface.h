@@ -179,7 +179,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		void RebindMaterialParameters();
 #endif
-		void UpdateMaterialParameters();
+		void UpdateMaterialParameters(std::optional<FMaterialParameterKey> Key = {}, const FMaterialParameterValue* Value = nullptr);
 
 	private:
 		auto CaptureProxyParameters() const -> FMaterialProxyParameters;

@@ -39,6 +39,9 @@ using FMaterialSceneTests = Durin::Testing::FAssetSceneTest;
 TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToInheritance)
 {
 	using namespace Durin;
+	Testing::FScopedMountRegistryFixture Mounts;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
 	Testing::FRenderSceneHarness Harness;
 	auto* Base = NewObject<DMaterial>();
 	Testing::FMaterialTestGraph Graph;

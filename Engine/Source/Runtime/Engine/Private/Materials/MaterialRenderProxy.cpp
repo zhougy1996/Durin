@@ -207,14 +207,29 @@ namespace Durin
 
 	void FMaterialRenderProxy::RebindParameters(FMaterialProxyParameters State, std::vector<FMaterialRenderProxy*> Dependents)
 	{
+		EditParameters([State = std::move(State)](auto& Data) mutable { Data = std::move(State); }, std::move(Dependents));
+	}
+
+	void FMaterialRenderProxy::UpdateParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value,
+		std::vector<FMaterialRenderProxy*> Dependents)
+	{
+		EditParameters([Key, Change = Value ? std::optional(*Value) : std::nullopt](auto& Data) {
+			if (Change) Data.Local.insert_or_assign(Key, *Change);
+			else Data.Local.erase(Key);
+		}, std::move(Dependents));
+	}
+
+	template<class F>
+	void FMaterialRenderProxy::EditParameters(F Edit, std::vector<FMaterialRenderProxy*> Dependents)
+	{
 		if (!IsRenderingThreadRunning())
 		{
-			*Parameters = std::move(State);
+			Edit(*Parameters);
 			return;
 		}
-		QueueMaterialUpdate([this, State = std::move(State), Dependents = std::move(Dependents)](FRHICommandListImmediate&) mutable {
+		QueueMaterialUpdate([this, Edit = std::move(Edit), Dependents = std::move(Dependents)](FRHICommandListImmediate&) mutable {
 			if (bOwnerReleased) return;
-			*Parameters = std::move(State);
+			Edit(*Parameters);
 			Dependents.push_back(this);
 			for (auto* Proxy : Dependents)
 				if (!Proxy->bOwnerReleased) Proxy->InvalidateParameters();

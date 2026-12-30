@@ -1460,7 +1460,6 @@ int main(int ArgC, char** ArgV)
 						auto Value = Overrides.AppendObject();
 						Value.SetChildValue("id", Id.ToString());
 						Value.SetChildValue("type", static_cast<uint32>(OverrideValue.GetType()));
-						Value.SetChildValue("orphan", !Info.IsGlobal() || Instance->IsParameterValueOrphanByInfo(OverrideValue.GetType(), Info));
 						if (OverrideValue.GetType() == Durin::EMaterialParameterType::Scalar) Value.SetChildValue("scalar", OverrideValue.GetScalar());
 						if (OverrideValue.GetType() == Durin::EMaterialParameterType::Vector4) Value.SetChildValue("vector", std::format("{},{},{},{}", OverrideValue.GetVector4().x, OverrideValue.GetVector4().y, OverrideValue.GetVector4().z, OverrideValue.GetVector4().w));
 						if (OverrideValue.GetType() == Durin::EMaterialParameterType::Vector2) Value.SetChildValue("vector2", std::format("{},{}", OverrideValue.GetVector2().x, OverrideValue.GetVector2().y));

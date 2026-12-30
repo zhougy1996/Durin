@@ -320,27 +320,19 @@ namespace Durin::MaterialEditor
 			FMaterialParameterGroup Root;
 			for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
 			auto AddEntry = [&](const FMaterialParameterPanelEntry& Entry) {
-				auto Label = Entry.ParameterInfo.Name.ToString();
-				if (Entry.bOrphan)
-				{
-					Panel->AddSlot({.Content = MNew<MButton>({.Caption = "Remove orphan " + Label, .OnClick = [Current, Entry, Error] {
-						if (auto Self = Current()) Self->Parameters->RemoveOrphan(Error, Entry);
-					}})});
-					return;
-				}
-				if (!Entry.Definition) return;
-				if (!Entry.Definition->DisplayName.empty()) Label = Entry.Definition->DisplayName;
+				auto Label = Entry.Definition.Name.ToString();
+				if (!Entry.Definition.DisplayName.empty()) Label = Entry.Definition.DisplayName;
 				auto Toggle = MNew<MCheckBox>({.Caption = Label, .IsChecked = Entry.bHasLocalOverride, .OnChanged = [Current, Entry, Error](bool Enabled) {
 					if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Error, Entry, Enabled);
 				}});
 				Toggle->SetEnabled(Entry.bCanOverride);
 				Panel->AddSlot({.Content = Toggle});
-				if (Entry.Definition && !Entry.Definition->DeclarationPath.empty())
-					Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Declared in " + Entry.Definition->DeclarationPath})});
+				if (!Entry.Definition.DeclarationPath.empty())
+					Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Declared in " + Entry.Definition.DeclarationPath})});
 				if (!Entry.bHasLocalOverride && Entry.Source)
 					Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Inherited from " + Entry.Source->GetName()})});
 				auto Fields = MNew<MVerticalBox>({});
-				Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
+				Controls::Parameter(*Fields, Entry.Definition, Entry.Value, [Current, Entry, Error](auto Value) {
 					auto Self = Current();
 					return Self && Self->Parameters->SubmitValueEdit(Error, Entry, Value);
 				}, Error, Editor.ParameterPreview);

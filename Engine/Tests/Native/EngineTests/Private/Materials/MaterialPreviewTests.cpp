@@ -361,6 +361,7 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 	Other.Allocate(Harness.RendererModule);
 	ASSERT_TRUE(Main.GetReference() && Other.GetReference());
 	FSceneViewInitOptions Persistent;
+	Persistent.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Persistent.CameraPostProcessSettings = &Camera;
 	Persistent.State = Main.GetReference();
 	const auto Check = [&](float AmountValue, FVector3 TintValue) {
@@ -490,6 +491,7 @@ TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticProper
 	State.Allocate(Harness.RendererModule);
 	ASSERT_TRUE(State.GetReference());
 	FSceneViewInitOptions Options;
+	Options.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Options.State = State.GetReference();
 	Options.CameraPostProcessSettings = &Camera;
 	const FSceneView View(Options);
@@ -524,12 +526,13 @@ TEST_F(FMaterialSceneTests, RejectedVolumeBlendPreservesLaterSources)
 	State.Allocate(Harness.RendererModule);
 	ASSERT_TRUE(State.GetReference());
 	FSceneViewInitOptions Options;
+	Options.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Options.State = State.GetReference();
 	Options.CameraPostProcessSettings = &Camera;
 	Options.Settings.PostProcess.Materials.emplace_back(*First);
 	ASSERT_EQ(FSceneView(Options).Settings.PostProcess.Materials.size(), 3u);
 
-	// Simulate a corrupt stored override so the batch rejects a non-finite result.
+	// Simulate a corrupt stored override so interpolation rejects a non-finite result.
 	auto* Property = First->GetClass()->FindPropertyByName("VectorParameterValues");
 	ASSERT_TRUE(Property);
 	auto& Records = *Property->ContainerPtrToValuePtr<std::vector<FMaterialVectorParameterValue>>(First.Get());
@@ -587,6 +590,7 @@ TEST_F(FMaterialSceneTests, RestartPlayRetiresQueuedVolumeInstances)
 		ASSERT_TRUE(World->TryStartPlay());
 		World->SetPaused(true);
 		FSceneViewInitOptions Options;
+		Options.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 		Options.PostProcessWorld = World.Get();
 		Options.State = Viewport->GetViewState();
 		FSceneView View(Options);

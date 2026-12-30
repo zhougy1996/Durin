@@ -112,7 +112,7 @@ TEST(FMaterialRenderRepresentationTests, TextureSamplingOverridesResolveAndClear
 	MarkAsGarbage(Child); MarkAsGarbage(Root); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FDynamicMaterialRenderingTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentProgram)
+TEST(FDynamicMaterialRenderingTests, DynamicNumericWritesAndClearsDoNotRequireDeclarations)
 {
 	using namespace Durin;
 	auto* Base = NewObject<DMaterial>();
@@ -126,17 +126,14 @@ TEST(FDynamicMaterialRenderingTests, DynamicClearRemovesOrphansWithoutAnAccepted
 	const auto Id = Base->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Roughness"))->GetParameterInfo();
 	ASSERT_TRUE(Dynamic->SetParameterValueByInfo(Id, FMaterialParameterValue::MakeScalar(.25f)));
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
-	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(EMaterialParameterType::Scalar, Id));
-	const std::array Rejected{
-		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Id),
-		FMaterialDynamicParameterUpdate::SetByInfo({.Name = FName("Missing")}, FMaterialParameterValue::MakeScalar(.5f)),
-	};
-	EXPECT_FALSE(Dynamic->ApplyDynamicParameterUpdates(Rejected));
-	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Id));
+	ASSERT_TRUE(Dynamic->SetScalarParameterValue("Missing", .5f));
+	ASSERT_TRUE(Dynamic->SetVectorParameterValue("Missing", FVector3(1, 2, 3)));
+	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = "Missing"}));
+	FMaterialParameterValue Stored;
+	ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Missing"}, Stored));
+	EXPECT_FLOAT_EQ(Stored.GetScalar(), .5f);
 	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Id));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Id));
-	const std::array NoOp{FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, {.Name = FName("Missing")})};
-	EXPECT_TRUE(Dynamic->ApplyDynamicParameterUpdates(NoOp));
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Parent);
 	MarkAsGarbage(Base);
@@ -202,7 +199,7 @@ TEST(FDynamicMaterialRenderingTests, DynamicInstancesAreIndependentAndDoNotDirty
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FDynamicMaterialRenderingTests, DynamicParameterBatchesApplyTogetherAndRollbackFailures)
+TEST(FDynamicMaterialRenderingTests, DynamicWritesAndClearsDistinguishTypesWithTheSameName)
 {
 	using namespace Durin;
 	auto* Base = NewObject<DMaterial>();
@@ -211,56 +208,25 @@ TEST(FDynamicMaterialRenderingTests, DynamicParameterBatchesApplyTogetherAndRoll
 	Graph.Outputs.Get(EMaterialProperty::MP_Metallic) = {Graph.Parameter("Metallic")};
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = {Graph.Parameter<DMaterialExpressionVector4Parameter>("roughness")};
 	ASSERT_TRUE(Graph.ApplyTo(*Base));
-	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicBatch");
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicTypedValues");
 	ASSERT_TRUE(Dynamic);
 	const auto* Metallic = Dynamic->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Metallic"));
 	const auto* Roughness = Dynamic->FindParameterDefinition(EMaterialParameterType::Scalar, FName("Roughness"));
 	const auto* BaseColor = Dynamic->FindParameterDefinition(EMaterialParameterType::Vector4, FName("roughness"));
 	ASSERT_TRUE(Metallic && Roughness && BaseColor);
-	const std::array Updates{
-		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
-			FMaterialParameterValue::MakeScalar(0.31f)),
-		FMaterialDynamicParameterUpdate::SetByInfo(Roughness->GetParameterInfo(),
-			FMaterialParameterValue::MakeScalar(0.72f)),
-		FMaterialDynamicParameterUpdate::SetByInfo(BaseColor->GetParameterInfo(),
-			FMaterialParameterValue::MakeVector4({0.2, 0.4, 0.6, 1.0})),
-	};
-	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(Updates));
+	ASSERT_TRUE(Dynamic->SetScalarParameterValue(Metallic->Name, .31f));
+	ASSERT_TRUE(Dynamic->SetScalarParameterValue(Roughness->Name, .72f));
+	ASSERT_TRUE(Dynamic->SetParameterValueByInfo(BaseColor->GetParameterInfo(),
+		FMaterialParameterValue::MakeVector4({0.2, 0.4, 0.6, 1.0})));
 	float Scalar = 0;
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(FName("Metallic"), Scalar));
 	EXPECT_FLOAT_EQ(Scalar, 0.31f);
 	ASSERT_TRUE(Dynamic->GetScalarParameterValue(FName("Roughness"), Scalar));
 	EXPECT_FLOAT_EQ(Scalar, 0.72f);
 
-	const std::array NoOpUpdates{
-		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
-			FMaterialParameterValue::MakeScalar(0.31f)),
-		FMaterialDynamicParameterUpdate::SetByInfo({.Name = FName("Missing")},
-			FMaterialParameterValue::MakeScalar(0.5f)),
-	};
-	const auto NoOp = Dynamic->ApplyDynamicParameterUpdates(NoOpUpdates);
-	ASSERT_FALSE(NoOp);
-
-	const std::array DuplicateUpdates{
-		FMaterialDynamicParameterUpdate::SetByInfo(Metallic->GetParameterInfo(),
-			FMaterialParameterValue::MakeScalar(0.9f)),
-		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Metallic->GetParameterInfo()),
-	};
-	const auto Duplicate = Dynamic->ApplyDynamicParameterUpdates(DuplicateUpdates);
-	ASSERT_FALSE(Duplicate);
-	ASSERT_TRUE(Dynamic->GetScalarParameterValue(FName("Metallic"), Scalar));
-	EXPECT_FLOAT_EQ(Scalar, 0.31f);
-
-	const std::array ClearUpdates{
-		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Metallic->GetParameterInfo()),
-		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Roughness->GetParameterInfo()),
-	};
-	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ClearUpdates));
+	ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Roughness->GetParameterInfo()));
 	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, Roughness->GetParameterInfo()));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Roughness->GetParameterInfo()));
-	const std::array ReachableClearNoOp{
-		FMaterialDynamicParameterUpdate::ClearByInfo(EMaterialParameterType::Scalar, Metallic->GetParameterInfo())};
-	ASSERT_TRUE(Dynamic->ApplyDynamicParameterUpdates(ReachableClearNoOp));
 
 	MarkAsGarbage(Dynamic);
 	MarkAsGarbage(Base);

@@ -225,7 +225,7 @@ namespace Durin
 			PublishMaterialEdit(PublishedConfiguration, true);
 		else
 		{
-			UpdateMaterialParameters();
+			UpdateMaterialParameters(Entry->GetKey(), &Entry->Value);
 			GraphChanges.Publish(*this);
 		}
 		NotifyObjectPropertyChanged(*this, {});
