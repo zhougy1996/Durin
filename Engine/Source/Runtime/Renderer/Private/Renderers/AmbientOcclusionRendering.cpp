@@ -50,25 +50,25 @@ namespace Durin
 		enum class EGTAOStage : uint8 { Selector, Raw, Horizontal, Vertical, Resolve };
 
 		#define DURIN_GTAO_RAW_PARAMETERS(ShaderType) \
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGAccessDomain::Graphics) \
+			BEGIN_NAMED_SHADER_PARAMETERS(#ShaderType) \
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
-				RDG_SHADER_UNIFORM_BUFFER(View) \
+				SHADER_PARAMETER_UNIFORM_BUFFER(View) \
 				RDG_SHADER_TEXTURE_SRV(RawSelector, "Texture2D") \
 				RENDER_TARGET_BINDING_SLOTS() \
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 
 		#define DURIN_GTAO_FILTER_PARAMETERS(ShaderType) \
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGAccessDomain::Graphics) \
+			BEGIN_NAMED_SHADER_PARAMETERS(#ShaderType) \
 				RDG_SHADER_TEXTURE_SRV(FilterInputVisibility, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(FilterGBufferNormals, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(FilterGBufferSurface, "Texture2D") \
 				RDG_SHADER_TEXTURE_SRV(FilterSceneDepth, "Texture2D") \
-				RDG_SHADER_UNIFORM_BUFFER(Filter) \
+				SHADER_PARAMETER_UNIFORM_BUFFER(Filter) \
 				RDG_SHADER_TEXTURE_SRV(FilterSelector, "Texture2D") \
 				RENDER_TARGET_BINDING_SLOTS() \
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 
 		class FGTAORawFragmentShader final : public FGlobalShader
 		{

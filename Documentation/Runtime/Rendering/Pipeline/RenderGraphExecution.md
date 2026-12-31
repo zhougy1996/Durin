@@ -4,7 +4,7 @@ Summary: Define the ordering, resource access, recording lifetime and completion
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 ## Observable Guarantees
 
@@ -17,10 +17,10 @@ internal choices. Measure their performance in qualification workloads.
 | Boundary | What a caller can rely on |
 | --- | --- |
 | Compilation entry | All [graph setup tasks](RenderGraph.md#cpu-setup-tasks) have completed. |
-| Pass recording | The recorder can access its declared resources and frozen parameters in its recording scope. |
+| Resource preparation | All retained bindings, views, uniform buffers and split transitions are ready before the first pass writer starts. |
+| Pass recording | The recorder reads prepared bindings for the resources declared by its pass. |
 | Command replay | Dependent commands observe the required writes and access state. |
 | Successful `Execute` return | Graph recording and requested resource extractions are complete. |
-| Successful graph GPU completion | All GPU work covered by the graph completion point has finished on every participating queue. |
 
 These boundaries answer different questions. For example, a pass can record
 a draw before another worker finishes recording the upload that supplies its
@@ -36,8 +36,9 @@ prerequisites and joins that protect command writers still apply.
 
 Declare a producer before its consumers. A read requires valid imported
 contents or an earlier producer of the requested data. An explicit dependency
-cannot repair an undeclared input or a read of undefined contents. Validation
-also applies to declarations that culling later removes.
+cannot repair an undeclared input or a read of undefined contents. RDG checks
+declaration validity before culling and checks content availability only for
+retained passes and requested outputs.
 
 During Building, `AddPassDependency(Producer, Consumer)` accepts distinct
 handles from this builder in forward declaration order. Repeating the edge
@@ -57,6 +58,18 @@ observable work and the producers needed to supply its inputs. RDG may
 omit other passes. Mark effects such as readbacks and timestamps when
 resource declarations alone cannot express them.
 
+Extraction marks every tracked range of the resource as needed before RDG
+scans passes in reverse declaration order. A retained pass requires its
+explicit predecessors and the previous contents of its inputs. Discarding a
+texture subresource ends that demand for the selected plane, mip and layer.
+Buffer demand covers the entire allocation. Earlier writes remain eligible even
+when a later write discards its destination bytes, since uploads and scatter
+writes can update disjoint regions.
+
+Surviving passes keep declaration order. Queue handoffs follow the last
+surviving access to each tracked range. Barrier batches and fork/join points
+also honor explicit dependencies between queues.
+
 For overlapping uses, preserve the version read by each consumer and order
 conflicting accesses, including a later overwrite after an earlier reader.
 Discard removes the need for prior contents of the discarded region. Earlier
@@ -71,15 +84,19 @@ declare the dependency.
 RDG establishes the required access and ownership before each GPU use.
 A buffer uses whole-resource synchronization even when a command addresses
 a byte interval. Texture uses select aspects, mips and array layers.
-Compatible reads may share access. Overlapping writes, incompatible layouts
-and conflicting managed transitions within a pass follow the
+Compatible reads on one queue may share access. Overlapping writes and
+incompatible layouts within a pass follow the
 [declaration checks](RenderGraph.md#failure-channels).
 
 A partial write preserves the data outside its region. A tracked import
 preserves its incoming contents. Clearing an attachment or discarding
 contents still requires synchronization with prior users. A `DontCare` store
-leaves the affected contents undefined. A pass that manages its own
-transition must leave the declared result access for subsequent users.
+leaves the affected contents undefined.
+
+RDG derives resource transitions from declared uses. `SkipRenderPass` lets
+the callback control native render pass boundaries. RDG still owns resource
+transitions. Split operations that require successive incompatible states
+into separate passes. Use `FinalAccess` to specify the state at graph exit.
 
 RDG may combine, split or move barriers if every affected use remains
 covered and the RHI permits their placement. For example, an earlier
@@ -110,8 +127,14 @@ contents. Upload commands retain their payloads through replay even if the
 builder has been destroyed. Grouping uploads must preserve their destination
 intervals and all observations between writes.
 
-A recorder borrows its command list and resolves graph references only in
-scope. A callback accepting `FRHICommandList&` must be safe for concurrent
+A recorder borrows its command list. RDG collects the pass's uniform buffers
+into a single RHI batch and replaces all static slots before recording the pass.
+Repeated references to the same buffer are harmless. With `DO_CHECK`, two
+different buffers in one batch claiming the same slot trigger a diagnostic.
+Graph completion clears the immediate list's slots. An enclosing recorder
+must rebind any slots it needs after executing a nested graph.
+
+A callback accepting `FRHICommandList&` must be safe for concurrent
 recording. Use the immediate signature for operations requiring the immediate
 context. Close scopes opened by the callback and respect graph-owned
 [raster boundaries](RenderGraph.md#runtime-attachment-boundaries).
@@ -121,7 +144,9 @@ immediate-only operations and waits that depend on RHI replay.
 
 A [dispatch pass](RenderGraph.md#parallel-raster-recording) forms a raster
 merge boundary. RDG resolves attachments once, then joins the child writers
-before inserting their lists in launch order. The outer recording task covers
+before inserting their lists in launch order. Child lists inherit the parent’s
+static uniform bindings. With `DO_CHECK` each worker also installs the parent
+pass declaration for validation. The outer recording task covers
 that join, so other passes can still record independently. A single range,
 an unavailable scheduler or a backend without parallel pass support uses the
 same recorder inline. Zero ranges still apply the attachment actions once.
@@ -136,11 +161,23 @@ pass cannot merge with its neighbors, so timestamp setup precedes native begin.
 
 ### Allocation and retirement
 
-A retained transient needs compatible backing before use. Allocators receive
-the resource description, graph-local identity, observation tag and extraction
-intent. RDG owns the lifetime and chooses when to acquire and release storage.
-`Release` ends the logical borrow. Any outstanding recorder must still
-have valid resource references and views. Recorded commands and
+`FirstPass` and `LastPass` identify real accesses in retained passes.
+Allocation events surround merged raster passes. For each transient range
+first used on independent compute, the latest graphics fork already ordered
+before that use starts the transfer. When a range ends on compute, the first
+graphics join covering its last use returns ownership. The preamble and
+epilogue cover missing forks and joins. The physical interval includes
+every range's transfers.
+
+`PrepareResources` binds the batch allocation results to the graph resources.
+It prepares retained views and their dependent uniform buffers, then creates
+the split transition handles. Recording workers read stable bindings and issue
+GPU operations in the scheduled order. They never call the allocator.
+
+The allocation scope reserves physical pool entries against other graphs
+until all writers have joined and extractions have published. Disjoint
+intervals in the same graph may share storage during that reservation.
+Recorded commands and
 [GPU resource leases](../RHI/RHICommandExecution.md#ownership-through-replay)
 keep their inputs alive through replay and native retirement.
 
@@ -150,13 +187,12 @@ memory dependencies can establish this. Across queues, use explicit
 synchronization or successful GPU completion. A position in a pass array
 alone cannot prove safe reuse. See [transient backing aliasing](RenderGraph.md#transient-backing-aliasing).
 
-An allocator receiving an `FRDGAllocationRetirement` must protect the
-associated storage while completion is outstanding. Renderer requires
-successful completion before reborrowing or evicting a protected pool
-entry. An unpublished, canceled, failed or device-lost completion cannot
-authorize reuse. Extracted resources leave the reusable pool before
-publication. Holding a native reference to an ordinary transient does
-not preserve its contents for another graph.
+The renderer pool may reborrow a returned entry on the same ordered
+graphics timeline while earlier submissions are in flight. GPU discard
+and alias barriers order successive uses. The epilogue records outstanding
+discards after ownership returns and before closing its submission.
+Eviction drops pool references. RHI owns native retirement. Extracted
+resources leave the pool before publication.
 
 ## Execution Plan and Queue Policy
 
@@ -166,9 +202,16 @@ execution. RDG selects the physical queue. The pass must also work on graphics.
 Independent execution requires capable queues, supported transitions and
 compatible resource ownership. Allocators supplying transient backing must
 support the selected queue usage. If those conditions fail, retain a legal
-graphics path. Shared reads require the
-[RHI shared-read capabilities](../RHI/RHIResourceTransitions.md#split-transition-contract).
-Before an exclusive overwrite, cover every outstanding reader.
+graphics path.
+
+RDG assigns each buffer or texture subresource to one queue at a time.
+Moving a range to another queue requires an exclusive handoff even between
+two reads on queues in the same family. The last user releases it and the
+next user acquires it. Independent ranges can still overlap. The epilogue
+returns remaining compute-owned ranges to graphics before retirement, even
+when the access mask is unchanged. RDG transitions each live resource from its
+last use to the requested final access at this boundary. An extracted import
+can transition directly from its initial state without any declared passes.
 
 RDG may omit a separate execution-only wait when existing ordering already
 connects the producer's work to the consumer before its first dependent
@@ -176,7 +219,6 @@ command. This proof must hold across both queue timelines. It never
 substitutes for a required resource release, acquire, layout change or
 memory dependency. An earlier wait cannot cover a later release.
 
-`GetGPUCompletion()` exposes whole-graph completion when available.
 External consumers must establish ordering on their own timelines before
 using extracted data.
 

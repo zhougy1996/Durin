@@ -63,21 +63,21 @@ namespace Durin
         class FSkyLightingShader final : public FGlobalShader
         {
         public:
-            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FSkyLightingShader, "SkyLightingPass", ERDGAccessDomain::Compute)
+            BEGIN_NAMED_SHADER_PARAMETERS("SkyLightingPass")
                 RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
-                RDG_SHADER_SAMPLER(SourceSampler)
-                RDG_SHADER_UNIFORM_BUFFER(Params)
-                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", ERDGUse::Write, true)
-            END_RDG_SHADER_PARAMETER_STRUCT()
+                SHADER_PARAMETER_SAMPLER(SourceSampler)
+                SHADER_PARAMETER_UNIFORM_BUFFER(Params)
+                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", true)
+            END_SHADER_PARAMETERS()
             DURIN_DECLARE_GLOBAL_SHADER(FSkyLightingShader, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "ComputeMain");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FSkyLightingShader);
         class FIntegrateEnvironmentBrdf final : public FGlobalShader
         {
         public:
-            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FIntegrateEnvironmentBrdf, "Environment.IntegrateBrdf", ERDGAccessDomain::Compute)
-                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", ERDGUse::Write, true)
-            END_RDG_SHADER_PARAMETER_STRUCT()
+            BEGIN_NAMED_SHADER_PARAMETERS("Environment.IntegrateBrdf")
+                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", true)
+            END_SHADER_PARAMETERS()
             DURIN_DECLARE_GLOBAL_SHADER(FIntegrateEnvironmentBrdf, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "IntegrateBrdf");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FIntegrateEnvironmentBrdf);
@@ -85,11 +85,11 @@ namespace Durin
         class FProjectSkySH final : public FGlobalShader
         {
         public:
-            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FProjectSkySH, "Sky.ProjectSH", ERDGAccessDomain::Compute)
+            BEGIN_NAMED_SHADER_PARAMETERS("Sky.ProjectSH")
                 RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
-                RDG_SHADER_SAMPLER(SourceSampler)
-                RDG_SHADER_STORAGE_BUFFER(OutSkySH, ERDGUse::Write)
-            END_RDG_SHADER_PARAMETER_STRUCT()
+                SHADER_PARAMETER_SAMPLER(SourceSampler)
+                RDG_SHADER_STORAGE_BUFFER_UAV(OutSkySH, true)
+            END_SHADER_PARAMETERS()
             DURIN_DECLARE_GLOBAL_SHADER(FProjectSkySH, FGlobalShader, "/Engine/SkyIrradianceSH", EShaderFrequency::Compute, "ProjectSkySH");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FProjectSkySH);
@@ -119,9 +119,9 @@ namespace Durin
             FVector4f Filter{0};
         };
         BEGIN_RDG_PARAMETERS(FSkyMeshCaptureParameters)
-            RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-            RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-            RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+            RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef))
+            RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams))
+            RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
         END_RDG_PARAMETERS();
         DEFINE_RDG_PARAMETERS(FSkyMeshCaptureParameters)
 

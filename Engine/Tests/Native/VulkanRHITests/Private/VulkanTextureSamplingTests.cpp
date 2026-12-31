@@ -34,26 +34,26 @@ namespace Durin
 	namespace
 	{
 		BEGIN_RDG_PARAMETERS(FInteropInitializeParameters)
-			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGTextureUAVMetadata, ERDGUse::Write, true)
+			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess))
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), ERHIAccess::None, true)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FInteropInitializeParameters)
 
 		BEGIN_RDG_PARAMETERS(FInteropUpdateParameters)
-			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGTextureUAVMetadata, ERDGUse::ReadWrite, false)
+			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess))
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), ERHIAccess::None, false)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FInteropUpdateParameters)
 
 		BEGIN_RDG_PARAMETERS(FRasterSamplingParameters)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(Image, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
+			RDG_PARAMETER_FIELD(Image, (FRDGTextureAccess))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FRasterSamplingParameters)
 
 		BEGIN_RDG_PARAMETERS(FRasterBufferParameters)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(Words, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
+			RDG_PARAMETER_FIELD(Words, (FRDGBufferAccess))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FRasterBufferParameters)
 
@@ -1053,12 +1053,12 @@ namespace Durin
 				AddCopyBufferPass(Builder, "CopyWithinBuffer", Target, 12, Target, 4, 4);
 				struct FBufferAllocator final : FRDGResourceAllocator
 				{
-					void Acquire(const FRDGAllocationRequest& Request,
-						std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing) override
+					auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override
 					{
-						Backing.Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
-							FRHIBufferCreateDesc::Create("GraphBuffer", Request.BufferDesc));
-						Backing.PhysicalAllocationId = Request.ResourceId + 1;
+						for (auto& Allocation : Allocations)
+							Allocation.Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
+								FRHIBufferCreateDesc::Create("GraphBuffer", Allocation.Request.BufferDesc));
+						return {};
 					}
 				} Allocator;
 				Builder.Execute(Commands, &Allocator);
@@ -1388,8 +1388,7 @@ namespace Durin
 					const auto ImageUAV = Graph.CreateUAV(GraphImage, WholeColor);
 					auto AddDispatch = [&](uint32 Index, auto Params)
 					{
-						const auto Use = Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite;
-						Params->Buffer = {GraphBuffer, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
+						Params->Buffer = {GraphBuffer, ERHIAccess::ComputeShaderReadWrite, Index == 0};
 						Params->Texture = ImageUAV;
 						Graph.AddPass("Dispatch" + std::to_string(Index), Params, ERDGPassFlags::AsyncCompute,
 							[Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
@@ -2024,17 +2023,17 @@ namespace Durin
 				auto First = Graph.AllocParameters<FRasterSamplingParameters>();
 				First->RenderTargets[0] = {Color, Whole, ERHIRenderTargetLoadAction::Clear};
 				if (bWriteInput)
-					First->Image = {Sampled, Whole, ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true};
+					First->Image = {Sampled, Whole, ERHIAccess::GraphicsShaderReadWrite, true};
 				else
 					First->Image = {Graph.RegisterExternalTexture(StorageTarget0, "Seed", ERHIAccess::GraphicsShaderRead,
-						ERHIAccess::GraphicsShaderRead), Whole, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+						ERHIAccess::GraphicsShaderRead), Whole, ERHIAccess::GraphicsShaderRead};
 				Graph.AddPass("FirstDraw", First, ERDGPassFlags::Raster, [&](FRHICommandListImmediate&) {
 					if (bWriteInput) RecordDraw(FirstStore, StorageFragment, WriteView, ERHIBindingType::StorageImage, 0);
 					else RecordDraw(FirstSample, SampleFragment, SeedView, ERHIBindingType::Texture, 0);
 				});
 				auto Second = Graph.AllocParameters<FRasterSamplingParameters>();
 				Second->RenderTargets[0] = {Color, Whole, ERHIRenderTargetLoadAction::Load};
-				Second->Image = {Sampled, Whole, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+				Second->Image = {Sampled, Whole, ERHIAccess::GraphicsShaderRead};
 				Graph.AddPass("SecondDraw", Second, ERDGPassFlags::Raster, [&](FRHICommandListImmediate&) {
 					RecordDraw(SecondSample, SampleFragment, ReadView, ERHIBindingType::Texture, 2);
 				});
@@ -2073,7 +2072,7 @@ namespace Durin
 				auto AddDraw = [&](bool bStore, uint64 Offset, uint64 Size, float Left) {
 					auto P = Graph.AllocParameters<FRasterBufferParameters>();
 					P->RenderTargets[0] = {Color, Whole, bStore ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
-					P->Words = {Words, bStore ? ERDGUse::ReadWrite : ERDGUse::Read,
+					P->Words = {Words,
 						bStore ? ERHIAccess::GraphicsShaderReadWrite : ERHIAccess::GraphicsShaderRead};
 					Graph.AddPass(bStore ? "Store" : "Read", P, ERDGPassFlags::Raster, [&, bStore, Left, Offset, Size](FRHICommandListImmediate& List, const FRasterBufferParameters& Params) {
 						List.SetGraphicsPipelineState(*(bStore ? StorePSO : ReadPSO));

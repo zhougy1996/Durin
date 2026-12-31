@@ -1,5 +1,6 @@
 #include "Renderers/PostProcessMaterial.h"
 #include "Renderers/PostProcessMaterialInputs.h"
+#include "Renderers/MaterialSceneTextures.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/ScreenPass.h"
 #include "Materials/MaterialShaderMap.h"
@@ -14,15 +15,9 @@ namespace Durin
 	{
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 
-		BEGIN_RDG_PARAMETERS(FMaterialEffectParameters)
-			RDG_PARAMETER_FIELD(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FMaterialEffectParameters)
-
 		BEGIN_RDG_PARAMETERS(FMaterialCopyParameters)
-			RDG_PARAMETER_FIELD(Source, (TRDGTextureAccess<ERHIAccess::TransferRead>), MakeRDGTextureAccessMetadata)
-			RDG_PARAMETER_FIELD(Destination, (TRDGTextureAccess<ERHIAccess::TransferWrite>), MakeRDGTextureAccessMetadata)
+			RDG_PARAMETER_FIELD(Source, (TRDGTextureAccess<ERHIAccess::TransferRead>))
+			RDG_PARAMETER_FIELD(Destination, (TRDGTextureAccess<ERHIAccess::TransferWrite>))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FMaterialCopyParameters)
 
@@ -54,12 +49,7 @@ namespace Durin
 		if (OverrideOutput.LoadAction != ERHIRenderTargetLoadAction::Load &&
 			(OverrideOutput.ViewMin != FIntPoint(0) || Target->Extent.x != Color.ViewSize.x || Target->Extent.y != Color.ViewSize.y))
 			return false;
-		// Even a constant graph reads Input0 for alpha. Reuse permission cannot override a real read.
-		for (const auto* Input : {&SceneTextures.PostProcessInput0, &SceneTextures.PostProcessInput2,
-			&SceneTextures.PostProcessInput3, &SceneTextures.SceneDepth, &SceneTextures.GBufferMaterial,
-			&SceneTextures.GBufferSurface, &SceneTextures.GBufferNormals, &SceneTextures.AmbientOcclusion})
-			if (*Input && (*Input)->Texture == OverrideOutput.Texture) return false;
-		return true;
+		return Color.Texture != OverrideOutput.Texture;
 	}
 
 	auto FPostProcessMaterialInputs::ReturnUntouchedSceneColorForPostProcessing(FRDGBuilder& Graph) const -> FScreenPassTexture
@@ -70,7 +60,7 @@ namespace Durin
 			|| !(OverrideOutput.Texture->Desc.Flags & ETextureCreateFlags::DestinationCopy)) return {};
 		auto Copy = Graph.AllocParameters<FMaterialCopyParameters>();
 		Copy->Source = {Color.Texture, ColorRange};
-		Copy->Destination = {OverrideOutput.Texture, ColorRange};
+		Copy->Destination = {OverrideOutput.Texture, ColorRange, OverrideOutput.LoadAction != ERHIRenderTargetLoadAction::Load};
 		Graph.AddPass(RDG_EVENT_NAME("Scene.PostProcessMaterial.Copy"), Copy, ERDGPassFlags::Copy,
 			[Color](FRHICommandListImmediate& Cmd, const FMaterialCopyParameters& P) {
 				FRHITextureCopyRegion Region;
@@ -126,17 +116,18 @@ namespace Durin
 		const RendererPrivate::FScreenPassViewInfo& Screen, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
 		std::shared_ptr<const FPreparedPostProcessMaterial> Material) -> std::expected<FScreenPassTexture, std::string>
 	{
-		if (!Screen || !Material || !Material->Layout || !Material->ShaderMap || !Material->Fragment || !Material->Vertex)
+		if (!Screen || !Material || !Material->PassBindings || !Material->ShaderMap || !Material->Fragment || !Material->Vertex)
 			return std::unexpected("Missing prepared post-process material");
 		const auto Color = Inputs.GetSceneColorOutput();
 		if (!Inputs.Validate(Graph) || Color.ViewMin != FIntPoint(View.ViewRect.X, View.ViewRect.Y)
 			|| Color.ViewSize != FIntPoint(View.ViewRect.Width, View.ViewRect.Height))
 			return std::unexpected("Invalid post-process input or output rectangle");
-		auto Effect = Graph.AllocParameters<FMaterialEffectParameters>();
-		if (!TryFillMaterialSceneTextureParameters(Graph, *Material->Layout, Inputs.SceneTextures, Effect->Scene))
-			return std::unexpected("Unavailable post-process scene texture");
-		auto Bindings = PrepareMaterialSceneTextureBindings(Commands, *Material->Layout, Effect->Scene);
-		if (!Bindings) return std::unexpected(Bindings.error());
+		using FParameters = FPostProcessMaterialParameters::FParameters;
+		auto* Effect = Graph.AllocParameters<FParameters>();
+		Effect->MaterialView = Material->View;
+		if (!TryFillMaterialSceneTextureParameters(Graph, Commands, *Material->PassBindings,
+			Inputs.SceneTextures, Inputs.OverrideOutput.Texture, *Effect))
+			return std::unexpected("Unavailable or conflicting post-process scene texture");
 
 		auto Output = Inputs.OverrideOutput;
 		if (!Output.Texture)
@@ -155,10 +146,9 @@ namespace Durin
 		const RendererPrivate::FScreenPassPipelineState State{Material->Vertex, Material->Fragment};
 		RendererPrivate::AddDrawScreenPass(Graph, RDG_EVENT_NAME("Scene.PostProcessMaterial"), Screen,
 			Output.GetViewport(), State, Effect,
-			[Material = std::move(Material), Bindings = std::move(*Bindings)]
-			(FRHICommandList& Cmd, const FMaterialEffectParameters& P) {
-				auto Resources = Material->Bindings;
-				ResolveMaterialSceneTextureViews(Bindings, P.Scene, Resources);
+			[Material = std::move(Material)](FRHICommandList& Cmd, const FParameters& P) {
+				auto Resources = ResolveShaderParameterResources(*FParameters::GetStructMetadata(), *Material->PassBindings, &P);
+				Resources.insert(Resources.end(), Material->GeneratedBindings.begin(), Material->GeneratedBindings.end());
 				Cmd.SetShaderParameters(Material->Fragment, Resources);
 			});
 		return FScreenPassTexture{Output.Texture, Output.ViewMin, Output.ViewSize};

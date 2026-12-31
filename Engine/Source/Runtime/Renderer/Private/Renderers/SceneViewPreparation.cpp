@@ -56,14 +56,11 @@ namespace Durin::RendererPrivate
 
 namespace Durin
 {
-	auto FViewUniformShaderParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	auto FViewUniformShaderParameters::GetStructMetadata() -> const FShaderParametersMetadata*
 	{
-		using P = FViewUniformShaderParameters;
-		static const std::array Members{
-			MakeRDGUniformConstantsMetadata<RendererPrivate::FMaterialViewUniform>("MaterialView", offsetof(P, MaterialView)),
-			MakeRDGBufferSRVMetadata<P, FRDGBufferSRVRef>("WaterData", offsetof(P, WaterData))};
-		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::View);
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FViewUniformShaderParameters", Members, &Layout);
+		static constexpr auto Members = GetUniformMembers();
+		static constexpr auto Metadata = MakeInlineShaderParametersMetadata<FViewUniformShaderParameters>(
+			"FViewUniformShaderParameters", Members, StaticSlot);
 		return &Metadata;
 	}
 

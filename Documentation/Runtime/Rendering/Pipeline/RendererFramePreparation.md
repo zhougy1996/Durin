@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 ## Ownership Boundary
 
@@ -366,16 +366,18 @@ The pool keys textures and buffers by compatible descriptor. Disjoint ordered us
 can borrow the same physical object. Overlapping ordinary uses require distinct
 objects. Native aliases use separate objects and share one physical allocation.
 The allocator evicts the oldest idle entries across both pools before a miss,
-protects active borrows and pending GPU retirement, and warns if retained
+protects active borrows, and warns if retained
 usage exceeds the 640 MiB target. Eviction drops pool references without
 waiting for the RHI thread. Final releases enter the RHI deferred deletion
 queue, normally drained at frame end. Live allocation bytes may temporarily
 exceed retained pool bytes. Extractions transfer counted ownership out of the
 pool. Physical allocation IDs remain stable across reuse.
 
-RDG owns lifetime analysis and synchronization. Renderer decides whether
-it can supply transient storage for the current request using backend support
-and pool availability. Aliased backing is counted once.
+RDG owns lifetime analysis and synchronization. Renderer receives the ordered
+intervals together, selects native alias slots and assigns ordinary objects
+to the remaining requests, including declined slots. Aliased storage counts
+once. A recording scope keeps borrowed entries out of nested graphs while
+allowing ordered reuse inside the current graph.
 Missing backing terminates execution at acquisition. Transient
 release precedes coordinator shutdown; generation invalidation reconstructs demanded
 resources. See [resource recovery](RendererResourceRecovery.md).

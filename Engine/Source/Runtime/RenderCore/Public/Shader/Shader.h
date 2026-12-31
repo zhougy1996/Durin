@@ -8,13 +8,13 @@
 #include "Serialization/SharedByteBuffer.h"
 #include "Shader/ShaderMapContent.h"
 #include "Shader/ShaderParameterMap.h"
+#include "Shader/ShaderParameterMetadata.h"
 #include "Shader/ShaderParameterSchema.h"
 #include "Hash/XxHash.h"
 
 #include "RenderCoreAPI.h"
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
-#include "RDG/RDGParameterTraits.h"
 
 #if DURIN_WITH_EDITOR
 #include "ShaderCompilerCore.h"
@@ -73,8 +73,7 @@ namespace Durin
 			FShaderFactoryFunction InFactory = nullptr,
 			FShaderTypeCallbacks InTypeCallbacks = {},
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
-			EShaderTypeCategory InCategory = EShaderTypeCategory::Ordinary,
-			FResolveShaderStaticUniform ResolveStaticUniform = nullptr
+			EShaderTypeCategory InCategory = EShaderTypeCategory::Ordinary
 		);
 
 		RENDERCORE_API ~FShaderType();
@@ -189,26 +188,6 @@ namespace Durin
 		);
 	}
 
-	template<typename ParameterStruct, size_t N>
-	constexpr auto MakeInlineShaderParametersMetadata(
-		std::string_view StructName,
-		const std::array<FShaderParameterMemberMetadata, N>& Members
-	) -> FShaderParametersMetadata
-	{
-		return FShaderParametersMetadata{
-			.StructName = StructName.data(),
-			.StructSize = sizeof(ParameterStruct),
-			.StructAlignment = alignof(ParameterStruct),
-			.IncludedParameters = nullptr,
-			.Members = Members
-		};
-	}
-
-	template<typename ShaderClass>
-	struct TShaderParametersOwnerTag
-	{
-	};
-
 	template<ERHIBindingType BindingType>
 	struct TShaderParameterCppType;
 
@@ -293,52 +272,29 @@ namespace Durin
 			.Size = static_cast<uint32>(sizeof(MemberType)),
 			.ArraySize = ArraySize,
 			.Type = static_cast<EShaderParameterType>(BindingType),
-			.Kind = EShaderParameterMemberKind::Resource,
 			.bOptional = bOptional
 		};
 	}
 
-	inline auto GetOwnShaderParametersMetadata(...) -> const FShaderParametersMetadata* { return nullptr; }
-	inline auto GetIncludedShaderParametersMetadata(...) -> const FShaderParametersMetadata* { return nullptr; }
-
-	template<typename ShaderClass>
-	auto GetOwnShaderParametersMetadataOrNull() -> const FShaderParametersMetadata*
-	{
-		return GetOwnShaderParametersMetadata(TShaderParametersOwnerTag<ShaderClass>{});
-	}
-
-	template<typename ShaderClass>
-	auto GetIncludedShaderParametersMetadataOrNull() -> const FShaderParametersMetadata*
-	{
-		return GetIncludedShaderParametersMetadata(TShaderParametersOwnerTag<ShaderClass>{});
-	}
-
-	RENDERCORE_API auto BuildCombinedShaderParametersMetadataStorage(
-		std::string_view StructName,
-		uint32 StructSize,
-		uint32 StructAlignment,
-		std::span<const FShaderParameterMemberMetadata> OwnMembers,
-		const FShaderParametersMetadata* IncludedParameters
-	) -> FShaderParametersMetadataStorage;
-
 	template<typename ShaderClass>
 	auto GetShaderParametersMetadataOrNull() -> const FShaderParametersMetadata*
 	{
-		const FShaderParametersMetadata* OwnParameters = GetOwnShaderParametersMetadataOrNull<ShaderClass>();
-		const FShaderParametersMetadata* IncludedParameters = GetIncludedShaderParametersMetadataOrNull<ShaderClass>();
-		if (OwnParameters == nullptr)
-		{
-			return IncludedParameters;
-		}
+		if constexpr (requires { ShaderClass::FParameters::GetStructMetadata(); })
+			return ShaderClass::FParameters::GetStructMetadata();
+		else
+			return nullptr;
+	}
 
-		static const FShaderParametersMetadataStorage Storage = BuildCombinedShaderParametersMetadataStorage(
-			OwnParameters->StructName ? OwnParameters->StructName : "FParameters",
-			OwnParameters->StructSize,
-			OwnParameters->StructAlignment,
-			OwnParameters->Members,
-			IncludedParameters
-		);
-		return &Storage.Metadata;
+	template<int Index>
+	struct TShaderParameterTag {};
+
+	template<typename Parameters, int First, int... Indices>
+	auto GetShaderStructMetadata(const char* Name, std::integer_sequence<int, Indices...>) -> const FShaderParametersMetadata*
+	{
+		static const std::array<FShaderParameterMemberMetadata, sizeof...(Indices)> Members{
+			Parameters::GetShaderParameterMemberMetadata(TShaderParameterTag<First + Indices>{})...};
+		static const auto Metadata = MakeInlineShaderParametersMetadata<Parameters>(Name, Members);
+		return &Metadata;
 	}
 
 	// Resolves parameter values without allocating views or retaining resources.
@@ -346,13 +302,8 @@ namespace Durin
 		const FShaderParameterBindings& Bindings, const void* Data)
 		-> std::vector<FRHIShaderParameterResource>;
 
-	RENDERCORE_API auto SetShaderParametersImpl(
-		FRHIComputeCommandList& RHICmdList,
-		FRHIShader* RHIShader,
-		const FShaderParametersMetadata& ParametersMetadata,
-		const FShaderParameterBindings& ParameterBindings,
-		const void* ParameterData
-	) -> void;
+	RENDERCORE_API auto SetShaderParametersImpl(FRHIComputeCommandList& Commands, FShader& Shader,
+		std::span<const std::byte> Parameters) -> void;
 
 	#define PRIVATE_SHADER_PARAMETER(MemberType, MemberName, BindingTypeValue, OptionalValue) \
 		MemberType MemberName{}; \
@@ -374,23 +325,27 @@ namespace Durin
 			); \
 		}
 
-	#define MATERIAL_PARAMETER(Owner, MemberName, SlangType, BindingType, Optional, Usage) \
+	#define DURIN_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional) \
+		PRIVATE_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional)
+
+	#define PRIVATE_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional, ...) \
 		typename TShaderParameterCppType<ERHIBindingType::BindingType>::Type MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
 			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::BindingType, decltype(FParameters::MemberName), Optional>( \
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
-			Member.ShaderType = #SlangType; Member.OwnerName = #Owner; \
-			Member.Scope = EShaderParameterBindingScope::Usage; return Member; \
+			Member.ShaderType = #SlangType; \
+			__VA_ARGS__ \
+			return Member; \
 		}
 
-	#define BEGIN_SHADER_PARAMETERS(ShaderClass) \
-	private: \
-		using FShaderParametersOwner = ShaderClass; \
-		template<int Index> struct TShaderParameterTag {}; \
-		static constexpr int ShaderParameterCounterBegin = __COUNTER__; \
+	#define BEGIN_NAMED_SHADER_PARAMETERS(StructName) \
 	public: \
-		struct FParameters {
+		struct FParameters { \
+			static constexpr const char* ParameterStructName = StructName; \
+			static constexpr int FirstField = __COUNTER__ + 1;
+
+	#define BEGIN_SHADER_PARAMETERS() BEGIN_NAMED_SHADER_PARAMETERS("FParameters")
 
 	#define SHADER_PARAMETER_TEXTURE(MemberName) \
 		PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::Texture, false)
@@ -423,24 +378,17 @@ namespace Durin
 	#define SHADER_PARAMETER_STORAGE_IMAGE_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::StorageImage, false)
 
-	#define SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(MemberName, PayloadType, BindingTypeValue) \
+	#define SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(MemberName, PayloadType) \
 		FRHIUniformBufferRange MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
-			auto Member = MakeShaderParameterMemberMetadata<BindingTypeValue, decltype(FParameters::MemberName), false>( \
+			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, decltype(FParameters::MemberName)>( \
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
 			Member.ConstantBufferSize = sizeof(PayloadType); Member.ConstantMembers = PayloadType::GetShaderConstantMembers(); return Member; \
 		}
 
 	#define SHADER_PARAMETER_UNIFORM_BUFFER(MemberName) \
-		FRHIUniformBufferRange MemberName; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, decltype(FParameters::MemberName)>( \
-				#MemberName, \
-				static_cast<uint32>(offsetof(FParameters, MemberName)) \
-			); \
-		}
+		PRIVATE_SHADER_PARAMETER(FRHIUniformBufferRange, MemberName, ERHIBindingType::UniformBuffer, false)
 
 	#define SHADER_PARAMETER_UNIFORM_BUFFER_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBuffer, false)
@@ -482,41 +430,19 @@ namespace Durin
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUnorderedAccessView*, MemberName, ArrayCount, ERHIBindingType::TexelBufferUAV, false)
 
 	#define END_SHADER_PARAMETERS() \
-		}; \
-	private: \
-		static constexpr int ShaderParameterCounterEnd = __COUNTER__; \
-		template<typename Parameters, int... Indices> \
-		static auto BuildShaderParameterMemberMetadata(std::integer_sequence<int, Indices...>) \
-			-> std::array<FShaderParameterMemberMetadata, sizeof...(Indices)> \
-		{ \
-			return {Parameters::GetShaderParameterMemberMetadata(TShaderParameterTag<ShaderParameterCounterBegin + 1 + Indices>{})...}; \
-		} \
-	public: \
-		static auto GetOwnParametersMetadata() -> const FShaderParametersMetadata* \
-		{ \
-			static_assert(std::is_standard_layout_v<FParameters>, "Shader parameter structs must use standard layout"); \
-			static const auto Members = BuildShaderParameterMemberMetadata<FParameters>(std::make_integer_sequence<int, ShaderParameterCounterEnd - ShaderParameterCounterBegin - 1>{}); \
-			static const FShaderParametersMetadata ParametersMetadata = MakeInlineShaderParametersMetadata<FParameters>("FParameters", Members); \
-			return &ParametersMetadata; \
-		} \
- \
-		friend auto GetOwnShaderParametersMetadata(TShaderParametersOwnerTag<FShaderParametersOwner>) -> const FShaderParametersMetadata* \
-		{ \
-			return GetOwnParametersMetadata(); \
-		}
+			static auto GetStructMetadata() -> const FShaderParametersMetadata* \
+			{ \
+				return GetShaderStructMetadata<FParameters, FirstField>(ParameterStructName, \
+					std::make_integer_sequence<int, __COUNTER__ - FirstField>{}); \
+			} \
+		};
 
 	#define SHADER_PARAMETER_STRUCT_INCLUDE(ParameterOwner, MemberName) \
 		ParameterOwner::FParameters MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
 			return {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(MemberName), \
-				.Kind = EShaderParameterMemberKind::StructInclude, .StructMetadata = GetShaderParametersMetadataOrNull<ParameterOwner>()}; \
-		}
-
-	#define INCLUDE_SHADER_PARAMETERS_FOR(ShaderClass, ParameterOwnerClass) \
-		friend auto GetIncludedShaderParametersMetadata(TShaderParametersOwnerTag<ShaderClass>) -> const FShaderParametersMetadata* \
-		{ \
-			return GetShaderParametersMetadataOrNull<ParameterOwnerClass>(); \
+				.Type = EShaderParameterType::StructInclude, .StructMetadata = ParameterOwner::FParameters::GetStructMetadata()}; \
 		}
 
 	#define DURIN_DECLARE_SHADER_NAMED(ShaderClass, SuperClass, TypeNameLiteral, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \
@@ -696,21 +622,12 @@ namespace Durin
 	};
 
 	template<typename ShaderType>
-		requires (!CRDGParameters<typename ShaderType::FParameters>)
-	auto SetShaderParameters(FRHIComputeCommandList& RHICmdList, const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters) -> void
+	auto SetShaderParameters(FRHIComputeCommandList& Commands, const TShaderRef<ShaderType>& Shader,
+		const typename ShaderType::FParameters& Parameters) -> void
 	{
-		const ShaderType* ShaderContent = Shader.GetShader();
-		check(ShaderContent);
 		static_assert(std::is_standard_layout_v<typename ShaderType::FParameters>, "Shader parameter structs must use standard layout");
-
-		const FShaderParametersMetadata* ParametersMetadata = ShaderContent->GetType() ? ShaderContent->GetType()->GetParametersMetadata() : nullptr;
-		checkf(ParametersMetadata, "Shader '{}' must provide parameter metadata", ShaderContent->GetType() ? ShaderContent->GetType()->GetName() : "<unknown>");
-		checkf(
-			ParametersMetadata->StructSize == sizeof(typename ShaderType::FParameters),
-			"Shader '{}' parameter struct size mismatch",
-			ShaderContent->GetType() ? ShaderContent->GetType()->GetName() : "<unknown>"
-		);
-		SetShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), *ParametersMetadata, ShaderContent->GetBindings(), &Parameters);
+		require(Shader.GetShader());
+		SetShaderParametersImpl(Commands, *Shader.GetShader(), std::as_bytes(std::span{&Parameters, 1}));
 	}
 
 #if DURIN_WITH_EDITOR

@@ -17,13 +17,21 @@ namespace Durin
 		FRDGTextureSRVRef DirectionalShadowTexture = nullptr;
 		FRHISampler* DirectionalShadowSampler = nullptr;
 
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
-	};
+		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::BasePass;
+		static constexpr auto GetUniformMembers()
+		{
+			using P = FBasePassUniformParameters;
+			return std::array{
+				RDG_UNIFORM_CONSTANTS(P, Lighting),
+				RDG_MEMBER(P, LocalLights),
+				RDG_MEMBER(P, SkyIrradianceSH),
+				RDG_MEMBER(P, EnvironmentPrefiltered),
+				RDG_MEMBER(P, EnvironmentBrdfLut),
+				RDG_MEMBER(P, EnvironmentSampler),
+				RDG_MEMBER(P, DirectionalShadowTexture),
+				RDG_MEMBER(P, DirectionalShadowSampler)};
+		}
 
-	template<typename P, typename T>
-	auto MakeBasePassUniformMetadata(const char* Name, uint32 Offset)
-	{
-		static_assert(std::is_same_v<T, TRDGUniformBufferRef<FBasePassUniformParameters>>);
-		return MakeRDGUniformBufferMetadata<FBasePassUniformParameters>(Name, Offset);
-	}
+		static auto GetStructMetadata() -> const FShaderParametersMetadata*;
+	};
 }

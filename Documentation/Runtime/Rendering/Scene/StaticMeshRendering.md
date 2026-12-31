@@ -406,9 +406,9 @@ per-triangle ordering guarantee.
 
 ## Material Binding Contract
 
-A vertex factory registers parameter classes by shader frequency through
-`TVertexFactoryParameterTraits`. During construction `FMeshMaterialShader`
-asks the factory to bind its own draw fields from the parsed parameter map.
+A vertex factory registers each parameter class once with
+`RegisterParameters<Frequency, ParameterClass>()`. Shader map construction
+relocates the factory's direct resources against `ParameterClass::FParameters`.
 Common shader fields and factory fields use the same stage reflection.
 Each set of offsets is relative to its own host structure.
 

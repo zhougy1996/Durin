@@ -2,7 +2,7 @@
 // Included after generated evaluation functions; the environment includes this
 // file without instantiation so its exact bytes participate in dependency identity.
 #if !DURIN_GENERATED_MATERIAL
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage)
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional)
 #include "HitProxyParameters.inl"
 #undef MATERIAL_PARAMETER
 #endif
@@ -32,7 +32,7 @@ FResolvedGeneratedSurfaceShading ResolveGeneratedSurfaceShading(
     return result;
 }
 struct HitProxyUniform { uint4 Id; float4 ViewOrigin; };
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;
 #include "HitProxyParameters.inl"
 #undef MATERIAL_PARAMETER
 

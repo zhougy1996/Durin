@@ -5,7 +5,6 @@
 
 namespace Durin::Private
 {
-	auto RegisterShaderParameters(const FShaderParametersMetadata& Metadata,
-		FResolveShaderStaticUniform ResolveStaticUniform = nullptr)
+	auto RegisterShaderParameters(const FShaderParametersMetadata& Metadata)
 		-> std::expected<FRegisteredShaderParameters, std::string>;
 }

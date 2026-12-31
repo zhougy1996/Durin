@@ -31,20 +31,20 @@ namespace Durin
 	class FPostProcessInputParameters
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FPostProcessInputParameters, "DisplayMapping", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("DisplayMapping")
 			RDG_SHADER_TEXTURE_SRV(SceneColor, "Texture2D<float4>")
 			RDG_SHADER_TEXTURE_SRV(Bloom, "Texture2D<float4>")
-			RDG_SHADER_SAMPLER(SceneColorSampler)
-			RDG_SHADER_UNIFORM_BUFFER(View)
+			SHADER_PARAMETER_SAMPLER(SceneColorSampler)
+			SHADER_PARAMETER_UNIFORM_BUFFER(View)
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 	};
 
 	class FCopySceneColorFragmentShader : public FGlobalShader
 	{
 	public:
 		using FParameters = FPostProcessInputParameters::FParameters;
-		INCLUDE_SHADER_PARAMETERS_FOR(FCopySceneColorFragmentShader, FPostProcessInputParameters);
+
 
 		DURIN_DECLARE_GLOBAL_SHADER(
 			FCopySceneColorFragmentShader,
@@ -58,7 +58,7 @@ namespace Durin
 	{
 	public:
 		using FParameters = FPostProcessInputParameters::FParameters;
-		INCLUDE_SHADER_PARAMETERS_FOR(FFXAAFragmentShader, FPostProcessInputParameters);
+
 
 		DURIN_DECLARE_GLOBAL_SHADER(
 			FFXAAFragmentShader,
@@ -71,13 +71,13 @@ namespace Durin
 	class FBloomFragmentShader : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FBloomFragmentShader, "FBloomPassParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FBloomPassParameters")
 			RDG_SHADER_TEXTURE_SRV(BloomSource, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(BloomDetail, "Texture2D")
-			RDG_SHADER_SAMPLER(SceneColorSampler)
-			RDG_SHADER_UNIFORM_BUFFER(BloomPass)
+			SHADER_PARAMETER_SAMPLER(SceneColorSampler)
+			SHADER_PARAMETER_UNIFORM_BUFFER(BloomPass)
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FBloomFragmentShader, FGlobalShader,
 			"/Engine/PostProcess", EShaderFrequency::Fragment, "BloomFragmentMain");
 	};
@@ -90,7 +90,7 @@ namespace Durin
 	class FSceneRectClearShader final : public FGlobalShader
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FSceneRectClearShader)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_UNIFORM_BUFFER(RectClear);
 		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_GLOBAL_SHADER(FSceneRectClearShader, FGlobalShader, "/Engine/PostProcess",
@@ -106,13 +106,9 @@ namespace Durin
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::PostProcess,
 				.GetRequiredProperties = MaterialShaderInputs::PostProcess, .Domain = EMaterialDomain::PostProcess,
-				.PassSource = "Material/PostProcessPass",
-				.ResolvePassProvider = &FMaterialSceneTexturePassParameters::ResolveProvider}; }
-			BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
-				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, true, Pass);
-#include "Material/SceneTexturesParameters.inl"
-			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, nullptr,
+				.PassSource = "Material/PostProcessPass"}; }
+			using FParameters = FPostProcessMaterialParameters::FParameters;
+			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader,
 				"/Engine/PostProcess", EShaderFrequency::Fragment, "PostProcessMaterialMain");
 		};
 		DURIN_IMPLEMENT_MATERIAL_SHADER(FPostProcessMaterialShader);
@@ -249,15 +245,13 @@ namespace Durin::PostProcess
 		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
 		if (!Uniform.Buffer) return {};
 		const auto& Layout = Pixel->GetMaterialBindingLayout();
-		MaterialDraw->Layout = &Layout;
-
-		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);
-		if (!ViewBuffer.Buffer) return {};
-		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
+		MaterialDraw->PassBindings = &Pixel->GetBindings();
+		MaterialDraw->View = PrepareDirectViewUniform(Commands, View);
+		if (!MaterialDraw->View.Buffer) return {};
 		std::vector<FRHIUniformBufferRange> Collections;
 		if (!FSurfaceMaterialResources::ResolveCollectionUniforms(Scene, *Program, Collections)) return {};
-		if (!PrepareCompiledSurfaceMaterial(Layout, Uniform, ViewBuffer, Collections, MaterialDraw->Bindings)) return {};
-		for (auto& Binding : MaterialDraw->Bindings)
+		if (!PrepareCompiledSurfaceMaterial(Layout, Uniform, Collections, MaterialDraw->GeneratedBindings)) return {};
+		for (auto& Binding : MaterialDraw->GeneratedBindings)
 		{
 			if (Binding.Resource) MaterialDraw->Resources.emplace_back(Binding.Resource);
 		}

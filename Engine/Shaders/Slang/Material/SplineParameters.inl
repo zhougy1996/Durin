@@ -1,2 +1,1 @@
-// Owner parameter declarations; compiler allocation is deliberately absent.
-MATERIAL_PARAMETER(VertexFactory, SplineMesh, ConstantBuffer<FSplineMeshUniform>, UniformBuffer, false, Draw)
+MATERIAL_PARAMETER(SplineMesh, ConstantBuffer<FSplineMeshUniform>, UniformBuffer, false)

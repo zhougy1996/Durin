@@ -4,7 +4,7 @@ Summary: Define recorded GPU command ownership, submission, synchronization, and
 
 Modules: RHI, RenderCore, MetalRHI
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 Durin's renderer records backend-neutral RHI commands into owned command-list
 storage and replays them through one executor. The normal runtime uses one
@@ -1096,10 +1096,9 @@ together. Each device or executor keeps one FIFO and replay cursor per
 physical queue in use. Logical roles sharing a queue share its cursor.
 Distinct queues retain waits even in the same ownership domain.
 
-The [transition participant model](RHIResourceTransitions.md#split-transition-contract)
-uses a one-shot validation fence for each distinct source and destination
-queue pair in unequal effective masks. With graphics and async compute
-there is at most one such pair. Local participants need no fence. Begin
+A [cross-queue transition](RHIResourceTransitions.md#split-transition-contract)
+uses one validation fence between its physical source and destination.
+A local transition needs no fence. Begin
 records the resource operation before the signal. End records the wait
 before the resource operation. An empty resource list retains both fence
 operations. Detached streams hold the fence independently of the transition.
@@ -1124,14 +1123,14 @@ Each [backing generation](RHIResourceTransitions.md#validation-identity-and-subr
 tracks the last completed transition per pipeline and subresource.
 An End or complete local transition records the executing queue's current
 signal sequence. Begin, ordinary assertions, rename checks and tracked
-access publication do not stamp fences. When a handoff or join drops a
-remote pipeline, its matching wait must have advanced the destination's
-maximum awaited value strictly beyond that pipeline's last transition.
+access publication do not stamp fences. On a cross-queue handoff,
+the matching wait must have advanced the destination's
+maximum awaited value strictly beyond the source queue's last transition.
 Check every entry before committing the acquire.
 
 A signal later than the last transition need not cover every read.
 Consequently a previous wait never grants permission to omit a resource
-participant. A shared reader must begin its join after its final read.
+release or acquire. Record the release after the final use on the source.
 Only [RDG coverage](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
 can omit an empty edge after proving the ordering across both streams.
 The proof also applies with validation disabled.
@@ -1144,9 +1143,9 @@ missing producers diagnosable. No submission status advances a fence.
 A partial flush accepts the recorded prefix. An unresolved wait holds
 its queue at the first unconsumed operation while other queues advance.
 A transition signal resumes the matching consumer. Resource edges use
-the same logical fence as pure execution edges. Its first Begin captures
-the backing and exact ranges for every participant. Each acquire checks
-the corresponding pipeline states after the wait. A native completion observation
+the same logical fence as pure execution edges. Begin captures
+the backing and exact ranges. End checks the matching open transition
+after the wait. A native completion observation
 cannot satisfy that wait. See [Vulkan handoffs](RHIResourceTransitions.md#boundary-and-follow-ups).
 
 A sealed native submission checks for missing producers and cycles.

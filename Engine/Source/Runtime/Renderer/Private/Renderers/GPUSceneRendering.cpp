@@ -8,16 +8,11 @@ namespace Durin
 {
 	FGPUSceneDynamicContext::FGPUSceneDynamicContext(std::shared_ptr<FGPUScene> InGPUScene) : GPUScene(InGPUScene ? InGPUScene : CreateRenderResource<FGPUScene>()) {}
 
-	auto FGPUSceneResourceParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	auto FGPUSceneResourceParameters::GetStructMetadata() -> const FShaderParametersMetadata*
 	{
-		using P = FGPUSceneResourceParameters;
-		static const std::array Members{
-#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) MakeRDGBufferSRVMetadata<P, decltype(Name)>(#Name, offsetof(P, Name)),
-#include "Material/GPUSceneUniformParameters.inl"
-#undef GPU_SCENE_UNIFORM_PARAMETER
-		};
-		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::Scene);
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members, &Layout);
+		static constexpr auto Members = GetUniformMembers();
+		static constexpr auto Metadata = MakeInlineShaderParametersMetadata<FGPUSceneResourceParameters>(
+			"FGPUSceneResourceParameters", Members, StaticSlot);
 		return &Metadata;
 	}
 

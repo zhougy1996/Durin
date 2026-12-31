@@ -45,7 +45,7 @@ namespace Durin
 	struct FLinkedMaterialEvaluation;
 	auto GenerateMaterialShaderJob(const FMaterialShaderMap& Map, const FMaterialShaderMapLayout& Layout,
 		const FMaterialShaderVariant& Variant, const FMaterialShaderMapLayout::FEntry& Resolved,
-		std::span<const FShaderParameterField> Fields, FXxHash128 Signature,
+		std::string_view ResourceDeclarations,
 		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
 		-> std::expected<FGeneratedShaderCompileRequest, std::string>;
 

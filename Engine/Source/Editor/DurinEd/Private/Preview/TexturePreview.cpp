@@ -42,7 +42,7 @@ namespace Durin
 		class FTexturePreviewFragmentShader : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FTexturePreviewFragmentShader)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_TEXTURE(PreviewTexture);
 				SHADER_PARAMETER_SAMPLER(PreviewSampler);
 				SHADER_PARAMETER_UNIFORM_BUFFER(PreviewSettings);
@@ -68,7 +68,7 @@ namespace Durin
 		class FCubePreviewFragmentShader : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCubePreviewFragmentShader)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_TEXTURE(PreviewCube);
 				SHADER_PARAMETER_SAMPLER(PreviewSampler);
 				SHADER_PARAMETER_UNIFORM_BUFFER(CubeView);
@@ -87,7 +87,7 @@ namespace Durin
 		class FCubePreviewDisplayShader : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCubePreviewDisplayShader)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_TEXTURE(SceneColor);
 				SHADER_PARAMETER_TEXTURE(Bloom);
 				SHADER_PARAMETER_SAMPLER(SceneColorSampler);

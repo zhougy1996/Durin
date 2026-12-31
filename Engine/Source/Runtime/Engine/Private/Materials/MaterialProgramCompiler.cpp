@@ -220,7 +220,8 @@ namespace Durin
 		std::ranges::sort(Output.SceneTextures);
 		Output.SceneTextures.erase(std::ranges::unique(Output.SceneTextures).begin(), Output.SceneTextures.end());
 		const auto& Schemas = Output.CollectionLayouts;
-		Material.Fields = BuildMaterialResourceDeclarations(*Map.UniformProgram, Schemas);
+		std::string ResourceDeclarations;
+		Material.Fields = BuildMaterialResourceDeclarations(*Map.UniformProgram, Schemas, &ResourceDeclarations);
 		std::list<FCompileJob> Requests;
 		Material.Jobs.reserve(Selection.Entries.size());
 		for (const auto& [Variant, Entry] : Selection.Entries)
@@ -229,7 +230,7 @@ namespace Durin
 			if (D.ParameterSignature.IsZero())
 				return std::unexpected("Invalid material parameter registration: " + Variant.ShaderType);
 			const auto Signature = MaterialBindingSignature(D, Map.UniformProgram->Layout, Schemas);
-			auto Request = GenerateMaterialShaderJob(Map, Selection, Variant, Entry, Material.Fields, Signature, Graph.IR, Evaluation);
+			auto Request = GenerateMaterialShaderJob(Map, Selection, Variant, Entry, ResourceDeclarations, Graph.IR, Evaluation);
 			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Variant.ShaderType + ". " + Request.error());
 			Material.Jobs.push_back({&D, Entry.Key, Signature,
 				Output.bIncludeEditorPasses && Evaluation.Entries.at(Variant).bUsesMaterialTime});

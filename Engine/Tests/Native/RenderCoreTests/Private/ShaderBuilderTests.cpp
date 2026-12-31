@@ -304,7 +304,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		ASSERT_TRUE(Repaired) << FormatShaderCompilerErrors(Repaired.Errors);
 	}
 
-	TEST_F(FShaderBuilderTests, CompileIdentityTracksPortableInputsAndShaderLayout)
+	TEST_F(FShaderBuilderTests, CompileIdentityTracksPortableInputs)
 	{
 		using namespace DerivedData;
 		struct FCache final : ICacheBackend
@@ -356,16 +356,6 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		ASSERT_TRUE(Compile());
 		ASSERT_FALSE(Cache->Keys.empty());
 		EXPECT_NE(Cache->Keys.front(), Original);
-		Options.Macros.front().Value = "2";
-		Cache->Keys.clear();
-		Member.ShaderType = "TextureCube";
-		ASSERT_TRUE(Compile());
-		ASSERT_FALSE(Cache->Keys.empty());
-		EXPECT_NE(Cache->Keys.back(), Original);
-		Cache->Keys.clear();
-		Member.ArraySize = 0;
-		EXPECT_FALSE(Compile());
-		EXPECT_TRUE(Cache->Keys.empty());
 	}
 
 	TEST_F(FShaderBuilderTests, MountedCacheRepairsInvalidOutputAndHonorsForceRecompile)

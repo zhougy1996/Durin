@@ -20,7 +20,7 @@ namespace Durin
 			FRDGBufferInterval IndirectArgs;
 		};
 		FResult Result;
-		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+		RENDERER_API static auto GetStructMetadata() -> const FShaderParametersMetadata*;
 	};
 
 }

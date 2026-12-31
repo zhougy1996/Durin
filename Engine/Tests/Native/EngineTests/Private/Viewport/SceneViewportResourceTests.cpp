@@ -388,7 +388,7 @@ namespace Durin
 		FRDGCapture Graph;
 		Graph.Passes = {{.Name = "Setup", .DeclarationIndex = 8}, {.Name = "Sky", .DeclarationIndex = 2},
 			{.Name = "Bloom", .DeclarationIndex = 19}, {.Name = "Copy", .DeclarationIndex = 3}};
-		Graph.Dependencies = {{8, 2}, {2, 19, "Color"}, {19, 3}, {99, 3}};
+		Graph.Dependencies = {{8, 2}, {2, 19}, {19, 3}, {99, 3}};
 		const LevelEditor::Diagnostics::FPassFilter Filter(Graph, "BLOom");
 		EXPECT_EQ(Filter.Passes, (std::vector<size_t>{1, 2, 3}));
 		EXPECT_FALSE(Filter.Matches[1]);
@@ -403,7 +403,8 @@ namespace Durin
 		FRDGCapture Graph;
 		Graph.Passes = {{.Name = "Composite", .DeclarationIndex = 7}, {.Name = "Shadow", .DeclarationIndex = 9},
 			{.Name = "Depth", .DeclarationIndex = 2}, {.Name = "Color", .DeclarationIndex = 5}};
-		Graph.Dependencies = {{9, 7}, {2, 5, "Depth"}, {5, 7, "Color"}, {5, 7, "Normals"}, {2, 9}};
+		Graph.Resources = {{.Name = "Depth"}, {.ResourceId = 1, .Name = "Color"}, {.ResourceId = 2, .Name = "Normals"}};
+		Graph.Dependencies = {{9, 7}, {2, 5, 0}, {5, 7, 1}, {5, 7, 2}, {2, 9}};
 		const LevelEditor::Diagnostics::FPassFilter Layout(Graph, "");
 		EXPECT_EQ(Layout.Columns, (std::vector<size_t>{2, 1, 0, 1}));
 		EXPECT_NE(Layout.Lanes[1], Layout.Lanes[3]);
@@ -430,13 +431,13 @@ namespace Durin
 			{.Name = "Lighting", .DeclarationIndex = 2}};
 		Graph.Resources = {{.Name = "Atlas"}, {.ResourceId = 1, .Name = "Color"}};
 		Graph.Parameters = {
-			{.bPresent = true, .ResourceId = 0, .Use = ERDGUse::Write},
+			{.bPresent = true, .ResourceId = 0, .Access = ERHIAccess::ColorAttachmentReadWrite, .bDiscard = true},
 			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0,
-				.Use = ERDGUse::ReadWrite, .Access = ERHIAccess::DepthStencilReadWrite},
-			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 1, .Use = ERDGUse::Write},
-			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 0, .Use = ERDGUse::Read},
-			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 1, .Use = ERDGUse::Write}};
-		Graph.Dependencies = {{0, 1, "Atlas"}, {0, 2}, {1, 2, "Atlas"}, {1, 2, "Color"}};
+				.Access = ERHIAccess::DepthStencilReadWrite},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 1, .Access = ERHIAccess::ColorAttachmentReadWrite, .bDiscard = true},
+			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 0, .Access = ERHIAccess::GraphicsShaderRead},
+			{.PassDeclarationIndex = 2, .bPresent = true, .ResourceId = 1, .Access = ERHIAccess::ColorAttachmentReadWrite, .bDiscard = true}};
+		Graph.Dependencies = {{0, 1, 0}, {0, 2}, {1, 2, 0}, {1, 2, 1}};
 		const FPassFilter Layout(Graph, "");
 		ASSERT_EQ(Layout.Links.size(), 3u);
 		EXPECT_EQ(Layout.Links[0].Kind, ELinkKind::WriteOrder);
@@ -452,9 +453,6 @@ namespace Durin
 		EXPECT_EQ(Data.Links.front().Reasons, "Data · Atlas");
 		EXPECT_EQ(Data.Links.front().Resources, (std::vector<uint32>{0}));
 		EXPECT_EQ(Data.ResourceUsers, Layout.ResourceUsers);
-		EXPECT_EQ(Data.ResourceUsers[0].at(0), ERDGUse::Write);
-		EXPECT_EQ(Data.ResourceUsers[0].at(1), ERDGUse::ReadWrite);
-		EXPECT_EQ(Data.ResourceUsers[0].at(2), ERDGUse::Read);
 	}
 
 	TEST(FLevelViewportTests, DiagnosticsCanvasNavigatesPassesAndWires)
@@ -463,8 +461,8 @@ namespace Durin
 		Graph->Passes = {{.Name = "Depth"}, {.Name = "Lighting", .DeclarationIndex = 1}};
 		Graph->Dependencies = {{0, 1, "SceneDepth"}};
 		Graph->Resources = {{.Name = "SceneDepth"}};
-		Graph->Parameters = {{.bPresent = true, .ResourceId = 0, .Use = ERDGUse::Write},
-			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0, .Use = ERDGUse::Read}};
+		Graph->Parameters = {{.bPresent = true, .ResourceId = 0, .Access = ERHIAccess::ColorAttachmentReadWrite, .bDiscard = true},
+			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0, .Access = ERHIAccess::GraphicsShaderRead}};
 		auto Canvas = std::make_shared<LevelEditor::MPassDiagram>(Graph, "");
 		FMonaWidgetRoot Root;
 		FEditorStyle Publisher;

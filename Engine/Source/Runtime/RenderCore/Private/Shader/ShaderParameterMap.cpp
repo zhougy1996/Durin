@@ -99,14 +99,14 @@ namespace Durin
 				const auto Index = Rank++;
 				if (Active == Members.size() || Members[Active].MemberIndex != Index)
 				{
-					if (!Field.bOptional) return std::unexpected("Missing shader binding " + Field.QualifiedName);
+					if (!Field.bOptional) return std::unexpected("Missing shader binding " + Field.ShaderName);
 					Slots->push_back(nullptr);
 					continue;
 				}
 				const auto& Member = Members[Active];
 				const auto* Fact = (*Facts)[Active++];
 				if (Member.Type != Field.Type || Member.ArraySize != Field.ArraySize || !Field.MatchesLayout(*Fact))
-					return std::unexpected("Incompatible shader binding " + Field.QualifiedName);
+					return std::unexpected("Incompatible shader binding " + Field.ShaderName);
 				Slots->push_back(Fact);
 			}
 		}
@@ -120,19 +120,14 @@ namespace Durin
 		if (Layout.Traversal.size() != Fields.size()) return std::unexpected("Missing shader parameter traversal");
 		// RDG pruning walks target offsets, independent of Cook layout and compiler order.
 		for (const auto& Host : Layout.Traversal)
-			if (const auto* D = Fields[Host.MemberIndex])
-				Add({Host.Offset, D->SetIndex, D->BindingIndex, Layout.Fields[Host.MemberIndex].Type, D->ArraySize});
-		return {};
-	}
-
-	auto FShaderParameterBindings::Add(FShaderParameterBinding Binding) -> void
-	{
-		DescriptorCount += Binding.ArraySize;
-		switch (Binding.Type)
 		{
-		case EShaderParameterType::UniformBuffer: UniformBuffers.push_back(std::move(Binding)); break;
-		case EShaderParameterType::GraphUniformBuffer: GraphUniformBuffers.push_back(std::move(Binding)); break;
-		default: Resources.push_back(std::move(Binding)); break;
+			if (Layout.Fields[Host.MemberIndex].StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count) continue;
+			if (const auto* D = Fields[Host.MemberIndex])
+			{
+				Entries.push_back({Host.Offset, D->SetIndex, D->BindingIndex, Layout.Fields[Host.MemberIndex].Type, D->ArraySize});
+				DescriptorCount += D->ArraySize;
+			}
 		}
+		return {};
 	}
 }

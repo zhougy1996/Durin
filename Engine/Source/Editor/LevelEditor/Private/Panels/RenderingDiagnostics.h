@@ -4,7 +4,6 @@
 
 namespace Durin
 {
-	enum class ERDGUse : uint8;
 	struct FRDGPassCapture;
 	struct FRDGCapture;
 	struct FRDGParameterCapture;
@@ -32,6 +31,14 @@ namespace Durin::LevelEditor::Diagnostics
 	// Data takes precedence when multiple reasons share a wire.
 	enum class ELinkKind { Other, WriteOrder, Data };
 
+	// A pass may bind different ranges of one resource as both input and output.
+	struct FResourcePorts
+	{
+		bool Input = false;
+		bool Output = false;
+		bool operator==(const FResourcePorts&) const = default;
+	};
+
 	// Declaration indices need not be contiguous or in execution order.
 	struct FPassFilter
 	{
@@ -43,7 +50,7 @@ namespace Durin::LevelEditor::Diagnostics
 		std::vector<size_t> Passes, Rows;
 
 		// Capture indices stay valid when a view hides passes or dependency reasons.
-		std::vector<std::map<size_t, ERDGUse>> ResourceUsers;
+		std::vector<std::map<size_t, FResourcePorts>> ResourceUsers;
 
 		// Links and positions use visible row indices, shared by the list and canvas.
 		struct FLink

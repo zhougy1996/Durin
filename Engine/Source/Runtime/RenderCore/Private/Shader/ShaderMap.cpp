@@ -134,12 +134,8 @@ namespace Durin
 		auto Slots = Bindings.ResolveOwners(Owners, Stage->Descriptors);
 		if (!Slots) return std::unexpected(Slots.error());
 		FResolvedShaderBindings Result;
-		if (Context)
-		{
-			Result.Generated = std::move(Slots->Generated);
-			Result.Pass = std::move(Slots->Shader);
-		}
-		else if (*Layout)
+		if (Context) Result.Generated = std::move(Slots->Generated);
+		if (*Layout)
 		{
 			auto Status = Result.Common.Relocate(**Layout, Slots->Shader);
 			if (!Status) return std::unexpected(Status.error());
@@ -243,7 +239,7 @@ namespace Durin
 		OutCompileOptions.Frequencies.reserve(ShaderTypes.size());
 
 		using FEntryPoint = std::pair<std::string, EShaderFrequency>;
-		std::map<FEntryPoint, std::vector<FXxHash128>> Signatures;
+		std::set<FEntryPoint> Entries;
 		std::set<std::string_view> Names;
 		for (const auto* Type : ShaderTypes)
 		{
@@ -254,25 +250,13 @@ namespace Durin
 			auto Layout = Type->GetParameterLayout();
 			if (!Layout) return std::unexpected(Layout.error());
 			FEntryPoint Entry{Type->GetEntryPoint(), Type->GetFrequency()};
-			auto& Owners = Signatures[Entry];
-			if (Owners.empty())
+			if (Entries.insert(Entry).second)
 			{
 				OutCompileOptions.EntryPoints.push_back(Entry.first);
 				OutCompileOptions.Frequencies.push_back(Entry.second);
 			}
-			Owners.push_back(*Layout ? (*Layout)->Identity : FXxHash128{});
 			Type->ModifyCompilationEnvironment({Type, ShaderPath, Type->GetEntryPoint(), Type->GetFrequency(),
 				OutCompileOptions.Target}, OutCompileOptions);
-		}
-		// All owners of a shared entry contribute to its cache key, independent of registration order.
-		for (auto& [Entry, Owners] : Signatures)
-		{
-			if (Owners.size() == 1) continue;
-			std::ranges::sort(Owners, std::less<FXxHash128>{});
-			FXxHash128Builder Hash;
-			Hash.Update("SharedShaderOwners_v1");
-			for (const auto& Owner : Owners) Hash.UpdateValue(Owner);
-			OutCompileOptions.ParameterSignatures[Entry] = Hash.Finalize();
 		}
 
 		// Slang annotates every stage from one name table. A shared name must

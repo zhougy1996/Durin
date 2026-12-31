@@ -356,7 +356,7 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 			const auto Edge = Durin::GDynamicRHI->RHICreateTransition(
 				{Durin::ERHIPipeline::Graphics, Durin::ERHIPipeline::AsyncCompute, {}});
 			ASSERT_TRUE(Edge);
-			EXPECT_EQ(Edge->GetDstPipelines(), Durin::ERHIPipeline::Graphics);
+			EXPECT_EQ(Edge->GetDstPipeline(), Durin::ERHIPipeline::Graphics);
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			const auto First = Commands.BeginGPUSubmission({.Queue = Queues.Graphics});
 			Commands.BeginBreadcrumb("Metal optional diagnostics");

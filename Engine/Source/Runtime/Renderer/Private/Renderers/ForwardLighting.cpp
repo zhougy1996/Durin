@@ -27,9 +27,9 @@ namespace Durin
 		class FLightGridInjectionCS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightGridInjectionCS, "LightGrid.Injection", ERDGAccessDomain::Compute)
-				RDG_SHADER_STORAGE_BUFFER(LightGrid, ERDGUse::ReadWrite)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_NAMED_SHADER_PARAMETERS("LightGrid.Injection")
+				RDG_SHADER_STORAGE_BUFFER_UAV(LightGrid, false)
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FLightGridInjectionCS, FGlobalShader, "/Engine/LightGridInjection", EShaderFrequency::Compute, "InjectLights");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FLightGridInjectionCS);

@@ -302,10 +302,10 @@ namespace Durin::RendererPrivate
 		if (GetPass() == EMeshPipelinePass::ShadowDepth)
 			Shared.DepthBias = {DirectionalShadowDepthBiasConstant, DirectionalShadowDepthBiasSlope, DirectionalShadowDepthBiasClamp};
 		const auto& VertexLayout = Vertex->GetMaterialBindingLayout();
-		if (!PrepareCompiledSurfaceMaterial(VertexLayout, Uniform, {}, Collections,
+		if (!PrepareCompiledSurfaceMaterial(VertexLayout, Uniform, Collections,
 			Shared.VertexBindings.Parameters)) return false;
 		const auto& FragmentLayout = Fragment->GetMaterialBindingLayout();
-		if (!PrepareCompiledSurfaceMaterial(FragmentLayout, Uniform, {}, Collections,
+		if (!PrepareCompiledSurfaceMaterial(FragmentLayout, Uniform, Collections,
 			Shared.FragmentBindings.Parameters)) return false;
 
 		if (!Vertex->GetElementShaderBindings(Binding, Shared.VertexBindings.Parameters))

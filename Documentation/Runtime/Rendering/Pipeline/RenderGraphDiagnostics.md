@@ -4,7 +4,7 @@ Summary: Define render graph validation, capture contents and CPU timing.
 
 Modules: RenderCore, LevelEditor
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 ## Validation and Capture
 
@@ -26,8 +26,12 @@ Call `BeginCapture()` once before the first pass to enable detailed collection.
 builder destruction. Before compilation the graph tables are empty. Once
 compiled, `DeclaredPasses` counts authored passes and `Passes` lists retained
 ones by declaration index. The dependency edges use those same indices.
-Internal export operations, scheduling intervals, barrier batches and
-culling explanations are private to the compiler.
+Capture reconstructs links to the last stored writer of each tracked range
+among retained passes. Resource links carry the resource ID so repeated names
+remain unambiguous. Explicit links have no resource ID. These links describe
+logical resource use and omit synchronization-only waits between queues.
+Extraction contributes no pass or dependency edge. Scheduling intervals,
+barrier batches and culling explanations are private to the compiler.
 
 The editor shows the logical graph, resource dimensions, allocation outcomes
 and CPU timings. An allocation can still be pending during execution.
@@ -95,17 +99,13 @@ and [resource recovery](RendererResourceRecovery.md).
 element of a parameterized pass, including fields on a culled pass and a
 disengaged optional. The pass declaration index and full field path form its
 stable identity. A present field names the canonical resource ID and preserves
-its declared member kind, use/access, resource or operation range, discard/store intent,
-managed-transition result, and optional shader binding. An absent field sets
+its declared member kind, access, resource or operation range, discard intent,
+store action, and optional shader binding. An absent field sets
 `bPresent` false and uses no synthetic resource ID.
 
 Capture walks the original metadata in declaration order, preserving gaps
 from absent optionals and uniform buffers. The snapshot owns the generated
 field paths and shader binding names.
-
-For managed transitions, inspect `bPassManagedTransition` and `ResultAccess`
-on the declared parameter. Check native execution with RHI validation and
-readback tests.
 
 Graph size is subject to index representation and available memory.
 The builder checks index and allocation arithmetic. The renderer owns

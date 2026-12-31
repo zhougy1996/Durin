@@ -39,12 +39,12 @@ namespace Durin
 	class FVisualizeBufferPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FVisualizeBufferPS, "FVisualizeBufferParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FVisualizeBufferParameters")
 			RDG_SHADER_TEXTURE_SRV(TileInput, "Texture2D")
-			RDG_SHADER_SAMPLER(TileSampler)
-			RDG_SHADER_UNIFORM_BUFFER(Tile)
+			SHADER_PARAMETER_SAMPLER(TileSampler)
+			SHADER_PARAMETER_UNIFORM_BUFFER(Tile)
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FVisualizeBufferPS, FGlobalShader,
 			"/Engine/PostProcess", EShaderFrequency::Fragment, "VisualizeBufferPS");
 	};

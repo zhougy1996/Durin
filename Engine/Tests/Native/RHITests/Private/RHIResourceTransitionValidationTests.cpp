@@ -258,7 +258,7 @@ namespace Durin
 		EXPECT_EQ(Info.RequiredAfter, ERHIAccess::Tracked);
 		Info.RequiredAfter = ERHIAccess::GraphicsShaderRead;
 		EXPECT_EQ(RHIPrivate::ResolveTransition(Info), Info);
-		const FRHITrackedAccessInfo Final{&Published, Read, ERHIPipeline::All};
+		const FRHITrackedAccessInfo Final{&Published, Read, ERHIPipeline::Graphics};
 		EXPECT_TRUE(ValidateTrackedAccess(std::array{Final}));
 		EXPECT_FALSE(ValidateTrackedAccess(std::array{Final, Final}));
 		EXPECT_FALSE(ValidateTrackedAccess(std::array{FRHITrackedAccessInfo{&Published, Read, ERHIPipeline::None}}));

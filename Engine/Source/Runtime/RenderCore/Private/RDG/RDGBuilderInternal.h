@@ -1,10 +1,9 @@
 #pragma once
 
-#include "RDGRecordingScope.h"
-
 #include "CoreMinimal.h"
 
 #include "RDGInternal.h"
+#include "RHICompletion.h"
 
 namespace Durin
 {
@@ -12,21 +11,9 @@ namespace Durin
 	{
 		auto ResolveRasterPassInfo(uint32 Index) const -> FRHIRenderPassInfo;
 		auto BeginRasterPass(FRHICommandList& Commands, uint32 Index) const -> void;
-		struct FExecutionState final
-		{
-			struct FBarrierMask
-			{
-				std::vector<bool> Buffers, Textures;
-			};
-			std::vector<FBarrierMask> Lowered;
-			std::vector<FRDGResourceBacking> Backings;
-			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
-			uint64 Microseconds = 0;
-		};
-
 		// Declared before all borrowers so their destructors run before arena release.
 		RDGPrivate::FRDGAllocator Root;
-		FExecutionState Execution;
+		uint64 ExecuteMicroseconds = 0;
 		struct FTextureCapture
 		{
 			FRDGTextureCaptureRequest Request;
@@ -52,13 +39,26 @@ namespace Durin
 		uint64 Owner = 0;
 		struct FViewState
 		{
+			explicit FViewState(FRHIView*& InBinding) : Binding(InBinding) {}
+
+			void Bind(TRefCountPtr<FRHIView> View)
+			{
+				Native = std::move(View);
+				Binding = Native.GetReference();
+				bPrepared = true;
+			}
+
+			// The arena owns the logical view. Only this table owns its recording reference.
+			FRHIView*& Binding;
 			uint32 LastPass = UINT32_MAX;
-			FRHIView* Native = nullptr;
 			bool bPrepared = false;
+			TRefCountPtr<FRHIView> Native;
 		};
 		std::vector<FViewState> Views;
 		std::vector<RDGPrivate::FGraphResource> Resources;
 		std::unordered_map<const void*, uint32> ExternalResources;
+		std::vector<std::pair<uint32, FTextureRHIRef*>> ExtractedTextures;
+		std::vector<std::pair<uint32, FBufferRHIRef*>> ExtractedBuffers;
 		RDGPrivate::TRDGArray<RDGPrivate::FPassPtr> Passes{Root.GetArrayAllocator()};
 
 		auto SetupPassResources(uint32 PassIndex, FRDGPass& Pass) -> void;
@@ -69,7 +69,7 @@ namespace Durin
 			require(Views.size() < UINT32_MAX);
 			auto* View = ::new (Root.Alloc(sizeof(T), alignof(T))) T(std::forward<Args>(Values)...);
 			View->Index = static_cast<uint32>(Views.size());
-			Views.emplace_back();
+			Views.emplace_back(View->ViewRHI);
 			return View;
 		}
 
@@ -80,8 +80,8 @@ namespace Durin
 			requiref(Resources.size() < UINT32_MAX, "RDG resource index overflow");
 			checkf(!Resource.Name.empty(), "resource name empty");
 			requiref(!Resource.bExternal || Resource.Texture || Resource.Buffer, "physical resource missing: {}", Resource.Name);
-			requiref(!Resource.bExternal || Resource.DeclaredFinalAccess != ERHIAccess::None, "external final access missing: {}", Resource.Name);
-			requiref(!EnumHasAnyFlags(Resource.DeclaredFinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked),
+			requiref(!Resource.bExternal || Resource.FinalAccess != ERHIAccess::None, "external final access missing: {}", Resource.Name);
+			requiref(!EnumHasAnyFlags(Resource.FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked),
 				"final access invalid: {}", Resource.Name);
 			Resources.push_back(std::move(Resource));
 		}
@@ -98,28 +98,24 @@ namespace Durin
 
 	namespace RDGPrivate
 	{
-		enum class EQueueMode : uint8 { GraphicsOnly, Independent, IndependentSharedReads };
-
 		// Freeze only the values used by compilation and recording. No device or allocator borrow.
 		struct FQueuePolicy
 		{
-			EQueueMode Mode = EQueueMode::GraphicsOnly;
 			std::optional<FRHIQueueId> Graphics;
-			FRHIQueueId Compute;
+			std::optional<FRHIQueueId> Compute;
 			bool bSplitBarriers = false;
 			bool bExecutionTransitions = false;
 
-			bool IsAsync() const { return Mode != EQueueMode::GraphicsOnly; }
+			bool IsAsync() const { return Compute.has_value(); }
 			auto Resolve(ERDGQueueAssignment Queue) const -> ERDGQueueAssignment
 			{
 				return IsAsync() ? Queue : ERDGQueueAssignment::Graphics;
 			}
 			auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
 			{
-				return Resolve(Queue) == ERDGQueueAssignment::AsyncCompute ? Compute : *Graphics;
+				return Resolve(Queue) == ERDGQueueAssignment::AsyncCompute ? *Compute : *Graphics;
 			}
 			auto Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline;
-			bool UsesResourceBatch(const FRDGResourceTransitionBatch& Batch) const;
 		};
 	}
 
@@ -130,18 +126,13 @@ namespace Durin
 		std::span<RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;
 		std::vector<bool> Retained;
-		RDGPrivate::FGraphPassView Declarations;
-		std::vector<RDGPrivate::FRasterPassInterval> RasterIntervals;
+		std::span<const RDGPrivate::FPassPtr> Declarations;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
-		FRDGPass ExportPass;
 		FRDGBarrierBatch FinalBarriers;
 		RDGPrivate::FQueuePolicy Queues;
 		FRDGExecutionPlan ExecutionPlan;
-		std::vector<FRDGAllocationRequest> AllocationRequests;
-		std::vector<uint32> AllocationRequestIndices;
-		auto GetPass(uint32 Index) const -> const FRDGPass& { return Declarations[Passes[Index].DeclarationIndex]; }
-		auto PrepareBarriers(std::span<const uint32> DeclarationToPass) -> std::vector<FRDGSubmissionId>;
-		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission) -> void;
+		auto GetPass(uint32 Index) const -> const FRDGPass& { return *Declarations[Passes[Index].DeclarationIndex]; }
+		auto PrepareExecutionPlan(std::vector<FRDGAllocation>& Allocations) -> void;
 	};
 
 }

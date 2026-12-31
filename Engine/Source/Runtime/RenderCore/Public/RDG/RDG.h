@@ -8,7 +8,6 @@
 #include "RDG/RDGDiagnostics.h"
 #include "RDG/RDGParameters.h"
 #include "RHICommandList.h"
-#include "RHICompletion.h"
 #include "Tasks/Task.h"
 
 namespace Durin
@@ -209,8 +208,8 @@ namespace Durin
 		RENDERCORE_API auto CreateStructuredBufferOwned(std::string_view Name,
 			uint32 Stride, TMoveOnlyFunction<FByteBuffer()> Data,
 			EBufferUsageFlags AdditionalUsage = EBufferUsageFlags::None) -> FRDGBufferRef;
-		// Exports the complete resource through a terminal consumer. Every subresource
-		// must have valid stored contents; Destination is published only after success.
+		// Every extracted subresource must have valid stored contents.
+		// Destinations publish together after success and share the resource's final access.
 		RENDERCORE_API auto QueueTextureExtraction(FRDGTextureRef Texture,
 			FTextureRHIRef* Destination, ERHIAccess FinalAccess) -> void;
 		// Requires a prior producer or valid imported contents.
@@ -272,9 +271,6 @@ namespace Durin
 		RENDERCORE_API auto GetState() const -> ERDGBuilderState;
 		// After Execute, report graph retention only. A retained pass can issue zero commands.
 		RENDERCORE_API bool IsPassCulled(FRDGPassHandle Pass) const;
-		// Successful terminal join of every using queue; absent before success.
-		// Persistent external-resource owners use it to retire logical allocations.
-		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
 		// Scope GPU timing around the entire pass, including native raster boundaries.
 		RENDERCORE_API void SetPassTimingQuery(FRDGPassHandle Pass, FGPUTimingQueryRHIRef Query);
 		RENDERCORE_API void BeginTiming();
@@ -297,25 +293,18 @@ namespace Durin
 			std::shared_ptr<const FRHITextureUploadData> Data, ERDGPassFlags Flags) -> FRDGPassHandle;
 		auto QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload, ERDGPassFlags Flags,
 			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve = {}) -> FRDGPassHandle;
-		friend class FRDGPassResources;
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		auto WaitForSetupTasks() -> void;
-		auto Compile(const FRDGResourceAllocator* Allocator) -> std::expected<void, std::string>;
+		auto Compile(const FRDGResourceAllocator* Allocator, std::vector<FRDGAllocation>& Allocations) -> std::expected<void, std::string>;
 		void CollectDiagnostics(const std::vector<bool>& Retained);
-		auto Record(FRHICommandListImmediate& CommandList,
-			FRDGResourceAllocator* Allocator) -> void;
 		struct FExecutionContext;
 		RENDERCORE_API auto AllocUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> FGraphUniformBuffer*;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
 		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
-		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
-		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
-		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
-		auto PrepareExecution(FExecutionContext& Context,
-			FRDGResourceAllocator* Allocator) -> void;
-		auto RecordPasses(FRHICommandListImmediate& CommandList,
-			FExecutionContext& Context) -> void;
-		auto PublishExtractions(FExecutionContext& Context) -> void;
+		auto PrepareResources(FRHICommandListImmediate& CommandList, FRDGResourceAllocator* Allocator,
+			std::vector<FRDGAllocation> Allocations, FExecutionContext& Context) -> std::unique_ptr<FRDGAllocationScope>;
+		auto RecordPasses(FRHICommandListImmediate& CommandList, FExecutionContext& Context) -> void;
+		auto PublishExtractions() -> void;
 		struct FCompiledState;
 		std::unique_ptr<FRDGCapture> Diagnostics;
 

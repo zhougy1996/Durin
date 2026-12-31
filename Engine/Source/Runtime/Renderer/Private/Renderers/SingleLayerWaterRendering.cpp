@@ -21,12 +21,11 @@ namespace Durin
 	class FWaterSnapshotFragmentShader final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FWaterSnapshotFragmentShader,
-			"FWaterSnapshotParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FWaterSnapshotParameters")
 			RDG_SHADER_TEXTURE_SRV(SceneColor, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterSnapshotDepth, "Texture2D")
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FWaterSnapshotFragmentShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "WaterSnapshotFragmentMain");
 	};
@@ -35,18 +34,17 @@ namespace Durin
 	class FWaterReflectionFragmentShader final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FWaterReflectionFragmentShader,
-			"FWaterReflectionParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FWaterReflectionParameters")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionDepth, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionNormalRoughness, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionSpecularF0, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionEnvironment, "TextureCube")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionBrdfLut, "Texture2D")
-			RDG_SHADER_SAMPLER(WaterReflectionSampler)
-			RDG_SHADER_UNIFORM_BUFFER(WaterReflectionView)
-			RDG_SHADER_UNIFORM_BUFFER(WaterReflectionLighting)
+			SHADER_PARAMETER_SAMPLER(WaterReflectionSampler)
+			SHADER_PARAMETER_UNIFORM_BUFFER(WaterReflectionView)
+			SHADER_PARAMETER_UNIFORM_BUFFER(WaterReflectionLighting)
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FWaterReflectionFragmentShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "WaterReflectionFragmentMain");
 	};
@@ -86,33 +84,28 @@ namespace Durin
 		constexpr FRHITextureSubresourceRange DepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
 
 		BEGIN_RDG_PARAMETERS(FWaterDepthParameters)
-			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef))
+			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams))
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FWaterDepthParameters)
 
 		BEGIN_RDG_PARAMETERS(FWaterShadingParameters)
-			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-			RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
-			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(BasePass, (TRDGUniformBufferRef<FBasePassUniformParameters>), MakeBasePassUniformMetadata)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef))
+			RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef))
+			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams))
+			RDG_PARAMETER_FIELD(BasePass, (TRDGUniformBufferRef<FBasePassUniformParameters>))
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FWaterShadingParameters)
 
 	}
 
-	auto FSingleLayerWaterPassUniformParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	auto FSingleLayerWaterPassUniformParameters::GetStructMetadata() -> const FShaderParametersMetadata*
 	{
-		using P = FSingleLayerWaterPassUniformParameters;
-		static const std::array Members{
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("WaterBackgroundColor", offsetof(P, WaterBackgroundColor)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("WaterBackgroundDepth", offsetof(P, WaterBackgroundDepth)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("WaterCoverage", offsetof(P, WaterCoverage)),
-			MakeRDGUniformConstantsMetadata<P::FWaterViewUniform>("WaterView", offsetof(P, WaterView))};
-		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::SingleLayerWater);
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FSingleLayerWaterPassUniformParameters", Members, &Layout);
+		static constexpr auto Members = GetUniformMembers();
+		static constexpr auto Metadata = MakeInlineShaderParametersMetadata<FSingleLayerWaterPassUniformParameters>(
+			"FSingleLayerWaterPassUniformParameters", Members, StaticSlot);
 		return &Metadata;
 	}
 

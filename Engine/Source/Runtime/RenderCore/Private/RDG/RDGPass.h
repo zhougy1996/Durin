@@ -19,24 +19,11 @@ namespace Durin::RDGPrivate
 
 	// Compilation links compatible readers directly to the first reader.
 	// The declared access stays intact for validation and explicit capture.
-	struct FSharedReadInterval
-	{
-		ERHIAccess Access = ERHIAccess::None;
-		std::array<uint32, 2> First;
-		std::array<uint32, 2> Last;
-		bool bRejected = false;
-	};
-
-	// Keep each single-queue run intact until the exit of the interval is known.
 	struct FMergeState
 	{
 		FMergeState* Local = nullptr;
-		FSharedReadInterval* Interval = nullptr;
 		ERHIAccess Access = ERHIAccess::None;
-		uint32 First = 0;
-		uint32 Last = 0;
-		bool bAsync = false;
-		bool bFollowsShared = false;
+		ERDGQueueAssignment Queue = ERDGQueueAssignment::Graphics;
 	};
 }
 
@@ -52,12 +39,9 @@ namespace Durin
 			const void* Address = nullptr;
 			uint32 ResourceIndex = 0;
 			ERHIAccess Access = ERHIAccess::None;
-			ERHIAccess ResultAccess = ERHIAccess::None;
 			ERDGResourceKind Kind = ERDGResourceKind::Texture;
-			ERDGUse Use = ERDGUse::Read;
 			bool bDiscard = false;
 			bool bStore = true;
-			bool bPassManagedTransition = false;
 
 			void Merge(const RDGPrivate::FLoweredParameter& Declaration);
 			void Merge(const FSubresourceState& Other);
@@ -85,7 +69,6 @@ namespace Durin
 			mutable RDGPrivate::FMergeState MergeState;
 			mutable RDGPrivate::FMergeState* SubresourceMerges = nullptr;
 			uint32 ReferenceCount = 0;
-			bool bDirectAccess = false;
 		};
 
 		struct FBufferState
@@ -94,10 +77,8 @@ namespace Durin
 			FSubresourceState State;
 			mutable RDGPrivate::FMergeState MergeState;
 			uint32 ReferenceCount = 0;
-			bool bDirectAccess = false;
 		};
 
-		FRDGPass();
 		FRDGPass(FRHIEventNameView Event, ERDGPassFlags Flags, RDGPrivate::FRDGArrayAllocator Allocator,
 			FRDGParameterStruct Parameters, const FRDGBufferTransfer* Transfer);
 		~FRDGPass() { if (Recorder.Destroy) Recorder.Destroy(Recorder.Callback); }
@@ -105,13 +86,7 @@ namespace Durin
 		auto operator=(const FRDGPass&) -> FRDGPass& = delete;
 
 		auto RecordsOwnedList() const -> bool { return Recorder.bOwnedList; }
-		auto IsSentinel() const -> bool { return !Parameters.has_value(); }
-
-		auto GetParameters() const -> const FRDGParameterStruct&
-		{
-			check(Parameters);
-			return *Parameters;
-		}
+		auto GetParameters() const -> const FRDGParameterStruct& { return Parameters; }
 
 		template<typename F>
 		void EnumerateResources(F&& Visit) const
@@ -127,25 +102,15 @@ namespace Durin
 		const ERDGQueueAssignment RequestedQueue = ERDGQueueAssignment::Graphics;
 		const bool bManagedRaster = false;
 		bool bRenderPassOnlyWrites = true;
-		uint32 AccessCount = 0;
 
 		RDGPrivate::TRDGArray<FTextureState> TextureStates;
 		RDGPrivate::TRDGArray<FBufferState> BufferStates;
 		RDGPrivate::TRDGArray<const FRDGTextureView*> TextureViews;
 		RDGPrivate::TRDGArray<const FRDGBufferView*> BufferViews;
 		RDGPrivate::TRDGArray<FGraphUniformBuffer*> UniformBuffers;
-		std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
+		auto ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void;
 
-		struct FProducer
-		{
-			uint32 PassIndex;
-			uint32 ResourceIndex = UINT32_MAX;
-			auto IsExplicit() const -> bool { return ResourceIndex == UINT32_MAX; }
-		};
-		RDGPrivate::TRDGArray<FProducer> Producers;
-		// Declaration indices of live passes on the other logical queue, in graph order.
-		uint32 CrossPipelineProducer = UINT32_MAX;
-		RDGPrivate::TRDGArray<uint32> CrossPipelineConsumers;
+		RDGPrivate::TRDGArray<uint32> ExplicitDependencies;
 		const FRDGBufferTransfer* BufferTransfer = nullptr;
 		FGPUTimingQueryRHIRef TimingQuery;
 		bool bRoot = false;
@@ -154,7 +119,7 @@ namespace Durin
 	private:
 		friend class FRDGBuilder;
 		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource) -> uint32;
-		const std::optional<FRDGParameterStruct> Parameters;
+		const FRDGParameterStruct Parameters;
 		RDGPrivate::FPassRecorder Recorder{};
 		void Execute(FRHICommandList& Commands) const;
 	};

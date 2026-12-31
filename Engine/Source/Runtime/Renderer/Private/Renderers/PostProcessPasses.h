@@ -26,14 +26,14 @@ namespace Durin
 	class FBloomFragmentShader;
 
 	class FMaterialShaderMap;
-	class FMaterialShaderBindingLayout;
 	struct FPreparedPostProcessMaterial
 	{
-		const FMaterialShaderBindingLayout* Layout = nullptr; // Pinned by ShaderMap.
+		const FShaderParameterBindings* PassBindings = nullptr; // Pinned by ShaderMap.
+		FRHIUniformBufferRange View;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		FShaderRHIRef Fragment;
 		FShaderRHIRef Vertex;
-		std::vector<FRHIShaderParameterResource> Bindings;
+		std::vector<FRHIShaderParameterResource> GeneratedBindings;
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 	};
 

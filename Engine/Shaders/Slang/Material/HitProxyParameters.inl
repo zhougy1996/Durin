@@ -1,2 +1,1 @@
-// Owner parameter declarations; compiler allocation is deliberately absent.
-MATERIAL_PARAMETER(HitProxy, HitProxy, ConstantBuffer<HitProxyUniform>, UniformBuffer, false, Draw)
+MATERIAL_PARAMETER(HitProxy, ConstantBuffer<HitProxyUniform>, UniformBuffer, false)

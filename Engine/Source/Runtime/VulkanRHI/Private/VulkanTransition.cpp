@@ -74,27 +74,11 @@ namespace Durin::VulkanRHI
 		return Event;
 	}
 
-	auto FVulkanTransition::BeginOn(FRHIQueueId InQueue) -> bool
-	{
-		if (bBegun || bEnded) return false;
-		Queue = InQueue;
-		bBegun = true;
-		return true;
-	}
-
-	auto FVulkanTransition::EndOn(FRHIQueueId InQueue) -> bool
-	{
-		if (!bBegun || bEnded || Queue != InQueue) return false;
-		bEnded = true;
-		return true;
-	}
-
 	struct FVulkanTransition::FHandoff
 	{
 		FVulkanDevice& Device;
 		uint32 SourceFamily, DestinationFamily;
-		bool bSync2, bFork, bJoin;
-		bool bPrepared = false;
+		bool bSync2;
 		std::vector<FRHITransitionInfo> Textures;
 		std::vector<std::shared_ptr<FRHIDynamicBufferWriteRange>> WriteRanges;
 		std::vector<vk::BufferMemoryBarrier2> BufferBarriers;
@@ -151,21 +135,16 @@ namespace Durin::VulkanRHI
 		{
 			auto Buffers = BufferBarriers;
 			auto Textures = TextureBarriers;
-			// A fork publishes the new layout locally before signaling. A join
-			// must defer its layout change until both readers have finished.
-			const bool UseSource = bRelease || bJoin;
-			const bool UseDestination = !bRelease || bFork;
-			for (auto& Barrier : Buffers)
-			{
-				if (!UseDestination) Barrier.setDstStageMask({}).setDstAccessMask({});
-				if (!UseSource) Barrier.setSrcStageMask({}).setSrcAccessMask({});
-			}
+			const auto SetScope = [bRelease](auto& Barrier) {
+				if (bRelease) Barrier.setDstStageMask({}).setDstAccessMask({});
+				else Barrier.setSrcStageMask({}).setSrcAccessMask({});
+			};
+			for (auto& Barrier : Buffers) SetScope(Barrier);
 			for (auto& Barrier : Textures)
 			{
-				if (!UseDestination) Barrier.setDstStageMask({}).setDstAccessMask({});
-				if (!UseSource) Barrier.setSrcStageMask({}).setSrcAccessMask({});
-				if (bRelease && bJoin) Barrier.newLayout = Barrier.oldLayout;
-				if (!bRelease && !bJoin && Barrier.srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED)
+				SetScope(Barrier);
+				// Within one family the release already changed the layout.
+				if (!bRelease && Barrier.srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED)
 					Barrier.oldLayout = Barrier.newLayout;
 			}
 			if (bSync2)
@@ -177,27 +156,26 @@ namespace Durin::VulkanRHI
 			}
 			std::vector<vk::BufferMemoryBarrier> LegacyBuffers;
 			std::vector<vk::ImageMemoryBarrier> LegacyTextures;
-			vk::PipelineStageFlags SourceStages = UseSource ? vk::PipelineStageFlags{} : vk::PipelineStageFlagBits::eTopOfPipe;
-			vk::PipelineStageFlags DestinationStages = !UseDestination ? vk::PipelineStageFlagBits::eBottomOfPipe : vk::PipelineStageFlags{};
+			vk::PipelineStageFlags SourceStages{}, DestinationStages{};
 			for (size_t Index = 0; Index < Buffers.size(); ++Index)
 			{
 				const auto& Barrier = Buffers[Index];
-				if (UseSource) SourceStages |= BufferSources[Index].LegacyStageMask;
-				if (UseDestination) DestinationStages |= BufferDestinations[Index].LegacyStageMask;
+				if (bRelease) SourceStages |= BufferSources[Index].LegacyStageMask;
+				else DestinationStages |= BufferDestinations[Index].LegacyStageMask;
 				LegacyBuffers.push_back(vk::BufferMemoryBarrier()
-					.setSrcAccessMask(UseSource ? BufferSources[Index].LegacyAccessMask : vk::AccessFlags{})
-					.setDstAccessMask(UseDestination ? BufferDestinations[Index].LegacyAccessMask : vk::AccessFlags{})
+					.setSrcAccessMask(bRelease ? BufferSources[Index].LegacyAccessMask : vk::AccessFlags{})
+					.setDstAccessMask(!bRelease ? BufferDestinations[Index].LegacyAccessMask : vk::AccessFlags{})
 					.setSrcQueueFamilyIndex(Barrier.srcQueueFamilyIndex).setDstQueueFamilyIndex(Barrier.dstQueueFamilyIndex)
 					.setBuffer(Barrier.buffer).setOffset(Barrier.offset).setSize(Barrier.size));
 			}
 			for (size_t Index = 0; Index < Textures.size(); ++Index)
 			{
 				const auto& Barrier = Textures[Index];
-				if (UseSource) SourceStages |= TextureSources[Index].LegacyStageMask;
-				if (UseDestination) DestinationStages |= TextureDestinations[Index].LegacyStageMask;
+				if (bRelease) SourceStages |= TextureSources[Index].LegacyStageMask;
+				else DestinationStages |= TextureDestinations[Index].LegacyStageMask;
 				LegacyTextures.push_back(vk::ImageMemoryBarrier()
-					.setSrcAccessMask(UseSource ? TextureSources[Index].LegacyAccessMask : vk::AccessFlags{})
-					.setDstAccessMask(UseDestination ? TextureDestinations[Index].LegacyAccessMask : vk::AccessFlags{})
+					.setSrcAccessMask(bRelease ? TextureSources[Index].LegacyAccessMask : vk::AccessFlags{})
+					.setDstAccessMask(!bRelease ? TextureDestinations[Index].LegacyAccessMask : vk::AccessFlags{})
 					.setOldLayout(Barrier.oldLayout).setNewLayout(Barrier.newLayout)
 					.setSrcQueueFamilyIndex(Barrier.srcQueueFamilyIndex).setDstQueueFamilyIndex(Barrier.dstQueueFamilyIndex)
 					.setImage(Barrier.image).setSubresourceRange(Barrier.subresourceRange));
@@ -227,21 +205,20 @@ namespace Durin::VulkanRHI
 		-> std::shared_ptr<FVulkanTransition>
 	{
 		if (!Desc.IsSupported(Device.GetQueueCapabilities())) return {};
-		if (Desc.SrcPipelines != Desc.DstPipelines && !Desc.Infos.empty()
-			&& !SupportsQueueAccess(Device, Desc.SrcPipelines, Desc.Infos)) return {};
+		if (Desc.SrcPipeline != Desc.DstPipeline && !Desc.Infos.empty()
+			&& !SupportsQueueAccess(Device, Desc.SrcPipeline, Desc.Infos)) return {};
 		return std::shared_ptr<FVulkanTransition>(new FVulkanTransition(Device, std::move(Desc), bUseSynchronization2));
 	}
 
 	FVulkanTransition::FVulkanTransition(FVulkanDevice& InDevice, FRHITransitionDesc Desc, bool bUseSynchronization2)
 		: FRHITransition(std::move(Desc), InDevice.GetQueueCapabilities()), Device(InDevice)
 	{
-		if (GetInfos().empty() || GetSignalPipeline() == ERHIPipeline::None) return;
+		if (GetInfos().empty() || !IsCrossPipeline()) return;
 		const auto Family = [&](ERHIPipeline Pipeline) {
 			return (Pipeline == ERHIPipeline::Graphics ? Device.GetGraphicsQueue() : Device.GetComputeQueue())->GetFamilyIndex();
 		};
-		Handoff = std::make_unique<FHandoff>(Device, Family(GetSignalPipeline()), Family(GetWaitPipeline()),
-			bUseSynchronization2 && Device.SupportsSynchronization2(), GetDstPipelines() == ERHIPipeline::All,
-			GetSrcPipelines() == ERHIPipeline::All);
+		Handoff = std::make_unique<FHandoff>(Device, Family(GetSrcPipeline()), Family(GetDstPipeline()),
+			bUseSynchronization2 && Device.SupportsSynchronization2());
 	}
 
 	FVulkanTransition::~FVulkanTransition()
@@ -252,14 +229,13 @@ namespace Durin::VulkanRHI
 	void FVulkanTransition::PrepareHandoff()
 	{
 		auto& State = *Handoff;
-		if (State.bPrepared) return;
 		const auto SourceFamily = State.SourceFamily;
 		const auto DestinationFamily = State.DestinationFamily;
 		const bool bSameFamily = SourceFamily == DestinationFamily;
 		static std::atomic<uint64> NextId = 1;
 		// Explicit access pairs were checked at creation.
 		if (GetResolvedInfos().data() != GetInfos().data())
-			require(SupportsQueueAccess(Device, GetSrcPipelines(), GetResolvedInfos()));
+			require(SupportsQueueAccess(Device, GetSrcPipeline(), GetResolvedInfos()));
 		for (const auto& Transition : GetResolvedInfos())
 		{
 			if (Transition.Texture)
@@ -312,12 +288,11 @@ namespace Durin::VulkanRHI
 				.setImage(Texture->Image).setSubresourceRange({ToVulkanAspectFlags(Transition.Range.Aspects),
 					Transition.Range.FirstMip, Transition.Range.NumMips, Transition.Range.FirstArrayLayer, Transition.Range.NumArrayLayers}));
 		}
-		State.bPrepared = true;
 	}
 
 	void FVulkanTransition::RecordHandoff(vk::CommandBuffer Commands, bool bRelease, const FRHIGPUSyncPointRef& Point)
 	{
-		require(Handoff->bPrepared);
+		if (bRelease) PrepareHandoff();
 		Handoff->Record(Commands, bRelease);
 		for (const auto& Range : Handoff->WriteRanges) Range->AddGPUUse(Point);
 	}

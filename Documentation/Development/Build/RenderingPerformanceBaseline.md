@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 ## Selection
 
@@ -105,14 +105,13 @@ A missing queue topology or device timeline leaves that comparison open.
 A graphics clear produces one RGBA8 texture. Compute then raster read it into
 separate outputs. Each pixel runs the same 1024 dependent integer steps. Check
 both outputs byte for byte and against CPU probes outside timing.
-The four variants use the same declarations except for
-async policy and the explicit edge in Ordered.
+All three variants read the same input in declaration order. RDG transfers
+exclusive ownership when the reader changes queues.
 
 | Variant | Placement | Question |
 | --- | --- | --- |
 | Serial | Async disabled, one physical queue | What does the default policy cost? |
-| Ordered | Same family, separate queues, compute precedes raster by dependency | What does the fork and join cost with overlap suppressed? |
-| Shared | Same family, separate queues, independent readers | Does removing the dependency shorten the frame? |
+| SameFamily | Same family, separate queues | What does an exclusive handoff within one family cost? |
 | Dedicated | Separate families, exclusive resource ownership | What does the ownership transfer path cost? |
 
 Measure an 8×8 control and 1024×1024 and 2048×2048 workloads. Each variant and size runs
@@ -127,8 +126,8 @@ top-of-pipe to bottom-of-pipe windows on one calibrated device clock. Subtract
 their union from the GPU span between markers around graph execution. This
 remainder includes producer, transitions, submission gaps and the epilogue.
 The small control measures aggregate scheduling and synchronization cost.
-Neither metric isolates a barrier instruction. Compare intersection with both
-serial controls because pipeline stages and waits can overlap even when shader
+Neither metric isolates a barrier instruction. Compare intersection with the
+serial control because pipeline stages and waits can overlap even when shader
 work is ordered. A positive intersection alone cannot establish concurrent
 shader execution. Evaluate frame time separately. These frames exclude swapchain
 presentation and scene rendering. Keep production policy decisions open until

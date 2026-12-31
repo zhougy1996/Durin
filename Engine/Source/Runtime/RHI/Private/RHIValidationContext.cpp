@@ -515,7 +515,7 @@ namespace Durin
 			for (const auto& Info : Infos)
 			{
 				RHI_VALIDATION_CHECK(Info.Resource && Info.Access != ERHIAccess::Tracked);
-				RHI_VALIDATION_CHECKF(IsSingleRHIPipeline(Info.Pipelines) || Info.Pipelines == ERHIPipeline::All,
+				RHI_VALIDATION_CHECKF(IsSingleRHIPipeline(Info.Pipelines),
 					"Invalid access publication pipeline mask: {}", uint32(Info.Pipelines));
 				const auto Whole = Info.Resource->GetResourceType() == ERHIResourceType::Buffer
 					? FRHITransitionInfo::Whole(static_cast<FRHIBuffer*>(Info.Resource), Info.Access, Info.Access)

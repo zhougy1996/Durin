@@ -7,47 +7,22 @@
 
 namespace Durin::RDGPrivate
 {
-	// Access history for one logical pipeline, in declaration order.
-	struct FRDGProducerState
-	{
-		uint32 Pass = UINT32_MAX;
-		uint32 PassIfReadAccess = UINT32_MAX;
-	};
-
 	struct FMergeState;
-
-	struct FDependencyState final
-	{
-		std::array<FRDGProducerState, 2> LastProducers{};
-		ERDGQueueAssignment LastWritePipeline = ERDGQueueAssignment::Graphics;
-		bool bProduced = false;
-
-		// Imported contents can be readable before either pipeline has written them.
-		auto GetValueProducer() const -> uint32
-		{
-			return bProduced ? LastProducers[static_cast<size_t>(LastWritePipeline)].Pass : UINT32_MAX;
-		}
-	};
 
 	// Fresh access history for each traversal of retained passes.
 	struct FBarrierState final
 	{
 		ERHIAccess Access = ERHIAccess::Discard;
-		ERHIPipeline Pipelines = ERHIPipeline::Graphics;
-		bool bUsed = false;
-		std::array<uint32, 2> LastUsers{UINT32_MAX, UINT32_MAX};
+		ERDGQueueAssignment Owner = ERDGQueueAssignment::Graphics;
+		uint32 LastPass = UINT32_MAX;
 	};
 
 	struct FSubresourceTrackingState
 	{
-		// Dependency analysis finishes before barrier traversal starts.
-		union
-		{
-			FDependencyState Dependency;
-			FBarrierState Barrier;
-		};
+		FBarrierState Barrier;
+		bool bNeeded = false;
+		bool bProduced = false;
 		FMergeState* ActiveMerge = nullptr;
-		FSubresourceTrackingState() : Dependency{} {}
 	};
 
 	// Only the compiler assigns linear indices to texture subresources.

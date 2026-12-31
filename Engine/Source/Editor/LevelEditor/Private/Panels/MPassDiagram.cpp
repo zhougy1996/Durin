@@ -133,8 +133,8 @@ namespace Durin::LevelEditor
 			{
 				if (!Projection.Visible[Index]) continue;
 				auto& Count = Counts[Projection.Rows[Index]];
-				Count.Inputs += Role != ERDGUse::Write;
-				Count.Outputs += Role != ERDGUse::Read;
+				Count.Inputs += Role.Input;
+				Count.Outputs += Role.Output;
 			}
 		for (const auto& Edge : Projection.Links)
 		{
@@ -236,9 +236,9 @@ namespace Durin::LevelEditor
 		return !Focus && Size.y >= 260 && Size.x >= 360 && Extent.x > Size.x ? 84.f : 0.f;
 	}
 
-	auto MPassDiagram::AccessColor(ERDGUse Use) -> uint32
+	auto MPassDiagram::AccessColor(Diagnostics::FResourcePorts Use) -> uint32
 	{
-		return Use == ERDGUse::Write ? 0xff429bffu : Use == ERDGUse::Read ? 0xffed9948u : 0xffee87bdu;
+		return !Use.Input ? 0xff429bffu : !Use.Output ? 0xffed9948u : 0xffee87bdu;
 	}
 
 	auto MPassDiagram::SetResource(std::optional<uint32> Id, bool Frame) -> void
@@ -323,7 +323,7 @@ namespace Durin::LevelEditor
 		else if (Row && Access[*Row])
 		{
 			const auto Use = *Access[*Row];
-			const auto Role = Use == ERDGUse::Write ? "Writes" : Use == ERDGUse::Read ? "Reads" : "Reads and writes";
+			const auto Role = !Use.Input ? "Writes" : !Use.Output ? "Reads" : "Reads and writes";
 			SetToolTip(GraphTip(std::format("{}\n{}  {}", Tips[*Row], Role, Capture->Resources[*Resource].Name)));
 		}
 		else SetToolTip(Row ? GraphTip(Tips[*Row]) : nullptr);

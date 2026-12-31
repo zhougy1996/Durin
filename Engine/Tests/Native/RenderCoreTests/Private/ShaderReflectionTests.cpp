@@ -58,7 +58,6 @@ namespace Durin
 			EXPECT_EQ(Cache.Find(*Key).size(), 2u);
 		};
 		Verify(false, true);
-		Options.ParameterSignatures[{"Main", EShaderFrequency::Fragment}] = {.HashLow = 2};
 		Verify(true, false);
 		Options.Macros[0].Value = "4";
 		Verify(false, true);
@@ -520,7 +519,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 
 	struct FPreviewReplay
 	{
-		BEGIN_SHADER_PARAMETERS(FPreviewReplay)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_TEXTURE(PreviewTexture);
 			SHADER_PARAMETER_SAMPLER(PreviewSampler);
 			SHADER_PARAMETER_UNIFORM_BUFFER(PreviewSettings);
@@ -532,7 +531,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "TexturePreview.slang";
 		FShaderType Vertex("Vertex", "/Engine/TexturePreview", EShaderFrequency::Vertex, "VertexMain");
 		FShaderType Pixel("Pixel", "/Engine/TexturePreview", EShaderFrequency::Fragment, "FragmentMain",
-			{}, nullptr, {}, FPreviewReplay::GetOwnParametersMetadata());
+			{}, nullptr, {}, FPreviewReplay::FParameters::GetStructMetadata());
 		const std::vector<const FShaderType*> Types{&Pixel, &Vertex};
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		ASSERT_TRUE(BuildShaderMapCompileOptions(Types, Options));
@@ -929,7 +928,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             EXPECT_EQ(Map.GetResource()->GetStage(Shader->GetResourceIndex())->Descriptors,
                 Relocated.CompiledShaders[Index].GetShaderCode()->Descriptors);
             if (!Index) continue;
-            const auto& Bindings = Map.GetShader(&ReplayType)->GetBindings().GetUniformBuffers();
+            const auto& Bindings = Map.GetShader(&ReplayType)->GetBindings().GetEntries();
             const auto Params = std::ranges::find(Bindings, offsetof(FReplayParameters, Params), &FShaderParameterBinding::Offset);
             ASSERT_NE(Params, Bindings.end());
             EXPECT_EQ(Params->SetIndex, 2u); EXPECT_EQ(Params->BindingIndex, 11u);

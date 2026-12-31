@@ -78,7 +78,6 @@ namespace Durin::FComputeShaderUtils
 	auto AddPass(FRDGBuilder& Graph, FRHIEventNameView Name, ERDGPassFlags Flags,
 		const Kernel& Program, Private::TParameters<Kernel>* Parameters, Work Groups) -> FRDGPassHandle
 	{
-		static_assert(Private::TParameters<Kernel>::PassDomain == ERDGAccessDomain::Compute);
 		require(EnumHasAnyFlags(Flags, ERDGPassFlags::Compute | ERDGPassFlags::AsyncCompute));
 		ClearUnusedGraphResources(Private::ShaderOf(Program), Parameters);
 		return Graph.AddPass(Name, Parameters, Flags,

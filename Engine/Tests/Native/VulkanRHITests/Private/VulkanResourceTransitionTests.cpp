@@ -27,12 +27,11 @@ namespace Durin::VulkanRHI
 		struct FGraphSampleBoundaryParameters final
 		{
 			std::array<FRDGTextureAccess, 2> Inputs;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			static auto GetStructMetadata() -> const FShaderParametersMetadata*
 			{
 				static const std::array Members{
-					MakeRDGTextureAccessMetadata<FGraphSampleBoundaryParameters, decltype(Inputs)>(
-						"Inputs", offsetof(FGraphSampleBoundaryParameters, Inputs))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FGraphSampleBoundaryParameters>(
+					RDG_MEMBER(FGraphSampleBoundaryParameters, Inputs)};
+				static const auto Metadata = MakeInlineShaderParametersMetadata<FGraphSampleBoundaryParameters>(
 					"FGraphSampleBoundaryParameters", Members);
 				return &Metadata;
 			}
@@ -49,14 +48,15 @@ namespace Durin::VulkanRHI
 			{
 			}
 
-			auto Acquire(const FRDGAllocationRequest& Request,
-				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing) -> void override
+			auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override
 			{
-				if (Request.Kind == ERDGResourceKind::Texture) Backing.Texture = Texture;
-				else Backing.Buffer = Buffer;
-				Backing.PhysicalAllocationId = Request.ResourceId + 1;
+				for (auto& Allocation : Allocations)
+				{
+					if (Allocation.Request.Kind == ERDGResourceKind::Texture) Allocation.Texture = Texture;
+					else Allocation.Buffer = Buffer;
+				}
+				return {};
 			}
-
 
 		private:
 			FBufferRHIRef Buffer;
@@ -385,8 +385,8 @@ namespace Durin::VulkanRHI
 						});
 				}
 				auto Parameters = Graph.AllocParameters<FGraphSampleBoundaryParameters>();
-				Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-				Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+				Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERHIAccess::GraphicsShaderRead};
+				Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERHIAccess::GraphicsShaderRead};
 				Graph.AddPass("Sample", Parameters, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull,
 					[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values) {
 						EXPECT_NE(Values.Inputs[0].Texture->GetRHI(), nullptr);
@@ -563,12 +563,12 @@ namespace Durin::VulkanRHI
 					ERHIAccess::GraphicsShaderRead);
 				const auto Copy = RDGTest::AddPass(Builder, "Copy",
 					RDGTest::FBufferTexture{
-						{GraphBuffer, ERDGUse::Write, ERHIAccess::TransferWrite, true},
-						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
+						{GraphBuffer, ERHIAccess::TransferWrite, true},
+						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
 				RDGTest::AddPass(Builder, "Consume",
 					RDGTest::FBufferTexture{
-						{GraphBuffer, ERDGUse::Read, ERHIAccess::VertexBufferRead},
-						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
+						{GraphBuffer, ERHIAccess::VertexBufferRead},
+						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERHIAccess::GraphicsShaderRead}}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 				{
 					FTransitionTestRDGAllocator Allocator(Buffer, Texture);
 
@@ -585,7 +585,7 @@ namespace Durin::VulkanRHI
 					ERHIAccess::Tracked, ERHIAccess::TransferWrite);
 				RDGTest::AddPass(Reimport, "OverwriteMip",
 					RDGTest::FTexture{{Imported, {ERHITextureAspect::Color, 1, 1, 0, 1},
-						ERDGUse::Write, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
+						ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
 				Reimport.Execute(Commands);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 
@@ -593,7 +593,7 @@ namespace Durin::VulkanRHI
 				const auto CompactTexture = Compact.RegisterExternalTexture(Texture, "CompactTexture",
 					ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 				RDGTest::AddPass(Compact, "CompactWrite",
-					RDGTest::FTexture{{CompactTexture, {ERHITextureAspect::Color, 0, 2, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
+					RDGTest::FTexture{{CompactTexture, {ERHITextureAspect::Color, 0, 2, 0, 1}, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
 				Compact.Execute(Commands);
 
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -602,7 +602,7 @@ namespace Durin::VulkanRHI
 				const auto External = Next.RegisterExternalBuffer(Buffer, "ExternalHandoff",
 					ERHIAccess::VertexBufferRead, ERHIAccess::TransferWrite);
 				RDGTest::AddPass(Next, "Rewrite",
-					RDGTest::FBuffer{{External, ERDGUse::Write, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
+					RDGTest::FBuffer{{External, ERHIAccess::TransferWrite, true}}, ERDGPassFlags::Copy);
 				Next.Execute(Commands);
 
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,

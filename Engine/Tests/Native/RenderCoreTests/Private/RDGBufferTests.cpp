@@ -21,7 +21,7 @@ namespace Durin
 		const auto Write = Graph.CreateUAV(FRDGBufferViewDesc::Prefix(Buffer, 32));
 		const auto Whole = Graph.CreateUAV(FRDGBufferViewDesc::Prefix(Buffer, 128));
 		RDGTest::AddPass(Graph, "Write",
-			RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
+			RDGTest::FBuffer{{Buffer, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
 		RDGTest::Execute(Graph);
 		EXPECT_EQ(Buffer->GetDesc().Size, 64u);
 		EXPECT_EQ(Read->GetRange().Offset, 32u);
@@ -109,10 +109,10 @@ namespace Durin
 			if (bInitialize)
 			{
 				RDGTest::AddPass(Builder, "Initialize",
-					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute);
+					RDGTest::FBuffer{{Buffer, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute);
 			}
 			RDGTest::AddPass(Builder, "Read",
-				RDGTest::FBuffer{{Buffer, ERDGUse::Read, ERHIAccess::ComputeShaderRead}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
+				RDGTest::FBuffer{{Buffer, ERHIAccess::ComputeShaderRead}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
 			if (bInitialize)
 			{
 				RDGTest::Execute(Builder);

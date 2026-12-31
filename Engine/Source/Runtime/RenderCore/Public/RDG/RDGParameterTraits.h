@@ -4,13 +4,13 @@
 
 namespace Durin
 {
-	struct FRDGParametersMetadata;
+	struct FShaderParametersMetadata;
 
 	template<typename ParameterStruct>
 	concept CRDGParameters = requires
 	{
-		{ ParameterStruct::GetRDGParametersMetadata() }
-			-> std::same_as<const FRDGParametersMetadata*>;
+		{ ParameterStruct::GetStructMetadata() }
+			-> std::same_as<const FShaderParametersMetadata*>;
 	};
 
 	struct FRDGParameterLayout;

@@ -11,40 +11,38 @@ namespace Durin::VulkanRHI
 	class FVulkanAliasImageAllocator final : public FRDGResourceAllocator
 	{
 	public:
-		// A cached root can be borrowed again only after its graph retires.
 		bool SupportsAsyncCompute() const override { return true; }
 		FTextureRHIRef Root;
-		std::shared_ptr<const FRDGAllocationRetirement> Prior;
-		std::map<uint32, FTextureRHIRef> Textures;
-		auto Acquire(const FRDGAllocationRequest& Request,
-			std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing) -> void override
+		auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override
 		{
-			auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
-			static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-			Backing.Texture = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
-			Textures[Request.ResourceId] = Backing.Texture;
-			Backing.PhysicalAllocationId = uint64(Request.ResourceId) + 1;
-			Backing.AllocationDisposition = "fixture";
-		}
-		auto TryAcquireTransient(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
-			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool override
-		{
-			auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
-			static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-			Desc.Aliasing = ERHITransientAliasing::Enabled;
-			if (Source) Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
-			else
+			// One cached slot for identical images. Overlap uses independent storage.
+			uint32 Tail = UINT32_MAX;
+			for (uint32 Index = 0; Index < Allocations.size(); ++Index)
 			{
-				if (!Root || (Prior && !Prior->IsReusable()))
-					Root = GDynamicRHI->RHITryCreateTransientTextureRoot(FRHICommandListImmediate::Get(), Desc);
-				if (!Root) return false;
-				Prior = std::move(Retirement);
-				Backing.Texture = Root;
+				auto& Allocation = Allocations[Index];
+				const auto& Request = Allocation.Request;
+				auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
+				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
+				if (Allocation.bDiscardAtEnd && (Tail == UINT32_MAX || Allocations[Tail].End < Allocation.Begin))
+				{
+					Desc.Aliasing = ERHITransientAliasing::Enabled;
+					if (!Root) Root = GDynamicRHI->RHITryCreateTransientTextureRoot(FRHICommandListImmediate::Get(), Desc);
+					if (Root)
+					{
+						Allocation.Texture = Tail == UINT32_MAX ? Root : GDynamicRHI->RHICreateAliasedTexture(Desc, Root);
+						Allocation.Type = ERDGAllocationType::AliasTail;
+						Allocation.Previous = Tail;
+						Allocation.PhysicalAllocationId = 1;
+						if (Tail != UINT32_MAX) Allocations[Tail].Type = ERDGAllocationType::Alias;
+						Tail = Index;
+						continue;
+					}
+					Desc.Aliasing = ERHITransientAliasing::Disabled;
+				}
+				Allocation.Texture = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
+				Allocation.PhysicalAllocationId = uint64(Index) + 2;
 			}
-			Textures[Request.ResourceId] = Backing.Texture;
-			Backing.PhysicalAllocationId = Source ? Source->PhysicalAllocationId : uint64(Request.ResourceId) + 1;
-			Backing.AllocationDisposition = "fixture";
-			return true;
+			return {};
 		}
 	};
 }

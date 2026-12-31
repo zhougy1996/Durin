@@ -30,17 +30,20 @@ namespace Durin
 	{
 		RendererPrivate::FMaterialViewUniform MaterialView;
 		FRDGBufferSRVRef WaterData = nullptr;
-		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+
+		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::View;
+		static constexpr auto GetUniformMembers()
+		{
+			using P = FViewUniformShaderParameters;
+			return std::array{
+				RDG_UNIFORM_CONSTANTS(P, MaterialView),
+				RDG_MEMBER(P, WaterData)};
+		}
+
+		RENDERER_API static auto GetStructMetadata() -> const FShaderParametersMetadata*;
 	};
 
 	using FViewUniformBufferRef = TRDGUniformBufferRef<FViewUniformShaderParameters>;
-
-	template<typename P, typename T>
-	auto MakeViewUniformMetadata(const char* Name, uint32 Offset)
-	{
-		static_assert(std::is_same_v<T, FViewUniformBufferRef>);
-		return MakeRDGUniformBufferMetadata<FViewUniformShaderParameters>(Name, Offset);
-	}
 
 	enum class EMaterialViewMode : uint8 { Scene, Unlit, ShadowDepth };
 

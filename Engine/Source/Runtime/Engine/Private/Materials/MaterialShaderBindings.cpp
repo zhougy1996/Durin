@@ -2,13 +2,13 @@
 #include "Shader/MaterialShader.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Hash/CanonicalHash.h"
+#include "ShaderFormat.h"
 
 namespace Durin
 {
 	namespace
 	{
 		using EStorage = FMaterialShaderBindingLayout::EStorage;
-		using EProvider = EMaterialPassProvider;
 
 		// Portable ranks start with the uniform expression set, then shader and VF members.
 		void VisitResources(const FMaterialRenderLayout& Layout, size_t Collections, auto&& Visit)
@@ -27,29 +27,6 @@ namespace Durin
 		{
 			return Dimension == EMaterialTextureDimension::TextureCube
 				? EShaderResourceShape::TextureCube : EShaderResourceShape::Texture2D;
-		}
-
-		auto UsesProvider(EProvider Role, const FMaterialCompilationOutput& Output) -> bool
-		{
-			if (Role == EProvider::Uniform) return true;
-			return std::ranges::any_of(Output.SceneTextures, [Role](const auto& Read) {
-				using Id = EMaterialSceneTextureId;
-				const auto Source = MaterialSceneTextures[size_t(Read.InputId)].GBuffer;
-				switch (Role)
-				{
-				case EProvider::PostProcessInput0: return Read.InputId == Id::PostProcessInput0;
-				case EProvider::PostProcessInput2: return Read.InputId == Id::PostProcessInput2;
-				case EProvider::PostProcessInput3: return Read.InputId == Id::PostProcessInput3;
-				case EProvider::MaterialSceneDepth: return Read.InputId == Id::SceneDepth || Read.InputId == Id::DeviceDepth;
-				case EProvider::MaterialGBufferMaterial: return Source == EMaterialGBufferRead::Material;
-				case EProvider::MaterialGBufferNormals: return Source == EMaterialGBufferRead::Normals;
-				case EProvider::MaterialGBufferSurface: return Source != EMaterialGBufferRead::None;
-				case EProvider::MaterialAmbientOcclusion: return Read.InputId == Id::AmbientOcclusion;
-				case EProvider::PointSampler: return Read.Filter == EMaterialSceneTextureFilter::Point;
-				case EProvider::LinearSampler: return Read.Filter == EMaterialSceneTextureFilter::Linear;
-				default: return false;
-				}
-			});
 		}
 	}
 
@@ -73,77 +50,71 @@ namespace Durin
 	}
 
 	auto BuildMaterialResourceDeclarations(const FUniformExpressionSet& Uniforms,
-		std::span<const FMaterialParameterCollectionLayout> Collections) -> std::vector<FShaderParameterField>
+		std::span<const FMaterialParameterCollectionLayout> Collections,
+		std::string* OutSource) -> std::vector<FShaderParameterField>
 	{
 		const auto& Layout = Uniforms.Layout;
 		std::vector<FShaderParameterField> Fields;
+		std::vector<FShaderConstantMember> Members;
 		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType Type) {
 			auto& Field = Fields.emplace_back();
 			Field.Type = Type;
 			Field.bOptional = true;
 			switch (Storage)
 			{
-			case EStorage::Material:
-				Field.ShaderName = "Material";
-				Field.ShaderType = "MaterialUniform";
-				Field.ConstantBufferSize = Layout.UniformPayloadSize;
-				Field.ConstantMembers.push_back({"Reserved", 0, MaterialUniformHeaderBytes});
-				for (uint32 I = 0; I < Layout.OutputSlotCount(); ++I)
-					Field.ConstantMembers.push_back({std::format("Output{}", I), MaterialUniformHeaderBytes + 16 * I, 16});
-				break;
 			case EStorage::Texture:
 				Field.ShaderName = std::format("MaterialTexture{}", Index);
 				Field.ResourceShape = TextureShape(Layout.Resources[Index]);
-				Field.ShaderType = Field.ResourceShape == EShaderResourceShape::TextureCube ? "TextureCube<float4>" : "Texture2D<float4>";
-				break;
+				if (OutSource)
+					*OutSource += std::format("{} {};\n",
+						Field.ResourceShape == EShaderResourceShape::TextureCube ? "TextureCube<float4>" : "Texture2D<float4>",
+						Field.ShaderName);
+				return;
 			case EStorage::Sampler:
 				Field.ShaderName = std::format("MaterialSampler{}", Index);
-				Field.ShaderType = "SamplerState";
+				if (OutSource) *OutSource += std::format("SamplerState {};\n", Field.ShaderName);
+				return;
+			case EStorage::Material:
+				Field.ShaderName = "Material";
+				Field.ConstantBufferSize = Layout.UniformPayloadSize;
+				Members = {{"Reserved", 0, MaterialUniformHeaderBytes}};
+				for (uint32 I = 0; I < Layout.OutputSlotCount(); ++I)
+					Members.push_back({std::format("Output{}", I), MaterialUniformHeaderBytes + 16 * I, 16});
 				break;
 			case EStorage::Collection:
 			{
 				const auto& Collection = Collections[Index].UniformLayout;
 				Field.ShaderName = std::format("MaterialCollection{}", Index);
-				Field.ShaderType = std::format("MaterialCollectionUniform{}", Index);
 				Field.ConstantBufferSize = Collection.UniformPayloadSize;
-				Field.ConstantMembers.push_back({"Reserved", 0, MaterialUniformHeaderBytes});
+				Members = {{"Reserved", 0, MaterialUniformHeaderBytes}};
 				for (uint32 I = 0; I < Collection.Fields.size(); ++I)
-					Field.ConstantMembers.push_back({std::format("Value{}", I), Collection.Fields[I].Offset, 16});
+					Members.push_back({std::format("Value{}", I), Collection.Fields[I].Offset, 16});
 				break;
 			}
-			default: check(false);
+			default: check(false); return;
 			}
-			Field.QualifiedName = Field.ShaderName;
+			Field.ConstantLayoutHash = ShaderFormat::ConstantLayoutHash(Field.ConstantBufferSize, Members);
+			if (OutSource)
+			{
+				const auto UniformType = Storage == EStorage::Material ? "MaterialUniform" : std::format("MaterialCollectionUniform{}", Index);
+				*OutSource += std::format("struct {}\n{{\n", UniformType);
+				for (const auto& Member : Members)
+					*OutSource += std::format("    float4 {};\n", Member.Name);
+				*OutSource += "};\n";
+				*OutSource += std::format("ConstantBuffer<{}> {};\n", UniformType, Field.ShaderName);
+			}
 		});
 		return Fields;
 	}
 
-	auto FMaterialShaderBindingLayout::Initialize(const FResolvedShaderBindings& Bindings,
-		const FMaterialShaderEntryDescriptor& D, const FMaterialCompilationOutput& Output,
-		const FMaterialRenderLayout& Layout)
-		-> FShaderOperationResult
+	void FMaterialShaderBindingLayout::Initialize(const FResolvedShaderBindings& Bindings,
+		size_t CollectionCount, const FMaterialRenderLayout& Layout)
 	{
 		auto Resource = Bindings.Generated.begin();
-		VisitResources(Layout, Output.CollectionLayouts.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType) {
+		VisitResources(Layout, CollectionCount, [&](EStorage Storage, uint32 Index, EShaderParameterType) {
 			const auto* Fact = *Resource++;
 			if (!Fact) return;
 			Entries.push_back({Fact->SetIndex, Fact->BindingIndex, Index, Fact->ConstantBufferSize, Fact->Type, Storage});
 		});
-		if (D.Providers.size() != Bindings.Pass.size()) return std::unexpected("Incomplete material pass providers");
-		for (const auto& [Provider, Fact] : std::views::zip(D.Providers, Bindings.Pass))
-		{
-			if (!Fact) continue;
-			if (Fact->ArraySize != 1) return std::unexpected("Unsupported material pass array");
-			if (Provider.Role == EProvider::Static) continue;
-			if (Provider.Role == EProvider::View)
-				Entries.push_back({Fact->SetIndex, Fact->BindingIndex, 0, Fact->ConstantBufferSize, Fact->Type, EStorage::View});
-			else
-			{
-				if (!UsesProvider(Provider.Role, Output)) return std::unexpected("Missing material pass provider");
-				SceneMask |= 1u << uint8(Provider.Role);
-				SceneEntries.push_back({Provider, Fact->SetIndex, Fact->BindingIndex, Fact->Type});
-			}
-		}
-		return {};
 	}
 }

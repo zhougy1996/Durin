@@ -5,6 +5,7 @@
 #include "Engine/EngineGlobals.h"
 #include "Misc/StringHelper.h"
 #include "RDG/RDGDiagnostics.h"
+#include "RHIAccess.h"
 #include "Rendering/MonaRenderer.h"
 #include "Widgets/MWindow.h"
 #include "Viewport/ViewportStatistics.h"
@@ -92,7 +93,6 @@ namespace Durin::LevelEditor::Diagnostics
 				Passes.push_back(I);
 			}
 
-		// Edges carry names only. Match the same captured resource at both ends.
 		std::vector<std::vector<const FRDGParameterCapture*>> Uses(Count);
 		ResourceUsers.resize(Capture.Resources.size());
 		for (const auto& Field : Capture.Parameters)
@@ -100,36 +100,33 @@ namespace Durin::LevelEditor::Diagnostics
 			const auto Pass = Find(Field.PassDeclarationIndex);
 			if (Pass >= Count || !Field.bPresent || Field.ResourceId >= ResourceUsers.size()) continue;
 			Uses[Pass].push_back(&Field);
-			auto [It, Added] = ResourceUsers[Field.ResourceId].emplace(Pass, Field.Use);
-			if (!Added && It->second != Field.Use) It->second = ERDGUse::ReadWrite;
+			auto& Ports = ResourceUsers[Field.ResourceId][Pass];
+			Ports.Input |= !Field.bDiscard;
+			Ports.Output |= IsWritableAccess(Field.Access);
 		}
 		std::map<std::pair<size_t, size_t>, FLink> Grouped;
 		for (const auto& Edge : Capture.Dependencies)
 		{
 			const auto A = Find(Edge.BeforePass), B = Find(Edge.AfterPass);
 			if (A >= Count || B >= Count || !Visible[A] || !Visible[B]) continue;
+			if (Edge.ResourceId && *Edge.ResourceId >= Capture.Resources.size()) continue;
 			auto Kind = ELinkKind::Other;
 			bool Load = false;
 			std::optional<uint32> Resource;
 			for (const auto* Use : Uses[B])
 			{
-				if (Capture.Resources[Use->ResourceId].Name != Edge.ResourceName) continue;
-				const auto& Users = ResourceUsers[Use->ResourceId];
-				const auto Before = Users.find(A);
-				if (Before == Users.end()) continue;
+				if (Use->ResourceId != Edge.ResourceId) continue;
 				Resource = Use->ResourceId;
-				if (Before->second == ERDGUse::Read) continue;
-
 				// Attachment Load preserves previous pixels even for disjoint atlas tiles.
 				const bool Attachment = Use->Access == ERHIAccess::ColorAttachmentReadWrite
 					|| Use->Access == ERHIAccess::DepthStencilReadWrite;
-				if (Use->Use == ERDGUse::Read || (Use->Use == ERDGUse::ReadWrite && !Attachment))
+				if (!Use->bDiscard && !Attachment)
 				{
 					Kind = ELinkKind::Data;
 					break;
 				}
 				Kind = ELinkKind::WriteOrder;
-				Load |= Attachment && Use->LoadAction == ERHIRenderTargetLoadAction::Load;
+				Load |= Attachment && !Use->bDiscard;
 			}
 			// Keep row identities stable, but exclude hidden reasons before grouping and layering.
 			if (DataOnly && Kind != ELinkKind::Data) continue;
@@ -139,7 +136,7 @@ namespace Durin::LevelEditor::Diagnostics
 			if (!Link.Reasons.empty()) Link.Reasons += "\n";
 			if (Kind == ELinkKind::Data) Link.Reasons += "Data · ";
 			if (Kind == ELinkKind::WriteOrder) Link.Reasons += Load ? "Write order (Load) · " : "Write order · ";
-			Link.Reasons += Edge.ResourceName.value_or("Explicit dependency");
+			Link.Reasons += Edge.ResourceId ? Capture.Resources[*Edge.ResourceId].Name : "Explicit dependency";
 		}
 
 		// Longest predecessor path, independent of the capture's declaration order.

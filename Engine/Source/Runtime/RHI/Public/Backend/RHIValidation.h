@@ -84,15 +84,9 @@ namespace Durin::RHIValidation
 
 	struct FSubresourceState
 	{
-		std::array<FPipelineState, size_t(ERHIPipeline::Num)> States{};
+		FPipelineState AccessState{};
 		std::array<uint64, size_t(ERHIPipeline::Num)> LastTransitionFences{};
 		bool operator==(const FSubresourceState&) const = default;
-#if ENABLE_RHI_VALIDATION
-		bool IsTransitioning(ERHIPipeline Pipelines = ERHIPipeline::All) const;
-		bool MatchesEnd(ERHIPipeline Pipeline, const FPipelineState& Transition) const;
-		void BeginTransition(ERHIPipeline Pipeline, const FPipelineState& Transition);
-		void EndTransition(ERHIPipeline Pipeline);
-#endif
 		bool Validate(ERHIAccess Expected, ERHIAccess& Tracked, EAccessCheck Mode,
 			ERHIPipeline RequiredPipelines, ERHIAccess AllowedReads) const;
 		void Apply(ERHIAccess After, ERHIPipeline Target);

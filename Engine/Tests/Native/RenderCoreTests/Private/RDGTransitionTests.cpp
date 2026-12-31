@@ -97,12 +97,12 @@ namespace Durin
 			FRDGBuilder Graph;
 			const auto Texture = Graph.RegisterExternalTexture(Physical, "Tracked", ERHIAccess::Tracked, G);
 			RDGTest::AddPass(Graph, "Sample",
-				RDGTest::FTexture{{Texture, Both, ERDGUse::Read, G}}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
+				RDGTest::FTexture{{Texture, Both, G}}, ERDGPassFlags::Raster | ERDGPassFlags::SkipRenderPass | ERDGPassFlags::NeverCull);
 			RDGTest::AddPass(Graph, "Inspect",
-				RDGTest::FTexture{{Texture, Shared, ERDGUse::Read, C}}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
+				RDGTest::FTexture{{Texture, Shared, C}}, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull);
 			if (bDiscard)
 				RDGTest::AddPass(Graph, "Overwrite",
-					RDGTest::FTexture{{Texture, Shared, ERDGUse::Write, Write, true}}, ERDGPassFlags::Compute);
+					RDGTest::FTexture{{Texture, Shared, Write, true}}, ERDGPassFlags::Compute);
 			Graph.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_EQ(Physical->GetTrackedAccess().Access, G);

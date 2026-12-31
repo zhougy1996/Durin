@@ -3,21 +3,9 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDGDefinitions.h"
-#include "RHICompletion.h"
 
 namespace Durin
 {
-	// A successful terminal graph join proves completion of every using queue.
-	// Unpublished, canceled and failed recordings never authorize pool reuse.
-	class FRDGAllocationRetirement final
-	{
-	public:
-		auto IsReusable() const -> bool { return Completion.GetState() == ERHIGPUSubmissionState::Complete; }
-	private:
-		friend class FRDGBuilder;
-		FRHIGPUSyncPointRef Completion;
-	};
-
 	// Describes one retained graph-created resource for execution allocation.
 	// Diagnostic names are deliberately absent from allocation identity.
 	struct FRDGAllocationRequest final
@@ -32,38 +20,44 @@ namespace Durin
 		bool bExtracted = false;
 	};
 
-	// The graph pins native references through CPU recording, independently of pool reuse.
-	struct FRDGResourceBacking final
+	enum class ERDGAllocationType : uint8 { Standalone, Pooled, Alias, AliasTail };
+
+	// Scratch input / output in acquire order. Graphics boundaries are inclusive,
+	// with zero for the preamble and UINT32_MAX for the epilogue.
+	struct FRDGAllocation final
 	{
+		FRDGAllocationRequest Request;
+		uint32 Begin = 0;
+		uint32 End = UINT32_MAX;
+		bool bAsync = false;
+		bool bDiscardAtEnd = false;
+
 		FTextureRHIRef Texture;
 		FBufferRHIRef Buffer;
 		std::shared_ptr<FRHITextureViewCache> TextureViews;
-		std::vector<TRefCountPtr<FRHIView>> BufferViews;
+		ERDGAllocationType Type = ERDGAllocationType::Standalone;
+		uint32 Previous = UINT32_MAX; // Index in this span, for alias handoff only.
 		uint64 PhysicalAllocationId = 0;
-		std::string AllocationDisposition;
-		// The allocator can return this fixed backing to its descriptor pool.
-		bool bPooled = false;
+		const char* AllocationDisposition = "allocated"; // Static diagnostic label.
+
+		bool IsTransient() const { return Type == ERDGAllocationType::Alias || Type == ERDGAllocationType::AliasTail; }
 	};
 
-	// Reuse requires ordered GPU uses on the same RHI timeline, or explicit GPU
-	// completion/synchronization across timelines. CPU return is not GPU completion.
+	// Keeps pool entries reserved against other graphs until recording finishes.
+	// GPU lifetime is owned by RHI. Allocators without a pool can return null.
+	struct FRDGAllocationScope
+	{
+		virtual ~FRDGAllocationScope() = default;
+	};
+
 	class RENDERCORE_API FRDGResourceAllocator
 	{
 	public:
 		virtual ~FRDGResourceAllocator() = default;
-		// Opt in only when reuse accounts for all prior GPU queue uses and
-		// every buffer backing (including uniforms and aliases) supports queue handoffs.
 		virtual auto SupportsAsyncCompute() const -> bool { return false; }
-		// Protect storage until the supplied retirement completes, even after Release.
-		virtual auto Acquire(const FRDGAllocationRequest& Request,
-			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> void = 0;
-		// A null source offers a new transient allocation. Return false with no borrow
-		// to use ordinary storage instead. Accepting commits the allocator to create
-		// distinct native objects sharing that storage when given a source.
-		virtual auto TryAcquireTransient(const FRDGAllocationRequest&, const FRDGResourceBacking*,
-			std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking&) -> bool { return false; }
-		// Ends the logical pool borrow in graph order. Existing recorders may still
-		// read the backing. Extracted resources have already left the pool.
-		virtual auto Release(const FRDGAllocationRequest&, const FRDGResourceBacking&) -> void {}
+		// Choose compatible storage only when the previous End precedes Begin.
+		// Alias only discardable allocations. Extracted resources leave the pool.
+		// The returned scope must not retain references into this temporary span.
+		virtual auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> = 0;
 	};
 } // namespace Durin

@@ -35,17 +35,16 @@ namespace Durin
 		{
 			std::array<uint32, 4> Id;
 			FVector4f ViewOrigin;
-		};
 
-		auto ResolveHitProxyStaticUniform(FShaderParameterField& Entry) -> bool
-		{
-			if (Entry.OwnerName != "HitProxy") return ResolveSurfaceStaticUniform(Entry);
-			Entry.StaticUniform.Slot = ERHIUniformBufferStaticSlot::HitProxy;
-			Entry.ConstantBufferSize = sizeof(FHitProxyUniform);
-			Entry.ConstantMembers = {{"Id", offsetof(FHitProxyUniform, Id), sizeof(FHitProxyUniform::Id)},
-				{"ViewOrigin", offsetof(FHitProxyUniform, ViewOrigin), sizeof(FHitProxyUniform::ViewOrigin)}};
-			return GetBindingType(Entry.Type) == ERHIBindingType::UniformBuffer && Entry.ArraySize == 1;
-		}
+			static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::HitProxy;
+			static auto GetShaderConstantMembers() -> std::span<const FShaderConstantMember>
+			{
+				static const std::array Members{
+					FShaderConstantMember{"Id", offsetof(FHitProxyUniform, Id), sizeof(Id)},
+					FShaderConstantMember{"ViewOrigin", offsetof(FHitProxyUniform, ViewOrigin), sizeof(ViewOrigin)}};
+				return Members;
+			}
+		};
 
 		class FHitProxyFragmentShader final : public FMeshMaterialShader
 		{
@@ -54,12 +53,17 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::HitProxy,
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 8, .bEditorOnly = true}; }
 
-			BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+			BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
+#define MATERIAL_PARAMETER(Name, Type, Binding, Optional) \
+	PRIVATE_MATERIAL_PARAMETER(Name, Type, Binding, Optional, \
+	Member.StaticUniform.Slot = FHitProxyUniform::StaticSlot; \
+	Member.ConstantBufferSize = sizeof(FHitProxyUniform); \
+	Member.ConstantMembers = FHitProxyUniform::GetShaderConstantMembers();)
 #include "Material/HitProxyParameters.inl"
+#undef MATERIAL_PARAMETER
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FHitProxyFragmentShader, ResolveHitProxyStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FHitProxyFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "HitProxyFragmentMain");
 		};
 		DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FHitProxyFragmentShader);
@@ -73,7 +77,7 @@ namespace Durin
 		class FHitProxyOverlayFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FHitProxyOverlayFragmentShader)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_UNIFORM_BUFFER(Id);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FHitProxyOverlayFragmentShader, FGlobalShader,
@@ -86,15 +90,15 @@ namespace Durin
 			{&FHitProxyOverlayVertexShader::StaticType(), &FHitProxyOverlayFragmentShader::StaticType()});
 
 		BEGIN_RDG_PARAMETERS(FHitProxyPassParameters)
-			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef))
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
+			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FHitProxyPassParameters)
 
 		BEGIN_RDG_PARAMETERS(FHitProxyOverlayParameters)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(OverlayVertices, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
+			RDG_PARAMETER_FIELD(OverlayVertices, (FRDGBufferAccess))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FHitProxyOverlayParameters)
 
@@ -152,7 +156,7 @@ namespace Durin
 							FMeshDrawCommandStateCache Cache;
 							for (uint32 Index = 0; Index < Uniforms.size(); ++Index)
 							{
-								List.SetStaticUniformBuffer(ERHIUniformBufferStaticSlot::HitProxy, Uniforms[Index]);
+								List.SetStaticUniformBuffer(FHitProxyUniform::StaticSlot, Uniforms[Index]);
 								if (!Pass->Draw(List, Index, 1, Args, &Cache)) return;
 							}
 						}
@@ -173,7 +177,7 @@ namespace Durin
 					{
 						const FHitProxyUniform Id{{Target.Token, 0, 0, 0}, FVector4f(0.f)};
 						Target.Uniform = Commands.CreateUniformBuffer({.ConstantBufferSize = sizeof(Id),
-							.StaticSlot = ERHIUniformBufferStaticSlot::HitProxy}, ERHIBufferLifetimeUsage::SingleFrame,
+							.StaticSlot = FHitProxyUniform::StaticSlot}, ERHIBufferLifetimeUsage::SingleFrame,
 							std::as_bytes(std::span(&Id, 1)));
 						if (!Target.Uniform) return false;
 					}
@@ -254,7 +258,7 @@ namespace Durin
 				const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 0,
 					EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "HitProxyOverlays");
 				Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Vertices));
-				P->OverlayVertices = {Buffer, ERDGUse::Read, ERHIAccess::VertexBufferRead};
+				P->OverlayVertices = {Buffer, ERHIAccess::VertexBufferRead};
 				Graph.AddPass(RDG_EVENT_NAME("HitProxies.Overlays"), P, ERDGPassFlags::Raster,
 					[Overlay = std::move(*this), Rect](FRHICommandList& List, const FHitProxyOverlayParameters& Params) {
 						SetViewportAndScissor(List, Rect);

@@ -45,7 +45,7 @@ namespace Durin::LevelEditor
 		auto ResourceTip(uint32 Id) const -> std::string;
 		auto OpenResource(uint32 Id) -> std::function<void()>;
 		auto Section(const std::shared_ptr<MVerticalBox>& Parent, std::string Name, std::optional<size_t> Count = {},
-			std::optional<ERDGUse> Role = {}) -> std::shared_ptr<MVerticalBox>;
+			std::optional<Diagnostics::FResourcePorts> Role = {}) -> std::shared_ptr<MVerticalBox>;
 
 		double NextUpdate = 0;
 		std::array<std::unordered_set<std::string>, 3> Collapsed;

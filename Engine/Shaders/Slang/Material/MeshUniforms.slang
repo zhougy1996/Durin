@@ -1,7 +1,7 @@
 module MeshUniforms;
 
 // Retain the view declaration owner in detached generated-source closures.
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage)
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional)
 #include "ViewParameters.inl"
 #undef MATERIAL_PARAMETER
 

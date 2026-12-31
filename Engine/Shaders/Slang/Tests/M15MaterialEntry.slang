@@ -1,5 +1,5 @@
 struct FM15VFUniform { float4 Offset; };
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;
 #include "M15VFParameters.inl"
 #undef MATERIAL_PARAMETER
 #if DURIN_GENERATED_MATERIAL && DURIN_MATERIAL_VERTEX_STAGE

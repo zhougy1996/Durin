@@ -32,7 +32,6 @@ namespace Durin
 		FShaderParameterBindings Factory;
 		// Owner-local field indices, with null slots for pruned optional declarations.
 		std::vector<const FShaderDescriptor*> Generated;
-		std::vector<const FShaderDescriptor*> Pass;
 	};
 
 	struct FShaderMapEntry

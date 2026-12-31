@@ -5,7 +5,7 @@ lowering, validated recorded copies and asynchronous GPU readback shared by RHI 
 
 Modules: RHI, RenderCore, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-31
 
 GPUScene is a client of ordinary structured `FRHIBuffer` storage and counted
 ranges. Dirty updates use ordered `WriteBuffer` patches; culling declares scene
@@ -135,7 +135,7 @@ handoffs and GPU completion. Hazard tracking is explicit on both heap and
 resources. Encoders close before handoff and the tracked heap orders
 accesses across occupants on the same direct queue. Never issue
 `makeAliasable` to recycle a live resource. See the
-[graph retirement rules](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract).
+[RDG allocation boundaries](../Pipeline/RenderGraphExecution.md#allocation-and-retirement).
 
 `AliasingBarrier` retains the before/after resources and records a memory barrier
 outside render passes. Null `Before` acquires previously ordered pooled backing;

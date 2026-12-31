@@ -14,7 +14,7 @@ namespace Durin::Mona
 	class FMonaSurfaceVS : public FShader
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FMonaSurfaceVS)
+		BEGIN_SHADER_PARAMETERS()
 		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_SHADER(FMonaSurfaceVS, FShader, "/Engine/MonaSurface", EShaderFrequency::Vertex, "VertexMain");
 	};
@@ -22,7 +22,7 @@ namespace Durin::Mona
 	class FMonaSurfacePS : public FShader
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FMonaSurfacePS)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_TEXTURE(Image);
 			SHADER_PARAMETER_TEXTURE(Mask);
 			SHADER_PARAMETER_SAMPLER(ImageSampler);

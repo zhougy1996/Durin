@@ -28,7 +28,7 @@ namespace Durin
 
 	struct FDeferredGBufferShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredGBufferShaderParameters, "FDeferredGBufferParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredGBufferParameters")
 			RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D<float4>")
 			RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D<float4>")
 			RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D<float4>")
@@ -38,55 +38,55 @@ namespace Durin
 			{
 				return GBufferMaterial && GBufferNormals && GBufferSurface && GBufferModelData && SceneDepth;
 			}
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 	};
 	using FDeferredGBufferParameters = FDeferredGBufferShaderParameters::FParameters;
 
 	struct FDeferredEnvironmentShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredEnvironmentShaderParameters, "FDeferredEnvironmentParameters", ERDGAccessDomain::Graphics)
-			RDG_SHADER_STORAGE_BUFFER(SkyIrradianceSH, ERDGUse::Read)
+		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredEnvironmentParameters")
+			RDG_SHADER_STORAGE_BUFFER_SRV(SkyIrradianceSH)
 			RDG_SHADER_TEXTURE_SRV(EnvironmentPrefiltered, "TextureCube<float4>")
 			RDG_SHADER_TEXTURE_SRV(EnvironmentBrdfLut, "Texture2D<float4>")
-			RDG_SHADER_SAMPLER(EnvironmentSampler)
-		END_RDG_SHADER_PARAMETER_STRUCT()
+			SHADER_PARAMETER_SAMPLER(EnvironmentSampler)
+		END_SHADER_PARAMETERS()
 	};
 	using FDeferredEnvironmentParameters = FDeferredEnvironmentShaderParameters::FParameters;
 
 	struct FDeferredShadowShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredShadowShaderParameters, "FDeferredShadowParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredShadowParameters")
 			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture, "Texture2D<float>")
-			RDG_SHADER_SAMPLER(DirectionalShadowSampler)
-		END_RDG_SHADER_PARAMETER_STRUCT()
+			SHADER_PARAMETER_SAMPLER(DirectionalShadowSampler)
+		END_SHADER_PARAMETERS()
 	};
 	using FDeferredShadowParameters = FDeferredShadowShaderParameters::FParameters;
 
 	struct FDeferredVisibilityShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredVisibilityShaderParameters, "FDeferredVisibilityParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredVisibilityParameters")
 			RDG_SHADER_TEXTURE_SRV(ContactVisibility, "Texture2D<float>")
 			RDG_SHADER_TEXTURE_SRV(VolumetricCloudVisibility, "Texture2D<float4>")
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 	};
 
 	struct FDeferredLocalLightParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLocalLightParameters, "DeferredLocalLights", ERDGAccessDomain::Graphics)
-			RDG_SHADER_STORAGE_BUFFER(LocalLights, ERDGUse::Read)
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		BEGIN_NAMED_SHADER_PARAMETERS("DeferredLocalLights")
+			RDG_SHADER_STORAGE_BUFFER_SRV(LocalLights)
+		END_SHADER_PARAMETERS()
 	};
 
 	struct FDeferredCompositionShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredCompositionShaderParameters, "FDeferredCompositionInputs", ERDGAccessDomain::Graphics)
-			RDG_SHADER_UNIFORM_BUFFER(Lighting)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
+		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredCompositionInputs")
+			SHADER_PARAMETER_UNIFORM_BUFFER(Lighting)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
 			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
 			bool bAmbientOcclusionEnabled = false;
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredEnvironmentShaderParameters, Environment)
-		END_RDG_SHADER_PARAMETER_STRUCT()
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredEnvironmentShaderParameters, Environment)
+		END_SHADER_PARAMETERS()
 	};
 
 	// View-wide inputs shared by composition and the per-light draws.
@@ -119,15 +119,15 @@ namespace Durin
 	class FDeferredDirectionalLightPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredDirectionalLightPS, "FDeferredDirectionalLightParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredDirectionalLightParameters")
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER(Directional)
-			RDG_SHADER_UNIFORM_BUFFER(Lighting)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
+			SHADER_PARAMETER_UNIFORM_BUFFER(Directional)
+			SHADER_PARAMETER_UNIFORM_BUFFER(Lighting)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FDeferredDirectionalLightPS, FGlobalShader, "/Engine/DeferredDirectionalLighting",
 			EShaderFrequency::Fragment, "DirectionalLightMain");
 	};
@@ -135,12 +135,12 @@ namespace Durin
 	class FDeferredProductionFragmentShader final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredProductionFragmentShader, "FProductionDeferredPassParameters", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("FProductionDeferredPassParameters")
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER(Deferred)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
+			SHADER_PARAMETER_UNIFORM_BUFFER(Deferred)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FDeferredProductionFragmentShader, FGlobalShader, "/Engine/DeferredProductionLighting",
 			EShaderFrequency::Fragment, "ProductionFragmentMain");
 	};

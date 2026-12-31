@@ -27,7 +27,7 @@ namespace Durin::RDGPrivate
 		{
 			if (Left.Kind != Right.Kind
 				|| Left.InitialAccess != Right.InitialAccess
-				|| Left.DeclaredFinalAccess != Right.DeclaredFinalAccess)
+				|| Left.FinalAccess != Right.FinalAccess)
 				return false;
 			if (Left.Kind == ERDGResourceKind::Texture)
 				return TextureDescriptionsEqual(Left.GraphTexture->Desc, Right.GraphTexture->Desc);
@@ -79,23 +79,23 @@ namespace Durin
 	namespace
 	{
 		BEGIN_RDG_PARAMETERS(FTextureUploadParameters)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FTextureUploadParameters)
 
 		constexpr auto RDGCopyDestination(FRDGBufferRef Buffer) -> FRDGBufferAccess
 		{
-			return {Buffer, ERDGUse::Write, ERHIAccess::TransferWrite, true};
+			return {Buffer, ERHIAccess::TransferWrite, true};
 		}
 
 		BEGIN_RDG_PARAMETERS(FBufferUploadParameters)
-			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FBufferUploadParameters)
 
 		BEGIN_RDG_PARAMETERS(FBufferCopyParameters)
-			RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Destination, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess))
+			RDG_PARAMETER_FIELD(Destination, (FRDGBufferAccess))
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FBufferCopyParameters)
 
@@ -167,17 +167,9 @@ namespace Durin
 		Parameters->Source = RDGCopySource(Source);
 		return Graph.AddPass(Name, Parameters, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull,
 			[&Readback, Offset, NumBytes](FRHICommandList& Commands, const FRDGBufferReadbackParameters& P) {
-				EnqueueRDGBufferReadback(Commands, P.Source, Readback, Offset, NumBytes);
+				requiref((FRDGBufferInterval{Offset, NumBytes}.Fits(P.Source.Buffer->GetDesc().Size)), "buffer readback range invalid");
+				Readback.EnqueueCopy(Commands, P.Source.Buffer->GetRHI(), NumBytes, Offset);
 			});
-	}
-
-	auto EnqueueRDGBufferReadback(FRHICommandList& Commands,
-		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request, uint32 Offset, uint32 NumBytes) -> void
-	{
-		require(Source.Buffer && Source.Use == ERDGUse::Read && Source.Access == ERHIAccess::TransferRead);
-		requiref((FRDGBufferInterval{Offset, NumBytes}.Fits(Source.Buffer->GetDesc().Size)), "buffer readback range invalid");
-		auto* Buffer = FRDGRecordingScope::ForCommandList(Commands).GetReadbackBuffer(Source.Buffer);
-		Request.EnqueueCopy(Commands, Buffer, NumBytes, Offset);
 	}
 
 	FRDGBuilder::FRDGBuilder()
@@ -258,16 +250,9 @@ namespace Durin
 	auto FRDGBuilder::GetState() const -> ERDGBuilderState
 	{ return State->Lifecycle; }
 
-	auto FRDGBuilder::GetGPUCompletion() const -> FRHIGPUSyncPointRef
-	{
-		const auto& Execution = State->Execution;
-		if (State->Lifecycle != ERDGBuilderState::Recorded || Execution.SubmissionSyncPoints.empty()) return {};
-		return Execution.SubmissionSyncPoints.back();
-	}
-
 	auto FRDGBuilder::AllocUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> FGraphUniformBuffer*
 	{
-		require(Layout.Metadata->UniformLayout && Layout.RenderTargetsOffset == INDEX_NONE_U32);
+		require(Layout.Uniform != nullptr);
 		return AllocObject<FGraphUniformBuffer>(State->Owner, FRDGParameterStruct(Data, Layout));
 	}
 
@@ -317,10 +302,10 @@ namespace Durin
 		Resource.Texture = Texture;
 		if (Texture) Resource.GraphTexture.reset(new FRDGTexture(State->Owner, static_cast<uint32>(State->Resources.size()), DescribeTexture(*Texture)));
 		Resource.InitialAccess = InitialAccess;
-		Resource.DeclaredFinalAccess = FinalAccess;
+		Resource.FinalAccess = FinalAccess;
 		Resource.bExternal = true;
 		const uint32 Index = State->RegisterExternalResource(std::move(Resource), Texture.GetReference());
-		if (ViewCache) State->Resources[Index].ExternalViewCache = std::move(ViewCache);
+		if (ViewCache) State->Resources[Index].ViewCache = std::move(ViewCache);
 		return State->Resources[Index].GraphTexture.get();
 	}
 
@@ -339,7 +324,7 @@ namespace Durin
 				TextureDesc.Flags |= ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback;
 		Resource.GraphTexture.reset(new FRDGTexture(State->Owner, Index, TextureDesc));
 		Resource.ObservationTag = Desc.ObservationTag;
-		Resource.DeclaredFinalAccess = FinalAccess;
+		Resource.FinalAccess = FinalAccess;
 		State->AddResource(std::move(Resource));
 		return State->Resources[Index].GraphTexture.get();
 	}
@@ -397,8 +382,12 @@ namespace Durin
 		return {Offset, Size, Type};
 	}
 
-	FRDGBufferView::FRDGBufferView(FRDGBufferViewDesc InDesc, ERDGParameterMemberKind InKind, EPixelFormat InFormat)
-		: Format(InFormat), ViewKind(InKind), Desc(InDesc) {}
+	FRDGBufferView::FRDGBufferView(FRDGBufferViewDesc InDesc, bool bRead, EPixelFormat InFormat)
+		: Format(InFormat)
+		, BindingType(InFormat == EPixelFormat::Unknown
+			? (bRead ? ERHIBindingType::BufferSRV : ERHIBindingType::BufferUAV)
+			: (bRead ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV))
+		, Desc(InDesc) {}
 
 	auto FRDGBuilder::ValidateBufferView(const FRDGBufferView* View, EBufferUsageFlags AllowedUsage) -> void
 	{
@@ -454,7 +443,7 @@ namespace Durin
 		Resource.Buffer = Buffer;
 		if (Buffer) Resource.GraphBuffer.reset(new FRDGBuffer(State->Owner, static_cast<uint32>(State->Resources.size()), Buffer->GetDesc()));
 		Resource.InitialAccess = InitialAccess;
-		Resource.DeclaredFinalAccess = FinalAccess;
+		Resource.FinalAccess = FinalAccess;
 		Resource.bExternal = true;
 		const uint32 Index = State->RegisterExternalResource(std::move(Resource), Buffer.GetReference());
 		return State->Resources[Index].GraphBuffer.get();
@@ -490,7 +479,7 @@ namespace Durin
 		Resource.Kind = ERDGResourceKind::Buffer;
 		Resource.GraphBuffer.reset(new FRDGBuffer(State->Owner, Index, Desc.Buffer));
 		Resource.ObservationTag = Desc.ObservationTag;
-		Resource.DeclaredFinalAccess = FinalAccess;
+		Resource.FinalAccess = FinalAccess;
 		State->AddResource(std::move(Resource));
 		return State->Resources[Index].GraphBuffer.get();
 	}
@@ -535,7 +524,7 @@ namespace Durin
 		const bool bFull = Data->IsFullOverwrite();
 		auto Parameters = AllocParameters<FTextureUploadParameters>();
 		Parameters->Texture = {Texture, {ERHITextureAspect::Color, Data->GetMip(), 1, Data->GetLayer(), 1},
-			bFull ? ERDGUse::Write : ERDGUse::ReadWrite, ERHIAccess::TransferWrite, bFull};
+			ERHIAccess::TransferWrite, bFull};
 		return AddPass("TextureUpload_" + std::to_string(State->Passes.size()),
 			Parameters, Flags,
 			[Data = std::move(Data)](FRHICommandList& Commands, const FTextureUploadParameters& Params) {
@@ -647,19 +636,18 @@ namespace Durin
 		return Buffer;
 	}
 
-	auto RDGPrivate::FGraphResource::GetExtractionUse(uint32 Index) const -> FLoweredParameter
+	template<typename T>
+	static void QueueExtraction(FGraphResource& Resource, uint32 Index, T* Destination, ERHIAccess FinalAccess,
+		std::vector<std::pair<uint32, T*>>& Outputs)
 	{
-		FLoweredParameter Use;
-		Use.Kind = Kind;
-		Use.ResourceIndex = Index;
-		Use.Use = ERDGUse::Read;
-		Use.Access = GetFinalAccess();
-		if (GraphTexture)
-		{
-			const auto& Desc = GraphTexture->Desc;
-			Use.TextureRange = {GetTextureAspects(Desc.Format), 0, Desc.NumMips, 0, Desc.ArraySize};
-		}
-		return Use;
+		requiref(Destination && IsResourceAccessAllowed(Resource.Kind, FinalAccess),
+			"extraction invalid: index={} final-access={}", Index, static_cast<uint64>(FinalAccess));
+		requiref(!Resource.bExtracted || Resource.FinalAccess == FinalAccess, "conflicting extraction access: {}", Resource.Name);
+		requiref(std::ranges::none_of(Outputs, [Destination](const auto& Output) { return Output.second == Destination; }),
+			"extraction destination reused: index={}", Index);
+		Outputs.emplace_back(Index, Destination);
+		Resource.FinalAccess = FinalAccess;
+		Resource.bExtracted = true;
 	}
 
 	auto FRDGBuilder::QueueTextureExtraction(
@@ -672,17 +660,7 @@ namespace Durin
 				== ERDGResourceKind::Texture,
 			"texture extraction handle invalid: index={} actual={}",
 			Texture ? Texture->Index : UINT32_MAX, static_cast<uint64>(FinalAccess));
-		requiref(Destination && IsExportAccessAllowed(ERDGResourceKind::Texture, FinalAccess),
-			"texture extraction invalid: index={} final-access={}", Texture->Index, static_cast<uint64>(FinalAccess));
-		requiref(!State->Resources[Texture->Index].IsExported(), "texture extraction duplicate: index={}", Texture->Index);
-		requiref(std::ranges::none_of(State->Resources, [&](const FGraphResource& Existing) {
-			return Existing.Extraction && Existing.Extraction->TextureDestination == Destination;
-		}), "texture extraction destination reused: index={}", Texture->Index);
-		const auto& Desc = Texture->Desc;
-		requiref(Desc.NumMips && Desc.ArraySize && GetTextureAspects(Desc.Format) != ERHITextureAspect::None,
-			"texture range invalid for extraction");
-		State->Resources[Texture->Index].Extraction = std::make_unique<FGraphExtraction>(
-			FGraphExtraction{.FinalAccess = FinalAccess, .TextureDestination = Destination});
+		QueueExtraction(State->Resources[Texture->Index], Texture->Index, Destination, FinalAccess, State->ExtractedTextures);
 	}
 
 	auto FRDGBuilder::QueueBufferExtraction(
@@ -695,14 +673,7 @@ namespace Durin
 				== ERDGResourceKind::Buffer,
 			"buffer extraction handle invalid: index={} actual={}",
 			Buffer ? Buffer->Index : UINT32_MAX, static_cast<uint64>(FinalAccess));
-		requiref(Destination && IsExportAccessAllowed(ERDGResourceKind::Buffer, FinalAccess),
-			"buffer extraction invalid: index={} final-access={}", Buffer->Index, static_cast<uint64>(FinalAccess));
-		requiref(!State->Resources[Buffer->Index].IsExported(), "buffer extraction duplicate: index={}", Buffer->Index);
-		requiref(std::ranges::none_of(State->Resources, [&](const FGraphResource& Existing) {
-			return Existing.Extraction && Existing.Extraction->BufferDestination == Destination;
-		}), "buffer extraction destination reused: index={}", Buffer->Index);
-		State->Resources[Buffer->Index].Extraction = std::make_unique<FGraphExtraction>(
-			FGraphExtraction{.FinalAccess = FinalAccess, .BufferDestination = Destination});
+		QueueExtraction(State->Resources[Buffer->Index], Buffer->Index, Destination, FinalAccess, State->ExtractedBuffers);
 	}
 
 	static auto GetAccessDomain(ERDGPassFlags Flags) -> ERDGAccessDomain
@@ -720,10 +691,6 @@ namespace Durin
 		}
 	}
 
-	FRDGPass::FRDGPass()
-		: Event("RDG.Export"), Type(ERDGAccessDomain::Graphics), bRoot(true)
-	{}
-
 	FRDGPass::FRDGPass(FRHIEventNameView InEvent, ERDGPassFlags InFlags, FRDGArrayAllocator Allocator,
 		FRDGParameterStruct InParameters, const FRDGBufferTransfer* Transfer)
 		: Event(InEvent), Type(GetAccessDomain(InFlags)),
@@ -731,8 +698,8 @@ namespace Durin
 			  ? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics),
 		  bManagedRaster(Type == ERDGAccessDomain::Graphics && !EnumHasAnyFlags(InFlags, ERDGPassFlags::SkipRenderPass)),
 		  TextureStates(Allocator), BufferStates(Allocator), TextureViews(Allocator),
-		  BufferViews(Allocator), UniformBuffers(Allocator), Producers(Allocator),
-		  CrossPipelineConsumers(Allocator), BufferTransfer(Transfer),
+		  BufferViews(Allocator), UniformBuffers(Allocator), ExplicitDependencies(Allocator),
+		  BufferTransfer(Transfer),
 		  bRoot(EnumHasAnyFlags(InFlags, ERDGPassFlags::NeverCull)), Parameters(InParameters)
 	{
 		checkf(!Event.GetName().empty(), "pass name empty");
@@ -740,7 +707,6 @@ namespace Durin
 
 	void FRDGPass::Execute(FRHICommandList& Commands) const
 	{
-		require(!IsSentinel());
 		Recorder.Invoke(Recorder.Callback, Commands, GetParameters().GetContents(), BufferTransfer);
 	}
 
@@ -775,8 +741,8 @@ namespace Durin
 		auto& Pass = *Owner;
 		Pass.Recorder = Construct(Storage + CallbackOffset);
 		requiref(!Pass.Recorder.Dispatch || Pass.bManagedRaster, "Dispatch requires managed raster: {}", Name);
-		// Leave room for an export pass and the graph epilogue.
-		requiref(State->Passes.size() < UINT32_MAX - 2, "RDG pass index overflow");
+		// Reserve the end index for the graph epilogue.
+		requiref(State->Passes.size() < UINT32_MAX - 1, "RDG pass index overflow");
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
 		State->SetupPassResources(Index, Pass);
 		State->Passes.push_back(std::move(Owner));
@@ -798,7 +764,7 @@ namespace Durin
 		const auto& Pass = *State->Passes[PassIndex];
 		TGuardValue<bool> Guard(State->bInCapturePass, true);
 		const auto CaptureOutput = [&](const FLoweredParameter& Use) {
-			if (!IsWriteUse(Use.Use) || !Use.bStore) return;
+			if (!IsWritableAccess(Use.Access) || !Use.StoresContents()) return;
 
 			// A capture can append resources and passes. Only graph object pointers survive vector growth.
 			const FRDGTextureParameter Source{State->Resources[Use.ResourceIndex].GraphTexture.get(), Use.TextureRange};
@@ -810,7 +776,7 @@ namespace Durin
 		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
 		{
 			CaptureOutput(Primary);
-			if (Secondary.Member) CaptureOutput(Secondary);
+			if (Secondary.IsValid()) CaptureOutput(Secondary);
 		}
 	}
 
@@ -838,10 +804,7 @@ namespace Durin
 			"producer handle invalid: {} -> {}", Producer.Index, Consumer.Index);
 		requiref(Producer.Index < Consumer.Index, "dependency not forward: {} -> {}", Producer.Index, Consumer.Index);
 
-		auto& Producers = State->Passes[Consumer.Index]->Producers;
-		const FRDGPass::FProducer Explicit{Producer.Index};
-		auto Existing = std::ranges::find(Producers, Producer.Index, &FRDGPass::FProducer::PassIndex);
-		if (Existing == Producers.end()) Producers.push_back(Explicit);
-		else *Existing = Explicit;
+		auto& Dependencies = State->Passes[Consumer.Index]->ExplicitDependencies;
+		if (!std::ranges::contains(Dependencies, Producer.Index)) Dependencies.push_back(Producer.Index);
 	}
 }

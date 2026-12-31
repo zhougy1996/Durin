@@ -216,7 +216,6 @@ namespace Durin
 		Request.Macros = Options.Macros; Request.SourceArtifacts = Options.SourceArtifacts; Request.bForceRecompile = Options.bForceRecompile;
 		Request.EntryPoints = Options.EntryPoints;
 		Request.StaticUniforms = Options.StaticUniforms;
-		Request.ParameterSignatures = Options.ParameterSignatures;
 		return CompileRequest(std::move(Request), std::move(RequestOptions), std::move(Completion), ESourceKind::Mounted);
 	}
 
@@ -238,7 +237,6 @@ namespace Durin
 		Options.Frequencies = Request.Frequencies;
 		Options.Macros = Request.Macros;
 		Options.StaticUniforms = Request.StaticUniforms;
-		Options.ParameterSignatures = Request.ParameterSignatures;
 		Options.SourceArtifacts = Request.SourceArtifacts;
 		if (!HasValidUniqueEntryPoints(Options)) return std::unexpected("Shader entry-point request is invalid.");
 		const bool Generated = Kind == ESourceKind::Generated;

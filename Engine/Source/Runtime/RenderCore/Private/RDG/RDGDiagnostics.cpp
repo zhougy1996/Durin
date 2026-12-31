@@ -15,21 +15,36 @@ namespace Durin
 	template<typename F>
 	static void EnumerateDiagnosticFields(const FRDGParameterStruct& Parameters, F&& Visit)
 	{
-		const auto Traverse = [&](auto&& Self, const FRDGParametersMetadata& Type, const std::byte* Base,
+		const auto Traverse = [&](auto&& Self, const FShaderParametersMetadata& Type, const std::byte* Base,
 			const std::string& Prefix) -> void {
 			for (const auto& Member : Type.Members)
 			{
-				using enum ERDGParameterMemberKind;
-				if (IsRDGNonResource(Member.Kind)) continue;
+				const bool bUniform = Member.Type == EShaderParameterType::GraphUniformBuffer;
+				if (Member.Type == EShaderParameterType::RenderTargetBindingSlots)
+				{
+					const auto* Targets = reinterpret_cast<const FRenderTargetBindingSlots*>(Base + Member.Offset);
+					for (uint32 Index = 0; Index < Targets->Output.size(); ++Index)
+						Visit(Member, Index, &Targets->Output[Index], std::format("{}.Output[{}]", Prefix, Index));
+					Visit(Member, 0, &Targets->DepthStencil, Prefix + ".DepthStencil");
+					continue;
+				}
+				if (!bUniform && !Member.IsStruct() && !IsGraphTexture(Member.Type) && !IsGraphBuffer(Member.Type))
+					continue;
 				for (uint32 Slot = 0; Slot < Member.ArraySize; ++Slot)
 				{
 					auto Path = Prefix + "." + Member.Name;
 					if (Member.ArraySize > 1) Path += std::format("[{}]", Slot);
-					const auto* Data = Base ? Base + Member.Offset + Slot * Member.ElementSize : nullptr;
-					if (Member.Kind == Nested || Member.Kind == UniformBuffer)
+					const auto* Data = Base ? Base + Member.Offset + Slot * Member.GetElementSize() : nullptr;
+					if (bUniform || Member.IsStruct())
 					{
-						if (Data && Member.Kind == UniformBuffer) Data = static_cast<const std::byte*>(reinterpret_cast<const FRDGUniformBufferRef*>(Data)->GetContents());
-						Self(Self, *Member.NestedParameters, Data, Path);
+						const auto* Nested = Member.StructMetadata;
+						if (bUniform && Data)
+						{
+							const auto* Uniform = reinterpret_cast<const FRDGUniformBufferRef*>(Data)->GetUniformBuffer();
+							if (Uniform) Nested = Uniform->Parameters.GetMetadata();
+							Data = Uniform ? static_cast<const std::byte*>(Uniform->Parameters.GetContents()) : nullptr;
+						}
+						Self(Self, *Nested, Data, Path);
 						continue;
 					}
 					Visit(Member, Slot, Data, Path);
@@ -42,7 +57,6 @@ namespace Durin
 
 	auto RDGPrivate::GetFieldPath(const FRDGPass& Pass, const void* Address) -> std::string
 	{
-		if (Pass.IsSentinel()) return "Export";
 		std::string Result;
 		EnumerateDiagnosticFields(Pass.GetParameters(), [&](const auto&, uint32, const void* Data, const std::string& Path) {
 			if (Data == Address && Result.empty()) Result = Path;
@@ -54,6 +68,8 @@ namespace Durin
 	{
 		auto& Result = *Diagnostics;
 		Result.DeclaredPasses = static_cast<uint32>(State->Passes.size());
+		// Reconstruct logical links only for capture. Scheduling uses the actual queue handoffs.
+		std::vector<std::vector<uint32>> LastWriters(State->Resources.size());
 		for (uint32 Index = 0; Index < State->Passes.size(); ++Index)
 		{
 			const auto& Pass = *State->Passes[Index];
@@ -61,58 +77,65 @@ namespace Durin
 			{
 				Result.Passes.push_back({std::string(Pass.Event.GetName()), Pass.Type, Index, Pass.GetParameters().GetMetadata()->StructName,
 					Pass.RequestedQueue, State->Compiled->Queues.Resolve(Pass.RequestedQueue)});
-				for (const auto& Producer : Pass.Producers)
-					Result.Dependencies.push_back({Producer.PassIndex, Index,
-						Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
+				for (uint32 Before : Pass.ExplicitDependencies)
+					Result.Dependencies.push_back({Before, Index, std::nullopt});
+
+				const auto First = Result.Dependencies.size();
+				VisitPass(Pass, [&](const FSubresourceState& Use, size_t Subresource, bool, auto*) {
+					auto& Writers = LastWriters[Use.ResourceIndex];
+					if (Writers.empty()) Writers.resize(State->Resources[Use.ResourceIndex].TrackingStates.size(), UINT32_MAX);
+					auto& Writer = Writers[Subresource];
+					if (Writer != UINT32_MAX)
+					{
+						const FRDGDependency Edge{Writer, Index, Use.ResourceIndex};
+						if (!std::ranges::contains(std::span(Result.Dependencies).subspan(First), Edge))
+							Result.Dependencies.push_back(Edge);
+					}
+					if (IsWritableAccess(Use.Access)) Writer = Use.bStore ? Index : UINT32_MAX;
+					return true;
+				});
 			}
 			EnumerateDiagnosticFields(Pass.GetParameters(),
-				[&](const auto& Member, uint32 Slot, const void* Data, const std::string& Path) {
+				[&]<typename T>(const auto& Member, uint32 Slot, const T* Data, const std::string& Path) {
 					FAttachmentAccess Uses;
-					if (Data)
-					{
-						if (Member.Kind == ERDGParameterMemberKind::ColorAttachmentBinding
-							|| Member.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding)
-							Uses = ResolveAttachment(Member, Data, Slot);
-						else Uses.Primary = ResolveResource(Member, Pass.Type, Data);
-					}
-					const bool bPresent = Uses.Primary.Member != nullptr;
-					if (!bPresent) Uses.Primary = MakeParameterUse(Member, Pass.Type);
+					if constexpr (std::same_as<T, FRDGColorAttachmentBinding>)
+						Uses = ResolveAttachment(*Data, Slot);
+					else if constexpr (std::same_as<T, FRDGDepthStencilAttachmentBinding>)
+						Uses = ResolveAttachment(*Data);
+					else
+						Uses.Primary = ResolveResource({Member, Member.Offset}, Pass.Type, Data);
+					const bool bPresent = Uses.Primary.IsValid();
 					const auto Capture = [&](const FLoweredParameter& Use, std::string FieldPath) {
 						FRDGBufferInterval Range;
 						if (bPresent && Use.Kind == ERDGResourceKind::Buffer)
 						{
 							if (const auto* Transfer = State->Passes[Index]->BufferTransfer)
-								Range = {Use.Use == ERDGUse::Read ? Transfer->SourceOffset : Transfer->DestinationOffset, Transfer->NumBytes};
+								Range = {IsWritableAccess(Use.Access) ? Transfer->DestinationOffset : Transfer->SourceOffset, Transfer->NumBytes};
 							else if (Use.BufferView) Range = Use.BufferView->GetRange();
 							else Range.Size = State->Resources[Use.ResourceIndex].GraphBuffer->GetDesc().Size;
 						}
 						std::optional<ERHIBindingType> BindingType;
 						if (Use.BufferView) BindingType = Use.BufferView->GetBindingType();
-						else if (Member.Kind == ERDGParameterMemberKind::TextureSRV) BindingType = ERHIBindingType::Texture;
-						else if (Member.Kind == ERDGParameterMemberKind::TextureUAV) BindingType = ERHIBindingType::StorageImage;
+						else if (IsGraphView(Member.Type)) BindingType = GetBindingType(Member.Type);
 						Result.Parameters.push_back({
 							.PassDeclarationIndex = Index,
 							.FieldPath = std::move(FieldPath),
-							.Kind = Member.Kind,
+							.Type = Member.Type,
 							.ResourceKind = Use.Kind,
 							.bPresent = bPresent,
-							.ResourceId = bPresent ? Use.ResourceIndex : std::numeric_limits<uint32>::max(),
-							.Use = Use.Use,
+							.ResourceId = Use.ResourceIndex,
 							.Access = Use.Access,
 							.TextureRange = Use.TextureRange,
 							.BufferOffset = Range.Offset,
 							.BufferSize = Range.Size,
 							.bDiscard = Use.bDiscard,
-							.bStore = Use.bStore,
-							.bPassManagedTransition = Use.bPassManagedTransition,
-							.ResultAccess = Use.ResultAccess,
-							.ShaderBindingName = IsRDGShaderView(Member.Kind) ? Member.Name : "",
+							.ShaderBindingName = IsGraphView(Member.Type) ? Member.Name : "",
 							.ShaderBindingType = BindingType,
 							.LoadAction = Use.LoadAction,
-							.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
+							.StoreAction = Use.StoreAction});
 					};
 					Capture(Uses.Primary, Path);
-					if (Uses.Secondary.Member)
+					if (Uses.Secondary.IsValid())
 						Capture(Uses.Secondary, Path + (Uses.Secondary.ColorSlot == UINT32_MAX ? ".Stencil" : ".Resolve"));
 				});
 		}
@@ -134,7 +157,7 @@ namespace Durin
 				Capture.BufferSize = Resource.GraphBuffer->GetDesc().Size;
 				Capture.BufferStride = Resource.GraphBuffer->GetDesc().Stride;
 			}
-			Capture.AllocationDisposition = Lifetime.IsCulled() ? "culled"
+			Capture.AllocationDisposition = !Resource.IsLive(Lifetime) ? "culled"
 				: Resource.bExternal ? "external"
 				: "pending";
 		}
@@ -142,7 +165,7 @@ namespace Durin
 
 	auto FRDGBuilder::GetTiming() const -> FRDGTiming
 	{
-		return {State->CompileMicroseconds, State->Execution.Microseconds};
+		return {State->CompileMicroseconds, State->ExecuteMicroseconds};
 	}
 
 	auto FRDGBuilder::Capture() const -> FRDGCapture

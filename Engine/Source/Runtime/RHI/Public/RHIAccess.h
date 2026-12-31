@@ -49,6 +49,14 @@ namespace Durin
 	};
 	ENUM_CLASS_FLAGS(ERHIAccess);
 
+	constexpr bool IsWritableAccess(ERHIAccess Access)
+	{
+		constexpr auto Writes = ERHIAccess::ColorAttachmentReadWrite | ERHIAccess::DepthStencilReadWrite
+			| ERHIAccess::GraphicsShaderReadWrite | ERHIAccess::ComputeShaderReadWrite
+			| ERHIAccess::TransferWrite | ERHIAccess::HostWrite;
+		return EnumHasAnyFlags(Access, Writes);
+	}
+
 	inline constexpr ERHIAccess SampledDepthRead = ERHIAccess::DepthStencilRead | ERHIAccess::GraphicsShaderRead;
 	constexpr bool IsReadOnlyDepthAccess(ERHIAccess Access)
 	{

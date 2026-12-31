@@ -67,33 +67,20 @@ namespace Durin
 
 	// Resource descriptors name effective pipelines. An execution-only
 	// descriptor retains the logical edge until creation resolves fallback.
-	constexpr auto ResolveRHIPipelines(ERHIPipeline Requested, bool bAllowAsync) -> ERHIPipeline
+	constexpr auto ResolveRHIPipeline(ERHIPipeline Requested, bool bAllowAsync) -> ERHIPipeline
 	{
-		if (!bAllowAsync && (Requested == ERHIPipeline::AsyncCompute || Requested == ERHIPipeline::All))
+		if (!bAllowAsync && Requested == ERHIPipeline::AsyncCompute)
 			return ERHIPipeline::Graphics;
 		return Requested;
 	}
 
-	constexpr bool HasRHIPipeline(ERHIPipeline Mask, ERHIPipeline Pipeline)
-	{
-		return IsSingleRHIPipeline(Pipeline) && (uint8(Mask) & uint8(Pipeline)) != 0;
-	}
-
-	// The shared side of a resource fork or join must match one complete access class.
-	constexpr bool IsRHISharedReadAccess(ERHIAccess Access)
-	{
-		return Access == ERHIAccess::TransferRead
-			|| Access == (ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead)
-			|| Access == (ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead);
-	}
-
 	struct FRHITransitionDesc final
 	{
-		ERHIPipeline SrcPipelines = ERHIPipeline::None;
-		ERHIPipeline DstPipelines = ERHIPipeline::None;
+		ERHIPipeline SrcPipeline = ERHIPipeline::None;
+		ERHIPipeline DstPipeline = ERHIPipeline::None;
 		std::vector<FRHITransitionInfo> Infos;
 		// Execution-only edges can collapse by scheduling policy even on
-		// devices with two physical queues. Resource masks are already effective.
+		// devices with two physical queues. Resource endpoints are already effective.
 		bool bAllowAsyncCompute = true;
 
 		RHI_API bool IsSupported(const FRHIQueueCapabilities& Queues) const;
@@ -105,23 +92,9 @@ namespace Durin
 	{
 	public:
 		RHI_API virtual ~FRHITransition();
-		auto GetSrcPipelines() const -> ERHIPipeline { return Description.SrcPipelines; }
-		auto GetDstPipelines() const -> ERHIPipeline { return Description.DstPipelines; }
-		// Unequal masks on two pipelines contain one non-local pair.
-		auto GetSignalPipeline() const -> ERHIPipeline
-		{
-			static_assert(uint8(ERHIPipeline::Num) == 2);
-			if (GetSrcPipelines() == GetDstPipelines()) return ERHIPipeline::None;
-			return HasRHIPipeline(GetSrcPipelines(), ERHIPipeline::Graphics)
-				&& HasRHIPipeline(GetDstPipelines(), ERHIPipeline::AsyncCompute)
-				? ERHIPipeline::Graphics : ERHIPipeline::AsyncCompute;
-		}
-		auto GetWaitPipeline() const -> ERHIPipeline
-		{
-			const auto Signal = GetSignalPipeline();
-			if (Signal == ERHIPipeline::None) return ERHIPipeline::None;
-			return Signal == ERHIPipeline::Graphics ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
-		}
+		auto GetSrcPipeline() const -> ERHIPipeline { return Description.SrcPipeline; }
+		auto GetDstPipeline() const -> ERHIPipeline { return Description.DstPipeline; }
+		bool IsCrossPipeline() const { return GetSrcPipeline() != GetDstPipeline(); }
 		auto GetInfos() const -> const std::vector<FRHITransitionInfo>& { return Description.Infos; }
 
 		auto GetResolvedInfos() const -> const std::vector<FRHITransitionInfo>& { return Resolved.empty() ? Description.Infos : Resolved; }
@@ -136,15 +109,11 @@ namespace Durin
 		friend class RHIValidation::FTracker;
 		std::shared_ptr<RHIValidation::FTransitionFence> ValidationFence;
 #endif
-		struct FParticipants
-		{
-			ERHIPipeline Sources;
-			ERHIPipeline Destinations;
-		};
+		enum class EReplay : uint8 { Begin, End, Unavailable };
 		const FRHITransitionDesc Description;
-		std::atomic<FParticipants> Pending;
+		std::atomic<EReplay> Pending{EReplay::Begin};
 		const size_t* ReplayOwner = nullptr;
-		void ExecuteParticipant(IRHIComputeContext& Context, size_t& Open, const std::shared_ptr<FRHITransition>& Self, bool bBegin);
+		void ReplayTransition(IRHIComputeContext& Context, size_t& Open, const std::shared_ptr<FRHITransition>& Self, bool bBegin);
 		std::vector<FRHITransitionInfo> Resolved;
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 	};

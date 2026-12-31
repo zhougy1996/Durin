@@ -955,7 +955,7 @@ namespace Durin
 		class FTexturedQuadDrawVertex final : public FShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FTexturedQuadDrawVertex)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_UNIFORM_BUFFER(Projection);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_SHADER(FTexturedQuadDrawVertex, FShader, "/Engine/Qualification/TexturedQuad", EShaderFrequency::Vertex, "VertexMain");
@@ -964,7 +964,7 @@ namespace Durin
 		class FTexturedQuadDrawFragment final : public FShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FTexturedQuadDrawFragment)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_TEXTURE(SampledTexture);
 				SHADER_PARAMETER_SAMPLER(SampledSampler);
 			END_SHADER_PARAMETERS();
@@ -1244,7 +1244,7 @@ namespace Durin
 					RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}), ERDGPassFlags::Raster | ERDGPassFlags::NeverCull,
 					[&](FRHICommandListImmediate&) { EXPECT_NE(Texture->GetRHI(), ExportedTexture.GetReference()); });
 				const auto Compute = RDGTest::AddPass(Graph, "Compute",
-					RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull,
+					RDGTest::FBuffer{{Buffer, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull,
 					[&](FRHICommandListImmediate&) { EXPECT_NE(Buffer->GetRHI(), ExportedBuffer.GetReference()); });
 				if (bExport)
 				{

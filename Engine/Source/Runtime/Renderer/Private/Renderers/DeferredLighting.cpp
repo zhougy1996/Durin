@@ -1,6 +1,6 @@
 #include "Renderers/DeferredLighting.h"
 #include "RDG/RDG.h"
-#include "RDG/RDGShaderParameters.h"
+#include "Shader/Shader.h"
 #include "Renderers/SceneTextures.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/DirectionalLightParameters.h"
@@ -27,7 +27,7 @@ namespace Durin
 		class FLightVolumeVS final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FLightVolumeVS)
+			BEGIN_SHADER_PARAMETERS()
 				SHADER_PARAMETER_UNIFORM_BUFFER(Volume);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FLightVolumeVS, FGlobalShader, "/Engine/DeferredLocalLight", EShaderFrequency::Vertex, "VolumeVS");
@@ -35,12 +35,12 @@ namespace Durin
 		class FLightVolumePS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightVolumePS, "FDeferredLightVolumePassParameters", ERDGAccessDomain::Graphics)
-				RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
-				RDG_SHADER_UNIFORM_BUFFER(Volume)
+			BEGIN_NAMED_SHADER_PARAMETERS("FDeferredLightVolumePassParameters")
+				SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Volume)
 				RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
 				RENDER_TARGET_BINDING_SLOTS()
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FLightVolumePS, FGlobalShader, "/Engine/DeferredLocalLight", EShaderFrequency::Fragment, "VolumePS");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FLightVolumeVS);
@@ -69,14 +69,14 @@ namespace Durin
 	class FDeferredReflectionPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredReflectionPS, "DeferredReflection", ERDGAccessDomain::Graphics)
+		BEGIN_NAMED_SHADER_PARAMETERS("DeferredReflection")
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
-			RDG_SHADER_UNIFORM_BUFFER(Deferred)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
-			RDG_SHADER_UNIFORM_BUFFER(ReflectionEnvironment)
+			SHADER_PARAMETER_UNIFORM_BUFFER(Deferred)
+			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
+			SHADER_PARAMETER_UNIFORM_BUFFER(ReflectionEnvironment)
 			RDG_SHADER_TEXTURE_SRV(ReflectionCubes, "TextureCubeArray<float4>")
 			RENDER_TARGET_BINDING_SLOTS()
-		END_RDG_SHADER_PARAMETER_STRUCT()
+		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FDeferredReflectionPS, FGlobalShader, "/Engine/DeferredReflectionLighting",
 			EShaderFrequency::Fragment, "ProductionFragmentMain");
 	};
@@ -371,6 +371,7 @@ namespace Durin::DeferredLighting
 				std::optional<bool> BoundEntry;
 				Cmd.BindVertexBuffer(0, Resources.VolumeVertices, 0);
 				Cmd.BindIndexBuffer(Resources.VolumeIndices, 0);
+				auto PSParameters = Params;
 				for (const auto& Volume : LightDraws)
 				{
 					if (BoundEntry != Volume.bEntry)
@@ -380,7 +381,8 @@ namespace Durin::DeferredLighting
 						BoundEntry = Volume.bEntry;
 					}
 					SetShaderParameters(Cmd, VolumeVS, {.Volume = Volume.Uniform});
-					SetShaderParameters(Cmd, VolumePS, Params, {.Volume = Volume.Uniform});
+					PSParameters.Volume = Volume.Uniform;
+					SetShaderParameters(Cmd, VolumePS, PSParameters);
 					Cmd.DrawIndexed(FDeferredLightingResources::NumIndices, 0, 0);
 				}
 			});

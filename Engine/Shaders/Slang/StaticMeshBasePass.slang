@@ -9,12 +9,12 @@ import SceneData;
 
 #include "Material/MaterialVertexOutput.slang"
 
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;
 #include "Material/ViewParameters.inl"
 #undef MATERIAL_PARAMETER
 
 #if DURIN_SPLINE_MESH
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;
 #include "Material/SplineParameters.inl"
 #undef MATERIAL_PARAMETER
 

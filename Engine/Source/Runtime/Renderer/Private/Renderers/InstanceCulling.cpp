@@ -50,16 +50,15 @@ namespace Durin
 		class FInstanceCullingComputeShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
-				"FInstanceCullingPassParameters", ERDGAccessDomain::Compute)
-				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
-				RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
-				RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(CullingViews, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
-				RDG_SHADER_UNIFORM_BUFFER(Dispatch)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_NAMED_SHADER_PARAMETERS("FInstanceCullingPassParameters")
+				RDG_SHADER_STORAGE_BUFFER_SRV(ItemBuffer)
+				RDG_SHADER_STORAGE_BUFFER_UAV(VisibleInstances, true)
+				RDG_SHADER_STORAGE_BUFFER_UAV(IndirectArguments, false)
+				RDG_SHADER_STORAGE_BUFFER_SRV(InstanceSceneData)
+				RDG_SHADER_STORAGE_BUFFER_SRV(CullingViews)
+				RDG_SHADER_STORAGE_BUFFER_SRV(BatchBuffer)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Dispatch)
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling",
 				EShaderFrequency::Compute, "CullMain");
 		};
@@ -67,12 +66,12 @@ namespace Durin
 		class FUnCulledInstanceShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FUnCulledInstanceShader, "FUnCulledInstanceParameters", ERDGAccessDomain::Compute)
-				RDG_SHADER_STORAGE_BUFFER(ItemBuffer, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::Write)
-				RDG_SHADER_STORAGE_BUFFER(BatchBuffer, ERDGUse::Read)
-				RDG_SHADER_UNIFORM_BUFFER(Dispatch)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_NAMED_SHADER_PARAMETERS("FUnCulledInstanceParameters")
+				RDG_SHADER_STORAGE_BUFFER_SRV(ItemBuffer)
+				RDG_SHADER_STORAGE_BUFFER_UAV(VisibleInstances, true)
+				RDG_SHADER_STORAGE_BUFFER_SRV(BatchBuffer)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Dispatch)
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FUnCulledInstanceShader, FGlobalShader, "/Engine/InstanceCullingUnCulled",
 				EShaderFrequency::Compute, "UnCulledMain");
 		};
@@ -328,15 +327,14 @@ namespace Durin
 		bDirectFallback = true;
 	}
 
-	auto FInstanceCullingDrawParams::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	auto FInstanceCullingDrawParams::GetStructMetadata() -> const FShaderParametersMetadata*
 	{
 		using P = FInstanceCullingDrawParams;
 		static const std::array Members{
-			MakeRDGUniformBufferMetadata<FGPUSceneResourceParameters>("Scene", offsetof(P, Scene)),
-			MakeRDGResourceMetadata<P, decltype(InstanceIds)>("InstanceIds", offsetof(P, InstanceIds),
-				ERDGUse::Read, ERHIAccess::VertexBufferRead),
-			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer))};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceCullingDrawParams", Members);
+			RDG_MEMBER(P, Scene),
+			RDG_MEMBER(P, InstanceIds, ERHIAccess::VertexBufferRead),
+			RDG_MEMBER(P, DrawIndirectArgsBuffer, ERHIAccess::IndirectArgumentRead)};
+		static const auto Metadata = MakeInlineShaderParametersMetadata<P>("FInstanceCullingDrawParams", Members);
 		return &Metadata;
 	}
 	auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& P) -> RendererPrivate::FMeshDrawCommandOverrideArgs
@@ -548,7 +546,7 @@ namespace Durin
 	}
 
 	BEGIN_RDG_PARAMETERS(FInstanceIdUploadParameters)
-		RDG_PARAMETER_FIELD(Destination, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(Destination, (FRDGBufferAccess))
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FInstanceIdUploadParameters)
 
@@ -578,7 +576,7 @@ namespace Durin
 		// One transfer declaration for the batch. Compute writes only the generated
 		// prefix of each view, preserving the CPU fallback tail.
 		auto UploadIds = Graph.AllocParameters<FInstanceIdUploadParameters>();
-		UploadIds->Destination = {Merged.VisibleInstances, ERDGUse::Write, ERHIAccess::TransferWrite, true};
+		UploadIds->Destination = {Merged.VisibleInstances, ERHIAccess::TransferWrite, true};
 		Graph.AddPass(RDG_EVENT_NAME("Scene.UploadFallbackInstanceIds"), UploadIds, ERDGPassFlags::Copy,
 			[&Uploads = Merged.DirectUploads](FRHICommandList& Commands, const FInstanceIdUploadParameters& P) {
 				for (auto& Upload : Uploads)
@@ -612,7 +610,7 @@ namespace Durin
 					auto Draw = P;
 					Draw.Dispatch = Commands.CreateUniformBufferRange(&Dispatch, sizeof(Dispatch));
 					SetComputePipelineState(Commands, {Shader.GetRHIShader()});
-					SetShaderParameters(Commands, Shader, P, Draw);
+					SetShaderParameters(Commands, Shader, Draw);
 					Commands.Dispatch((*Groups)[0], (*Groups)[1], (*Groups)[2]);
 				});
 		};

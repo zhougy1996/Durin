@@ -18,11 +18,7 @@ namespace Durin
 	struct FRDGResourceLifetime final
 	{
 		uint32 FirstPass = UINT32_MAX;
-		uint32 LastPass = 0;
-		uint32 AliasSourceId = UINT32_MAX;
-		uint32 AliasConsumerPass = UINT32_MAX;
-
-		auto IsCulled() const -> bool { return FirstPass == UINT32_MAX; }
+		uint32 LastPass = UINT32_MAX;
 	};
 
 	// Records one exact pointer-free transition at a pass or graph boundary.
@@ -35,11 +31,10 @@ namespace Durin
 		FRHITextureSubresourceRange TextureRange{};
 		bool bFinal = false;
 		bool bDiscardTextureContents = false;
-		ERHIPipeline SrcPipelines = ERHIPipeline::Graphics;
-		ERHIPipeline DstPipelines = ERHIPipeline::Graphics;
+		uint32 Producer = UINT32_MAX;
+		bool bTexture = false;
 	};
 
-	class FRDGPassResources;
 	struct FRDGBufferTransfer final
 	{
 		uint32 DestinationOffset = 0;
@@ -53,7 +48,7 @@ namespace Durin
 		uint64 Owner;
 		FRDGParameterStruct Parameters;
 		TRefCountPtr<FRHIUniformBuffer> Native;
-		auto CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void;
+		auto CreateRHI(FRHICommandListBase& Commands) -> void;
 	};
 
 	// Carries the physical texture and immutable declaration details for one
@@ -101,10 +96,10 @@ namespace Durin::RDGPrivate
 		uint32 First;
 		uint32 Last;
 
-		auto PlaceBarrier(FRDGTransition& Event, bool bTexture) const -> bool
+		auto PlaceBarrier(FRDGTransition& Event) const -> bool
 		{
 			if (First == Event.PassIndex) return true;
-			if (bTexture && Event.After != ERHIAccess::GraphicsShaderRead) return false;
+			if (Event.bTexture && Event.After != ERHIAccess::GraphicsShaderRead) return false;
 			Event.PassIndex = First;
 			return true;
 		}
@@ -117,9 +112,8 @@ namespace Durin::RDGPrivate
 	// Transient value for one access. The parameter block owns the declaration.
 	struct FLoweredParameter
 	{
-		const FRDGParameterMemberMetadata* Member = nullptr;
 		const void* Address = nullptr;
-		uint32 ResourceIndex = 0;
+		uint32 ResourceIndex = UINT32_MAX;
 		uint64 ResourceOwner = 0;
 
 		template<ERDGResourceKind ResourceKind>
@@ -129,25 +123,17 @@ namespace Durin::RDGPrivate
 			ResourceIndex = Handle ? Handle->Index : UINT32_MAX;
 		}
 		ERHIAccess Access = ERHIAccess::None;
-		ERHIAccess ResultAccess = ERHIAccess::None;
 		ERDGResourceKind Kind = ERDGResourceKind::Texture;
-		ERDGUse Use = ERDGUse::Read;
 		bool bDiscard = false;
-		bool bStore = true;
-		bool bPassManagedTransition = false;
 		FRHITextureSubresourceRange TextureRange{};
 		const FRDGBufferView* BufferView = nullptr;
 		const FRDGTextureView* TextureView = nullptr;
-		bool bGraphAttachment = false;
 		uint32 ColorSlot = UINT32_MAX;
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
-	};
+		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
 
-	struct FGraphExtraction
-	{
-		ERHIAccess FinalAccess;
-		FTextureRHIRef* TextureDestination = nullptr;
-		FBufferRHIRef* BufferDestination = nullptr;
+		bool IsValid() const { return ResourceIndex != UINT32_MAX; }
+		bool StoresContents() const { return StoreAction == ERHIRenderTargetStoreAction::Store; }
 	};
 
 	class FRDGAllocator;
@@ -159,7 +145,7 @@ namespace Durin::RDGPrivate
 		std::unique_ptr<FRDGTexture> GraphTexture;
 		std::unique_ptr<FRDGBuffer> GraphBuffer;
 		FTextureRHIRef Texture;
-		std::shared_ptr<FRHITextureViewCache> ExternalViewCache;
+		std::shared_ptr<FRHITextureViewCache> ViewCache;
 		FBufferRHIRef Buffer;
 		uint32 ObservationTag = 0;
 		uint32 LastDeclaredPass = UINT32_MAX;
@@ -179,25 +165,22 @@ namespace Durin::RDGPrivate
 			return {};
 		}
 		ERHIAccess InitialAccess = ERHIAccess::Discard;
-		ERHIAccess DeclaredFinalAccess = ERHIAccess::None;
-		// All epilogue handoffs join graphics, including unchanged layouts.
-		ERHIAccess EpilogueAccess = ERHIAccess::None;
-		static constexpr ERHIPipeline EpiloguePipeline = ERHIPipeline::Graphics;
+		ERHIAccess FinalAccess = ERHIAccess::None;
 		bool bExternal = false;
-		// Caller-owned publication slots are written only after successful execution.
-		std::unique_ptr<FGraphExtraction> Extraction;
+		bool bExtracted = false;
 
-
-		auto GetExtractionUse(uint32 Index) const -> FLoweredParameter;
-
-		auto IsExported() const -> bool
+		auto IsLive(const FRDGResourceLifetime& Lifetime) const -> bool
 		{
-			return Extraction != nullptr;
+			// A valid imported resource can be extracted without a single pass.
+			return bExtracted || Lifetime.FirstPass != UINT32_MAX;
 		}
 
-		auto GetFinalAccess() const -> ERHIAccess
+		auto AllocationRequest(uint32 Id) const -> FRDGAllocationRequest
 		{
-			return Extraction ? Extraction->FinalAccess : DeclaredFinalAccess;
+			return {.ResourceId = Id, .Kind = Kind,
+				.TextureDesc = GraphTexture ? GraphTexture->Desc : FRHITextureDesc{},
+				.BufferDesc = GraphBuffer ? GraphBuffer->GetDesc() : FRHIBufferDesc{},
+				.ObservationTag = ObservationTag, .bExtracted = bExtracted};
 		}
 
 		auto HasInitialContents() const -> bool
@@ -221,9 +204,9 @@ namespace Durin::RDGPrivate
 	};
 
 	auto GetFieldPath(const FRDGPass& Pass, const void* Address) -> std::string;
-	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGAccessDomain PassType) -> FLoweredParameter;
-	auto ResolveAttachment(const FRDGParameterMemberMetadata& Member, const void* Data, uint32 Slot) -> FAttachmentAccess;
-	auto ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGAccessDomain PassType, const void* Data) -> FLoweredParameter;
+	auto ResolveAttachment(const FRDGColorAttachmentBinding& Value, uint32 Slot) -> FAttachmentAccess;
+	auto ResolveAttachment(const FRDGDepthStencilAttachmentBinding& Value) -> FAttachmentAccess;
+	auto ResolveResource(const FRDGParameterField& Field, ERDGAccessDomain PassType, const void* Data) -> FLoweredParameter;
 
 	inline auto GetRasterAttachments(const FRDGPass& Pass)
 	{
@@ -235,10 +218,9 @@ namespace Durin::RDGPrivate
 				return Color.Texture || Color.Resolve.Texture;
 			})
 			| std::views::transform([Slots](uint32 Index) {
-				const auto Members = FRenderTargetBindingSlots::GetRDGParametersMetadata()->Members;
 				return Index == MaxSimultaneousRenderTargets
-					? ResolveAttachment(Members[1], &Slots->DepthStencil, 0)
-					: ResolveAttachment(Members[0], &Slots->Output[Index], Index);
+					? ResolveAttachment(Slots->DepthStencil)
+					: ResolveAttachment(Slots->Output[Index], Index);
 			});
 	}
 
@@ -248,27 +230,13 @@ namespace Durin::RDGPrivate
 		const auto Enumerate = [&](const FRDGParameterStruct& Parameters) {
 			const auto& Layout = Parameters.GetLayout();
 			Parameters.Enumerate(Kind == ERDGResourceKind::Texture ? Layout.Textures : Layout.Buffers,
-				[&](const auto& Member, const void* Data) {
-					if (auto Use = ResolveResource(Member, Pass.Type, Data); Use.Member) Visit(Use);
+				[&](const FRDGParameterField& Field, const void* Data) {
+					if (auto Use = ResolveResource(Field, Pass.Type, Data); Use.IsValid()) Visit(Use);
 				});
 		};
 		for (const auto* Uniform : Pass.UniformBuffers) Enumerate(Uniform->Parameters);
 		Enumerate(Pass.GetParameters());
 	}
-
-	// Borrows frozen builder declarations and a separately owned terminal export.
-	// Neither owner may mutate its passes while compiler views are in use.
-	struct FGraphPassView final
-	{
-		std::span<const FPassPtr> Declarations;
-		FRDGPass* Export = nullptr;
-
-		auto size() const -> size_t
-		{ return Declarations.size() + (Export != nullptr ? 1 : 0); }
-
-		auto operator[](size_t Index) const -> FRDGPass&
-		{ return Index < Declarations.size() ? *Declarations[Index] : *Export; }
-	};
 
 	// Graph-local CPU storage. The public Durin::FRDGResourceAllocator manages physical GPU resources.
 	class FRDGAllocator final
@@ -306,9 +274,8 @@ namespace Durin::RDGPrivate
 		TRDGArray<std::unique_ptr<void, void (*)(void*)>> Objects{&Memory};
 	};
 
-	auto IsWriteUse(ERDGUse Use) -> bool;
 
-	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access, bool bDiscard) -> bool;
+	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access) -> bool;
 
 	auto DescribeTexture(const FRHITexture& Texture) -> FRHITextureDesc;
 
@@ -321,7 +288,6 @@ namespace Durin::RDGPrivate
 
 	// Resource indices, kinds and shapes remain stable after declaration.
 	// Resource final states and graph topology are validated separately.
-	auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool;
 
 	using FSubresourceState = FRDGPass::FSubresourceState;
 
@@ -400,7 +366,7 @@ namespace Durin::RDGPrivate
 	}
 
 	template <typename FTransitionVisitor, typename FUseBeginVisitor>
-	auto TraverseExecutionStates(std::span<FGraphResource> Resources, const FGraphPassView& Passes,
+	auto TraverseExecutionStates(std::span<FGraphResource> Resources, std::span<const FPassPtr> Passes,
 		std::span<const FRDGCompiledPass> ScheduledPasses,
 		std::span<const FRDGResourceLifetime> Lifetimes,
 		FTransitionVisitor&& OnTransition,
@@ -408,16 +374,16 @@ namespace Durin::RDGPrivate
 	{
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
-			if (Lifetimes[Id].IsCulled()) continue;
 			auto& Resource = Resources[Id];
+			if (!Resource.IsLive(Lifetimes[Id])) continue;
 			for (auto& State : Resource.TrackingStates)
-				std::construct_at(&State.Barrier, FBarrierState{.Access = Resource.InitialAccess});
+				State.Barrier = FBarrierState{.Access = Resource.InitialAccess};
 		}
 
 		for (uint32 PassIndex = 0; PassIndex < ScheduledPasses.size(); ++PassIndex)
 		{
 			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
-			const auto& Pass = Passes[DeclarationIndex];
+			const auto& Pass = *Passes[DeclarationIndex];
 			const auto Queue = Pass.RequestedQueue;
 			VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
 				bool bFirstSubresource, const FMergeState* MergeState) {
@@ -425,61 +391,38 @@ namespace Durin::RDGPrivate
 					auto& History = Resource.GetTrackingState(SubresourceIndex).Barrier;
 					check(MergeState);
 					const auto* Local = MergeState->Local;
-					const auto* Interval = Local ? Local->Interval : nullptr;
-					if (Interval && Interval->bRejected) Interval = nullptr;
 					if (bFirstSubresource) OnUseBegin();
-					// Consume the whole interval once. Later declarations remain visible
-					// for hazards, lifetimes and capture, but cannot transfer ownership.
-					if (Interval && PassIndex != std::min(Interval->First[0], Interval->First[1])) return true;
-					const auto Access = Interval ? Interval->Access : Local ? Local->Access : Use.Access;
-					const auto Pipelines = Interval ? ERHIPipeline::All : RDGLogicalPipeline(Queue);
+					const auto Access = Local ? Local->Access : Use.Access;
 					check(EnumHasAllFlags(Access, Use.Access));
-					if (NeedsRangeBarrier(History, Access, Use.bDiscard) || History.Pipelines != Pipelines)
+					if (NeedsRangeBarrier(History, Access) || History.Owner != Queue)
 					{
 						const auto Range = Resource.GetTextureRange(SubresourceIndex);
 						OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
-							Range, false, Use.bDiscard && History.Access != ERHIAccess::Tracked,
-							History.Pipelines, Pipelines}, History.LastUsers, Interval);
+							Range, false, Use.Kind == ERDGResourceKind::Texture && Use.bDiscard && History.Access != ERHIAccess::Tracked,
+							History.LastPass, Use.Kind == ERDGResourceKind::Texture});
 					}
-					History.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
-					if (Interval) History.LastUsers = Interval->Last;
-					else
-					{
-						if (History.Pipelines == ERHIPipeline::All) History.LastUsers.fill(UINT32_MAX);
-						History.LastUsers[size_t(Queue)] = PassIndex;
-					}
-					History.Pipelines = Pipelines;
-					History.bUsed = true;
+					History.Access = Access;
+					History.Owner = Queue;
+					History.LastPass = PassIndex;
 					return true;
 				});
 		}
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
 			auto& Resource = Resources[Id];
-			if (Lifetimes[Id].IsCulled()) continue;
+			if (!Resource.IsLive(Lifetimes[Id])) continue;
 			// Pool-only lifetimes end in discard. Return queue ownership but never
 			// publish an access that could overwrite the next use of the backing.
-			auto& FinalAccess = Resource.EpilogueAccess;
-			FinalAccess = Resource.GetFinalAccess();
-			if (Resource.bExternal && FinalAccess == ERHIAccess::None)
-			{
-				// Reuse a legal final use rather than imposing SRV usage on copy-only images.
-				for (const auto& State : Resource.TrackingStates)
-					if (State.Barrier.bUsed)
-					{
-						FinalAccess = State.Barrier.Access;
-						break;
-					}
-			}
+			const auto FinalAccess = Resource.FinalAccess;
 			const auto EmitFinal = [&](size_t I) {
 				const auto& History = Resource.GetTrackingState(I).Barrier;
-				if (History.Pipelines == ERHIPipeline::Graphics
-					&& (FinalAccess == ERHIAccess::None || FinalAccess == History.Access)) return;
+				if (History.Owner == ERDGQueueAssignment::Graphics
+					&& (FinalAccess == ERHIAccess::None || !NeedsRangeBarrier(History, FinalAccess))) return;
 				const auto Range = Resource.GetTextureRange(I);
 				OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
 					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,
 					Range, true, false,
-					History.Pipelines, ERHIPipeline::Graphics}, History.LastUsers, nullptr);
+					History.LastPass, Resource.Kind == ERDGResourceKind::Texture});
 			};
 			if (Resource.GraphTexture && Resource.TrackingStates.size() > 1)
 			{

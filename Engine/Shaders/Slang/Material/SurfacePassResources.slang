@@ -3,6 +3,6 @@ import Material.SpecularAntialiasing;
 import Lighting.DirectionalShadow;
 import Lighting.ViewLightingUniform;
 import Lighting.SurfaceLighting;
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;
 #include "SurfaceParameters.inl"
 #undef MATERIAL_PARAMETER

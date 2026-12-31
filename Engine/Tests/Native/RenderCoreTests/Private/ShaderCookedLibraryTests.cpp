@@ -183,7 +183,7 @@ namespace Durin
 		FShaderMapBase Map;
 		ASSERT_TRUE(Library.LoadShaderMap(Request, Types, Map));
 		EXPECT_TRUE(Map.GetResource()->GetStage(0).GetCode().IsEmpty());
-		const auto& Uniforms = Map.GetShader(&Target)->GetBindings().GetUniformBuffers();
+		const auto& Uniforms = Map.GetShader(&Target)->GetBindings().GetEntries();
 		ASSERT_EQ(Uniforms.size(), 1u);
 		EXPECT_EQ(Uniforms.front(), (FShaderParameterBinding{16, 1, 5, EShaderParameterType::UniformBuffer, 1}));
 		const FShaderType Missing("MissingLayout", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain");
@@ -221,9 +221,6 @@ namespace Durin
 		ASSERT_TRUE(Encode(First));
 		std::ranges::reverse(Owners.Types);
 		std::ranges::reverse(Output.CompiledShaders);
-		FShaderCompileOptions Reversed(VulkanShaderTarget);
-		ASSERT_TRUE(BuildShaderMapCompileOptions(Owners.Types, Reversed));
-		EXPECT_EQ(Options.ParameterSignatures, Reversed.ParameterSignatures);
 		ASSERT_TRUE(Encode(Second));
 		EXPECT_EQ(First, Second);
 
@@ -340,8 +337,8 @@ namespace Durin
 		FShaderMapBase Map;
 		ASSERT_TRUE(Library.LoadShaderMap(Request, Types, Map));
 		ASSERT_EQ(Map.GetResource()->GetNumShaders(), 2u);
-		EXPECT_EQ(Map.GetShader(&Other)->GetBindings().GetUniformBuffers().front().BindingIndex, 11u);
-		EXPECT_EQ(Map.GetShader(&Owners.Fragment)->GetBindings().GetUniformBuffers().front().BindingIndex, 5u);
+		EXPECT_EQ(Map.GetShader(&Other)->GetBindings().GetEntries().front().BindingIndex, 11u);
+		EXPECT_EQ(Map.GetShader(&Owners.Fragment)->GetBindings().GetEntries().front().BindingIndex, 5u);
 		FByteBuffer Archive;
 		FMemoryWriter Writer(Archive);
 		FShaderMapResourceCode Code;

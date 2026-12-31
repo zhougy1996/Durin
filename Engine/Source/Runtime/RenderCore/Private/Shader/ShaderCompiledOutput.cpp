@@ -221,7 +221,7 @@ namespace Durin
 		return StaticUniform == Descriptor.StaticUniform
 			&& (ResourceShape == EShaderResourceShape::Unknown || ResourceShape == Descriptor.ResourceShape)
 			&& (!ConstantBufferSize || (ConstantBufferSize == Descriptor.ConstantBufferSize
-				&& Descriptor.LayoutHash == ShaderFormat::ConstantLayoutHash(ConstantBufferSize, ConstantMembers)));
+				&& Descriptor.LayoutHash == ConstantLayoutHash));
 	}
 
 #if DURIN_WITH_EDITOR
@@ -262,16 +262,16 @@ namespace Durin
 				if (It == Map.end())
 				{
 					if (Field.bOptional) continue;
-					return std::unexpected("Missing required shader parameter " + Field.QualifiedName);
+					return std::unexpected("Missing required shader parameter " + Field.ShaderName);
 				}
 				const auto& [Allocation, FactIndex] = It->second;
 				if (Allocation.Type != GetBindingType(Field.Type) || Allocation.Size != Field.ArraySize)
-					return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
+					return std::unexpected("Incompatible shader parameter " + Field.ShaderName);
 				if (Claimed[FactIndex]) return std::unexpected("Duplicate shader parameter " + Field.ShaderName);
 				Claimed[FactIndex] = true;
 				const auto& Fact = Facts[FactIndex];
 				if (!Field.MatchesLayout(Fact))
-					return std::unexpected("Incompatible shader resource layout " + Field.QualifiedName);
+					return std::unexpected("Incompatible shader resource layout " + Field.ShaderName);
 				Matches.push_back({Index, Field.Type, Allocation.SetIndex, Allocation.BaseIndex, Allocation.Size});
 			}
 		}

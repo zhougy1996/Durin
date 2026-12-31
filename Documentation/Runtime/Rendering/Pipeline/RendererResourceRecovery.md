@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, resource ownership, retry event
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 ## Required-Success Native Construction
 
@@ -390,9 +390,7 @@ consumers retain their resource references.
 
 Frame-transient targets use the Renderer-private RDG allocator described by
 [Renderer Frame Preparation and Render Graph Execution](RendererFramePreparation.md).
-Each graph-created resource is acquired at its first recording boundary. The pool
-protects active borrows and pending GPU retirement, evicts idle resources before
-a miss, and warns on retained-byte budget overruns. An incompatible or missing
+The pool protects active borrows, evicts idle resources before a miss, and warns on retained-byte budget overruns. An incompatible or missing
 backing terminates execution at acquisition. Extractions publish after recording.
 
 Qualification policy leaves the prepared plan intact. A Renderer-private

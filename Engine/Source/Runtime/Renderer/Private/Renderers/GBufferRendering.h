@@ -15,9 +15,9 @@ namespace Durin
 	struct FSceneView;
 
 	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
+		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef))
+		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams))
 	END_RDG_PARAMETERS();
 
 

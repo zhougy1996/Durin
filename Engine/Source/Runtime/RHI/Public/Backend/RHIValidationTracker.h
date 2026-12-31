@@ -42,7 +42,7 @@ namespace Durin::RHIValidation
 		template<class F> void UpdateStates(bool bReplaceWhole, F&& Function) const;
 		template<class F> void VisitStates(F&& Function) const;
 		void RecordTransition(ERHIPipeline Pipeline, uint64 FenceValue) const;
-		void MarkUAVWrite(ERHIPipeline Pipeline) const;
+		void MarkUAVWrite() const;
 	};
 
 	// All writable slots of one draw or dispatch consume permission together.
@@ -77,8 +77,8 @@ namespace Durin::RHIValidation
 		std::vector<FEntry> Entries;
 		ERHIPipeline Pipeline;
 		ETransitionPhase Phase;
-		ERHIPipeline Sources = Pipeline;
-		ERHIPipeline Destinations = Pipeline;
+		ERHIPipeline SrcPipeline = Pipeline;
+		ERHIPipeline DstPipeline = Pipeline;
 		RHI_API static auto Capture(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
 			ETransitionPhase Phase = ETransitionPhase::Full) -> FTransition;
 		[[nodiscard]] RHI_API auto TryReplay() const -> std::expected<void, std::string>;

@@ -108,7 +108,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Loading-time material program, native Shader/PSO preparation, or scene activation readiness | [Load preparation](Runtime/Rendering/Pipeline/LoadPreparation.md) |
 | Renderer resource creation failure, retry, fallback, or shutdown | [Renderer resource recovery](Runtime/Rendering/Pipeline/RendererResourceRecovery.md) |
 | Fixed non-Material shader registration, typed global lookup, atomic shader sets, or shader/pipeline generation coupling | [Global shaders](Runtime/Rendering/Shaders/GlobalShaders.md) |
-| Learning how RDG shared reads, RHI replay and Vulkan retirement fit together | [Async compute walkthrough](Learning/AsyncComputeAndVulkanSubmission.md) |
+| Learning how RDG queue handoffs, RHI replay and Vulkan retirement fit together | [Async compute walkthrough](Learning/AsyncComputeAndVulkanSubmission.md) |
 | Following a frame from game input through Render, RHI and Submission threads to GPU presentation and pacing | [Frame pipeline walkthrough](Learning/FramePipeline.md) |
 | Render Graph, RDG, pass declarations, dependencies, barriers, or graph captures | [Render Graph](Runtime/Rendering/Pipeline/RenderGraph.md) |
 | Render graph dependencies, barriers, recording lifetime, retirement, or queue policy | [Render graph execution](Runtime/Rendering/Pipeline/RenderGraphExecution.md) |

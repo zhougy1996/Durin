@@ -162,33 +162,6 @@ durin_add_native_test(PostProcessTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(MaterialSceneTexturesVulkanTests
-	DOMAINS material renderer shader
-	MODULES engine renderer
-	WIN64_ONLY
-	BACKENDS vulkan
-	TIMEOUT 900
-	SOURCES Private/MaterialSceneTexturesVulkanTests.cpp
-	LIBRARIES
-		Core
-		CoreDObject
-		Engine
-		ApplicationCore
-		DerivedDataCache
-		RenderCore
-		Renderer
-		ShaderBuild
-		Slang_Imported
-		VulkanRHI
-		Vulkan::Vulkan
-	INCLUDE_DIRECTORIES
-		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
-
-	EDITOR_ONLY
-	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
-)
-
 if(WIN32 OR APPLE)
 	durin_add_native_test(ShaderDrawQualificationTests
 		KIND qualification

@@ -12,7 +12,7 @@ namespace Durin
 {
 	class FPrimitiveSceneInfo;
 	class FGPUSceneDynamicContext;
-	struct FRDGParametersMetadata;
+	struct FShaderParametersMetadata;
 
 	enum class EGPUSceneDirtyState : uint8
 	{
@@ -23,12 +23,24 @@ namespace Durin
 
 	struct FGPUSceneResourceParameters
 	{
-#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) FRDGBufferSRVRef Name = nullptr;
+#define GPU_SCENE_UNIFORM_PARAMETER(Name, Type, Binding, Optional) FRDGBufferSRVRef Name = nullptr;
 #include "Material/GPUSceneUniformParameters.inl"
 #undef GPU_SCENE_UNIFORM_PARAMETER
 		uint32 GPUSceneNumAllocatedPrimitives = 0;
 		uint32 GPUSceneNumAllocatedInstances = 0;
-		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+
+		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::Scene;
+		static constexpr auto GetUniformMembers()
+		{
+			using P = FGPUSceneResourceParameters;
+			return std::array{
+#define GPU_SCENE_UNIFORM_PARAMETER(Name, Type, Binding, Optional) RDG_MEMBER(P, Name),
+#include "Material/GPUSceneUniformParameters.inl"
+#undef GPU_SCENE_UNIFORM_PARAMETER
+			};
+		}
+
+		RENDERER_API static auto GetStructMetadata() -> const FShaderParametersMetadata*;
 	};
 
     struct FGPUSceneStatistics

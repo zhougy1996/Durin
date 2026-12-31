@@ -1,8 +1,8 @@
-# From RDG shared reads to Vulkan resource retirement
+# From RDG queue handoffs to Vulkan resource retirement
 
 Summary: Follow one texture through the frame to see which waits can disappear, which dependencies must survive, and how to tell whether an optimization helped.
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-31
 
 ## 1. Start with the optimization goal
 
@@ -16,7 +16,7 @@ the expensive part might be two readers unnecessarily running in sequence.
 On the CPU, it might be the RHI thread waiting in the driver when it could
 already be encoding more work. They need different measurements.
 
-Imagine a controlled example with a 2 ms producer, a 4 ms raster reader,
+As a hypothetical comparison, imagine a controlled example with a 2 ms producer, a 4 ms raster reader,
 a 3 ms compute reader and a 1 ms final write. Assume fixed durations, no
 other dependencies and enough hardware to run both readers together.
 
@@ -56,7 +56,7 @@ Use mip 0 of texture T throughout this example. All passes are live. R and C
 write different outputs, and no other resource or explicit dependency connects
 them. W updates T while preserving the contents it needs.
 
-| Pass | Pipeline | Access to T | Must follow |
+| Pass | Pipeline | Access to T | Data hazards |
 | --- | --- | --- | --- |
 | P | Graphics | Writes a color attachment | Earlier use of that storage |
 | R | Graphics | Samples T | P |
@@ -71,43 +71,25 @@ them. W updates T while preserving the contents it needs.
                 C ─────┘
 ```
 
-An implementation that remembers only the previous user can accidentally
-construct `P → R → C → W`. That makes C wait for a read that produces
-nothing it needs. Simply deleting the R-to-C edge is unsafe if W then waits
-for only one reader. We need to remember the last relevant reader **on
-each queue**.
+### How ownership orders the readers
 
-### What a shared read changes
+The diagram shows data hazards. RDG also tracks one owner for each
+subresource. With passes declared in the order P, R, C, W, the execution
+order for this mip is P → R → C → W. C needs the result of P and must
+acquire the mip from R. W takes it back from C. Two queues in one family
+still need synchronization.
 
-1. Resolve the physical queues. A logical async pass may execute on graphics.
-   Check device capabilities, the allocator and imported buffer restrictions.
-   A pass registered with `ERDGPassFlags::AsyncCompute` must also work on
-   graphics when independent execution is unavailable.
-2. Check the whole proposed access union and ownership domain. Two sampled
-   reads can share a compatible shader-read state. A write, incompatible
-   state or exclusive transfer across queue families ends that interval.
-   Two distinct queues in one family still need execution synchronization.
-3. Fork after P. Make P's writes visible to both readers. The remote queue
-   waits before its first use. R can proceed on graphics without waiting
-   for C.
-4. Join before W. Use a queue-local dependency for R and a cross-queue
-   wait for C. Submission order alone cannot prevent overlapping pipeline
-   stages. Apply the required memory and layout transitions as well.
-   A queue wait alone does not describe the image layout.
-5. If W disappears, check the epilogue. Extraction or pool return can make
-   another owner reuse the memory. A terminal shared interval still joins
-   before publication or reuse.
+If W disappears, the graph epilogue returns the mip to graphics before
+publication or reuse. If C reads an independent resource instead, the two
+queues can overlap when no other dependency connects them. On hardware
+without independent compute, the same pass runs on graphics.
 
-**Try changing one assumption.** Suppose C writes a buffer that R consumes.
-The reads of T remain compatible, but the buffer adds `C → R`. Removing that
-wait based on T alone would corrupt the frame. This is why capture analysis
-must identify the cause of each edge.
-
-Follow `FSharedReadInterval` and `IsRHISharedReadAccess` in
+Follow the last pass and owner in
+[RDGInternal.h](../../Engine/Source/Runtime/RenderCore/Private/RDG/RDGInternal.h)
+and the transition batches in
 [RDGCompile.cpp](../../Engine/Source/Runtime/RenderCore/Private/RDG/RDGCompile.cpp).
-The [queue policy](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
-and [split transition contract](../Runtime/Rendering/RHI/RHIResourceTransitions.md#split-transition-contract)
-cover the complete eligibility rules.
+See the [queue policy](../Runtime/Rendering/Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
+for the requirements on devices and allocators.
 
 ## 3. Follow the graph into a native submit
 
@@ -144,7 +126,10 @@ later work must leave that signal in place.
 it with other ready work or hand it off later. Sealing alone neither calls
 the driver nor completes a GPU operation.
 
-### Read a real trace
+### Read a historical trace
+
+This trace predates exclusive RDG ownership. Its shared fork and join explain
+the recorded timings. Current graphs transfer the input between readers.
 
 In the [transition batching inspection](../Development/Build/RenderingPerformanceBaselineReceipt20261224Transitions.md#submission-structure),
 G and C identify different physical queue timelines. These values belong
@@ -429,7 +414,7 @@ first become false. These tests isolate different parts of the same story.
 
 | Question | Test to open | What to look for |
 | --- | --- | --- |
-| Did both readers get the same fork and join? | [RDGTransitionTests.cpp](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTransitionTests.cpp) · `SharedTransitionParticipantsReplayOneObjectPerForkAndJoin` | Compare transition identity across participants and count the joins. |
+| Does the texture return to its declared access? | [RDGTransitionTests.cpp](../../Engine/Tests/Native/RenderCoreTests/Private/RDGTransitionTests.cpp) · `SharedTextureReturnsToDeclaredAccessAfterReadsOrOverwrite` | Follow the owner of the selected mip and layer through the last reader. |
 | What holds up a later replay? | [RHICommandListTests.cpp](../../Engine/Tests/Native/RHITests/Private/RHICommandListTests.cpp) · NestedReplayDelaysLaterReplayAndNativeCommands | Check the serial before and after the nested task completes. |
 | When can a readback be consumed? | [VulkanMemoryPolicyTests.cpp](../../Engine/Tests/Native/VulkanRHITests/Private/VulkanMemoryPolicyTests.cpp) · `ThreadedTextureAndBufferReadbacksPreserveBytes` | Compare the executor fence with the GPU completion and byte checks. |
 | Can a wrapper die before the last native use? | In the same file, `SubmittedPrefixCanDropWrappersWhileASealedSuffixStillProtectsNativeDeletes` | Compare wrapper destruction with native allocation release. |

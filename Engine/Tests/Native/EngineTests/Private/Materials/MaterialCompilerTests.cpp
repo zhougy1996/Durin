@@ -62,11 +62,6 @@ TEST(FMaterialAttributeContractTests, AttributeLookupAndActivePropertiesRespectS
 	EXPECT_TRUE(std::ranges::contains(Unlit, EMaterialProperty::MP_EmissiveColor));
 }
 
-namespace Durin
-{
-	DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FM15Binding, EShaderFrequency::Fragment, FM15VFParameterOwner);
-}
-
 namespace
 {
 	// The two factories use identical fragment code but supply different draw values.
@@ -83,14 +78,13 @@ namespace
 			if (P.Frequency == EShaderFrequency::Fragment) return P.EntryPoint == "M15FragmentMain";
 			return P.VertexFactoryType->GetName() != "PassFactoryB" || P.ShaderType->GetName() != "CoverageVS";
 		};
-		return std::move(D).RegisterParameters<FM15Binding, EShaderFrequency::Fragment>();
+		return std::move(D).RegisterParameters<EShaderFrequency::Fragment, FM15VFParameterOwner>();
 	}
 
 	class FPassVertex : public FMeshMaterialShader
 	{
 	public:
 		using FMeshMaterialShader::FMeshMaterialShader;
-		static constexpr auto ResolveStaticUniform = RendererPrivate::ResolveSurfaceStaticUniform;
 		static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 		{
 			return {.Entry = EMaterialShaderEntry::LocalVertex,
@@ -103,7 +97,6 @@ namespace
 	{
 	public:
 		using FMeshMaterialShader::FMeshMaterialShader;
-		static constexpr auto ResolveStaticUniform = nullptr;
 		static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 		{
 			return {.Entry = EMaterialShaderEntry::Forward,

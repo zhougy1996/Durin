@@ -63,7 +63,7 @@ namespace Durin
 
 	static auto GenerateMaterialEntrySlang(const MIR::FModule& IR,
 		const FUniformExpressionSet& Uniforms, std::span<const FMaterialParameterCollectionLayout> Collections,
-		std::span<const FShaderParameterField> Declarations,
+		std::string_view ResourceDeclarations,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant& Variant,
 		const FMaterialShaderEntryDescriptor& Descriptor) -> std::expected<void, std::string>
 	{
@@ -115,20 +115,8 @@ import SceneData;
 		if (PixelNeedsPrimitiveData) OutSource += std::format("    nointerpolation uint sceneInstanceId : TEXCOORD{}; ", CustomLocation);
 		OutSource += "\n#include \"Material/MaterialVertexOutput.slang\"\n#undef DURIN_MATERIAL_DYNAMIC_VARYINGS\n";
 		OutSource += CopyCustomData + "}\n";
-		for (const auto& Field : Declarations)
-		{
-			if (Field.Type == EShaderParameterType::UniformBuffer)
-			{
-				OutSource += std::format("struct {}\n{{\n", Field.ShaderType);
-				for (const auto& Member : Field.ConstantMembers)
-					OutSource += std::format("    float4 {};\n", Member.Name);
-				OutSource += "};\n";
-			}
-			if (Field.Type == EShaderParameterType::UniformBuffer)
-				OutSource += std::format("ConstantBuffer<{}> {};\n", Field.ShaderType, Field.ShaderName);
-			else OutSource += std::format("{} {};\n", Field.ShaderType, Field.ShaderName);
-		}
-		OutSource += "#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n";
+		OutSource += ResourceDeclarations;
+		OutSource += "#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n";
 
 		const auto FindTexture = [&](const FMaterialFieldKey& Id) -> const FMaterialTextureParameter* {
 			const auto It = std::ranges::find(Uniforms.TextureParameters, Id, &FMaterialTextureParameter::Id);
@@ -610,7 +598,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 
 	auto GenerateMaterialShaderJob(const FMaterialShaderMap& Map, const FMaterialShaderMapLayout& Layout,
 		const FMaterialShaderVariant& Variant, const FMaterialShaderMapLayout::FEntry& Resolved,
-		std::span<const FShaderParameterField> Fields, FXxHash128 Signature,
+		std::string_view ResourceDeclarations,
 		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
 		-> std::expected<FGeneratedShaderCompileRequest, std::string>
 	{
@@ -635,7 +623,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
 		if (const auto Generated = GenerateMaterialEntrySlang(IR,
-			*Map.GetUniformProgram(), Map.GetCompilationOutput().CollectionLayouts, Fields, Request.Source,
+			*Map.GetUniformProgram(), Map.GetCompilationOutput().CollectionLayouts, ResourceDeclarations, Request.Source,
 			Evaluation, Variant, Resolved.Descriptor); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
@@ -644,8 +632,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;
-		Request.ParameterSignatures.emplace(std::pair{std::string(Resolved.Descriptor.Name), Resolved.Descriptor.Frequency},
-			Signature);
 		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
 			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
 		return Request;

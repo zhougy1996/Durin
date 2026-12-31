@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDGDefinitions.h"
+#include "Shader/ShaderParameterMetadata.h"
 
 namespace Durin
 {
@@ -15,7 +16,6 @@ namespace Durin
 		bool bExternal = false;
 		std::string AllocationDisposition;
 		uint64 PhysicalAllocationId = 0;
-		uint32 AliasSourceId = UINT32_MAX;
 		EPixelFormat TextureFormat = EPixelFormat::Unknown;
 		FIntPoint TextureExtent{0, 0};
 		uint16 TextureArraySize = 0;
@@ -29,22 +29,17 @@ namespace Durin
 	{
 		uint32 PassDeclarationIndex = 0;
 		std::string FieldPath;
-		ERDGParameterMemberKind Kind =
-			ERDGParameterMemberKind::Texture;
+		EShaderParameterType Type = EShaderParameterType::DirectTexture;
 		ERDGResourceKind ResourceKind =
 			ERDGResourceKind::Texture;
 		bool bPresent = false;
 		// Absent optional fields use max uint32 and never name a synthetic resource.
 		uint32 ResourceId = std::numeric_limits<uint32>::max();
-		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		FRHITextureSubresourceRange TextureRange{};
 		uint64 BufferOffset = 0;
 		uint64 BufferSize = 0;
 		bool bDiscard = false;
-		bool bStore = true;
-		bool bPassManagedTransition = false;
-		ERHIAccess ResultAccess = ERHIAccess::None;
 		std::string ShaderBindingName;
 		// Populated only for statically annotated shader fields.
 		std::optional<ERHIBindingType> ShaderBindingType;
@@ -67,7 +62,7 @@ namespace Durin
 		uint32 BeforePass = 0;
 		uint32 AfterPass = 0;
 		// Explicit pass dependencies have no originating resource.
-		std::optional<std::string> ResourceName;
+		std::optional<uint32> ResourceId;
 
 		auto operator==(const FRDGDependency&) const -> bool = default;
 	};

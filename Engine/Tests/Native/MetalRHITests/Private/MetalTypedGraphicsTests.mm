@@ -164,14 +164,14 @@ namespace Durin::Testing
 
 	struct FTypedVertexParameters
 	{
-		BEGIN_SHADER_PARAMETERS(FTypedVertexParameters)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_TEXEL_BUFFER_SRV(Words);
 		END_SHADER_PARAMETERS();
 	};
 
 	struct FTypedPixelParameters
 	{
-		BEGIN_SHADER_PARAMETERS(FTypedPixelParameters)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_TEXEL_BUFFER_SRV(Words);
 			SHADER_PARAMETER_TEXEL_BUFFER_UAV(Results);
 		END_SHADER_PARAMETERS();
@@ -231,9 +231,9 @@ namespace Durin::Testing
 	TEST(FMetalTypedGraphicsTests, CookedStagesPreserveViewsThroughUpdatesAndReplay)
 	{
 		FShaderType VertexType("FTypedVS", "/Test/Typed", EShaderFrequency::Vertex, "VertexMain",
-			{}, nullptr, {}, FTypedVertexParameters::GetOwnParametersMetadata());
+			{}, nullptr, {}, FTypedVertexParameters::FParameters::GetStructMetadata());
 		FShaderType PixelType("FTypedWritePS", "/Test/Typed", EShaderFrequency::Fragment, "FragmentMain",
-			{}, nullptr, {}, FTypedPixelParameters::GetOwnParametersMetadata());
+			{}, nullptr, {}, FTypedPixelParameters::FParameters::GetStructMetadata());
 		const std::array<const FShaderType*, 2> Types{&VertexType, &PixelType};
 		const FShaderRuntimeRequest Request{
 			.TargetPlatform = EShaderTargetPlatform::MacOS,

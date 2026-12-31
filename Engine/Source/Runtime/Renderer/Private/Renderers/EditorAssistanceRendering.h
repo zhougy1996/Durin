@@ -8,7 +8,7 @@
 namespace Durin
 {
 	BEGIN_RDG_PARAMETERS(FEditorAssistancePassResources, RENDERER_API)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
 	END_RDG_PARAMETERS();
 
 	struct FEditorAssistanceFeatureInputs final

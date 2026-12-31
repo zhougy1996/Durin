@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "RenderCoreAPI.h"
 #include "RHIShaderBindingLayout.h"
-#include "RHIShaderParameters.h"
+#include "Shader/ShaderParameterMetadata.h"
 #include "Shader/ShaderDiagnostics.h"
 #include "Shader/ShaderParameterSchema.h"
 
@@ -57,7 +57,7 @@ namespace Durin
 	using FShaderBindingOwners = TShaderBindingOwners<std::span<const FShaderParameterField>>;
 	using FShaderBindingSlots = TShaderBindingOwners<std::vector<const FShaderDescriptor*>>;
 
-	// Member indices are ranks of qualified paths within the matching canonical schema.
+	// Portable ranks concatenate generated resources, shader fields and factory fields in that order.
 	struct FShaderBindingContent
 	{
 		struct FMember
@@ -91,18 +91,17 @@ namespace Durin
 	class FShaderParameterBindings
 	{
 	public:
-		auto GetResources() const -> const std::vector<FShaderParameterBinding>& { return Resources; }
-		auto GetUniformBuffers() const -> const std::vector<FShaderParameterBinding>& { return UniformBuffers; }
-		auto GetGraphUniformBuffers() const -> const std::vector<FShaderParameterBinding>& { return GraphUniformBuffers; }
+		bool IsBound(uint32 Offset) const
+		{
+			return std::ranges::binary_search(Entries, Offset, {}, &FShaderParameterBinding::Offset);
+		}
+		auto GetEntries() const -> std::span<const FShaderParameterBinding> { return Entries; }
 		auto GetDescriptorCount() const -> size_t { return DescriptorCount; }
 	private:
 		friend struct FShaderMapEntry;
 		auto Relocate(const FRegisteredShaderParameters& Layout, std::span<const FShaderDescriptor* const> Fields)
 			-> FShaderOperationResult;
-		auto Add(FShaderParameterBinding Binding) -> void;
-		std::vector<FShaderParameterBinding> Resources;
-		std::vector<FShaderParameterBinding> UniformBuffers;
-		std::vector<FShaderParameterBinding> GraphUniformBuffers;
+		std::vector<FShaderParameterBinding> Entries;
 		size_t DescriptorCount = 0;
 	};
 }

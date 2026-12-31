@@ -35,11 +35,6 @@ namespace Durin
 	using FGetPSOPrecacheVertexFetchElements = void (*)(EVertexInputStreamType, FVertexDeclarationElementList&);
 
 	class FVertexFactoryBinding;
-	template<EShaderFrequency Frequency, class FactoryClass>
-	struct TVertexFactoryParameterTraits;
-
-#define DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FactoryClass, Frequency, ParametersClass) \
-	template<> struct TVertexFactoryParameterTraits<Frequency, FactoryClass> { using ParameterClass = ParametersClass; }
 
 	// Immutable geometry source and policy shared by generated material requests.
 	struct FVertexFactoryShaderDescription
@@ -62,16 +57,17 @@ namespace Durin
 		};
 		std::array<const FParameterLayout*, size_t(EShaderFrequency::Count)> ParameterLayouts{};
 
-		template<class FactoryClass, EShaderFrequency Frequency>
+		template<EShaderFrequency Frequency, class ParameterClass>
 		auto RegisterParameters() && -> FVertexFactoryShaderDescription
 		{
-			using Owner = typename TVertexFactoryParameterTraits<Frequency, FactoryClass>::ParameterClass;
-			static const FParameterLayout Layout(*Owner::GetParametersMetadata(), [](const FShaderParameterBindings& Parameters,
+			static_assert(Frequency < EShaderFrequency::Count);
+			using FParameters = typename ParameterClass::FParameters;
+			static const FParameterLayout Layout(*FParameters::GetStructMetadata(), [](const FShaderParameterBindings& Parameters,
 				const FVertexFactoryBinding& Binding,
 				std::vector<FRHIShaderParameterResource>& Out) {
-				typename Owner::FParameters Values{};
-				if (!Owner::GetElementShaderBindings(Binding, Values)) return false;
-				auto Resources = ResolveShaderParameterResources(*Owner::GetParametersMetadata(), Parameters, &Values);
+				FParameters Values{};
+				if (!ParameterClass::GetElementShaderBindings(Binding, Values)) return false;
+				auto Resources = ResolveShaderParameterResources(*FParameters::GetStructMetadata(), Parameters, &Values);
 				if (std::ranges::any_of(Resources, [](const auto& Resource) { return !Resource.Resource; })) return false;
 				if (Out.empty()) Out = std::move(Resources);
 				else Out.insert(Out.end(), Resources.begin(), Resources.end());

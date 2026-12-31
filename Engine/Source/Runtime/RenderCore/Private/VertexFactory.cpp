@@ -25,15 +25,14 @@ namespace Durin
 		if (!Parameters) return;
 		for (const auto& Field : Parameters->Fields)
 		{
-			if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw
-				|| Field.Kind != EShaderParameterMemberKind::Resource)
+			// Mesh element bindings supply direct resources before graph recording.
+			if (Field.ValueSize || IsGraphParameter(Field.Type)
+				|| Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 			{
-				Parameters = std::unexpected(std::format("Invalid vertex factory draw field '{}'", Field.ShaderName));
+				Parameters = std::unexpected(std::format("Vertex factory parameter '{}' requires a direct resource", Field.ShaderName));
 				return;
 			}
 		}
-		if (std::ranges::any_of(Parameters->Fields, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
-			Parameters = std::unexpected("Vertex factory draw parameters cannot reference graph resources");
 	}
 
 	auto FVertexFactoryType::GetPSOPrecacheVertexFetchElements(EVertexInputStreamType StreamType,

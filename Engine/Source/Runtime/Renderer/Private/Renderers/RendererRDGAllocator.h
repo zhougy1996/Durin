@@ -29,15 +29,10 @@ namespace Durin
 		auto GetObservedRetainedBytes_RenderThread(
 			ERDGAllocationObservation Observation) const -> uint64;
 		auto Release_RenderThread() -> void;
-		auto Acquire(const FRDGAllocationRequest& Request,
-			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> void override;
-		auto TryAcquireTransient(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
-			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool override;
-		auto Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void override;
+		auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override;
 
 	private:
-		auto BorrowStorage(const FRDGAllocationRequest& Request, bool bAliasable,
-			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing) -> bool;
+		auto BorrowStorage(FRDGAllocation& Allocation, bool bAliasable, const FRDGAllocationScope& Scope) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

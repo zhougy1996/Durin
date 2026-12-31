@@ -11,7 +11,7 @@ namespace Durin
 	{
 		FRHIQueueId Source, Destination;
 		uint64 Value = 0; // Assigned only by ordered validation replay.
-		std::optional<FTransition> Resources; // Frozen at the first Begin, before a possible rename.
+		std::optional<FTransition> Resources; // Frozen at Begin, before a possible rename.
 	};
 
 	bool RHIValidation::IsEnabled()
@@ -24,88 +24,58 @@ namespace Durin
 	}
 #endif
 
-	bool FRHIQueueCapabilities::SupportsSharedResourceReads() const
-	{
-		if (!bResourceHandoffs || !HasIndependentComputeQueue()) return false;
-		const auto Gfx = std::ranges::find(Queues, Graphics, &FRHIQueueInfo::Id);
-		const auto Async = std::ranges::find(Queues, Compute, &FRHIQueueInfo::Id);
-		return Gfx != Queues.end() && Async != Queues.end() && Gfx->OwnershipDomain == Async->OwnershipDomain;
-	}
-
 	bool FRHITransitionDesc::IsSupported(const FRHIQueueCapabilities& Queues) const
 	{
-		if (Infos.empty())
-		{
-			const auto Valid = [](ERHIPipeline Mask) { return IsSingleRHIPipeline(Mask) || Mask == ERHIPipeline::All; };
-			return Queues.bExecutionTransitions && SrcPipelines != DstPipelines && Valid(SrcPipelines) && Valid(DstPipelines);
-		}
+		if (!IsSingleRHIPipeline(SrcPipeline) || !IsSingleRHIPipeline(DstPipeline)) return false;
+		if (Infos.empty()) return Queues.bExecutionTransitions && SrcPipeline != DstPipeline;
 		if (!ValidateTransitions(Infos)) return false;
 		const bool Async = bAllowAsyncCompute && Queues.HasIndependentComputeQueue();
-		if (SrcPipelines == DstPipelines)
-			return IsSingleRHIPipeline(SrcPipelines) && ResolveRHIPipelines(SrcPipelines, Async) == SrcPipelines;
-		for (const auto& Info : Infos)
-			if (Info.Buffer && !Info.Buffer->SupportsQueueHandoffs()) return false;
-		if (IsSingleRHIPipeline(SrcPipelines) && IsSingleRHIPipeline(DstPipelines))
-			return Queues.bResourceHandoffs && Async;
-
-		// Both roles can share reads only inside one ownership domain.
-		const bool Fork = DstPipelines == ERHIPipeline::All && IsSingleRHIPipeline(SrcPipelines);
-		const bool Join = SrcPipelines == ERHIPipeline::All && IsSingleRHIPipeline(DstPipelines);
-		if ((!Fork && !Join) || !bAllowAsyncCompute || !Queues.SupportsSharedResourceReads()) return false;
-		return std::ranges::all_of(Infos, [Fork](const auto& Info) {
-			if (!Fork && Info.bDiscardTextureContents) return false;
-			return IsRHISharedReadAccess(Fork ? Info.RequiredAfter : Info.ExpectedBefore);
+		if (SrcPipeline == DstPipeline) return ResolveRHIPipeline(SrcPipeline, Async) == SrcPipeline;
+		return Async && Queues.bResourceHandoffs && std::ranges::all_of(Infos, [](const auto& Info) {
+			return !Info.Buffer || Info.Buffer->SupportsQueueHandoffs();
 		});
 	}
 
 	FRHITransition::FRHITransition(FRHITransitionDesc InDesc, const FRHIQueueCapabilities& Queues)
-		: Description{ResolveRHIPipelines(InDesc.SrcPipelines, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
-			ResolveRHIPipelines(InDesc.DstPipelines, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
+		: Description{ResolveRHIPipeline(InDesc.SrcPipeline, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
+			ResolveRHIPipeline(InDesc.DstPipeline, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
 			std::move(InDesc.Infos), InDesc.bAllowAsyncCompute}
-		, Pending(FParticipants{Description.SrcPipelines, Description.DstPipelines})
 	{
 		Owners.reserve(Description.Infos.size());
 		for (const auto& Info : Description.Infos) Owners.emplace_back(Info.GetResource());
 #if ENABLE_RHI_VALIDATION
-		if (RHIValidation::IsEnabled() && GetSignalPipeline() != ERHIPipeline::None)
+		if (RHIValidation::IsEnabled() && IsCrossPipeline())
 		{
-			const bool FromGraphics = GetSignalPipeline() == ERHIPipeline::Graphics;
+			const bool FromGraphics = GetSrcPipeline() == ERHIPipeline::Graphics;
 			ValidationFence = std::make_shared<RHIValidation::FTransitionFence>(
 				FromGraphics ? Queues.Graphics : Queues.Compute, FromGraphics ? Queues.Compute : Queues.Graphics);
 		}
 #endif
 	}
 
-	void FRHITransition::ExecuteParticipant(IRHIComputeContext& Context, size_t& Open,
+	void FRHITransition::ReplayTransition(IRHIComputeContext& Context, size_t& Open,
 		const std::shared_ptr<FRHITransition>& Self, bool bBegin)
 	{
-		// Claim exclusive replay until the backend returns. A racing executor
-		// sees no eligible participants and cannot read the owner or backing.
-		auto Remaining = Pending.exchange({});
-		const auto Pipeline = Context.GetPipeline();
-		auto& Side = bBegin ? Remaining.Sources : Remaining.Destinations;
-		const bool Eligible = HasRHIPipeline(Side, Pipeline);
+		// Publish End only after the backend has finished Begin. A concurrent
+		// replay cannot observe a partially initialized owner or resolution.
+		const auto Phase = Pending.exchange(EReplay::Unavailable);
 		if (bBegin)
 		{
-			requiref(Eligible, "Transition begin already executed or unavailable on this pipeline.");
-			if (Remaining.Sources == Description.SrcPipelines)
-			{
-				ReplayOwner = &Open;
-				++Open;
-				Resolved = RHIPrivate::ResolveTransitions(Description.Infos);
-			}
-			else requiref(ReplayOwner == &Open, "All transition sources must begin on the same executor.");
+			requiref(Phase == EReplay::Begin && Context.GetPipeline() == GetSrcPipeline(),
+				"Transition begin already executed or unavailable on this pipeline.");
+			ReplayOwner = &Open;
+			++Open;
+			Resolved = RHIPrivate::ResolveTransitions(Description.Infos);
 			Context.RHIBeginTransition(Self);
+			Pending.store(EReplay::End);
 		}
 		else
 		{
-			requiref(Eligible && Remaining.Sources == ERHIPipeline::None && ReplayOwner == &Open,
-				"Transition end requires a matching begin on this executor for every source and can execute only once per destination.");
+			requiref(Phase == EReplay::End && Context.GetPipeline() == GetDstPipeline() && ReplayOwner == &Open,
+				"Transition end requires a matching begin on this executor.");
 			Context.RHIEndTransition(Self);
+			--Open;
 		}
-		Side = ERHIPipeline(uint8(Side) & ~uint8(Pipeline));
-		if (Remaining.Destinations == ERHIPipeline::None) --Open;
-		else Pending.store(Remaining);
 	}
 
 	FRHITransition::~FRHITransition() = default;
@@ -142,71 +112,25 @@ namespace Durin::RHIValidation
 		}
 	}
 
-	static size_t PipelineIndex(ERHIPipeline Pipeline)
-	{
-		check(IsSingleRHIPipeline(Pipeline));
-		return Pipeline == ERHIPipeline::Graphics ? 0 : 1;
-	}
-
 	bool FSubresourceState::Validate(ERHIAccess Expected, ERHIAccess& Tracked, EAccessCheck Mode,
 		ERHIPipeline RequiredPipelines, ERHIAccess AllowedReads) const
 	{
-		for (auto Pipeline : {ERHIPipeline::Graphics, ERHIPipeline::AsyncCompute})
-		{
-			if (IsSingleRHIPipeline(RequiredPipelines) && RequiredPipelines != Pipeline) continue;
-			const auto& State = States[PipelineIndex(Pipeline)];
-			Tracked = Mode == EAccessCheck::Binding ? State.Current.Access : State.Previous.Access;
+		const auto& State = AccessState;
+		Tracked = Mode == EAccessCheck::Binding ? State.Current.Access : State.Previous.Access;
 #if ENABLE_RHI_VALIDATION
-			if (State.bTransitioning && !(Mode == EAccessCheck::Rename && Expected == ERHIAccess::Discard
-				&& RequiredPipelines == ERHIPipeline::None && State.Previous.Pipelines != State.Current.Pipelines))
-				return false;
+		if (State.bTransitioning && !(Mode == EAccessCheck::Rename && Expected == ERHIAccess::Discard
+			&& RequiredPipelines == ERHIPipeline::None && State.Previous.Pipelines != State.Current.Pipelines))
+			return false;
 #endif
-			if (!MatchesPipelines(State.Previous.Pipelines, RequiredPipelines, Mode)) return false;
-			if (Expected != ERHIAccess::Discard && !MatchesAccess(Tracked, Expected, Mode, AllowedReads)) return false;
-		}
-		return true;
+		return MatchesPipelines(State.Previous.Pipelines, RequiredPipelines, Mode)
+			&& (Expected == ERHIAccess::Discard || MatchesAccess(Tracked, Expected, Mode, AllowedReads));
 	}
 
 	void FSubresourceState::Apply(ERHIAccess After, ERHIPipeline Target)
 	{
 		const FState State{After, Target};
-		States.fill({State, State});
+		AccessState = {State, State};
 	}
-
-#if ENABLE_RHI_VALIDATION
-	bool FSubresourceState::IsTransitioning(ERHIPipeline Pipelines) const
-	{
-		for (auto Pipeline : {ERHIPipeline::Graphics, ERHIPipeline::AsyncCompute})
-		{
-			if (IsSingleRHIPipeline(Pipelines) && Pipelines != Pipeline) continue;
-			const auto& State = States[PipelineIndex(Pipeline)];
-			if (State.bTransitioning) return true;
-		}
-		return false;
-	}
-
-	bool FSubresourceState::MatchesEnd(ERHIPipeline Pipeline, const FPipelineState& Transition) const
-	{
-		if (Transition.Current.Pipelines == ERHIPipeline::All)
-			return States[PipelineIndex(Pipeline)] == Transition;
-		// Exclusive completion replaces both slots. A join needs both Begins.
-		return std::ranges::all_of(States, [&](const auto& State) { return State == Transition; });
-	}
-
-	void FSubresourceState::BeginTransition(ERHIPipeline Pipeline, const FPipelineState& Transition)
-	{
-		if (Transition.Previous.Pipelines == ERHIPipeline::All) States[PipelineIndex(Pipeline)] = Transition;
-		else States.fill(Transition);
-	}
-
-	void FSubresourceState::EndTransition(ERHIPipeline Pipeline)
-	{
-		auto& State = States[PipelineIndex(Pipeline)];
-		const auto Target = State.Current;
-		State = {Target, Target};
-		if (Target.Pipelines != ERHIPipeline::All) States.fill(State);
-	}
-#endif
 
 	bool FBufferState::Validate(ERHIAccess Expected, ERHIAccess& OutTracked,
 		EAccessCheck Mode, ERHIPipeline Pipelines) const
@@ -239,7 +163,7 @@ namespace Durin::RHIValidation
 		return (size_t(Plane) * FullRange.NumArrayLayers + Layer) * FullRange.NumMips + Mip;
 	}
 
-	// Only called when the replacement determines both pipeline states.
+	// A whole-range replacement must preserve the latest fence on each queue.
 	void FTextureState::Collapse()
 	{
 		if (States.empty()) return;
@@ -274,7 +198,7 @@ namespace Durin::RHIValidation
 	auto FTextureState::Get(ERHITextureAspect Aspect, uint32 Mip, uint32 Layer) const -> ERHIAccess
 	{
 		check(Contains({Aspect, Mip, 1, Layer, 1}) && std::has_single_bit(unsigned(Aspect)));
-		return (States.empty() ? Whole : States[GetIndex(Aspect, Mip, Layer)]).States[0].Previous.Access;
+		return (States.empty() ? Whole : States[GetIndex(Aspect, Mip, Layer)]).AccessState.Previous.Access;
 	}
 
 	bool FTextureState::Validate(const FRHITextureSubresourceRange& Range,
@@ -304,6 +228,12 @@ namespace Durin::RHIValidation
 	}
 
 #if ENABLE_RHI_VALIDATION
+	static size_t PipelineIndex(ERHIPipeline Pipeline)
+	{
+		check(IsSingleRHIPipeline(Pipeline));
+		return Pipeline == ERHIPipeline::Graphics ? 0 : 1;
+	}
+
 	FResourceIdentity::FResourceIdentity(const FRHIBuffer* Buffer, uint64 Offset, uint64 Size)
 		: Resource(FBuffer{TRefCountPtr<const FRHIBuffer>(Buffer->GetValidationBacking()), Offset, Size})
 	{
@@ -374,19 +304,19 @@ namespace Durin::RHIValidation
 		{
 			if (!*Endpoint) continue;
 			bool Open = false;
-			(*Endpoint)->VisitStates([&](const FSubresourceState& State, auto...) { Open |= State.IsTransitioning(); });
+			(*Endpoint)->VisitStates([&](const FSubresourceState& State, auto...) { Open |= State.AccessState.bTransitioning; });
 			if (Open) return std::unexpected("Transient barrier overlaps an open split.");
 		}
 		if (Previous)
 		{
 			if (Previous->Lifetime != ELifetime::Acquired)
 				return std::unexpected("Transient discard without acquire or stale alias source.");
-			bool Joined = true;
+			bool Owned = true;
 			Before->VisitStates([&](const FSubresourceState& State, auto...) {
-				const auto Active = State.States[PipelineIndex(Pipeline)].Current.Pipelines;
-				Joined &= Active == ERHIPipeline::None || Active == Pipeline;
+				const auto Active = State.AccessState.Current.Pipelines;
+				Owned &= Active == ERHIPipeline::None || Active == Pipeline;
 			});
-			if (!Joined) return std::unexpected("Transient discard requires all users to join the releasing pipeline.");
+			if (!Owned) return std::unexpected("Transient discard requires ownership on the releasing pipeline.");
 		}
 		if (Next)
 		{
@@ -434,10 +364,10 @@ namespace Durin::RHIValidation
 		const auto Failure = [&](const char* Mismatch, const char* Busy) {
 			bool Open = false, NeedsBarrier = false;
 			VisitStates([&](const FSubresourceState& State, auto...) {
-				Open |= State.IsTransitioning(Pipeline);
+				Open |= State.AccessState.bTransitioning;
 				if (Mode == EAccessCheck::Binding && IsSingleRHIPipeline(Pipeline))
 				{
-					const auto& Slot = State.States[PipelineIndex(Pipeline)];
+					const auto& Slot = State.AccessState;
 					NeedsBarrier |= Slot.Current.Access != Slot.Previous.Access;
 				}
 			});
@@ -509,24 +439,24 @@ namespace Durin::RHIValidation
 	void FTracker::SplitTransition(const FRHITransition& Split, ERHIPipeline Pipeline, ETransitionPhase Phase)
 	{
 		const auto& Fence = Split.ValidationFence;
-		if (Phase == ETransitionPhase::End && Fence && Pipeline == Split.GetWaitPipeline())
+		if (Phase == ETransitionPhase::End && Fence)
 			AddOp(FFenceWait{Fence});
 		if (!Fence) Transition(Split.GetResolvedInfos(), Pipeline, Phase);
 		else if (!Split.GetInfos().empty())
 		{
-			if (!Fence->Resources)
+			if (Phase == ETransitionPhase::Begin)
 			{
-				RHI_VALIDATION_CHECK(Phase == ETransitionPhase::Begin);
 				Fence->Resources = FTransition::Capture(Split.GetResolvedInfos(), Pipeline, Phase);
-				Fence->Resources->Sources = Split.GetSrcPipelines();
-				Fence->Resources->Destinations = Split.GetDstPipelines();
+				Fence->Resources->SrcPipeline = Split.GetSrcPipeline();
+				Fence->Resources->DstPipeline = Split.GetDstPipeline();
 			}
+			RHI_VALIDATION_CHECK(Fence->Resources);
 			auto Batch = *Fence->Resources;
 			Batch.Phase = Phase;
 			Batch.Pipeline = Pipeline;
 			AddOp(std::move(Batch));
 		}
-		if (Phase == ETransitionPhase::Begin && Fence && Pipeline == Split.GetSignalPipeline())
+		if (Phase == ETransitionPhase::Begin && Fence)
 			AddOp(FFenceSignal{Fence});
 	}
 
@@ -553,18 +483,18 @@ namespace Durin::RHIValidation
 	auto FTransition::TryReplay() const -> std::expected<void, std::string>
 	{
 		RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipeline));
-		if (!HasRHIPipeline(Phase == ETransitionPhase::End ? Destinations : Sources, Pipeline)
-			|| (Phase == ETransitionPhase::Full && (Sources != Pipeline || Destinations != Pipeline))
-			|| (Sources == ERHIPipeline::All && Destinations == ERHIPipeline::All))
-			return std::unexpected("Invalid transition pipeline participation.");
+		if (!IsSingleRHIPipeline(SrcPipeline) || !IsSingleRHIPipeline(DstPipeline)
+			|| (Phase != ETransitionPhase::End && Pipeline != SrcPipeline)
+			|| (Phase != ETransitionPhase::Begin && Pipeline != DstPipeline))
+			return std::unexpected("Invalid transition pipeline.");
 
 		const auto Describe = [&](const FEntry& Entry) {
 			const auto* Image = std::get_if<FResourceIdentity::FTexture>(&Entry.Identity.Resource);
-			return FPipelineState{{Entry.Before, Sources}, {Entry.After, Destinations},
+			return FPipelineState{{Entry.Before, SrcPipeline}, {Entry.After, DstPipeline},
 				Image ? Image->Range : FRHITextureSubresourceRange{}, true, Entry.bDiscardTextureContents};
 		};
 
-		// Preflight every range before expanding storage or changing either reader.
+		// Preflight every range before expanding storage or changing ownership.
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
 			const auto& Entry = Entries[Index];
@@ -597,30 +527,25 @@ namespace Durin::RHIValidation
 				if (!Result) return;
 				if (Phase == ETransitionPhase::End)
 				{
-					if (!State.MatchesEnd(Pipeline, Transition))
+					if (State.AccessState != Transition)
 						Result = std::unexpected(std::format("Split end does not match an open transition at index {}.", Index));
 					return;
 				}
-				const auto Active = State.States[PipelineIndex(Pipeline)].Previous;
-				if (Active.Pipelines != Sources && (Sources == ERHIPipeline::All || Active.Access != ERHIAccess::None))
+				const auto Active = State.AccessState.Previous;
+				if (Active.Pipelines != SrcPipeline && Active.Access != ERHIAccess::None)
 					Result = std::unexpected(std::format(
 						"Transition source pipelines mismatch: active={} declared={} mip={} layer={}.",
-						uint32(Active.Pipelines), uint32(Sources), Mip, Layer));
+						uint32(Active.Pipelines), uint32(SrcPipeline), Mip, Layer));
 			});
 			if (!Result) return Result;
 		}
 
-		const bool bReplaceWhole = IsSingleRHIPipeline(Phase == ETransitionPhase::Begin ? Sources : Destinations);
 		for (const auto& Entry : Entries)
 		{
 			const auto Transition = Describe(Entry);
-			Entry.Identity.UpdateStates(bReplaceWhole, [&](FSubresourceState& State) {
-				switch (Phase)
-				{
-				case ETransitionPhase::Full: State.Apply(Entry.After, Pipeline); break;
-				case ETransitionPhase::Begin: State.BeginTransition(Pipeline, Transition); break;
-				case ETransitionPhase::End: State.EndTransition(Pipeline); break;
-				}
+			Entry.Identity.UpdateStates(true, [&](FSubresourceState& State) {
+				if (Phase == ETransitionPhase::Begin) State.AccessState = Transition;
+				else State.Apply(Entry.After, Pipeline);
 			});
 		}
 		return {};
@@ -633,10 +558,10 @@ namespace Durin::RHIValidation
 		return To == Queues.end() || From == Queues.end() ? 0 : To->MaxAwaitedFenceValues[From - Queues.begin()];
 	}
 
-	void FResourceIdentity::MarkUAVWrite(ERHIPipeline Pipeline) const
+	void FResourceIdentity::MarkUAVWrite() const
 	{
 		UpdateStates(false, [&](FSubresourceState& State) {
-			State.States[PipelineIndex(Pipeline)].Current.Access = ERHIAccess::None;
+			State.AccessState.Current.Access = ERHIAccess::None;
 		});
 	}
 
@@ -678,7 +603,7 @@ namespace Durin::RHIValidation
 		if (auto* Publication = std::get_if<FSetTrackedAccess>(&Op))
 		{
 			const auto [Access, Pipelines] = Publication->Published;
-			RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines) || Pipelines == ERHIPipeline::All);
+			RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipelines));
 			const auto Valid = Publication->Identity.Validate(Access, Pipelines, EAccessCheck::Publication);
 			RHI_VALIDATION_CHECKF(Valid, "Invalid access publication: {}", Valid.error());
 		}
@@ -690,7 +615,7 @@ namespace Durin::RHIValidation
 				const auto Valid = Identity.Validate(Writes->Access, Writes->Pipeline, EAccessCheck::Binding);
 				RHI_VALIDATION_CHECKF(Valid, "{} pass={}: {}", Writes->Diagnostic.Operation, Writes->Diagnostic.Pass.ToString(), Valid.error());
 			}
-			for (const auto& Identity : Writes->Resources.View()) Identity.MarkUAVWrite(Writes->Pipeline);
+			for (const auto& Identity : Writes->Resources.View()) Identity.MarkUAVWrite();
 		}
 		else if (auto* Lifetime = std::get_if<FTransientLifetime>(&Op))
 		{
@@ -703,13 +628,10 @@ namespace Durin::RHIValidation
 		{
 			const auto Pipeline = Transition->Pipeline;
 			RHI_VALIDATION_CHECK(Queues[PipelineIndex(Pipeline)].Queue == Queue);
-			// Only an explicit acquire can drop a remote participant. Preflight
-			// the entire batch before consuming tokens or publishing any state.
-			const auto Remote = Pipeline == ERHIPipeline::Graphics ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
-			if (Transition->Phase == ETransitionPhase::End && HasRHIPipeline(Transition->Sources, Remote)
-				&& !HasRHIPipeline(Transition->Destinations, Remote))
+			if (Transition->Phase == ETransitionPhase::End && Transition->SrcPipeline != Pipeline)
 			{
-				const auto Slot = PipelineIndex(Remote);
+				RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Transition->SrcPipeline));
+				const auto Slot = PipelineIndex(Transition->SrcPipeline);
 				const auto Awaited = Current.MaxAwaitedFenceValues[Slot];
 				for (const auto& Entry : Transition->Entries)
 					Entry.Identity.VisitStates([&](const FSubresourceState& State, auto, uint32 Mip, uint32 Layer) {

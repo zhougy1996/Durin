@@ -23,7 +23,7 @@ namespace Durin
 	class FSimpleLineFragmentShader : public FGlobalShader
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FSimpleLineFragmentShader)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_UNIFORM_BUFFER(Style);
 		END_SHADER_PARAMETERS();
 
@@ -41,7 +41,7 @@ namespace Durin
 	class FSimpleSpriteFragmentShader : public FGlobalShader
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FSimpleSpriteFragmentShader)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_TEXTURE(Atlas);
 			SHADER_PARAMETER_SAMPLER(AtlasSampler);
 			SHADER_PARAMETER_UNIFORM_BUFFER(IconStyle);

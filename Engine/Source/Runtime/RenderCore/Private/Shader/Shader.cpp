@@ -55,8 +55,7 @@ namespace Durin
 		std::string_view InDebugName,
 		FShaderFactoryFunction InFactory,
 		FShaderTypeCallbacks InTypeCallbacks,
-		const FShaderParametersMetadata* InParametersMetadata, EShaderTypeCategory InCategory,
-		FResolveShaderStaticUniform ResolveStaticUniform
+		const FShaderParametersMetadata* InParametersMetadata, EShaderTypeCategory InCategory
 	)
 		: Name(InName)
 		, TypeName(Name)
@@ -71,7 +70,7 @@ namespace Durin
 	{
 		if (ParametersMetadata)
 		{
-			auto Layout = Private::RegisterShaderParameters(*ParametersMetadata, ResolveStaticUniform);
+			auto Layout = Private::RegisterShaderParameters(*ParametersMetadata);
 			if (Layout) ParameterLayout = std::make_unique<const FRegisteredShaderParameters>(std::move(*Layout));
 			else ParameterLayoutError = Layout.error();
 		}
@@ -132,9 +131,6 @@ namespace Durin
 			if (Existing == CompileOptions.Macros.end()) CompileOptions.Macros.emplace_back(Name, "1");
 			else Existing->Value = "1";
 		}
-		if (!ParametersMetadata) return;
-		// A present zero signature is invalid and cannot reach a flight or cache.
-		CompileOptions.ParameterSignatures[{EntryPoint, Frequency}] = ParameterLayout ? ParameterLayout->Identity : FXxHash128{};
 		if (ParameterLayout)
 			for (const auto& Field : ParameterLayout->Fields)
 				if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)

@@ -81,7 +81,9 @@ At first use the RHI shader resolves descriptor locations from its compiled
 stage. Each static assignment identifies the uniform slot and either
 the constant data or a resource table index. The RHI shader owns the runtime
 mapping. Creation needs no material instance or auxiliary binding array. The recording list applies all mapped slots on the first draw after
-a graphics pipeline bind. A later uniform replacement updates only its slot.
+a graphics pipeline bind. `SetStaticUniformBuffers` replaces the full batch and
+marks only changed slots dirty, including slots omitted from the new batch.
+`SetStaticUniformBuffer` overrides one slot between draws.
 [GPU Scene](../Scene/GPUScene.md) supplies instance IDs through a vertex stream.
 Each command list tracks the bound buffer and byte offset during mesh submission.
 

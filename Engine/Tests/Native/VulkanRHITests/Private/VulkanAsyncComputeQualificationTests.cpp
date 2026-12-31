@@ -39,7 +39,6 @@ namespace Durin::VulkanRHI
 			const char* Name;
 			const char* Policy;
 			bool bAsync;
-			bool bOrdered;
 		};
 
 		struct FReaders
@@ -96,7 +95,7 @@ namespace Durin::VulkanRHI
 				auto CS = Graph.AllocParameters<FSharedComputeParameters>();
 				CS->Input = View;
 				CS->Output = Graph.CreateUAV(Import(Storage, "Storage"), Whole);
-				const auto Dispatch = Graph.AddPass("Compute", CS, Variant.bAsync ? ERDGPassFlags::AsyncCompute : ERDGPassFlags::Compute,
+				Graph.AddPass("Compute", CS, Variant.bAsync ? ERDGPassFlags::AsyncCompute : ERDGPassFlags::Compute,
 					[&](FRHICommandListImmediate& List, const FSharedComputeParameters& P) {
 						const FRHIBreadcrumbScope Scope(List, "AsyncRDG.Compute", Compute);
 						List.SetComputePipelineState(*Readers.Compute);
@@ -115,7 +114,6 @@ namespace Durin::VulkanRHI
 						List.Draw({.VertexCount = 3});
 					});
 				Graph.SetPassTimingQuery(Draw, Raster);
-				if (Variant.bOrdered) Graph.AddPassDependency(Dispatch, Draw);
 
 				Commands.GetExecutor().SubmitBeginFrame();
 				// A query cannot remain open across RDG submission boundaries.
@@ -203,7 +201,14 @@ namespace Durin::VulkanRHI
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (Variant.bAsync && !Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "No independent compute queue";
 		ASSERT_EQ(Queues.HasIndependentComputeQueue(), Variant.bAsync);
-		ASSERT_EQ(Queues.SupportsSharedResourceReads(), std::string_view(Variant.Policy) == "same-family");
+		if (Variant.bAsync)
+		{
+			const auto Graphics = std::ranges::find(Queues.Queues, Queues.Graphics, &FRHIQueueInfo::Id);
+			const auto Compute = std::ranges::find(Queues.Queues, Queues.Compute, &FRHIQueueInfo::Id);
+			ASSERT_NE(Graphics, Queues.Queues.end());
+			ASSERT_NE(Compute, Queues.Queues.end());
+			ASSERT_EQ(Graphics->OwnershipDomain == Compute->OwnershipDomain, std::string_view(Variant.Policy) == "same-family");
+		}
 		if (!GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps ||
 			!std::ranges::all_of(Queues.Queues, [](const auto& Q) { return Q.bTimestamps; }))
 			GTEST_SKIP() << "Queue timestamps unavailable";
@@ -290,9 +295,8 @@ namespace Durin::VulkanRHI
 	}
 
 	INSTANTIATE_TEST_SUITE_P(Topology, FAsyncComputeQualification, testing::Values(
-		FVariant{"Serial", "disabled", false, false},
-		FVariant{"Ordered", "same-family", true, true},
-		FVariant{"Shared", "same-family", true, false},
-		FVariant{"Dedicated", "dedicated", true, false}),
+		FVariant{"Serial", "disabled", false},
+		FVariant{"SameFamily", "same-family", true},
+		FVariant{"Dedicated", "dedicated", true}),
 		[](const auto& Info) { return Info.param.Name; });
 }

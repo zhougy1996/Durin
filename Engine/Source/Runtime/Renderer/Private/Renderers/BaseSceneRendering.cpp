@@ -25,23 +25,11 @@ namespace Durin
 {
 	DEFINE_RDG_PARAMETERS(FBaseScenePassResources)
 
-	auto FBasePassUniformParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	auto FBasePassUniformParameters::GetStructMetadata() -> const FShaderParametersMetadata*
 	{
-		using P = FBasePassUniformParameters;
-		constexpr auto Texture = [](const char* Name, uint32 Offset) {
-			return MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>(Name, Offset);
-		};
-		static const std::array Members{
-			MakeRDGUniformConstantsMetadata<FViewLightingUniform>("Lighting", offsetof(P, Lighting)),
-			MakeRDGBufferSRVMetadata<P, FRDGBufferSRVRef>("LocalLights", offsetof(P, LocalLights)),
-			MakeRDGBufferSRVMetadata<P, FRDGBufferSRVRef>("SkyIrradianceSH", offsetof(P, SkyIrradianceSH)),
-			Texture("EnvironmentPrefiltered", offsetof(P, EnvironmentPrefiltered)),
-			Texture("EnvironmentBrdfLut", offsetof(P, EnvironmentBrdfLut)),
-			MakeRDGSamplerMetadata("EnvironmentSampler", offsetof(P, EnvironmentSampler)),
-			Texture("DirectionalShadowTexture", offsetof(P, DirectionalShadowTexture)),
-			MakeRDGSamplerMetadata("DirectionalShadowSampler", offsetof(P, DirectionalShadowSampler))};
-		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::BasePass);
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FBasePassUniformParameters", Members, &Layout);
+		static constexpr auto Members = GetUniformMembers();
+		static constexpr auto Metadata = MakeInlineShaderParametersMetadata<FBasePassUniformParameters>(
+			"FBasePassUniformParameters", Members, StaticSlot);
 		return &Metadata;
 	}
 

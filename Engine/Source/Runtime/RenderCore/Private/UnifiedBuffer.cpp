@@ -11,11 +11,11 @@ namespace Durin
 		class FScatterCopyCS final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FScatterCopyCS, "ScatterUpload", ERDGAccessDomain::Compute)
-				RDG_SHADER_STORAGE_BUFFER(ScatterIndices, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(ScatterData, ERDGUse::Read)
-				RDG_SHADER_STORAGE_BUFFER(ScatterDestination, ERDGUse::Write)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_NAMED_SHADER_PARAMETERS("ScatterUpload")
+				RDG_SHADER_STORAGE_BUFFER_SRV(ScatterIndices)
+				RDG_SHADER_STORAGE_BUFFER_SRV(ScatterData)
+				RDG_SHADER_STORAGE_BUFFER_UAV(ScatterDestination, true)
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FScatterCopyCS, FGlobalShader, "/Engine/ScatterUpload", EShaderFrequency::Compute, "ScatterMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FScatterCopyCS);

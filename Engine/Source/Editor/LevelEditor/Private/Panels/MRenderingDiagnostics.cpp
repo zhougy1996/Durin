@@ -16,6 +16,10 @@
 
 namespace Durin::LevelEditor
 {
+	static constexpr Diagnostics::FResourcePorts InputOnly{.Input = true};
+	static constexpr Diagnostics::FResourcePorts OutputOnly{.Output = true};
+	static constexpr Diagnostics::FResourcePorts InputOutput{.Input = true, .Output = true};
+
 	using namespace Diagnostics;
 
 	namespace
@@ -226,7 +230,7 @@ namespace Durin::LevelEditor
 	}
 
 	auto FMonaRenderingDiagnostics::Section(const std::shared_ptr<MVerticalBox>& Parent, std::string Name, std::optional<size_t> Count,
-		std::optional<ERDGUse> Role) -> std::shared_ptr<MVerticalBox>
+		std::optional<Diagnostics::FResourcePorts> Role) -> std::shared_ptr<MVerticalBox>
 	{
 		auto Group = MNew<MVerticalBox>({});
 		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
@@ -453,8 +457,8 @@ namespace Durin::LevelEditor
 		size_t Writers = 0, Readers = 0;
 		for (const auto& [Index, Role] : Users)
 		{
-			Writers += Role != ERDGUse::Read;
-			Readers += Role != ERDGUse::Write;
+			Writers += Role.Output;
+			Readers += Role.Input;
 		}
 		return std::format("{}\n{}\nWriters {}    Readers {}", Resource.Name, ResourceSummary(Resource), Writers, Readers);
 	}
@@ -523,11 +527,11 @@ namespace Durin::LevelEditor
 		Body->AddSlot({.Content = MNew<MLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {6, 0, 6, 4}}});
 		const auto& Projection = Diagram->Projection;
 		const auto& Access = Projection.ResourceUsers[Id];
-		for (auto Use : {ERDGUse::Write, ERDGUse::ReadWrite, ERDGUse::Read})
+		for (auto Use : {OutputOnly, InputOutput, InputOnly})
 		{
 			const auto Count = std::ranges::count_if(Access, [Use](const auto& Pair) { return Pair.second == Use; });
 			if (!Count) continue;
-			auto Group = Section(Body, Use == ERDGUse::Write ? "Written by" : Use == ERDGUse::Read ? "Read by" : "Read and written by", Count, Use);
+			auto Group = Section(Body, Use == OutputOnly ? "Written by" : Use == InputOnly ? "Read by" : "Read and written by", Count, Use);
 			for (const auto& [Index, Role] : Access)
 			{
 				if (Role != Use) continue;
@@ -580,14 +584,14 @@ namespace Durin::LevelEditor
 		for (const auto& Field : Graph.Parameters)
 			if (Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.bPresent && Field.ResourceId < Graph.Resources.size())
 				Bindings.push_back(&Field);
-		for (auto Use : {ERDGUse::Read, ERDGUse::ReadWrite, ERDGUse::Write})
+		for (auto Use : {InputOnly, InputOutput, OutputOnly})
 		{
 			std::vector<uint32> Ids;
 			const auto& Users = Diagram->Projection.ResourceUsers;
 			for (uint32 Id = 0; Id < Users.size(); ++Id)
 				if (auto It = Users[Id].find(PassIndex); It != Users[Id].end() && It->second == Use) Ids.push_back(Id);
 			if (Ids.empty()) continue;
-			auto Group = Section(Body, Use == ERDGUse::Read ? "Inputs" : Use == ERDGUse::Write ? "Outputs" : "Read / write", Ids.size());
+			auto Group = Section(Body, Use == InputOnly ? "Inputs" : Use == OutputOnly ? "Outputs" : "Read / write", Ids.size());
 			for (auto Id : Ids)
 			{
 				const auto& Resource = Graph.Resources[Id];

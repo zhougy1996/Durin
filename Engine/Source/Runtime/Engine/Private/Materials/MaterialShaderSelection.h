@@ -22,7 +22,8 @@ namespace Durin
 
 	// Generated uniforms and the registered pass and factory declarations compose here.
 	auto BuildMaterialResourceDeclarations(const FUniformExpressionSet& Uniforms,
-		std::span<const FMaterialParameterCollectionLayout> Collections) -> std::vector<FShaderParameterField>;
+		std::span<const FMaterialParameterCollectionLayout> Collections,
+		std::string* OutSource = nullptr) -> std::vector<FShaderParameterField>;
 	auto MaterialBindingSignature(const FMaterialShaderEntryDescriptor& Descriptor, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections) -> FXxHash128;
 }

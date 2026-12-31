@@ -60,8 +60,8 @@ locations and file timestamps can guide local discovery only.
 
 The compiler, in-memory cache and DDC use one compile action identity. It covers
 the source tree, virtual root, ordered search paths, target settings, producer
-and adapter versions, entry points and frequencies, normalized macros,
-parameter signatures and static uniform assignments. A change to discovery
+and adapter versions, entry points and frequencies, normalized macros
+and static uniform assignments. Host layout signatures stay with shader maps. A change to discovery
 alone need not invalidate an equivalent compiled result.
 
 Generated requests can declare up to 64 source trees. Verify each fingerprint
@@ -235,7 +235,9 @@ The coordinator publishes the resulting buffer alongside package outputs.
 physical interfaces and code hashes. Each `CodeHash` addresses one binary
 across all maps. Different interfaces can share code and still occupy distinct
 slots. New registrations compare same-hash contents and reject conflicts.
-Registered parameter signature v4 includes the logical parameter type.
+Registered parameter signature v6 hashes fields in emitted name order. It
+covers emitted names, logical and declared shader types, extents, optionality,
+resource shapes, static assignments, constant buffer sizes and layout hashes.
 
 Library admission verifies the directory digest, bounds and required requests.
 The first load of a resource validates its metadata and code references.
@@ -269,9 +271,8 @@ to typed target storage without reconstructing a compiler map. See the
 Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
-schema identity. Registered compile requests key the signature by entry point
-and frequency. Explicit zero signatures and signatures without a matching
-entry fail before cache lookup. DSLB v25 and DMSM v24 use the same RenderCore
+schema identity. Each registered type validates the shared compiler output
+when constructing its map. DSLB v25 and DMSM v24 use the same RenderCore
 ShaderMap archive. It starts with the resource hash, then binding content v1,
 the logical entry count and entries sorted by type, permutation and factory.
 Each entry references a resource slot and carries portable bindings.

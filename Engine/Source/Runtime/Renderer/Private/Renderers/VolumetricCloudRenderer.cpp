@@ -35,33 +35,33 @@ namespace Durin
 
 		struct FCloudSpatialInputs
 		{
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudSpatialInputs, "CloudSpatialInputs", ERDGAccessDomain::Graphics)
+			BEGIN_NAMED_SHADER_PARAMETERS("CloudSpatialInputs")
 				RDG_SHADER_TEXTURE_SRV(BaseDensity, "")
 				RDG_SHADER_TEXTURE_SRV(DetailDensity, "")
 				RDG_SHADER_TEXTURE_SRV(WeatherTexture, "")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "")
-				RDG_SHADER_SAMPLER(DensitySampler)
-				RDG_SHADER_UNIFORM_BUFFER(Params)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+				SHADER_PARAMETER_SAMPLER(DensitySampler)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
+			END_SHADER_PARAMETERS()
 		};
 
 		class FCloudFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudFragmentShader, "CloudSpatialRaster", ERDGAccessDomain::Graphics)
-				RDG_SHADER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
+			BEGIN_NAMED_SHADER_PARAMETERS("CloudSpatialRaster")
+				SHADER_PARAMETER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
 				RENDER_TARGET_BINDING_SLOTS()
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudFragmentShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Fragment, "CloudFragmentMain");
 		};
 
 		class FCloudComputeShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudComputeShader, "CloudSpatialCompute", ERDGAccessDomain::Compute)
-				RDG_SHADER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
-				RDG_SHADER_TEXTURE_UAV(CloudOutput, "", ERDGUse::Write, true)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_NAMED_SHADER_PARAMETERS("CloudSpatialCompute")
+				SHADER_PARAMETER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
+				RDG_SHADER_TEXTURE_UAV(CloudOutput, "", true)
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudComputeShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Compute, "CloudComputeMain");
 		};
 
@@ -80,27 +80,27 @@ namespace Durin
 		class FCloudTemporalFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudTemporalFragmentShader, "FCloudTemporalPassParameters", ERDGAccessDomain::Graphics)
+			BEGIN_NAMED_SHADER_PARAMETERS("FCloudTemporalPassParameters")
 				RDG_SHADER_TEXTURE_SRV(CurrentCloud, "")
 				RDG_SHADER_TEXTURE_SRV(PreviousCloud, "")
-				RDG_SHADER_SAMPLER(HistorySampler)
-				RDG_SHADER_UNIFORM_BUFFER(Params)
+				SHADER_PARAMETER_SAMPLER(HistorySampler)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
 				RENDER_TARGET_BINDING_SLOTS()
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudTemporalFragmentShader, FGlobalShader, "/Engine/VolumetricCloudTemporal", EShaderFrequency::Fragment, "FragmentMain");
 		};
 
 		class FCloudCompositeFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudCompositeFragmentShader, "FVolumetricCloudCompositePassParameters", ERDGAccessDomain::Graphics)
+			BEGIN_NAMED_SHADER_PARAMETERS("FVolumetricCloudCompositePassParameters")
 				RDG_SHADER_TEXTURE_SRV(SceneColorTexture, "")
 				RDG_SHADER_TEXTURE_SRV(CloudTexture, "")
 				RDG_SHADER_TEXTURE_SRV(SceneDepthTexture, "")
 				RDG_SHADER_TEXTURE_SRV(DebugTexture, "")
-				RDG_SHADER_UNIFORM_BUFFER(Params)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
 				RENDER_TARGET_BINDING_SLOTS()
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudCompositeFragmentShader, FGlobalShader, "/Engine/VolumetricCloudComposite", EShaderFrequency::Fragment, "FragmentMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FCloudVertexShader);

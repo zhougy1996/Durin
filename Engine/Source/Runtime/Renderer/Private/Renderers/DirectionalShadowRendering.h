@@ -12,9 +12,9 @@ namespace Durin
 	struct FDirectionalShadow;
 
 	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)
-		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef))
+		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams))
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots))
 	END_RDG_PARAMETERS();
 
 	struct FDirectionalShadowFeatureInputs final

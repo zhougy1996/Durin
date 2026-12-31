@@ -12,11 +12,11 @@ namespace Durin
 	class FSplineMeshVertexFactoryShaderParameters
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexFactoryShaderParameters)
+		BEGIN_SHADER_PARAMETERS()
+#define MATERIAL_PARAMETER DURIN_MATERIAL_PARAMETER
 #include "Material/SplineParameters.inl"
+#undef MATERIAL_PARAMETER
 		END_SHADER_PARAMETERS();
-		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-		{ return GetShaderParametersMetadataOrNull<FSplineMeshVertexFactoryShaderParameters>(); }
 		static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
 		{
 			const auto* Spline = dynamic_cast<const FSplineMeshBatchBinding*>(&Binding);
@@ -26,8 +26,6 @@ namespace Durin
 		}
 	};
 
-	DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FSplineMeshBatchBinding, EShaderFrequency::Vertex,
-		FSplineMeshVertexFactoryShaderParameters);
 	auto FStaticMeshBatchBinding::StaticType() -> const FVertexFactoryType*
 	{
 		static const FVertexFactoryType Type("LocalVertexFactory",
@@ -55,7 +53,7 @@ namespace Durin
 					if (P.Frequency == EShaderFrequency::Vertex) Options.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
 				},
 #endif
-			}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());
+			}.RegisterParameters<EShaderFrequency::Vertex, FSplineMeshVertexFactoryShaderParameters>());
 		return &Type;
 	}
 

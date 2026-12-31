@@ -872,16 +872,14 @@ namespace Durin::VulkanRHI
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
 		requiref(VulkanTransition && &VulkanTransition->Device == &Device,
 			"Vulkan split transition has an incompatible backend object.");
-		if (VulkanTransition->Handoff) VulkanTransition->PrepareHandoff();
-		if (GetPipeline() == Transition->GetSignalPipeline())
+		if (Transition->IsCrossPipeline())
 		{
 			if (VulkanTransition->Handoff) RecordHandoff(VulkanTransition, true);
 			else VulkanTransition->ExecutionSignal = GetPayload(EPhase::Signal).GetSyncPoint();
 			return;
 		}
-		if (VulkanTransition->Handoff || Transition->GetInfos().empty()) return;
-		requiref(VulkanTransition->BeginOn(Queue->GetId()),
-			"Vulkan split transition begin is not single-use.");
+		if (Transition->GetInfos().empty()) return;
+		VulkanTransition->LocalQueue = Queue->GetId();
 		if (!Device.GetQueueCapabilities().bSplitBarriers) return;
 		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
 		const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
@@ -909,21 +907,20 @@ namespace Durin::VulkanRHI
 		auto VulkanTransition = std::dynamic_pointer_cast<FVulkanTransition>(Transition);
 		requiref(VulkanTransition && &VulkanTransition->Device == &Device,
 			"Vulkan split transition has an incompatible backend object.");
-		if (GetPipeline() == Transition->GetWaitPipeline())
+		if (Transition->IsCrossPipeline())
 		{
 			AddTransitionWait(*VulkanTransition);
 			VulkanTransition->ExecutionSignal = {};
 			if (VulkanTransition->Handoff) RecordHandoff(VulkanTransition, false);
-		}
-		if (VulkanTransition->Handoff) return;
-		if (Transition->GetInfos().empty())
-		{
-			if (HasRHIPipeline(Transition->GetSrcPipelines(), GetPipeline()))
-				GetCommandBuffer()->GetHandle().pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
-					vk::PipelineStageFlagBits::eAllCommands, {}, {}, {}, {});
 			return;
 		}
-		requiref(VulkanTransition->EndOn(Queue->GetId()),
+		if (Transition->GetInfos().empty())
+		{
+			GetCommandBuffer()->GetHandle().pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+				vk::PipelineStageFlagBits::eAllCommands, {}, {}, {}, {});
+			return;
+		}
+		requiref(VulkanTransition->LocalQueue == Queue->GetId(),
 			"Vulkan split transition must end on the physical queue where it began.");
 		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
 		if (!VulkanTransition->GetEvent()) return RecordBarriers(Batch);

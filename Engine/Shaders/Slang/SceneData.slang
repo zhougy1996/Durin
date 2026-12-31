@@ -1,7 +1,7 @@
 module SceneData;
 import Material.MeshUniforms;
 
-#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;
 #include "Material/GPUSceneParameters.inl"
 #undef MATERIAL_PARAMETER
 

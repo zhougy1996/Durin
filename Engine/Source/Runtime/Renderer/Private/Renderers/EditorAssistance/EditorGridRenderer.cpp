@@ -27,7 +27,7 @@ namespace Durin
 	class FEditorGridFragmentShader : public FGlobalShader
 	{
 	public:
-		BEGIN_SHADER_PARAMETERS(FEditorGridFragmentShader)
+		BEGIN_SHADER_PARAMETERS()
 			SHADER_PARAMETER_UNIFORM_BUFFER(Grid);
 		END_SHADER_PARAMETERS();
 

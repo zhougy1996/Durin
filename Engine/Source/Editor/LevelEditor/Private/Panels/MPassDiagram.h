@@ -26,7 +26,7 @@ namespace Durin::LevelEditor
 		auto Select(size_t Row, bool Center = false) -> void;
 		auto Fit() -> void;
 		auto SetResource(std::optional<uint32> Id, bool Frame) -> void;
-		static auto AccessColor(ERDGUse Use) -> uint32;
+		static auto AccessColor(Diagnostics::FResourcePorts Use) -> uint32;
 		auto SetFocusDependencies(bool On) -> void;
 		auto PassIndex(size_t Row) const -> size_t { return Projection.Passes[Row]; }
 		auto Selection() const -> std::optional<size_t> { return Selected; }
@@ -67,7 +67,7 @@ namespace Durin::LevelEditor
 		std::vector<FVector2f> Centers;
 		std::vector<size_t> VisibleRows;
 		std::optional<uint32> Resource;
-		std::vector<std::optional<ERDGUse>> Access;
+		std::vector<std::optional<Diagnostics::FResourcePorts>> Access;
 		std::optional<FMonaRect> Framed;
 		std::optional<FVector2f> BackgroundClick;
 		std::vector<std::vector<FVector2f>> Paths;

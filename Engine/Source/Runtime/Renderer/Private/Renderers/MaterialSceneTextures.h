@@ -5,8 +5,7 @@
 #include "RendererAPI.h"
 #include "Renderers/ScreenPassTexture.h"
 #include "RDG/RDG.h"
-#include "RHIShaderParameters.h"
-#include "Shader/MaterialShader.h"
+#include "RDG/RDGShaderParameterStruct.h"
 
 namespace Durin
 {
@@ -40,41 +39,34 @@ namespace Durin
 		std::optional<FScreenPassTexture> AmbientOcclusion;
 		std::array<FVector4f, 4> ProjectionRows{};
 	};
-	struct FMaterialSceneTexturePassParameters
+
+	struct FPostProcessMaterialParameters
 	{
-		static auto ResolveProvider(const FShaderParameterField& Field) -> FMaterialPassProvider;
-		FRDGTextureSRVRef PostProcessInput0 = nullptr;
-		FRDGTextureSRVRef PostProcessInput2 = nullptr;
-		FRDGTextureSRVRef PostProcessInput3 = nullptr;
-		FRDGTextureSRVRef MaterialSceneDepth = nullptr;
-		FRDGTextureSRVRef MaterialGBufferMaterial = nullptr;
-		FRDGTextureSRVRef MaterialGBufferNormals = nullptr;
-		FRDGTextureSRVRef MaterialGBufferSurface = nullptr;
-		FRDGTextureSRVRef MaterialAmbientOcclusion = nullptr;
-		FMaterialSceneTextureUniform Uniform;
-		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+		BEGIN_SHADER_PARAMETERS()
+			DURIN_MATERIAL_PARAMETER(MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, true)
+#define SCENE_PARAMETER_Texture(Name, SlangType, Binding, Optional) \
+			FRDGTextureSRVRef Name = nullptr; \
+			PRIVATE_RDG_FIELD() \
+			{ \
+				auto Member = RDG_MEMBER(FParameters, Name); \
+				Member.ShaderType = #SlangType; \
+				Member.bOptional = Optional; \
+				return Member; \
+			}
+#define SCENE_PARAMETER_UniformBuffer DURIN_MATERIAL_PARAMETER
+#define SCENE_PARAMETER_Sampler DURIN_MATERIAL_PARAMETER
+#define MATERIAL_PARAMETER(Name, SlangType, Binding, Optional) \
+			SCENE_PARAMETER_##Binding(Name, SlangType, Binding, Optional)
+#include "Material/SceneTexturesParameters.inl"
+#undef MATERIAL_PARAMETER
+#undef SCENE_PARAMETER_Sampler
+#undef SCENE_PARAMETER_UniformBuffer
+#undef SCENE_PARAMETER_Texture
+			RENDER_TARGET_BINDING_SLOTS()
+		END_SHADER_PARAMETERS()
 	};
-	// Validates the declared scene reads and prepares their shader parameters.
-	RENDERER_API auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph,
-		const FMaterialShaderBindingLayout& Layout, const FMaterialSceneTextureInputs& Inputs,
-		FMaterialSceneTexturePassParameters& OutParameters) -> bool;
-	struct FMaterialSceneTextureBindings
-	{
-		struct FTextureBinding
-		{
-			uint32 SetIndex;
-			uint32 BindingIndex;
-			size_t Offset;
-		};
-		std::vector<FTextureBinding> Textures;
-		std::array<FSamplerRHIRef, 2> Samplers;
-		FRHIUniformBufferRange Uniform;
-		std::vector<FRHIShaderParameterResource> Parameters;
-	};
-	RENDERER_API auto PrepareMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
-		const FMaterialShaderBindingLayout& Layout, const FMaterialSceneTexturePassParameters& Scene)
-		-> std::expected<FMaterialSceneTextureBindings, std::string>;
-	RENDERER_API auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
-		const FMaterialSceneTexturePassParameters& Scene,
-		std::vector<FRHIShaderParameterResource>& Parameters) -> void;
+
+	auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const FShaderParameterBindings& Bindings, const FMaterialSceneTextureInputs& Inputs,
+		FRDGTextureRef Target, FPostProcessMaterialParameters::FParameters& Parameters) -> bool;
 }

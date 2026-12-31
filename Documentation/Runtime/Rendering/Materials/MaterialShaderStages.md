@@ -222,8 +222,8 @@ On a generated material stage miss, ShaderBuild can supply serialized Slang
 imports to a fresh compiler session. Its process-local FIFO retains up to 128
 modules and 32 MiB of IR. Each stage compiles its own generated root and entry.
 Reuse requires the same compiler environment, target, ordered search roots,
-captured file paths and contents, and effective macros. Parameter signatures
-participate in stage compilation keys only. Imported IR reuse includes every
+captured file paths and contents, and effective macros. Material jobs retain the binding
+signature for shader map construction and Cook validation. Imported IR reuse includes every
 source macro and requires no source scan for identity-only defines.
 A failed or diagnostic-bearing compile with cached imports retries against the
 original sealed sources.
@@ -234,24 +234,25 @@ does not predict the number of compiler invocations or device shaders.
 
 ## Logical bindings and runtime projection
 
-Each parameter owner shares its declaration list between Slang and registered
-C++ parameter metadata: View, Primitive, Surface, GPUScene, Spline, HitProxy and
-SceneTextures. Members describe names, shader types, resource/runtime kinds,
-required/optional policy and Draw/Pass lifetime scope. They contain no descriptor
-numbers or ordinal pass masks.
+The C++ and Slang paths share four declaration arguments in
+`MATERIAL_PARAMETER(Name, Type, BindingType, Optional)`. Registration assigns
+fields to the generated, shader or vertex factory group. The compiler
+chooses descriptor locations.
 
 The uniform expression set and collection layouts define the first group
 of portable member ranks. The material uniform comes first, followed by a
 texture and sampler pair per physical slot, then collections in layout order.
 Render layout version 8 covers the uniform byte count and ordered resource
 dimensions. Parameter names and sampler overrides stay with uniform expressions.
-Translation generates one transient declaration list for both Slang generation
-and binding, including the reserved header and constant member offsets.
+Material compilation emits the Slang declarations once for all jobs in the map.
+The same traversal builds binding fields and hashes constant layouts including
+the reserved header and member offsets. Cooked loading skips source generation.
 
 Registered shader fields and then factory fields follow the resource ranks.
+Each registered group uses emitted shader name order.
 One compiler map binds all three groups and checks completeness across them.
-The content signature combines shader identity, registered parameter and
-provider semantics, render layout identity and ordered collection GUIDs and
+The content signature combines shader identity, registered parameter
+schemas, render layout identity and ordered collection GUIDs and
 layout identities. It excludes instance values and target host offsets.
 
 ShaderBuild reflects compiler allocation, resource dimensions and top-level
@@ -268,31 +269,28 @@ unclaimed locations or incompatible resource types reject the candidate.
 Rendering uses the
 resolved layouts.
 
-`FMaterialShader` maps live owner slots to indexed material and collection
-resources, view constants and scene providers. Optimization may remove
-optional reads. Each shader owns its draw layout and material time dependency.
-`FMeshMaterialShader` owns the relocated
-parameters for its factory and frequency. Post-processing retains the map
-and uses the selected layout's scene mask and registered offsets.
-The graph supplies current resources at execution.
+`FMaterialShader` maps generated slots to indexed material and collection
+resources. Its declared parameters use the same host relocation as global
+shaders. Static uniform members bind through RHI slots and stay out of the
+host submission table. `FMeshMaterialShader` owns the relocated parameters
+for its factory and frequency. Post-processing retains the shader map and
+uses its live bindings to select graph inputs.
 
 The material shader map owns the typed shader instances. Its resource
 owns the stages and creates device shaders on demand. Several entries
 can select the same stage.
 
-Renderer resolves static uniform membership from RDG metadata at shader
-registration. Generated compile requests carry the static slots
+Typed uniform declarations supply static membership to shader registration.
+PostProcess binds the view through its ordinary parameter structure. HitProxy overrides its slot before each draw. Generated compile requests carry the static slots
 and resource indices by shader name. ShaderBuild assigns static slots
 before publishing the stage identity. Cook and runtime validate binding
 locations, uniform layouts and Preshader limits before use. Editor maps
 keep their source dependencies for reload. Shader layouts retain direct material
 resources and fullscreen view constants.
 Mesh view constants and the editor HitProxy uniform use static slots.
-PostProcess consumes the accepted description directly for material and scene
-bindings. Mesh pass/material lifetime filtering follows provider semantics rather
-than descriptor set numbers; instance-selection replacement retains its accepted
-location instead of assuming set 0/binding 31. RDG continues to own declared scene reads, texture views and resource
-lifetimes; physical binding metadata does not manufacture graph dependencies.
+PostProcess combines generated resources with the shader's typed pass
+parameters. Instance-selection replacement retains its accepted location.
+RDG owns declared scene reads, texture views and resource lifetimes.
 
 ## Atomic admission
 

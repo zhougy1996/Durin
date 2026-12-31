@@ -54,6 +54,17 @@ namespace Durin
 
 	using FRHIParallelRenderPassRef = std::shared_ptr<const FRHIParallelRenderPassInfo>;
 
+	// A batch replaces every slot. Explicit single-slot writes can override it between draws.
+	class FRHIStaticUniformBuffers
+	{
+	public:
+		RHI_API void Add(FRHIUniformBuffer& Uniform);
+
+	private:
+		friend class FRHIComputeCommandList;
+		std::array<TRefCountPtr<FRHIUniformBuffer>, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> Slots{};
+	};
+
 	// Provides backend-neutral command recording shared by regular and immediate lists.
 	class FRHICommandListBase
 	{
@@ -264,7 +275,7 @@ namespace Durin
 		std::unique_ptr<FRHICommandStorage> Storage;
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
 		uint32 DirtyGraphicsSlots = 0;
-		std::array<TRefCountPtr<FRHIUniformBuffer>, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
+		FRHIStaticUniformBuffers StaticUniformBuffers;
 		ERecordingState RecordingState = ERecordingState::Recording;
 		ERHIPipeline ActivePipeline = ERHIPipeline::None;
 		bool bHasActiveGraphicsPipelineState = false;
@@ -321,6 +332,8 @@ namespace Durin
 		RHI_API auto DispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
 			-> void;
 		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
+		RHI_API void SetStaticUniformBuffers(const FRHIStaticUniformBuffers& Bindings);
+		auto GetStaticUniformBuffers() const -> const FRHIStaticUniformBuffers& { return StaticUniformBuffers; }
 		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
 		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> FRHIUniformBuffer*;
 #if ENABLE_RHI_VALIDATION

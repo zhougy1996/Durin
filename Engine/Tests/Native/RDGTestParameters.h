@@ -18,13 +18,13 @@ namespace Durin::RDGTest
 	}
 
 	BEGIN_RDG_PARAMETERS(FBuffer, inline)
-		RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess))
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FBuffer)
 
 	BEGIN_RDG_PARAMETERS(FBufferPair, inline)
-		RDG_PARAMETER_FIELD(Buffer1, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-		RDG_PARAMETER_FIELD(Buffer2, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(Buffer1, (FRDGBufferAccess))
+		RDG_PARAMETER_FIELD(Buffer2, (FRDGBufferAccess))
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FBufferPair)
 
@@ -42,13 +42,13 @@ namespace Durin::RDGTest
 	}
 
 	BEGIN_RDG_PARAMETERS(FTexture, inline)
-		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess))
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FTexture)
 
 	BEGIN_RDG_PARAMETERS(FBufferTexture, inline)
-		RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+		RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess))
+		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess))
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FBufferTexture)
 }

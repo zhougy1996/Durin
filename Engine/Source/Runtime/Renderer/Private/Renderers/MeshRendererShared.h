@@ -36,14 +36,12 @@ namespace Durin::RendererPrivate
 			{ return {.Entry = EMaterialShaderEntry::LocalVertex,
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31}; }
 
-		BEGIN_SHADER_PARAMETERS(FStaticMeshVertexShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+		BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
 			END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(
 			FStaticMeshVertexShader,
-			ResolveSurfaceStaticUniform,
 			"/Engine/StaticMeshBasePass",
 			EShaderFrequency::Vertex,
 			"VertexMain"
@@ -57,11 +55,10 @@ namespace Durin::RendererPrivate
 			{ return {.Entry = EMaterialShaderEntry::SplineVertex,
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31}; }
 
-		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+		BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
 			END_SHADER_PARAMETERS();
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, ResolveSurfaceStaticUniform, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 
 

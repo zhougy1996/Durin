@@ -9,7 +9,7 @@ namespace Durin
 
 	constexpr auto RDGCopySource(FRDGBufferRef Buffer) -> FRDGBufferAccess
 	{
-		return {Buffer, ERDGUse::Read, ERHIAccess::TransferRead};
+		return {Buffer, ERHIAccess::TransferRead};
 	}
 
 	// Only the destination interval is overwritten. Disjoint copies within one buffer
@@ -21,10 +21,7 @@ namespace Durin
 	RENDERCORE_API auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRHIEventNameView Name,
 		FRHIGPUBufferReadback& Readback, FRDGBufferRef Source, uint32 NumBytes, uint32 Offset = 0) -> FRDGPassHandle;
 
-	RENDERCORE_API auto EnqueueRDGBufferReadback(FRHICommandList& Commands,
-		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request, uint32 Offset, uint32 NumBytes) -> void;
-
 	BEGIN_RDG_PARAMETERS(FRDGBufferReadbackParameters, RENDERCORE_API)
-		RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess))
 	END_RDG_PARAMETERS();
 }

@@ -55,15 +55,14 @@ namespace Durin
 		class FContactVisibilityFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FContactVisibilityFragmentShader,
-				"FContactShadowGraphicsPassParameters", ERDGAccessDomain::Graphics)
+			BEGIN_NAMED_SHADER_PARAMETERS("FContactShadowGraphicsPassParameters")
 				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
+				SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
 				RENDER_TARGET_BINDING_SLOTS()
-			END_RDG_SHADER_PARAMETER_STRUCT()
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityFragmentShader, FGlobalShader,
 				"/Engine/ContactShadow", EShaderFrequency::Fragment,
 				"ContactVisibilityFragmentMain");
@@ -72,15 +71,14 @@ namespace Durin
 		class FContactVisibilityComputeShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FContactVisibilityComputeShader,
-				"FContactShadowComputePassParameters", ERDGAccessDomain::Compute)
+			BEGIN_NAMED_SHADER_PARAMETERS("FContactShadowComputePassParameters")
 				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
-				RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
-			END_RDG_SHADER_PARAMETER_STRUCT()
+				SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
+				RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, "RWTexture2D", true)
+			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityComputeShader, FGlobalShader,
 				"/Engine/ContactShadow", EShaderFrequency::Compute,
 				"ContactVisibilityComputeMain");

@@ -1020,7 +1020,7 @@ namespace Durin
 			{
 				require(List.OpenTransitions);
 				List.Retain(Transition);
-				Transition->ExecuteParticipant(List.GetComputeContext(), *List.OpenTransitions, Transition, Begin);
+				Transition->ReplayTransition(List.GetComputeContext(), *List.OpenTransitions, Transition, Begin);
 			}
 			std::shared_ptr<FRHITransition> Transition;
 		};
@@ -2926,7 +2926,7 @@ namespace Durin
 	{
 		requiref(Transition, "Split transition begin requires a valid object.");
 		FCommands::CheckBarrierScope(*this);
-		requiref(HasRHIPipeline(Transition->GetSrcPipelines(), ActivePipeline), "Transition begin requires its source pipeline.");
+		requiref(Transition->GetSrcPipeline() == ActivePipeline, "Transition begin requires its source pipeline.");
 		RecordCommand<FCommands::TSplitTransitionCommand<true>>(std::move(Transition));
 	}
 
@@ -2935,7 +2935,7 @@ namespace Durin
 	{
 		requiref(Transition, "Split transition end requires a valid object.");
 		FCommands::CheckBarrierScope(*this);
-		requiref(HasRHIPipeline(Transition->GetDstPipelines(), ActivePipeline), "Transition end requires its destination pipeline.");
+		requiref(Transition->GetDstPipeline() == ActivePipeline, "Transition end requires its destination pipeline.");
 		RecordCommand<FCommands::TSplitTransitionCommand<false>>(std::move(Transition));
 	}
 
@@ -3217,11 +3217,34 @@ namespace Durin
 		DirtyGraphicsSlots = 0;
 	}
 
+	void FRHIStaticUniformBuffers::Add(FRHIUniformBuffer& Uniform)
+	{
+		const auto Slot = Uniform.GetLayout().StaticSlot;
+		if (Slot == ERHIUniformBufferStaticSlot::Count) return;
+		require(Slot < ERHIUniformBufferStaticSlot::Count);
+		auto& Binding = Slots[static_cast<size_t>(Slot)];
+		checkf(!Binding || Binding.GetReference() == &Uniform,
+			"Different uniform buffers assigned to static slot {} in one batch", static_cast<uint32>(Slot));
+		Binding = &Uniform;
+	}
+
+	void FRHIComputeCommandList::SetStaticUniformBuffers(const FRHIStaticUniformBuffers& Bindings)
+	{
+		require(IsRecording());
+		for (size_t Index = 0; Index < Bindings.Slots.size(); ++Index)
+		{
+			auto& Current = StaticUniformBuffers.Slots[Index];
+			if (Current.GetReference() == Bindings.Slots[Index].GetReference()) continue;
+			DirtyGraphicsSlots |= 1u << Index;
+			Current = Bindings.Slots[Index];
+		}
+	}
+
 	auto FRHIComputeCommandList::SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void
 	{
 		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
 		require(!Uniform || Uniform->GetLayout().StaticSlot == Slot);
-		auto& Binding = StaticUniformBuffers[static_cast<size_t>(Slot)];
+		auto& Binding = StaticUniformBuffers.Slots[static_cast<size_t>(Slot)];
 		if (Binding.GetReference() != Uniform)
 			DirtyGraphicsSlots |= 1u << static_cast<uint32>(Slot);
 		Binding = Uniform;
@@ -3229,7 +3252,7 @@ namespace Durin
 	auto FRHIComputeCommandList::GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> FRHIUniformBuffer*
 	{
 		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
-		return StaticUniformBuffers[static_cast<size_t>(Slot)].GetReference();
+		return StaticUniformBuffers.Slots[static_cast<size_t>(Slot)].GetReference();
 	}
 
 	FRHICommandListImmediate::FRHICommandListImmediate(

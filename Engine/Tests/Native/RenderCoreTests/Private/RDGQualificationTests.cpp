@@ -42,15 +42,15 @@ namespace Durin
 			for (uint32 Index = 0; Index < 128; ++Index)
 			{
 				RDGTest::AddPass(Builder, "Pass" + std::to_string(Index),
-					RDGTest::FBuffer{{Work, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, Index == 0}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
+					RDGTest::FBuffer{{Work, ERHIAccess::ComputeShaderReadWrite, Index == 0}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
 			}
 		}
 
 		BEGIN_RDG_PARAMETERS(FBaselineComputeParameters)
-			RDG_PARAMETER_FIELD(Inputs, (std::array<FRDGTextureAccess, 6>), MakeRDGTextureAccessMetadata)
-			RDG_PARAMETER_FIELD(Outputs, (std::array<FRDGTextureAccess, 2>), MakeRDGTextureAccessMetadata)
-			RDG_PARAMETER_FIELD(Arguments, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Visibility, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(Inputs, (std::array<FRDGTextureAccess, 6>))
+			RDG_PARAMETER_FIELD(Outputs, (std::array<FRDGTextureAccess, 2>))
+			RDG_PARAMETER_FIELD(Arguments, (FRDGBufferAccess))
+			RDG_PARAMETER_FIELD(Visibility, (FRDGBufferAccess))
 		END_RDG_PARAMETERS();
 
 		DEFINE_RDG_PARAMETERS(FBaselineComputeParameters)
@@ -170,11 +170,11 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{GBufferA, BaselineColorRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[1] = FRDGTextureAccess{SceneDepth, BaselineDepthRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-				Parameters->Arguments = FRDGBufferAccess{CullArguments, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
-				Parameters->Visibility = FRDGBufferAccess{Visibility, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
+					ERHIAccess::ComputeShaderRead};
+				Parameters->Arguments = FRDGBufferAccess{CullArguments, ERHIAccess::ComputeShaderReadWrite, true};
+				Parameters->Visibility = FRDGBufferAccess{Visibility, ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Cull",
 					Parameters, ERDGPassFlags::Compute,
 					[](FRHICommandList&,
@@ -183,11 +183,11 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{GBufferB, BaselineColorRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[1] = FRDGTextureAccess{SceneDepth, BaselineDepthRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{AmbientOcclusion,
-					BaselineColorRange(), ERDGUse::Write,
+					BaselineColorRange(),
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.AmbientOcclusion",
 					Parameters, ERDGPassFlags::Compute,
@@ -197,10 +197,10 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{AmbientOcclusion,
-					BaselineColorRange(), ERDGUse::Read,
+					BaselineColorRange(),
 					ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{FilteredOcclusion,
-					BaselineColorRange(), ERDGUse::Write,
+					BaselineColorRange(),
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.AmbientOcclusion.Filter", Parameters, ERDGPassFlags::Compute,
 					[](FRHICommandListImmediate&,
@@ -211,9 +211,9 @@ namespace Durin
 				// so culling must remove this pass from the scheduled sequence.
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{SceneDepth, BaselineDepthRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{Cloud, BaselineColorRange(),
-					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
+					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Cloud",
 					Parameters, ERDGPassFlags::Compute,
 					[](FRHICommandListImmediate&,
@@ -222,24 +222,24 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{GBufferA, BaselineColorRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[1] = FRDGTextureAccess{GBufferB, BaselineColorRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[2] = FRDGTextureAccess{GBufferC, BaselineColorRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[3] = FRDGTextureAccess{SceneDepth, BaselineDepthRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[4] = FRDGTextureAccess{FilteredOcclusion,
-					BaselineColorRange(), ERDGUse::Read,
+					BaselineColorRange(),
 					ERHIAccess::ComputeShaderRead};
 				// Sampled depth keeps the shadow branch reachable through a
 				// depth-aspect read rather than an attachment binding.
 				Parameters->Inputs[5] = FRDGTextureAccess{Shadow, BaselineDepthRange(),
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-				Parameters->Arguments = {CullArguments, ERDGUse::Read, ERHIAccess::IndirectArgumentRead};
-				Parameters->Visibility = FRDGBufferAccess{Visibility, ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+					ERHIAccess::ComputeShaderRead};
+				Parameters->Arguments = {CullArguments, ERHIAccess::IndirectArgumentRead};
+				Parameters->Visibility = FRDGBufferAccess{Visibility, ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{SceneColor,
-					BaselineMipRange(0), ERDGUse::Write,
+					BaselineMipRange(0),
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Lighting",
 					Parameters, ERDGPassFlags::Compute,
@@ -249,10 +249,10 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{SceneColor,
-					BaselineMipRange(0), ERDGUse::Read,
+					BaselineMipRange(0),
 					ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{SceneColor,
-					BaselineMipRange(1), ERDGUse::Write,
+					BaselineMipRange(1),
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.PostProcess",
 					Parameters, ERDGPassFlags::Compute,
@@ -262,10 +262,10 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
 				Parameters->Inputs[0] = FRDGTextureAccess{SceneColor,
-					BaselineMipRange(1), ERDGUse::Read,
+					BaselineMipRange(1),
 					ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{Output,
-					BaselineColorRange(), ERDGUse::Write,
+					BaselineColorRange(),
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Final",
 					Parameters, ERDGPassFlags::Compute,

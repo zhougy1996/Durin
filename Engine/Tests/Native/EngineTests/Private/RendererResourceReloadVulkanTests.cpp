@@ -1,26 +1,17 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
-#include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
 #include "NativeTaskEnvironment.h"
 #include "RHITransition.h"
-#include "Backend/RHIValidation.h"
 #include "RHIGlobals.h"
 #include "Shader/ShaderCompiler.h"
-#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
-
-#include "NativeGPUCompletion.h"
-#include "RDG/RDG.h"
-#include "RDG/RDGParameterStruct.h"
-#include "Renderers/RendererRDGAllocator.h"
 
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "PipelineStateCache.h"
 #include "PSOPrecache.h"
-#include "RHICompletion.h"
 #include "HAL/PlatformLTS.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -42,11 +33,6 @@ namespace Durin
 {
 	namespace
 	{
-		BEGIN_RDG_PARAMETERS(FPoolWriteParameters)
-			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FPoolWriteParameters)
-
 		class FReloadTestVertexShader : public FShader
 		{
 		public:
@@ -133,70 +119,6 @@ float4 FragmentMain() : SV_Target
 			EXPECT_NEAR(std::to_integer<uint8>(Pixels[Center + 1]), ExpectedGreen, 8);
 			EXPECT_NEAR(std::to_integer<uint8>(Pixels[Center + 2]), 0, 8);
 			EXPECT_NEAR(std::to_integer<uint8>(Pixels[Center + 3]), 255, 8);
-		}
-	}
-
-	TEST(FRendererResourceReloadVulkanTests, InFlightBuffersStayProtectedUntilGraphCompletion)
-	{
-		for (const char* Execution : {"inline", "threaded"})
-		for (const char* Policy : {"same-family", "dedicated"})
-		{
-			SCOPED_TRACE(Execution);
-			SCOPED_TRACE(Policy);
-			Testing::FScopedEnvironmentVariable QueuePolicy("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
-			Testing::FScopedEnvironmentVariable ExecutionMode("DURIN_RHI_EXECUTION", Execution);
-			FModuleManager::Get().LoadModule("RenderCore");
-			Testing::FScopedRenderingEnvironment Rendering;
-			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
-			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
-				FRendererRDGAllocator Allocator;
-				FBufferRHIRef Observed;
-				auto Record = [&](FBufferRHIRef* Export = nullptr) {
-					FRDGBuilder Graph;
-					Graph.BeginCapture();
-					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Pooled");
-					auto Params = Graph.AllocParameters<FPoolWriteParameters>();
-					Params->Buffer = {Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
-					Graph.AddPass("Write", Params, ERDGPassFlags::AsyncCompute | ERDGPassFlags::NeverCull,
-						[&Observed](FRHICommandListImmediate&, const FPoolWriteParameters& P) {
-							Observed = P.Buffer.Buffer->GetRHI();
-						});
-					if (Export) Graph.QueueBufferExtraction(Buffer, Export, ERHIAccess::ComputeShaderReadWrite);
-
-					Graph.Execute(Commands, &Allocator);
-					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, Graph.GetGPUCompletion()};
-				};
-
-				const auto SubmitAndWait = [&](const FRHIGPUSyncPointRef& Point) {
-					auto& Executor = Commands.GetExecutor();
-					Executor.SubmitFence(ERHISubmitFlags::SubmitToGPU).Wait();
-					return Testing::WaitForGPUCompletion(Point);
-				};
-				const auto First = Record();
-				const auto Second = Record();
-				EXPECT_NE(First.first, Second.first);
-				EXPECT_EQ(First.second.GetState(), ERHIGPUSubmissionState::Pending);
-				EXPECT_EQ(SubmitAndWait(Second.second), ERHIGPUWaitResult::Complete);
-#if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled())
-					EXPECT_FALSE(RHIValidation::FResourceIdentity(Observed, 0, 64).Validate(
-						ERHIAccess::Discard, ERHIPipeline::None));
-#endif
-				const auto Third = Record();
-				EXPECT_EQ(SubmitAndWait(Third.second), ERHIGPUWaitResult::Complete);
-				FBufferRHIRef Export;
-				const auto Promoted = Record(&Export);
-				EXPECT_EQ(SubmitAndWait(Promoted.second), ERHIGPUWaitResult::Complete);
-				ASSERT_TRUE(Export);
-				EXPECT_EQ(Export, Observed);
-#if ENABLE_RHI_VALIDATION
-				if (RHIValidation::IsEnabled())
-					EXPECT_TRUE(RHIValidation::FResourceIdentity(Export, 0, 64).Validate(
-						ERHIAccess::ComputeShaderReadWrite, ERHIPipeline::Graphics));
-#endif
-				Allocator.Release_RenderThread();
-			});
-			FlushRenderingCommands();
 		}
 	}
 

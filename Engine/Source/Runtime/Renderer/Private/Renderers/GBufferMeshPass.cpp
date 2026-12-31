@@ -26,11 +26,10 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::LitSurface, .GeometryUsage = 255, .PassUsage = 2,
 				.PassSource = "Material/GBufferPass"}; }
 
-			BEGIN_SHADER_PARAMETERS(FGBufferFragmentShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+			BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
 			END_SHADER_PARAMETERS();
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FGBufferFragmentShader, RendererPrivate::ResolveSurfaceStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FGBufferFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"GeometryFragmentMain");
 		};

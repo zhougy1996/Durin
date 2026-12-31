@@ -5,7 +5,7 @@ semantics, recorded command behavior, and the authoritative Vulkan state model.
 
 Modules: RHI, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-31
 
 ## Portable Access Contract
 
@@ -67,8 +67,8 @@ Use `TransitionInternal` for a single explicit barrier or a batch, including
 texture ranges such as `Commands.TransitionInternal({Texture, Range, Before, After})`.
 It shares the backend operation with manual transitions. It leaves access
 publication to the owner. `SetTrackedAccess` takes publication descriptors
-without source or discard fields. Repeated resources and empty pipeline
-masks are invalid. A patch alone cannot publish partial state. Reconcile
+without source or discard fields. Each resource must appear once with one
+effective pipeline. A patch alone cannot publish partial state. Reconcile
 the whole resource before publishing. Empty batches are
 no-ops. Nonempty batches require an active pipeline outside a render pass.
 RDG reconciles the entire published resource, including unused texture
@@ -88,25 +88,17 @@ Extraction slots and GPU completion do not update access.
   sides. A device advertising `bResourceHandoffs` also accepts distinct
   single pipelines. Whole buffers and exact texture ranges can share
   one edge. Invalid ranges reject the entire description.
-- In one ownership domain a single pipeline can fork to `All` or join
-  from `All`. The shared side must specify transfer read, combined
-  graphics and compute shader read, or combined graphics and compute
-  uniform read. The join must preserve contents. Exclusive cross-family
-  storage cannot have two simultaneous owners. Reject `All` to `All`.
-  Before a backing exists, `FRHIQueueCapabilities::SupportsSharedResourceReads`
-  checks the queue topology and resource handoff capability.
-  `IsRHISharedReadAccess` checks the complete proposed access union.
-  `FRHIBuffer::SupportsQueueHandoffs` identifies backing restrictions for
-  both exclusive transfers and shared reads. Vulkan uniform binding pages
-  reject handoffs. Creation checks each buffer along with the descriptor,
-  resource usage and backend restrictions. Execution-only edges have their own capability check.
+  `FRHIBuffer::SupportsQueueHandoffs` checks backing restrictions.
+  Vulkan uniform pages use permanent concurrent access and reject handoffs.
 - With empty `Infos`, a device advertising `bExecutionTransitions` accepts
-  unequal logical masks drawn from `Graphics`, `AsyncCompute` and `All`.
-  The factory resolves both masks to graphics on a shared queue or when
-  `bAllowAsyncCompute` is false. This lets an allocator force serial
-  execution on a device that also has a compute queue. Use the
-  returned object's effective masks for recording. Equal, unset and unknown
-  input masks are rejected. Ordinary empty `Transition(Infos)` remains a no-op.
+  distinct logical pipelines. On a shared queue or with `bAllowAsyncCompute`
+  disabled, both resolve to graphics. Ordinary empty `Transition(Infos)`
+  remains a no-op.
+
+Each endpoint names exactly one of `Graphics` and `AsyncCompute`. Use
+`GetSrcPipeline()` and `GetDstPipeline()` for recording. The `All` mask
+can describe a resident uniform page but cannot be a transition endpoint
+or a command-list publication.
 
 An execution-only transition orders the source prefix before dependent
 work. It changes no resource state, ownership or tracked access. Record
@@ -119,26 +111,18 @@ cover a resource's last access and still precede its new release barrier.
 Only [RDG](../Pipeline/RenderGraphExecution.md#transition-and-execution-contract)
 can omit a covered execution-only edge before creating the object.
 Vulkan uses [payload dependencies](VulkanMemoryAndGPUCompletion.md#completion-domains)
-even with native events disabled. A destination that also participated
-as a source gets a local execution barrier, including on graphics fallback.
+even with native events disabled. Graphics fallback uses a local execution
+barrier at End.
 
-`RHICreateTransition` validates and owns the description's whole buffers
-and exact texture ranges, and the object retains every resource through its final
-recorded and backend use. Recording checks pipeline membership and scope
-outside render passes and holds a reference. Only execution consumes a
-participant. The internal replay model tracks pending source and destination
-masks separately. A pipeline present on both sides owes one `BeginTransition`
-and one `EndTransition`. The constructor takes the device's queue topology
-to bind [validation fences](RHICommandExecution.md#queue-dependency-validation)
+`RHICreateTransition` validates the description and retains each resource
+through its final recorded and backend use. Record one `BeginTransition`
+on the source and one `EndTransition` on the destination outside render
+passes. The constructor binds [validation fences](RHICommandExecution.md#queue-dependency-validation)
 to physical endpoints.
 
-A resource transition declares all active source pipelines, even when
-discarding contents. Creation and alias reset can leave the first use
-without an owner. An exclusive owner changes queues by explicit handoff.
-Shared readers return to exclusive use through a join with both Begins.
-An empty wait cannot substitute for either release. Durin exposes no
-caller-controlled `NoFence` or implicit pipeline decay. RDG may omit
-only the covered empty dependencies described above.
+Creation and alias reset can leave the first use without an owner.
+After that, a queue change requires an explicit resource handoff, even
+for two reads or a discard. An empty wait cannot transfer ownership.
 
 Discard of an unfinished recorder releases its reference without changing
 the transition. A replacement recorder may still supply that side.
@@ -146,17 +130,14 @@ Canceling replay with an executed Begin still open is terminal because
 there is no backend rollback.
 
 Either side can be recorded first. The same [executor](RHICommandExecution.md#command-list-roles)
-must execute all source Begins before any destination End. Immediate and
-finite lists may share a transition across dispatches. The first Begin
-opens one transition and resolves tracked access once. Every subsequent
-participant checks executor identity and observes that resolution. Replay
-publishes the remaining masks only after the backend call returns. The last
-End closes the transition. Missing participants leave it open at frame end
-or teardown even if the caller drops its reference.
+must execute Begin before End. Immediate and finite lists may share a
+transition across dispatches. Begin resolves tracked access once. End
+becomes eligible after the backend Begin returns. An unmatched Begin
+leaves the transition open at frame end or teardown even if the caller
+drops its reference.
+
 A pending handoff blocks the selected buffer generation in full and
-only the selected texture subresources. A fork releases each reader at
-its own End. A join closes each reader at its Begin and requires both
-before the destination can proceed. A discard write can detach a leased
+only the selected texture subresources. A discard write can detach a leased
 generation. Reusing that generation still requires its acquire. Local
 splits reject a discard during the split. Publication requires the
 entire resource to be free.
@@ -175,8 +156,8 @@ boundaries.
 
 Backend split support is published by `FRHIQueueCapabilities::bSplitBarriers`
 independently of queue topology. This flag controls native events only.
-For local resource splits without events, Vulkan checks single use at Begin and the original
-physical queue at End. End emits the complete buffer and texture barriers
+RHI enforces single use. For local resource splits without events, Vulkan
+checks the original physical queue at End. End emits the complete buffer and texture barriers
 used by the ordinary API. This fallback preserves validation,
 state updates, resource retention, and results without claiming overlap.
 
@@ -230,7 +211,7 @@ require expansion solely because its fence value changed. A whole
 assignment restores one active state and preserves the maximum last
 transition value per pipeline. Storage capacity can be reused.
 
-Each subresource has independent graphics and async compute states.
+Each subresource has one access state and at most one open transition.
 Outside a split, `Previous` records the declared access and pipelines for
 barriers and publication. `Current` governs bindings after UAV decay.
 Begin stores the declared source in `Previous`, the target in `Current`
@@ -238,13 +219,9 @@ and the original range and discard intent alongside them. A transitioning
 pipeline cannot use the range. End must match the entire descriptor, even
 when a smaller range would select only transitioning subresources.
 
-A single source replicates Begin to both slots. A fork End releases just
-its executing reader. That reader may begin a join while the peer still
-awaits the fork. A join Begin updates only its own slot. Exclusive End
-checks both slots before installing the destination in both. Each batch
-checks every range before changing any state. Only operations replacing
-both slots may collapse an expanded texture. Fence history stays separate
-from replicated access state.
+Each batch checks every range before changing any state. A whole-resource
+transition can collapse an expanded texture after preflight. Fence history
+remains separate for each queue.
 
 ### UAV write decay
 
@@ -281,7 +258,7 @@ survives handle destruction without holding a reference to the handle.
 | Pool export | Start a fresh persistent lifetime outside the pool. Counted references own the exported resource. |
 
 Preflight both endpoints before committing either change. An open split
-blocks a lifetime change. Join all outstanding pipeline participants
+blocks a lifetime change. Return ownership to the releasing pipeline
 before discard. Reacquisition resets whole access, expanded texture
 states and transition fence values. Every access, publication and
 transition checks the captured generation, even when the requested
@@ -352,8 +329,8 @@ Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
 Ordered replay resolves a tracked source from the published resource
 without changing the original descriptor. Explicit pairs skip that read.
 A `Tracked` destination restores published access. Fresh resources begin
-at `None`. A destination must resolve to a usable access. The first Begin resolves against the logical resource before capturing
-the backing for every participant.
+at `None`. A destination must resolve to a usable access. Begin resolves against the logical resource before capturing
+the backing used by both endpoints.
 The physical queue pair remains authoritative for ownership.
 The context resolves depth and back-buffer layout
 rules before handing values to the encoder.
@@ -390,8 +367,8 @@ when their backing changes.
 Assertions use the [captured identity](#validation-identity-and-subresources),
 range, access and executing pipeline.
 Every selected range must include the executing pipeline.
-A shared pipeline mask permits either consumer, but publication still
-requires exact equality. Serial and independent contexts record assertions,
+Resident uniform pages permit either consumer. A command-list publication
+requires an exact match to the single owner. Serial and independent contexts record assertions,
 transitions, per-pipeline progress and publication checks in execution order.
 Each transition batch checks every source before applying its destinations.
 Split Begin installs markers only after all entries pass. End requires matching
@@ -440,7 +417,7 @@ Acquire and present do not imply queue-family ownership transfer.
 
 Use `RHICreateTransition` for a resource handoff. Vulkan rejects concurrent
 uniform pages. Use separate buffers when views
-need independent owners. The first Begin captures the physical backing,
+need independent owners. Begin captures the physical backing,
 native handle, allocation offset, full logical size and mapped range lease.
 Acquire never resolves the logical handle again. Both payloads register
 their own GPU use. Even a completed producer cannot recycle a generation
@@ -454,9 +431,8 @@ its own barriers in replay order, retains its backing and consumes its own
 validation fence. The backend collects dependencies before native submission
 without deferring ownership changes to submission time.
 Distinct queues in one family still synchronize and claim first use but
-use `VK_QUEUE_FAMILY_IGNORED`. The layout changes once at release for a
-single source. A join changes layout on the destination after both readers
-finish. The family tracker cannot detect unordered uses within one family.
+use `VK_QUEUE_FAMILY_IGNORED`. The layout changes once at release. The
+acquire uses the resulting layout. The family tracker cannot detect unordered uses within one family.
 Logical split checks run when RHI validation is enabled.
 
 Across families, both barriers carry matching families, ranges and layouts.

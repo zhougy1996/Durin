@@ -106,8 +106,7 @@ namespace Durin
 			const FByteBuffer Patch(12, std::byte{197});
 			if (bTerminal)
 			{
-				// Both reader prefixes reach Scratch, but the shared input still owes
-				// its epilogue join. Only Scratch may give its memory to Successor.
+				// Only an input whose last reader is on compute needs a return to graphics.
 				const auto Scratch = Graph.CreateTexture(Transient, "Scratch");
 				const auto Successor = Graph.CreateTexture(Transient, "Successor");
 				auto After = Graph.QueueTextureUpload(Scratch, 0, 0, {0, 0, 0, 0, 4, 1}, 16, Data, ERDGPassFlags::Copy | ERDGPassFlags::NeverCull);
@@ -116,7 +115,6 @@ namespace Durin
 			}
 			else
 			{
-				// Full overwrites request discard and reject a shared interval.
 				Graph.QueueTextureUpload(Source, 0, 0, {0, 0, 0, 0, 3, 1}, 12, Patch);
 			}
 			Graph.Execute(Commands, bTerminal ? &Allocator : nullptr);
@@ -165,10 +163,10 @@ namespace Durin
 				const auto ComputeQueue = std::ranges::find(Queues.Queues, Queues.Compute, &FRHIQueueInfo::Id);
 				ASSERT_NE(GraphicsQueue, Queues.Queues.end());
 				ASSERT_NE(ComputeQueue, Queues.Queues.end());
-				std::printf("[RDG.SharedRead] policy=%s mode=%s sync2=%d graphics=%u/%u compute=%u/%u shared=%d validation=%d\n",
+				std::printf("[RDG.ExclusiveRead] policy=%s mode=%s sync2=%d graphics=%u/%u compute=%u/%u validation=%d\n",
 					Policy, Mode == ERHIExecutionMode::Inline ? "inline" : "threaded", bActualSync2,
 					Queues.Graphics.Index, GraphicsQueue->OwnershipDomain, Queues.Compute.Index,
-					ComputeQueue->OwnershipDomain, Queues.SupportsSharedResourceReads(), RHIValidation::IsEnabled());
+					ComputeQueue->OwnershipDomain, RHIValidation::IsEnabled());
 				if (bSync2 && !bActualSync2) GTEST_SKIP() << "Synchronization2 unavailable";
 				ASSERT_EQ(bActualSync2, bSync2);
 				if (std::string_view(Policy) == "disabled") ASSERT_EQ(Queues.Graphics, Queues.Compute);
@@ -178,7 +176,6 @@ namespace Durin
 					ASSERT_EQ(GraphicsQueue->OwnershipDomain == ComputeQueue->OwnershipDomain,
 						std::string_view(Policy) == "same-family");
 				}
-				ASSERT_EQ(Queues.SupportsSharedResourceReads(), std::string_view(Policy) == "same-family");
 				VulkanRHI::RunVulkanTestFrame([&] {
 					auto Vertex = CreateShader(VS);
 					auto Fragment = CreateShader(PS);
@@ -203,7 +200,7 @@ namespace Durin
 					{
 						SCOPED_TRACE(bComputeFirst);
 						RunGraph(Pipelines, bComputeFirst, false);
-						if (Queues.SupportsSharedResourceReads())
+						if (Queues.HasIndependentComputeQueue())
 							RunGraph(Pipelines, bComputeFirst, true);
 					}
 				});

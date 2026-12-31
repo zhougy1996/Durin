@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-31
 
 ## Public Capability Contract
 
@@ -186,7 +186,7 @@ and `bIndependentCompute` reflects a distinct provisioned compute queue.
 even when both roles resolve to graphics. It is independent of Vulkan
 split event support. Vulkan advertises `bResourceHandoffs` when a distinct
 compute queue is provisioned. The [resource contract](RHIResourceTransitions.md#split-transition-contract)
-also checks sharing rules and the effective pipeline masks.
+also checks backing eligibility and the effective source and destination pipelines.
 Independent RDG compute requires an eligible pass and, for transient
 allocations, an allocator supporting multi-queue lifetime proofs. A later main or
 detached surface must support the graphics/presentation family.

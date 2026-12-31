@@ -16,15 +16,20 @@ namespace Durin
 		FRDGTextureSRVRef WaterBackgroundDepth = nullptr;
 		FRDGTextureSRVRef WaterCoverage = nullptr;
 		FWaterViewUniform WaterView{};
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+
+		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::SingleLayerWater;
+		static constexpr auto GetUniformMembers()
+		{
+			using P = FSingleLayerWaterPassUniformParameters;
+			return std::array{
+				RDG_MEMBER(P, WaterBackgroundColor),
+				RDG_MEMBER(P, WaterBackgroundDepth),
+				RDG_MEMBER(P, WaterCoverage),
+				RDG_UNIFORM_CONSTANTS(P, WaterView)};
+		}
+
+		static auto GetStructMetadata() -> const FShaderParametersMetadata*;
 	};
 
 	using FWaterPassUniformBufferRef = TRDGUniformBufferRef<FSingleLayerWaterPassUniformParameters>;
-
-	template<typename P, typename T>
-	auto MakeWaterPassUniformMetadata(const char* Name, uint32 Offset)
-	{
-		static_assert(std::is_same_v<T, FWaterPassUniformBufferRef>);
-		return MakeRDGUniformBufferMetadata<FSingleLayerWaterPassUniformParameters>(Name, Offset);
-	}
 }

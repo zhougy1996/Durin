@@ -18,11 +18,10 @@ namespace Durin
 		{
 			std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, N> Sources;
 
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			static auto GetStructMetadata() -> const FShaderParametersMetadata*
 			{
-				static constexpr std::array Members{MakeRDGTextureAccessMetadata<TTextureReadbackParameters, decltype(Sources)>(
-					"Sources", offsetof(TTextureReadbackParameters, Sources))};
-				static constexpr auto Metadata = MakeInlineRDGParametersMetadata<TTextureReadbackParameters>("TextureReadback", Members);
+				static constexpr std::array Members{RDG_MEMBER(TTextureReadbackParameters, Sources)};
+				static constexpr auto Metadata = MakeInlineShaderParametersMetadata<TTextureReadbackParameters>("TextureReadback", Members);
 				return &Metadata;
 			}
 		};

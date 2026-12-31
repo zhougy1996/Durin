@@ -4,12 +4,20 @@
 #include "Materials/MaterialShaderMap.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/MaterialShaderInputs.h"
+#include "GPUScene.h"
+#include "Renderers/ViewUniformBuffer.h"
+#include "Renderers/BasePassRendering.h"
+#include "Renderers/SingleLayerWaterPass.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "DefaultTextures.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
 #include "Shader/MaterialShader.h"
+
+#define DURIN_STATIC_MATERIAL_PARAMETER(Uniform, MemberName, SlangType, BindingType, Optional) \
+	PRIVATE_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional, \
+		Member.StaticUniform = ::Durin::MakeStaticUniformMember<Uniform, offsetof(Uniform, MemberName), ::Durin::ERHIBindingType::BindingType>();)
 
 namespace Durin
 {
@@ -18,8 +26,6 @@ namespace Durin
 
 	namespace RendererPrivate
 	{
-		RENDERER_API auto ResolveSurfaceStaticUniform(FShaderParameterField& Field) -> bool;
-
 		class FSurfaceFragmentShader final : public FMeshMaterialShader
 		{
 		public:
@@ -27,13 +33,15 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::Forward,
 				.GetRequiredProperties = MaterialShaderInputs::LitSurface, .GeometryUsage = 255, .PassUsage = 1}; }
 
-			BEGIN_SHADER_PARAMETERS(FSurfaceFragmentShader)
+			BEGIN_SHADER_PARAMETERS()
+#define MATERIAL_PARAMETER(Name, Type, Binding, Optional) \
+	DURIN_STATIC_MATERIAL_PARAMETER(::Durin::FBasePassUniformParameters, Name, Type, Binding, Optional)
 #include "Material/SurfaceParameters.inl"
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+#undef MATERIAL_PARAMETER
+#include "Renderers/MeshViewParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceFragmentShader, ResolveSurfaceStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"FragmentMain");
 		};
@@ -46,14 +54,19 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::SurfacePixel, .GeometryUsage = 255, .PassUsage = 16, .BlendModes = 3,
 				.PassSource = "Material/SingleLayerWaterPass"}; }
 
-			BEGIN_SHADER_PARAMETERS(FSingleLayerWaterFragmentShader)
+			BEGIN_SHADER_PARAMETERS()
+#define MATERIAL_PARAMETER(Name, Type, Binding, Optional) \
+	DURIN_STATIC_MATERIAL_PARAMETER(::Durin::FBasePassUniformParameters, Name, Type, Binding, Optional)
 #include "Material/SurfaceParameters.inl"
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+#undef MATERIAL_PARAMETER
+#include "Renderers/MeshViewParameters.inl"
+#define MATERIAL_PARAMETER(Name, Type, Binding, Optional) \
+	DURIN_STATIC_MATERIAL_PARAMETER(::Durin::FSingleLayerWaterPassUniformParameters, Name, Type, Binding, Optional)
 #include "Material/SingleLayerWaterParameters.inl"
+#undef MATERIAL_PARAMETER
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterFragmentShader, ResolveSurfaceStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SingleLayerWaterFragmentMain");
 		};
 
@@ -65,12 +78,11 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 16, .BlendModes = 3,
 				.PassSource = "Material/SingleLayerWaterDepthPass"}; }
 
-			BEGIN_SHADER_PARAMETERS(FSingleLayerWaterDepthFragmentShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+			BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader, ResolveSurfaceStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SingleLayerWaterDepthFragmentMain");
 		};
 
@@ -81,7 +93,7 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::Shadow,
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 5}; }
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader, ResolveSurfaceStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceOpaqueShadowFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
 		};
@@ -93,12 +105,11 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::Shadow,
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 4, .BlendModes = 2}; }
 
-			BEGIN_SHADER_PARAMETERS(FSurfaceMaskedShadowFragmentShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+			BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
 			END_SHADER_PARAMETERS();
 
-			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader, ResolveSurfaceStaticUniform,
+			DURIN_DECLARE_MESH_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"ShadowFragmentMain");
 		};
@@ -106,7 +117,6 @@ namespace Durin
 		auto PrepareCompiledSurfaceMaterial(
 			const FMaterialShaderBindingLayout& Layout,
 			const FRHIUniformBufferRange& MaterialBuffer,
-			const FRHIUniformBufferRange& View,
 			std::span<const FRHIUniformBufferRange> Collections,
 			std::vector<FRHIShaderParameterResource>& Resources) -> bool;
 

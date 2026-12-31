@@ -17,16 +17,15 @@ namespace Durin
 
 		struct FMaterialBindingContext final : FShaderBindingContext
 		{
-			FMaterialBindingContext(const FMaterialShaderEntryDescriptor& InDescriptor, const FMaterialShaderMap& Map,
+			FMaterialBindingContext(const FMaterialShaderMap& Map,
 				std::span<const FShaderParameterField> Fields, FXxHash128 Signature, bool UsesTime = false)
-				: Descriptor(InDescriptor), Output(Map.GetCompilationOutput()),
+				: CollectionCount(Map.GetCompilationOutput().CollectionLayouts.size()),
 				  Layout(Map.GetUniformExpressionSet().Layout), bUsesMaterialTime(UsesTime)
 			{
 				Identity = Signature;
 				Generated = Fields;
 			}
-			const FMaterialShaderEntryDescriptor& Descriptor;
-			const FMaterialCompilationOutput& Output;
+			size_t CollectionCount;
 			const FMaterialRenderLayout& Layout;
 			bool bUsesMaterialTime;
 		};
@@ -45,8 +44,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		bUsesMaterialTime = Context->bUsesMaterialTime;
 #endif
-		Initializer.Status = MaterialBindings.Initialize(Initializer.Bindings, Context->Descriptor,
-			Context->Output, Context->Layout);
+		MaterialBindings.Initialize(Initializer.Bindings, Context->CollectionCount, Context->Layout);
 	}
 
 	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
@@ -82,8 +80,7 @@ namespace Durin
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InTypeCallbacks,
-			InParametersMetadata, EShaderTypeCategory::Material,
-			InDescription ? InDescription->ResolveStaticUniform : nullptr)
+			InParametersMetadata, EShaderTypeCategory::Material)
 		, Policy(*this, std::move(InDescription), InCallbacks)
 	{
 	}
@@ -101,8 +98,7 @@ namespace Durin
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InTypeCallbacks,
-			InParametersMetadata, EShaderTypeCategory::MeshMaterial,
-			InDescription ? InDescription->ResolveStaticUniform : nullptr)
+			InParametersMetadata, EShaderTypeCategory::MeshMaterial)
 		, Policy(*this, std::move(InDescription), InCallbacks)
 	{
 	}
@@ -131,21 +127,7 @@ namespace Durin
 			if (Parameters)
 			{
 				Description->Parameters = *Parameters;
-				FXxHash128Builder Hash;
-				Hash.Update("MaterialOwners_v2");
-				Hash.UpdateValue(*Parameters ? (*Parameters)->Identity : FXxHash128{});
-				for (const auto& Field : Description->Fields())
-				{
-					FMaterialPassProvider Provider;
-					if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
-						Provider.Role = EMaterialPassProvider::Static;
-					else if (Description->ResolvePassProvider) Provider = Description->ResolvePassProvider(Field);
-					Description->Providers.push_back(Provider);
-					Hash.UpdateValue(Provider.Role);
-				}
-				if (std::ranges::none_of(Description->Providers, [](const auto& P) {
-					return P.Role == EMaterialPassProvider::Invalid;
-				})) Description->ParameterSignature = Hash.Finalize();
+				Description->ParameterSignature = *Parameters ? (*Parameters)->Identity : FXxHash128Builder{}.Finalize();
 			}
 		}
 		MaterialPolicies().emplace(Type.GetName(), this);
@@ -423,7 +405,7 @@ namespace Durin
 					Members ? "Too many material bindings" : Members.error()));
 			auto Slot = Builder.AddShaderCompilerOutput(Product);
 			if (!Slot) return std::unexpected(std::move(Slot.error()));
-			FMaterialBindingContext Context(D, Map, Material.Fields, Job.Signature, Job.bUsesMaterialTime);
+			FMaterialBindingContext Context(Map, Material.Fields, Job.Signature, Job.bUsesMaterialTime);
 			return Builder.AddShader({Job.Key, *Slot, {Job.Signature, std::move(*Members)}, &Context});
 		};
 		for (const auto& Job : Material.Jobs)
@@ -458,14 +440,13 @@ namespace Durin
 				Keys.push_back({&Policy.Type, Params.PermutationId, Params.VertexFactoryType});
 			});
 		const auto Fields = BuildMaterialResourceDeclarations(*UniformProgram, CompilationOutput.CollectionLayouts);
-		std::optional<FMaterialShaderEntryDescriptor> Descriptor;
 		std::optional<FMaterialBindingContext> Context;
 		return LoadArchive(Reader, Library, Keys, [&](const FShaderMapKey& Key) -> const FShaderBindingContext* {
 			const auto* Policy = MaterialPolicies().at(Key.Type->GetName());
-			Descriptor = WithFactory(*Policy->GetMaterialEntryDescriptor(), Key.Factory);
-			if (Descriptor->ParameterSignature.IsZero()) return nullptr;
-			const auto Signature = MaterialBindingSignature(*Descriptor, UniformProgram->Layout, CompilationOutput.CollectionLayouts);
-			return &Context.emplace(*Descriptor, *this, Fields, Signature);
+			const auto Descriptor = WithFactory(*Policy->GetMaterialEntryDescriptor(), Key.Factory);
+			if (Descriptor.ParameterSignature.IsZero()) return nullptr;
+			const auto Signature = MaterialBindingSignature(Descriptor, UniformProgram->Layout, CompilationOutput.CollectionLayouts);
+			return &Context.emplace(*this, Fields, Signature);
 		}, MaxMaterialShaderBindings);
 	}
 

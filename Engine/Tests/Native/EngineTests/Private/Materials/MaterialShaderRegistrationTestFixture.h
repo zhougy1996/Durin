@@ -14,11 +14,11 @@ namespace
     };
     class FM15VFParameterOwner {
     public:
-        BEGIN_SHADER_PARAMETERS(FM15VFParameterOwner)
+        BEGIN_SHADER_PARAMETERS()
+#define MATERIAL_PARAMETER DURIN_MATERIAL_PARAMETER
 #include "Tests/M15VFParameters.inl"
+#undef MATERIAL_PARAMETER
         END_SHADER_PARAMETERS();
-        static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-        { return GetShaderParametersMetadataOrNull<FM15VFParameterOwner>(); }
         static auto GetElementShaderBindings(const FVertexFactoryBinding& Binding, FParameters& Out) -> bool
         {
             const auto* Element = dynamic_cast<const FM15Binding*>(&Binding);
@@ -27,13 +27,7 @@ namespace
             return true;
         }
     };
-}
-namespace Durin
-{
-    DURIN_IMPLEMENT_VERTEX_FACTORY_PARAMETER_TYPE(FM15Binding, EShaderFrequency::Vertex, FM15VFParameterOwner);
-}
-namespace
-{
+
 	std::atomic<bool> UseAlternateShaderMacro = false;
 	std::atomic<bool> UseAlternateShaderType = false;
 	// A registered extension reuses Local geometry code without changing compiler selection.
@@ -45,7 +39,7 @@ namespace
 			 .ShouldCompile = [](const FShaderPermutationParameters& P) { return (P.Target == VulkanShaderTarget || IsMetalShaderTarget(P.Target)) && (P.Frequency == EShaderFrequency::Fragment || P.PermutationId == 37 || P.PermutationId == 38); },
 			 .ModifyEnvironment = [](const FShaderPermutationParameters& P, FShaderCompileOptions& O) {
 				O.Macros.emplace_back("DURIN_M15_VF_PROOF", std::to_string(P.PermutationId));
-			 }}.RegisterParameters<FM15Binding, EShaderFrequency::Vertex>());
+			 }}.RegisterParameters<EShaderFrequency::Vertex, FM15VFParameterOwner>());
 		return &Type;
 	}
 	class FM15TestVertexShader final : public Durin::FMeshMaterialShader
@@ -70,11 +64,10 @@ namespace
 			O.Macros.emplace_back("DURIN_M15_POLICY_PROOF", std::to_string(uint8(P.Quality)));
 			if (UseAlternateShaderMacro.load()) O.Macros.emplace_back("DURIN_M15_ALTERNATE", "1");
 		}
-        BEGIN_SHADER_PARAMETERS(FM15TestVertexShader)
-#include "Material/ViewParameters.inl"
-#include "Material/GPUSceneParameters.inl"
+        BEGIN_SHADER_PARAMETERS()
+#include "Renderers/MeshViewParameters.inl"
         END_SHADER_PARAMETERS();
-		DURIN_DECLARE_MESH_MATERIAL_SHADER(FM15TestVertexShader, RendererPrivate::ResolveSurfaceStaticUniform,
+		DURIN_DECLARE_MESH_MATERIAL_SHADER(FM15TestVertexShader,
 			"/Engine/StaticMeshBasePass", Durin::EShaderFrequency::Vertex, "VertexMain");
 	};
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FM15TestVertexShader);

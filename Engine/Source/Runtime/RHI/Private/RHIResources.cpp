@@ -903,7 +903,7 @@ namespace Durin
 		{
 			const auto& Info = Infos[I];
 			if (!Info.Resource || Info.Access == ERHIAccess::Tracked
-				|| (!IsSingleRHIPipeline(Info.Pipelines) && Info.Pipelines != ERHIPipeline::All))
+				|| !IsSingleRHIPipeline(Info.Pipelines))
 				return std::unexpected("Invalid resource, access or pipelines.");
 			for (const auto& Prior : Infos.first(I))
 				if (Info.Resource == Prior.Resource) return std::unexpected("Duplicate tracked resource.");
