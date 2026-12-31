@@ -7,23 +7,6 @@ namespace Durin
 {
 	namespace
 	{
-		enum EHitDifference : uint32
-		{
-			HitDifferenceStatus = 1u << 0,
-			HitDifferenceCount = 1u << 1,
-			HitDifferenceOrder = 1u << 2,
-			HitDifferenceHandle = 1u << 3,
-			HitDifferenceResponse = 1u << 4,
-			HitDifferenceTime = 1u << 5,
-			HitDifferenceDistance = 1u << 6,
-			HitDifferenceLocation = 1u << 7,
-			HitDifferenceImpactPoint = 1u << 8,
-			HitDifferenceImpactNormal = 1u << 9,
-			HitDifferencePenetrationDepth = 1u << 10,
-			HitDifferenceComponentID = 1u << 11,
-			HitDifferenceStartPenetrating = 1u << 12
-		};
-
 		auto IsIgnored(FPhysicsActorHandle Handle, const FPhysicsBodyDesc& Body, const FPhysicsQueryFilter& Filter) -> bool
 		{
 			return std::ranges::contains(Filter.IgnoredActors, Handle)
@@ -74,43 +57,6 @@ namespace Durin
 		auto SortMultiResults(std::vector<FPhysicsQueryHit>& Hits) -> void
 		{
 			std::ranges::sort(Hits, {}, &FPhysicsQueryHit::ActorHandle);
-		}
-
-		auto IsNear(double Left, double Right, double Tolerance) -> bool
-		{
-			return std::isfinite(Left) && std::isfinite(Right) && std::abs(Left - Right) <= Tolerance;
-		}
-
-		auto IsVectorNear(const FVector3& Left, const FVector3& Right, double Tolerance) -> bool
-		{
-			return IsNear(Left.x, Right.x, Tolerance)
-				&& IsNear(Left.y, Right.y, Tolerance)
-				&& IsNear(Left.z, Right.z, Tolerance);
-		}
-
-		auto BuildHitDifference(const FPhysicsQueryHit& Reference, const FPhysicsQueryHit& Production) -> uint32
-		{
-			uint32 Difference = 0;
-			if (Reference.ActorHandle != Production.ActorHandle) Difference |= HitDifferenceHandle;
-			if (Reference.Response != Production.Response) Difference |= HitDifferenceResponse;
-			if (!IsNear(Reference.Time, Production.Time, 1.0e-12)) Difference |= HitDifferenceTime;
-			if (!IsNear(Reference.Distance, Production.Distance, 1.0e-8)) Difference |= HitDifferenceDistance;
-			if (!IsVectorNear(Reference.Location, Production.Location, 1.0e-8)) Difference |= HitDifferenceLocation;
-			if (!IsVectorNear(Reference.ImpactPoint, Production.ImpactPoint, 1.0e-8))
-				Difference |= HitDifferenceImpactPoint;
-			if (!IsVectorNear(Reference.ImpactNormal, Production.ImpactNormal, 1.0e-8))
-				Difference |= HitDifferenceImpactNormal;
-			if (!IsNear(Reference.PenetrationDepth, Production.PenetrationDepth, 1.0e-8))
-				Difference |= HitDifferencePenetrationDepth;
-			if (Reference.ComponentID != Production.ComponentID) Difference |= HitDifferenceComponentID;
-			if (Reference.bStartPenetrating != Production.bStartPenetrating)
-				Difference |= HitDifferenceStartPenetrating;
-			return Difference;
-		}
-
-		auto BoundedCount(size_t Count) -> uint32
-		{
-			return static_cast<uint32>(std::min<size_t>(Count, std::numeric_limits<uint32>::max()));
 		}
 
 		constexpr uint32 InvalidSpatialIndex = std::numeric_limits<uint32>::max();
@@ -331,38 +277,21 @@ namespace Durin
 
 	auto FPhysicsScene::AddBody(const FPhysicsBodyDesc& InDesc) -> FPhysicsActorHandle
 	{
-		CountMutation(Diagnostics.Mutations.AddCalls);
 		FPhysicsBodyDesc Desc = InDesc;
 		uint8 SimpleMask = 0, ComplexMask = 0;
 		if (!IsOwningThread() || !PrepareQueryGeometry(Desc, SimpleMask, ComplexMask)
-			|| Desc.Filter.ObjectChannel >= MaximumPhysicsChannels || !IsValidMotionType(Desc.MotionType))
-		{
-			CountMutation(Diagnostics.Mutations.AddRejected);
-			return {};
-		}
+			|| Desc.Filter.ObjectChannel >= MaximumPhysicsChannels || !IsValidMotionType(Desc.MotionType)) return {};
 		std::array<float, 6> Bounds;
-		if (!BuildBodyBounds(Desc, Bounds) || Slots.size() >= SpatialLeafBit)
-		{
-			CountMutation(Diagnostics.Mutations.AddRejected);
-			return {};
-		}
-		CountMutation(Diagnostics.Mutations.BoundBuilds);
+		if (!BuildBodyBounds(Desc, Bounds) || Slots.size() >= SpatialLeafBit) return {};
 		uint32 SlotIndex = InvalidSpatialIndex;
 		if (FreeSlot != InvalidSpatialIndex)
 		{
 			SlotIndex = FreeSlot;
 			FSlot& Slot = Slots[SlotIndex];
 			FreeSlot = Slot.DenseOrNext;
-			CountMutation(Diagnostics.Mutations.SlotReuses);
 		}
 		else
 		{
-			if (Slots.size() == Slots.capacity())
-			{
-				const size_t Capacity = ((Slots.size() + 256) / 256) * 256;
-				Slots.reserve(Capacity);
-				Bodies.reserve(Capacity);
-			}
 			SlotIndex = static_cast<uint32>(Slots.size());
 			Slots.push_back({});
 		}
@@ -370,52 +299,26 @@ namespace Durin
 		Slot.DenseOrNext = static_cast<uint32>(Bodies.size());
 		Slot.ProxyParent = InvalidSpatialIndex;
 		Bodies.push_back({Desc, Bounds, SlotIndex, SimpleMask, ComplexMask});
-		RetainGeometry(Desc.SimpleGeometry);
-		RetainGeometry(Desc.ComplexGeometry);
 		if (Desc.MotionType == EPhysicsBodyMotionType::Static) bStaticTreeDirty = true;
 		else InsertMovingProxy(SlotIndex);
-		if (Desc.MotionType == EPhysicsBodyMotionType::Static) ++Diagnostics.Mutations.StaticBodies;
-		else if (Desc.MotionType == EPhysicsBodyMotionType::Kinematic) ++Diagnostics.Mutations.KinematicBodies;
-		else ++Diagnostics.Mutations.DynamicBodies;
-		const FPhysicsActorHandle Handle{static_cast<uint64>(SlotIndex) + 1, Slot.Generation};
-		CountMutation(Diagnostics.Mutations.AddSuccesses);
-		Diagnostics.Mutations.BodiesPresent = static_cast<uint64>(Bodies.size());
-		RefreshSpatialDiagnostics();
-		return Handle;
+		return {static_cast<uint64>(SlotIndex) + 1, Slot.Generation};
 	}
 
 	auto FPhysicsScene::RemoveBody(FPhysicsActorHandle Handle) -> bool
 	{
-		CountMutation(Diagnostics.Mutations.RemoveCalls);
-		if (!IsOwningThread())
-		{
-			CountMutation(Diagnostics.Mutations.RemoveRejected);
-			return false;
-		}
+		if (!IsOwningThread()) return false;
 		FBodyRecord* Body = FindBody(Handle);
-		if (!Body)
-		{
-			CountMutation(Diagnostics.Mutations.RemoveRejected);
-			CountMutation(Diagnostics.Mutations.FailedLookups);
-			return false;
-		}
+		if (!Body) return false;
 		const uint32 SlotIndex = Body->Slot;
 		const uint32 DenseIndex = Slots[SlotIndex].DenseOrNext;
-		const FPhysicsBodyDesc RemovedDesc = Body->Desc;
 		if (Body->Desc.MotionType == EPhysicsBodyMotionType::Static) bStaticTreeDirty = true;
 		else RemoveMovingProxy(SlotIndex);
-		if (Body->Desc.MotionType == EPhysicsBodyMotionType::Static) --Diagnostics.Mutations.StaticBodies;
-		else if (Body->Desc.MotionType == EPhysicsBodyMotionType::Kinematic) --Diagnostics.Mutations.KinematicBodies;
-		else --Diagnostics.Mutations.DynamicBodies;
 		if (DenseIndex + 1 != Bodies.size())
 		{
 			Bodies[DenseIndex] = std::move(Bodies.back());
 			Slots[Bodies[DenseIndex].Slot].DenseOrNext = DenseIndex;
-			CountMutation(Diagnostics.Mutations.DenseSwaps);
 		}
 		Bodies.pop_back();
-		ReleaseGeometry(RemovedDesc.SimpleGeometry);
-		ReleaseGeometry(RemovedDesc.ComplexGeometry);
 		FSlot& Slot = Slots[SlotIndex];
 		Slot.ProxyParent = InvalidSpatialIndex;
 		if (Slot.Generation != std::numeric_limits<uint32>::max())
@@ -425,48 +328,27 @@ namespace Durin
 			FreeSlot = SlotIndex;
 		}
 		else Slot.DenseOrNext = InvalidSpatialIndex;
-		CountMutation(Diagnostics.Mutations.RemoveSuccesses);
-		Diagnostics.Mutations.BodiesPresent = static_cast<uint64>(Bodies.size());
-		RefreshSpatialDiagnostics();
 		return true;
 	}
 
 	auto FPhysicsScene::UpdateBody(FPhysicsActorHandle Handle, const FPhysicsBodyDesc& InDesc) -> bool
 	{
-		CountMutation(Diagnostics.Mutations.UpdateCalls);
 		FPhysicsBodyDesc Desc = InDesc;
 		uint8 SimpleMask = 0, ComplexMask = 0;
-		if (!IsOwningThread() || !PrepareQueryGeometry(Desc, SimpleMask, ComplexMask) || Desc.Filter.ObjectChannel >= MaximumPhysicsChannels
-			|| !IsValidMotionType(Desc.MotionType))
-		{
-			CountMutation(Diagnostics.Mutations.UpdateRejected);
-			return false;
-		}
+		if (!IsOwningThread() || !PrepareQueryGeometry(Desc, SimpleMask, ComplexMask)
+			|| Desc.Filter.ObjectChannel >= MaximumPhysicsChannels || !IsValidMotionType(Desc.MotionType)) return false;
 		FBodyRecord* Body = FindBody(Handle);
-		if (!Body)
-		{
-			CountMutation(Diagnostics.Mutations.UpdateRejected);
-			CountMutation(Diagnostics.Mutations.FailedLookups);
-			return false;
-		}
+		if (!Body) return false;
 		if (HasSameSpatialState(Body->Desc, Desc))
 		{
 			Body->Desc = Desc;
 			Body->SimpleQueryMask = SimpleMask;
 			Body->ComplexQueryMask = ComplexMask;
-			CountMutation(Diagnostics.Mutations.FilterOnlyUpdates);
-			CountMutation(Diagnostics.Mutations.UpdateSuccesses);
 			return true;
 		}
 		std::array<float, 6> Bounds;
-		if (!BuildBodyBounds(Desc, Bounds))
-		{
-			CountMutation(Diagnostics.Mutations.UpdateRejected);
-			return false;
-		}
-		CountMutation(Diagnostics.Mutations.BoundBuilds);
+		if (!BuildBodyBounds(Desc, Bounds)) return false;
 		const EPhysicsBodyMotionType OldMotion = Body->Desc.MotionType;
-		const FPhysicsBodyDesc OldDesc = Body->Desc;
 		const bool bMigration = OldMotion != Desc.MotionType;
 		const bool bContainedMovingUpdate = !bMigration && OldMotion != EPhysicsBodyMotionType::Static
 			&& ContainsBounds(MovingProxyBounds(Body->Bounds), Bounds);
@@ -476,41 +358,15 @@ namespace Durin
 			if (OldMotion == EPhysicsBodyMotionType::Static) bStaticTreeDirty = true;
 			else RemoveMovingProxy(Body->Slot);
 		}
-		else if (bContainedMovingUpdate) CountMutation(Diagnostics.Mutations.MovingContainedUpdates);
 		Body->Desc = Desc;
 		Body->SimpleQueryMask = SimpleMask;
 		Body->ComplexQueryMask = ComplexMask;
-		if (OldDesc.SimpleGeometry.GetIdentity() != Desc.SimpleGeometry.GetIdentity())
-		{
-			RetainGeometry(Desc.SimpleGeometry);
-			ReleaseGeometry(OldDesc.SimpleGeometry);
-		}
-		if (OldDesc.ComplexGeometry.GetIdentity() != Desc.ComplexGeometry.GetIdentity())
-		{
-			RetainGeometry(Desc.ComplexGeometry);
-			ReleaseGeometry(OldDesc.ComplexGeometry);
-		}
 		Body->Bounds = Bounds;
 		if (bMigration || bSpatialChange)
 		{
 			if (Desc.MotionType == EPhysicsBodyMotionType::Static) bStaticTreeDirty = true;
-			else
-			{
-				InsertMovingProxy(Body->Slot);
-				if (bSpatialChange && !bMigration) CountMutation(Diagnostics.Mutations.MovingReinsertions);
-			}
+			else InsertMovingProxy(Body->Slot);
 		}
-		if (bMigration) CountMutation(Diagnostics.Mutations.MotionMigrations);
-		if (bMigration)
-		{
-			if (OldMotion == EPhysicsBodyMotionType::Static) --Diagnostics.Mutations.StaticBodies;
-			else if (OldMotion == EPhysicsBodyMotionType::Kinematic) --Diagnostics.Mutations.KinematicBodies;
-			else --Diagnostics.Mutations.DynamicBodies;
-			if (Desc.MotionType == EPhysicsBodyMotionType::Static) ++Diagnostics.Mutations.StaticBodies;
-			else if (Desc.MotionType == EPhysicsBodyMotionType::Kinematic) ++Diagnostics.Mutations.KinematicBodies;
-			else ++Diagnostics.Mutations.DynamicBodies;
-		}
-		CountMutation(Diagnostics.Mutations.UpdateSuccesses);
 		return true;
 	}
 
@@ -571,8 +427,7 @@ namespace Durin
 		const auto Max = FVector3(Bounds[3], Bounds[4], Bounds[5]) + StartOffset;
 		std::array<float, 6> SweptBounds;
 		if (!CompactBounds(Math::Min(Min, Min + Delta), Math::Max(Max, Max + Delta), SweptBounds)) return false;
-		FPhysicsSceneQueryCounters Work;
-		if (!TraverseProductionCandidates(SweptBounds, {}, {}, {}, nullptr, Visit, Work))
+		if (!TraverseCandidates(SweptBounds, {}, {}, {}, nullptr, Visit))
 		{
 			if (Touches) Touches->clear();
 			Block = {};
@@ -607,8 +462,7 @@ namespace Durin
 				== CollisionGeometry::ECollisionQueryStatus::Hit)
 				ComponentIDs.push_back(Other.Desc.ComponentID);
 		};
-		FPhysicsSceneQueryCounters Work;
-		if (!TraverseProductionCandidates(Source->Bounds, {}, {}, {}, nullptr, Visit, Work))
+		if (!TraverseCandidates(Source->Bounds, {}, {}, {}, nullptr, Visit))
 		{
 			ComponentIDs.clear();
 			for (const auto& Body : Bodies) Visit(Body);
@@ -628,30 +482,6 @@ namespace Durin
 		return IsOwningThread() ? Bodies.size() : 0;
 	}
 
-	auto FPhysicsScene::RetainGeometry(const FCollisionGeometryRef& Geometry) -> void
-	{
-		if (!Geometry) return;
-		auto [Entry, bInserted] = GeometryResources.try_emplace(
-			Geometry.GetIdentity(), std::pair<uint64, uint64>{0, Geometry.GetRetainedBytes()});
-		++Entry->second.first;
-		if (bInserted)
-		{
-			Diagnostics.Mutations.UniqueGeometryResources = static_cast<uint64>(GeometryResources.size());
-			SaturatingAdd(Diagnostics.Mutations.RetainedGeometryBytes, Entry->second.second);
-		}
-	}
-
-	auto FPhysicsScene::ReleaseGeometry(const FCollisionGeometryRef& Geometry) -> void
-	{
-		if (!Geometry) return;
-		const auto Entry = GeometryResources.find(Geometry.GetIdentity());
-		if (Entry == GeometryResources.end()) return;
-		if (--Entry->second.first != 0) return;
-		Diagnostics.Mutations.RetainedGeometryBytes -= Entry->second.second;
-		GeometryResources.erase(Entry);
-		Diagnostics.Mutations.UniqueGeometryResources = static_cast<uint64>(GeometryResources.size());
-	}
-
 	auto FPhysicsScene::CaptureBodies() const -> std::vector<FPhysicsBodySnapshot>
 	{
 		std::vector<FPhysicsBodySnapshot> Result;
@@ -659,305 +489,6 @@ namespace Durin
 		Result.reserve(Bodies.size());
 		for (const FBodyRecord& Body : Bodies) Result.push_back({GetHandle(Body), Body.Desc});
 		return Result;
-	}
-
-	auto FPhysicsScene::SetQueryExecutionPolicy(EPhysicsSceneQueryExecutionPolicy Policy) -> bool
-	{
-		if (!IsOwningThread() || !IsValidPolicy(Policy)) return false;
-		FlushOffThreadQueries();
-		QueryExecutionPolicy = Policy;
-		return true;
-	}
-
-	auto FPhysicsScene::SetDetailedQueryDiagnosticsEnabled(bool bEnabled) -> bool
-	{
-		if (!IsOwningThread()) return false;
-		Diagnostics.bDetailedDiagnosticsEnabled = bEnabled;
-		return true;
-	}
-
-	auto FPhysicsScene::CaptureQueryDiagnostics() const -> FPhysicsSceneQueryDiagnostics
-	{
-		if (!IsOwningThread()) return {};
-		FlushOffThreadQueries();
-		return Diagnostics;
-	}
-
-	auto FPhysicsScene::ResetQueryDiagnostics() -> bool
-	{
-		if (!IsOwningThread()) return false;
-		FlushOffThreadQueries();
-		const bool bDetailedDiagnosticsEnabled = Diagnostics.bDetailedDiagnosticsEnabled;
-		const uint64 StaticBodies = Diagnostics.Mutations.StaticBodies;
-		const uint64 KinematicBodies = Diagnostics.Mutations.KinematicBodies;
-		const uint64 DynamicBodies = Diagnostics.Mutations.DynamicBodies;
-		const uint64 RetainedBodyBytes = Diagnostics.Mutations.RetainedBodyBytes;
-		const uint64 RetainedSpatialBytes = Diagnostics.Mutations.RetainedSpatialBytes;
-		const uint64 UniqueGeometryResources = Diagnostics.Mutations.UniqueGeometryResources;
-		const uint64 RetainedGeometryBytes = Diagnostics.Mutations.RetainedGeometryBytes;
-		Diagnostics = {};
-		Diagnostics.bDetailedDiagnosticsEnabled = bDetailedDiagnosticsEnabled;
-		Diagnostics.Mutations.BodiesAtReset = static_cast<uint64>(Bodies.size());
-		Diagnostics.Mutations.BodiesPresent = static_cast<uint64>(Bodies.size());
-		Diagnostics.Mutations.StaticBodies = StaticBodies;
-		Diagnostics.Mutations.KinematicBodies = KinematicBodies;
-		Diagnostics.Mutations.DynamicBodies = DynamicBodies;
-		Diagnostics.Mutations.RetainedBodyBytes = RetainedBodyBytes;
-		Diagnostics.Mutations.RetainedSpatialBytes = RetainedSpatialBytes;
-		Diagnostics.Mutations.UniqueGeometryResources = UniqueGeometryResources;
-		Diagnostics.Mutations.RetainedGeometryBytes = RetainedGeometryBytes;
-		return true;
-	}
-
-	auto FPhysicsScene::LineTraceSingle(
-		const FVector3& Start,
-		const FVector3& End,
-		const FPhysicsQueryFilter& Filter,
-		FPhysicsQueryHit& OutHit) const -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.LineTraceSingle");
-		OutHit = {};
-		if (!IsOwningThread())
-		{
-			RecordOffThreadQuery(EPhysicsSceneQueryKind::LineTraceSingle);
-			return false;
-		}
-		FPhysicsSceneLastQueryDiagnostics Query = BeginQuery(EPhysicsSceneQueryKind::LineTraceSingle);
-		const uint64 TimingStart = BeginDetailedTiming();
-		if (!IsLineTraceValid(Start, End, Filter))
-		{
-			Query.Counters.InvalidQueries = 1;
-			CommitQuery(Query, TimingStart);
-			return false;
-		}
-		Query.bInputValid = true;
-		bool bResult = false;
-		switch (QueryExecutionPolicy)
-		{
-		case EPhysicsSceneQueryExecutionPolicy::Reference:
-			Query.Counters.ReferenceExecutions = 1;
-			bResult = ExecuteReferenceLineTrace(Start, End, Filter, OutHit, Query.Counters);
-			break;
-		case EPhysicsSceneQueryExecutionPolicy::Production:
-			Query.Counters.ProductionExecutions = 1;
-			bResult = ExecuteProductionLineTrace(Start, End, Filter, OutHit, Query.Counters);
-			break;
-		case EPhysicsSceneQueryExecutionPolicy::Compare:
-		{
-			Query.Counters.ReferenceExecutions = 1;
-			Query.Counters.ProductionExecutions = 1;
-			Query.Counters.CompareExecutions = 1;
-			const FVector3 QueryStart = Start;
-			const FVector3 QueryEnd = End;
-			const FPhysicsQueryFilter QueryFilter = Filter;
-			Query.Counters.CaptureHighWater = QueryFilter.IgnoredActors.size() + QueryFilter.IgnoredSourceObjectIDs.size()
-				+ QueryFilter.IgnoredComponentIDs.size();
-			Query.Counters.ScratchHighWater = 2;
-			FPhysicsQueryHit ReferenceHit;
-			FPhysicsQueryHit ProductionHit;
-			const bool bReferenceStatus = ExecuteReferenceLineTrace(
-				QueryStart, QueryEnd, QueryFilter, ReferenceHit, Query.Counters);
-			const bool bProductionStatus = ExecuteProductionLineTrace(
-				QueryStart, QueryEnd, QueryFilter, ProductionHit, Query.Counters);
-			FPhysicsSceneQueryMismatch Mismatch;
-			if (RecordSingleMismatch(
-				EPhysicsSceneQueryKind::LineTraceSingle,
-				bReferenceStatus,
-				ReferenceHit,
-				bProductionStatus,
-				ProductionHit,
-				Mismatch))
-			{
-				Query.Counters.CompareMismatches = 1;
-				Query.Counters.Fallbacks = 1;
-				if (Diagnostics.bDetailedDiagnosticsEnabled)
-				{
-					Diagnostics.LastMismatch = Mismatch;
-					Query.Counters.CaptureHighWater = std::max<uint64>(Query.Counters.CaptureHighWater, 1);
-				}
-				OutHit = ReferenceHit;
-				bResult = bReferenceStatus;
-				break;
-			}
-			OutHit = ProductionHit;
-			bResult = bProductionStatus;
-			break;
-		}
-		}
-		Query.bResult = bResult;
-		Query.Counters.ReturnedResults = bResult ? 1u : 0u;
-		CommitQuery(Query, TimingStart);
-		return bResult;
-	}
-
-	auto FPhysicsScene::SweepSingle(
-		const FCollisionShape& Shape,
-		const FTransform& StartTransform,
-		const FVector3& Delta,
-		const FPhysicsQueryFilter& Filter,
-		FPhysicsQueryHit& OutHit) const -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.SweepSingle");
-		OutHit = {};
-		if (!IsOwningThread())
-		{
-			RecordOffThreadQuery(EPhysicsSceneQueryKind::SweepSingle);
-			return false;
-		}
-		FPhysicsSceneLastQueryDiagnostics Query = BeginQuery(EPhysicsSceneQueryKind::SweepSingle);
-		const uint64 TimingStart = BeginDetailedTiming();
-		if (!IsSweepValid(Shape, StartTransform, Delta, Filter))
-		{
-			Query.Counters.InvalidQueries = 1;
-			CommitQuery(Query, TimingStart);
-			return false;
-		}
-		Query.bInputValid = true;
-		bool bResult = false;
-		switch (QueryExecutionPolicy)
-		{
-		case EPhysicsSceneQueryExecutionPolicy::Reference:
-			Query.Counters.ReferenceExecutions = 1;
-			bResult = ExecuteReferenceSweep(Shape, StartTransform, Delta, Filter, OutHit, Query.Counters);
-			break;
-		case EPhysicsSceneQueryExecutionPolicy::Production:
-			Query.Counters.ProductionExecutions = 1;
-			bResult = ExecuteProductionSweep(Shape, StartTransform, Delta, Filter, OutHit, Query.Counters);
-			break;
-		case EPhysicsSceneQueryExecutionPolicy::Compare:
-		{
-			Query.Counters.ReferenceExecutions = 1;
-			Query.Counters.ProductionExecutions = 1;
-			Query.Counters.CompareExecutions = 1;
-			const FCollisionShape QueryShape = Shape;
-			const FTransform QueryTransform = StartTransform;
-			const FVector3 QueryDelta = Delta;
-			const FPhysicsQueryFilter QueryFilter = Filter;
-			Query.Counters.CaptureHighWater = QueryFilter.IgnoredActors.size() + QueryFilter.IgnoredSourceObjectIDs.size()
-				+ QueryFilter.IgnoredComponentIDs.size();
-			Query.Counters.ScratchHighWater = 2;
-			FPhysicsQueryHit ReferenceHit;
-			FPhysicsQueryHit ProductionHit;
-			const bool bReferenceStatus = ExecuteReferenceSweep(
-				QueryShape, QueryTransform, QueryDelta, QueryFilter, ReferenceHit, Query.Counters);
-			const bool bProductionStatus = ExecuteProductionSweep(
-				QueryShape, QueryTransform, QueryDelta, QueryFilter, ProductionHit, Query.Counters);
-			FPhysicsSceneQueryMismatch Mismatch;
-			if (RecordSingleMismatch(
-				EPhysicsSceneQueryKind::SweepSingle,
-				bReferenceStatus,
-				ReferenceHit,
-				bProductionStatus,
-				ProductionHit,
-				Mismatch))
-			{
-				Query.Counters.CompareMismatches = 1;
-				Query.Counters.Fallbacks = 1;
-				if (Diagnostics.bDetailedDiagnosticsEnabled)
-				{
-					Diagnostics.LastMismatch = Mismatch;
-					Query.Counters.CaptureHighWater = std::max<uint64>(Query.Counters.CaptureHighWater, 1);
-				}
-				OutHit = ReferenceHit;
-				bResult = bReferenceStatus;
-				break;
-			}
-			OutHit = ProductionHit;
-			bResult = bProductionStatus;
-			break;
-		}
-		}
-		Query.bResult = bResult;
-		Query.Counters.ReturnedResults = bResult ? 1u : 0u;
-		CommitQuery(Query, TimingStart);
-		return bResult;
-	}
-
-	auto FPhysicsScene::OverlapMulti(
-		const FCollisionShape& Shape,
-		const FTransform& Transform,
-		const FPhysicsQueryFilter& Filter,
-		std::vector<FPhysicsQueryHit>& OutHits) const -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.OverlapMulti");
-		OutHits.clear();
-		if (!IsOwningThread())
-		{
-			RecordOffThreadQuery(EPhysicsSceneQueryKind::OverlapMulti);
-			return false;
-		}
-		FPhysicsSceneLastQueryDiagnostics Query = BeginQuery(EPhysicsSceneQueryKind::OverlapMulti);
-		const uint64 TimingStart = BeginDetailedTiming();
-		if (!IsOverlapValid(Shape, Transform, Filter))
-		{
-			Query.Counters.InvalidQueries = 1;
-			CommitQuery(Query, TimingStart);
-			return false;
-		}
-		Query.bInputValid = true;
-		bool bResult = false;
-		switch (QueryExecutionPolicy)
-		{
-		case EPhysicsSceneQueryExecutionPolicy::Reference:
-			Query.Counters.ReferenceExecutions = 1;
-			bResult = ExecuteReferenceOverlap(Shape, Transform, Filter, OutHits, Query.Counters);
-			break;
-		case EPhysicsSceneQueryExecutionPolicy::Production:
-			Query.Counters.ProductionExecutions = 1;
-			bResult = ExecuteProductionOverlap(Shape, Transform, Filter, OutHits, Query.Counters);
-			break;
-		case EPhysicsSceneQueryExecutionPolicy::Compare:
-		{
-			Query.Counters.ReferenceExecutions = 1;
-			Query.Counters.ProductionExecutions = 1;
-			Query.Counters.CompareExecutions = 1;
-			const FCollisionShape QueryShape = Shape;
-			const FTransform QueryTransform = Transform;
-			const FPhysicsQueryFilter QueryFilter = Filter;
-			Query.Counters.CaptureHighWater = QueryFilter.IgnoredActors.size() + QueryFilter.IgnoredSourceObjectIDs.size()
-				+ QueryFilter.IgnoredComponentIDs.size();
-			std::vector<FPhysicsQueryHit> ReferenceHits;
-			std::vector<FPhysicsQueryHit> ProductionHits;
-			const bool bReferenceStatus = ExecuteReferenceOverlap(
-				QueryShape, QueryTransform, QueryFilter, ReferenceHits, Query.Counters);
-			const bool bProductionStatus = ExecuteProductionOverlap(
-				QueryShape, QueryTransform, QueryFilter, ProductionHits, Query.Counters);
-			FPhysicsSceneQueryMismatch Mismatch;
-			if (RecordMultiMismatch(
-				bReferenceStatus, ReferenceHits, bProductionStatus, ProductionHits, Mismatch))
-			{
-				Query.Counters.CompareMismatches = 1;
-				Query.Counters.Fallbacks = 1;
-				if (Diagnostics.bDetailedDiagnosticsEnabled)
-				{
-					Diagnostics.LastMismatch = Mismatch;
-					Query.Counters.CaptureHighWater = std::max<uint64>(Query.Counters.CaptureHighWater, 1);
-				}
-				OutHits = std::move(ReferenceHits);
-				bResult = bReferenceStatus;
-				break;
-			}
-			OutHits = std::move(ProductionHits);
-			bResult = bProductionStatus;
-			break;
-		}
-		}
-		Query.bResult = bResult;
-		Query.Counters.ReturnedResults = static_cast<uint64>(OutHits.size());
-		CommitQuery(Query, TimingStart);
-		return bResult;
-	}
-
-	auto FPhysicsScene::IsValidPolicy(EPhysicsSceneQueryExecutionPolicy Policy) const -> bool
-	{
-		switch (Policy)
-		{
-		case EPhysicsSceneQueryExecutionPolicy::Reference:
-		case EPhysicsSceneQueryExecutionPolicy::Production:
-		case EPhysicsSceneQueryExecutionPolicy::Compare:
-			return true;
-		}
-		return false;
 	}
 
 	auto FPhysicsScene::IsLineTraceValid(
@@ -994,193 +525,67 @@ namespace Durin
 				|| Filter.Complexity == EPhysicsQueryComplexity::Complex);
 	}
 
-	auto FPhysicsScene::ExecuteReferenceLineTrace(
+	auto FPhysicsScene::LineTraceSingle(
 		const FVector3& Start,
 		const FVector3& End,
 		const FPhysicsQueryFilter& Filter,
-		FPhysicsQueryHit& OutHit,
-		FPhysicsSceneQueryCounters& Work) const -> bool
+		FPhysicsQueryHit& OutHit) const -> bool
 	{
-		for (const FBodyRecord& Body : Bodies)
-		{
-			SaturatingAdd(Work.BodyVisits, 1);
-			SaturatingAdd(Work.Candidates, 1);
-			if (IsIgnored(GetHandle(Body), Body.Desc, Filter))
-			{
-				SaturatingAdd(Work.IgnoredBodies, 1);
-				continue;
-			}
-			const EPhysicsQueryResponse Response = ResolveResponse(Body.Desc.Filter, Filter);
-			if (Response != EPhysicsQueryResponse::Block)
-			{
-				SaturatingAdd(Work.FilterRejectedBodies, 1);
-				continue;
-			}
-			SaturatingAdd(Work.NarrowPhasePairTests, 1);
-			FPhysicsQueryHit Candidate;
-			FTransform QueryTargetTransform;
-			const auto& QueryTarget = SelectQueryGeometry(Body.Desc, Body.SimpleQueryMask, Body.ComplexQueryMask, Filter.Complexity, QueryTargetTransform);
-			CollisionGeometry::FCollisionGeometryCounters GeometryCounters;
-			CollisionGeometry::ECollisionQueryStatus Status;
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.Pair.Raycast");
-				Status = CollisionGeometry::Raycast(Start, End, QueryTarget, QueryTargetTransform,
-					CollisionGeometry::ECollisionQueryAlgorithm::Reference, Candidate, &GeometryCounters);
-			}
-			AccumulateGeometryCounters(Work, GeometryCounters);
-			if (Status != CollisionGeometry::ECollisionQueryStatus::Hit) continue;
-			SaturatingAdd(Work.RawHits, 1);
-			Candidate.ActorHandle = GetHandle(Body);
-			Candidate.Response = Response;
-			Candidate.Distance = Math::Length(End - Start) * Candidate.Time;
-			Candidate.ComponentID = Body.Desc.ComponentID;
-			if (IsCloser(Candidate, OutHit)) OutHit = Candidate;
-		}
-		return OutHit.IsHit();
-	}
-
-	auto FPhysicsScene::ExecuteProductionLineTrace(
-		const FVector3& Start,
-		const FVector3& End,
-		const FPhysicsQueryFilter& Filter,
-		FPhysicsQueryHit& OutHit,
-		FPhysicsSceneQueryCounters& Work) const -> bool
-	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.LineTraceSingle");
+		OutHit = {};
+		if (!IsLineTraceValid(Start, End, Filter)) return false;
 		std::array<float, 6> QueryBounds;
 		if (!CompactBounds(Math::Min(Start, End), Math::Max(Start, End), QueryBounds)) return false;
-		const bool bTraversalComplete = TraverseProductionCandidates(
-			QueryBounds, Start, FVector3(0.0), End - Start, &OutHit, [&](const FBodyRecord& Body) {
-			SaturatingAdd(Work.BodyVisits, 1);
-			SaturatingAdd(Work.Candidates, 1);
-			if (IsIgnored(GetHandle(Body), Body.Desc, Filter))
-			{
-				SaturatingAdd(Work.IgnoredBodies, 1);
-				return;
-			}
+		auto Visit = [&](const FBodyRecord& Body) {
+			if (IsIgnored(GetHandle(Body), Body.Desc, Filter)) return;
 			const EPhysicsQueryResponse Response = ResolveResponse(Body.Desc.Filter, Filter);
-			if (Response != EPhysicsQueryResponse::Block)
-			{
-				SaturatingAdd(Work.FilterRejectedBodies, 1);
-				return;
-			}
-			SaturatingAdd(Work.NarrowPhasePairTests, 1);
+			if (Response != EPhysicsQueryResponse::Block) return;
 			FPhysicsQueryHit Candidate;
 			FTransform QueryTargetTransform;
 			const auto& QueryTarget = SelectQueryGeometry(Body.Desc, Body.SimpleQueryMask, Body.ComplexQueryMask, Filter.Complexity, QueryTargetTransform);
-			CollisionGeometry::FCollisionGeometryCounters GeometryCounters;
 			CollisionGeometry::ECollisionQueryStatus Status;
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.Pair.Raycast");
 				Status = CollisionGeometry::Raycast(Start, End, QueryTarget, QueryTargetTransform,
-					CollisionGeometry::ECollisionQueryAlgorithm::Production, Candidate, &GeometryCounters);
+					Candidate);
 			}
-			AccumulateGeometryCounters(Work, GeometryCounters);
 			if (Status != CollisionGeometry::ECollisionQueryStatus::Hit) return;
-			SaturatingAdd(Work.RawHits, 1);
 			Candidate.ActorHandle = GetHandle(Body);
 			Candidate.Response = Response;
 			Candidate.Distance = Math::Length(End - Start) * Candidate.Time;
 			Candidate.ComponentID = Body.Desc.ComponentID;
 			if (IsCloser(Candidate, OutHit)) OutHit = Candidate;
-		}, Work);
-		if (!bTraversalComplete)
+		};
+		if (!TraverseCandidates(QueryBounds, Start, FVector3(0.0), End - Start, &OutHit, Visit))
 		{
-			SaturatingAdd(Work.Fallbacks, 1);
-			SaturatingAdd(Diagnostics.Mutations.SpatialFallbacks, 1);
-			SaturatingAdd(Diagnostics.Mutations.ScratchOverflows, 1);
 			OutHit = {};
-			return ExecuteReferenceLineTrace(Start, End, Filter, OutHit, Work);
+			for (const auto& Body : Bodies) Visit(Body);
 		}
 		return OutHit.IsHit();
 	}
 
-	auto FPhysicsScene::ExecuteReferenceSweep(
+	auto FPhysicsScene::SweepSingle(
 		const FCollisionShape& Shape,
 		const FTransform& StartTransform,
 		const FVector3& Delta,
 		const FPhysicsQueryFilter& Filter,
-		FPhysicsQueryHit& OutHit,
-		FPhysicsSceneQueryCounters& Work) const -> bool
+		FPhysicsQueryHit& OutHit) const -> bool
 	{
-		for (const FBodyRecord& Body : Bodies)
-		{
-			SaturatingAdd(Work.BodyVisits, 1);
-			SaturatingAdd(Work.Candidates, 1);
-			if (IsIgnored(GetHandle(Body), Body.Desc, Filter))
-			{
-				SaturatingAdd(Work.IgnoredBodies, 1);
-				continue;
-			}
-			const EPhysicsQueryResponse Response = ResolveResponse(Body.Desc.Filter, Filter);
-			if (Response != EPhysicsQueryResponse::Block)
-			{
-				SaturatingAdd(Work.FilterRejectedBodies, 1);
-				continue;
-			}
-			SaturatingAdd(Work.NarrowPhasePairTests, 1);
-			FPhysicsQueryHit Candidate;
-			FTransform QueryTargetTransform;
-			const auto& QueryTarget = SelectQueryGeometry(Body.Desc, Body.SimpleQueryMask, Body.ComplexQueryMask, Filter.Complexity, QueryTargetTransform);
-			CollisionGeometry::FCollisionGeometryCounters GeometryCounters;
-			CollisionGeometry::ECollisionQueryStatus Status;
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.Pair.Sweep");
-				Status = CollisionGeometry::Sweep(
-					Shape,
-					StartTransform,
-					Delta,
-					QueryTarget,
-					QueryTargetTransform,
-					CollisionGeometry::ECollisionQueryAlgorithm::Reference,
-					Candidate,
-					&GeometryCounters);
-			}
-			AccumulateGeometryCounters(Work, GeometryCounters);
-			if (Status != CollisionGeometry::ECollisionQueryStatus::Hit) continue;
-			SaturatingAdd(Work.RawHits, 1);
-			Candidate.ActorHandle = GetHandle(Body);
-			Candidate.Response = Response;
-			Candidate.Distance = Math::Length(Delta) * Candidate.Time;
-			Candidate.ComponentID = Body.Desc.ComponentID;
-			if (IsCloser(Candidate, OutHit)) OutHit = Candidate;
-		}
-		return OutHit.IsHit();
-	}
-
-	auto FPhysicsScene::ExecuteProductionSweep(
-		const FCollisionShape& Shape,
-		const FTransform& StartTransform,
-		const FVector3& Delta,
-		const FPhysicsQueryFilter& Filter,
-		FPhysicsQueryHit& OutHit,
-		FPhysicsSceneQueryCounters& Work) const -> bool
-	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.SweepSingle");
+		OutHit = {};
+		if (!IsSweepValid(Shape, StartTransform, Delta, Filter)) return false;
 		std::array<float, 6> QueryBounds;
 		if (!BuildQueryBounds(Shape, StartTransform, Delta, QueryBounds)) return false;
 		FVector3 SweepMin;
 		FVector3 SweepMax;
 		if (!BuildShapeBounds(Shape, StartTransform, SweepMin, SweepMax)) return false;
-		const bool bTraversalComplete = TraverseProductionCandidates(
-			QueryBounds, (SweepMin + SweepMax) * 0.5, (SweepMax - SweepMin) * 0.5, Delta, &OutHit,
-			[&](const FBodyRecord& Body) {
-			SaturatingAdd(Work.BodyVisits, 1);
-			SaturatingAdd(Work.Candidates, 1);
-			if (IsIgnored(GetHandle(Body), Body.Desc, Filter))
-			{
-				SaturatingAdd(Work.IgnoredBodies, 1);
-				return;
-			}
+		auto Visit = [&](const FBodyRecord& Body) {
+			if (IsIgnored(GetHandle(Body), Body.Desc, Filter)) return;
 			const EPhysicsQueryResponse Response = ResolveResponse(Body.Desc.Filter, Filter);
-			if (Response != EPhysicsQueryResponse::Block)
-			{
-				SaturatingAdd(Work.FilterRejectedBodies, 1);
-				return;
-			}
-			SaturatingAdd(Work.NarrowPhasePairTests, 1);
+			if (Response != EPhysicsQueryResponse::Block) return;
 			FPhysicsQueryHit Candidate;
 			FTransform QueryTargetTransform;
 			const auto& QueryTarget = SelectQueryGeometry(Body.Desc, Body.SimpleQueryMask, Body.ComplexQueryMask, Filter.Complexity, QueryTargetTransform);
-			CollisionGeometry::FCollisionGeometryCounters GeometryCounters;
 			CollisionGeometry::ECollisionQueryStatus Status;
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.Pair.Sweep");
@@ -1190,335 +595,60 @@ namespace Durin
 					Delta,
 					QueryTarget,
 					QueryTargetTransform,
-					CollisionGeometry::ECollisionQueryAlgorithm::Production,
-					Candidate,
-					&GeometryCounters);
+					Candidate);
 			}
-			AccumulateGeometryCounters(Work, GeometryCounters);
 			if (Status != CollisionGeometry::ECollisionQueryStatus::Hit) return;
-			SaturatingAdd(Work.RawHits, 1);
 			Candidate.ActorHandle = GetHandle(Body);
 			Candidate.Response = Response;
 			Candidate.Distance = Math::Length(Delta) * Candidate.Time;
 			Candidate.ComponentID = Body.Desc.ComponentID;
 			if (IsCloser(Candidate, OutHit)) OutHit = Candidate;
-		}, Work);
-		if (!bTraversalComplete)
+		};
+		if (!TraverseCandidates(QueryBounds, (SweepMin + SweepMax) * 0.5, (SweepMax - SweepMin) * 0.5, Delta, &OutHit, Visit))
 		{
-			SaturatingAdd(Work.Fallbacks, 1);
-			SaturatingAdd(Diagnostics.Mutations.SpatialFallbacks, 1);
-			SaturatingAdd(Diagnostics.Mutations.ScratchOverflows, 1);
 			OutHit = {};
-			return ExecuteReferenceSweep(Shape, StartTransform, Delta, Filter, OutHit, Work);
+			for (const auto& Body : Bodies) Visit(Body);
 		}
 		return OutHit.IsHit();
 	}
 
-	auto FPhysicsScene::ExecuteReferenceOverlap(
+	auto FPhysicsScene::OverlapMulti(
 		const FCollisionShape& Shape,
 		const FTransform& Transform,
 		const FPhysicsQueryFilter& Filter,
-		std::vector<FPhysicsQueryHit>& OutHits,
-		FPhysicsSceneQueryCounters& Work) const -> bool
+		std::vector<FPhysicsQueryHit>& OutHits) const -> bool
 	{
-		for (const FBodyRecord& Body : Bodies)
-		{
-			SaturatingAdd(Work.BodyVisits, 1);
-			SaturatingAdd(Work.Candidates, 1);
-			if (IsIgnored(GetHandle(Body), Body.Desc, Filter))
-			{
-				SaturatingAdd(Work.IgnoredBodies, 1);
-				continue;
-			}
-			const EPhysicsQueryResponse Response = ResolveResponse(Body.Desc.Filter, Filter);
-			if (Response == EPhysicsQueryResponse::Ignore)
-			{
-				SaturatingAdd(Work.FilterRejectedBodies, 1);
-				continue;
-			}
-			SaturatingAdd(Work.NarrowPhasePairTests, 1);
-			FPhysicsQueryHit Hit;
-			FTransform QueryTargetTransform;
-			const auto& QueryTarget = SelectQueryGeometry(Body.Desc, Body.SimpleQueryMask, Body.ComplexQueryMask, Filter.Complexity, QueryTargetTransform);
-			CollisionGeometry::FCollisionGeometryCounters GeometryCounters;
-			CollisionGeometry::ECollisionQueryStatus Status;
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.Pair.Overlap");
-				Status = CollisionGeometry::Overlap(Shape, Transform, QueryTarget, QueryTargetTransform,
-					CollisionGeometry::ECollisionQueryAlgorithm::Reference, Hit, &GeometryCounters);
-			}
-			AccumulateGeometryCounters(Work, GeometryCounters);
-			if (Status != CollisionGeometry::ECollisionQueryStatus::Hit) continue;
-			SaturatingAdd(Work.RawHits, 1);
-			Hit.ActorHandle = GetHandle(Body);
-			Hit.Response = Response;
-			Hit.ComponentID = Body.Desc.ComponentID;
-			OutHits.push_back(Hit);
-		}
-		SortMultiResults(OutHits);
-		return !OutHits.empty();
-	}
-
-	auto FPhysicsScene::ExecuteProductionOverlap(
-		const FCollisionShape& Shape,
-		const FTransform& Transform,
-		const FPhysicsQueryFilter& Filter,
-		std::vector<FPhysicsQueryHit>& OutHits,
-		FPhysicsSceneQueryCounters& Work) const -> bool
-	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.OverlapMulti");
+		OutHits.clear();
+		if (!IsOverlapValid(Shape, Transform, Filter)) return false;
 		std::array<float, 6> QueryBounds;
 		if (!BuildQueryBounds(Shape, Transform, FVector3(0.0), QueryBounds)) return false;
-		const bool bTraversalComplete = TraverseProductionCandidates(
-			QueryBounds, FVector3(0.0), FVector3(0.0), FVector3(0.0), nullptr,
-			[&](const FBodyRecord& Body) {
-			SaturatingAdd(Work.BodyVisits, 1);
-			SaturatingAdd(Work.Candidates, 1);
-			if (IsIgnored(GetHandle(Body), Body.Desc, Filter))
-			{
-				SaturatingAdd(Work.IgnoredBodies, 1);
-				return;
-			}
+		auto Visit = [&](const FBodyRecord& Body) {
+			if (IsIgnored(GetHandle(Body), Body.Desc, Filter)) return;
 			const EPhysicsQueryResponse Response = ResolveResponse(Body.Desc.Filter, Filter);
-			if (Response == EPhysicsQueryResponse::Ignore)
-			{
-				SaturatingAdd(Work.FilterRejectedBodies, 1);
-				return;
-			}
-			SaturatingAdd(Work.NarrowPhasePairTests, 1);
+			if (Response == EPhysicsQueryResponse::Ignore) return;
 			FPhysicsQueryHit Hit;
 			FTransform QueryTargetTransform;
 			const auto& QueryTarget = SelectQueryGeometry(Body.Desc, Body.SimpleQueryMask, Body.ComplexQueryMask, Filter.Complexity, QueryTargetTransform);
-			CollisionGeometry::FCollisionGeometryCounters GeometryCounters;
 			CollisionGeometry::ECollisionQueryStatus Status;
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Physics.Query.Pair.Overlap");
 				Status = CollisionGeometry::Overlap(Shape, Transform, QueryTarget, QueryTargetTransform,
-					CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit, &GeometryCounters);
+					Hit);
 			}
-			AccumulateGeometryCounters(Work, GeometryCounters);
 			if (Status != CollisionGeometry::ECollisionQueryStatus::Hit) return;
-			SaturatingAdd(Work.RawHits, 1);
 			Hit.ActorHandle = GetHandle(Body);
 			Hit.Response = Response;
 			Hit.ComponentID = Body.Desc.ComponentID;
 			OutHits.push_back(Hit);
-		}, Work);
-		if (!bTraversalComplete)
+		};
+		if (!TraverseCandidates(QueryBounds, FVector3(0.0), FVector3(0.0), FVector3(0.0), nullptr, Visit))
 		{
-			SaturatingAdd(Work.Fallbacks, 1);
-			SaturatingAdd(Diagnostics.Mutations.SpatialFallbacks, 1);
-			SaturatingAdd(Diagnostics.Mutations.ScratchOverflows, 1);
 			OutHits.clear();
-			return ExecuteReferenceOverlap(Shape, Transform, Filter, OutHits, Work);
+			for (const auto& Body : Bodies) Visit(Body);
 		}
 		SortMultiResults(OutHits);
 		return !OutHits.empty();
-	}
-
-	auto FPhysicsScene::RecordSingleMismatch(
-		EPhysicsSceneQueryKind QueryKind,
-		bool bReferenceStatus,
-		const FPhysicsQueryHit& ReferenceHit,
-		bool bProductionStatus,
-		const FPhysicsQueryHit& ProductionHit,
-		FPhysicsSceneQueryMismatch& OutMismatch) const -> bool
-	{
-		uint32 Difference = BuildHitDifference(ReferenceHit, ProductionHit);
-		if (bReferenceStatus != bProductionStatus) Difference |= HitDifferenceStatus;
-		if (Difference == 0) return false;
-		OutMismatch = {
-			.bValid = true,
-			.QueryKind = QueryKind,
-			.bReferenceStatus = bReferenceStatus,
-			.bProductionStatus = bProductionStatus,
-			.ReferenceCount = bReferenceStatus ? 1u : 0u,
-			.ProductionCount = bProductionStatus ? 1u : 0u,
-			.FirstDifferingResult = 0,
-			.ReferenceWinner = ReferenceHit.ActorHandle,
-			.ProductionWinner = ProductionHit.ActorHandle,
-			.DifferenceMask = Difference};
-		return true;
-	}
-
-	auto FPhysicsScene::RecordMultiMismatch(
-		bool bReferenceStatus,
-		const std::vector<FPhysicsQueryHit>& ReferenceHits,
-		bool bProductionStatus,
-		const std::vector<FPhysicsQueryHit>& ProductionHits,
-		FPhysicsSceneQueryMismatch& OutMismatch) const -> bool
-	{
-		uint32 Difference = 0;
-		if (bReferenceStatus != bProductionStatus) Difference |= HitDifferenceStatus;
-		if (ReferenceHits.size() != ProductionHits.size()) Difference |= HitDifferenceCount;
-		const size_t CommonCount = std::min(ReferenceHits.size(), ProductionHits.size());
-		size_t FirstDifference = CommonCount;
-		for (size_t Index = 0; Index < CommonCount; ++Index)
-		{
-			const uint32 HitDifference = BuildHitDifference(ReferenceHits[Index], ProductionHits[Index]);
-			if (HitDifference == 0) continue;
-			if (FirstDifference == CommonCount) FirstDifference = Index;
-			Difference |= HitDifference;
-			if (ReferenceHits[Index].ActorHandle != ProductionHits[Index].ActorHandle)
-				Difference |= HitDifferenceOrder;
-		}
-		if (Difference == 0) return false;
-		OutMismatch = {
-			.bValid = true,
-			.QueryKind = EPhysicsSceneQueryKind::OverlapMulti,
-			.bReferenceStatus = bReferenceStatus,
-			.bProductionStatus = bProductionStatus,
-			.ReferenceCount = BoundedCount(ReferenceHits.size()),
-			.ProductionCount = BoundedCount(ProductionHits.size()),
-			.FirstDifferingResult = BoundedCount(FirstDifference),
-			.ReferenceWinner = ReferenceHits.empty() ? FPhysicsActorHandle{} : ReferenceHits.front().ActorHandle,
-			.ProductionWinner = ProductionHits.empty() ? FPhysicsActorHandle{} : ProductionHits.front().ActorHandle,
-			.DifferenceMask = Difference};
-		return true;
-	}
-
-	auto FPhysicsScene::BeginQuery(EPhysicsSceneQueryKind QueryKind) const -> FPhysicsSceneLastQueryDiagnostics
-	{
-		FPhysicsSceneLastQueryDiagnostics Query;
-		Query.bValid = true;
-		Query.QueryKind = QueryKind;
-		Query.Policy = QueryExecutionPolicy;
-		Query.Counters.SubmittedQueries = 1;
-		return Query;
-	}
-
-	auto FPhysicsScene::RecordOffThreadQuery(EPhysicsSceneQueryKind Kind) const -> void
-	{
-		std::lock_guard Lock(OffThreadQueryMutex);
-		uint64& Count = PendingOffThreadCounts[static_cast<size_t>(Kind)];
-		if (Count == std::numeric_limits<uint64>::max()) bOffThreadCountOverflowed = true;
-		else ++Count;
-		LastOffThreadKind = Kind;
-		bHasOffThreadQueries.store(true, std::memory_order_release);
-	}
-
-	auto FPhysicsScene::FlushOffThreadQueries() const -> void
-	{
-		if (!bHasOffThreadQueries.load(std::memory_order_acquire)) return;
-		std::lock_guard Lock(OffThreadQueryMutex);
-		for (size_t Index = 0; Index < PendingOffThreadCounts.size(); ++Index)
-		{
-			const uint64 Count = std::exchange(PendingOffThreadCounts[Index], 0);
-			SaturatingAdd(Diagnostics.Queries[Index].SubmittedQueries, Count);
-			SaturatingAdd(Diagnostics.Queries[Index].OffThreadQueries, Count);
-		}
-		Diagnostics.LastQuery = BeginQuery(LastOffThreadKind);
-		Diagnostics.LastQuery.bOffThreadRejected = true;
-		Diagnostics.LastQuery.Counters.OffThreadQueries = 1;
-		Diagnostics.bOverflowed |= std::exchange(bOffThreadCountOverflowed, false);
-		bHasOffThreadQueries.store(false, std::memory_order_release);
-	}
-
-	auto FPhysicsScene::BeginDetailedTiming() const -> uint64
-	{
-		if (!Diagnostics.bDetailedDiagnosticsEnabled) return 0;
-		const int64 Nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-			std::chrono::steady_clock::now().time_since_epoch()).count();
-		return Nanoseconds > 0 ? static_cast<uint64>(Nanoseconds) : 1;
-	}
-
-	auto FPhysicsScene::CommitQuery(
-		FPhysicsSceneLastQueryDiagnostics& Query,
-		uint64 StartNanoseconds) const -> void
-	{
-		if (StartNanoseconds != 0)
-		{
-			const int64 CurrentNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now().time_since_epoch()).count();
-			const uint64 EndNanoseconds = CurrentNanoseconds > 0
-				? static_cast<uint64>(CurrentNanoseconds)
-				: StartNanoseconds;
-			Query.Counters.DetailedTimingSamples = 1;
-			Query.Counters.DetailedTimingNanoseconds = EndNanoseconds >= StartNanoseconds
-				? EndNanoseconds - StartNanoseconds
-				: 0;
-		}
-		FlushOffThreadQueries();
-		const size_t QueryIndex = static_cast<size_t>(Query.QueryKind);
-		if (QueryIndex < Diagnostics.Queries.size())
-			MergeQueryCounters(Diagnostics.Queries[QueryIndex], Query.Counters);
-		Diagnostics.LastQuery = Query;
-	}
-
-	auto FPhysicsScene::MergeQueryCounters(
-		FPhysicsSceneQueryCounters& Target,
-		const FPhysicsSceneQueryCounters& Source) const -> void
-	{
-		SaturatingAdd(Target.SubmittedQueries, Source.SubmittedQueries);
-		SaturatingAdd(Target.InvalidQueries, Source.InvalidQueries);
-		SaturatingAdd(Target.OffThreadQueries, Source.OffThreadQueries);
-		SaturatingAdd(Target.ReferenceExecutions, Source.ReferenceExecutions);
-		SaturatingAdd(Target.ProductionExecutions, Source.ProductionExecutions);
-		SaturatingAdd(Target.CompareExecutions, Source.CompareExecutions);
-		SaturatingAdd(Target.BodyVisits, Source.BodyVisits);
-		SaturatingAdd(Target.Candidates, Source.Candidates);
-		SaturatingAdd(Target.IgnoredBodies, Source.IgnoredBodies);
-		SaturatingAdd(Target.FilterRejectedBodies, Source.FilterRejectedBodies);
-		SaturatingAdd(Target.NarrowPhasePairTests, Source.NarrowPhasePairTests);
-		SaturatingAdd(Target.GeometryDistanceEvaluations, Source.GeometryDistanceEvaluations);
-		SaturatingAdd(Target.GeometrySearchIterations, Source.GeometrySearchIterations);
-		SaturatingAdd(Target.NarrowPhaseLeafTests, Source.NarrowPhaseLeafTests);
-		SaturatingAdd(Target.GeometryFeatureTests, Source.GeometryFeatureTests);
-		SaturatingAdd(Target.AssetNodeTests, Source.AssetNodeTests);
-		SaturatingAdd(Target.AssetLeafTests, Source.AssetLeafTests);
-		SaturatingAdd(Target.CompoundChildrenTested, Source.CompoundChildrenTested);
-		SaturatingAdd(Target.AnalyticDispatches, Source.AnalyticDispatches);
-		SaturatingAdd(Target.GenericDispatches, Source.GenericDispatches);
-		SaturatingAdd(Target.GeometrySupportEvaluations, Source.GeometrySupportEvaluations);
-		SaturatingAdd(Target.UnsupportedPairs, Source.UnsupportedPairs);
-		SaturatingAdd(Target.NonConvergedPairs, Source.NonConvergedPairs);
-		SaturatingAdd(Target.ReferencePairFallbacks, Source.ReferencePairFallbacks);
-		SaturatingAdd(Target.RawHits, Source.RawHits);
-		SaturatingAdd(Target.ReturnedResults, Source.ReturnedResults);
-		SaturatingAdd(Target.Fallbacks, Source.Fallbacks);
-		SaturatingAdd(Target.CompareMismatches, Source.CompareMismatches);
-		Target.ScratchHighWater = std::max(Target.ScratchHighWater, Source.ScratchHighWater);
-		Target.CaptureHighWater = std::max(Target.CaptureHighWater, Source.CaptureHighWater);
-		SaturatingAdd(Target.NodeTests, Source.NodeTests);
-		SaturatingAdd(Target.BoundTests, Source.BoundTests);
-		SaturatingAdd(Target.PrunedNodes, Source.PrunedNodes);
-		SaturatingAdd(Target.DetailedTimingSamples, Source.DetailedTimingSamples);
-		SaturatingAdd(Target.DetailedTimingNanoseconds, Source.DetailedTimingNanoseconds);
-	}
-
-	auto FPhysicsScene::AccumulateGeometryCounters(
-		FPhysicsSceneQueryCounters& Target,
-		const CollisionGeometry::FCollisionGeometryCounters& Source) const -> void
-	{
-		SaturatingAdd(Target.GeometryDistanceEvaluations, Source.DistanceEvaluations);
-		SaturatingAdd(Target.GeometrySearchIterations, Source.SearchIterations);
-		SaturatingAdd(Target.NarrowPhaseLeafTests, Source.LeafTests);
-		SaturatingAdd(Target.GeometryFeatureTests, Source.FeatureTests);
-		SaturatingAdd(Target.AssetNodeTests, Source.AssetNodeTests);
-		SaturatingAdd(Target.AssetLeafTests, Source.AssetLeafTests);
-		SaturatingAdd(Target.CompoundChildrenTested, Source.CompoundChildren);
-		SaturatingAdd(Target.AnalyticDispatches, Source.AnalyticDispatches);
-		SaturatingAdd(Target.GenericDispatches, Source.GenericDispatches);
-		SaturatingAdd(Target.GeometrySupportEvaluations, Source.SupportEvaluations);
-		SaturatingAdd(Target.UnsupportedPairs, Source.Unsupported);
-		SaturatingAdd(Target.NonConvergedPairs, Source.NonConverged);
-		SaturatingAdd(Target.ReferencePairFallbacks, Source.ReferenceFallbacks);
-		if (Source.bOverflowed) Diagnostics.bOverflowed = true;
-	}
-
-	auto FPhysicsScene::SaturatingAdd(uint64& Target, uint64 Delta) const -> void
-	{
-		if (Target > std::numeric_limits<uint64>::max() - Delta)
-		{
-			Target = std::numeric_limits<uint64>::max();
-			Diagnostics.bOverflowed = true;
-			return;
-		}
-		Target += Delta;
-	}
-
-	auto FPhysicsScene::CountMutation(uint64& Counter) -> void
-	{
-		SaturatingAdd(Counter, 1);
 	}
 
 	auto FPhysicsScene::IsOwningThread() const -> bool
@@ -1614,7 +744,6 @@ namespace Durin
 		if (MovingRoot == InvalidSpatialIndex)
 		{
 			MovingRoot = Leaf;
-			CountMutation(Diagnostics.Mutations.MovingInsertions);
 			return true;
 		}
 		auto GetBounds = [&](uint32 Reference) -> std::array<float, 6>
@@ -1657,7 +786,6 @@ namespace Durin
 		else
 		{
 			NewParent = static_cast<uint32>(MovingNodes.size());
-			if (MovingNodes.size() == MovingNodes.capacity()) MovingNodes.reserve(MovingNodes.size() + 256);
 			MovingNodes.push_back({});
 		}
 		FSpatialNode& ParentNode = MovingNodes[NewParent];
@@ -1678,10 +806,8 @@ namespace Durin
 		{
 			FSpatialNode& Node = MovingNodes[Current];
 			Node.Bounds = UnionBounds(GetBounds(Node.Left), GetBounds(Node.Right));
-			CountMutation(Diagnostics.Mutations.MovingRefits);
 			Current = Node.Parent;
 		}
-		CountMutation(Diagnostics.Mutations.MovingInsertions);
 		return Depth < 64 || RebuildMovingTree();
 	}
 
@@ -1694,7 +820,6 @@ namespace Durin
 		{
 			MovingRoot = InvalidSpatialIndex;
 			Slots[SlotIndex].ProxyParent = InvalidSpatialIndex;
-			CountMutation(Diagnostics.Mutations.MovingRemovals);
 			return;
 		}
 		if (Parent == InvalidSpatialIndex || Parent >= MovingNodes.size()) return;
@@ -1729,10 +854,8 @@ namespace Durin
 		{
 			FSpatialNode& Node = MovingNodes[Current];
 			Node.Bounds = UnionBounds(GetBounds(Node.Left), GetBounds(Node.Right));
-			CountMutation(Diagnostics.Mutations.MovingRefits);
 			Current = Node.Parent;
 		}
-		CountMutation(Diagnostics.Mutations.MovingRemovals);
 	}
 
 	auto FPhysicsScene::RebuildMovingTree() -> bool
@@ -1777,7 +900,6 @@ namespace Durin
 			return NodeIndex;
 		};
 		MovingRoot = Build(0, Leaves.size(), InvalidSpatialIndex);
-		CountMutation(Diagnostics.Mutations.MovingTreeRebuilds);
 		return true;
 	}
 
@@ -1822,17 +944,6 @@ namespace Durin
 			StaticRoot = Build(0, Leaves.size());
 		}
 		bStaticTreeDirty = false;
-		SaturatingAdd(Diagnostics.Mutations.StaticBuilds, 1);
-		Diagnostics.Mutations.RetainedBodyBytes = Bodies.capacity() * sizeof(FBodyRecord);
-		Diagnostics.Mutations.RetainedSpatialBytes = Slots.capacity() * sizeof(FSlot)
-			+ StaticNodes.capacity() * sizeof(FSpatialNode) + MovingNodes.capacity() * sizeof(FSpatialNode);
 		return true;
-	}
-
-	auto FPhysicsScene::RefreshSpatialDiagnostics() -> void
-	{
-		Diagnostics.Mutations.RetainedBodyBytes = Bodies.capacity() * sizeof(FBodyRecord);
-		Diagnostics.Mutations.RetainedSpatialBytes = Slots.capacity() * sizeof(FSlot)
-			+ StaticNodes.capacity() * sizeof(FSpatialNode) + MovingNodes.capacity() * sizeof(FSpatialNode);
 	}
 }

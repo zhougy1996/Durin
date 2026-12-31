@@ -92,7 +92,7 @@ namespace Durin
 		// Recollect for the registered scene's feature level and quality.
 		PSOPrecacheComponentData.Reset();
 		CreateRenderState();
-		ApplyPhysicsStateCreationPolicy();
+		RecreatePhysicsState();
 	}
 
 	auto DPrimitiveComponent::OnUnregister() -> void
@@ -331,40 +331,9 @@ namespace Durin
 		RefreshOverlaps();
 	}
 
-	auto DPrimitiveComponent::RequestPhysicsStateCreation(bool) -> bool
-	{
-		RecreatePhysicsState();
-		return BodyInstance.CollisionEnabled == ECollisionEnabled::NoCollision
-			   || BodyInstance.ActorHandle.IsValid();
-	}
-
-	auto DPrimitiveComponent::GetPhysicsStateCreationPolicy() const -> EPhysicsStateCreationPolicy
-	{
-		return EPhysicsStateCreationPolicy::Eager;
-	}
-
 	auto DPrimitiveComponent::OnCollisionSettingsChanged() -> void
 	{
-		if (BodyInstance.ActorHandle.IsValid() && GetPhysicsStateCreationPolicy() == EPhysicsStateCreationPolicy::Eager)
-			UpdatePhysicsState();
-		else
-			ApplyPhysicsStateCreationPolicy();
-	}
-
-	auto DPrimitiveComponent::ApplyPhysicsStateCreationPolicy() -> void
-	{
-		switch (GetPhysicsStateCreationPolicy())
-		{
-		case EPhysicsStateCreationPolicy::Eager:
-			RecreatePhysicsState();
-			break;
-		case EPhysicsStateCreationPolicy::OnDemand:
-			DestroyPhysicsState();
-			break;
-		case EPhysicsStateCreationPolicy::DeferredRequired:
-			(void)RequestPhysicsStateCreation(false);
-			break;
-		}
+		UpdatePhysicsState();
 	}
 
 	auto DPrimitiveComponent::DestroyPhysicsState() -> void
@@ -390,7 +359,7 @@ namespace Durin
 		}
 		if (!BodyInstance.ActorHandle.IsValid())
 		{
-			ApplyPhysicsStateCreationPolicy();
+			RecreatePhysicsState();
 			return;
 		}
 		DWorld* World = GetPhysicsWorld();

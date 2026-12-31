@@ -18,22 +18,13 @@ namespace Durin
 		TriangleMeshFromLOD0 = 2
 	};
 
-	// Selects which collision geometry participates in queries.
-	DENUM()
-	enum class EBodySetupCollisionQueryPolicy : uint8
-	{
-		SimpleOnly,
-		ComplexOnly,
-		SimpleAndComplex
-	};
-
 	// Describes which published body inputs changed. Independent from asset source revisions.
 	enum class EBodySetupChange : uint8
 	{
 		None = 0,
 		SimpleGeometry = 1,
 		GeneratedGeometry = 2,
-		QuerySettings = 4,
+		TraceMode = 4,
 		SourceRecipe = 8
 	};
 	ENUM_CLASS_FLAGS(EBodySetupChange)

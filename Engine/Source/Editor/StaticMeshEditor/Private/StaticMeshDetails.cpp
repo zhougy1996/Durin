@@ -42,13 +42,13 @@ namespace Durin::StaticMeshEditor
 			return "Invalid";
 		}
 
-		auto CollisionPolicyLabel(EBodySetupCollisionQueryPolicy Policy) -> const char*
+		auto CollisionTraceModeLabel(EBodySetupCollisionTraceMode Mode) -> const char*
 		{
-			switch (Policy)
+			switch (Mode)
 			{
-			case EBodySetupCollisionQueryPolicy::SimpleOnly: return "Simple only";
-			case EBodySetupCollisionQueryPolicy::ComplexOnly: return "Complex only";
-			case EBodySetupCollisionQueryPolicy::SimpleAndComplex: return "Simple and complex";
+			case EBodySetupCollisionTraceMode::SimpleAsComplex: return "Simple as complex";
+			case EBodySetupCollisionTraceMode::ComplexAsSimple: return "Complex as simple";
+			case EBodySetupCollisionTraceMode::SimpleAndComplex: return "Simple and complex";
 			}
 			return "Invalid";
 		}
@@ -197,7 +197,7 @@ namespace Durin::StaticMeshEditor
 			const auto* Body = Mesh->GetBodySetup();
 			const auto Mode = Body ? Body->GetCollisionSourceMode() : EBodySetupCollisionSourceMode::None;
 			Emit("Mode", CollisionModeLabel(Mode));
-			if (Mode != EBodySetupCollisionSourceMode::None) Emit("Policy", CollisionPolicyLabel(Body->GetCollisionQueryPolicy()));
+			if (Body) Emit("Trace mode", CollisionTraceModeLabel(Body->GetCollisionTraceMode()));
 		}, DetailTextChanges(CollisionChanges));
 		Add("Collision Diagnostics", 4, [](DStaticMesh* Mesh, const FDetailTextSink& Emit) {
 			const auto Collision = InspectStaticMeshCollision(*Mesh);

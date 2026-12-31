@@ -68,18 +68,10 @@ durin_add_native_test(PhysicsSceneTests
 	MODULES physics engine static-mesh-build texture-compressor
 	SOURCES
 		Private/PhysicsSceneTests/TestEnvironment.cpp
-		Private/Physics/PhysicsSceneTests.cpp Private/Physics/PhysicsQueryObservabilityTests.cpp
+		Private/Physics/PhysicsSceneTests.cpp Private/Physics/PhysicsQueryTests.cpp
 	LIBRARIES Core CoreDObject Engine PhysicsCore Physics MeshBuilder TextureCompressor
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 	EDITOR_ONLY
-)
-
-durin_add_native_test(PhysicsQualificationTests
-	KIND qualification
-	DOMAINS physics
-	MODULES physics engine
-	SOURCES Private/Physics/PhysicsQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine PhysicsCore Physics
 )
 
 durin_add_native_test(MonaCoreBoundaryTests

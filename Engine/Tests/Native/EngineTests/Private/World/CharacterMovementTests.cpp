@@ -5,7 +5,7 @@
 #include "Components/ShapeComponent.h"
 #include "Components/MovingPlatformComponent.h"
 #include "DObject/Package.h"
-#include "Physics/PhysicsScene.h"
+#include "Physics/PhysicsTypes.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionGrid.h"
 #include "WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.h"
 #include "WorldLevelTestAccess.h"
@@ -236,21 +236,7 @@ TEST_F(FCharacterTests, RecoversInitialPenetrationAndRefreshesSupport)
 	EXPECT_LT(Position().z, 3);
 }
 
-class FCharacterContactTests : public FCharacterTests, public testing::WithParamInterface<EPhysicsSceneQueryExecutionPolicy>
-{
-protected:
-	auto SetUp() -> void override
-	{
-		FCharacterTests::SetUp();
-		ASSERT_TRUE(World->GetPhysicsScene().SetQueryExecutionPolicy(GetParam()));
-	}
-};
-
-INSTANTIATE_TEST_SUITE_P(Queries, FCharacterContactTests, testing::Values(
-	EPhysicsSceneQueryExecutionPolicy::Reference, EPhysicsSceneQueryExecutionPolicy::Production,
-	EPhysicsSceneQueryExecutionPolicy::Compare));
-
-TEST_P(FCharacterContactTests, RejectsHighStepWithoutPublishingProbes)
+TEST_F(FCharacterTests, RejectsHighStepWithoutPublishingProbes)
 {
 	Floor();
 	Box({2, 0, 0.23}, {0.5, 2, 0.23});
@@ -265,7 +251,7 @@ TEST_P(FCharacterContactTests, RejectsHighStepWithoutPublishingProbes)
 	EXPECT_EQ(Touches, 0);
 }
 
-TEST_P(FCharacterContactTests, BlockedHeadroomRejectsLowStep)
+TEST_F(FCharacterTests, BlockedHeadroomRejectsLowStep)
 {
 	Floor();
 	Box({2, 0, 0.22}, {0.5, 2, 0.22});
@@ -277,7 +263,7 @@ TEST_P(FCharacterContactTests, BlockedHeadroomRejectsLowStep)
 	EXPECT_NEAR(Position().z, 0.001, 1.e-5);
 }
 
-TEST_P(FCharacterContactTests, AscendsAndDescendsRamp)
+TEST_F(FCharacterTests, AscendsAndDescendsRamp)
 {
 	Box({0, 0, -0.25}, {10, 3, 0.25}, -12);
 	Start(0.05);
@@ -291,7 +277,7 @@ TEST_P(FCharacterContactTests, AscendsAndDescendsRamp)
 	EXPECT_TRUE(Movement->IsGrounded());
 }
 
-TEST_P(FCharacterContactTests, SlopeThresholdDistinguishesSupport)
+TEST_F(FCharacterTests, SlopeThresholdDistinguishesSupport)
 {
 	const double Angle = std::acos(0.7) * 180.0 / 3.141592653589793;
 	Box({0, 0, -0.25}, {10, 3, 0.25}, -Angle + 0.5);
@@ -304,7 +290,7 @@ TEST_P(FCharacterContactTests, SlopeThresholdDistinguishesSupport)
 	EXPECT_FALSE(Movement->IsGrounded());
 }
 
-TEST_P(FCharacterContactTests, ThinTriggerPublishesOneOrderedPair)
+TEST_F(FCharacterTests, ThinTriggerPublishesOneOrderedPair)
 {
 	auto* Trigger = Box({0, 0, 3.3}, {2, 2, 0.01});
 	Trigger->SetCollisionProfileName(CollisionProfile::Trigger);
@@ -320,7 +306,7 @@ TEST_P(FCharacterContactTests, ThinTriggerPublishesOneOrderedPair)
 	EXPECT_EQ(Events, "+A-a");
 }
 
-TEST_P(FCharacterContactTests, StepAndOverheadTouch)
+TEST_F(FCharacterTests, StepAndOverheadTouch)
 {
 	Floor();
 	Box({2, 0, 0.22}, {0.5, 2, 0.22});
@@ -455,7 +441,7 @@ TEST_F(FCharacterTests, AirControlAndRelocatedStaticFloorAreReevaluated)
 	EXPECT_GT(Position().x, 0);
 }
 
-TEST_P(FCharacterContactTests, UnsupportedLipDoesNotPublishStep)
+TEST_F(FCharacterTests, UnsupportedLipDoesNotPublishStep)
 {
 	Floor();
 	Box({1.501, 0, 0.2}, {0.001, 2, 0.2});
@@ -482,7 +468,7 @@ TEST_F(FCharacterTests, OverlapCanDestroyCharacterDuringDispatch)
 	EXPECT_EQ(Controller->GetPawn(), nullptr);
 }
 
-TEST_P(FCharacterContactTests, LateRegisteredPlatformTicksBeforeRiderOnceIncludingSingleStep)
+TEST_F(FCharacterTests, LateRegisteredPlatformTicksBeforeRiderOnceIncludingSingleStep)
 {
 	Start();
 	auto* Deck = Box({0, 0, -0.5}, {6, 6, 0.5});
@@ -572,7 +558,7 @@ TEST_F(FCharacterTests, DepartureFlagsFilterVelocityWithoutChangingTransport)
 	EXPECT_EQ(Movement->GetVelocity(), FVector3(0));
 }
 
-TEST_P(FCharacterContactTests, SweptRideStopsAtWallAndPublishesThinTriggerOnce)
+TEST_F(FCharacterTests, SweptRideStopsAtWallAndPublishesThinTriggerOnce)
 {
 	auto* Deck = Box({0, 0, -0.5}, {12, 3, 0.5});
 	auto* Trigger = Box({1, 0, 1}, {0.01, 2, 1});

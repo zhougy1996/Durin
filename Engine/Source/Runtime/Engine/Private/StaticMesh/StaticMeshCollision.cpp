@@ -281,7 +281,7 @@ namespace Durin
 		{
 			const FScopedBodySetupUpdate Update(*BodySetup);
 			InvalidateCollisionData();
-			BodySetup->MarkChanged(EBodySetupChange::SimpleGeometry | EBodySetupChange::QuerySettings);
+			BodySetup->MarkChanged(EBodySetupChange::SimpleGeometry | EBodySetupChange::TraceMode);
 			ScheduleCollisionData(true);
 		}
 		else RefreshCollisionBodies();
@@ -302,21 +302,6 @@ namespace Durin
 			require(BodySetup);
 		}
 		BodySetup->SetCollisionSourceMode(Mode);
-	}
-
-	auto DStaticMesh::SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy Policy) -> void
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		require(Policy == EBodySetupCollisionQueryPolicy::SimpleOnly
-			|| Policy == EBodySetupCollisionQueryPolicy::ComplexOnly
-			|| Policy == EBodySetupCollisionQueryPolicy::SimpleAndComplex);
-		if (BodySetup && BodySetup->GetCollisionQueryPolicy() == Policy) return;
-		if (!BodySetup)
-		{
-			BodySetup = NewObject<DBodySetup>(this, "BodySetup", EObjectFlags::NoFlags, GetConstructionPurpose());
-			require(BodySetup);
-		}
-		BodySetup->SetCollisionQueryPolicy(Policy);
 	}
 
 	auto DStaticMesh::RefreshCollisionBodies(EBodySetupChange Changes) -> void

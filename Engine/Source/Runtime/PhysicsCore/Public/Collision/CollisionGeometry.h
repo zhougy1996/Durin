@@ -41,28 +41,6 @@ namespace Durin
 		auto GetLeafCount() const -> uint32 { return CountOrSecond & 0x7fffffffu; }
 	};
 
-	struct FCollisionHullPlane
-	{
-		FVector3f Normal{0.0f};
-		float Distance = 0.0f;
-	};
-
-	struct FCollisionHullHalfEdge
-	{
-		uint32 Origin = 0;
-		uint32 Twin = 0;
-		uint32 Next = 0;
-		uint32 Face = 0;
-	};
-
-	struct FCollisionHullFace
-	{
-		uint32 FirstEdge = 0;
-		uint32 EdgeCount = 0;
-		uint32 SourceOrdinal = 0;
-		uint32 Reserved = 0;
-	};
-
 	enum class ECollisionGeometryBuildStatus : uint8
 	{
 		Success,
@@ -102,12 +80,7 @@ namespace Durin
 		FSharedByteBuffer Triangles;
 		FSharedByteBuffer Nodes;
 		FSharedByteBuffer LeafTriangles;
-		FSharedByteBuffer HullPlanes;
-		FSharedByteBuffer HullHalfEdges;
-		FSharedByteBuffer HullFaces;
 	};
-
-	class FCollisionCookedStorage;
 
 	// Immutable recipe arrays without a runtime geometry identity. Copies retain the same native blocks.
 	class FCollisionCookedData
@@ -129,9 +102,6 @@ namespace Durin
 		};
 		PHYSICSCORE_API static auto ValidateBlocks(FCollisionCookedBlocks Blocks,
 			const std::function<bool()>& ShouldCancel = {}) -> std::optional<FValidatedBlocks>;
-		// Retains native arrays; constructs each serialized native array once after validation.
-		PHYSICSCORE_API static auto FromBlocks(FCollisionCookedBlocks Blocks,
-			const std::function<bool()>& ShouldCancel = {}) -> FCollisionCookedData;
 		PHYSICSCORE_API auto GetBlocks() const -> FCollisionCookedBlocks;
 		PHYSICSCORE_API static auto BuildConvexHull(
 			std::span<const FVector3> Points,
@@ -143,24 +113,13 @@ namespace Durin
 			const std::function<bool()>& ShouldCancel = {}) -> FCollisionCookedData;
 		auto IsValid() const -> bool { return Storage != nullptr; }
 		explicit operator bool() const { return IsValid(); }
-		PHYSICSCORE_API auto GetKind() const -> ECollisionGeometryKind;
-		PHYSICSCORE_API auto GetLocalBounds(FVector3& OutMin, FVector3& OutMax) const -> bool;
 		PHYSICSCORE_API auto GetRetainedBytes() const -> uint64;
-		PHYSICSCORE_API auto GetVertices() const -> FSharedByteBuffer;
-		PHYSICSCORE_API auto GetTriangles() const -> FSharedByteBuffer;
-		PHYSICSCORE_API auto GetNodes() const -> FSharedByteBuffer;
-		PHYSICSCORE_API auto GetLeafTriangles() const -> FSharedByteBuffer;
-		PHYSICSCORE_API auto GetHullPlanes() const -> FSharedByteBuffer;
-		PHYSICSCORE_API auto GetHullHalfEdges() const -> FSharedByteBuffer;
-		PHYSICSCORE_API auto GetHullFaces() const -> FSharedByteBuffer;
 
 	private:
 		friend class FCollisionGeometryRef;
-		explicit FCollisionCookedData(std::shared_ptr<const FCollisionCookedStorage> InStorage)
+		explicit FCollisionCookedData(std::shared_ptr<const FCollisionCookedBlocks> InStorage)
 			: Storage(std::move(InStorage)) {}
-		static auto MakeConvexHull(std::span<const FVector3> Vertices, std::span<const uint32> Indices,
-			const std::function<bool()>& ShouldCancel) -> FCollisionCookedData;
-		std::shared_ptr<const FCollisionCookedStorage> Storage;
+		std::shared_ptr<const FCollisionCookedBlocks> Storage;
 	};
 
 	class FCollisionGeometry;
@@ -218,12 +177,6 @@ namespace Durin
 		PHYSICSCORE_API auto GetNode(uint32 Index) const -> const FCollisionGeometryNode*;
 		PHYSICSCORE_API auto GetLeafTriangleCount() const -> uint32;
 		PHYSICSCORE_API auto GetLeafTriangle(uint32 Index) const -> uint32;
-		PHYSICSCORE_API auto GetHullPlaneCount() const -> uint32;
-		PHYSICSCORE_API auto GetHullPlane(uint32 Index) const -> const FCollisionHullPlane*;
-		PHYSICSCORE_API auto GetHullHalfEdgeCount() const -> uint32;
-		PHYSICSCORE_API auto GetHullHalfEdge(uint32 Index) const -> const FCollisionHullHalfEdge*;
-		PHYSICSCORE_API auto GetHullFaceCount() const -> uint32;
-		PHYSICSCORE_API auto GetHullFace(uint32 Index) const -> const FCollisionHullFace*;
 		PHYSICSCORE_API auto GetLocalBounds(FVector3& OutMin, FVector3& OutMax) const -> bool;
 		PHYSICSCORE_API auto GetRetainedBytes() const -> uint64;
 
@@ -257,40 +210,12 @@ namespace Durin::CollisionGeometry
 		NonConverged
 	};
 
-	// Keeps the retained oracle distinct from bounded production selection.
-	enum class ECollisionQueryAlgorithm : uint8
-	{
-		Reference,
-		Production
-	};
-
-	// Optional zero-allocation sink for bounded reference-geometry work.
-	struct FCollisionGeometryCounters
-	{
-		uint64 DistanceEvaluations = 0;
-		uint64 SearchIterations = 0;
-		uint64 LeafTests = 0;
-		uint64 FeatureTests = 0;
-		uint64 AssetNodeTests = 0;
-		uint64 AssetLeafTests = 0;
-		uint64 CompoundChildren = 0;
-		uint64 AnalyticDispatches = 0;
-		uint64 GenericDispatches = 0;
-		uint64 SupportEvaluations = 0;
-		uint64 NonConverged = 0;
-		uint64 Unsupported = 0;
-		uint64 ReferenceFallbacks = 0;
-		bool bOverflowed = false;
-	};
-
 	PHYSICSCORE_API auto Raycast(
 		const FVector3& Start,
 		const FVector3& End,
 		const FCollisionGeometryRef& Target,
 		const FTransform& TargetTransform,
-		ECollisionQueryAlgorithm Algorithm,
-		FPhysicsQueryHit& OutHit,
-		FCollisionGeometryCounters* Counters = nullptr) -> ECollisionQueryStatus;
+		FPhysicsQueryHit& OutHit) -> ECollisionQueryStatus;
 
 	PHYSICSCORE_API auto Sweep(
 		const FCollisionShape& Query,
@@ -298,18 +223,14 @@ namespace Durin::CollisionGeometry
 		const FVector3& Delta,
 		const FCollisionGeometryRef& Target,
 		const FTransform& TargetTransform,
-		ECollisionQueryAlgorithm Algorithm,
-		FPhysicsQueryHit& OutHit,
-		FCollisionGeometryCounters* Counters = nullptr) -> ECollisionQueryStatus;
+		FPhysicsQueryHit& OutHit) -> ECollisionQueryStatus;
 
 	PHYSICSCORE_API auto Overlap(
 		const FCollisionShape& Query,
 		const FTransform& QueryTransform,
 		const FCollisionGeometryRef& Target,
 		const FTransform& TargetTransform,
-		ECollisionQueryAlgorithm Algorithm,
-		FPhysicsQueryHit& OutHit,
-		FCollisionGeometryCounters* Counters = nullptr) -> ECollisionQueryStatus;
+		FPhysicsQueryHit& OutHit) -> ECollisionQueryStatus;
 
 	// Translates the convex leaves of a published body at its initial orientation.
 	// Visit leaf-pair hits before any body-level reduction or movement-specific rejection.
@@ -321,34 +242,5 @@ namespace Durin::CollisionGeometry
 	// Triangle meshes are surfaces and require a convex partner.
 	PHYSICSCORE_API auto OverlapGeometry(
 		const FCollisionGeometryRef& A, const FTransform& TransformA,
-		const FCollisionGeometryRef& B, const FTransform& TransformB,
-		FCollisionGeometryCounters* Counters = nullptr) -> ECollisionQueryStatus;
-
-	// Traces a finite segment against a positive-scale oriented box.
-	PHYSICSCORE_API auto RaycastBox(
-		const FVector3& Start,
-		const FVector3& End,
-		const FCollisionShape& Box,
-		const FTransform& BoxTransform,
-		FPhysicsQueryHit& OutHit,
-		FCollisionGeometryCounters* Counters = nullptr) -> bool;
-
-	// Tests a capsule against a positive-scale oriented box and reports bounded penetration.
-	PHYSICSCORE_API auto OverlapCapsuleBox(
-		const FCollisionShape& Capsule,
-		const FTransform& CapsuleTransform,
-		const FCollisionShape& Box,
-		const FTransform& BoxTransform,
-		FPhysicsQueryHit& OutHit,
-		FCollisionGeometryCounters* Counters = nullptr) -> bool;
-
-	// Sweeps a capsule by Delta against a positive-scale oriented box.
-	PHYSICSCORE_API auto SweepCapsuleBox(
-		const FCollisionShape& Capsule,
-		const FTransform& CapsuleTransform,
-		const FVector3& Delta,
-		const FCollisionShape& Box,
-		const FTransform& BoxTransform,
-		FPhysicsQueryHit& OutHit,
-		FCollisionGeometryCounters* Counters = nullptr) -> bool;
+		const FCollisionGeometryRef& B, const FTransform& TransformB) -> ECollisionQueryStatus;
 }

@@ -13,13 +13,11 @@ namespace Durin
 		const auto* BodySetup = Mesh.GetBodySetup();
 		const auto* RenderData = Mesh.GetRenderData();
 		Result.Mode = EBodySetupCollisionSourceMode::None;
-		Result.Policy = EBodySetupCollisionQueryPolicy::SimpleAndComplex;
 		Result.GeometryKind = ECollisionGeometryKind::Primitive;
 		Result.BuilderVersion = FCollisionCookedData::GetBuildVersion();
 		Result.SchemaVersion = PhysicsCollisionPayloadSchemaVersion;
 		if (!BodySetup) return Result;
 		Result.Mode = BodySetup->GetCollisionSourceMode();
-		Result.Policy = BodySetup->GetCollisionQueryPolicy();
 		Result.BuildRevision = BodySetup->GetCollisionBuildRevision();
 		const auto ComplexTriangles = Mesh.GetComplexCollisionSourceTriangleCount();
 		if (Result.Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)

@@ -27,7 +27,6 @@
 #include "NativeDObjectTestSupport.h"
 #include "Modules/ModuleManager.h"
 #include "PlayerPawn.h"
-#include "Physics/PhysicsScene.h"
 #include "SandboxGameplayTuning.h"
 #include "Components/CharacterMovementComponent.h"
 
@@ -162,12 +161,10 @@ namespace
 
 	auto SimulateForward(
 		double FrameRate,
-		double Seconds,
-		Durin::EPhysicsSceneQueryExecutionPolicy Policy = Durin::EPhysicsSceneQueryExecutionPolicy::Production)
+		double Seconds)
 		-> Durin::FVector3
 	{
 		Durin::DWorld* World = CreateGameplayWorld();
-		EXPECT_TRUE(World->GetPhysicsScene().SetQueryExecutionPolicy(Policy));
 		Durin::Sandbox::APlayerPawn* Pawn = BeginGameplay(*World);
 		Durin::FGameInputState Input;
 		Durin::FGameInputStateTestAccess::EnableAndFocus(Input);
@@ -801,22 +798,6 @@ TEST(FSandboxGameplayMovementTests, MatchesTheFocusedFrameRateMatrix)
 	EXPECT_NEAR(SixtyHz.x, OneTwentyHz.x, 1.e-4);
 	EXPECT_DOUBLE_EQ(ThirtyHz.y, 0.0);
 	EXPECT_NEAR(ThirtyHz.z, 0.0, 0.01);
-}
-
-TEST(FSandboxGameplayMovementTests, ReferenceProductionAndComparePreserveTheMovementOutcome)
-{
-	const Durin::FVector3 Reference = SimulateForward(
-		60.0, 2.0, Durin::EPhysicsSceneQueryExecutionPolicy::Reference);
-	const Durin::FVector3 Production = SimulateForward(
-		60.0, 2.0, Durin::EPhysicsSceneQueryExecutionPolicy::Production);
-	const Durin::FVector3 Compare = SimulateForward(
-		60.0, 2.0, Durin::EPhysicsSceneQueryExecutionPolicy::Compare);
-	EXPECT_NEAR(Reference.x, Production.x, 1.0e-8);
-	EXPECT_NEAR(Reference.y, Production.y, 1.0e-8);
-	EXPECT_NEAR(Reference.z, Production.z, 1.0e-8);
-	EXPECT_NEAR(Reference.x, Compare.x, 1.0e-8);
-	EXPECT_NEAR(Reference.y, Compare.y, 1.0e-8);
-	EXPECT_NEAR(Reference.z, Compare.z, 1.0e-8);
 }
 
 TEST(FSandboxGameplayCollisionTests, FallsWithoutCollisionAndRejectsAirborneJump)

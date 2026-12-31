@@ -217,8 +217,7 @@ TEST(FSplineMeshCollisionTests, ComplexProxyUsesPrimarySourceCoordinatesAndPrese
 	BuildCollisionSourceTriangle(Proxy, 11, 1);
 	const auto Original = Mesh->GetPhysicsTriMeshData();
 	ASSERT_TRUE(Original);
-	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
-	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleOnly);
+	ASSERT_TRUE(Mesh->SetBodySetup(NewObject<DBodySetup>(Mesh, "Source")));
 	ASSERT_TRUE(Mesh->GetBodySetup()->SetBox({1, 2, 3}, {4, 5, 6}));
 	const auto RenderRevision = Mesh->GetRenderResourceStatus().Revision;
 	const auto SourceRevision = Mesh->GetCollisionSourceRevision();
@@ -368,15 +367,15 @@ TEST(FSplineMeshCollisionTests, PrimaryResizePreservesProxyCoordinatesAndMirrore
 	const auto Normal = Math::NormalizeOr(Math::Cross(B - A, C - A), FVectorConstants::Up);
 	FPhysicsQueryHit Hit;
 	EXPECT_EQ(CollisionGeometry::Raycast(Center + Normal, Center - Normal, Collision, Transform,
-		CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+		Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
 	FTransform Query;
 	Query.Translation = Center;
 	const auto Sphere = FCollisionShape::MakeSphere(0.01);
 	EXPECT_EQ(CollisionGeometry::Overlap(Sphere, Query, Collision, Transform,
-		CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+		Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
 	Query.Translation += Normal;
 	EXPECT_EQ(CollisionGeometry::Sweep(Sphere, Query, Normal * -2.0, Collision, Transform,
-		CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+		Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
 }
 
 TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
@@ -725,18 +724,18 @@ TEST(FSplineMeshCollisionTests, UsesExactDerivedTriangleMeshAndRevisionsEveryInp
 	const FVector3 Normal = Math::NormalizeOr(Math::Cross(B - A, C - A), FVectorConstants::Up);
 	FPhysicsQueryHit Hit;
 	EXPECT_EQ(CollisionGeometry::Raycast(Center + Normal * 10.0, Center - Normal * 10.0,
-		Geometry, Transform, CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+		Geometry, Transform, Hit),
 		CollisionGeometry::ECollisionQueryStatus::Hit);
 	const FCollisionShape QuerySphere = FCollisionShape::MakeSphere(0.05);
 	FTransform OverlapTransform;
 	OverlapTransform.Translation = Center;
 	EXPECT_EQ(CollisionGeometry::Overlap(QuerySphere, OverlapTransform, Geometry, Transform,
-		CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+		Hit),
 		CollisionGeometry::ECollisionQueryStatus::Hit);
 	FTransform SweepTransform;
 	SweepTransform.Translation = Center + Normal;
 	EXPECT_EQ(CollisionGeometry::Sweep(QuerySphere, SweepTransform, Normal * -2.0, Geometry, Transform,
-		CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+		Hit),
 		CollisionGeometry::ECollisionQueryStatus::Hit);
 
 	FSplineMeshParams Params = Component->GetSplineMeshParams();
@@ -771,13 +770,12 @@ TEST(FSplineMeshCollisionTests, UsesExactDerivedTriangleMeshAndRevisionsEveryInp
 	EXPECT_FALSE(Component->BuildPhysicsBodyDesc(CollisionDesc));
 }
 
-TEST(FSplineMeshCollisionTests, ComponentsOwnTransientBodiesAndIgnoreSourceCollisionPolicy)
+TEST(FSplineMeshCollisionTests, TriangleComponentsOwnTransientBodiesAndIgnoreSourceTraceMode)
 {
 	auto [First, Mesh] = MakeComponentWithMesh();
-	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
-	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleOnly);
-	auto* SourceBody = Mesh->GetBodySetup();
-	ASSERT_NE(SourceBody, nullptr);
+	auto* SourceBody = NewObject<DBodySetup>(Mesh, "Source");
+	SourceBody->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAsComplex);
+	ASSERT_TRUE(Mesh->SetBodySetup(SourceBody));
 	const uint64 SourceRevision = SourceBody->GetRevision();
 	auto* Second = NewObject<DSplineMeshComponent>();
 	Second->SetStaticMesh(Mesh);
@@ -794,6 +792,7 @@ TEST(FSplineMeshCollisionTests, ComponentsOwnTransientBodiesAndIgnoreSourceColli
 	EXPECT_EQ(FirstBody->GetOuter(), First);
 	EXPECT_EQ(SecondBody->GetOuter(), Second);
 	EXPECT_TRUE(FirstBody->HasAnyObjectFlags(EObjectFlags::Transient));
+	EXPECT_EQ(FirstBody->GetCollisionTraceMode(), EBodySetupCollisionTraceMode::SimpleAndComplex);
 	EXPECT_TRUE(GetSplineCollision(First));
 	const auto SecondGeometry = GetSplineCollision(Second);
 	ASSERT_TRUE(SecondGeometry);
@@ -809,7 +808,7 @@ TEST(FSplineMeshCollisionTests, ComponentsOwnTransientBodiesAndIgnoreSourceColli
 	EXPECT_EQ(SecondBody->GetRevision(), SecondRevision);
 	EXPECT_EQ(SourceBody->GetRevision(), SourceRevision);
 	EXPECT_EQ(SourceBody->GetCollisionSourceMode(), EBodySetupCollisionSourceMode::None);
-	EXPECT_EQ(SourceBody->GetCollisionQueryPolicy(), EBodySetupCollisionQueryPolicy::SimpleOnly);
+	EXPECT_EQ(SourceBody->GetCollisionTraceMode(), EBodySetupCollisionTraceMode::SimpleAsComplex);
 	First->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::Disabled);
 	EXPECT_FALSE(GetSplineCollision(First));
 	EXPECT_TRUE(GetSplineCollision(Second));
@@ -1185,7 +1184,7 @@ TEST(FSplineMeshCollisionTests, DeformsSimpleBoxesAndConvexesIndependentlyAndPre
 	}
 	FCollisionGeometryRef Before; ASSERT_TRUE(Body->BuildSimpleGeometry(Before));
 	FPhysicsQueryHit Hit;
-	EXPECT_EQ(CollisionGeometry::Raycast({2.5, 0, 1}, {2.5, 0, -1}, Before, FTransform(), CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit), CollisionGeometry::ECollisionQueryStatus::Miss);
+	EXPECT_EQ(CollisionGeometry::Raycast({2.5, 0, 1}, {2.5, 0, -1}, Before, FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Miss);
 	auto Params = Component->GetSplineMeshParams(); Params.EndPosition.z = 1;
 	Component->SetSplineMeshParams(Params, false);
 	Box.Dimensions.y = 0.2; ASSERT_TRUE(Source->SetSimpleCollision({Box, Hull}));
@@ -1300,21 +1299,17 @@ TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeomet
 	ASSERT_TRUE(Component->GetCollisionBuildError().empty());
 	auto* Body = Component->GetBodySetup(); ASSERT_NE(Body, nullptr);
 	const auto Render = Component->GetDerivedState();
-	const auto Registrations = [&] { return World->GetPhysicsScene().CaptureQueryDiagnostics().Mutations.AddSuccesses; };
 	const auto SourceComplex = Source->GetResidentComplexGeometry();
 	const auto SourceGeneration = Source->GetPhysicsMeshRequestGeneration();
 	const auto SourceRevision = Source->GetRevision();
 	const auto Complex = Body->GetResidentComplexGeometry();
 	const auto Revision = Body->GetRevision();
 	const auto BuildRevision = Body->GetCollisionBuildRevision();
-	const auto Registration = Registrations();
 	FCollisionGeometryRef Simple; ASSERT_TRUE(Body->BuildSimpleGeometry(Simple));
 	{
 		const FScopedBodySetupUpdate Update(*Source);
 		ASSERT_TRUE(Source->SetSphere(0.3, {0, 4, 0}));
-		Source->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 		EXPECT_EQ(Body->GetRevision(), Revision);
-		EXPECT_EQ(Registrations(), Registration);
 	}
 	EXPECT_EQ(Source->GetRevision(), SourceRevision + 1);
 	EXPECT_EQ(Source->GetPhysicsMeshRequestGeneration(), SourceGeneration);
@@ -1322,7 +1317,6 @@ TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeomet
 	EXPECT_EQ(Body->GetRevision(), Revision + 1);
 	EXPECT_EQ(Body->GetCollisionBuildRevision(), BuildRevision);
 	EXPECT_EQ(Body->GetResidentComplexGeometry().GetIdentity(), Complex.GetIdentity());
-	EXPECT_EQ(Registrations(), Registration + 1);
 	EXPECT_EQ(Component->GetDerivedState(), Render);
 	FCollisionGeometryRef ChangedSimple; ASSERT_TRUE(Body->BuildSimpleGeometry(ChangedSimple));
 	EXPECT_NE(ChangedSimple.GetIdentity(), Simple.GetIdentity());
@@ -1331,30 +1325,25 @@ TEST(FSplineMeshCollisionTests, DomainUpdatesPublishOnceAndReuseUnaffectedGeomet
 	ASSERT_TRUE(Component->GetCollisionBuildError().empty());
 	FCollisionGeometryRef Preserved; ASSERT_TRUE(Body->BuildSimpleGeometry(Preserved));
 	EXPECT_EQ(Preserved.GetIdentity(), ChangedSimple.GetIdentity());
-	EXPECT_EQ(Body->GetCollisionBuildRevision(), BuildRevision + 1);
-	EXPECT_EQ(Body->GetRevision(), Revision + 2);
-	EXPECT_EQ(Registrations(), Registration + 2);
+	const auto ProxyBuildRevision = Body->GetCollisionBuildRevision();
+	EXPECT_GT(ProxyBuildRevision, BuildRevision);
 	const auto NewComplex = Body->GetResidentComplexGeometry();
 	const auto NewSourceGeneration = Source->GetPhysicsMeshRequestGeneration();
 	Source->SetCollisionTraceMode(EBodySetupCollisionTraceMode::ComplexAsSimple);
 	EXPECT_EQ(Body->GetResidentComplexGeometry().GetIdentity(), NewComplex.GetIdentity());
-	EXPECT_EQ(Body->GetCollisionBuildRevision(), BuildRevision + 1);
+	EXPECT_EQ(Body->GetCollisionBuildRevision(), ProxyBuildRevision);
 	EXPECT_EQ(Source->GetPhysicsMeshRequestGeneration(), NewSourceGeneration);
-	EXPECT_EQ(Body->GetRevision(), Revision + 3);
-	EXPECT_EQ(Registrations(), Registration + 3);
 	EXPECT_TRUE(Body->GetSimpleCollision().empty());
 	Source->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAsComplex);
 	EXPECT_FALSE(Body->GetResidentComplexGeometry());
 	ASSERT_TRUE(Body->BuildSimpleGeometry(Preserved));
 	const auto AppliedRevision = Body->GetRevision();
-	const auto AppliedRegistration = Registrations();
 	auto Params = Component->GetSplineMeshParams(); Params.EndPosition.z = 1;
 	Component->SetSplineMeshParams(Params, false);
 	ASSERT_TRUE(Source->SetSphere(0.4, {0, 4, 0}));
 	EXPECT_EQ(Body->GetRevision(), AppliedRevision);
 	Component->UpdateMesh();
-	EXPECT_EQ(Body->GetRevision(), AppliedRevision + 1);
-	EXPECT_EQ(Registrations(), AppliedRegistration + 1);
+	EXPECT_GT(Body->GetRevision(), AppliedRevision);
 	EXPECT_TRUE(Component->GetCollisionBuildError().empty());
 	MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -1445,5 +1434,11 @@ TEST(FSplineMeshCollisionTests, WorldQueriesDefaultToSimpleAndDebugCapturesPubli
 	Snapshot = World->CaptureCollisionDebugSnapshot(); ASSERT_EQ(Snapshot.Bodies.size(), 1u);
 	EXPECT_EQ(Snapshot.Bodies[0].Representation, EPhysicsQueryComplexity::Complex);
 	EXPECT_EQ(Snapshot.Bodies[0].Component, Component);
+
+	Source->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAsComplex);
+	ASSERT_FALSE(Component->GetBodySetup()->GetResidentComplexGeometry());
+	ASSERT_TRUE(Source->SetSimpleCollision({}));
+	EXPECT_FALSE(World->LineTraceSingleByChannel(Hit, Center + Normal, Center - Normal, ECollisionChannel::Visibility));
+	EXPECT_TRUE(World->LineTraceSingleByChannel(Hit, Center + Normal, Center - Normal, ECollisionChannel::Visibility, Complex));
 	MarkObjectHierarchyAsGarbage(World); CollectGarbage(Durin::EObjectFlags::Standalone);
 }

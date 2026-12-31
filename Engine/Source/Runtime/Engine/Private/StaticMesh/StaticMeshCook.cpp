@@ -146,11 +146,7 @@ namespace Durin
 			const EBodySetupCollisionSourceMode Mode = BodySetup
 				? BodySetup->GetCollisionSourceMode()
 				: EBodySetupCollisionSourceMode::None;
-			const EBodySetupCollisionQueryPolicy Policy = BodySetup
-				? BodySetup->GetCollisionQueryPolicy()
-				: EBodySetupCollisionQueryPolicy::SimpleAndComplex;
 			Builder.UpdateValue(Mode);
-			Builder.UpdateValue(Policy);
 			if (BodySetup)
 			{
 				Builder.UpdateValue(BodySetup->GetCollisionTraceMode());

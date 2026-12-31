@@ -1,5 +1,6 @@
 #include "StaticMesh/DebugTriangle.h"
 #include "Physics/PhysicsDerivedData.h"
+#include "Physics/PhysicsCookDerivedDataKey.h"
 #include "Physics/PhysicsSharedOutput.h"
 #include <gtest/gtest.h>
 
@@ -1151,7 +1152,7 @@ namespace
 
 	auto MakeCollisionOutput(FCollisionCookedData Cooked, EBodySetupCollisionSourceMode Mode)
 	{
-		DerivedData::FBuildOutputBuilder Builder("Physics.CollisionOutput", 3);
+		DerivedData::FBuildOutputBuilder Builder("Physics.CollisionOutput", PhysicsCollisionOutputSchemaVersion);
 		EXPECT_TRUE(PhysicsPrivate::WriteSharedOutput(Builder, std::move(Cooked), Mode).empty());
 		return std::move(Builder).Build();
 	}
@@ -1165,8 +1166,8 @@ namespace
 	}
 	auto StaticMeshStreamId(uint32 Stream) -> DerivedData::FValueId
 	{ return DerivedData::FValueId::FromName("Durin.StaticMesh.Stream").MakeIndexed(Stream); }
-	auto CollisionBlockId(uint32 Geometry, uint32 Array) -> DerivedData::FValueId
-	{ return DerivedData::FValueId::FromName("Durin.Physics.CollisionBlock").MakeIndexed(Geometry * 7 + Array); }
+	auto CollisionBlockId(uint32 Array) -> DerivedData::FValueId
+	{ return DerivedData::FValueId::FromName("Durin.Physics.CollisionBlock").MakeIndexed(Array); }
 }
 
 TEST(FStaticMeshPayloadCodecTests, SharedOutputRetainsEveryColdStreamAndOutlivesRecipe)
@@ -1352,7 +1353,7 @@ TEST(FStaticMeshPayloadCodecTests, RenderViewValidationMatchesArchiveValidationW
 	}
 }
 
-TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRetainsColdArrays)
+TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRestoresTheRequestedGeometry)
 {
 	const std::array<FVector3, 4> Points{FVector3{0.0}, FVector3{1, 0, 0}, FVector3{0, 1, 0}, FVector3{0, 0, 1}};
 	const std::array<uint32, 12> Indices{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3};
@@ -1361,14 +1362,16 @@ TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRetainsColdArrays)
 		const auto Mode = Hull ? EBodySetupCollisionSourceMode::ConvexHullFromLOD0 : EBodySetupCollisionSourceMode::TriangleMeshFromLOD0;
 		auto Cooked = Hull ? FCollisionCookedData::BuildConvexHull(Points) : FCollisionCookedData::BuildTriangleMesh(Points, Indices);
 		ASSERT_TRUE(Cooked);
-		const auto Block = Cooked.GetVertices();
 		auto Output = MakeCollisionOutput(std::move(Cooked), Mode); ASSERT_TRUE(Output) << Output.error();
 		PhysicsPrivate::FCookLayout Layout;
 		ASSERT_TRUE(PhysicsPrivate::PrepareSharedOutput(*Output, Mode, Layout).empty());
 		FPhysicsCookResult Cold;
 		ASSERT_TRUE(PhysicsPrivate::AssembleSharedOutput(Layout, Cold).empty());
 		const auto& Geometry = Hull ? Cold.Simple : Cold.Complex;
-		EXPECT_EQ(Geometry.GetVertex(0), Block.GetNativeView<FVector3>()->data());
+		ASSERT_TRUE(Geometry);
+		EXPECT_EQ(Geometry.GetKind(), Hull ? ECollisionGeometryKind::ConvexHull : ECollisionGeometryKind::TriangleMesh);
+		EXPECT_FALSE(Hull ? Cold.Complex : Cold.Simple);
+		EXPECT_EQ(Geometry.GetTriangleCount(), 4u);
 	}
 }
 
@@ -1395,16 +1398,16 @@ TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRejectsInvalidMetadataAn
 		if (Fault == 7) Metadata.pop_back();
 		if (Fault == 8) Metadata.push_back(std::byte{});
 		if (Fault == 9) Data.Values.pop_back();
-		if (Fault == 10) Data.Values.push_back({CollisionBlockId(0, 0), Output->FindValue(CollisionBlockId(1, 0))->GetData()});
-		if (Fault == 11) Data.Values.push_back({CollisionBlockId(1, 4), FSharedByteBuffer::TakeNative(std::vector<FCollisionHullPlane>(1))});
-		if (Fault == 12) for (auto& [Id, Value] : Data.Values) if (Id == CollisionBlockId(1, 3))
+		if (Fault == 10) Data.Values.push_back({DerivedData::FValueId::FromName("UnexpectedBlock"), Output->FindValue(CollisionBlockId(0))->GetData()});
+		if (Fault == 11) WriteU32(Metadata, 72, 0);
+		if (Fault == 12) for (auto& [Id, Value] : Data.Values) if (Id == CollisionBlockId(3))
 			Value = FSharedByteBuffer::TakeNative(std::vector<uint32>{999});
 		Data.Metadata = FSharedByteBuffer::Take(std::move(Metadata));
 		auto Invalid = std::move(Data).Build(); ASSERT_TRUE(Invalid);
 		PhysicsPrivate::FCookLayout Rejected;
 		EXPECT_FALSE(PhysicsPrivate::PrepareSharedOutput(*Invalid, Mode, Rejected).empty());
 	}
-	DerivedData::FBuildOutputBuilder Builder("Physics.CollisionOutput", 3);
+	DerivedData::FBuildOutputBuilder Builder("Physics.CollisionOutput", PhysicsCollisionOutputSchemaVersion);
 	EXPECT_FALSE(PhysicsPrivate::WriteSharedOutput(Builder, {}, Mode).empty());
 }
 

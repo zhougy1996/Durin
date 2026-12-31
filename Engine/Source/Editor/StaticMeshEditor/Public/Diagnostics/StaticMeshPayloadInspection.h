@@ -12,7 +12,6 @@ namespace Durin
 	struct FStaticMeshCollisionInspection
 	{
 		EBodySetupCollisionSourceMode Mode{};
-		EBodySetupCollisionQueryPolicy Policy{};
 		ECollisionGeometryKind GeometryKind{};
 		bool bHasGeometry = false;
 		uint32 SourceTriangles = 0;

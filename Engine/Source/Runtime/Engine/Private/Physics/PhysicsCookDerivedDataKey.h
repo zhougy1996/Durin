@@ -8,8 +8,8 @@
 
 namespace Durin
 {
-	inline constexpr uint32 PhysicsCollisionOutputSchemaVersion = 3;
-	inline constexpr uint32 PhysicsCollisionBuildFunctionVersion = 3;
+	inline constexpr uint32 PhysicsCollisionOutputSchemaVersion = 4;
+	inline constexpr uint32 PhysicsCollisionBuildFunctionVersion = 4;
 	inline constexpr uint32 PhysicsCollisionConstantsSchemaVersion = 3;
 	// Bucket identity is stable; definition keys intentionally invalidate old entries.
 	inline constexpr std::string_view PhysicsCollisionCacheBucket =

@@ -227,11 +227,6 @@ namespace Durin
 		const bool bSimple = CollisionMode != ESplineMeshCollisionMode::DeformedTriangleMesh;
 		const auto* SourceBody = bSimple && Mesh ? Mesh->GetBodySetup() : nullptr;
 		const auto TraceMode = SourceBody ? SourceBody->GetCollisionTraceMode() : EBodySetupCollisionTraceMode::SimpleAndComplex;
-		const bool bComplex = TraceMode == EBodySetupCollisionTraceMode::ComplexAsSimple
-			|| (CollisionMode != ESplineMeshCollisionMode::DeformedSimpleCollision
-				&& TraceMode != EBodySetupCollisionTraceMode::SimpleAsComplex);
-		BodySetup->SetCollisionSourceMode(bComplex ? EBodySetupCollisionSourceMode::TriangleMeshFromLOD0 : EBodySetupCollisionSourceMode::None);
-		BodySetup->SetCollisionQueryPolicy(bSimple ? EBodySetupCollisionQueryPolicy::SimpleAndComplex : EBodySetupCollisionQueryPolicy::ComplexOnly);
 		BodySetup->SetCollisionTraceMode(TraceMode);
 		// Prepare all authored simple inputs before cooking generated geometry. The scope
 		// publishes one revision, with no intermediate complex product to save/reinstall.
@@ -244,6 +239,12 @@ namespace Durin
 				CollisionBuildError = "SplineMesh simple collision deformation is invalid.";
 		}
 		else if (!bUseSimple) BodySetup->SetSimpleCollision({});
+
+		const bool bSimpleServesBoth = TraceMode == EBodySetupCollisionTraceMode::SimpleAsComplex
+			&& !BodySetup->GetSimpleCollision().empty();
+		const bool bComplex = TraceMode == EBodySetupCollisionTraceMode::ComplexAsSimple
+			|| (CollisionMode != ESplineMeshCollisionMode::DeformedSimpleCollision && !bSimpleServesBoth);
+		BodySetup->SetCollisionSourceMode(bComplex ? EBodySetupCollisionSourceMode::TriangleMeshFromLOD0 : EBodySetupCollisionSourceMode::None);
 		if (CollisionBuildError.empty() && bComplex && (bRebuildComplex || !BodySetup->GetResidentComplexGeometry()))
 		{
 			BodySetup->CreatePhysicsMeshes(*this, false);
@@ -502,8 +503,9 @@ namespace Durin
 			|| EnumHasAnyFlags(Changes, EBodySetupChange::SimpleGeometry | EBodySetupChange::SourceRecipe);
 		if (bSimpleChanged || bTraceChanged)
 		{
-			const auto Inputs = bSimpleChanged ? EBodySetupChange::SimpleGeometry : EBodySetupChange::None;
-			HandleStaticMeshCollisionSourceChanged(Inputs | EBodySetupChange::QuerySettings);
+			auto Inputs = bSimpleChanged ? EBodySetupChange::SimpleGeometry : EBodySetupChange::None;
+			if (bTraceChanged) Inputs |= EBodySetupChange::TraceMode;
+			HandleStaticMeshCollisionSourceChanged(Inputs);
 		}
 	}
 

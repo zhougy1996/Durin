@@ -147,7 +147,7 @@ identity (normalization, material slot names, source names and source indices).
 Cached slot metadata is restored from the request; none of these output-affecting
 fields is omitted from identity. Render output validation precedes cache persistence; resource finalization follows
 owner-side assembly. Physics actions independently bind captured canonical
-positions/indices, source mode, query policy, weld settings and output/producer
+positions/indices, source mode, weld settings and output/producer
 versions. Capture computes collision identity before metadata-only action lookup. Both
 retain family cancellation, source residency and working-set admission, consume
 immutable cache buffers directly, and report failed persistence as warnings.

@@ -228,18 +228,12 @@ TEST(FStaticMeshBuildQualificationTests, TypedStorageTransferAlternatives)
 		MeasureNative.operator()<FCollisionGeometryTriangle>(Native.GetTriangleCount(), [&](uint32 I) { return *Native.GetTriangle(I); });
 		MeasureNative.operator()<FCollisionGeometryNode>(Native.GetNodeCount(), [&](uint32 I) { return *Native.GetNode(I); });
 		MeasureNative.operator()<uint32>(Native.GetLeafTriangleCount(), [&](uint32 I) { return Native.GetLeafTriangle(I); });
-		MeasureNative.operator()<FCollisionHullPlane>(Native.GetHullPlaneCount(), [&](uint32 I) { return *Native.GetHullPlane(I); });
-		MeasureNative.operator()<FCollisionHullHalfEdge>(Native.GetHullHalfEdgeCount(), [&](uint32 I) { return *Native.GetHullHalfEdge(I); });
-		MeasureNative.operator()<FCollisionHullFace>(Native.GetHullFaceCount(), [&](uint32 I) { return *Native.GetHullFace(I); });
 		return Accounting;
 	};
 	const auto PhysicsAccounting = MeasureGeometry(Collision->Complex);
 	const std::array<FVector3, 4> Points{FVector3(0, 0, 0), FVector3(1, 0, 0), FVector3(0, 1, 0), FVector3(0, 0, 1)};
 	auto Hull = FCollisionGeometryRef::BuildConvexHull(Points);
 	ASSERT_TRUE(Hull);
-	ASSERT_GT(Hull.GetHullHalfEdgeCount(), 0u);
-	ASSERT_GT(Hull.GetHullPlaneCount(), 0u);
-	ASSERT_GT(Hull.GetHullFaceCount(), 0u);
 	const auto HullAccounting = MeasureGeometry(Hull);
 	EXPECT_GT(MeshAccounting.PayloadBytes, 0u);
 	EXPECT_GT(PhysicsAccounting.PayloadBytes, 0u);
@@ -270,14 +264,16 @@ TEST(FStaticMeshBuildQualificationTests, CollisionCookedBlocksRetainNativeArrays
 	ASSERT_TRUE(Cooked);
 	const auto Native = Cooked.GetBlocks();
 	Testing::FQualificationAllocationSampler ColdAllocations;
-	const auto Cold = FCollisionCookedData::FromBlocks(Native);
+	const auto ColdBlocks = FCollisionCookedData::ValidateBlocks(Native);
+	ASSERT_TRUE(ColdBlocks);
+	const auto Cold = ColdBlocks->MakeNative();
 	const auto ColdGeometry = FCollisionGeometryRef::MakeCooked(Cold);
 	const auto ColdAllocation = ColdAllocations.Finish();
 	ASSERT_TRUE(ColdGeometry);
 	EXPECT_EQ(ColdGeometry.GetVertex(0), Native.Vertices.GetNativeView<FVector3>()->data());
 	EXPECT_EQ(ColdGeometry.GetTriangle(0), Native.Triangles.GetNativeView<FCollisionGeometryTriangle>()->data());
 	EXPECT_EQ(ColdGeometry.GetNode(0), Native.Nodes.GetNativeView<FCollisionGeometryNode>()->data());
-	EXPECT_TRUE(Cold.GetLeafTriangles().SharesStorageWith(Native.LeafTriangles));
+	EXPECT_TRUE(Cold.GetBlocks().LeafTriangles.SharesStorageWith(Native.LeafTriangles));
 	const uint64 PayloadBytes = Native.Vertices.size() + Native.Triangles.size()
 		+ Native.Nodes.size() + Native.LeafTriangles.size();
 	auto Raw = Native;
@@ -286,15 +282,18 @@ TEST(FStaticMeshBuildQualificationTests, CollisionCookedBlocksRetainNativeArrays
 	Raw.Nodes = FSharedByteBuffer::Copy(Native.Nodes.GetBytes());
 	Raw.LeafTriangles = FSharedByteBuffer::Copy(Native.LeafTriangles.GetBytes());
 	Testing::FQualificationAllocationSampler WarmAllocations;
-	const auto Warm = FCollisionCookedData::FromBlocks(Raw);
+	const auto WarmBlocks = FCollisionCookedData::ValidateBlocks(Raw);
+	ASSERT_TRUE(WarmBlocks);
+	const auto Warm = WarmBlocks->MakeNative();
 	const auto WarmGeometry = FCollisionGeometryRef::MakeCooked(Warm);
 	const auto WarmAllocation = WarmAllocations.Finish();
 	ASSERT_TRUE(WarmGeometry);
-	EXPECT_EQ(WarmGeometry.GetVertex(0), Warm.GetVertices().GetNativeView<FVector3>()->data());
-	EXPECT_EQ(WarmGeometry.GetTriangle(0), Warm.GetTriangles().GetNativeView<FCollisionGeometryTriangle>()->data());
-	EXPECT_EQ(WarmGeometry.GetNode(0), Warm.GetNodes().GetNativeView<FCollisionGeometryNode>()->data());
+	const auto Converted = Warm.GetBlocks();
+	EXPECT_EQ(WarmGeometry.GetVertex(0), Converted.Vertices.GetNativeView<FVector3>()->data());
+	EXPECT_EQ(WarmGeometry.GetTriangle(0), Converted.Triangles.GetNativeView<FCollisionGeometryTriangle>()->data());
+	EXPECT_EQ(WarmGeometry.GetNode(0), Converted.Nodes.GetNativeView<FCollisionGeometryNode>()->data());
 	EXPECT_NE(WarmGeometry.GetVertex(0), ColdGeometry.GetVertex(0));
-	EXPECT_TRUE(std::ranges::equal(Warm.GetLeafTriangles().GetBytes(), Native.LeafTriangles.GetBytes()));
+	EXPECT_TRUE(std::ranges::equal(Converted.LeafTriangles.GetBytes(), Native.LeafTriangles.GetBytes()));
 	std::cout << "collision_cooked_blocks triangles=100000 float_to_double_recipe_bytes="
 		<< Positions.size() * sizeof(FVector3)
 		<< " payload_bytes=" << PayloadBytes

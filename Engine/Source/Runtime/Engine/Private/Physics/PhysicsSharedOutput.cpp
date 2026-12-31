@@ -1,5 +1,6 @@
 #include "PhysicsSharedOutput.h"
 #if DURIN_WITH_EDITOR
+#include "PhysicsCookDerivedDataKey.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "Asset/CookedAsset.h"
 #include "Serialization/MemoryArchive.h"
@@ -9,7 +10,6 @@ namespace Durin::PhysicsPrivate
 	using namespace DerivedData;
 	namespace
 	{
-		constexpr uint64 MaximumMetadataBytes = 20 + 2 * (4 + 48 + 7 * 4);
 		struct FArrayDescriptor
 		{
 			FSharedByteBuffer FCollisionCookedBlocks::*Member;
@@ -19,20 +19,18 @@ namespace Durin::PhysicsPrivate
 			FArrayDescriptor{&FCollisionCookedBlocks::Vertices, sizeof(FVector3)},
 			FArrayDescriptor{&FCollisionCookedBlocks::Triangles, sizeof(FCollisionGeometryTriangle)},
 			FArrayDescriptor{&FCollisionCookedBlocks::Nodes, sizeof(FCollisionGeometryNode)},
-			FArrayDescriptor{&FCollisionCookedBlocks::LeafTriangles, sizeof(uint32)},
-			FArrayDescriptor{&FCollisionCookedBlocks::HullPlanes, sizeof(FCollisionHullPlane)},
-			FArrayDescriptor{&FCollisionCookedBlocks::HullHalfEdges, sizeof(FCollisionHullHalfEdge)},
-			FArrayDescriptor{&FCollisionCookedBlocks::HullFaces, sizeof(FCollisionHullFace)}};
-		auto ValueId(size_t Geometry, size_t Array) -> FValueId
-		{ return FValueId::FromName("Durin.Physics.CollisionBlock").MakeIndexed(uint32(Geometry * Arrays.size() + Array)); }
+			FArrayDescriptor{&FCollisionCookedBlocks::LeafTriangles, sizeof(uint32)}};
+		constexpr uint64 MaximumMetadataBytes = 20 + 4 + 48 + Arrays.size() * sizeof(uint32);
+		auto ValueId(size_t Array) -> FValueId
+		{ return FValueId::FromName("Durin.Physics.CollisionBlock").MakeIndexed(uint32(Array)); }
 		auto ValidSettings(EBodySetupCollisionSourceMode Mode) -> bool
 		{
 			return (Mode == EBodySetupCollisionSourceMode::None || Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0
 				|| Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 		}
-		auto ActiveArray(size_t Array, size_t Geometry) -> bool
+		auto ActiveArray(size_t Array, ECollisionGeometryKind Kind) -> bool
 		{
-			return Array < 2 || (Geometry == 0 ? Array >= 4 : Array == 2 || Array == 3);
+			return Array < 2 || Kind == ECollisionGeometryKind::TriangleMesh;
 		}
 	}
 
@@ -40,7 +38,7 @@ namespace Durin::PhysicsPrivate
 		FCookLayout& Layout) -> std::string
 	{
 		const auto Metadata = GetBuildMetadataPayload(Output);
-		if (!ValidSettings(Mode) || Output.GetSchema() != "Physics.CollisionOutput" || Output.GetSchemaVersion() != 3
+		if (!ValidSettings(Mode) || Output.GetSchema() != "Physics.CollisionOutput" || Output.GetSchemaVersion() != PhysicsCollisionOutputSchemaVersion
 			|| Metadata.GetSize() > MaximumMetadataBytes
 			|| !Output.CheckLimits({.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes}))
 			return "Collision output schema, settings or size is invalid.";
@@ -58,10 +56,9 @@ namespace Durin::PhysicsPrivate
 		if (Mode != EBodySetupCollisionSourceMode::None)
 		{
 			Layout.bSimple = Present[0] != 0;
-			const size_t Geometry = Layout.bSimple ? 0 : 1;
 			FCollisionCookedBlocks Blocks;
 			uint32 Kind = 0;
-			if (!Reader.ReadInteger<uint32>(Kind) || Kind != uint32(Geometry == 0
+			if (!Reader.ReadInteger<uint32>(Kind) || Kind != uint32(Layout.bSimple
 				? ECollisionGeometryKind::ConvexHull : ECollisionGeometryKind::TriangleMesh))
 				return "Collision output geometry kind is invalid.";
 			Blocks.Kind = ECollisionGeometryKind(Kind);
@@ -74,8 +71,8 @@ namespace Durin::PhysicsPrivate
 				const auto& Descriptor = Arrays[Array];
 				uint32 Count = 0;
 				if (!Reader.ReadInteger<uint32>(Count)) return "Collision output array count is truncated.";
-				const auto* Value = Output.FindValue(ValueId(Geometry, Array));
-				if (!ActiveArray(Array, Geometry))
+				const auto* Value = Output.FindValue(ValueId(Array));
+				if (!ActiveArray(Array, Blocks.Kind))
 				{
 					if (Count || Value) return "Collision output contains an inactive array.";
 					continue;
@@ -109,7 +106,6 @@ namespace Durin::PhysicsPrivate
 		if (Cooked)
 		{
 			const auto Blocks = Cooked.GetBlocks();
-			const size_t Geometry = Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0 ? 0 : 1;
 			Metadata.WriteInteger(uint32(Blocks.Kind));
 			for (uint32 Axis = 0; Axis < 3; ++Axis) Metadata.WriteFloat<double>(Blocks.LocalMin[Axis]);
 			for (uint32 Axis = 0; Axis < 3; ++Axis) Metadata.WriteFloat<double>(Blocks.LocalMax[Axis]);
@@ -120,7 +116,7 @@ namespace Durin::PhysicsPrivate
 				if (Block.GetSize() % Descriptor.ElementSize || Block.GetSize() / Descriptor.ElementSize > std::numeric_limits<uint32>::max())
 					return "Collision recipe array size exceeds its bound.";
 				Metadata.WriteInteger<uint32>(uint32(Block.GetSize() / Descriptor.ElementSize));
-				if (ActiveArray(Array, Geometry)) Output.AddValue(ValueId(Geometry, Array), Block);
+				if (ActiveArray(Array, Blocks.Kind)) Output.AddValue(ValueId(Array), Block);
 			}
 		}
 		if (Metadata.IsError()) return "Collision metadata exceeds its bound.";

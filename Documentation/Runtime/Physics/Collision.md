@@ -8,7 +8,7 @@ Modules: PhysicsCore, Physics, Engine
 
 Runtime collision follows the one-way dependency chain `Core -> PhysicsCore ->
 Physics -> Engine`. `PhysicsCore` owns Engine-independent shapes, handles,
-filters, hits, validation, and reference Box/Capsule geometry math. `Physics`
+filters, hits, validation, and narrow-phase geometry queries. `Physics`
 owns the deterministic query-only `FPhysicsScene`; it stores numeric handles
 and opaque object IDs and never includes Engine objects. Engine owns body
 setups, body instances, profiles, gameplay results, component synchronization,
@@ -33,9 +33,9 @@ value. Bodies instead retain a copyable `FCollisionGeometryRef` to one
 validated immutable PhysicsCore payload. A primitive payload contains one
 shape. A compound contains 1 through 64 simple children in stable input order,
 each with an analytic shape or a convex resource and one valid local transform;
-triangle children and nested compounds are rejected. Every payload has
-a non-zero process-local identity, immutable local bounds, and retained-byte
-facts. Scene bodies copy the two-word reference and never copy child data.
+triangle children and nested compounds are rejected. A single convex child
+still forms a compound. Geometry identity is an opaque, nonzero process-local
+value. Scene bodies share the payload without copying child data.
 
 Box dimensions
 are positive local half extents. Capsule half height includes both hemispherical
@@ -50,13 +50,14 @@ Capsule maximum XY radius scale with Z half-height scale clamped to the scaled
 radius.
 
 Ray, Sweep, and Overlap support every Box/Sphere/Capsule query against primitive,
-convex-hull, triangle-mesh, and compound targets. Hulls expose validated planes,
-vertices, and stable features. Triangle meshes retain cleaned source-order
+convex-hull, triangle-mesh, and compound targets. Hulls store vertices and
+outward-facing triangles. Construction checks finite coordinates, indices,
+triangle area, signed volume, edge pairing and convexity. The edge map is
+temporary. Direct input with globally reversed winding is reoriented, while
+cooked blocks must already face outward. Triangle meshes retain cleaned source-order
 triangles plus a deterministic asset BVH with 32-byte nodes, at most eight
 triangles per leaf, depth at most 64, and a bounded 128-entry traversal stack.
-Mesh collision is double-sided; ties use source triangle ordinal. Production
-traversal falls back to the complete Reference path on structural overflow and
-records that exceptional path explicitly.
+Mesh collision is double-sided. Ties use the source triangle ordinal.
 
 Sweeps report normalized time,
 distance, location, impact point and normal, and bounded initial penetration.
@@ -75,6 +76,15 @@ immutable geometry. `MakeConvexHull`, `MakeTriangleMesh` and
 cancellation. Final topology/BVH validation and immutable triangle/bounds packing
 check every 256 work units. Contiguous allocation/copy calls remain synchronous;
 cooperative cancellation does not promise a hard wall-clock deadline.
+
+Construction and cache assembly publish the same immutable
+`FCollisionCookedBlocks` through `FCollisionCookedData`. Construction copies
+borrowed vertices once, moves generated hull vertices and BVH arrays into
+shared storage, and packs triangle indices and source ordinals together.
+Geometry without a BVH leaves both tree blocks empty. Hull and mesh queries
+read the kind, local bounds and native arrays from the same immutable blocks.
+The runtime reference keeps those blocks alive after the cook result is
+released. Only analytic shapes and compounds store a child list and its bounds.
 
 ## Assets and components
 
@@ -121,11 +131,13 @@ nonzero opaque 64-bit identity, hashing its private algorithm revision and GLM v
 Engine includes it as the named `BuilderVersion` action constant and validates it
 before recipe decoding. The adapter version and constants/output schemas are separate.
 All contribute to the package cook fingerprint alongside the DCOL schema.
-Collision build function, constants and shared-output schemas are version 3. Query
-policy and trace mode belong to BodySetup publication settings, not geometry cook
-inputs, keys or shared-output metadata. Changing them reuses the same geometry
-cache record. DCOL carries geometry only; loading validates source mode independently
-from the asset query settings.
+The collision build function and shared output use version 4. The constants
+schema remains at version 3. Shared outputs contain vertices and triangles
+for hulls, plus BVH nodes and leaf triangle indices for meshes.
+BodySetup stores the trace mode in the package. Changing it republishes scene
+bodies without changing the geometry cook inputs, key or shared-output metadata.
+DCOL stores geometry only. Loading validates the source mode independently of
+the trace mode.
 Algorithm upgrades invalidate cached builds without rejecting compatible cooked data.
 DCOL schema 3 uses a 60-byte header with no producer word; older payload schemas
 require recook. Schema, target, layout, bounds and checksum remain compatibility gates.
@@ -202,35 +214,28 @@ derived collision. Unchanged settings do not retry; use `RebuildCollision`.
 Each collision request owns a detached input task and cook descriptor; the mesh retains
 its setup and installed immutable geometry, without a per-generation snapshot cache. Collision is opt-in: `None`, `ConvexHullFromLOD0`, or
 `TriangleMeshFromLOD0`; imported meshes never silently use render bounds or triangles.
-`SimpleOnly`, `ComplexOnly`, and `SimpleAndComplex` retain their existing
-representation-availability rules without changing component filters.
 `FCollisionQueryParams::Complexity` (forwarded to `FPhysicsQueryFilter`) accepts
 `Simple` or `Complex`, with `Simple` as the default. Triangle-only bodies require
 an explicit Complex query or `ComplexAsSimple`; queries do not automatically
 select the other representation.
 
-`EBodySetupCollisionTraceMode` selects `SimpleAndComplex`, `SimpleAsComplex`, or
-`ComplexAsSimple`. BodySetup supplies available representations and this policy
-through `PopulateCollisionGeometry`; `DPrimitiveComponent::BuildPhysicsBodyDesc`
-publishes geometry, transforms, filters, and owner identity in one pass.
-`FPhysicsBodyDesc` has only Simple/Complex geometry and their independent world
-transforms. There is no third default geometry or legacy kind-based inference.
-At scene registration/update, trace policy is resolved into per-representation
-Simple/Complex query masks. SimpleAsComplex publishes only simple geometry when
-available and enables both query masks; ComplexAsSimple does the equivalent for
-complex geometry. If that preferred representation is absent, the other kind is
-retained with its own query mask only, matching UE 5.8 shape creation. Asset
-availability policy is applied before this resolution and cannot be bypassed.
-Each query matches the published mask without reinterpreting TraceMode. The
-reference, production and Compare executors share that selection.
+BodySetup supplies all available geometry and its trace mode through
+`PopulateCollisionGeometry`. Authored simple elements take precedence over a
+generated hull. A cooked triangle mesh supplies complex geometry independently.
+`DPrimitiveComponent::BuildPhysicsBodyDesc` adds filters and owner identity.
+At registration and update the scene resolves `EBodySetupCollisionTraceMode`
+once into query masks for the published shapes, following UE 5.8.
+
+| Trace mode | Both representations available | Only simple available | Only complex available |
+|---|---|---|---|
+| `SimpleAndComplex` | Each serves its own query type | Simple queries only | Complex queries only |
+| `SimpleAsComplex` | Simple serves both | Simple serves both | Complex queries only |
+| `ComplexAsSimple` | Complex serves both | Simple queries only | Complex serves both |
 
 Bounds, spatial-state comparisons, resource retention and debug snapshots use
 the published representations. Debug entries identify their Simple/Complex
 representation and include both independent offsets. Invalid or empty publications
 are rejected atomically, preserving an existing registration on failed updates.
-`RetainedBodyBytes` reports body-record capacity independently from
-`RetainedSpatialBytes` (slot and tree capacity) and `RetainedGeometryBytes`
-(unique immutable payloads); diagnostics reset preserves these resident values.
 
 `DBodySetup::SetSimpleCollision` atomically replaces an aggregate of at most 64
 mesh-local `FSimpleCollisionElement` values (Box, Sphere, Capsule, Convex).
@@ -278,8 +283,7 @@ and convex cooking stay on primary LOD0. Changing the setting invalidates collis
 input and direct consumers without republishing rendering, while deferred spline
 edits keep their old body until application. Cook retains the selected CPU input
 for non-default LODs as well as proxies; cooked runtime selection is fixed and
-does not require editor geometry or GPU initialization. Collision enablement,
-query policy and default LOD0 behavior are unchanged.
+does not require editor geometry or GPU initialization.
 
 Authored proxies share the primary mesh's original source coordinate system.
 The physics task reads only the selected geometry and copies its local
@@ -320,7 +324,7 @@ A cache miss or corruption is rebuildable only
 while detached source inputs exist.
 
 Cook writes independently versioned render and optional required collision
-slots in one `FCookContext` transaction. Cooked BodySetup state contains policy
+slots in one `FCookContext` transaction. Cooked BodySetup state contains trace mode
 and the exact collision descriptor but no source snapshot or DDC key. Runtime
 validates both descriptors and payloads before publishing either, and
 reconstructs collision without source, DDC, importers, editor modules, or
@@ -330,18 +334,11 @@ required collision rejects the asset; there is no cooked-runtime fallback.
 Every `DPrimitiveComponent` owns one reflected `FBodyInstance`. It contains the
 collision enable state, object channel, profile name, responses, and one
 transient physics handle. StaticMesh body publication remembers the published
-BodySetup revision so policy, geometry, or reimport changes republish the body
+BodySetup revision so trace mode, geometry, or reimport changes republish the body
 without altering its profile/filter state. Register, unregister, transform,
 mesh, shape, and profile changes synchronize that handle. A no-collision component or a
 component without valid body geometry has no scene entry and can recover after
 a later valid edit.
-
-Physics-state creation has an explicit primitive/world policy. `Eager` creates
-the body during registration, `OnDemand` leaves registration body-free until a
-tool requests readiness, and `DeferredRequired` schedules immutable CPU work
-while requiring an owning-thread readiness barrier before gameplay. Analytic
-and ordinary mesh primitives remain Eager. Policy selection is a component contract rather than a branch in primitive
-registration.
 
 Spline simple collision is enabled explicitly with `DeformedSimpleCollision` or
 `DeformedSimpleAndComplex`. Elements come from the primary mesh BodySetup, never
@@ -353,9 +350,11 @@ scale. Capsules use that radius approximation and transform the cylindrical
 axis/length; Durin half-height includes caps, unlike UE Sphyl.Length. Forward
 axes, roll, signed spline cross-section scale and element transforms participate
 in this conversion. Component/world physics transforms still require positive
-scale. These modes inherit the source trace mode; SimpleAsComplex skips unused triangle
-construction, while ComplexAsSimple discards simple
-elements and uses deformed complex geometry, including for simple queries.
+scale. These modes inherit the source trace mode. In DeformedSimpleAndComplex,
+SimpleAsComplex skips triangle construction only while deformed simple elements
+exist. Removing the last element restores triangles for complex queries.
+ComplexAsSimple discards simple elements and uses deformed complex geometry
+for both query types.
 Source settings and completed source hull cooks refresh applied spline bodies;
 deferred edits retain their previous body until `UpdateMesh`.
 
@@ -365,7 +364,7 @@ the default and builds or retains no collision BVH. DeformedTriangleMesh obtains
 source triangles through the StaticMesh collision provider, deforms them with
 the applied Spline parameters, and cooks one immutable triangle resource through
 a transient component-owned `DBodySetup`. It does not inherit disabled collision
-or Simple/Complex query policy from the source asset. The component uses the
+or trace mode from the source asset. The component uses the
 BodySetup revision for physics publication; request generations reject stale
 build results. `UpdateMesh()` retains synchronous collision application and
 disables persistent cache writes for dynamic segment products. Rendering
@@ -510,93 +509,37 @@ Begin, both Actors receive `NotifyActorBeginOverlap` before either
 `NotifyActorEndOverlap` and `OnActorEndOverlap` in turn. Both events carry
 the other Actor's object key.
 
-## Query execution and observability
+## Query execution
 
-`FPhysicsScene` keeps three owning-thread execution policies behind the same
-public query methods. `Production` is the normal default and runs explicit
-validation, hybrid broad-phase traversal, filtering, narrow phase,
-accumulation, and stable final ordering. `Reference` retains the dense flat
-loops as the semantic oracle. `Compare` copies one immutable query input, runs
-Reference and Production synchronously against the unmutated scene, compares
-the complete output, and returns the Reference output on any mismatch. Policy
-changes reject invalid values and off-thread calls without changing the prior
-policy. `DWorld` and component code never select or interpret a policy.
+Scene queries run synchronously on the owning thread. Each query clears its
+output before validation. Invalid or off-thread calls return false. Valid
+queries traverse the static and moving partitions, filter candidates, and
+test the selected geometry. CPU profiling zones cover each query and its
+pair tests.
 
-PhysicsCore owns operation/pair selection and compound iteration behind one
-facade. Scene traversal validates, filters, and accumulates bodies but contains
-no concrete pair algorithm calls. Internal outcomes distinguish Hit, Miss,
-Invalid, Unsupported, and NonConverged. Analytic and finite-feature paths cover
-the complete primitive matrix. Production Capsule/Box uses exact piecewise
-segment/box distance and bounded conservative advancement; the nested search
-is retained only as direct reference evidence and explicit recovery.
+PhysicsCore dispatches `Raycast`, `Sweep` and `Overlap` by shape and target
+geometry. It owns compound iteration and selects the narrow-phase algorithm.
+Hull distance queries derive face planes from the triangles. Triangle meshes use their BVH to
+select candidates. An empty traversal is a miss. If the traversal stack fills,
+the query discards partial results and scans all triangles with the same
+intersection and tie-breaking rules.
 
-Production casts use at most 32 advancement iterations. Unsupported or
-non-converged work is named and counted, and qualified recovery never becomes
-a silent miss. Tangency is a Ray/Sweep contact only when motion enters the
-target surface. Overlap requires penetration beyond `1.0e-8`; zero-delta Sweep
-returns only initial penetration.
+Sweeps use up to 32 conservative advancement steps. Capsule sweeps against
+boxes evaluate exact segment-to-box distance. If advancement fails to converge,
+a bounded time search locates the minimum distance and bisects the interval
+to find first contact. Other unsupported or non-converged pairs retain their
+distinct status. Tangency counts as a ray or sweep contact only when motion
+enters the target surface. Overlap requires penetration beyond `1.0e-8`.
+A zero-length sweep reports only initial penetration.
 
 Closest hits remain ordered by exact normalized time followed by stable body
-handle. Overlap results remain ordered by body handle. Compare treats status,
-count, ordering, handle, response, component ID, and initial-penetration state as
-exact. It uses absolute tolerance `1.0e-12` for normalized time and `1.0e-8`
-for distance, location, impact point, impact normal, and penetration depth.
-Non-finite compared values never compare equal.
+handle. Overlap results are ordered by body handle.
 
-`CaptureQueryDiagnostics` returns one O(1), value-only
-`FPhysicsSceneQueryDiagnostics` snapshot. Each query kind reports submitted,
-invalid/off-thread, Reference/Production/Compare execution, body visit,
-candidate, ignored, filter-rejected, pair-test, leaf/compound work,
-analytic/generic selection, support/distance/iteration work,
-unsupported/non-convergence/reference fallback,
-raw-hit, returned-result, fallback/mismatch, high-water, and optional timing
-values. Scene mutation values report add/update/remove calls, successes,
-rejections, failed lookups, the reset body baseline, and current body count.
-All additions saturate at the unsigned maximum and set `bOverflowed` instead of
-wrapping.
+## Indexed storage
 
-The current flat source obeys these reconciliation rules:
-
-```text
-ValidSubmissions = SubmittedQueries - InvalidQueries - OffThreadQueries
-ReferenceExecutions + ProductionExecutions
-    = ValidSubmissions + CompareExecutions
-BodyVisits = Candidates
-Candidates = IgnoredBodies + FilterRejectedBodies + NarrowPhasePairTests
-RawHits <= NarrowPhasePairTests
-ReturnedResults <= RawHits
-Fallbacks >= CompareMismatches
-
-AddCalls = AddSuccesses + AddRejected
-UpdateCalls = UpdateSuccesses + UpdateRejected
-RemoveCalls = RemoveSuccesses + RemoveRejected
-BodiesPresent = BodiesAtReset + AddSuccesses - RemoveSuccesses
-```
-
-Structural counters are ordinary integers with no atomics, locks, logging, or
-diagnostic allocation. Detailed steady-clock timing and the one fixed-size
-last-mismatch payload are explicit opt-in behavior. Diagnostic reset preserves
-the current body count and detailed-enabled state without walking bodies.
-Off-thread diagnostic capture returns a default snapshot.
-
-PhysicsCore geometry functions accept an optional
-`FCollisionGeometryCounters` pointer. A null pointer preserves ordinary behavior
-without allocating or invoking callbacks. A penetrating Capsule/Box overlap
-performs 59 distance evaluations and 28 search iterations. Its sparse
-zero-delta Capsule/Box miss performs 3,422 and 1,652 per tested pair. Production
-qualified Capsule/Box casts stay within 96 feature evaluations and 64 total
-search/cast iterations and ordinary Sandbox movement never enters that nested
-search.
-
-## Indexed storage and query cost
-
-Handles encode a one-based slot plus a non-zero generation. Slots resolve one
-dense record directly; removal swap-removes the dense tail and repairs its
-owning slot. Retired generations reject before dense access, and reusable slots
-advance their generation before returning to the LIFO free list. A record owns
-one outward-rounded six-float exact AABB and its slot index. The qualified
-record uses 280 bytes, including the owner ID, plus a 12-byte slot. Geometry diagnostics count unique
-payloads and retained bytes, so instance count does not multiply child memory.
+Handles identify slots by index and generation. Removing a body invalidates
+its handle. If another body moves into the vacant dense record, its slot is
+updated so existing handles still resolve to the same body.
 
 Motion is explicit and independent of filters. Low-level descriptions and
 component-driven bodies default to `Kinematic`; qualified `AStaticMeshActor`
@@ -608,39 +551,14 @@ extent margin and 0.01 minimum margin, so contained moves avoid reinsertion
 without retaining a second bound. A depth threshold deterministically rebuilds
 the moving tree before its supported traversal height can be exceeded.
 
-Production traverses both partitions with a fixed 128-entry stack. Leaves are
+Queries traverse both partitions with a bounded stack. Leaves are
 stable slot references, so dense swaps do not invalidate either tree. Finite
 segment, swept-shape, and overlap AABBs cull nodes and exact body bounds;
 closest queries additionally prune only when conservative node near time is
 strictly greater than the current exact winner. Equal times remain eligible for
-the documented complete-handle tie-break. Scratch overflow records an explicit
-fallback and executes the complete flat Reference path.
-
-On the qualified `Win64-Release-DurinEditor` profile at revision based on
-`07b9bc567b0deaa3b744755047d14f89a4711dce`, 10,000-body sparse LineTrace and
-Capsule sweep misses emitted zero candidates and measured 0.120 and 0.300
-microseconds median, versus the M0 2.533 and 217.593 milliseconds. A sparse
-closest-hit trace emitted one candidate. Dense overlap returned all 10,000
-results in handle order. The 32-body filter-only update P95 was 0.017
-microseconds; 10,000-body update and stable remove/add P95 were 0.030 and 1.430
-microseconds. Actual all-static, all-moving, and mixed retained capacities at
-0/32/1,000/10,000 bodies fit `64 * live bodies + 64 KiB`; qualified queries had
-zero mismatch, scratch overflow, or spatial fallback.
-
-For M2 on `Win64-Release-DurinEditor`, the controlled sparse zero-delta
-Capsule/Box pair measured 11,000 ns reference median and 437 ns Production
-median, a 25.17x improvement. Focused Release PhysicsScene and Sandbox suites
-reported zero mismatch, unsupported, non-convergence, overflow, or unexpected
-pair fallback.
-
-For M3 on `Win64-Release-DurinEditor`, the 100,352-triangle deterministic grid
-contains 32,767 BVH nodes at depth 15, retains 4,270,912 bytes, and reports a
-23,147,864-byte estimated builder peak. A sparse outside ray performs one asset
-node test and zero feature tests instead of the Reference path's 100,352 feature
-tests; an interior ray stays below 128 node and 64 feature tests. Ten thousand
-bodies share one resource identity and retained-byte charge. The full Release
-PhysicsScene matrix passes with zero mismatch, false negative, unsupported,
-non-convergence, overflow, or ordinary fallback.
+the documented handle tie-break. If traversal cannot finish, the query
+discards partial results and visits every body using the same filtering,
+geometry tests and result selection.
 
 ## Debugging and current limits
 
@@ -653,7 +571,7 @@ The Level Editor viewport's **View mode > Overlays > Collision** toggle consumes
 the renderer-independent snapshot to draw Box, Sphere, and Capsule wire shapes
 plus bounded hull/mesh feature lines and the latest blocking impact normal
 without exposing mutable scene storage. Feature detail is globally capped at
-256 triangles per snapshot. StaticMesh Inspector reports mode/policy, actual geometry readiness, source
+256 triangles per snapshot. StaticMesh Inspector reports source and trace modes, actual geometry readiness, source
 and retained counts, nodes/bounds, runtime bytes, versions, and
 revision coherence without retaining or displaying cache-operation history.
 Complex source counts use resident selected collision input, including proxies

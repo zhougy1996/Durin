@@ -9,6 +9,17 @@ namespace Durin
 {
 	namespace
 	{
+		auto ToTracePolicy(EBodySetupCollisionTraceMode Mode) -> std::optional<EPhysicsCollisionTracePolicy>
+		{
+			switch (Mode)
+			{
+			case EBodySetupCollisionTraceMode::SimpleAndComplex: return EPhysicsCollisionTracePolicy::SimpleAndComplex;
+			case EBodySetupCollisionTraceMode::SimpleAsComplex: return EPhysicsCollisionTracePolicy::SimpleAsComplex;
+			case EBodySetupCollisionTraceMode::ComplexAsSimple: return EPhysicsCollisionTracePolicy::ComplexAsSimple;
+			}
+			return std::nullopt;
+		}
+
 		auto BuildAggregate(std::span<const FSimpleCollisionElement> Elements) -> FCollisionGeometryRef
 		{
 			if (Elements.empty() || Elements.size() > 64) return {};
@@ -243,23 +254,21 @@ namespace Durin
 
 	auto DBodySetup::SetCollisionTraceMode(EBodySetupCollisionTraceMode Mode) -> void
 	{
-		require(Mode == EBodySetupCollisionTraceMode::SimpleAndComplex
-			|| Mode == EBodySetupCollisionTraceMode::SimpleAsComplex || Mode == EBodySetupCollisionTraceMode::ComplexAsSimple);
+		require(ToTracePolicy(Mode).has_value());
 		if (CollisionTraceMode == Mode) return;
 		CollisionTraceMode = Mode;
-		MarkChanged(EBodySetupChange::QuerySettings);
+		MarkChanged(EBodySetupChange::TraceMode);
 	}
 
 	auto DBodySetup::PopulateCollisionGeometry(FPhysicsBodyDesc& Desc, const FTransform& WorldTransform) const -> bool
 	{
-		Desc.SimpleGeometry = {};
-		Desc.ComplexGeometry = {};
-		Desc.TracePolicy = static_cast<EPhysicsCollisionTracePolicy>(CollisionTraceMode);
+		const auto Policy = ToTracePolicy(CollisionTraceMode);
+		if (!Policy) return false;
+		Desc.TracePolicy = *Policy;
 		Desc.SimpleTransform = WorldTransform;
 		Desc.ComplexTransform = WorldTransform;
-		if (CollisionQueryPolicy != EBodySetupCollisionQueryPolicy::ComplexOnly)
-			BuildSimpleGeometry(Desc.SimpleGeometry);
-		if (CollisionQueryPolicy != EBodySetupCollisionQueryPolicy::SimpleOnly) BuildComplexGeometry(Desc.ComplexGeometry);
+		BuildSimpleGeometry(Desc.SimpleGeometry);
+		BuildComplexGeometry(Desc.ComplexGeometry);
 		return bool(Desc.SimpleGeometry) || bool(Desc.ComplexGeometry);
 	}
 
@@ -297,16 +306,6 @@ namespace Durin
 		PhysicsMeshStatus = Mode == EBodySetupCollisionSourceMode::None
 			? EPhysicsMeshBuildStatus::Ready : EPhysicsMeshBuildStatus::Unavailable;
 		MarkChanged(EBodySetupChange::SourceRecipe);
-	}
-
-	auto DBodySetup::SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy Policy) -> void
-	{
-		require(Policy == EBodySetupCollisionQueryPolicy::SimpleOnly
-			|| Policy == EBodySetupCollisionQueryPolicy::ComplexOnly
-			|| Policy == EBodySetupCollisionQueryPolicy::SimpleAndComplex);
-		if (CollisionQueryPolicy == Policy) return;
-		CollisionQueryPolicy = Policy;
-		MarkChanged(EBodySetupChange::QuerySettings);
 	}
 
 	auto DBodySetup::InstallPhysicsMeshes(

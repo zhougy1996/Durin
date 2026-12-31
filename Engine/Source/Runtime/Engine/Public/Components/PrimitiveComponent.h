@@ -18,13 +18,6 @@ namespace Durin
 	class DWorld;
 	class DMaterialInterface;
 	enum class EPSOPrecacheProxyCreationStrategy : uint8 { AlwaysCreate, DelayUntilPSOPrecached };
-	// Selects when a registered primitive may create and publish its physics body.
-	enum class EPhysicsStateCreationPolicy : uint8
-	{
-		Eager,
-		OnDemand,
-		DeferredRequired
-	};
 	// Selects the renderer-side state that must be synchronized for a primitive.
 	enum class EPrimitiveRenderStateDirtyFlags : uint8
 	{
@@ -112,8 +105,6 @@ namespace Durin
 		ENGINE_API virtual auto BuildCollisionShape(FCollisionShape& OutShape, FTransform& OutWorldTransform) const -> bool;
 		ENGINE_API auto BuildPhysicsBodyDesc(FPhysicsBodyDesc& Desc) const -> bool;
 		ENGINE_API auto RecreatePhysicsState() -> void;
-		// Requests policy-owned creation; a required request may block only at an explicit lifecycle barrier.
-		ENGINE_API virtual auto RequestPhysicsStateCreation(bool bWaitUntilReady = false) -> bool;
 
 
 	protected:
@@ -127,7 +118,6 @@ namespace Durin
 		ENGINE_API virtual auto PopulateCollisionGeometry(FPhysicsBodyDesc& Desc) const -> bool;
 		ENGINE_API auto OnUpdateTransform() -> void override;
 		ENGINE_API virtual auto GetCollisionStateRevision() const -> uint64 { return 0; }
-		ENGINE_API virtual auto GetPhysicsStateCreationPolicy() const -> EPhysicsStateCreationPolicy;
 		ENGINE_API virtual auto OnCollisionSettingsChanged() -> void;
 		auto DestroyPhysicsState() -> void;
 
@@ -145,7 +135,6 @@ namespace Durin
 		DPROPERTY(Category = "Collision", Edit)
 		bool bGenerateOverlapEvents = true;
 		auto UpdatePhysicsState() -> void;
-		auto ApplyPhysicsStateCreationPolicy() -> void;
 
 		FPrimitiveComponentId PrimitiveComponentId = InvalidPrimitiveComponentId;
 		FPrimitiveCustomData CustomPrimitiveData;

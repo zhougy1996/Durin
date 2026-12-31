@@ -96,14 +96,12 @@ namespace Durin
 		auto GetSimpleCollision() const -> const std::vector<FSimpleCollisionElement>& { return SimpleCollision; }
 		ENGINE_API auto SetCollisionTraceMode(EBodySetupCollisionTraceMode Mode) -> void;
 		auto GetCollisionTraceMode() const -> EBodySetupCollisionTraceMode { return CollisionTraceMode; }
-		// Publishes both representations using component-world coordinates.
+		// Supplies available geometry and trace mode for scene registration.
 		ENGINE_API auto PopulateCollisionGeometry(FPhysicsBodyDesc& Desc, const FTransform& WorldTransform) const -> bool;
 		ENGINE_API auto BuildSimpleGeometry(FCollisionGeometryRef& OutGeometry) const -> bool;
 		ENGINE_API auto BuildComplexGeometry(FCollisionGeometryRef& OutGeometry) const -> bool;
 		// Requires a declared EBodySetupCollisionSourceMode value.
 		ENGINE_API auto SetCollisionSourceMode(EBodySetupCollisionSourceMode Mode) -> void;
-		// Requires a declared EBodySetupCollisionQueryPolicy value.
-		ENGINE_API auto SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy Policy) -> void;
 		// Installs external immutable geometry, supersedes prior requests and advances publication.
 		// Build/cache provenance is deliberately not retained by the physics owner.
 		ENGINE_API auto InstallPhysicsMeshes(
@@ -115,7 +113,6 @@ namespace Durin
 		auto GetResidentComplexGeometry() const -> const FCollisionGeometryRef& { return CachedComplexCollision; }
 		auto GetRevision() const -> uint64 { return Revision; }
 		auto GetCollisionSourceMode() const -> EBodySetupCollisionSourceMode { return CollisionSourceMode; }
-		auto GetCollisionQueryPolicy() const -> EBodySetupCollisionQueryPolicy { return CollisionQueryPolicy; }
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetCollisionBuildRevision() const -> uint64 { return CollisionBuildRevision; }
 #endif
@@ -143,9 +140,6 @@ namespace Durin
 
 		DPROPERTY(Edit)
 		EBodySetupCollisionSourceMode CollisionSourceMode = EBodySetupCollisionSourceMode::None;
-
-		DPROPERTY(Edit)
-		EBodySetupCollisionQueryPolicy CollisionQueryPolicy = EBodySetupCollisionQueryPolicy::SimpleAndComplex;
 
 #if DURIN_WITH_EDITORONLY_DATA
 		DPROPERTY(EditorOnly)

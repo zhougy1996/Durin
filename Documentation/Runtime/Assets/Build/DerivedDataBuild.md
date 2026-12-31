@@ -163,7 +163,7 @@ typed product.
 | TextureCube | Six faces or one RGBA8 or RGBA32F panorama | Layout, source format, output mode, sRGB, builder identity, dimension/exposure, target/profile |
 | VolumeTexture | Torn-off volume source; voxel view materializes after a miss | Shape, format/filter, source schema, target/profile |
 | StaticMesh render | Captured authored bulk and reconciliation metadata | Source/reconciliation identities, slot count, producer/output versions, target |
-| Physics collision | Owned positions/indices captured before the request | Mode, query policy, weld settings, producer/output versions, target |
+| Physics collision | Owned positions/indices captured before the request | Source mode, weld settings, producer/output versions, target |
 | Shader | Metadata-bound immutable source closure | Portable variant, environment, file contents, macros, ordered entries/stages |
 
 A valid warm hit does not invoke request payload resolution or a producer.

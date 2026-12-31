@@ -504,7 +504,7 @@ TEST(FPhysicsWorldTests, SourceObjectAndComponentIgnoresMatchIndependentPublishe
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FPhysicsWorldTests, FiltersActorAndComponentBeforeNarrowPhaseInOneSubmission)
+TEST(FPhysicsWorldTests, TraceSweepAndOverlapIgnoreSelectedActorsAndComponents)
 {
 	using namespace Durin;
 	DWorld* World = CreatePhysicsWorld();
@@ -533,28 +533,16 @@ TEST(FPhysicsWorldTests, FiltersActorAndComponentBeforeNarrowPhaseInOneSubmissio
 	Start.Translation = {-4.0, 0.0, 0.0};
 	const FVector3 Delta{12.0, 0.0, 0.0};
 	const auto Sphere = FCollisionShape::MakeSphere(0.25);
-	auto& Scene = World->GetPhysicsScene();
-	for (const auto Policy : {EPhysicsSceneQueryExecutionPolicy::Reference, EPhysicsSceneQueryExecutionPolicy::Production})
-	{
-		ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Policy));
-		ASSERT_TRUE(Scene.ResetQueryDiagnostics());
-		FHitResult Hit;
-		const auto Channel = ECollisionChannel::Visibility;
-		ASSERT_TRUE(World->LineTraceSingleByChannel(Hit, Start.Translation, Start.Translation + Delta, Channel, Params));
-		EXPECT_EQ(Hit.Component, Target);
-		ASSERT_TRUE(World->SweepSingleByChannel(Hit, Sphere, Start, Delta, Channel, Params));
-		EXPECT_EQ(Hit.Component, Target);
-		std::vector<FOverlapResult> Hits;
-		ASSERT_TRUE(World->OverlapMultiByChannel(Hits, FCollisionShape::MakeSphere(8.0), {}, Channel, Params));
-		ASSERT_EQ(Hits.size(), 1u);
-		EXPECT_EQ(Hits.front().Component, Target);
-		for (const auto& Counters : Scene.CaptureQueryDiagnostics().Queries)
-		{
-			EXPECT_EQ(Counters.SubmittedQueries, 1u);
-			EXPECT_EQ(Counters.IgnoredBodies, 3u);
-			EXPECT_EQ(Counters.NarrowPhasePairTests, 1u);
-		}
-	}
+	FHitResult Hit;
+	const auto Channel = ECollisionChannel::Visibility;
+	ASSERT_TRUE(World->LineTraceSingleByChannel(Hit, Start.Translation, Start.Translation + Delta, Channel, Params));
+	EXPECT_EQ(Hit.Component, Target);
+	ASSERT_TRUE(World->SweepSingleByChannel(Hit, Sphere, Start, Delta, Channel, Params));
+	EXPECT_EQ(Hit.Component, Target);
+	std::vector<FOverlapResult> Hits;
+	ASSERT_TRUE(World->OverlapMultiByChannel(Hits, FCollisionShape::MakeSphere(8.0), {}, Channel, Params));
+	ASSERT_EQ(Hits.size(), 1u);
+	EXPECT_EQ(Hits.front().Component, Target);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -567,7 +555,6 @@ TEST(FPhysicsWorldTests, FilterEditsKeepTheBodyAndImmediatelyChangeTraceResults)
 	const auto Handle = Wall->GetPhysicsActorHandle();
 	ASSERT_TRUE(Handle.IsValid());
 	auto& Scene = World->GetPhysicsScene();
-	const auto Before = Scene.CaptureQueryDiagnostics().Mutations;
 	FCollisionResponseParams Params;
 	Params.CollisionResponse.SetResponse(ECollisionChannel::Pawn, ECollisionResponse::Ignore);
 	auto HitsWall = [&] {
@@ -586,9 +573,6 @@ TEST(FPhysicsWorldTests, FilterEditsKeepTheBodyAndImmediatelyChangeTraceResults)
 	EXPECT_TRUE(HitsWall());
 	EXPECT_EQ(Wall->GetPhysicsActorHandle(), Handle);
 	EXPECT_EQ(Scene.GetBodyCount(), 1u);
-	const auto After = Scene.CaptureQueryDiagnostics().Mutations;
-	EXPECT_EQ(After.FilterOnlyUpdates - Before.FilterOnlyUpdates, 4u);
-	EXPECT_EQ(After.BoundBuilds, Before.BoundBuilds);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -1136,7 +1120,7 @@ TEST(FPhysicsWorldTests, CollisionDebugSnapshotIsBoundedAndDisabledByDefault)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPhysicsWorldTests, StaticMeshCollisionPolicyRepublishesSharedSceneGeometry)
+TEST(FPhysicsWorldTests, TraceModeRepublishesSharedGeometryAcrossWorlds)
 {
 	Durin::DWorld* FirstWorld = CreatePhysicsWorld();
 	Durin::DWorld* SecondWorld = CreatePhysicsWorld();
@@ -1171,9 +1155,8 @@ TEST(FPhysicsWorldTests, StaticMeshCollisionPolicyRepublishesSharedSceneGeometry
 	const auto SecondBodies = SecondWorld->GetPhysicsScene().CaptureBodies();
 	ASSERT_EQ(FirstBodies.size(), 1u);
 	ASSERT_EQ(SecondBodies.size(), 1u);
-	EXPECT_EQ(FirstBodies.front().Desc.SimpleGeometry.GetIdentity(), SecondBodies.front().Desc.SimpleGeometry.GetIdentity());
-	EXPECT_EQ(FirstWorld->GetPhysicsScene().CaptureQueryDiagnostics().Mutations.UniqueGeometryResources, 1u);
-	EXPECT_EQ(SecondWorld->GetPhysicsScene().CaptureQueryDiagnostics().Mutations.UniqueGeometryResources, 1u);
+	ASSERT_TRUE(FirstBodies.front().Desc.ComplexGeometry);
+	EXPECT_EQ(FirstBodies.front().Desc.ComplexGeometry.GetIdentity(), SecondBodies.front().Desc.ComplexGeometry.GetIdentity());
 	const auto* OriginalRender = Mesh->GetRenderData();
 	const auto RenderRevision = Mesh->GetRenderResourceStatus().Revision;
 	Mesh->RebuildCollision();
@@ -1184,20 +1167,6 @@ TEST(FPhysicsWorldTests, StaticMeshCollisionPolicyRepublishesSharedSceneGeometry
 	Mesh->GetBodySetup()->FinishPhysicsMeshes();
 	EXPECT_EQ(FirstWorld->GetPhysicsScene().GetBodyCount(), 1u);
 	EXPECT_EQ(SecondWorld->GetPhysicsScene().GetBodyCount(), 1u);
-	const auto QueryRequest = Mesh->GetBodySetup()->GetPhysicsMeshRequestGeneration();
-	const auto QueryBuild = Mesh->GetBodySetup()->GetCollisionBuildRevision();
-	const auto QueryGeometry = Mesh->GetBodySetup()->GetResidentComplexGeometry();
-	Mesh->GetBodySetup()->SetCollisionQueryPolicy(Durin::EBodySetupCollisionQueryPolicy::ComplexOnly);
-	EXPECT_EQ(FirstWorld->GetPhysicsScene().GetBodyCount(), 1u);
-	EXPECT_EQ(Mesh->GetBodySetup()->GetPhysicsMeshRequestGeneration(), QueryRequest);
-	EXPECT_EQ(Mesh->GetBodySetup()->GetCollisionBuildRevision(), QueryBuild);
-	EXPECT_EQ(Mesh->GetBodySetup()->GetResidentComplexGeometry().GetIdentity(), QueryGeometry.GetIdentity());
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
-	Mesh->GetBodySetup()->FinishPhysicsMeshes();
-	EXPECT_EQ(FirstWorld->GetPhysicsScene().GetBodyCount(), 1u);
-	Mesh->GetBodySetup()->SetCollisionQueryPolicy(Durin::EBodySetupCollisionQueryPolicy::SimpleAndComplex);
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
-	Mesh->GetBodySetup()->FinishPhysicsMeshes();
 	EXPECT_EQ(Mesh->GetRenderData(), OriginalRender);
 	EXPECT_EQ(Mesh->GetRenderResourceStatus().Revision, RenderRevision);
 	const auto CollisionRevision = Mesh->GetBodySetup()->GetCollisionBuildRevision();
@@ -1216,34 +1185,35 @@ TEST(FPhysicsWorldTests, StaticMeshCollisionPolicyRepublishesSharedSceneGeometry
 	const std::optional<Durin::FBox> Bounds = Mesh->GetLOD0LocalBounds();
 	ASSERT_TRUE(Bounds.has_value());
 	const Durin::FVector3 Center = Bounds->GetCenter();
+	const Durin::FVector3 Start{Bounds->Min.x - 1.0, Center.y, Center.z};
+	const Durin::FVector3 End{Bounds->Max.x + 1.0, Center.y, Center.z};
 	Durin::FHitResult Hit;
 	EXPECT_FALSE(FirstWorld->LineTraceSingleByChannel(
-		Hit, {Bounds->Min.x - 1.0, Center.y, Center.z},
-		{Bounds->Max.x + 1.0, Center.y, Center.z}, Durin::ECollisionChannel::Visibility));
+		Hit, Start, End, Durin::ECollisionChannel::Visibility));
 	Durin::FCollisionQueryParams ComplexQuery;
 	ComplexQuery.Complexity = Durin::EPhysicsQueryComplexity::Complex;
 	ASSERT_TRUE(FirstWorld->LineTraceSingleByChannel(
-		Hit, {Bounds->Min.x - 1.0, Center.y, Center.z},
-		{Bounds->Max.x + 1.0, Center.y, Center.z}, Durin::ECollisionChannel::Visibility, ComplexQuery));
+		Hit, Start, End, Durin::ECollisionChannel::Visibility, ComplexQuery));
 	EXPECT_EQ(Hit.Component, First);
 	ASSERT_TRUE(SecondWorld->LineTraceSingleByChannel(
-		Hit, {Bounds->Min.x - 1.0, Center.y, Center.z},
-		{Bounds->Max.x + 1.0, Center.y, Center.z}, Durin::ECollisionChannel::Visibility, ComplexQuery));
+		Hit, Start, End, Durin::ECollisionChannel::Visibility, ComplexQuery));
 	EXPECT_EQ(Hit.Component, Second);
 
-	Mesh->SetCollisionQueryPolicy(Durin::EBodySetupCollisionQueryPolicy::SimpleOnly);
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
-	Mesh->GetBodySetup()->FinishPhysicsMeshes();
-	ASSERT_EQ(Mesh->GetCollisionBuildStatus(), Durin::EPhysicsMeshBuildStatus::Ready)
-		<< (Mesh->GetCollisionBuildError() ? *Mesh->GetCollisionBuildError() : std::string{});
-	EXPECT_FALSE(First->GetPhysicsActorHandle().IsValid());
-	EXPECT_FALSE(Second->GetPhysicsActorHandle().IsValid());
+	const auto QueryRequest = Mesh->GetBodySetup()->GetPhysicsMeshRequestGeneration();
+	const auto QueryBuild = Mesh->GetBodySetup()->GetCollisionBuildRevision();
+	const auto QueryGeometry = Mesh->GetBodySetup()->GetResidentComplexGeometry();
+	Mesh->GetBodySetup()->SetCollisionTraceMode(Durin::EBodySetupCollisionTraceMode::ComplexAsSimple);
+	ASSERT_TRUE(FirstWorld->LineTraceSingleByChannel(Hit, Start, End, Durin::ECollisionChannel::Visibility));
+	EXPECT_EQ(Hit.Component, First);
+	ASSERT_TRUE(SecondWorld->LineTraceSingleByChannel(Hit, Start, End, Durin::ECollisionChannel::Visibility));
+	EXPECT_EQ(Hit.Component, Second);
+	EXPECT_EQ(Mesh->GetBodySetup()->GetPhysicsMeshRequestGeneration(), QueryRequest);
+	EXPECT_EQ(Mesh->GetBodySetup()->GetCollisionBuildRevision(), QueryBuild);
+	EXPECT_EQ(Mesh->GetBodySetup()->GetResidentComplexGeometry().GetIdentity(), QueryGeometry.GetIdentity());
+	Mesh->GetBodySetup()->SetCollisionTraceMode(Durin::EBodySetupCollisionTraceMode::SimpleAsComplex);
+	EXPECT_FALSE(FirstWorld->LineTraceSingleByChannel(Hit, Start, End, Durin::ECollisionChannel::Visibility));
+	EXPECT_TRUE(FirstWorld->LineTraceSingleByChannel(Hit, Start, End, Durin::ECollisionChannel::Visibility, ComplexQuery));
 	EXPECT_EQ(First->GetCollisionProfileName(), Durin::CollisionProfile::WorldStatic);
-	Mesh->SetCollisionQueryPolicy(Durin::EBodySetupCollisionQueryPolicy::ComplexOnly);
-	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
-	Mesh->GetBodySetup()->FinishPhysicsMeshes();
-	ASSERT_EQ(Mesh->GetCollisionBuildStatus(), Durin::EPhysicsMeshBuildStatus::Ready)
-		<< (Mesh->GetCollisionBuildError() ? *Mesh->GetCollisionBuildError() : std::string{});
 	EXPECT_TRUE(First->GetPhysicsActorHandle().IsValid());
 	EXPECT_TRUE(Second->GetPhysicsActorHandle().IsValid());
 	EXPECT_EQ(First->GetPublishedBodySetupRevision(), Mesh->GetBodySetup()->GetRevision());
@@ -1292,7 +1262,7 @@ TEST(FPhysicsBodySetupTests, SharesAssetGeometryWhileInstancesKeepDistinctHandle
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPhysicsCollisionGeometryResourceTests, ValidatesIdentityBoundsChildrenAndRetainedBytes)
+TEST(FPhysicsCollisionGeometryResourceTests, ValidatesCompoundChildrenAndBounds)
 {
 	EXPECT_FALSE(Durin::FCollisionGeometryRef::MakePrimitive({}).IsValid());
 	EXPECT_FALSE(Durin::FCollisionGeometryRef::MakeCompound({}).IsValid());
@@ -1310,7 +1280,6 @@ TEST(FPhysicsCollisionGeometryResourceTests, ValidatesIdentityBoundsChildrenAndR
 	ASSERT_TRUE(Compound.IsValid());
 	EXPECT_NE(Compound.GetIdentity(), 0u);
 	EXPECT_EQ(Compound.GetChildCount(), 64u);
-	EXPECT_GE(Compound.GetRetainedBytes(), Children.size() * sizeof(Durin::FCollisionGeometryChild));
 	Durin::FVector3 Min;
 	Durin::FVector3 Max;
 	ASSERT_TRUE(Compound.GetLocalBounds(Min, Max));
@@ -1331,6 +1300,7 @@ TEST(FPhysicsBodySetupTests, CachesOneGeometryIdentityPerAuthoredRevision)
 	ASSERT_TRUE(Setup->BuildSimpleGeometry(First));
 	ASSERT_TRUE(Setup->BuildSimpleGeometry(Second));
 	EXPECT_EQ(First.GetIdentity(), Second.GetIdentity());
+	EXPECT_EQ(First.GetKind(), Durin::ECollisionGeometryKind::Primitive);
 	ASSERT_EQ(First.GetChildCount(), 1u);
 	EXPECT_EQ(First.GetChild(0)->LocalTransform.Translation, Durin::FVector3(1.0, 2.0, 3.0));
 	ASSERT_TRUE(Setup->SetSphere(2.0));
@@ -1353,20 +1323,20 @@ TEST(FPhysicsNarrowphaseMatrixTests, ReachesEveryPrimitiveRaySweepAndOverlapCell
 		Durin::FPhysicsQueryHit Hit;
 		EXPECT_EQ(Durin::CollisionGeometry::Raycast(
 			{-5.0, 0.0, 0.0}, {5.0, 0.0, 0.0}, Target, Durin::FTransform(),
-			Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+			Hit),
 			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
 		for (const Durin::FCollisionShape& QueryShape : Shapes)
 		{
 			Durin::FTransform OverlapTransform;
 			EXPECT_EQ(Durin::CollisionGeometry::Overlap(
 				QueryShape, OverlapTransform, Target, Durin::FTransform(),
-				Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+				Hit),
 				Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
 			Durin::FTransform SweepTransform;
 			SweepTransform.Translation = {-5.0, 0.0, 0.0};
 			EXPECT_EQ(Durin::CollisionGeometry::Sweep(
 				QueryShape, SweepTransform, {10.0, 0.0, 0.0}, Target, Durin::FTransform(),
-				Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+				Hit),
 				Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
 			EXPECT_GE(Hit.Time, 0.0);
 			EXPECT_LE(Hit.Time, 1.0);
@@ -1397,7 +1367,7 @@ TEST(FPhysicsNarrowphaseMatrixTests, CompoundUsesStableChildOrderAndOneBodyResul
 
 namespace
 {
-	auto MakeStage1CubeHull() -> Durin::FCollisionGeometryRef
+	auto MakeCubeHull() -> Durin::FCollisionGeometryRef
 	{
 		const std::array<Durin::FVector3, 8> Vertices{
 			Durin::FVector3{-1.0, -1.0, -1.0}, Durin::FVector3{1.0, -1.0, -1.0},
@@ -1411,7 +1381,7 @@ namespace
 		return Durin::FCollisionGeometryRef::MakeConvexHull(Vertices, Indices);
 	}
 
-	auto MakeStage1TrianglePlane() -> Durin::FCollisionGeometryRef
+	auto MakeTrianglePlane() -> Durin::FCollisionGeometryRef
 	{
 		const std::array<Durin::FVector3, 4> Vertices{
 			Durin::FVector3{0.0, -3.0, -3.0}, Durin::FVector3{0.0, 3.0, -3.0},
@@ -1434,7 +1404,7 @@ TEST(FPhysicsSceneTests, CompoundSweepRejectsExitingLeafBeforeChoosingTheBlockIn
 		auto Compound = MakeBoxBody({});
 		std::array<FCollisionGeometryChild, 2> Leaves;
 		Leaves[0].Shape = FCollisionShape::MakeBox(FVector3(0.5));
-		Leaves[1].Geometry = MakeStage1CubeHull();
+		Leaves[1].Geometry = MakeCubeHull();
 		Leaves[1].LocalTransform.Scale3D = FVector3(0.5);
 		Leaves[0].LocalTransform.Translation.x = 0.75;
 		Leaves[1].LocalTransform.Translation.x = OpposingOffset;
@@ -1457,10 +1427,11 @@ TEST(FPhysicsSceneTests, CompoundHullMoveSweepsCookedAndAnalyticTargetsInPathOrd
 	using namespace Durin;
 	FPhysicsScene Scene;
 	FCollisionGeometryChild Child;
-	Child.Geometry = MakeStage1CubeHull();
+	Child.Geometry = MakeCubeHull();
 	Child.LocalTransform.Translation = {2, 0, 0};
 	FPhysicsBodyDesc Source;
 	Source.SimpleGeometry = FCollisionGeometryRef::MakeCompound(std::span(&Child, 1));
+	ASSERT_EQ(Source.SimpleGeometry.GetKind(), ECollisionGeometryKind::Compound);
 	Source.SimpleTransform.Translation = {-12, 0, 0};
 	Source.bGenerateOverlapEvents = true;
 	Source.Filter.Responses.fill(EPhysicsQueryResponse::Overlap);
@@ -1468,10 +1439,10 @@ TEST(FPhysicsSceneTests, CompoundHullMoveSweepsCookedAndAnalyticTargetsInPathOrd
 	auto Target = MakeBoxBody({5, 0, 0}, FVector3(1));
 	Target.bGenerateOverlapEvents = true;
 	const auto Box = Scene.AddBody(Target);
-	Target.SimpleGeometry = MakeStage1CubeHull();
+	Target.SimpleGeometry = MakeCubeHull();
 	Target.SimpleTransform.Translation = {-5, 0, 0};
 	const auto Hull = Scene.AddBody(Target);
-	Target.SimpleGeometry = MakeStage1TrianglePlane();
+	Target.SimpleGeometry = MakeTrianglePlane();
 	Target.SimpleTransform.Translation = {};
 	const auto Plane = Scene.AddBody(Target);
 	std::vector<FPhysicsQueryHit> Hits;
@@ -1490,7 +1461,7 @@ TEST(FPhysicsSceneTests, CompoundHullMoveSweepsCookedAndAnalyticTargetsInPathOrd
 	EXPECT_FALSE(Block.IsHit());
 }
 
-TEST(FPhysicsSceneTests, BodyOverlapsUsePublishedCompoundTransformsAndSimpleQueryPolicyInBothDirections)
+TEST(FPhysicsSceneTests, BodyOverlapsUsePublishedCompoundTransformsAndSimpleQueriesInBothDirections)
 {
 	using namespace Durin;
 	FPhysicsScene Scene;
@@ -1506,7 +1477,7 @@ TEST(FPhysicsSceneTests, BodyOverlapsUsePublishedCompoundTransformsAndSimpleQuer
 	ASSERT_TRUE(Trigger.IsValid());
 
 	FPhysicsBodyDesc Cooked;
-	Cooked.ComplexGeometry = MakeStage1TrianglePlane();
+	Cooked.ComplexGeometry = MakeTrianglePlane();
 	Cooked.ComplexTransform.Translation = {3.0, 0.0, 0.0};
 	Cooked.ComponentID = 2;
 	Cooked.bGenerateOverlapEvents = true;
@@ -1528,7 +1499,7 @@ TEST(FPhysicsSceneTests, CookedOverlapTestsFaceAndEdgeAxesAndPreservesStrictTang
 {
 	using namespace Durin;
 	using namespace CollisionGeometry;
-	const auto Hull = MakeStage1CubeHull();
+	const auto Hull = MakeCubeHull();
 	auto Check = [&](const FTransform& A, const FTransform& B, ECollisionQueryStatus Expected) {
 		EXPECT_EQ(OverlapGeometry(Hull, A, Hull, B), Expected);
 		EXPECT_EQ(OverlapGeometry(Hull, B, Hull, A), Expected);
@@ -1556,8 +1527,8 @@ TEST(FPhysicsSceneTests, CookedMeshUsesTriangleSurfacesAndAssetHierarchy)
 {
 	using namespace Durin;
 	using namespace CollisionGeometry;
-	const auto Hull = MakeStage1CubeHull();
-	const auto Plane = MakeStage1TrianglePlane();
+	const auto Hull = MakeCubeHull();
+	const auto Plane = MakeTrianglePlane();
 	EXPECT_EQ(OverlapGeometry(Plane, {}, Plane, {}), ECollisionQueryStatus::Unsupported);
 	FTransform MeshTransform;
 	MeshTransform.Translation.x = 1;
@@ -1575,12 +1546,8 @@ TEST(FPhysicsSceneTests, CookedMeshUsesTriangleSurfacesAndAssetHierarchy)
 	}
 	const auto Mesh = FCollisionGeometryRef::BuildTriangleMesh(Vertices, Indices);
 	ASSERT_GT(Mesh.GetNodeCount(), 1u);
-	FCollisionGeometryCounters Work;
 	// Bounds intersect the first triangle, but its diagonal edge excludes the cube.
-	EXPECT_EQ(OverlapGeometry(Hull, {}, Mesh, {}, &Work), ECollisionQueryStatus::Miss);
-	EXPECT_GT(Work.AssetNodeTests, 0u);
-	EXPECT_GT(Work.FeatureTests, 0u);
-	EXPECT_LT(Work.FeatureTests, 128u);
+	EXPECT_EQ(OverlapGeometry(Hull, {}, Mesh, {}), ECollisionQueryStatus::Miss);
 	FTransform Shift;
 	Shift.Translation = {0.5, 0.5, 0};
 	EXPECT_EQ(OverlapGeometry(Hull, Shift, Mesh, {}), ECollisionQueryStatus::Hit);
@@ -1591,7 +1558,7 @@ TEST(FPhysicsSceneTests, CookedCompoundChildUsesLocalTransformAndComplexAsSimple
 	using namespace Durin;
 	FPhysicsScene Scene;
 	FCollisionGeometryChild Child;
-	Child.Geometry = MakeStage1CubeHull();
+	Child.Geometry = MakeCubeHull();
 	Child.LocalTransform.Translation = {0, 2, 0};
 	Child.LocalTransform.Scale3D = {0.5, 1.5, 1};
 	FPhysicsBodyDesc Trigger;
@@ -1604,7 +1571,7 @@ TEST(FPhysicsSceneTests, CookedCompoundChildUsesLocalTransformAndComplexAsSimple
 	const auto A = Scene.AddBody(Trigger);
 	ASSERT_TRUE(A.IsValid());
 	FPhysicsBodyDesc Target;
-	Target.ComplexGeometry = MakeStage1TrianglePlane();
+	Target.ComplexGeometry = MakeTrianglePlane();
 	Target.ComplexTransform.Translation = {10, 0, 0};
 	Target.ComponentID = 2;
 	Target.bGenerateOverlapEvents = true;
@@ -1634,8 +1601,8 @@ TEST(FPhysicsWorldTests, CookedStaticMeshComponentsDispatchOverlapWhenEitherPart
 	HullSetup->SetCollisionSourceMode(EBodySetupCollisionSourceMode::ConvexHullFromLOD0);
 	MeshSetup->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	MeshSetup->SetCollisionTraceMode(EBodySetupCollisionTraceMode::ComplexAsSimple);
-	ASSERT_TRUE(HullSetup->InstallPhysicsMeshes(MakeStage1CubeHull(), {}));
-	ASSERT_TRUE(MeshSetup->InstallPhysicsMeshes({}, MakeStage1TrianglePlane()));
+	ASSERT_TRUE(HullSetup->InstallPhysicsMeshes(MakeCubeHull(), {}));
+	ASSERT_TRUE(MeshSetup->InstallPhysicsMeshes({}, MakeTrianglePlane()));
 	auto* Hull = World->SpawnActor<AStaticMeshActor>("HullOwner")->GetStaticMeshComponent();
 	auto* Mesh = World->SpawnActor<AStaticMeshActor>("SurfaceOwner")->GetStaticMeshComponent();
 	Hull->SetStaticMesh(HullAsset);
@@ -1666,9 +1633,9 @@ TEST(FPhysicsWorldTests, CookedStaticMeshComponentsDispatchOverlapWhenEitherPart
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FPhysicsCollisionGeometryStage1Tests, ValidatesImmutableFeatureResourcesAndStableAccess)
+TEST(FPhysicsGeometryTests, ValidatesImmutableFeatureResourcesAndStableAccess)
 {
-	const Durin::FCollisionGeometryRef Hull = MakeStage1CubeHull();
+	const Durin::FCollisionGeometryRef Hull = MakeCubeHull();
 	ASSERT_TRUE(Hull.IsValid());
 	EXPECT_EQ(Hull.GetKind(), Durin::ECollisionGeometryKind::ConvexHull);
 	EXPECT_EQ(Hull.GetChildCount(), 0u);
@@ -1685,10 +1652,8 @@ TEST(FPhysicsCollisionGeometryStage1Tests, ValidatesImmutableFeatureResourcesAnd
 	EXPECT_EQ(Minimum, Durin::FVector3(-1.0));
 	EXPECT_EQ(Maximum, Durin::FVector3(1.0));
 	EXPECT_GT(Hull.GetIdentity(), 0u);
-	EXPECT_GE(Hull.GetRetainedBytes(), 8u * sizeof(Durin::FVector3)
-		+ 12u * sizeof(Durin::FCollisionGeometryTriangle));
 
-	const Durin::FCollisionGeometryRef Mesh = MakeStage1TrianglePlane();
+	const Durin::FCollisionGeometryRef Mesh = MakeTrianglePlane();
 	ASSERT_TRUE(Mesh.IsValid());
 	EXPECT_EQ(Mesh.GetKind(), Durin::ECollisionGeometryKind::TriangleMesh);
 	ASSERT_NE(Mesh.GetTriangle(1), nullptr);
@@ -1697,13 +1662,16 @@ TEST(FPhysicsCollisionGeometryStage1Tests, ValidatesImmutableFeatureResourcesAnd
 	EXPECT_NE(Hull.GetIdentity(), Mesh.GetIdentity());
 }
 
-TEST(FPhysicsCollisionGeometryStage1Tests, RejectsMalformedFeatureResourcesTransactionally)
+TEST(FPhysicsGeometryTests, RejectsMalformedFeatureResourcesTransactionally)
 {
 	const std::array<Durin::FVector3, 4> Tetra{
 		Durin::FVector3{0.0, 0.0, 0.0}, Durin::FVector3{1.0, 0.0, 0.0},
 		Durin::FVector3{0.0, 1.0, 0.0}, Durin::FVector3{0.0, 0.0, 1.0}};
 	const std::array<uint32, 12> Closed{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3};
 	EXPECT_TRUE(Durin::FCollisionGeometryRef::MakeConvexHull(Tetra, Closed).IsValid());
+	auto Inward = Closed;
+	for (size_t I = 0; I < Inward.size(); I += 3) std::swap(Inward[I + 1], Inward[I + 2]);
+	EXPECT_TRUE(Durin::FCollisionGeometryRef::MakeConvexHull(Tetra, Inward).IsValid());
 	EXPECT_FALSE(Durin::FCollisionGeometryRef::MakeConvexHull(Tetra,
 		std::span(Closed).first(9)).IsValid());
 	std::array<uint32, 12> Inconsistent = Closed;
@@ -1726,10 +1694,10 @@ TEST(FPhysicsCollisionGeometryStage1Tests, RejectsMalformedFeatureResourcesTrans
 	EXPECT_FALSE(Durin::FCollisionGeometryRef::MakeTriangleMesh(Degenerate, Triangle).IsValid());
 }
 
-TEST(FPhysicsCollisionGeometryStage1Tests, ReferenceMatrixCoversHullAndTriangleTargets)
+TEST(FPhysicsGeometryTests, QueriesHitHullAndTriangleTargets)
 {
 	const std::array<Durin::FCollisionGeometryRef, 2> Targets{
-		MakeStage1CubeHull(), MakeStage1TrianglePlane()};
+		MakeCubeHull(), MakeTrianglePlane()};
 	const std::array<Durin::FCollisionShape, 3> Queries{
 		Durin::FCollisionShape::MakeBox({0.25, 0.25, 0.25}),
 		Durin::FCollisionShape::MakeSphere(0.25),
@@ -1739,14 +1707,13 @@ TEST(FPhysicsCollisionGeometryStage1Tests, ReferenceMatrixCoversHullAndTriangleT
 		ASSERT_TRUE(Targets[TargetIndex].IsValid());
 		for (const Durin::FCollisionShape& Query : Queries)
 		{
-			Durin::CollisionGeometry::FCollisionGeometryCounters Counters;
 			Durin::FPhysicsQueryHit Hit;
 			const Durin::FVector3 RayStart = TargetIndex == 0
 				? Durin::FVector3{-3.0, 0.0, 0.0} : Durin::FVector3{-2.0, 0.0, 0.0};
 			const Durin::FVector3 RayEnd = -RayStart;
 			EXPECT_EQ(Durin::CollisionGeometry::Raycast(
 				RayStart, RayEnd, Targets[TargetIndex], Durin::FTransform(),
-				Durin::CollisionGeometry::ECollisionQueryAlgorithm::Reference, Hit, &Counters),
+				Hit),
 				Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
 			EXPECT_NEAR(Hit.Time, TargetIndex == 0 ? 1.0 / 3.0 : 0.5, 1.0e-8);
 			EXPECT_TRUE(Durin::Math::IsFinite(Hit.ImpactNormal));
@@ -1755,7 +1722,7 @@ TEST(FPhysicsCollisionGeometryStage1Tests, ReferenceMatrixCoversHullAndTriangleT
 			SweepTransform.Translation = RayStart;
 			EXPECT_EQ(Durin::CollisionGeometry::Sweep(
 				Query, SweepTransform, RayEnd - RayStart, Targets[TargetIndex], Durin::FTransform(),
-				Durin::CollisionGeometry::ECollisionQueryAlgorithm::Reference, Hit, &Counters),
+				Hit),
 				Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
 			EXPECT_GT(Hit.Time, 0.0);
 			EXPECT_LT(Hit.Time, 1.0);
@@ -1766,21 +1733,17 @@ TEST(FPhysicsCollisionGeometryStage1Tests, ReferenceMatrixCoversHullAndTriangleT
 				? Durin::FVector3{-0.9, 0.0, 0.0} : Durin::FVector3{-0.1, 0.0, 0.0};
 			EXPECT_EQ(Durin::CollisionGeometry::Overlap(
 				Query, OverlapTransform, Targets[TargetIndex], Durin::FTransform(),
-				Durin::CollisionGeometry::ECollisionQueryAlgorithm::Reference, Hit, &Counters),
+				Hit),
 				Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
 			EXPECT_TRUE(Hit.bStartPenetrating);
 			EXPECT_GT(Hit.PenetrationDepth, 0.0);
-			EXPECT_GT(Counters.FeatureTests, 0u);
-			EXPECT_EQ(Counters.Unsupported, 0u);
-			EXPECT_EQ(Counters.NonConverged, 0u);
-			EXPECT_FALSE(Counters.bOverflowed);
 		}
 	}
 }
 
-TEST(FPhysicsCollisionGeometryStage1Tests, AppliesRandomizedPositiveTransformsWithStableReferenceProductionParity)
+TEST(FPhysicsGeometryTests, RayHitsTransformedCubeAtExpectedFace)
 {
-	const Durin::FCollisionGeometryRef Target = MakeStage1CubeHull();
+	const Durin::FCollisionGeometryRef Target = MakeCubeHull();
 	std::mt19937_64 Random(0x5341474531ull);
 	std::uniform_real_distribution<double> Position(-20.0, 20.0);
 	std::uniform_real_distribution<double> Scale(0.25, 3.0);
@@ -1798,21 +1761,16 @@ TEST(FPhysicsCollisionGeometryStage1Tests, AppliesRandomizedPositiveTransformsWi
 			Transform.Rotation, Durin::FVectorConstants::Forward);
 		const Durin::FVector3 Start = Transform.Translation - Axis * (Transform.Scale3D.x + 2.0);
 		const Durin::FVector3 End = Transform.Translation + Axis * (Transform.Scale3D.x + 2.0);
-		Durin::FPhysicsQueryHit Reference;
-		Durin::FPhysicsQueryHit Production;
-		ASSERT_EQ(Durin::CollisionGeometry::Raycast(Start, End, Target, Transform,
-			Durin::CollisionGeometry::ECollisionQueryAlgorithm::Reference, Reference),
+		Durin::FPhysicsQueryHit Hit;
+		ASSERT_EQ(Durin::CollisionGeometry::Raycast(Start, End, Target, Transform, Hit),
 			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
-		ASSERT_EQ(Durin::CollisionGeometry::Raycast(Start, End, Target, Transform,
-			Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production, Production),
-			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
-		EXPECT_DOUBLE_EQ(Reference.Time, Production.Time);
-		EXPECT_EQ(Reference.ImpactNormal, Production.ImpactNormal);
-		EXPECT_TRUE(Durin::Math::IsFinite(Reference.Location));
+		EXPECT_NEAR(Hit.Time, 1.0 / (Transform.Scale3D.x + 2.0), 1.e-8);
+		EXPECT_NEAR(Durin::Math::Length(Hit.Location - (Transform.Translation - Axis * Transform.Scale3D.x)), 0.0, 1.e-8);
+		EXPECT_NEAR(Durin::Math::Dot(Hit.ImpactNormal, Axis), -1.0, 1.e-8);
 	}
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, BuildsDeterministicHullAndMeshTopology)
+TEST(FPhysicsGeometryCookTests, BuildsDeterministicHullAndCleansMeshTriangles)
 {
 	std::array<Durin::FVector3, 10> Points{
 		Durin::FVector3{-1.0, -1.0, -1.0}, Durin::FVector3{1.0, -1.0, -1.0},
@@ -1828,18 +1786,6 @@ TEST(FPhysicsCollisionGeometryStage2Tests, BuildsDeterministicHullAndMeshTopolog
 	EXPECT_EQ(FirstFacts.RetainedVertices, 8u);
 	EXPECT_EQ(First.GetVertexCount(), 8u);
 	EXPECT_EQ(First.GetTriangleCount(), 12u);
-	EXPECT_EQ(First.GetHullPlaneCount(), 12u);
-	EXPECT_EQ(First.GetHullFaceCount(), 12u);
-	EXPECT_EQ(First.GetHullHalfEdgeCount(), 36u);
-	for (uint32 EdgeIndex = 0; EdgeIndex < First.GetHullHalfEdgeCount(); ++EdgeIndex)
-	{
-		const Durin::FCollisionHullHalfEdge* Edge = First.GetHullHalfEdge(EdgeIndex);
-		ASSERT_NE(Edge, nullptr);
-		ASSERT_LT(Edge->Twin, First.GetHullHalfEdgeCount());
-		EXPECT_EQ(First.GetHullHalfEdge(Edge->Twin)->Twin, EdgeIndex);
-		EXPECT_LT(Edge->Next, First.GetHullHalfEdgeCount());
-		EXPECT_LT(Edge->Face, First.GetHullFaceCount());
-	}
 	std::reverse(Points.begin(), Points.end());
 	Durin::FCollisionGeometryBuildDiagnostics SecondFacts;
 	const Durin::FCollisionGeometryRef Second =
@@ -1871,73 +1817,42 @@ TEST(FPhysicsCollisionGeometryStage2Tests, BuildsDeterministicHullAndMeshTopolog
 	EXPECT_EQ(MeshFacts.RetainedTriangles, 1u);
 	EXPECT_EQ(MeshFacts.RemovedTriangles, 3u);
 	EXPECT_EQ(Mesh.GetTriangle(0)->SourceOrdinal, 0u);
-	EXPECT_EQ(Mesh.GetNodeCount(), 1u);
-	EXPECT_TRUE(Mesh.GetNode(0)->IsLeaf());
-	EXPECT_EQ(Mesh.GetNode(0)->GetLeafCount(), 1u);
 	EXPECT_GE(MeshFacts.EstimatedPeakBytes, MeshFacts.RetainedBytes);
-	Durin::FCollisionGeometryBuildDiagnostics RepeatFacts;
-	const Durin::FCollisionGeometryRef Repeat = Durin::FCollisionGeometryRef::BuildTriangleMesh(
-		MeshVertices, DirtyIndices, &RepeatFacts);
-	ASSERT_TRUE(Repeat.IsValid());
-	ASSERT_EQ(Mesh.GetNodeCount(), Repeat.GetNodeCount());
-	ASSERT_EQ(Mesh.GetLeafTriangleCount(), Repeat.GetLeafTriangleCount());
-	for (uint32 Index = 0; Index < Mesh.GetNodeCount(); ++Index)
-	{
-		EXPECT_EQ(Mesh.GetNode(Index)->Minimum, Repeat.GetNode(Index)->Minimum);
-		EXPECT_EQ(Mesh.GetNode(Index)->Maximum, Repeat.GetNode(Index)->Maximum);
-		EXPECT_EQ(Mesh.GetNode(Index)->First, Repeat.GetNode(Index)->First);
-		EXPECT_EQ(Mesh.GetNode(Index)->CountOrSecond, Repeat.GetNode(Index)->CountOrSecond);
-	}
-	for (uint32 Index = 0; Index < Mesh.GetLeafTriangleCount(); ++Index)
-		EXPECT_EQ(Mesh.GetLeafTriangle(Index), Repeat.GetLeafTriangle(Index));
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, PublishesCookedArraysWithoutTransfersAndRetainsLifetime)
+TEST(FPhysicsGeometryCookTests, PublishedGeometrySurvivesInputMutationAndCookedDataRelease)
 {
-	const std::array<Durin::FVector3, 4> Vertices{
-		Durin::FVector3{0.0, 0.0, 0.0}, Durin::FVector3{1.0, 0.0, 0.0},
-		Durin::FVector3{0.0, 1.0, 0.0}, Durin::FVector3{0.0, 0.0, 1.0}};
-	const std::array<uint32, 6> Indices{0, 1, 2, 0, 2, 3};
 	for (bool bHull : {false, true})
 	{
+		std::array<Durin::FVector3, 4> Vertices{
+			Durin::FVector3{0.0, 0.0, 0.0}, Durin::FVector3{1.0, 0.0, 0.0},
+			Durin::FVector3{0.0, 1.0, 0.0}, Durin::FVector3{0.0, 0.0, 1.0}};
+		std::array<uint32, 6> Indices{0, 1, 2, 0, 2, 3};
 		Durin::FCollisionGeometryBuildDiagnostics Facts;
 		auto Cooked = bHull ? Durin::FCollisionCookedData::BuildConvexHull(Vertices, &Facts)
 			: Durin::FCollisionCookedData::BuildTriangleMesh(Vertices, Indices, &Facts);
 		ASSERT_TRUE(Cooked);
 		ASSERT_EQ(Facts.Status, Durin::ECollisionGeometryBuildStatus::Success);
-		const auto VertexBlock = Cooked.GetVertices();
-		const auto TriangleBlock = Cooked.GetTriangles();
-		ASSERT_TRUE(VertexBlock.GetNativeView<Durin::FVector3>());
-		ASSERT_TRUE(TriangleBlock.GetNativeView<Durin::FCollisionGeometryTriangle>());
-		const auto First = Durin::FCollisionGeometryRef::MakeCooked(Cooked);
-		const auto Second = Durin::FCollisionGeometryRef::MakeCooked(Cooked);
-		ASSERT_TRUE(First);
-		ASSERT_TRUE(Second);
-		EXPECT_NE(First.GetIdentity(), Second.GetIdentity());
-		EXPECT_EQ(First.GetVertex(0), VertexBlock.GetNativeView<Durin::FVector3>()->data());
-		EXPECT_EQ(First.GetTriangle(0), TriangleBlock.GetNativeView<Durin::FCollisionGeometryTriangle>()->data());
-		EXPECT_EQ(First.GetVertex(0), Second.GetVertex(0));
-		if (bHull)
-		{
-			EXPECT_EQ(First.GetHullPlane(0), Cooked.GetHullPlanes().GetNativeView<Durin::FCollisionHullPlane>()->data());
-			EXPECT_EQ(First.GetHullHalfEdge(0), Cooked.GetHullHalfEdges().GetNativeView<Durin::FCollisionHullHalfEdge>()->data());
-			EXPECT_EQ(First.GetHullFace(0), Cooked.GetHullFaces().GetNativeView<Durin::FCollisionHullFace>()->data());
-		}
-		else
-		{
-			EXPECT_EQ(First.GetNode(0), Cooked.GetNodes().GetNativeView<Durin::FCollisionGeometryNode>()->data());
-			EXPECT_EQ(First.GetLeafTriangle(0), Cooked.GetLeafTriangles().GetNativeView<uint32>()->front());
-		}
+		Vertices.fill(Durin::FVector3{99.0});
+		Indices.fill(0);
+		const auto Geometry = Durin::FCollisionGeometryRef::MakeCooked(Cooked);
+		ASSERT_TRUE(Geometry);
 		Cooked = {};
-		EXPECT_EQ(*Second.GetVertex(0), VertexBlock.GetNativeView<Durin::FVector3>()->front());
+		EXPECT_EQ(Geometry.GetKind(), bHull ? Durin::ECollisionGeometryKind::ConvexHull
+			: Durin::ECollisionGeometryKind::TriangleMesh);
+		Durin::FVector3 Minimum, Maximum;
+		ASSERT_TRUE(Geometry.GetLocalBounds(Minimum, Maximum));
+		EXPECT_EQ(Minimum, Durin::FVector3(0.0));
+		EXPECT_EQ(Maximum, Durin::FVector3(1.0));
 		Durin::FPhysicsQueryHit Hit;
-		EXPECT_EQ(Durin::CollisionGeometry::Raycast({0.2, 0.2, 2.0}, {0.2, 0.2, -1.0}, Second,
-			Durin::FTransform(), Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit),
+		ASSERT_EQ(Durin::CollisionGeometry::Raycast({0.2, 0.2, 2.0}, {0.2, 0.2, -1.0}, Geometry,
+			Durin::FTransform(), Hit),
 			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
+		EXPECT_NEAR(Hit.ImpactPoint.z, bHull ? 0.6 : 0.0, 1e-6);
 	}
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, ValidatesSerializedBlocksAndConvertsOnlyAtAssembly)
+TEST(FPhysicsGeometryCookTests, SerializedBlocksRemainQueryableAfterInputRelease)
 {
 	using namespace Durin;
 	const std::array<FVector3, 4> Vertices{FVector3{0.0}, FVector3{1.0, 0.0, 0.0},
@@ -1949,55 +1864,28 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ValidatesSerializedBlocksAndConvertsO
 			: FCollisionCookedData::BuildTriangleMesh(Vertices, Indices);
 		ASSERT_TRUE(Cooked);
 		auto Native = Cooked.GetBlocks();
-		const auto Adopted = FCollisionCookedData::FromBlocks(Native);
-		ASSERT_TRUE(Adopted);
-		EXPECT_TRUE(Adopted.GetVertices().SharesStorageWith(Native.Vertices));
-		EXPECT_TRUE(Adopted.GetTriangles().SharesStorageWith(Native.Triangles));
 		auto Raw = Native;
 		Raw.Vertices = FSharedByteBuffer::Copy(Native.Vertices.GetBytes());
 		Raw.Triangles = FSharedByteBuffer::Copy(Native.Triangles.GetBytes());
 		Raw.Nodes = FSharedByteBuffer::Copy(Native.Nodes.GetBytes());
 		Raw.LeafTriangles = FSharedByteBuffer::Copy(Native.LeafTriangles.GetBytes());
-		Raw.HullPlanes = FSharedByteBuffer::Copy(Native.HullPlanes.GetBytes());
-		Raw.HullHalfEdges = FSharedByteBuffer::Copy(Native.HullHalfEdges.GetBytes());
-		Raw.HullFaces = FSharedByteBuffer::Copy(Native.HullFaces.GetBytes());
-		EXPECT_FALSE(Raw.Vertices.GetNativeView<FVector3>());
 		const auto Validated = FCollisionCookedData::ValidateBlocks(Raw);
 		ASSERT_TRUE(Validated);
 		EXPECT_FALSE(Validated->MakeNative([] { return true; }));
-		Raw.Vertices = {};
+		Raw = {};
 		const auto Converted = Validated->MakeNative();
 		ASSERT_TRUE(Converted);
 		const auto Published = FCollisionGeometryRef::MakeCooked(Converted);
 		ASSERT_TRUE(Published);
-		ASSERT_TRUE(Converted.GetVertices().GetNativeView<FVector3>());
-		EXPECT_EQ(Converted.GetVertices().size(), Native.Vertices.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetVertices().GetBytes(), Native.Vertices.GetBytes()));
-		ASSERT_TRUE(Converted.GetTriangles().GetNativeView<FCollisionGeometryTriangle>());
-		EXPECT_EQ(Converted.GetTriangles().size(), Native.Triangles.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetTriangles().GetBytes(), Native.Triangles.GetBytes()));
-		ASSERT_TRUE(Converted.GetNodes().GetNativeView<FCollisionGeometryNode>());
-		EXPECT_EQ(Converted.GetNodes().size(), Native.Nodes.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetNodes().GetBytes(), Native.Nodes.GetBytes()));
-		ASSERT_TRUE(Converted.GetLeafTriangles().GetNativeView<uint32>());
-		EXPECT_EQ(Converted.GetLeafTriangles().size(), Native.LeafTriangles.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetLeafTriangles().GetBytes(), Native.LeafTriangles.GetBytes()));
-		ASSERT_TRUE(Converted.GetHullPlanes().GetNativeView<FCollisionHullPlane>());
-		EXPECT_EQ(Converted.GetHullPlanes().size(), Native.HullPlanes.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetHullPlanes().GetBytes(), Native.HullPlanes.GetBytes()));
-		ASSERT_TRUE(Converted.GetHullHalfEdges().GetNativeView<FCollisionHullHalfEdge>());
-		EXPECT_EQ(Converted.GetHullHalfEdges().size(), Native.HullHalfEdges.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetHullHalfEdges().GetBytes(), Native.HullHalfEdges.GetBytes()));
-		ASSERT_TRUE(Converted.GetHullFaces().GetNativeView<FCollisionHullFace>());
-		EXPECT_EQ(Converted.GetHullFaces().size(), Native.HullFaces.size());
-		EXPECT_TRUE(std::ranges::equal(Converted.GetHullFaces().GetBytes(), Native.HullFaces.GetBytes()));
-		EXPECT_EQ(Published.GetVertex(0), Converted.GetVertices().GetNativeView<FVector3>()->data());
-		EXPECT_NE(Published.GetVertex(0), Native.Vertices.GetNativeView<FVector3>()->data());
+		FPhysicsQueryHit Hit;
+		ASSERT_EQ(CollisionGeometry::Raycast({0.2, 0.2, 2.0}, {0.2, 0.2, -1.0}, Published,
+			FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+		EXPECT_NEAR(Hit.ImpactPoint.z, bHull ? 0.6 : 0.0, 1e-6);
 		EXPECT_FALSE(FCollisionCookedData::ValidateBlocks(Native, [] { return true; }));
 	}
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, RejectsMalformedArrayBoundsAndHullTopology)
+TEST(FPhysicsGeometryCookTests, RejectsMalformedArrayBoundsAndHullTopology)
 {
 	using namespace Durin;
 	const std::array<FVector3, 4> Vertices{FVector3{0.0}, FVector3{1.0, 0.0, 0.0},
@@ -2017,36 +1905,22 @@ TEST(FPhysicsCollisionGeometryStage2Tests, RejectsMalformedArrayBoundsAndHullTop
 	auto Bad = Good; Bad.LocalMin.x -= 1.0; Reject(Bad);
 	Bad = Good; Bad.Kind = ECollisionGeometryKind::Compound; Reject(Bad);
 	Bad = Good; Bad.Vertices = Bad.Vertices.MakeView(1, Bad.Vertices.size() - 1); Reject(Bad);
-	Bad = Good; Bad.HullFaces = {}; Reject(Bad);
 	Bad = Good; Bad.Nodes = FSharedByteBuffer::TakeNative(std::vector<FCollisionGeometryNode>(1)); Reject(Bad);
 	Bad = Good; Bad.Vertices = Mutate.template operator()<FVector3>(Bad.Vertices,
 		[](auto& Values) { Values[0].x = std::numeric_limits<double>::quiet_NaN(); }); Reject(Bad);
 	Bad = Good; Bad.Triangles = Mutate.template operator()<FCollisionGeometryTriangle>(Bad.Triangles,
 		[](auto& Values) { Values[0].First = 999; }); Reject(Bad);
-	Bad = Good; Bad.HullPlanes = Mutate.template operator()<FCollisionHullPlane>(Bad.HullPlanes,
-		[](auto& Values) { Values[0].Distance += 1.0f; }); Reject(Bad);
-	for (uint32 Field = 0; Field < 4; ++Field)
-	{
-		Bad = Good; Bad.HullHalfEdges = Mutate.template operator()<FCollisionHullHalfEdge>(Bad.HullHalfEdges,
-			[Field](auto& Values) {
-				auto& Edge = Values[0];
-				if (Field == 0) Edge.Origin = 999;
-				if (Field == 1) Edge.Twin = 0;
-				if (Field == 2) Edge.Next = 0;
-				if (Field == 3) Edge.Face = 999;
-			}); Reject(Bad);
-		Bad = Good; Bad.HullFaces = Mutate.template operator()<FCollisionHullFace>(Bad.HullFaces,
-			[Field](auto& Values) {
-				auto& Face = Values[0];
-				if (Field == 0) Face.FirstEdge = 999;
-				if (Field == 1) Face.EdgeCount = 999;
-				if (Field == 2) ++Face.SourceOrdinal;
-				if (Field == 3) Face.Reserved = 1;
-			}); Reject(Bad);
-	}
+	Bad = Good; Bad.Triangles = Mutate.template operator()<FCollisionGeometryTriangle>(Bad.Triangles,
+		[](auto& Values) { Values.front().Second = Values.front().First; }); Reject(Bad);
+	Bad = Good; Bad.Triangles = Mutate.template operator()<FCollisionGeometryTriangle>(Bad.Triangles,
+		[](auto& Values) { std::swap(Values.front().Second, Values.front().Third); }); Reject(Bad);
+	Bad = Good; Bad.Triangles = Mutate.template operator()<FCollisionGeometryTriangle>(Bad.Triangles,
+		[](auto& Values) { for (auto& Triangle : Values) std::swap(Triangle.Second, Triangle.Third); }); Reject(Bad);
+	Bad = Good; Bad.Vertices = Mutate.template operator()<FVector3>(Bad.Vertices,
+		[](auto& Values) { Values.emplace_back(1.0, 1.0, 1.0); }); Reject(Bad);
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, RejectsMalformedBvhAndEnforcesDepthLimit)
+TEST(FPhysicsGeometryCookTests, RejectsMalformedBvhAndEnforcesDepthLimit)
 {
 	using namespace Durin;
 	const std::array<FVector3, 3> Vertices{FVector3{0.0}, FVector3{1.0, 0.0, 0.0}, FVector3{0.0, 1.0, 0.0}};
@@ -2093,7 +1967,7 @@ TEST(FPhysicsCollisionGeometryStage2Tests, RejectsMalformedBvhAndEnforcesDepthLi
 	EXPECT_FALSE(FCollisionCookedData::ValidateBlocks(Bad));
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, CancelsCookingAndPublicationTransactionally)
+TEST(FPhysicsGeometryCookTests, CancelsCookingAndPublicationTransactionally)
 {
 	const std::array<Durin::FVector3, 4> Vertices{
 		Durin::FVector3{0.0, 0.0, 0.0}, Durin::FVector3{1.0, 0.0, 0.0},
@@ -2109,15 +1983,13 @@ TEST(FPhysicsCollisionGeometryStage2Tests, CancelsCookingAndPublicationTransacti
 		Cooked = bHull ? Durin::FCollisionCookedData::BuildConvexHull(Vertices, &Facts)
 			: Durin::FCollisionCookedData::BuildTriangleMesh(Vertices, Indices, &Facts);
 		ASSERT_TRUE(Cooked);
-		int Checks = 0;
-		EXPECT_FALSE(Durin::FCollisionGeometryRef::MakeCooked(Cooked, [&] { return ++Checks == 2; }));
-		EXPECT_EQ(Checks, 2);
+		EXPECT_FALSE(Durin::FCollisionGeometryRef::MakeCooked(Cooked, [] { return true; }));
 		EXPECT_TRUE(Durin::FCollisionGeometryRef::MakeCooked(Cooked));
 	}
 	EXPECT_FALSE(Durin::FCollisionGeometryRef::MakeCooked({}));
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, ReportsTransactionalBuilderFailures)
+TEST(FPhysicsGeometryCookTests, ReportsTransactionalBuilderFailures)
 {
 	Durin::FCollisionGeometryBuildDiagnostics Facts;
 	const std::array<Durin::FVector3, 3> Collinear{
@@ -2135,7 +2007,22 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ReportsTransactionalBuilderFailures)
 	EXPECT_EQ(Facts.Status, Durin::ECollisionGeometryBuildStatus::InvalidInput);
 }
 
-TEST(FPhysicsCollisionGeometryStage2Tests, ProductionSweepAndOverlapMatchReferenceWithoutFallback)
+TEST(FPhysicsNarrowphaseMatrixTests, CapsuleHitsNearbyBoxDuringLongSweep)
+{
+	using namespace Durin;
+	const auto Box = FCollisionGeometryRef::MakePrimitive(FCollisionShape::MakeBox({1, 1, 1}));
+	FTransform Start;
+	Start.Translation = {-1.50000002, 0, 0};
+	FPhysicsQueryHit Hit;
+	ASSERT_EQ(CollisionGeometry::Sweep(FCollisionShape::MakeCapsule(0.5, 1.0), Start,
+		{30000, 0, 0}, Box, FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+	EXPECT_FALSE(Hit.bStartPenetrating);
+	EXPECT_GT(Hit.Time, 0.0);
+	EXPECT_NEAR(Hit.Location.x, -1.5, 2.e-8);
+	EXPECT_NEAR(Hit.ImpactNormal.x, -1.0, 1.e-8);
+}
+
+TEST(FPhysicsGeometryCookTests, SweepAndOverlapReportDistanceToTrianglePlane)
 {
 	const std::array<Durin::FVector3, 4> Vertices{
 		Durin::FVector3{0.0, -3.0, -3.0}, Durin::FVector3{0.0, 3.0, -3.0},
@@ -2152,26 +2039,16 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ProductionSweepAndOverlapMatchReferen
 	{
 		Durin::FTransform Start;
 		Start.Translation = {-2.0, 0.0, 0.0};
-		Durin::FPhysicsQueryHit Reference;
-		Durin::FPhysicsQueryHit Production;
-		Durin::CollisionGeometry::FCollisionGeometryCounters Work;
-		ASSERT_EQ(Durin::CollisionGeometry::Sweep(Query, Start, {4.0, 0.0, 0.0},
-			Mesh, Durin::FTransform(), Durin::CollisionGeometry::ECollisionQueryAlgorithm::Reference,
-			Reference), Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
-		ASSERT_EQ(Durin::CollisionGeometry::Sweep(Query, Start, {4.0, 0.0, 0.0},
-			Mesh, Durin::FTransform(), Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production,
-			Production, &Work), Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
-		EXPECT_NEAR(Reference.Time, Production.Time, 1.0e-10);
-		EXPECT_EQ(Work.ReferenceFallbacks, 0u);
-		EXPECT_GT(Work.AssetNodeTests, 0u);
+		Durin::FPhysicsQueryHit Hit;
+		ASSERT_EQ(Durin::CollisionGeometry::Sweep(Query, Start, {4.0, 0.0, 0.0}, Mesh, Durin::FTransform(), Hit),
+			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
+		EXPECT_NEAR(Hit.Time, 1.75 / 4.0, 1.e-8);
+		EXPECT_NEAR(Hit.ImpactNormal.x, -1.0, 1.e-8);
 		Start.Translation = {-0.1, 0.0, 0.0};
-		ASSERT_EQ(Durin::CollisionGeometry::Overlap(Query, Start, Mesh, Durin::FTransform(),
-			Durin::CollisionGeometry::ECollisionQueryAlgorithm::Reference, Reference),
+		ASSERT_EQ(Durin::CollisionGeometry::Overlap(Query, Start, Mesh, Durin::FTransform(), Hit),
 			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
-		ASSERT_EQ(Durin::CollisionGeometry::Overlap(Query, Start, Mesh, Durin::FTransform(),
-			Durin::CollisionGeometry::ECollisionQueryAlgorithm::Production, Production, &Work),
-			Durin::CollisionGeometry::ECollisionQueryStatus::Hit);
-		EXPECT_NEAR(Reference.PenetrationDepth, Production.PenetrationDepth, 1.0e-10);
+		EXPECT_TRUE(Hit.bStartPenetrating);
+		EXPECT_NEAR(Hit.PenetrationDepth, 0.15, 1.e-8);
 	}
 }
 
@@ -2236,30 +2113,26 @@ TEST(FPhysicsSimpleComplexTests, RoutesAllQueriesAndUnionsBoundsAcrossRepresenta
 	using namespace Durin;
 	FPhysicsScene Scene;
 	auto Body = MakeBoxBody({0, 0, 0});
-	Body.ComplexGeometry = MakeStage1CubeHull();
+	Body.ComplexGeometry = MakeCubeHull();
 	Body.ComplexTransform.Translation = {0, 8, 0};
 	const auto Handle = Scene.AddBody(Body);
 	ASSERT_TRUE(Handle.IsValid());
 	const auto Query = FCollisionShape::MakeSphere(0.1);
-	for (const auto Execution : {EPhysicsSceneQueryExecutionPolicy::Reference, EPhysicsSceneQueryExecutionPolicy::Production, EPhysicsSceneQueryExecutionPolicy::Compare})
+	for (const auto Complexity : {EPhysicsQueryComplexity::Simple, EPhysicsQueryComplexity::Complex})
 	{
-		ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Execution));
-		for (const auto Complexity : {EPhysicsQueryComplexity::Simple, EPhysicsQueryComplexity::Complex})
-		{
-			FPhysicsQueryFilter Filter;
-			Filter.Complexity = Complexity;
-			const double Y = Complexity == EPhysicsQueryComplexity::Complex ? 8 : 0;
-			FPhysicsQueryHit Hit;
-			ASSERT_TRUE(Scene.LineTraceSingle({-4, Y, 0}, {4, Y, 0}, Filter, Hit));
-			EXPECT_EQ(Hit.ActorHandle, Handle);
-			EXPECT_FALSE(Scene.LineTraceSingle({-4, 8 - Y, 0}, {4, 8 - Y, 0}, Filter, Hit));
-			FTransform Start; Start.Translation = {-4, Y, 0};
-			EXPECT_TRUE(Scene.SweepSingle(Query, Start, {8, 0, 0}, Filter, Hit));
-			Start.Translation = {0, Y, 0};
-			std::vector<FPhysicsQueryHit> Hits;
-			ASSERT_TRUE(Scene.OverlapMulti(Query, Start, Filter, Hits));
-			EXPECT_EQ(Hits.size(), 1u);
-		}
+		FPhysicsQueryFilter Filter;
+		Filter.Complexity = Complexity;
+		const double Y = Complexity == EPhysicsQueryComplexity::Complex ? 8 : 0;
+		FPhysicsQueryHit Hit;
+		ASSERT_TRUE(Scene.LineTraceSingle({-4, Y, 0}, {4, Y, 0}, Filter, Hit));
+		EXPECT_EQ(Hit.ActorHandle, Handle);
+		EXPECT_FALSE(Scene.LineTraceSingle({-4, 8 - Y, 0}, {4, 8 - Y, 0}, Filter, Hit));
+		FTransform Start; Start.Translation = {-4, Y, 0};
+		EXPECT_TRUE(Scene.SweepSingle(Query, Start, {8, 0, 0}, Filter, Hit));
+		Start.Translation = {0, Y, 0};
+		std::vector<FPhysicsQueryHit> Hits;
+		ASSERT_TRUE(Scene.OverlapMulti(Query, Start, Filter, Hits));
+		EXPECT_EQ(Hits.size(), 1u);
 	}
 	for (const auto Policy : {EPhysicsCollisionTracePolicy::SimpleAsComplex, EPhysicsCollisionTracePolicy::ComplexAsSimple})
 	{
@@ -2281,13 +2154,12 @@ TEST(FPhysicsSimpleComplexTests, RoutesAllQueriesAndUnionsBoundsAcrossRepresenta
 	EXPECT_TRUE(Scene.LineTraceSingle({-4, 16, 0}, {4, 16, 0}, Complex, Hit));
 	EXPECT_FALSE(Scene.LineTraceSingle({-4, 8, 0}, {4, 8, 0}, Complex, Hit));
 	ASSERT_TRUE(Scene.RemoveBody(Handle));
-	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.UniqueGeometryResources, 0u);
 }
 
 TEST(FPhysicsSimpleComplexTests, MixedAggregatePreservesGapsAndRejectsNestedOrMeshChildren)
 {
 	using namespace Durin;
-	const auto Hull = MakeStage1CubeHull();
+	const auto Hull = MakeCubeHull();
 	std::array<FCollisionGeometryChild, 2> Children;
 	Children[0].Geometry = Hull;
 	Children[0].LocalTransform.Translation = {0, -3, 0};
@@ -2297,19 +2169,16 @@ TEST(FPhysicsSimpleComplexTests, MixedAggregatePreservesGapsAndRejectsNestedOrMe
 	const auto Aggregate = FCollisionGeometryRef::MakeCompound(Children);
 	ASSERT_TRUE(Aggregate);
 	EXPECT_NEAR(Math::Length(Aggregate.GetChild(0)->LocalTransform.Rotation), 1.0, 1.e-12);
-	for (const auto Algorithm : {CollisionGeometry::ECollisionQueryAlgorithm::Reference, CollisionGeometry::ECollisionQueryAlgorithm::Production})
+	FPhysicsQueryHit Hit;
+	for (double Y : {-3.0, 3.0})
 	{
-		FPhysicsQueryHit Hit;
-		for (double Y : {-3.0, 3.0})
-		{
-			EXPECT_EQ(CollisionGeometry::Raycast({-4, Y, 0}, {4, Y, 0}, Aggregate, FTransform(), Algorithm, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
-			FTransform Start; Start.Translation = {-4, Y, 0};
-			EXPECT_EQ(CollisionGeometry::Sweep(FCollisionShape::MakeSphere(0.1), Start, {8, 0, 0}, Aggregate, FTransform(), Algorithm, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
-			Start.Translation = {0, Y, 0};
-			EXPECT_EQ(CollisionGeometry::Overlap(FCollisionShape::MakeSphere(0.1), Start, Aggregate, FTransform(), Algorithm, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
-		}
-		EXPECT_EQ(CollisionGeometry::Raycast({-4, 0, 0}, {4, 0, 0}, Aggregate, FTransform(), Algorithm, Hit), CollisionGeometry::ECollisionQueryStatus::Miss);
+		EXPECT_EQ(CollisionGeometry::Raycast({-4, Y, 0}, {4, Y, 0}, Aggregate, FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+		FTransform Start; Start.Translation = {-4, Y, 0};
+		EXPECT_EQ(CollisionGeometry::Sweep(FCollisionShape::MakeSphere(0.1), Start, {8, 0, 0}, Aggregate, FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
+		Start.Translation = {0, Y, 0};
+		EXPECT_EQ(CollisionGeometry::Overlap(FCollisionShape::MakeSphere(0.1), Start, Aggregate, FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
 	}
+	EXPECT_EQ(CollisionGeometry::Raycast({-4, 0, 0}, {4, 0, 0}, Aggregate, FTransform(), Hit), CollisionGeometry::ECollisionQueryStatus::Miss);
 	Children[0].Geometry = Aggregate;
 	EXPECT_FALSE(FCollisionGeometryRef::MakeCompound(Children));
 	Children[0].Geometry = FCollisionGeometryRef::MakeTriangleMesh(std::array<FVector3, 3>{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}, std::array<uint32, 3>{0, 1, 2});
@@ -2381,12 +2250,8 @@ TEST(FPhysicsBodySetupTests, ExplicitQueriesRespectAvailabilityAndRejectInvalidS
 {
 	using namespace Durin;
 	auto* Body = NewObject<DBodySetup>(); ASSERT_TRUE(Body->SetBox(FVector3(1)));
-	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
-	FPhysicsBodyDesc Desc; EXPECT_FALSE(Body->PopulateCollisionGeometry(Desc, FTransform()));
-	EXPECT_FALSE(Desc.SimpleGeometry); EXPECT_FALSE(Desc.ComplexGeometry);
-	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleAndComplex);
-	ASSERT_TRUE(Body->BuildSimpleGeometry(Desc.SimpleGeometry));
-	Body->PopulateCollisionGeometry(Desc, FTransform());
+	FPhysicsBodyDesc Desc;
+	ASSERT_TRUE(Body->PopulateCollisionGeometry(Desc, FTransform()));
 	FPhysicsScene Scene; const auto Handle = Scene.AddBody(Desc); ASSERT_TRUE(Handle.IsValid());
 	FPhysicsQueryHit Hit;
 	EXPECT_TRUE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, {}, Hit));
@@ -2398,12 +2263,11 @@ TEST(FPhysicsBodySetupTests, ExplicitQueriesRespectAvailabilityAndRejectInvalidS
 		Filter.Complexity = Complexity;
 		EXPECT_FALSE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, Filter, Hit));
 	}
-	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleOnly);
-	Body->PopulateCollisionGeometry(Desc, FTransform()); EXPECT_TRUE(Desc.SimpleGeometry);
-	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
-	Body->PopulateCollisionGeometry(Desc, FTransform()); EXPECT_FALSE(Desc.SimpleGeometry); EXPECT_FALSE(Desc.ComplexGeometry);
 	Body->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAsComplex);
-	EXPECT_FALSE(Body->PopulateCollisionGeometry(Desc, FTransform()));
+	ASSERT_TRUE(Body->PopulateCollisionGeometry(Desc, FTransform()));
+	ASSERT_TRUE(Scene.UpdateBody(Handle, Desc));
+	Filter.Complexity = EPhysicsQueryComplexity::Complex;
+	EXPECT_TRUE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, Filter, Hit));
 
 	Desc.TracePolicy = static_cast<EPhysicsCollisionTracePolicy>(255);
 	EXPECT_FALSE(Scene.UpdateBody(Handle, Desc)); EXPECT_TRUE(Scene.ContainsBody(Handle));
@@ -2533,7 +2397,7 @@ TEST(FPhysicsBodySetupTests, UnifiedPrimitiveQueriesApplyElementAndWorldTransfor
 	MarkObjectHierarchyAsGarbage(Body); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FPhysicsBodySetupTests, CollisionPolicyEditsLeavePackageDirtyingToTheCaller)
+TEST(FPhysicsBodySetupTests, CollisionSettingsLeavePackageDirtyingToTheCaller)
 {
 	using namespace Durin;
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/CollisionPolicy/", .Owner = EMountOwner::Test,
@@ -2550,7 +2414,6 @@ TEST(FPhysicsBodySetupTests, CollisionPolicyEditsLeavePackageDirtyingToTheCaller
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::ConvexHullFromLOD0);
 	auto* Setup = Mesh->GetBodySetup();
 	ASSERT_NE(Setup, nullptr);
-	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	Setup->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAsComplex);
 	EXPECT_FALSE(Package->IsDirty());
 	Setup->Modify();
@@ -2601,7 +2464,7 @@ TEST(FPhysicsBodySetupTests, AuthoringEntriesShareSelectionAndDoNotRepublishIden
 	{
 		auto* Body = NewObject<DBodySetup>();
 		Body->SetCollisionSourceMode(Mode);
-		const auto Generated = Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0 ? MakeStage1CubeHull()
+		const auto Generated = Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0 ? MakeCubeHull()
 			: FCollisionGeometryRef::MakeTriangleMesh(std::array<FVector3, 3>{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}, std::array<uint32, 3>{0, 1, 2});
 		ASSERT_TRUE(Generated);
 		ASSERT_TRUE(Body->InstallPhysicsMeshes(Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0 ? Generated : FCollisionGeometryRef{},
@@ -2615,10 +2478,7 @@ TEST(FPhysicsBodySetupTests, AuthoringEntriesShareSelectionAndDoNotRepublishIden
 		ASSERT_TRUE(Body->SetSphere(0.5, {0, 4, 0}));
 		EXPECT_EQ(Body->GetRevision(), Revision);
 		ASSERT_TRUE(Body->PopulateCollisionGeometry(Published, FTransform())); EXPECT_EQ(Published.SimpleGeometry.GetIdentity(), Simple.GetIdentity());
-		Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
-		EXPECT_EQ(Body->PopulateCollisionGeometry(Published, FTransform()), Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 		if (Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0) EXPECT_EQ(Published.ComplexGeometry.GetIdentity(), Generated.GetIdentity());
-		Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleAndComplex);
 		ASSERT_TRUE(Body->SetSimpleCollision({}));
 		ASSERT_TRUE(Body->PopulateCollisionGeometry(Published, FTransform()));
 		EXPECT_EQ((Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0 ? Published.ComplexGeometry : Published.SimpleGeometry).GetIdentity(), Generated.GetIdentity());
@@ -2686,29 +2546,25 @@ TEST(FPhysicsSimpleComplexTests, PublicationMasksMatchUEAcrossMissingGeometryAnd
 			const auto Snapshot = Scene.CaptureBodies(); ASSERT_EQ(Snapshot.size(), 1u);
 			EXPECT_EQ(bool(Snapshot[0].Desc.SimpleGeometry), bHasSimple && !(Policy == EPhysicsCollisionTracePolicy::ComplexAsSimple && bHasComplex));
 			EXPECT_EQ(bool(Snapshot[0].Desc.ComplexGeometry), bHasComplex && !(Policy == EPhysicsCollisionTracePolicy::SimpleAsComplex && bHasSimple));
-			for (const auto Execution : {EPhysicsSceneQueryExecutionPolicy::Reference, EPhysicsSceneQueryExecutionPolicy::Production, EPhysicsSceneQueryExecutionPolicy::Compare})
+			for (const auto Complexity : {EPhysicsQueryComplexity::Simple, EPhysicsQueryComplexity::Complex})
 			{
-				ASSERT_TRUE(Scene.SetQueryExecutionPolicy(Execution));
-				for (const auto Complexity : {EPhysicsQueryComplexity::Simple, EPhysicsQueryComplexity::Complex})
+				FPhysicsQueryFilter Filter; Filter.Complexity = Complexity;
+				for (uint32 Representation = 0; Representation < 2; ++Representation)
 				{
-					FPhysicsQueryFilter Filter; Filter.Complexity = Complexity;
-					for (uint32 Representation = 0; Representation < 2; ++Representation)
-					{
-						const bool bExpected = Representation == 0
-							? bHasSimple && !(Policy == EPhysicsCollisionTracePolicy::ComplexAsSimple && bHasComplex)
-									&& (Complexity == EPhysicsQueryComplexity::Simple || Policy == EPhysicsCollisionTracePolicy::SimpleAsComplex)
-							: bHasComplex && !(Policy == EPhysicsCollisionTracePolicy::SimpleAsComplex && bHasSimple)
-									&& (Complexity == EPhysicsQueryComplexity::Complex || Policy == EPhysicsCollisionTracePolicy::ComplexAsSimple);
-						const FVector3 Center(0, Representation == 0 ? 0 : 4, 0);
-						FPhysicsQueryHit Hit;
-						EXPECT_EQ(Scene.LineTraceSingle(Center + FVector3(0, 0, 3), Center - FVector3(0, 0, 3), Filter, Hit), bExpected);
-						FTransform Probe; Probe.Translation = Center + FVector3(0, 0, 3);
-						EXPECT_EQ(Scene.SweepSingle(FCollisionShape::MakeSphere(0.1), Probe, {0, 0, -6}, Filter, Hit), bExpected);
-						Probe.Translation = Center;
-						std::vector<FPhysicsQueryHit> Hits;
-						EXPECT_EQ(Scene.OverlapMulti(FCollisionShape::MakeSphere(0.1), Probe, Filter, Hits), bExpected);
-						EXPECT_EQ(Hits.size(), bExpected ? 1u : 0u);
-					}
+					const bool bExpected = Representation == 0
+						? bHasSimple && !(Policy == EPhysicsCollisionTracePolicy::ComplexAsSimple && bHasComplex)
+								&& (Complexity == EPhysicsQueryComplexity::Simple || Policy == EPhysicsCollisionTracePolicy::SimpleAsComplex)
+						: bHasComplex && !(Policy == EPhysicsCollisionTracePolicy::SimpleAsComplex && bHasSimple)
+								&& (Complexity == EPhysicsQueryComplexity::Complex || Policy == EPhysicsCollisionTracePolicy::ComplexAsSimple);
+					const FVector3 Center(0, Representation == 0 ? 0 : 4, 0);
+					FPhysicsQueryHit Hit;
+					EXPECT_EQ(Scene.LineTraceSingle(Center + FVector3(0, 0, 3), Center - FVector3(0, 0, 3), Filter, Hit), bExpected);
+					FTransform Probe; Probe.Translation = Center + FVector3(0, 0, 3);
+					EXPECT_EQ(Scene.SweepSingle(FCollisionShape::MakeSphere(0.1), Probe, {0, 0, -6}, Filter, Hit), bExpected);
+					Probe.Translation = Center;
+					std::vector<FPhysicsQueryHit> Hits;
+					EXPECT_EQ(Scene.OverlapMulti(FCollisionShape::MakeSphere(0.1), Probe, Filter, Hits), bExpected);
+					EXPECT_EQ(Hits.size(), bExpected ? 1u : 0u);
 				}
 			}
 			const auto Before = Scene.CaptureBodies().front().Desc;
@@ -2716,39 +2572,29 @@ TEST(FPhysicsSimpleComplexTests, PublicationMasksMatchUEAcrossMissingGeometryAnd
 			EXPECT_FALSE(Scene.UpdateBody(Handle, Invalid));
 			EXPECT_EQ(Scene.CaptureBodies().front().Desc.SimpleGeometry.GetIdentity(), Before.SimpleGeometry.GetIdentity());
 			ASSERT_TRUE(Scene.RemoveBody(Handle));
-			EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.UniqueGeometryResources, 0u);
 		}
 }
 
-TEST(FPhysicsSimpleComplexTests, MaskOnlyUpdatesReuseSpatialBoundsAndRejectEmptyPublication)
+TEST(FPhysicsSimpleComplexTests, MaskUpdatesChangeQueryRoutingAndRejectEmptyPublication)
 {
 	using namespace Durin;
 	FPhysicsScene Scene;
 	auto Desc = MakeBoxBody({0, 0, 0});
 	const auto Handle = Scene.AddBody(Desc); ASSERT_TRUE(Handle.IsValid());
-	const auto Bounds = Scene.CaptureQueryDiagnostics().Mutations.BoundBuilds;
 	FPhysicsQueryFilter Complex; Complex.Complexity = EPhysicsQueryComplexity::Complex;
 	FPhysicsQueryHit Hit;
 	EXPECT_FALSE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, Complex, Hit));
 	Desc.TracePolicy = EPhysicsCollisionTracePolicy::SimpleAsComplex;
 	ASSERT_TRUE(Scene.UpdateBody(Handle, Desc));
 	EXPECT_TRUE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, Complex, Hit));
-	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.BoundBuilds, Bounds);
-	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.FilterOnlyUpdates, 1u);
 	Desc.TracePolicy = EPhysicsCollisionTracePolicy::ComplexAsSimple;
 	ASSERT_TRUE(Scene.UpdateBody(Handle, Desc));
 	EXPECT_TRUE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, {}, Hit));
 	EXPECT_FALSE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, Complex, Hit));
-	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.BoundBuilds, Bounds);
-	const auto BodyBytes = Scene.CaptureQueryDiagnostics().Mutations.RetainedBodyBytes;
-	EXPECT_GE(BodyBytes, sizeof(FPhysicsBodyDesc));
-	ASSERT_TRUE(Scene.ResetQueryDiagnostics());
-	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.RetainedBodyBytes, BodyBytes);
 	Desc.SimpleGeometry = {};
 	EXPECT_FALSE(Scene.UpdateBody(Handle, Desc));
 	EXPECT_TRUE(Scene.LineTraceSingle({-2, 0, 0}, {2, 0, 0}, {}, Hit));
 	ASSERT_TRUE(Scene.RemoveBody(Handle));
-	EXPECT_EQ(Scene.CaptureQueryDiagnostics().Mutations.UniqueGeometryResources, 0u);
 }
 
 TEST(FPhysicsSceneTests, MovementExcludesOnlyTheSelectedBodyGeneration)

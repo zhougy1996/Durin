@@ -425,9 +425,10 @@ the schema-3 bounded material-slot count rather than slot GUIDs.
 Every decoded section index is validated against that count; package metadata
 then restores editor/runtime slot names and imported source indices by stable
 position. Schema 5 and older payloads require recook. The opaque builder identity
-invalidates derived data when algorithms or build dependencies change. The render and collision session actions encode shared-output schema 2
-independently of their cooked payload schemas, together with their applicable
-builder versions. Source-backed assets and stale
+invalidates derived data when algorithms or build dependencies change.
+Render and [collision](../../Physics/Collision.md) session actions each encode
+their own shared-output schema and builder version independently of the cooked
+payload schema. Source-backed assets and stale
 DDC entries rebuild; cooked/runtime-only schema-5-or-older content must be recooked and
 is never silently reinterpreted. Encode reads semantic data back from the named buffer resources;
 decode constructs them from the payload's position, normal, tangent, UV,

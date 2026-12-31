@@ -55,7 +55,7 @@ Persistence is known only from operation diagnostics, not inferred from a
 successful build. Pending, failed, cancelled and superseded work can coexist
 with previously installed CPU data.
 
-The **Collision** section shows the source mode and applicable query policy. Expand **Collision Diagnostics** for installed derived geometry statistics, triangle counts, BVH nodes, local bounds, retained bytes,
+The **Collision** section shows the source mode and the BodySetup trace mode when present. Expand **Collision Diagnostics** for installed derived geometry statistics, triangle counts, BVH nodes, local bounds, retained bytes,
 builder/schema versions and BodySetup build revision. It never constructs
 primitive geometry just to display statistics. Revision coherence is unavailable:
 a nonzero revision does not establish correspondence with current source.

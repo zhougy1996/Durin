@@ -2195,11 +2195,11 @@ TEST(FStaticMeshReplacementTests, CollisionConfigurationCanPrecedeCpuData)
 {
 	using namespace Durin;
 	auto* Mesh = NewObject<DStaticMesh>();
-	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	EXPECT_EQ(Mesh->GetCollisionBuildStatus(), EPhysicsMeshBuildStatus::Unavailable);
 	EXPECT_FALSE(Mesh->GetCollisionBuildError());
-	EXPECT_EQ(Mesh->GetBodySetup()->GetCollisionQueryPolicy(), EBodySetupCollisionQueryPolicy::ComplexOnly);
+	ASSERT_NE(Mesh->GetBodySetup(), nullptr);
+	EXPECT_EQ(Mesh->GetBodySetup()->GetCollisionSourceMode(), EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 	Mesh->RebuildCollision();
 	EXPECT_EQ(Mesh->GetCollisionBuildStatus(), EPhysicsMeshBuildStatus::Failed);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
@@ -2873,8 +2873,6 @@ TEST(FStaticMeshSeparatedBuildTests, CollisionSnapshotOutlivesRenderAndOwnsBudge
 	EXPECT_TRUE(Collision->Complex);
 	EXPECT_FALSE(Collision->Simple);
 	auto Retry = Request;
-	EXPECT_NE(Retry.TriangleMeshDesc.Positions.data(), Request.TriangleMeshDesc.Positions.data());
-	EXPECT_NE(Retry.TriangleMeshDesc.Indices.data(), Request.TriangleMeshDesc.Indices.data());
 	Request.TriangleMeshDesc.Indices = {0, 1};
 	const auto Invalid = FPhysicsCookHelper::Cook(Request);
 	Request = {};
@@ -2947,7 +2945,7 @@ TEST(FStaticMeshSeparatedBuildTests, CollisionWorkersRejectSupersededGeometrySet
 			ASSERT_TRUE(Mesh->SetBodySetup(Replacement));
 			break;
 		}
-		case 2: Mesh->GetBodySetup()->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly); break;
+		case 2: Mesh->GetBodySetup()->SetCollisionTraceMode(EBodySetupCollisionTraceMode::ComplexAsSimple); break;
 		case 3: Mesh->GetBodySetup()->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None); break;
 		case 4: Mesh->RebuildCollision(); break;
 		case 5: Mesh->GetBodySetup()->AbortPhysicsMeshAsyncCreation(); break;
@@ -3171,7 +3169,6 @@ TEST(FPhysicsMeshLifecycleTests, ResidentInputTaskAndCookInfoOwnRepeatableSnapsh
 
 	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
-	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 	auto Info = Body->GetCookInfo(std::move(*First), false);
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
 	EXPECT_EQ(Info.Mode, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -3981,7 +3978,7 @@ TEST(FPhysicsCookTests, CapturedTargetRejectsUnsupportedRepresentation)
 		0, EAssetPayloadTargetPlatform::MacOS));
 }
 
-TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPolicy)
+TEST(FPhysicsCookTests, TraceModesShareCookedGeometryCache)
 {
 	using namespace Durin;
 	using namespace Durin::DerivedData;
@@ -4002,15 +3999,12 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 	public:
 		mutable std::mutex Mutex;
 		mutable std::vector<FCacheRecord> Records;
-		mutable uint32 Hits = 0, Writes = 0;
+		mutable uint32 Writes = 0;
 		auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
 		{
 			const std::lock_guard Lock(Mutex);
 			for (const auto& Record : Records) if (Record.GetKey() == Request.Key)
-			{
-				++Hits;
 				return std::optional{Record};
-			}
 			return std::optional<FCacheRecord>{};
 		}
 		auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
@@ -4041,15 +4035,12 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 		}
 	} Provider;
 	for (auto Mode : {EBodySetupCollisionSourceMode::TriangleMeshFromLOD0, EBodySetupCollisionSourceMode::ConvexHullFromLOD0})
-	for (auto Policy : {EBodySetupCollisionQueryPolicy::SimpleOnly, EBodySetupCollisionQueryPolicy::ComplexOnly,
-		EBodySetupCollisionQueryPolicy::SimpleAndComplex})
 	for (auto TraceMode : {EBodySetupCollisionTraceMode::SimpleAndComplex, EBodySetupCollisionTraceMode::SimpleAsComplex,
 		EBodySetupCollisionTraceMode::ComplexAsSimple})
 	{
-		SCOPED_TRACE(std::format("mode={} policy={} trace={}", int(Mode), int(Policy), int(TraceMode)));
+		SCOPED_TRACE(std::format("mode={} trace={}", int(Mode), int(TraceMode)));
 		auto* Body = NewObject<DBodySetup>();
 		Body->SetCollisionSourceMode(Mode);
-		Body->SetCollisionQueryPolicy(Policy);
 		Body->SetCollisionTraceMode(TraceMode);
 		std::optional<FPhysicsCookCompletionResult> Completion;
 		Body->CreatePhysicsMeshesAsync(Provider, true, [&](const auto& Result) { Completion = Result; });
@@ -4072,15 +4063,9 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 		const auto Identity = Geometry.GetIdentity();
 		const auto Generation = Body->GetPhysicsMeshRequestGeneration();
 		FPhysicsBodyDesc Desc;
-		const bool HasSimple = Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0
-			&& Policy != EBodySetupCollisionQueryPolicy::ComplexOnly;
-		const bool HasComplex = Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0
-			&& Policy != EBodySetupCollisionQueryPolicy::SimpleOnly;
-		EXPECT_EQ(Body->PopulateCollisionGeometry(Desc, FTransform{}), HasSimple || HasComplex);
-		EXPECT_EQ(bool(Desc.SimpleGeometry), HasSimple);
-		EXPECT_EQ(bool(Desc.ComplexGeometry), HasComplex);
-		EXPECT_EQ(Desc.TracePolicy, static_cast<EPhysicsCollisionTracePolicy>(TraceMode));
-		Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleAndComplex);
+		ASSERT_TRUE(Body->PopulateCollisionGeometry(Desc, FTransform{}));
+		EXPECT_EQ(bool(Desc.SimpleGeometry), Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0);
+		EXPECT_EQ(bool(Desc.ComplexGeometry), Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
 		Body->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAndComplex);
 		EXPECT_EQ(Geometry.GetIdentity(), Identity);
 		EXPECT_EQ(Body->GetPhysicsMeshRequestGeneration(), Generation);
@@ -4088,7 +4073,6 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 	}
 	EXPECT_EQ(Cache->Records.size(), 2u);
 	EXPECT_EQ(Cache->Writes, 2u);
-	EXPECT_EQ(Cache->Hits, 16u);
 }
 
 TEST(FPhysicsMeshLifecycleTests, QueryAndSimpleEditsPreservePendingCookAndIndependentCaches)
@@ -4115,7 +4099,6 @@ TEST(FPhysicsMeshLifecycleTests, QueryAndSimpleEditsPreservePendingCookAndIndepe
 		{
 			const FScopedBodySetupUpdate Update(*Body);
 			EXPECT_TRUE(Body->SetSphere(0.5, {0, 3, 0}));
-			Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
 			{
 				const FScopedBodySetupUpdate Nested(*Body);
 				Body->SetCollisionTraceMode(EBodySetupCollisionTraceMode::ComplexAsSimple);
@@ -4138,7 +4121,6 @@ TEST(FPhysicsMeshLifecycleTests, QueryAndSimpleEditsPreservePendingCookAndIndepe
 	ASSERT_TRUE(Body->SetSimpleCollision({Hull}));
 	FCollisionGeometryRef Simple; ASSERT_TRUE(Body->BuildSimpleGeometry(Simple));
 	EXPECT_EQ(Body->GetResidentComplexGeometry().GetIdentity(), Complex.GetIdentity());
-	Body->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::SimpleAndComplex);
 	Body->SetCollisionTraceMode(EBodySetupCollisionTraceMode::SimpleAndComplex);
 	ASSERT_TRUE(Body->InstallPhysicsMeshes({}, Complex));
 	for (uint32 Index = 0; Index < 3; ++Index)

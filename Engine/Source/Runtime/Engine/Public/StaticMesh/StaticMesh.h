@@ -42,7 +42,6 @@ namespace Durin
 	struct FStaticMeshReconciliationSnapshot;
 	class FCollisionGeometryRef;
 	enum class EBodySetupCollisionSourceMode : uint8;
-	enum class EBodySetupCollisionQueryPolicy : uint8;
 	enum class ECollisionGeometryKind : uint8;
 
 	enum class EStaticMeshSlotRenameError : uint8 { None, Index, EmptyName, DuplicateName };
@@ -188,7 +187,6 @@ namespace Durin
 		// schedules detached work from canonical source or procedural CPU values.
 		// Build failure retains the new configuration with no derived collision.
 		ENGINE_API auto SetCollisionSourceMode(EBodySetupCollisionSourceMode Mode) -> void;
-		ENGINE_API auto SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy Policy) -> void;
 		// Explicit retry; missing collision source is reported independently of render work.
 		ENGINE_API auto RebuildCollision() -> void;
 		ENGINE_API auto GetCollisionBuildStatus() const -> EPhysicsMeshBuildStatus;
@@ -254,7 +252,7 @@ namespace Durin
 		friend class DBodySetup;
 		auto HandleBodySetupChanged(EBodySetupChange Changes) -> void;
 		auto RefreshCollisionBodies(EBodySetupChange Changes = EBodySetupChange::SimpleGeometry
-			| EBodySetupChange::SourceRecipe | EBodySetupChange::QuerySettings) -> void;
+			| EBodySetupChange::SourceRecipe | EBodySetupChange::TraceMode) -> void;
 		auto NotifyCollisionSourceChanged(bool bRebuildComplexBody = false) -> void;
 		auto RefreshComplexCollisionSource() -> void;
 		auto CreateOwnPhysicsMeshInputTask(int32 LODIndex = 0) const

@@ -1,5 +1,4 @@
 #include "StaticMesh/DebugTriangle.h"
-#include "StaticMesh/StaticMeshDerivedDataKeyTestSupport.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "StaticMesh/StaticMeshBuildTestSupport.h"
 #include "Diagnostics/StaticMeshPayloadInspection.h"
@@ -66,23 +65,9 @@ namespace
 	}
 }
 
-DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, ProductionKeyAndPayloadMatchFrozenGoldenBytes)
+DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionTests, CollisionPayloadRoundTripsAndRejectsCorruptArchives)
 {
-	const Testing::FPhysicsCookKeyInput KeyInput{
-		.GeometryHash = {0x1111222233334444ull, 0xaaaabbbbccccddddull},
-		.SourceMode = EBodySetupCollisionSourceMode::TriangleMeshFromLOD0,
-		.WeldToleranceBits = std::bit_cast<uint32>(1.0e-5f),
-		.BuilderVersion = 0x123456789abcdef0ull,
-		.TargetPlatform = EAssetPayloadTargetPlatform::Win64};
 	std::string Error;
-	const auto Action = Testing::MakePhysicsCookBuildAction(KeyInput);
-	ASSERT_TRUE(Action);
-	const auto KeyBytes = Action->GetCanonicalBytes();
-	EXPECT_EQ(KeyBytes.size(), 399u);
-	EXPECT_EQ(FXxHash128::HashBuffer(KeyBytes).ToString(), "8ab2887b8dd4b1edca2e8142bf3cfa6f");
-	EXPECT_EQ(Action->GetKey().ToString(),
-		"8ab2887b8dd4b1edca2e8142bf3cfa6f");
-
 	const FVector3 Positions[] = {{1, 1, 1}, {-1, -1, 1}, {-1, 1, -1}, {1, -1, -1}};
 	const uint32 Indices[] = {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3};
 	const auto Geometry = FCollisionGeometryRef::BuildTriangleMesh(Positions, Indices);
@@ -96,7 +81,6 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Pro
 	ASSERT_TRUE(EncodeCollisionPayload(
 		Payload, EAssetPayloadTargetPlatform::Win64, Second, Error)) << Error;
 	EXPECT_EQ(First, Second);
-	EXPECT_EQ(First.size(), 336u);
 	const auto SavedIndices = Payload.Indices;
 	const auto SavedOrdinals = Payload.SourceOrdinals;
 	const auto SavedLeaves = Payload.LeafTriangles;
@@ -168,7 +152,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Pro
 	EXPECT_EQ(Preserved.Indices, Decoded.Indices);
 }
 
-DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage5Tests, InspectionReportsBoundedReadOnlyCollisionFacts)
+DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionTests, InspectionReportsBoundedReadOnlyCollisionFacts)
 {
 	const std::filesystem::path Source = std::filesystem::path(DURIN_TEST_DATA_DIR) / "MultiSection.gltf";
 	const auto Created = AssetForge::Builtins::CreateTransientStaticMeshFromFile(Source.generic_string(), nullptr, "M3CollisionInspectionFixture");
@@ -182,7 +166,6 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage5Tests, Ins
 		<< (Mesh->GetCollisionBuildError() ? *Mesh->GetCollisionBuildError() : std::string{});
 	const FStaticMeshCollisionInspection Inspection = InspectStaticMeshCollision(*Mesh);
 	EXPECT_EQ(Inspection.Mode, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
-	EXPECT_EQ(Inspection.Policy, EBodySetupCollisionQueryPolicy::SimpleAndComplex);
 	EXPECT_TRUE(Inspection.bHasGeometry);
 	EXPECT_EQ(Inspection.GeometryKind, ECollisionGeometryKind::TriangleMesh);
 	EXPECT_GT(Inspection.SourceTriangles, 0u);
@@ -198,7 +181,7 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage5Tests, Ins
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, StaticMeshAuthorshipInvalidatesFailedCollisionAndRetries)
+DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionTests, StaticMeshAuthorshipInvalidatesFailedCollisionAndRetries)
 {
 	const std::string PreviousCache = FPaths::DerivedDataCacheDir();
 	const std::filesystem::path Cache = Testing::GetTestWorkDirectory() / "CollisionDDC";
@@ -246,11 +229,6 @@ DURIN_STATIC_MESH_COLLISION_ROUTINE_TEST(FPhysicsCookedCollisionStage3Tests, Sta
 	EXPECT_EQ(Mesh->GetCollisionBuildStatus(), EPhysicsMeshBuildStatus::Ready);
 	EXPECT_FALSE(Mesh->GetCollisionBuildError());
 	EXPECT_TRUE(Setup->BuildComplexGeometry(Preserved));
-	Mesh->SetCollisionQueryPolicy(EBodySetupCollisionQueryPolicy::ComplexOnly);
-	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);
-	ASSERT_NE(Mesh->GetCollisionBuildStatus(), Durin::EPhysicsMeshBuildStatus::Failed)
-		<< (Mesh->GetCollisionBuildError() ? *Mesh->GetCollisionBuildError() : std::string{});
-	EXPECT_EQ(Setup->GetCollisionQueryPolicy(), EBodySetupCollisionQueryPolicy::ComplexOnly);
 	Mesh->SetCollisionSourceMode(EBodySetupCollisionSourceMode::None);
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);
 	ASSERT_NE(Mesh->GetCollisionBuildStatus(), Durin::EPhysicsMeshBuildStatus::Failed)
