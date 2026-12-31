@@ -39,10 +39,10 @@ class TestSetupPreflight:
         self,
         tmp_path,
     ) -> None:
-        completed = subprocess.CompletedProcess(['cmake', '--version'], 0, 'cmake version 3.23.5\n', '')
+        completed = subprocess.CompletedProcess(['cmake', '--version'], 0, 'cmake version 3.24.4\n', '')
         with mock.patch.object(preflight, 'find_command', return_value='cmake'), mock.patch.object(preflight.subprocess, 'run', return_value=completed):
             error = preflight.check_cmake(tmp_path)
-        assert 'requires 3.24 or newer' in (error or '')
+        assert 'requires 3.25 or newer' in (error or '')
 
     def test_cmake_lookup_passes_case_insensitive_environment_path(self) -> None:
         with mock.patch.object(toolchain.shutil, 'which', return_value='cmake') as which:

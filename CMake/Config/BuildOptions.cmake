@@ -113,6 +113,17 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 add_definitions(-DUNICODE -D_UNICODE)
 
 if(MSVC)
+	# Embed Debug symbols in objects so shared PCH consumers need no compiler PDB copy.
+	set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
+		"$<$<CONFIG:Debug>:Embedded>$<$<CONFIG:RelWithDebInfo>:ProgramDatabase>")
+
+	# Existing build trees may still cache the pre-CMP0141 default /Zi.
+	foreach(lang IN ITEMS C CXX)
+		if(DEFINED CMAKE_${lang}_FLAGS_DEBUG)
+			string(REGEX REPLACE "^/Zi( |$)" "" CMAKE_${lang}_FLAGS_DEBUG "${CMAKE_${lang}_FLAGS_DEBUG}")
+		endif()
+	endforeach()
+
 	add_compile_options(/MP)
 	add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/utf-8>)
 	add_compile_options(/Zc:preprocessor)

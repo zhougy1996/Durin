@@ -24,7 +24,7 @@ linked worktree with `DevTool worktree prepare`.
   missing policy but never change machine state.
 - Visual Studio 2022 or newer with the **Desktop development with C++** workload, x64 MSVC tools, a Windows SDK, and the English language pack.
 - MSVC Build Tools 14.44 or newer (Visual Studio 2022 17.14). Durin builds in C++23 mode; CMake selects the compiler's corresponding standard flag. Standard-library features used by Durin include `std::format_string`, `std::format`, and `std::source_location`.
-- Git and CMake 3.24 or newer. Windows setup or the first build operation
+- Git and CMake 3.25 or newer. Windows setup or the first build operation
   installs [Ninja 1.13.2](https://github.com/ninja-build/ninja/releases/tag/v1.13.2)
   in `%USERPROFILE%\AppData\Local\Durin\Tools\Ninja\1.13.2`. Worktrees share this verified
   per-user cache. A missing or damaged executable requires access to GitHub.

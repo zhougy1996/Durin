@@ -14,7 +14,7 @@ from ..errors import DevToolError
 from ..toolchain import find_command
 
 MINIMUM_PYTHON = (3, 10)
-MINIMUM_CMAKE = (3, 24)
+MINIMUM_CMAKE = (3, 25)
 MINIMUM_MSVC_TOOLS = (14, 44)
 LONG_PATHS_REGISTRY_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
 LONG_PATHS_REGISTRY_VALUE = "LongPathsEnabled"
@@ -73,7 +73,8 @@ def check_cmake(
         return f'CMake version could not be determined from "{executable}".'
     version = tuple(int(part) for part in match.groups())
     if version < MINIMUM_CMAKE:
-        return f"CMake {version[0]}.{version[1]} is installed; Durin requires 3.24 or newer."
+        minimum = ".".join(map(str, MINIMUM_CMAKE))
+        return f"CMake {version[0]}.{version[1]} is installed; Durin requires {minimum} or newer."
     return None
 
 

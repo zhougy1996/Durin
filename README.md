@@ -9,7 +9,7 @@ dependencies, worktrees, builds, tests, running, and cleanup.
 
 ## Prerequisites
 
-Both platforms require Git, CMake 3.24 or newer, Python 3.10 or newer with
+Both platforms require Git, CMake 3.25 or newer, Python 3.10 or newer with
 `venv`, the LunarG Vulkan SDK, network access to the Python Package Index during
 setup, and GitHub access when the first build prepares third-party dependencies.
 
