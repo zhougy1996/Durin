@@ -459,7 +459,7 @@ namespace Durin
 	{
 		auto Graph = std::make_shared<FRDGCapture>();
 		Graph->Passes = {{.Name = "Depth"}, {.Name = "Lighting", .DeclarationIndex = 1}};
-		Graph->Dependencies = {{0, 1, "SceneDepth"}};
+		Graph->Dependencies = {{0, 1, 0}};
 		Graph->Resources = {{.Name = "SceneDepth"}};
 		Graph->Parameters = {{.bPresent = true, .ResourceId = 0, .Access = ERHIAccess::ColorAttachmentReadWrite, .bDiscard = true},
 			{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0, .Access = ERHIAccess::GraphicsShaderRead}};
@@ -600,7 +600,7 @@ namespace Durin
 		FSceneViewportStatisticsSnapshot Stats{.bAvailable = true};
 		auto Capture = std::make_shared<FRDGCapture>();
 		Capture->Passes = {{.Name = "GBuffer"}, {.Name = "Lighting", .DeclarationIndex = 1}};
-		Capture->Dependencies = {{0, 1, "SceneColor"}};
+		Capture->Dependencies = {{0, 1}};
 		Capture->Resources = {{.Name = "LightGrid"}};
 		Capture->Parameters = {{.PassDeclarationIndex = 1, .bPresent = true, .ResourceId = 0}};
 		FSceneViewportRenderGraphSnapshot Graph{.Capture = Capture, .Revision = 1, .bAvailable = true};

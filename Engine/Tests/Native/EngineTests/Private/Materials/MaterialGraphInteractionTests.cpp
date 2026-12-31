@@ -326,14 +326,15 @@ TEST_P(FMonaMaterialGraphTests, ContextSearchKeepsInsertionPointAndRejectsChange
 	ASSERT_TRUE(Canvas->SelectAndFrame(Id));
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
 	EXPECT_EQ(Graph->GetNodes().size(), Before);
-	Canvas->SetViewport(1.f, {40, 40});
 	ASSERT_NO_FATAL_FAILURE(Open());
 	Graph->RebuildGraph();
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
 	Widget->Refresh();
 	Root.Update();
 	EXPECT_EQ(Graph->GetNodes().size(), Before);
+	Canvas->SetViewport(1.f, {40, 40});
 	ASSERT_NO_FATAL_FAILURE(Open());
+	Canvas->SetViewport(1.f, {0, 0});
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
 	Root.Update();
 	EXPECT_EQ(Root.GetMenuCount(), 0u);
