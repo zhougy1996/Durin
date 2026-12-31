@@ -32,7 +32,7 @@ namespace Durin
 			auto Definition = MakePhysicsCookSessionDefinition(Input.GetMode(), FCollisionCookedData::GetBuildVersion(), 0, Input.GetTargetPlatform());
 			if (!Definition)
 			{
-				Completion({DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, "Physics build definition is invalid.")});
+				Completion({DerivedData::FBuildCompleteParams{.Output = DerivedData::FBuildOutput::MakeError("Physics build definition is invalid."), .Status = DerivedData::EStatus::Error}});
 				return;
 			}
 			using DerivedData::EBuildPolicy;

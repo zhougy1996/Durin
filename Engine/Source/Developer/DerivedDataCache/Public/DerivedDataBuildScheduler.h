@@ -30,7 +30,7 @@ namespace Durin::DerivedData
 		virtual auto ScheduleResolveInputData() -> void = 0;
 		virtual auto ScheduleExecuteLocal() -> void = 0;
 		virtual auto ScheduleCacheStore() -> void = 0;
-		// Called once before completion, including when an inline phase finishes the job reentrantly.
+		// Called once after the completion callback, possibly inside an inline phase.
 		virtual auto EndJob() noexcept -> void = 0;
 	};
 

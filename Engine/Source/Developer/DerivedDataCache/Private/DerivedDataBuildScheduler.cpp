@@ -1,18 +1,8 @@
-#include "BuildSchedulerPrivate.h"
+#include "DerivedDataBuildScheduler.h"
 #include "DerivedDataRequestOwner.h"
 
 namespace Durin::DerivedData
 {
-	auto ToTaskPriority(ERequestPriority Priority) -> Tasks::ETaskPriority
-	{
-		switch (Priority)
-		{
-		case ERequestPriority::High: return Tasks::ETaskPriority::High;
-		case ERequestPriority::Low: return Tasks::ETaskPriority::BackgroundLow;
-		default: return Tasks::ETaskPriority::Normal;
-		}
-	}
-
 	namespace
 	{
 		class FJobSchedule final : public IBuildJobSchedule

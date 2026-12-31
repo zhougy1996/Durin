@@ -9,12 +9,10 @@ namespace Durin::DerivedData
 	class FCompressedCacheValue
 	{
 	public:
-		DERIVEDDATACACHE_API static auto Compress(const FValue& Value, uint64 MaximumEncodedBytes,
-			uint64 MaximumWorkingBytes, uint64* WorkingBytes = nullptr) -> std::expected<FCompressedCacheValue, FCacheError>;
-		DERIVEDDATACACHE_API static auto Load(FSharedByteBuffer Bytes, uint64 MaximumRawBytes,
-			uint64 MaximumEncodedBytes) -> std::expected<FCompressedCacheValue, FCacheError>;
-		DERIVEDDATACACHE_API auto Decompress(uint64 MaximumWorkingBytes) const -> std::expected<FValue, FCacheError>;
-		DERIVEDDATACACHE_API auto GetDecompressionWorkingBytes() const -> uint64;
+		static constexpr uint64 EnvelopeBytes = 64;
+		DERIVEDDATACACHE_API static auto Compress(const FValue& Value) -> std::expected<FCompressedCacheValue, FCacheError>;
+		DERIVEDDATACACHE_API static auto Load(FSharedByteBuffer Bytes, uint64 MaximumRawBytes) -> std::expected<FCompressedCacheValue, FCacheError>;
+		DERIVEDDATACACHE_API auto Decompress() const -> std::expected<FValue, FCacheError>;
 		auto GetEncoded() const -> FSharedByteBuffer { return Encoded; }
 		auto GetRawSize() const -> uint64 { return RawSize; }
 		auto GetRawHash() const -> FXxHash128 { return RawHash; }

@@ -2,15 +2,11 @@
 
 #include "CoreMinimal.h"
 
-#include "DerivedDataValue.h"
+#include "DerivedDataCacheRecord.h"
 #include "Serialization/CompactBinary.h"
 
 namespace Durin::DerivedData
 {
-	namespace Private
-	{
-		struct FBuildCacheRecordAccess;
-	} // namespace Private
 	class FBuildOutput;
 	enum class EBuildMessageSeverity : uint8 { Note, Warning, Error };
 	struct FBuildOutputMessage { EBuildMessageSeverity Severity = EBuildMessageSeverity::Note; std::string Text; };
@@ -41,7 +37,11 @@ namespace Durin::DerivedData
 	class FBuildOutput
 	{
 	public:
-		struct FState;
+		// For failures before a usable output exists.
+		DERIVEDDATACACHE_API static auto MakeError(std::string Diagnostic) -> FBuildOutput;
+		// A selective read retains descriptors for values whose data was not requested.
+		DERIVEDDATACACHE_API static auto Load(const FCacheRecord& Record, FBuildOutputLimits Limits = {}) -> std::expected<FBuildOutput, FCacheError>;
+		DERIVEDDATACACHE_API auto Save(const FCacheKey& Key) const -> std::expected<FCacheRecord, FCacheError>;
 		FBuildOutput() = default;
 		auto IsValid() const -> bool { return State != nullptr; }
 		DERIVEDDATACACHE_API auto HasError() const -> bool;
@@ -60,7 +60,7 @@ namespace Durin::DerivedData
 		DERIVEDDATACACHE_API auto FindMeta(FValueId Id) const -> FCbObjectView;
 	private:
 		friend class FBuildOutputBuilder;
-		friend struct Private::FBuildCacheRecordAccess;
+		struct FState;
 		std::shared_ptr<const FState> State;
 	};
 
@@ -74,7 +74,7 @@ namespace Durin::DerivedData
 		FBuildOutputBuilder(const FBuildOutputBuilder&) = delete;
 		auto operator=(const FBuildOutputBuilder&) -> FBuildOutputBuilder& = delete;
 		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FSharedByteBuffer Data) -> bool;
-		// Reuse the hash of an immutable resident value. References are not products.
+		// Retain the identity and residency of an existing value.
 		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FValue Value) -> bool;
 		DERIVEDDATACACHE_API auto AddMeta(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddObservation(FValueId Id, FCbObject Object) -> bool;

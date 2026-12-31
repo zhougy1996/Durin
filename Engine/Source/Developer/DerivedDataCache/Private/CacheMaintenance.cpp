@@ -25,35 +25,31 @@ namespace Durin::DerivedData
 			}
 			auto AddDiagnostic(const std::filesystem::path& Path, std::string_view Message) -> void
 			{ if (Report.Diagnostics.size() < 32) Report.Diagnostics.push_back(Path.lexically_relative(Root).generic_string() + ": " + std::string(Message)); }
-			auto Load(const std::filesystem::path& Path, uint64 RetainedBytes = 0) -> std::expected<FSharedByteBuffer, FCacheError>
+			auto Load(const std::filesystem::path& Path, uint64 MaximumBytes) -> std::expected<FSharedByteBuffer, FCacheError>
 			{
 				if (auto Checked = Check(); !Checked) return std::unexpected(Checked.error());
 				std::error_code Ec; std::filesystem::path Resolved;
 				if (!FPaths::TryResolveContainedPath(Path, Root, Resolved, Ec)) return Error(ECacheError::StorageFailure, "Maintenance read escaped its root.");
 				const auto Status = std::filesystem::symlink_status(Path, Ec);
 				if (Ec || !std::filesystem::is_regular_file(Status)) return Error(ECacheError::StorageFailure, "Maintenance input is not a regular file.");
-				if (RetainedBytes > Options.MaximumWorkingSetBytes) return Error(ECacheError::ValueTooLarge, "Verification retained-data limit reached.");
-				const auto Budget = std::min({Options.MaximumFileBytes, Options.MaximumReadBytes - Report.ReadBytes, Options.MaximumWorkingSetBytes - RetainedBytes});
+				const auto Budget = std::min(MaximumBytes, Options.MaximumReadBytes - Report.ReadBytes);
 				const auto Size = std::filesystem::file_size(Path, Ec);
 				if (Ec) return Error(ECacheError::StorageFailure, "Cannot stat maintenance input.");
-				if (Size > Budget) return Error(ECacheError::ValueTooLarge, "Verification read/workspace limit reached; increase explicit limits to continue.");
+				if (Size > Budget) return Error(ECacheError::ValueTooLarge, "Verification read size exceeds the file or total read limit.");
 				auto Bytes = FFileHelper::LoadFileToArray(Resolved, {.MaximumBytes = Budget});
 				if (!Bytes) return Error(ECacheError::StorageFailure, Bytes.error().GetMessage());
 				Report.ReadBytes += Bytes->size(); return FSharedByteBuffer::Take(std::move(*Bytes));
 			}
-			auto VerifyBlob(const std::filesystem::path& Path, const FValue* Expected = nullptr, uint64 RetainedBytes = 0) -> std::expected<void, FCacheError>
+			auto VerifyBlob(const std::filesystem::path& Path, const FValue* Expected = nullptr) -> std::expected<void, FCacheError>
 			{
-				auto Bytes = Load(Path, RetainedBytes); if (!Bytes) return std::unexpected(Bytes.error());
-				const auto EncodedBytes = Bytes->GetSize();
-				if (RetainedBytes > Options.MaximumWorkingSetBytes - EncodedBytes)
-					return Error(ECacheError::ValueTooLarge, "Verification retains too much manifest/blob data.");
-				auto Blob = FCompressedCacheValue::Load(std::move(*Bytes), Options.MaximumWorkingSetBytes, Options.MaximumFileBytes);
+				auto Bytes = Load(Path, Options.MaximumFileBytes); if (!Bytes) return std::unexpected(Bytes.error());
+				auto Blob = FCompressedCacheValue::Load(std::move(*Bytes), Options.MaximumRawBytes);
 				if (!Blob) return std::unexpected(Blob.error());
 				const auto Key = FCacheKey::FromString(FCacheBucket::FromString("Content"), Path.stem().generic_string());
 				if (!Key.IsValid() || Path.parent_path().filename() != Key.ToString().substr(0, 2)
 					|| Blob->GetRawHash() != Key.GetHash() || (Expected && (Blob->GetRawHash() != Expected->GetRawHash() || Blob->GetRawSize() != Expected->GetRawSize())))
 					return Error(ECacheError::Corrupt, "Blob address or manifest identity mismatch.");
-				auto Value = Blob->Decompress(Options.MaximumWorkingSetBytes - EncodedBytes - RetainedBytes);
+				auto Value = Blob->Decompress();
 				if (!Value) return std::unexpected(Value.error());
 				return Check();
 			}
@@ -67,17 +63,19 @@ namespace Durin::DerivedData
 				const uint64 MissingBefore = Report.MissingValues;
 				std::expected<void, FCacheError> Valid;
 				if (Value) Valid = VerifyBlob(Entry.Path);
+				else if (Entry.Bytes > Private::MaximumManifestFileBytes)
+					Valid = Error(ECacheError::Corrupt, "Manifest exceeds the format size limit.");
 				else
 				{
-					auto Bytes = Load(Entry.Path); if (!Bytes) return std::unexpected(Bytes.error());
-					const uint64 ManifestBytes = Bytes->GetSize();
+					auto Bytes = Load(Entry.Path, std::min(Options.MaximumFileBytes, Private::MaximumManifestFileBytes));
+					if (!Bytes) return std::unexpected(Bytes.error());
 					const auto BucketPath = Entry.Path.parent_path().parent_path().lexically_relative(Root / Private::CacheRecordNamespace).generic_string();
 					const auto Key = FCacheKey::FromString(FCacheBucket::FromString(BucketPath), Entry.Path.stem().generic_string());
 					if (!Key.IsValid() || Entry.Path.parent_path().filename() != Key.ToString().substr(0, 2))
 						Valid = Error(ECacheError::Corrupt, "Manifest address is invalid.");
 					else
 					{
-						auto Manifest = Private::DecodeCacheManifest(Key, std::move(*Bytes), {}, Options.MaximumFileBytes);
+						auto Manifest = Private::DecodeCacheManifest(Key, std::move(*Bytes));
 						if (!Manifest) Valid = std::unexpected(Manifest.error());
 						else for (const auto& Item : Manifest->GetValues())
 						{
@@ -87,7 +85,7 @@ namespace Durin::DerivedData
 							std::error_code Ec;
 							if (!std::filesystem::exists(Path, Ec) && !Ec)
 							{ ++Report.MissingValues; AddDiagnostic(Entry.Path, "Referenced value is missing."); continue; }
-							Valid = VerifyBlob(Path, &Item.Value, ManifestBytes);
+							Valid = VerifyBlob(Path, &Item.Value);
 							if (!Valid) break;
 						}
 					}
@@ -107,7 +105,7 @@ namespace Durin::DerivedData
 	{
 		if (Options.Root.empty() || !Options.Root.is_absolute() || Options.Operation > ECacheMaintenanceOperation::Clear
 			|| !Options.MaximumEntries || Options.MaximumEntries > 1000000 || !Options.MaximumFileBytes
-			|| !Options.MaximumReadBytes || !Options.MaximumWorkingSetBytes)
+			|| !Options.MaximumReadBytes || !Options.MaximumRawBytes)
 			return Error(ECacheError::InvalidRequest, "Maintenance requires an absolute root and positive bounded limits.");
 		std::error_code Ec;
 		const auto Status = std::filesystem::symlink_status(Options.Root, Ec);

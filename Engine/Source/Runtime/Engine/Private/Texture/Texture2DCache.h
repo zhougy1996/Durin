@@ -14,8 +14,6 @@ namespace Durin
 		std::span<const uint32> MipIndices;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
-		uint64 MaximumEncodedBytes = 2ull * 1024 * 1024 * 1024 + 2 * 1024 * 1024;
-		uint64 MaximumWorkingSetBytes = 4ull * 1024 * 1024 * 1024;
 		std::function<bool()> ShouldCancel;
 	};
 	struct FTexture2DCachedMip { uint32 MipIndex = 0; FTexture2DMipData Data; };

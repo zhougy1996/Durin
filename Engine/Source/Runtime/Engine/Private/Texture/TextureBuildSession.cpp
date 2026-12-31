@@ -13,17 +13,17 @@ namespace Durin::TexturePrivate
 		DerivedData::FBuildSessionFactory Sessions({
 			.Input = {.MaximumTotalBytes = MaximumTextureSourceBytes + 16},
 			.Output = {.MaximumTotalBytes = MaximumTexturePayloadBytes},
-		}, TextureCacheDispatchLimits);
+		});
 	}
 
 	auto FailedBuild(std::string Diagnostic) -> FTextureBuildCompletion
 	{
-		return {DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, std::move(Diagnostic))};
+		return {DerivedData::FBuildCompleteParams{.Output = DerivedData::FBuildOutput::MakeError(std::move(Diagnostic)), .Status = DerivedData::EStatus::Error}};
 	}
 
 	auto CanceledBuild() -> FTextureBuildCompletion
 	{
-		return {DerivedData::FBuildCompleteParams::Canceled({}, DerivedData::EBuildExecutionFlags::None)};
+		return {DerivedData::FBuildCompleteParams{.Output = DerivedData::FBuildOutput::MakeError("Build was canceled."), .Status = DerivedData::EStatus::Canceled}};
 	}
 
 	auto GetBuildDiagnostic(const FTextureBuildCompletion& Build) -> std::string

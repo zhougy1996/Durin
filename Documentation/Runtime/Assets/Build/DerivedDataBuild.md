@@ -4,7 +4,7 @@ Summary: Define the local build service, immutable request inputs, canonical act
 
 Modules: DerivedDataCache, Engine, ShaderBuild
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-31
 
 ## Ownership
 
@@ -40,10 +40,9 @@ and tracks work through completion. TextureCompressor and MeshBuilder remain
 pure recipe modules.
 
 Texture, StaticMesh and physics each configure a DDC `FBuildSessionFactory`
-with family product and dispatch limits. DDC creates a dispatcher lazily per
-factory and uses the module-wide `GetBuild()` registry for every submission.
-Resetting a factory replaces only its cache. Previously created sessions retain
-their cache. Asset managers drain request owners before module unload.
+with family product limits. Factories share the module cache and `GetBuild()`
+registry by default. Resetting a factory replaces its cache for future sessions.
+Existing sessions retain their cache. Asset managers drain request owners before module unload.
 
 ShaderBuild owns Slang state, shader job sharing and in-memory result reuse.
 It registers shader and Metal library functions on an isolated build service.
@@ -68,7 +67,7 @@ Callers construct definition, input, and output builders directly.
 `IBuild` provides function registration, action preparation, and session creation.
 `IBuild::CreateAction` binds a definition and resolved input identities to the
 current registered function without submitting work. Definition-based session
-requests use the same preparation with the session's registry snapshot.
+requests use the same preparation with the function bound at submission.
 Definition, action, and output builders validate and canonicalize their tables
 when freezing them.
 Constants retain typed bool, uint64, float, string, and XXH3-128 overloads.
@@ -114,7 +113,7 @@ duplicate identifiers, verifies exact identities, and enforces metadata, value,
 and byte limits. `FBuildContext` borrows the action and materialized
 inputs and exposes cooperative cancellation. Asset compilation owners retain
 memory estimation, admission and reservations; producer context has no request
-working-set budget. Cache requests retain independent byte and codec limits.
+working-set budget. Storage bounds manifest parsing and blob decoding.
 `IBuildFunction::Build` returns `void`; it reads only through
 `FBuildContext` and publishes values, Compact Binary metadata, notes, warnings,
 deterministic errors, and transient logs into the context-owned output builder.
@@ -132,17 +131,14 @@ families derive every output ID from a fixed family base and index; persisted
 records contain no debug-name dependency. `FValue` owns raw XXH3-128, raw size,
 and optional immutable data. A default value has no data; a constructed empty
 payload has data even though its size is zero. `RemoveData` retains hash and size
-as a descriptor-only reference. Complete build outputs require resident data for
-every value. The `FBuildOutputBuilder` overload accepting
-`FValue` reuses its payload and hash and rejects descriptor-only references.
-Buffer overloads compute the hash once. Persisted decode
-compares that hash with the value descriptor. Output limit checks and record/output
-conversions validate structure and budgets without rehashing immutable values.
-Cache records own independent immutable schema, value, metadata, and message
-tables, retaining shared payload allocations rather than wrapping build outputs.
-`RemoveValueData` produces a descriptor-only record without changing its source.
-A complete build output requires the resident values returned by a full-record
-cache request.
+as a descriptor-only reference. `FBuildOutputBuilder` and `FCacheRecordBuilder`
+insert values in ID order and reject duplicate or null IDs. Adding an `FValue`
+preserves its residency, hash, and size. Buffer overloads compute the hash once.
+Persisted decode compares that hash with the value descriptor. `FBuildOutput` records logical byte counts when frozen.
+`CheckLimits` compares counts and sizes without walking the tables again.
+Every value descriptor contributes its raw size, including repeated content
+and unrequested references. Metadata uses canonical unnamed CB object sizes.
+Cache Put requires all values to be resident.
 Metadata is keyed by `FValueId` and stored as owned bounded
 Compact Binary objects.
 Assembly metadata is deterministic and persisted. `AddObservation` records
@@ -185,11 +181,10 @@ per-value overrides are not exposed until supported by the implementation.
 `FBuildSessionOptions::BuildLimits` can override them when creating a session,
 independently of policy and action identity. `FBuildInputLimits` contains only
 input byte, metadata, and value-count ceilings; output validation uses
-`FBuildOutputLimits`. There is no separate persistence product limit or
-request-selectable completion mode. `FBuildServiceOptions::CacheLimits` configures service-owned cache
-record, encoded-byte, and codec working-set ceilings. An injected `ICache` keeps
-its own configured ceilings. Public Get/Put requests carry no codec or workspace
-options; private backend requests receive the immutable backend configuration.
+`FBuildOutputLimits`. The same product limits apply to local outputs and
+cache hits. Configured table counts and byte limits replace the defaults.
+Saving to a cache record adds no second product check. Storage independently
+bounds the manifest and the distinct payloads decoded by a read.
 Successful completion always returns its validated output. Compression and
 encoding are cache implementation details, not build service or request policy.
 Tests may replace the complete structured cache interface for deterministic
@@ -200,10 +195,10 @@ the public cache interface completes requests through status-bearing responses.
 An empty optional is a normal miss and emits no diagnostic. Backend failure is a
 real error and is never labeled corruption. When policy allows local build, a
 miss, rejected record, or cache infrastructure failure falls through once to
-resolution/build. Before accepting a hit, the session compares its output schema
-name and version with the prepared action's function descriptor and rejects
-records containing error messages. A mismatch or cached error takes the same
-fallback path. A session may supply a thread-safe `ValidateOutput` callback.
+resolution/build. A full query requires a matching key, resident values and the
+action's output schema and version. A valid hit with an error diagnostic completes
+with `CacheQueryHit` and `EStatus::Error` without local execution. For successful
+products a session may supply a thread-safe `ValidateOutput` callback.
 It receives the action, the immutable output, and its source. An empty diagnostic
 accepts the output. Texture checks target and mip layout, StaticMesh checks
 geometry and material slot count, and physics checks the collision mode and
@@ -231,54 +226,44 @@ The cache validates and decodes persisted bytes before
 returning a record. Cache-query failures are logged by DDC before the build falls
 back; their internal reason is not returned as completion data.
 
-The private `BuildCacheRecordPrivate.h` adapter converts validated Build output
-into a generic keyed record. Its opaque metadata stores the build format marker,
-output schema/version, metadata table, and deterministic messages. The inverse
-adapter validates this structure and retains existing immutable values without
-rehashing their payloads. Transient logs and observations never enter the record.
-Only the Build layer interprets these fields; cache storage validates generic
-record/attachment integrity. The synchronous `QueryBuildCacheRecord` returns a partial view
-with parsed metadata and resident data for required IDs. Unrequested values
-can remain references. Only full reads produce a complete build output.
-The adapter submits the resulting record to the cache. The cache encodes, compresses, and stores it. Record or
-cache-store failure preserves successful completion with the validated local output.
-This also applies to a canceled store response while the request owner remains
-active. DDC logs store failures. Fresh invalid producer output
-and outputs containing errors or transient logs never reach persistence.
+`FBuildOutput::Save` creates a keyed record with shared immutable values.
+`FBuildOutput::Load` reads its build format marker, output schema and version,
+metadata and diagnostics. Only Build interprets these fields. Explicit conversion
+can carry messages and logs. Observations stay local. The session skips automatic
+storage for errors and logs, and preserves local success when saving or storing fails.
+
+Full and selective queries use the same `FBuildOutput`. The synchronous
+`QueryBuildCacheRecord` requires data for selected IDs. Other values can retain
+only their hash and size. Callers use `HasData()` to distinguish those references
+from resident empty buffers.
 
 The [cache storage contract](DerivedDataCacheStorage.md) owns the canonical CB
 manifest, versioned attachment identities, full/metadata/selected queries,
-byte/codec budgets, integrity validation, and retain-only atomic publication.
+format bounds, integrity checks on reads, and atomic publication.
 Build sessions retain complete-output validation and local-result preservation.
 
 An output containing an error message discards its values, completes with
 `EStatus::Error`, and is not persisted. The next request for the same action
-queries the cache and can build again. Previously stored error records are
-rejected and rebuilt when local execution is allowed. Infrastructure failures
-and cancellation are never cached. Execution failures
-may return an observation-only diagnostic output; partial values and metadata
-are discarded. Cancellation returns a diagnostic output without product values.
+queries the cache and can build again. Infrastructure failures and cancellation
+are never cached as build results.
 
 ## Completion and failure
 
-Accepted work completes exactly once with `FBuildCompleteParams`:
+The completion callback receives `FBuildCompleteParams` with `CacheKey`,
+`Output`, `BuildStatus` and `Status`. Check `Status` before using the product.
 
-- `EStatus::Ok` owns one validated output without error messages.
-- `EStatus::Error` owns diagnostic output, including for infrastructure failure.
-- `EStatus::Canceled` owns diagnostic output without product values.
+- `EStatus::Ok` supplies the validated product.
+- `EStatus::Error` supplies diagnostic output. A failure before production,
+  a rejected local product or a failed freeze yields a bounded error log.
+- `EStatus::Canceled` takes precedence over success or failure. Cancellation
+  before freeze adds an error log. After freeze the session delivers the existing
+  output unchanged, including any values and metadata. A canceled store can
+  therefore return a complete local output. Its presence does not authorize use.
 
-There is no family-specific producer failure type or validation receipt in DDC.
-Families interpret status, deterministic messages and their own structured
-completion observations. Message and log text is display data, never control-flow identity. Typed
-assemblers reparse and revalidate immutable output at their trust boundary.
+Families interpret deterministic messages and structured observations.
+Message and log text is for display. Typed assemblers validate successful
+outputs at their trust boundary.
 
-The completion exposes `CacheKey`, `Output`, `BuildStatus` and `Status` directly.
-There is no expected result or private completion adapter. Diagnostic construction
-uses empty keys and invalid outputs directly, without optional wrappers. Final
-owner cancellation preserves existing messages, logs, observations and schema while
-removing product values and metadata. Cancellation does not synthesize an error log;
-`Status` expresses cancellation independently of any existing producer errors.
-An already diagnostic-only canceled output is reused without rebuilding it.
 `BuildStatus` records a submitted cache query (`CacheQuery`), a validated cache
 hit (`CacheQueryHit`), local execution, a submitted cache store (`CacheStore`),
 and a successful store response (`CacheStoreHit`).
@@ -287,13 +272,11 @@ Optional observations live only in the returned cold output.
 
 Deterministic producer errors are bounded output messages. Non-deterministic
 producer logs have their own category, severity, and text and make the output
-non-cacheable. `FailExecution` reports resource, environment or unclassified
-recipe failures without a product or persistence. Existing observations may
-accompany the failure; bounded diagnostic text lives in Output messages and logs,
-with no separate completion error string. Only input-determined failures
-use `AddError`; neither these errors nor budget and module failures become cache entries.
-Adapter versions are advanced to invalidate previously misclassified failures. Cache and input infrastructure failures are logged by their owning
-layer and are not translated into request-level phase or cause objects.
+non-cacheable. `FailExecution` appends an error log to the current builder.
+Freezing an output with errors clears product values and retains metadata,
+observations and earlier diagnostics. Only input-determined failures use
+`AddError`. Cache and input infrastructure failures are logged by their owners.
+
 Cancellation is a distinct terminal status, controlled through `IRequestOwner`.
 Request options contain no cancellation token or predicate. Build stages observe
 the caller owner cancellation state directly; canceling one owner does not affect
@@ -314,46 +297,47 @@ Session creation returns a session handle directly and has no admission-result w
 
 ## Sessions and lifecycle
 
-`GetBuild()` uses the process-wide factory registry. It enumerates
-`IBuildFunctionFactory` through
-`IModularFeatures` and subscribes to registration and unregistration using
-`AddRaw`. Each notification updates the affected factory entry while the
-feature list is locked. The registry configures a factory once per registration
-and reuses that entry when publishing a snapshot. The first valid registration
-for each function name wins. Removing it lets the next valid factory with the
-same name take over for new sessions. Registration and shutdown of production
-factories run on the module-control thread. Each session shares the immutable
-snapshot available when it is created. Old sessions and accepted requests own
-their functions. Any owner unloading executable code must retire those users
-before releasing the library.
+`GetBuild()` discovers `IBuildFunctionFactory` providers through
+`IModularFeatures` and tracks registration changes on the module-control
+thread. A function name has one active provider. Duplicate names are rejected.
+Only the registered provider can withdraw its entry. A rejected provider must
+register again after the name becomes available.
 
-`CreateBuild()` creates an isolated build system with explicit function
-registration. Each build system provides default configuration and a default
-cache. A session captures its registry snapshot when created and may override
-the product limits and cache through `FBuildSessionOptions`.
+`CreateBuild()` owns an isolated registry populated through explicit
+registration. Sessions share their service's live registry. Each submission
+binds one function and its validated descriptor before scheduling any work.
+Later registrations and withdrawals affect subsequent submissions, including
+those made through existing sessions. A submitted action must match the bound
+descriptor and build system version. A job keeps its function through cache
+lookup, fallback and completion. Before unloading code, drain jobs that use it.
+
+Each build system provides default configuration and a default cache.
+A session may override the product limits and cache through `FBuildSessionOptions`.
 `FBuildSession::Build` uses the UE parameter order: definition or action, optional
 inputs, policy, request owner, and a move-only completion callback. Resolver and
 resource limits are fixed by session/service configuration; there is no per-request
 configuration or separate failure result.
-One request owns that callback through admission, cancellation and completion;
-there is no copied fallback callback or separate submission-result channel.
+One job owns the callback, the pending step and a single completion result.
+The job accumulates execution flags as it submits work. The accepted output
+stays in that result while a store is pending, including when scheduling the
+store fails.
+
 Each build service shares its default `IBuildScheduler` across sessions. For each submission,
 `BeginJob(Job, Owner)` creates one `IBuildJobSchedule`. Its hooks govern input metadata,
 action key preparation or validation, cache query, optional hit validation,
 missing input data, local execution and cache store. A warm hit skips input data
 resolution and local execution.
-The scheduler advances each phase exactly once with `Job.StepExecution()` or reports failure
-with `Job.SetError()`. Deferred work must retain the job and participate in the request owner.
-Every successfully created schedule receives `EndJob()` once, before the user's completion
-callback, including on error and cancellation. Phase methods can complete the build inline.
+Each phase hands control to one successor. A scheduler calls `Job.StepExecution()`
+or `Job.SetError()` once. Resolver and cache callbacks resume the job on their
+calling thread. Deferred work retains the job and participates in the request
+owner. Inline execution can finish the job before the scheduling hook returns.
+The completion callback runs before `EndJob()`. Every schedule returned by
+`BeginJob()` receives one `EndJob()`, including on failure and cancellation.
 The default task scheduler dispatches key preparation, metadata, hit validation, payload resolution and local
 execution to Core workers. Cache query and store submit directly to the configured cache.
 The inline scheduler advances all phases on the calling thread.
-Cache operations use
-their request owner for cancellation and waiting, without returning batch handles.
-Canceling a queued operation completes its callback. Its stale scheduler thunk may
-subsequently run or drop without retaining producer resources or delaying logical
-owner completion. Before Core starts
+Cache operations use their request owner for cancellation and waiting.
+Before Core starts
 or after it stops, the standard scheduler executes inline without starting or
 stopping Core. Asset producers explicitly nest their operation completion when parent completion must include it.
 
@@ -365,109 +349,74 @@ producer scheduler; warm hits skip data resolution and local production.
 `CreateSession` accepts a name, input resolver and optional producer scheduler.
 `GetName` exposes the immutable session identity. Cache dispatch is configured by
 the cache implementation. Sessions use the build system's shared default cache
-or an explicitly supplied `ICache`. Asset families specify product and dispatch limits.
+or an explicitly supplied `ICache`. Asset families specify product limits.
 DDC selects the shared cache I/O pool independently of the session's producer scheduler and the task scheduler lifecycle.
 This two-worker pool is separate from the file backend so a cache miss can synchronously resolve package-backed source data.
-A cache worker waiting for another queued cache operation can execute that operation directly.
-Other callers wait for completion. Request owners drain accepted work through callbacks.
+A worker or any thread calling `Wait` can claim queued I/O and run its callback.
+`Cancel` uses the same path after marking the owner canceled. Pending operations
+skip the backend and deliver `Canceled`. If a worker already claimed the request,
+the owner waits through completion. Queue abandonment uses the same execution path.
 Injected `ICache` implementations are consumed through their public Get/Put
 contract. Synchronous callers submit through the same build pipeline and wait
 on their request owner.
 Sessions are move-only resource handles, not request owners. Releasing a session
-or build service does not cancel admitted work. The request retains the registry,
+or build service does not cancel admitted work. The request retains its function,
 resolver, scheduler and cache until completion. Asset managers drain their requests
 and ShaderBuild joins its DDC work before releasing module services. There are no
 Session/IBuild Close or Drain APIs, request tables, or admission counters.
 
 Public `ICache::Get` and `Put` accept batches, an owner, and a completion callback,
 and return void. Every item receives one `FCacheGetResponse` or `FCachePutResponse`,
-including batch rejection. Responses carry request name/user data, the record or key,
-and `EStatus`. A miss is an error response; its key-bearing record contains no
-requested data. Callers use Status to determine availability. Backend errors,
+including canceled items. Both responses carry the request name, user data,
+record and `EStatus`. Read the key from `Record.GetKey()`. A successful Put
+returns the effective record. A miss returns an error with a key-bearing
+record that contains no requested data. Callers use Status to determine availability. Backend errors,
 query statistics, and dispatch handles stay private. Empty batches do no work.
 Completion order need not match input order, and callbacks may run inline.
-The concrete cache keeps atomic batch admission and directly delivers public
-responses. Rejection uses the same per-item callback path as ordinary completion.
-There is no separate asynchronous cache interface or submission-result protocol.
-Completion callbacks are move-only and retain one shared callable across a batch.
-Ordinary inline batches advance iteratively; explicit nested inline submissions
-complete synchronously before returning to the outer callback. Selection IDs and
-request tags are copied and records retain immutable storage.
+The default cache copies each batch before dispatch. One owner request runs
+the batch with one move-only callback. The callback can release the original
+array on its first invocation. Cancellation skips remaining backend calls and
+returns `EStatus::Canceled` for each remaining item.
 Captured cancellation and callback state must
 remain valid until the request owner drains. Callers stop submitting before owner
 destruction. Build and Cache accept the same `IRequestOwner`. An owner retains mutable priority, cancels current/future work,
-and waits through callbacks and request-buffer/callable release. Same-owner and
-pending same-cache waits anywhere in a nested completion stack are rejected;
-reentrant destruction still cancels and leaves shared accounting alive.
+and waits through callbacks and request-buffer/callable release. Callbacks must not
+wait on or synchronously cancel their own owner.
 
-`FRequestBarrier` registers a scoped request with the existing owner protocol.
-It keeps `Poll` and external waits pending until submitting code publishes its
-handles, including nested inline submissions. Cancellation cannot release the
-barrier; the barrier must be released before an external wait can finish. A barrier
-may also span a single-flight subscription. Priority changes propagate to active
-requests and reorder queued native tasks under the queue lock, preserving their age.
+`FRequestBarrier` keeps the owner pending while a submission or completion callback
+can register requests. `Wait` and `Cancel` visit active requests outside the owner
+lock. When only barriers remain, they wait for the last barrier to leave and check
+again for requests. Neither operation may run on a thread holding a barrier for
+that owner.
 
-The private `CreateCacheForBackend` factory uses the shared DDC I/O pool. Its default limits admit
-at most 4,096 pending/active items with two active operations.
-`FCacheDispatchLimits` configures concurrency (clamped to 1..64), capacity
-(clamped to 1..4096), and queued data bytes (512 MiB by default). Active slots cover I/O
-and compression/decompression. Completion releases the active slot before invoking the callback. Priority selection has FIFO
-ties; after 32 dispatch turns of waiting, the oldest pending item wins. This
-fairness policy is internal, using admission/dispatch turn differences rather
-than updating every queued item. An admitted pending item is dispatched within
-32 plus capacity further dispatch turns,
-provided active work completes. Mutable owner priority is sampled at dispatch.
-Atomic item/byte admission rejection completes every item with `EStatus::Error`
-(or Canceled for a canceled owner). Capacity and backend failure details remain
-in cache diagnostics; request consumers do not branch on those reasons.
+`SetPriority` snapshots active requests and forwards the new value once to each
+outside the owner lock. Concurrent changes can reach an individual request in
+a different order. A priority barrier also replays changes to newly registered
+requests until the owner priority is stable. Queued cache work can change
+priority. Core tasks launched through `LaunchTask` use their submission priority.
 
-Queued-data charges cover owned value-policy override entries and distinct
-payload/metadata backing capacities within each Put record. Shared policies are
-charged conservatively per request. Fixed
-request overhead uses item admission; record tables use existing record limits.
-A uniform-policy Get therefore needs no queued-data bytes even when this budget
-is zero. A slice charges its entire retained allocation;
-shared allocations across separate requests are charged conservatively per request.
-Charges remain through callback exit and are released when request buffers are released. Request objects, record value-descriptor tables, opaque callable captures,
-allocator/container spare capacity, backend result data, and active codec workspace
-are excluded; this is a coarse queued-data budget, not an RSS bound.
-Each private backend request receives the configured record/encoded/workspace ceilings. This controls
-operation concurrency and retained admission, not a new global asset memory
-reservation. `Close` stops admission and cancels accepted items; `Drain` waits
-for them without closing admission itself. Adapter destruction closes and drains;
-drain from its completion stack returns `WouldBlock`. Cooperative cancellation
+The cache submits accepted requests directly to the shared DDC I/O pool.
+The pool schedules work by owner priority and handles priority changes.
+Producers control the volume of outstanding work. The queue retains batch
+data until completion without reserving bytes or limiting the item count.
+Storage bounds file reads and decoded payloads.
+Each batch keeps its backend alive until completion.
+Releasing the cache, including inside a callback, leaves accepted requests with
+their owners. DDC drains its shared I/O pool at module shutdown. Cooperative cancellation
 cannot interrupt an already running filesystem or Zstd call. Put checks between
 values and before manifest publication; canceled replacements preserve the old
-manifest and may leave retain-only orphan blobs. A final atomic write already
+manifest and may leave orphan blobs. A final atomic write already
 started may finish after cancellation.
-
-Content reads with the same cache root, bucket/hash, and encoded bound share an
-in-flight immutable blob allocation. The read is forgotten immediately after
-completion, including failures; this is not a resident hot cache. Each consumer
-still validates the blob and inflates under its own budget. Query read-byte
-statistics charge physical reads to the leader; followers charge zero blob-read
-bytes while still counting their own distinct-identity resolution/decoded bytes
-and conservative retained workspace. The table holds at most 64 physical reads,
-with at most 64 joined waiters per read; overflow proceeds independently without
-retaining another table entry. Waiter cancellation stops only that wait, and a
-canceled leader still publishes a completed physical read to its other waiters.
-Synchronous filesystem I/O itself remains non-interruptible. Cross-request sharing
-retains encoded reads only; decoding is request-local so its cancellation and
-workspace budget remain independent.
 
 Scheduled builds prepare action identity, submit a full async Get, and release
 the Worker task. A usable full hit completes directly; misses/rejections resume
 resolution and production on the captured producer scheduler. Metadata description
-runs once, full output conversion remains mandatory, and owner priority, product limits, and backend resource ceilings are
-preserved across continuations. A valid local output is retained through async
-Put; write admission, serialization, dispatch, backend failure, or a dropped write
-cannot discard it. Build has one completion boundary: a cache hit completes after
-validation; a local build completes after its cache-store response, or immediately
-when no store is required. Store admission, encoding, dispatch, and backend
-failures preserve a successful local output. Error outputs complete without
-submitting Put. Owner cancellation before completion returns Canceled and
-discards products, including while persistence is queued or running. A completed store can
-remain useful in the cache even if its canceled request discards the result.
+runs once, full output conversion remains mandatory, and owner priority and product limits are
+preserved across continuations. A cache hit completes after validation. A local build
+completes after the store response or immediately when no store is required.
+Error outputs skip Put. Store failures preserve a successful local output.
+Cancellation changes the completion status to `Canceled` and retains any frozen
+output. A store already committed can still serve later queries.
 There is no early-result notification or separate result-ready state.
 
 The completion callback runs exactly once. Its return is not owner completion:
@@ -480,22 +429,15 @@ preparation retain the known key; deterministic messages and cache diagnostics
 preserve their existing format. Materialized inputs are released after local
 production; the session resolver remains available through build completion.
 
-A scheduler executes or retains its thunk for at-most-once execution. There is no
-separate dispatch-rejection result channel. Dropping queued build work completes with Error unless the owner was canceled.
-Public builds expose no request handle: owner cancellation signals pending/running
-work, and owner waiting joins the registered requests and their callbacks.
-Internal scheduler wait handles support Core worker helping. Schedulers without
-wait handles require external progress. Completed/canceled requests do not wait
-for stale thunks that retain no producer/resolver resources. Callbacks run without
-session locks; callback exceptions cannot break accounting.
+Callbacks run without session locks. Callback exceptions cannot break accounting.
 
 `IRequest` exposes intrusive `AddRef`/`Release`, `Cancel`, `Wait` and priority
 updates. `IRequestOwner` registers raw request pointers through `Begin` and returns
 the retained `TRefCountPtr<IRequest>` through `End`. Its callback overload begins a
 barrier, ends tracking, invokes the callback while retaining the request, then
 releases the barrier. Barrier counters remain private; there is no separate
-nonblocking owner-cancellation interface. Early failure callbacks use the same callback scope and barrier, and
-partial admission failure ends every registered request before reporting errors.
+nonblocking owner-cancellation interface. A submission barrier covers callbacks
+for requests rejected before registration.
 
 `FRequestOwner` is a movable, noncopyable RAII facade, with conversions to
 `IRequestOwner&` and `IRequest*`. It supplies cancellation, `Wait`, `Poll`, priority
@@ -521,38 +463,27 @@ Owner completion means it has no active requests or barriers. Public
 Begin precedes execution, and the body calls End with the callback. Cancel waits
 for that task; it does not execute an alternate cancellation body. Native waits
 may help execute queued work. There is no retirement subscription or idle observer.
-A cache operation is one owner-registered request and directly holds its scheduler
-wait handle; cache dispatch does not register another request. Private build dispatch
-and cache operations end at their logical callback boundary. Stale scheduler thunks
-do not extend owner completion. ShaderBuild delivers results directly to registered Engine jobs.
+Each cache batch registers once with its owner and forwards priority
+changes to the queued work. ShaderBuild delivers results directly to registered Engine jobs.
 The last result makes its batch eligible for finalization and wakes manager waiters.
 
-Each Build stage uses the caller's public owner protocol. The pipeline retains
-session resources, data and its unique completion callback. Request data lives
-directly in the build request state, without a separately shared data allocation.
-An action supplied by the caller is owned once and validated in place. Definitions
-alone go through action construction. Local execution takes action ownership and
-releases definition/action metadata before cache persistence; the cache key remains
-as the completion identity. Inputs and pending store output have independent lifetimes.
+The job validates a supplied action in place or prepares one from a definition.
+It retains the action and inputs through cache-hit validation so a rejected hit
+can fall back to local execution. It releases the definition, action and inputs
+before scheduling persistence or delivering completion. The store stage converts
+the accepted output to a record using the key in the completion result.
 Continuations are submitted before the End callback barrier is released. Requests and barriers retain
 the private concrete owner independently of its facade; implementations consuming
 `IRequestOwner&` do not cast it to that concrete type. Begin requires a barrier
 for registration after the first request, matching UE.
-
-Priority propagation snapshots requests under the owner lock and invokes request
-methods outside it. Priority barriers replay changes for late registrations;
-forwarding and task-handle publication converge on the latest owner priority
-without holding a lock across downstream calls. Callback completion and dispatch
-publication have separate responsibilities.
 
 `FBuildSession::Build` takes a definition/action, optional inputs, policy, owner and
 move-only callback, and returns void. Service build budgets are configured through
 `FBuildServiceOptions::BuildLimits`. Internal family session profiles capture their
 resolver and limits before Build; the public Build call carries no request options.
 The session resolver remains available through build completion. Captured inputs
-may be supplied alongside a session resolver. Memory reservations and raw, encoded
-and resident size limits remain independent protections. Typed synchronous
-consumers receive one completion; async consumers receive it through their callback.
+may be supplied alongside a session resolver. Asset managers own memory reservations.
+Synchronous consumers receive one completion. Async consumers receive it through their callback.
 Product validation and assembly may still return domain-specific errors.
 
 DDC admission does not capture a Core scope or allocate per-request scope anchors.
@@ -580,20 +511,14 @@ dispatch handles are private. The per-job scheduling protocol is public;
 public session configuration selects only the producer scheduler. Tests that require inline callbacks or manual queue progress explicitly inject a dispatcher through `CreateCacheWithScheduler`.
 Managers drain DDC before Core scheduler shutdown.
 
-Inline cache dispatch permits callback reentry and does not use the asynchronous
-queue's concurrency gate. Nested inline builds complete before the enclosing
-callback returns. Asynchronous dispatch bounds backend IO concurrency and queued
-request capacity separately. An operation releases its IO slot before invoking its
-business callback, so another owner on the same cache can progress while that
-callback is active. Request buffers and retained-byte accounting remain live until
-the callback exits. Private operation wait handles cover only their own operations.
+Inline dispatch supports callback reentry. Nested inline builds complete
+before the enclosing callback returns. Private operation wait handles cover only their own operations.
 Waiting on another request is not rejected solely because it shares the cache.
 Self-waits and draining a cache that includes the current callback remain rejected.
 Shader callbacks record results without waiting on the DDC owner.
 
 Request owners cancel and join accepted builds through registered request completion
-and callback exit. Session release does not cancel requests. Stale
-thunks retain no producer/resolver owners after their request completes.
+and callback exit. Session release does not cancel requests.
 
 Texture2D and TextureCube compilation owners submit through task-scheduled sessions.
 They release their dispatch worker immediately and retain a build request owner
@@ -607,8 +532,8 @@ on the game thread.
 Engine asset families and ShaderBuild use the same session configuration for
 synchronous and asynchronous work, binding the captured resolver on creation.
 Synchronous callers wait for their own results even when submission returns
-before completion. Captured input description runs inside the accepted request. Producer scheduling adds no second asset reservation. Cache working-set limits
-remain independent of producer execution and never affect action identity. These synchronous wrappers
+before completion. Captured input description runs inside the accepted request.
+Producer scheduling adds no second asset reservation. These synchronous wrappers
 retain their existing execution contract: scheduling continuations back onto an
 already occupied asset worker can nest unrelated asset tasks and violate their
 mailbox/barrier protocol. Task-scheduled build sessions release producer workers
@@ -633,11 +558,7 @@ validates its request profile.
 
 Texture2D, TextureCube, and VolumeTexture share texture-owned submission
 configuration for import, detached build, Cook, and platform-cache owner work
-(including authored PostLoad and editor rebuilds). Their shared cache dispatcher admits up to 2.5 GiB of
-retained request data. The 2 GiB product ceiling plus 512 MiB of headroom allows
-large products, including their cache metadata and backing capacity, to enter
-the queue when sufficient budget remains. Codec and backend working-set ceilings
-are independent of this admission budget.
+(including authored PostLoad and editor rebuilds). The texture product ceiling is 2 GiB.
 Cube requests submit the source identity directly. Projection runs only on a cache miss.
 All three async paths forward a single move-only completion to the texture
 compilation manager. It checks cancellation before assembling CPU data, extracts

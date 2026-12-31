@@ -1,16 +1,15 @@
 #pragma once
 
-#include "BuildSchedulerPrivate.h"
+#include "CacheDispatchPrivate.h"
 
 namespace Durin::DerivedData::TestSupport
 {
-	inline auto CreateInlineWorkScheduler() -> std::shared_ptr<IWorkScheduler>
+	inline auto CreateInlineWorkScheduler() -> std::shared_ptr<ICacheScheduler>
 	{
-		class FInlineWorkScheduler final : public IWorkScheduler
+		class FInlineWorkScheduler final : public ICacheScheduler
 		{
 		public:
-			auto IsInline() const -> bool override { return true; }
-			auto Schedule(const FBuildScheduleParams&, std::function<void()> Work) -> std::shared_ptr<IBuildScheduledWork> override
+			auto Schedule(ERequestPriority, TMoveOnlyFunction<void()> Work) -> std::shared_ptr<ICacheScheduledWork> override
 			{
 				Work();
 				return {};

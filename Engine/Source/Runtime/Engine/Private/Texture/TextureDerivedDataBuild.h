@@ -18,11 +18,6 @@
 
 namespace Durin::TexturePrivate
 {
-	// Admit a maximum-sized product with headroom for metadata and retained backing capacity.
-	inline constexpr DerivedData::FCacheDispatchLimits TextureCacheDispatchLimits{
-		.MaximumRetainedBytes = MaximumTexturePayloadBytes + DerivedData::FCacheDispatchLimits{}.MaximumRetainedBytes,
-	};
-
 	ENGINE_API auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind,
 		ETextureSourceFormat Format = ETextureSourceFormat::Invalid)
 		-> DerivedData::FBuildInputReference;

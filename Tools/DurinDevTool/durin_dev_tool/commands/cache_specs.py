@@ -13,7 +13,7 @@ def _operation(name: str, summary: str) -> CommandSpec:
             argument("--max-entries", type=int, help="scan entry limit, at most 1000000"),
             argument("--max-file-bytes", type=int, help="maximum verification input allocation"),
             argument("--max-read-bytes", type=int, help="total verification read limit"),
-            argument("--max-working-bytes", type=int, help="retained verification payload/codec limit"),
+            argument("--max-raw-bytes", type=int, help="maximum uncompressed bytes per verified blob"),
             REPORT_FORMAT,
         ), defaults=(("operation", name),),
     )

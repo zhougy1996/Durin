@@ -1,13 +1,12 @@
 #include "DerivedDataBuildOutput.h"
-#include "BuildCacheRecordPrivate.h"
 #include "DerivedDataBuildValidation.h"
+#include "DerivedDataCacheRecordPrivate.h"
 #include "Serialization/BinaryFormat.h"
 
 namespace Durin::DerivedData
 {
 	namespace
 	{
-		auto IsIdentifier(std::string_view Id) -> bool { return Private::IsBuildValueIdentifier(Id); }
 		auto CanonicalObjectBytes(const FSharedByteBuffer& Bytes) -> uint64
 		{
 			// An owned CB object may be a named field retained from a manifest.
@@ -16,10 +15,11 @@ namespace Durin::DerivedData
 			if (!ReadLittleEndianAt(Bytes.GetBytes(), 1, NameBytes)) return Bytes.GetSize();
 			return Bytes.GetSize() - NameBytes;
 		}
-		auto IsValidMessage(const FBuildOutputMessage& Message) -> bool
+
+		auto IsValidMessage(EBuildMessageSeverity Severity, std::string_view Text) -> bool
 		{
-			return Message.Severity <= EBuildMessageSeverity::Error && Message.Text.size() <= 4096
-				&& Message.Text.find('\0') == std::string::npos;
+			return Severity <= EBuildMessageSeverity::Error && Text.size() <= 4096
+				&& Text.find('\0') == std::string_view::npos;
 		}
 		auto IsValidLog(const FBuildOutputLog& Log) -> bool
 		{
@@ -39,12 +39,42 @@ namespace Durin::DerivedData
 		std::vector<FBuildOutputMessage> Messages;
 		std::vector<FBuildOutputLog> Logs;
 		std::vector<FBuildOutputMeta> Observations;
+		uint64 MetadataBytes = 0;
+		uint64 ObservationBytes = 0;
+		uint64 TotalBytes = 0;
+		bool HasError = false;
+
+		auto Freeze(FBuildOutputLimits Limits) && -> std::expected<FBuildOutput, std::string>
+		{
+			for (const auto& Item : Metadata) MetadataBytes += CanonicalObjectBytes(Item.Object.GetBytes());
+			for (const auto& Item : Observations) ObservationBytes += CanonicalObjectBytes(Item.Object.GetBytes());
+			TotalBytes = MetadataBytes + ObservationBytes;
+			for (const auto& Message : Messages)
+			{
+				HasError |= Message.Severity == EBuildMessageSeverity::Error;
+				TotalBytes += Message.Text.size();
+			}
+			for (const auto& Log : Logs)
+			{
+				HasError |= Log.Severity == EBuildLogSeverity::Error;
+				TotalBytes += Log.Category.size() + Log.Text.size();
+			}
+			if (HasError) Values.clear();
+			for (const auto& Item : Values)
+			{
+				if (Item.Value.GetRawSize() > UINT64_MAX - TotalBytes) return std::unexpected("Build output size overflow.");
+				TotalBytes += Item.Value.GetRawSize();
+			}
+			FBuildOutput Output;
+			Output.State = std::make_shared<const FState>(std::move(*this));
+			if (auto Valid = Output.CheckLimits(Limits); !Valid) return std::unexpected(std::move(Valid.error()));
+			return Output;
+		}
 	};
 	struct FBuildOutputBuilder::FState
 	{
 		FBuildOutput::FState Data;
 		FBuildOutputLimits Limits;
-		bool Frozen = false;
 		std::string Error;
 	};
 	auto MakeBuildMetadata(FSharedByteBuffer Payload) -> std::expected<FCbObject, std::string>
@@ -52,69 +82,24 @@ namespace Durin::DerivedData
 	auto GetBuildMetadataPayload(const FBuildOutput& Output, FValueId Id) -> FSharedByteBuffer
 	{ const auto Field = Output.FindMeta(Id).Find("Payload"); const auto Payload = Field.AsBinary(); return Payload ? *Payload : FSharedByteBuffer{}; }
 
-	template<typename T>
-	static auto Validate(const T& Data, FBuildOutputLimits Limits, bool RequireData = true)
-		-> std::expected<void, std::string>
+	auto FBuildOutput::MakeError(std::string Diagnostic) -> FBuildOutput
 	{
-		if (!IsIdentifier(Data.Schema) || !Data.SchemaVersion) return std::unexpected("Build output schema is invalid.");
-		if (Data.Values.size() > std::min<uint32>(Limits.MaximumValues, 4096)
-			|| Data.Metadata.size() > std::min<uint32>(Limits.MaximumMetadata, 4096)
-			|| Data.Messages.size() > std::min<uint32>(Limits.MaximumMessages, 128))
+		FBuildOutputBuilder Builder("Build.Diagnostics", 1);
+		Builder.AddLog("DerivedData", EBuildLogSeverity::Error, Private::BuildErrorText(std::move(Diagnostic)));
+		return std::move(Builder).Build().value();
+	}
+
+	auto FBuildOutput::CheckLimits(FBuildOutputLimits Limits) const -> std::expected<void, std::string>
+	{
+		if (!State) return std::unexpected("Build output is empty.");
+		if (State->Values.size() > Limits.MaximumValues || State->Metadata.size() > Limits.MaximumMetadata
+			|| State->Messages.size() > Limits.MaximumMessages || State->Logs.size() > Limits.MaximumLogs
+			|| State->Observations.size() > Limits.MaximumObservations)
 			return std::unexpected("Build output table limit exceeded.");
-		uint64 Total = 0, MetadataBytes = 0;
-		auto Add = [&](uint64 Size) { if (Size > Limits.MaximumTotalBytes - Total) return false; Total += Size; return true; };
-		// FValue computes its hash when constructed over immutable data. Limits and
-		// output/record conversions must not rehash that same allocation.
-		FValueId Previous;
-		for (const auto& Item : Data.Values)
-		{
-			if (Item.Id.IsNull() || (!Previous.IsNull() && Previous >= Item.Id)
-				|| (RequireData && !Item.Value.HasData()) || Item.Value.GetRawHash().IsZero()
-				|| (Item.Value.HasData() && Item.Value.GetRawSize() != Item.Value.GetData().GetSize()))
-				return std::unexpected("Build output value is invalid or duplicated.");
-			Previous = Item.Id;
-			if (!Add(Item.Value.GetRawSize())) return std::unexpected("Build output byte limit exceeded.");
-		}
-		Previous = {};
-		for (const auto& Item : Data.Metadata)
-		{
-			const uint64 Size = CanonicalObjectBytes(Item.Object.GetBytes());
-			if (Item.Id.IsNull() || (!Previous.IsNull() && Previous >= Item.Id) || !Item.Object.IsValid())
-				return std::unexpected("Build output metadata is invalid or duplicated.");
-			Previous = Item.Id;
-			if (Size > std::min<uint64>(Limits.MaximumMetadataBytes, 4ull * 1024 * 1024) - MetadataBytes || !Add(Size))
-				return std::unexpected("Build output metadata limit exceeded.");
-			MetadataBytes += Size;
-		}
-		bool Error = false;
-		for (const auto& Message : Data.Messages)
-		{
-			if (!IsValidMessage(Message) || !Add(Message.Text.size())) return std::unexpected("Build output message is invalid.");
-			Error |= Message.Severity == EBuildMessageSeverity::Error;
-		}
-		if constexpr (requires { Data.Logs; })
-		{
-			if (Data.Observations.size() > std::min<uint32>(Limits.MaximumObservations, 128))
-				return std::unexpected("Build observation count limit exceeded.");
-			uint64 ObservationBytes = 0; Previous = {};
-			for (const auto& Item : Data.Observations)
-			{
-				const auto Size = CanonicalObjectBytes(Item.Object.GetBytes());
-				if (Item.Id.IsNull() || (!Previous.IsNull() && Previous >= Item.Id) || !Item.Object.IsValid()
-					|| Size > std::min<uint64>(Limits.MaximumObservationBytes, 1024 * 1024) - ObservationBytes || !Add(Size))
-					return std::unexpected("Build observation is invalid or exceeds its byte limit.");
-				Previous = Item.Id; ObservationBytes += Size;
-			}
-			if (Data.Logs.size() > std::min<uint32>(Limits.MaximumLogs, 128))
-				return std::unexpected("Build output log limit exceeded.");
-			for (const auto& Log : Data.Logs)
-			{
-				if (!IsValidLog(Log) || !Add(Log.Category.size()) || !Add(Log.Text.size()))
-					return std::unexpected("Build output log is invalid.");
-				Error |= Log.Severity == EBuildLogSeverity::Error;
-			}
-		}
-		if (Error && !Data.Values.empty()) return std::unexpected("Build output with an error cannot contain values.");
+		if (State->MetadataBytes > Limits.MaximumMetadataBytes
+			|| State->ObservationBytes > Limits.MaximumObservationBytes
+			|| State->TotalBytes > Limits.MaximumTotalBytes)
+			return std::unexpected("Build output byte limit exceeded.");
 		return {};
 	}
 
@@ -128,80 +113,66 @@ namespace Durin::DerivedData
 	}
 	auto FBuildOutputBuilder::AddValue(FValueId Id, FValue Value) -> bool
 	{
-		if (!State || State->Frozen) return false;
-		if (Id.IsNull()) { State->Error = "Build output value ID is null."; return false; }
-		if (State->Data.Values.size() >= std::min<uint32>(State->Limits.MaximumValues, 4096)) { State->Error = "Build output value limit exceeded."; return false; }
-		if (std::ranges::any_of(State->Data.Values, [&](const auto& Item) { return Item.Id == Id; })) { State->Error = "Duplicate build output value ID."; return false; }
-		if (!Value.HasData()) { State->Error = "Build output requires a resident value."; return false; }
-		State->Data.Values.push_back({Id, std::move(Value)});
-		return true;
+		if (!State) return false;
+		if (State->Data.Values.size() < State->Limits.MaximumValues
+			&& Private::AddValue(State->Data.Values, Id, std::move(Value))) return true;
+		State->Error = "Build output value is invalid, duplicated, or exceeds its count limit.";
+		return false;
 	}
 	auto FBuildOutputBuilder::AddMeta(FValueId Id, FCbObject Object) -> bool
 	{
-		if (!State || State->Frozen) return false;
+		if (!State) return false;
 		if (Id.IsNull() || !Object.IsValid()) { State->Error = "Build output metadata is invalid."; return false; }
-		if (State->Data.Metadata.size() >= std::min<uint32>(State->Limits.MaximumMetadata, 4096)) { State->Error = "Build output metadata limit exceeded."; return false; }
+		if (State->Data.Metadata.size() >= State->Limits.MaximumMetadata) { State->Error = "Build output metadata limit exceeded."; return false; }
 		if (std::ranges::any_of(State->Data.Metadata, [&](const auto& Item) { return Item.Id == Id; })) { State->Error = "Duplicate build output metadata ID."; return false; }
 		State->Data.Metadata.push_back({Id, std::move(Object)}); return true;
 	}
 	auto FBuildOutputBuilder::AddObservation(FValueId Id, FCbObject Object) -> bool
 	{
-		if (!State || State->Frozen) return false;
-		if (Id.IsNull() || !Object.IsValid() || State->Data.Observations.size() >= std::min<uint32>(State->Limits.MaximumObservations, 128)
+		if (!State) return false;
+		if (Id.IsNull() || !Object.IsValid() || State->Data.Observations.size() >= State->Limits.MaximumObservations
 			|| std::ranges::any_of(State->Data.Observations, [&](const auto& Item) { return Item.Id == Id; }))
 		{ State->Error = "Build observation is invalid, duplicated, or exceeds its count limit."; return false; }
 		State->Data.Observations.push_back({Id, std::move(Object)}); return true;
 	}
 	auto FBuildOutputBuilder::AddMessage(EBuildMessageSeverity Severity, std::string Text) -> bool
 	{
-		if (!State || State->Frozen) return false;
+		if (!State) return false;
 		FBuildOutputMessage Message{Severity, std::move(Text)};
-		if (State->Data.Messages.size() >= std::min<uint32>(State->Limits.MaximumMessages, 128) || !IsValidMessage(Message))
+		if (State->Data.Messages.size() >= State->Limits.MaximumMessages || !IsValidMessage(Severity, Message.Text))
 		{ State->Error = "Build output message limit exceeded."; return false; }
 		State->Data.Messages.push_back(std::move(Message)); return true;
 	}
 	auto FBuildOutputBuilder::AddLog(std::string Category, EBuildLogSeverity Severity,
 		std::string Text) -> bool
 	{
-		if (!State || State->Frozen) return false;
+		if (!State) return false;
 		FBuildOutputLog Log{std::move(Category), Severity, std::move(Text)};
-		if (State->Data.Logs.size() >= std::min<uint32>(State->Limits.MaximumLogs, 128)
+		if (State->Data.Logs.size() >= State->Limits.MaximumLogs
 			|| !IsValidLog(Log))
 		{ State->Error = "Build output log limit exceeded."; return false; }
 		State->Data.Logs.push_back(std::move(Log)); return true;
 	}
 	auto FBuildOutputBuilder::Build() && -> std::expected<FBuildOutput, std::string>
 	{
-		if (!State || State->Frozen) return std::unexpected("Build output builder is no longer mutable.");
-		State->Frozen = true;
-		if (!State->Error.empty())
+		auto Builder = std::move(State);
+		if (!Builder) return std::unexpected("Build output builder is no longer mutable.");
+		if (!Private::IsBuildValueIdentifier(Builder->Data.Schema) || !Builder->Data.SchemaVersion)
+			return std::unexpected("Build output schema is invalid.");
+		if (!Builder->Error.empty())
 		{
-			State->Data.Values.clear();
-			FBuildOutputMessage Message{EBuildMessageSeverity::Error, State->Error.substr(0, 4096)};
-			const uint32 MaximumMessages = std::min<uint32>(State->Limits.MaximumMessages, 128);
-			if (MaximumMessages == 0) return std::unexpected(std::move(State->Error));
-			if (State->Data.Messages.size() >= MaximumMessages) State->Data.Messages.back() = std::move(Message);
-			else State->Data.Messages.push_back(std::move(Message));
+			FBuildOutputMessage Message{EBuildMessageSeverity::Error, Builder->Error.substr(0, 4096)};
+			const uint32 MaximumMessages = Builder->Limits.MaximumMessages;
+			if (MaximumMessages == 0) return std::unexpected(std::move(Builder->Error));
+			if (Builder->Data.Messages.size() >= MaximumMessages) Builder->Data.Messages.back() = std::move(Message);
+			else Builder->Data.Messages.push_back(std::move(Message));
 		}
-		if (std::ranges::any_of(State->Data.Messages, [](const auto& M) { return M.Severity == EBuildMessageSeverity::Error; }))
-			State->Data.Values.clear();
-		if (std::ranges::any_of(State->Data.Logs, [](const auto& L) { return L.Severity == EBuildLogSeverity::Error; }))
-			State->Data.Values.clear();
-		std::ranges::sort(State->Data.Values, {}, &FValueWithId::Id);
-		std::ranges::sort(State->Data.Metadata, {}, &FBuildOutputMeta::Id);
-		std::ranges::sort(State->Data.Observations, {}, &FBuildOutputMeta::Id);
-		if (auto Valid = Validate(State->Data, State->Limits); !Valid) return std::unexpected(std::move(Valid.error()));
-		FBuildOutput Result; Result.State = std::make_shared<const FBuildOutput::FState>(std::move(State->Data)); return Result;
+		std::ranges::sort(Builder->Data.Metadata, {}, &FBuildOutputMeta::Id);
+		std::ranges::sort(Builder->Data.Observations, {}, &FBuildOutputMeta::Id);
+		return std::move(Builder->Data).Freeze(Builder->Limits);
 	}
-	auto FBuildOutput::HasError() const -> bool
-	{
-		return State && (std::ranges::any_of(State->Messages,
-			[](const auto& M) { return M.Severity == EBuildMessageSeverity::Error; })
-			|| std::ranges::any_of(State->Logs,
-				[](const auto& L) { return L.Severity == EBuildLogSeverity::Error; }));
-	}
+	auto FBuildOutput::HasError() const -> bool { return State && State->HasError; }
 	auto FBuildOutput::HasLogs() const -> bool { return State && !State->Logs.empty(); }
-	auto FBuildOutput::CheckLimits(FBuildOutputLimits Limits) const -> std::expected<void, std::string> { return State ? Validate(*State, Limits) : std::unexpected("Build output is empty."); }
 	auto FBuildOutput::GetSchema() const -> std::string_view { return State ? State->Schema : std::string_view{}; }
 	auto FBuildOutput::GetSchemaVersion() const -> uint32 { return State ? State->SchemaVersion : 0; }
 	auto FBuildOutput::GetValues() const -> std::span<const FValueWithId> { return State ? std::span(State->Values) : std::span<const FValueWithId>{}; }
@@ -212,18 +183,107 @@ namespace Durin::DerivedData
 	auto FBuildOutput::FindValue(FValueId Id) const -> const FValue* { const auto Values = GetValues(); const auto It = std::ranges::lower_bound(Values, Id, {}, &FValueWithId::Id); return It != Values.end() && It->Id == Id ? &It->Value : nullptr; }
 	auto FBuildOutput::FindMeta(FValueId Id) const -> FCbObjectView { const auto Meta = GetMetadata(); const auto It = std::ranges::lower_bound(Meta, Id, {}, &FBuildOutputMeta::Id); return It != Meta.end() && It->Id == Id ? It->Object.GetView() : FCbObjectView{}; }
 
-
-	auto Private::FBuildCacheRecordAccess::Restore(FBuildCacheRecordView View, FBuildOutputLimits Limits) -> std::expected<FBuildOutput, FCacheError>
+	auto FBuildOutput::Save(const FCacheKey& Key) const -> std::expected<FCacheRecord, FCacheError>
 	{
-		auto Data = std::make_shared<FBuildOutput::FState>();
-		Data->Schema = std::move(View.Schema);
-		Data->SchemaVersion = View.SchemaVersion;
-		Data->Values.assign(View.Record.GetValues().begin(), View.Record.GetValues().end());
-		Data->Metadata = std::move(View.Metadata);
-		Data->Messages = std::move(View.Messages);
-		if (auto Valid = Validate(*Data, Limits); !Valid) return std::unexpected(FCacheError{ECacheError::Corrupt, std::move(Valid.error())});
-		FBuildOutput Result;
-		Result.State = std::move(Data);
-		return Result;
+		if (!State) return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Cannot save empty output."});
+		constexpr auto MetaLimits = Private::RecordCbLimits;
+		FCbWriter Root(MetaLimits), Metadata(MetaLimits), Messages(MetaLimits);
+		Root.AddUInt64(1, "BuildOutput");
+		Root.AddString(std::string(GetSchema()), "Schema");
+		Root.AddUInt64(GetSchemaVersion(), "Version");
+		for (const auto& Item : GetMetadata())
+		{
+			FCbWriter Meta(MetaLimits);
+			Meta.AddObjectId({Item.Id.GetBytes()}, "Id");
+			Meta.AddObject(Item.Object, "Object");
+			auto Object = Meta.SaveObject();
+			if (!Object || !Metadata.AddObject(std::move(*Object))) return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Build cache metadata exceeds its bound."});
+		}
+		auto AddDiagnostic = [&](uint8 Severity, const std::string& Text, const std::string* Category) {
+			FCbWriter Message(MetaLimits);
+			Message.AddUInt64(Severity, "Severity");
+			Message.AddString(Text, "Text");
+			if (Category) Message.AddString(*Category, "Category");
+			auto Object = Message.SaveObject();
+			return Object && Messages.AddObject(std::move(*Object));
+		};
+		for (const auto& Item : GetMessages())
+			if (!AddDiagnostic(uint8(Item.Severity), Item.Text, nullptr))
+				return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Build cache messages exceed their bound."});
+		for (const auto& Item : GetLogs())
+			if (!AddDiagnostic(uint8(Item.Severity), Item.Text, &Item.Category))
+				return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Build cache logs exceed their bound."});
+		auto MetaArray = Metadata.SaveArray(), MessageArray = Messages.SaveArray();
+		if (!MetaArray || !MessageArray) return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Build cache metadata encoding failed."});
+		Root.AddArray(std::move(*MetaArray), "Metadata");
+		Root.AddArray(std::move(*MessageArray), "Messages");
+		auto Meta = Root.SaveObject();
+		if (!Meta) return std::unexpected(FCacheError{ECacheError::ValueTooLarge, std::move(Meta.error())});
+		FCacheRecordBuilder Record(Key);
+		Record.SetMeta(std::move(*Meta));
+		for (const auto& Value : GetValues())
+			Record.AddValue(Value.Id, Value.Value);
+		return std::move(Record).Build();
 	}
-}
+
+	auto FBuildOutput::Load(const FCacheRecord& Record, FBuildOutputLimits Limits) -> std::expected<FBuildOutput, FCacheError>
+	{
+		auto Corrupt = [] { return std::unexpected(FCacheError{ECacheError::Corrupt, "Cache record has invalid build metadata."}); };
+		if (!Record.IsValid()) return Corrupt();
+		const auto Meta = Record.GetMeta();
+		const auto Root = Meta.GetView();
+		const auto Schema = Root.Find("Schema").AsString();
+		const auto Version = Root.Find("Version").AsUInt64();
+		const auto Metadata = Root.Find("Metadata").AsArray(), Messages = Root.Find("Messages").AsArray();
+		if (Root.Num() != 5 || Root.Find("BuildOutput").AsUInt64() != 1 || !Schema || !Private::IsBuildValueIdentifier(*Schema) || !Version || !*Version || *Version > UINT32_MAX
+			|| !Metadata.IsValid() || !Messages.IsValid()) return Corrupt();
+		if (Record.GetValues().size() > Limits.MaximumValues || Metadata.Num() > Limits.MaximumMetadata
+			|| Messages.Num() > uint64(Limits.MaximumMessages) + Limits.MaximumLogs)
+			return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Build output table limit exceeded."});
+		FState Data;
+		Data.Schema = *Schema;
+		Data.SchemaVersion = uint32(*Version);
+		Data.Values.assign(Record.GetValues().begin(), Record.GetValues().end());
+		Data.Metadata.reserve(Metadata.Num());
+		Data.Messages.reserve(Messages.Num());
+		FValueId Previous;
+		for (const auto& Field : Metadata.GetFields())
+		{
+			const auto Entry = Field.AsObject();
+			const auto Id = Entry.Find("Id").AsObjectId();
+			const auto Object = Entry.Find("Object");
+			if (Entry.Num() != 2 || !Id) return Corrupt();
+			const auto ValueId = FValueId::FromBytes(Id->Bytes);
+			if (ValueId.IsNull() || (!Previous.IsNull() && Previous >= ValueId)) return Corrupt();
+			auto Loaded = FCbObject::TryLoad(Object.GetBytes(), Private::RecordCbLimits);
+			if (!Loaded) return Corrupt();
+			Data.Metadata.push_back({ValueId, std::move(*Loaded)});
+			Previous = ValueId;
+		}
+		for (const auto& Field : Messages.GetFields())
+		{
+			const auto Entry = Field.AsObject();
+			const auto Severity = Entry.Find("Severity").AsUInt64();
+			const auto Text = Entry.Find("Text").AsString();
+			if (!Severity || !Text || Text->size() > 4096) return Corrupt();
+			if (const auto FieldCategory = Entry.Find("Category"); FieldCategory.IsValid())
+			{
+				const auto Category = FieldCategory.AsString();
+				if (Entry.Num() != 3 || !Category || *Severity > uint8(EBuildLogSeverity::Error) || Category->size() > 128)
+					return Corrupt();
+				auto& Log = Data.Logs.emplace_back(std::string(*Category), EBuildLogSeverity(*Severity), std::string(*Text));
+				if (!IsValidLog(Log)) return Corrupt();
+			}
+			else
+			{
+				if (Entry.Num() != 2 || *Severity > uint8(EBuildMessageSeverity::Error)
+					|| !IsValidMessage(EBuildMessageSeverity(*Severity), *Text)) return Corrupt();
+				Data.Messages.push_back({EBuildMessageSeverity(*Severity), std::string(*Text)});
+			}
+		}
+		auto Output = std::move(Data).Freeze(Limits);
+		if (!Output) return std::unexpected(FCacheError{ECacheError::ValueTooLarge, std::move(Output.error())});
+		if (Output->HasError() && !Record.GetValues().empty()) return Corrupt();
+		return std::move(*Output);
+	}
+} // namespace Durin::DerivedData

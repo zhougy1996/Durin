@@ -2,7 +2,7 @@
 
 Summary: Define command output, the interactive shell, repository path discovery, and workspace scaffolding.
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 For documentation and lifecycle commands, see [DocTool](DocTool.md).
 
@@ -337,8 +337,8 @@ are retained. There is no background cleanup, remote cache configuration, select
 orphan reclaim, or `--dry-run` option. Run inspect before deciding to clear.
 
 Limits are `--max-entries` (default 100000, maximum 1000000), `--max-file-bytes`
-(default 256 MiB), `--max-read-bytes` (1 GiB total), and `--max-working-bytes`
-(512 MiB retained payload/codec workspace). Counts, byte sizes, verification
+(default 256 MiB), `--max-read-bytes` (1 GiB total), and `--max-raw-bytes`
+(512 MiB uncompressed per verified blob). Counts, byte sizes, verification
 failures, unsupported files, and bounded diagnostics use version-1 JSON reports.
 A complete, valid report returns 0; corruption/missing/unsupported content, active
 ownership, limits, or incomplete operations return nonzero. Native report failures

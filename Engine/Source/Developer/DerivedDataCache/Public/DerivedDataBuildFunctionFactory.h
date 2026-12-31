@@ -13,7 +13,7 @@ namespace Durin::DerivedData
 		virtual auto GetFunction() const noexcept -> std::shared_ptr<const IBuildFunction> = 0;
 	};
 
-	// Registers for the lifetime of the factory. Sessions own the returned function.
+	// Registers for the lifetime of the factory. Submitted jobs retain their bound function.
 	template<auto MakeFunction>
 	class TBuildFunctionFactory final : public IBuildFunctionFactory
 	{

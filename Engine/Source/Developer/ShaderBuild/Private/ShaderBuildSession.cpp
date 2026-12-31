@@ -1,5 +1,4 @@
-#include "BuildServiceBackendPrivate.h"
-
+#include "DerivedDataBuildSession.h"
 #include "CacheDispatchPrivate.h"
 #include "ShaderBuildSession.h"
 #include "SlangModuleCache.h"
@@ -350,7 +349,8 @@ namespace Durin
 			Limits.Input.MaximumTotalBytes = ShaderCaptureLimits::MaximumSessionInputBytes;
 			Limits.Input.MaximumValues = uint32(ShaderCaptureLimits::MaximumFiles + 2);
 			Limits.Output.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes;
-			Build = Durin::DerivedData::Private::CreateBuildForBackend({.BuildLimits = Limits, .Cache = std::move(Backend)});
+			Build = Durin::DerivedData::CreateBuild({.BuildLimits = Limits,
+				.Cache = Backend ? Durin::DerivedData::Private::CreateCacheForBackend(std::move(Backend)) : nullptr});
 			require(Build->Register(std::make_shared<FFunction>(Compiler)));
 			require(Build->Register(CreateMetalLibraryBuildFunction()));
 		}

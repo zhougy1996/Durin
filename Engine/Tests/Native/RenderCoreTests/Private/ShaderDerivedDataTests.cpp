@@ -1,6 +1,6 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
-#include "BuildCacheRecordPrivate.h"
+#include "DerivedDataBuildOutput.h"
 #include "MetalShaderFormat.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "RHIResources.h"
@@ -369,9 +369,9 @@ namespace Durin
 		ASSERT_TRUE(Product); ASSERT_EQ(Product.Errors.size(), 2u);
 		auto Built = Testing::WriteShaderOutput(MakeOptions(), Product); ASSERT_FALSE(Built.GetValues().empty());
 		const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("ShaderDiagnostics"), FXxHash128::HashBuffer("diagnostics"));
-		auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, Built);
+		auto Record = Built.Save(Key);
 		ASSERT_TRUE(Record);
-		auto Cached = Durin::DerivedData::Private::ReadBuildOutput(Key, *Record);
+		auto Cached = Durin::DerivedData::FBuildOutput::Load(*Record);
 		ASSERT_TRUE(Cached);
 		auto Restored = ShaderSharedOutput::Assemble(MakeOptions(), *Cached); ASSERT_TRUE(Restored);
 		ASSERT_EQ(Restored.Errors.size(), 2u); EXPECT_EQ(Restored.Errors[0].ErrorVirtualFilePath, "/Test/Main.slang");

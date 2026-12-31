@@ -13,7 +13,7 @@ try
 {
 	using namespace Durin; using namespace Durin::DerivedData;
 	FCacheMaintenanceOptions Options;
-	if (Argc < 3) { std::cerr << "Usage: DurinCacheTool inspect|verify|clear --root=ABSOLUTE_PATH [--max-entries=N --max-file-bytes=N --max-read-bytes=N --max-working-bytes=N]\n"; return 2; }
+	if (Argc < 3) { std::cerr << "Usage: DurinCacheTool inspect|verify|clear --root=ABSOLUTE_PATH [--max-entries=N --max-file-bytes=N --max-read-bytes=N --max-raw-bytes=N]\n"; return 2; }
 	const std::string_view Operation = Argv[1];
 	if (Operation == "verify") Options.Operation = ECacheMaintenanceOperation::Verify;
 	else if (Operation == "clear") Options.Operation = ECacheMaintenanceOperation::Clear;
@@ -29,7 +29,7 @@ try
 		if (Name == "--max-entries" && Number <= 1000000) Options.MaximumEntries = uint32(Number);
 		else if (Name == "--max-file-bytes") Options.MaximumFileBytes = Number;
 		else if (Name == "--max-read-bytes") Options.MaximumReadBytes = Number;
-		else if (Name == "--max-working-bytes") Options.MaximumWorkingSetBytes = Number;
+		else if (Name == "--max-raw-bytes") Options.MaximumRawBytes = Number;
 		else { std::cerr << "Unknown option or invalid entry limit.\n"; return 2; }
 	}
 	std::signal(SIGINT, Interrupt); std::signal(SIGTERM, Interrupt);

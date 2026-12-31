@@ -1,6 +1,6 @@
 #include "CacheRecordStorage.h"
-#include "BuildCacheRecordPrivate.h"
 #include "DerivedDataBuildOutput.h"
+#include "DerivedDataCacheRecordPrivate.h"
 #include "Serialization/BinaryFormat.h"
 #include "Serialization/MemoryArchive.h"
 #include <gtest/gtest.h>
@@ -27,13 +27,9 @@ TEST(FDerivedDataBuildOutputTests, ObservationsStayBoundedAndNeverEnterCacheReco
 	};
 	const auto First = Make(1), Second = Make(2); ASSERT_EQ(First.GetObservations().size(), 1u);
 	EXPECT_FALSE(First.CheckLimits({.MaximumObservationBytes = 1})); EXPECT_FALSE(First.CheckLimits({.MaximumObservations = 0}));
-	auto A = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), First).value(), B = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), Second).value();
+	auto A = First.Save(Key()).value(), B = Second.Save(Key()).value();
 	EXPECT_TRUE(std::ranges::equal(Durin::DerivedData::Private::EncodeCacheManifest(A)->GetBytes(), Durin::DerivedData::Private::EncodeCacheManifest(B)->GetBytes()));
-	EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Key(), A)->GetObservations().empty());
-	const auto Encoded = Durin::DerivedData::Private::EncodeCacheManifest(A).value();
-	auto Loaded = Durin::DerivedData::Private::DecodeCacheManifest(Key(), Encoded);
-	ASSERT_TRUE(Loaded);
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Key(), *Loaded)); // Values are attachments until resolved.
+	EXPECT_TRUE(FBuildOutput::Load(A)->GetObservations().empty());
 	FBuildOutputBuilder Limited("Fixture.Output", 2, {.MaximumObservations = 0}); FCbWriter Empty;
 	EXPECT_FALSE(Limited.AddObservation(FValueId::FromName("Timing"), Empty.SaveObject().value()));
 }
@@ -43,23 +39,17 @@ TEST(FDerivedDataBuildOutputTests, StructuredManifestPreservesLargeTablesAndReje
 	FBuildOutputBuilder Builder("Fixture.Output", 2);
 	for (uint32 I = 0; I < 600; ++I) ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Data").MakeIndexed(I), Bytes("same")));
 	FCbWriter Metadata; Metadata.AddString("owned", "Name"); ASSERT_TRUE(Builder.AddMeta(FValueId::FromName("Meta"), Metadata.SaveObject().value()));
-	const auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), std::move(Builder).Build().value()).value();
+	const auto Record = std::move(Builder).Build().value().Save(Key()).value();
 	const auto Encoded = Durin::DerivedData::Private::EncodeCacheManifest(Record).value();
 	auto Loaded = Durin::DerivedData::Private::DecodeCacheManifest(Key(), Encoded);
 	ASSERT_TRUE(Loaded);
-	const auto MetadataLimit = Record.GetMeta().GetBytes().GetSize();
-	EXPECT_TRUE(Durin::DerivedData::Private::DecodeCacheManifest(Key(), Encoded, {.MaximumMetadataBytes = MetadataLimit}));
-	EXPECT_FALSE(Durin::DerivedData::Private::DecodeCacheManifest(Key(), Encoded, {.MaximumMetadataBytes = MetadataLimit - 1}));
 	const auto Resolved = Loaded->WithValues(Record.GetValues());
 	ASSERT_TRUE(Resolved);
-	EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Key(), *Resolved));
+	EXPECT_TRUE(FBuildOutput::Load(*Resolved));
 	ASSERT_EQ(Loaded->GetValues().size(), 600u);
 	EXPECT_TRUE(Loaded->GetMeta().GetBytes().SharesStorageWith(Encoded));
 	EXPECT_TRUE(std::ranges::equal(Encoded.GetBytes(), Durin::DerivedData::Private::EncodeCacheManifest(*Loaded)->GetBytes()));
-	EXPECT_TRUE(Durin::DerivedData::Private::EncodeCacheManifest(Record, Encoded.GetSize()));
-	EXPECT_FALSE(Durin::DerivedData::Private::EncodeCacheManifest(Record, Encoded.GetSize() - 1));
-	EXPECT_FALSE(Durin::DerivedData::Private::EncodeCacheManifest(Record, UINT64_MAX, 1));
-	FCbLimits Limits{.MaximumEncodedBytes = 8 * 1024 * 1024, .MaximumDepth = 40, .MaximumFields = 700000};
+	constexpr auto Limits = Durin::DerivedData::Private::RecordCbLimits;
 	const auto Root = FCbObject::TryLoad(Encoded.MakeView(16, Encoded.GetSize() - 32), Limits).value().GetView();
 	ASSERT_EQ(Root.Find("Values").AsArray().Num(), 600u);
 	for (uint32 Case = 0; Case < 5; ++Case)
@@ -107,55 +97,19 @@ TEST(FDerivedDataBuildOutputTests, ValueReferencesDistinguishEmptyDataFromAbsent
 	}
 }
 
-TEST(FDerivedDataBuildOutputTests, DescriptorOnlyRecordsCannotBecomeCompleteOutputs)
-{
-	FBuildOutputBuilder Builder("Fixture.Output", 2);
-	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Empty"), FSharedByteBuffer{}));
-	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Data"), Bytes("value")));
-	auto Built = std::move(Builder).Build(); ASSERT_TRUE(Built);
-	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), *Built);
-	ASSERT_TRUE(Record);
-	const auto Reference = Record->RemoveValueData();
-	ASSERT_TRUE(Reference.IsValid());
-	EXPECT_EQ(Reference.GetKey(), Key());
-	EXPECT_EQ(Durin::DerivedData::Private::ReadBuildCacheRecord(Reference)->GetSchema(), Built->GetSchema());
-	EXPECT_EQ(Durin::DerivedData::Private::ReadBuildCacheRecord(Reference)->GetSchemaVersion(), Built->GetSchemaVersion());
-	ASSERT_EQ(Reference.GetValues().size(), Record->GetValues().size());
-	for (size_t Index = 0; Index < Reference.GetValues().size(); ++Index)
-	{
-		const auto& Before = Record->GetValues()[Index];
-		const auto& After = Reference.GetValues()[Index];
-		EXPECT_EQ(After.Id, Before.Id);
-		EXPECT_EQ(After.Value.GetRawHash(), Before.Value.GetRawHash());
-		EXPECT_EQ(After.Value.GetRawSize(), Before.Value.GetRawSize());
-		EXPECT_FALSE(After.Value.HasData());
-		EXPECT_TRUE(Before.Value.HasData());
-	}
-	const auto Incomplete = Durin::DerivedData::Private::ReadBuildOutput(Key(), Reference);
-	ASSERT_FALSE(Incomplete);
-	EXPECT_EQ(Incomplete.error().Code, ECacheError::InvalidRequest);
-	EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Key(), *Record));
-	EXPECT_FALSE(FCacheRecord{}.RemoveValueData().IsValid());
-}
-
-TEST(FDerivedDataBuildOutputTests, IndependentRecordsRetainPayloadsMetadataAndMessages)
+TEST(FDerivedDataBuildOutputTests, RoundTripRetainsPayloadsMetadataAndMessages)
 {
 	auto Built = Output();
 	const auto Backing = Built.FindValue(FValueId::FromName("A"))->GetData();
-	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), Built);
+	auto Record = Built.Save(Key());
 	ASSERT_TRUE(Record);
 	Built = {};
-	const auto Reference = Record->RemoveValueData();
-	const auto View = Durin::DerivedData::Private::ReadBuildCacheRecord(Reference).value();
-	ASSERT_EQ(View.GetMetadata().size(), 1u);
-	EXPECT_TRUE(View.GetMetadata()[0].Object.GetBytes().SharesStorageWith(Durin::DerivedData::Private::ReadBuildCacheRecord(*Record)->GetMetadata()[0].Object.GetBytes()));
-	ASSERT_EQ(View.GetMessages().size(), 1u);
-	EXPECT_EQ(View.GetMessages()[0].Text, "warning");
-	auto Loaded = Durin::DerivedData::Private::ReadBuildOutput(Key(), *Record);
+	auto Loaded = FBuildOutput::Load(*Record);
 	ASSERT_TRUE(Loaded);
 	Record = FCacheRecord{};
 	EXPECT_TRUE(Loaded->FindValue(FValueId::FromName("A"))->GetData().SharesStorageWith(Backing));
 	EXPECT_EQ(GetBuildMetadataPayload(*Loaded).GetSize(), 4u);
+	ASSERT_EQ(Loaded->GetMessages().size(), 1u);
 	EXPECT_EQ(Loaded->GetMessages()[0].Text, "warning");
 }
 
@@ -167,38 +121,52 @@ TEST(FDerivedDataBuildOutputTests, RejectsDuplicatesNullIdsAndLimits)
 	FBuildOutputBuilder NoMessages("Fixture.Output", 1, {.MaximumMessages = 0}); EXPECT_FALSE(NoMessages.AddValue({}, Bytes("a"))); EXPECT_FALSE(std::move(NoMessages).Build());
 }
 
-TEST(FDerivedDataBuildOutputTests, ReusedOutputStillEnforcesStricterLimitsAndKeys)
+TEST(FDerivedDataBuildOutputTests, SelectiveLoadRetainsDescriptorsAndAppliesOutputBudgets)
 {
-	auto Built = Output();
-	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), Built);
-	ASSERT_TRUE(Record);
-	auto Warm = Durin::DerivedData::Private::ReadBuildOutput(Key(), *Record);
-	ASSERT_TRUE(Warm);
-	EXPECT_TRUE(Warm->CheckLimits());
-	EXPECT_FALSE(Warm->CheckLimits({.MaximumTotalBytes = 1}));
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Key(), *Record, {.MaximumValues = 1}));
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Key(), *Record, {.MaximumMetadataBytes = 1}));
-	EXPECT_FALSE(Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), *Warm, {.MaximumValues = 1}));
-	auto Other = FCacheKey::FromHash(Key().GetBucket(), FXxHash128::HashBuffer("other"));
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Other, *Record));
+	const auto Record = Output().Save(Key()).value().RemoveValueData();
+	const auto Loaded = FBuildOutput::Load(Record);
+	ASSERT_TRUE(Loaded);
+	ASSERT_NE(Loaded->FindValue(FValueId::FromName("A")), nullptr);
+	EXPECT_FALSE(Loaded->FindValue(FValueId::FromName("A"))->HasData());
+	EXPECT_EQ(Loaded->FindValue(FValueId::FromName("A"))->GetRawHash(), Record.FindValue(FValueId::FromName("A"))->GetRawHash());
+	EXPECT_FALSE(Loaded->CheckLimits({.MaximumTotalBytes = 1}));
+	EXPECT_FALSE(FBuildOutput::Load(Record, {.MaximumMetadataBytes = 1}));
 }
 
-TEST(FDerivedDataBuildOutputTests, ReusesResidentValuesAndRejectsReferences)
+TEST(FDerivedDataBuildOutputTests, ProductLimitsApplyAcrossCacheRoundTrip)
+{
+	// The nested message table also exceeds the standalone CB default of 4096 fields.
+	const FBuildOutputLimits Limits{.MaximumMessages = 1500};
+	FBuildOutputBuilder Builder("Fixture.Output", 1, Limits);
+	for (uint32 Index = 0; Index < Limits.MaximumMessages; ++Index)
+		ASSERT_TRUE(Builder.AddMessage(EBuildMessageSeverity::Warning, "message"));
+	const auto Record = std::move(Builder).Build().value().Save(Key()).value();
+	const auto Encoded = Durin::DerivedData::Private::EncodeCacheManifest(Record);
+	ASSERT_TRUE(Encoded);
+	const auto Loaded = Durin::DerivedData::Private::DecodeCacheManifest(Key(), *Encoded);
+	ASSERT_TRUE(Loaded);
+	const auto Default = FBuildOutput::Load(*Loaded);
+	ASSERT_FALSE(Default);
+	EXPECT_EQ(Default.error().Code, ECacheError::ValueTooLarge);
+	const auto Output = FBuildOutput::Load(*Loaded, Limits);
+	ASSERT_TRUE(Output);
+	EXPECT_EQ(Output->GetMessages().size(), Limits.MaximumMessages);
+}
+
+TEST(FDerivedDataBuildOutputTests, ExplicitSavePreservesLogsAndReferences)
 {
 	const auto Id = FValueId::FromName("Payload");
 	const FValue Value(Bytes("resident"));
 	FBuildOutputBuilder Builder("Fixture", 1);
-	ASSERT_TRUE(Builder.AddValue(Id, Value));
-	const auto Output = std::move(Builder).Build();
-	ASSERT_TRUE(Output);
-	const auto* Stored = Output->FindValue(Id);
-	ASSERT_NE(Stored, nullptr);
-	EXPECT_TRUE(Stored->GetData().SharesStorageWith(Value.GetData()));
-	EXPECT_EQ(Stored->GetRawHash(), Value.GetRawHash());
-	FBuildOutputBuilder Missing("Fixture", 1);
-	EXPECT_FALSE(Missing.AddValue(Id, Value.RemoveData()));
-	const auto Rejected = std::move(Missing).Build();
-	ASSERT_TRUE(Rejected);
-	EXPECT_TRUE(Rejected->HasError());
-	EXPECT_TRUE(Rejected->GetValues().empty());
+	ASSERT_TRUE(Builder.AddValue(Id, Value.RemoveData()));
+	ASSERT_TRUE(Builder.AddLog("Fixture", EBuildLogSeverity::Warning, "diagnostic"));
+	const auto Record = std::move(Builder).Build().value().Save(Key()).value();
+	const auto Loaded = FBuildOutput::Load(Record);
+	ASSERT_TRUE(Loaded);
+	ASSERT_NE(Loaded->FindValue(Id), nullptr);
+	EXPECT_FALSE(Loaded->FindValue(Id)->HasData());
+	EXPECT_EQ(Loaded->FindValue(Id)->GetRawHash(), Value.GetRawHash());
+	ASSERT_EQ(Loaded->GetLogs().size(), 1u);
+	EXPECT_EQ(Loaded->GetLogs()[0].Category, "Fixture");
+	EXPECT_EQ(Loaded->GetLogs()[0].Text, "diagnostic");
 }

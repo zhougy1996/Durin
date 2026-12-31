@@ -108,7 +108,7 @@ namespace Durin
 			FRenderBuildCompletion::FCallback Completion) -> void
 		{
 			auto Fail = [&](const char* Error) {
-				Completion({DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, Error)});
+				Completion({DerivedData::FBuildCompleteParams{.Output = DerivedData::FBuildOutput::MakeError(Error), .Status = DerivedData::EStatus::Error}});
 			};
 			if (const auto* Error = GetRenderRequestError(Request, MaximumWorkingSetBytes)) return Fail(Error);
 			if (!BuilderVersion)

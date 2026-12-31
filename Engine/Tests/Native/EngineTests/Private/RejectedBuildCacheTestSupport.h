@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "BuildCacheRecordPrivate.h"
+#include "DerivedDataBuildOutput.h"
 #include "CacheDispatchPrivate.h"
 #include "DerivedDataBuildDefinition.h"
 
@@ -18,7 +18,7 @@ namespace Durin::Testing
 		{
 			++Reads;
 			if (Repaired) return Repaired;
-			return std::optional{DerivedData::Private::MakeBuildCacheRecord(Request.Key, Invalid).value()};
+			return std::optional{Invalid.Save(Request.Key).value()};
 		}
 		auto Put(const DerivedData::FCachePutBackendRequest& Request) const -> DerivedData::FCachePutResult override
 		{

@@ -1015,7 +1015,7 @@ TEST(FTexture2DBuildModuleTests, RepairsInvalidCachedMipsWithoutChangingTheSourc
 	const auto Identity = Request.Source.GetIdentity();
 	auto Cache = std::make_shared<Testing::FRejectedBuildCache>(GetTextureBuildDescriptor(ETextureBuildKind::Texture2D));
 	struct FRestore { ~FRestore() { AssetPrivate::SetTextureAsyncCacheForTests({}); } } Restore;
-	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
+	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache));
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
 		const auto Product = BuildTexture2DPlatformData(Request);
@@ -1040,7 +1040,7 @@ TEST(FTexture2DBuildModuleTests, CanceledOwnerSkipsRecipeAndCacheAccess)
 	ASSERT_TRUE(Request);
 	auto Cache = std::make_shared<Testing::FRejectedBuildCache>(GetTextureBuildDescriptor(ETextureBuildKind::Texture2D));
 	struct FRestore { ~FRestore() { AssetPrivate::SetTextureAsyncCacheForTests({}); } } Restore;
-	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
+	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache));
 	DerivedData::FRequestOwner Owner;
 	Owner.Cancel();
 	auto Product = BuildTexture2DPlatformData(*Request, &Owner);
@@ -3329,7 +3329,7 @@ TEST(FTexture2DBuildModuleTests, DDSSuppliedMipsSurviveColdBuildAndCacheRepair)
 	ASSERT_TRUE(Request);
 	auto Cache = std::make_shared<Testing::FRejectedBuildCache>(GetTextureBuildDescriptor(ETextureBuildKind::Texture2D));
 	struct FRestore { ~FRestore() { AssetPrivate::SetTextureAsyncCacheForTests({}); } } Restore;
-	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
+	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache));
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
 		auto Product = BuildTexture2DPlatformData(*Request);

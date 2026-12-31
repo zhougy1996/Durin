@@ -1,10 +1,10 @@
 # Derived Data Cache Storage
 
-Summary: Specify Durin CB manifests, versioned value attachments, selective local cache queries, integrity checks, byte budgets, retain-only publication, bounded diagnostics, and offline maintenance.
+Summary: Specify Durin CB manifests, versioned value attachments, selective local cache queries, integrity checks, byte budgets, atomic publication, bounded diagnostics, and offline maintenance.
 
 Modules: DerivedDataCache
 
-Last reviewed: 2026-11-03
+Last reviewed: 2026-12-31
 
 Build ownership and completion belong to the [build protocol](DerivedDataBuild.md).
 This contract owns persistent storage, not asset assembly policy.
@@ -18,12 +18,8 @@ error categories and diagnostic text do not cross this request boundary.
 Get failures preserve the requested key. Put responses return the effective
 record, including an existing record retained by query policy. Synchronous hit/miss/error results, cancellation predicates,
 per-query statistics, and dispatch handles are private backend concerns.
-Public requests do not carry storage budgets: backend configuration supplies
-`FCacheResourceLimits` for record validation, encoded bytes, and codec working set.
-These ceilings apply to both Get and Put; build-owned product validation remains
-separate from cache policy.
 
-`ICache::GetChunks` uses the same owner, dispatch limits, and one completion per
+`ICache::GetChunks` uses the same batch dispatch and delivers one completion per
 item. Each request addresses one value in a record by key and non-null value ID.
 It can specify an offset, a maximum length, and an expected hash of the whole
 value. A successful response reports the full value hash and the clamped range
@@ -32,11 +28,10 @@ checks existence and returns range information without payload bytes. The
 current codec validates and decodes the selected whole value before returning
 a shared view of the requested range. Other values in the record are not read.
 
-`DerivedDataCacheRecord.h` defines immutable `FCacheRecord`, its builder, and
-`FCacheRecordLimits` independently of Build. A record contains a key, one opaque
-Compact Binary metadata object, and ID-addressed values. It exposes no producer
-schema, build messages, Build conversion, or wire-format methods. Private backend requests
-use configured record limits rather than `FBuildOutputLimits`.
+`FCacheRecord` holds a key, opaque Compact Binary metadata and values sorted
+by unique, non-null ID. Values can be references. Put requires resident data
+for every value. The builder does not count logical bytes or impose product
+quotas on the value table.
 
 Persistent requests use `records/v5/<bucket>/<prefix>/<action-hash>.bin` manifests
 and `values/v1/Content/<prefix>/<raw-hash>.bin` content blobs. Values share storage
@@ -45,12 +40,10 @@ a canonical CB object inside a 16-byte binary header and XXH3-128 trailer. The
 object has exactly `Bucket`, binary `Key`, opaque object `Meta`, and `Values`.
 Each value contains object-ID `Id`, unsigned `RawSize`, and `Attachment`; its
 attachment contains `Version=1`, `Algorithm="xxh3-128"`, `Namespace="values/v1"`,
-and a binary 16-byte raw-content hash. Unknown fields/types/identity versions,
-non-canonical value tables, and record limits are rejected before blob reads.
+and a binary 16-byte raw-content hash. Before reading blobs the cache checks
+the manifest schema, attachment identities and strict value ID ordering.
+`Meta` shares the manifest's 8 MiB CB allowance, depth 40 and 700,000 fields.
 The cache never interprets fields inside `Meta`.
-
-Metadata shares manifest storage; logical metadata budgets exclude its enclosing
-CB field name. A manifest is bounded to 8 MiB of CB, depth 40, and 700,000 fields.
 Full-record Get resolves and validates every value; missing required blobs follow
 the normal build fallback path. Older record namespaces, including `records/v4`,
 are cold misses without migration or deletion; value blobs remain reusable.
@@ -62,23 +55,11 @@ untrusted backend requires a new cryptographic digest version and namespace,
 including verification against raw bytes, before it can be admitted. Unsupported
 attachment versions never alias a current path or alter existing action hashes.
 
-Public Get and Put requests own an immutable `FCacheRecordPolicy`.
-The local backend supports `None`, `QueryLocal`/`Query`, `StoreLocal`/`Store`,
-`Local`, `Default` (query and store), and `SkipData`. A uniform default
-queries the manifest and fetches every value. The builder accepts a base policy
-and ID-specific overrides, sorts those overrides, drops redundant entries, and
-becomes unusable after Build. Null/duplicate IDs, unsupported flags and builder
-reuse are programming errors. Policies own their overrides and can be copied
-across asynchronous request lifetimes without retaining caller arrays.
-
-Put(Default) retains an existing valid record and returns it; Put(Store) explicitly
-overwrites. Per-value policy can preserve queried values while replacing selected
-values. SkipData returns references for retained values. Record-key serialization
-makes competing default puts converge on the same effective record, including
-across cache instances. BuildLocal output uses Store when persisting an authoritative
-rebuild, so rejected build-schema data can be repaired. Unsupported remote cache
-layers and additional UE policy flags are not represented as implemented features.
-
+Get owns an immutable `FCacheRecordPolicy`. By default it queries the manifest
+and fetches every value. The builder accepts a base policy and ID-specific
+overrides, sorts the overrides and drops redundant entries. Policies own the
+overrides across asynchronous requests. Null or duplicate IDs, unsupported
+flags and builder reuse are programming errors.
 
 | Policy | Get behavior |
 | --- | --- |
@@ -95,31 +76,27 @@ IDs. A typed asset consumer checks its own required values after querying.
 Missing queried blobs return `MissingValue` without a partial successful record;
 a missing manifest remains a normal miss. Presence checks use the same file-type
 and bucket-containment checks as payload reads. SkipData does not validate blob
-contents. Every queried manifest is validated against generic record limits,
-even when most data is skipped. A record containing unresolved references cannot
-convert to a complete build output. Build execution uses the default policy and
-retains its rejected-record rebuild fallback. Put still accepts complete records;
-this data-selection change does not alter persistence formats or replacement rules.
+contents. `FBuildOutput::Load` preserves references for
+unrequested values. A build session requests all values and rejects incomplete
+responses before accepting a hit.
 
 Get cooperatively checks borrowed cancellation at entry, between manifest/blob
 reads, and after decoding. It returns `Canceled` without publishing a partial
 result; a synchronous filesystem read or Zstd call already in progress finishes
 before the next check. Optional borrowed `FCacheQueryStats` receives successful
-read bytes, validated raw bytes, values read, elapsed nanoseconds, and peak
-accounted payload/codec storage on success, miss, cancellation, or error. The
-working-set metric includes estimated Zstd context bytes and excludes descriptor,
-allocator, and other process memory; it is not RSS. Encoded and working-set
-budgets apply to the manifest plus distinct requested blob identities and raw
-sizes only. Repeated value IDs that reference the same supported identity and
-size share one immutable decoded allocation and perform one read/decode per
-request, including empty values. `ValuesRead` counts distinct requested blobs;
+read bytes, validated raw bytes, values read and elapsed nanoseconds on
+success, miss, cancellation or error. Within one request, different value IDs with the same content identity and
+size share a single read and immutable decoded allocation, including empty
+values. Concurrent requests read independently. Each accounts for its own
+successful reads and checks cancellation between synchronous operations.
+`ValuesRead` counts distinct requested blobs.
 `DecodedBytes` counts raw bytes actually validated once for each such blob.
-Logical output limits still count every value descriptor, including repeated
+Build product limits count every value descriptor, including repeated
 references and unselected values. Raw views retain their encoded allocation;
 compressed values retain one inflated allocation per distinct identity/size.
 
 Engine's editor-only `ReadTexture2DCachedMips` takes an opaque cache key, selected
-mip indices, target, budgets, and cancellation. It performs a cache-only selected
+mip indices, target and cancellation. It performs a cache-only selected
 value query with no source resolver or build fallback, validates the complete
 Texture2D metadata/layout and deterministic error messages, and returns selected
 immutable mip buffers with their original indices, format, and original mip count.
@@ -130,56 +107,60 @@ are explicit errors. Blob encoding and storage namespaces remain unchanged.
 
 Each immutable `DDBV` blob schema 1 stores codec format (raw or Zstd level 3), raw
 XXH3-128 identity, raw size, encoded payload size, payload, and an envelope hash.
-Small, incompressible, or compression-workspace-limited values may use the raw
-format. Envelope and frame bounds are checked before inflation; raw identity is
-checked afterward, even when the envelope hash is valid. Raw values retain views
+Small or incompressible values use the raw format. The writer uses Zstd only
+when the compressed payload is smaller. Envelope and frame bounds are checked
+before inflation. The decoder checks raw identity even when the envelope hash
+is valid. Raw values retain views
 into blob allocations; compressed values own independently inflated allocations.
 An explicit empty value is resident and has a blob with zero raw payload bytes.
 Codec format and parameters do not participate in action identity.
 
 The filesystem backend atomically stores bounded bytes with path containment.
-Put publishes every complete blob before atomically publishing the manifest.
-Values excluded from storage still require valid content before publication.
-A store-enabled value with the same content identity can supply that content
-in the same Put. Missing or corrupt content that policy forbids writing fails
-the Put and leaves any previously published manifest in place.
-Put visits each distinct versioned identity/raw-size pair once. Before encoding,
-it reads existing content under the request's remaining encoded/workspace bounds
-and validates both its envelope and raw identity. Valid content is reused without
-compression or blob publication. Corrupt or absent content is encoded and atomically
-published; a stored encoding that exceeds the remaining encoded bound may be
-replaced by a bounded encoding of the same content. Concurrent same-content writers
-may replace a blob with another valid encoding of identical raw content; damaged
-content retains the same atomic repair path.
+Put accepts a complete record with resident data for every value, including
+content already on disk. A single policy applies to the whole record.
+
+- `Default` keeps the existing record when its manifest loads and its blobs
+  are present. When all value IDs, hashes and sizes match, the response uses
+  the stored metadata and the caller's resident values. If the values differ,
+  the normal read path resolves the stored record for the response. A miss,
+  missing content or detected corruption allows replacement. Other lookup
+  failures abort the write.
+- `Store` replaces the manifest without querying the old one. Build uses
+  this mode to replace rejected hits.
+
+Cache instances in the same process serialize writes to a given key.
+Put checks for a regular file at each distinct content address within the
+cache bucket. It reuses present blobs without reading their size or payload.
+Put encodes and atomically publishes missing blobs
+before publishing the manifest. Concurrent writers can publish the same
+content. A successful Put does not certify existing bytes on disk.
+
+Payload reads verify the envelope, content address, raw size and decoded hash.
+On a corrupt envelope, wrong content address or corrupt payload, the reader
+attempts to remove the damaged blob so a subsequent Put can restore it.
+A size disagreement with the manifest alone or a decode limit failure
+does not authorize removal. Offline Verify reports damage without changing files.
 A failed write never publishes a manifest referencing that incomplete write.
 Existing manifests remain visible when a replacement fails. Already published
 blobs from a failed request may remain orphaned.
 
-Raw, encoded, and payload/codec working-set limits are separate. Raw limits count
-logical value bytes and the opaque metadata object. Encoded limits count the
-manifest plus each distinct requested blob identity/raw-size pair.
-Persistence workspace counts distinct retained source buffer capacities, the opaque metadata buffer, the manifest, candidate/final encoding buffers, and estimated Zstd
-context memory. Manifest encoding preflights eight times its bounded size
-estimate for CB child/container copies, independently of its encoded-byte bound.
-Read workspace counts the retained manifest, already resolved
-values, the current encoded blob, inflation storage, and decompression context.
-These byte budgets exclude descriptor/container/control-block overhead and are
-not a process RSS limit. Optional synchronous `FCacheStoreStats` records successful
-read/write bytes, per-identity encoding/reuse/publication counts, and the peak
-retained payload/codec workspace after manifest construction. Its peak excludes
-transient CB assembly; the separate eight-times-estimate admission preflight still
-bounds that assembly. Async Put ignores borrowed store-statistics pointers.
-Build policies pass their raw and working-set budgets
-through to cache requests. Store failures retain a successful local output.
+The manifest format allows 8 MiB of Compact Binary plus 32 bytes for the header and checksum.
+Readers enforce this limit before allocation. An oversized manifest is corrupt.
+One read can materialize up to 2 GiB of distinct raw payloads. The reader
+checks the remaining allowance before opening each new blob. Skipped values,
+shared buffers and matching resident values supplied by Default Put require
+no decoding. A record can therefore be stored and queried selectively even
+when a full read would return `ValueTooLarge`.
+For each requested blob, the reader bounds the file by the validated raw size
+plus the 64-byte envelope. Before allocating decompression output it checks
+the declared raw size, payload length, frame length and frame content size.
+Optional synchronous `FCacheStoreStats` records successful read/write bytes
+and per-identity encoding, reuse and publication counts.
+Store failures retain a successful local output.
 
-Automatic reclamation is disabled: neither Get nor Put deletes blobs or
-manifests. This retain-only policy protects live references and concurrent
-readers/writers. A future collector must use exclusive ownership or a publication
-epoch/lease protocol covering the blob-before-manifest interval, retained readers,
-and the complete set of live manifests; a naive reference scan followed by deletion
-is unsafe. Until such a collector is implemented and tested, cache clearing must
-occur only with all readers, writers, and editors stopped. Orphan-retention,
-publication-failure, and concurrent read/write tests cover the current policy.
+The cache retains unreferenced blobs. Writers do not collect orphans because
+another writer may still be publishing a manifest that references them.
+Clear the cache offline after readers, writers and editors have stopped.
 
 Legacy namespaces are cold misses with no compatibility read or rewrite path.
 Public record APIs expose generic records and values. Private adapters interpret
@@ -192,11 +173,10 @@ Totals cover structured Get hits/misses, corrupt/missing records, backend failur
 cancellation, invalid/over-budget requests, Put/store failures, physical read/write
 bytes, decoded and encoding-input bytes, encoding/reuse counts, and summed Get/Put
 nanoseconds. Build continuations separately count rejected schemas/records and
-fallback attempts when local production is allowed. Async dispatch counts starts,
-summed admission-to-start queue nanoseconds, and admission failures by error
-category. Oversized batches count one rejection without a per-item diagnostic.
-Async failures log the operation, key, request name, and reason. An admission
-failure logs once per rejected batch, using the first request for context.
+fallback attempts when local production is allowed. Async dispatch counts items
+that start backend work. Each contributes the time from batch submission to
+batch start to the summed queue duration. Backend failures log the operation, key,
+request name and reason.
 Canceled responses do not produce warnings. Injected test backends own their
 physical I/O metrics; dispatch and fallback observations still apply.
 
@@ -225,10 +205,9 @@ Normal structured Get/Put and private storage access acquire shared nonblocking 
 ownership of `<root>/.durin-ddc-v1.lock`. The configured root's shared lease remains
 owned by the process while idle. The next cache access after a drained root change
 replaces that process lease; request-held leases span the complete record transaction.
-Each record Get/Put acquires one lease. All manifest/blob paths and in-flight read
-coalescing identities use that lease's canonical root without reacquiring ownership
-or consulting the configured root for each file. Independent private storage calls
-acquire their own lease at entry.
+Opening the filesystem backend binds it to one root for the record operation.
+All manifest and blob accesses use that lease, including the existing-record
+lookup during a `Default` put. A root change only affects subsequent opens.
 In particular, a Put cannot expose its blob-before-manifest interval to maintenance.
 The persistent lock file is not a PID marker and is never unlinked by maintenance;
 OS handle close/process termination releases ownership without stale-lock recovery.
@@ -255,9 +234,9 @@ from a cache user or prior inspection. No active operation is canceled or waited
   or retained blobs; rerunning clear is safe. It never follows a recursive delete.
 
 Scans default to 100,000 entries (hard maximum 1,000,000). Verification defaults to
-256 MiB per input, 1 GiB total payload reads, and 512 MiB retained payload/codec
-workspace; limits can be explicitly increased through command options. Manifest
-retention is charged while validating referenced blobs. Entry metadata is bounded
+256 MiB per input, 1 GiB total payload reads and 512 MiB of uncompressed data
+per blob (`--max-raw-bytes`). The raw size limit also applies to orphan blobs.
+Entry metadata is bounded
 by the entry-count limit; at most 32 relative-path diagnostics are retained.
 Limits, filesystem errors and cancellation produce an incomplete/error response,
 never a successful partial verification. Filesystem reads/codecs already running

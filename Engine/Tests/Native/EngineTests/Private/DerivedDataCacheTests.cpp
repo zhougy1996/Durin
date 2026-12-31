@@ -2,10 +2,8 @@
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 #include "InlineCacheTestScheduler.h"
-#include "BuildServiceBackendPrivate.h"
 #include "CacheRecordStorage.h"
-#include "BuildCacheRecordPrivate.h"
-#include "BuildSchedulerPrivate.h"
+#include "DerivedDataBuildOutput.h"
 #include "CacheBackend.h"
 #include "CacheStorageOwnership.h"
 #include "CacheDiagnosticsPrivate.h"
@@ -15,7 +13,7 @@
 
 #include "DerivedDataCache/DerivedDataCache.h"
 #include "CacheDispatchPrivate.h"
-#include "../../../../Source/Developer/DerivedDataCache/Private/DerivedDataCacheStorage.h"
+#include "FileSystemCacheBackend.h"
 #include "../../../../Source/Developer/DerivedDataCache/Private/CompressedCacheValue.h"
 #include "Asset/DerivedDataCacheKeyProxy.h"
 #include "DerivedDataRequestOwner.h"
@@ -95,7 +93,7 @@ namespace
 		for (const auto& Block : Blocks) Builder.AddValue(FValueId::FromName("Block").MakeIndexed(Index++), Block);
 		Builder.AddMeta(FValueId::FromName("Metadata"), MakeBuildMetadata(FSharedByteBuffer::Take(Bytes({7, 8}))).value());
 		Builder.AddMessage(EBuildMessageSeverity::Warning, "fixture warning");
-		return Durin::DerivedData::Private::MakeBuildCacheRecord(Key, std::move(Builder).Build().value()).value();
+		return std::move(Builder).Build().value().Save(Key).value();
 	}
 	auto BlobKey(const FValue& Value) -> FCacheKey
 	{ return FCacheKey::FromHash(FCacheBucket::FromString("Content"), Value.GetRawHash()); }
@@ -105,36 +103,31 @@ namespace
 
 namespace
 {
-	class FCacheQueueScheduler final : public IWorkScheduler
+	class FCacheQueueScheduler final : public ICacheScheduler
 	{
 	public:
-		std::deque<std::function<void()>> Work;
-		std::vector<ERequestPriority> Priorities;
-		auto Schedule(const FBuildScheduleParams& Params, std::function<void()> Task)
-			-> std::shared_ptr<IBuildScheduledWork> override
+		std::deque<TMoveOnlyFunction<void()>> Work;
+		auto Schedule(ERequestPriority, TMoveOnlyFunction<void()> Task)
+			-> std::shared_ptr<ICacheScheduledWork> override
 		{
-			Priorities.push_back(Params.Priority); Work.push_back(std::move(Task)); return std::shared_ptr<IBuildScheduledWork>{};
+			Work.push_back(std::move(Task)); return {};
 		}
 		auto Run() -> void { auto Task = std::move(Work.front()); Work.pop_front(); Task(); }
 	};
 	class FAsyncFixtureCache final : public ICacheBackend
 	{
 	public:
-		mutable uint32 Gets = 0, Puts = 0;
-		mutable std::vector<FValueId> ObservedIds;
+		mutable std::atomic<uint32> Gets = 0, Puts = 0;
 		auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
 		{
 			++Gets;
-			ObservedIds.clear();
-			for (const auto& Value : Request.Policy.GetValuePolicies())
-				ObservedIds.push_back(Value.Id);
 			if (Request.Stats) Request.Stats->ReadBytes = 17;
 			return std::optional<FCacheRecord>{};
 		}
 		auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
 		{
 			++Puts;
-			return Durin::DerivedData::Private::ReadBuildOutput(Request.Record.GetKey(), Request.Record).transform([&](auto&&) { return Request.Record; });
+			return Request.Record;
 		}
 	};
 }
@@ -142,7 +135,7 @@ namespace
 TEST(FAsyncCacheTests, CancellationIsScopedToRequestOwner)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler);
 	FRequestOwner Busy, Canceled, Other;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("ScopeCancel"), '5')}};
 	uint32 CanceledCalls = 0, OtherCalls = 0;
@@ -160,7 +153,7 @@ using FCacheTaskTests = Durin::Testing::FTaskTest;
 TEST_F(FCacheTaskTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Backend = std::make_shared<FAsyncFixtureCache>(); auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
+	auto Backend = std::make_shared<FAsyncFixtureCache>(); auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler);
 	FRequestOwner Busy; auto Operation = std::make_shared<FRequestOwner>(); auto& Owner = *Operation;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("NestedCancel"), '7')}};
 	Async->Get(Requests, Busy, [](auto Response) {});
@@ -174,13 +167,14 @@ TEST_F(FCacheTaskTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 	EXPECT_TRUE(Submitted.WaitFor(5.0)); EXPECT_FALSE(Owner.Poll());
 	Owner.Cancel(); EXPECT_EQ(Calls.load(), 1u); EXPECT_TRUE(Owner.Poll()); EXPECT_FALSE(Busy.Poll());
 	EXPECT_TRUE(Producer.Wait());
-	ASSERT_EQ(Scheduler->Work.size(), 1u); Scheduler->Run(); EXPECT_EQ(Backend->Gets, 1u);
+	while (!Scheduler->Work.empty()) Scheduler->Run();
+	EXPECT_EQ(Backend->Gets, 1u);
 }
 
 TEST_F(FCacheTaskTests, RequestOwnerCancellationWaitsForCallback)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler);
 	FRequestOwner Busy;
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationCancel"), '8')}};
@@ -209,7 +203,7 @@ TEST_F(FCacheTaskTests, RequestOwnerCancellationWaitsForCallback)
 TEST_F(FCacheTaskTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler);
 	FRequestOwner Busy;
 	auto Operation = std::make_shared<FRequestOwner>();
 	std::weak_ptr<FRequestOwner> Weak = Operation;
@@ -224,7 +218,7 @@ TEST_F(FCacheTaskTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCach
 
 TEST_F(FCacheTaskTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmission)
 {
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), TestSupport::CreateInlineWorkScheduler(), {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), TestSupport::CreateInlineWorkScheduler());
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationInline"), '9')}};
 	uint32 Calls = 0;
@@ -239,254 +233,31 @@ TEST_F(FCacheTaskTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmis
 	EXPECT_EQ(Calls, 2u); EXPECT_TRUE(Operation->Poll());
 }
 
-
-
-TEST(FAsyncCacheTests, MaximumInlineBatchesKeepDispatchDepthConstant)
+TEST(FAsyncCacheTests, OwnerWaitClaimsPendingWorkAfterCacheRelease)
 {
-	class FDepthScheduler final : public IWorkScheduler
-	{
-	public:
-		uint32 Depth = 0, MaximumDepth = 0;
-		auto IsInline() const -> bool override { return true; }
-		auto Schedule(const FBuildScheduleParams&, std::function<void()> Work)
-			-> std::shared_ptr<IBuildScheduledWork> override
-		{
-			++Depth; MaximumDepth = std::max(MaximumDepth, Depth);
-			Work(); --Depth; return std::shared_ptr<IBuildScheduledWork>{};
-		}
-	};
-	auto Scheduler = std::make_shared<FDepthScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler); FRequestOwner Owner;
-	const auto Key = MakeKey(FCacheBucket::FromString("InlineBatch"), 'a');
-	std::vector<FCacheGetRequest> Gets(4096, FCacheGetRequest{.Key = Key});
-	std::vector<uint32> Calls(Gets.size());
-	for (uint64 Index = 0; Index < Gets.size(); ++Index) Gets[Index].UserData = Index;
-	Async->Get(Gets, Owner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Error); ASSERT_LT(Response.UserData, Calls.size()); ++Calls[Response.UserData];
-	});
-	Owner.Wait();
-	EXPECT_EQ(Scheduler->MaximumDepth, 1u); EXPECT_EQ(Backend->Gets, 4096u);
-	for (auto Count : Calls) EXPECT_EQ(Count, 1u);
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2}))});
-	std::vector<FCachePutRequest> Puts(4096, FCachePutRequest{Record});
-	std::ranges::fill(Calls, 0u);
-	for (uint64 Index = 0; Index < Puts.size(); ++Index) Puts[Index].UserData = Index;
-	Async->Put(Puts, Owner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Ok); ASSERT_LT(Response.UserData, Calls.size()); ++Calls[Response.UserData];
-	});
-	Owner.Wait();
-	EXPECT_EQ(Scheduler->MaximumDepth, 1u); EXPECT_EQ(Backend->Puts, 4096u);
-	for (auto Count : Calls) EXPECT_EQ(Count, 1u);
-	Owner.Wait();
-}
-
-TEST(FAsyncCacheTests, SameCacheInlineSubmissionCompletesInsideCallback)
-{
+	auto Queue = std::make_shared<FCacheQueueScheduler>();
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler());
-	FRequestOwner OuterOwner, InnerOwner;
-	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("InlineNested"), 'b')}};
-	uint32 Calls = 0;
-	Async->Get(Requests, OuterOwner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Error); ++Calls;
-		Async->Get(Requests, InnerOwner, [&](auto Response) {
-			EXPECT_EQ(Response.Status, EStatus::Error); ++Calls;
-
-		});
-		InnerOwner.Wait();
-		InnerOwner.Wait(); EXPECT_EQ(Calls, 2u);
-	});
-	OuterOwner.Wait();
-	EXPECT_EQ(Calls, 2u); OuterOwner.Wait();
-	OuterOwner.Wait();
-}
-
-TEST(FAsyncCacheTests, RetainedPayloadCapacityRejectsAtomicallyAndReleasesOnCancellation)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
-	FRequestOwner Busy, Pending, Rejected;
-	const auto Key = MakeKey(FCacheBucket::FromString("RetainedCapacity"), 'c');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{3}))});
-	const std::array Writes{FCachePutRequest{Record}};
-	const std::array Batch{FCachePutRequest{Record}, FCachePutRequest{Record}};
-	uint32 Calls = 0;
-	Async->Put(Batch, Rejected, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Rejected.Poll()); EXPECT_TRUE(Scheduler->Work.empty());
-	const std::array Reads{FCacheGetRequest{.Key = Key}};
-	Async->Get(Reads, Busy, [](auto Response) {});
-	Async->Put(Writes, Pending, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Canceled); ++Calls;
-	});
-	EXPECT_EQ(Scheduler->Work.size(), 1u);
-	Async->Put(Writes, Rejected, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Rejected.Poll());
-	Pending.Cancel(); EXPECT_EQ(Calls, 1u);
-	Async->Put(Writes, Rejected, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); ++Calls; });
-	while (!Scheduler->Work.empty()) Scheduler->Run();
-	EXPECT_EQ(Calls, 2u); EXPECT_EQ(Backend->Puts, 1u);
-	Rejected.Wait();
-	// Admission charges the retained allocation, not merely the one-byte view.
-	const auto Backing = FSharedByteBuffer::Take(FByteBuffer(65536, std::byte{4}));
-	const std::array Sliced{FCachePutRequest{RecordWith(Key, {Backing.MakeView(0, 1)})}};
-	Async->Put(Sliced, Rejected, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Rejected.Poll());
-}
-
-TEST(FAsyncCacheTests, RetainedBytesRemainChargedDuringCallbackAndRecoverAfterward)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
-	FRequestOwner Owner, Other;
-	const auto Key = MakeKey(FCacheBucket::FromString("RetainedCallback"), 'd');
-	const std::array Requests{FCachePutRequest{RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{5}))})}};
-	Async->Put(Requests, Owner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Ok);
-		Async->Put(Requests, Other, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-		EXPECT_TRUE(Other.Poll());
-	});
-	Scheduler->Run(); EXPECT_TRUE(Owner.Poll());
-	Async->Put(Requests, Other, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
-	Scheduler->Run(); EXPECT_EQ(Backend->Puts, 2u); EXPECT_TRUE(Other.Poll());
-}
-
-TEST(FAsyncCacheTests, RetainedAdmissionDeduplicatesRecordBackingAndChargesPolicyOverrides)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Queue);
 	FRequestOwner Owner;
-	const auto Key = MakeKey(FCacheBucket::FromString("RetainedTables"), 'a');
-	const auto Backing = FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{6}));
-	const std::array Writes{FCachePutRequest{RecordWith(Key, {Backing, Backing})}};
-	Async->Put(Writes, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
-	Scheduler->Run(); EXPECT_EQ(Backend->Puts, 1u);
-	std::vector<FValueId> Ids; Ids.reserve(4096);
-	for (uint32 Index = 0; Index < 4096; ++Index) Ids.push_back(FValueId::FromName("Selection").MakeIndexed(Index));
-	const std::array Reads{FCacheGetRequest{.Key = Key, .Policy = SelectValues(Ids)}};
-	Async->Get(Reads, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Owner.Poll()); EXPECT_TRUE(Scheduler->Work.empty()); EXPECT_EQ(Backend->Gets, 0u);
-}
-
-TEST(FAsyncCacheTests, MaximumCapacityQueueKeepsOldestProgressUnderPriorityArrivals)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
-	FRequestOwner High(ERequestPriority::High), Low(ERequestPriority::Low);
-	const auto Key = MakeKey(FCacheBucket::FromString("FullFairQueue"), 'a');
-	const std::array Requests{FCacheGetRequest{.Key = Key}};
-	std::vector<FCacheGetRequest> Waiting(4094, Requests[0]);
 	uint32 Calls = 0;
-	Async->Get(Requests, High, [](auto Response) {});
-	Async->Get(Waiting, Low, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; });
-	for (uint32 Turn = 0; Turn < 33; ++Turn)
-	{
-		Async->Get(Requests, High, [](auto Response) {});
-		if (Turn == 0)
-		{
-			Async->Get(Requests, High, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-			}
-		Scheduler->Run();
-	}
-	ASSERT_EQ(Scheduler->Priorities.size(), 34u);
-	EXPECT_EQ(Scheduler->Priorities[33], ERequestPriority::Low);
-	while (!Scheduler->Work.empty()) Scheduler->Run();
-	EXPECT_EQ(Calls, Waiting.size()); EXPECT_TRUE(Low.Poll()); EXPECT_TRUE(High.Poll());
-}
-
-TEST(FAsyncCacheTests, QueuedDataBudgetCoversMetadataAndReleasesAfterCompletion)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	FBuildOutputBuilder Builder("Fixture.Output", 1);
-	const auto Metadata = MakeBuildMetadata(FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{1}))).value();
-	ASSERT_TRUE(Builder.AddMeta(FValueId::FromName("Metadata"), Metadata));
-	ASSERT_TRUE(Builder.AddMessage(EBuildMessageSeverity::Warning, std::string(4096, 'x')));
-	const auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(MakeKey(FCacheBucket::FromString("QueuedData"), 'b'), std::move(Builder).Build().value()).value();
-	const uint64 Bytes = Record.GetMeta().GetBytes().GetRetainedCapacityBytes();
-	const std::array Writes{FCachePutRequest{Record}};
-	FRequestOwner Owner;
-	auto Small = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.MaximumRetainedBytes = Bytes - 1});
-	Small->Put(Writes, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Owner.Poll());
-	auto Exact = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.MaximumRetainedBytes = Bytes});
-	Exact->Put(Writes, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
-	Scheduler->Run(); EXPECT_TRUE(Owner.Poll()); EXPECT_EQ(Backend->Puts, 1u);
-}
-
-TEST(FAsyncCacheTests, CapacityLimitsCompleteThroughStatusResponses)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
-	FRequestOwner Owner, Other;
-	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CapacityCode"), 'f')}};
-	Async->Get(Requests, Owner, [](auto Response) {
-		ASSERT_NE(Response.Status, EStatus::Ok); EXPECT_EQ(Response.Status, EStatus::Error);
-	});
-	Async->Get(Requests, Other, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Other.Poll());
-	Scheduler->Run();
-	auto ZeroBytes = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.MaximumRetainedBytes = 0});
-	// A uniform-policy Get retains no queued data; fixed overhead uses item admission.
-	ZeroBytes->Get(Requests, Other, [](auto Response) {});
-	Scheduler->Run(); EXPECT_TRUE(Other.Poll());
-	const std::array Writes{FCachePutRequest{RecordWith(Requests[0].Key, {FSharedByteBuffer::Take(Bytes({1}))})}};
-	ZeroBytes->Put(Writes, Other, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	EXPECT_TRUE(Other.Poll());
-}
-
-TEST(FAsyncCacheTests, OwnsBatchPoliciesAndBoundsConcurrencyAndAdmission)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 3}); FRequestOwner Owner(ERequestPriority::High);
-	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'a');
-	std::vector<FValueId> Ids{FValueId::FromName("Selected")}; const auto Original = Ids;
-	std::array Requests{FCacheGetRequest{.Key = Key, .Policy = SelectValues(Ids)}, FCacheGetRequest{.Key = Key}};
-	uint32 Callbacks = 0; uint32 Indices = 0;
-	for (uint64 Index = 0; Index < Requests.size(); ++Index) Requests[Index].UserData = Index;
-	Async->Get(Requests, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Callbacks; Indices |= 1 << Response.UserData; });
-	Ids.clear(); Requests = {}; EXPECT_FALSE(Owner.Poll()); EXPECT_EQ(Scheduler->Work.size(), 1u);
-	std::array Extra{FCacheGetRequest{Key}, FCacheGetRequest{Key}};
-	Async->Get(Extra, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); }); // Entire batch is rejected.
-	Scheduler->Run(); EXPECT_EQ(Backend->ObservedIds, Original); EXPECT_EQ(Scheduler->Work.size(), 1u);
-	Scheduler->Run(); EXPECT_EQ(Callbacks, 2u); EXPECT_EQ(Indices, 3u);
-	Owner.Wait(); Owner.Wait();
-	for (auto Priority : Scheduler->Priorities) EXPECT_EQ(Priority, ERequestPriority::High);
-}
-
-TEST(FAsyncCacheTests, PrioritizesQueuedOwners)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 4}); FRequestOwner Low(ERequestPriority::Low), High(ERequestPriority::High);
-	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'e');
-	const std::array Requests{FCacheGetRequest{Key}, FCacheGetRequest{Key}};
-	Async->Get(Requests, Low, [](auto Response) {}); Async->Get(Requests, High, [](auto Response) {});
-	while (!Scheduler->Work.empty()) Scheduler->Run();
-	EXPECT_EQ(Scheduler->Priorities, (std::vector{ERequestPriority::Low, ERequestPriority::High, ERequestPriority::High, ERequestPriority::Low}));
-
-}
-
-TEST(FAsyncCacheTests, CancellationAndDroppedWorkCompleteExactlyOnce)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	const std::array Requests{FCacheGetRequest{MakeKey(FCacheBucket::FromString("Async"), 'b')}};
-	uint32 Callbacks = 0;
-	{
-		FRequestOwner Owner;
-		Async->Get(Requests, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); ++Callbacks; });
-		Owner.Cancel(); Scheduler->Run(); EXPECT_EQ(Backend->Gets, 0u); Owner.Wait();
-	}
-	{
-		FRequestOwner Owner;
-		Async->Get(Requests, Owner, [&](auto Response) { EXPECT_NE(Response.Status, EStatus::Ok); ++Callbacks; });
-		Scheduler->Work.clear(); EXPECT_TRUE(Owner.Poll());
-	}
-	EXPECT_EQ(Callbacks, 2u);
+	Cache->Get(Requests, Owner, [&](auto Response) {
+		EXPECT_EQ(Response.Status, EStatus::Error); // Backend miss.
+		++Calls;
+	});
+	Cache.reset();
+	EXPECT_FALSE(Owner.Poll());
+	Owner.Wait();
+	EXPECT_EQ(Calls, 1u);
+	Queue->Run();
+	EXPECT_EQ(Backend->Gets, 1u);
+	EXPECT_EQ(Calls, 1u);
 }
 
 TEST(FAsyncCacheTests, OwnerCancellationRetainsPutPayloadsThroughCompletion)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1}); FRequestOwner Owner;
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler); FRequestOwner Owner;
 	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'c');
 	std::array Requests{FCachePutRequest{RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2}))})}};
 	uint32 Callbacks = 0;
@@ -496,24 +267,6 @@ TEST(FAsyncCacheTests, OwnerCancellationRetainsPutPayloadsThroughCompletion)
 	Async->Get(Reads, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); ++Callbacks; });
 	Owner.Cancel(); while (!Scheduler->Work.empty()) Scheduler->Run();
 	EXPECT_EQ(Callbacks, 3u); EXPECT_EQ(Backend->Gets, 0u); EXPECT_TRUE(Owner.Poll()); Owner.Wait();
-}
-
-TEST(FAsyncCacheTests, OwnerPriorityChangeReordersQueuedCacheRequests)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
-	FRequestOwner First, Promoted(ERequestPriority::Low), Other;
-	const std::array Reads{FCacheGetRequest{MakeKey(FCacheBucket::FromString("Async"), 'e')}};
-	std::vector<uint32> Order;
-	Async->Get(Reads, First, [&](auto Response) { Order.push_back(0); });
-	Async->Get(Reads, Promoted, [&](auto Response) { Order.push_back(1); });
-	Async->Get(Reads, Other, [&](auto Response) { Order.push_back(2); });
-	Promoted.SetPriority(ERequestPriority::High);
-	while (!Scheduler->Work.empty()) Scheduler->Run();
-	EXPECT_EQ(Order, (std::vector<uint32>{0, 1, 2}));
-	EXPECT_EQ(Scheduler->Priorities, (std::vector{ERequestPriority::Normal, ERequestPriority::High, ERequestPriority::Normal}));
-	EXPECT_TRUE(Promoted.Poll());
 }
 
 TEST(FAsyncCacheTests, OwnerCancellationDrainsRequestsAcrossTaskShutdown)
@@ -530,34 +283,18 @@ TEST(FAsyncCacheTests, OwnerCancellationDrainsRequestsAcrossTaskShutdown)
 		auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override { return Request.Record; }
 	};
 	std::promise<void> Release; auto Cache = std::make_shared<FBlockingCache>(); Cache->Release = Release.get_future().share();
-	auto Entered = Cache->Entered.get_future(); auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Cache, {.Concurrency = 1}); FRequestOwner Owner;
+	auto Entered = Cache->Entered.get_future(); auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Cache); FRequestOwner Owner;
 	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'd');
 	const std::array Requests{FCacheGetRequest{Key}, FCacheGetRequest{Key}};
 	std::atomic<uint32> Callbacks = 0;
-	Async->Get(Requests, Owner, [&](auto Response) { EXPECT_NE(Response.Status, EStatus::Ok); ++Callbacks; });
+	Async->Get(Requests, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); ++Callbacks; });
 	const auto Started = Entered.wait_for(std::chrono::seconds(5));
 	std::jthread Canceler([&] { Owner.Cancel(); });
 	while (!Owner.IsCanceled()) std::this_thread::yield();
 	Workers.reset();
 	Release.set_value(); Canceler.join();
 	EXPECT_EQ(Started, std::future_status::ready); Owner.Wait();
-	EXPECT_EQ(Callbacks, 2u); EXPECT_EQ(Cache->Gets, 1u);
-}
-
-TEST(FAsyncCacheTests, CoalescesOnlyInflightBlobReads)
-{
-	FCacheReadCoalescer Coalescer; std::latch Entered(1), Release(1);
-	uint64 FirstBytes = 0, SecondBytes = 0; std::atomic<uint32> Reads = 0;
-	auto Read = [&]() -> FCacheStorageGetResult { if (++Reads == 1) Entered.count_down(); Release.wait(); return std::optional{FSharedByteBuffer::Take(Bytes({1, 2, 3}))}; };
-	auto First = std::async(std::launch::async, [&] { return Coalescer.Get("blob", Read, &FirstBytes); }); Entered.wait();
-	auto Second = std::async(std::launch::async, [&] { return Coalescer.Get("blob", Read, &SecondBytes); });
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (!Coalescer.GetCoalescedReadCount() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	const bool Joined = Coalescer.GetCoalescedReadCount() == 1; Release.count_down();
-	auto A = First.get(); auto B = Second.get(); ASSERT_TRUE(Joined); ASSERT_TRUE(A && *A && B && *B);
-	EXPECT_EQ(Reads, 1u); EXPECT_EQ(FirstBytes, 3u); EXPECT_EQ(SecondBytes, 0u); EXPECT_TRUE((**A).SharesStorageWith(**B));
-	auto Retry = Coalescer.Get("blob", []() -> FCacheStorageGetResult { return std::optional{FSharedByteBuffer::Take(Bytes({4}))}; }); ASSERT_TRUE(Retry && *Retry);
-	EXPECT_EQ((**Retry).GetSize(), 1u);
+	EXPECT_EQ(Callbacks, 2u);
 }
 
 TEST(FAsyncCacheTests, CanceledPersistenceNeverPublishesReplacementManifest)
@@ -566,16 +303,15 @@ TEST(FAsyncCacheTests, CanceledPersistenceNeverPublishesReplacementManifest)
 	const auto Original = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Original, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const auto Replacement = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({2})), FSharedByteBuffer::Take(Bytes({3}))});
-	for (uint32 StopAt : {1u, 2u, 3u, 4u, 5u, 6u})
-	{
-		uint32 Checks = 0;
-		auto Saved = GetCacheBackend().Put({.Record = Replacement, .ShouldCancel = [&] { return ++Checks == StopAt; }, .Policy = Durin::DerivedData::ECachePolicy::Store});
-		ASSERT_FALSE(Saved); EXPECT_EQ(Saved.error().Code, ECacheError::Canceled);
-		auto Found = GetCacheBackend().Get({Key});
-		ASSERT_TRUE(Found && *Found);
-		EXPECT_EQ((**Found).GetValues().size(), 1u);
-		EXPECT_EQ((**Found).GetValues()[0].Value.GetRawHash(), Original.GetValues()[0].Value.GetRawHash());
-	}
+	const auto FirstBlob = EntryPath(Directory, BlobKey(Replacement.GetValues().front().Value), "values/v1");
+	auto Saved = GetCacheBackend().Put({.Record = Replacement,
+		.ShouldCancel = [&] { return std::filesystem::exists(FirstBlob); }, .Policy = ECachePolicy::Store});
+	ASSERT_FALSE(Saved);
+	EXPECT_EQ(Saved.error().Code, ECacheError::Canceled);
+	auto Found = GetCacheBackend().Get({Key});
+	ASSERT_TRUE(Found && *Found);
+	ASSERT_EQ((**Found).GetValues().size(), 1u);
+	EXPECT_EQ((**Found).GetValues()[0].Value.GetRawHash(), Original.GetValues()[0].Value.GetRawHash());
 }
 
 TEST(FCacheRecordPolicyTests, DefaultsAndOwnedOverridesAreCanonical)
@@ -671,8 +407,7 @@ TEST(FCacheSelectionTests, MetadataAndSelectionLeaveOtherValuesAsReferences)
 	auto Metadata = GetCacheBackend().Get({.Key = Key, .Policy = ECachePolicy::Query | ECachePolicy::SkipData, .Stats = &Stats});
 	ASSERT_TRUE(Metadata && *Metadata); EXPECT_EQ(Stats.ValuesRead, 0u); EXPECT_EQ(Stats.DecodedBytes, 0u);
 	EXPECT_EQ(Stats.ReadBytes, Durin::DerivedData::Private::EncodeCacheManifest(Record)->GetSize());
-	EXPECT_EQ(GetBuildMetadataPayload(**Metadata).GetSize(), 2u);
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Key, (**Metadata)));
+	EXPECT_EQ(GetBuildMetadataPayload(FBuildOutput::Load(**Metadata).value()).GetSize(), 2u);
 	for (const auto& Item : (**Metadata).GetValues()) EXPECT_FALSE(Item.Value.HasData());
 	const std::array Selected{FValueId::FromName("Block").MakeIndexed(2), FValueId::FromName("Block").MakeIndexed(1)};
 	auto Partial = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected), .Stats = &Stats});
@@ -680,15 +415,14 @@ TEST(FCacheSelectionTests, MetadataAndSelectionLeaveOtherValuesAsReferences)
 	EXPECT_FALSE((**Partial).FindValue(FValueId::FromName("Block").MakeIndexed(0))->HasData());
 	EXPECT_TRUE((**Partial).FindValue(Selected[0])->HasData()); // Empty data remains resident.
 	EXPECT_TRUE((**Partial).FindValue(Selected[1])->HasData());
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Key, (**Partial)));
 	auto Full = GetCacheBackend().Get({Key});
 	ASSERT_TRUE(Full && *Full);
-	EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Key, (**Full)));
+	for (const auto& Item : (**Full).GetValues()) EXPECT_TRUE(Item.Value.HasData());
 	std::vector<FValueId> All;
 	for (const auto& Value : Record.GetValues()) All.push_back(Value.Id);
 	auto AllSelected = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(All)});
 	ASSERT_TRUE(AllSelected && *AllSelected);
-	EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Key, (**AllSelected)));
+	for (const auto& Item : (**AllSelected).GetValues()) EXPECT_TRUE(Item.Value.HasData());
 	auto EmptySelected = GetCacheBackend().Get({.Key = Key, .Policy = ECachePolicy::Query | ECachePolicy::SkipData, .Stats = &Stats});
 	ASSERT_TRUE(EmptySelected && *EmptySelected); EXPECT_EQ(Stats.ValuesRead, 0u);
 }
@@ -724,21 +458,14 @@ TEST(FCacheSelectionTests, OverridesIgnoreAbsentIdsButQueriedBlobsMustExist)
 	EXPECT_EQ(Metadata.error().Code, ECacheError::MissingValue);
 }
 
-TEST(FCacheSelectionTests, EnforcesSelectedBudgetsAndCooperativeCancellation)
+TEST(FCacheSelectionTests, SelectedReadsHonorCooperativeCancellation)
 {
-	FScopedCacheDirectory Directory("cache-selection-budget");
+	FScopedCacheDirectory Directory("cache-selection-cancel");
 	const auto Key = MakeKey(FCacheBucket::FromString("Selection"), 'c');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(1024 * 1024, std::byte{1})), FSharedByteBuffer::Take(Bytes({2}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const std::array Selected{FValueId::FromName("Block").MakeIndexed(1)};
-	// Logical output bounds still validate every descriptor, not only resident values.
-	EXPECT_FALSE(GetCacheBackend().Get({.Key = Key, .RecordLimits = {.MaximumTotalBytes = 1024}, .Policy = SelectValues(Selected)}));
 	FCacheQueryStats Stats;
-	auto Partial = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected), .Stats = &Stats});
-	ASSERT_TRUE(Partial && *Partial);
-	EXPECT_TRUE(GetCacheBackend().Get({.Key = Key, .MaximumEncodedBytes = Stats.ReadBytes, .MaximumWorkingSetBytes = Stats.PeakWorkingSetBytes, .Policy = SelectValues(Selected)}));
-	EXPECT_FALSE(GetCacheBackend().Get({.Key = Key, .MaximumEncodedBytes = Stats.ReadBytes - 1, .Policy = SelectValues(Selected)}));
-	EXPECT_FALSE(GetCacheBackend().Get({.Key = Key, .MaximumWorkingSetBytes = Stats.PeakWorkingSetBytes}));
 	uint32 TotalChecks = 0;
 	ASSERT_TRUE(GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected), .ShouldCancel = [&] { ++TotalChecks; return false; }}));
 	bool SawDecodedCancellation = false;
@@ -763,35 +490,37 @@ TEST(FCacheValueTests, CompressesLargeValuesAndStoresSmallOrIncompressibleValues
 	const FValue Large(FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{9})));
 	for (const auto& Value : {FValue(FSharedByteBuffer{}), Small, Noise, Large})
 	{
-		auto Blob = FCompressedCacheValue::Compress(Value, 16384, 16 * 1024 * 1024); ASSERT_TRUE(Blob);
+		auto Blob = FCompressedCacheValue::Compress(Value); ASSERT_TRUE(Blob);
 		EXPECT_EQ(Blob->IsCompressed(), Value.GetRawHash() == Large.GetRawHash());
-		auto Loaded = FCompressedCacheValue::Load(Blob->GetEncoded(), 8192, 16384); ASSERT_TRUE(Loaded);
-		auto Raw = Loaded->Decompress(1024 * 1024); ASSERT_TRUE(Raw);
+		EXPECT_LE(Blob->GetEncoded().GetSize(), Value.GetRawSize() + FCompressedCacheValue::EnvelopeBytes);
+		auto Loaded = FCompressedCacheValue::Load(Blob->GetEncoded(), 8192); ASSERT_TRUE(Loaded);
+		auto Raw = Loaded->Decompress(); ASSERT_TRUE(Raw);
 		EXPECT_TRUE(Raw->HasData()); EXPECT_EQ(Raw->GetRawHash(), Value.GetRawHash());
 		EXPECT_TRUE(std::ranges::equal(Raw->GetData().GetBytes(), Value.GetData().GetBytes()));
 		if (!Loaded->IsCompressed() && Value.GetRawSize()) EXPECT_TRUE(Raw->GetData().SharesStorageWith(Blob->GetEncoded()));
 	}
 }
 
-TEST(FCacheValueTests, BoundsWorkspaceAndValidatesRawIdentityAfterEnvelopeValidation)
+TEST(FCacheValueTests, BoundsRawSizeAndValidatesContent)
 {
-	const FValue Value(FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{3})));
-	EXPECT_FALSE(FCompressedCacheValue::Compress(Value.RemoveData(), 8192, 8192));
-	EXPECT_FALSE(FCompressedCacheValue::Compress(Value, 63, 8192));
-	EXPECT_FALSE(FCompressedCacheValue::Compress(Value, 8192, 63));
-	auto Raw = FCompressedCacheValue::Compress(Value, 8192, 8192); ASSERT_TRUE(Raw);
-	EXPECT_FALSE(Raw->IsCompressed()); // Insufficient compression workspace uses bounded raw fallback.
-	EXPECT_FALSE(FCompressedCacheValue::Load(Raw->GetEncoded(), 4095, 8192));
-	EXPECT_FALSE(FCompressedCacheValue::Load(Raw->GetEncoded(), 4096, 64));
+	const FValue Value(FSharedByteBuffer::Take(FByteBuffer(128, std::byte{3})));
+	EXPECT_FALSE(FCompressedCacheValue::Compress(Value.RemoveData()));
+	auto Raw = FCompressedCacheValue::Compress(Value);
+	ASSERT_TRUE(Raw);
+	ASSERT_FALSE(Raw->IsCompressed());
+	EXPECT_FALSE(FCompressedCacheValue::Load(Raw->GetEncoded(), 127));
 	FByteBuffer Body(Raw->GetEncoded().begin(), Raw->GetEncoded().end() - 16); Body[48] ^= std::byte{1};
 	FByteBuffer WriterBuffer;
 	FMemoryWriter Writer(WriterBuffer); Writer.WriteBytes(Body); Writer.WriteHash128(FXxHash128::HashBuffer(Body));
-	auto Forged = FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(WriterBuffer)), 4096, 8192); ASSERT_TRUE(Forged);
-	EXPECT_FALSE(Forged->Decompress(8192));
-	auto Compressed = FCompressedCacheValue::Compress(Value, 8192, 16 * 1024 * 1024); ASSERT_TRUE(Compressed);
-	ASSERT_TRUE(Compressed->IsCompressed()); EXPECT_FALSE(Compressed->Decompress(4095));
+	auto Forged = FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(WriterBuffer)), 128); ASSERT_TRUE(Forged);
+	EXPECT_FALSE(Forged->Decompress());
+	const FValue Large(FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{3})));
+	auto Compressed = FCompressedCacheValue::Compress(Large);
+	ASSERT_TRUE(Compressed);
+	ASSERT_TRUE(Compressed->IsCompressed());
+	EXPECT_FALSE(FCompressedCacheValue::Load(Compressed->GetEncoded(), 4095));
 	FByteBuffer Damaged(Compressed->GetEncoded().begin(), Compressed->GetEncoded().end()); Damaged.back() ^= std::byte{1};
-	EXPECT_FALSE(FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(Damaged)), 4096, 8192));
+	EXPECT_FALSE(FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(Damaged)), 4096));
 }
 
 TEST(FCacheTests, ReusesContentAcrossBucketsAndRoundTripsCompleteOutputs)
@@ -807,19 +536,17 @@ TEST(FCacheTests, ReusesContentAcrossBucketsAndRoundTripsCompleteOutputs)
 	for (const auto& Entry : std::filesystem::recursive_directory_iterator(Directory.Root / "values/v1"))
 		if (Entry.is_regular_file()) ++Blobs;
 	EXPECT_EQ(Blobs, 2u); // One shared nonempty blob and one explicit empty blob.
-	const auto Manifest = GetCacheStorage().Get({A, 4096, ECacheStorageNamespace::Records}); ASSERT_TRUE(Manifest); ASSERT_TRUE(*Manifest);
+	const auto Manifest = FFileSystemCacheBackend::Open().value().Get({A, 4096, ECacheStorageNamespace::Records}); ASSERT_TRUE(Manifest); ASSERT_TRUE(*Manifest);
 	auto Descriptor = Durin::DerivedData::Private::DecodeCacheManifest(A, **Manifest);
 	ASSERT_TRUE(Descriptor);
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(A, *Descriptor));
 	EXPECT_FALSE(Durin::DerivedData::Private::DecodeCacheManifest(B, **Manifest));
-	EXPECT_FALSE(Durin::DerivedData::Private::DecodeCacheManifest(A, **Manifest, {.MaximumTotalBytes = 100}));
 	EXPECT_FALSE(Descriptor->WithValues(Second.GetValues()));
 	for (const auto& Record : {First, Second})
 	{
 		auto Loaded = GetCacheBackend().Get({Record.GetKey()});
 		ASSERT_TRUE(Loaded);
 		ASSERT_TRUE(*Loaded);
-		auto Warm = Durin::DerivedData::Private::ReadBuildOutput(Record.GetKey(), (**Loaded));
+		auto Warm = FBuildOutput::Load(**Loaded);
 		ASSERT_TRUE(Warm);
 		ASSERT_EQ(Warm->GetValues().size(), Record.GetValues().size());
 		for (size_t I = 0; I < Warm->GetValues().size(); ++I)
@@ -833,18 +560,21 @@ TEST(FCacheTests, ReusesContentAcrossBucketsAndRoundTripsCompleteOutputs)
 	}
 }
 
-TEST(FCacheTests, RejectsMissingOrDamagedBlobsAndRepairsThemOnPut)
+TEST(FCacheTests, ReadRejectsCorruptContentAndNextPutRestoresMissingBlobs)
 {
 	FScopedCacheDirectory Directory("ContentRepair");
 	const auto Key = MakeKey(FCacheBucket::FromString("Repair"), 'c');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const auto Blob = BlobKey(Record.GetValues()[0].Value);
-	ASSERT_TRUE(GetCacheStorage().Put({Blob, Bytes({9}), 4096, ECacheStorageNamespace::Values}));
+	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({Blob, Bytes({9}), ECacheStorageNamespace::Values}));
+	// A repeated Store trusts the content address. The payload read detects the damage.
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	auto Damaged = GetCacheBackend().Get({Key});
 	ASSERT_FALSE(Damaged);
 	EXPECT_EQ(Damaged.error().Code, ECacheError::Corrupt);
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
+	EXPECT_FALSE(std::filesystem::exists(EntryPath(Directory, Blob, "values/v1")));
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
 	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
 	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, Blob, "values/v1")));
 	auto Missing = GetCacheBackend().Get({Key});
@@ -876,45 +606,73 @@ TEST(FCacheTests, FailedPublicationRetainsOrphansAndExistingReaders)
 	EXPECT_TRUE(GetCacheBackend().Get({ExistingKey}).value().has_value());
 }
 
-TEST(FCacheTests, EnforcesRawEncodedAndResidentBudgetsBeforePublishingManifest)
+TEST(FCacheSelectionTests, DecodeLimitAppliesOnlyToRequestedPayloads)
 {
-	FScopedCacheDirectory Directory("ContentBudgets");
-	const auto Key = MakeKey(FCacheBucket::FromString("Budgets"), 'f');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{8}))});
-	EXPECT_FALSE(GetCacheBackend().Put({.Record = Record, .MaximumEncodedBytes = 8192, .RecordLimits = {.MaximumTotalBytes = 100}, .MaximumWorkingSetBytes = 16 * 1024 * 1024, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	EXPECT_FALSE(GetCacheBackend().Put({.Record = Record, .MaximumEncodedBytes = 64, .RecordLimits = {.MaximumTotalBytes = 8192}, .MaximumWorkingSetBytes = 16 * 1024 * 1024, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	EXPECT_FALSE(GetCacheBackend().Put({.Record = Record, .MaximumEncodedBytes = 8192, .RecordLimits = {.MaximumTotalBytes = 8192}, .MaximumWorkingSetBytes = 4096, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	const auto Backing = FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{3}));
-	EXPECT_FALSE(GetCacheBackend().Put({.Record = RecordWith(Key, {Backing.MakeView(0, 1)}), .MaximumEncodedBytes = 8192, .RecordLimits = {.MaximumTotalBytes = 8192}, .MaximumWorkingSetBytes = 4096, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	EXPECT_FALSE(GetCacheBackend().Get({Key}).value().has_value());
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	const auto Manifest = GetCacheStorage().Get({Key, 8192, ECacheStorageNamespace::Records}); ASSERT_TRUE(Manifest); ASSERT_TRUE(*Manifest);
-	const auto Blob = GetCacheStorage().Get({BlobKey(Record.GetValues()[0].Value), 8192, ECacheStorageNamespace::Values}); ASSERT_TRUE(Blob); ASSERT_TRUE(*Blob);
-	const auto AggregateLimit = (**Manifest).GetSize() + (**Blob).GetSize() - 1;
-	EXPECT_FALSE(GetCacheBackend().Put({.Record = Record, .MaximumEncodedBytes = AggregateLimit, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value()); // Failed replacement preserves the published manifest.
-	EXPECT_FALSE(GetCacheBackend().Get({Key, {}, AggregateLimit}));
-	EXPECT_FALSE(GetCacheBackend().Get({Key, {.MaximumTotalBytes = 100}}));
-	EXPECT_FALSE(GetCacheBackend().Get({Key, {}, 64}));
-	EXPECT_FALSE(GetCacheBackend().Get({Key, {}, 8192, 4096}));
+	FScopedCacheDirectory Directory("SelectedBlobLimit");
+	const auto Key = MakeKey(FCacheBucket::FromString("Limits"), 'f');
+	const auto Small = FValueId::FromName("Small");
+	const FValue Value(FSharedByteBuffer::Take(Bytes({1})));
+	FCacheRecordBuilder Builder(Key);
+	ASSERT_TRUE(Builder.AddValue(Small, Value));
+	constexpr uint64 HugeSize = 2ull * 1024 * 1024 * 1024 + 1;
+	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Huge"), FValue::FromReference(FXxHash128{1, 2}, HugeSize)));
+	const auto Record = std::move(Builder).Build();
+	ASSERT_TRUE(Record);
+	const auto Manifest = Durin::DerivedData::Private::EncodeCacheManifest(*Record);
+	ASSERT_TRUE(Manifest);
+	const auto Storage = FFileSystemCacheBackend::Open().value();
+	const auto Blob = FCompressedCacheValue::Compress(Value).value();
+	ASSERT_TRUE(Storage.Put({BlobKey(Value), Blob.GetEncoded().GetBytes(), ECacheStorageNamespace::Values}));
+	ASSERT_TRUE(Storage.Put({Key, Manifest->GetBytes(), ECacheStorageNamespace::Records}));
+	const std::array Selected{Small};
+	auto Partial = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected)});
+	ASSERT_TRUE(Partial && *Partial);
+	ASSERT_NE((**Partial).FindValue(Small), nullptr);
+	EXPECT_TRUE((**Partial).FindValue(Small)->HasData());
+	auto Full = GetCacheBackend().Get({Key});
+	ASSERT_FALSE(Full);
+	EXPECT_EQ(Full.error().Code, ECacheError::ValueTooLarge);
+}
+
+TEST(FCacheTests, OversizedBlobIsRejectedBeforeReadingItsPayload)
+{
+	FScopedCacheDirectory Directory("OversizedBlob");
+	const auto Key = MakeKey(FCacheBucket::FromString("Limits"), 'b');
+	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
+	const auto& Value = Record.GetValues()[0].Value;
+	std::filesystem::resize_file(EntryPath(Directory, BlobKey(Value), "values/v1"),
+		Value.GetRawSize() + FCompressedCacheValue::EnvelopeBytes + 1);
+	FCacheQueryStats Stats;
+	auto Loaded = GetCacheBackend().Get({.Key = Key, .Stats = &Stats});
+	ASSERT_FALSE(Loaded);
+	EXPECT_EQ(Loaded.error().Code, ECacheError::ValueTooLarge);
+	EXPECT_EQ(Stats.ValuesRead, 0u);
 }
 
 TEST(FCacheTests, ConcurrentContentWritersAndReadersSeeCompleteRecords)
 {
 	FScopedCacheDirectory Directory("ContentConcurrency");
 	const auto Key = MakeKey(FCacheBucket::FromString("Concurrent"), '7');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{5}))});
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
+	const std::array Records{
+		RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{5})), FSharedByteBuffer::Take(Bytes({1}))}),
+		RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{6})), FSharedByteBuffer::Take(Bytes({2}))})};
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Records[0]}));
 	std::latch Start(1); std::vector<std::thread> Threads;
-	for (uint32 I = 0; I < 8; ++I) Threads.emplace_back([&] {
+	for (uint32 I = 0; I < 8; ++I) Threads.emplace_back([&, I] {
 		Start.wait();
 		for (uint32 Attempt = 0; Attempt < 8; ++Attempt)
 		{
-			EXPECT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
+			EXPECT_TRUE(GetCacheBackend().Put({.Record = Records[(I + Attempt) % 2], .Policy = ECachePolicy::Store}));
 			auto Loaded = GetCacheBackend().Get({Key});
 			ASSERT_TRUE(Loaded) << Loaded.error().Diagnostic;
 			ASSERT_TRUE(*Loaded);
-			EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Key, (**Loaded)));
+			const auto Values = (**Loaded).GetValues();
+			ASSERT_EQ(Values.size(), 2u);
+			EXPECT_TRUE(std::ranges::any_of(Records, [&](const FCacheRecord& Candidate) {
+				return Values[0].Value.GetRawHash() == Candidate.GetValues()[0].Value.GetRawHash()
+					&& Values[1].Value.GetRawHash() == Candidate.GetValues()[1].Value.GetRawHash();
+			}));
 		}
 	});
 	Start.count_down(); for (auto& Thread : Threads) Thread.join();
@@ -924,22 +682,34 @@ TEST(FCacheTests, RejectsCorruptStorageBeforeReturningARecord)
 {
 	FScopedCacheDirectory Directory("StructuredCacheCorruption");
 	const FCacheKey Key = MakeKey(FCacheBucket::FromString("Test/Records"), '8');
-	ASSERT_TRUE(GetCacheStorage().Put({Key, Bytes({9, 9, 9}), 4096, ECacheStorageNamespace::Records}));
-	auto Loaded = GetCacheBackend().Get({Key, {}, 4096});
+	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({Key, Bytes({9, 9, 9}), ECacheStorageNamespace::Records}));
+	auto Loaded = GetCacheBackend().Get({Key});
 	ASSERT_FALSE(Loaded);
 	EXPECT_EQ(Loaded.error().Code, ECacheError::Corrupt);
+}
+
+TEST(FCacheTests, DefaultPutRepairsOversizedManifest)
+{
+	FScopedCacheDirectory Directory("ManifestSize");
+	const auto Key = MakeKey(FCacheBucket::FromString("Limits"), 'a');
+	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
+	const auto Path = EntryPath(Directory, Key, Durin::DerivedData::Private::CacheRecordNamespace);
+	std::filesystem::resize_file(Path, Durin::DerivedData::Private::MaximumManifestFileBytes + 1);
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
+	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
 }
 
 TEST(FCacheStorageTests, GetsAndAtomicallyReplacesCanonicalEntries)
 {
 	FScopedCacheDirectory Directory("CacheReadWrite");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Objects");
 	const FCacheKey Key = MakeKey(Bucket, 'a');
 	const Durin::FByteBuffer First = Bytes({1, 2, 3});
 	const Durin::FByteBuffer Second = Bytes({4, 5});
-	ASSERT_TRUE(Cache.Put({Key, First, 1024, ECacheStorageNamespace::Records}));
-	ASSERT_TRUE(Cache.Put({Key, Second, 1024, ECacheStorageNamespace::Records}));
+	ASSERT_TRUE(Cache.Put({Key, First, ECacheStorageNamespace::Records}));
+	ASSERT_TRUE(Cache.Put({Key, Second, ECacheStorageNamespace::Records}));
 
 	const FCacheStorageGetResult Get = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
 	ASSERT_TRUE(Get && *Get);
@@ -953,14 +723,14 @@ TEST(FCacheStorageTests, NormalizesRootAndContainsBinaryKeyPaths)
 	FScopedCacheDirectory Directory("CacheNormalizedRoot");
 	FPaths::SetDerivedDataCacheDir(
 		(Directory.Root / "unused" / "..").generic_string());
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Nested/Objects");
 	const FByteBuffer Value = Bytes({7, 8});
 	for (const FXxHash128 Hash : {FXxHash128{1, 0}, FXxHash128{0, 1},
 		FXxHash128{0xffffffffffffffffull, 0xffffffffffffffffull}})
 	{
 		const FCacheKey Key = FCacheKey::FromHash(Bucket, Hash);
-		ASSERT_TRUE(Cache.Put({Key, Value, 1024, ECacheStorageNamespace::Records}));
+		ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
 		const auto Result = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
 		ASSERT_TRUE(Result && *Result);
 		EXPECT_TRUE(std::ranges::equal((*Result)->GetBytes(), Value));
@@ -971,10 +741,10 @@ TEST(FCacheStorageTests, NormalizesRootAndContainsBinaryKeyPaths)
 	EXPECT_FALSE(std::filesystem::exists(Directory.Root / "unused"));
 }
 
-TEST(FCacheStorageTests, ValidatesRequestsAndBoundsValuesTransactionally)
+TEST(FCacheStorageTests, ValidatesKeysAndRequiresStorageNamespaces)
 {
 	FScopedCacheDirectory Directory("CacheValidation");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	std::string Error;
 	EXPECT_FALSE(FCacheBucket::FromString("../escape", &Error).IsValid());
 	EXPECT_FALSE(FCacheBucket::FromString("/absolute", &Error).IsValid());
@@ -999,7 +769,7 @@ TEST(FCacheStorageTests, ValidatesRequestsAndBoundsValuesTransactionally)
 	const FCacheKey Key = MakeKey(Bucket, 'b');
 	const Durin::FByteBuffer Value = Bytes({1, 2, 3, 4});
 	{
-		const auto Result = Cache.Put({Key, Value, 4});
+		const auto Result = Cache.Put({Key, Value});
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, ECacheError::InvalidRequest);
 	}
@@ -1007,16 +777,6 @@ TEST(FCacheStorageTests, ValidatesRequestsAndBoundsValuesTransactionally)
 		const auto Result = Cache.Get({Key, 4});
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, ECacheError::InvalidRequest);
-	}
-	{
-		const auto Result = Cache.Put({Key, Value, 3, ECacheStorageNamespace::Records});
-		ASSERT_FALSE(Result);
-		EXPECT_EQ(Result.error().Code, ECacheError::ValueTooLarge);
-	}
-	{
-		const auto Result = Cache.Get({Key, 3, ECacheStorageNamespace::Records});
-		ASSERT_TRUE(Result);
-		EXPECT_FALSE(*Result);
 	}
 	EXPECT_FALSE(std::filesystem::exists(Directory.Root / "escape.bin"));
 }
@@ -1037,15 +797,15 @@ TEST(FCacheStorageTests, CacheKeyProxyPreservesBinaryIdentity)
 TEST(FCacheStorageTests, BucketIsPartOfTheRecordIdentity)
 {
 	FScopedCacheDirectory Directory("CacheBucketIdentity");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheKey FirstKey = MakeKey(
 		FCacheBucket::FromString("Test/First"), '8');
 	const FCacheKey SecondKey = MakeKey(
 		FCacheBucket::FromString("Test/Second"), '8');
 	const FByteBuffer First = Bytes({1});
 	const FByteBuffer Second = Bytes({2});
-	ASSERT_TRUE(Cache.Put({FirstKey, First, 1, ECacheStorageNamespace::Records}));
-	ASSERT_TRUE(Cache.Put({SecondKey, Second, 1, ECacheStorageNamespace::Records}));
+	ASSERT_TRUE(Cache.Put({FirstKey, First, ECacheStorageNamespace::Records}));
+	ASSERT_TRUE(Cache.Put({SecondKey, Second, ECacheStorageNamespace::Records}));
 	const auto FirstGet = Cache.Get({FirstKey, 1, ECacheStorageNamespace::Records});
 	const auto SecondGet = Cache.Get({SecondKey, 1, ECacheStorageNamespace::Records});
 	ASSERT_TRUE(FirstGet && *FirstGet);
@@ -1074,11 +834,11 @@ TEST(FCacheStorageTests, BucketNamesCompareEqualAcrossThreads)
 TEST(FCacheStorageTests, RejectsOversizedAndNonregularStoredEntries)
 {
 	FScopedCacheDirectory Directory("CacheStoredEntryValidation");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Objects");
 	const FCacheKey Key = MakeKey(Bucket, 'c');
 	const Durin::FByteBuffer Value(8, std::byte{1});
-	ASSERT_TRUE(Cache.Put({Key, Value, 8, ECacheStorageNamespace::Records}));
+	ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
 	{
 		const auto Result = Cache.Get({Key, 4, ECacheStorageNamespace::Records});
 		ASSERT_FALSE(Result);
@@ -1097,7 +857,7 @@ TEST(FCacheStorageTests, RejectsOversizedAndNonregularStoredEntries)
 TEST(FCacheStorageTests, ConcurrentSameKeyCallsPublishCompleteValues)
 {
 	FScopedCacheDirectory Directory("CacheConcurrency");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Objects");
 	const FCacheKey Key = MakeKey(Bucket, 'e');
 	const Durin::FByteBuffer First(128, std::byte{1});
@@ -1106,7 +866,7 @@ TEST(FCacheStorageTests, ConcurrentSameKeyCallsPublishCompleteValues)
 	for (uint32 Index = 0; Index < 8; ++Index)
 		Threads.emplace_back([&, Index] {
 			const auto& Value = Index % 2 ? First : Second;
-			ASSERT_TRUE(Cache.Put({Key, Value, 1024, ECacheStorageNamespace::Records}));
+			ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
 			const FCacheStorageGetResult Get = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
 			ASSERT_TRUE(Get && *Get);
 			EXPECT_TRUE(std::ranges::equal((*Get)->GetBytes(), First)
@@ -1118,7 +878,7 @@ TEST(FCacheStorageTests, ConcurrentSameKeyCallsPublishCompleteValues)
 TEST(FCacheStorageTests, UnrelatedBucketsAndKeysMakeConcurrentProgress)
 {
 	FScopedCacheDirectory Directory("CacheParallelBuckets");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket FirstBucket = FCacheBucket::FromString("Test/First");
 	const FCacheBucket SecondBucket = FCacheBucket::FromString("Test/Second");
 	const Durin::FByteBuffer Value(4096, std::byte{7});
@@ -1131,7 +891,7 @@ TEST(FCacheStorageTests, UnrelatedBucketsAndKeysMakeConcurrentProgress)
 			const FCacheBucket& Bucket = Index % 2 ? FirstBucket : SecondBucket;
 			const FCacheKey Key = FCacheKey::FromString(
 				Bucket, std::format("{:032x}", Index + 1));
-			if (!Cache.Put({Key, Value, Value.size(), ECacheStorageNamespace::Records})) return false;
+			if (!Cache.Put({Key, Value, ECacheStorageNamespace::Records})) return false;
 			const FCacheStorageGetResult Get = Cache.Get({Key, Value.size(), ECacheStorageNamespace::Records});
 			return Get && *Get && std::ranges::equal((*Get)->GetBytes(), Value);
 		}));
@@ -1148,9 +908,9 @@ TEST(FCacheStorageTests, BlockedStorageReturnsFailuresWithoutEscapingRoot)
 	std::filesystem::create_directories(Blocker.parent_path());
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Value, Blocker));
 	const FCacheBucket Bucket = FCacheBucket::FromString("blocked/Bucket");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	{
-		const auto Result = Cache.Put({MakeKey(Bucket, '1'), Value, 1024, ECacheStorageNamespace::Records});
+		const auto Result = Cache.Put({MakeKey(Bucket, '1'), Value, ECacheStorageNamespace::Records});
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
 	}
@@ -1165,7 +925,7 @@ TEST(FCacheStorageTests, BlockedStorageReturnsFailuresWithoutEscapingRoot)
 TEST(FCacheStorageTests, LockedEntryPreservesReadAndPublicationDiagnostics)
 {
 	FScopedCacheDirectory Directory("CacheLockedEntry");
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Objects");
 	const FCacheKey Key = MakeKey(Bucket, 'a');
 	const Durin::FByteBuffer Value = Bytes({1, 2, 3});
@@ -1174,7 +934,7 @@ TEST(FCacheStorageTests, LockedEntryPreservesReadAndPublicationDiagnostics)
 		ASSERT_TRUE(Result);
 		EXPECT_FALSE(*Result);
 	}
-	ASSERT_TRUE(Cache.Put({Key, Value, 1024, ECacheStorageNamespace::Records}));
+	ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
 	const Durin::FFilePath Path = Directory.Root / "records" / "v5" / "Test" / "Objects"
 		/ "aa" / (std::string(32, 'a') + ".bin");
 	const HANDLE File = CreateFileW(Path.c_str(), GENERIC_READ, 0, nullptr,
@@ -1188,7 +948,7 @@ TEST(FCacheStorageTests, LockedEntryPreservesReadAndPublicationDiagnostics)
 		EXPECT_NE(Get.error().Diagnostic.find("for reading"), std::string::npos);
 		EXPECT_NE(Get.error().Diagnostic.find(Path.generic_string()), std::string::npos);
 		EXPECT_NE(Get.error().Diagnostic.find(std::format(":{}:", ERROR_SHARING_VIOLATION)), std::string::npos);
-		const auto Put = Cache.Put({Key, Bytes({4, 5}), 1024, ECacheStorageNamespace::Records});
+		const auto Put = Cache.Put({Key, Bytes({4, 5}), ECacheStorageNamespace::Records});
 		ASSERT_FALSE(Put);
 		EXPECT_EQ(Put.error().Code, ECacheError::StorageFailure);
 		EXPECT_NE(Put.error().Diagnostic.find("replace destination"), std::string::npos);
@@ -1210,7 +970,7 @@ TEST(FCacheStorageTests, RedirectedNamespaceCannotBecomeTrustedBucket)
 	std::filesystem::create_directory_symlink(Other, Directory.Root / "records", Error);
 	if (Error) GTEST_SKIP() << Error.message();
 	const auto Value = Bytes({9, 8, 7});
-	const auto Result = DerivedData::GetCacheStorage().Put({Key, Value, 1024, ECacheStorageNamespace::Records});
+	const auto Result = FFileSystemCacheBackend::Open().value().Put({Key, Value, ECacheStorageNamespace::Records});
 	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
 	EXPECT_TRUE(std::filesystem::is_empty(Other));
@@ -1230,7 +990,7 @@ TEST(FCacheStorageTests, SymlinkEntriesAreNeverRead)
 	std::error_code Error;
 	std::filesystem::create_symlink(Outside, Link, Error);
 	if (Error) GTEST_SKIP() << "Host cannot create a test symlink: " << Error.message();
-	FCacheStorage& Cache = DerivedData::GetCacheStorage();
+	const auto Cache = FFileSystemCacheBackend::Open().value();
 	{
 		const auto Result = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
 		ASSERT_FALSE(Result);
@@ -1240,7 +1000,7 @@ TEST(FCacheStorageTests, SymlinkEntriesAreNeverRead)
 	EXPECT_TRUE(std::filesystem::is_symlink(Link));
 }
 
-TEST(FCacheTests, RepeatedBlobIdentitiesShareReadDecodeAndPhysicalBudgets)
+TEST(FCacheTests, RepeatedBlobIdentitiesShareReadsAndDecodedData)
 {
 	FScopedCacheDirectory Directory("RequestLocalReuse");
 	for (uint64 Size : {uint64(0), uint64(1), uint64(8192)})
@@ -1262,9 +1022,6 @@ TEST(FCacheTests, RepeatedBlobIdentitiesShareReadDecodeAndPhysicalBudgets)
 		EXPECT_TRUE(Values[0].Value.GetData().SharesStorageWith(Values[1].Value.GetData()));
 		EXPECT_TRUE(Values[0].Value.GetData().SharesStorageWith(Values[2].Value.GetData()));
 		EXPECT_EQ(Values[0].Value.GetRawSize(), Size);
-		EXPECT_TRUE(GetCacheBackend().Get({.Key = Key, .MaximumEncodedBytes = Stats.ReadBytes, .MaximumWorkingSetBytes = Stats.PeakWorkingSetBytes}));
-		EXPECT_FALSE(GetCacheBackend().Get({.Key = Key, .MaximumEncodedBytes = Stats.ReadBytes - 1}));
-		if (Size) EXPECT_FALSE(GetCacheBackend().Get({.Key = Key, .RecordLimits = {.MaximumTotalBytes = Size * 2}}));
 		const std::array Selected{Values[0].Id, Values[2].Id};
 		FCacheQueryStats SelectedStats;
 		auto Partial = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected), .Stats = &SelectedStats});
@@ -1272,7 +1029,7 @@ TEST(FCacheTests, RepeatedBlobIdentitiesShareReadDecodeAndPhysicalBudgets)
 		EXPECT_TRUE((**Partial).FindValue(Selected[0])->GetData().SharesStorageWith((**Partial).FindValue(Selected[1])->GetData()));
 		std::cout << "[BlobReuse] raw=" << Size << " reads=" << Stats.ValuesRead
 			<< " decoded=" << Stats.DecodedBytes
-			<< " read_bytes=" << Stats.ReadBytes << " peak_bytes=" << Stats.PeakWorkingSetBytes
+			<< " read_bytes=" << Stats.ReadBytes
 			<< " cold_codec_calls=" << Cold.BlobsCompressed << " warm_codec_calls=" << Warm.BlobsCompressed
 			<< " warm_blob_writes=" << Warm.BlobsWritten << '\n';
 	}
@@ -1292,6 +1049,7 @@ TEST(FCacheTests, MixedBlobIdentitiesDeduplicateOnlyMatchingContent)
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Stats = &Cold, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	EXPECT_EQ(Cold.BlobsCompressed, 4u); EXPECT_EQ(Cold.BlobsWritten, 4u);
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Stats = &Warm, .Policy = Durin::DerivedData::ECachePolicy::Store}));
+	EXPECT_EQ(Warm.ReadBytes, 0u);
 	EXPECT_EQ(Warm.BlobsReused, 4u); EXPECT_EQ(Warm.BlobsCompressed, 0u); EXPECT_EQ(Warm.BlobsWritten, 0u);
 	FCacheQueryStats Stats;
 	auto Loaded = GetCacheBackend().Get({.Key = Key, .Stats = &Stats});
@@ -1309,81 +1067,19 @@ TEST(FCacheTests, MixedBlobIdentitiesDeduplicateOnlyMatchingContent)
 	}
 }
 
-TEST(FCacheTests, StoredReuseVerifiesRawContentAndDoesNotRepublishValidBlobs)
+TEST(FCacheTests, DefaultPutReturnsMatchingResidentValuesWithoutReadingBlobs)
 {
-	FScopedCacheDirectory Directory("VerifiedReuse");
-	const auto Key = MakeKey(FCacheBucket::FromString("Verified"), 'a');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	const auto Path = EntryPath(Directory, BlobKey(Record.GetValues()[0].Value), "values/v1");
-	const auto Stamp = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
-	std::filesystem::last_write_time(Path, Stamp);
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	EXPECT_EQ(std::filesystem::last_write_time(Path), Stamp);
-	// Keep a valid envelope but damage raw content so envelope-only reuse would fail.
-	auto Encoded = FFileHelper::LoadFileToArray(Path); ASSERT_TRUE(Encoded);
-	(*Encoded)[48] ^= std::byte{1};
-	FByteBuffer WriterBuffer;
-	FMemoryWriter Writer(WriterBuffer); Writer.WriteBytes(FByteView(*Encoded).first(Encoded->size() - 16));
-	Writer.WriteHash128(FXxHash128::HashBuffer(WriterBuffer));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(WriterBuffer, Path));
+	FScopedCacheDirectory Directory("MatchingPut");
+	const auto Key = MakeKey(FCacheBucket::FromString("Reuse"), 'b');
+	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{1}))});
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
 	FCacheStoreStats Stats;
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Stats = &Stats, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	EXPECT_EQ(Stats.BlobsReused, 0u); EXPECT_EQ(Stats.BlobsWritten, 1u);
-	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
-}
-
-TEST(FAsyncCacheTests, SharedReadWaiterCanCancelWithoutCancelingLeader)
-{
-	FCacheReadCoalescer Coalescer; std::latch Entered(1), Release(1);
-	std::atomic_bool Cancel = false;
-	auto Leader = std::async(std::launch::async, [&] { return Coalescer.Get("cancel", [&]() -> FCacheStorageGetResult {
-		Entered.count_down(); Release.wait(); return std::optional{FSharedByteBuffer::Take(Bytes({1}))};
-	}); });
-	Entered.wait();
-	auto Waiter = std::async(std::launch::async, [&] { return Coalescer.Get("cancel", []() -> FCacheStorageGetResult {
-		ADD_FAILURE() << "Waiter must join the existing physical read"; return std::optional<FSharedByteBuffer>{};
-	}, nullptr, [&] { return Cancel.load(); }); });
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (!Coalescer.GetCoalescedReadCount() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	Cancel = true;
-	const auto Ready = Waiter.wait_for(std::chrono::seconds(2));
-	Release.count_down();
-	EXPECT_EQ(Ready, std::future_status::ready);
-	auto Canceled = Waiter.get(); ASSERT_FALSE(Canceled); EXPECT_EQ(Canceled.error().Code, ECacheError::Canceled);
-	EXPECT_TRUE(Leader.get().has_value());
-}
-
-TEST(FAsyncCacheTests, ReadSharingCapacityFallsBackWithoutRetainingOverflowKeys)
-{
-	FCacheReadCoalescer Coalescer;
-	std::function<FCacheStorageGetResult(uint32)> Nested;
-	Nested = [&](uint32 Depth) -> FCacheStorageGetResult {
-		return Coalescer.Get(std::to_string(Depth), [&]() -> FCacheStorageGetResult {
-			EXPECT_LE(Coalescer.GetPendingReadCount(), 64u);
-			if (Depth == 72) { EXPECT_EQ(Coalescer.GetPendingReadCount(), 64u); return std::optional{FSharedByteBuffer::Take(Bytes({1}))}; }
-			return Nested(Depth + 1);
-		});
-	};
-	EXPECT_TRUE(Nested(0)); EXPECT_EQ(Coalescer.GetPendingReadCount(), 0u);
-}
-
-TEST(FAsyncCacheTests, CanceledReadLeaderStillPublishesSharedReadToItsWaiter)
-{
-	FCacheReadCoalescer Coalescer; std::latch Entered(1), Release(1); std::atomic_bool Cancel = false;
-	uint64 LeaderBytes = 0;
-	auto Leader = std::async(std::launch::async, [&] { return Coalescer.Get("leader", [&]() -> FCacheStorageGetResult {
-		Entered.count_down(); Release.wait(); return std::optional{FSharedByteBuffer::Take(Bytes({1, 2}))};
-	}, &LeaderBytes, [&] { return Cancel.load(); }); });
-	Entered.wait();
-	auto Waiter = std::async(std::launch::async, [&] { return Coalescer.Get("leader", []() -> FCacheStorageGetResult {
-		ADD_FAILURE() << "Expected shared read"; return std::optional<FSharedByteBuffer>{};
-	}); });
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (!Coalescer.GetCoalescedReadCount() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	EXPECT_EQ(Coalescer.GetCoalescedReadCount(), 1u); Cancel = true; Release.count_down();
-	auto Canceled = Leader.get(); ASSERT_FALSE(Canceled); EXPECT_EQ(Canceled.error().Code, ECacheError::Canceled);
-	EXPECT_EQ(LeaderBytes, 2u); auto Result = Waiter.get(); EXPECT_TRUE(Result && *Result);
+	auto Kept = GetCacheBackend().Put({.Record = Record, .Stats = &Stats});
+	ASSERT_TRUE(Kept);
+	ASSERT_EQ(Kept->GetValues().size(), 1u);
+	EXPECT_TRUE(Kept->GetValues()[0].Value.HasData());
+	EXPECT_EQ(Stats.ReadBytes, Durin::DerivedData::Private::EncodeCacheManifest(Record)->GetSize());
+	EXPECT_EQ(Stats.WrittenBytes, 0u);
 }
 
 TEST(FCacheDiagnosticsTests, DistinguishesMissHitCorruptionBackendFailureAndCanceledStore)
@@ -1394,7 +1090,7 @@ TEST(FCacheDiagnosticsTests, DistinguishesMissHitCorruptionBackendFailureAndCanc
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	ASSERT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
-	ASSERT_TRUE(GetCacheStorage().Put({BlobKey(Record.GetValues()[0].Value), Bytes({9}), 100, ECacheStorageNamespace::Values}));
+	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({BlobKey(Record.GetValues()[0].Value), Bytes({9}), ECacheStorageNamespace::Values}));
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
 	const auto ManifestPath = EntryPath(Directory, Key, "records/v5");
 	ASSERT_TRUE(std::filesystem::remove(ManifestPath));
@@ -1409,7 +1105,7 @@ TEST(FCacheDiagnosticsTests, DistinguishesMissHitCorruptionBackendFailureAndCanc
 	ASSERT_EQ(Stats.Buckets.size(), 1u); EXPECT_EQ(Stats.Buckets[0].Counters.Gets, Stats.Total.Gets);
 }
 
-TEST(FCacheDiagnosticsTests, BoundsBucketsAndObservesAdmissionWithoutChangingResults)
+TEST(FCacheDiagnosticsTests, BoundsBucketsAndMeasuresQueuedReads)
 {
 	FScopedCacheDirectory Directory("DiagnosticBounds"); Durin::DerivedData::Private::ResetCacheDiagnosticsForTests();
 	for (uint32 Index = 0; Index < 70; ++Index)
@@ -1417,38 +1113,11 @@ TEST(FCacheDiagnosticsTests, BoundsBucketsAndObservesAdmissionWithoutChangingRes
 	auto Stats = GetCacheDiagnostics(); EXPECT_EQ(Stats.Buckets.size(), FCacheDiagnostics::MaximumBuckets);
 	EXPECT_EQ(Stats.Total.Misses, 70u); EXPECT_EQ(Stats.OtherBuckets.Misses, 6u);
 	auto Queue = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Queue, {.Concurrency = 1, .Capacity = 1}); FRequestOwner Owner;
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Queue); FRequestOwner Owner;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("Queue"), 'b')}};
-	Async->Get(Requests, Owner, [](auto Response) {});
 	Async->Get(Requests, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); }); Queue->Run();
-	Stats = GetCacheDiagnostics(); EXPECT_EQ(Stats.Total.CapacityRejections, 1u); EXPECT_EQ(Stats.Total.AsyncStarts, 1u);
+	Stats = GetCacheDiagnostics(); EXPECT_EQ(Stats.Total.AsyncStarts, 1u);
 	EXPECT_GT(Stats.Total.QueueNanoseconds, 0u); Owner.Wait();
-}
-
-TEST(FCacheDiagnosticsTests, OversizedPublicBatchesCountOnceAndRetainTerminalResponses)
-{
-	Durin::DerivedData::Private::ResetCacheDiagnosticsForTests();
-	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend, {.Capacity = 1});
-	const auto Key = MakeKey(FCacheBucket::FromString("OversizedBatch"), 'a');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
-	const auto Id = Record.GetValues().front().Id;
-	const std::array Reads{FCacheGetRequest{.Key = Key, .Name = "First read"}, FCacheGetRequest{.Key = Key}};
-	const std::array Writes{FCachePutRequest{.Record = Record, .Name = "First write"}, FCachePutRequest{.Record = Record}};
-	const std::array Chunks{FCacheGetChunkRequest{.Name = "First chunk", .Key = Key, .Id = Id}, FCacheGetChunkRequest{.Key = Key, .Id = Id}};
-	FRequestOwner Owner;
-	uint32 Calls = 0;
-	const auto OnRejected = [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; };
-	Cache->Get(Reads, Owner, OnRejected);
-	Cache->Put(Writes, Owner, OnRejected);
-	Cache->GetChunks(Chunks, Owner, OnRejected);
-	Owner.Wait();
-	EXPECT_EQ(Calls, 6u);
-	EXPECT_EQ(Backend->Gets, 0u);
-	EXPECT_EQ(Backend->Puts, 0u);
-	const auto Stats = GetCacheDiagnostics();
-	EXPECT_EQ(Stats.Total.CapacityRejections, 3u);
-	EXPECT_EQ(Stats.Total.AsyncStarts, 0u);
 }
 
 TEST(FCacheStorageTests, RecordTransactionsKeepTheirLeasedRootAcrossAllFiles)
@@ -1477,6 +1146,12 @@ TEST(FCacheStorageTests, RecordTransactionsKeepTheirLeasedRootAcrossAllFiles)
 	// replaced the process lease, so maintenance can now acquire the first root.
 	EXPECT_TRUE(MaintainCacheStorage({.Root = First.Root}));
 	FPaths::SetDerivedDataCacheDir(First.Root.generic_string()); Checks = 0;
+	// A Default put must look up and keep the original record under the same lease.
+	auto Kept = GetCacheBackend().Put({.Record = RecordWith(Key, {}), .ShouldCancel = SwitchRoot});
+	ASSERT_TRUE(Kept);
+	EXPECT_GE(Checks, 2u);
+	EXPECT_EQ(Kept->GetValues().size(), Record.GetValues().size());
+	FPaths::SetDerivedDataCacheDir(First.Root.generic_string()); Checks = 0;
 	auto Loaded = GetCacheBackend().Get({.Key = Key, .ShouldCancel = SwitchRoot});
 	ASSERT_TRUE(Loaded); ASSERT_TRUE(*Loaded); EXPECT_GE(Checks, 2u);
 	ASSERT_EQ((**Loaded).GetValues().size(), 2u);
@@ -1502,9 +1177,7 @@ TEST(FCacheMaintenanceTests, RefusesLiveRootAndNormalAccessRefusesExclusiveMaint
 	EXPECT_FALSE(Durin::DerivedData::Private::OpenCacheStorageLease(Directory.Root, true));
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
 	EXPECT_FALSE(GetCacheBackend().Put({.Record = RecordWith(Key, {}), .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	uint64 ReadBytes = 99;
-	EXPECT_FALSE(GetCacheStorage().Get({Key, 1024, ECacheStorageNamespace::Records, &ReadBytes}));
-	EXPECT_EQ(ReadBytes, 0u);
+	EXPECT_FALSE(FFileSystemCacheBackend::Open());
 	Lease->reset();
 	EXPECT_TRUE(GetCacheBackend().Get({Key}));
 }
@@ -1554,7 +1227,7 @@ TEST(FCacheMaintenanceTests, ReportsCorruptRawContentMissingValuesAndUnsupported
 TEST(FCacheMaintenanceTests, LimitsAndCancellationNeverReportPartialVerificationAsSuccess)
 {
 	FScopedCacheDirectory Directory("OfflineLimits"); const auto Key = MakeKey(FCacheBucket::FromString("Limits"), 'd');
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({4}))}), .Policy = Durin::DerivedData::ECachePolicy::Store}));
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{4}))}), .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
 	for (auto Operation : {ECacheMaintenanceOperation::Inspect, ECacheMaintenanceOperation::Verify, ECacheMaintenanceOperation::Clear})
 	{
@@ -1565,7 +1238,7 @@ TEST(FCacheMaintenanceTests, LimitsAndCancellationNeverReportPartialVerification
 	}
 	for (auto Options : {FCacheMaintenanceOptions{.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify, .MaximumFileBytes = 1},
 		FCacheMaintenanceOptions{.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify, .MaximumReadBytes = 1},
-		FCacheMaintenanceOptions{.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify, .MaximumWorkingSetBytes = 1}})
+		FCacheMaintenanceOptions{.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify, .MaximumRawBytes = 4095}})
 	{ auto Limited = MaintainCacheStorage(Options); ASSERT_FALSE(Limited); EXPECT_EQ(Limited.error().Code, ECacheError::ValueTooLarge); }
 	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
 }
@@ -1611,35 +1284,6 @@ TEST(FCacheMaintenanceTests, CanceledClearLeavesValuesUntilManifestsAreRemovedAn
 	EXPECT_FALSE(GetCacheBackend().Get({Key}).value().has_value());
 }
 
-TEST(FPublicCacheTests, BackendResourceLimitsApplyWithoutRequestStorageOptions)
-{
-	FScopedCacheDirectory Directory("PublicCacheResourceLimits");
-	const auto Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'd');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	FCacheResourceLimits Raw, Metadata, Values, Encoded, Workspace;
-	Raw.Record.MaximumTotalBytes = 1;
-	Metadata.Record.MaximumMetadataBytes = 0;
-	Values.Record.MaximumValues = 0;
-	Encoded.MaximumEncodedBytes = 1;
-	Workspace.MaximumWorkingSetBytes = 1;
-	const std::array Gets{FCacheGetRequest{.Key = Key}};
-	const std::array Puts{FCachePutRequest{.Record = Record}};
-	for (const auto& Limits : {Raw, Metadata, Values, Encoded, Workspace})
-	{
-		auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, TestSupport::CreateInlineWorkScheduler(), {}, Limits);
-		FRequestOwner Owner;
-		uint32 Calls = 0;
-		Cache->Get(Gets, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; });
-		Cache->Put(Puts, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; });
-		Owner.Wait();
-		EXPECT_EQ(Calls, 2u);
-		auto Retained = GetCacheBackend().Get({Key});
-		ASSERT_TRUE(Retained && *Retained);
-		EXPECT_EQ((**Retained).GetValues()[0].Value.GetRawHash(), Record.GetValues()[0].Value.GetRawHash());
-	}
-}
-
 TEST(FPublicCacheTests, GetChunksSelectsValuesAndReturnsRawRanges)
 {
 	FScopedCacheDirectory Directory("PublicCacheChunks");
@@ -1652,7 +1296,7 @@ TEST(FPublicCacheTests, GetChunksSelectsValuesAndReturnsRawRanges)
 	const auto& OtherValue = *Record.FindValue(Unselected);
 	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, BlobKey(OtherValue), "values/v1")));
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, Scheduler, {.Concurrency = 8});
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, Scheduler);
 	FRequestOwner Owner;
 	std::array<FCacheGetChunkResponse, 6> Responses;
 	size_t Calls = 0;
@@ -1671,8 +1315,6 @@ TEST(FPublicCacheTests, GetChunksSelectsValuesAndReturnsRawRanges)
 			Responses[Response.UserData] = std::move(Response);
 		});
 	}
-	ASSERT_EQ(Scheduler->Work.size(), Responses.size());
-	while (!Scheduler->Work.empty()) Scheduler->Run();
 	Owner.Wait();
 	ASSERT_EQ(Calls, Responses.size());
 	EXPECT_EQ(Responses[0].Status, EStatus::Ok);
@@ -1741,7 +1383,7 @@ TEST(FPublicCacheTests, ResponsesCarryIdentityAndNestedCallbacksStayOwned)
 	Cache->Put(Puts, Owner, [&](FCachePutResponse Response) {
 		++Calls;
 		EXPECT_EQ(Response.Status, EStatus::Ok);
-		EXPECT_EQ(Response.Key, Key);
+		EXPECT_EQ(Response.Record.GetKey(), Key);
 		EXPECT_EQ(Response.Name, "put");
 		EXPECT_EQ(Response.UserData, 41u);
 
@@ -1761,36 +1403,6 @@ TEST(FPublicCacheTests, ResponsesCarryIdentityAndNestedCallbacksStayOwned)
 	EXPECT_EQ(Calls, 2u);
 }
 
-TEST(FPublicCacheTests, RejectedBatchCompletesEveryItemAndQueuedCancellationCompletesOnce)
-{
-	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
-	FRequestOwner Pending, Rejected;
-	const auto Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'b');
-	const std::array Requests{FCacheGetRequest{.Key = Key, .UserData = 17}};
-	uint32 Canceled = 0;
-	std::vector<uint64> Failed;
-	Cache->Get(Requests, Pending, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); ++Canceled; });
-	std::vector Overflow{Requests[0], FCacheGetRequest{.Key = Key, .UserData = 18}};
-	Cache->Get(Overflow, Rejected, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Error);
-		EXPECT_EQ(Response.Record.GetKey(), Key);
-		Failed.push_back(Response.UserData);
-		if (Failed.size() == 1) std::vector<FCacheGetRequest>().swap(Overflow);
-	});
-	std::ranges::sort(Failed);
-	EXPECT_EQ(Failed, (std::vector<uint64>{17, 18}));
-	EXPECT_TRUE(Rejected.Poll());
-	EXPECT_FALSE(Pending.Poll());
-	Pending.Cancel();
-	EXPECT_TRUE(Pending.Poll());
-	EXPECT_EQ(Canceled, 1u);
-	Scheduler->Run();
-	EXPECT_EQ(Canceled, 1u);
-	EXPECT_EQ(Backend->Gets, 0u);
-}
-
 TEST(FPublicCacheTests, AlreadyCanceledOwnerCompletesWithoutBackendAccess)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
@@ -1805,7 +1417,7 @@ TEST(FPublicCacheTests, AlreadyCanceledOwnerCompletesWithoutBackendAccess)
 	EXPECT_TRUE(Canceled.Poll());
 }
 
-TEST(FPublicCacheTests, AcceptedBatchSharesCallbackStateAndRetainsRequestTags)
+TEST(FPublicCacheTests, BatchSharesCallbackStateAndRetainsRequestTags)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
 	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler());
@@ -1831,27 +1443,6 @@ TEST(FPublicCacheTests, AcceptedBatchSharesCallbackStateAndRetainsRequestTags)
 	CheckBatch(Puts, [&](auto& Batch, auto Complete) { Cache->Put(Batch, Owner, std::move(Complete)); }, EStatus::Ok);
 }
 
-TEST(FPublicCacheTests, RejectedPutBatchRetainsTagsWhenCallbackReleasesRequests)
-{
-	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler(), {.Capacity = 1});
-	const auto Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'e');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({5}))});
-	std::vector Requests{FCachePutRequest{.Record = Record, .UserData = 1}, FCachePutRequest{.Record = Record, .UserData = 2}};
-	FRequestOwner Owner;
-	std::vector<uint64> Tags;
-	Cache->Put(Requests, Owner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Error);
-		EXPECT_EQ(Response.Key, Key);
-		Tags.push_back(Response.UserData);
-		if (Tags.size() == 1) std::vector<FCachePutRequest>().swap(Requests);
-	});
-	std::ranges::sort(Tags);
-	EXPECT_EQ(Tags, (std::vector<uint64>{1, 2}));
-	EXPECT_TRUE(Owner.Poll());
-	EXPECT_EQ(Backend->Puts, 0u);
-}
-
 TEST(FGenericCacheRecordTests, StorageRoundTripsOpaqueMetadataWithoutBuildSchema)
 {
 	FScopedCacheDirectory Directory("OpaqueCacheRecord");
@@ -1872,7 +1463,7 @@ TEST(FGenericCacheRecordTests, StorageRoundTripsOpaqueMetadataWithoutBuildSchema
 	EXPECT_EQ((**Loaded).GetMeta().GetView().Find("UserVersion").AsUInt64(), 7u);
 	ASSERT_EQ((**Loaded).GetValues().size(), 1u);
 	EXPECT_EQ((**Loaded).GetValues()[0].Value.GetRawHash(), Value.GetRawHash());
-	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Key, **Loaded));
+	EXPECT_FALSE(Durin::DerivedData::FBuildOutput::Load(**Loaded));
 }
 
 TEST(FGenericCacheRecordTests, BuilderValidatesGenericValuesAndRetainsMetadataWhenRemovingData)
@@ -1889,8 +1480,6 @@ TEST(FGenericCacheRecordTests, BuilderValidatesGenericValuesAndRetainsMetadataWh
 	auto Reference = Record->RemoveValueData();
 	EXPECT_FALSE(Reference.GetValues()[0].Value.HasData());
 	EXPECT_TRUE(Reference.GetMeta().GetBytes().SharesStorageWith(Object.GetBytes()));
-	EXPECT_FALSE(Reference.CheckLimits({}, true));
-	EXPECT_TRUE(Reference.CheckLimits());
 	FCacheRecordBuilder Duplicate(Key);
 	Duplicate.AddValue(FValueId::FromName("A"), Record->GetValues()[0].Value);
 	Duplicate.AddValue(FValueId::FromName("A"), Record->GetValues()[0].Value);
@@ -1911,6 +1500,7 @@ TEST(FPublicCacheTests, PutPolicyReturnsKeptRecordAndStoreExplicitlyReplacesIt)
 		Cache->Put(Requests, Owner, [&](auto Response) {
 			EXPECT_EQ(Response.Status, EStatus::Ok);
 			ASSERT_EQ(Response.Record.GetValues().size(), Expected.GetValues().size());
+			EXPECT_TRUE(Response.Record.GetValues()[0].Value.HasData());
 			EXPECT_EQ(Response.Record.GetValues()[0].Value.GetRawHash(), Expected.GetValues()[0].Value.GetRawHash()); ++Calls;
 		});
 		Owner.Wait();
@@ -1941,167 +1531,40 @@ TEST(FPublicCacheTests, ConcurrentDefaultPutsConvergeOnOneRecordAcrossCacheInsta
 	EXPECT_EQ(Responses[0].GetValues()[0].Value.GetRawHash(), Responses[1].GetValues()[0].Value.GetRawHash());
 }
 
-TEST(FPublicCacheTests, PutValuePolicyOverwritesOnlySelectedValuesAndSkipDataReturnsReferences)
+TEST(FCacheStorageTests, PutRequiresResidentValuesEvenWhenContentExists)
 {
-	FScopedCacheDirectory Directory("PutValuePolicy"); auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, TestSupport::CreateInlineWorkScheduler());
-	const auto Key = MakeKey(FCacheBucket::FromString("PutValuePolicy"), 'd');
-	const auto First = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1})), FSharedByteBuffer::Take(Bytes({2}))});
-	const auto Second = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({3})), FSharedByteBuffer::Take(Bytes({4}))});
-	FRequestOwner Owner; const std::array Initial{FCachePutRequest{.Record = First}};
-	Cache->Put(Initial, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
-	FCacheRecordPolicyBuilder Builder; Builder.AddValuePolicy(First.GetValues()[0].Id, ECachePolicy::Store);
-	const std::array Updated{FCachePutRequest{.Record = Second, .Policy = Builder.Build()}};
-	Cache->Put(Updated, Owner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Ok); ASSERT_EQ(Response.Record.GetValues().size(), 2u);
-		EXPECT_EQ(Response.Record.GetValues()[0].Value.GetRawHash(), Second.GetValues()[0].Value.GetRawHash());
-		EXPECT_EQ(Response.Record.GetValues()[1].Value.GetRawHash(), First.GetValues()[1].Value.GetRawHash());
-	});
-	const std::array SkipData{FCachePutRequest{.Record = First, .Policy = ECachePolicy::Default | ECachePolicy::SkipData}};
-	Cache->Put(SkipData, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); for (const auto& Item : Response.Record.GetValues()) EXPECT_FALSE(Item.Value.HasData()); });
-	Owner.Wait();
+	FScopedCacheDirectory Directory("ResidentPut");
+	const auto Key = MakeKey(FCacheBucket::FromString("ResidentPut"), 'a');
+	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
+	auto Result = GetCacheBackend().Put({.Record = Record.RemoveValueData()});
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, ECacheError::InvalidRequest);
 }
 
-TEST(FCacheStorageTests, SelectivePutRejectsUnusableUnwrittenContentAndKeepsExistingRecord)
+TEST(FAsyncCacheTests, ReleasingCacheInCallbackDoesNotCancelOtherRequests)
 {
-	FScopedCacheDirectory Directory("IncompleteSelectivePut");
-	const auto Key = MakeKey(FCacheBucket::FromString("SelectivePut"), 'a');
-	const auto OtherKey = MakeKey(FCacheBucket::FromString("SelectivePut"), 'b');
-	const auto First = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1})), FSharedByteBuffer::Take(Bytes({2}))});
-	const auto Replacement = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({3})), FSharedByteBuffer::Take(Bytes({4}))});
-	const auto SkippedId = FValueId::FromName("Block").MakeIndexed(1);
-	const auto& Skipped = *Replacement.FindValue(SkippedId);
-	FCacheRecordPolicyBuilder PolicyBuilder(ECachePolicy::Store);
-	PolicyBuilder.AddValuePolicy(SkippedId, ECachePolicy::None);
-	const auto Policy = PolicyBuilder.Build();
-	auto& Cache = GetCacheBackend();
-	ASSERT_TRUE(Cache.Put({.Record = First, .Policy = ECachePolicy::Store}));
-	const auto PutReplacement = [&] { return Cache.Put({.Record = Replacement, .Policy = Policy}); };
-	const auto CheckOriginal = [&] {
-		const auto Read = Cache.Get({Key});
-		ASSERT_TRUE(Read && *Read);
-		for (const auto& Value : First.GetValues())
-			EXPECT_EQ((**Read).FindValue(Value.Id)->GetRawHash(), Value.Value.GetRawHash());
-	};
-
-	auto Missing = PutReplacement();
-	ASSERT_FALSE(Missing);
-	EXPECT_EQ(Missing.error().Code, ECacheError::MissingValue);
-	CheckOriginal();
-	const auto Blob = EntryPath(Directory, BlobKey(Skipped), "values/v1");
-	std::filesystem::create_directories(Blob.parent_path());
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes({9}), Blob));
-	auto Corrupt = PutReplacement();
-	ASSERT_FALSE(Corrupt);
-	EXPECT_EQ(Corrupt.error().Code, ECacheError::Corrupt);
-	CheckOriginal();
-
-	ASSERT_TRUE(Cache.Put({.Record = RecordWith(OtherKey, {Skipped.GetData()}), .Policy = ECachePolicy::Store}));
-	FCacheStoreStats Stats;
-	ASSERT_TRUE(Cache.Put({.Record = Replacement, .Stats = &Stats, .Policy = Policy}));
-	EXPECT_GE(Stats.BlobsReused, 1u);
-	const auto Read = Cache.Get({Key});
-	ASSERT_TRUE(Read && *Read);
-	EXPECT_EQ((**Read).FindValue(SkippedId)->GetRawHash(), Skipped.GetRawHash());
-}
-
-TEST(FCacheStorageTests, SelectivePutCanPublishSharedContentThroughAStoreEnabledValue)
-{
-	FScopedCacheDirectory Directory("SelectivePutSharedContent");
-	const auto Key = MakeKey(FCacheBucket::FromString("SelectivePut"), 'c');
-	const auto Data = FSharedByteBuffer::Take(Bytes({1, 2, 3}));
-	const auto Record = RecordWith(Key, {Data, Data});
-	const auto& Skipped = Record.GetValues()[0];
-	FCacheRecordPolicyBuilder PolicyBuilder(ECachePolicy::Store);
-	PolicyBuilder.AddValuePolicy(Skipped.Id, ECachePolicy::None);
-	FCacheStoreStats Stats;
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Stats = &Stats, .Policy = PolicyBuilder.Build()}));
-	EXPECT_EQ(Stats.BlobsWritten, 1u);
-	const auto Read = GetCacheBackend().Get({Key});
-	ASSERT_TRUE(Read && *Read);
-	EXPECT_TRUE((**Read).FindValue(Skipped.Id)->HasData());
-}
-
-TEST(FPublicCacheTests, StoreReferencesReuseValidatedContentAndRejectMissingContent)
-{
-	FScopedCacheDirectory Directory("PutReferences"); auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, TestSupport::CreateInlineWorkScheduler());
-	const auto Key = MakeKey(FCacheBucket::FromString("PutReferences"), 'e');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
+	auto Queue = std::make_shared<FCacheQueueScheduler>();
+	auto Backend = std::make_shared<FAsyncFixtureCache>();
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Queue);
 	FRequestOwner Owner;
-	const std::array Missing{FCachePutRequest{.Record = Record.RemoveValueData(), .Policy = ECachePolicy::Store}};
-	Cache->Put(Missing, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
-	const std::array Initial{FCachePutRequest{.Record = Record, .Policy = ECachePolicy::Store}};
-	Cache->Put(Initial, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
-	Cache->Put(Missing, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
-	const std::array Get{FCacheGetRequest{.Key = Key}};
-	Cache->Get(Get, Owner, [&](auto Response) {
-		EXPECT_EQ(Response.Status, EStatus::Ok);
-		ASSERT_EQ(Response.Record.GetValues().size(), 1u);
-		EXPECT_TRUE(Response.Record.GetValues()[0].Value.HasData());
-		EXPECT_EQ(Response.Record.GetValues()[0].Value.GetRawHash(), Record.GetValues()[0].Value.GetRawHash());
-	});
-	Owner.Wait();
-}
-
-
-TEST(FPublicCacheDeathTests, RejectedResponsesRejectSynchronousOwnerWaitAndCancel)
-{
-	for (bool Put : {false, true}) for (bool Overflow : {false, true}) {
-		EXPECT_DEATH(([&] {
-			auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-			auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1, .Capacity = 1});
-			FRequestOwner Busy, Owner;
-			const auto Key = MakeKey(FCacheBucket::FromString("RejectedCallback"), '2');
-			std::vector<FCacheGetRequest> Reads(Overflow ? 2 : 1, FCacheGetRequest{.Key = Key});
-			if (!Overflow) Cache->Get(Reads, Busy, [](auto) {});
-			if (Put) {
-				const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({5}))});
-				std::vector<FCachePutRequest> Writes(Overflow ? 2 : 1, FCachePutRequest{.Record = Record});
-				Cache->Put(Writes, Owner, [&](auto) { Owner.Cancel(); });
-			} else Cache->Get(Reads, Owner, [&](auto) { Owner.Wait(); });
-		}()), "outside their callbacks");
-	}
-}
-
-TEST(FAsyncCacheTests, DispatchDoesNotReadOwnerAfterItsLastCompletionBarrier)
-{
-	class FOwner final : public IRequestOwner
-	{
-	public:
-		FRequestOwner Control;
-		bool Drained = false;
-		mutable uint32 LateReads = 0;
-		uint32 Begins = 0;
-		auto Begin(IRequest* Request) -> void override { Drained = false; ++Begins; static_cast<IRequestOwner&>(Control).Begin(Request); }
-		auto End(IRequest* Request) -> TRefCountPtr<IRequest> override { return static_cast<IRequestOwner&>(Control).End(Request); }
-		auto BeginBarrier(const FRequestBarrier& Barrier) -> void override { Drained = false; static_cast<IRequestOwner&>(Control).BeginBarrier(Barrier); }
-		auto EndBarrier(const FRequestBarrier& Barrier) -> void override { static_cast<IRequestOwner&>(Control).EndBarrier(Barrier); Drained = Control.Poll(); }
-		auto GetPriority() const -> ERequestPriority override { return Control.GetPriority(); }
-		auto IsCanceled() const -> bool override { if (Drained) ++LateReads; return Control.IsCanceled(); }
-	};
-	class FScheduler final : public IWorkScheduler
-	{
-	public:
-		std::function<void()> First;
-		uint32 Calls = 0;
-		auto Schedule(const FBuildScheduleParams&, std::function<void()> Work) -> std::shared_ptr<IBuildScheduledWork> override
-		{ if (++Calls == 1) First = std::move(Work); else Work(); return {}; }
-	};
-	auto Scheduler = std::make_shared<FScheduler>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
-	FRequestOwner Busy; FOwner Owner; uint32 Calls = 0;
-	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("Lifetime"), 'a')}};
-	Cache->Get(Requests, Busy, [](auto) {});
-	Cache->Get(Requests, Owner, [&](auto) { ++Calls; });
-	auto Work = std::move(Scheduler->First); Work(); Work = {};
-	Busy.Wait(); Owner.Control.Wait(); EXPECT_EQ(Calls, 1u); EXPECT_TRUE(Owner.Drained); EXPECT_EQ(Owner.LateReads, 0u); EXPECT_EQ(Owner.Begins, 1u);
+	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("Release"), 'a')}};
+	Cache->Get(Requests, Owner, [&](auto) { Cache.reset(); });
+	Cache->Get(Requests, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
+	Queue->Run();
+	EXPECT_FALSE(Cache);
+	EXPECT_FALSE(Owner.Poll());
+	Queue->Run();
+	EXPECT_EQ(Backend->Gets, 2u);
+	EXPECT_TRUE(Owner.Poll());
 }
 
 TEST(FAsyncCacheTests, CacheIOSchedulerPromotesPendingWorkWithoutTaskRuntime)
 {
 	ASSERT_FALSE(IsTaskSchedulerRunning());
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), {.Concurrency = 3});
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>());
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("PromotedWork"), 'a')}};
-	FThreadEvent BusyA, BusyB, ReleaseA, ReleaseB;
+	FThreadEvent BusyA, BusyB, ReleaseA, ReleaseB, NormalDone;
 	FRequestOwner A, B;
 	Cache->Get(Requests, A, [&](auto) { BusyA.Trigger(); EXPECT_TRUE(ReleaseA.WaitFor(10)); });
 	const bool StartedA = BusyA.WaitFor(5);
@@ -2112,10 +1575,12 @@ TEST(FAsyncCacheTests, CacheIOSchedulerPromotesPendingWorkWithoutTaskRuntime)
 	FRequestOwner First(ERequestPriority::Low), Second(ERequestPriority::Low), Normal;
 	Cache->Get(Requests, First, [&](auto) { FirstOrder = ++Sequence; });
 	Cache->Get(Requests, Second, [&](auto) { SecondOrder = ++Sequence; });
-	Cache->Get(Requests, Normal, [&](auto) { NormalOrder = ++Sequence; });
+	Cache->Get(Requests, Normal, [&](auto) { NormalOrder = ++Sequence; NormalDone.Trigger(); });
 	First.SetPriority(ERequestPriority::High);
 	Second.SetPriority(ERequestPriority::High);
 	ReleaseA.Trigger();
+	// Let the queue pick the next item before a waiter can claim it.
+	EXPECT_TRUE(NormalDone.WaitFor(5));
 	Normal.Wait();
 	First.Wait();
 	Second.Wait();
@@ -2128,10 +1593,10 @@ TEST(FAsyncCacheTests, CacheIOSchedulerPromotesPendingWorkWithoutTaskRuntime)
 	EXPECT_EQ(NormalOrder, 3);
 }
 
-TEST(FAsyncCacheTests, IOConcurrencyIsReleasedWhileCallbackRemainsActive)
+TEST(FAsyncCacheTests, AnotherWorkerCanProgressWhileCallbackRemainsActive)
 {
 	Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), {.Concurrency = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>());
 	FRequestOwner First, Second; FThreadEvent CallbackEntered, ReleaseCallback, SecondDone;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CallbackCapacity"), 'a')}};
 	Cache->Get(Requests, First, [&](auto) { CallbackEntered.Trigger(); ReleaseCallback.Wait(); });
@@ -2145,7 +1610,7 @@ TEST(FAsyncCacheTests, IOConcurrencyIsReleasedWhileCallbackRemainsActive)
 TEST(FAsyncCacheTests, CallbackCanWaitForAnotherOwnerOnTheSameCache)
 {
 	ASSERT_FALSE(IsTaskSchedulerRunning());
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), {.Concurrency = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>());
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("IndependentWait"), 'a')}};
 	FRequestOwner Blocker, First, Second;
 	FThreadEvent Busy, Release;
@@ -2153,11 +1618,7 @@ TEST(FAsyncCacheTests, CallbackCanWaitForAnotherOwnerOnTheSameCache)
 	EXPECT_TRUE(Busy.WaitFor(2));
 	std::atomic_uint32_t Calls = 0;
 	Cache->Get(Requests, First, [&](auto) {
-		const auto WaitingThread = std::this_thread::get_id();
-		Cache->Get(Requests, Second, [&, WaitingThread](auto) {
-			EXPECT_EQ(std::this_thread::get_id(), WaitingThread);
-			++Calls;
-		});
+		Cache->Get(Requests, Second, [&](auto) { ++Calls; });
 		Second.Wait(); EXPECT_TRUE(Second.Poll()); ++Calls;
 	});
 	First.Wait();

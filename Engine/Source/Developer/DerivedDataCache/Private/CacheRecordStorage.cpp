@@ -5,8 +5,6 @@ namespace Durin::DerivedData::Private
 {
 	namespace
 	{
-		constexpr uint64 MaximumManifestBytes = 8ull * 1024 * 1024;
-		auto ManifestLimits(uint64 Bytes) -> FCbLimits { return {.MaximumEncodedBytes = std::min(Bytes, MaximumManifestBytes), .MaximumDepth = 40, .MaximumFields = 700000}; }
 		auto HashBytes(FXxHash128 Hash) -> FSharedByteBuffer
 		{
 			FByteBuffer WBuffer;
@@ -24,22 +22,19 @@ namespace Durin::DerivedData::Private
 			return Hash;
 		}
 	} // namespace
-	auto EncodeCacheManifest(const FCacheRecord& Record, uint64 MaximumBytes, uint64 MaximumWorkingBytes) -> std::expected<FSharedByteBuffer, FCacheError>
+	auto EncodeCacheManifest(const FCacheRecord& Record) -> std::expected<FSharedByteBuffer, FCacheError>
 	try
 	{
-		auto TooLarge = [] { return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Manifest exceeds encoded or CB workspace budget."}); };
-		if (auto Valid = Record.CheckLimits({.MaximumTotalBytes = UINT64_MAX}); !Valid) return std::unexpected(std::move(Valid.error()));
-		const uint64 Estimate = 1024 + Record.GetValues().size() * 512 + 100 + Record.GetMeta().GetBytes().GetSize();
-		if (MaximumBytes < 32 || Estimate > MaximumWorkingBytes / 8) return TooLarge();
-		const auto Limits = ManifestLimits(MaximumBytes - 32);
-		FCbWriter Root(Limits), Values(Limits);
+		auto TooLarge = [] { return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Manifest exceeds encoded size or compact binary limits."}); };
+		if (!Record.IsValid()) return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Cannot encode an empty record."});
+		FCbWriter Root(RecordCbLimits), Values(RecordCbLimits);
 		Root.AddString(std::string(Record.GetKey().GetBucket().ToString()), "Bucket");
 		Root.AddBinary(HashBytes(Record.GetKey().GetHash()), "Key");
 		Root.AddObject(Record.GetMeta(), "Meta");
 		for (const auto& Item : Record.GetValues())
 		{
 			const auto Identity = BlobIdentity(Item.Value);
-			FCbWriter Attachment(Limits), Value(Limits);
+			FCbWriter Attachment(RecordCbLimits), Value(RecordCbLimits);
 			Attachment.AddUInt64(Identity.Version, "Version");
 			Attachment.AddString(std::string(Identity.Algorithm), "Algorithm");
 			Attachment.AddString(std::string(Identity.Namespace), "Namespace");
@@ -57,7 +52,7 @@ namespace Durin::DerivedData::Private
 		auto Object = Root.SaveObject();
 		if (!Object) return TooLarge();
 		FByteBuffer WStorage;
-		FMemoryWriter W(WStorage, {.MaximumTotalBytes = MaximumBytes});
+		FMemoryWriter W(WStorage, {.MaximumTotalBytes = MaximumManifestFileBytes});
 		W.Reserve(Object->GetBytes().GetSize() + 32);
 		WriteBinaryHeader(W, {0x4d424444, 3, 0});
 		W.WriteBytes(Object->GetBytes().GetBytes());
@@ -69,18 +64,18 @@ namespace Durin::DerivedData::Private
 	{
 		return std::unexpected(FCacheError{ECacheError::StorageFailure, "Manifest allocation failed."});
 	}
-	auto DecodeCacheManifest(const FCacheKey& ExpectedKey, FSharedByteBuffer Bytes, FCacheRecordLimits Limits, uint64 MaximumBytes) -> std::expected<FCacheRecord, FCacheError>
+	auto DecodeCacheManifest(const FCacheKey& ExpectedKey, FSharedByteBuffer Bytes) -> std::expected<FCacheRecord, FCacheError>
 	try
 	{
 		auto Corrupt = [] { return std::unexpected(FCacheError{ECacheError::Corrupt, "Cache manifest is malformed or unsupported."}); };
-		if (!ExpectedKey.IsValid() || Bytes.GetSize() < 49 || Bytes.GetSize() > MaximumBytes || Bytes.GetSize() > MaximumManifestBytes + 32) return Corrupt();
+		if (!ExpectedKey.IsValid() || Bytes.GetSize() < 49 || Bytes.GetSize() > MaximumManifestFileBytes) return Corrupt();
 		const uint64 BodySize = Bytes.GetSize() - 16;
 		FMemoryReader Trailer(Bytes.MakeView(BodySize, 16).GetBytes());
 		FXxHash128 Hash;
 		if (!Trailer.ReadHash128(Hash) || Hash != FXxHash128::HashBuffer(Bytes.MakeView(0, BodySize).GetBytes())) return Corrupt();
 		FMemoryReader Header(Bytes.MakeView(0, 16).GetBytes());
 		if (!ReadAndValidateBinaryHeader(Header, 0x4d424444, 3, 0)) return Corrupt();
-		auto Object = FCbObject::TryLoad(Bytes.MakeView(16, BodySize - 16), ManifestLimits(MaximumBytes));
+		auto Object = FCbObject::TryLoad(Bytes.MakeView(16, BodySize - 16), RecordCbLimits);
 		if (!Object) return Corrupt();
 		const auto Root = Object->GetView();
 		const auto Bucket = Root.Find("Bucket").AsString();
@@ -88,10 +83,10 @@ namespace Durin::DerivedData::Private
 		const auto Values = Root.Find("Values").AsArray();
 		const auto Meta = Root.Find("Meta");
 		if (Root.Num() != 4 || !Bucket || *Bucket != ExpectedKey.GetBucket().ToString() || !Key || *Key != ExpectedKey.GetHash()
-			|| !Meta.AsObject().IsValid() || !Values.IsValid() || Values.Num() > std::min<uint32>(Limits.MaximumValues, 4096)) return Corrupt();
-		auto LoadedMeta = FCbObject::TryLoad(Meta.GetBytes(), {.MaximumEncodedBytes = Meta.GetBytes().GetSize()});
+			|| !Meta.AsObject().IsValid() || !Values.IsValid()) return Corrupt();
+		auto LoadedMeta = FCbObject::TryLoad(Meta.GetBytes(), RecordCbLimits);
 		if (!LoadedMeta) return Corrupt();
-		FCacheRecordBuilder Builder(ExpectedKey, Limits);
+		FCacheRecordBuilder Builder(ExpectedKey);
 		if (!Builder.SetMeta(std::move(*LoadedMeta))) return Corrupt();
 		FValueId Previous;
 		for (const auto& Field : Values.GetFields())

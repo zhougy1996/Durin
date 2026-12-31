@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DerivedDataBuildSession.h"
+#include "Modules/ModularFeature.h"
 
 namespace Durin::DerivedData::Private
 {
@@ -11,7 +12,6 @@ namespace Durin::DerivedData::Private
 		static auto MakeContext(const FBuildAction& Action, std::span<const FBuildInput> Inputs,
 			FBuildOutputBuilder& Output, IRequestOwner& Owner) -> FBuildContext
 		{ return FBuildContext(Action, Inputs, Output, Owner); }
-		static auto GetExecutionFailure(const FBuildContext& Context) -> const std::optional<std::string>& { return Context.ExecutionFailure; }
 	};
 
 	struct FRegisteredBuildFunction
@@ -19,35 +19,35 @@ namespace Durin::DerivedData::Private
 		FBuildFunctionDescriptor Descriptor;
 		std::shared_ptr<const IBuildFunction> Function;
 	};
-	class FBuildRegistrySnapshot
-	{
-	public:
-		auto Find(std::string_view Name) const -> std::shared_ptr<const FRegisteredBuildFunction>;
-	private:
-		friend class FBuildRegistry;
-		friend class FBuildFunctionRegistry;
-		using FEntries = std::vector<std::shared_ptr<const FRegisteredBuildFunction>>;
-		std::shared_ptr<const FEntries> Entries;
-	};
 
-	auto GetBuildFunctionRegistrySnapshot() -> FBuildRegistrySnapshot;
 	auto ValidateBuildFunction(const FBuildFunctionDescriptor& Function) -> std::expected<void, FBuildDefinitionError>;
+
 	class FBuildRegistry
 	{
 	public:
-		FBuildRegistry();
+		explicit FBuildRegistry(bool DiscoverFactories);
 		~FBuildRegistry();
-		FBuildRegistry(const FBuildRegistry&) = delete;
-		auto operator=(const FBuildRegistry&) -> FBuildRegistry& = delete;
 		auto Register(std::shared_ptr<const IBuildFunction> Function) -> std::expected<void, std::string>;
-		auto Freeze() -> FBuildRegistrySnapshot;
+		auto Find(std::string_view Name) const -> std::shared_ptr<const FRegisteredBuildFunction>;
+
 	private:
-		struct FState;
-		std::unique_ptr<FState> State;
+		auto Add(std::shared_ptr<const IBuildFunction> Function, const IModularFeature* Factory) -> std::expected<void, std::string>;
+		auto OnFactoryChanged(const FName& Type, IModularFeature* Factory) -> void;
+		auto AddFactory(IModularFeature* Factory) -> void;
+
+		struct FEntry
+		{
+			const IModularFeature* Factory;
+			std::shared_ptr<const FRegisteredBuildFunction> Function;
+		};
+		const bool DiscoverFactories;
+		mutable std::mutex Mutex;
+		std::map<std::string, FEntry, std::less<>> Entries;
 	};
 
 	auto PrepareBuildAction(const FBuildDefinition& Definition,
-		const FBuildRegistrySnapshot& Registry, std::span<const FBuildInputReference> Identities) -> std::expected<FBuildAction, std::string>;
-	auto ExecuteBuildLocal(const FBuildAction& Action, const FBuildRegistrySnapshot& Registry,
-		FBuildInputs Inputs, const FBuildPolicy& Policy, const FBuildRequestLimits& Limits, IRequestOwner& Owner) -> FBuildCompleteParams;
+		const FBuildFunctionDescriptor& Descriptor, std::span<const FBuildInputReference> Identities) -> std::expected<FBuildAction, std::string>;
+	auto ExecuteBuildLocal(const FBuildAction& Action, const IBuildFunction& Function,
+		const FBuildInputs& Inputs, const FBuildRequestLimits& Limits, IRequestOwner& Owner,
+		EBuildExecutionFlags& BuildStatus) -> FBuildOutput;
 }

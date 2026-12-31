@@ -20,8 +20,9 @@ namespace Durin::DerivedData
 	};
 	struct FCachePutRequest
 	{
+		// Every value must be resident. Default keeps a valid record, Store replaces it.
 		FCacheRecord Record;
-		FCacheRecordPolicy Policy;
+		ECachePolicy Policy = ECachePolicy::Default;
 		std::string Name;
 		uint64 UserData = 0;
 		DERIVEDDATACACHE_API auto MakeResponse(EStatus Status) const -> FCachePutResponse;
@@ -37,7 +38,6 @@ namespace Durin::DerivedData
 	{
 		std::string Name;
 		FCacheRecord Record;
-		FCacheKey Key;
 		uint64 UserData = 0;
 		EStatus Status = EStatus::Error;
 	};
@@ -70,14 +70,7 @@ namespace Durin::DerivedData
 	using FOnCacheGetComplete = TMoveOnlyFunction<void(FCacheGetResponse)>;
 	using FOnCachePutComplete = TMoveOnlyFunction<void(FCachePutResponse)>;
 	using FOnCacheGetChunkComplete = TMoveOnlyFunction<void(FCacheGetChunkResponse)>;
-	// Service/backend resource ceilings, never a per-request cache policy.
-	struct FCacheResourceLimits
-	{
-		FCacheRecordLimits Record;
-		uint64 MaximumEncodedBytes = 2ull * 1024 * 1024 * 1024 + 2ull * 1024 * 1024;
-		uint64 MaximumWorkingSetBytes = 4ull * 1024 * 1024 * 1024;
-	};
-	// Backend-neutral requests complete once per item, including rejection and cancellation.
+	// Each item completes once, including on cancellation.
 	// Callbacks may run inline or on another thread. Owner tracks callback completion.
 	class ICache
 	{

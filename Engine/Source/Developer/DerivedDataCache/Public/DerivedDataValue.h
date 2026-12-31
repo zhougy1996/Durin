@@ -55,6 +55,7 @@ namespace Durin::DerivedData
 		auto GetRawHash() const -> FXxHash128 { return RawHash; }
 		auto GetRawSize() const -> uint64 { return RawSize; }
 		auto HasData() const -> bool { return DataPresent; }
+		auto IsValid() const -> bool { return !RawHash.IsZero() && (!DataPresent || RawSize == Data.GetSize()); }
 		auto GetData() const -> FSharedByteBuffer { return Data; }
 	private:
 		friend class FCacheRecord;

@@ -18,7 +18,7 @@ def run(namespace: argparse.Namespace, *, repository_context: RepositoryContext,
     # Preserve symbolic links for the native containment check.
     root = (repository_context.root / namespace.root).absolute()
     arguments = [namespace.operation, f"--root={root}"]
-    for flag in ("max-entries", "max-file-bytes", "max-read-bytes", "max-working-bytes"):
+    for flag in ("max-entries", "max-file-bytes", "max-read-bytes", "max-raw-bytes"):
         value = getattr(namespace, flag.replace("-", "_"))
         if value is not None:
             if value <= 0:

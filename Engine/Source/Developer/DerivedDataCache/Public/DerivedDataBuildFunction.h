@@ -78,7 +78,7 @@ namespace Durin::DerivedData
 		DERIVEDDATACACHE_API auto AddWarning(std::string Text) -> bool;
 		// Only deterministic failures based on action inputs may use AddError.
 		DERIVEDDATACACHE_API auto AddError(std::string Text) -> bool;
-		// Resource/environment failures have no cacheable output.
+		// Append a transient error log to the current output.
 		DERIVEDDATACACHE_API auto FailExecution(std::string Text) -> void;
 		DERIVEDDATACACHE_API auto AddLog(std::string Category, EBuildLogSeverity Severity,
 			std::string Text) -> bool;
@@ -91,7 +91,6 @@ namespace Durin::DerivedData
 		const FBuildAction& Action;
 		std::span<const FBuildInput> Inputs;
 		IRequestOwner& Owner;
-		std::optional<std::string> ExecutionFailure;
 	};
 
 	class IBuildFunction

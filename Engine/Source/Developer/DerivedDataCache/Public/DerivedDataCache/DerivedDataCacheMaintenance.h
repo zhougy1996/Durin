@@ -14,7 +14,8 @@ namespace Durin::DerivedData
 		uint32 MaximumEntries = 100000;
 		uint64 MaximumFileBytes = 256ull * 1024 * 1024;
 		uint64 MaximumReadBytes = 1024ull * 1024 * 1024;
-		uint64 MaximumWorkingSetBytes = 512ull * 1024 * 1024;
+		// Per blob, including unreferenced content without a manifest.
+		uint64 MaximumRawBytes = 512ull * 1024 * 1024;
 		std::function<bool()> ShouldCancel;
 	};
 	struct FCacheMaintenanceReport

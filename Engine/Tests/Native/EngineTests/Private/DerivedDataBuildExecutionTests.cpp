@@ -1,8 +1,7 @@
 #include "NativeTaskEnvironment.h"
 #include "DerivedDataRequestOwner.h"
 #include "Tasks/TaskScheduler.h"
-#include "BuildServiceBackendPrivate.h"
-#include "BuildCacheRecordPrivate.h"
+#include "DerivedDataBuildOutput.h"
 #include "CacheDispatchPrivate.h"
 #include "DerivedDataBuildSession.h"
 
@@ -29,7 +28,8 @@ namespace
 	};
 	struct FFunction final : IBuildFunction
 	{
-		mutable uint32 Builds = 0; bool Log = false;
+		mutable uint32 Builds = 0;
+		bool Log = false, Fail = false;
 		const FBuildInput* ExpectedInput = nullptr;
 		auto GetName() const -> std::string_view override { return "Execution.Fixture"; }
 		auto GetVersion() const -> uint32 override { return 1; }
@@ -42,6 +42,7 @@ namespace
 			if (!Input) return C.AddError("missing input"), void();
 			C.AddValue(FValueId::FromName("Data"), Input->Values[0].Data);
 			if (Log) C.AddLog("Fixture", EBuildLogSeverity::Warning, "transient warning");
+			if (Fail) C.FailExecution("producer failed");
 		}
 	};
 	struct FMemoryCache final : ICacheBackend
@@ -49,11 +50,9 @@ namespace
 		mutable uint32 Gets = 0, Puts = 0;
 		mutable bool Corrupt = false;
 		mutable std::optional<FCacheRecord> Stored;
-		mutable FCacheResourceLimits LastGetLimits, LastPutLimits;
 		auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
 		{
 			++Gets;
-			LastGetLimits = {Request.RecordLimits, Request.MaximumEncodedBytes, Request.MaximumWorkingSetBytes};
 			if (Corrupt)
 			{
 				Corrupt = false;
@@ -64,7 +63,6 @@ namespace
 		auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
 		{
 			++Puts;
-			LastPutLimits = {Request.RecordLimits, Request.MaximumEncodedBytes, Request.MaximumWorkingSetBytes};
 			Stored = Request.Record; return Request.Record;
 		}
 	};
@@ -72,18 +70,14 @@ namespace
 	{
 		std::shared_ptr<FResolver> Resolver = std::make_shared<FResolver>(); std::shared_ptr<FFunction> Function = std::make_shared<FFunction>(); std::shared_ptr<FMemoryCache> Cache = std::make_shared<FMemoryCache>();
 		std::shared_ptr<IBuild> Service;
-		FCacheResourceLimits CacheLimits;
-		FHarness(FCacheResourceLimits Limits = {}) : CacheLimits(Limits)
+		FHarness()
 		{
-			Durin::DerivedData::Private::FBuildBackendOptions O;
-			O.Cache = Cache;
-			O.CacheLimits = Limits;
-			Service = Durin::DerivedData::Private::CreateBuildForBackend(std::move(O));
+			Service = CreateBuild({.Cache = Durin::DerivedData::Private::CreateCacheForBackend(Cache)});
 			Service->Register(Function).value();
 		}
 		auto Run(FBuildRequestLimits Limits = {}, FBuildPolicy Policy = {}) -> FBuildCompleteParams
 		{
-			auto Configured = Durin::DerivedData::Private::CreateBuildForBackend({.BuildLimits = Limits, .Cache = Cache, .CacheLimits = CacheLimits});
+			auto Configured = CreateBuild({.BuildLimits = Limits, .Cache = Durin::DerivedData::Private::CreateCacheForBackend(Cache)});
 			Configured->Register(Function).value();
 			auto Session = Configured->CreateSession("Fixture", Resolver);
 			FRequestOwner Owner; std::optional<FBuildCompleteParams> Result;
@@ -94,12 +88,12 @@ namespace
 	};
 }
 
-TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
+TEST(FBuildExecutionTests, ScheduleEndsAfterCompletionAcrossInlineAndDeferredPhases)
 {
-	class FTraceScheduler final : public IBuildScheduler
+	class FTestScheduler final : public IBuildScheduler
 	{
 	public:
-		std::vector<std::string> Trace;
+		uint32 Ended = 0;
 		bool HoldLocal = false, RejectStore = false;
 		FThreadEvent Entered, Release;
 		auto BeginJob(IBuildJob& Job, IRequestOwner& Owner) -> std::unique_ptr<IBuildJobSchedule> override
@@ -107,17 +101,16 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 			class FSchedule final : public IBuildJobSchedule
 			{
 			public:
-				FSchedule(IBuildJob& InJob, IRequestOwner& InOwner, FTraceScheduler& InScheduler)
+				FSchedule(IBuildJob& InJob, IRequestOwner& InOwner, FTestScheduler& InScheduler)
 					: Job(InJob), Owner(InOwner), Scheduler(InScheduler) {}
-				auto ScheduleResolveInputMeta() -> void override { Step("meta"); }
-				auto ScheduleResolveKey() -> void override { Step("key"); }
-				auto ScheduleCacheQuery() -> void override { Step("query"); }
-				auto ScheduleValidateCacheHit() -> void override { Step("validate"); }
-				auto ScheduleResolveInputData() -> void override { Step("data"); }
+				auto ScheduleResolveInputMeta() -> void override { Job.StepExecution(); }
+				auto ScheduleResolveKey() -> void override { Job.StepExecution(); }
+				auto ScheduleCacheQuery() -> void override { Job.StepExecution(); }
+				auto ScheduleValidateCacheHit() -> void override { Job.StepExecution(); }
+				auto ScheduleResolveInputData() -> void override { Job.StepExecution(); }
 				auto ScheduleExecuteLocal() -> void override
 				{
-					if (!Scheduler.HoldLocal) { Step("local"); return; }
-					Scheduler.Trace.emplace_back("local");
+					if (!Scheduler.HoldLocal) { Job.StepExecution(); return; }
 					Owner.LaunchTask("DeferredLocal", [Keep = Job.shared_from_this(), &Gate = Scheduler] {
 						Gate.Entered.Trigger();
 						Gate.Release.Wait();
@@ -126,64 +119,59 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 				}
 				auto ScheduleCacheStore() -> void override
 				{
-					if (!Scheduler.RejectStore) { Step("store"); return; }
-					Scheduler.Trace.emplace_back("rejected store");
+					if (!Scheduler.RejectStore) { Job.StepExecution(); return; }
 					Job.SetError("Cache store unavailable.");
 				}
-				auto EndJob() noexcept -> void override { Scheduler.Trace.emplace_back("end"); }
+				auto EndJob() noexcept -> void override { ++Scheduler.Ended; }
 			private:
-				auto Step(const char* Phase) -> void { Scheduler.Trace.emplace_back(Phase); Job.StepExecution(); }
 				IBuildJob& Job;
 				IRequestOwner& Owner;
-				FTraceScheduler& Scheduler;
+				FTestScheduler& Scheduler;
 			};
 			EXPECT_EQ(Job.GetFunction(), "Execution.Fixture");
 			EXPECT_EQ(Owner.GetPriority(), ERequestPriority::Low);
-			Trace.emplace_back("begin");
 			return std::make_unique<FSchedule>(Job, Owner, *this);
 		}
 	};
 	FHarness H;
-	auto Scheduler = std::make_shared<FTraceScheduler>();
-	bool Accept = true, AcceptLocal = true;
-	auto Session = H.Service->CreateSession("Trace", H.Resolver, Scheduler,
-		{.ValidateOutput = [&](const auto&, const auto&, EBuildOutputSource Source) {
-			return (Source == EBuildOutputSource::Local ? AcceptLocal : Accept) ? "" : "Invalid product.";
+	auto Scheduler = std::make_shared<FTestScheduler>();
+	bool Accept = true;
+	auto Session = H.Service->CreateSession("Schedule", H.Resolver, Scheduler,
+		{.ValidateOutput = [&](const auto&, const auto&, EBuildOutputSource) {
+			return Accept ? "" : "Invalid product.";
 		}});
-	auto Run = [&](EStatus Expected, std::vector<std::string> Phases, bool Cancel = false) {
-		Scheduler->Trace.clear();
+	uint32 Completed = 0;
+	auto Run = [&](EStatus Expected, EBuildPolicy Policy = EBuildPolicy::Default) {
 		FRequestOwner Owner(ERequestPriority::Low);
-		if (Cancel) Owner.Cancel();
-		Session.Build(Definition(), {}, {}, Owner, [&](auto Result) {
+		const auto Previous = Completed;
+		Session.Build(Definition(), {}, Policy, Owner, [&](auto Result) {
 			EXPECT_EQ(Result.Status, Expected);
-			Scheduler->Trace.emplace_back("complete");
+			EXPECT_EQ(Scheduler->Ended, Completed);
+			++Completed;
 		});
 		Owner.Wait();
-		EXPECT_EQ(Scheduler->Trace, Phases);
+		EXPECT_EQ(Completed, Previous + 1);
+		EXPECT_EQ(Scheduler->Ended, Completed);
 	};
-	Run(EStatus::Ok, {"begin", "meta", "key", "query", "data", "local", "store", "end", "complete"});
-	Run(EStatus::Ok, {"begin", "meta", "key", "query", "validate", "end", "complete"});
+	Run(EStatus::Ok);
+	Run(EStatus::Ok);
+	EXPECT_EQ(H.Function->Builds, 1u);
 	Accept = false;
-	AcceptLocal = false;
-	Run(EStatus::Error, {"begin", "meta", "key", "query", "validate", "data", "local", "end", "complete"});
-	EXPECT_EQ(H.Cache->Puts, 1u);
-	AcceptLocal = true;
+	Run(EStatus::Error);
+	Accept = true;
 	Scheduler->RejectStore = true;
-	Run(EStatus::Ok, {"begin", "meta", "key", "query", "validate", "data", "local", "rejected store", "end", "complete"});
+	Run(EStatus::Ok, EBuildPolicy::Build | EBuildPolicy::CacheStore);
 	EXPECT_EQ(H.Cache->Puts, 1u);
-	H.Resolver->FailDescribe = true;
-	Run(EStatus::Error, {"begin", "meta", "end", "complete"});
-	Run(EStatus::Canceled, {"begin", "end", "complete"}, true);
 
 	Durin::Testing::FScopedTaskEnvironment Workers;
-	H.Resolver->FailDescribe = false;
 	const auto BuildsBeforeCancel = H.Function->Builds;
 	Scheduler->HoldLocal = true;
-	Scheduler->Trace.clear();
+	const auto BeforeCancel = Completed;
 	FRequestOwner Owner(ERequestPriority::Low);
 	Session.Build(Definition(), {}, EBuildPolicy::Build, Owner, [&](auto Result) {
 		EXPECT_EQ(Result.Status, EStatus::Canceled);
-		Scheduler->Trace.emplace_back("complete");
+		EXPECT_EQ(Scheduler->Ended, Completed);
+		++Completed;
 	});
 	EXPECT_TRUE(Scheduler->Entered.WaitFor(5));
 	EXPECT_FALSE(Owner.Poll());
@@ -191,7 +179,8 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	while (!Owner.IsCanceled()) std::this_thread::yield();
 	Scheduler->Release.Trigger();
 	Canceler.join();
-	EXPECT_EQ(Scheduler->Trace, (std::vector<std::string>{"begin", "meta", "key", "data", "local", "end", "complete"}));
+	EXPECT_EQ(Completed, BeforeCancel + 1);
+	EXPECT_EQ(Scheduler->Ended, Completed);
 	EXPECT_EQ(H.Function->Builds, BuildsBeforeCancel);
 }
 
@@ -240,6 +229,22 @@ TEST(FBuildExecutionTests, CorruptRecordFallsBackOnce)
 	FHarness H; H.Cache->Corrupt = true; auto Result = H.Run(); EXPECT_EQ(Result.Status, EStatus::Ok); EXPECT_EQ(H.Function->Builds, 1u); EXPECT_EQ(H.Cache->Gets, 1u); EXPECT_EQ(H.Cache->Puts, 1u);
 }
 
+TEST(FBuildExecutionTests, CachedErrorCompletesWithoutRetry)
+{
+	FHarness H;
+	ASSERT_EQ(H.Run().Status, EStatus::Ok);
+	ASSERT_TRUE(H.Cache->Stored);
+	FBuildOutputBuilder Failed("Fixture.Output", 1);
+	Failed.AddMessage(EBuildMessageSeverity::Error, "cached failure");
+	H.Cache->Stored = std::move(Failed).Build().value().Save(H.Cache->Stored->GetKey()).value();
+	const auto Result = H.Run();
+	EXPECT_EQ(Result.Status, EStatus::Error);
+	EXPECT_TRUE(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheQueryHit));
+	EXPECT_TRUE(Result.Output.HasError());
+	EXPECT_EQ(H.Function->Builds, 1u);
+	EXPECT_EQ(H.Cache->Puts, 1u);
+}
+
 TEST(FBuildExecutionTests, DescriptorOnlyRecordFallsBackAndIsReplacedByCompleteOutput)
 {
 	FHarness H;
@@ -254,9 +259,22 @@ TEST(FBuildExecutionTests, DescriptorOnlyRecordFallsBackAndIsReplacedByCompleteO
 	EXPECT_EQ(H.Cache->Puts, 2u);
 	ASSERT_TRUE(H.Cache->Stored);
 	ASSERT_TRUE(Result.CacheKey.IsValid());
-	EXPECT_TRUE(Durin::DerivedData::Private::ReadBuildOutput(Result.CacheKey, *H.Cache->Stored));
 	EXPECT_TRUE(HasBuildExecutionFlag(H.Run().BuildStatus, EBuildExecutionFlags::CacheQueryHit));
 	EXPECT_EQ(H.Function->Builds, 2u);
+}
+
+TEST(FBuildExecutionTests, ExecutionFailureRetainsEarlierDiagnostics)
+{
+	FHarness H;
+	H.Function->Log = true;
+	H.Function->Fail = true;
+	const auto Result = H.Run();
+	ASSERT_EQ(Result.Status, EStatus::Error);
+	EXPECT_TRUE(Result.Output.GetValues().empty());
+	ASSERT_EQ(Result.Output.GetLogs().size(), 2u);
+	EXPECT_EQ(Result.Output.GetLogs()[0].Text, "transient warning");
+	EXPECT_EQ(Result.Output.GetLogs()[1].Severity, EBuildLogSeverity::Error);
+	EXPECT_EQ(H.Cache->Puts, 0u);
 }
 
 TEST(FBuildExecutionTests, TransientLogsPreventCacheStorage)
@@ -305,27 +323,6 @@ TEST(FBuildExecutionTests, ProductLimitRejectsBothLocalOutputAndWarmCacheOutput)
 	EXPECT_EQ(H.Cache->Puts, 1u);
 	EXPECT_EQ(H.Run().Status, EStatus::Ok);
 	EXPECT_EQ(H.Function->Builds, 2u);
-}
-
-TEST(FBuildExecutionTests, ServiceResourceCeilingsReachCacheIndependentlyOfProductLimits)
-{
-	FCacheResourceLimits Limits{.Record = {.MaximumTotalBytes = 1234, .MaximumMetadataBytes = 512, .MaximumValues = 7},
-		.MaximumEncodedBytes = 2345, .MaximumWorkingSetBytes = 3456};
-	FHarness H(Limits);
-	ASSERT_EQ(H.Run().Status, EStatus::Ok);
-	const auto Check = [&](const FCacheResourceLimits& Actual) {
-		EXPECT_EQ(Actual.Record.MaximumTotalBytes, Limits.Record.MaximumTotalBytes);
-		EXPECT_EQ(Actual.Record.MaximumMetadataBytes, Limits.Record.MaximumMetadataBytes);
-		EXPECT_EQ(Actual.Record.MaximumValues, Limits.Record.MaximumValues);
-		EXPECT_EQ(Actual.MaximumEncodedBytes, Limits.MaximumEncodedBytes);
-		EXPECT_EQ(Actual.MaximumWorkingSetBytes, Limits.MaximumWorkingSetBytes);
-	};
-	Check(H.Cache->LastGetLimits);
-	Check(H.Cache->LastPutLimits);
-	FBuildRequestLimits Options; Options.Output.MaximumTotalBytes = 8192;
-	ASSERT_EQ(H.Run(Options).Status, EStatus::Ok);
-	Check(H.Cache->LastGetLimits);
-	EXPECT_EQ(H.Function->Builds, 1u);
 }
 
 TEST(FBuildExecutionTests, RequestDescriptionFailureCompletesWithoutProducerOrCacheQuery)

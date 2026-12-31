@@ -4,7 +4,6 @@
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include "Asset/Load.h"
-#include "BuildServiceBackendPrivate.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "CacheDispatchPrivate.h"
@@ -22,7 +21,6 @@
 #include "Runtime/Engine/Private/Physics/PhysicsCookDerivedDataKey.h"
 #include "Asset/AssetBuildTask.h"
 #include "Runtime/Engine/Private/Asset/AssetBuildScheduler.h"
-#include "../../../../Source/Developer/DerivedDataCache/Private/DerivedDataCacheStorage.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "Physics/CollisionDataProvider.h"
 #include "Physics/PhysicsMeshInputTask.h"
@@ -3902,7 +3900,7 @@ TEST(FStaticMeshDerivedDataCacheTests, BuildFunctionRejectsMismatchedBuilderIden
 		.Source = Source};
 	auto Definition = MakeStaticMeshSessionDefinition(uint32(Request.Settings.MaterialSlots.size()), Version ^ 1ull);
 	ASSERT_TRUE(Definition);
-	auto Service = Durin::DerivedData::Private::CreateBuildForBackend();
+	auto Service = Durin::DerivedData::CreateBuild();
 	ASSERT_TRUE(Service->Register(StaticMeshPrivate::MakeRenderBuildFunction()));
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture"));
 	ASSERT_TRUE(Session);
@@ -3946,7 +3944,7 @@ TEST(FPhysicsCookTests, BuildFunctionRejectsMismatchedIdentityBeforeRecipeDecodi
 	// None is invalid for an executable cook; identity must be checked first.
 	auto Definition = MakePhysicsCookSessionDefinition(EBodySetupCollisionSourceMode::None, Version ^ (uint64{1} << 63));
 	ASSERT_TRUE(Definition);
-	auto Service = Durin::DerivedData::Private::CreateBuildForBackend();
+	auto Service = Durin::DerivedData::CreateBuild();
 	ASSERT_TRUE(Service->Register(PhysicsPrivate::MakeCollisionBuildFunction()));
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture"));
 	ASSERT_TRUE(Session);

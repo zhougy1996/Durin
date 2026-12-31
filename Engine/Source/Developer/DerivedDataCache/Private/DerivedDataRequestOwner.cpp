@@ -1,12 +1,10 @@
 #include "DerivedDataRequestOwner.h"
-#include "BuildSchedulerPrivate.h"
-#include "RequestOwnerPrivate.h"
+#include "Tasks/TaskPriority.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 
 namespace Durin::DerivedData
 {
-	thread_local Private::FRequestOwnerScope* Private::FRequestOwnerScope::Current = nullptr;
 	namespace Private
 	{
 		class FRequestOwnerShared final : public IRequestOwner, public IRequest
@@ -16,19 +14,43 @@ namespace Durin::DerivedData
 				: Priority(Value) { AddRef(); }
 			auto Begin(IRequest* Request) -> void override
 			{
-				bool Replay;
-				{ std::lock_guard Lock(Mutex);
+				ERequestPriority Value;
+				{
+					std::lock_guard Lock(Mutex);
 					require(Request && (Barriers || !BeginExecuted));
-					const auto [It, Inserted] = Requests.emplace(Request, TRefCountPtr<IRequest>(Request)); require(Inserted);
-					AddRef(); BeginExecuted = true; Replay = PriorityChangedInBarrier;
+					Requests.emplace_back(Request);
+					AddRef();
+					BeginExecuted = true;
+					if (!PriorityChangedInBarrier) return;
+					Value = GetPriority();
 				}
-				if (Replay) try { ApplyPriority(*Request); } catch (...) { End(Request); throw; }
+				// Only a late registration needs to catch up with changes during replay.
+				try
+				{
+					for (;;)
+					{
+						Request->SetPriority(Value);
+						std::lock_guard Lock(Mutex);
+						const auto Current = GetPriority();
+						if (Current == Value) break;
+						Value = Current;
+					}
+				}
+				catch (...) { End(Request); throw; }
 			}
 			auto End(IRequest* Request) -> TRefCountPtr<IRequest> override
 			{
 				TRefCountPtr<IRequest> Retained;
-				{ std::lock_guard Lock(Mutex); auto Node = Requests.extract(Request); require(!Node.empty()); Retained = std::move(Node.mapped()); }
-				Changed.notify_all(); Release(); return Retained;
+				{
+					std::lock_guard Lock(Mutex);
+					const auto It = std::ranges::find(Requests, Request, &TRefCountPtr<IRequest>::GetReference);
+					require(It != Requests.end());
+					It->Swap(Requests.back());
+					Retained = std::move(Requests.back());
+					Requests.pop_back();
+				}
+				Release();
+				return Retained;
 			}
 			auto BeginBarrier(const FRequestBarrier& Barrier) -> void override
 			{
@@ -37,21 +59,30 @@ namespace Durin::DerivedData
 			}
 			auto EndBarrier(const FRequestBarrier& Barrier) -> void override
 			{
-				{ std::lock_guard Lock(Mutex); require(Barriers); --Barriers;
-					if (Barrier.GetFlags() == ERequestBarrierFlags::Priority && --PriorityBarriers == 0) PriorityChangedInBarrier = false;
+				bool Last;
+				{
+					std::lock_guard Lock(Mutex);
+					require(Barriers);
+					if (Barrier.GetFlags() == ERequestBarrierFlags::Priority && --PriorityBarriers == 0)
+						PriorityChangedInBarrier = false;
+					Last = --Barriers == 0;
 				}
-				Changed.notify_all(); Release();
+				if (Last) BarrierEnded.notify_all();
+				Release();
 			}
 			auto IsCanceled() const -> bool override { return Canceled.load(std::memory_order_relaxed); }
 			auto GetPriority() const -> ERequestPriority override { return Priority.load(std::memory_order_relaxed); }
 			auto SetPriority(ERequestPriority Value) -> void override
 			{
 				std::vector<TRefCountPtr<IRequest>> Snapshot;
-				{ std::lock_guard Lock(Mutex); if (GetPriority() == Value) return;
-					for (const auto& [Key, Request] : Requests) Snapshot.push_back(Request);
-					Priority.store(Value, std::memory_order_relaxed); PriorityChangedInBarrier = PriorityBarriers != 0;
+				{
+					std::lock_guard Lock(Mutex);
+					if (GetPriority() == Value) return;
+					Snapshot = Requests;
+					Priority.store(Value, std::memory_order_relaxed);
+					PriorityChangedInBarrier = PriorityBarriers != 0;
 				}
-				for (const auto& Request : Snapshot) ApplyPriority(*Request);
+				for (const auto& Request : Snapshot) Request->SetPriority(Value);
 			}
 			auto Cancel() -> void override { Canceled = true; Drain(true); }
 			auto Wait() -> void override { Drain(false); }
@@ -59,28 +90,27 @@ namespace Durin::DerivedData
 			auto KeepAlive() -> void { Retain = true; }
 			auto Destroy() -> void { if (!Retain) Cancel(); Release(); }
 		private:
-			auto ApplyPriority(IRequest& Request) -> void
-			{
-				for (;;) { const auto Value = GetPriority(); Request.SetPriority(Value); if (Value == GetPriority()) return; }
-			}
 			auto Drain(bool Canceling) -> void
 			{
-				for (;;) {
-					TRefCountPtr<IRequest> Request;
-					{ std::unique_lock Lock(Mutex);
-						if (!Requests.empty()) Request = Requests.begin()->second;
-						else if (!Barriers) return;
-						else {
-							requiref(!FRequestBarrier::HasBarrierForOwnerOnCallingThread(*this), "Request owners must be waited outside their callbacks or barriers.");
-							Changed.wait(Lock, [&] { return !Requests.empty() || !Barriers; }); continue;
-						}
+				for (;;)
+				{
+					std::unique_lock Lock(Mutex);
+					if (Requests.empty())
+					{
+						if (!Barriers) return;
+						requiref(!FRequestBarrier::HasBarrierForOwnerOnCallingThread(*this), "Request owners must be waited outside their callbacks or barriers.");
+						BarrierEnded.wait(Lock);
+						continue;
 					}
-					if (Canceling) Request->Cancel(); else Request->Wait();
+					auto Request = Requests.back();
+					Lock.unlock();
+					if (Canceling) Request->Cancel();
+					else Request->Wait();
 				}
 			}
 			mutable std::mutex Mutex;
-			std::condition_variable Changed;
-			std::unordered_map<IRequest*, TRefCountPtr<IRequest>> Requests;
+			std::condition_variable BarrierEnded;
+			std::vector<TRefCountPtr<IRequest>> Requests;
 			uint32 Barriers = 0, PriorityBarriers = 0;
 			bool BeginExecuted = false, PriorityChangedInBarrier = false;
 			std::atomic<ERequestPriority> Priority;
@@ -89,6 +119,16 @@ namespace Durin::DerivedData
 	}
 	namespace
 	{
+		auto ToTaskPriority(ERequestPriority Priority) -> Tasks::ETaskPriority
+		{
+			switch (Priority)
+			{
+			case ERequestPriority::High: return Tasks::ETaskPriority::High;
+			case ERequestPriority::Low: return Tasks::ETaskPriority::BackgroundLow;
+			default: return Tasks::ETaskPriority::Normal;
+			}
+		}
+
 		auto ToSharedOwner(IRequestOwner& Owner) -> Private::FRequestOwnerShared& { return static_cast<Private::FRequestOwnerShared&>(Owner); }
 	}
 	static thread_local FRequestBarrier* RequestBarriersByThread = nullptr;

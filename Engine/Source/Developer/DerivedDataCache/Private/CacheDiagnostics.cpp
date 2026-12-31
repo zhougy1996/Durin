@@ -27,7 +27,6 @@ namespace Durin::DerivedData
 			if (Error == ECacheError::Canceled) ++Counters.Canceled;
 			else if (Error == ECacheError::StorageFailure) ++Counters.BackendFailures;
 			else if (Error == ECacheError::Corrupt || Error == ECacheError::MissingValue) ++Counters.InvalidRecords;
-			else if (Error == ECacheError::Capacity) ++Counters.CapacityRejections;
 			else ++Counters.RequestRejections;
 		}
 	}
@@ -55,7 +54,6 @@ namespace Durin::DerivedData
 		AppendEvent("backend_failed", Total.BackendFailures);
 		AppendEvent("request_rejected", Total.RequestRejections);
 		AppendEvent("store_failed", Total.StoreFailures);
-		AppendEvent("capacity_rejected", Total.CapacityRejections);
 		AppendEvent("fallback", Total.BuildFallbacks);
 		AppendEvent("canceled", Total.Canceled);
 		constexpr double BytesPerMiB = 1024.0 * 1024.0;
@@ -65,8 +63,8 @@ namespace Durin::DerivedData
 
 		if (!Profiling::AreStartupDiagnosticsEnabled()) return;
 		const auto Log = [](std::string_view Bucket, const DerivedData::FCacheDiagnosticCounters& C) {
-			DURIN_TRACE("[DDCStats] bucket={} gets={} hits={} misses={} invalid={} schema_rejected={} backend_failed={} request_rejected={} puts={} store_failed={} capacity_rejected={} fallback={} canceled={} read_bytes={} decoded_bytes={} written_bytes={} encoded_raw_bytes={} blob_encodes={} reused={} get_ns={} put_ns={} async_starts={} queue_ns={}",
-				Bucket, C.Gets, C.Hits, C.Misses, C.InvalidRecords, C.SchemaRejections, C.BackendFailures, C.RequestRejections, C.Puts, C.StoreFailures, C.CapacityRejections, C.BuildFallbacks, C.Canceled, C.ReadBytes, C.DecodedBytes, C.WrittenBytes, C.EncodedRawBytes, C.BlobEncodes, C.BlobsReused, C.GetNanoseconds, C.PutNanoseconds, C.AsyncStarts, C.QueueNanoseconds);
+			DURIN_TRACE("[DDCStats] bucket={} gets={} hits={} misses={} invalid={} schema_rejected={} backend_failed={} request_rejected={} puts={} store_failed={} fallback={} canceled={} read_bytes={} decoded_bytes={} written_bytes={} encoded_raw_bytes={} blob_encodes={} reused={} get_ns={} put_ns={} async_starts={} queue_ns={}",
+				Bucket, C.Gets, C.Hits, C.Misses, C.InvalidRecords, C.SchemaRejections, C.BackendFailures, C.RequestRejections, C.Puts, C.StoreFailures, C.BuildFallbacks, C.Canceled, C.ReadBytes, C.DecodedBytes, C.WrittenBytes, C.EncodedRawBytes, C.BlobEncodes, C.BlobsReused, C.GetNanoseconds, C.PutNanoseconds, C.AsyncStarts, C.QueueNanoseconds);
 		};
 		Log("total", Snapshot.Total);
 		for (const auto& Bucket : Snapshot.Buckets)
@@ -96,10 +94,6 @@ namespace Durin::DerivedData
 				C.EncodedRawBytes += Stats.CompressedBytes; C.BlobEncodes += Stats.BlobsCompressed; C.BlobsReused += Stats.BlobsReused; C.PutNanoseconds += Nanoseconds;
 				if (!Result) { if (Result.error().Code != ECacheError::Canceled) ++C.StoreFailures; CountError(C, Result.error().Code); }
 			});
-		}
-		auto ObserveCacheAdmissionFailure(const FCacheKey& Key, ECacheError Error) -> void
-		{
-			Update(Key, [Error](auto& Counters) { CountError(Counters, Error); });
 		}
 		auto ObserveCache(const FCacheKey& Key, ECacheObservation Event, uint64 Nanoseconds) -> void
 		{

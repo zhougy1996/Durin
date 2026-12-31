@@ -1,5 +1,5 @@
 #include "DerivedDataRequestOwner.h"
-#include "BuildCacheRecordPrivate.h"
+#include "DerivedDataBuildOutput.h"
 #include "CacheBackend.h"
 #include "Runtime/Engine/Private/Texture/TextureBuildInternal.h"
 #include "Runtime/Engine/Private/Texture/TextureDerivedDataBuild.h"
@@ -78,7 +78,7 @@ TEST(FTexture2DCacheTests, ReadsSelectedMipsWithOriginalIndicesAndAvoidsUnselect
 	const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Texture2D"), {123, 456});
 	auto Output = MakeTextureOutput(Product);
 	ASSERT_TRUE(Output) << Output.error();
-	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output);
+	auto Record = Output->Save(Key);
 	ASSERT_TRUE(Record);
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = *Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const std::array<uint32, 2> Mips{8, 2};
@@ -104,13 +104,10 @@ TEST(FTexture2DCacheTests, ReadsSelectedMipsWithOriginalIndicesAndAvoidsUnselect
 	EXPECT_EQ(FullStats.ValuesRead, 10u); EXPECT_EQ(SelectedStats.ValuesRead, 1u);
 	EXPECT_EQ(SelectedStats.DecodedBytes, Product.Mips[2].Pixels.GetSize());
 	EXPECT_LT(SelectedStats.ReadBytes, FullStats.ReadBytes);
-	EXPECT_LT(SelectedStats.PeakWorkingSetBytes, FullStats.PeakWorkingSetBytes);
 	RecordProperty("full_read_bytes", std::to_string(FullStats.ReadBytes));
 	RecordProperty("selected_read_bytes", std::to_string(SelectedStats.ReadBytes));
 	RecordProperty("full_decoded_bytes", std::to_string(FullStats.DecodedBytes));
 	RecordProperty("selected_decoded_bytes", std::to_string(SelectedStats.DecodedBytes));
-	RecordProperty("full_peak_payload_codec_bytes", std::to_string(FullStats.PeakWorkingSetBytes));
-	RecordProperty("selected_peak_payload_codec_bytes", std::to_string(SelectedStats.PeakWorkingSetBytes));
 	// Removing every unselected blob proves the asset consumer has no hidden full read.
 	for (const auto& Value : Record->GetValues())
 	{
@@ -135,7 +132,7 @@ TEST(FTexture2DCacheTests, RejectsIncompleteOrIncompatibleSelectionsAndHandlesMi
 	Product.Mips.push_back({.Pixels = FSharedByteBuffer::Take(FByteBuffer(16, std::byte{1})), .Width = 1, .Height = 1, .RowPitch = 16});
 	auto Output = MakeTextureOutput(Product);
 	ASSERT_TRUE(Output);
-	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output);
+	auto Record = Output->Save(Key);
 	ASSERT_TRUE(Record);
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = *Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const std::array<uint32, 2> Duplicate{0, 0}; Request.MipIndices = Duplicate;
@@ -148,9 +145,7 @@ TEST(FTexture2DCacheTests, RejectsIncompleteOrIncompatibleSelectionsAndHandlesMi
 	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::InvalidOutput);
 	Request.TargetProfile = ECookTargetProfile::Game; Request.ShouldCancel = [] { return true; };
 	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::Canceled);
-	Request.ShouldCancel = {}; Request.MaximumEncodedBytes = 1;
-	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::CacheFailure);
-	Request.MaximumEncodedBytes = FCacheResourceLimits{}.MaximumEncodedBytes;
+	Request.ShouldCancel = {};
 	const auto Hash = Record->GetValues()[0].Value.GetRawHash().ToString();
 	std::filesystem::remove(Directory.Root / "values/v1/Content" / Hash.substr(0, 2) / (Hash + ".bin"));
 	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::MissingValue);
@@ -159,7 +154,7 @@ TEST(FTexture2DCacheTests, RejectsIncompleteOrIncompatibleSelectionsAndHandlesMi
 	for (const auto& Meta : Output->GetMetadata()) Failed.AddMeta(Meta.Id, Meta.Object);
 	Failed.AddMessage(EBuildMessageSeverity::Error, "fixture failure");
 	auto FailedOutput = std::move(Failed).Build(); ASSERT_TRUE(FailedOutput);
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *FailedOutput).value(), .Policy = Durin::DerivedData::ECachePolicy::Store}));
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = FailedOutput->Save(Key).value(), .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	// Failed build outputs discard values by contract, so a required mip is missing.
 	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::MissingValue);
 }
@@ -764,10 +759,10 @@ TEST(FTextureDerivedDataTests, SharedOutputRetainsGroupedMipsAndPreservesCookByt
 	Source = {}; Backing = {}; Owner.reset();
 	EXPECT_FALSE(Lifetime.expired());
 	auto Key = DerivedData::FCacheKey::FromHash(DerivedData::FCacheBucket::FromString("TextureOutputFixture"), FXxHash128::HashBuffer("key"));
-	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output);
+	auto Record = Output->Save(Key);
 	ASSERT_TRUE(Record);
 	Output = DerivedData::FBuildOutput{};
-	auto Loaded = Durin::DerivedData::Private::ReadBuildOutput(Key, *Record);
+	auto Loaded = Durin::DerivedData::FBuildOutput::Load(*Record);
 	ASSERT_TRUE(Loaded);
 	TexturePrivate::FTextureLayout ProductLayout;
 	ASSERT_TRUE(TexturePrivate::ReadTexture2DOutputLayout(*Loaded, ECookTargetPlatform::Win64, ECookTargetProfile::Game, ProductLayout).empty());
@@ -832,15 +827,13 @@ TEST(FTextureDerivedDataTests, SharedOutputRejectsMalformedLayoutWithoutAssembly
 	EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Output, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation, Rejected).empty());
 }
 
-TEST(FTextureDerivedDataTests, AbandonedOutputAndFailedPersistenceDoNotChangeBlocks)
+TEST(FTextureDerivedDataTests, AbandonedOutputAndFailedSerializationDoNotChangeBlocks)
 {
 	using namespace Durin;
 	auto Source = MakePlatformData();
 	auto Output = MakeTextureOutput(Source);
 	ASSERT_TRUE(Output);
 	const auto* Address = Source.Mips[0].Pixels.data();
-	const auto Key = DerivedData::FCacheKey::FromHash(DerivedData::FCacheBucket::FromString("TextureOutputFixture"), FXxHash128::HashBuffer("key"));
-	EXPECT_FALSE(Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output, {.MaximumTotalBytes = 1}));
 	FByteBuffer RejectedBytes;
 	FMemoryWriter RejectedWriter(RejectedBytes, EArchivePurpose::DerivedDataPayload,
 		{.Target = {"Unsupported", "Game"}});
@@ -948,8 +941,6 @@ TEST(FTexturePlatformSessionTests, SyncCompletionCarriesCancellationAndFailureDi
 	const auto& Canceled = *CanceledResult;
 	EXPECT_EQ(Canceled.Status, DerivedData::EStatus::Canceled);
 	EXPECT_TRUE(Canceled.Output.IsValid());
-	EXPECT_FALSE(Canceled.Output.HasError()); EXPECT_TRUE(Canceled.Output.GetLogs().empty());
-	EXPECT_TRUE(Canceled.Output.GetValues().empty());
 	Durin::DerivedData::FBuildPolicy OptionsPolicy = DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheStore;
 	// No resolver is supplied for a definition requiring source inputs.
 	auto Failed = TexturePrivate::Build(Prepared->Definition, {}, OptionsPolicy);

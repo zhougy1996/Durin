@@ -1,7 +1,7 @@
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
-#include "BuildCacheRecordPrivate.h"
+#include "DerivedDataBuildOutput.h"
 #include "CacheDispatchPrivate.h"
 #include "MetalShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
@@ -95,7 +95,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			const auto Descriptor = GetShaderBuildDescriptor();
 			FBuildOutputBuilder Output(Descriptor.OutputType, Descriptor.OutputSchema);
 			Output.AddValue(FValueId("Metadata"), FSharedByteBuffer::Take(FByteBuffer{std::byte{0}}));
-			return std::optional{DerivedData::Private::MakeBuildCacheRecord(Key, std::move(Output).Build().value()).value()};
+			return std::optional{std::move(Output).Build().value().Save(Key).value()};
 		}
 
 		template<class Base>
@@ -250,11 +250,11 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 				if (Request.Key == *SourceKey) return std::optional<FCacheRecord>{};
 				FBuildOutputBuilder Output("Metal.Library", 1);
 				Output.AddValue(FValueId::FromName("Library"), FSharedByteBuffer::Take(FByteBuffer{std::byte{0}}));
-				return std::optional{DerivedData::Private::MakeBuildCacheRecord(Request.Key, std::move(Output).Build().value()).value()};
+				return std::optional{std::move(Output).Build().value().Save(Request.Key).value()};
 			}
 			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
 			{
-				EXPECT_TRUE(SourceKey && Request.Key == *SourceKey);
+				EXPECT_TRUE(SourceKey && Request.Record.GetKey() == *SourceKey);
 				return Request.Record;
 			}
 		};
@@ -433,27 +433,6 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_NE(Diagnostic.find("MissingRetryEntry"), std::string::npos) << Diagnostic;
 		EXPECT_GT(Cache->Gets.load(), 0u);
 		EXPECT_EQ(Cache->Puts.load(), 0u);
-	}
-
-	TEST_F(FShaderBuilderTests, CachedErrorIsRejectedAndShaderRecompiled)
-	{
-		using namespace DerivedData;
-		struct FNegativeCache final : ICacheBackend
-		{
-			auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
-			{
-				const auto Descriptor = GetShaderBuildDescriptor();
-				FBuildOutputBuilder Output(Descriptor.OutputType, Descriptor.OutputSchema);
-				Output.AddMessage(EBuildMessageSeverity::Error, "deterministic shader failure");
-				return std::optional{Durin::DerivedData::Private::MakeBuildCacheRecord(Request.Key, std::move(Output).Build().value()).value()};
-			}
-			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
-			{ return Request.Record; }
-		};
-		Builder = std::make_unique<FShaderBuilder>(std::make_shared<FNegativeCache>());
-		const auto Result = Builder->GetOrCompile(MakeCompileOptions());
-		EXPECT_EQ(Result.Status, EShaderBuildStatus::Ok) << FormatShaderCompilerErrors(Result.Errors);
-		EXPECT_FALSE(Result.CompiledShaders.empty());
 	}
 
 	TEST_F(FShaderBuilderTests, OutputBudgetIncludesMetadataOnMemoryAndDdcHits)

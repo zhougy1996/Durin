@@ -20,7 +20,6 @@ namespace Durin
 		const auto MipId = DerivedData::FValueId::FromName("Durin.Texture2D.Mip");
 		for (uint32 Index : Indices) Values.push_back(MipId.MakeIndexed(Index));
 		auto Cached = DerivedData::QueryBuildCacheRecord({.Key = *Request.Key.AsCacheKey(), .RequiredValues = Values,
-			.MaximumEncodedBytes = Request.MaximumEncodedBytes, .MaximumWorkingSetBytes = Request.MaximumWorkingSetBytes,
 			.ShouldCancel = Request.ShouldCancel});
 		if (!Cached)
 		{
@@ -32,11 +31,11 @@ namespace Durin
 			return std::unexpected(FTexture2DCacheError{Code, std::move(Cached.error().Diagnostic)});
 		}
 		if (!*Cached) return std::optional<FTexture2DCachedMips>{};
-		const auto& Record = **Cached;
-		if (std::ranges::any_of(Record.GetMessages(), [](const auto& Message) { return Message.Severity == DerivedData::EBuildMessageSeverity::Error; }))
+		const auto& Output = **Cached;
+		if (Output.HasError())
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, "Texture cache contains a failed build output."});
 		TexturePrivate::FTextureLayout Layout;
-		if (auto Error = TexturePrivate::ReadTexture2DOutputLayout(Record, Request.TargetPlatform, Request.TargetProfile, Layout); !Error.empty())
+		if (auto Error = TexturePrivate::ReadTexture2DOutputLayout(Output, Request.TargetPlatform, Request.TargetProfile, Layout); !Error.empty())
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, std::move(Error)});
 		FTexture2DCachedMips Result;
 		Result.PixelFormat = Layout.Format; Result.OriginalMipCount = Layout.MipCount;

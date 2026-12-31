@@ -9,12 +9,19 @@
 
 namespace Durin::DerivedData
 {
+	auto FFileSystemCacheBackend::Open() -> std::expected<FFileSystemCacheBackend, FCacheError>
+	{
+		auto Lease = Private::AcquireCacheStorageOwnership();
+		if (!Lease) return std::unexpected(std::move(Lease.error()));
+		return FFileSystemCacheBackend(std::move(*Lease));
+	}
+
 	auto FFileSystemCacheBackend::GetBucketDirectory(const FCacheBucket& Bucket, ECacheStorageNamespace Namespace) const
 		-> FFilePath
 	{
 		const std::string_view NamespaceDirectory = Namespace == ECacheStorageNamespace::Records
 			? Private::CacheRecordNamespace : Private::FCacheBlobIdentity::Namespace;
-		return (Lease.Root / NamespaceDirectory / std::string(Bucket.ToString())).lexically_normal();
+		return (Lease->Root / NamespaceDirectory / std::string(Bucket.ToString())).lexically_normal();
 	}
 
 	auto FFileSystemCacheBackend::GetEntryPath(const FCacheKey& Key, ECacheStorageNamespace Namespace) const
@@ -43,7 +50,7 @@ namespace Durin::DerivedData
 		// would otherwise become the trusted base for containment checks.
 		const auto Path = Directory / KeyText.substr(0, 2) / (KeyText + ".bin");
 		std::error_code Error;
-		for (auto Parent = Path.parent_path(); Parent != Lease.Root; Parent = Parent.parent_path())
+		for (auto Parent = Path.parent_path(); Parent != Lease->Root; Parent = Parent.parent_path())
 		{
 			if (Parent == Parent.root_path() || IsFileSystemRedirect(Parent, Error) || Error)
 				return std::unexpected(FCacheError{ECacheError::StorageFailure, "Invalid or redirected cache directory."});
@@ -106,6 +113,14 @@ namespace Durin::DerivedData
 		return Entry->has_value();
 	}
 
+	auto FFileSystemCacheBackend::DiscardCorruptBlob(const FCacheKey& Key) const -> void
+	{
+		auto Entry = FindEntry(Key, ECacheStorageNamespace::Values);
+		if (!Entry || !*Entry) return;
+		std::error_code Ignored;
+		std::filesystem::remove(**Entry, Ignored);
+	}
+
 	auto FFileSystemCacheBackend::Get(const FCacheStorageGetRequest& Request) const
 		-> FCacheStorageGetResult
 	{
@@ -140,10 +155,6 @@ namespace Durin::DerivedData
 	auto FFileSystemCacheBackend::Put(const FCacheStoragePutRequest& Request) const
 		-> FCacheStoragePutResult
 	{
-		if (Request.MaximumValueBytes == 0)
-			return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Cache put request is invalid."});
-		if (Request.Value.size() > Request.MaximumValueBytes)
-			return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Cache entry exceeds its configured size limit."});
 		auto EntryPath = GetEntryPath(Request.Key, Request.Namespace);
 		if (!EntryPath) return std::unexpected(std::move(EntryPath.error()));
 		FFilePath Path = std::move(*EntryPath);

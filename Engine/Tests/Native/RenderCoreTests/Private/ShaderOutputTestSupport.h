@@ -4,7 +4,6 @@
 #include "ShaderBuildSession.h"
 #include "ShaderSharedOutput.h"
 #include "Shader/ShaderCompiledOutput.h"
-#include <gtest/gtest.h>
 
 namespace Durin::Testing
 {
@@ -19,9 +18,6 @@ namespace Durin::Testing
 			{.MaximumTotalBytes = ShaderCompiledOutput::MaximumValueBytes});
 		auto Context = DerivedData::Private::FBuildExecutionAccess::MakeContext(Action, {}, Builder, Owner);
 		ShaderSharedOutput::Write(Context, Options, Product);
-		auto Output = std::move(Builder).Build().value();
-		EXPECT_EQ(DerivedData::Private::FBuildExecutionAccess::GetExecutionFailure(Context).has_value(),
-			!Output.GetObservations().empty());
-		return Output;
+		return std::move(Builder).Build().value();
 	}
 }

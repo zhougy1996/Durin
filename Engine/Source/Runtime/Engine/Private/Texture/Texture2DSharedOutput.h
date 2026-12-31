@@ -13,8 +13,7 @@ namespace Durin::TexturePrivate
 {
 	// Reads bounded descriptors only. No source resolution, archive payload or
 	// disposable platform product is required for semantic validation.
-	template <typename TOutput>
-	inline auto ReadTexture2DOutputLayout(const TOutput& Output,
+	inline auto ReadTexture2DOutputLayout(const DerivedData::FBuildOutput& Output,
 		ECookTargetPlatform Platform, ECookTargetProfile Profile, FTextureLayout& Layout) -> std::string
 	{
 		if ((Platform != ECookTargetPlatform::Win64

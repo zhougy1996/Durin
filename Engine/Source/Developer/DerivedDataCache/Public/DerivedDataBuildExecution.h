@@ -27,12 +27,10 @@ namespace Durin::DerivedData
 	struct FBuildCompleteParams
 	{
 		FCacheKey CacheKey;
+		// Only Ok authorizes product use. Late cancellation retains the frozen output.
 		FBuildOutput Output;
 		EBuildExecutionFlags BuildStatus = EBuildExecutionFlags::None;
 		EStatus Status = EStatus::Error;
-		DERIVEDDATACACHE_API static auto Error(FCacheKey Key, EBuildExecutionFlags BuildStatus,
-			std::string Diagnostic = {}, FBuildOutput Observations = {}) -> FBuildCompleteParams;
-		DERIVEDDATACACHE_API static auto Canceled(FCacheKey Key, EBuildExecutionFlags BuildStatus, FBuildOutput Output = {}) -> FBuildCompleteParams;
 	};
 
 	// Supported UE policy subset: local builds and a single cache store.
@@ -80,8 +78,5 @@ namespace Durin::DerivedData
 	{
 		FBuildRequestLimits BuildLimits;
 		std::shared_ptr<ICache> Cache;
-		// Applies to service-owned cache dispatchers.
-		FCacheDispatchLimits CacheDispatchLimits;
-		FCacheResourceLimits CacheLimits;
 	};
 }

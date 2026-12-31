@@ -7,7 +7,7 @@
 
 namespace Durin::DerivedData
 {
-	namespace Private { class FBuild; struct FBuildRequestState; struct FBuildSessionState; }
+	namespace Private { class FBuild; struct FBuildSessionState; }
 
 	using FBuildCompletionCallback = TMoveOnlyFunction<void(FBuildCompleteParams&&)>;
 
@@ -32,6 +32,7 @@ namespace Durin::DerivedData
 		FBuildSession(FBuildSession&&) noexcept = default;
 		auto operator=(const FBuildSession&) -> FBuildSession& = delete;
 		auto operator=(FBuildSession&&) noexcept -> FBuildSession& = default;
+		// Each submission binds the current function for the lifetime of the job.
 		// Completes once after execution and any cache-store response, including admission failure.
 		// A failed or canceled store preserves a valid local output. Owner cancellation discards it.
 		// Callbacks may run inline. Owner waits also include callback completion and capture release.
@@ -46,20 +47,19 @@ namespace Durin::DerivedData
 		std::shared_ptr<Private::FBuildSessionState> State;
 	};
 
-	// Sessions share one lazy cache dispatcher and the module registry. Each submission
+	// Sessions use the module cache unless an override is set. Each submission
 	// binds its own resolver and keeps the cache it acquired across Reset().
 	class FBuildSessionFactory
 	{
 	public:
-		explicit FBuildSessionFactory(FBuildRequestLimits Limits, FCacheDispatchLimits Dispatch = {})
-			: Limits(Limits), Dispatch(Dispatch) {}
+		explicit FBuildSessionFactory(FBuildRequestLimits Limits)
+			: Limits(Limits) {}
 		DERIVEDDATACACHE_API auto CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver = {},
 			FBuildOutputValidator ValidateOutput = {}) -> FBuildSession;
-		// A custom cache supplies its own dispatch limits. Product limits always apply.
+		// An empty replacement restores the module cache.
 		DERIVEDDATACACHE_API auto Reset(std::shared_ptr<ICache> Replacement = {}) -> void;
 	private:
 		const FBuildRequestLimits Limits;
-		const FCacheDispatchLimits Dispatch;
 		std::mutex Mutex;
 		std::shared_ptr<ICache> Cache;
 	};
