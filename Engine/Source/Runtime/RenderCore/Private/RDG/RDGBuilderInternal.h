@@ -97,7 +97,6 @@ namespace Durin
 			std::optional<FRHIQueueId> Graphics;
 			std::optional<FRHIQueueId> Compute;
 			bool bSplitBarriers = false;
-			bool bExecutionTransitions = false;
 
 			bool IsAsync() const { return Compute.has_value(); }
 			auto Resolve(ERDGQueueAssignment Queue) const -> ERDGQueueAssignment
@@ -106,9 +105,8 @@ namespace Durin
 			}
 			auto PhysicalQueue(ERDGQueueAssignment Queue) const -> FRHIQueueId
 			{
-				return Resolve(Queue) == ERDGQueueAssignment::AsyncCompute ? *Compute : *Graphics;
+				return Queue == ERDGQueueAssignment::AsyncCompute ? *Compute : *Graphics;
 			}
-			auto Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline;
 		};
 	}
 

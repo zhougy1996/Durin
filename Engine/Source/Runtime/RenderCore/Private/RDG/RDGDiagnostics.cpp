@@ -118,8 +118,10 @@ namespace Durin
 			const auto& Pass = *State->Passes[Index];
 			if (Retained[Index])
 			{
+				const auto& CompiledPass = State->Compiled->Passes[Result.Passes.size()];
+				check(CompiledPass.DeclarationIndex == Index);
 				Result.Passes.push_back({std::string(Pass.Event.GetName()), Pass.Type, Index, Pass.GetParameters().GetMetadata()->StructName,
-					Pass.RequestedQueue, State->Compiled->Queues.Resolve(Pass.RequestedQueue)});
+					Pass.RequestedQueue, CompiledPass.Queue});
 				for (uint32 Before : Pass.ExplicitDependencies)
 					Result.Dependencies.push_back({Before, Index, std::nullopt});
 

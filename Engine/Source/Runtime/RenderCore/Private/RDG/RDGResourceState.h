@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "RDG/RDGDefinitions.h"
 #include "RDGExecutionPlan.h"
+#include "RHIAccess.h"
 #include "RHIResources.h"
 
 namespace Durin::RDGPrivate
@@ -15,6 +16,14 @@ namespace Durin::RDGPrivate
 		ERHIAccess Access = ERHIAccess::Discard;
 		ERDGQueueAssignment Owner = ERDGQueueAssignment::Graphics;
 		uint32 LastPass = UINT32_MAX;
+
+		auto NeedsTransition(ERHIAccess Next, ERDGQueueAssignment Queue) const -> bool
+		{
+			// Ownership changes even for identical reads or an unpublished pool return.
+			if (Owner != Queue) return true;
+			// Equal writable accesses still need a memory dependency.
+			return Next != ERHIAccess::None && (Access != Next || IsWritableAccess(Access));
+		}
 	};
 
 	struct FSubresourceTrackingState
@@ -23,6 +32,8 @@ namespace Durin::RDGPrivate
 		bool bNeeded = false;
 		bool bProduced = false;
 		FMergeState* ActiveMerge = nullptr;
+
+		void MergeAccess(FMergeState& State, ERDGResourceKind Kind, ERHIAccess Access, ERDGQueueAssignment Queue);
 	};
 
 	// Only the compiler assigns linear indices to texture subresources.

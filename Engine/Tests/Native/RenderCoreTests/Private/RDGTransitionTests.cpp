@@ -11,11 +11,13 @@ namespace Durin
 		struct FContext final : FBarrierRecordingContext
 		{
 			std::unordered_set<const FRHITransition*> Open;
+			bool bSawTransition = false;
 			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
 			void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
 			void RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) override {}
 			void RHIBeginTransition(const std::shared_ptr<FRHITransition>& Edge) override
 			{
+				bSawTransition = true;
 				EXPECT_TRUE(Open.insert(Edge.get()).second);
 			}
 			void RHIEndTransition(const std::shared_ptr<FRHITransition>& Edge) override
@@ -60,6 +62,8 @@ namespace Durin
 			EXPECT_TRUE(Producer);
 			EXPECT_TRUE(Compute);
 			EXPECT_TRUE(Consumer);
+			// With no resources the only possible transitions are cross-queue waits.
+			EXPECT_EQ(Backend.bSawTransition, Independent);
 			EXPECT_TRUE(Backend.Open.empty());
 		}
 	}

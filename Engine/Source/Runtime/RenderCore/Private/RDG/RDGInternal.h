@@ -275,8 +275,6 @@ namespace Durin::RDGPrivate
 	};
 
 
-	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access) -> bool;
-
 	auto DescribeTexture(const FRHITexture& Texture) -> FRHITextureDesc;
 
 	auto TextureDescriptionsEqual(const FRHITextureDesc& Left,
@@ -384,7 +382,7 @@ namespace Durin::RDGPrivate
 		{
 			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
 			const auto& Pass = *Passes[DeclarationIndex];
-			const auto Queue = Pass.RequestedQueue;
+			const auto Queue = ScheduledPasses[PassIndex].Queue;
 			VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
 				bool bFirstSubresource, const FMergeState* MergeState) {
 					auto& Resource = Resources[Use.ResourceIndex];
@@ -394,7 +392,7 @@ namespace Durin::RDGPrivate
 					if (bFirstSubresource) OnUseBegin();
 					const auto Access = Local ? Local->Access : Use.Access;
 					check(EnumHasAllFlags(Access, Use.Access));
-					if (NeedsRangeBarrier(History, Access) || History.Owner != Queue)
+					if (History.NeedsTransition(Access, Queue))
 					{
 						const auto Range = Resource.GetTextureRange(SubresourceIndex);
 						OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
@@ -416,8 +414,7 @@ namespace Durin::RDGPrivate
 			const auto FinalAccess = Resource.FinalAccess;
 			const auto EmitFinal = [&](size_t I) {
 				const auto& History = Resource.GetTrackingState(I).Barrier;
-				if (History.Owner == ERDGQueueAssignment::Graphics
-					&& (FinalAccess == ERHIAccess::None || !NeedsRangeBarrier(History, FinalAccess))) return;
+				if (!History.NeedsTransition(FinalAccess, ERDGQueueAssignment::Graphics)) return;
 				const auto Range = Resource.GetTextureRange(I);
 				OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
 					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,

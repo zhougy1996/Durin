@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	constexpr auto RDGLogicalPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline
+	constexpr auto RDGPipeline(ERDGQueueAssignment Queue) -> ERHIPipeline
 	{
 		return Queue == ERDGQueueAssignment::AsyncCompute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
 	}
@@ -65,7 +65,6 @@ namespace Durin
 		auto GetTextureTransitions() const -> const std::vector<FRDGTextureTransition>&
 		{ return TextureTransitions; }
 
-		auto IsEmpty() const -> bool { return BufferTransitions.empty() && TextureTransitions.empty(); }
 		auto Num() const -> size_t { return BufferTransitions.size() + TextureTransitions.size(); }
 		void ForEach(auto&& Visit) const
 		{
@@ -124,6 +123,7 @@ namespace Durin
 		std::string_view Name; // Borrows the declaration name for the builder lifetime.
 		uint32 DeclarationIndex = 0;
 		FRDGBarrierBatch Barriers;
+		ERDGQueueAssignment Queue = ERDGQueueAssignment::Graphics;
 		bool bRaster = false;
 		bool bRasterBegin = false;
 		bool bRasterEnd = false;

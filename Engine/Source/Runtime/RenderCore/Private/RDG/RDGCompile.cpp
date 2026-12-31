@@ -111,12 +111,6 @@ namespace Durin::RDGPrivate
 		}
 	}
 
-	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access) -> bool
-	{
-		// Equal writable access still requires a memory dependency.
-		return History.Access != Access || IsWritableAccess(History.Access);
-	}
-
 	auto CanMergeAttachmentsBefore(const FRDGPass& Before, const FRDGPass& Next) -> bool
 	{
 		const auto Continues = [](const FLoweredParameter& Prior, const FLoweredParameter& Later) {
@@ -135,31 +129,27 @@ namespace Durin::RDGPrivate
 			});
 	}
 
-	namespace
+	void FSubresourceTrackingState::MergeAccess(FMergeState& State, ERDGResourceKind Kind,
+		ERHIAccess Access, ERDGQueueAssignment Queue)
 	{
-		void MergeAccess(FMergeState*& Active, FMergeState& State, const FSubresourceState& Use,
-			ERDGQueueAssignment Queue)
+		// Only these read masks can be widened across passes without changing layout.
+		constexpr auto ShaderReads = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
+		constexpr auto BufferReads = ShaderReads | ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead
+			| ERHIAccess::VertexBufferRead | ERHIAccess::IndexBufferRead | ERHIAccess::IndirectArgumentRead;
+		const auto Mask = Kind == ERDGResourceKind::Texture ? ShaderReads : BufferReads;
+		if (!EnumHasAllFlags(Mask, Access))
 		{
-			constexpr auto ShaderReads = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
-			constexpr auto BufferReads = ShaderReads | ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead
-				| ERHIAccess::VertexBufferRead | ERHIAccess::IndexBufferRead | ERHIAccess::IndirectArgumentRead;
-			const auto Mask = Use.Kind == ERDGResourceKind::Texture ? ShaderReads : BufferReads;
-			if (IsWritableAccess(Use.Access)
-				|| !EnumHasAllFlags(Mask, Use.Access))
-			{
-				Active = nullptr;
-				return;
-			}
-
-			// A read on another queue must acquire the range even when access is unchanged.
-			if (!Active || Active->Queue != Queue)
-			{
-				State.Queue = Queue;
-				Active = &State;
-			}
-			Active->Access |= Use.Access;
-			State.Local = Active;
+			ActiveMerge = nullptr;
+			return;
 		}
+
+		if (!ActiveMerge || ActiveMerge->Queue != Queue)
+		{
+			State.Queue = Queue;
+			ActiveMerge = &State;
+		}
+		ActiveMerge->Access |= Access;
+		State.Local = ActiveMerge;
 	}
 
 	void InitResourceStates(std::span<FGraphResource> Resources, FRDGAllocator& Arena)
@@ -282,17 +272,15 @@ namespace Durin
 	auto FRDGBuilder::FState::SetupPassResources(uint32 PassIndex, FRDGPass& Pass) -> void
 	{
 #if DO_CHECK
-		const auto CheckTexturePair = [&Pass](const FLoweredParameter& Use, const FLoweredParameter& Earlier,
+		const auto CompatibleTextureReads = [](ERHIAccess Access) {
+			ERHITextureLayout Layout;
+			return !IsWritableAccess(Access) && GetTextureLayoutForAccess(Access, Layout);
+		};
+		const auto CheckTexturePair = [&Pass, &CompatibleTextureReads](const FLoweredParameter& Use, const FLoweredParameter& Earlier,
 			const FGraphResource& Resource, uint32 UseIndex, uint32 Order) {
 			if (TextureRangesOverlap(Use, Earlier))
 			{
-				// Parameter fields retain their exact capabilities. Tracking combines
-				// compatible reads by resource, as UE does when collecting pass access.
-				if (!IsWritableAccess(Use.Access) && !IsWritableAccess(Earlier.Access))
-				{
-					ERHITextureLayout Layout;
-					if (GetTextureLayoutForAccess(Use.Access | Earlier.Access, Layout)) return;
-				}
+				if (CompatibleTextureReads(Use.Access | Earlier.Access)) return;
 				checkf(false, "{}", DescribeUseError("uses overlap", Pass, Use, &Resource, UseIndex, Order, GetFieldPath(Pass, Earlier.Address)));
 			}
 		};
@@ -380,9 +368,7 @@ namespace Durin
 			if (Use.Kind == ERDGResourceKind::Buffer) return;
 			if (StateIndex == TextureChecks.View().size()) TextureChecks.Push({});
 			auto& State = TextureChecks.View()[StateIndex];
-			ERHITextureLayout ReadLayout;
-			const bool bCompatibleReads = State.bCompatibleReads && !bWritable
-				&& GetTextureLayoutForAccess(State.ReadAccess | Use.Access, ReadLayout);
+			const bool bCompatibleReads = State.bCompatibleReads && CompatibleTextureReads(State.ReadAccess | Use.Access);
 			// Only writes and incompatible read layouts need pairwise range checks.
 			if (!bCompatibleReads)
 			{
@@ -531,8 +517,7 @@ namespace Durin
 			const auto ScheduledCount = static_cast<uint32>(ScheduledPasses.size());
 			const auto QueueForPass = [&](uint32 Index) {
 				if (Index == ScheduledCount) return ERDGQueueAssignment::Graphics;
-				const auto Declaration = ScheduledPasses[Index].DeclarationIndex;
-				return Passes[Declaration]->RequestedQueue;
+				return ScheduledPasses[Index].Queue;
 			};
 			// Keep cross-queue fork/join points at submission boundaries: moving a
 			// wait earlier or a signal later would serialize independent work.
@@ -711,10 +696,9 @@ namespace Durin
 				auto* Batch = Event.bFinal ? &FinalBarriers : &Passes[ConsumerPass].Barriers;
 				auto Begin = Event.Producer == UINT32_MAX ? FRDGSubmissionId{UINT32_MAX} : PassToSubmission[Event.Producer];
 				auto End = PassToSubmission[ConsumerPass];
-				const bool bHandoff = Queues.IsAsync() && Execution.QueueOf(Begin) != Execution.QueueOf(End);
+				const bool bHandoff = Execution.QueueOf(Begin) != Execution.QueueOf(End);
 				const auto& Resource = Resources[Event.ResourceId];
 				const bool bReturn = Event.bFinal && Resource.FinalAccess == ERHIAccess::None;
-				if (bReturn && !bHandoff) continue; // Logical compute ran on graphics.
 				if (bHandoff)
 				{
 					auto& Window = Windows[Event.ResourceId];
@@ -758,28 +742,25 @@ namespace Durin
 		// With two FIFO queues, the latest remote begin visible at a prologue
 		// covers all earlier work on that queue. Never elide resource barriers.
 		auto ScheduleForksAndJoins(FRDGExecutionPlan& Plan, std::span<const FPassBoundary> Boundaries,
-			std::span<const FRDGSubmissionId> PassToSubmission, const FQueuePolicy& Queues) -> void
+			std::span<const FRDGSubmissionId> PassToSubmission) -> void
 		{
 			std::array<uint32, 2> Waited{};
 			for (const auto& Batch : Plan.Batches)
 			{
 				const auto Local = size_t(Batch.Queue);
 				auto& Prefix = Waited[Local];
-				if (Queues.IsAsync())
+				for (uint32 Index : Batch.Schedule.PrologueEnds)
 				{
-					for (uint32 Index : Batch.Schedule.PrologueEnds)
-					{
-						const auto Begin = Plan.Transitions[Index].Begin;
-						if (Begin.Index != UINT32_MAX && Plan.QueueOf(Begin) != Batch.Queue)
-							Prefix = std::max(Prefix, Begin.Index + 1);
-					}
+					const auto Begin = Plan.Transitions[Index].Begin;
+					if (Begin.Index != UINT32_MAX && Plan.QueueOf(Begin) != Batch.Queue)
+						Prefix = std::max(Prefix, Begin.Index + 1);
 				}
 
 				const uint32 Required = Boundaries[Batch.FirstPass].RequiredPrefix;
 				if (Required)
 				{
 					const auto Producer = PassToSubmission[Required - 1];
-					if (Producer.Index + 1 > Prefix && Queues.bExecutionTransitions)
+					if (Producer.Index + 1 > Prefix)
 					{
 						AddTransitionBatch(Plan, Producer, Batch.Id);
 						Prefix = Producer.Index + 1;
@@ -811,7 +792,7 @@ namespace Durin
 		}
 		EmitBarriersAndHandoffs(Transitions, RasterIntervals, Passes, PassToSubmission, FinalBarriers,
 			Plan, Queues, Boundaries, Resources, Windows);
-		ScheduleForksAndJoins(Plan, Boundaries, PassToSubmission, Queues);
+		if (Queues.IsAsync()) ScheduleForksAndJoins(Plan, Boundaries, PassToSubmission);
 
 		// Stable counting sort by physical acquire boundary, including the preamble.
 		std::vector<uint32> Offsets(Passes.size() + 1);
@@ -844,7 +825,6 @@ namespace Durin
 		FQueuePolicy Policy;
 		if (!Queues) return Policy;
 		Policy.bSplitBarriers = Queues->bSplitBarriers;
-		Policy.bExecutionTransitions = Queues->bExecutionTransitions;
 		if (Queues->Queues.empty()) return Policy;
 		Policy.Graphics = Queues->Graphics;
 		if (!bEnableAsync || !Queues->HasIndependentComputeQueue() || !Queues->bExecutionTransitions
@@ -932,16 +912,15 @@ namespace Durin
 			CompiledState->Queues = ResolveQueuePolicy(GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr,
 				bHasAsyncPass && !bRestrictedBuffer && (!bNeedsAsyncAllocator || Allocator->SupportsAsyncCompute()));
 
-			const uint32 ScheduledCount = static_cast<uint32>(CompiledState->Passes.size());
-			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
+			// Queue capability and backing restrictions are now known for every retained pass.
+			for (auto& CompiledPass : CompiledState->Passes)
 			{
-				const auto Declaration = CompiledState->Passes[Index].DeclarationIndex;
-				const auto& Pass = *Passes[Declaration];
+				const auto& Pass = *Passes[CompiledPass.DeclarationIndex];
+				CompiledPass.Queue = CompiledState->Queues.Resolve(Pass.RequestedQueue);
 				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex, bool, FMergeState* MergeState) {
 					auto& Resource = State->Resources[Use.ResourceIndex];
 					check(MergeState);
-					auto& Active = Resource.GetTrackingState(SubresourceIndex).ActiveMerge;
-					MergeAccess(Active, *MergeState, Use, Pass.RequestedQueue);
+					Resource.GetTrackingState(SubresourceIndex).MergeAccess(*MergeState, Use.Kind, Use.Access, CompiledPass.Queue);
 					return true;
 				}, [&](const FSubresourceState&, uint32, size_t SelectionCount) -> FMergeState* {
 					return SelectionCount > 1 ? State->Root.AllocArray<FMergeState>(SelectionCount) : nullptr;

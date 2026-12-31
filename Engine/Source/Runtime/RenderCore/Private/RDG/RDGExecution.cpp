@@ -135,11 +135,6 @@ namespace Durin
 		std::vector<FEvents> Before, After;
 	};
 
-	auto FQueuePolicy::Pipeline(ERDGQueueAssignment Queue) const -> ERHIPipeline
-	{
-		return RDGLogicalPipeline(Resolve(Queue));
-	}
-
 	auto FRDGBuilder::Execute(FRHICommandListImmediate& CommandList,
 		Durin::FRDGResourceAllocator* Allocator) noexcept -> void try
 	{
@@ -284,12 +279,7 @@ namespace Durin
 		Context.Transitions.Handles.reserve(Plan.Transitions.size());
 		for (const auto& Batch : Plan.Transitions)
 		{
-			const bool bExecutionOnly = Batch.Barriers.IsEmpty();
-			const auto Pipeline = [&](FRDGSubmissionId Id) {
-				const auto Queue = Plan.QueueOf(Id);
-				return bExecutionOnly ? RDGLogicalPipeline(Queue) : Queues.Pipeline(Queue);
-			};
-			FRHITransitionDesc Desc{Pipeline(Batch.Begin), Pipeline(Batch.End)};
+			FRHITransitionDesc Desc{RDGPipeline(Plan.QueueOf(Batch.Begin)), RDGPipeline(Plan.QueueOf(Batch.End))};
 			Desc.bAllowAsyncCompute = Queues.IsAsync();
 			Desc.Infos.reserve(Batch.Barriers.Num());
 			Batch.Barriers.ForEach([&](const auto& Barrier) {
@@ -448,7 +438,7 @@ namespace Durin
 #if DO_CHECK
 			const FRDGRecordingScope Scope(Body);
 #endif
-			PassCommands.SwitchPipeline(Storage->Compiled->Queues.Pipeline(Body.RequestedQueue));
+			PassCommands.SwitchPipeline(RDGPipeline(Pass.Queue));
 			const FRHIBreadcrumbScope Breadcrumb(PassCommands, Body.Event, Body.TimingQuery);
 			if (Pass.bRaster) RecordBarriers(PassCommands, PassIndex);
 			if (Body.Recorder.Dispatch)
@@ -557,7 +547,7 @@ namespace Durin
 				~FCloseSubmission() { Close(); }
 			} CloseSubmission{CommandList, Queues.Graphics.has_value()};
 			// Ownership and split ends stay ahead of ordinary pass prologues.
-			CommandList.SwitchPipeline(Queues.Pipeline(Batch.Queue));
+			CommandList.SwitchPipeline(RDGPipeline(Batch.Queue));
 			FCloseRaster Raster{CommandList};
 			Context.Transitions.RecordPrologue(CommandList, Batch.Schedule);
 			switch (Batch.Type)
