@@ -318,9 +318,8 @@ namespace Durin
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures
 	{
 		const auto Descs = PostProcess::DescribeSceneTargets(Extent.Width, Extent.Height);
-		const auto Tag = static_cast<uint32>(ERDGAllocationObservation::Scene);
-		return {.Extent = Extent, .Color = Graph.CreateTexture({.Texture = Descs[0], .ObservationTag = Tag}, "Scene.Color"),
-			.Depth = Graph.CreateTexture({.Texture = Descs[1], .ObservationTag = Tag}, "Scene.Depth")};
+		return {.Extent = Extent, .Color = Graph.CreateTexture({.Texture = Descs[0]}, "Scene.Color"),
+			.Depth = Graph.CreateTexture({.Texture = Descs[1]}, "Scene.Depth")};
 	}
 
 } // namespace Durin

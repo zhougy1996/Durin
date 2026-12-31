@@ -21,10 +21,9 @@ durin_add_native_test(RendererSceneTests
 
 durin_add_native_test(RendererRDGAllocatorTests
 	DOMAINS renderer
-	MODULES renderer
+	MODULES rendercore rhi
 	SOURCES Private/RendererRDGAllocatorTests.cpp
-	LIBRARIES Core CoreDObject Engine RenderCore Renderer
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+	LIBRARIES Core RHI RenderCore
 )
 
 durin_add_native_test(SceneImportRenderingTests

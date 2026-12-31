@@ -23,7 +23,7 @@
 #include "Logging/Logger.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Scene.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 
@@ -338,7 +338,7 @@ namespace Durin
 		const bool Ready = Pass->View && Picking.Add(Graph, Commands, View, DynamicContext, Work, Pass);
 		if (Ready && !Request.Overlays.empty())
 			std::move(Overlay).Add(Graph, Request.View.ViewRect, Vertices, Pass->RenderTargets);
-		FRendererRDGAllocator Allocator;
+		FRDGResourcePool Allocator;
 		Graph.Execute(Commands, &Allocator);
 		Work.WaitForPendingSetupTasks();
 		if (!Ready || !Picking.bComplete) return {};

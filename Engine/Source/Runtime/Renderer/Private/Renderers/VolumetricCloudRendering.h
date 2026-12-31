@@ -12,7 +12,17 @@
 
 namespace Durin
 {
-	class FRendererRDGAllocator;
+	class FRDGResourcePool;
+
+	// Zero is the default scene attribution. Tags do not affect pool identity.
+	enum class ECloudAllocation : uint32
+	{
+		ShadowFragment = 1,
+		ShadowCompute,
+		Fragment,
+		Compute,
+		Composite,
+	};
 	class FVolumetricCloudRenderer;
 	struct FVolumetricCloudViewHistory;
 	struct FGBufferGraphOutput;
@@ -41,7 +51,7 @@ namespace Durin
 		uint64 PolicyKey = 0, HistoryKey = 0;
 		bool bAccepted = false;
 
-		RENDERER_API void Finish(const FRDGBuilder& Graph, FRendererRDGAllocator& Allocator, FVolumetricCloudViewHistory* History);
+		RENDERER_API void Finish(const FRDGBuilder& Graph, const FRDGResourcePool& Pool, FVolumetricCloudViewHistory* History);
 	};
 
 	enum class ECloudReconstruction : uint8 { Unavailable, SpatialOnly, Temporal };

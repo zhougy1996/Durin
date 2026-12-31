@@ -187,7 +187,25 @@ memory dependencies can establish this. Across queues, use explicit
 synchronization or successful GPU completion. A position in a pass array
 alone cannot prove safe reuse. See [transient backing aliasing](RenderGraph.md#transient-backing-aliasing).
 
-The renderer pool may reborrow a returned entry on the same ordered
+RenderCore's `FRDGResourcePool` schedules each allocation span independently.
+Both native alias planning and ordinary pooling use the first compatible slot
+whose inclusive end precedes the next begin. Alias candidates match storage
+descriptors and use separate objects. Ordinary slots match the full descriptor,
+including active texture clear values, and reuse the same object and view cache.
+Singletons and declined alias chains enter the ordinary schedule in acquire
+order. Extraction closes its slot for the rest of the schedule.
+
+The render thread alone acquires, indexes and evicts pool entries. Each new
+retained slot immediately pins its entry in the recording scope so later
+misses cannot evict it. Schedule-local intervals disappear on return. A
+worker may drop a recording reference without accessing pool state.
+Only entries held solely by the pool are idle. RHI handles have independent
+ownership. Before a miss the pool evicts the oldest idle entries across both
+resource kinds to target 640 MiB. Active storage can exceed this budget.
+Physical IDs remain stable across reuse. Observation tags attribute retained
+bytes without affecting compatibility.
+
+The pool may reborrow a returned entry on the same ordered
 graphics timeline while earlier submissions are in flight. GPU discard
 and alias barriers order successive uses. The epilogue records outstanding
 discards after ownership returns and before closing its submission.

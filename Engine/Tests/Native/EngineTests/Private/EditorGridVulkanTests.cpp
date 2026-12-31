@@ -52,7 +52,7 @@
 #include "GBufferGraphOutput.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Resources/DeferredLightingResources.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -1231,7 +1231,7 @@ namespace Durin
 	TEST_F(FEditorGridVulkanTests, ExportedResourcesSurviveSubsequentAllocationsAndPoolRelease)
 	{
 		EnqueueRenderCommand("RDGExportLifetime", [](FRHICommandListImmediate& Commands) {
-			FRendererRDGAllocator Allocator;
+			FRDGResourcePool Allocator;
 			FTextureRHIRef ExportedTexture;
 			FBufferRHIRef ExportedBuffer;
 			auto Run = [&](bool bExport) {
@@ -1413,7 +1413,7 @@ namespace Durin
 				const FGBufferGraphOutput GBuffer{
 					.Textures = FGBufferTextures{{SurfaceInput, NormalInput, SurfaceInput}},
 					.Depth = Import(Depth, "GTAO.TestDepth")};
-				FRendererRDGAllocator Allocator;
+				FRDGResourcePool Allocator;
 				const auto Screen = RendererPrivate::FScreenPassViewInfo::Prepare(Commands, FullscreenGeometry);
 				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
 					{.View = View, .GBuffer = GBuffer,

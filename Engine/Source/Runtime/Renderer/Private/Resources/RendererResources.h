@@ -19,7 +19,7 @@
 #include "Resources/FullscreenGeometryResources.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Resources/RendererResourceCoordinator.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include "IRendererModule.h"
 #include "RendererAPI.h"
 
@@ -43,7 +43,7 @@ namespace Durin
 		std::unordered_set<FScene*> PendingEnvironmentScenes;
 		FSceneRenderPreparationConfig PreparationConfigRenderThread;
 		FRendererResourceCoordinator Coordinator;
-		FRendererRDGAllocator RDGAllocator;
+		FRDGResourcePool RDGAllocator;
 		FDefaultTextureResources DefaultTextures;
 		FBufferRHIRef EmptyLocalLights;
 		FBufferRHIRef BlackSkyIrradianceSH;

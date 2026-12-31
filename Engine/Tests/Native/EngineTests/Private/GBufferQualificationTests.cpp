@@ -11,7 +11,7 @@
 #include "Renderers/SceneOcclusion.h"
 #include "Renderers/SceneViewState.h"
 #include "Renderers/ViewInfo.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include "Scene.h"
 #include "SceneViewExtension.h"
 
@@ -93,7 +93,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("ScatterReadback", [](FRHICommandListImmediate& Commands) {
 			FSceneQualificationFrame Frame(Commands);
-			FRendererRDGAllocator Allocator;
+			FRDGResourcePool Allocator;
 			// A pending compute pipeline initially selects the transfer fallback.
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 			do
@@ -146,7 +146,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("OcclusionReadback", [&](FRHICommandListImmediate& Commands) {
 			FSceneQualificationFrame Frame(Commands);
-			FRendererRDGAllocator Allocator;
+			FRDGResourcePool Allocator;
 			FSceneViewState State;
 			auto& Tester = State.HZBOcclusionTester;
 			FSceneView View(Boxes.View);

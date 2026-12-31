@@ -12,7 +12,7 @@
 namespace Durin
 {
     class FRHICommandListImmediate;
-    class FRendererRDGAllocator;
+    class FRDGResourceAllocator;
     struct FRendererResources;
     class FScene;
     class FRendererResourceRetirementQueue;
@@ -118,7 +118,7 @@ namespace Durin
     public:
         explicit FEnvironmentLightingResources(FRendererResourceRetirementQueue& InRetirement);
         ~FEnvironmentLightingResources();
-        RENDERER_API auto GetBrdfLut_RenderThread(FRHICommandListImmediate& Commands, FRendererRDGAllocator& Allocator) -> FRHITexture*;
+        RENDERER_API auto GetBrdfLut_RenderThread(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> FRHITexture*;
         auto GetSampler_RenderThread() -> FRHISampler*;
         auto UpdateScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene,
             FRendererResources& Resources) -> void;
@@ -128,7 +128,7 @@ namespace Durin
     private:
         auto RetirePublished_RenderThread(FRHICommandListImmediate& Commands, std::shared_ptr<const void> Owner) -> void;
         auto UpdateReflections_RenderThread(FRHICommandListImmediate& Commands, FReflectionEnvironmentSceneData& Data,
-            FRendererRDGAllocator& Allocator) -> bool;
+            FRDGResourceAllocator& Allocator) -> bool;
         auto ReleaseReflections_RenderThread(FRHICommandListImmediate& Commands, FReflectionEnvironmentSceneData& Data) -> void;
         auto ReleaseEnvironment_RenderThread(FRHICommandListImmediate& Commands, FEnvironmentLightingSceneState& State) -> void;
         FRendererResourceRetirementQueue& Retirement;

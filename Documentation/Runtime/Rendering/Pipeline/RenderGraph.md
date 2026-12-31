@@ -273,7 +273,7 @@ during preparation and publish after recording.
 Read back transient data before discard or extract the resource to keep
 its contents. A native reference alone cannot extend the logical lifetime.
 See [RHI transient ownership](../RHI/RHIResourceTransitions.md#transient-ownership-and-reuse)
-and [renderer pool retention](RendererFramePreparation.md#resource-lifetime-classes).
+and [pool scheduling and retention](RenderGraphExecution.md#allocation-and-retirement).
 
 ## Typed Pass Parameters
 

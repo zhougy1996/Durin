@@ -2,7 +2,7 @@
 
 #include "RDG/RDG.h"
 #include "Renderers/BaseSceneRendering.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "SceneView.h"
 
@@ -10,7 +10,7 @@ namespace Durin::Tests
 {
 	struct FCloudTestInputs
 	{
-		FRendererRDGAllocator Allocator;
+		FRDGResourcePool Allocator;
 		FVolumetricCloudView Cloud;
 
 		FCloudTestInputs(FRHITexture* Base, FRHITexture* Detail, FRHITexture* Weather, FRHISampler* Sampler)

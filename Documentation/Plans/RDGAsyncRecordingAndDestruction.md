@@ -27,6 +27,13 @@ passed again after making a test's raw pointer conversion explicit.
 The other five selections had unchanged inputs. Native Metal and timing
 qualification remain open.
 
+Stage 0 pool migration at base `87bb660539` with this change moved
+allocation scheduling into RenderCore. On `Win64-Debug-DurinEditor`,
+RendererRDGAllocatorTests, RenderContractTests, EditorGridVulkanTests,
+VolumetricCloudVulkanTests and GBufferQualificationTests passed. The
+allocator fixture now links without Renderer. The GPU runs establish
+correctness only. Metal and timing comparisons remain open.
+
 ## Goal
 
 Overlap CPU recording and graph disposal with subsequent render work.
@@ -78,6 +85,9 @@ Never wait under a lock or let a worker require the blocked render thread.
 - [x] Use Core's thread-safe `FRefCountedObject` and `TRefCountPtr` for pool
   entries. Restrict the uniqueness check to the render-thread acquisition
   path and keep recording completion independent of the count.
+- [x] Move the pool to RenderCore. Schedule pooled and aliased intervals
+  with one rule and discard scheduling state before returning. Protect
+  entries during budget eviction without persistent graph identifiers.
 - [x] Distinguish graph reservation from RHI references. Permit reuse in
   one batch only for compatible ordered intervals. Protect active entries
   from eviction and remove extracted entries from future lookup.

@@ -1,4 +1,4 @@
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 
 #include "Logging/LogMacros.h"
 #include "RHI.h"
@@ -146,15 +146,13 @@ namespace Durin
 		}
 	} // namespace
 
-	struct FRendererRDGAllocator::FState
+	struct FRDGResourcePool::FState
 	{
 		struct FPoolEntry : FRefCountedObject
 		{
 			// Only the render thread acquires entries. Workers can only release them.
 			auto IsFree() const -> bool { return HasUniqueReference(); }
 
-			uint64 LastBatch = 0;
-			uint32 LastEnd = 0;
 			uint64 Sequence = 0;
 			uint64 LogicalBytes = 0;
 			uint32 ObservationTag = 0;
@@ -178,12 +176,8 @@ namespace Durin
 		struct TPool final
 		{
 			using FEntry = EntryType;
-			struct FBucket final
-			{
-				std::set<size_t> Physical;
-			};
 			std::vector<TRefCountPtr<FEntry>> Entries;
-			std::unordered_map<Descriptor, FBucket, FDescriptorHash> Buckets;
+			std::unordered_map<Descriptor, std::vector<size_t>, FDescriptorHash> Buckets;
 
 			auto begin() { return Entries.begin(); }
 			auto end() { return Entries.end(); }
@@ -198,9 +192,16 @@ namespace Durin
 
 			auto IndexEntry(size_t Index) -> void
 			{
-				const auto& Entry = Entries[Index];
-				auto& Bucket = Buckets[Entry->Key];
-				Bucket.Physical.insert(Bucket.Physical.end(), Index);
+				Buckets[Entries[Index]->Key].push_back(Index);
+			}
+
+			auto FindFree(const Descriptor& Key) const -> FEntry*
+			{
+				const auto Bucket = Buckets.find(Key);
+				if (Bucket == Buckets.end()) return nullptr;
+				for (size_t Index : Bucket->second)
+					if (Entries[Index]->IsFree()) return Entries[Index].GetReference();
+				return nullptr;
 			}
 
 			auto RebuildIndices() -> void
@@ -222,43 +223,79 @@ namespace Durin
 				IndexEntry(Entries.size() - 1);
 			}
 		};
+		using FBufferEntry = TEntry<FBufferDescriptorKey, FBufferRHIRef>;
 		TPool<FTextureDescriptorKey, FTextureEntry> Textures;
-		TPool<FBufferDescriptorKey, TEntry<FBufferDescriptorKey, FBufferRHIRef>> Buffers;
+		TPool<FBufferDescriptorKey, FBufferEntry> Buffers;
 		uint64 NextSequence = 0;
-		uint64 NextBatch = 1;
 		bool bOverBudget = false;
 		uint64 RetainedBytes = 0;
 	};
 
-	struct FRendererRDGAllocator::FScope final : FRDGAllocationScope
+	namespace
 	{
-		// Workers can drop these references without touching either pool.
-		uint64 Batch;
-		std::vector<TRefCountPtr<const FState::FPoolEntry>> Active;
+		// Both ordinary reuse and native aliasing consume RDG's inclusive physical
+		// intervals in acquire order. Only the compatibility key and slot payload differ.
+		template<typename KeyType, typename Payload>
+		class TAllocationSchedule
+		{
+			struct FSlot
+			{
+				uint32 End;
+				Payload Value{};
+			};
+			std::unordered_map<KeyType, std::vector<FSlot>, FDescriptorHash> Slots;
+
+		public:
+			auto Acquire(const KeyType& Key, const FRDGAllocation& Allocation) -> Payload&
+			{
+				auto& Candidates = Slots[Key];
+				const auto End = Allocation.Request.bExtracted ? UINT32_MAX : Allocation.End;
+				for (auto& Slot : Candidates)
+				{
+					if (Slot.End >= Allocation.Begin) continue;
+					Slot.End = End;
+					return Slot.Value;
+				}
+				return Candidates.emplace_back(FSlot{End}).Value;
+			}
+		};
+	}
+
+	struct FRDGResourcePool::FSchedule
+	{
+		struct FScope final : FRDGAllocationScope
+		{
+			std::vector<TRefCountPtr<const FState::FPoolEntry>> Active;
+		};
+
+		// Pin each selected object before another miss can trigger budget eviction.
+		// Only the pins escape scheduling. Workers never touch the pool or slot maps.
+		FScope& Scope;
+		TAllocationSchedule<FTextureDescriptorKey, FState::FTextureEntry*> Textures;
+		TAllocationSchedule<FBufferDescriptorKey, FState::FBufferEntry*> Buffers;
 	};
 
-	FRendererRDGAllocator::FRendererRDGAllocator()
+	FRDGResourcePool::FRDGResourcePool()
 		: State(std::make_unique<FState>())
 	{
 	}
 
-	FRendererRDGAllocator::~FRendererRDGAllocator() = default;
+	FRDGResourcePool::~FRDGResourcePool() = default;
 
-	auto FRendererRDGAllocator::GetObservedRetainedBytes_RenderThread(
-		ERDGAllocationObservation Observation) const -> uint64
+	auto FRDGResourcePool::GetObservedRetainedBytes_RenderThread(uint32 ObservationTag) const -> uint64
 	{
-		check(Observation < ERDGAllocationObservation::Count);
+		check(IsInRenderingThread());
 		uint64 Total = 0;
 		for (const auto& Entry : State->Textures)
-			if (Entry->ObservationTag == static_cast<uint32>(Observation))
+			if (Entry->ObservationTag == ObservationTag)
 				Total = AddSaturated(Total, Entry->LogicalBytes);
 		for (const auto& Entry : State->Buffers)
-			if (Entry->ObservationTag == static_cast<uint32>(Observation))
+			if (Entry->ObservationTag == ObservationTag)
 				Total = AddSaturated(Total, Entry->LogicalBytes);
 		return Total;
 	}
 
-	auto FRendererRDGAllocator::Release_RenderThread() -> void
+	auto FRDGResourcePool::Release_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
 		State->Textures.clear();
@@ -292,13 +329,13 @@ namespace Durin
 		}
 	}
 
-	auto FRendererRDGAllocator::AllocateResources(std::span<FRDGAllocation> Allocations)
+	auto FRDGResourcePool::AllocateResources(std::span<FRDGAllocation> Allocations)
 		-> std::unique_ptr<FRDGAllocationScope>
 	{
 		check(IsInRenderingThread());
-		auto Scope = std::make_unique<FScope>();
-		Scope->Batch = State->NextBatch++;
+		auto Scope = std::make_unique<FSchedule::FScope>();
 		Scope->Active.reserve(Allocations.size());
+		FSchedule Schedule{*Scope};
 
 		// Look ahead only to distinguish actual shared slots from singletons.
 		// Singleton and declined allocations use the same ordinary pool sweep.
@@ -307,37 +344,35 @@ namespace Durin
 		{
 			Roots.resize(Allocations.size(), UINT32_MAX);
 			const auto* Caps = GDynamicRHI->RHIGetCapabilities();
-			std::unordered_map<FTextureDescriptorKey, std::vector<uint32>, FDescriptorHash> Textures;
-			std::unordered_map<FBufferDescriptorKey, std::vector<uint32>, FDescriptorHash> Buffers;
+			TAllocationSchedule<FTextureDescriptorKey, std::optional<uint32>> Textures;
+			TAllocationSchedule<FBufferDescriptorKey, std::optional<uint32>> Buffers;
 			for (uint32 Index = 0; Index < Allocations.size(); ++Index)
 			{
 				auto& Allocation = Allocations[Index];
 				const auto& Request = Allocation.Request;
-				if (!Allocation.bDiscardAtEnd) continue;
+				if (!Allocation.bDiscardAtEnd || Request.bExtracted) continue;
 				const bool bTexture = Request.Kind == ERDGResourceKind::Texture;
 				const auto& Buffer = Request.BufferDesc;
 				if (!bTexture && (EnumHasAnyFlags(Buffer.Usage, EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible)
 					|| (Caps && Buffer.Size < Caps->MinTransientBufferAliasingBytes))) continue;
 
-				auto& Tails = bTexture ? Textures[MakeStorageKey(Request.TextureDesc, true)]
-					: Buffers[FBufferDescriptorKey{Buffer.Size, Buffer.Stride, Buffer.Usage, true}];
-				const auto Slot = std::ranges::find_if(Tails, [&](uint32 Tail) { return Allocations[Tail].End < Allocation.Begin; });
-				if (Slot == Tails.end()) Tails.push_back(Index);
-				else
+				auto& Tail = bTexture ? Textures.Acquire(MakeStorageKey(Request.TextureDesc, true), Allocation)
+					: Buffers.Acquire({Buffer.Size, Buffer.Stride, Buffer.Usage, true}, Allocation);
+				if (Tail)
 				{
-					const auto Prior = *Slot;
+					const auto Prior = *Tail;
 					if (Roots[Prior] == UINT32_MAX) Roots[Prior] = Prior;
 					Roots[Index] = Roots[Prior];
 					Allocation.Previous = Prior;
-					*Slot = Index;
 				}
+				Tail = Index;
 			}
 		}
 		for (uint32 Index = 0; Index < Allocations.size(); ++Index)
 		{
 			auto& Allocation = Allocations[Index];
 			const uint32 Root = Roots.empty() ? UINT32_MAX : Roots[Index];
-			if (Root == Index && BorrowStorage(Allocation, true, *Scope))
+			if (Root == Index && BorrowStorage(Allocation, true, Schedule))
 			{
 				Allocation.Type = ERDGAllocationType::AliasTail;
 				continue;
@@ -350,13 +385,13 @@ namespace Durin
 				continue;
 			}
 			Allocation.Previous = UINT32_MAX;
-			const bool bAcquired = BorrowStorage(Allocation, false, *Scope);
+			const bool bAcquired = BorrowStorage(Allocation, false, Schedule);
 			require(bAcquired);
 		}
 		return Scope;
 	}
 
-	auto FRendererRDGAllocator::BorrowStorage(FRDGAllocation& Backing, bool bAliasable, FScope& Scope) -> bool
+	auto FRDGResourcePool::BorrowStorage(FRDGAllocation& Backing, bool bAliasable, FSchedule& Schedule) -> bool
 	{
 		const auto& Request = Backing.Request;
 		auto TextureDesc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
@@ -400,20 +435,14 @@ namespace Durin
 				State->Buffers.EraseIf(Remove);
 			}
 		};
-		auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
+		auto Borrow = [&](auto& Pool, auto& Slots, const auto& Key, auto Create, auto Bind) {
 			using FEntry = typename std::remove_reference_t<decltype(Pool)>::FEntry;
-			TRefCountPtr<FEntry> Entry;
-			const auto Bucket = Pool.Buckets.find(Key);
-			if (Bucket != Pool.Buckets.end())
-				for (size_t Index : Bucket->second.Physical)
-				{
-					const auto& Available = Pool[Index];
-					// Only this allocation batch can reuse a live entry across disjoint intervals.
-					if (!Available->IsFree() && (Available->LastBatch != Scope.Batch || bAliasable
-						|| Available->LastEnd >= Backing.Begin)) continue;
-					Entry = Available;
-					break;
-				}
+			// A transient root already has its complete chain. A rejected root
+			// falls back to the same ordinary schedule as a singleton.
+			FEntry* Root = nullptr;
+			auto& Entry = bAliasable ? Root : Slots.Acquire(Key, Backing);
+			const bool bNewSlot = !Entry;
+			if (bNewSlot) Entry = Pool.FindFree(Key);
 			if (Entry)
 			{
 				Backing.AllocationDisposition = "reuse-hit";
@@ -421,7 +450,8 @@ namespace Durin
 			else
 			{
 				MakeRoom();
-				Entry = MakeRefCount<FEntry>();
+				auto Fresh = MakeRefCount<FEntry>();
+				Entry = Fresh.GetReference();
 				Entry->Key = Key;
 				Entry->Physical = Create();
 				if (!Entry->Physical && bAliasable) return false;
@@ -429,34 +459,30 @@ namespace Durin
 				Backing.AllocationDisposition = "reuse-miss";
 				Entry->Sequence = State->NextSequence++;
 				Entry->LogicalBytes = Bytes;
-				Pool.Add(Entry);
+				Pool.Add(std::move(Fresh));
 				State->RetainedBytes = AddSaturated(State->RetainedBytes, Bytes);
 			}
-			Entry->LastEnd = Backing.End;
 			Entry->ObservationTag = Request.ObservationTag;
 			Backing.PhysicalAllocationId = Entry->Sequence + 1;
-			Bind(*Entry.GetReference());
+			Bind(*Entry);
 			if (Request.bExtracted)
 			{
 				const auto Id = Backing.PhysicalAllocationId;
+				Entry = nullptr;
 				Pool.EraseIf([Id](const auto& Item) { return Item->Sequence + 1 == Id; });
 				State->RetainedBytes -= Bytes;
 			}
-			else if (Entry->LastBatch != Scope.Batch)
-			{
-				Entry->LastBatch = Scope.Batch;
-				Scope.Active.push_back(std::move(Entry));
-			}
+			else if (bNewSlot) Schedule.Scope.Active.emplace_back(Entry);
 			return true;
 		};
 		auto& Commands = FRHICommandListImmediate::Get();
 		auto AcquireRoot = [&]() {
 			if (bTexture)
-				return Borrow(State->Textures, MakeDescriptorKey(TextureDesc, bAliasable),
+				return Borrow(State->Textures, Schedule.Textures, MakeDescriptorKey(TextureDesc, bAliasable),
 					[&] { return bAliasable ? GDynamicRHI->RHITryCreateTransientTextureRoot(Commands, TextureDesc)
 						: GDynamicRHI->RHICreateTexture(Commands, TextureDesc); },
 					[&](const auto& Entry) { Backing.Texture = Entry.Physical; Backing.TextureViews = Entry.Views; });
-			return Borrow(State->Buffers, FBufferDescriptorKey{BufferDesc.Size, BufferDesc.Stride, BufferDesc.Usage, bAliasable},
+			return Borrow(State->Buffers, Schedule.Buffers, FBufferDescriptorKey{BufferDesc.Size, BufferDesc.Stride, BufferDesc.Usage, bAliasable},
 				[&] { return bAliasable ? GDynamicRHI->RHITryCreateTransientBufferRoot(Commands, BufferDesc)
 					: GDynamicRHI->RHICreateBuffer(Commands, BufferDesc); },
 				[&](const auto& Entry) { Backing.Buffer = Entry.Physical; });

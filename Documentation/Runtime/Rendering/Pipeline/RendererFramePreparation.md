@@ -360,32 +360,13 @@ supplies the declaration and draw resources. Material bindings and uniform owner
 | --- | --- | --- |
 | External | Caller/asset/shared owner and graph | Register counted physical resources with exact entrance/final access. |
 | Persistent | Feature, service or view state | Ordered generation invalidation/release; committed history is outside the transient pool. |
-| Frame-transient | `FRendererRDGAllocator` | Cover all recorded uses and handoffs, then return or extract the resource. |
+| Frame-transient | RenderCore `FRDGResourcePool` | Cover all recorded uses and handoffs, then return or extract the resource. |
 
-The render thread owns pool lookup, insertion, compaction and eviction.
-The pool holds one strong reference per entry. A recording scope holds one
-additional reference per distinct retained entry and can release it on a worker
-without accessing the allocator. Clearing the pool drops only its references.
-Only the render thread acquires entries, so a pool-only reference count means
-the entry is idle. RHI handles held by recorded commands do not count as pool
-owners. Queue ordering and barriers still govern [physical reuse](RenderGraphExecution.md#allocation-and-retirement).
+Renderer owns the pool instance and its release point. Scene resources use
+the default observation tag. Cloud passes select feature tags and query
+retained bytes by tag. Environment lighting accepts the allocator interface.
+RenderCore owns [scheduling, retention and eviction](RenderGraphExecution.md#allocation-and-retirement).
 
-The pool keys textures and buffers by compatible descriptor. Disjoint ordered uses
-can borrow the same physical object. Overlapping ordinary uses require distinct
-objects. Native aliases use separate objects and share one physical allocation.
-The allocator evicts the oldest idle entries across both pools before a miss,
-protects active borrows, and warns if retained
-usage exceeds the 640 MiB target. Eviction drops pool references without
-waiting for the RHI thread. Final releases enter the RHI deferred deletion
-queue, normally drained at frame end. Live allocation bytes may temporarily
-exceed retained pool bytes. Extractions transfer counted ownership out of the
-pool. Physical allocation IDs remain stable across reuse.
-
-RDG owns lifetime analysis and synchronization. Renderer receives the ordered
-intervals together, selects native alias slots and assigns ordinary objects
-to the remaining requests, including declined slots. Aliased storage counts
-once. A recording scope keeps borrowed entries out of nested graphs while
-allowing ordered reuse inside the current graph.
 Missing backing terminates execution at acquisition. Transient
 release precedes coordinator shutdown; generation invalidation reconstructs demanded
 resources. See [resource recovery](RendererResourceRecovery.md).

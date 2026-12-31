@@ -4,7 +4,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "ViewRenderStatistics.h"
-#include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameters.h"
@@ -287,7 +286,7 @@ namespace Durin
 		if (!bInputsValid || !bRouteReady) return nullptr;
 		const auto Output = Graph.CreateTexture({
 			.Texture = bComputeRoute ? DescribeComputeTarget(Width, Height) : DescribeFragmentTarget(Width, Height),
-			.ObservationTag = static_cast<uint32>(bComputeRoute ? ERDGAllocationObservation::VolumetricCloudShadowCompute : ERDGAllocationObservation::VolumetricCloudShadowFragment)},
+			.ObservationTag = static_cast<uint32>(bComputeRoute ? ECloudAllocation::ShadowCompute : ECloudAllocation::ShadowFragment)},
 			bComputeRoute ? "Scene.VolumetricCloudShadow.Compute" : "Scene.VolumetricCloudShadow.Fragment");
 
 		auto MakeSRV = [&](const FRDGTextureParameter& Read)

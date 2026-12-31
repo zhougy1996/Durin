@@ -5,7 +5,7 @@
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Renderers/BaseSceneRendering.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include "ViewRenderStatistics.h"
 #include "Renderers/ScreenPass.h"
 #include "PSOPrecache.h"
@@ -360,9 +360,12 @@ namespace Durin
 		return Draw;
 	}
 
-	void FCloudPasses::Finish(const FRDGBuilder& Graph, FRendererRDGAllocator& Allocator, FVolumetricCloudViewHistory* History)
+	void FCloudPasses::Finish(const FRDGBuilder& Graph, const FRDGResourcePool& Pool, FVolumetricCloudViewHistory* History)
 	{
 		const auto Kept = [&](FRDGPassHandle Pass) { return Pass.IsValid() && !Graph.IsPassCulled(Pass); };
+		const auto Retained = [&](ECloudAllocation Tag) {
+			return Pool.GetObservedRetainedBytes_RenderThread(static_cast<uint32>(Tag));
+		};
 		bool MeasureShadows = false;
 		for (const auto& Shadow : Shadows)
 		{
@@ -376,8 +379,8 @@ namespace Durin
 				Statistics.ShadowRoute = Shadow.bCompute ? EVolumetricCloudExecutionRoute::Compute : EVolumetricCloudExecutionRoute::Fragment;
 		}
 		if (MeasureShadows)
-			Statistics.ShadowRetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowFragment)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowCompute);
+			Statistics.ShadowRetainedBytes = Retained(ECloudAllocation::ShadowFragment)
+				+ Retained(ECloudAllocation::ShadowCompute);
 		if (!Kept(Spatial))
 		{
 			Statistics.Route = EVolumetricCloudExecutionRoute::None;
@@ -396,9 +399,9 @@ namespace Durin
 		if (Kept(Composite))
 		{
 			Statistics.bEnabled = true;
-			Statistics.RetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudFragment)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudCompute)
-				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);
+			Statistics.RetainedBytes = Retained(ECloudAllocation::Fragment)
+				+ Retained(ECloudAllocation::Compute)
+				+ Retained(ECloudAllocation::Composite);
 		}
 	}
 
@@ -432,8 +435,8 @@ namespace Durin
 		const auto SpatialTexture = Graph.CreateTexture({
 			.Texture = bCompute ? FVolumetricCloudRenderer::DescribeComputeTarget(CloudWidth, CloudHeight)
 				: FVolumetricCloudRenderer::DescribeFragmentTarget(CloudWidth, CloudHeight),
-			.ObservationTag = static_cast<uint32>(bCompute ? ERDGAllocationObservation::VolumetricCloudCompute
-				: ERDGAllocationObservation::VolumetricCloudFragment)},
+			.ObservationTag = static_cast<uint32>(bCompute ? ECloudAllocation::Compute
+				: ECloudAllocation::Fragment)},
 			bCompute ? "Scene.VolumetricCloud.Compute" : "Scene.VolumetricCloud.Fragment");
 		const auto Sampled = [&Graph](const FRDGTextureParameter& Input) {
 			return Graph.CreateSRV(Input.Texture, Input.Range);
@@ -655,7 +658,7 @@ namespace Durin
 		const auto [Width, Height] = Inputs.Extent;
 		const auto CompositeTexture = Graph.CreateTexture({
 			.Texture = DescribeCompositeTarget(Width, Height),
-			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::VolumetricCloudComposite)},
+			.ObservationTag = static_cast<uint32>(ECloudAllocation::Composite)},
 			"Scene.VolumetricCloud.Composite");
 		auto* Parameters = Graph.AllocParameters<FCloudCompositeFragmentShader::FParameters>();
 		Parameters->Params = Uniform;

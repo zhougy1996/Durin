@@ -7,7 +7,7 @@
 #include "RDG/RDGParameterStruct.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourcePool.h"
 #include <gtest/gtest.h>
 
 namespace Durin::Tests
@@ -87,18 +87,93 @@ namespace Durin::Tests
 
 	using FRendererRDGAllocatorTests = Durin::Testing::FRenderingThreadTest;
 
+	TEST_F(FRendererRDGAllocatorTests, InclusiveIntervalsAndRejectedAliasesUseTheSameSchedule)
+	{
+		EnqueueRenderCommand("PoolIntervalSchedule", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			FRDGResourcePool Pool;
+			for (const auto [SupportsAliases, RejectRoot] : {std::pair{false, false}, {true, true}, {true, false}})
+			{
+				RHI.bSupportAliasing = SupportsAliases;
+				RHI.bRejectRoot = RejectRoot;
+				std::array<FRDGAllocation, 3> Uses{};
+				for (uint32 Index = 0; Index < Uses.size(); ++Index)
+				{
+					auto& Use = Uses[Index];
+					Use.Request.Kind = ERDGResourceKind::Buffer;
+					Use.Request.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess);
+					Use.Begin = Index;
+					Use.End = Index + 1;
+					Use.bDiscardAtEnd = true;
+				}
+				auto Recording = Pool.AllocateResources(Uses);
+				EXPECT_NE(Uses[0].PhysicalAllocationId, Uses[1].PhysicalAllocationId);
+				EXPECT_EQ(Uses[0].PhysicalAllocationId, Uses[2].PhysicalAllocationId);
+				const bool Aliased = SupportsAliases && !RejectRoot;
+				EXPECT_EQ(Uses[2].IsTransient(), Aliased);
+				EXPECT_EQ(Uses[0].Buffer.GetReference() != Uses[2].Buffer.GetReference(), Aliased);
+			}
+		});
+		FlushRenderingCommands();
+	}
+
+	TEST_F(FRendererRDGAllocatorTests, TextureReuseRespectsClearValuesAndUpdatesAttribution)
+	{
+		EnqueueRenderCommand("TextureSchedule", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			FRDGResourcePool Pool;
+			std::array<FRDGAllocation, 3> Uses{};
+			for (uint32 Index = 0; Index < Uses.size(); ++Index)
+			{
+				auto& Use = Uses[Index];
+				Use.Request.TextureDesc = FRHITextureCreateDesc::Create2D("Pool", 8, 8, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable)
+					.SetClearValue(FClearValueBinding(Index == 1 ? 1.f : 0.f, 0.f, 0.f));
+				Use.Request.ObservationTag = Index;
+				Use.Begin = Use.End = Index;
+			}
+			auto Recording = Pool.AllocateResources(Uses);
+			EXPECT_NE(Uses[0].Texture.GetReference(), Uses[1].Texture.GetReference());
+			EXPECT_EQ(Uses[0].Texture.GetReference(), Uses[2].Texture.GetReference());
+			EXPECT_EQ(Pool.GetObservedRetainedBytes_RenderThread(0), 0u);
+			EXPECT_EQ(Pool.GetObservedRetainedBytes_RenderThread(2), 8u * 8u * 4u);
+		});
+		FlushRenderingCommands();
+	}
+
+	TEST_F(FRendererRDGAllocatorTests, ScheduledStorageSurvivesPressureAndLeavesPoolOnExtraction)
+	{
+		EnqueueRenderCommand("PoolSchedulePressure", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			FRDGResourcePool Pool;
+			std::array<FRDGAllocation, 4> Uses{};
+			for (uint32 Index = 0; Index < Uses.size(); ++Index)
+			{
+				auto& Use = Uses[Index];
+				Use.Request.Kind = ERDGResourceKind::Buffer;
+				Use.Request.BufferDesc = FRHIBufferDesc(Index == 1 ? 640 * MiB : 64, 4, EBufferUsageFlags::UnorderedAccess);
+				Use.Begin = Use.End = Index;
+			}
+			Uses[2].Request.bExtracted = true;
+			auto Recording = Pool.AllocateResources(Uses);
+			EXPECT_EQ(Uses[0].Buffer.GetReference(), Uses[2].Buffer.GetReference());
+			EXPECT_NE(Uses[2].Buffer.GetReference(), Uses[3].Buffer.GetReference());
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST_F(FRendererRDGAllocatorTests, RecordingReferencesProtectStorageAcrossPoolRelease)
 	{
 		EnqueueRenderCommand("PoolRecordingLifetime", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			auto Allocate = [](FRendererRDGAllocator& Pool, FRDGAllocation& Allocation) {
+			auto Allocate = [](FRDGResourcePool& Pool, FRDGAllocation& Allocation) {
 				Allocation.Request.Kind = ERDGResourceKind::Buffer;
 				Allocation.Request.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess);
 				return Pool.AllocateResources({&Allocation, 1});
 			};
 			std::unique_ptr<FRDGAllocationScope> Recording;
 			{
-				FRendererRDGAllocator Pool;
+				FRDGResourcePool Pool;
 				FRDGAllocation First, Second, Third;
 				auto FirstScope = Allocate(Pool, First);
 				auto SecondScope = Allocate(Pool, Second);
@@ -123,7 +198,7 @@ namespace Durin::Tests
 		EnqueueRenderCommand("ExtractedBufferOwnership", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			RHI.Queues = SubmissionQueues(true);
-			FRendererRDGAllocator Allocator;
+			FRDGResourcePool Allocator;
 			FBufferRHIRef Output;
 			{
 				FDelayedQueue Backend;
@@ -155,7 +230,7 @@ namespace Durin::Tests
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			RHI.bSupportAliasing = true;
-			FRendererRDGAllocator Allocator;
+			FRDGResourcePool Allocator;
 			auto Execute = [&]() {
 				uint32 Callbacks = 0;
 				FRHICommandListExecutor Executor;
@@ -190,7 +265,7 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("PoolPressure", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			FRendererRDGAllocator Allocator;
+			FRDGResourcePool Allocator;
 			ExecuteAllocationBatch(Allocator, {{true, 98}, {false, 99}, {true, 100}, {false, 101},
 				{true, 102}, {false, 103}});
 			ExecuteAllocationBatch(Allocator, {{false, 240}, {true, 102}});

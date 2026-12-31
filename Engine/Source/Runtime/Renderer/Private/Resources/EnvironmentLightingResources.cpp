@@ -9,7 +9,7 @@
 #include "Resources/DefaultTextureResources.h"
 
 #include "Resources/RendererResourceRetirement.h"
-#include "Renderers/RendererRDGAllocator.h"
+#include "RDG/RDGResourceAllocator.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/SceneVisibility.h"
@@ -347,7 +347,7 @@ namespace Durin
     }
 
     auto FEnvironmentLightingResources::GetBrdfLut_RenderThread(FRHICommandListImmediate& Commands,
-        FRendererRDGAllocator& Allocator) -> FRHITexture*
+        FRDGResourceAllocator& Allocator) -> FRHITexture*
     {
         CheckRenderingThread();
         const auto Shader = GetGlobalShaderMap().GetShader<FIntegrateEnvironmentBrdf>();
@@ -392,7 +392,7 @@ namespace Durin
     }
 
     auto FEnvironmentLightingResources::UpdateReflections_RenderThread(FRHICommandListImmediate& Commands,
-        FReflectionEnvironmentSceneData& Data, FRendererRDGAllocator& Allocator) -> bool
+        FReflectionEnvironmentSceneData& Data, FRDGResourceAllocator& Allocator) -> bool
     {
         if (Data.Registered.empty())
         {
