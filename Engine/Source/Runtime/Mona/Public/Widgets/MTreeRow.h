@@ -12,7 +12,7 @@ namespace Durin
 	public:
 		static constexpr float RegularHeight = 28.f;
 		static constexpr float CompactHeight = 23.f;
-		using FMenu = std::function<void(MTreeRow&, FMonaListItemId, FVector2f)>;
+		using FMenu = std::function<void(MTreeRow&, FVector2f)>;
 		struct FArguments
 		{
 			std::shared_ptr<MWidget> Leading;
@@ -29,7 +29,7 @@ namespace Durin
 		MONA_API auto ResetRow() -> void override;
 		MONA_API auto OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		MONA_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-		MONA_API auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone, FMonaListItemId Id) const
+		MONA_API auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone) const
 			-> std::optional<EMonaItemDropZone> override;
 
 		class MColumns;

@@ -16,7 +16,6 @@ namespace Durin
 	class FComponentCreation;
 	class MOverlay;
 	class MSearchBox;
-	class MTreeView;
 	class MTreeRow;
 	class MLabel;
 	class FUICommandList;
@@ -50,9 +49,11 @@ namespace Durin::LevelEditor
 
 	private:
 		struct MSurface;
+		struct FComponentOption;
+		using FComponentNode = std::shared_ptr<FComponentOption>;
 		auto UpdateSelection() -> void;
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
-		auto OnComponentSelectionChanged(MTreeView& Tree, FMonaListItemId Primary) -> void;
+		auto OnComponentSelectionChanged(MTreeView<FComponentNode>& Tree, FComponentNode Primary) -> void;
 		auto IsSelectionCurrent() const -> bool { return Selection == Selected(); }
 		auto IsHeaderCurrent() -> bool;
 		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader;
@@ -72,11 +73,12 @@ namespace Durin::LevelEditor
 			TObjectKey<DActorComponent> Key;
 			FName Name;
 			TObjectKey<DActorComponent> Parent;
+			std::vector<FComponentNode> Children;
 			FMonaTreeSearch::EMatch Match = FMonaTreeSearch::EMatch::None;
 		};
-		std::vector<FComponentOption> Components;
+		std::vector<FComponentNode> Components, ComponentRoots;
 		std::shared_ptr<MOverlay> ComponentBody;
-		std::weak_ptr<MTreeView> ComponentTree;
+		std::weak_ptr<MTreeView<FComponentNode>> ComponentTree;
 		std::weak_ptr<MTreeRow> EditingRow;
 		std::shared_ptr<MLevelRenameEntry> RenameEntry;
 		struct FRenameRequest
@@ -104,19 +106,18 @@ namespace Durin::LevelEditor
 		};
 		TObjectKey<AActor> TreeActor;
 		std::unordered_map<TObjectKey<AActor>, FTreeState> TreeStates;
-		std::unordered_map<FPart, FMonaListItemId> Ids;
+		std::unordered_map<FPart, FComponentNode> ComponentNodes;
 		std::weak_ptr<MLabel> NoMatches;
 		std::string ComponentFilter;
 		float ComponentShare = 0;
 		std::function<void(float)> SaveComponentShare;
 		FTreeScroll FilterScroll;
-		std::optional<MListViewBase::FScrollAnchor> PendingAnchor;
-		FMonaListItemId PendingReveal;
-		auto ComponentSource() -> MTreeView::FTreeSource;
-		auto BindComponentLabel(MTreeRow& Row, FMonaListItemId Id) const -> void;
+		std::optional<MTreeView<FComponentNode>::FScrollAnchor> PendingAnchor;
+		auto FilterComponents() -> void;
+		auto BindComponentLabel(MTreeRow& Row, FComponentNode Id) const -> void;
 		auto SetComponentFilter(std::string_view Query) -> void;
-		auto RestoreBranches(MTreeView& Tree, FTreeScroll Scroll) -> void;
-		auto RestoreTree(MTreeView& Tree, FMonaListItemId SelectedId) -> void;
+		auto RestoreBranches(MTreeView<FComponentNode>& Tree, FTreeScroll Scroll) -> void;
+		auto RestoreTree(MTreeView<FComponentNode>& Tree, FComponentNode SelectedId) -> void;
 		auto CaptureScroll() const -> FTreeScroll;
 		struct FPartEdit
 		{
@@ -144,7 +145,7 @@ namespace Durin::LevelEditor
 		auto CanRunPart(EPartAction Action, FPart Part) -> bool;
 		auto EditPart(EPartAction Action, FPart Part, FPart Parent = {}, TObjectKey<DClass> Type = {}) -> bool;
 		auto OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot = {}) -> void;
-		auto BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void;
+		auto BindComponentDrag(const std::shared_ptr<MTreeView<FComponentNode>>& Tree) -> void;
 		auto BuildTree(AActor& Actor, const std::shared_ptr<MVerticalBox>& Header) -> std::shared_ptr<MSearchBox>;
 	};
 }

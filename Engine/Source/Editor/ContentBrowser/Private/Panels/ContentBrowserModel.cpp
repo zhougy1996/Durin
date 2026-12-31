@@ -1,4 +1,3 @@
-#include "ContentBrowserItemAttributeHelpers.h"
 #include "Misc/PackageFilePath.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
@@ -26,15 +25,14 @@ namespace Durin::ContentBrowser::Private
 		}
 
 		using ContentStorage::Filesystem::NormalizePath;
-		auto DirectoryKey(std::string_view Path) -> std::string
-		{
-			auto Key=std::filesystem::path(Path).lexically_normal().generic_string();
-			while(Key.size()>1 && Key.back()=='/') Key.pop_back();
-			return Key;
-		}
-
-
 	} // namespace
+
+	auto FContentBrowserModel::DirectoryKey(std::string_view Path) -> std::string
+	{
+		auto Key = std::filesystem::path(Path).lexically_normal().generic_string();
+		while (Key.size() > 1 && Key.back() == '/') Key.pop_back();
+		return Key;
+	}
 
 	FContentBrowserModel::FContentBrowserModel(FContentBrowserDataQuery& InDataQuery)
 		: DataQuery(InDataQuery)
@@ -49,7 +47,7 @@ namespace Durin::ContentBrowser::Private
 					ItemsRequest->Updates.insert(ItemsRequest->Updates.end(), Updates.begin(), Updates.end());
 			});
 			ItemsRefreshed = Data->OnItemDataRefreshed().AddLambda([this, Lifetime] {
-				if (!Lifetime.expired()) PendingChanges.bFullRefresh = true;
+				if (!Lifetime.expired()) bRefreshRequested = true;
 			});
 		}
 	}
@@ -57,6 +55,7 @@ namespace Durin::ContentBrowser::Private
 	FContentBrowserModel::~FContentBrowserModel()
 	{
 		EventLifetime.reset();
+		OnDirectoryChanged = {};
 		if (auto* Data = DataQuery.GetDataSubsystem())
 		{
 			Data->OnItemDataUpdated().Remove(ItemsUpdated);
@@ -70,19 +69,51 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserModel::InvalidateDirectoryTree() -> void
 	{
-		bActiveTreePublishable = false;
-		TreeCancellation->Cancel();
-		++DirectoryRevision;
-		DirectoryChildrenCache.clear();
-		RequestedDirectoryChildrenSnapshots.clear();
+		for (auto& [Scope, Entry] : Directories)
+			if (Entry.Capture) Entry.Capture->Cancel();
+		Directories.clear();
+		DirectoryQueue.clear();
+		if (OnDirectoryChanged) OnDirectoryChanged({});
+	}
+
+	auto FContentBrowserModel::InvalidateDirectories(std::span<const FContentBrowserItemDataUpdate> Updates) -> void
+	{
+		std::vector<std::string> Removed;
+		auto Retire = [&](auto It) {
+			auto& Entry = It->second;
+			if (Entry.Capture) Entry.Capture->Cancel();
+			else if (!Entry.Snapshot) DirectoryQueue.erase(It->first);
+			Removed.push_back(std::move(Entry.Path));
+			return Directories.erase(It);
+		};
+		auto Invalidate = [&](const std::string& Path, bool Subtree) {
+			if (Path.empty()) return;
+			const auto Parent = Path.substr(0, Path.rfind('/') + 1);
+			if (auto It = Directories.find(Parent); It != Directories.end()) Retire(It);
+			if (!Subtree) return;
+			const auto Prefix = Path == "/" ? Path : Path + "/";
+			for (auto It = Directories.lower_bound(Prefix); It != Directories.end() && It->first.starts_with(Prefix);)
+				It = Retire(It);
+		};
+		using EUpdate = EContentBrowserItemUpdateType;
+		for (const auto& Update : Updates)
+		{
+			const auto& Data = Update.GetItemData();
+			if (Data.GetItemType() != EContentBrowserItemFlags::Type_Folder || !Data.GetOwnerDataSource()) continue;
+			const auto Type = Update.GetUpdateType();
+			if (Type == EUpdate::Moved)
+				Invalidate(FContentBrowserItemDataKey(Data.GetItemType(), Update.GetPreviousVirtualPath()).GetVirtualPath(), true);
+			Invalidate(Data.GetItemDataKey().GetVirtualPath(), Type == EUpdate::Removed || Type == EUpdate::Moved);
+		}
+		if (OnDirectoryChanged)
+			for (const auto& Path : Removed) OnDirectoryChanged(Path);
 	}
 
 	auto FContentBrowserModel::ClearPublishedItems() -> void
 	{
-		PublishedSnapshot = std::make_shared<const FContentBrowserItemRecords>();
-		Items = {};
-		AllItems = {};
-		ItemIndices.clear();
+		Records.clear();
+		Items.Rows().clear();
+		++ItemsRevision;
 		ItemFilter.reset();
 	}
 
@@ -103,9 +134,9 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserModel::HasSnapshotWork() const -> bool
 	{
-		return PendingChanges.bFullRefresh || !PendingChanges.Changes.empty() || (ItemFilter && !PendingItemUpdates.empty())
+		return bRefreshRequested || !PendingItemUpdates.empty()
 			|| (ItemsTask.IsValid() ? ItemsTask.IsCompleted() : IsLoading())
-			|| (TreeTask.IsValid() ? TreeTask.IsCompleted() : !RequestedDirectoryChildrenSnapshots.empty());
+			|| (TreeTask.IsValid() ? TreeTask.IsCompleted() : !DirectoryQueue.empty());
 	}
 
 	auto FContentBrowserModel::PumpPendingSnapshots() -> bool
@@ -115,17 +146,20 @@ namespace Durin::ContentBrowser::Private
 			CancelPendingSnapshots();
 			ClearPublishedItems();
 		}
-		if (PendingChanges.bFullRefresh || !PendingChanges.Changes.empty())
+		if (std::exchange(bRefreshRequested, false))
 		{
-			auto Changes = std::exchange(PendingChanges, {});
-			if (Changes.bFullRefresh) RefreshMountSnapshot();
-			ApplyContentChanges(Changes, false);
+			RefreshMountSnapshot();
+			RefreshItemsSnapshot();
 		}
 		const std::weak_ptr<void> Lifetime = EventLifetime;
 		bool bPublished = false;
-		if (ItemFilter && !PendingItemUpdates.empty())
+		if (!PendingItemUpdates.empty())
 		{
 			auto Updates = std::exchange(PendingItemUpdates, {});
+			// Invalidate once at ingress, even without a list filter or when navigation
+			// consumes an update. Replaying a captured list never invalidates the tree.
+			InvalidateDirectories(Updates);
+			if (Lifetime.expired()) return bPublished;
 			bPublished = ApplyItemUpdates(Updates);
 			if (Lifetime.expired()) return bPublished;
 		}
@@ -166,39 +200,30 @@ namespace Durin::ContentBrowser::Private
 		if (TreeTask.IsValid() && TreeTask.IsCompleted())
 		{
 			auto Completed = std::exchange(TreeTask, {});
-			auto Directory = std::exchange(ActiveTreeDirectory, {});
-			if (std::exchange(bActiveTreePublishable, false))
+			auto Scope = std::exchange(ActiveTreeDirectory, {});
+			const auto It = Directories.find(Scope);
+			if (It != Directories.end() && It->second.Capture)
 			{
 				auto Result = std::move(Completed.GetResult());
-				if (Result)
-				{
-					auto Snapshot = std::move(*Result);
-					PublishDirectory(Directory, std::move(*Snapshot));
-					if (Lifetime.expired()) return bPublished;
-				}
-				else
-				{
-					ReportTaskFailure("Directory scan did not complete: " + Result.error());
-					++DirectoryRevision;
-					DirectoryChildrenCache.emplace(Directory,
-						std::make_shared<const FContentBrowserDirectorySnapshot>());
-				}
+				if (!Result) ReportTaskFailure("Directory scan did not complete: " + Result.error());
+				PublishDirectory(Scope, Result ? std::move(*Result) : std::make_unique<FContentBrowserDirectorySnapshot>());
+				if (Lifetime.expired()) return bPublished;
 			}
 		}
-		if (!TreeTask.IsValid() && !RequestedDirectoryChildrenSnapshots.empty())
+		if (ActiveTreeDirectory.empty() && !DirectoryQueue.empty())
 		{
-			const auto It = RequestedDirectoryChildrenSnapshots.begin();
-			ActiveTreeDirectory = *It;
-			RequestedDirectoryChildrenSnapshots.erase(It);
-			bActiveTreePublishable = true;
-			TreeCancellation = std::make_shared<Tasks::FCancellationToken>();
-			const auto Cancellation = TreeCancellation;
-			auto Work = DataQuery.PrepareDirectoryCapture(PhysicalToVirtualDirectory(ActiveTreeDirectory).empty() ? ActiveTreeDirectory : PhysicalToVirtualDirectory(ActiveTreeDirectory), TreeCancellation);
+			ActiveTreeDirectory = std::move(DirectoryQueue.extract(DirectoryQueue.begin()).value());
+			const auto Cancellation = std::make_shared<Tasks::FCancellationToken>();
+			Directories.at(ActiveTreeDirectory).Capture = Cancellation;
+			auto Work = DataQuery.PrepareDirectoryCapture(ActiveTreeDirectory, Cancellation);
 			if (Lifetime.expired()) return bPublished;
-			if (TreeCancellation != Cancellation || Cancellation->IsCanceled()) return bPublished;
-			if (!Work) { CancelPendingSnapshots(); return bPublished; }
+			if (Cancellation->IsCanceled() || !Work)
+			{
+				ActiveTreeDirectory.clear();
+				if (!Cancellation->IsCanceled()) CancelPendingSnapshots();
+				return bPublished;
+			}
 			TreeTask = Tasks::Launch("ContentBrowser.Directory", CaptureSnapshot(std::move(Work)));
-
 		}
 		return bPublished;
 	}
@@ -383,100 +408,14 @@ namespace Durin::ContentBrowser::Private
 		return It == Items.end() ? FContentBrowserItemKey{} : It->GetItemKey();
 	}
 
-	auto FContentBrowserModel::IsAffectedBy(const FContentChangeBatch& Changes, bool bInferMissingParents) const -> bool
-	{
-		return Changes.bFullRefresh || std::ranges::any_of(Changes.Changes, [&](const auto& Change) {
-			if (ContentChangeScopes::Affects(Change, Session.CurrentPhysicalPath.empty() ? Session.CurrentVirtualPath : Session.CurrentPhysicalPath, !Session.Query.Search.empty())) return true;
-			if (!bInferMissingParents) return false;
-			const auto Child = ContentChangeScopes::IntroducedChild(Change, Session.CurrentPhysicalPath);
-			return !Child.empty() && std::ranges::none_of(AllItems, [&](const auto& Item) {
-				return Item.IsFolder() && ContentChangeScopes::SamePath(ItemAttributes::PhysicalPath(Item), Child);
-			});
-		});
-	}
-
-	auto FContentBrowserModel::ApplyContentChanges(const FContentChangeBatch& Changes, bool bInferMissingParents) -> bool
-	{
-		const bool bAffected = IsAffectedBy(Changes, bInferMissingParents);
-		if (Changes.bFullRefresh) { RefreshItemsSnapshot(); return true; }
-		const auto Invalidates = [&](const std::string& Directory) {
-			return std::ranges::any_of(Changes.Changes, [&](const FContentChange& Change) {
-				const auto Child = ContentChangeScopes::IntroducedChild(Change, Directory);
-				if (!Child.empty())
-				{
-					const auto Cached = DirectoryChildrenCache.find(Directory);
-					if (Cached == DirectoryChildrenCache.end() || std::ranges::none_of(Cached->second->Children,
-						[&](const auto& Path) { return ContentChangeScopes::SamePath(Path.generic_string(), Child); })) return true;
-				}
-				if (!Change.bDirectory) return false;
-				for (const auto* Path : {&Change.OldPhysicalPath, &Change.NewPhysicalPath})
-					if (!Path->empty() && ContentChangeScopes::SamePath(Directory,
-						std::filesystem::path(*Path).parent_path().generic_string())) return true;
-				return (Change.Kind == EContentChangeKind::Removed || Change.Kind == EContentChangeKind::Renamed)
-					&& ContentChangeScopes::Within(Directory, Change.OldPhysicalPath);
-			});
-		};
-		std::erase_if(DirectoryChildrenCache, [&](const auto& Entry) { return Invalidates(Entry.first); });
-		std::erase_if(RequestedDirectoryChildrenSnapshots, Invalidates);
-		if (!ActiveTreeDirectory.empty() && Invalidates(ActiveTreeDirectory))
-		{
-			bActiveTreePublishable = false;
-			TreeCancellation->Cancel();
-		}
-		bool bMoved = false;
-		for (const auto& Change : Changes.Changes)
-		{
-			if (!Change.bDirectory) continue;
-			bMoved |= ContentChangeScopes::RemapPhysical(Session.CurrentPhysicalPath, Change);
-			for (auto& Path : Session.NavigationHistory) ContentChangeScopes::RemapPhysical(Path, Change);
-		}
-		if (bMoved)
-		{
-			++Session.NavigationRevision;
-			Session.CurrentVirtualPath = PhysicalToVirtualDirectory(Session.CurrentPhysicalPath);
-		}
-		if (!bAffected) return false;
-		if (Session.CurrentPhysicalPath.empty() && !Session.CurrentVirtualPath.empty()) { RefreshItemsSnapshot(false); return true; }
-		const auto Available = FindNearestAvailableDirectory(Session.CurrentPhysicalPath);
-		if (Available.empty() || !ResolveMountPath(Available))
-		{
-			for (const auto& Mount : MountSnapshot)
-				if (NavigateToPhysical(Mount.PhysicalRoot, false)) return true;
-			CancelPendingSnapshots();
-			++Session.NavigationRevision;
-			Session.CurrentPhysicalPath.clear();
-			Session.CurrentVirtualPath.clear();
-			ClearPublishedItems();
-			return true;
-		}
-		if (!ContentChangeScopes::SamePath(Available, Session.CurrentPhysicalPath))
-			return NavigateToPhysical(Available, false);
-		const bool bOnlyModifiedFiles = std::ranges::all_of(Changes.Changes, [](const FContentChange& Change) {
-			return Change.Kind == EContentChangeKind::Modified && !Change.bDirectory;
-		});
-		// Item updates retain visible identities and their thumbnail references, as in
-		// UE's asset view. Publishing an empty intermediate list cancels the very
-		// thumbnail load that produced a residency update and starts a reload loop.
-		RequestItemsSnapshot(bOnlyModifiedFiles);
-		return true;
-	}
-
 	auto FContentBrowserModel::RefreshItemsSnapshot(bool bInvalidateDirectoryTree) -> void
 	{
 		if (bInvalidateDirectoryTree) InvalidateDirectoryTree();
-		RequestItemsSnapshot(false);
-	}
-
-	auto FContentBrowserModel::RequestItemsSnapshot(bool bPreserveItems) -> void
-	{
 		if (ItemsRequest) ItemsRequest->State = EItemsRequestState::Cancelled;
 		ItemsCancellation->Cancel();
 		if (!DataQuery.IsAcceptingRequests()) { CancelPendingSnapshots(); return; }
 		EnumerationDiagnostics.clear();
-		if (!bPreserveItems)
-		{
-			ClearPublishedItems();
-		}
+		ClearPublishedItems();
 		ItemsRequest = std::make_shared<FItemsRequest>(FItemsRequest{
 			Session.CurrentVirtualPath, !Session.Query.Search.empty()});
 		(void)PumpPendingSnapshots();
@@ -495,142 +434,187 @@ namespace Durin::ContentBrowser::Private
 		{
 			if (EnumerationDiagnostics.size() < 8) EnumerationDiagnostics.push_back(Diagnostic);
 		}
-		// The baseline predates these owner-thread events. Replay complete deltas
-		// into local records before publication, including reentrant readers.
-		const auto Filter = Snapshot.Filter;
-		auto Records = ContentBrowserQuery::MakeRecords(std::make_shared<const FContentBrowserItemsSnapshot>(std::move(Snapshot)));
-		// Binding may itself publish events. Copy only after binding so that its
-		// additions are included without iterating a vector callbacks can grow.
+		FBrowserRecords Baseline;
+		for (auto& Item : Snapshot.Items)
+		{
+			auto Key = Item.GetItemKey();
+			Baseline.emplace(std::move(Key), std::make_shared<FBrowserViewItem>(FBrowserViewItem{std::move(Item), {}}));
+		}
+		// Binding can append events to the request. Replay them before exposing any rows.
 		const auto Replay = Updates;
-		ApplyItemUpdates(Replay, std::move(Records), Filter);
+		ApplyItemUpdates(Replay, std::move(Baseline), std::move(Snapshot.Filter));
+	}
+
+	auto FContentBrowserModel::UpdateNavigation(const FContentBrowserItemDataUpdate& Update, const FContentBrowserItemKey& OldKey) -> bool
+	{
+		const auto& Data = Update.GetItemData();
+		const auto Type = Update.GetUpdateType();
+		const auto& OldPath = OldKey.GetVirtualPath();
+		const auto Current = FContentBrowserItemDataKey(EContentBrowserItemFlags::Type_Folder, Session.CurrentVirtualPath).GetVirtualPath();
+		if (Current != OldPath && !Current.starts_with(OldPath + "/")) return false;
+		if (Type == EContentBrowserItemUpdateType::Moved)
+		{
+			const auto NewPath = Data.GetItemDataKey().GetVirtualPath();
+			const auto OldPhysical = VirtualToPhysical(OldPath), NewPhysical = VirtualToPhysical(NewPath);
+			const FContentChange Move{.Kind = EContentChangeKind::Renamed,
+				.OldPhysicalPath = OldPhysical.empty() ? OldPath : OldPhysical,
+				.NewPhysicalPath = NewPhysical.empty() ? NewPath : NewPhysical, .bDirectory = true};
+			for (auto& Path : Session.NavigationHistory) ContentChangeScopes::RemapPhysical(Path, Move);
+			NavigateToVirtual(NewPath + Current.substr(OldPath.size()), false);
+			return true;
+		}
+		if (!Session.CurrentPhysicalPath.empty())
+		{
+			const auto Available = FindNearestAvailableDirectory(Session.CurrentPhysicalPath);
+			if (!Available.empty() && Available != Session.CurrentPhysicalPath) { NavigateToPhysical(Available); return true; }
+		}
+		return false;
 	}
 
 	auto FContentBrowserModel::ApplyItemUpdates(std::span<const FContentBrowserItemDataUpdate> Updates,
-		std::shared_ptr<const FContentBrowserItemRecords> Baseline,
-		std::shared_ptr<const FContentBrowserDataCompiledFilter> BaselineFilter) -> bool
+		FBrowserRecords Changes, std::shared_ptr<const FContentBrowserDataCompiledFilter> BaselineFilter) -> bool
 	{
 		const std::weak_ptr<void> Lifetime = EventLifetime;
-		const auto Original = PublishedSnapshot;
+		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.ApplyItemUpdates");
+		const auto Revision = ItemsRevision;
+		const bool Baseline = BaselineFilter != nullptr;
 		const auto Filter = Baseline ? std::move(BaselineFilter) : ItemFilter;
 		if (!Filter) return false;
-		auto Next = std::make_shared<FContentBrowserItemRecords>(Baseline ? *Baseline : *Original);
-		auto Indices = Baseline ? decltype(ItemIndices){} : ItemIndices;
-		bool Changed = Baseline != nullptr;
-		auto Reindex = [&] {
-			Indices.clear();
-			for (size_t I = 0; I < Next->Items.size(); ++I) Indices.emplace(Next->Items[I]->GetItemKey(), I);
-		};
-		if (Baseline) Reindex();
-		auto Remove = [&](const FContentBrowserItemData& Data, std::string_view Path, bool Subtree) {
-			for (size_t I = 0; I < Next->Items.size();)
+
+		// Stage only touched keys across provider callbacks. A null value means deletion.
+		auto Edit = [&](const FContentBrowserItemKey& Key, FObjectKey Owner, FContentBrowserItemData* Bound) {
+			auto It = Changes.find(Key);
+			if (It == Changes.end())
 			{
-				const auto& Existing = *Next->Items[I];
-				if (std::ranges::none_of(Existing.InternalItems, [&](const auto& Contribution) {
-					const auto Candidate = Contribution.GetItemDataKey().GetVirtualPath();
-					return Contribution.GetOwnerKey() == Data.GetOwnerKey()
-						&& ((Candidate == Path && Contribution.GetItemType() == Data.GetItemType())
-							|| (Subtree && Candidate.starts_with(std::string(Path) + "/")));
-				})) { ++I; continue; }
-				FContentBrowserItem Replacement = Existing;
-				std::erase_if(Replacement.InternalItems, [&](const auto& Contribution) {
-					const auto Candidate = Contribution.GetItemDataKey().GetVirtualPath();
-					return Contribution.GetOwnerKey() == Data.GetOwnerKey()
-						&& ((Candidate == Path && Contribution.GetItemType() == Data.GetItemType())
-							|| (Subtree && Candidate.starts_with(std::string(Path) + "/")));
-				});
-				if (Replacement.InternalItems.size() == Existing.InternalItems.size()) { ++I; continue; }
-				Changed = true;
-				if (Replacement.InternalItems.empty()) Next->Items.erase(Next->Items.begin() + I);
-				else { Next->Items[I] = std::make_shared<const FContentBrowserItem>(std::move(Replacement)); ++I; }
+				const auto Old = Records.find(Key);
+				if (!Bound && (Baseline || Old == Records.end()
+					|| std::ranges::none_of(Old->second->InternalItems, [&](const auto& Part) { return Part.GetOwnerKey() == Owner; }))) return;
+				auto Row = std::make_shared<FBrowserViewItem>();
+				if (!Baseline && Old != Records.end()) Row->InternalItems = Old->second->InternalItems;
+				It = Changes.emplace(Key, std::move(Row)).first;
 			}
-			Reindex();
+			auto& Row = It->second;
+			if (!Row && !Bound) return;
+			if (!Row) Row = std::make_shared<FBrowserViewItem>();
+			auto& Parts = Row->InternalItems;
+			const auto Part = std::ranges::find(Parts, Owner, &FContentBrowserItemData::GetOwnerKey);
+			if (Bound)
+			{
+				if (Part == Parts.end()) Parts.push_back(std::move(*Bound));
+				else *Part = std::move(*Bound);
+			}
+			else if (Part != Parts.end())
+			{
+				Parts.erase(Part);
+				if (Parts.empty()) Row.reset();
+			}
+		};
+		auto Remove = [&](const FContentBrowserItemData& Data, const FContentBrowserItemKey& Key) {
+			Edit(Key, Data.GetOwnerKey(), nullptr);
+			if (Key.GetItemType() != EContentBrowserItemFlags::Type_Folder) return;
+			const auto Prefix = Key.GetVirtualPath() == "/" ? "/" : Key.GetVirtualPath() + "/";
+			auto RemoveChildren = [&](const FBrowserRecords& Source) {
+				for (auto It = Source.lower_bound(Prefix); It != Source.end(); ++It)
+				{
+					const auto& Path = It->first.GetVirtualPath();
+					if (!Path.starts_with(Prefix)) break;
+					if (&Source == &Changes || !Changes.contains(It->first)) Edit(It->first, Data.GetOwnerKey(), nullptr);
+				}
+			};
+			RemoveChildren(Changes);
+			if (!Baseline) RemoveChildren(Records);
 		};
 		for (const auto& Update : Updates)
 		{
 			const auto& Data = Update.GetItemData();
 			if (!Data.GetOwnerDataSource()) continue;
 			const auto Type = Update.GetUpdateType();
-			const auto PreviousPath = FContentBrowserItemDataKey(Data.GetItemType(), Update.GetPreviousVirtualPath()).GetVirtualPath();
-			const bool Folder = Data.GetItemType() == EContentBrowserItemFlags::Type_Folder;
-			if (Folder)
-			{
-				const auto NewPath = Data.GetItemDataKey().GetVirtualPath();
-				const auto OldPath = Type == EContentBrowserItemUpdateType::Moved ? PreviousPath : NewPath;
-				const auto Current = FContentBrowserItemDataKey(EContentBrowserItemFlags::Type_Folder, Session.CurrentVirtualPath).GetVirtualPath();
-				if ((Current == OldPath || Current.starts_with(OldPath + "/"))
-					&& Type == EContentBrowserItemUpdateType::Moved)
-				{
-					const auto OldPhysical = VirtualToPhysical(OldPath), NewPhysical = VirtualToPhysical(NewPath);
-					const FContentChange Move{.Kind = EContentChangeKind::Renamed,
-						.OldPhysicalPath = OldPhysical.empty() ? OldPath : OldPhysical,
-						.NewPhysicalPath = NewPhysical.empty() ? NewPath : NewPhysical, .bDirectory = true};
-					for (auto& Path : Session.NavigationHistory) ContentChangeScopes::RemapPhysical(Path, Move);
-					NavigateToVirtual(NewPath + Current.substr(OldPath.size()), false);
-					return true;
-				}
-				if ((Current == OldPath || Current.starts_with(OldPath + "/"))
-					&& Type == EContentBrowserItemUpdateType::Removed && !Session.CurrentPhysicalPath.empty())
-				{
-					const auto Available = FindNearestAvailableDirectory(Session.CurrentPhysicalPath);
-					if (!Available.empty() && Available != Session.CurrentPhysicalPath) { NavigateToPhysical(Available); return true; }
-				}
-				auto AffectedTree = [&](const std::string& Directory) {
-					for (const auto& Virtual : {OldPath, NewPath})
-					{
-						const auto Physical = VirtualToPhysical(Virtual);
-						if (!Physical.empty() && (ContentChangeScopes::SamePath(Directory, std::filesystem::path(Physical).parent_path().generic_string())
-							|| ContentChangeScopes::Within(Directory, Physical))) return true;
-					}
-					return false;
-				};
-				std::erase_if(DirectoryChildrenCache, [&](const auto& Entry) { return AffectedTree(Entry.first); });
-				std::erase_if(RequestedDirectoryChildrenSnapshots, AffectedTree);
-				if (!ActiveTreeDirectory.empty() && AffectedTree(ActiveTreeDirectory)) { bActiveTreePublishable = false; TreeCancellation->Cancel(); }
-			}
 			if (Type == EContentBrowserItemUpdateType::Removed || Type == EContentBrowserItemUpdateType::Moved)
-				Remove(Data, Type == EContentBrowserItemUpdateType::Moved ? PreviousPath : Data.GetItemDataKey().GetVirtualPath(), Folder);
+			{
+				const auto OldKey = Type == EContentBrowserItemUpdateType::Moved
+					? FContentBrowserItemKey(Data.GetItemType(), Update.GetPreviousVirtualPath(), Data.GetOwnerKey()) : Data.GetItemKey();
+				if (OldKey.GetItemType() == EContentBrowserItemFlags::Type_Folder && UpdateNavigation(Update, OldKey)) return true;
+				Remove(Data, OldKey);
+			}
 			if (Type == EContentBrowserItemUpdateType::Removed) continue;
 			auto Bound = DataQuery.ProjectItem(Data, *Filter);
-			if (Lifetime.expired()) return false;
-			if (!Bound) { Remove(Data, Data.GetItemDataKey().GetVirtualPath(), false); continue; }
-			const auto Key = Bound->GetItemKey();
-			if (const auto It = Indices.find(Key); It != Indices.end())
-			{
-				auto Replacement = *Next->Items[It->second];
-				const auto Contribution = std::ranges::find(Replacement.InternalItems, Bound->GetContributionKey(), &FContentBrowserItemData::GetContributionKey);
-				if (Contribution == Replacement.InternalItems.end()) Replacement.InternalItems.push_back(std::move(*Bound));
-				else *Contribution = std::move(*Bound);
-				Next->Items[It->second] = std::make_shared<const FContentBrowserItem>(std::move(Replacement));
-			}
-			else
-			{
-				Indices.emplace(Key, Next->Items.size());
-				Next->Items.push_back(std::make_shared<const FContentBrowserItem>(FContentBrowserItem{.InternalItems = {std::move(*Bound)}}));
-			}
-			Changed = true;
+			if (Lifetime.expired() || ItemsRevision != Revision) return false;
+			if (Bound) Edit(Bound->GetItemKey(), Bound->GetOwnerKey(), &*Bound);
+			else Edit(Data.GetItemKey(), Data.GetOwnerKey(), nullptr);
 		}
-		if (!Changed || PublishedSnapshot != Original) return false;
-		PublishedSnapshot = std::move(Next);
-		ItemIndices = std::move(Indices);
-		std::vector<size_t> Order(PublishedSnapshot->Items.size());
-		for (size_t I = 0; I < Order.size(); ++I) Order[I] = I;
-		AllItems = {PublishedSnapshot, std::move(Order)};
-		ItemFilter = Filter;
-		RebuildItems();
+		if (!Baseline && Changes.empty()) return false;
+		const auto Physical = Session.CurrentPhysicalPath, Virtual = Session.CurrentVirtualPath;
+		const auto Settings = Session.Query;
+		for (auto& [Key, Row] : Changes)
+		{
+			if (!Row) continue;
+			Row->SortValue = ContentBrowserQuery::Evaluate(*Row, Physical, Settings, Virtual);
+			if (Lifetime.expired() || ItemsRevision != Revision) return false;
+		}
+
+		if (Baseline)
+		{
+			std::erase_if(Changes, [](const auto& Pair) { return !Pair.second; });
+			Records = std::move(Changes);
+			ItemFilter = Filter;
+			RebuildVisibleRows();
+			return true;
+		}
+		auto& Rows = Items.Rows();
+		const ContentBrowserQuery::FRowLess Less{Settings.bSortAscending};
+		for (auto& [Key, Row] : Changes)
+		{
+			const auto Old = Records.find(Key);
+			if (Old != Records.end() && Old->second->SortValue)
+			{
+				const auto Position = Rows.begin() + *Less.Find(Rows, Old->second);
+				if (Row && Row->SortValue && !Less(Row, Old->second) && !Less(Old->second, Row))
+				{
+					*Position = Row;
+					Old->second = std::move(Row);
+					continue;
+				}
+				Rows.erase(Position);
+			}
+			if (Row && Row->SortValue) Rows.insert(std::ranges::upper_bound(Rows, Row, Less), Row);
+			if (Row) Records.insert_or_assign(Key, std::move(Row));
+			else Records.erase(Key);
+		}
+		++ItemsRevision;
 		return true;
 	}
 
 	auto FContentBrowserModel::RebuildItems() -> void
 	{
-		const auto Snapshot = PublishedSnapshot;
+		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.Project");
+		const auto Revision = ItemsRevision;
 		const auto Physical = Session.CurrentPhysicalPath, Virtual = Session.CurrentVirtualPath;
 		const auto Settings = Session.Query;
 		const std::weak_ptr<void> Lifetime = EventLifetime;
-		auto Projection = ContentBrowserQuery::ProjectRecords(Snapshot, Physical, Settings, Virtual);
-		if (Lifetime.expired()) return;
-		if (PublishedSnapshot != Snapshot || Session.CurrentPhysicalPath != Physical
-			|| Session.CurrentVirtualPath != Virtual || Session.Query != Settings) return;
-		Items = std::move(Projection);
+		// Query changes reevaluate all records. Pin each row across provider calls.
+		std::vector<std::optional<FBrowserSortValue>> Values;
+		Values.reserve(Records.size());
+		for (const auto& [Key, Record] : Records)
+		{
+			const auto Row = Record;
+			auto Value = ContentBrowserQuery::Evaluate(*Row, Physical, Settings, Virtual);
+			if (Lifetime.expired() || ItemsRevision != Revision) return;
+			Values.push_back(std::move(Value));
+		}
+		auto Next = Values.begin();
+		for (auto& [Key, Row] : Records) Row->SortValue = std::move(*Next++);
+		RebuildVisibleRows();
+	}
+
+	auto FContentBrowserModel::RebuildVisibleRows() -> void
+	{
+		auto& Rows = Items.Rows();
+		Rows.clear();
+		Rows.reserve(Records.size());
+		for (const auto& [Key, Row] : Records)
+			if (Row->SortValue) Rows.push_back(Row);
+		std::ranges::stable_sort(Rows, ContentBrowserQuery::FRowLess{Session.Query.bSortAscending});
+		++ItemsRevision;
 	}
 
 	auto FContentBrowserModel::ClearFilters() -> void
@@ -688,40 +672,47 @@ namespace Durin::ContentBrowser::Private
 		RebuildItems();
 	}
 
+	auto FContentBrowserModel::DirectoryScope(const std::string& Path) const -> std::string
+	{
+		auto Scope = PhysicalToVirtualDirectory(Path);
+		if (Scope.empty()) Scope = Path;
+		if (!Scope.ends_with('/')) Scope += '/';
+		return Scope;
+	}
+
 	auto FContentBrowserModel::GetDirectorySnapshot(std::string_view PhysicalDirectory) const
-		-> std::shared_ptr<const FContentBrowserDirectorySnapshot>
+		-> const FContentBrowserDirectorySnapshot*
 	{
-		const auto It = DirectoryChildrenCache.find(DirectoryKey(PhysicalDirectory));
-		return It != DirectoryChildrenCache.end() ? It->second : nullptr;
+		const auto It = Directories.find(DirectoryScope(DirectoryKey(PhysicalDirectory)));
+		return It == Directories.end() ? nullptr : It->second.Snapshot.get();
 	}
 
-	auto FContentBrowserModel::RequestDirectoryChildrenSnapshot(
-		std::string_view PhysicalDirectory) -> void
+	auto FContentBrowserModel::RequestDirectoryChildrenSnapshot(std::string_view PhysicalDirectory) -> void
 	{
-		if (!DataQuery.IsAcceptingRequests()) return;
-		const std::string Physical = DirectoryKey(PhysicalDirectory);
-		if (!DirectoryChildrenCache.contains(Physical)
-			&& !(TreeTask.IsValid() && bActiveTreePublishable
-				&& ActiveTreeDirectory == Physical))
-			RequestedDirectoryChildrenSnapshots.insert(Physical);
+		if (!DataQuery.IsAcceptingRequests() || PhysicalDirectory.empty()) return;
+		auto Path = DirectoryKey(PhysicalDirectory);
+		auto [It, Added] = Directories.try_emplace(DirectoryScope(Path));
+		if (!Added) return;
+		It->second.Path = std::move(Path);
+		DirectoryQueue.insert(It->first);
 	}
 
-	auto FContentBrowserModel::PublishDirectory(const std::string& Physical,
-		FContentBrowserDirectorySnapshot Snapshot) -> void
+	auto FContentBrowserModel::PublishDirectory(const std::string& Scope, std::unique_ptr<FContentBrowserDirectorySnapshot> Snapshot) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.PublishDirectory");
-		const auto Cancellation = Snapshot.Capture ? Snapshot.Capture->Cancellation : nullptr;
+		auto& Entry = Directories.at(Scope);
+		const auto Cancellation = Entry.Capture;
 		const std::weak_ptr<void> Lifetime = EventLifetime;
-		Snapshot = DataQuery.ProjectDirectory(std::move(Snapshot), PhysicalToVirtualDirectory(Physical).empty() ? Physical : PhysicalToVirtualDirectory(Physical));
-		if (Lifetime.expired() || (Cancellation && Cancellation->IsCanceled())) return;
-		if (Snapshot.bStale) { RequestedDirectoryChildrenSnapshots.insert(Physical); return; }
-		for (const auto& Diagnostic : Snapshot.Diagnostics)
+		*Snapshot = DataQuery.ProjectDirectory(std::move(*Snapshot), Scope);
+		if (Lifetime.expired() || Cancellation->IsCanceled()) return;
+		Entry.Capture.reset();
+		if (Snapshot->bStale) { DirectoryQueue.insert(Scope); return; }
+		for (const auto& Diagnostic : Snapshot->Diagnostics)
 		{
 			if (EnumerationDiagnostics.size() < 8) EnumerationDiagnostics.push_back(Diagnostic);
 		}
-		++DirectoryRevision;
-		DirectoryChildrenCache[Physical] =
-			std::make_shared<const FContentBrowserDirectorySnapshot>(std::move(Snapshot));
+		Entry.Snapshot = std::move(Snapshot);
+		if (OnDirectoryChanged) OnDirectoryChanged(Entry.Path);
 	}
 
 	auto FContentBrowserModel::FindNearestAvailableDirectory(

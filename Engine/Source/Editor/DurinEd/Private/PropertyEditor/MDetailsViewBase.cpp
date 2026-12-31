@@ -243,7 +243,7 @@ namespace Durin
 		auto Current = [Weak, Row, Version = RowGeneration, Target = TWeakObjectPtr<DObject>(&Owner)] {
 			auto Self = Weak.lock();
 			const auto Item = Row.lock();
-			return Self && Item && Item->Bindings.Current && Self->Nodes.contains(Item->NodeId) && Self->RowGeneration == Version && Target.Get() && Self->IsCurrent();
+			return Self && Item && Item->Bindings.Current && Self->Nodes.contains(Item->Node.lock()) && Self->RowGeneration == Version && Target.Get() && Self->IsCurrent();
 		};
 		return {
 			.bReadOnly = bReadOnly,
@@ -356,7 +356,6 @@ namespace Durin
 	auto MDetailsViewBase::UpdateFilteredDetails() -> void
 	{
 		if (!Anchor) Anchor = DetailTree->CaptureScrollAnchor();
-		Provider.reset();
 		Filters.BeginProjection();
 		const bool Filtered = Filters.RestrictsRows() || Filters.Advanced;
 		if (std::exchange(Form->FiltersActive, Filtered) != Filtered) Form->OnStyleChanged();

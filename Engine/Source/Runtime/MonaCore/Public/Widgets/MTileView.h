@@ -5,35 +5,36 @@
 namespace Durin
 {
 	// One generated child per item. Only scrolling and clipping use line indices.
-	class MTileView : public MListView<FMonaListItemId>
+	template<typename ItemType>
+	class MTileView : public MListView<ItemType>
 	{
 	public:
+		using Super = MListView<ItemType>;
 		struct FArguments
 		{
 			float ItemWidth = 128;
 			float ItemHeight = 128;
-			FSource ListItemsSource;
-			FGenerateItem OnGenerateTile;
-			FRowReleased OnTileReleased;
+			typename Super::FItemsSource ListItemsSource{};
+			typename Super::FGenerateItem OnGenerateTile;
+			typename Super::FRowReleased OnTileReleased;
 			EMonaSelectionMode SelectionMode = EMonaSelectionMode::Single;
-			FSelectionChanged OnSelectionChanged;
+			typename Super::FSelectionChanged OnSelectionChanged;
 			FMonaMargin Padding{};
 		};
-		MONACORE_API MTileView();
 		auto Construct(FArguments Args) -> void
 		{
 			ItemWidth = Args.ItemWidth;
-			ItemSlot.Padding = Args.Padding;
-			require(ItemSlot.IsValid() && ItemWidth >= 1 && std::isfinite(ItemWidth));
-			MListView::Construct({.ItemHeight = Args.ItemHeight, .ListItemsSource = std::move(Args.ListItemsSource),
+			this->ItemSlot.Padding = Args.Padding;
+			require(this->ItemSlot.IsValid() && ItemWidth >= 1 && std::isfinite(ItemWidth));
+			Super::Construct({.ItemHeight = Args.ItemHeight, .ListItemsSource = std::move(Args.ListItemsSource),
 				.OnGenerateRow = std::move(Args.OnGenerateTile), .OnRowReleased = std::move(Args.OnTileReleased),
 				.SelectionMode = Args.SelectionMode, .OnSelectionChanged = std::move(Args.OnSelectionChanged)});
 		}
-		auto GetNumItemsPerLine() const -> int32 { return ItemsPerLine; }
+		auto GetNumItemsPerLine() const -> int32 { return this->ItemsPerLine; }
 
 	private:
 		auto IsTileView() const -> bool final { return true; }
-		MONACORE_API auto ResolveOffset(bool Reset) -> float override;
+		auto ResolveOffset(bool Reset) -> float override { return this->ResolveTileOffset(ItemWidth, Reset); }
 		float ItemWidth;
 	};
 }

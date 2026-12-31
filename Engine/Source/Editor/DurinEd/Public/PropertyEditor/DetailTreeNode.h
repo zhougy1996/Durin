@@ -55,7 +55,7 @@ namespace Durin
 		mutable FDetailNodeList FilteredChildren;
 		std::weak_ptr<FDetailTreeNode> Parent;
 		std::weak_ptr<MDetailsViewBase> View;
-		mutable uint64 ItemId = 0;
+		mutable bool bRebuildRow = false;
 		std::vector<std::string> ExpansionPath;
 		ENodeVisibility Visibility = ENodeVisibility::Visible;
 

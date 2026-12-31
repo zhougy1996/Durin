@@ -35,8 +35,7 @@ namespace Durin::LevelEditor
 				if (Folder->IsValid()) Hierarchy.SetExpanded(*Folder, true);
 				else Hierarchy.SetExpanded(FWorldOutlinerHierarchyModel::LevelRootKey, true);
 			}
-			else if (auto Id = Hierarchy.FindId(std::get<TObjectKey<AActor>>(Destination).ResolveObjectPtr()))
-				Hierarchy.SetExpanded(Id, true);
+			else Hierarchy.SetExpanded(std::get<TObjectKey<AActor>>(Destination), true);
 			return true;
 		}
 

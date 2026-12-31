@@ -18,14 +18,14 @@ namespace Durin::MainFrame
 {
 	namespace
 	{
-		class MProjectList final : public MListView<FMonaListItemId>
+		class MProjectList final : public MListView<std::shared_ptr<const FRecentProjectInfo>>
 		{
 		public:
 			std::function<void()> Activate;
 
 			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 			{
-				if (Event.Key == EKey::Space || Event.GetAction() != EMonaAction::Accept) return MListViewBase::OnKeyDown(Geometry, Event);
+				if (Event.Key == EKey::Space || Event.GetAction() != EMonaAction::Accept) return MListView::OnKeyDown(Geometry, Event);
 				if (!Event.bRepeat) Activate();
 				return FMonaReply::Handled();
 			}
@@ -102,15 +102,11 @@ namespace Durin::MainFrame
 		if (!StartupError.empty())
 			View->AddSlot({.Content = MNew<MWrappedLabel>({.Text = StartupError, .Role = &FMonaStyles::ErrorText}), .Layout = {.Padding = {20, 0, 20, 8}}});
 
-		auto List = MNew<MProjectList>({.ItemHeight = 64.f, .OnGenerateRow =
-			[Weak](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
-				auto V = Weak.lock();
-				if (!V || !Id.Value || Id.Value > V->History.GetEntries().size()) return {};
-				return ProjectRow(V->History.GetEntries()[Id.Value - 1]);
-			}});
+		auto List = MNew<MProjectList>({.ItemHeight = 64.f, .ListItemsSource = &View->Items, .OnGenerateRow =
+			[](const auto& Entry, const std::shared_ptr<MTableViewBase>&) { return ProjectRow(*Entry); }});
 		View->List = List;
 		List->SetSelectionMode(EMonaSelectionMode::Single);
-		List->SetOnSelectionChanged([Weak](FMonaListItemId Item, EMonaSelectInfo) {
+		List->SetOnSelectionChanged([Weak](std::shared_ptr<const FRecentProjectInfo> Item, EMonaSelectInfo) {
 			if (auto V = Weak.lock()) V->Select(Item);
 		});
 		auto WithSelection = [Weak](auto Execute) {
@@ -124,7 +120,7 @@ namespace Durin::MainFrame
 		List->Activate = [Weak, Activate = WithSelection(&FProjectBrowser::OpenPath)] {
 			if (auto V = Weak.lock(); V && V->Open->IsEnabled()) Activate();
 		};
-		List->SetOnMouseButtonDoubleClick([Weak, Activate = List->Activate](FMonaListItemId Item) {
+		List->SetOnMouseButtonDoubleClick([Weak, Activate = List->Activate](std::shared_ptr<const FRecentProjectInfo> Item) {
 			if (auto V = Weak.lock())
 			{
 				V->Select(Item);
@@ -181,10 +177,9 @@ namespace Durin::MainFrame
 		Message->SetText(std::move(Text));
 	}
 
-	auto FProjectBrowser::Select(FMonaListItemId Item) -> void
+	auto FProjectBrowser::Select(std::shared_ptr<const FRecentProjectInfo> Item) -> void
 	{
-		const auto& Entries = History.GetEntries();
-		const auto* Entry = Item.Value && Item.Value <= Entries.size() ? &Entries[Item.Value - 1] : nullptr;
+		const auto* Entry = Item.get();
 		Selection = Entry ? Entry->ProjectFile : "";
 		Remove->SetEnabled(Entry != nullptr);
 		Open->SetEnabled(Entry && Entry->Status == ERecentProjectStatus::Available);
@@ -205,30 +200,30 @@ namespace Durin::MainFrame
 	{
 		const auto Query = Search->GetCurrentText();
 		const auto& Entries = History.GetEntries();
-		std::vector<FMonaListItemId> Items;
-		FMonaListItemId Target;
+		Items.clear();
+		std::shared_ptr<const FRecentProjectInfo> Target;
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
 			const auto& Entry = Entries[Index];
 			if (!StringUtils::ContainsInsensitive(Entry.Name, Query) &&
 				!StringUtils::ContainsInsensitive(Entry.ProjectFile, Query)) continue;
-			Items.push_back({Index + 1});
+			Items.push_back(std::make_shared<FRecentProjectInfo>(Entry));
 			if (Entry.ProjectFile == Selected) Target = Items.back();
 		}
 		Count->SetText(std::format("({})", Items.size()));
 		Empty->SetCollapsed(!Items.empty());
 		EmptyTitle->SetText(Entries.empty() ? "No recent projects" : "No matching projects");
 		EmptyHint->SetText(Entries.empty() ? "Choose Browse to open a .dproject file." : "Try another name or path, or clear the search.");
-		List->ClearSelection();
-		List->SetItemsSource(FMonaListItemsSource::Create(Items));
-		List->RebuildList();
-		if (!Target.Value && !Items.empty()) Target = Items.front();
-		if (Target.Value)
-		{
-			List->SetSelection(Target);
-			List->RequestScrollIntoView(Target);
-		}
-		else Select({});
+		if (!Target && !Items.empty()) Target = Items.front();
+		Select(Target);
+		List->SetOnItemsProjected([Weak = std::weak_ptr(List), Target] {
+			if (auto View = Weak.lock(); View && Target)
+			{
+				View->SetSelection(Target);
+				View->RequestScrollIntoView(Target);
+			}
+		});
+		List->RequestListRefresh();
 	}
 
 	auto FProjectBrowser::RemoveRecent(const std::string& Path) -> void

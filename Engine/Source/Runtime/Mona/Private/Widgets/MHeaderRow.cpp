@@ -328,8 +328,7 @@ namespace Durin
 
 	auto MMultiColumnTableRow::UpdateChildrenAfterLayout() -> void
 	{
-		auto Item = GetItemId();
-		if (!Strip || !Item) return;
+		if (!Strip || !GetOwnerList()) return;
 		auto Owner = Header.lock();
 		if (!Owner)
 		{
@@ -338,12 +337,12 @@ namespace Durin
 			Owner = Table->GetHeaderRow();
 		}
 		Strip->Sync(Owner->Columns, false, [&](const FColumn& Column, const auto&) {
-			return GenerateWidgetForColumn(Column.Id, *Item);
+			return GenerateWidgetForColumn(Column.Id);
 		});
 	}
 
 	auto MMultiColumnTableRow::GetWidgetForColumn(FName Id) const -> std::shared_ptr<MWidget>
 	{
-		return Strip && GetItemId() ? Strip->Find(Id) : nullptr;
+		return Strip && GetOwnerList() ? Strip->Find(Id) : nullptr;
 	}
 }

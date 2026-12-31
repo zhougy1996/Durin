@@ -3,7 +3,6 @@
 #include "Panels/ContentBrowserQuery.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Misc/StringHelper.h"
-#include "Profiling/Profiling.h"
 
 namespace Durin::ContentBrowser::Private
 {
@@ -56,121 +55,76 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
-	auto ContentBrowserQuery::Project(std::shared_ptr<const FContentBrowserItemsSnapshot> Snapshot, std::string PhysicalDirectory, FContentBrowserQuerySettings Settings, std::string VirtualDirectory)
-		-> FContentBrowserItemRange
+	auto ContentBrowserQuery::Evaluate(const FContentBrowserItem& Item, const std::string& PhysicalDirectory,
+		const FContentBrowserQuerySettings& Settings, const std::string& VirtualDirectory) -> std::optional<FBrowserSortValue>
 	{
-		return ProjectRecords(MakeRecords(std::move(Snapshot)), std::move(PhysicalDirectory), std::move(Settings), std::move(VirtualDirectory));
-	}
-
-	auto ContentBrowserQuery::MakeRecords(std::shared_ptr<const FContentBrowserItemsSnapshot> Snapshot) -> std::shared_ptr<const FContentBrowserItemRecords>
-	{
-		auto Records = std::make_shared<FContentBrowserItemRecords>();
-		if (Snapshot) for (const auto& Item : Snapshot->Items) Records->Items.emplace_back(Snapshot, &Item);
-		return Records;
-	}
-
-	auto ContentBrowserQuery::ProjectRecords(std::shared_ptr<const FContentBrowserItemRecords> Snapshot, std::string PhysicalDirectory, FContentBrowserQuerySettings Settings, std::string VirtualDirectory)
-		-> FContentBrowserItemRange
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.Project");
-		if (!Snapshot) return {};
-		std::vector<size_t> Indices;
-		Indices.reserve(Snapshot->Items.size());
-		std::vector<std::string> TypeLabels;
-		if (!Settings.Search.empty() || Settings.SortColumn == EContentBrowserSortColumn::Type)
-		{
-			TypeLabels.reserve(Snapshot->Items.size());
-			for (const auto& Item : Snapshot->Items) TypeLabels.push_back(TypeLabel(*Item));
-		}
 		const bool bSearching = !Settings.Search.empty();
-		for (size_t Index = 0; Index < Snapshot->Items.size(); ++Index)
-		{
-			const auto& Item = *Snapshot->Items[Index];
-			// Package bulk payloads are internal even when their owner is missing.
-			// Filter the presentation, not the physical snapshot or operation scope.
-			if ((!Item.IsFolder() && !Item.IsAsset())
-				&& StringUtils::FoldAscii(std::filesystem::path(ItemAttributes::PhysicalPath(Item)).extension().string()) == PackageFiles::BulkExtension)
-				continue;
-			if (Item.IsRedirector()
-				&& !Settings.bShowRedirectors
-				&& Settings.TypeFilter != EContentBrowserTypeFilter::Redirectors)
-				continue;
-			auto ItemPath = Item.GetVirtualPath();
-			while (ItemPath.size() > 1 && ItemPath.back() == '/')
-				ItemPath.pop_back();
-			const std::filesystem::path Relative = !VirtualDirectory.empty() && !ItemPath.empty() ? std::filesystem::path(ItemPath).lexically_relative(VirtualDirectory) : std::filesystem::path(ItemAttributes::PhysicalPath(Item)).lexically_relative(PhysicalDirectory);
-			if (Relative.empty() || Relative == "."
-				|| (!Relative.empty() && *Relative.begin() == ".."))
-				continue;
-			if (!bSearching && !Relative.parent_path().empty()) continue;
-			if (!Settings.bShowHiddenFiles
-				&& std::ranges::any_of(
-					Relative,
-					[](const std::filesystem::path& Component) {
-						return Component.generic_string().starts_with('.');
-					}))
-				continue;
+		// Package bulk payloads are internal even when their owner is missing.
+		// Filter the presentation, not the physical snapshot or operation scope.
+		if ((!Item.IsFolder() && !Item.IsAsset())
+			&& StringUtils::FoldAscii(std::filesystem::path(ItemAttributes::PhysicalPath(Item)).extension().string()) == PackageFiles::BulkExtension)
+			return {};
+		if (Item.IsRedirector()
+			&& !Settings.bShowRedirectors
+			&& Settings.TypeFilter != EContentBrowserTypeFilter::Redirectors)
+			return {};
+		auto ItemPath = Item.GetVirtualPath();
+		while (ItemPath.size() > 1 && ItemPath.back() == '/')
+			ItemPath.pop_back();
+		const std::filesystem::path Relative = !VirtualDirectory.empty() && !ItemPath.empty() ? std::filesystem::path(ItemPath).lexically_relative(VirtualDirectory) : std::filesystem::path(ItemAttributes::PhysicalPath(Item)).lexically_relative(PhysicalDirectory);
+		if (Relative.empty() || Relative == "."
+			|| (!Relative.empty() && *Relative.begin() == ".."))
+			return {};
+		if (!bSearching && !Relative.parent_path().empty()) return {};
+		if (!Settings.bShowHiddenFiles
+			&& std::ranges::any_of(
+				Relative,
+				[](const std::filesystem::path& Component) {
+					return Component.generic_string().starts_with('.');
+				}))
+			return {};
 
-			const std::string_view Type = TypeLabels.empty() ? std::string_view{} : TypeLabels[Index];
-			const std::string SearchPath = Item.GetVirtualPath().empty()
-				? ItemAttributes::PhysicalPath(Item)
-				: Item.GetVirtualPath();
-			if (bSearching && !ContainsInsensitive(Item.GetItemName(), Settings.Search)
-				&& !ContainsInsensitive(SearchPath, Settings.Search)
-				&& !ContainsInsensitive(Type, Settings.Search)
-				&& !ContainsInsensitive(
-					ItemAttributes::RedirectDestination(Item).ToString(), Settings.Search))
-				continue;
-			bool MatchesCategory = Settings.CategoryPath.empty() || Item.IsFolder();
-			if (!MatchesCategory && (Item.IsAsset() && !Item.IsRedirector()))
-				if (const auto Type = FindAssetTypePresentation(ItemAttributes::String(Item, ContentBrowserItemAttributes::Class)))
-					MatchesCategory = std::ranges::any_of(Type->CategoryPaths, [&](const auto& Path) {
-						return Path.size() >= Settings.CategoryPath.size() && std::equal(Settings.CategoryPath.begin(), Settings.CategoryPath.end(), Path.begin());
-					});
-			if (MatchesCategory && MatchesTypeFilter(Item, Settings.TypeFilter)) Indices.push_back(Index);
+		const auto Type = bSearching || Settings.SortColumn == EContentBrowserSortColumn::Type ? TypeLabel(Item) : std::string{};
+		const std::string SearchPath = Item.GetVirtualPath().empty()
+			? ItemAttributes::PhysicalPath(Item)
+			: Item.GetVirtualPath();
+		if (bSearching && !ContainsInsensitive(Item.GetItemName(), Settings.Search)
+			&& !ContainsInsensitive(SearchPath, Settings.Search)
+			&& !ContainsInsensitive(Type, Settings.Search)
+			&& !ContainsInsensitive(
+				ItemAttributes::RedirectDestination(Item).ToString(), Settings.Search))
+			return {};
+		bool MatchesCategory = Settings.CategoryPath.empty() || Item.IsFolder();
+		if (!MatchesCategory && (Item.IsAsset() && !Item.IsRedirector()))
+			if (const auto Type = FindAssetTypePresentation(ItemAttributes::String(Item, ContentBrowserItemAttributes::Class)))
+				MatchesCategory = std::ranges::any_of(Type->CategoryPaths, [&](const auto& Path) {
+					return Path.size() >= Settings.CategoryPath.size() && std::equal(Settings.CategoryPath.begin(), Settings.CategoryPath.end(), Path.begin());
+				});
+		if (!MatchesCategory || !MatchesTypeFilter(Item, Settings.TypeFilter)) return {};
+		switch (Settings.SortColumn)
+		{
+		case EContentBrowserSortColumn::Type: return Type;
+		case EContentBrowserSortColumn::Size: return ItemAttributes::Unsigned(Item, ContentBrowserItemAttributes::ItemDiskSize);
+		case EContentBrowserSortColumn::Modified: return ItemAttributes::LastWriteTime(Item);
+		default: return std::monostate{};
 		}
+	}
 
-		// Provider calls finish before sorting; the comparator reads owned values only.
-		std::vector<uint64> Sizes;
-		std::vector<std::filesystem::file_time_type> Times;
-		if (Settings.SortColumn == EContentBrowserSortColumn::Size)
-		{
-			Sizes.resize(Snapshot->Items.size());
-			for (auto Index : Indices) Sizes[Index] = ItemAttributes::Unsigned(*Snapshot->Items[Index], ContentBrowserItemAttributes::ItemDiskSize);
-		}
-		if (Settings.SortColumn == EContentBrowserSortColumn::Modified)
-		{
-			Times.resize(Snapshot->Items.size());
-			for (auto Index : Indices) Times[Index] = ItemAttributes::LastWriteTime(*Snapshot->Items[Index]);
-		}
-		auto Compare = [&](size_t AIndex, size_t BIndex) {
-			const auto& A = *Snapshot->Items[AIndex];
-			const auto& B = *Snapshot->Items[BIndex];
-			if (A.IsFolder()
-				&& !(B.IsFolder()))
-				return true;
-			if (!(A.IsFolder())
-				&& B.IsFolder())
-				return false;
-			int32 Result = 0;
-			switch (Settings.SortColumn)
-			{
-			case EContentBrowserSortColumn::Type:
-				Result = TypeLabels[AIndex].compare(TypeLabels[BIndex]);
-				break;
-			case EContentBrowserSortColumn::Size:
-				Result = Sizes[AIndex] < Sizes[BIndex] ? -1 : Sizes[AIndex] > Sizes[BIndex] ? 1 : 0;
-				break;
-			case EContentBrowserSortColumn::Modified:
-				Result = Times[AIndex] < Times[BIndex] ? -1 : Times[AIndex] > Times[BIndex] ? 1 : 0;
-				break;
-			default: Result = A.GetItemName().compare(B.GetItemName()); break;
-			}
-			if (Result == 0) Result = A.GetItemName().compare(B.GetItemName());
-			return Settings.bSortAscending ? Result < 0 : Result > 0;
-		};
-		std::ranges::stable_sort(Indices, Compare);
-		return {std::move(Snapshot), std::move(Indices)};
+	auto ContentBrowserQuery::FRowLess::Find(std::span<const FBrowserItem> Rows, const FBrowserItem& Item) const -> std::optional<int32>
+	{
+		if (!Item || !Item->SortValue) return {};
+		const auto Matches = std::ranges::equal_range(Rows, Item, *this);
+		const auto It = std::ranges::find(Matches, Item);
+		if (It == Matches.end()) return {};
+		return static_cast<int32>(It - Rows.begin());
+	}
+
+	auto ContentBrowserQuery::FRowLess::operator()(const FBrowserItem& A, const FBrowserItem& B) const -> bool
+	{
+		if (A->IsFolder() != B->IsFolder()) return A->IsFolder();
+		if (A->SortValue != B->SortValue)
+			return Ascending ? A->SortValue < B->SortValue : B->SortValue < A->SortValue;
+		return Ascending ? A->GetItemName() < B->GetItemName() : B->GetItemName() < A->GetItemName();
 	}
 
 	auto ContentBrowserQuery::CopySelection(const FContentBrowserItemRange& Items,

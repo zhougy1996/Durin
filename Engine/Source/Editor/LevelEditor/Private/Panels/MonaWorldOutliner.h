@@ -1,11 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Panels/WorldOutlinerHierarchyModel.h"
 
 namespace Durin
 {
+	template<typename ItemType> class MTreeView;
 	class MEditableText;
-	class MTreeView;
 	class MWidget;
 }
 
@@ -23,7 +24,7 @@ namespace Durin::LevelEditor
 		~FMonaWorldOutliner();
 		auto Content() -> std::shared_ptr<MWidget>;
 		auto Close() -> void;
-		auto GetTree() const -> std::shared_ptr<MTreeView>;
+		auto GetTree() const -> std::shared_ptr<MTreeView<FOutlinerItem>>;
 		auto GetSearch() const -> std::shared_ptr<MEditableText>;
 
 	private:

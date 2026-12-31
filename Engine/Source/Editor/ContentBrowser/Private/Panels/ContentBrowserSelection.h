@@ -11,16 +11,9 @@ namespace Durin::ContentBrowser::Private
 	struct FContentBrowserSelection
 	{
 		FContentBrowserItemKeySet Selected;
-		auto Repair(const FContentBrowserItemRange& Items) -> void
+		auto Repair(const FBrowserRecords& Items) -> void
 		{
-			if (Selected.empty()) return;
-			FContentBrowserItemKeySet Present;
-			for (const auto& Item : Items)
-			{
-				if (Selected.contains(Item.GetItemKey())) Present.insert(Item.GetItemKey());
-				if (Present.size() == Selected.size()) return;
-			}
-			Selected = std::move(Present);
+			std::erase_if(Selected, [&](const auto& Key) { return !Items.contains(Key); });
 		}
 		// Update ownership is mandatory even when the logical key omits folder owners.
 		static auto Migrate(FContentBrowserItemKey& Key, const FContentBrowserItemDataUpdate& Update) -> bool
@@ -40,18 +33,16 @@ namespace Durin::ContentBrowser::Private
 				: FContentBrowserItemKey{};
 			return true;
 		}
-		template<typename TItems>
 		static auto HasOtherFolderContribution(const FContentBrowserItemKey& Key, const FContentBrowserItemDataUpdate& Update,
-			const TItems& Items) -> bool
+			const FBrowserRecords& Items) -> bool
 		{
 			if (Key.GetItemType() != EContentBrowserItemFlags::Type_Folder) return false;
-			const auto Row = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
-			return Row != Items.end() && std::ranges::any_of(Row->GetInternalItems(), [&](const auto& Data) {
+			const auto Row = Items.find(Key);
+			return Row != Items.end() && std::ranges::any_of(Row->second->GetInternalItems(), [&](const auto& Data) {
 				return Data.GetOwnerDataSource() && Data.GetOwnerKey() != Update.GetItemData().GetOwnerKey();
 			});
 		}
-		template<typename TItems = std::span<const FContentBrowserItem>>
-		auto Apply(const FContentBrowserItemDataUpdate& Update, const TItems& Items = {}) -> void
+		auto Apply(const FContentBrowserItemDataUpdate& Update, const FBrowserRecords& Items) -> void
 		{
 			FContentBrowserItemKeySet Next;
 			for (auto Key : Selected)

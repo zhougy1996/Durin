@@ -1,6 +1,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/MListView.h"
 #include "Panels/BrowserName.h"
+#include "Panels/BrowserFolderTree.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/RetainedBrowserGrid.h"
 #include "Panels/ContentBrowserDrag.h"
@@ -26,7 +27,7 @@ namespace Durin::ContentBrowser::Private
 
 	namespace
 	{
-		using FId = FMonaListItemId;
+		using FFolder = FBrowserFolderTree::FFolder;
 
 		using ESort = EContentBrowserSortColumn;
 		using EOrder = EMonaColumnSort;
@@ -102,14 +103,14 @@ namespace Durin::ContentBrowser::Private
 		class MBrowserRow final : public MMultiColumnTableRow
 		{
 		public:
-			std::shared_ptr<const FContentBrowserItem> Record;
-			std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
+			FBrowserItem Record;
+			std::function<std::shared_ptr<FMonaDragDropOperation>(FBrowserItem)> BeginDrag;
 			auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation> override
 			{
-				return BeginDrag ? BeginDrag(GetItemId().value_or(FId{})) : nullptr;
+				return BeginDrag ? BeginDrag(Record) : nullptr;
 			}
 
-			auto GenerateWidgetForColumn(FName Column, FId) -> std::shared_ptr<MWidget> override
+			auto GenerateWidgetForColumn(FName Column) -> std::shared_ptr<MWidget> override
 			{
 				const auto& Item = *Record;
 				if (Column == "Name")
@@ -134,7 +135,7 @@ namespace Durin::ContentBrowser::Private
 	class FRetainedBrowser final : public IRetainedBrowser, public std::enable_shared_from_this<FRetainedBrowser>
 	{
 	public:
-		explicit FRetainedBrowser(FContentBrowserPanel& Owner) : Browser(Owner), Lifetime(Owner.ExtensionLifetime) {}
+		explicit FRetainedBrowser(FContentBrowserPanel& Owner) : Browser(Owner), Lifetime(Owner.ExtensionLifetime), Items(Owner.Model.GetItems()) {}
 		auto CanYield() const -> bool override { return !HasActiveDrag() && !Pending && Modal->IsCollapsed() && OpenMenu.expired(); }
 		auto Content() const -> std::shared_ptr<MWidget> override { return Surface; }
 
@@ -142,6 +143,14 @@ namespace Durin::ContentBrowser::Private
 		{
 			const auto Weak = weak_from_this();
 			Root->View = Weak;
+			Browser.Model.SetOnDirectoryChanged([Weak](const std::string& Path) {
+				if (auto V = Weak.lock())
+				{
+					V->Folders.DirectoryChanged(Path);
+					if (V->Picker && (Path.empty() || Path == V->Picker->Physical)) V->Picker->Dirty = true;
+					V->RequestUpdate();
+				}
+			});
 			Modal->OnClosed = [Weak] {
 				if (auto V = Weak.lock()) V->ResetModal();
 			};
@@ -163,16 +172,16 @@ namespace Durin::ContentBrowser::Private
 				auto V = Weak.lock();
 				return V && V->Live() && V->Receive(Event, Commit);
 			};
-			StartDrag = [Weak](FId Id) -> std::shared_ptr<FMonaDragDropOperation> {
+			StartDrag = [Weak](FBrowserItem Id) -> std::shared_ptr<FMonaDragDropOperation> {
 				auto V = Weak.lock();
-				return V && V->Live() ? V->BeginDrag(V->Position(Id)) : nullptr;
+				return V && V->Live() ? V->BeginDrag(Id) : nullptr;
 			};
 			auto Navigation = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
 			auto MenuButton = [Weak](const char* Label, EBrowserMenu Menu) {
 				auto Generate = [Weak, Menu]() -> std::shared_ptr<MWidget> {
 					auto V = Weak.lock();
 					if (!V || !V->Live()) return {};
-					return V->GetItemContextMenu(Menu == EBrowserMenu::Context ? V->Cursor() : FId{}, {}, Menu);
+					return V->GetItemContextMenu(Menu == EBrowserMenu::Context ? V->Cursor() : FBrowserItem{}, {}, Menu);
 				};
 				if (Menu == EBrowserMenu::Create) return MNew<SComboButton>({.Caption = Label, .OnGetMenuContent = Generate});
 				auto Row = MNew<MHorizontalBox>({});
@@ -267,11 +276,11 @@ namespace Durin::ContentBrowser::Private
 			Options->AddSlot({.Content = Bar, .Layout = {.Padding = {0, 4, 6, 4}}});
 			Root->AddSlot({.Content = Navigation});
 
-			Tree = MNew<MTreeView>({.ItemHeight = 26, .OnGenerateRow = [Weak](FId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			Tree = MNew<MTreeView<FFolder>>({.ItemHeight = 26, .TreeItemsSource = &Folders.Roots, .OnGenerateRow = [Weak](FFolder Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
-				if (!V || V->Lifetime.expired() || !Id.Value) return {};
+				if (!V || V->Lifetime.expired() || !Id) return {};
 				auto Row = MNew<MIconTreeRow>({.Indent = 14});
-				if (Id == FavoritesGroup)
+				if (Id == V->Folders.FavoritesGroup)
 				{
 					Row->SetToolTipText("Favorite folders");
 					Row->Bind("Favorites", nullptr, true);
@@ -280,37 +289,48 @@ namespace Durin::ContentBrowser::Private
 				if (const auto* Favorite = V->FavoritePath(Id))
 				{
 					Row->SetToolTipText(*Favorite);
-					Row->Bind(FolderName(*Favorite), &FMonaStyles::Folder);
+					Row->Bind(FBrowserFolderTree::FolderName(*Favorite), &FMonaStyles::Folder);
 					return Row;
 				}
-				if (Id.Value > V->Paths.size()) return {};
-				const auto& Path = V->Paths[Id.Value - 1];
+				const auto& Path = Id->Path;
 				const auto Mount = V->Browser.Model.ResolveMountPath(Path);
 				auto Label = Mount ? Mount.VirtualPath : Path;
 				Row->SetToolTipText(Label);
-				const bool RootFolder = Id.Value <= V->RootCount;
+				const bool RootFolder = Id->Root;
 				const bool Shared = RootFolder && Mount && (Mount.Mount->Owner == EMountOwner::Engine
 					|| Mount.Mount->Owner == EMountOwner::Extension);
-				Row->Bind(FolderName(Label),
+				Row->Bind(FBrowserFolderTree::FolderName(Label),
 					Shared ? &FMonaStyles::SharedFolder : &FMonaStyles::Folder, RootFolder);
 				return Row;
-			}});
-			Tree->SetOnExpansionChanged([Weak](FId, bool) {
-				if (auto V = Weak.lock()) { V->FoldersDirty = true; V->Root->RequestWidgetUpdate(); }
+			}, .OnGetChildren = [Weak](const FFolder& Node, auto& Out) {
+				if (auto V = Weak.lock()) V->Folders.GetChildren(Node, Out);
+			},
+			.IsSelectable = [](const FFolder& Node) { return !Node->Path.empty(); },
+			.OnGetParent = [](const FFolder& Node) { return Node->Parent.lock(); }});
+			Tree->SetOnExpansionChanged([Weak](const FFolder& Node, bool Open) {
+				if (auto V = Weak.lock(); V && V->Folders.ExpansionChanged(Node, Open)) V->RequestUpdate();
+			});
+			Tree->SetOnItemsProjected([Weak] {
+				if (auto V = Weak.lock()) V->RestoreFolderSelection();
 			});
 			Tree->SetControlSpaceSelectionEnabled(false);
 			Tree->SetSelectionMode(EMonaSelectionMode::Single);
-			Tree->SetOnSelectionChanged([Weak](FId Id, EMonaSelectInfo Info) {
+			Tree->SetOnSelectionChanged([Weak](FFolder Id, EMonaSelectInfo Info) {
 				if (Info == EMonaSelectInfo::Direct) return;
 				auto V = Weak.lock();
-				if (V && V->Live() && Id.Value) V->OpenFolder(Id);
+				if (V && V->Live() && Id) V->OpenFolder(Id);
 			});
-			List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 24, .OnGenerateRow =
-				[Weak](FId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			TMonaItemsSource<FBrowserItem> Source(&Items.Rows(), [Weak](std::span<const FBrowserItem> Rows, const FBrowserItem& Item) -> std::optional<int32> {
+				const auto V = Weak.lock();
+				if (!V || V->Lifetime.expired()) return {};
+				return ContentBrowserQuery::FRowLess{V->Browser.Model.IsSortAscending()}.Find(Rows, Item);
+			});
+			List = MNew<MListView<FBrowserItem>>({.ItemHeight = 24, .ListItemsSource = std::move(Source), .OnGenerateRow =
+				[Weak](FBrowserItem Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 					auto V = Weak.lock();
-					if (!V || V->Lifetime.expired() || !Id.Value || !V->Records || Id.Value > V->Records->Items.size()) return {};
+					if (!V || V->Lifetime.expired()) return {};
 					auto Row = MNew<MBrowserRow>({});
-					Row->Record = V->Records->Items[Id.Value - 1];
+					Row->Record = Id;
 					Row->BeginDrag = V->StartDrag;
 					return Row;
 				}, .SelectionMode = EMonaSelectionMode::Multi});
@@ -359,11 +379,7 @@ namespace Durin::ContentBrowser::Private
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
 				.HintText("Search folders…")
 				.OnTextChanged([Weak](std::string_view) {
-					if (auto V = Weak.lock(); V && V->Live())
-					{
-						V->FoldersDirty = true;
-						V->Root->RequestWidgetUpdate();
-					}
+					if (auto V = Weak.lock(); V && V->Live()) V->RequestUpdate();
 				}));
 			FolderSearch->GetInput()->SetName("Search folders");
 			FolderSearch->GetInput()->SetToolTipText("Filter loaded folders by name");
@@ -406,7 +422,7 @@ namespace Durin::ContentBrowser::Private
 				if (auto V = Weak.lock(); V && V->Live())
 				{
 					V->FolderSearch->GetInput()->ResetText("");
-					V->FoldersDirty = V->RevealFolder = true;
+					V->LocateFolder = true;
 					V->Root->RequestWidgetUpdate();
 					V->Tree->RequestFocus();
 				}
@@ -414,8 +430,9 @@ namespace Durin::ContentBrowser::Private
 			auto Collapse = MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(EEditorIcon::CollapseAll).Compact(true).Entry({"Collapse all folders", {[Weak] {
 				if (auto V = Weak.lock(); V && V->Live())
 				{
-					V->RevealFolder = false;
-					V->Expanded.clear();
+					V->LocateFolder = false;
+					V->RevealPath.clear();
+					V->Folders.ClearExpansion();
 					V->Tree->ClearExpandedItems();
 					V->Tree->RequestFocus();
 				}
@@ -488,39 +505,24 @@ namespace Durin::ContentBrowser::Private
 			if (std::exchange(Browser.bFocusSearch, false)) FocusSearch();
 			RefreshFolders();
 			UpdateSplitter();
-			const bool Changed = Items.begin() != Model.GetItems().begin();
+			const bool Changed = ItemsRevision != Model.GetItemsRevision();
 			if (Changed)
 			{
 				// A new projection invalidates positional gestures.
 				PressedKey.reset();
-				Items = Model.GetItems();
-				Indices.clear();
-				Indices.reserve(Items.size());
-				for (size_t I = 0; I < Items.size(); ++I) Indices.emplace(Items[I].GetItemKey(), FId{I + 1});
-				DetailsDirty = true;
+				ItemsRevision = Model.GetItemsRevision();
 			}
-			if (DetailsDirty || RowPresentation != Browser.PresentationRevision)
-			{
-				// A sort or filter changes order only. New records or presentation rules retire the old cells.
-				auto Next = Items.GetRecords();
-				const bool Rebind = Records != Next || RowPresentation != Browser.PresentationRevision;
-				Records = std::move(Next);
-				RowPresentation = Browser.PresentationRevision;
-				std::vector<FId> Order;
-				Order.reserve(Items.size());
-				for (auto Index : Items.GetIndices()) Order.push_back({Index + 1});
-				List->SetItemsSource(FMonaListItemsSource::Create(Order));
-				if (Rebind) List->RebuildList();
-				DetailsDirty = false;
-			}
-			UpdateBody(Changed);
-			RestoreSelection();
+			const bool Rebind = RowPresentation != Browser.PresentationRevision;
+			RowPresentation = Browser.PresentationRevision;
+			if (Rebind) List->RebuildList();
+			else if (Changed) List->RequestListRefresh();
+			UpdateBody(Changed, Rebind);
 			ZoomTrack->SetValue(Browser.IconSize);
 			PresentThumbnails();
 			const auto Count = Browser.SelectionState.Selected.size();
 			std::string Message = std::format("{} {}", Items.size(), Items.size() == 1 ? "item" : "items");
 			if (Count) Message += std::format("    ·    {} selected", Count);
-			if (const auto* Item = Primary(Cursor()); Count == 1 && Item && Browser.SelectionState.Selected.contains(Item->GetItemKey()))
+			if (const auto Item = Cursor(); Count == 1 && Item && Browser.SelectionState.Selected.contains(Item->GetItemKey()))
 				Message += "    ·    " + Item->GetItemName();
 			if (Model.IsLoading()) Message = "Loading content...";
 			else if (!Model.GetEnumerationDiagnostics().empty()) Message = Model.GetEnumerationDiagnostics().front().Message;
@@ -557,8 +559,8 @@ namespace Durin::ContentBrowser::Private
 		{
 			if (!Live() || Event.Mods != EKeyModFlags::None || Event.GetAction() != EMonaAction::Accept
 				|| !Results()->HasFocus()) return false;
-			if (!Event.bRepeat && Items.begin() == Browser.Model.GetItems().begin())
-				if (const auto* Item = Primary(Cursor())) Browser.Execute(EBrowserCommand::Open, Item);
+			if (!Event.bRepeat && ItemsRevision == Browser.Model.GetItemsRevision())
+				if (auto Item = Cursor()) Browser.Execute(EBrowserCommand::Open, Item.get());
 			return true;
 		}
 
@@ -567,7 +569,7 @@ namespace Durin::ContentBrowser::Private
 			if (!Live()) return;
 			UpdateSplitter();
 			const auto Previous = Results();
-			UpdateBody(false);
+			UpdateBody(false, false);
 			if (Previous != Results()) RestoreSelection();
 		}
 
@@ -642,7 +644,7 @@ namespace Durin::ContentBrowser::Private
 			std::shared_ptr<MSizeBox> Body = MNew<MSizeBox>({});
 			std::optional<std::string> Next;
 			std::string Physical, Virtual, Parent;
-			std::shared_ptr<const FContentBrowserDirectorySnapshot> Children;
+			bool Dirty = true;
 			std::function<void(std::string)> Navigate;
 		};
 		std::shared_ptr<FDestinationPicker> Picker;
@@ -660,10 +662,10 @@ namespace Durin::ContentBrowser::Private
 				P.Physical.clear();
 				P.Virtual.clear();
 				P.Parent.clear();
-				P.Children.reset();
+				P.Dirty = true;
 				if (Resolved && Resolved.Mount->bContentWritable)
 				{
-					P.Physical = Resolved.NormalizedPhysicalPath;
+					P.Physical = FContentBrowserModel::DirectoryKey(Resolved.NormalizedPhysicalPath);
 					P.Virtual = Browser.PhysicalToVirtualDirectory(P.Physical);
 					if (Browser.CanManageFolder(P.Physical, P.Virtual))
 						P.Parent = std::filesystem::path(P.Physical).parent_path().generic_string();
@@ -675,15 +677,11 @@ namespace Durin::ContentBrowser::Private
 				P.Accept->SetEnabled(!P.Virtual.empty() && Browser.CanWriteDirectory(P.Physical, P.Virtual));
 				P.Body->SetContent(MNew<MLabel>({.Text = "Loading folders..."}));
 			}
-			else if (P.Virtual.empty()) return;
+			else if (!P.Dirty) return;
 
-			if (!P.Virtual.empty())
-			{
-				auto Snapshot = Model.GetDirectorySnapshot(P.Physical);
-				if (!Snapshot) return Model.RequestDirectoryChildrenSnapshot(P.Physical);
-				if (Snapshot == P.Children) return;
-				P.Children = std::move(Snapshot);
-			}
+			P.Dirty = false;
+			const auto* Snapshot = P.Virtual.empty() ? nullptr : Model.GetDirectorySnapshot(P.Physical);
+			if (!P.Virtual.empty() && !Snapshot) return Model.RequestDirectoryChildrenSnapshot(P.Physical);
 			auto Rows = MNew<MVerticalBox>({});
 			bool Empty = true;
 			auto Add = [&](std::string Label, std::string Path) {
@@ -694,9 +692,9 @@ namespace Durin::ContentBrowser::Private
 				Button->SetStyleRole(&FMonaStyles::Tool);
 				Rows->AddSlot({.Content = Button});
 			};
-			if (P.Children)
+			if (Snapshot)
 			{
-				for (const auto& Child : P.Children->Children)
+				for (const auto& Child : Snapshot->Children)
 				{
 					auto Label = Child.filename().generic_string();
 					if (!Model.IsShowingHiddenFiles() && Label.starts_with('.')) continue;
@@ -706,7 +704,7 @@ namespace Durin::ContentBrowser::Private
 			else for (const auto& Mount : Model.GetMounts())
 				if (Mount.bContentWritable) Add(Mount.VirtualRoot, Mount.PhysicalRoot);
 			if (Empty) Rows->AddSlot({.Content = MNew<MLabel>({
-				.Text = P.Children ? "No subfolders" : "No writable content roots"})});
+				.Text = Snapshot ? "No subfolders" : "No writable content roots"})});
 			auto Scroll = MNew<MScrollBox>({});
 			Scroll->AddSlot({.Content = Rows});
 			if (P.Body->HasFocusWithin()) P.Cancel->RequestFocus();
@@ -737,7 +735,7 @@ namespace Durin::ContentBrowser::Private
 			Issue.reset();
 		}
 
-		auto Results() const -> std::shared_ptr<MListView<FMonaListItemId>> { return Grid ? Grid : List; }
+		auto Results() const -> std::shared_ptr<MListView<FBrowserItem>> { return Grid ? Grid : List; }
 
 		auto ShowInfo() -> void
 		{
@@ -753,24 +751,6 @@ namespace Durin::ContentBrowser::Private
 			Box->AddSlot({.Content = Cancel});
 			auto Size = MNew<MSizeBox>({.Width = {.Override = 340}, .Height = {.Override = 320}, .Content = Box});
 			Modal->Open(Size, Cancel, Root, Results());
-		}
-
-		// Both views use record IDs. Browser commands address the current display order.
-		auto Position(FId Record) const -> FId
-		{
-			auto Index = List->IndexOfItem(Record);
-			return Index ? FId{uint64(*Index) + 1} : FId{};
-		}
-
-		auto RecordId(FId Position) const -> FId
-		{
-			const auto Order = List->GetItems();
-			return Position.Value && Position.Value <= Order.size() ? Order[Position.Value - 1] : FId{};
-		}
-
-		auto Primary(FId Id) const -> const FContentBrowserItem*
-		{
-			return Id.Value && Id.Value <= Items.size() ? &Items[Id.Value - 1] : nullptr;
 		}
 
 		auto GenerateMenu(FName Name, std::vector<FBrowserAction> Actions) -> std::shared_ptr<MWidget>
@@ -796,11 +776,11 @@ namespace Durin::ContentBrowser::Private
 			return Content;
 		}
 
-		auto GetItemContextMenu(FId Id, std::string Path, EBrowserMenu Menu, std::optional<FVector2f> Point = {})
+		auto GetItemContextMenu(FBrowserItem Id, std::string Path, EBrowserMenu Menu, std::optional<FVector2f> Point = {})
 			-> std::shared_ptr<MWidget>
 		{
-			if (Items.begin() != Browser.Model.GetItems().begin()) return {};
-			auto* Item = Primary(Id);
+			if (ItemsRevision != Browser.Model.GetItemsRevision()) return {};
+			auto* Item = Id.get();
 			const auto& Selected = Browser.SelectionState.Selected;
 			if (Item && !Selected.contains(Item->GetItemKey())) Item = nullptr;
 			const bool Folder = !Path.empty() || (Item && std::ranges::any_of(Selected, [](const auto& Key) {
@@ -826,10 +806,11 @@ namespace Durin::ContentBrowser::Private
 			return GenerateMenu("ContentBrowser.AssetContextMenu", std::move(Actions));
 		}
 
-		static auto Hit(const MListViewBase& View, FVector2f Point) -> FId
+		template<typename ViewType>
+		static auto Hit(const ViewType& View, FVector2f Point) -> typename ViewType::FItem
 		{
 			for (const auto& Row : View.GetRealizedRows())
-				if (Row->GetArrangedGeometry().Clip.Contains(Point)) return View.GetItemId(*Row).value_or(FId{});
+				if (Row->GetArrangedGeometry().Clip.Contains(Point)) return View.ItemFromWidget(*Row);
 			return {};
 		}
 
@@ -837,24 +818,24 @@ namespace Durin::ContentBrowser::Private
 		{
 			Operation.reset();
 			Drag.reset();
-			DragOrder = {};
+			DragRevision = 0;
 		}
 
 		auto DragCurrent() const -> bool
 		{
-			if (!Live() || !Drag || !Browser.GetDataSubsystem() || DragOrder.begin() != Browser.Model.GetItems().begin()) return false;
+			if (!Live() || !Drag || !Browser.GetDataSubsystem() || DragRevision != Browser.Model.GetItemsRevision()) return false;
 			return std::ranges::all_of(Drag->Items, [&](const auto& Item) {
-				return Indices.contains(Item.GetItemKey()) && std::ranges::all_of(Item.InternalItems,
+				return Browser.Model.FindVisible(Item.GetItemKey()) && std::ranges::all_of(Item.InternalItems,
 					[](const auto& Part) { return Part.GetOwnerDataSource() != nullptr; });
 			});
 		}
 
-		auto BeginDrag(FId Id) -> std::shared_ptr<FMonaDragDropOperation>
+		auto BeginDrag(FBrowserItem Id) -> std::shared_ptr<FMonaDragDropOperation>
 		{
-			const auto* Item = Primary(Id);
-			if (!Item || Item->IsRedirector() || Items.begin() != Browser.Model.GetItems().begin()
+			const auto* Item = Id.get();
+			if (!Item || Item->IsRedirector() || ItemsRevision != Browser.Model.GetItemsRevision()
 				|| !Browser.SelectionState.Selected.contains(Item->GetItemKey())) return {};
-			DragOrder = Items;
+			DragRevision = ItemsRevision;
 			Drag = std::make_shared<FDragSnapshot>();
 			Drag->Items = ContentBrowserQuery::CopySelection(Items, Browser.SelectionState.Selected);
 			if (Drag->Items.size() != Browser.SelectionState.Selected.size() || !DragCurrent())
@@ -882,12 +863,12 @@ namespace Durin::ContentBrowser::Private
 			if (Tree->GetArrangedGeometry().Clip.Contains(Point))
 			{
 				const auto Id = Hit(*Tree, Point);
-				if (!Id.Value || Id.Value > Paths.size()) return false;
-				Physical = Paths[Id.Value - 1];
+				if (!Id || Id->Favorite || Id == Folders.FavoritesGroup) return false;
+				Physical = Id->Path;
 			}
 			else if (Results()->GetArrangedGeometry().Clip.Contains(Point))
 			{
-				const auto* Target = Primary(Position(Grid ? Grid->Hit(Point) : Hit(*List, Point)));
+				const auto Target = Grid ? Grid->Hit(Point) : Hit(*List, Point);
 				if (Target && !Target->IsFolder()) return false;
 				Physical = Target ? ItemAttributes::PhysicalPath(*Target) : Browser.Model.GetCurrentPhysicalPath();
 			}
@@ -912,8 +893,8 @@ namespace Durin::ContentBrowser::Private
 			const auto Point = Event.Position;
 			if (Keyboard ? Tree->HasFocusWithin() : Tree->GetArrangedGeometry().Clip.Contains(Point))
 			{
-				const auto Id = Keyboard ? Tree->GetSelection().GetSelectorItem().value_or(FId{}) : Hit(*Tree, Point);
-				if (Id == FavoritesGroup) return true;
+				const auto Id = Keyboard ? Tree->GetSelectorItem() : Hit(*Tree, Point);
+				if (Id == Folders.FavoritesGroup) return true;
 				std::string Path = Browser.Model.GetCurrentPhysicalPath();
 				if (const auto* Favorite = FavoritePath(Id))
 				{
@@ -921,20 +902,20 @@ namespace Durin::ContentBrowser::Private
 					if (!Resolved) return true;
 					Path = Resolved->PhysicalPath.generic_string();
 				}
-				else if (Id.Value && Id.Value <= Paths.size()) Path = Paths[Id.Value - 1];
+				else if (Id) Path = Id->Path;
 				Root->PushMenu(GetItemContextMenu({}, Path, EBrowserMenu::Context, Point), Point);
 			}
 			else if (Keyboard ? Results()->HasFocusWithin() : Body->GetArrangedGeometry().Clip.Contains(Point))
 			{
-				auto Id = Keyboard ? Cursor() : Position(Grid ? Grid->Hit(Point) : Hit(*List, Point));
-				const auto* Item = Primary(Id);
+				auto Id = Keyboard ? Cursor() : (Grid ? Grid->Hit(Point) : Hit(*List, Point));
+				const auto* Item = Id.get();
 				const bool Create = Event.Has(EKeyModFlags::Control);
 				if (!Create && (!Item || !Browser.SelectionState.Selected.contains(Item->GetItemKey())))
 				{
-					if (Item) Results()->SetSelection(RecordId(Id), EMonaSelectInfo::MouseClick);
+					if (Item) Results()->SetSelection(Id, EMonaSelectInfo::MouseClick);
 					else Browser.ClearSelection();
 				}
-				Root->PushMenu(GetItemContextMenu(Create ? FId{} : Id, {}, Create ? EBrowserMenu::Create : EBrowserMenu::Context, Point), Point);
+				Root->PushMenu(GetItemContextMenu(Create ? FBrowserItem{} : Id, {}, Create ? EBrowserMenu::Create : EBrowserMenu::Context, Point), Point);
 			}
 			else return false;
 			return true;
@@ -943,13 +924,13 @@ namespace Durin::ContentBrowser::Private
 		auto FindFolder(uint32 Codepoint) -> bool
 		{
 			if (!Codepoint) return false;
-			auto Match = TypeAhead.Match(*Tree, Codepoint, [this](FId Id) {
-				if (const auto* Favorite = FavoritePath(Id)) return FolderName(*Favorite);
-				const auto& Path = Paths.at(Id.Value - 1);
-				auto Virtual = Id.Value <= RootCount ? Browser.PhysicalToVirtualDirectory(Path) : std::string{};
-				return FolderName(Virtual.empty() ? Path : Virtual);
+			auto Match = TypeAhead.Match(*Tree, Codepoint, [this](FFolder Id) {
+				if (const auto* Favorite = FavoritePath(Id)) return FBrowserFolderTree::FolderName(*Favorite);
+				const auto& Path = Id->Path;
+				auto Virtual = Id->Root ? Browser.PhysicalToVirtualDirectory(Path) : std::string{};
+				return FBrowserFolderTree::FolderName(Virtual.empty() ? Path : Virtual);
 			});
-			if (Match.Value)
+			if (Match)
 			{
 				Tree->SetSelection(Match);
 				Tree->RequestScrollIntoView(Match);
@@ -978,16 +959,16 @@ namespace Durin::ContentBrowser::Private
 			}
 			if (Event.Mods == (EKeyModFlags::Control | EKeyModFlags::Shift) && Event.Key == EKey::N) Command = NewFolder;
 			if (!Command) return false;
-			if (Event.bRepeat || Pending || Items.begin() != Browser.Model.GetItems().begin()) return true;
+			if (Event.bRepeat || Pending || ItemsRevision != Browser.Model.GetItemsRevision()) return true;
 			std::string Path;
 			if (Tree->HasFocusWithin())
 			{
 				if (*Command == Copy || *Command == Duplicate) return true;
 				if (*Command == Rename || *Command == Delete)
 				{
-					auto Id = Tree->GetSelection().GetSelectorItem();
-					if (!Id || !Id->Value || Id->Value > Paths.size()) return true;
-					Path = Paths[Id->Value - 1];
+					auto Id = Tree->GetSelectorItem();
+					if (!Id || Id->Favorite || Id == Folders.FavoritesGroup) return true;
+					Path = Id->Path;
 				}
 			}
 			Defer([this, Current = Browser.ActionGuard(), Key = *Command, Path] {
@@ -1106,7 +1087,7 @@ namespace Durin::ContentBrowser::Private
 			}
 		}
 
-		auto UpdateBody(bool Changed) -> void
+		auto UpdateBody(bool Changed, bool Rebind) -> void
 		{
 			const bool Tiles = Browser.ViewMode == EContentBrowserViewMode::Grid;
 			if (Tiles) Sort->SetCollapsed(true);
@@ -1114,14 +1095,14 @@ namespace Durin::ContentBrowser::Private
 			const auto Geometry = Body->GetArrangedGeometry();
 			const auto Layout = Grid && !Geometry.IsArranged() ? Grid->GetTileLayout() : TileLayout(Geometry);
 			const bool Replace = Tiles ? !Grid || Grid->GetTileLayout() != Layout : !Details->GetParent();
-			const bool Reflow = Tiles && (Replace || Grid->GetItemsSource() != List->GetItemsSource());
-			FId Target = Replace || Changed ? Cursor() : FId{};
-			FId Anchor;
+			const bool Reflow = Tiles && (Replace || Changed);
+			FBrowserItem Target = Replace || Changed ? Cursor() : FBrowserItem{};
+			FBrowserItem Anchor;
 			if (Reflow && Grid)
 			{
 				// Restore the first visible item by key. Only follow a cursor that was on screen.
-				if (const auto It = Indices.find(Grid->FirstVisibleKey()); It != Indices.end()) Anchor = It->second;
-				Target = Grid->IsCursorVisible() ? Cursor() : FId{};
+				Anchor = Browser.Model.FindVisible(Grid->FirstVisibleKey());
+				Target = Grid->IsCursorVisible() ? Cursor() : FBrowserItem{};
 			}
 			if (Replace)
 			{
@@ -1129,14 +1110,14 @@ namespace Durin::ContentBrowser::Private
 				if (Tiles)
 				{
 					if (Grid) Grid->ReleaseImages();
-					Grid = MNew<MBrowserGrid>({.Layout = Layout,
+					Grid = MNew<MBrowserGrid>({.Layout = Layout, .ListItemsSource = List->GetItemsSource(),
 						.OnZoom = [Weak = weak_from_this()](float Delta) {
 							if (auto V = Weak.lock()) V->Zoom(Delta);
 						}});
 					Grid->OnVisibleRowsChanged = [Weak = weak_from_this()] {
 						if (auto V = Weak.lock(); V && V->Live() && V->Grid)
 						{
-							V->Grid->RequestThumbnails(*V->Browser.ThumbnailReferences);
+							V->Grid->RequestThumbnails(*V->Browser.ThumbnailReferences, V->Items);
 							V->PresentThumbnails();
 						}
 					};
@@ -1149,78 +1130,83 @@ namespace Durin::ContentBrowser::Private
 					ReleaseGrid();
 					Body->SetContent(Details);
 				}
-				if (Focused) (Grid ? std::static_pointer_cast<MListView<FMonaListItemId>>(Grid) : List)->RequestFocus();
+				if (Focused) (Grid ? std::static_pointer_cast<MListView<FBrowserItem>>(Grid) : List)->RequestFocus();
 			}
-			if (Reflow)
+			else if (Grid)
 			{
-				Grid->SetItems(Items, List->GetItemsSource(), RowPresentation);
-				if (Anchor.Value) Grid->RestoreScrollAnchor({RecordId(Anchor)});
+				if (Rebind) Grid->RebuildList();
+				else if (Changed) Grid->RequestListRefresh();
 			}
+			if (Anchor) PendingAnchor = Anchor;
 			if (!Items.empty() && !Browser.Model.IsLoading() && Geometry.IsArranged())
 			{
-				if (const auto Index = Browser.TakeRevealIndex()) Target = {uint64(*Index) + 1};
-				else if (Browser.bResetContentScroll) Target = {1};
+				if (auto Item = Browser.TakeRevealItem()) Target = std::move(Item);
+				else if (Browser.bResetContentScroll) Target = Items.Rows().front();
 				Browser.bResetContentScroll = false;
 			}
-			if (Target.Value)
-			{
-				if (Grid) Grid->RequestScrollIntoView(RecordId(Target));
-				else List->RequestScrollIntoView(RecordId(Target));
-			}
+			if (Target) PendingReveal = Target;
+			if (!Results()->IsPendingRefresh()) RestoreResults();
+		}
+
+		auto RestoreResults() -> void
+		{
+			auto View = Results();
+			if (auto Anchor = std::exchange(PendingAnchor, {})) View->RestoreScrollAnchor({Anchor});
+			if (auto Item = std::exchange(PendingReveal, {})) View->RequestScrollIntoView(Item);
+			RestoreSelection();
 		}
 
 		auto Live() const -> bool { return !Lifetime.expired() && Root->IsMounted(); }
-		auto OnItemDoubleClicked(FId Id) -> void
+		auto OnItemDoubleClicked(FBrowserItem Id) -> void
 		{
-			const auto* Item = Primary(Id);
-			if (!Item || Items.begin() != Browser.Model.GetItems().begin()
+			const auto* Item = Id.get();
+			if (!Item || ItemsRevision != Browser.Model.GetItemsRevision()
 				|| PressedKey != Item->GetItemKey() || Browser.SelectionState.Selected.size() != 1
 				|| !Browser.SelectionState.Selected.contains(*PressedKey)) return;
 			PressedKey.reset();
 			Browser.Execute(EBrowserCommand::Open, Item);
 		}
 
-		auto BindResults(MListViewBase& View) -> void
+		auto BindResults(MListView<FBrowserItem>& View) -> void
 		{
 			const auto Weak = weak_from_this();
-			View.SetOnSelectionChanged([Weak, &View](FId, EMonaSelectInfo Info) {
+			View.SetOnItemsProjected([Weak, &View] {
+				if (auto V = Weak.lock(); V && V->Live() && V->Results().get() == &View) V->RestoreResults();
+			});
+			View.SetOnSelectionChanged([Weak, &View](FBrowserItem, EMonaSelectInfo Info) {
 				if (Info == EMonaSelectInfo::Direct) return;
 				auto V = Weak.lock();
-				if (!V || !V->Live() || V->Results().get() != &View || V->Items.begin() != V->Browser.Model.GetItems().begin()) return;
+				if (!V || !V->Live() || V->Results().get() != &View || V->ItemsRevision != V->Browser.Model.GetItemsRevision()) return;
 				FContentBrowserItemKeySet Keys;
-				for (auto Id : View.GetSelectedItems())
-					if (const auto* Item = V->Primary(V->Position(Id))) Keys.insert(Item->GetItemKey());
+				for (const auto& Item : View.GetSelectedItems()) Keys.insert(Item->GetItemKey());
 				V->Browser.SetSelection(std::move(Keys));
 			});
-			View.SetOnItemClicked([Weak](FId Id) {
-				if (auto V = Weak.lock(); V && V->Live())
-					if (const auto* Item = V->Primary(V->Position(Id))) V->PressedKey = Item->GetItemKey();
+			View.SetOnItemClicked([Weak](const FBrowserItem& Item) {
+				if (auto V = Weak.lock(); V && V->Live()) V->PressedKey = Item->GetItemKey();
 			});
-			View.SetOnMouseButtonDoubleClick([Weak](FId Id) {
-				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(V->Position(Id));
+			View.SetOnMouseButtonDoubleClick([Weak](FBrowserItem Id) {
+				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(Id);
 			});
 		}
 
 		auto RestoreSelection() -> void
 		{
 			auto View = Results();
-			const auto& Selection = View->GetSelection();
-			std::vector<FId> Visible;
+			std::vector<FBrowserItem> Visible;
 			bool Changed = false;
 			for (const auto& Key : Browser.SelectionState.Selected)
 			{
-				auto It = Indices.find(Key);
-				if (It == Indices.end()) continue;
-				const auto Id = RecordId(It->second);
+				const auto Id = Browser.Model.FindVisible(Key);
+				if (!Id) continue;
 				Visible.push_back(Id);
-				Changed |= !Selection.IsSelected(Id);
+				Changed |= !View->IsItemSelected(Id);
 			}
-			if (Changed || Visible.size() != size_t(Selection.GetSelectedCount())) View->SetSelection(Visible);
+			if (Changed || Visible.size() != size_t(View->GetNumItemsSelected())) View->SetSelection(Visible);
 		}
 
-		auto Cursor() const -> FId
+		auto Cursor() const -> FBrowserItem
 		{
-			return Position(Results()->GetSelection().GetSelectorItem().value_or(FId{}));
+			return Results()->GetSelectorItem();
 		}
 
 		auto BuildPath() -> void
@@ -1261,33 +1247,21 @@ namespace Durin::ContentBrowser::Private
 			Crumbs->SetContent(Line);
 		}
 
-		// Real tree IDs are one-based indices in Paths. Keep aliases outside that
-		// range so file operations can never act on a bookmark by accident.
-		static constexpr FId FavoritesGroup{uint64(1) << 32};
+		FBrowserFolderTree Folders;
 
-		static auto FolderName(std::string_view Path) -> std::string
+		static auto FavoritePath(const FFolder& Node) -> const std::string*
 		{
-			while (Path.ends_with('/')) Path.remove_suffix(1);
-			return std::string(Path.substr(Path.rfind('/') + 1));
+			return Node && Node->Favorite ? &Node->Path : nullptr;
 		}
 
-		auto FavoritePath(FId Id) const -> const std::string*
+		auto OpenFolder(const FFolder& Node) -> void
 		{
-			if (Id.Value <= FavoritesGroup.Value) return nullptr;
-			const auto Index = Id.Value - FavoritesGroup.Value - 1;
-			return Index < Favorites.size() ? &Favorites[Index] : nullptr;
-		}
-
-		auto OpenFolder(FId Id) -> void
-		{
-			const auto* Path = FavoritePath(Id);
-			if (!Path && Id.Value && Id.Value <= Paths.size()) Path = &Paths[Id.Value - 1];
-			if (!Path) return;
-			if (!Browser.NavigateToPhysical(*Path))
+			if (!Node || Node == Folders.FavoritesGroup) return;
+			if (!Browser.NavigateToPhysical(Node->Path))
 			{
 				Root->RequestWidgetUpdate();
 				Notice = "Folder is no longer available";
-				RevealFolder = FoldersDirty = true;
+				LocateFolder = true;
 			}
 		}
 
@@ -1295,116 +1269,43 @@ namespace Durin::ContentBrowser::Private
 		{
 			auto& Model = Browser.Model;
 			const auto& Current = Model.GetCurrentVirtualPath();
-			const auto& Saved = Browser.PresentationSettings.FavoriteFolders;
-			const bool FavoritesChanged = Favorites != Saved;
-			if (!FavoritesChanged && !FoldersDirty && DirectoryRevision == Model.GetDirectoryRevision() && Current == Directory
-				&& ShowHidden == Model.IsShowingHiddenFiles()) return;
-			FoldersDirty = false;
-			DirectoryRevision = Model.GetDirectoryRevision();
-			ShowHidden = Model.IsShowingHiddenFiles();
 			if (Current != Directory)
 			{
 				Directory = Current;
 				Notice.clear();
 				BuildPath();
-				RevealFolder = true;
+				LocateFolder = true;
 			}
-			for (size_t I = 0; AppliedFilter.empty() && I < Paths.size(); ++I)
+			const bool Locate = std::exchange(LocateFolder, false);
+			if (Locate)
 			{
-				if (Tree->IsItemExpanded({I + 1})) Expanded.insert(Paths[I]);
-				else Expanded.erase(Paths[I]);
+				CurrentFolder = FContentBrowserModel::DirectoryKey(Model.GetCurrentPhysicalPath().empty()
+					? Current : Model.GetCurrentPhysicalPath());
+				RevealPath = CurrentFolder;
 			}
-			std::vector<std::string> Next;
-			std::vector<FMonaTreeItemsSource::FItem> Nodes;
-			auto Append = [&](const std::string& Parent, FId ParentId) {
-				auto Snapshot = Model.GetDirectorySnapshot(Parent);
-				if (!Snapshot) { Model.RequestDirectoryChildrenSnapshot(Parent); return; }
-				for (const auto& Child : Snapshot->Children)
-				{
-					if (!Model.IsShowingHiddenFiles() && Child.filename().generic_string().starts_with('.')) continue;
-					Next.push_back(Child.lexically_normal().generic_string());
-					Nodes.push_back({{Next.size()}, ParentId});
-				}
-			};
-			Append("/", {});
-			RootCount = Next.size();
-			// Root IDs are positional. Prioritize project content before assigning children.
-			auto Project = std::ranges::find_if(Next, [&](const auto& Path) {
-				return Browser.PhysicalToVirtualDirectory(Path) == FMountPaths::ProjectContentMountRoot;
-			});
-			if (Project != Next.end()) std::rotate(Next.begin(), Project, std::next(Project));
-			FId Selected;
-			for (size_t I = 0; I < Next.size(); ++I)
+			const bool FavoritesChanged = Folders.SetFavorites(Browser.PresentationSettings.FavoriteFolders);
+			const auto Change = Folders.Refresh(Model, FolderSearch->GetInput()->GetCurrentText(), FavoritesChanged, RevealPath, Locate);
+			if (Change == FBrowserFolderTree::EChange::None && !Locate) return;
+			if (Change == FBrowserFolderTree::EChange::Restore) Tree->SetExpandedItems(Folders.OpenItems());
+			else if (Change == FBrowserFolderTree::EChange::Refresh) Tree->RequestTreeRefresh();
+			if (!Folders.IsFiltered())
 			{
-				const auto Path = Next[I];
-				const FId Id{I + 1};
-				auto Virtual = Browser.PhysicalToVirtualDirectory(Path);
-				if (Virtual.empty()) Virtual = Path;
-				if (!Virtual.ends_with('/')) Virtual += '/';
-				if (Virtual == Current || Path == Model.GetCurrentPhysicalPath()) Selected = Id;
-				if (!Nodes[I].Parent.Value || Current.starts_with(Virtual) || Expanded.contains(Next[Nodes[I].Parent.Value - 1]))
-				{
-					Append(Path, Id);
-				}
-			}
-			const auto Filter = FolderSearch->GetInput()->GetCurrentText();
-			if (FavoritesChanged || Next != Paths || AppliedFilter != Filter)
-			{
-				if (AppliedFilter.empty()) ExpandFavorites = Tree->IsItemExpanded(FavoritesGroup);
-				if (Saved.size() > Favorites.size()) ExpandFavorites = true;
-				AppliedFilter = Filter;
-				Paths = std::move(Next);
-				Favorites = Saved;
-				if (!AppliedFilter.empty())
-				{
-					// Search cached paths without recursively scanning mounts or changing expansion.
-					Nodes.clear();
-					for (size_t I = 0; I < Paths.size(); ++I)
+				if (FavoritesChanged && !Browser.PresentationSettings.FavoriteFolders.empty()) ScrollFavorites = true;
+				if (!RevealPath.empty())
+					if (auto Selected = Folders.Find(RevealPath))
 					{
-						const auto Virtual = I < RootCount ? Browser.PhysicalToVirtualDirectory(Paths[I]) : std::string{};
-						if (StringUtils::ContainsInsensitive(FolderName(Virtual.empty() ? Paths[I] : Virtual), AppliedFilter))
-							Nodes.push_back({{I + 1}, {}});
+						Tree->RequestRevealItem(Selected);
+						RevealPath.clear();
 					}
-				}
-				else if (!Favorites.empty())
-				{
-					Nodes.insert(Nodes.begin(), FMonaTreeItemsSource::FItem{FavoritesGroup, {}, false});
-					for (size_t I = 0; I < Favorites.size(); ++I)
-						Nodes.push_back({{FavoritesGroup.Value + I + 1}, FavoritesGroup});
-				}
-				std::vector<FId> Open;
-				if (AppliedFilter.empty())
-				{
-					if (!Favorites.empty() && ExpandFavorites) Open.push_back(FavoritesGroup);
-					for (size_t I = 0; I < Paths.size(); ++I)
-						if (Expanded.contains(Paths[I])) Open.push_back({I + 1});
-				}
-				Tree->SetTreeItemsSource(FMonaTreeItemsSource::Create(Nodes));
-				Tree->SetExpandedItems(std::move(Open));
-				Tree->RebuildList();
 			}
-			if (Tree->IsTreeRefreshPending())
-			{
-				Tree->SetOnItemsProjected([Weak = weak_from_this(), Selected, FavoritesChanged] {
-					if (auto V = Weak.lock())
-					{
-						V->Tree->SetOnItemsProjected({});
-						V->RestoreFolderSelection(Selected, FavoritesChanged);
-					}
-				});
-			}
-			else RestoreFolderSelection(Selected, FavoritesChanged);
+			if (!Tree->IsTreeRefreshPending()) RestoreFolderSelection();
 		}
 
-		auto RestoreFolderSelection(FId Selected, bool FavoritesChanged) -> void
+		auto RestoreFolderSelection() -> void
 		{
-			if (Selected.Value && RevealFolder && AppliedFilter.empty())
-			{
-				Tree->RequestRevealItem(Selected);
-				RevealFolder = false;
-			}
-			if (Selected.Value && Tree->IndexOfItem(Selected)) Tree->SetSelection(Selected);
-			if (FavoritesChanged && !Favorites.empty() && AppliedFilter.empty()) Tree->RequestScrollIntoView(FavoritesGroup);
+			if (auto Selected = Folders.Find(CurrentFolder); Selected && Tree->IndexOfItem(Selected))
+				Tree->SetSelection(Selected);
+			if (std::exchange(ScrollFavorites, false)) Tree->RequestScrollIntoView(Folders.FavoritesGroup);
 		}
 
 		FContentBrowserPanel& Browser;
@@ -1424,31 +1325,23 @@ namespace Durin::ContentBrowser::Private
 			.Min = FPresentationSettings::MinimumIconSize, .Max = FPresentationSettings::MaximumIconSize, .Step = 1});
 		std::shared_ptr<MBrowserGrid> Grid;
 		std::optional<FContentBrowserItemKey> PressedKey;
-		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> StartDrag;
-		FContentBrowserItemRange DragOrder;
+		std::function<std::shared_ptr<FMonaDragDropOperation>(FBrowserItem)> StartDrag;
+		uint64 DragRevision = 0;
 		std::shared_ptr<FDragSnapshot> Drag;
 		std::weak_ptr<FMonaDragDropOperation> Operation;
-		bool DetailsDirty = true;
-		std::shared_ptr<const FContentBrowserItemRecords> Records;
+		uint64 ItemsRevision = 0;
+		FBrowserItem PendingAnchor, PendingReveal;
 		uint64 RowPresentation = 0;
 		std::shared_ptr<MSearchBox> Search, FolderSearch;
-		std::string AppliedFilter;
-		bool ExpandFavorites = true;
-		std::shared_ptr<MTreeView> Tree;
+		std::shared_ptr<MTreeView<FFolder>> Tree;
 		FMonaTypeAhead TypeAhead;
-		std::vector<std::string> Favorites;
-		size_t RootCount = 0;
-		std::shared_ptr<MListView<FMonaListItemId>> List;
+		std::shared_ptr<MListView<FBrowserItem>> List;
 		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
 		std::string Directory, Notice;
-		uint64 DirectoryRevision = 0;
-		bool FoldersDirty = true;
-		bool ShowHidden = false;
-		bool RevealFolder = true;
-		std::vector<std::string> Paths;
-		std::unordered_set<std::string> Expanded;
+		std::string CurrentFolder, RevealPath;
+		bool LocateFolder = true;
+		bool ScrollFavorites = false;
 		FContentBrowserItemRange Items;
-		std::unordered_map<FContentBrowserItemKey, FId, FContentBrowserItemKeyHash> Indices;
 		std::weak_ptr<MWidget> OpenMenu;
 	};
 

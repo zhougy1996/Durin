@@ -97,10 +97,10 @@ namespace Durin::ContentBrowser
 			FProviderQueryFixture ModelSource;
 			const auto Snapshot = ModelSource.MakeSnapshot(ItemDescriptions({{.Kind = EContentBrowserItemKind::Asset,
 				.Name = "Typed", .PhysicalPath = "/content/Typed.dasset", .AssetClassName = Definition->ClassPath}}));
-			EXPECT_EQ(1u, ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = Filter}).size()) << Category;
-			EXPECT_EQ(1u, ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {Category}}).size()) << Category;
+			EXPECT_EQ(1u, ProjectTestItems(Snapshot, "/content", {.TypeFilter = Filter}).size()) << Category;
+			EXPECT_EQ(1u, ProjectTestItems(Snapshot, "/content", {.CategoryPath = {Category}}).size()) << Category;
 			Registration.Reset();
-			EXPECT_TRUE(ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = Filter}).empty()) << Category;
+			EXPECT_TRUE(ProjectTestItems(Snapshot, "/content", {.TypeFilter = Filter}).empty()) << Category;
 		}
 	}
 
@@ -143,16 +143,16 @@ namespace Durin::ContentBrowser
 		EXPECT_FLOAT_EQ(0.2f, Type->Color[1]);
 		const auto Paths = CaptureAssetCategoryPaths();
 		EXPECT_NE(Paths.end(), std::ranges::find(Paths, std::vector<std::string>{"Project", "Simulation"}));
-		auto Items = ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {"Project", "Simulation"}});
+		auto Items = ProjectTestItems(Snapshot, "/content", {.CategoryPath = {"Project", "Simulation"}});
 		ASSERT_EQ(1u, Items.size());
 		EXPECT_EQ("Project", Items.front().GetItemName());
-		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {"Project", "Missing"}});
+		Items = ProjectTestItems(Snapshot, "/content", {.CategoryPath = {"Project", "Missing"}});
 		EXPECT_TRUE(Items.empty());
 		const auto Revision = GetPresentationRevision();
 		EXPECT_EQ(ObjectRevision, GDObjectArray.GetRevision());
 		Registration.Reset();
 		EXPECT_GT(GetPresentationRevision(), Revision);
-		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.CategoryPath = {"Tools"}});
+		Items = ProjectTestItems(Snapshot, "/content", {.CategoryPath = {"Tools"}});
 		EXPECT_TRUE(Items.empty());
 		// The selected package paths do not exist: metadata and filtering never execute a load.
 		EXPECT_FALSE(std::filesystem::exists("/content/Project.dasset"));
@@ -520,17 +520,17 @@ namespace Durin::ContentBrowser
 				.PhysicalPath = "/content/Other.dasset", .AssetClassName = "Plugin::DVolumeTexture"},
 			{.Kind = EContentBrowserItemKind::Asset, .Name = "MaterialNamed", .VirtualPath = "/Project/Named",
 				.PhysicalPath = "/content/Named.dasset", .AssetClassName = "Plugin::DMaterialNamed"}}));
-		auto Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Textures});
+		auto Items = ProjectTestItems(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Textures});
 		ASSERT_EQ(Items.size(), 1);
 		EXPECT_EQ(Items.front().GetItemName(), "Volume");
-		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Materials});
+		Items = ProjectTestItems(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Materials});
 		EXPECT_TRUE(Items.empty());
-		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::OtherAssets});
+		Items = ProjectTestItems(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::OtherAssets});
 		EXPECT_EQ(Items.size(), 2);
 		const uint64 Revision = GetPresentationRevision();
 		Type.Reset();
 		EXPECT_GT(GetPresentationRevision(), Revision);
-		Items = ContentBrowserQuery::Project(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Textures});
+		Items = ProjectTestItems(Snapshot, "/content", {.TypeFilter = EContentBrowserTypeFilter::Textures});
 		EXPECT_TRUE(Items.empty());
 	}
 

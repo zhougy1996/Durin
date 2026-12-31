@@ -200,12 +200,12 @@ until arrangement supplies a width. Retiring the view releases the grid.
 Mona defers browser commands until input routing finishes.
 A failed transfer restores the previous projection. Search takes keyboard focus
 on explicit open. A pending reveal waits for publication and list geometry.
-Directory revisions invalidate the tree after asynchronous publication.
+Directory publication and invalidation notify the presenter of the affected path.
 The controller keeps source-aware selection across filters and view switches.
-Repair keys against the full directory snapshot after move and removal updates.
+Check selected keys against the unfiltered record index after moves and removals.
 Only the active list or grid translates user selection into keys. Restore visible
 members with a single Direct operation. Each view owns its cursor and range
-anchor. Record IDs follow the published snapshot through sorting and filtering.
+anchor. Rows retain shared item references across sorting and filtering.
 
 Grid and list share the same double-click handler. Both presses must resolve
 to the same `FContentBrowserItemKey` in one publication. The item must be
@@ -215,7 +215,7 @@ callback opens the item on that press. The handler invokes the existing
 apply. Enter keeps its selection-based behavior.
 
 Both views consume [controller actions](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserActions.cpp).
-Menu entries retain one published order and selection snapshot per menu.
+Menu entries share a selection snapshot and capture the item revision.
 The menu stack dismisses the previous branch before dispatching a command.
 A changed directory, order or selection invalidates the queued operation.
 Menu and keyboard actions share controller capability checks. At dispatch,
@@ -270,10 +270,22 @@ preserves any other folder contributors. Views bind each update with their own
 operation policy and apply the baseline's compiled single-item filter. They do
 not translate these events back into physical-path range invalidations.
 
-Published records are immutable shared values. Delta publication copies the
-record-pointer collection and replaces only affected records; unrelated item
-addresses and retained old ranges remain valid. Frontend filtering and sorting
-may rebuild ordered indices over those records without backend enumeration.
+The owner thread keeps one ordered index of logical items by normalized virtual
+path, type and file owner. Folder contributions share a key. A batch stages
+only touched keys, including deletions, while provider callbacks run. A folder
+removal visits its exact key and the slash-delimited descendant range. Only
+the departing source's contributions are removed. A new baseline replays
+pending changes before publication.
+
+Each changed row computes its visibility and sort value once per batch. List
+and tile views read the same live array of shared rows. Equal sort values
+and names form a range where the old row is located by identity. Replacing
+a row at the same rank updates one pointer. Inserting, deleting or reordering
+can shift a suffix of the array. Changing the query or type presentation
+reevaluates the complete index. Borrow iterators only until the next update.
+Commands retain their target row during dispatch. Gestures and menus check
+the item revision to reject stale input.
+
 Commands rely on committed provider deltas instead of initiating another list
 capture after save, transfer, rename or deletion. Explicit full refresh and
 navigation still establish a new baseline.
@@ -290,7 +302,7 @@ Providers own native discovery and compiled filters as described in the
 `FContentBrowserDataQuery` routes virtual list/tree scopes to those providers and
 prepares value-owned capture work. The model schedules that work through the
 existing task runtime and owns navigation, cancellation, request replacement,
-tree presentation caches and publication versions. It retains no asset catalog
+the directory snapshot cache and change notifications. It retains no asset catalog
 or native collector. Source-provided root enumeration also exposes nonphysical
 folders in the directory tree; navigation and breadcrumbs use virtual paths.
 
@@ -325,17 +337,32 @@ the view on success. AssetRegistry owns its catalog revision and change history.
 
 ### Directory Tree Snapshots
 
-Directory drawing queues missing child snapshots without performing filesystem
-enumeration. The model publishes those requests before a later frame draws either
-browser pane. A published child vector remains alive and unchanged for the complete
-recursive tree traversal, so nodes may retain non-owning spans into it. Inserting a
-distinct cache entry is allowed because map growth does not invalidate existing element
-references; clearing, erasing, replacing, or mutating an observed entry is not.
+The model publishes child lists on the owner thread. A change names a normalized
+directory key. An empty key resets the hierarchy. The destination picker and
+folder view borrow cached children only during the current read. Missing lists
+queue asynchronous capture. Invalidation also cancels affected work in flight.
 
-Tree navigation and directory context actions commit after recursive tree drawing and
-before the content pane, preserving same-frame navigation without invalidating ancestor
-spans. Filesystem mutations delivered by drag and drop commit after both panes finish
-using their frame snapshots.
+Queued, capturing and published listings share an ordered index of virtual paths
+ending in a slash. Notifications use the original request path. The model
+processes source updates once before list filtering, navigation or replay.
+File updates skip the directory index. Providers report changes in folder
+membership separately. A folder addition or modification expires its parent's
+listing. Removal also retires the folder and its descendants. A move applies
+this rule to both endpoints. Prefix lookup keeps siblings such as /A and /AB
+separate. For N entries and K affected listings, each folder update takes
+O(log N + K) index operations. Full refresh and mount resets clear the index.
+
+[BrowserFolderTree](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/BrowserFolderTree.h)
+retains one node per loaded directory path. A changed listing reconciles its
+direct children and retires removed subtrees. Navigation requests missing
+ancestors. Expanding a folder requests child listings for newly exposed rows.
+Collapsing keeps the loaded links and the open state of descendants. The tree
+reads these links during projection without requesting I/O.
+
+Expansion callbacks update the saved set of open paths. Filtering shows a flat
+list of loaded matches and leaves the hierarchy intact. Clearing the filter
+restores open branches from those paths. Favorite shortcuts have separate row
+identities and their own group expansion state.
 
 ## Hidden Content
 
@@ -473,11 +500,14 @@ hidden key and offers both directions for every column. Header activation
 and the menu request a sort from the browser model. Only its accepted sort
 is displayed.
 
-The details list and tile view share a display order keyed by one-based
-record index within each immutable snapshot. Sorting and filtering publish a new order while
-retaining visible rows. The browser converts row IDs to display positions
-for input and keeps selection by item key. Replacing the snapshot or changing
-type presentation invalidates the row bindings.
+The details list and tile view borrow one ordered array of shared rows.
+Position lookup uses the model's sort comparison and matches row identity
+within the equal range. A reveal passes the item directly to the active view.
+Refresh, sorting and filtering keep surviving visible rows. Replacing an
+item retires its binding. A type presentation change rebuilds all bindings.
+Selection, drag and activation receive the item directly. The controller
+stores item keys across queries. The path tree uses separate nodes for physical folders and
+favorite shortcuts, even when both refer to the same folder.
 
 Type labels such as Static Mesh are presentation text. Search and sorting
 keep the original provider values. Size sorts by raw bytes and uses binary

@@ -70,7 +70,7 @@ namespace Durin
 
 	protected:
 		// Called once per visible column and item binding. Null reserves an empty cell.
-		virtual auto GenerateWidgetForColumn(FName Id, FMonaListItemId Item) -> std::shared_ptr<MWidget> = 0;
+		virtual auto GenerateWidgetForColumn(FName Id) -> std::shared_ptr<MWidget> = 0;
 
 	private:
 		using MTableRow::SetContent;

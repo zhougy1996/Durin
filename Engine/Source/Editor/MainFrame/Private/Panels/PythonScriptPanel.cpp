@@ -65,7 +65,7 @@ namespace Durin::MainFrame
         std::shared_ptr<MEditableText> Input;
         std::shared_ptr<MButton> Run, Cancel, Copy;
         std::shared_ptr<MLabel> Status, Notice;
-        std::shared_ptr<MListView<int32>> List;
+        std::shared_ptr<MIndexListView> List;
         std::vector<std::string> Lines;
         size_t ErrorStart = 0;
 
@@ -115,7 +115,7 @@ namespace Durin::MainFrame
             if (Result) Append(Result->Output);
             ErrorStart = Lines.size();
             if (Result) Append(Result->Error);
-            List->SetItemsSource({static_cast<int32>(Lines.size())});
+            List->SetItemCount(static_cast<int32>(Lines.size()));
             List->SetScrollOffset(0);
             Copy->SetEnabled(!Lines.empty());
         }
@@ -166,7 +166,7 @@ namespace Durin::MainFrame
         }});
         Header->AddSlot({.Content = View->Copy});
         Root->AddSlot({.Content = Header, .Layout = {.Padding = {10, 4, 10, 6}}});
-        View->List = MNew<MListView<int32>>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+        View->List = MNew<MIndexListView>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
             auto Current = Weak.lock();
             const auto I = static_cast<size_t>(Index);
             if (!Current || I >= Current->Lines.size()) return MNew<MLabel>({.Text = ""});

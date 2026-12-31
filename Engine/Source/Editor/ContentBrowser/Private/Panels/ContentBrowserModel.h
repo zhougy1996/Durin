@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
-#include "Misc/ContentChanges.h"
 #include "Asset/LoadErrors.h"
 #include "Tasks/Task.h"
 
@@ -26,7 +25,10 @@ namespace Durin::ContentBrowser::Private
 		auto PumpPendingSnapshots() -> bool;
 		auto HasSnapshotWork() const -> bool;
 		auto IsLoading() const -> bool { return ItemsRequest && ItemsRequest->State != EItemsRequestState::Completed; }
-		auto GetDirectoryRevision() const -> uint64 { return DirectoryRevision; }
+		// An empty key resets the tree. Other keys identify one changed child list.
+		using FDirectoryChanged = std::function<void(const std::string&)>;
+		auto SetOnDirectoryChanged(FDirectoryChanged Changed) -> void { OnDirectoryChanged = std::move(Changed); }
+		static auto DirectoryKey(std::string_view Path) -> std::string;
 		auto GetNavigationRevision() const -> uint64 { return Session.NavigationRevision; }
 		// Invalidates publication and requests cooperative cancellation without waiting.
 		auto CancelPendingSnapshots() -> void;
@@ -41,8 +43,6 @@ namespace Durin::ContentBrowser::Private
 		// Replaces the pending request and clears actionable rows immediately.
 		auto RefreshItemsSnapshot(bool bInvalidateDirectoryTree = true) -> void;
 		auto RebuildItems() -> void;
-		auto ApplyContentChanges(const FContentChangeBatch& Changes, bool bInferMissingParents = true) -> bool;
-		auto IsAffectedBy(const FContentChangeBatch& Changes, bool bInferMissingParents = true) const -> bool;
 		auto NavigateToPhysical(std::string_view PhysicalPath, bool bAddHistory = true) -> bool;
 		auto NavigateToVirtual(std::string_view VirtualPath, bool bAddHistory = true) -> bool;
 		auto CanNavigateHistory(int32 Delta) const -> bool;
@@ -69,7 +69,13 @@ namespace Durin::ContentBrowser::Private
 		auto GetMounts() const -> const std::vector<FMountSnapshot>& { return MountSnapshot; }
 		// Copy the range to retain its snapshot and ordering across a refresh.
 		auto GetItems() const -> const FContentBrowserItemRange& { return Items; }
-		auto GetItemsSnapshot() const -> const FContentBrowserItemRange& { return AllItems; }
+		auto GetRecords() const -> const FBrowserRecords& { return Records; }
+		auto GetItemsRevision() const -> uint64 { return ItemsRevision; }
+		auto FindVisible(const FContentBrowserItemKey& Key) const -> FBrowserItem
+		{
+			const auto It = Records.find(Key);
+			return It != Records.end() && It->second->SortValue ? It->second : nullptr;
+		}
 		auto GetSearch() const -> const std::string& { return Session.Query.Search; }
 		auto HasFilters() const -> bool
 		{
@@ -83,9 +89,9 @@ namespace Durin::ContentBrowser::Private
 		auto GetEnumerationDiagnostics() const
 			-> const std::vector<FEnumerationDiagnostic>& { return EnumerationDiagnostics; }
 
-		// Retaining this owner keeps children valid across cache invalidation.
+		// Borrow only until the next publication or invalidation.
 		auto GetDirectorySnapshot(std::string_view PhysicalDirectory) const
-			-> std::shared_ptr<const FContentBrowserDirectorySnapshot>;
+			-> const FContentBrowserDirectorySnapshot*;
 		// Queues tree-node I/O for the frame pump.
 		auto RequestDirectoryChildrenSnapshot(std::string_view PhysicalDirectory)
 			-> void;
@@ -95,30 +101,37 @@ namespace Durin::ContentBrowser::Private
 
 	private:
 		auto ApplyItemUpdates(std::span<const FContentBrowserItemDataUpdate> Updates,
-			std::shared_ptr<const FContentBrowserItemRecords> Baseline = {},
+			FBrowserRecords Changes = {},
 			std::shared_ptr<const FContentBrowserDataCompiledFilter> BaselineFilter = {}) -> bool;
+		auto UpdateNavigation(const FContentBrowserItemDataUpdate& Update, const FContentBrowserItemKey& OldKey) -> bool;
+		auto RebuildVisibleRows() -> void;
 		auto ClearPublishedItems() -> void;
-		auto RequestItemsSnapshot(bool bPreserveItems) -> void;
 		auto PublishItems(FContentBrowserItemsCapture Capture, const std::vector<FContentBrowserItemDataUpdate>& Updates) -> void;
-		auto PublishDirectory(const std::string& Physical,
-			FContentBrowserDirectorySnapshot Snapshot) -> void;
+		auto DirectoryScope(const std::string& Path) const -> std::string;
+		auto PublishDirectory(const std::string& Scope, std::unique_ptr<FContentBrowserDirectorySnapshot> Snapshot) -> void;
 		auto InvalidateDirectoryTree() -> void;
+		auto InvalidateDirectories(std::span<const FContentBrowserItemDataUpdate> Updates) -> void;
 		auto ReportTaskFailure(std::string Message) -> void;
 
 		FContentBrowserSession Session;
-		uint64 DirectoryRevision = 0;
+		FDirectoryChanged OnDirectoryChanged;
 		std::vector<FMountSnapshot> MountSnapshot;
-		std::unordered_map<std::string, std::shared_ptr<const FContentBrowserDirectorySnapshot>> DirectoryChildrenCache;
-		std::unordered_set<std::string> RequestedDirectoryChildrenSnapshots;
+		// All queued, capturing and published listings share one slash-terminated virtual index.
+		struct FDirectoryEntry
+		{
+			std::string Path;
+			std::shared_ptr<Tasks::FCancellationToken> Capture;
+			std::unique_ptr<FContentBrowserDirectorySnapshot> Snapshot;
+		};
+		std::map<std::string, FDirectoryEntry> Directories;
+		std::unordered_set<std::string> DirectoryQueue;
 		// Per-view query state outlives the model; live source access stays on the owner thread.
 		FContentBrowserDataQuery& DataQuery;
 		FDelegateHandle ItemsUpdated, ItemsRefreshed;
-		FContentChangeBatch PendingChanges;
+		bool bRefreshRequested = false;
 		std::vector<FContentBrowserItemDataUpdate> PendingItemUpdates;
 		std::shared_ptr<const FContentBrowserDataCompiledFilter> ItemFilter;
-		std::unordered_map<FContentBrowserItemKey, size_t, FContentBrowserItemKeyHash> ItemIndices;
 		std::shared_ptr<void> EventLifetime = std::make_shared<int>(0);
-		bool bActiveTreePublishable = false;
 		enum class EItemsRequestState : uint8 { Queued, Capturing, Completed, Cancelled };
 		// The request owns its virtual scope and publication rights. Replacing it retires publication rights.
 		struct FItemsRequest
@@ -132,14 +145,12 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<FItemsRequest> ActiveItemsRequest;
 		// The model alone consumes these move-only results after worker completion.
 		std::shared_ptr<Tasks::FCancellationToken> ItemsCancellation = std::make_shared<Tasks::FCancellationToken>();
-		std::shared_ptr<Tasks::FCancellationToken> TreeCancellation = std::make_shared<Tasks::FCancellationToken>();
 		Tasks::TTask<std::expected<std::unique_ptr<FContentBrowserItemsCapture>, std::string>> ItemsTask;
 		Tasks::TTask<std::expected<std::unique_ptr<FContentBrowserDirectorySnapshot>, std::string>> TreeTask;
 		std::string ActiveTreeDirectory;
 
-		std::shared_ptr<const FContentBrowserItemRecords> PublishedSnapshot =
-			std::make_shared<const FContentBrowserItemRecords>();
-		FContentBrowserItemRange AllItems;
+		FBrowserRecords Records;
+		uint64 ItemsRevision = 0;
 		FContentBrowserItemRange Items;
 		std::vector<FEnumerationDiagnostic> EnumerationDiagnostics;
 	};

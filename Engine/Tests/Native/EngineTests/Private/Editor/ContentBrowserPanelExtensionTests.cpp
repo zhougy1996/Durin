@@ -341,16 +341,15 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(Panel.RevealAsset(Asset->GetObjectPath()));
 		ASSERT_TRUE(Panel.CreateRetainedBrowser());
 		Access::FinishCapture(Panel);
-		const auto Index = Panel.TakeRevealIndex();
-		ASSERT_TRUE(Index);
-		EXPECT_EQ(Panel.GetModel().GetItems()[*Index].GetVirtualPath(), Asset->GetObjectPath());
-		EXPECT_FALSE(Panel.TakeRevealIndex());
-		Panel.SetSelection({Panel.GetModel().GetItems()[*Index].GetItemKey()});
+		const auto Revealed = Panel.TakeRevealItem();
+		ASSERT_TRUE(Revealed);
+		EXPECT_EQ(Revealed->GetVirtualPath(), Asset->GetObjectPath());
+		EXPECT_FALSE(Panel.TakeRevealItem());
+		Panel.SetSelection({Revealed->GetItemKey()});
 		Testing::FScopedMountRegistryFixture Empty;
 		BrowserData->Tick(0.f);
 		Panel.Tick(0.f);
 		EXPECT_TRUE(Panel.GetModel().GetItems().empty());
-		EXPECT_TRUE(Panel.GetModel().GetItemsSnapshot().empty());
 		EXPECT_TRUE(Panel.GetSelection().Selected.empty());
 		EXPECT_FALSE(Panel.CanExecute(EBrowserCommand::Open));
 	}
@@ -423,11 +422,11 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Probe->Opens, 1);
 	}
 
-	static auto FindBrowserResults(FMonaWidgetRoot& Root) -> std::shared_ptr<MListView<FMonaListItemId>>
+	static auto FindBrowserResults(FMonaWidgetRoot& Root) -> std::shared_ptr<MListView<FBrowserItem>>
 	{
 		for (float Y = 4; Y < 320; Y += 8)
 			for (auto Widget = Root.Pick({360, Y}); Widget; Widget = Widget->GetParent())
-				if (auto List = std::dynamic_pointer_cast<MListView<FMonaListItemId>>(Widget)) return List;
+				if (auto List = std::dynamic_pointer_cast<MListView<FBrowserItem>>(Widget)) return List;
 		return {};
 	}
 
@@ -1038,21 +1037,22 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserSelection State;
 		State.Selected = {Key("/Game/A/Asset.Asset"), Key("/Game/A/file.txt", File), Key("/Game/AB/Keep.Keep"),
 			Key("/Game/a/Case.Case"), Key("/Game/A.Package"), Key("/Game/A/Asset.Asset", File)};
-		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/B"), "/Game/A/"));
-		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/C"), "/Game/B"));
+		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/B"), "/Game/A/"), {});
+		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/C"), "/Game/B"), {});
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/C/Asset.Asset")));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/A/file.txt", File)));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/A/Asset.Asset", File)));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/AB/Keep.Keep")));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/a/Case.Case")));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/A.Package")));
-		State.Apply(FContentBrowserItemDataUpdate::MakeItemRemovedUpdate(Data(*Asset, F::Type_Folder, "/Game/C")));
+		State.Apply(FContentBrowserItemDataUpdate::MakeItemRemovedUpdate(Data(*Asset, F::Type_Folder, "/Game/C")), {});
 		EXPECT_EQ(State.Selected.size(), 5u);
 
 		FContentBrowserItem Merged;
 		Merged.InternalItems = {Data(*Asset, F::Type_Folder, "/Game/Shared"), Data(*File, F::Type_Folder, "/Game/Shared")};
 		State.Selected = {Merged.GetItemKey()};
-		const std::array Rows{Merged};
+		FBrowserRecords Rows;
+		Rows.emplace(Merged.GetItemKey(), std::make_shared<FBrowserViewItem>(FBrowserViewItem{Merged, {}}));
 		State.Apply(FContentBrowserItemDataUpdate::MakeItemMovedUpdate(Data(*Asset, F::Type_Folder, "/Game/Relocated"), "/Game/Shared"), Rows);
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/Shared", nullptr, F::Type_Folder)));
 		EXPECT_TRUE(State.Selected.contains(Key("/Game/Relocated", nullptr, F::Type_Folder)));

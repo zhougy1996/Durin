@@ -73,17 +73,19 @@ namespace Durin::PropertyEditor
 }
 namespace Durin
 {
+	class FDetailTreeNode;
 	class MDetailTableRowBase : public MTableRowBase
 	{
 	public:
 		PropertyEditor::FDetailBindingSet Bindings;
 		std::vector<std::shared_ptr<MWidget>> Controls;
 		std::shared_ptr<PropertyEditor::MDetailGroupRow> Header;
-		uint64 NodeId = 0;
+		std::weak_ptr<FDetailTreeNode> Node;
 		auto HasCapturedControl() const -> bool
 		{
 			return std::ranges::any_of(Controls, [](const auto& Control) { return Control->HasCapture(); });
 		}
+		auto CanReuseRow() const -> bool override { return Bindings.Current; }
 		auto ResetRow() -> void override { Bindings.Current = false; }
 		auto ReleaseContent() -> void
 		{

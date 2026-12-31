@@ -34,7 +34,7 @@ namespace Durin::MainFrame
 		TWeakObjectPtr<DEditorEngine> Host;
 		std::shared_ptr<MButton> Clear;
 		std::shared_ptr<MLabel> Summary;
-		std::shared_ptr<MListView<int32>> List;
+		std::shared_ptr<MIndexListView> List;
 		uint64 Newest = 0;
 		size_t Count = 0;
 	};

@@ -106,7 +106,7 @@ namespace Durin::LevelEditor
 			std::shared_ptr<FUICommandList> Commands;
 			static constexpr float RowHeight = MTreeRow::CompactHeight;
 			std::shared_ptr<MSizeBox> Box = MNew<MSizeBox>({});
-			std::shared_ptr<MTreeView> Tree;
+			std::shared_ptr<MListViewBase> Tree;
 			bool RestoreFocus = false;
 			float Share = 0;
 			float Extent = 0;
@@ -119,7 +119,7 @@ namespace Durin::LevelEditor
 				// Leave room for search and property editing even in a shallow dock.
 				Extent = GetParent()->GetArrangedGeometry().GetLocalSize().y;
 				const float Capacity = std::clamp(std::floor(Extent / (4 * RowHeight)), 1.f, 5.f);
-				const float Rows = std::clamp(float(Tree->GetItems().size()), 1.f, Capacity);
+				const float Rows = std::clamp(float(Tree->ItemCount()), 1.f, Capacity);
 				Maximum = std::max(RowHeight, std::min(Extent * 0.65f, Extent - 170.f));
 				const float Desired = Share > 0 ? Extent * Share : Rows * RowHeight;
 				Box->SetConstraints({}, {.Override = std::clamp(Desired, RowHeight, Maximum)});
@@ -333,7 +333,8 @@ namespace Durin::LevelEditor
 		PartEdits.clear();
 		TreeStates.clear();
 		ComponentFilter.clear();
-		Ids.clear();
+		ComponentNodes.clear();
+		ComponentRoots.clear();
 		TreeActor = {};
 		ReplayScroll.reset();
 		RevealPart = false;
@@ -370,15 +371,15 @@ namespace Durin::LevelEditor
 		// Reattaching a scene component need not change actor membership.
 		if (CurrentRevision == ComponentRevision)
 			return std::ranges::all_of(Components, [](const auto& Item) {
-				return Item.Parent == Attachment(Item.Key.ResolveObjectPtr());
+				return Item->Parent == Attachment(Item->Key.ResolveObjectPtr());
 			});
 		size_t Index = 0;
 		for (const auto& Entry : Actor->GetComponents())
 		{
 			auto* Component = Entry.Get();
 			if (!DetailsPanelTargeting::IsLiveComponent(Component)) continue;
-			if (Index == Components.size() || Components[Index].Key.ResolveObjectPtr() != Component
-				|| Components[Index].Name != Component->GetFName() || Components[Index].Parent != Attachment(Component)) return false;
+			if (Index == Components.size() || Components[Index]->Key.ResolveObjectPtr() != Component
+				|| Components[Index]->Name != Component->GetFName() || Components[Index]->Parent != Attachment(Component)) return false;
 			++Index;
 		}
 		if (Index != Components.size()) return false;
@@ -386,7 +387,7 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FMonaDetails::OnComponentSelectionChanged(MTreeView& Tree, FMonaListItemId Primary) -> void
+	auto FMonaDetails::OnComponentSelectionChanged(MTreeView<FComponentNode>& Tree, FComponentNode Primary) -> void
 	{
 		const auto Previous = Selection;
 		const auto Header = CurrentHeader.lock();
@@ -394,13 +395,13 @@ namespace Durin::LevelEditor
 			|| Header != CurrentHeader.lock() || Selected() != Previous || !IsHeaderCurrent()) return;
 
 		// Self and generated components are inspectable individually, never batch edit targets.
-		auto KeyOf = [&](FMonaListItemId Item) { return Item.Value < 2 ? FPart{} : Components.at(Item.Value - 2).Key; };
+		auto KeyOf = [](const FComponentNode& Item) { return Item ? Item->Key : FPart{}; };
 		auto Editable = [](FPart Part) {
 			auto* Item = Part.ResolveObjectPtr();
 			return Item && Item->GetCreationMethod() != EComponentCreationMethod::Generated;
 		};
 		const auto Key = KeyOf(Primary);
-		if (Tree.GetSelection().GetSelectedCount() <= 1)
+		if (Tree.GetNumItemsSelected() <= 1)
 		{
 			SelectParts({Key});
 			return;
@@ -446,10 +447,10 @@ namespace Durin::LevelEditor
 		auto Request = std::exchange(PendingRename, {});
 		const FLevelRenameTarget Target{TObjectKey(Context.GetLevel()), Selection.Actor, Request.Part};
 		auto Name = Target.CurrentName(Context);
-		auto It = std::ranges::find(Components, Request.Part, &FComponentOption::Key);
-		if (!Name || It == Components.end() || !Tree->HasFocus()) return;
-		const FMonaListItemId Id{size_t(It - Components.begin()) + 2};
-		auto Row = std::static_pointer_cast<MTreeRow>(Tree->GetVisibleRow(Id));
+		auto It = ComponentNodes.find(Request.Part);
+		if (!Name || It == ComponentNodes.end() || !Tree->HasFocus()) return;
+		const auto& Id = It->second;
+		auto Row = std::static_pointer_cast<MTreeRow>(Tree->WidgetFromItem(Id));
 		if (!Row)
 		{
 			if (Tree->RequestRevealItem(Id)) PendingRename = std::move(Request);
@@ -486,48 +487,46 @@ namespace Durin::LevelEditor
 		auto Tree = ComponentTree.lock();
 		if (!Tree) return {};
 		const auto Anchor = Tree->CaptureScrollAnchor();
-		return {Anchor.Item.Value < 2 ? FPart{} : Components.at(Anchor.Item.Value - 2).Key, Anchor.Offset};
+		return {Anchor.Item ? Anchor.Item->Key : FPart{}, Anchor.Offset};
 	}
 
-	auto FMonaDetails::ComponentSource() -> MTreeView::FTreeSource
+	auto FMonaDetails::FilterComponents() -> void
 	{
-		using FItem = FMonaTreeItemsSource::FItem;
-		const FMonaListItemId Root{1};
-		std::vector<FItem> Items{{Root, {}}};
-		for (auto& Entry : Components)
+		auto Root = ComponentNodes.at(FPart{});
+		Root->Children.clear();
+		std::unordered_set<FPart> Keep;
+		for (const auto& Node : Components)
 		{
-			Entry.Match = FMonaTreeSearch::EMatch::None;
-			const auto Parent = Ids.find(Entry.Parent);
-			Items.push_back({{Items.size() + 1}, Parent == Ids.end() ? Root : Parent->second});
+			Node->Children.clear();
+			Node->Match = FMonaTreeSearch::EMatch::None;
+			if (ComponentFilter.empty()) continue;
+			auto* Part = Node->Key.ResolveObjectPtr();
+			if (!Part) continue;
+			Node->Match = FMonaTreeSearch::Match(Part->GetName(), Part->GetClass()->GetDisplayName(), ComponentFilter);
+			if (Node->Match == FMonaTreeSearch::EMatch::None) continue;
+			for (auto It = ComponentNodes.find(Node->Key); It != ComponentNodes.end() && Keep.insert(It->first).second;)
+				It = ComponentNodes.find(It->second->Parent);
 		}
-		if (!ComponentFilter.empty())
+		for (const auto& Node : Components)
 		{
-			// Parents may follow children in Actor order. Mark each path at most once.
-			std::vector<bool> Keep(Items.size());
-			for (size_t I = 0; I < Components.size(); ++I)
-			{
-				auto* Part = Components[I].Key.ResolveObjectPtr();
-				if (!Part) continue;
-				Components[I].Match = FMonaTreeSearch::Match(Part->GetName(), Part->GetClass()->GetDisplayName(), ComponentFilter);
-				if (Components[I].Match == FMonaTreeSearch::EMatch::None) continue;
-				for (auto Id = Items[I + 1].Id; Id.Value && !Keep[Id.Value - 1]; Id = Items[Id.Value - 1].Parent)
-					Keep[Id.Value - 1] = true;
-			}
-			std::erase_if(Items, [&](const FItem& Item) { return !Keep[Item.Id.Value - 1]; });
+			if (!ComponentFilter.empty() && !Keep.contains(Node->Key)) continue;
+			auto It = ComponentNodes.find(Node->Parent);
+			(It == ComponentNodes.end() ? Root : It->second)->Children.push_back(Node);
 		}
-		return FMonaTreeItemsSource::Create(Items);
+		ComponentRoots.clear();
+		if (ComponentFilter.empty() || !Root->Children.empty()) ComponentRoots.push_back(Root);
 	}
 
-	auto FMonaDetails::RestoreBranches(MTreeView& Tree, FTreeScroll Scroll) -> void
+	auto FMonaDetails::RestoreBranches(MTreeView<FComponentNode>& Tree, FTreeScroll Scroll) -> void
 	{
 		auto& Closed = TreeStates[TreeActor].Collapsed;
 		std::erase_if(Closed, [](FPart Part) { return !Part.IsNull() && !Part.ResolveObjectPtr(); });
-		std::vector<FMonaListItemId> Open;
-		for (const auto& [Key, Id] : Ids)
-			if (!ComponentFilter.empty() || !Closed.contains(Key)) Open.push_back(Id);
+		std::vector<FComponentNode> Open;
+		for (const auto& [Key, Id] : ComponentNodes)
+			if (!Id->Children.empty() && (!ComponentFilter.empty() || !Closed.contains(Key))) Open.push_back(Id);
 		Tree.SetExpandedItems(std::move(Open));
-		const auto Top = Ids.find(Scroll.Top);
-		PendingAnchor = MListViewBase::FScrollAnchor{Top == Ids.end() ? FMonaListItemId{} : Top->second, Scroll.Offset};
+		const auto Top = ComponentNodes.find(Scroll.Top);
+		PendingAnchor = MTreeView<FComponentNode>::FScrollAnchor{Top == ComponentNodes.end() ? nullptr : Top->second, Scroll.Offset};
 	}
 
 	auto FMonaDetails::SetComponentFilter(std::string_view Query) -> void
@@ -537,41 +536,39 @@ namespace Durin::LevelEditor
 		auto& State = TreeStates[TreeActor];
 		if (ComponentFilter.empty()) State.Scroll = CaptureScroll();
 		ComponentFilter = Query;
-		auto Source = ComponentSource();
+		FilterComponents();
 		// Rows that survive a filter change keep their widget, even if the matched range changed.
 		for (const auto& Widget : Tree->GetRealizedRows())
 		{
 			auto& Row = static_cast<MTreeRow&>(*Widget);
-			if (auto Id = Row.GetItemId()) BindComponentLabel(Row, *Id);
+			if (auto Node = Tree->ItemFromWidget(Row)) BindComponentLabel(Row, Node);
 		}
-		Tree->SetTreeItemsSource(std::move(Source));
-		PendingReveal = {};
 		RestoreBranches(*Tree, ComponentFilter.empty() ? State.Scroll : FTreeScroll{});
 	}
 
-	auto FMonaDetails::RestoreTree(MTreeView& Tree, FMonaListItemId SelectedId) -> void
+	auto FMonaDetails::RestoreTree(MTreeView<FComponentNode>& Tree, FComponentNode SelectedId) -> void
 	{
 		const auto Weak = weak_from_this();
 		const bool SameActor = TreeActor == Selection.Actor;
 		TreeActor = Selection.Actor;
 		auto& State = TreeStates[TreeActor];
 		RestoreBranches(Tree, ReplayScroll.value_or(ComponentFilter.empty() ? State.Scroll : FilterScroll));
-		Tree.SetOnExpansionChanged([Weak, Parent = CurrentHeader](FMonaListItemId Id, bool Expanded) {
+		Tree.SetOnExpansionChanged([Weak, Parent = CurrentHeader](FComponentNode Id, bool Expanded) {
 			auto Self = Weak.lock();
 			if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock()) return;
 			if (!Self->ComponentFilter.empty()) return;
 			auto& Closed = Self->TreeStates[Self->TreeActor].Collapsed;
-			auto Part = Id.Value == 1 ? FPart{} : Self->Components.at(Id.Value - 2).Key;
+			auto Part = Id->Key;
 			if (Expanded) Closed.erase(Part);
 			else Closed.insert(Part);
 		});
 		// Returning via the Outliner selects Self implicitly. Keep the previous reading position.
 		const bool Changed = State.Primary != Selection.Component && (SameActor || !Selection.Component.IsNull());
-		PendingReveal = RevealPart || Changed || PendingRename.Creation ? SelectedId : FMonaListItemId{};
+		if (RevealPart || Changed || PendingRename.Creation) Tree.RequestRevealItem(SelectedId);
 		State.Primary = Selection.Component;
-		std::vector<FMonaListItemId> Highlight;
+		std::vector<FComponentNode> Highlight;
 		for (auto Key : SelectedParts)
-			if (auto It = Ids.find(Key); It != Ids.end()) Highlight.push_back(It->second);
+			if (auto It = ComponentNodes.find(Key); It != ComponentNodes.end()) Highlight.push_back(It->second);
 		if (Highlight.empty()) Highlight.push_back(SelectedId);
 		// A collapsed branch hides highlights without changing the inspected objects.
 		Tree.SetOnItemsProjected([Weak, &List = Tree, Highlight = std::move(Highlight)] {
@@ -579,20 +576,19 @@ namespace Durin::LevelEditor
 			if (!Self || Self->ComponentTree.lock().get() != &List) return;
 			if (auto Empty = Self->NoMatches.lock()) Empty->SetCollapsed(!List.GetItems().empty());
 			if (auto Anchor = std::exchange(Self->PendingAnchor, {})) List.RestoreScrollAnchor(*Anchor);
-			if (auto Reveal = std::exchange(Self->PendingReveal, {}); Reveal.Value) List.RequestRevealItem(Reveal);
 			List.SetSelection(Highlight);
 		});
 	}
 
-	auto FMonaDetails::BindComponentLabel(MTreeRow& Row, FMonaListItemId Id) const -> void
+	auto FMonaDetails::BindComponentLabel(MTreeRow& Row, FComponentNode Id) const -> void
 	{
-		if (Id.Value == 1)
+		if (Id->Key.IsNull())
 		{
 			Row.SetItem(EditorIcon(EEditorIcon::Actor), ActorLabel, "Self");
 			Row.SetToolTipText(ActorLabel + " (Self)");
 			return;
 		}
-		const auto& Entry = Components.at(Id.Value - 2);
+		const auto& Entry = *Id;
 		auto* Part = Entry.Key.ResolveObjectPtr();
 		if (!Part) return;
 		const auto Text = Part->GetName();
@@ -612,19 +608,22 @@ namespace Durin::LevelEditor
 	{
 		ComponentRevision = DetailsPanelTargeting::GetComponentRevision(Actor);
 		SceneRoot = FPart(Actor.GetRootComponent());
-		// Tree ids belong to this header only. Resolve every gesture against the captured object keys.
-		const FMonaListItemId Root{1};
+		auto Root = std::make_shared<FComponentOption>();
 		auto SelectedId = Root;
-		Ids.emplace(FPart{}, Root);
+		ComponentNodes.emplace(FPart{}, Root);
 		for (const auto& Entry : Actor.GetComponents())
 		{
 			auto* Component = Entry.Get();
 			if (!DetailsPanelTargeting::IsLiveComponent(Component)) continue;
-			Components.push_back({TObjectKey(Component), Component->GetFName(), Attachment(Component)});
-			const FMonaListItemId Id{Components.size() + 1};
-			Ids.emplace(Components.back().Key, Id);
-			if (Components.back().Key == Selection.Component) SelectedId = Id;
+			auto Node = std::make_shared<FComponentOption>();
+			Node->Key = TObjectKey(Component);
+			Node->Name = Component->GetFName();
+			Node->Parent = Attachment(Component);
+			Components.push_back(Node);
+			ComponentNodes.emplace(Node->Key, Node);
+			if (Node->Key == Selection.Component) SelectedId = Node;
 		}
+		FilterComponents();
 		// An empty editable Actor still needs a Self row for the first paste.
 		if (Components.empty() && !CanEditComponents()) return {};
 		auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
@@ -642,29 +641,33 @@ namespace Durin::LevelEditor
 		if (Tree)
 		{
 			if (auto Box = ComponentBody->GetParent()) std::static_pointer_cast<MSizeBox>(Box)->SetContent({});
-			Tree->SetTreeItemsSource(ComponentSource());
 		}
 		else
 		{
 			auto Empty = MNew<MEllipsisLabel>({.Text = "No matching components", .Role = &FMonaStyles::Caption});
 			NoMatches = Empty;
-			Tree = MNew<MTreeView>({.ItemHeight = MComponentTree::RowHeight, .TreeItemsSource = ComponentSource(), .OnGenerateRow =
-				[Weak](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>& List) {
-					auto Row = MNew<MTreeRow>({.OnContextMenuOpening = [Weak](MTreeRow& Current,
-						FMonaListItemId CurrentId, FVector2f Point) {
+			Tree = MNew<MTreeView<FComponentNode>>({.ItemHeight = MComponentTree::RowHeight, .TreeItemsSource = &ComponentRoots, .OnGenerateRow =
+				[Weak](FComponentNode Id, const std::shared_ptr<MTableViewBase>& List) {
+					auto Row = MNew<MTreeRow>({.OnContextMenuOpening = [Weak, Id](MTreeRow& Current, FVector2f Point) {
 						auto Self = Weak.lock();
 						if (!Self || !Self->View || Current.GetOwnerList() != Self->ComponentTree.lock()
 							|| !Self->CanEditComponents() || !Self->IsHeaderCurrent()) return;
-						auto Part = CurrentId.Value == 1 ? FPart{} : Self->Components.at(CurrentId.Value - 2).Key;
+						auto Part = Id->Key;
 						Self->OpenComponents(Part, false, Current.GetOwnerList(), Point);
 					}});
 					if (auto Self = Weak.lock(); Self && Self->View && List == Self->ComponentTree.lock())
 						Self->BindComponentLabel(*Row, Id);
 					return Row;
+				},
+				.OnGetChildren = [](const auto& Node, auto& Out) { Out = Node->Children; },
+				.OnGetParent = [Weak](const FComponentNode& Node) -> FComponentNode {
+					if (auto Self = Weak.lock(); Self && !Node->Key.IsNull())
+						if (auto It = Self->ComponentNodes.find(Node->Parent); It != Self->ComponentNodes.end()) return It->second;
+					return {};
 				}});
 			Tree->SetName("DetailsComponents");
 			Tree->SetSelectionMode(EMonaSelectionMode::Multi);
-			Tree->SetOnSelectionChanged([Weak, &List = *Tree](FMonaListItemId Item, EMonaSelectInfo Info) {
+			Tree->SetOnSelectionChanged([Weak, &List = *Tree](FComponentNode Item, EMonaSelectInfo Info) {
 				if (Info == EMonaSelectInfo::Direct) return;
 				if (auto Self = Weak.lock(); Self && Self->ComponentTree.lock().get() == &List)
 					Self->OnComponentSelectionChanged(List, Item);
@@ -713,7 +716,8 @@ namespace Durin::LevelEditor
 			if (ComponentFilter.empty()) TreeStates[TreeActor].Scroll = CaptureScroll();
 			else FilterScroll = CaptureScroll();
 		}
-		Ids.clear();
+		ComponentNodes.clear();
+		ComponentRoots.clear();
 		if (TreeActor != Selection.Actor || Selection.bMultiple || PendingRename.Creation) ComponentFilter.clear();
 		if (TreeActor != Selection.Actor)
 		{

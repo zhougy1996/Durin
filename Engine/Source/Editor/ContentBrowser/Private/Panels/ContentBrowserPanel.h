@@ -74,7 +74,7 @@ namespace Durin::ContentBrowser::Private
 			std::function<void(std::vector<FBrowserAction>)> ShowReferences = {}) -> std::vector<FBrowserAction>;
 		auto SelectionDetails() const -> std::vector<FDetailRow>;
 		auto MakeExtensionAction(const FExtensionDescriptor& Entry, FExtensionContext Context) -> std::function<void()>;
-		auto TakeRevealIndex() -> std::optional<int32>;
+		auto TakeRevealItem() -> FBrowserItem;
 		auto NavigateToPhysical(std::string_view PhysicalPath, bool bAddHistory = true) -> bool;
 		auto NavigateHistory(int32 Delta) -> void;
 		auto SetSelection(FContentBrowserItemKeySet Keys) -> void;

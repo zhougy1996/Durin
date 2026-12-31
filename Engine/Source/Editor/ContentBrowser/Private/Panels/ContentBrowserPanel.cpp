@@ -57,9 +57,7 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserPanel::SelectedItem() const -> const FContentBrowserItem*
 	{
 		if (SelectionState.Selected.size() != 1) return nullptr;
-		for (const auto& Item : Model.GetItems())
-			if (SelectionState.Selected.contains(Item.GetItemKey())) return &Item;
-		return nullptr;
+		return Model.FindVisible(*SelectionState.Selected.begin()).get();
 	}
 
 	auto FContentBrowserPanel::CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target) const -> bool
@@ -88,20 +86,15 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::Execute(EBrowserCommand Command, const FContentBrowserItem* Target) -> void
 	{
-		// Hold the published range through provider dispatch. A deferred click may outlive its row.
-		const auto Items = Model.GetItems();
-		if (Target)
-		{
-			const auto Key = Target->GetItemKey();
-			const auto Current = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
-			if (Current == Items.end()) return;
-			Target = &*Current;
-		}
-		else if (Command == EBrowserCommand::Open || Command == EBrowserCommand::Rename || Command == EBrowserCommand::Duplicate)
+		// Pin only the command target across provider dispatch.
+		if (!Target && (Command == EBrowserCommand::Open || Command == EBrowserCommand::Rename || Command == EBrowserCommand::Duplicate))
 		{
 			Target = SelectedItem();
 			if (!Target) return;
 		}
+		const auto Row = Target ? Model.FindVisible(Target->GetItemKey()) : nullptr;
+		if (Target && !Row) return;
+		Target = Row.get();
 		if (!CanExecute(Command, Target)) return;
 		switch (Command)
 		{
@@ -126,11 +119,14 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::CanDeleteSelection() const -> bool
 	{
-		size_t Count = 0;
 		bool Allowed = false;
-		for (const auto& Item : Model.GetItems())
-			if (SelectionState.Selected.contains(Item.GetItemKey())) { Allowed |= Item.CanDelete(); ++Count; }
-		return Allowed && Count == SelectionState.Selected.size();
+		for (const auto& Key : SelectionState.Selected)
+		{
+			const auto Item = Model.FindVisible(Key);
+			if (!Item) return false;
+			Allowed |= Item->CanDelete();
+		}
+		return Allowed;
 	}
 
 	auto FContentBrowserPanel::CanMutateContent() const -> bool
@@ -291,12 +287,11 @@ namespace Durin::ContentBrowser::Private
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		if (ThumbnailReferences->Tick()) PresentThumbnails();
 		const auto Navigation = Model.GetNavigationRevision();
-		const auto Directories = Model.GetDirectoryRevision();
 		const bool Loading = Model.IsLoading();
 		const bool Published = Model.HasSnapshotWork() && Model.PumpPendingSnapshots();
 		if (Navigation != Model.GetNavigationRevision()) OnNavigated();
 		if (Published || bSelectionRepairDeferred) RepairSelection();
-		if (Directories != Model.GetDirectoryRevision() || Loading != Model.IsLoading()) RequestViewUpdate();
+		if (Loading != Model.IsLoading()) RequestViewUpdate();
 		CompletePendingItemAction();
 		if (const uint64 Revision = GetPresentationRevision(); Revision != PresentationRevision)
 		{
@@ -306,15 +301,12 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
-	auto FContentBrowserPanel::TakeRevealIndex() -> std::optional<int32>
+	auto FContentBrowserPanel::TakeRevealItem() -> FBrowserItem
 	{
 		if (AdmissionState != EAdmissionState::Accepting || !PendingReveal.IsValid() || Model.IsLoading()) return {};
 		const auto Key = std::exchange(PendingReveal, FContentBrowserItemKey{});
 		if (!SelectionState.Selected.contains(Key)) return {};
-		const auto& Items = Model.GetItems();
-		const auto It = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Key; });
-		if (It == Items.end()) return {};
-		return static_cast<int32>(std::distance(Items.begin(), It));
+		return Model.FindVisible(Key);
 	}
 
 	auto FContentBrowserPanel::MakeExtensionContext(const FContentBrowserItem* PrimaryItem,
@@ -424,7 +416,7 @@ namespace Durin::ContentBrowser::Private
 		const auto FileSource = DataQuery.FindSourceKey(FName("File"));
 		for (const auto& Update : Updates)
 		{
-			SelectionState.Apply(Update, Model.GetItemsSnapshot());
+			SelectionState.Apply(Update, Model.GetRecords());
 			FContentBrowserSelection::Migrate(RenameTarget, Update);
 			FContentBrowserSelection::Migrate(PendingReveal, Update);
 			if (PendingItemAction) FContentBrowserSelection::Migrate(PendingItemAction->ItemKey, Update);
@@ -510,7 +502,7 @@ namespace Durin::ContentBrowser::Private
 		// publishes its move/delete events. Keep old keys until migration runs.
 		if (auto* Data = GetDataSubsystem(); Data && Data->HasPendingItemDataUpdates()) { bSelectionRepairDeferred = true; return; }
 		bSelectionRepairDeferred = false;
-		if (!Model.IsLoading()) SelectionState.Repair(Model.GetItemsSnapshot());
+		if (!Model.IsLoading()) SelectionState.Repair(Model.GetRecords());
 	}
 
 	auto FContentBrowserPanel::SetSelection(FContentBrowserItemKeySet Keys) -> void
@@ -788,17 +780,16 @@ namespace Durin::ContentBrowser::Private
 		if (Model.IsLoading()) return;
 		auto Action = std::move(*PendingItemAction);
 		PendingItemAction.reset();
-		const auto Items = Model.GetItems();
-		const auto It = std::ranges::find_if(Items, [&](const auto& Item) { return Item.GetItemKey() == Action.ItemKey; });
-		if (It == Items.end())
+		const auto Item = Model.FindVisible(Action.ItemKey);
+		if (!Item)
 		{
 			SetError("The folder could not be found after refreshing its parent directory.");
 			return;
 		}
 		ClearSelection();
-		SelectionState.Selected.insert(It->GetItemKey());
+		SelectionState.Selected.insert(Action.ItemKey);
 		if (Action.bDelete) DeleteSelection();
-		else Execute(EBrowserCommand::Rename, &*It);
+		else Execute(EBrowserCommand::Rename, Item.get());
 	}
 
 	auto FContentBrowserPanel::DeleteSelection() -> void

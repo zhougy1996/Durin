@@ -172,7 +172,7 @@ namespace Durin::MainFrame
 		}});
 		Toolbar->AddSlot({.Content = Clear});
 		AddSlot({.Content = Toolbar});
-		List = MNew<MListView<int32>>({.ItemHeight = 56, .OnGenerateRow = [Owner = Host](int32 I, const std::shared_ptr<MTableViewBase>&) {
+		List = MNew<MIndexListView>({.ItemHeight = 56, .OnGenerateRow = [Owner = Host](int32 I, const std::shared_ptr<MTableViewBase>&) {
 			return MNew<MActivityRow>({.Owner = Owner, .HistoryIndex = static_cast<size_t>(I)});
 		}});
 		AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill()});
@@ -190,7 +190,7 @@ namespace Durin::MainFrame
 			Count = History.size();
 			Newest = Latest;
 			Summary->SetText(Count ? std::format("Activity this session ({})", Count) : "No activity this session");
-			List->SetItemsSource({static_cast<int32>(Count)});
+			List->SetItemCount(static_cast<int32>(Count));
 		}
 		else
 			for (const auto& Row : List->GetRealizedRows())

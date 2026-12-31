@@ -25,11 +25,12 @@ namespace Durin::MainFrame
 	private:
 		auto Load(std::string Selected = {}) -> void;
 		auto Filter(std::string_view Selected) -> void;
-		auto Select(FMonaListItemId Item) -> void;
+		auto Select(std::shared_ptr<const FRecentProjectInfo> Item) -> void;
 		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 
+		std::vector<std::shared_ptr<const FRecentProjectInfo>> Items;
 		FProjectHistory History = MakeDefaultProjectHistory();
-		std::shared_ptr<MListView<FMonaListItemId>> List;
+		std::shared_ptr<MListView<std::shared_ptr<const FRecentProjectInfo>>> List;
 		std::shared_ptr<MButton> Open, Remove;
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MLabel> Message, Count, EmptyTitle, EmptyHint;

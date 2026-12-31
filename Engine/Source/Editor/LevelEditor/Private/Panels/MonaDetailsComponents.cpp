@@ -67,7 +67,7 @@ namespace Durin::LevelEditor
 			if (!ComponentFilter.empty())
 			{
 				auto Tree = ComponentTree.lock();
-				if (!Tree || size_t(Tree->GetSelection().GetSelectedCount()) != SelectedParts.size()) return {};
+				if (!Tree || size_t(Tree->GetNumItemsSelected()) != SelectedParts.size()) return {};
 			}
 			for (auto Key : SelectedParts) Targets.push_back(Key.ResolveObjectPtr());
 		}
@@ -293,17 +293,17 @@ namespace Durin::LevelEditor
 		ComponentMenu = Restore->PushMenu(Menu.MakeWidget(), Point);
 	}
 
-	auto FMonaDetails::BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void
+	auto FMonaDetails::BindComponentDrag(const std::shared_ptr<MTreeView<FComponentNode>>& Tree) -> void
 	{
 		auto Current = [Weak = weak_from_this(), Header = CurrentHeader]() -> std::shared_ptr<FMonaDetails> {
 			auto Self = Weak.lock();
 			if (!Self || Header.lock() != Self->CurrentHeader.lock() || !Self->CanEditComponents() || !Self->IsHeaderCurrent()) return {};
 			return Self;
 		};
-		Tree->SetDragDrop([Current](auto, FMonaListItemId Id) -> std::shared_ptr<FMonaDragDropOperation> {
+		Tree->SetDragDrop([Current](FComponentNode Id) -> std::shared_ptr<FMonaDragDropOperation> {
 			auto Self = Current();
-			if (!Self || Id.Value < 2) return {};
-			const auto Part = Self->Components.at(Id.Value - 2).Key;
+			if (!Self || Id->Key.IsNull()) return {};
+			const auto Part = Id->Key;
 			auto Sources = Self->PartTargets(Part);
 			if (DEditorActorSubsystem::GetReparentRoots(*Self->Selection.Actor.ResolveObjectPtr(), Sources, nullptr).empty()) return {};
 			auto Drag = std::make_shared<FComponentDrag>(Sources.size() == 1 ? Sources.front()->GetName()
@@ -312,14 +312,14 @@ namespace Durin::LevelEditor
 			Drag->Header = Self->CurrentHeader;
 			Drag->Source = Part;
 			return Drag;
-		}, [Current, Restore = std::weak_ptr(Tree)](const FMonaDragDropEvent& Event, auto, FMonaListItemId Id, EMonaItemDropZone Zone, MTreeView::EDropPhase Phase) {
+		}, [Current, Restore = std::weak_ptr(Tree)](const FMonaDragDropEvent& Event, FComponentNode Id, EMonaItemDropZone Zone, MTreeView<FComponentNode>::EDropPhase Phase) {
 			auto Drag = Event.GetOperationAs<FComponentDrag>();
 			auto Self = Current();
 			if (!Drag || !Self || Drag->Header.lock() != Self->CurrentHeader.lock() || Zone != EMonaItemDropZone::OntoItem) return false;
 			if (Drag->Selection != Self->SelectedParts) return false;
 			auto Sources = Self->PartTargets(Drag->Source);
 			auto* Scene = Cast<DSceneComponent>(Drag->Source.ResolveObjectPtr());
-			auto Parent = Id.Value == 1 ? FPart{} : Self->Components.at(Id.Value - 2).Key;
+			auto Parent = Id->Key;
 			auto* Target = Cast<DSceneComponent>(Parent.ResolveObjectPtr());
 			auto Reject = [&](const char* Message) {
 				Drag->SetRejection(Message);
@@ -341,7 +341,7 @@ namespace Durin::LevelEditor
 			if (Sources.size() == 1 && Target && Target == Actor->GetRootComponent() && DEditorActorSubsystem::CanMakeComponentRoot(*Actor, Scene))
 			{
 				Drag->SetToolTip(Scene->GetAttachParent() == Target ? "Drop to choose Make Root" : "Attach to Root or Make Root");
-				if (Phase == MTreeView::EDropPhase::Drop)
+				if (Phase == MTreeView<FComponentNode>::EDropPhase::Drop)
 					Self->OpenComponents(Drag->Source, false, Restore.lock(), Event.Pointer.Position, Parent);
 				return true;
 			}
@@ -349,7 +349,7 @@ namespace Durin::LevelEditor
 			if (!Count) return Reject(Target ? "Already attached here" : "Already detached");
 			auto Quantity = Sources.size() > 1 ? std::format(" {}", Count) : std::string{};
 			Drag->SetToolTip((Target ? "Attach" + Quantity + " to " + Target->GetName() : "Detach" + Quantity) + " (Keep World)");
-			return Phase == MTreeView::EDropPhase::Validate || Self->EditPart(EPartAction::Reparent, Drag->Source, Parent);
+			return Phase == MTreeView<FComponentNode>::EDropPhase::Validate || Self->EditPart(EPartAction::Reparent, Drag->Source, Parent);
 		});
 	}
 }

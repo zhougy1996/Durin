@@ -366,7 +366,7 @@ namespace Durin
 		virtual auto OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void {}
 
 	private:
-		friend class MTreeView;
+		friend class MTreeViewBase;
 		std::function<bool()> SourceGuard;
 	};
 

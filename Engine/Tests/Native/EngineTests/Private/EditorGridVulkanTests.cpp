@@ -685,12 +685,12 @@ namespace Durin
 			{
 				return std::make_shared<FMonaDragDropOperation>();
 			}
-			auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone Zone, FMonaListItemId) const
+			auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone Zone) const
 				-> std::optional<EMonaItemDropZone> override { return Zone; }
 		};
-		const FMonaListItemId Items[] = {{1}};
-		auto List = MNew<MListView<FMonaListItemId>>({.ItemHeight = Cell.y, .ListItemsSource = FMonaListItemsSource::Create(Items),
-			.OnGenerateRow = [](FMonaListItemId, const std::shared_ptr<MTableViewBase>&) {
+		std::vector<uint64> Items = {{1}};
+		auto List = MNew<MListView<uint64>>({.ItemHeight = Cell.y, .ListItemsSource = &Items,
+			.OnGenerateRow = [](uint64, const std::shared_ptr<MTableViewBase>&) {
 				auto Row = std::make_shared<FDropRow>();
 				Row->SetContent(MNew<MLabel>({.Text = "Camera"}));
 				return Row;

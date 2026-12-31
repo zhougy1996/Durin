@@ -44,6 +44,7 @@ namespace Durin::ContentBrowser::Private
 			InitializeStyle({});
 		}
 		auto Bind(const FContentBrowserItem* Item) -> void;
+		auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation> override;
 		auto ResetRow() -> void override { Bind(nullptr); }
 		auto ReleaseImage() -> void { Present({}, bSelected, bActive); }
 		auto Present(const FAssetThumbnailView& View, bool Selected, bool Active) -> void;
@@ -68,38 +69,32 @@ namespace Durin::ContentBrowser::Private
 		bool bBound = false, bFolder = false, bAsset = false, bSelected = false, bActive = false;
 	};
 
-	class MBrowserGrid final : public MTileView
+	class MBrowserGrid final : public MTileView<FBrowserItem>
 	{
 	public:
-		using FId = FMonaListItemId;
 		struct FArguments
 		{
 			FBrowserTileLayout Layout{};
+			FItemsSource ListItemsSource;
 			std::function<void(float)> OnZoom;
 		};
 		auto Construct(FArguments Args) -> void;
-		auto SetItems(const FContentBrowserItemRange& Range, FSource Source, uint64 PresentationRevision) -> void;
+		auto RequestListRefresh() -> void override;
 		auto FirstVisibleKey() const -> FContentBrowserItemKey;
 		auto IsCursorVisible() const -> bool;
 		auto ReleaseImages() -> void;
-		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
-		auto Hit(FVector2f Point) const -> FId;
+		std::function<std::shared_ptr<FMonaDragDropOperation>(FBrowserItem)> BeginDrag;
+		auto Hit(FVector2f Point) const -> FBrowserItem;
 		std::function<void()> OnVisibleRowsChanged;
-		auto RequestThumbnails(FContentBrowserThumbnailReferences& References) -> void;
+		auto RequestThumbnails(FContentBrowserThumbnailReferences& References, const FContentBrowserItemRange& Items) -> void;
 		auto Present(const FContentBrowserThumbnailReferences& References) -> void;
 		auto GetTileLayout() const -> const FBrowserTileLayout& { return Tile; }
 
 	private:
 		FBrowserTileLayout Tile{};
-		auto BeginRowDrag(FId Item) -> std::shared_ptr<FMonaDragDropOperation> override
-		{
-			return BeginDrag ? BeginDrag(Item) : nullptr;
-		}
 		auto UpdateChildrenAfterLayout() -> void override;
 		auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
 		size_t FirstRow = 0, RowCount = 0, RequestedColumns = 0;
 		std::function<void(float)> Resize;
-		FContentBrowserItemRange Items;
-		uint64 Revision = 0;
 	};
 }

@@ -47,6 +47,12 @@ namespace Durin::ContentBrowser::Private
 		return {Min, Min + FVector2f{Side, Side}};
 	}
 
+	auto MBrowserCard::CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation>
+	{
+		auto Owner = std::static_pointer_cast<MBrowserGrid>(GetOwnerList());
+		return Owner && Owner->BeginDrag ? Owner->BeginDrag(Owner->ItemFromWidget(*this)) : nullptr;
+	}
+
 	auto MBrowserCard::Bind(const FContentBrowserItem* Item) -> void
 	{
 		Present({}, false, false);
@@ -179,10 +185,10 @@ namespace Durin::ContentBrowser::Private
 	auto MBrowserGrid::Construct(FArguments Args) -> void
 	{
 		Tile = Args.Layout;
-		MTileView::Construct({.ItemWidth = Tile.ColumnWidth(), .ItemHeight = Tile.RowHeight(),
-			.OnGenerateTile = [this](FId Id, const std::shared_ptr<MTableViewBase>&) {
+		MTileView<FBrowserItem>::Construct({.ItemWidth = Tile.ColumnWidth(), .ItemHeight = Tile.RowHeight(),
+			.ListItemsSource = std::move(Args.ListItemsSource), .OnGenerateTile = [this](FBrowserItem Id, const std::shared_ptr<MTableViewBase>&) {
 				auto Card = MNew<MBrowserCard>({.Grid = weak_from_this(), .Layout = Tile});
-				Card->Bind(&Items[*IndexOfItem(Id)]);
+				Card->Bind(Id.get());
 				return Card;
 			}, .SelectionMode = EMonaSelectionMode::Multi, .Padding = Tile.CardPadding()});
 		Resize = std::move(Args.OnZoom);
@@ -191,24 +197,20 @@ namespace Durin::ContentBrowser::Private
 
 	auto MBrowserGrid::FirstVisibleKey() const -> FContentBrowserItemKey
 	{
-		const auto Index = IndexOfItem(CaptureScrollAnchor().Item);
-		return Index ? Items[*Index].GetItemKey() : FContentBrowserItemKey{};
+		const auto Item = CaptureScrollAnchor().Item;
+		return Item ? Item->GetItemKey() : FContentBrowserItemKey{};
 	}
 
 	auto MBrowserGrid::IsCursorVisible() const -> bool
 	{
-		auto Cursor = GetSelection().GetSelectorItem();
-		return Cursor && GetVisibleRow(*Cursor);
+		auto Cursor = GetSelectorItem();
+		return Cursor && WidgetFromItem(Cursor);
 	}
 
-	auto MBrowserGrid::SetItems(const FContentBrowserItemRange& Range, FSource Source, uint64 PresentationRevision) -> void
+	auto MBrowserGrid::RequestListRefresh() -> void
 	{
-		const bool Rebind = Items.GetRecords() != Range.GetRecords() || Revision != PresentationRevision;
-		Revision = PresentationRevision;
-		Items = Range;
-		SetItemsSource(std::move(Source));
-		if (Rebind) RebuildList();
 		RequestedColumns = 0;
+		MTileView<FBrowserItem>::RequestListRefresh();
 	}
 
 	auto MBrowserGrid::ReleaseImages() -> void
@@ -219,7 +221,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto MBrowserGrid::UpdateChildrenAfterLayout() -> void
 	{
-		MListViewBase::UpdateChildrenAfterLayout();
+		MTileView<FBrowserItem>::UpdateChildrenAfterLayout();
 		const auto& Cards = GetRealizedRows();
 		const size_t Columns = GetNumItemsPerLine();
 		const auto First = Cards.empty() ? 0 : *static_cast<MBrowserCard&>(*Cards.front()).GetIndexInList() / Columns;
@@ -231,7 +233,7 @@ namespace Durin::ContentBrowser::Private
 		if (OnVisibleRowsChanged) OnVisibleRowsChanged();
 	}
 
-	auto MBrowserGrid::RequestThumbnails(FContentBrowserThumbnailReferences& References) -> void
+	auto MBrowserGrid::RequestThumbnails(FContentBrowserThumbnailReferences& References, const FContentBrowserItemRange& Items) -> void
 	{
 		References.BeginFrame();
 		References.RequestRows(Items, GetNumItemsPerLine(), FirstRow, FirstRow + RowCount);
@@ -243,15 +245,15 @@ namespace Durin::ContentBrowser::Private
 		for (const auto& Widget : GetRealizedRows())
 		{
 			auto& Card = static_cast<MBrowserCard&>(*Widget);
-			const auto& Key = Items[*Card.GetIndexInList()].GetItemKey();
-			Card.Present(References.Find(Key), Card.IsItemSelected(), Card.GetItemId() == GetSelection().GetSelectorItem());
+			const auto Item = ItemFromWidget(Card);
+			Card.Present(References.Find(Item->GetItemKey()), Card.IsItemSelected(), Item == GetSelectorItem());
 		}
 	}
 
-	auto MBrowserGrid::Hit(FVector2f Point) const -> FId
+	auto MBrowserGrid::Hit(FVector2f Point) const -> FBrowserItem
 	{
 		for (const auto& Card : GetRealizedRows())
-			if (Card->GetArrangedGeometry().Clip.Contains(Point)) return *GetItemId(*Card);
+			if (Card->GetArrangedGeometry().Clip.Contains(Point)) return ItemFromWidget(*Card);
 		return {};
 	}
 

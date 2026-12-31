@@ -51,19 +51,15 @@ namespace Durin
 		auto HasDynamicChildren() const -> bool override { return true; }
 		auto UpdateChildrenAfterLayout() -> void override;
 		auto CategoryActions() -> std::vector<PropertyEditor::FDetailMenuItem>;
-		auto OnGetChildrenForDetailTree(FMonaListItemId Parent, std::vector<FMonaTreeItemsSource::FChild>& Out) const -> void;
-		auto OnGenerateRowForDetailTree(const std::shared_ptr<FDetailTreeNode>& Node, const std::shared_ptr<MTreeView>& OwnerTable)
+		auto OnGenerateRowForDetailTree(const std::shared_ptr<FDetailTreeNode>& Node, const std::shared_ptr<MTableViewBase>& OwnerTable)
 			-> std::shared_ptr<MDetailTableRowBase>;
 		auto OnRowReleasedForDetailTree(const std::shared_ptr<MDetailTableRowBase>& Row) -> void;
-		auto OnItemExpansionChanged(FMonaListItemId Id, bool Open) -> void;
 		auto SetNodeExpansionState(const std::shared_ptr<FDetailTreeNode>& Node, bool Open) -> void;
 		auto PublishDetails(bool Filtering) -> void;
-		std::shared_ptr<MTreeView> DetailTree;
+		std::shared_ptr<MTreeView<std::shared_ptr<FDetailTreeNode>>> DetailTree;
 		FDetailNodeList RootTreeNodes;
-		std::unordered_map<uint64, std::shared_ptr<FDetailTreeNode>> Nodes;
-		std::shared_ptr<FMonaTreeItemsSource::FProvider> Provider;
-		std::optional<MListViewBase::FScrollAnchor> Anchor;
-		uint64 NextId = 0;
+		std::unordered_set<std::shared_ptr<FDetailTreeNode>> Nodes;
+		std::optional<MTreeView<std::shared_ptr<FDetailTreeNode>>::FScrollAnchor> Anchor;
 		float PreviousWidth = 0;
 		PropertyEditor::FDetailMenuHost MenuHost;
 		uint64 PermissionEpoch = 0;

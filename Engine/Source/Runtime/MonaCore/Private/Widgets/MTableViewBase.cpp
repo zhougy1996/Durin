@@ -5,14 +5,20 @@ namespace Durin
 	auto MTableViewBase::GetLineOffset(int32 Index) const -> float
 	{
 		Index = std::clamp(Index, 0, GetLineCount());
-		return LineOffsets.empty() ? std::min(std::numeric_limits<float>::max(), Index * LineHeight) : LineOffsets[Index];
+		const auto It = std::ranges::lower_bound(LineExtras, Index, {}, &FLineExtra::Index);
+		const float Extra = It == LineExtras.begin() ? 0.f : std::prev(It)->Cumulative;
+		return std::min(std::numeric_limits<float>::max(), Index * LineHeight + Extra);
 	}
 
 	auto MTableViewBase::GetLineAtOffset(float Position) const -> int32
 	{
 		if (!(Position > 0)) return 0;
-		if (LineOffsets.empty()) return static_cast<int32>(std::min(double(GetLineCount()), double(Position) / LineHeight));
-		return static_cast<int32>(std::upper_bound(LineOffsets.begin(), LineOffsets.end(), Position) - LineOffsets.begin() - 1);
+		const auto It = std::ranges::upper_bound(LineExtras, Position, {}, [this](const FLineExtra& Line) {
+			return (Line.Index + 1) * LineHeight + Line.Cumulative;
+		});
+		const float Extra = It == LineExtras.begin() ? 0.f : std::prev(It)->Cumulative;
+		const int32 Limit = It == LineExtras.end() ? GetLineCount() : std::min(It->Index, GetLineCount());
+		return static_cast<int32>(std::min(double(Limit), double(Position - Extra) / LineHeight));
 	}
 
 	auto MTableViewBase::GetContentHeight() const -> float
@@ -88,7 +94,6 @@ namespace Durin
 	{
 		if (!CanChange()) return;
 		++Generation;
-		++RowInteractionRevision;
 		bRefresh = true;
 		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
@@ -96,6 +101,17 @@ namespace Durin
 	auto MTableViewBase::UpdateChildrenAfterLayout() -> void
 	{
 		if (bRefreshDeferred) return;
+		if (bRefresh)
+		{
+			const auto Version = Generation;
+			if (bMeasureRows)
+			{
+				LineExtras.clear();
+				Invalidate(EMonaInvalidateWidgetReason::Arrange);
+			}
+			PrepareRefresh();
+			if (Version != Generation) return;
+		}
 		const bool Reset = std::exchange(bRefresh, false);
 		ApplyOffset(ResolveOffset(Reset));
 		const auto Geometry = GetArrangedGeometry();

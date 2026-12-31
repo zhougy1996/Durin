@@ -6,28 +6,24 @@
 namespace Durin
 {
 	using namespace PropertyEditor;
-	using FId = FMonaListItemId;
 
 	auto MDetailsViewBase::ConstructTreeView() -> void
 	{
 		auto Weak = WeakView();
-		DetailTree = MNew<MTreeView>({.ItemHeight = 24,
-			.OnGenerateRow = [Weak](FId Id, const std::shared_ptr<MTableViewBase>& Owner) -> std::shared_ptr<MWidget> {
-				auto Self = Weak.lock();
-				if (!Self) return {};
-				auto It = Self->Nodes.find(Id.Value);
-				if (It == Self->Nodes.end()) return {};
-				return Self->OnGenerateRowForDetailTree(It->second, std::static_pointer_cast<MTreeView>(Owner));
+		DetailTree = MNew<MTreeView<std::shared_ptr<FDetailTreeNode>>>({.ItemHeight = 24, .TreeItemsSource = &RootTreeNodes,
+			.OnGenerateRow = [Weak](const auto& Node, const auto& Owner) -> std::shared_ptr<MWidget> {
+				if (auto Self = Weak.lock()) return Self->OnGenerateRowForDetailTree(Node, Owner);
+				return {};
 			},
+			.OnGetChildren = [](const auto& Node, auto& Out) { Out = Node->FilteredChildren; },
+			.OnGetParent = [](const auto& Node) { return Node->Parent.lock(); },
 			.OnRowReleased = [Weak](const auto& Widget) {
 				if (auto Self = Weak.lock())
 					Self->OnRowReleasedForDetailTree(std::static_pointer_cast<MDetailTableRowBase>(Widget));
-			}});
+			},
+			.OnExpansionChanged = [](const auto& Node, bool Open) { Node->OnItemExpansionChanged(Open, true); }});
 		DetailTree->EnableMeasuredRows();
 		DetailTree->SetTabThroughRows(true);
-		DetailTree->SetOnExpansionChanged([Weak](FId Id, bool Open) {
-			if (auto Self = Weak.lock()) Self->OnItemExpansionChanged(Id, Open);
-		});
 		DetailTree->SetOnItemsProjected([Weak] {
 			auto Self = Weak.lock();
 			if (!Self || !Self->DetailTree || Self->DetailTree->IsTreeRefreshPending()) return;
@@ -39,7 +35,7 @@ namespace Durin
 
 	auto MDetailsViewBase::RetireTree() -> void
 	{
-		Provider.reset();
+		if (DetailTree) DetailTree->SetTreeItemsSource(nullptr);
 		Nodes.clear();
 		RootTreeNodes.clear();
 		Anchor.reset();
@@ -64,7 +60,7 @@ namespace Durin
 			RootTreeNodes.push_back(Empty);
 		}
 
-		std::vector<FId> Roots, Expanded;
+		FDetailNodeList Expanded;
 		std::vector<std::string> Path{DetailLayouts.Builders.front()->GetObject()->GetClass()->GetQualifiedName().ToString()};
 		auto Register = [&](auto& Self, const auto& Node, const std::shared_ptr<FDetailTreeNode>& Parent) -> void {
 			Node->View = WeakView();
@@ -74,61 +70,25 @@ namespace Durin
 			Node->ExpansionPath.clear();
 			if (!Filtering && !Group.Id.empty() && (!Group.bInlineComponents || Group.bInitiallyCollapsed))
 				Node->ExpansionPath = Path;
-			if (Node->ItemId)
+			Nodes.insert(Node);
+			auto Row = std::static_pointer_cast<MDetailTableRowBase>(DetailTree->WidgetFromItem(Node));
+			const bool Expandable = !Node->FilteredChildren.empty() || (Group.bInlineComponents && !Node->ExpansionPath.empty());
+			const bool Rebuild = std::exchange(Node->bRebuildRow, false);
+			if (Row && (Rebuild || Row->Bindings.NeedsRebuild() || (Row->Header && Row->Header->CanExpand() != Expandable)))
 			{
-				auto Row = std::static_pointer_cast<MDetailTableRowBase>(DetailTree->GetVisibleRow(FId{Node->ItemId}));
-				const bool Expandable = !Node->FilteredChildren.empty() || (Group.bInlineComponents && !Node->ExpansionPath.empty());
-				if (Row && (Row->Bindings.NeedsRebuild() || (Row->Header && Row->Header->CanExpand() != Expandable)))
-					Node->ItemId = 0;
-				else if (Row && Row->Header) Row->Header->RefreshHeader(Group, Node->IsFavoriteGroup());
+				Row->Bindings.Current = false;
 			}
-			if (!Node->ItemId) Node->ItemId = ++NextId;
-			require(Nodes.emplace(Node->ItemId, Node).second);
-			if (!Node->FilteredChildren.empty() && Node->ShouldBeExpanded()) Expanded.push_back({Node->ItemId});
+			else if (Row && Row->Header) Row->Header->RefreshHeader(Group, Node->IsFavoriteGroup());
+			if (!Node->FilteredChildren.empty() && Node->ShouldBeExpanded()) Expanded.push_back(Node);
 			for (const auto& Child : Node->FilteredChildren) Self(Self, Child, Node);
 			if (!Group.Id.empty()) Path.pop_back();
 		};
-		for (const auto& Node : RootTreeNodes)
-		{
-			Register(Register, Node, nullptr);
-			Roots.push_back({Node->ItemId});
-		}
-
-		auto Weak = WeakView();
-		Provider = std::make_shared<FMonaTreeItemsSource::FProvider>();
-		Provider->OnGetItem = [Weak](FId Id) -> std::optional<FMonaTreeItemsSource::FInfo> {
-			auto Self = Weak.lock();
-			if (!Self) return {};
-			const auto It = Self->Nodes.find(Id.Value);
-			if (It == Self->Nodes.end()) return {};
-			auto Parent = It->second->Parent.lock();
-			return FMonaTreeItemsSource::FInfo{{Parent ? Parent->ItemId : 0}, false, !It->second->FilteredChildren.empty()};
-		};
-		Provider->OnGetChildren = [Weak](FId Id, auto& Out) {
-			if (auto Self = Weak.lock()) Self->OnGetChildrenForDetailTree(Id, Out);
-		};
-		auto Source = FMonaTreeItemsSource::Bind(Roots, Provider, Nodes.size());
-		if (!Source || !DetailTree->SetTreeItemsSource(Source))
-		{
-			Provider.reset();
-			Nodes.clear();
-			Anchor.reset();
-			Filters.Dirty = true;
-			return;
-		}
-		DetailTree->SetExpandedItems(std::move(Expanded));
-	}
-
-	auto MDetailsViewBase::OnGetChildrenForDetailTree(FId Parent, std::vector<FMonaTreeItemsSource::FChild>& Out) const -> void
-	{
-		auto It = Nodes.find(Parent.Value);
-		if (It == Nodes.end()) return;
-		for (const auto& Child : It->second->FilteredChildren)
-			Out.push_back({{Child->ItemId}, false, !Child->FilteredChildren.empty()});
+		for (const auto& Node : RootTreeNodes) Register(Register, Node, nullptr);
+		DetailTree->SetExpandedItems(Expanded);
 	}
 
 	auto MDetailsViewBase::OnGenerateRowForDetailTree(const std::shared_ptr<FDetailTreeNode>& Node,
-		const std::shared_ptr<MTreeView>& OwnerTable) -> std::shared_ptr<MDetailTableRowBase>
+		const std::shared_ptr<MTableViewBase>& OwnerTable) -> std::shared_ptr<MDetailTableRowBase>
 	{
 		auto Row = Node->GenerateWidgetForTableView(OwnerTable, true);
 		EditorBindings.Include(Row->Bindings);
@@ -142,21 +102,16 @@ namespace Durin
 		Row->ReleaseContent();
 	}
 
-	auto MDetailsViewBase::OnItemExpansionChanged(FId Id, bool Open) -> void
-	{
-		if (auto It = Nodes.find(Id.Value); It != Nodes.end()) It->second->OnItemExpansionChanged(Open, true);
-	}
-
 	auto MDetailsViewBase::SetNodeExpansionState(const std::shared_ptr<FDetailTreeNode>& Node, bool Open) -> void
 	{
-		if (!DetailTree || DetailTree->IsTreeRefreshPending() || !Nodes.contains(Node->ItemId)) return;
+		if (!DetailTree || DetailTree->IsTreeRefreshPending() || !Nodes.contains(Node)) return;
 		if (Node->GetGroup().bInlineComponents)
 		{
 			Node->OnItemExpansionChanged(Open, true);
-			if (auto Row = std::static_pointer_cast<MDetailTableRowBase>(DetailTree->GetVisibleRow(FId{Node->ItemId})))
+			if (auto Row = std::static_pointer_cast<MDetailTableRowBase>(DetailTree->WidgetFromItem(Node)))
 				Row->Header->RefreshHeader(Node->GetGroup(), Node->IsFavoriteGroup());
 		}
-		else DetailTree->ExpandFromInput({Node->ItemId}, Open);
+		else DetailTree->ExpandFromInput(Node, Open);
 	}
 
 	auto MDetailsViewBase::CategoryActions() -> std::vector<FDetailMenuItem>
@@ -168,20 +123,19 @@ namespace Durin
 			auto Self = Weak.lock();
 			if (!Self || !Self->DetailTree || Self->DetailTree->IsTreeRefreshPending()) return;
 			auto Tree = Self->DetailTree;
-			std::vector<FId> Expanded;
-			for (const auto& [Key, Node] : Self->Nodes)
+			FDetailNodeList Expanded;
+			for (const auto& Node : Self->Nodes)
 			{
 				if (Node->FilteredChildren.empty()) continue;
-				const FId Id{Key};
-				bool Next = Tree->IsItemExpanded(Id);
+				bool Next = Tree->IsItemExpanded(Node);
 				if (Node->Parent.expired() && !Node->ExpansionPath.empty())
 				{
 					Next = Open;
-					Self->OnItemExpansionChanged(Id, Open);
+					Node->OnItemExpansionChanged(Open, true);
 				}
-				if (Next) Expanded.push_back(Id);
+				if (Next) Expanded.push_back(Node);
 			}
-			Tree->SetExpandedItems(std::move(Expanded));
+			Tree->SetExpandedItems(Expanded);
 		};
 		return {{"Expand All Categories", [Set] { Set(true); }}, {"Collapse All Categories", [Set] { Set(false); }}};
 	}

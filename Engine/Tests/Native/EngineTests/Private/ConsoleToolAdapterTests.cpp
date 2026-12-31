@@ -331,9 +331,9 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(Root.SetSurface({1024, 420}, 1) && Root.SetContent(Window));
 		Root.Update();
 		const FVector2f Center{512, 210};
-		std::shared_ptr<MListView<FMonaListItemId>> List;
+		std::shared_ptr<MListView<uint64>> List;
 		for (const auto& Entry : Root.GetBubblePath(Center))
-			if ((List = std::dynamic_pointer_cast<MListView<FMonaListItemId>>(Entry.Widget))) break;
+			if ((List = std::dynamic_pointer_cast<MListView<uint64>>(Entry.Widget))) break;
 		ASSERT_TRUE(List);
 		ASSERT_GT(List->GetScrollMetrics().MaxOffset(), 0.f);
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = Center, .WheelDelta = 5.f}));

@@ -54,7 +54,7 @@ namespace Durin
 
 	auto FDetailItemNode::ClearChildren() const -> void
 	{
-		ItemId = 0;
+		bRebuildRow = true;
 		Children.clear();
 		FilteredChildren.clear();
 		Editor.reset();
@@ -101,7 +101,7 @@ namespace Durin
 		}
 		if (Requested)
 		{
-			ItemId = 0;
+			bRebuildRow = true;
 		}
 		for (const auto& Child : Children) static_cast<FDetailItemNode&>(*Child).RefreshSubtree();
 	}

@@ -116,7 +116,7 @@ namespace Durin
 	auto MTreeRow::OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
 		if (!OnContextMenuOpening) return FMonaReply::Unhandled();
-		if (auto Id = GetItemId()) OnContextMenuOpening(*this, *Id, Event.Position);
+		if (GetOwnerList()) OnContextMenuOpening(*this, Event.Position);
 		return FMonaReply::Handled();
 	}
 
@@ -127,13 +127,13 @@ namespace Durin
 		// Reveal only after release, so a drag starts at the original row position.
 		if (Reply.IsEventHandled() && IsHovered() && IsItemSelected())
 			if (auto List = GetOwnerList())
-				if (auto Id = GetItemId()) List->RequestScrollIntoView(*Id);
+				if (auto Index = GetIndexInList()) List->ScrollToRow(*Index);
 		return Reply;
 	}
 
-	auto MTreeRow::OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone, FMonaListItemId Id) const
+	auto MTreeRow::OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone) const
 		-> std::optional<EMonaItemDropZone>
 	{
-		return MTableRow::OnCanAcceptDrop(Event, EMonaItemDropZone::OntoItem, Id);
+		return MTableRow::OnCanAcceptDrop(Event, EMonaItemDropZone::OntoItem);
 	}
 }

@@ -38,10 +38,11 @@ namespace Durin::MainFrame
 		FConsoleDisplayOptions Display;
 		EConsoleIssue IssueFilter = EConsoleIssue::None;
 		ELogLevel Minimum = ELogLevel::Debug;
-		auto BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<FMonaListItemId>;
+		auto BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<uint64>;
 		auto JumpToLatest() -> void;
 		std::shared_ptr<MIconButton> Warnings, Errors, Follow, Clear;
-		std::shared_ptr<MListView<FMonaListItemId>> List;
+		std::vector<uint64> VisibleRecords;
+		std::shared_ptr<MListView<uint64>> List;
 		std::shared_ptr<MLabel> Empty, Count;
 		auto OnRootChanged() -> void override { RequestWidgetUpdate(); }
 		auto OnWidgetUpdate() -> void override;

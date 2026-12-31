@@ -18,12 +18,12 @@ namespace Durin
 		while (Parent && !dynamic_cast<MTableRowBase*>(Parent.get())) Parent = Parent->GetParent();
 		auto Bound = std::static_pointer_cast<MTableRowBase>(Parent);
 		Row = Bound;
-		const auto Id = Bound ? Bound->GetItemId() : std::nullopt;
-		auto Tree = Id ? std::dynamic_pointer_cast<MTreeView>(Bound->GetOwnerList()) : nullptr;
-		const auto Node = Tree ? Tree->GetRowInfo(*Id) : std::nullopt;
+		const auto Index = Bound ? Bound->GetIndexInList() : std::nullopt;
+		auto Tree = Index ? std::dynamic_pointer_cast<MTreeViewBase>(Bound->GetOwnerList()) : nullptr;
+		const auto Node = Tree ? Tree->GetRowInfoAt(*Index) : std::nullopt;
 		const int32 NewDepth = Node ? Node->Depth : 0;
 		const bool Branch = Node && Node->bHasChildren;
-		const bool Expanded = Branch && Tree->IsItemExpanded(*Id);
+		const bool Expanded = Branch && Tree->IsExpandedAt(*Index);
 		if (Depth != NewDepth) Invalidate(EMonaInvalidateWidgetReason::Layout);
 		else if (bBranch != Branch || bExpanded != Expanded) Invalidate(EMonaInvalidateWidgetReason::Paint);
 		Depth = NewDepth;
@@ -75,10 +75,10 @@ namespace Durin
 		if (!bBranch || !ArrowBounds(Geometry.Bounds).Contains(Geometry.Inverse.Point(Event.Position)))
 			return FMonaReply::Unhandled();
 		auto Bound = Row.lock();
-		const auto Id = Bound ? Bound->GetItemId() : std::nullopt;
-		auto Tree = Id ? std::dynamic_pointer_cast<MTreeView>(Bound->GetOwnerList()) : nullptr;
+		const auto Index = Bound ? Bound->GetIndexInList() : std::nullopt;
+		auto Tree = Index ? std::dynamic_pointer_cast<MTreeViewBase>(Bound->GetOwnerList()) : nullptr;
 		if (!Tree) return FMonaReply::Unhandled();
-		Tree->ExpandFromInput(*Id, !Tree->IsItemExpanded(*Id), Event.Has(EKeyModFlags::Shift));
+		Tree->ExpandAt(*Index, !Tree->IsExpandedAt(*Index), Event.Has(EKeyModFlags::Shift));
 		return FMonaReply::Handled();
 	}
 }

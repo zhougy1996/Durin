@@ -110,9 +110,9 @@ namespace Durin::ContentBrowser::Private
 		// Share one snapshot across all entries, including large mixed selections.
 		auto Selected = std::make_shared<const FContentBrowserItemKeySet>(SelectionState.Selected);
 		return [this, Life = std::weak_ptr<void>(ExtensionLifetime), Revision = Model.GetNavigationRevision(),
-			Order = Model.GetItems(), Selected] {
+			Order = Model.GetItemsRevision(), Selected] {
 			if (Life.expired() || !GetDataSubsystem()) return false;
-			if (Revision == Model.GetNavigationRevision() && Order.begin() == Model.GetItems().begin()
+			if (Revision == Model.GetNavigationRevision() && Order == Model.GetItemsRevision()
 				&& *Selected == SelectionState.Selected) return true;
 			SetWarning("Content changed. Open the menu again.");
 			return false;

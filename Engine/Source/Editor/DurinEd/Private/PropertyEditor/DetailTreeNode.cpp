@@ -75,8 +75,8 @@ namespace Durin
 			if (RefreshPermission(Filter.PermissionEpoch))
 			{
 				// Inline axes and collection actions are mounted on their parent's row.
-				if (Owner && (Owner->GetGroup().bInlineComponents || IsHeadingCell())) Owner->ItemId = 0;
-				else ItemId = 0;
+				if (Owner && (Owner->GetGroup().bInlineComponents || IsHeadingCell())) Owner->bRebuildRow = true;
+				else bRebuildRow = true;
 				bPermissionChanged = false;
 			}
 			if (EditState == EPropertyEditState::Hidden) return;
@@ -173,12 +173,12 @@ namespace Durin
 	{
 		auto Owner = View.lock();
 		require(Owner && OwnerTable == Owner->DetailTree);
-		const auto Info = Owner->DetailTree->GetRowInfo({ItemId});
+		const auto Info = Owner->DetailTree->GetRowInfo(shared_from_this());
 		require(Info);
 		const auto Group = GetGroup();
 		const bool Category = !Info->Depth && !Group.bInlineComponents;
 		auto Row = std::make_shared<MDetailCategoryTableRow>();
-		Row->NodeId = ItemId;
+		Row->Node = weak_from_this();
 		if (!EmptyMessage.empty())
 		{
 			Row->SetContent(MNew<MWrappedLabel>({.Text = EmptyMessage, .Role = &FMonaStyles::Caption}), {.Padding = DetailSingleColumnPadding});
@@ -192,8 +192,8 @@ namespace Durin
 			};
 		auto Expanded = Group.bInlineComponents
 			? TAttribute<bool>::CreateWeak(weak_from_this(), [](const auto& Node) { return Node.ShouldBeExpanded(); })
-			: TAttribute<bool>::CreateWeak(std::weak_ptr(Owner->DetailTree), [Id = ItemId](const auto& Tree) {
-				return Tree.IsItemExpanded({Id});
+			: TAttribute<bool>::CreateWeak(std::weak_ptr(Owner->DetailTree), [Weak = weak_from_this()](const auto& Tree) {
+				return Tree.IsItemExpanded(Weak.lock());
 			});
 		const bool Favorite = AllowFavorites && IsFavoriteGroup();
 		if (Category)
@@ -229,10 +229,10 @@ namespace Durin
 		auto Owner = View.lock();
 		require(Owner && OwnerTable == Owner->DetailTree);
 		auto Row = std::make_shared<MDetailSingleItemRow>();
-		Row->NodeId = ItemId;
+		Row->Node = weak_from_this();
 		const auto ParentNode = Parent.lock();
 		const auto Group = ParentNode ? ParentNode->GetGroup() : FDetailGroup{};
-		const auto Depth = DetailGroupLevel(Owner->DetailTree->GetRowInfo({ItemId})->Depth);
+		const auto Depth = DetailGroupLevel(Owner->DetailTree->GetRowInfo(shared_from_this())->Depth);
 		auto Control = MakeValue(Row, Depth, ParentNode ? &Group : nullptr, AllowFavorites);
 		if (!Control) Control = MNew<MLabel>({.Text = "Unavailable"});
 		require(Row->SetContent(Control));

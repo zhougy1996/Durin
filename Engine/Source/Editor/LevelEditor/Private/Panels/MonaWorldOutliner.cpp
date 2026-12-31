@@ -40,8 +40,8 @@ namespace Durin::LevelEditor
 		class MVisibilityCell final : public TMonaStyled<MBorder, &FMonaStyles::Tool>
 		{
 		public:
-			std::function<void(FMonaListItemId)> Toggle;
-			std::optional<FMonaListItemId> Item;
+			std::function<void(FOutlinerItem)> Toggle;
+			FOutlinerItem Item;
 
 		private:
 			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
@@ -54,7 +54,7 @@ namespace Durin::LevelEditor
 			{
 				if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 				if (!Item) return FMonaReply::Unhandled();
-				Toggle(*Item);
+				Toggle(Item);
 				return FMonaReply::Handled();
 			}
 		};
@@ -64,7 +64,7 @@ namespace Durin::LevelEditor
 		public:
 			struct FArguments
 			{
-				std::function<void(FMonaListItemId)> OnToggle;
+				std::function<void(FOutlinerItem)> OnToggle;
 				FMenu OnContextMenuOpening;
 			};
 			auto Construct(FArguments Args) -> void
@@ -75,18 +75,16 @@ namespace Durin::LevelEditor
 					.OnContextMenuOpening = std::move(Args.OnContextMenuOpening)});
 			}
 
-			auto Bind(const FWorldOutlinerHierarchy& Source, FMonaListItemId Id, const std::string& LevelName) -> void
+			auto Bind(const FWorldOutlinerHierarchy& Source, FOutlinerItem Id, const std::string& LevelName) -> void
 			{
-				auto* Actor = Source.Resolve(Id.Value);
-				const auto Folder = Source.ResolveFolder(Id.Value);
+				auto* Actor = Source.Resolve(Id);
+				const auto Folder = Source.ResolveFolder(Id);
 				const auto& Model = Source.GetModel();
-				const auto Index = Folder ? Model.FindIndex(*Folder) : Model.FindIndex(Id.Value);
 				const bool IsLevel = Folder && !Folder->IsValid();
-				const auto* Node = Index == Model.InvalidNodeIndex ? nullptr : &Model.GetNodes()[Index];
 				SetItem(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorMark(Actor)),
-					IsLevel ? LevelName : Node ? Node->Name : "", IsLevel ? "Level" : Node ? Node->TypeLabel : "");
+					IsLevel ? LevelName : Id->Name, IsLevel ? "Level" : Id->TypeLabel);
 				SetHighlightText(IsLevel ? std::string_view{} : std::string_view(Model.GetFilter()));
-				Eye->Item = Actor ? std::optional{Id} : std::nullopt;
+				Eye->Item = Actor ? Id : nullptr;
 				Eye->SetCollapsed(!Actor);
 				using FVisibility = TAttribute<std::optional<bool>>;
 				auto Visible = Actor ? FVisibility::CreateLambda([Weak = TWeakObjectPtr<AActor>(Actor)] {
@@ -123,7 +121,7 @@ namespace Durin::LevelEditor
 				: PanelCommands(std::make_shared<FUICommandList>(std::move(Workspace))),
 				  TreeCommands(std::make_shared<FUICommandList>(PanelCommands)) {}
 
-			std::weak_ptr<MTreeView> Tree;
+			std::weak_ptr<MTreeView<FOutlinerItem>> Tree;
 			std::shared_ptr<FUICommandList> PanelCommands;
 			std::shared_ptr<FUICommandList> TreeCommands;
 
@@ -165,7 +163,7 @@ namespace Durin::LevelEditor
 		FWorldOutlinerHierarchy Hierarchy;
 		std::shared_ptr<FWorldOutlinerTreeSelection> Selection;
 		std::shared_ptr<FWorldOutlinerTreeDragDrop> DragDrop;
-		std::shared_ptr<MTreeView> Tree;
+		std::shared_ptr<MTreeView<FOutlinerItem>> Tree;
 		std::shared_ptr<MSearchBox> Search;
 		std::shared_ptr<MLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		std::shared_ptr<MLabel> Summary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
@@ -180,7 +178,6 @@ namespace Durin::LevelEditor
 		std::string RenameError;
 		std::shared_ptr<MLabel> Empty = MNew<MEllipsisLabel>({.Text = ""});
 		std::string LevelName;
-		std::weak_ptr<const FMonaTreeItemsSource> Previous;
 
 		std::shared_ptr<MOutlinerRoot> Root;
 		std::weak_ptr<IMenu> ContextMenu;
@@ -219,13 +216,13 @@ namespace Durin::LevelEditor
 			const auto Name = Target.CurrentName(Context);
 			if (!Name || !Tree->HasFocus()) return;
 			const auto* Folder = std::get_if<FGuid>(&Target.Item);
-			const FMonaListItemId Id{Folder ? Hierarchy.FindFolderId(*Folder)
-				: Hierarchy.FindId(std::get<TObjectKey<AActor>>(Target.Item).ResolveObjectPtr())};
-			if (!Id.Value) return;
+			const FOutlinerItem Id{Folder ? Hierarchy.FindFolder(*Folder)
+				: Hierarchy.FindActor(std::get<TObjectKey<AActor>>(Target.Item).ResolveObjectPtr())};
+			if (!Id) return;
 			for (const auto& Widget : Tree->GetRealizedRows())
 			{
 				auto Row = std::static_pointer_cast<MOutlinerRow>(Widget);
-				if (Row->GetItemId() != Id) continue;
+				if (Tree->ItemFromWidget(*Row) != Id) continue;
 				EditingRow = Row;
 				RenameError.clear();
 				Row->SetEditor(Entry);
@@ -278,13 +275,13 @@ namespace Durin::LevelEditor
 			return Items;
 		}
 
-		auto OpenMenu(FMonaWorldOutliner& Owner, FMonaListItemId Item, FVector2f Point) -> void
+		auto OpenMenu(FMonaWorldOutliner& Owner, FOutlinerItem Item, FVector2f Point) -> void
 		{
 			auto Set = Owner.Commands.lock();
 			auto& Context = Owner.Context;
 			auto Current = [&] { return Selection->Current(*Tree, Context) && Set->CanEditLevel(Context, Context.GetLevel()); };
 			if (!Set || !Current()) return;
-			const auto Folder = Hierarchy.ResolveFolder(Item.Value);
+			const auto Folder = Hierarchy.ResolveFolder(Item);
 			if (Owner.BeforeSelection && !Owner.BeforeSelection()) return;
 			if (!Current() || !Selection->SelectContext(*Tree, Item) || !Current()) return;
 			Targets = FOutlinerActorTargets::Capture(Context);
@@ -298,7 +295,7 @@ namespace Durin::LevelEditor
 				Builder.AddMenuEntry(std::move(Block));
 			};
 			const auto Source = Folder ? FOutlinerRowKey{*Folder}
-				: FOutlinerRowKey{TObjectKey<AActor>(Hierarchy.Resolve(Item.Value))};
+				: FOutlinerRowKey{TObjectKey<AActor>(Hierarchy.Resolve(Item))};
 			auto NewFolder = [Weak, &Owner, Source] {
 				auto Self = Weak.lock();
 				if (!Self) return;
@@ -354,33 +351,43 @@ namespace Durin::LevelEditor
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
-			Tree = MNew<MTreeView>({.ItemHeight = MTreeRow::RegularHeight, .OnGenerateRow = [Weak, &Owner](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&)
+			Tree = MNew<MTreeView<FOutlinerItem>>({.ItemHeight = MTreeRow::RegularHeight, .TreeItemsSource =
+				TMonaItemsSource<FOutlinerItem>([Weak]() -> std::span<const FOutlinerItem> {
+					if (auto Self = Weak.lock()) return Self->Hierarchy.GetRoots();
+					return {};
+				}), .OnGenerateRow = [Weak, &Owner](FOutlinerItem Id, const std::shared_ptr<MTableViewBase>&)
 				-> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();
 				if (!Self) return {};
-				auto Row = MNew<MOutlinerRow>({.OnToggle = [Weak, &Owner](FMonaListItemId Item) {
+				auto Row = MNew<MOutlinerRow>({.OnToggle = [Weak, &Owner](FOutlinerItem Item) {
 					auto View = Weak.lock();
 					auto Set = Owner.Commands.lock();
 					if (!View || !Set || !View->Selection->Current(*View->Tree, Owner.Context)) return;
-					if (auto* Actor = View->Hierarchy.Resolve(Item.Value))
+					if (auto* Actor = View->Hierarchy.Resolve(Item))
 						Set->ToggleActorVisibility(Owner.Context, *Actor);
-				}, .OnContextMenuOpening = [Weak, &Owner](MTreeRow&, FMonaListItemId Item, FVector2f Point) {
+				}, .OnContextMenuOpening = [Weak, &Owner, Item = Id](MTreeRow&, FVector2f Point) {
 					if (auto View = Weak.lock()) View->OpenMenu(Owner, Item, Point);
 				}});
 				Row->Bind(Self->Hierarchy, Id, Self->LevelName);
 				return Row;
+			}, .OnGetChildren = [Weak](const auto& Item, auto& Out) {
+				if (auto Self = Weak.lock()) Self->Hierarchy.GetChildren(Item, Out);
+			}, .IsSelectable = [](const auto& Item) { return !FWorldOutlinerHierarchy::ResolveFolder(Item); },
+			.OnGetParent = [Weak](const auto& Item) -> FOutlinerItem {
+				if (auto Self = Weak.lock()) return Self->Hierarchy.GetParent(Item);
+				return {};
 			}});
 			Tree->SetSelectAllCommand(Commands.SelectAll);
 			Selection = FWorldOutlinerTreeSelection::Bind(*Tree, Owner.Context, Hierarchy, Owner.BeforeSelection);
-			Tree->SetOnMouseButtonDoubleClick([Weak, &Owner](FMonaListItemId Item) {
+			Tree->SetOnMouseButtonDoubleClick([Weak, &Owner](FOutlinerItem Item) {
 				auto Self = Weak.lock();
 				if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
-				if (Self->Hierarchy.ResolveFolder(Item.Value))
+				if (Self->Hierarchy.ResolveFolder(Item))
 				{
 					Self->Tree->ExpandFromInput(Item, !Self->Tree->IsItemExpanded(Item));
 					return;
 				}
-				auto* Actor = Self->Hierarchy.Resolve(Item.Value);
+				auto* Actor = Self->Hierarchy.Resolve(Item);
 				if (auto Set = Owner.Commands.lock(); Set && Actor && Actor == Owner.Context.GetPrimarySelectedActor())
 					Self->Root->TreeCommands->TryExecuteAction(Set->FocusSelection);
 			});
@@ -399,7 +406,7 @@ namespace Durin::LevelEditor
 					auto Self = Weak.lock();
 					auto List = Owner.Commands.lock();
 					if (!Self || !List) return;
-					const auto Id = Self->Hierarchy.FindId(Owner.Context.GetPrimarySelectedActor());
+					const auto Id = Self->Hierarchy.FindActor(Owner.Context.GetPrimarySelectedActor());
 					if (List->Viewport.TryExecuteAction(List->FocusSelection)) Self->Tree->RequestRevealItem({Id});
 				},
 				[Weak, &Owner] {
@@ -407,7 +414,7 @@ namespace Durin::LevelEditor
 					if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return false;
 					auto List = Owner.Commands.lock();
 					return List && List->Viewport.CanExecuteAction(List->FocusSelection)
-						&& Self->Hierarchy.FindId(Owner.Context.GetPrimarySelectedActor());
+						&& Self->Hierarchy.FindActor(Owner.Context.GetPrimarySelectedActor());
 				}});
 			for (const auto& Command : {Commands.Copy, Commands.Paste, Commands.Duplicate, Commands.DeleteSelection})
 				Root->TreeCommands->MapAction(Command, {[Weak, &Owner, Command] {
@@ -521,9 +528,8 @@ namespace Durin::LevelEditor
 			}
 			auto* Level = Context.GetLevel();
 			const auto Change = Hierarchy.Refresh(Level);
-			const auto Source = Hierarchy.GetTreeSource();
 			auto Name = LevelDisplayName(Level);
-			const bool SourceChanged = Previous.lock() != Source;
+			const bool SourceChanged = Hierarchy.NeedsProjection();
 			const bool Rebind = SourceChanged || Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
 			LevelName = std::move(Name);
 			if (Rebind)
@@ -531,16 +537,15 @@ namespace Durin::LevelEditor
 				for (const auto& Widget : Tree->GetRealizedRows())
 				{
 					auto& Row = static_cast<MOutlinerRow&>(*Widget);
-					if (auto Id = Row.GetItemId()) Row.Bind(Hierarchy, *Id, LevelName);
+					if (auto Item = Tree->ItemFromWidget(Row)) Row.Bind(Hierarchy, Item, LevelName);
 				}
 			}
 			Hierarchy.RequestTreeRefresh(*Tree);
 			Selection->Update(*Tree);
 			if (SourceChanged)
 			{
-				Previous = Source;
-				const auto Info = Level ? Source->GetInfo(Source->GetRoots().front()) : std::nullopt;
-				Empty->SetCollapsed(Info && Info->bHasChildren);
+				const auto& Model = Hierarchy.GetModel();
+				Empty->SetCollapsed(std::ranges::any_of(Model.GetRootNodeIndices(), [&](auto I) { return Model.IsNodeVisible(I); }));
 				Empty->SetText(!Level ? "No level is open." : Hierarchy.GetModel().GetFilter().empty()
 					? "This level is empty." : "No matching actors or folders.");
 			}
@@ -598,6 +603,6 @@ namespace Durin::LevelEditor
 		Body.reset();
 	}
 
-	auto FMonaWorldOutliner::GetTree() const -> std::shared_ptr<MTreeView> { return View ? View->Tree : nullptr; }
+	auto FMonaWorldOutliner::GetTree() const -> std::shared_ptr<MTreeView<FOutlinerItem>> { return View ? View->Tree : nullptr; }
 	auto FMonaWorldOutliner::GetSearch() const -> std::shared_ptr<MEditableText> { return View && View->Search ? View->Search->GetInput() : nullptr; }
 }

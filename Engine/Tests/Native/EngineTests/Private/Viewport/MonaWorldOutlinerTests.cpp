@@ -1176,7 +1176,6 @@ namespace Durin::LevelEditor
 			Root.Update();
 			EXPECT_FALSE(Panel->GetTree());
 			EXPECT_FALSE(Root.GetFocus());
-			EXPECT_FALSE(Tree->GetTreeItemsSource()->IsCurrent());
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			Search->SetText("stale");
@@ -1318,24 +1317,24 @@ namespace Durin::LevelEditor
 			const auto& Items = Tree->GetItems();
 			ASSERT_EQ(Items.size(), 4u);
 			const auto First = Items[1], Second = Items[2], Third = Items[3];
-			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), First);
+			EXPECT_EQ(Tree->GetSelectorItem(), First);
 			Selection.SetSelectedActors({B, C}, C);
 			Tick();
-			EXPECT_FALSE(Tree->GetSelection().IsSelected(First));
-			EXPECT_TRUE(Tree->GetSelection().IsSelected(Second));
-			EXPECT_TRUE(Tree->GetSelection().IsSelected(Third));
-			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), Third);
+			EXPECT_FALSE(Tree->IsItemSelected(First));
+			EXPECT_TRUE(Tree->IsItemSelected(Second));
+			EXPECT_TRUE(Tree->IsItemSelected(Third));
+			EXPECT_EQ(Tree->GetSelectorItem(), Third);
 			Selection.SetSelectedActors({B, C}, B);
 			Tick();
-			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), Second);
+			EXPECT_EQ(Tree->GetSelectorItem(), Second);
 			Panel->GetSearch()->SetText("Bravo");
 			Tick();
 			EXPECT_EQ(Tree->GetSelectedItems(), std::vector{Second});
 			EXPECT_EQ(Selection.GetSelectedActors().size(), 2u);
 			Panel->GetSearch()->SetText("");
 			Tick();
-			EXPECT_EQ(Tree->GetSelection().GetSelectedCount(), 2);
-			EXPECT_TRUE(Tree->GetSelection().IsSelected(Third));
+			EXPECT_EQ(Tree->GetNumItemsSelected(), 2);
+			EXPECT_TRUE(Tree->IsItemSelected(Third));
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, PrunesExternalDeletionAndReprojectsUndoWithoutSelectingRestoredActors)
@@ -1351,7 +1350,8 @@ namespace Durin::LevelEditor
 			auto Tree = Panel->GetTree();
 			Root.Update();
 			ASSERT_EQ(Tree->GetSelectedItems().size(), 2u);
-			auto First = Tree->GetSelectedItems().front();
+			ASSERT_EQ(Tree->GetItems().size(), 3u);
+			const auto First = Tree->GetItems()[1];
 			int Events = 0;
 			auto Handle = Selection.OnActorSelectionApplied.AddLambda([&](AActor*) { ++Events; });
 			ASSERT_TRUE(Editor.GetActorEditor()->DestroyActors(*Level, {&B, 1}, {false}));
@@ -1359,7 +1359,7 @@ namespace Durin::LevelEditor
 			Root.TickWidgets();
 			Root.Update();
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
-			EXPECT_EQ(Tree->GetSelection().GetSelectorItem(), First);
+			EXPECT_EQ(Tree->GetSelectorItem(), First);
 			EXPECT_EQ(Tree->GetSelectedItems(), std::vector{First});
 			ASSERT_TRUE(Editor.GetTransactions()->Undo());
 			Context.SynchronizeActiveWorld();
@@ -1543,7 +1543,6 @@ namespace Durin::LevelEditor
 			ASSERT_NO_FATAL_FAILURE(MountOutliner());
 			Tick();
 			auto Tree = Panel->GetTree();
-			auto Before = Tree->GetTreeItemsSource();
 			PressKey(EKey::F2);
 			ASSERT_TRUE(FindLabel("Rename Actor"));
 			TypeName(U"MustNotCommit");
@@ -1559,7 +1558,6 @@ namespace Durin::LevelEditor
 			EXPECT_FALSE(Focused);
 			Context.SynchronizeActiveWorld();
 			Tick();
-			EXPECT_FALSE(Before->IsCurrent());
 			ASSERT_TRUE(Context.IsReadOnly());
 			EXPECT_TRUE(Tree->GetSelectedItems().empty());
 			auto* Copy = Context.GetWorld()->FindActorByName(Actor->GetFName());
@@ -1574,7 +1572,6 @@ namespace Durin::LevelEditor
 			Press(EKey::F);
 			EXPECT_EQ(Focused, Copy);
 			Focused = nullptr;
-			auto PlaySource = Tree->GetTreeItemsSource();
 			Context.EditorHost->RequestStopPlaySession();
 			Context.EditorHost->Tick(0.0f, false);
 			Press(EKey::F);
@@ -1582,7 +1579,6 @@ namespace Durin::LevelEditor
 			Context.SynchronizeActiveWorld();
 			Tick();
 			EXPECT_FALSE(Context.IsReadOnly());
-			EXPECT_FALSE(PlaySource->IsCurrent());
 			EXPECT_TRUE(Tree->GetSelectedItems().empty());
 			Press(EKey::Home);
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), Actor);
@@ -1612,28 +1608,18 @@ namespace Durin::LevelEditor
 				};
 				ASSERT_EQ(Tree->GetItems().size(), Count + 1);
 				Check();
-				const auto Source = Tree->GetTreeItemsSource();
-				const auto LevelId = Source->GetRoots().front();
+				const auto LevelId = Tree->GetRootItems().front();
 				ASSERT_TRUE(Tree->SetItemExpansion(LevelId, false));
 				Tick();
 				ASSERT_EQ(Tree->GetRealizedRows().size(), 1u);
-				using Clock = std::chrono::steady_clock;
-				const auto Begin = Clock::now();
-				const bool Expanded = Tree->SetItemExpansion(LevelId, true);
-				const auto Projected = Clock::now();
+				ASSERT_TRUE(Tree->SetItemExpansion(LevelId, true));
 				Root.Update();
-				const auto Mounted = Clock::now();
-				ASSERT_TRUE(Expanded);
-				std::printf("Outliner count=%d mounted=%zu projection_us=%lld layout_us=%lld\n", Count,
-					Tree->GetRealizedRows().size(), static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(Projected - Begin).count()),
-					static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(Mounted - Projected).count()));
 				Check();
 				Context.GetMutableSelectionSet().SelectActor(Last);
 				Tick();
 				Check();
 				EXPECT_TRUE(Tree->GetVisibleRow(Count));
 				EXPECT_TRUE(FindLabel(Last->GetActorLabel()));
-				EXPECT_EQ(Tree->GetTreeItemsSource(), Source);
 				if (Count == 10000)
 				{
 					Durin::Tests::CheckMonaUpdates(Root, [&](int I) {

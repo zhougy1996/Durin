@@ -38,7 +38,8 @@ namespace Durin
 			return 0;
 		}
 
-		auto Match(const MListViewBase& List, uint32 Codepoint, auto Label) -> FMonaListItemId
+		template<typename View>
+		auto Match(const View& List, uint32 Codepoint, auto Label) -> typename View::NullableItemType
 		{
 			const auto Items = List.GetItems();
 			if (Items.empty()) return {};
@@ -46,9 +47,14 @@ namespace Durin
 			const auto Key = StringUtils::FoldAscii(StringUtils::CodepointToUtf8(Codepoint));
 			if (Now - Last > std::chrono::milliseconds(850) || Prefix == Key) Reset();
 			Last = Now;
-			const auto Cursor = List.GetSelection().GetSelectorItem();
-			const auto Index = Cursor ? List.IndexOfItem(*Cursor) : std::nullopt;
-			auto Find = [&](std::string_view Query, bool Continue) -> FMonaListItemId {
+			const auto Cursor = List.GetSelectorItem();
+			std::optional<int32> Index;
+			if (Cursor)
+			{
+				if constexpr (std::is_same_v<typename View::FItem, typename View::NullableItemType>) Index = List.IndexOfItem(Cursor);
+				else Index = List.IndexOfItem(*Cursor);
+			}
+			auto Find = [&](std::string_view Query, bool Continue) -> typename View::NullableItemType {
 				const size_t Start = Index ? size_t(*Index) + (Continue ? 0 : 1) : 0;
 				for (size_t I = 0; I < Items.size(); ++I)
 				{
@@ -58,11 +64,11 @@ namespace Durin
 				return {};
 			};
 			Prefix += Key;
-			if (auto Id = Find(Prefix, Prefix != Key); Id.Value) return Id;
+			if (auto Id = Find(Prefix, Prefix != Key); Id) return Id;
 			if (Prefix != Key)
 			{
 				Prefix = Key;
-				if (auto Id = Find(Key, false); Id.Value) return Id;
+				if (auto Id = Find(Key, false); Id) return Id;
 			}
 			Reset();
 			return {};

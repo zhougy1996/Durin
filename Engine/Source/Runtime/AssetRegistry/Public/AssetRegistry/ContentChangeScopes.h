@@ -32,25 +32,6 @@ namespace Durin::ContentChangeScopes
 		return !Path.empty() && !Directory.empty() && (SamePath(Path, Directory)
 			|| FPaths::IsLexicalDescendantPath(std::filesystem::path(Path), std::filesystem::path(Directory), Recursive));
 	}
-	// An asset addition can introduce directories even when its producer only knows the file.
-	inline auto IntroducedChild(const FContentChange& Change, std::string_view Directory) -> std::string
-	{
-		if ((Change.Kind != EContentChangeKind::Added && Change.Kind != EContentChangeKind::Renamed)
-			|| Change.NewPhysicalPath.empty()) return {};
-		const auto Parent = Change.bDirectory ? std::filesystem::path(Change.NewPhysicalPath)
-			: std::filesystem::path(Change.NewPhysicalPath).parent_path();
-		if (SamePath(Parent.generic_string(), Directory) || !Within(Parent.generic_string(), Directory)) return {};
-		std::filesystem::path Relative;
-		if (!FPaths::TryMakeLexicalRelativePath(Parent, std::filesystem::path(Directory), Relative) || Relative.empty()) return {};
-		return (std::filesystem::path(Directory) / *Relative.begin()).generic_string();
-	}
-	inline auto Affects(const FContentChange& Change, std::string_view Directory, bool Recursive) -> bool
-	{
-		for (const auto* Path : {&Change.OldPhysicalPath, &Change.NewPhysicalPath})
-			if (Within(*Path, Directory, Recursive)
-				|| (Change.bDirectory && Within(Directory, *Path))) return true;
-		return false;
-	}
 	inline auto RemapPhysical(std::string& Path, const FContentChange& Change) -> bool
 	{
 		if (Change.Kind != EContentChangeKind::Renamed || Change.NewPhysicalPath.empty()) return false;

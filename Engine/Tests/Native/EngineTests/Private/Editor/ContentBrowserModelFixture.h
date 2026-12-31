@@ -20,8 +20,7 @@ namespace Durin::ContentBrowser::Private
 				if (Lifetime.expired()) return;
 				if (Model.ItemsTask.IsValid()) (void)Model.ItemsTask.Wait();
 				if (Model.TreeTask.IsValid()) (void)Model.TreeTask.Wait();
-			} while (Model.ItemsTask.IsValid() || Model.TreeTask.IsValid() || Model.IsLoading()
-				|| !Model.RequestedDirectoryChildrenSnapshots.empty());
+			} while (Model.ItemsTask.IsValid() || Model.TreeTask.IsValid() || Model.HasSnapshotWork());
 		}
 	};
 }

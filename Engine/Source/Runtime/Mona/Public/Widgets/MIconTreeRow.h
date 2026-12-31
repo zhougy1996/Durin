@@ -55,9 +55,9 @@ namespace Durin
 		auto HasDynamicChildren() const -> bool override { return true; }
 		auto UpdateChildrenAfterLayout() -> void override
 		{
-			const auto Tree = std::dynamic_pointer_cast<MTreeView>(GetOwnerList());
-			const auto Id = GetItemId();
-			const bool Open = Tree && Id && Tree->IsItemExpanded(*Id);
+			const auto Tree = std::dynamic_pointer_cast<MTreeViewBase>(GetOwnerList());
+			const auto Index = GetIndexInList();
+			const bool Open = Tree && Index && Tree->IsExpandedAt(*Index);
 			if (Expanded == Open) return;
 			Expanded = Open;
 			RefreshIcon();

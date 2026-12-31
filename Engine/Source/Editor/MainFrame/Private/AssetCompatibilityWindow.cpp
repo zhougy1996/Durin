@@ -115,7 +115,8 @@ namespace Durin::MainFrame
 		std::shared_ptr<MVerticalBox> Results, Preview, Confirmation;
 		std::shared_ptr<MButton> CopyDetails, Browse;
 		std::shared_ptr<MLabel> Progress, Summary, Message, Details, PlanSummary, Question;
-		std::shared_ptr<MListView<int32>> List, Packages;
+		std::shared_ptr<MListView<size_t>> List;
+		std::shared_ptr<MIndexListView> Packages;
 		bool RowsDirty = true;
 		std::vector<size_t> Indices;
 		size_t Recommended = 0;
@@ -207,11 +208,10 @@ namespace Durin::MainFrame
 				}
 			}});
 			Left->AddSlot({.Content = ShowAll});
-			List = MNew<MListView<int32>>({.ItemHeight = 54, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			List = MNew<MListView<size_t>>({.ItemHeight = 54, .ListItemsSource = &Indices, .OnGenerateRow = [Weak](size_t I, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
-				if (!V || size_t(Index) >= V->Indices.size()) return MNew<MLabel>({.Text = ""});
+				if (!V) return MNew<MLabel>({.Text = ""});
 				const auto& Records = V->Owner.Audit.GetPresentationRecords();
-				const auto I = V->Indices[Index];
 				if (I >= Records.size()) return MNew<MLabel>({.Text = ""});
 				const auto& R = Records[I];
 				auto Row = MNew<MButton>({.Caption = "", .OnClick = [Weak, Path = R.PackagePath] {
@@ -290,7 +290,7 @@ namespace Durin::MainFrame
 			Preview->AddSlot({.Content = PlanSummary});
 			auto Warning = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
 			Preview->AddSlot({.Content = Warning});
-			Packages = MNew<MListView<int32>>({.ItemHeight = 52, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			Packages = MNew<MIndexListView>({.ItemHeight = 52, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 				auto V = Weak.lock();
 				if (!V || !V->Owner.PreviewMaintenancePlan || size_t(Index) >= V->Owner.PreviewMaintenancePlan->Packages.size())
 					return MNew<MLabel>({.Text = ""});
@@ -391,7 +391,7 @@ namespace Durin::MainFrame
 					|| R.Compatibility != EAssetPackageCompatibility::Compatible
 					|| R.Freshness != EAssetCompatibilityFreshness::Current) Indices.push_back(I);
 			}
-			List->SetItemsSource({static_cast<int32>(Indices.size())});
+			List->RebuildList();
 			Summary->SetText(std::format("Recommended {}   Incompatible {}   Unsupported {}   Failed {}   Stale {}",
 				Recommended, Counts.Incompatible, Counts.Unsupported, Counts.Failed, Counts.Stale));
 			ShowDetails();
@@ -403,7 +403,7 @@ namespace Durin::MainFrame
 			const auto& PlanData = Owner.PreviewMaintenancePlan;
 			if (PlanData && PreviewDirty)
 			{
-				Packages->SetItemsSource({static_cast<int32>(PlanData->Packages.size())});
+				Packages->SetItemCount(static_cast<int32>(PlanData->Packages.size()));
 				Packages->SetScrollOffset(0);
 				PlanSummary->SetText(std::format("Upgrade preview   Ready {}   Blocked {}   Skipped {}",
 					Owner.ReadyCount, Owner.BlockedCount, CountCanonicalResaveStatus(*PlanData, EAssetCanonicalResavePackageStatus::Skipped)));

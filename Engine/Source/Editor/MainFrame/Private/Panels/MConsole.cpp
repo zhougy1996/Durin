@@ -329,10 +329,15 @@ namespace Durin::MainFrame
 		AddSlot({.Content = Tools});
 		Empty = MNew<MLabel>({.Text = "No console records.", .Role = &FMonaStyles::Caption});
 		AddSlot({.Content = Empty, .Layout = {.Padding = {8, 6, 8, 0}}});
-		List = MNew<MListView<FMonaListItemId>>({.ItemHeight = 24, .OnGenerateRow =
-			[Weak, WeakView](FMonaListItemId Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+		TMonaItemsSource<uint64> Source(&VisibleRecords, [](std::span<const uint64> Items, uint64 Id) -> std::optional<int32> {
+			const auto It = std::ranges::lower_bound(Items, Id);
+			if (It == Items.end() || *It != Id) return {};
+			return static_cast<int32>(It - Items.begin());
+		});
+		List = MNew<MListView<uint64>>({.ItemHeight = 24, .ListItemsSource = std::move(Source), .OnGenerateRow =
+			[Weak, WeakView](uint64 Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
 				const auto S = Weak.lock();
-				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
+				const auto* Record = S ? FindRecord(*S, Id) : nullptr;
 				auto View = WeakView.lock();
 				if (!Record || !View) return MNew<MLabel>({.Text = ""});
 				return ConsoleRow(*Record, View->Display);
@@ -358,7 +363,7 @@ namespace Durin::MainFrame
 				auto View = Rows.lock();
 				if (!S || !View) return;
 				for (auto Item : View->GetSelectedItems())
-					if (auto* Record = FindRecord(*S, Item.Value)) Clipboard::Copy(FormatConsoleRecord(*Record));
+					if (auto* Record = FindRecord(*S, Item)) Clipboard::Copy(FormatConsoleRecord(*Record));
 			},
 			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetSelectedItems().empty(); }}});
 		Entries.push_back({"Copy visible", {
@@ -420,10 +425,10 @@ namespace Durin::MainFrame
 		RequestWidgetUpdate();
 	}
 
-	auto MConsole::BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<FMonaListItemId>
+	auto MConsole::BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<uint64>
 	{
 		using StringUtils::ContainsInsensitive;
-		std::vector<FMonaListItemId> Items;
+		std::vector<uint64> Items;
 		Items.reserve(Records.size());
 		size_t WarningCount = 0, ErrorCount = 0;
 		const auto Search = SearchInput->GetCurrentText();
@@ -442,7 +447,7 @@ namespace Durin::MainFrame
 			WarningCount += Issue == EConsoleIssue::Warning;
 			ErrorCount += Issue == EConsoleIssue::Error;
 			if (IssueFilter == EConsoleIssue::None ? IsLog && Record.Log.Level < Minimum : Issue != IssueFilter) continue;
-			Items.push_back({Record.Id});
+			Items.push_back(Record.Id);
 		}
 		Warnings->SetCount(WarningCount, IssueFilter == EConsoleIssue::Warning);
 		Errors->SetCount(ErrorCount, IssueFilter == EConsoleIssue::Error);
@@ -455,7 +460,7 @@ namespace Durin::MainFrame
 		if (auto Output = History.lock())
 		{
 			for (auto Item : List->GetItems())
-				if (const auto* Row = FindRecord(*Output, Item.Value))
+				if (const auto* Row = FindRecord(*Output, Item))
 					Text += FormatConsoleRecord(*Row) + '\n';
 		}
 		return Text;
@@ -467,7 +472,7 @@ namespace Durin::MainFrame
 		if (Following)
 		{
 			Away = false;
-			const auto Items = List->GetItems();
+			const auto& Items = VisibleRecords;
 			if (!Items.empty()) List->RequestScrollIntoView(Items.back());
 		}
 		UpdateFollow();
@@ -483,12 +488,12 @@ namespace Durin::MainFrame
 
 	auto MConsole::UpdateFollow() -> void
 	{
-		const auto Items = List->GetItems();
-		if (Following && !Items.empty()) LastSeen = Items.back().Value;
+		const auto& Items = VisibleRecords;
+		if (Following && !Items.empty()) LastSeen = Items.back();
 		Follow->SetToolTipText(Away ? "Jump to latest and resume following" :
 			Following ? "Pause following new records" : "Follow new records");
 		if (!Away) return Follow->SetCaption("Follow", Compact);
-		const auto Pending = Items.end() - std::ranges::upper_bound(Items, LastSeen, {}, &FMonaListItemId::Value);
+		const auto Pending = Items.end() - std::ranges::upper_bound(Items, LastSeen);
 		Follow->SetCaption(Pending ? std::format("{} new", Pending) : "Latest", Compact && !Pending);
 	}
 
@@ -496,28 +501,25 @@ namespace Durin::MainFrame
 	{
 		const auto S = History.lock();
 		if (!S) return;
-		const auto Before = List->GetScrollMetrics();
-		const auto Old = List->GetItemsSource();
-		const auto Index = List->GetLineAtOffset(Before.Offset);
-		const float Within = Before.Offset - List->GetLineOffset(Index);
+		const auto Anchor = List->CaptureScrollAnchor();
 		S->MarkRead();
 		const auto& Records = S->GetRecords();
 		Clear->SetEnabled(!Records.empty());
-		const auto Items = BuildVisibleItems(Records);
-		List->SetItemsSource(FMonaListItemsSource::Create(Items));
+		VisibleRecords = BuildVisibleItems(Records);
+		const auto& Items = VisibleRecords;
 		const auto Total = Records.size();
 		Count->SetText(Items.size() == Total ? std::format("{} record{}", Total, Total == 1 ? "" : "s")
 			: std::format("{} of {}", Items.size(), Total));
 		Empty->SetText(Records.empty() ? "No console records." : "No records match the current filters.");
 		Empty->SetCollapsed(!Items.empty());
 		if (Items.empty()) Away = false;
+		List->SetOnItemsProjected([Weak = std::weak_ptr(List), Anchor, FollowLast = Following] {
+			auto View = Weak.lock();
+			if (!View || View->GetItems().empty()) return;
+			if (FollowLast) View->RequestScrollIntoView(View->GetItems().back());
+			else View->RestoreScrollAnchor(Anchor);
+		});
+		List->RequestListRefresh();
 		UpdateFollow();
-		if (Items.empty()) return;
-		if (Following) List->RequestScrollIntoView(Items.back());
-		else if (static_cast<size_t>(Index) < Old->Num())
-		{
-			const auto Next = List->IndexOfItem(Old->ItemAt(Index));
-			List->SetScrollOffset(Next ? List->GetLineOffset(*Next) + Within : 0.f);
-		}
 	}
 }

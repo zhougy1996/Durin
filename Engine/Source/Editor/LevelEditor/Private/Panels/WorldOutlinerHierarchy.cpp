@@ -43,25 +43,15 @@ namespace Durin::LevelEditor
 		FEditorSupportDelegates::ActorFolderChanged.Remove(FolderHandle);
 	}
 
-	auto FWorldOutlinerHierarchy::Register(FActorKey Key, uint64 PreviousId) -> void
+	auto FWorldOutlinerHierarchy::FindActor(const AActor* Actor) const -> FOutlinerItem
 	{
-		const uint64 Id = PreviousId ? PreviousId : NextId;
-		if (!Ids.try_emplace(Key, Id).second) return;
-		Rows.emplace(Id, Key);
-		if (!PreviousId) ++NextId;
+		return Actor ? Find(FActorKey(Actor)) : nullptr;
 	}
 
-	auto FWorldOutlinerHierarchy::FindId(const AActor* Actor) const -> uint64
+	auto FWorldOutlinerHierarchy::Resolve(const FOutlinerItem& Item) -> AActor*
 	{
-		const auto It = Ids.find(FActorKey(Actor));
-		return It == Ids.end() ? 0 : It->second;
-	}
-
-	auto FWorldOutlinerHierarchy::Resolve(uint64 Id) const -> AActor*
-	{
-		const auto It = Rows.find(Id);
-		if (It == Rows.end()) return nullptr;
-		const auto* Key = std::get_if<FActorKey>(&It->second);
+		if (!Item) return nullptr;
+		const auto* Key = std::get_if<FActorKey>(&Item->Key);
 		return Key ? Key->ResolveObjectPtr() : nullptr;
 	}
 
@@ -71,21 +61,18 @@ namespace Durin::LevelEditor
 		FKey Parent = FWorldOutlinerHierarchyModel::LevelRootKey;
 		if (const auto* Attached = ActorHierarchy::GetParent(Actor))
 		{
-			Parent = FindId(Attached);
+			if (LevelKey.ResolveObjectPtr()->ContainsActor(Attached)) Parent = FActorKey(Attached);
 			// An attached actor can outlive removal of its parent from the level.
 			if (Parent == FWorldOutlinerHierarchyModel::LevelRootKey) bHasMissingParent = true;
 		}
 		else if (Actor.GetFolderId().IsValid()) Parent = Actor.GetFolderId();
-		return {.Key = FindId(&Actor), .ParentKey = Parent, .Name = Actor.GetActorLabel(),
+		return {.Key = FActorKey(&Actor), .ParentKey = Parent, .Name = Actor.GetActorLabel(),
 			.TypeLabel = Actor.GetClass()->GetDisplayName()};
 	}
 
 	auto FWorldOutlinerHierarchy::DescribeFolder(const FActorFolder& Folder) -> FWorldOutlinerHierarchyModel::FInput
 	{
 		using FModel = FWorldOutlinerHierarchyModel;
-		const auto [It, Added] = FolderIds.try_emplace(Folder.Id, NextId);
-		if (Added) ++NextId;
-		Rows.emplace(It->second, Folder.Id);
 		const auto Parent = Folder.ParentId.IsValid() ? FModel::FKey{Folder.ParentId} : FModel::LevelRootKey;
 		return {.Key = Folder.Id, .ParentKey = Parent, .Name = Folder.Name, .TypeLabel = "Folder"};
 	}
@@ -96,23 +83,10 @@ namespace Durin::LevelEditor
 		bHasMissingParent = false;
 		const auto Count = Level.GetActors().size() + Level.GetActorFolders().size();
 		Inputs.reserve(Count);
-		Rows.clear();
-		Rows.reserve(Count);
 		for (const auto& Folder : Level.GetActorFolders()) Inputs.push_back(DescribeFolder(Folder));
-
-		auto Previous = std::exchange(Ids, {});
-		Ids.reserve(Level.GetActors().size());
-		for (const auto& Actor : Level.GetActors())
-		{
-			if (!Actor) continue;
-			const FActorKey Key(Actor.Get());
-			const auto Existing = Previous.find(Key);
-			Register(Key, Existing == Previous.end() ? 0 : Existing->second);
-		}
 		for (const auto& Actor : Level.GetActors())
 			if (Actor) Inputs.push_back(Describe(*Actor.Get()));
 		Model.Rebuild(Inputs);
-		std::erase_if(FolderIds, [this](const auto& Pair) { return !Model.Contains(Pair.first); });
 	}
 
 	auto FWorldOutlinerHierarchy::Refresh(DLevel* Level) -> ERefresh
@@ -122,18 +96,16 @@ namespace Durin::LevelEditor
 		{
 			LevelKey = Current;
 			PendingOperations = {};
-			Ids.clear();
-			Rows.clear();
-			FolderIds.clear();
-			LevelId = Level ? NextId++ : 0;
-			RevokeSource();
+			Roots.clear();
+			if (Level) Roots.push_back(std::make_shared<FWorldOutlinerHierarchyModel::FNode>());
+			bRestoreExpansion = true;
 			Model.ResetForLevel();
 			bFullRefresh = Level != nullptr;
 			if (!Level) return ERefresh::Full;
 		}
 		if (!Level || (!bFullRefresh && PendingOperations.IsEmpty())) return ERefresh::None;
 		const auto Result = Drain(*Level);
-		if (Result == ERefresh::Incremental || Result == ERefresh::Full) RevokeSource();
+		if (Result == ERefresh::Incremental || Result == ERefresh::Full) bRestoreExpansion = true;
 		return Result;
 	}
 
@@ -152,7 +124,8 @@ namespace Durin::LevelEditor
 		// History restores the level's folder array as one field. Compare only
 		// folder records in that case, without collecting the level's actors.
 		if (Batch.bReconcileFolders)
-			for (const auto& [Id, Row] : FolderIds) Batch.Folders.insert(Id);
+			for (const auto& Node : Model.GetNodes())
+				if (auto* Folder = std::get_if<FGuid>(&Node->Key)) Batch.Folders.insert(*Folder);
 		if (Batch.bReconcileFolders || !Batch.Folders.empty())
 		{
 			for (const auto& Folder : Level.GetActorFolders())
@@ -163,32 +136,23 @@ namespace Durin::LevelEditor
 				const auto Index = Model.FindIndex(Folder.Id);
 				if (Index != FWorldOutlinerHierarchyModel::InvalidNodeIndex)
 				{
-					const auto& Node = Model.GetNodes()[Index];
+					const auto& Node = *Model.GetNodes()[Index];
 					const auto Parent = Node.Parent == FWorldOutlinerHierarchyModel::InvalidNodeIndex
-						? FWorldOutlinerHierarchyModel::LevelRootKey : Model.GetNodes()[Node.Parent].Key;
+						? FWorldOutlinerHierarchyModel::LevelRootKey : Model.GetNodes()[Node.Parent]->Key;
 					if (Node.Name == Input.Name && Parent == Input.ParentKey) continue;
 				}
 				Changed.push_back(std::move(Input));
 			}
 			for (const auto& Id : Batch.Folders)
 			{
-				auto It = FolderIds.find(Id);
-				if (It == FolderIds.end()) continue;
-				Removed.emplace_back(Id);
-				Rows.erase(It->second);
-				FolderIds.erase(It);
+				if (Model.Contains(Id)) Removed.emplace_back(Id);
 			}
 		}
 		for (const auto& Key : Batch.Actors)
 		{
 			if (auto* Actor = Key.ResolveObjectPtr(); Actor && Level.ContainsActor(Actor))
 				Live.push_back(Key);
-			else if (auto It = Ids.find(Key); It != Ids.end())
-			{
-				Removed.emplace_back(It->second);
-				Rows.erase(It->second);
-				Ids.erase(It);
-			}
+			else if (Model.Contains(Key)) Removed.emplace_back(Key);
 		}
 		if (Removed.empty() && Changed.empty() && Live.empty()) return ERefresh::None;
 		// Replay can discover more edits than were explicitly queued.
@@ -197,13 +161,10 @@ namespace Durin::LevelEditor
 			Rebuild(Level);
 			return ERefresh::Full;
 		}
-		// Assign ids deterministically, including when a parent arrives after its children.
-		std::ranges::sort(Live);
-		for (const auto& Key : Live) Register(Key);
 		for (const auto& Key : Live) Changed.push_back(Describe(*Key.ResolveObjectPtr()));
 		// Compare just the edited slots while indices are stable. No old forest is needed.
 		std::vector<std::pair<uint32, uint32>> Before;
-		if (Published && Removed.empty() && Model.GetFilter().empty())
+		if (!bRestoreExpansion && Removed.empty() && Model.GetFilter().empty())
 			for (const auto& Input : Changed) Before.push_back(Model.Position(Input.Key));
 		if (Model.ApplyChanges(Removed, Changed))
 		{
@@ -219,115 +180,41 @@ namespace Durin::LevelEditor
 	{
 		if (Model.GetFilter() == Filter) return;
 		Model.SetFilter(Filter);
-		RevokeSource();
+		bRestoreExpansion = true;
 	}
 
-	auto FWorldOutlinerHierarchy::RequestTreeRefresh(MTreeView& Tree) -> bool
+	auto FWorldOutlinerHierarchy::RequestTreeRefresh(MTreeView<FOutlinerItem>& Tree) -> void
 	{
-		if (bFullRefresh || !PendingOperations.IsEmpty()) return false;
-		auto Source = GetTreeSource();
-		if (!Source) return false;
-		if (!bRestoreExpansion && !Tree.IsTreeRefreshPending() && Tree.GetTreeItemsSource() == Source) return true;
-		std::vector<FMonaListItemId> Expanded;
-		if (LevelId && Model.IsExpanded(FWorldOutlinerHierarchyModel::LevelRootKey)) Expanded.push_back({LevelId});
-		if (!Model.GetFilter().empty())
+		if (!bRestoreExpansion || bFullRefresh || !PendingOperations.IsEmpty()) return;
+		std::vector<FOutlinerItem> Open;
+		Open.reserve(Model.GetExpandedKeys().size());
+		for (const auto& Key : Model.GetExpandedKeys())
 		{
-			for (auto Index : Model.GetFilterBranches())
-				Expanded.push_back({RowId(Model.GetNodes()[Index].Key)});
-		}
-		else if (Model.GetExpansionOverrides().size() >= Model.GetNodes().size())
-		{
-			// Expand-all records leaf intent for future attachments. Only current branches need restoration.
-			for (const auto& Node : Model.GetNodes())
-				if (!Node.Children.empty() && Model.IsExpanded(Node.Key)) Expanded.push_back({RowId(Node.Key)});
-		}
-		else
-		{
-			for (const auto& [Key, Open] : Model.GetExpansionOverrides())
-				if (Open && Key != FWorldOutlinerHierarchyModel::LevelRootKey && std::holds_alternative<uint64>(Key))
-					Expanded.push_back({RowId(Key)});
-			for (const auto& [Folder, Id] : FolderIds)
-				if (Model.IsExpanded(Folder)) Expanded.push_back({Id});
-		}
-		if (!Tree.SetTreeItemsSource(std::move(Source))) return false;
-		Tree.SetExpandedItems(std::move(Expanded));
-		bRestoreExpansion = false;
-		return true;
-	}
-
-	auto FWorldOutlinerHierarchy::RecordExpansion(const MTreeView& Tree, uint64 Id, bool Expanded) -> void
-	{
-		if (!Model.GetFilter().empty() || Tree.IsTreeRefreshPending() || !IsCurrent(Tree.GetTreeItemsSource())) return;
-		if (Id == LevelId) Model.SetExpanded(FWorldOutlinerHierarchyModel::LevelRootKey, Expanded);
-		else if (const auto It = Rows.find(Id); It != Rows.end())
-		{
-			if (const auto* Folder = std::get_if<FGuid>(&It->second)) Model.SetExpanded(*Folder, Expanded);
-			else Model.SetExpanded(Id, Expanded);
-		}
-	}
-
-	auto FWorldOutlinerHierarchy::RowId(const FWorldOutlinerHierarchyModel::FKey& Key) const -> uint64
-	{
-		if (const auto* Folder = std::get_if<FGuid>(&Key)) return FolderIds.at(*Folder);
-		return std::get<uint64>(Key);
-	}
-
-	auto FWorldOutlinerHierarchy::RevokeSource() -> void
-	{
-		Provider.reset();
-		Published.reset();
-	}
-
-	auto FWorldOutlinerHierarchy::ModelIndex(uint64 Id) const -> uint32
-	{
-		const auto It = Rows.find(Id);
-		if (It == Rows.end()) return FWorldOutlinerHierarchyModel::InvalidNodeIndex;
-		if (const auto* Folder = std::get_if<FGuid>(&It->second)) return Model.FindIndex(*Folder);
-		return Model.FindIndex(Id);
-	}
-
-	auto FWorldOutlinerHierarchy::ChildIndices(uint64 Id) const -> std::span<const uint32>
-	{
-		if (Id == LevelId) return Model.GetRootNodeIndices();
-		const auto Index = ModelIndex(Id);
-		if (!Model.IsNodeVisible(Index)) return {};
-		return Model.GetNodes()[Index].Children;
-	}
-
-	auto FWorldOutlinerHierarchy::ItemInfo(uint64 Id) const -> std::optional<FMonaTreeItemsSource::FInfo>
-	{
-		using FInfo = FMonaTreeItemsSource::FInfo;
-		if (Id == LevelId)
-		{
-			const auto& Roots = Model.GetRootNodeIndices();
-			return FInfo{{}, false, std::ranges::any_of(Roots, [this](uint32 I) { return Model.IsNodeVisible(I); })};
-		}
-		const auto Index = ModelIndex(Id);
-		if (!Model.IsNodeVisible(Index)) return {};
-		const auto& Node = Model.GetNodes()[Index];
-		const auto Parent = Node.Parent == FWorldOutlinerHierarchyModel::InvalidNodeIndex
-			? LevelId : RowId(Model.GetNodes()[Node.Parent].Key);
-		return FInfo{{Parent}, std::holds_alternative<uint64>(Node.Key), Model.HasVisibleChildren(Index)};
-	}
-
-	auto FWorldOutlinerHierarchy::GetTreeSource() -> std::shared_ptr<const FMonaTreeItemsSource>
-	{
-		if (Published) return Published;
-		if (!LevelId) return Published = FMonaTreeItemsSource::Create({});
-		// Only this view owns the callbacks. Retained sources cannot extend the model's lifetime.
-		auto Access = std::make_shared<FMonaTreeItemsSource::FProvider>();
-		Access->OnGetItem = [this](FMonaListItemId Id) { return ItemInfo(Id.Value); };
-		Access->OnGetChildren = [this](FMonaListItemId Id, std::vector<FMonaTreeItemsSource::FChild>& Out) {
-			for (auto Index : ChildIndices(Id.Value))
+			if (Key == Model.LevelRootKey)
 			{
-				if (!Model.IsNodeVisible(Index)) continue;
-				const auto& Node = Model.GetNodes()[Index];
-				Out.push_back({{RowId(Node.Key)}, std::holds_alternative<uint64>(Node.Key), Model.HasVisibleChildren(Index)});
+				if (!Roots.empty()) Open.push_back(Roots.front());
 			}
-		};
-		Provider = std::move(Access);
-		const FMonaListItemId Root{LevelId};
-		Published = FMonaTreeItemsSource::Bind(std::span(&Root, 1), Provider, Model.GetNodes().size() + 1);
-		return Published;
+			else if (auto Item = Find(Key); Item && !Item->Children.empty()) Open.push_back(std::move(Item));
+		}
+		Tree.SetExpandedItems(Open);
+		bRestoreExpansion = false;
+	}
+
+	auto FWorldOutlinerHierarchy::RecordExpansion(const FOutlinerItem& Item, bool Expanded) -> void
+	{
+		if (IsCurrent() && Model.GetFilter().empty()) Model.SetExpanded(Item->Key, Expanded);
+	}
+
+	auto FWorldOutlinerHierarchy::GetChildren(const FOutlinerItem& Item, std::vector<FOutlinerItem>& Out) const -> void
+	{
+		const auto& Children = Item->Key == Model.LevelRootKey ? Model.GetRootNodeIndices() : Item->Children;
+		for (auto Index : Children)
+			if (Model.IsNodeVisible(Index)) Out.push_back(Model.GetNodes()[Index]);
+	}
+
+	auto FWorldOutlinerHierarchy::GetParent(const FOutlinerItem& Item) const -> FOutlinerItem
+	{
+		if (Roots.empty() || Item == Roots.front()) return {};
+		return Item->Parent == Model.InvalidNodeIndex ? Roots.front() : Model.GetNodes()[Item->Parent];
 	}
 }
