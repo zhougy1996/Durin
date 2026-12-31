@@ -10,6 +10,7 @@
 
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
+#include "RHITextureReference.h"
 #include "RenderingThread.h"
 #include "SceneView.h"
 
