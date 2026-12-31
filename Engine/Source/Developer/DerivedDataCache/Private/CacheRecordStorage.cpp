@@ -62,12 +62,12 @@ namespace Durin::DerivedData::Private
 		Root.EndArray();
 		const auto Body = Root.SaveObject().GetBytes();
 		FByteBuffer WStorage;
-		FMemoryWriter W(WStorage, {.MaximumTotalBytes = MaximumManifestFileBytes});
+		FMemoryWriter W(WStorage);
 		W.Reserve(Body.GetSize() + 32);
 		WriteBinaryHeader(W, {0x4d424444, 3, 0});
 		W.WriteBytes(Body.GetBytes());
 		W.WriteHash128(FXxHash128::HashBuffer(WStorage));
-		if (W.IsError()) return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Manifest exceeds the file size limit."});
+		if (W.IsError()) return std::unexpected(FCacheError{ECacheError::StorageFailure, "Manifest encoding failed."});
 		return FSharedByteBuffer::Take(std::move(WStorage));
 	}
 	catch (const std::bad_alloc&)
@@ -78,7 +78,7 @@ namespace Durin::DerivedData::Private
 	try
 	{
 		auto Corrupt = [] { return std::unexpected(FCacheError{ECacheError::Corrupt, "Cache manifest is malformed or unsupported."}); };
-		if (!ExpectedKey.IsValid() || Bytes.GetSize() < 49 || Bytes.GetSize() > MaximumManifestFileBytes) return Corrupt();
+		if (!ExpectedKey.IsValid() || Bytes.GetSize() < 49) return Corrupt();
 		const uint64 BodySize = Bytes.GetSize() - 16;
 		FMemoryReader Trailer(Bytes.GetBytes().last(16));
 		FXxHash128 Hash;

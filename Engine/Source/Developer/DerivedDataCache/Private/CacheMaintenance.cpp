@@ -25,26 +25,27 @@ namespace Durin::DerivedData
 			}
 			auto AddDiagnostic(const std::filesystem::path& Path, std::string_view Message) -> void
 			{ if (Report.Diagnostics.size() < 32) Report.Diagnostics.push_back(Path.lexically_relative(Root).generic_string() + ": " + std::string(Message)); }
-			auto Load(const std::filesystem::path& Path, uint64 MaximumBytes) -> std::expected<FSharedByteBuffer, FCacheError>
+			auto Load(const std::filesystem::path& Path) -> std::expected<FSharedByteBuffer, FCacheError>
 			{
 				if (auto Checked = Check(); !Checked) return std::unexpected(Checked.error());
 				std::error_code Ec; std::filesystem::path Resolved;
 				if (!FPaths::TryResolveContainedPath(Path, Root, Resolved, Ec)) return Error(ECacheError::StorageFailure, "Maintenance read escaped its root.");
 				const auto Status = std::filesystem::symlink_status(Path, Ec);
 				if (Ec || !std::filesystem::is_regular_file(Status)) return Error(ECacheError::StorageFailure, "Maintenance input is not a regular file.");
-				const auto Budget = std::min(MaximumBytes, Options.MaximumReadBytes - Report.ReadBytes);
-				const auto Size = std::filesystem::file_size(Path, Ec);
-				if (Ec) return Error(ECacheError::StorageFailure, "Cannot stat maintenance input.");
-				if (Size > Budget) return Error(ECacheError::ValueTooLarge, "Verification read size exceeds the file or total read limit.");
+				const auto Budget = std::min(Options.MaximumFileBytes, Options.MaximumReadBytes - Report.ReadBytes);
 				auto Bytes = FFileHelper::LoadFileToArray(Resolved, {.MaximumBytes = Budget});
+				if (!Bytes && Bytes.error().NativeError == std::errc::file_too_large)
+					return Error(ECacheError::ValueTooLarge, "Verification read size exceeds the file or total read limit.");
 				if (!Bytes) return Error(ECacheError::StorageFailure, Bytes.error().GetMessage());
 				Report.ReadBytes += Bytes->size(); return FSharedByteBuffer::Take(std::move(*Bytes));
 			}
 			auto VerifyBlob(const std::filesystem::path& Path, const FValue* Expected = nullptr) -> std::expected<void, FCacheError>
 			{
-				auto Bytes = Load(Path, Options.MaximumFileBytes); if (!Bytes) return std::unexpected(Bytes.error());
-				auto Blob = FCompressedCacheValue::Load(std::move(*Bytes), Options.MaximumRawBytes);
+				auto Bytes = Load(Path); if (!Bytes) return std::unexpected(Bytes.error());
+				auto Blob = FCompressedCacheValue::Load(std::move(*Bytes));
 				if (!Blob) return std::unexpected(Blob.error());
+				if (Blob->GetRawSize() > Options.MaximumRawBytes)
+					return Error(ECacheError::ValueTooLarge, "Blob exceeds the verification raw size limit.");
 				const auto Key = FCacheKey::FromString(FCacheBucket::FromString("Content"), Path.stem().generic_string());
 				if (!Key.IsValid() || Path.parent_path().filename() != Key.ToString().substr(0, 2)
 					|| Blob->GetRawHash() != Key.GetHash() || (Expected && (Blob->GetRawHash() != Expected->GetRawHash() || Blob->GetRawSize() != Expected->GetRawSize())))
@@ -55,19 +56,19 @@ namespace Durin::DerivedData
 			}
 			auto Verify(const FEntry& Entry) -> std::expected<void, FCacheError>
 			{
+				static const auto RecordPrefix = std::string(Private::CacheRecordNamespace) + "/";
+				static const auto ValuePrefix = std::string(Private::FCacheBlobIdentity::Namespace) + "/Content/";
 				const auto Relative = Entry.Relative.generic_string();
-				const bool Record = Relative.starts_with(std::string(Private::CacheRecordNamespace) + "/");
-				const bool Value = Relative.starts_with("values/v1/Content/");
+				const bool Record = Relative.starts_with(RecordPrefix);
+				const bool Value = Relative.starts_with(ValuePrefix);
 				if ((!Record && !Value) || Entry.Path.extension() != ".bin")
 				{ ++Report.UnsupportedFiles; AddDiagnostic(Entry.Path, "Unsupported namespace or file; preserved."); return {}; }
 				const uint64 MissingBefore = Report.MissingValues;
 				std::expected<void, FCacheError> Valid;
 				if (Value) Valid = VerifyBlob(Entry.Path);
-				else if (Entry.Bytes > Private::MaximumManifestFileBytes)
-					Valid = Error(ECacheError::Corrupt, "Manifest exceeds the format size limit.");
 				else
 				{
-					auto Bytes = Load(Entry.Path, std::min(Options.MaximumFileBytes, Private::MaximumManifestFileBytes));
+					auto Bytes = Load(Entry.Path);
 					if (!Bytes) return std::unexpected(Bytes.error());
 					const auto BucketPath = Entry.Path.parent_path().parent_path().lexically_relative(Root / Private::CacheRecordNamespace).generic_string();
 					const auto Key = FCacheKey::FromString(FCacheBucket::FromString(BucketPath), Entry.Path.stem().generic_string());
@@ -81,7 +82,7 @@ namespace Durin::DerivedData
 						{
 							if (auto Checked = Check(); !Checked) return std::unexpected(Checked.error());
 							const auto Hash = Item.Value.GetRawHash().ToString();
-							const auto Path = Root / "values/v1/Content" / Hash.substr(0, 2) / (Hash + ".bin");
+							const auto Path = Root / Private::FCacheBlobIdentity::Namespace / "Content" / Hash.substr(0, 2) / (Hash + ".bin");
 							std::error_code Ec;
 							if (!std::filesystem::exists(Path, Ec) && !Ec)
 							{ ++Report.MissingValues; AddDiagnostic(Entry.Path, "Referenced value is missing."); continue; }

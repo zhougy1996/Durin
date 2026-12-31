@@ -5,13 +5,14 @@
 
 namespace Durin::DerivedData
 {
-	// Immutable, self-validating blob. Codec versions do not participate in action identity.
+	// Load verifies the fixed header. Decompress verifies the raw content hash.
 	class FCompressedCacheValue
 	{
 	public:
-		static constexpr uint64 EnvelopeBytes = 64;
+		static constexpr uint64 HeaderBytes = 64;
 		DERIVEDDATACACHE_API static auto Compress(const FValue& Value) -> std::expected<FCompressedCacheValue, FCacheError>;
-		DERIVEDDATACACHE_API static auto Load(FSharedByteBuffer Bytes, uint64 MaximumRawBytes) -> std::expected<FCompressedCacheValue, FCacheError>;
+		DERIVEDDATACACHE_API static auto Load(FSharedByteBuffer Bytes) -> std::expected<FCompressedCacheValue, FCacheError>;
+		// Check GetRawSize() against the query or verification budget before decompression.
 		DERIVEDDATACACHE_API auto Decompress() const -> std::expected<FValue, FCacheError>;
 		auto GetEncoded() const -> FSharedByteBuffer { return Encoded; }
 		auto GetRawSize() const -> uint64 { return RawSize; }

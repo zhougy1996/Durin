@@ -8,18 +8,12 @@
 
 namespace Durin::DerivedData
 {
+	class FValue;
 	namespace Private { class FCacheStorageLease; }
 
 	// Zero represents an unspecified namespace and is rejected by storage.
 	enum class ECacheStorageNamespace : uint8 { Records = 1, Values };
-	struct FCacheStorageGetRequest
-	{
-		FCacheKey Key;
-		uint64 MaximumValueBytes = 0;
-		ECacheStorageNamespace Namespace{};
-	};
-
-	using FCacheStorageGetResult =
+	using FCacheStorageReadResult =
 		std::expected<std::optional<FSharedByteBuffer>, FCacheError>;
 
 	struct FCacheStoragePutRequest
@@ -38,12 +32,14 @@ namespace Durin::DerivedData
 		DERIVEDDATACACHE_API static auto Open() -> std::expected<FFileSystemCacheBackend, FCacheError>;
 		auto Exists(const FCacheKey& Key, ECacheStorageNamespace Namespace) const -> std::expected<bool, FCacheError>;
 		auto DiscardCorruptBlob(const FCacheKey& Key) const -> void;
-		DERIVEDDATACACHE_API auto Get(const FCacheStorageGetRequest& Request) const -> FCacheStorageGetResult;
+		DERIVEDDATACACHE_API auto ReadManifest(const FCacheKey& Key) const -> FCacheStorageReadResult;
+		auto ReadBlob(const FValue& Value) const -> FCacheStorageReadResult;
 		DERIVEDDATACACHE_API auto Put(const FCacheStoragePutRequest& Request) const -> FCacheStoragePutResult;
 
 	private:
 		explicit FFileSystemCacheBackend(std::shared_ptr<const Private::FCacheStorageLease> InLease) : Lease(std::move(InLease)) {}
 		std::shared_ptr<const Private::FCacheStorageLease> Lease;
+		auto ReadEntry(const FCacheKey& Key, ECacheStorageNamespace Namespace, uint64 MaximumBytes) const -> FCacheStorageReadResult;
 		auto FindEntry(const FCacheKey& Key, ECacheStorageNamespace Namespace) const
 			-> std::expected<std::optional<FFilePath>, FCacheError>;
 		auto GetBucketDirectory(const FCacheBucket& Bucket, ECacheStorageNamespace Namespace) const -> FFilePath;

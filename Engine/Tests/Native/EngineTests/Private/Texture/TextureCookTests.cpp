@@ -233,7 +233,7 @@ TEST_F(FTextureCookTests, ColdCookRebuildsFromAuthoredPixelsWithoutSourceOrDdc)
 	ASSERT_TRUE(Imported.Asset->GetSource().IsValid());
 	ASSERT_TRUE(Durin::UnloadPackage(AssetPath));
 	ASSERT_TRUE(std::filesystem::remove(Source));
-	Durin::Testing::RemoveTestWorkDirectory(CacheRoot / "records" / "v5" / "Texture2D");
+	Durin::Testing::RemoveTestWorkDirectory(CacheRoot / "records" / "v6" / "Texture2D");
 
 	Durin::DTexture2D* Loaded = nullptr;
 	const auto Load =
@@ -348,7 +348,7 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 	ASSERT_TRUE(SavePackageDetailed(BlockTexture->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(BlockPath));
 	ASSERT_TRUE(std::filesystem::remove(BlockFile));
-	Testing::RemoveTestWorkDirectory(Cache / "records" / "v5" / "Texture2D");
+	Testing::RemoveTestWorkDirectory(Cache / "records" / "v6" / "Texture2D");
 	BlockTexture = LoadObject<DTexture2D>(Testing::MakePackageLeafAssetObjectPathForTests(BlockPath));
 	ASSERT_TRUE(BlockTexture && BlockTexture->FinishCachePlatformData());
 	auto CheckBlocks = [&](DTexture2D& Texture) {
@@ -502,7 +502,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureCookTests/Texture", AuthoredPath));
 	ASSERT_TRUE(Durin::UnloadPackage(AuthoredPath));
 	ASSERT_TRUE(std::filesystem::remove(Source));
-	Durin::Testing::RemoveTestWorkDirectory(CacheRoot / "records" / "v5" / "Texture2D");
+	Durin::Testing::RemoveTestWorkDirectory(CacheRoot / "records" / "v6" / "Texture2D");
 	Import.Asset = Durin::LoadObject<Durin::DTexture2D>(
 		Durin::Testing::MakePackageLeafAssetObjectPathForTests(AuthoredPath), &LoadResultError);
 	ASSERT_NE(Import.Asset, nullptr);

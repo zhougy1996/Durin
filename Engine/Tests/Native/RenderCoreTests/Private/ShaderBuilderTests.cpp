@@ -281,7 +281,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Builder.reset();
 
 		const std::filesystem::path Bucket = GetBuilderTestRoot()
-											 / "DDC" / "records" / "v5" / "Shader";
+											 / "DDC" / "records" / "v6" / "Shader";
 		std::vector<std::filesystem::path> Entries;
 		std::error_code Error;
 		for (std::filesystem::recursive_directory_iterator It(Bucket, Error), End;

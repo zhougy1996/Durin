@@ -1609,7 +1609,7 @@ TEST(FVolumeTextureTests, DdcBuildIsStableAndKeySensitive)
 	EXPECT_EQ(Probe->ReadCount.load(), 1u);
 
 	const auto CachePath = std::filesystem::path(Durin::FPaths::DerivedDataCacheDir())
-						   / "records" / "v5" / "VolumeTexture" / Key.ToString().substr(0, 2)
+						   / "records" / "v6" / "VolumeTexture" / Key.ToString().substr(0, 2)
 						   / (Key.ToString() + ".bin");
 	Durin::FByteBuffer CachedBytes;
 	auto CachedBytesRead = Durin::FFileHelper::LoadFileToArray(CachePath);

@@ -1,5 +1,6 @@
 #include "CacheRecordStorage.h"
 #include "FileSystemCacheBackend.h"
+#include "CompressedCacheValue.h"
 #include "DerivedDataValue.h"
 #include "CacheStorageOwnership.h"
 
@@ -121,30 +122,30 @@ namespace Durin::DerivedData
 		std::filesystem::remove(**Entry, Ignored);
 	}
 
-	auto FFileSystemCacheBackend::Get(const FCacheStorageGetRequest& Request) const
-		-> FCacheStorageGetResult
+	auto FFileSystemCacheBackend::ReadManifest(const FCacheKey& Key) const -> FCacheStorageReadResult
 	{
-		if (Request.MaximumValueBytes == 0)
-			return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Cache get request is invalid."});
-		auto Entry = FindEntry(Request.Key, Request.Namespace);
+		return ReadEntry(Key, ECacheStorageNamespace::Records, Private::MaximumReadBytes);
+	}
+
+	auto FFileSystemCacheBackend::ReadBlob(const FValue& Value) const -> FCacheStorageReadResult
+	{
+		// Compression falls back to raw bytes whenever it would increase the payload size.
+		const uint64 RawSize = std::min(Value.GetRawSize(), Private::MaximumReadBytes);
+		return ReadEntry(Private::GetBlobKey(Value), ECacheStorageNamespace::Values, RawSize + FCompressedCacheValue::HeaderBytes);
+	}
+
+	auto FFileSystemCacheBackend::ReadEntry(const FCacheKey& Key, ECacheStorageNamespace Namespace, uint64 MaximumBytes) const
+		-> FCacheStorageReadResult
+	{
+		auto Entry = FindEntry(Key, Namespace);
 		if (!Entry) return std::unexpected(std::move(Entry.error()));
 		if (!*Entry) return std::optional<FSharedByteBuffer>{};
-		FFilePath ResolvedPath = std::move(**Entry);
-		std::error_code ErrorCode;
-		const uint64 FileSize = std::filesystem::file_size(ResolvedPath, ErrorCode);
-		if (ErrorCode)
-			return std::unexpected(FCacheError{ECacheError::StorageFailure, "Failed to inspect cache entry size."});
-		if (FileSize > Request.MaximumValueBytes)
-			return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Cache entry exceeds its configured size limit."});
-
-		// Bound the opened file before allocation as well as the earlier path query.
-		auto Bytes = FFileHelper::LoadFileToArray(ResolvedPath,
-			{.MaximumBytes = Request.MaximumValueBytes});
+		auto Bytes = FFileHelper::LoadFileToArray(**Entry, {.MaximumBytes = MaximumBytes});
 		if (!Bytes)
 		{
 			if (Bytes.error().NativeError == std::errc::file_too_large)
 				return std::unexpected(FCacheError{ECacheError::ValueTooLarge,
-					"Cache entry exceeds its configured size limit."});
+					"Cache entry exceeds the storage read limit."});
 			return std::unexpected(FCacheError{ECacheError::StorageFailure,
 				std::format("Failed to read cache entry: {}", Bytes.error().GetMessage())});
 		}

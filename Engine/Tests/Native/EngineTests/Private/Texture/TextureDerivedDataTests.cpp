@@ -113,7 +113,7 @@ TEST(FTexture2DCacheTests, ReadsSelectedMipsWithOriginalIndicesAndAvoidsUnselect
 	{
 		if (Value.Id == Ids[0]) continue;
 		const auto Hash = Value.Value.GetRawHash().ToString();
-		std::filesystem::remove(Directory.Root / "values/v1/Content" / Hash.substr(0, 2) / (Hash + ".bin"));
+		std::filesystem::remove(Directory.Root / "values/v2/Content" / Hash.substr(0, 2) / (Hash + ".bin"));
 	}
 	const std::array<uint32, 1> OneMip{2};
 	Selected = ReadTexture2DCachedMips({FCacheKeyProxy(Key), OneMip, ECookTargetPlatform::Win64}); ASSERT_TRUE(Selected && *Selected);
@@ -147,7 +147,7 @@ TEST(FTexture2DCacheTests, RejectsIncompleteOrIncompatibleSelectionsAndHandlesMi
 	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::Canceled);
 	Request.ShouldCancel = {};
 	const auto Hash = Record->GetValues()[0].Value.GetRawHash().ToString();
-	std::filesystem::remove(Directory.Root / "values/v1/Content" / Hash.substr(0, 2) / (Hash + ".bin"));
+	std::filesystem::remove(Directory.Root / "values/v2/Content" / Hash.substr(0, 2) / (Hash + ".bin"));
 	Result = ReadTexture2DCachedMips(Request); ASSERT_FALSE(Result); EXPECT_EQ(Result.error().Code, ETexture2DCacheError::MissingValue);
 	FBuildOutputBuilder Failed("Texture2D.Output", 2);
 	for (const auto& Value : Output->GetValues()) Failed.AddValue(Value.Id, Value.Value.GetData());

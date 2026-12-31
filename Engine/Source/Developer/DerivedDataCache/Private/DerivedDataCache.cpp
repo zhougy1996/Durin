@@ -9,9 +9,6 @@ namespace Durin::DerivedData
 {
 	namespace
 	{
-		// Bound actual inflation per read. References and shared decoded buffers cost no extra allocation.
-		constexpr uint64 MaximumDecodedBytes = 2ull * 1024 * 1024 * 1024;
-
 		// FCacheBlobIdentity fixes the supported identity version; size remains
 		// part of request-local deduplication even though storage addresses by hash.
 		struct FBlobContentKey
@@ -93,12 +90,9 @@ namespace Durin::DerivedData
 			{
 				const auto Canceled = [&] { return Request.ShouldCancel && Request.ShouldCancel(); };
 				const auto CancelError = [] { return std::unexpected(FCacheError{ECacheError::Canceled, "Cache query canceled."}); };
-				auto Stored = Storage.Get({Request.Key,
-					Private::MaximumManifestFileBytes, ECacheStorageNamespace::Records});
+				auto Stored = Storage.ReadManifest(Request.Key);
 				if (Stored && *Stored) Stats.ReadBytes = (**Stored).GetSize();
 				if (Canceled()) return CancelError();
-				if (!Stored && Stored.error().Code == ECacheError::ValueTooLarge)
-					return std::unexpected(FCacheError{ECacheError::Corrupt, "Manifest exceeds the format size limit."});
 				if (!Stored) return std::unexpected(std::move(Stored.error()));
 				if (!*Stored) return std::optional<FCacheRecord>{};
 				auto Record = Private::DecodeCacheManifest(Request.Key, std::move(**Stored));
@@ -118,11 +112,10 @@ namespace Durin::DerivedData
 					if (!HasCachePolicy(Policy, ECachePolicy::Query)) continue;
 					if (Canceled()) return CancelError();
 					const FBlobContentKey Identity{Private::BlobIdentity(Item.Value), Item.Value.GetRawSize()};
-					const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Content"), Item.Value.GetRawHash());
 					if (Item.Value.HasData() || HasCachePolicy(Policy, ECachePolicy::SkipData))
 					{
 						if (Resolved.contains(Identity) || !Present.insert(Identity).second) continue;
-						auto Exists = Storage.Exists(Key, ECacheStorageNamespace::Values);
+						auto Exists = Storage.Exists(Private::GetBlobKey(Item.Value), ECacheStorageNamespace::Values);
 						if (!Exists) return std::unexpected(std::move(Exists.error()));
 						if (!*Exists) return std::unexpected(FCacheError{ECacheError::MissingValue, "Queried value data is unavailable."});
 						continue;
@@ -132,21 +125,20 @@ namespace Durin::DerivedData
 						Values.push_back({Item.Id, Existing->second});
 						continue;
 					}
-					// The codec stores raw bytes whenever compression does not shrink the value.
 					const uint64 RawSize = Item.Value.GetRawSize();
-					if (RawSize > MaximumDecodedBytes - Stats.DecodedBytes)
+					if (RawSize > Private::MaximumReadBytes - Stats.DecodedBytes)
 						return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Requested blobs exceed the cache decode limit."});
-					auto Blob = Storage.Get({Key, RawSize + FCompressedCacheValue::EnvelopeBytes, ECacheStorageNamespace::Values});
+					auto Blob = Storage.ReadBlob(Item.Value);
 					if (!Blob) return std::unexpected(std::move(Blob.error()));
 					if (!*Blob) return std::unexpected(FCacheError{ECacheError::MissingValue, "Manifest references a missing value blob."});
 					Stats.ReadBytes += (**Blob).GetSize();
 					++Stats.ValuesRead;
 					if (Canceled()) return CancelError();
 					const auto FailBlob = [&](FCacheError Error) -> FCacheGetResult {
-						if (Error.Code == ECacheError::Corrupt) Storage.DiscardCorruptBlob(Key);
+						if (Error.Code == ECacheError::Corrupt) Storage.DiscardCorruptBlob(Private::GetBlobKey(Item.Value));
 						return std::unexpected(std::move(Error));
 					};
-					auto Compressed = FCompressedCacheValue::Load(std::move(**Blob), RawSize);
+					auto Compressed = FCompressedCacheValue::Load(std::move(**Blob));
 					if (!Compressed) return FailBlob(std::move(Compressed.error()));
 					if (Compressed->GetRawHash() != Item.Value.GetRawHash())
 						return FailBlob({ECacheError::Corrupt, "Blob hash differs from its address."});
@@ -194,6 +186,8 @@ namespace Durin::DerivedData
 				}
 				auto Manifest = Private::EncodeCacheManifest(Request.Record);
 				if (!Manifest) return std::unexpected(std::move(Manifest.error()));
+				if (Manifest->GetSize() > Private::MaximumReadBytes)
+					return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Manifest exceeds the online read budget."});
 				std::unordered_set<FBlobContentKey, FBlobContentKeyHash> Published;
 				for (const auto& Entry : Request.Record.GetValues())
 				{
@@ -201,7 +195,7 @@ namespace Durin::DerivedData
 					if (Canceled()) return CancelError();
 					const FBlobContentKey Identity{Private::BlobIdentity(Item), Item.GetRawSize()};
 					if (!Published.emplace(Identity).second) continue;
-					const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Content"), Item.GetRawHash());
+					const auto Key = Private::GetBlobKey(Item);
 					auto Exists = Storage->Exists(Key, ECacheStorageNamespace::Values);
 					if (!Exists) return std::unexpected(std::move(Exists.error()));
 					if (*Exists)

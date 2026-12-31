@@ -207,7 +207,7 @@ namespace
 		const std::string Key = GetTextureDerivedDataKey(Texture);
 		EXPECT_GE(Key.size(), 2u);
 		return std::filesystem::path(Durin::FPaths::DerivedDataCacheDir())
-			   / "records" / "v5" / "Texture2D" / Key.substr(0, 2) / (Key + ".bin");
+			   / "records" / "v6" / "Texture2D" / Key.substr(0, 2) / (Key + ".bin");
 	}
 
 }

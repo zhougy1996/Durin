@@ -176,7 +176,7 @@ namespace
 
 	auto GetObjectPath(const FStaticMeshCacheFixture& Fixture, std::string_view Key) -> std::filesystem::path
 	{
-		return Fixture.CacheRoot / "records" / "v5" / "StaticMesh"
+		return Fixture.CacheRoot / "records" / "v6" / "StaticMesh"
 			   / std::string(Key.substr(0, 2)) / (std::string(Key) + ".bin");
 	}
 
@@ -544,7 +544,7 @@ TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecover
 	std::expected<FPhysicsCookResult, std::string> Collision;
 	ASSERT_TRUE((Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(*Fixture.Mesh->GetRenderData(),
 		EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)))) << Collision.error();
-	const auto CollisionPath = Fixture.CacheRoot / "records" / "v5" / "StaticMeshCollision"
+	const auto CollisionPath = Fixture.CacheRoot / "records" / "v6" / "StaticMeshCollision"
 							   / GetCollisionKey(*Fixture.Mesh->GetRenderData()).ToString().substr(0, 2)
 							   / (GetCollisionKey(*Fixture.Mesh->GetRenderData()).ToString() + ".bin");
 	ASSERT_TRUE(std::filesystem::remove(CollisionPath));
@@ -2988,7 +2988,7 @@ TEST(FStaticMeshSeparatedBuildTests, IndependentCollisionHonorsPersistenceAndPre
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);
 	ASSERT_EQ(Mesh->GetCollisionBuildStatus(), EPhysicsMeshBuildStatus::Ready);
 	const auto Key = GetCollisionKey(*Mesh->GetRenderData()).ToString();
-	const auto CollisionPath = Cache / "records" / "v5" / "StaticMeshCollision" / Key.substr(0, 2) / (Key + ".bin");
+	const auto CollisionPath = Cache / "records" / "v6" / "StaticMeshCollision" / Key.substr(0, 2) / (Key + ".bin");
 	EXPECT_FALSE(std::filesystem::exists(CollisionPath));
 	Mesh->RebuildCollision();
 	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);

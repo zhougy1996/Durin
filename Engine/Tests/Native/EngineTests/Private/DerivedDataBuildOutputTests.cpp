@@ -79,11 +79,11 @@ TEST(FDerivedDataBuildOutputTests, ManifestIgnoresExtensionsButChecksRequiredFie
 		else if (Case == ECase::NegativeSize) Changed.AddInt64(-1, "RawSize");
 		else if (Case != ECase::MissingSize) Changed.AddUInt64(Value.Find("RawSize").AsUInt64(), "RawSize");
 		Changed.BeginObject("Attachment");
-		Changed.AddUInt64(Case == ECase::Version ? 2 : 1, "Version");
+		Changed.AddUInt64(Case == ECase::Version ? 1 : Attachment.Find("Version").AsUInt64(), "Version");
 		Changed.AddString(Case == ECase::Algorithm ? "sha256" : "xxh3-128", "Algorithm");
 		Changed.AddNull("Extra");
 		Changed.AddBinary(Attachment.Find("Hash").AsBinaryView(), "Hash");
-		Changed.AddString(Case == ECase::Namespace ? "../escape" : "values/v1", "Namespace");
+		Changed.AddString(Case == ECase::Namespace ? "../escape" : Attachment.Find("Namespace").AsString(), "Namespace");
 		Changed.EndObject();
 		Changed.EndObject();
 		Changed.EndArray();

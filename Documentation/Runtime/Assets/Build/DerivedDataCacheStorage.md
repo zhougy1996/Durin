@@ -33,8 +33,8 @@ by unique, non-null ID. Values can be references. Put requires resident data
 for every value. The builder does not count logical bytes or impose product
 quotas on the value table.
 
-Persistent requests use `records/v5/<bucket>/<prefix>/<action-hash>.bin` manifests
-and `values/v1/Content/<prefix>/<raw-hash>.bin` content blobs. Values share storage
+Persistent requests use `records/v6/<bucket>/<prefix>/<action-hash>.bin` manifests
+and `values/v2/Content/<prefix>/<raw-hash>.bin` content blobs. Values share storage
 across records and buckets. Private `CacheRecordStorage.h` owns `DDBM` schema 3:
 a CB object inside a 16-byte binary header and XXH3-128 trailer. The
 object requires `Bucket`, binary `Key`, opaque object `Meta`, and `Values`.
@@ -45,15 +45,13 @@ toward read limits.
 Each value contains object-ID `Id`, `RawSize` and `Attachment`.
 `RawSize` requires a nonnegative integer, including zero for an empty blob.
 Either integer encoding is valid. The attachment
-contains `Version=1`, `Algorithm="xxh3-128"`, `Namespace="values/v1"`,
+contains `Version=2`, `Algorithm="xxh3-128"`, `Namespace="values/v2"`,
 and a binary 16-byte raw-content hash. Before reading blobs the cache checks
 the manifest schema, attachment identities and strict value ID ordering.
 The encoder writes the value array, descriptors and attachments directly
 into the manifest CB buffer in a fixed schema order. It preserves the
-producer's field order inside `Meta`. The file writer caps
-the CB body at 8 MiB. Storage enforces the same file limit on read before
-decoding the body. Names, strings and binary payloads share this space.
-Core validates the entire body, including `Meta`, in one `TryLoad` call.
+producer's field order inside `Meta`. The manifest format has no separate
+size quota. Core validates the entire body, including `Meta`, in one `TryLoad` call.
 The same recursion guard applies to all Compact Binary inputs. Container
 counts must match the fields encoded within their byte ranges.
 Descriptor traversal and hash reads borrow the manifest bytes. The cache
@@ -61,12 +59,13 @@ retains `Meta` as an owning `FCbObject` sharing the manifest allocation,
 rejecting a missing or non-object field. `FCacheRecord::GetMeta()` returns a
 reference tied to the record. The cache never interprets fields inside `Meta`.
 Full-record Get resolves and validates every value; missing required blobs follow
-the normal build fallback path. Older record namespaces, including `records/v4`,
-are cold misses without migration or deletion; value blobs remain reusable.
+the normal build fallback path. The current namespaces isolate both manifests
+and blobs from previous layouts. Old entries are cold misses. Online storage
+does not read, migrate or delete them.
 This is a Durin format, with no UE wire-compatibility claim.
 `FCacheBlobIdentity` versions blob addressing independently of action/source
-identity and codec envelopes. Version 1 is supported only for trusted local
-storage: its non-cryptographic hashes detect accidental corruption. A shared or
+identity. Version 2 uses non-cryptographic hashes for accidental corruption
+detection in trusted local storage. A shared or
 untrusted backend requires a new cryptographic digest version and namespace,
 including verification against raw bytes, before it can be admitted. Unsupported
 attachment versions never alias a current path or alter existing action hashes.
@@ -119,19 +118,32 @@ immutable mip buffers with their original indices, format, and original mip coun
 Indices are unique, bounded, and returned in ascending order. The result is a
 separate `FTexture2DCachedMips`, never an incomplete `FTexturePlatformData` or a
 successful partial build output. Missing required mips and target/schema failures
-are explicit errors. Blob encoding and storage namespaces remain unchanged.
+are explicit errors.
 
-Each immutable `DDBV` blob schema 1 stores codec format (raw or Zstd level 3), raw
-XXH3-128 identity, raw size, encoded payload size, payload, and an envelope hash.
-Small or incompressible values use the raw format. The writer uses Zstd only
-when the compressed payload is smaller. Envelope and frame bounds are checked
-before inflation. The decoder checks raw identity even when the envelope hash
-is valid. Raw values retain views
-into blob allocations; compressed values own independently inflated allocations.
+Each immutable `DDBV` schema 2 blob starts with a 64-byte header. The first
+48 bytes contain the format header (raw or Zstd), raw XXH3-128 identity,
+raw size and encoded payload size. A 16-byte XXH3-128 checksum covers only
+those 48 bytes. The payload follows immediately and ends at the file boundary.
+Small or incompressible values use raw storage. The writer uses Zstd level 3
+only when it shrinks the data.
+
+`FCompressedCacheValue::Load` verifies the header checksum and payload bounds.
+It does not scan the payload. The caller checks `GetRawSize()` against its
+policy before decompression.
+Raw values share the blob allocation. For compressed values, `Decompress()`
+allocates exactly the declared raw size and passes the entire payload to
+`ZSTD_decompress()` once. The writer emits one frame. The reader accepts
+concatenated frames and rejects truncated input, invalid trailing bytes and
+output size mismatches. Both paths construct an `FValue` and compare its
+raw content hash to the header. Each materialization hashes the raw bytes
+once. Encoded changes that preserve the decoded content are accepted.
 An explicit empty value is resident and has a blob with zero raw payload bytes.
 Codec format and parameters do not participate in action identity.
 
-The filesystem backend atomically stores bounded bytes with path containment.
+The filesystem backend reads a manifest by record key and a blob by value
+descriptor. It derives the content address and file size bound internally.
+The file helper checks the opened file size before allocating. Writes use
+atomic replacement within the cache root.
 Put accepts a complete record with resident data for every value, including
 content already on disk. A single policy applies to the whole record.
 
@@ -151,25 +163,28 @@ Put encodes and atomically publishes missing blobs
 before publishing the manifest. Concurrent writers can publish the same
 content. A successful Put does not certify existing bytes on disk.
 
-Payload reads verify the envelope, content address, raw size and decoded hash.
-On a corrupt envelope, wrong content address or corrupt payload, the reader
+Payload reads verify the header, content address, raw size and decoded hash.
+On a corrupt header, wrong content address or corrupt payload, the reader
 attempts to remove the damaged blob so a subsequent Put can restore it.
-A size disagreement with the manifest alone or a decode limit failure
-does not authorize removal. Offline Verify reports damage without changing files.
+If a loaded blob's raw size differs from the manifest, the query returns
+`Corrupt` before decompression and preserves the shared blob. A decode
+budget failure also leaves the blob intact. Offline Verify reports damage without changing files.
 A failed write never publishes a manifest referencing that incomplete write.
 Existing manifests remain visible when a replacement fails. Already published
 blobs from a failed request may remain orphaned.
 
-The manifest format allows 8 MiB of Compact Binary plus 32 bytes for the header and checksum.
-Readers enforce this limit before allocation. An oversized manifest is corrupt.
+The online cache reads the complete manifest into memory with a 2 GiB
+allocation budget. Put checks that the encoded manifest fits this budget before
+publishing any blobs. Exceeding the budget returns `ValueTooLarge` and
+does not mark the record corrupt. The blob decode budget is independent.
 One read can materialize up to 2 GiB of distinct raw payloads. The reader
 checks the remaining allowance before opening each new blob. Skipped values,
 shared buffers and matching resident values supplied by Default Put require
 no decoding. A record can therefore be stored and queried selectively even
 when a full read would return `ValueTooLarge`.
-For each requested blob, the reader bounds the file by the validated raw size
-plus the 64-byte envelope. Before allocating decompression output it checks
-the declared raw size, payload length, frame length and frame content size.
+The codec falls back to raw storage when compression cannot shrink the data.
+This bounds each blob file by the descriptor's raw size plus the 64-byte
+header, including empty values.
 Optional synchronous `FCacheStoreStats` records successful read/write bytes
 and per-identity encoding, reuse and publication counts.
 Store failures retain a successful local output.
@@ -240,9 +255,9 @@ from a cache user or prior inspection. No active operation is canceled or waited
 
 - Inspect reports `records/` and `values/` file counts/encoded sizes, including
   legacy namespaces; unknown root siblings are counted but never traversed.
-- Verify validates current `records/v5` manifests, required blob identities/sizes,
-  and every current `values/v1` blob, including orphans. It checks raw content as
-  well as envelopes. Missing content, corruption, and unsupported files are explicit
+- Verify validates current `records/v6` manifests, required blob identities/sizes,
+  and every current `values/v2` blob, including orphans. It checks raw content as
+  well as headers. Missing content, corruption, and unsupported files are explicit
   counts; unsupported/legacy files are preserved and do not produce a valid report.
 - Clear preflights the complete recognized tree, refuses links/special files, and
   removes record files/directories before any value files/directories. It preserves
@@ -250,8 +265,10 @@ from a cache user or prior inspection. No active operation is canceled or waited
   or retained blobs; rerunning clear is safe. It never follows a recursive delete.
 
 Scans default to 100,000 entries (hard maximum 1,000,000). Verification defaults to
-256 MiB per input, 1 GiB total payload reads and 512 MiB of uncompressed data
-per blob (`--max-raw-bytes`). The raw size limit also applies to orphan blobs.
+256 MiB per input (manifest or blob), 1 GiB total reads and 512 MiB of uncompressed data
+per blob (`--max-raw-bytes`). Verify checks the raw size from each validated
+header before decompressing referenced and orphan blobs alike. Exceeding
+this budget stops verification with `ValueTooLarge`.
 Entry metadata is bounded
 by the entry-count limit; at most 32 relative-path diagnostics are retained.
 Limits, filesystem errors and cancellation produce an incomplete/error response,

@@ -9,6 +9,7 @@ namespace Durin::DerivedData
 	namespace
 	{
 		constexpr uint32 BlobMagic = 0x56424444; // DDBV
+		constexpr uint32 BlobVersion = 2;
 		auto TooLarge() { return std::unexpected(FCacheError{ECacheError::ValueTooLarge, "Value exceeds cache size limit."}); }
 		auto Corrupt() { return std::unexpected(FCacheError{ECacheError::Corrupt, "Cache value blob is malformed or has invalid content."}); }
 	}
@@ -33,33 +34,40 @@ namespace Durin::DerivedData
 		}
 		if (!UseCompression) FByteBuffer{}.swap(Compressed);
 		FByteBuffer WStorage;
-		FMemoryWriter W(WStorage); W.Reserve(Payload.size() + EnvelopeBytes);
-		WriteBinaryHeader(W, {BlobMagic, 1, uint32(UseCompression)});
-		W.WriteHash128(Value.GetRawHash()); W.WriteInteger<uint64>(RawSize); W.WriteInteger<uint64>(Payload.size()); W.WriteBytes(Payload);
-		W.WriteHash128(FXxHash128::HashBuffer(WStorage));
+		FMemoryWriter W(WStorage); W.Reserve(Payload.size() + HeaderBytes);
+		WriteBinaryHeader(W, {BlobMagic, BlobVersion, uint32(UseCompression)});
+		W.WriteHash128(Value.GetRawHash());
+		W.WriteInteger<uint64>(RawSize);
+		W.WriteInteger<uint64>(Payload.size());
+		const auto HeaderHash = FXxHash128::HashBuffer(WStorage);
+		W.WriteHash128(HeaderHash);
+		W.WriteBytes(Payload);
 		if (W.IsError()) return TooLarge();
 		FCompressedCacheValue Result; Result.Encoded = FSharedByteBuffer::Take(std::move(WStorage));
 		Result.RawHash = Value.GetRawHash(); Result.RawSize = RawSize; Result.Compressed = UseCompression; return Result;
 	}
 	catch (const std::bad_alloc&) { return std::unexpected(FCacheError{ECacheError::StorageFailure, "Value compression allocation failed."}); }
 
-	auto FCompressedCacheValue::Load(FSharedByteBuffer Bytes, uint64 MaximumRawBytes) -> std::expected<FCompressedCacheValue, FCacheError>
+	auto FCompressedCacheValue::Load(FSharedByteBuffer Bytes) -> std::expected<FCompressedCacheValue, FCacheError>
 	{
-		if (Bytes.GetSize() < EnvelopeBytes) return Corrupt();
-		const uint64 BodySize = Bytes.GetSize() - 16;
-		FMemoryReader Trailer(Bytes.MakeView(BodySize, 16).GetBytes()); FXxHash128 Hash;
-		if (!Trailer.ReadHash128(Hash) || Hash != FXxHash128::HashBuffer(Bytes.MakeView(0, BodySize).GetBytes())) return Corrupt();
-		FMemoryReader R(Bytes.MakeView(0, BodySize).GetBytes()); FBinaryFormatHeader Header;
-		uint32 Format = 0; if (!ReadLittleEndianAt(Bytes.GetBytes(), 8, Format) || Format > 1) return Corrupt();
-		FCompressedCacheValue Result; uint64 PayloadSize = 0; FByteView Payload;
-		if (!ReadAndValidateBinaryHeader(R, BlobMagic, 1, Format, &Header) || !R.ReadHash128(Result.RawHash)
+		if (Bytes.GetSize() < HeaderBytes) return Corrupt();
+		const auto Data = Bytes.GetBytes();
+		FMemoryReader R(Data);
+		uint32 Format = 0;
+		if (!ReadLittleEndianAt(Data, 8, Format) || Format > 1) return Corrupt();
+		FCompressedCacheValue Result;
+		uint64 PayloadSize = 0;
+		if (!ReadAndValidateBinaryHeader(R, BlobMagic, BlobVersion, Format) || !R.ReadHash128(Result.RawHash)
 			|| Result.RawHash.IsZero() || !R.ReadInteger<uint64>(Result.RawSize) || !R.ReadInteger<uint64>(PayloadSize)) return Corrupt();
-		if (Result.RawSize > MaximumRawBytes || Result.RawSize > FByteBuffer{}.max_size()) return TooLarge();
-		if (!R.ReadRegion(PayloadSize, Payload, Result.RawSize) || !R.IsAtEnd()) return Corrupt();
-		if (Format == 0 && PayloadSize != Result.RawSize) return Corrupt();
-		if (Format == 1 && (ZSTD_getFrameContentSize(Payload.data(), Payload.size()) != Result.RawSize
-			|| ZSTD_findFrameCompressedSize(Payload.data(), Payload.size()) != Payload.size())) return Corrupt();
-		Result.Compressed = Format == 1; Result.Encoded = std::move(Bytes); return Result;
+		const auto HeaderHash = FXxHash128::HashBuffer(Data.first(R.Tell()));
+		FXxHash128 StoredHash;
+		if (!R.ReadHash128(StoredHash) || StoredHash != HeaderHash) return Corrupt();
+		if (Result.RawSize > FByteBuffer{}.max_size()) return TooLarge();
+		if (PayloadSize != R.GetRemainingPayloadBytes() || PayloadSize > Result.RawSize) return Corrupt();
+		Result.Compressed = Format == 1;
+		if (Result.Compressed ? PayloadSize == 0 : PayloadSize != Result.RawSize) return Corrupt();
+		Result.Encoded = std::move(Bytes);
+		return Result;
 	}
 
 	auto FCompressedCacheValue::Decompress() const -> std::expected<FValue, FCacheError>
@@ -67,14 +75,18 @@ namespace Durin::DerivedData
 	{
 		if (Encoded.IsEmpty()) return Corrupt();
 		FSharedByteBuffer Raw;
-		if (!Compressed) Raw = Encoded.MakeView(48, RawSize);
+		if (!Compressed) Raw = Encoded.MakeView(HeaderBytes, RawSize);
 		else
 		{
-			FByteBuffer Bytes(RawSize); const auto Frame = Encoded.MakeView(48, Encoded.GetSize() - EnvelopeBytes);
-			if (ZSTD_decompress(Bytes.data(), Bytes.size(), Frame.data(), Frame.size()) != RawSize) return Corrupt();
+			const auto Payload = Encoded.GetBytes().subspan(HeaderBytes);
+			FByteBuffer Bytes(RawSize);
+			const auto Size = ZSTD_decompress(Bytes.data(), Bytes.size(), Payload.data(), Payload.size());
+			if (ZSTD_isError(Size) || Size != RawSize) return Corrupt();
 			Raw = FSharedByteBuffer::Take(std::move(Bytes));
 		}
-		FValue Value(std::move(Raw)); if (Value.GetRawHash() != RawHash) return Corrupt(); return Value;
+		FValue Value(std::move(Raw));
+		if (Value.GetRawHash() != RawHash) return Corrupt();
+		return Value;
 	}
 	catch (const std::bad_alloc&) { return std::unexpected(FCacheError{ECacheError::StorageFailure, "Value decompression allocation failed."}); }
 }

@@ -95,8 +95,9 @@ namespace
 		Builder.AddMessage(EBuildMessageSeverity::Warning, "fixture warning");
 		return std::move(Builder).Build().value().Save(Key).value();
 	}
-	auto BlobKey(const FValue& Value) -> FCacheKey
-	{ return FCacheKey::FromHash(FCacheBucket::FromString("Content"), Value.GetRawHash()); }
+	using Durin::DerivedData::Private::GetBlobKey;
+	using Durin::DerivedData::Private::CacheRecordNamespace;
+	using Durin::DerivedData::Private::FCacheBlobIdentity;
 	auto EntryPath(const FScopedCacheDirectory& Directory, const FCacheKey& Key, std::string_view Namespace) -> std::filesystem::path
 	{ return Directory.Root / Namespace / Key.GetBucket().ToString() / Key.ToString().substr(0, 2) / (Key.ToString() + ".bin"); }
 }
@@ -303,7 +304,7 @@ TEST(FAsyncCacheTests, CanceledPersistenceNeverPublishesReplacementManifest)
 	const auto Original = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Original, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const auto Replacement = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({2})), FSharedByteBuffer::Take(Bytes({3}))});
-	const auto FirstBlob = EntryPath(Directory, BlobKey(Replacement.GetValues().front().Value), "values/v1");
+	const auto FirstBlob = EntryPath(Directory, GetBlobKey(Replacement.GetValues().front().Value), FCacheBlobIdentity::Namespace);
 	auto Saved = GetCacheBackend().Put({.Record = Replacement,
 		.ShouldCancel = [&] { return std::filesystem::exists(FirstBlob); }, .Policy = ECachePolicy::Store});
 	ASSERT_FALSE(Saved);
@@ -370,7 +371,7 @@ TEST(FCacheSelectionTests, DefaultAndValueOverridesDistinguishSkippedDataFromDis
 	Builder.AddValuePolicy(Values[1].Id, ECachePolicy::Query | ECachePolicy::SkipData);
 	Builder.AddValuePolicy(Values[2].Id, ECachePolicy::None);
 	const auto Policy = Builder.Build();
-	std::filesystem::remove(EntryPath(Directory, BlobKey(Values[2].Value), "values/v1"));
+	std::filesystem::remove(EntryPath(Directory, GetBlobKey(Values[2].Value), FCacheBlobIdentity::Namespace));
 	FCacheQueryStats Stats;
 	auto Loaded = GetCacheBackend().Get({.Key = Key, .Policy = Policy, .Stats = &Stats});
 	ASSERT_TRUE(Loaded && *Loaded);
@@ -378,7 +379,7 @@ TEST(FCacheSelectionTests, DefaultAndValueOverridesDistinguishSkippedDataFromDis
 	EXPECT_TRUE((**Loaded).FindValue(Values[0].Id)->HasData());
 	EXPECT_FALSE((**Loaded).FindValue(Values[1].Id)->HasData());
 	EXPECT_FALSE((**Loaded).FindValue(Values[2].Id)->HasData());
-	const auto SkippedPath = EntryPath(Directory, BlobKey(Values[1].Value), "values/v1");
+	const auto SkippedPath = EntryPath(Directory, GetBlobKey(Values[1].Value), FCacheBlobIdentity::Namespace);
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes({9}), SkippedPath));
 	// Presence is checked, but skipped data is neither read nor integrity-validated.
 	ASSERT_TRUE(GetCacheBackend().Get({.Key = Key, .Policy = Policy}));
@@ -442,15 +443,15 @@ TEST(FCacheSelectionTests, OverridesIgnoreAbsentIdsButQueriedBlobsMustExist)
 	EXPECT_EQ(Stats.ValuesRead, 0u);
 	for (const auto& Value : (**Missing).GetValues())
 		EXPECT_FALSE(Value.Value.HasData());
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes({9}), EntryPath(Directory, BlobKey(Record.GetValues()[1].Value), "values/v1")));
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes({9}), EntryPath(Directory, GetBlobKey(Record.GetValues()[1].Value), FCacheBlobIdentity::Namespace)));
 	auto Undamaged = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected)});
 	ASSERT_TRUE(Undamaged && *Undamaged);
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
-	std::filesystem::remove(EntryPath(Directory, BlobKey(Record.GetValues()[1].Value), "values/v1"));
+	std::filesystem::remove(EntryPath(Directory, GetBlobKey(Record.GetValues()[1].Value), FCacheBlobIdentity::Namespace));
 	auto Partial = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected)});
 	ASSERT_TRUE(Partial && *Partial);
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
-	std::filesystem::remove(EntryPath(Directory, BlobKey(Record.GetValues()[0].Value), "values/v1"));
+	std::filesystem::remove(EntryPath(Directory, GetBlobKey(Record.GetValues()[0].Value), FCacheBlobIdentity::Namespace));
 	Missing = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected)});
 	ASSERT_FALSE(Missing); EXPECT_EQ(Missing.error().Code, ECacheError::MissingValue);
 	auto Metadata = GetCacheBackend().Get({.Key = Key, .Policy = ECachePolicy::Query | ECachePolicy::SkipData});
@@ -492,8 +493,8 @@ TEST(FCacheValueTests, CompressesLargeValuesAndStoresSmallOrIncompressibleValues
 	{
 		auto Blob = FCompressedCacheValue::Compress(Value); ASSERT_TRUE(Blob);
 		EXPECT_EQ(Blob->IsCompressed(), Value.GetRawHash() == Large.GetRawHash());
-		EXPECT_LE(Blob->GetEncoded().GetSize(), Value.GetRawSize() + FCompressedCacheValue::EnvelopeBytes);
-		auto Loaded = FCompressedCacheValue::Load(Blob->GetEncoded(), 8192); ASSERT_TRUE(Loaded);
+		EXPECT_LE(Blob->GetEncoded().GetSize(), Value.GetRawSize() + FCompressedCacheValue::HeaderBytes);
+		auto Loaded = FCompressedCacheValue::Load(Blob->GetEncoded()); ASSERT_TRUE(Loaded);
 		auto Raw = Loaded->Decompress(); ASSERT_TRUE(Raw);
 		EXPECT_TRUE(Raw->HasData()); EXPECT_EQ(Raw->GetRawHash(), Value.GetRawHash());
 		EXPECT_TRUE(std::ranges::equal(Raw->GetData().GetBytes(), Value.GetData().GetBytes()));
@@ -501,26 +502,64 @@ TEST(FCacheValueTests, CompressesLargeValuesAndStoresSmallOrIncompressibleValues
 	}
 }
 
-TEST(FCacheValueTests, BoundsRawSizeAndValidatesContent)
+TEST(FCacheValueTests, ValidatesHeaderOnLoadAndPayloadOnDecode)
 {
 	const FValue Value(FSharedByteBuffer::Take(FByteBuffer(128, std::byte{3})));
 	EXPECT_FALSE(FCompressedCacheValue::Compress(Value.RemoveData()));
 	auto Raw = FCompressedCacheValue::Compress(Value);
 	ASSERT_TRUE(Raw);
 	ASSERT_FALSE(Raw->IsCompressed());
-	EXPECT_FALSE(FCompressedCacheValue::Load(Raw->GetEncoded(), 127));
-	FByteBuffer Body(Raw->GetEncoded().begin(), Raw->GetEncoded().end() - 16); Body[48] ^= std::byte{1};
-	FByteBuffer WriterBuffer;
-	FMemoryWriter Writer(WriterBuffer); Writer.WriteBytes(Body); Writer.WriteHash128(FXxHash128::HashBuffer(Body));
-	auto Forged = FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(WriterBuffer)), 128); ASSERT_TRUE(Forged);
-	EXPECT_FALSE(Forged->Decompress());
+	FByteBuffer Damaged(Raw->GetEncoded().begin(), Raw->GetEncoded().end());
+	Damaged.back() ^= std::byte{1};
+	const auto Loaded = FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(Damaged)));
+	ASSERT_TRUE(Loaded);
+	EXPECT_FALSE(Loaded->Decompress());
 	const FValue Large(FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{3})));
 	auto Compressed = FCompressedCacheValue::Compress(Large);
 	ASSERT_TRUE(Compressed);
 	ASSERT_TRUE(Compressed->IsCompressed());
-	EXPECT_FALSE(FCompressedCacheValue::Load(Compressed->GetEncoded(), 4095));
-	FByteBuffer Damaged(Compressed->GetEncoded().begin(), Compressed->GetEncoded().end()); Damaged.back() ^= std::byte{1};
-	EXPECT_FALSE(FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(Damaged)), 4096));
+	FByteBuffer BadHeader(Compressed->GetEncoded().begin(), Compressed->GetEncoded().end());
+	BadHeader[16] ^= std::byte{1}; // Change the stored raw hash without updating the header checksum.
+	EXPECT_FALSE(FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(BadHeader))));
+}
+
+TEST(FCacheValueTests, DecodesCompleteZstdPayloadAndRejectsTrailingGarbage)
+{
+	const FValue Half(FSharedByteBuffer::Take(FByteBuffer(2048, std::byte{7})));
+	const FValue Whole(FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{7})));
+	const auto Blob = FCompressedCacheValue::Compress(Half);
+	ASSERT_TRUE(Blob && Blob->IsCompressed());
+	const auto Encoded = Blob->GetEncoded();
+	const auto Frame = Encoded.GetBytes().subspan(FCompressedCacheValue::HeaderBytes);
+	FByteBuffer Payload(Frame.begin(), Frame.end());
+	Payload.insert(Payload.end(), Frame.begin(), Frame.end());
+
+	// Recompute the header checksum so each case exercises the decoder.
+	auto Load = [&](FByteView Data)
+	{
+		FByteBuffer Storage;
+		FMemoryWriter Writer(Storage);
+		Writer.WriteBytes(Encoded.GetBytes().first(16));
+		Writer.WriteHash128(Whole.GetRawHash());
+		Writer.WriteInteger<uint64>(Whole.GetRawSize());
+		Writer.WriteInteger<uint64>(Data.size());
+		Writer.WriteHash128(FXxHash128::HashBuffer(Storage));
+		Writer.WriteBytes(Data);
+		return FCompressedCacheValue::Load(FSharedByteBuffer::Take(std::move(Storage)));
+	};
+	const auto Complete = Load(Payload);
+	ASSERT_TRUE(Complete);
+	const auto Value = Complete->Decompress();
+	ASSERT_TRUE(Value);
+	EXPECT_EQ(Value->GetRawHash(), Whole.GetRawHash());
+
+	const auto Truncated = Load(FByteView(Payload).first(Payload.size() - 1));
+	ASSERT_TRUE(Truncated);
+	EXPECT_FALSE(Truncated->Decompress());
+	Payload.push_back(std::byte{1});
+	const auto Trailing = Load(Payload);
+	ASSERT_TRUE(Trailing);
+	EXPECT_FALSE(Trailing->Decompress());
 }
 
 TEST(FCacheTests, ReusesContentAcrossBucketsAndRoundTripsCompleteOutputs)
@@ -533,10 +572,10 @@ TEST(FCacheTests, ReusesContentAcrossBucketsAndRoundTripsCompleteOutputs)
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = First, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Second, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	uint32 Blobs = 0;
-	for (const auto& Entry : std::filesystem::recursive_directory_iterator(Directory.Root / "values/v1"))
+	for (const auto& Entry : std::filesystem::recursive_directory_iterator(Directory.Root / FCacheBlobIdentity::Namespace))
 		if (Entry.is_regular_file()) ++Blobs;
 	EXPECT_EQ(Blobs, 2u); // One shared nonempty blob and one explicit empty blob.
-	const auto Manifest = FFileSystemCacheBackend::Open().value().Get({A, 4096, ECacheStorageNamespace::Records}); ASSERT_TRUE(Manifest); ASSERT_TRUE(*Manifest);
+	const auto Manifest = FFileSystemCacheBackend::Open().value().ReadManifest(A); ASSERT_TRUE(Manifest); ASSERT_TRUE(*Manifest);
 	auto Descriptor = Durin::DerivedData::Private::DecodeCacheManifest(A, **Manifest);
 	ASSERT_TRUE(Descriptor);
 	EXPECT_FALSE(Durin::DerivedData::Private::DecodeCacheManifest(B, **Manifest));
@@ -566,17 +605,17 @@ TEST(FCacheTests, ReadRejectsCorruptContentAndNextPutRestoresMissingBlobs)
 	const auto Key = MakeKey(FCacheBucket::FromString("Repair"), 'c');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	const auto Blob = BlobKey(Record.GetValues()[0].Value);
+	const auto Blob = GetBlobKey(Record.GetValues()[0].Value);
 	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({Blob, Bytes({9}), ECacheStorageNamespace::Values}));
 	// A repeated Store trusts the content address. The payload read detects the damage.
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	auto Damaged = GetCacheBackend().Get({Key});
 	ASSERT_FALSE(Damaged);
 	EXPECT_EQ(Damaged.error().Code, ECacheError::Corrupt);
-	EXPECT_FALSE(std::filesystem::exists(EntryPath(Directory, Blob, "values/v1")));
+	EXPECT_FALSE(std::filesystem::exists(EntryPath(Directory, Blob, FCacheBlobIdentity::Namespace)));
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
 	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
-	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, Blob, "values/v1")));
+	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, Blob, FCacheBlobIdentity::Namespace)));
 	auto Missing = GetCacheBackend().Get({Key});
 	ASSERT_FALSE(Missing);
 	EXPECT_EQ(Missing.error().Code, ECacheError::MissingValue);
@@ -592,16 +631,16 @@ TEST(FCacheTests, FailedPublicationRetainsOrphansAndExistingReaders)
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Existing, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const auto Key = MakeKey(FCacheBucket::FromString("Interrupted"), 'd');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1})), FSharedByteBuffer::Take(Bytes({2}))});
-	const auto Blocked = EntryPath(Directory, BlobKey(Record.GetValues()[1].Value), "values/v1");
+	const auto Blocked = EntryPath(Directory, GetBlobKey(Record.GetValues()[1].Value), FCacheBlobIdentity::Namespace);
 	std::filesystem::create_directories(Blocked); // Fail the second blob after the first is published.
 	const auto Failed = GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store});
 	ASSERT_FALSE(Failed);
 	EXPECT_EQ(Failed.error().Code, ECacheError::StorageFailure);
 	EXPECT_FALSE(GetCacheBackend().Get({Key}).value().has_value());
-	EXPECT_TRUE(std::filesystem::is_regular_file(EntryPath(Directory, BlobKey(Record.GetValues()[0].Value), "values/v1")));
+	EXPECT_TRUE(std::filesystem::is_regular_file(EntryPath(Directory, GetBlobKey(Record.GetValues()[0].Value), FCacheBlobIdentity::Namespace)));
 	EXPECT_TRUE(GetCacheBackend().Get({ExistingKey}).value().has_value());
 	const auto ManifestBlockedKey = MakeKey(FCacheBucket::FromString("ManifestBlocked"), 'e');
-	std::filesystem::create_directories(EntryPath(Directory, ManifestBlockedKey, "records/v5"));
+	std::filesystem::create_directories(EntryPath(Directory, ManifestBlockedKey, CacheRecordNamespace));
 	EXPECT_FALSE(GetCacheBackend().Put({.Record = RecordWith(ManifestBlockedKey, {Existing.GetValues()[0].Value.GetData()}), .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	EXPECT_TRUE(GetCacheBackend().Get({ExistingKey}).value().has_value());
 }
@@ -622,7 +661,7 @@ TEST(FCacheSelectionTests, DecodeLimitAppliesOnlyToRequestedPayloads)
 	ASSERT_TRUE(Manifest);
 	const auto Storage = FFileSystemCacheBackend::Open().value();
 	const auto Blob = FCompressedCacheValue::Compress(Value).value();
-	ASSERT_TRUE(Storage.Put({BlobKey(Value), Blob.GetEncoded().GetBytes(), ECacheStorageNamespace::Values}));
+	ASSERT_TRUE(Storage.Put({GetBlobKey(Value), Blob.GetEncoded().GetBytes(), ECacheStorageNamespace::Values}));
 	ASSERT_TRUE(Storage.Put({Key, Manifest->GetBytes(), ECacheStorageNamespace::Records}));
 	const std::array Selected{Small};
 	auto Partial = GetCacheBackend().Get({.Key = Key, .Policy = SelectValues(Selected)});
@@ -634,6 +673,32 @@ TEST(FCacheSelectionTests, DecodeLimitAppliesOnlyToRequestedPayloads)
 	EXPECT_EQ(Full.error().Code, ECacheError::ValueTooLarge);
 }
 
+TEST(FCacheTests, IncorrectManifestSizeDoesNotDiscardSharedContent)
+{
+	FScopedCacheDirectory Directory("ManifestSizeMismatch");
+	const auto Bucket = FCacheBucket::FromString("Shared");
+	const auto Good = MakeKey(Bucket, 'a');
+	const auto Bad = MakeKey(Bucket, 'b');
+	const auto Record = RecordWith(Good, {FSharedByteBuffer::Take(FByteBuffer(4096, std::byte{7}))});
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
+	const auto& Item = Record.GetValues().front();
+	FCacheRecordBuilder Builder(Bad);
+	ASSERT_TRUE(Builder.AddValue(Item.Id, FValue::FromReference(Item.Value.GetRawHash(), Item.Value.GetRawSize() - 1)));
+	const auto Manifest = Durin::DerivedData::Private::EncodeCacheManifest(std::move(Builder).Build().value());
+	ASSERT_TRUE(Manifest);
+	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({Bad, Manifest->GetBytes(), ECacheStorageNamespace::Records}));
+
+	FCacheQueryStats Stats;
+	const auto Result = GetCacheBackend().Get({.Key = Bad, .Stats = &Stats});
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, ECacheError::Corrupt);
+	EXPECT_EQ(Stats.DecodedBytes, 0u);
+	const auto Shared = GetCacheBackend().Get({.Key = Good});
+	ASSERT_TRUE(Shared && *Shared);
+	ASSERT_EQ((**Shared).GetValues().size(), 1u);
+	EXPECT_EQ((**Shared).GetValues().front().Value.GetRawSize(), Item.Value.GetRawSize());
+}
+
 TEST(FCacheTests, OversizedBlobIsRejectedBeforeReadingItsPayload)
 {
 	FScopedCacheDirectory Directory("OversizedBlob");
@@ -641,13 +706,14 @@ TEST(FCacheTests, OversizedBlobIsRejectedBeforeReadingItsPayload)
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
 	const auto& Value = Record.GetValues()[0].Value;
-	std::filesystem::resize_file(EntryPath(Directory, BlobKey(Value), "values/v1"),
-		Value.GetRawSize() + FCompressedCacheValue::EnvelopeBytes + 1);
+	const auto Path = EntryPath(Directory, GetBlobKey(Value), FCacheBlobIdentity::Namespace);
+	std::filesystem::resize_file(Path, Value.GetRawSize() + FCompressedCacheValue::HeaderBytes + 1);
 	FCacheQueryStats Stats;
 	auto Loaded = GetCacheBackend().Get({.Key = Key, .Stats = &Stats});
 	ASSERT_FALSE(Loaded);
 	EXPECT_EQ(Loaded.error().Code, ECacheError::ValueTooLarge);
 	EXPECT_EQ(Stats.ValuesRead, 0u);
+	EXPECT_TRUE(std::filesystem::exists(Path));
 }
 
 TEST(FCacheTests, ConcurrentContentWritersAndReadersSeeCompleteRecords)
@@ -688,16 +754,31 @@ TEST(FCacheTests, RejectsCorruptStorageBeforeReturningARecord)
 	EXPECT_EQ(Loaded.error().Code, ECacheError::Corrupt);
 }
 
-TEST(FCacheTests, DefaultPutRepairsOversizedManifest)
+TEST(FCacheTests, LargeMetadataRoundTripsAndVerifiesWithinTheReadBudget)
 {
-	FScopedCacheDirectory Directory("ManifestSize");
-	const auto Key = MakeKey(FCacheBucket::FromString("Limits"), 'a');
-	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
-	const auto Path = EntryPath(Directory, Key, Durin::DerivedData::Private::CacheRecordNamespace);
-	std::filesystem::resize_file(Path, Durin::DerivedData::Private::MaximumManifestFileBytes + 1);
-	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record}));
-	EXPECT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
+	FScopedCacheDirectory Directory("LargeManifest");
+	const auto Key = MakeKey(FCacheBucket::FromString("LargeMeta"), 'a');
+	constexpr size_t Size = 9 * 1024 * 1024;
+	FCbWriter Meta;
+	Meta.AddBinary(FByteBuffer(Size, std::byte{7}), "Data");
+	FCacheRecordBuilder Builder(Key);
+	ASSERT_TRUE(Builder.SetMeta(Meta.SaveObject()));
+	const auto Record = std::move(Builder).Build();
+	ASSERT_TRUE(Record);
+	ASSERT_TRUE(GetCacheBackend().Put({.Record = *Record}));
+	const auto Loaded = GetCacheBackend().Get({.Key = Key});
+	ASSERT_TRUE(Loaded && *Loaded);
+	EXPECT_EQ((**Loaded).GetMeta().GetView().Find("Data").AsBinaryView().size(), Size);
+
+	Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
+	const auto Limited = MaintainCacheStorage({.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify,
+		.MaximumFileBytes = Size});
+	ASSERT_FALSE(Limited);
+	EXPECT_EQ(Limited.error().Code, ECacheError::ValueTooLarge);
+	const auto Verified = MaintainCacheStorage({.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify});
+	ASSERT_TRUE(Verified);
+	EXPECT_TRUE(Verified->IsValid());
+	EXPECT_EQ(Verified->VerifiedFiles, 1u);
 }
 
 TEST(FCacheStorageTests, GetsAndAtomicallyReplacesCanonicalEntries)
@@ -711,11 +792,11 @@ TEST(FCacheStorageTests, GetsAndAtomicallyReplacesCanonicalEntries)
 	ASSERT_TRUE(Cache.Put({Key, First, ECacheStorageNamespace::Records}));
 	ASSERT_TRUE(Cache.Put({Key, Second, ECacheStorageNamespace::Records}));
 
-	const FCacheStorageGetResult Get = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+	const auto Get = Cache.ReadManifest(Key);
 	ASSERT_TRUE(Get && *Get);
 	EXPECT_TRUE(std::ranges::equal((*Get)->GetBytes(), Second));
 	EXPECT_TRUE(std::filesystem::is_regular_file(
-		Directory.Root / "records" / "v5" / "Test" / "Objects" / "aa" / (std::string(32, 'a') + ".bin")));
+		Directory.Root / CacheRecordNamespace / "Test" / "Objects" / "aa" / (std::string(32, 'a') + ".bin")));
 }
 
 TEST(FCacheStorageTests, NormalizesRootAndContainsBinaryKeyPaths)
@@ -731,17 +812,17 @@ TEST(FCacheStorageTests, NormalizesRootAndContainsBinaryKeyPaths)
 	{
 		const FCacheKey Key = FCacheKey::FromHash(Bucket, Hash);
 		ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
-		const auto Result = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+		const auto Result = Cache.ReadManifest(Key);
 		ASSERT_TRUE(Result && *Result);
 		EXPECT_TRUE(std::ranges::equal((*Result)->GetBytes(), Value));
 		const std::string Text = Key.ToString();
-		EXPECT_TRUE(std::filesystem::is_regular_file(Directory.Root / "records" / "v5" / "Test"
+		EXPECT_TRUE(std::filesystem::is_regular_file(Directory.Root / CacheRecordNamespace / "Test"
 			/ "Nested" / "Objects" / Text.substr(0, 2) / (Text + ".bin")));
 	}
 	EXPECT_FALSE(std::filesystem::exists(Directory.Root / "unused"));
 }
 
-TEST(FCacheStorageTests, ValidatesKeysAndRequiresStorageNamespaces)
+TEST(FCacheStorageTests, ValidatesKeysAndRequiresExplicitPutNamespace)
 {
 	FScopedCacheDirectory Directory("CacheValidation");
 	const auto Cache = FFileSystemCacheBackend::Open().value();
@@ -773,11 +854,6 @@ TEST(FCacheStorageTests, ValidatesKeysAndRequiresStorageNamespaces)
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, ECacheError::InvalidRequest);
 	}
-	{
-		const auto Result = Cache.Get({Key, 4});
-		ASSERT_FALSE(Result);
-		EXPECT_EQ(Result.error().Code, ECacheError::InvalidRequest);
-	}
 	EXPECT_FALSE(std::filesystem::exists(Directory.Root / "escape.bin"));
 }
 
@@ -806,8 +882,8 @@ TEST(FCacheStorageTests, BucketIsPartOfTheRecordIdentity)
 	const FByteBuffer Second = Bytes({2});
 	ASSERT_TRUE(Cache.Put({FirstKey, First, ECacheStorageNamespace::Records}));
 	ASSERT_TRUE(Cache.Put({SecondKey, Second, ECacheStorageNamespace::Records}));
-	const auto FirstGet = Cache.Get({FirstKey, 1, ECacheStorageNamespace::Records});
-	const auto SecondGet = Cache.Get({SecondKey, 1, ECacheStorageNamespace::Records});
+	const auto FirstGet = Cache.ReadManifest(FirstKey);
+	const auto SecondGet = Cache.ReadManifest(SecondKey);
 	ASSERT_TRUE(FirstGet && *FirstGet);
 	ASSERT_TRUE(SecondGet && *SecondGet);
 	EXPECT_TRUE(std::ranges::equal((*FirstGet)->GetBytes(), First));
@@ -831,27 +907,17 @@ TEST(FCacheStorageTests, BucketNamesCompareEqualAcrossThreads)
 	}
 }
 
-TEST(FCacheStorageTests, RejectsOversizedAndNonregularStoredEntries)
+TEST(FCacheStorageTests, RejectsNonregularStoredEntries)
 {
 	FScopedCacheDirectory Directory("CacheStoredEntryValidation");
 	const auto Cache = FFileSystemCacheBackend::Open().value();
 	const FCacheBucket Bucket = FCacheBucket::FromString("Test/Objects");
-	const FCacheKey Key = MakeKey(Bucket, 'c');
-	const Durin::FByteBuffer Value(8, std::byte{1});
-	ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
-	{
-		const auto Result = Cache.Get({Key, 4, ECacheStorageNamespace::Records});
-		ASSERT_FALSE(Result);
-		EXPECT_EQ(Result.error().Code, ECacheError::ValueTooLarge);
-	}
-	const auto DirectoryEntry = Directory.Root / "records" / "v5" / "Test" / "Objects" / "dd"
+	const auto DirectoryEntry = Directory.Root / CacheRecordNamespace / "Test" / "Objects" / "dd"
 		/ (std::string(32, 'd') + ".bin");
 	std::filesystem::create_directories(DirectoryEntry);
-	{
-		const auto Result = Cache.Get({MakeKey(Bucket, 'd'), 8, ECacheStorageNamespace::Records});
-		ASSERT_FALSE(Result);
-		EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
-	}
+	const auto Result = Cache.ReadManifest(MakeKey(Bucket, 'd'));
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
 }
 
 TEST(FCacheStorageTests, ConcurrentSameKeyCallsPublishCompleteValues)
@@ -867,7 +933,7 @@ TEST(FCacheStorageTests, ConcurrentSameKeyCallsPublishCompleteValues)
 		Threads.emplace_back([&, Index] {
 			const auto& Value = Index % 2 ? First : Second;
 			ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
-			const FCacheStorageGetResult Get = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+			const auto Get = Cache.ReadManifest(Key);
 			ASSERT_TRUE(Get && *Get);
 			EXPECT_TRUE(std::ranges::equal((*Get)->GetBytes(), First)
 				|| std::ranges::equal((*Get)->GetBytes(), Second));
@@ -892,7 +958,7 @@ TEST(FCacheStorageTests, UnrelatedBucketsAndKeysMakeConcurrentProgress)
 			const FCacheKey Key = FCacheKey::FromString(
 				Bucket, std::format("{:032x}", Index + 1));
 			if (!Cache.Put({Key, Value, ECacheStorageNamespace::Records})) return false;
-			const FCacheStorageGetResult Get = Cache.Get({Key, Value.size(), ECacheStorageNamespace::Records});
+			const auto Get = Cache.ReadManifest(Key);
 			return Get && *Get && std::ranges::equal((*Get)->GetBytes(), Value);
 		}));
 	}
@@ -903,7 +969,7 @@ TEST(FCacheStorageTests, UnrelatedBucketsAndKeysMakeConcurrentProgress)
 TEST(FCacheStorageTests, BlockedStorageReturnsFailuresWithoutEscapingRoot)
 {
 	FScopedCacheDirectory Directory("CacheBlockedStorage");
-	const std::filesystem::path Blocker = Directory.Root / "records" / "v5" / "blocked";
+	const std::filesystem::path Blocker = Directory.Root / CacheRecordNamespace / "blocked";
 	const Durin::FByteBuffer Value = Bytes({1, 2, 3});
 	std::filesystem::create_directories(Blocker.parent_path());
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Value, Blocker));
@@ -915,7 +981,7 @@ TEST(FCacheStorageTests, BlockedStorageReturnsFailuresWithoutEscapingRoot)
 		EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
 	}
 	{
-		const auto Result = Cache.Get({MakeKey(Bucket, '1'), 1024, ECacheStorageNamespace::Records});
+		const auto Result = Cache.ReadManifest(MakeKey(Bucket, '1'));
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
 	}
@@ -930,19 +996,19 @@ TEST(FCacheStorageTests, LockedEntryPreservesReadAndPublicationDiagnostics)
 	const FCacheKey Key = MakeKey(Bucket, 'a');
 	const Durin::FByteBuffer Value = Bytes({1, 2, 3});
 	{
-		const auto Result = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+		const auto Result = Cache.ReadManifest(Key);
 		ASSERT_TRUE(Result);
 		EXPECT_FALSE(*Result);
 	}
 	ASSERT_TRUE(Cache.Put({Key, Value, ECacheStorageNamespace::Records}));
-	const Durin::FFilePath Path = Directory.Root / "records" / "v5" / "Test" / "Objects"
+	const Durin::FFilePath Path = Directory.Root / CacheRecordNamespace / "Test" / "Objects"
 		/ "aa" / (std::string(32, 'a') + ".bin");
 	const HANDLE File = CreateFileW(Path.c_str(), GENERIC_READ, 0, nullptr,
 		OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 	ASSERT_NE(File, INVALID_HANDLE_VALUE);
 	{
 		std::unique_ptr<void, decltype(&CloseHandle)> LockedFile(File, &CloseHandle);
-		const auto Get = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+		const auto Get = Cache.ReadManifest(Key);
 		ASSERT_FALSE(Get);
 		EXPECT_EQ(Get.error().Code, ECacheError::StorageFailure);
 		EXPECT_NE(Get.error().Diagnostic.find("for reading"), std::string::npos);
@@ -954,7 +1020,7 @@ TEST(FCacheStorageTests, LockedEntryPreservesReadAndPublicationDiagnostics)
 		EXPECT_NE(Put.error().Diagnostic.find("replace destination"), std::string::npos);
 		EXPECT_NE(Put.error().Diagnostic.find(Path.generic_string()), std::string::npos);
 	}
-	const auto Get = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+	const auto Get = Cache.ReadManifest(Key);
 	ASSERT_TRUE(Get && *Get);
 	EXPECT_TRUE(std::ranges::equal((*Get)->GetBytes(), Value));
 }
@@ -984,7 +1050,7 @@ TEST(FCacheStorageTests, SymlinkEntriesAreNeverRead)
 	const Durin::FByteBuffer Value = Bytes({9, 8, 7});
 	const std::filesystem::path Outside = Directory.Root / "outside.bin";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Value, Outside));
-	const std::filesystem::path Link = Directory.Root / "records" / "v5" / "Test" / "Objects"
+	const std::filesystem::path Link = Directory.Root / CacheRecordNamespace / "Test" / "Objects"
 		/ "99" / (std::string(32, '9') + ".bin");
 	std::filesystem::create_directories(Link.parent_path());
 	std::error_code Error;
@@ -992,7 +1058,7 @@ TEST(FCacheStorageTests, SymlinkEntriesAreNeverRead)
 	if (Error) GTEST_SKIP() << "Host cannot create a test symlink: " << Error.message();
 	const auto Cache = FFileSystemCacheBackend::Open().value();
 	{
-		const auto Result = Cache.Get({Key, 1024, ECacheStorageNamespace::Records});
+		const auto Result = Cache.ReadManifest(Key);
 		ASSERT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, ECacheError::StorageFailure);
 	}
@@ -1090,9 +1156,9 @@ TEST(FCacheDiagnosticsTests, DistinguishesMissHitCorruptionBackendFailureAndCanc
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	ASSERT_TRUE(GetCacheBackend().Get({Key}).value().has_value());
-	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({BlobKey(Record.GetValues()[0].Value), Bytes({9}), ECacheStorageNamespace::Values}));
+	ASSERT_TRUE(FFileSystemCacheBackend::Open().value().Put({GetBlobKey(Record.GetValues()[0].Value), Bytes({9}), ECacheStorageNamespace::Values}));
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
-	const auto ManifestPath = EntryPath(Directory, Key, "records/v5");
+	const auto ManifestPath = EntryPath(Directory, Key, CacheRecordNamespace);
 	ASSERT_TRUE(std::filesystem::remove(ManifestPath));
 	std::filesystem::create_directory(ManifestPath);
 	EXPECT_FALSE(GetCacheBackend().Get({Key}));
@@ -1208,11 +1274,11 @@ TEST(FCacheMaintenanceTests, ReportsCorruptRawContentMissingValuesAndUnsupported
 	FScopedCacheDirectory Directory("OfflineValidation"); const auto Key = MakeKey(FCacheBucket::FromString("Integrity"), 'c');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
-	const auto BlobPath = EntryPath(Directory, BlobKey(Record.GetValues()[0].Value), "values/v1");
-	auto BytesOnDisk = FFileHelper::LoadFileToArray(BlobPath).value(); BytesOnDisk[48] ^= std::byte{1};
-	FByteBuffer WriterStorage;
-	FMemoryWriter Writer(WriterStorage); Writer.WriteBytes(FByteView(BytesOnDisk).first(BytesOnDisk.size() - 16)); Writer.WriteHash128(FXxHash128::HashBuffer(WriterStorage));
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(WriterStorage, BlobPath)); Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
+	const auto BlobPath = EntryPath(Directory, GetBlobKey(Record.GetValues()[0].Value), FCacheBlobIdentity::Namespace);
+	auto BytesOnDisk = FFileHelper::LoadFileToArray(BlobPath).value();
+	BytesOnDisk.back() ^= std::byte{1};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(BytesOnDisk, BlobPath));
+	Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
 	auto Corrupt = MaintainCacheStorage({.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Verify});
 	ASSERT_TRUE(Corrupt); EXPECT_FALSE(Corrupt->IsValid()); EXPECT_GT(Corrupt->InvalidFiles, 0u);
 	ASSERT_TRUE(std::filesystem::remove(BlobPath));
@@ -1253,7 +1319,7 @@ TEST(FCacheMaintenanceTests, RefusesLinksBeforeDeletingAnyContent)
 	if (Ec) GTEST_SKIP() << "Symlink creation unavailable: " << Ec.message();
 	for (auto Operation : {ECacheMaintenanceOperation::Inspect, ECacheMaintenanceOperation::Verify, ECacheMaintenanceOperation::Clear})
 		EXPECT_FALSE(MaintainCacheStorage({.Root = Directory.Root, .Operation = Operation}));
-	EXPECT_TRUE(std::filesystem::exists(EntryPath(Directory, Key, "records/v5")));
+	EXPECT_TRUE(std::filesystem::exists(EntryPath(Directory, Key, CacheRecordNamespace)));
 	EXPECT_TRUE(std::filesystem::exists(Outside));
 }
 
@@ -1273,8 +1339,8 @@ TEST(FCacheMaintenanceTests, CanceledClearLeavesValuesUntilManifestsAreRemovedAn
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	Durin::DerivedData::Private::ReleaseCacheStorageOwnership();
-	const auto Manifest = EntryPath(Directory, Key, "records/v5");
-	const auto Blob = EntryPath(Directory, BlobKey(Record.GetValues()[0].Value), "values/v1");
+	const auto Manifest = EntryPath(Directory, Key, CacheRecordNamespace);
+	const auto Blob = EntryPath(Directory, GetBlobKey(Record.GetValues()[0].Value), FCacheBlobIdentity::Namespace);
 	auto Canceled = MaintainCacheStorage({.Root = Directory.Root, .Operation = ECacheMaintenanceOperation::Clear,
 		.ShouldCancel = [&] { return !std::filesystem::exists(Manifest); }});
 	ASSERT_FALSE(Canceled); EXPECT_EQ(Canceled.error().Code, ECacheError::Canceled);
@@ -1294,7 +1360,7 @@ TEST(FPublicCacheTests, GetChunksSelectsValuesAndReturnsRawRanges)
 	const auto Unselected = FValueId::FromName("Block").MakeIndexed(1);
 	const auto Hash = Record.FindValue(Selected)->GetRawHash();
 	const auto& OtherValue = *Record.FindValue(Unselected);
-	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, BlobKey(OtherValue), "values/v1")));
+	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, GetBlobKey(OtherValue), FCacheBlobIdentity::Namespace)));
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, Scheduler);
 	FRequestOwner Owner;
