@@ -305,7 +305,8 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, true));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
-	ASSERT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = "SampleTint"}));
+	// Keep a local resource with the base map's effective value for Game replay.
+	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "SampleTint"}, false));
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 
 	// The final replay boots the default surface from the same package and shader library as the instances.

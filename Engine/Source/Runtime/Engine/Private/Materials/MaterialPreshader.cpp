@@ -80,11 +80,9 @@ namespace Durin
 		const auto Write = [&](FPreshaderRange Range) {
 			return Range.IsValid() && Range.Slot() < Slots.size() && Slots[Range.Slot()].Write(Range, Range.Slot() < Count);
 		};
-		std::array<bool, MaterialMaxParameterDefinitionCount> Loaded{};
-		for (const auto& Load : P.Loads)
+		for (size_t Index = 0; Index < P.Loads.size(); ++Index)
 		{
-			const auto Index = Load.InputIndex;
-			if (Index >= NumericParameters.size() || std::exchange(Loaded[Index], true)) return false;
+			const auto& Load = P.Loads[Index];
 			const auto Width = MaterialNumericSize(NumericParameters[Index].Type) / sizeof(float);
 			if (Load.FirstLane + Load.Width > Width || !Write({Load.Destination, Load.Width})) return false;
 		}
@@ -136,8 +134,11 @@ namespace Durin
 			std::memcpy(Address(Range), Value, Range.Width * sizeof(float));
 		};
 
-		for (const auto& Load : P.Loads)
-			Write({Load.Destination, Load.Width}, Inputs[Load.InputIndex].data() + Load.FirstLane);
+		for (size_t Index = 0; Index < P.Loads.size(); ++Index)
+		{
+			const auto& Load = P.Loads[Index];
+			Write({Load.Destination, Load.Width}, Inputs[Index].data() + Load.FirstLane);
+		}
 		for (const auto& C : P.Constants)
 			Write({C.Destination, C.Width}, C.Value.data());
 		for (const auto& I : P.Instructions)

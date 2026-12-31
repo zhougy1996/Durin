@@ -17,6 +17,7 @@
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameters.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -174,6 +175,7 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* FaultLibrary)
 		return;
 	}
 
+	EXPECT_EQ(Leaf->ResolveShaderResourceOwner(), Static);
 	Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::Low);
 	const auto& Program = Leaf->GetGameThreadShaderMap(Level);
 	ASSERT_TRUE(Program);
@@ -197,6 +199,12 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* FaultLibrary)
 	}
 	TStrongObjectPtr<DMaterialInstanceDynamic> Dynamic(DMaterialInstanceDynamic::Create(Leaf));
 	ASSERT_TRUE(Dynamic);
+	const FMaterialParameterInfo SampleTint{.Name = "SampleTint"};
+	EXPECT_FALSE(Dynamic->SetParameterValueByInfo(SampleTint, FMaterialParameterValue::MakeStaticSwitch(true)));
+	FMaterialParameterMetadata Switch;
+	ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(EMaterialParameterType::StaticSwitch, SampleTint, Switch));
+	EXPECT_EQ(Switch.Source, Static);
+	EXPECT_FALSE(Switch.Value.GetStaticSwitch());
 	const FMaterialParameterInfo Tint{.Name = "HalfRoughness"};
 	DTexture* BaseTexture{};
 	DTexture* LeafTexture{};

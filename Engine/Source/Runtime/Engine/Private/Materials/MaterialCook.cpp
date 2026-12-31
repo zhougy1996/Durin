@@ -131,7 +131,7 @@ namespace Durin
 			Owners.push_back({FObjectKey(Instance), Instance->GetMaterialContentRevision()});
 		const auto* Base = Source.Chain.Root;
 		Owners.push_back({FObjectKey(Base), Base->GetMaterialContentRevision()});
-		Preparation.ValidatePreparedInputs = [Summary = Base->GetCachedExpressionData(), Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
+		Preparation.ValidatePreparedInputs = [Summary = Source.Summary, Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
 			if (ShaderRevision != GetShaderReloadGeneration()) return false;
 			const auto* Root = Cast<DMaterial>(Owners.back().Owner.ResolveObjectPtr());
 			if (!Root || Summary != Root->GetCachedExpressionData()) return false;
@@ -151,7 +151,7 @@ namespace Durin
 		if (Event != ECookEvent::PlatformCookDependencies || !Context.bCooking || !Context.Result
 			|| GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		const FMaterialShaderMapSource Source(*this);
-		if (!Source.Properties || Source.Properties->ShaderOwner != this) return;
+		if (!Source.Permutation) return;
 		const auto Platform = ParseTargetPlatform(Context.Target.Platform);
 		const auto* Target = Platform ? ResolveTargetPlatform(*Platform) : nullptr;
 		if (!Target)
@@ -171,6 +171,8 @@ namespace Durin
 		FByteBuffer RecipeStorage;
 		FMemoryWriter Recipe(RecipeStorage);
 		Recipe.WriteInteger<uint32>(MaterialCookedMapSchemaVersion);
+		// The base declaration stream changes independently of the cooked shader map codec.
+		if (Cast<DMaterial>(this)) Recipe.WriteString("Durin.CookedMaterialParameters.v2");
 		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
 			if (Context.CheckCancellation()) return;
@@ -206,7 +208,7 @@ namespace Durin
 				Context.Result = {EObjectCookError::InvalidInput, Source.Properties.error()};
 				return;
 			}
-			if (Source.Properties->ShaderOwner != this)
+			if (!Source.Permutation)
 			{
 				Context.ValidatePreparedInputs = [this] {
 					const auto* Owner = ResolveShaderResourceOwner();

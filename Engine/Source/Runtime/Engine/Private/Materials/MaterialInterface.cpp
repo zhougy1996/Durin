@@ -1,8 +1,9 @@
 #include "Materials/MaterialInterface.h"
-#include "MaterialInheritanceChain.h"
+#include "Materials/MaterialInheritanceChain.h"
 #include "Materials/MaterialShared.h"
 #if DURIN_WITH_EDITOR
 #include "Shader/IShaderBuildModule.h"
+#include "MaterialShaderMapInputs.h"
 #endif
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -195,8 +196,13 @@ namespace Durin
 			Root = Cast<DMaterial>(Current);
 			if (Root) return;
 			const auto* Instance = Cast<DMaterialInstance>(Current);
-			if (!Instance || Count == Parents.size()) return;
-			Parents[Count++] = Instance;
+			if (!Instance) return;
+			if (std::ranges::contains(Instances(), Instance))
+			{
+				bCycle = true;
+				return;
+			}
+			Parents.Push(Instance);
 			Current = Instance->GetParent();
 		}
 	}
@@ -206,19 +212,21 @@ namespace Durin
 	{
 		if (!Root)
 		{
-			if (Count == Parents.size())
-				return std::unexpected("Material parent chain exceeds 64 owners or contains a cycle.");
+			if (HasCycle()) return std::unexpected("Material parent chain contains a cycle.");
 			return std::unexpected("Material parent chain has no valid root material.");
 		}
 		FResolvedMaterialProperties Result{Root, Root, Root->GetStaticProperties(), {}};
 		if (auto Valid = ValidateMaterialStaticProperties(Result.Properties); !Valid) return std::unexpected(Valid.error());
 		Result.ShaderProperties = CanonicalizeMaterialShaderProperties(Result.Properties);
 		if (Sources) Sources->fill(FObjectKey(Root));
-		for (size_t Index = Count; Index > 0; --Index)
+		for (const auto* Instance : Instances() | std::views::reverse)
 		{
-			const auto* Instance = Parents[Index - 1];
 			if (Instance->IsDynamicInstance()) continue;
-			if (!Instance->GetStaticBoolOverrides().empty()) Result.ShaderOwner = Instance;
+			// An explicit switch owns a resource even when its value matches the parent.
+			// Unmatched records survive for editor repair but do not select a permutation.
+			if (std::ranges::any_of(Instance->StaticParametersRuntime.StaticSwitchParameters, [&](const auto& Switch) {
+				return Root->FindParameterDefinitionByInfo(EMaterialParameterType::StaticSwitch, Switch.ParameterInfo) != nullptr;
+			})) Result.ShaderOwner = Instance;
 			const auto& Overrides = Instance->GetPropertyOverrides();
 			if (!Overrides.HasAnyOverride()) continue;
 			if (auto Valid = ValidateMaterialStaticProperties(Overrides.Values); !Valid) return std::unexpected(Valid.error());
@@ -348,21 +356,21 @@ namespace Durin
 	void DMaterialInterface::InvalidateMaterialCompilation(bool OnlyIfShaderChanged)
 	{
 		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		const auto Resolved = ResolveMaterialProperties(*this);
-		if (Resolved && Resolved->ShaderOwner != this)
+		FMaterialShaderMapSource Source(*this);
+		if (Source.Properties && !Source.Permutation)
 		{
-			const bool WasLocal = !MaterialResources.empty() || LastObservedShaderProperties.has_value();
+			const bool WasLocal = !MaterialResources.empty() || LastObservedPermutation.has_value();
 			if (WasLocal)
 			{
 				ReleaseCompilationResources();
-				LastObservedShaderProperties.reset();
+				LastObservedPermutation.reset();
 			}
 			if (WasLocal || !OnlyIfShaderChanged) ++ContentRevision;
 			return;
 		}
-		if (OnlyIfShaderChanged && Resolved && Resolved->ShaderProperties == LastObservedShaderProperties) return;
+		if (OnlyIfShaderChanged && Source.Properties && LastObservedPermutation == Source.Permutation) return;
 		++ContentRevision;
-		LastObservedShaderProperties = Resolved ? Resolved->ShaderProperties : FMaterialStaticProperties{};
+		LastObservedPermutation = std::move(Source.Permutation);
 		for (const auto& Resource : MaterialResources) Resource->InvalidateShaders();
 		// Preview resources are requested explicitly by their editor.
 		if (const auto* Base = Cast<DMaterial>(this); Base && Base->IsPreviewMaterial()) return;
@@ -388,9 +396,96 @@ namespace Durin
 		return FindParameterDefinitionByInfo(Type, {.Name = Name});
 	}
 
-	auto DMaterialInterface::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool
+	// The first compatible value in leaf-to-root order owns the result.
+	static auto ApplyParameterOverride(FMaterialParameterMetadata& Result, const FMaterialParameterValue& Value,
+		const DMaterialInstance* Instance, const FMaterialInheritanceChain& Chain) -> bool
 	{
-		return false;
+		if (Result.Source || !Value.HasSameType(Result.Value)) return false;
+		Result.Value = Value;
+		Result.Source = const_cast<DMaterialInstance*>(Instance);
+		Result.bHasLocalOverride = Instance == Chain.Instances().front();
+		return true;
+	}
+
+	static auto ResolveSingleParameter(const FMaterialInheritanceChain& Chain, EMaterialParameterType Type,
+		const FMaterialParameterInfo& Info, const FMaterialParameterMetadata* Definition) -> FMaterialParameterMetadata
+	{
+		const auto FindDefinition = [&]() {
+			return Chain.Root ? Chain.Root->FindParameterDefinitionByInfo(Type, Info) : nullptr;
+		};
+		// Only numeric overrides can be effective before their declaration is available.
+		if (!Definition && (Type == EMaterialParameterType::Texture || Type == EMaterialParameterType::StaticSwitch))
+		{
+			Definition = FindDefinition();
+			if (!Definition) return {};
+		}
+		for (const auto* Instance : Chain.Instances())
+		{
+			FMaterialParameterValue Value;
+			if (!Instance->GetLocalParameterValueByInfo(Type, Info, Value)) continue;
+			// A stored value can precede its declaration. Keep editor metadata when available.
+			if (!Definition) Definition = FindDefinition();
+			auto Result = Definition ? *Definition : FMaterialParameterMetadata{.Name = Info.Name, .Value = Value};
+			if (ApplyParameterOverride(Result, Value, Instance, Chain)) return Result;
+		}
+		if (!Definition) Definition = FindDefinition();
+		if (!Definition) return {};
+		auto Result = *Definition;
+		Result.Source = const_cast<DMaterial*>(Chain.Root);
+		return Result;
+	}
+
+	auto DMaterialInterface::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info,
+		FMaterialParameterMetadata& OutParameter) const -> bool
+	{
+		if (!Info.IsGlobal()) return false;
+		const FMaterialInheritanceChain Chain(*this);
+		if (Chain.HasCycle()) return false;
+		auto Result = ResolveSingleParameter(Chain, Type, Info, nullptr);
+		if (!Result.Source) return false;
+		OutParameter = std::move(Result);
+		return true;
+	}
+
+	auto FMaterialInheritanceChain::ResolveParameter(const FMaterialParameterMetadata& Definition) const -> FMaterialParameterMetadata
+	{
+		return ResolveSingleParameter(*this, Definition.GetType(), Definition.GetParameterInfo(), &Definition);
+	}
+
+	void FMaterialInheritanceChain::VisitParameters(
+		const std::function<void(const FMaterialParameterMetadata&, const FMaterialParameterMetadata&)>& Visit,
+		std::optional<EMaterialParameterType> Type) const
+	{
+		if (!Root) return;
+		const auto Definitions = Root->GetParameterDefinitions();
+		// Only declared keys participate. Scan each instance's override arrays once per batch.
+		std::unordered_map<FMaterialParameterKey, FMaterialParameterMetadata, FMaterialParameterKey::FHash> Values;
+		for (const auto& Definition : Definitions)
+		{
+			if (Type && Definition.GetType() != *Type) continue;
+			Values.emplace(Definition.GetKey(), Definition);
+		}
+		if (Values.empty()) return;
+		for (const auto* Instance : Instances())
+		{
+			const auto Apply = [&](const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) {
+				if (!Info.IsGlobal()) return;
+				const auto It = Values.find({Value.GetType(), Info.Name});
+				if (It != Values.end()) ApplyParameterOverride(It->second, Value, Instance, *this);
+			};
+			if (!Type || IsDynamicMaterialParameterType(*Type))
+				Instance->VisitLocalParameterOverrides([&](const auto& Info, const FGuid&, const auto& Value) { Apply(Info, Value); });
+			if (!Type || *Type == EMaterialParameterType::StaticSwitch)
+				for (const auto& Switch : Instance->StaticParametersRuntime.StaticSwitchParameters)
+					Apply(Switch.ParameterInfo, FMaterialParameterValue::MakeStaticSwitch(Switch.Value));
+		}
+		for (const auto& Definition : Definitions)
+		{
+			const auto It = Values.find(Definition.GetKey());
+			if (It == Values.end()) continue;
+			if (!It->second.Source) It->second.Source = const_cast<DMaterial*>(Root);
+			Visit(Definition, It->second);
+		}
 	}
 
 	auto DMaterialInterface::FindParameterDefinitionByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> const FMaterialParameterMetadata*
@@ -463,7 +558,7 @@ namespace Durin
 			if (!Program) return;
 			for (const auto& TextureParameter : Program->GetUniformExpressionSet().TextureParameters)
 			{
-				const auto* Name = TextureParameter.Id.GetName();
+				const auto* Name = TextureParameter.GetName();
 				if (!Name) continue;
 				const auto* Definition = Chain.Root->FindParameterDefinition(EMaterialParameterType::Texture, FName(*Name));
 				if (!Definition) continue;
@@ -481,11 +576,27 @@ namespace Durin
 	{
 		CheckMaterialQueryThread();
 		if (IsTemplateObject() || HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return nullptr;
-		if (!RenderProxy || (!RenderProxy->bPublished_GameThread && IsRenderingThreadRunning()))
+		const auto NeedsPublication = [](const DMaterialInterface& Owner) {
+			return !Owner.RenderProxy || (!Owner.RenderProxy->bPublished_GameThread && IsRenderingThreadRunning());
+		};
+		if (NeedsPublication(*this))
 		{
-			if (!RenderProxy) RenderProxy.reset(new FMaterialRenderProxy);
-			const DMaterialInterface* Single[] = {this};
-			RefreshRenderProxies(Single);
+			// Publish missing ancestors first so capturing parent links never recurses up a deep chain.
+			const FMaterialInheritanceChain Chain(*this);
+			std::vector<const DMaterialInterface*> Pending;
+			const auto Add = [&](const DMaterialInterface* Owner) {
+				if (!NeedsPublication(*Owner) || Owner->IsTemplateObject()
+					|| Owner->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) return;
+				if (!Owner->RenderProxy) Owner->RenderProxy.reset(new FMaterialRenderProxy);
+				Pending.push_back(Owner);
+			};
+			if (Chain.Root)
+			{
+				Add(Chain.Root);
+				for (const auto* Instance : Chain.Instances() | std::views::reverse) Add(Instance);
+			}
+			else Add(this);
+			RefreshRenderProxies(Pending);
 		}
 		return RenderProxy.get();
 	}

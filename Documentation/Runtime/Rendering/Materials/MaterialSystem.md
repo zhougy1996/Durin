@@ -48,8 +48,9 @@ graph presentation nor live texture references.
 named static switches, source paths and dependencies from the material and
 transitive function bodies, including unused branches. Graph replacement
 validates a candidate before publishing it. Load and transaction replay use
-the same builder. Cook reads the published cache and serializes the dynamic
-records. Cooked loads validate those records before publication.
+the same builder. Cook serializes dynamic records and the names and defaults
+of static switches from this cache. Game validates the typed records before
+publication and uses them to resolve the same resource owner as the editor.
 
 A typed name contributes one declaration across local and function nodes.
 The material takes precedence, then functions in depth-first expression order.
@@ -80,18 +81,32 @@ Editor controls use the [parameter views](../../../Editor/Architecture/Materials
 
 `DMaterialInstanceConstant` is the persistent concrete instance. It stores an
 authored parent, typed local overrides, static switches, and independent
-property override flags. Values resolve through the bounded parent chain to
-the base declaration. In the editor, authored instances resolve names,
-types and inherited values from declarations before any shader map exists.
-Setting an override requires a compatible typed declaration. Disconnected
-parameters and parameters used by other permutations remain editable.
-Use `ResolveParameterValueByInfo` for the effective value and its source,
-and `GetLocalParameterValueByInfo` for the stored override.
+property override flags. `FMaterialInheritanceChain` gathers instances from
+leaf to root and detects repeated instances. A cycle invalidates effective
+queries. Shader ownership and parameter queries share this traversal.
+
+`GetLocalParameterValueByInfo` reads one instance's storage.
+`ResolveParameterValueByInfo` returns the nearest compatible override and
+its source, falling back to the base declaration. A stored numeric value
+remains readable without a declaration. Texture lookup requires a declared
+dimension and skips incompatible overrides. Authored instance setters
+require a compatible declaration even before shader preparation.
+
+`FMaterialInheritanceChain::VisitParameters` enumerates declared keys in
+cache order and supplies both the default metadata and the effective result.
+The parameter panel and static compiler inputs share this operation. Unused
+declarations remain visible to enumeration. Stored overrides without a
+matching declaration add no entries. Resetting one panel row preserves
+unrelated overrides.
+
 Editor loads and structural edits repair names by matching the declaration GUID
-within the parameter type, then refresh GUIDs by typed name. A surviving
+within the parameter type, then refresh GUIDs by typed name. Both steps
+respect texture dimensions. A surviving
 rename takes precedence over a stale record using its new name. Unmatched
 values may remain in storage. Only compatible inputs affect uniforms.
 Static switch edits and loads discard disabled records before resource selection.
+A switch without a matching declaration remains available for repair only.
+It contributes neither an effective value nor a local shader resource.
 
 `DMaterialInstanceDynamic::Create` creates a transient instance with a fixed
 non-dynamic parent. Retain it through a reflected reference or an explicit GC
@@ -101,9 +116,8 @@ authored editor data or independent compilation. Its parent may be unprepared
 at creation.
 
 Dynamic scalar and vector setters update a typed local entry by name even
-without a declaration or compiled program. Local lookup sees these writes.
-Effective queries use declarations and uniform evaluation uses the selected
-program's inputs. Texture writes require a compatible declared dimension.
+without a declaration or compiled program. Uniform evaluation uses only
+the selected program's inputs. Texture writes require a compatible declared dimension.
 A counted external reference is valid only on a dynamic instance.
 Clearing a local entry requires no declaration. A changed entry updates the
 proxy without dirtying the package or requesting shader compilation.
@@ -246,8 +260,8 @@ only edit locally declared parameters. Edit a function default at its source
 or override the declared parameter on a material instance.
 
 The dependency walk visits each function once per cache build, including
-a transient preview's source. It rejects recursive calls and bounds the
-combined dynamic parameters at 128 declarations. Repeated calls retain independent
+a transient preview's source. It rejects recursive calls. Inactive declarations
+do not consume shader inputs. Repeated calls retain independent
 bindings and compilation. An unbound call contributes no declarations.
 Full dependency validation rejects it, and compiling a preview diagnoses
 it when the selected output needs the call. MaterialEditor permits local parameter expressions in
@@ -428,7 +442,7 @@ the ShaderMap ID. Rebuild packages when the
 target, code and reflected bindings before publication.
 
 Cook builds a Game shader map for each supported feature level and quality of a
-base material or constant instance with enabled local static switches or base
+base material or constant instance with declared, enabled local switches or base
 property overrides that change the effective shader properties relative to its
 immediate parent. The effective two-sided value controls culling and back-face
 shading and contributes to shader map identity. A leaf that restores the root
@@ -500,8 +514,11 @@ and shader owner. Only the editor requests per-field source keys. A cutoff
 set on an opaque parent still applies if a child enables masking.
 
 A base material owns its program.
-An enabled static switch override or a change to canonical shader properties
-selects the instance instead. Depth-only and parameter-only children share
+A declared, enabled switch override selects the instance even when the value
+matches its parent. Equal effective inputs can reuse a shader map ID. Changes
+to a parent switch masked by a local override leave the child's map intact.
+A change to canonical shader properties also selects a local resource.
+Depth-only and dynamic-parameter-only children share
 the owner's resource and diagnostics for each configuration. They
 keep their own proxies. A game-thread lookup returns only configurations
 registered for preparation. Binding a proxy creates no compilation request.
@@ -596,8 +613,8 @@ Publication queues evaluation without sampling depth. Repeated requests
 share one queue entry per proxy. Removing the last scene reference cancels
 its request. Attachment or explicit evaluation requests the binding again.
 
-First use validates the bounded parent chain and creates missing ancestor
-proxies. Structural publication replaces local data and parent links in
+First use checks for cycles and creates missing ancestor proxies in
+parent-first order. Structural publication replaces local data and parent links in
 render command order. Declaration changes invalidate the program at the edit
 boundary. Parameter rebinding and proxy publication use the accepted program
 without rescanning its inputs against authored declarations.
@@ -612,7 +629,11 @@ their own GUID-based layout.
 
 ### Preshader evaluation
 
-Editor MIR lowering builds `FUniformExpressionData` directly. It allocates
+Editor MIR lowering builds `FUniformExpressionData` from the union of live
+values across selected entries. Each interned numeric parameter occupies
+the same position as its Preshader load. Each texture occupies its resource
+slot. The generator reads packed ranges and texture slots by MIR value.
+Only the runtime binding tables retain parameter names. Lowering allocates
 output lanes, emits bytecode and derives the physical layout and identity.
 The cooked reader decodes bounded fields directly into owned
 `FUniformExpressionData`. It preserves stored widths, payload size and
@@ -683,10 +704,12 @@ uniform range is published. A corrected edit retries. Texture samples,
 collection values, time, geometry, view and scene inputs stay on the GPU.
 The compiler may extract supported operands of an unsupported operation.
 
-The program admits at most 128 material inputs including textures, 1,024
-constants and 4,096 temporary float4 slots. The 64 KiB envelope includes
-a 10-byte header, one byte per output slot, six per load, 19 per constant
-and 18 per instruction. This bounds the instruction count at 3,640 before
+Texture capacity follows the resource layout and device limits. Numeric
+loads share the Preshader byte budget with up to 1,024 constants and the
+instruction stream. Scratch holds at most 4,096 temporary float4 slots.
+The 64 KiB envelope includes a 10-byte header, one byte per output slot,
+four per load, 19 per constant and 18 per instruction. This bounds the
+instruction count at 3,640 before
 accounting for other records. Cook checks counts, total size and remaining
 bytes before allocating record arrays. A 16 KiB uniform ceiling includes
 the reserved header and padding. Device limits can lower it.

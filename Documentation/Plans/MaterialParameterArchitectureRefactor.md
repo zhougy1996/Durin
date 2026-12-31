@@ -2,36 +2,23 @@
 
 Summary: Separate authored declarations, instance overrides, editor visibility and compiled inputs, following UE 5.8 ownership boundaries.
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 Status: Active
 Completed:
 
 ## Current Status
 
-Stage 3 is complete on the Win64 Debug changes over 94c9f7e4ad.
-Stage 4 is next. Queries still walk the instance hierarchy per declaration
-and typed writes require matching declarations. Resource sharing and
-render-thread publication remain in the resource and proxy plan.
+Stage 6 is implemented over 6a6bf77bab. The user deferred builds and tests
+for Stages 4 through 6. The last native validation covered Stage 3.
+Rebuild Editor and Game and regenerate the corpus for DMSM v27. Verify
+inheritance, deep proxy publication, editing, effective permutations, live
+input selection and Cook replay before closing these stages.
 
-The builder publishes typed declarations and dependency stamps together.
-Failed callers retain the dependencies needed for repair and expose no
-partial declarations. Static compiler inputs now resolve by typed name,
-including switches inside functions. Static declarations stay out of the
-dynamic Cook records. A new material and a reloaded graph without dependencies
-now use the same dependency key after a repeated Cook exposed a cache miss.
-
-Editor passed MaterialExpressionTests, MaterialCompilerTests, MaterialFunctionTests,
-MaterialRuntimeTests, MaterialResourceTests, MaterialSceneTests, MaterialCookTests,
-MaterialPackageTests, MaterialEditingSessionTests, MaterialGraphEditingTests,
-MaterialEditorInteractionTests, MaterialEditingPersistenceTests, AssetEditorDataTests,
-AssetPackageReloadTests, SceneImportTests, MaterialRenderingVulkanTests,
-WaterZoneTests and ThumbnailVulkanTests. Coverage includes repeated calls,
-conflict recovery, typed defaults, rename, undo, reload and a function switch
-sharing its name with a scalar. Game passed AssetEditorDataTests,
-MaterialGamePreparationTests and MaterialCookGameDrawTests using the same
-run's exported corpus. Both presets built all non-test targets after the
-shared header changes. MaterialQualificationTests built without timing runs.
+Source checks found no remaining uses of the removed count limit, MIR
+parameter opcode or redundant binding indices. A standalone model compared
+5,000 binding orders and checked the four-byte load budget and 160-term
+reduction. It did not execute engine code.
 
 ## Goal
 
@@ -87,30 +74,50 @@ invalidation after the inheritance work.
 
 ### Stage 4: Resolve overrides through material inheritance
 
-- [ ] After Stage 3, gather base, declaration cache and ordered instances once
-  per query or batch. Share typed rebinding and cycle detection. Retire
-  duplicated walks and arbitrary chain limits once proxy traversal is safe.
-- [ ] Resolve individual values override-first, enumerate from declarations
-  and apply nearest enabled overrides. Allow pending MID values by typed name
-  where storage is self-contained. Require compatible texture bindings.
-- [ ] Verify inherited, stale, disabled and renamed values, reparenting, and
-  independent same-name types without coupling queries to shader properties.
+- [x] Reuse the shared inheritance chain, typed GUID and name repair, and
+  pending numeric MID storage already present after Stage 3.
+- [x] Resolve single queries from the nearest override before falling back to
+  the base. Keep texture dimension checks. Enumerate only declared parameters
+  with their effective values using one chain for the panel and static inputs.
+- [x] Use cycle detection in place of the fixed parent limit. Cover parent
+  edits, proxy creation and traversal, update ordering and editor observation.
+- [x] Remove unrelated stale-record cleanup from panel edits. Preserve typed
+  rename precedence and leave effective permutation invalidation to Stage 5.
+- [ ] Verify inheritance, pending and stale values, texture compatibility,
+  rename, reparenting, cycle rejection and independent same-name types.
 
 ### Stage 5: Derive static permutations from effective parameters
 
-- [ ] After Stage 4, use bulk typed enumeration for the effective static
-  inputs introduced in Stage 3. Invalidate permutations from effective
-  changes and keep asset repair separate from compilation.
+UE 5.8 UpdateStaticPermutation retains explicit overrides even when equal
+to inherited values. Local resources can therefore share a shader map ID.
+Durin keeps unmatched records for repair, so only declared switches select
+an owner. Include switch names and defaults in the existing cooked declaration
+stream now, ahead of Stage 7, so Game applies the same rule without a separate
+ownership flag. Regenerate cooked packages after this change. Stage 4 native
+validation remains deferred together with this stage.
+
+- [x] Invalidate local resources from effective switches and canonical shader
+  properties. Keep repair separate and release resources on lost ownership.
+- [x] Use the same typed declaration stream for Cook and Game ownership.
+  Remove the raw override accessor and per-expression compiler fallback.
 - [ ] Verify function switches and inherited permutations, matching resource
   ownership and compile keys. Exclude static switches from MID and uniform writes.
 
 ### Stage 6: Derive program inputs from live MIR
 
-- [ ] After Stage 5, remove redundant ordinary parameter lists and reverse
-  consistency checks where MIR already supplies binding identity and shape.
-- [ ] Move capacity checks to actual layout and archive consumers. Verify
-  inactive declarations do not exhaust active input limits and invalid live
-  bindings or oversized payloads still fail safely.
+UE 5.8 registers uniforms during MIR value analysis and resolves Preshader
+locations during allocation. Durin already interns typed values and computes
+the union of live nodes. Use those nodes directly and keep the external
+layout for collection members. Compiler 36 and generator 45 invalidate
+prior keys. DMSM v27 omits numeric input indices and texture resource
+indices because array positions now select both.
+
+- [x] Remove reverse checks against authored declarations, the sorted
+  parameter copy, duplicate indices and the second lookup by name.
+- [x] Apply collection and texture limits to active bindings. Bound loads
+  by Preshader bytes and cooked declarations by archive capacity.
+- [ ] Verify the two quality branches with 160 scalar declarations, texture
+  and numeric bindings, invalid inputs and oversized payload rejection.
 
 ### Stage 7: Qualify cooked and editor consumers
 

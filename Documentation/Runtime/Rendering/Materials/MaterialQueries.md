@@ -37,8 +37,8 @@ reachable objects that ordinary discovery excludes.
 - Results exclude templates, private package graphs and pending destruction.
   Excluded intermediate ancestors remain traversable, preserving the canonical
   parent-walk semantics for valid descendants. Repeated roots and cycles are
-  deduplicated; the separate property-resolution depth limit does not truncate
-  dependency queries.
+  deduplicated. Inheritance queries reject cycles without imposing a fixed
+  depth on valid parent chains.
 - Queries return vectors of borrowed pointers in unspecified order. Consume
   them before changing relationships or retiring objects. Use weak references
   for deferred work and check validity again when the work runs.

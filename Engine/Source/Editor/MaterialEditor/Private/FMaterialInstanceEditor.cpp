@@ -11,7 +11,8 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Delegates/Delegate.h"
 #include "MaterialEditorUI.h"
-#include "Materials/MaterialFwd.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInheritanceChain.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialCompileLifecycle.h"
@@ -219,13 +220,16 @@ namespace Durin::MaterialEditor
 		{
 			if (Capture) Sources.clear();
 			size_t Index = 0;
-			for (auto* Asset = &Instance; IsValid(Asset) && Index < MaterialMaximumParentDepth; Asset = Asset->GetParent(), ++Index)
-			{
+			const FMaterialInheritanceChain Chain(Instance);
+			const auto Changed = [&](const DMaterialInterface* Asset) {
 				const auto* Package = Asset->GetPackage();
 				const std::pair<FObjectKey, uint64> Source{FObjectKey(Asset), Package ? Package->GetModificationRevision() : 0};
 				if (Capture) Sources.push_back(Source);
 				else if (Index >= Sources.size() || Sources[Index] != Source) return true;
-			}
+				++Index;
+				return false;
+			};
+			if (std::ranges::any_of(Chain.Instances(), Changed) || (Chain.Root && Changed(Chain.Root))) return true;
 			return Index != Sources.size();
 		}
 

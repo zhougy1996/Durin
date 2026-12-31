@@ -67,13 +67,6 @@ namespace Durin
 		auto operator==(const FMaterialNumericParameter&) const -> bool = default;
 	};
 
-	struct FMaterialTextureParameter
-	{
-		FMaterialFieldKey Id;
-		uint16 ResourceIndex;
-		auto operator==(const FMaterialTextureParameter&) const -> bool = default;
-	};
-
 	struct FMaterialRenderLayout
 	{
 		FMaterialRenderLayoutIdentity Identity;

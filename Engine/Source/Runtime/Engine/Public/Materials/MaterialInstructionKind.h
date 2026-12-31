@@ -9,12 +9,6 @@ namespace Durin
 {
 	namespace MIR
 	{
-		enum class EParameter : uint8
-		{
-			Parameter,
-			TextureParameter,
-		};
-
 		using MaterialNumeric::EOperator;
 
 		enum class EComposite : uint8

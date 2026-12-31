@@ -147,7 +147,6 @@ namespace Durin
 	enum class EMaterialParameterError : uint8
 	{
 		None,
-		TooManyDefinitions,
 		InvalidId,
 		DuplicateId,
 		InvalidName,

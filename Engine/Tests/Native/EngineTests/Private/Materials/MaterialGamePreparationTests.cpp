@@ -33,6 +33,8 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	ASSERT_TRUE(Instance);
 	const FMaterialParameterInfo Info{.Name = "Roughness"};
 	EXPECT_TRUE(Instance->SetParameterValueByInfo(Info, FMaterialParameterValue::MakeScalar(0.5f)));
-	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Info));
+	float Value = 0;
+	ASSERT_TRUE(Instance->GetScalarParameterValue(Info.Name, Value));
+	EXPECT_FLOAT_EQ(Value, .5f);
 	EXPECT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Info));
 }

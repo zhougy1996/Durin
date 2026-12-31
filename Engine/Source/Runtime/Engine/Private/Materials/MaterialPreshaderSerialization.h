@@ -53,7 +53,7 @@ namespace Durin::MaterialCookedPrivate
 			P.OutputWidths.resize(Outputs);
 		}
 		for (auto& Width : P.OutputWidths) SerializeValues(Ar, Width);
-		for (auto& Load : P.Loads) SerializeValues(Ar, Load.InputIndex, Load.Destination, Load.FirstLane, Load.Width);
+		for (auto& Load : P.Loads) SerializeValues(Ar, Load.Destination, Load.FirstLane, Load.Width);
 		for (auto& C : P.Constants)
 		{
 			SerializeValues(Ar, C.Destination, C.Width);

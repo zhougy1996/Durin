@@ -5,7 +5,6 @@
 
 namespace Durin
 {
-	inline constexpr uint32 MaterialMaximumParentDepth = 64;
 	using FMaterialPSOPrecacheRequestID = uint64;
 	class DMaterialInterface;
 	class DTexture;

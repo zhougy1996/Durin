@@ -3,6 +3,7 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Class.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInheritanceChain.h"
 #include "Materials/MaterialInstanceParameters.h"
 #include "Materials/MaterialInstance.h"
 
@@ -65,11 +66,8 @@ namespace Durin::MaterialEditor
 		Instance = Cast<DMaterialInstance>(Material);
 		Entries.clear();
 		if (!Material) return;
-		for (const auto& Definition : Material->GetParameterDefinitions())
-		{
-			if (!IsDynamicMaterialParameterType(Definition.GetType())) continue;
-			FMaterialParameterMetadata Resolved;
-			if (!Material->ResolveParameterValueByInfo(Definition.GetType(), Definition.GetParameterInfo(), Resolved)) continue;
+		FMaterialInheritanceChain(*Material).VisitParameters([&](const auto& Definition, const auto& Resolved) {
+			if (!IsDynamicMaterialParameterType(Definition.GetType())) return;
 			Entries.push_back({
 				.Definition = Definition,
 				.Value = Resolved.Value,
@@ -78,7 +76,7 @@ namespace Durin::MaterialEditor
 				.bCanOverride = Instance != nullptr,
 				.bHasLocalOverride = Resolved.bHasLocalOverride,
 			});
-		}
+		});
 		std::ranges::stable_sort(Entries, {}, [](const auto& Entry) { return Entry.Definition.SortOrder; });
 	}
 
@@ -164,16 +162,10 @@ namespace Durin::MaterialEditor
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			return SubmitRootArrayEdit(Error, Instance, Property,
 				bEnabled ? EPropertyChangeType::ArrayAdd : EPropertyChangeType::ArrayRemove,
-				[Owner = Instance, Id = Entry.Definition.Id, Info = Entry.Definition.GetParameterInfo(), Value = CanonicalizeValue(Entry.Definition, Entry.Value), bEnabled](
+				[Id = Entry.Definition.Id, Info = Entry.Definition.GetParameterInfo(), Value = CanonicalizeValue(Entry.Definition, Entry.Value), bEnabled](
 					const FArrayProperty& ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 					auto& Records = *ScratchProperty.ContainerPtrToValuePtr<std::vector<TRecord>>(ScratchContainer, ScratchArrayIndex);
-					const auto Definitions = Owner->GetParameterDefinitions();
-					std::erase_if(Records, [&](const TRecord& Record) {
-						if (Record.ParameterInfo == Info) return true;
-						const FMaterialParameterKey Key{TRecord::Type, Record.ParameterInfo.Name};
-						const auto It = std::ranges::find(Definitions, Key, &FMaterialParameterMetadata::GetKey);
-						return It == Definitions.end() || !It->Value.HasSameType(Record.GetValue());
-					});
+					std::erase_if(Records, [&](const TRecord& Record) { return Record.ParameterInfo == Info; });
 					if (bEnabled)
 					{
 						auto& Override = Records.emplace_back();

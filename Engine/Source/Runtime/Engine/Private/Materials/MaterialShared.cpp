@@ -291,7 +291,7 @@ namespace Durin
 			return false;
 		}
 		const auto Id = Built->Id;
-		Owner.LastObservedShaderProperties = Built->Layout->ShaderProperties;
+		Owner.LastObservedPermutation = Source.Permutation;
 		if (HasPendingCompilation() && FShaderCompilingManager::Get().IsCompilingMap(GameThreadCompilingShaderMapId, Id))
 			return true;
 		if (ShaderMap && ShaderMap->GetShaderMapId() == Id)

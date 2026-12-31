@@ -25,7 +25,6 @@ namespace Durin
 		switch (Error)
 		{
 		case EMaterialParameterError::None: return "";
-		case EMaterialParameterError::TooManyDefinitions: return "Material declaration count exceeds its bound.";
 		case EMaterialParameterError::InvalidId: return "Material declaration GUID is invalid.";
 		case EMaterialParameterError::DuplicateId: return "Material declaration GUID is duplicated.";
 		case EMaterialParameterError::InvalidName: return "Material declaration name must not be None.";

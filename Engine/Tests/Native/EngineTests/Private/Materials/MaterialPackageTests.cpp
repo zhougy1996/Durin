@@ -43,10 +43,15 @@ TEST(FMaterialPackageTests, ReusingDeletedStaticSwitchNamePreservesSurvivingOver
 	ASSERT_TRUE(Parent->SetMaterialExpressions(Remaining, {}));
 	Survivor->Name = "UseDetail";
 	ASSERT_TRUE(Parent->SetMaterialExpressions(Remaining, {}));
-	const auto& Overrides = Instance->GetStaticBoolOverrides();
-	ASSERT_EQ(Overrides.size(), 1u);
-	EXPECT_EQ(Overrides.front(), (FMaterialStaticBoolOverride{Survivor->DeclarationId, true, {.Name = Survivor->Name}}));
-	EXPECT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = Survivor->Name}));
+	FMaterialParameterMetadata Resolved;
+	ASSERT_TRUE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::StaticSwitch, {.Name = Survivor->Name}, Resolved));
+	EXPECT_TRUE(Resolved.bHasLocalOverride);
+	EXPECT_TRUE(Resolved.Value.GetStaticSwitch());
+	ASSERT_TRUE(Parent->SetMaterialExpressions({}, {}));
+	EXPECT_EQ(Instance->ResolveShaderResourceOwner(), Parent.Get());
+	EXPECT_FALSE(Instance->ResolveParameterValueByInfo(EMaterialParameterType::StaticSwitch, {.Name = Survivor->Name}, Resolved));
+	ASSERT_TRUE(Parent->SetMaterialExpressions(Remaining, {}));
+	EXPECT_EQ(Instance->ResolveShaderResourceOwner(), Instance.Get());
 }
 
 TEST(FMaterialPackageTests, MalformedExpressionCollectionsCannotReplaceOrLoadPackages)

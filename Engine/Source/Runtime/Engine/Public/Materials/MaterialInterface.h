@@ -26,6 +26,15 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	struct FCookedPlatformData;
 	struct FMaterialShaderMapSource;
+
+	// Configuration-independent inputs shared by invalidation and shader map construction.
+	struct FMaterialShaderPermutation
+	{
+		FMaterialStaticProperties Properties;
+		std::map<std::string, bool> StaticSwitches;
+
+		auto operator==(const FMaterialShaderPermutation&) const -> bool = default;
+	};
 #endif
 	struct FSceneView;
 	class FSceneInterface;
@@ -87,7 +96,7 @@ namespace Durin
 		ENGINE_API auto FindParameterDefinition(const FGuid& Id) const -> const FMaterialParameterMetadata*;
 		ENGINE_API auto FindParameterDefinition(EMaterialParameterType Type, FName Name) const -> const FMaterialParameterMetadata*;
 		ENGINE_API auto FindParameterDefinitionByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> const FMaterialParameterMetadata*;
-		ENGINE_API virtual auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool;
+		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool;
 		ENGINE_API auto GetScalarParameterValue(FName Name, float& OutValue) const -> bool;
 		ENGINE_API auto GetVector2ParameterValue(FName Name, FVector2& OutValue) const -> bool;
 		ENGINE_API auto GetVectorParameterValue(FName Name, FVector3& OutValue) const -> bool;
@@ -156,7 +165,7 @@ namespace Durin
 		void InvalidateMaterialCompilation(bool OnlyIfShaderChanged);
 		// Authored input stamp for Cook and graph consumers, independent of shader requests.
 		uint64 ContentRevision = 1;
-		std::optional<FMaterialStaticProperties> LastObservedShaderProperties;
+		std::optional<FMaterialShaderPermutation> LastObservedPermutation;
 #endif
 		mutable std::vector<std::shared_ptr<FMaterialResource>> MaterialResources;
 		// Proxy-only bindings are not preparation requests. Reuse them on first preparation.

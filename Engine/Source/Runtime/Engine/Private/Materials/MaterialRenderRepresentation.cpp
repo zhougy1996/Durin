@@ -63,10 +63,12 @@ namespace Durin
 		if (!Expressions->RunPreshader(Parameters.GetNumeric(), Outputs, Scratch)) return false;
 		auto& Bindings = Data->Resources;
 		Bindings.resize(Layout.Resources.size());
-		for (size_t I = 0; I < Bindings.size(); ++I) Bindings[I].Dimension = Layout.Resources[I];
 		const auto& Textures = Parameters.GetTextures();
-		for (size_t I = 0; I < Textures.size(); ++I)
-			if (Textures[I]) BindTexture(Bindings[Expressions->TextureParameters[I].ResourceIndex], *Textures[I]);
+		for (size_t I = 0; I < Bindings.size(); ++I)
+		{
+			Bindings[I].Dimension = Layout.Resources[I];
+			if (Textures[I]) BindTexture(Bindings[I], *Textures[I]);
+		}
 		Data->Program = std::move(Expressions);
 		Out.Storage = std::move(Data);
 		return true;

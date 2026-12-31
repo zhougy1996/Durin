@@ -275,7 +275,7 @@ Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Each registered type validates the shared compiler output
-when constructing its map. DSLB v27 and DMSM v26 use the same RenderCore
+when constructing its map. DSLB v27 and DMSM v27 use the same RenderCore
 ShaderMap archive. It starts with the resource hash, then binding content v2,
 the logical entry count and entries sorted by type, permutation and factory.
 Each entry references a resource slot and stores a schema identity followed

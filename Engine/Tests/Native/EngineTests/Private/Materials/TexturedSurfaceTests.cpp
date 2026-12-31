@@ -40,21 +40,22 @@ namespace
 	};
 }
 
-TEST_F(FTexturedSurfaceTests, DisabledStaticSwitchIsTrimmedOnLoad)
+TEST_F(FTexturedSurfaceTests, DisabledStaticSwitchDoesNotSelectAPermutationOnLoad)
 {
 	auto* Instance = LoadInstance();
 	ASSERT_TRUE(Instance);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
-	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
 	auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
 	ASSERT_NE(Property, nullptr);
 	auto& Legacy = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance)->StaticSwitchParameters;
+	ASSERT_FALSE(Legacy.empty());
 	Legacy.front().bOverride = false;
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(Unload(EAssetPackageUnloadPolicy::RejectUnsaved));
 	auto* Loaded = LoadInstance();
 	ASSERT_TRUE(Loaded);
-	EXPECT_TRUE(Loaded->GetStaticBoolOverrides().empty());
+	ASSERT_TRUE(Loaded->GetParent());
+	EXPECT_EQ(Loaded->ResolveShaderResourceOwner(), Loaded->GetParent()->ResolveShaderResourceOwner());
 }
 
 TEST_F(FTexturedSurfaceTests, MaterialInstanceAssetsRoundTripParentAndOverrides)

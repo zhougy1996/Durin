@@ -109,14 +109,10 @@ namespace Durin
 			if (Transform->Op > MIR::ETransform::TransformNormal || ResultType != Type::Float3) return std::nullopt;
 			Same(1, Type::Float3);
 		}
-		else if (const auto* Parameter = Instruction.As<MIR::FParameter>())
+		else if (Instruction.As<MIR::FParameter>())
 		{
-			if (Parameter->Op == MIR::EParameter::Parameter)
-			{
-				if (ResultType != Type::Float && ResultType != Type::Float4) return std::nullopt;
-			}
-			else if (Parameter->Op != MIR::EParameter::TextureParameter
-				|| (ResultType != Type::Texture2D && ResultType != Type::TextureCube)) return std::nullopt;
+			if (ResultType != Type::Float && ResultType != Type::Float4
+				&& ResultType != Type::Texture2D && ResultType != Type::TextureCube) return std::nullopt;
 		}
 		else if (Instruction.As<MIR::FCollectionParameter>() || Instruction.As<MIR::FConstant>())
 		{

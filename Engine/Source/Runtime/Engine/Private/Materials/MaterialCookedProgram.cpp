@@ -1,5 +1,6 @@
 #include "MaterialCookedProgram.h"
 #include "Materials/MaterialShared.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "DObject/Archive.h"
 #include "MaterialPreshaderSerialization.h"
 #if DURIN_WITH_EDITOR
@@ -125,7 +126,7 @@ namespace Durin
 			Ar << Collection.CollectionId << Collection.SchemaVersion;
 			auto& Layout = Collection.UniformLayout;
 			Ar << Layout.Identity.Version << Layout.Identity.Id << Layout.UniformPayloadSize;
-			SerializeBoundedSequence(Ar, Layout.Fields, MaterialMaxParameterDefinitionCount,
+			SerializeBoundedSequence(Ar, Layout.Fields, MaterialParameterCollectionMaxDeclarationCount,
 				[](FArchive& Inner, FMaterialCollectionField& Field) {
 					Inner << Field.ParameterId << Field.Type << Field.CompactIndex << Field.Offset << Field.Size;
 				});
@@ -139,16 +140,12 @@ namespace Durin
 			SerializeValues(Ar, Layout.Identity.Version, Layout.Identity.Id, Layout.UniformPayloadSize);
 			SerializeRecords(Ar, Layout.Resources, MaterialRenderMaxResourceCount,
 				[](FArchive& Field, auto& Dimension) { Field << Dimension; });
-			SerializeRecords(Ar, Uniforms.NumericParameters, MaterialMaxParameterDefinitionCount,
+			SerializeRecords(Ar, Uniforms.NumericParameters, FMaterialPreshader::MaxLoads,
 				[](FArchive& Field, auto& Parameter) {
 					SerializeFieldName(Field, Parameter.Id);
 					Field << Parameter.Type;
 				});
-			SerializeRecords(Ar, Uniforms.TextureParameters, MaterialRenderMaxResourceCount,
-				[](FArchive& Field, auto& Parameter) {
-					SerializeFieldName(Field, Parameter.Id);
-					Field << Parameter.ResourceIndex;
-				});
+			SerializeRecords(Ar, Uniforms.TextureParameters, MaterialRenderMaxResourceCount, SerializeFieldName);
 			MaterialCookedPrivate::SerializePreshader(Ar, Uniforms.Preshader);
 		}
 	}

@@ -475,6 +475,32 @@ TEST(FMaterialProgramCompilerTests, CoverageShadersIgnoreUnrelatedColorResources
 	EXPECT_FALSE(CoverageProgram->FindParameterInput(EMaterialParameterType::Texture, {.Name = "texture"}));
 }
 
+TEST(FMaterialProgramSchemaTests, OnlyLiveParametersConsumeProgramInputs)
+{
+	using namespace Durin;
+	Testing::FMaterialTestGraph Graph;
+	auto* Quality = Graph.Add<DMaterialExpressionQualitySwitch>();
+	Quality->DefaultValue.Connection = {Graph.Parameter("Simple")};
+	// More than the former shared declaration limit, reduced to one packed output.
+	std::vector<DMaterialExpression*> Terms;
+	for (uint32 Index = 0; Index < 160; ++Index)
+		Terms.push_back(Graph.Parameter(FName(std::format("Term{}", Index))));
+	for (size_t I = 0; I + 1 < Terms.size(); I += 2)
+		Terms.push_back(Graph.Binary<DMaterialExpressionAdd>(Terms[I], Terms[I + 1]));
+	Quality->High = {Terms.back()};
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Quality};
+
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	ASSERT_TRUE(Graph.ApplyTo(*Material));
+	const auto Low = Testing::CompileForRendering(*Material, EMaterialQualityLevel::Low);
+	ASSERT_TRUE(Low);
+	EXPECT_TRUE(Low->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Simple"}));
+	EXPECT_FALSE(Low->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Term159"}));
+	const auto High = Testing::CompileForRendering(*Material, EMaterialQualityLevel::High);
+	ASSERT_TRUE(High);
+	EXPECT_TRUE(High->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Term159"}));
+}
+
 TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParameters)
 {
 	using namespace Durin;

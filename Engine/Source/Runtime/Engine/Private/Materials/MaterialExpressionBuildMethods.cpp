@@ -598,7 +598,7 @@ namespace Durin
 
 	auto DMaterialExpressionStaticBool::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.StaticBool(Name, DefaultValue));
+		Emitter.Output(0, Emitter.StaticBool(Name));
 	}
 
 	auto DMaterialExpressionStaticSwitch::Build(MIR::FEmitter& Emitter) const -> void

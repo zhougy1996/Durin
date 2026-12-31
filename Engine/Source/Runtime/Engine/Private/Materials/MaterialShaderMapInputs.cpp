@@ -86,10 +86,23 @@ namespace Durin
 		return {.Digest = FXxHash128::HashBuffer(KeyStorage)};
 	}
 
+	FMaterialShaderMapSource::FMaterialShaderMapSource(const DMaterialInterface& Material)
+		: Chain(Material)
+		, Summary(Chain.Root ? Chain.Root->GetCachedExpressionData() : nullptr)
+		, Properties(Chain.ResolveProperties())
+	{
+		if (!Properties || Properties->ShaderOwner != &Material) return;
+		Permutation.emplace().Properties = Properties->ShaderProperties;
+		Chain.VisitParameters([&](const auto& Parameter, const auto& Effective) {
+			Permutation->StaticSwitches.emplace(StringUtils::FoldAscii(Parameter.Name.ToString()), Effective.Value.GetStaticSwitch());
+		}, EMaterialParameterType::StaticSwitch);
+	}
+
 	auto FMaterialShaderMapSource::BuildInputs(const FMaterialCompilationConfiguration& Configuration,
 		std::optional<FShaderTargetIdentity> CookTarget) const -> std::expected<FMaterialShaderMapInputs, std::string>
 	{
 		if (!Properties) return std::unexpected(Properties.error());
+		if (!Permutation) return std::unexpected("Inherited shader maps must be prepared by their resource owner.");
 		MaterialReload::Discover();
 		const auto* BaseMaterial = Properties->Root;
 		if (auto Valid = ValidateMaterialConfiguration(BaseMaterial->GetDomain(), Properties->Properties); !Valid)
@@ -115,7 +128,7 @@ namespace Durin
 		if (!Producer) return std::unexpected(Producer.error());
 		CompilerIdentity += ";producer=" + *Producer;
 		Inputs.Selection = {SelectedTarget, Configuration.Quality, Configuration.FeatureLevel, !CookTarget};
-		Inputs.Layout = AcquireMaterialShaderMapLayout(Properties->ShaderProperties, Inputs.Selection, BaseMaterial->GetDomain());
+		Inputs.Layout = AcquireMaterialShaderMapLayout(Permutation->Properties, Inputs.Selection, BaseMaterial->GetDomain());
 		const auto& Options = Inputs.Layout->ManifestOptions;
 		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
 		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
@@ -129,7 +142,6 @@ namespace Durin
 			Inputs.Dependencies.push_back({Extra.VirtualPath, Extra.ContentHash});
 		}
 		// File-backed functions contribute to both the authored key and the Cook recipe.
-		const auto Summary = BaseMaterial->GetCachedExpressionData();
 		if (Summary->Error) return std::unexpected(Summary->Error->Message);
 		for (const auto& Path : Summary->ShaderFunctions)
 		{
@@ -140,12 +152,7 @@ namespace Durin
 			if (It == Inputs.Dependencies.end()) Inputs.Dependencies.push_back({Path, Hash});
 			else It->ContentHash = Hash;
 		}
-		for (const auto& Parameter : Summary->Parameters)
-		{
-			if (Parameter.GetType() != EMaterialParameterType::StaticSwitch) continue;
-			const auto Effective = Chain.ResolveParameter(Parameter);
-			Inputs.StaticBools.emplace(StringUtils::FoldAscii(Parameter.Name.ToString()), Effective.Value.GetStaticSwitch());
-		}
+		Inputs.StaticBools = Permutation->StaticSwitches;
 		std::ranges::sort(Inputs.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
 		Inputs.Id = BuildAuthoredShaderMapId(Inputs, BaseMaterial->GetStateId(), Summary->DependencyHash, CompilerIdentity);
 		if (!Inputs.Id.IsValid()) return std::unexpected("Material compilation requires a valid shader map ID.");

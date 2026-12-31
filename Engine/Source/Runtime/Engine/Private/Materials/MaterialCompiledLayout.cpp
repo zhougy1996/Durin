@@ -35,7 +35,7 @@ namespace Durin
 	auto ValidateCollectionLayout(const FMaterialCollectionUniformLayout& Layout, const FMaterialResourceLimits& Limits)
 		-> FMaterialLayoutValidationResult
 	{
-		if (Layout.Fields.size() > MaterialMaxParameterDefinitionCount || Layout.UniformPayloadSize > Limits.UniformBufferBytes)
+		if (Layout.Fields.size() > MaterialParameterCollectionMaxDeclarationCount || Layout.UniformPayloadSize > Limits.UniformBufferBytes)
 			return {EMaterialLayoutError::ResourceLimit};
 		if (Layout.UniformPayloadSize != MaterialUniformHeaderBytes + Layout.Fields.size() * 16)
 			return {EMaterialLayoutError::InvalidField};
@@ -83,7 +83,7 @@ namespace Durin
 	auto FUniformExpressionData::Validate(const FMaterialResourceLimits& Limits) const -> FMaterialLayoutValidationResult
 	{
 		const auto Resources = Layout.Resources.size();
-		if (InputCount() > MaterialMaxParameterDefinitionCount || Resources > MaterialRenderMaxResourceCount
+		if (Resources > MaterialRenderMaxResourceCount
 			|| Layout.UniformPayloadSize > MaterialRenderMaxUniformPayloadBytes || !FitsResourceLimits(Limits))
 			return {EMaterialLayoutError::ResourceLimit};
 		if (Layout.UniformPayloadSize < MaterialUniformHeaderBytes || Layout.UniformPayloadSize % 16
@@ -95,15 +95,13 @@ namespace Durin
 			if (!IsDynamicMaterialParameterType(P.Type) || !MaterialNumericSize(P.Type)) return {EMaterialLayoutError::InvalidType, P.Id};
 			if (!Keys.emplace(P.Type, P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
 		}
-		std::array<bool, MaterialRenderMaxResourceCount> Bound{};
-		for (const auto& P : TextureParameters)
+		for (size_t I = 0; I < Resources; ++I)
 		{
-			if (!P.Id.IsValid()) return {EMaterialLayoutError::InvalidParameter, P.Id};
-			if (!Keys.emplace(EMaterialParameterType::Texture, P.Id).second) return {EMaterialLayoutError::DuplicateParameter, P.Id};
-			if (P.ResourceIndex >= Resources || std::exchange(Bound[P.ResourceIndex], true))
-				return {EMaterialLayoutError::InvalidField, P.Id};
-			if (Layout.Resources[P.ResourceIndex] > EMaterialTextureDimension::TextureCube)
-				return {EMaterialLayoutError::InvalidType, P.Id};
+			const auto& Id = TextureParameters[I];
+			if (!Id.IsValid()) return {EMaterialLayoutError::InvalidParameter, Id};
+			if (!Keys.emplace(EMaterialParameterType::Texture, Id).second) return {EMaterialLayoutError::DuplicateParameter, Id};
+			if (Layout.Resources[I] > EMaterialTextureDimension::TextureCube)
+				return {EMaterialLayoutError::InvalidType, Id};
 		}
 		if (!ValidatePreshader()) return {EMaterialLayoutError::InvalidField};
 		if (Layout.Identity != ComputeRenderLayoutIdentity(Layout))
@@ -117,7 +115,7 @@ namespace Durin
 			if (NumericParameters[I].Type == Type && NumericParameters[I].Id == Id) return FMaterialInputIndex{I, NumericParameters[I].Type, Id};
 		if (Type != EMaterialParameterType::Texture) return {};
 		for (uint32 I = 0; I < TextureParameters.size(); ++I)
-			if (TextureParameters[I].Id == Id) return FMaterialInputIndex{I, EMaterialParameterType::Texture, Id};
+			if (TextureParameters[I] == Id) return FMaterialInputIndex{I, EMaterialParameterType::Texture, Id};
 		return {};
 	}
 
@@ -127,9 +125,7 @@ namespace Durin
 		if (!Input.IsTexture())
 			return Input.Index < NumericParameters.size() && NumericParameters[Input.Index].Id == Input.Id
 				&& NumericParameters[Input.Index].Type == Input.Type;
-		if (Input.Index >= TextureParameters.size()) return false;
-		const auto& Texture = TextureParameters[Input.Index];
-		return Texture.Id == Input.Id && Texture.ResourceIndex < Layout.Resources.size()
-			&& Layout.Resources[Texture.ResourceIndex] == Value.GetTexture().Dimension;
+		return Input.Index < TextureParameters.size() && TextureParameters[Input.Index] == Input.Id
+			&& Layout.Resources[Input.Index] == Value.GetTexture().Dimension;
 	}
 }

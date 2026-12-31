@@ -348,7 +348,7 @@ properties and maps. It queries the existing default resource for the requested
 feature level, quality and backend without creating a configuration. Without a
 matching default, the requested material must supply its own pass shaders.
 
-DMSM v26 separates material configuration, compilation output and uniform
+DMSM v27 separates material configuration, compilation output and uniform
 data from the logical RenderCore ShaderMap archive using a bounded section
 offset. Registered pass permutations supply the keys for direct restore.
 The resource hash selects shared stage metadata and RHI slots in the library. Saving the package records the association in the library. Recook existing outputs. Reload replaces the publication as a unit.

@@ -1,6 +1,6 @@
 #include "Profiling/Profiling.h"
 #include "MaterialParameterValidation.h"
-#include "MaterialInheritanceChain.h"
+#include "Materials/MaterialInheritanceChain.h"
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
@@ -38,10 +38,9 @@ namespace Durin
 			const DMaterialInterface* CandidateParent
 		) -> bool
 		{
-			uint32 Depth = 1;
-			for (auto* Candidate = CandidateParent; Candidate; Candidate = Candidate->GetParent())
-				if (Candidate == Instance || ++Depth > MaterialMaximumParentDepth) return true;
-			return false;
+			if (!CandidateParent) return false;
+			const FMaterialInheritanceChain Chain(*CandidateParent);
+			return Chain.HasCycle() || std::ranges::contains(Chain.Instances(), Instance);
 		}
 	}
 
@@ -67,7 +66,7 @@ namespace Durin
 	{
 		if (!IsValid(InParent) || InParent->IsDynamicInstance()) return nullptr;
 		const FMaterialInheritanceChain Chain(*InParent);
-		if (Chain.Instances().size() + 2 > MaterialMaximumParentDepth || !Chain.ResolveProperties()) return nullptr;
+		if (!Chain.ResolveProperties()) return nullptr;
 		auto* Instance = NewObject<DMaterialInstanceDynamic>(Outer ? Outer : GetTransientPackage(), Name);
 		Instance->Parent = InParent;
 		return Instance;
@@ -242,27 +241,25 @@ namespace Durin
 	auto DMaterialInstance::PreEditUndo() -> void
 	{
 		Super::PreEditUndo();
-		if (!IsDynamicInstance()) PreUndoConfiguration.emplace(FObjectKey(Parent.Get()), PropertyOverrides);
+		if (!IsDynamicInstance()) PreUndoParent.emplace(Parent.Get());
 	}
 
 	auto DMaterialInstance::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		if (IsDynamicInstance() || Event.Origin != EPropertyChangeOrigin::Edit) return;
 		bool bParentChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Parent");
-		bool bOverridesChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("PropertyOverrides");
-		if (!Event.MemberProperty && PreUndoConfiguration)
-		{
-			bParentChanged = FObjectKey(Parent.Get()) != PreUndoConfiguration->first;
-			bOverridesChanged = PropertyOverrides != PreUndoConfiguration->second;
-			PreUndoConfiguration.reset();
-		}
-		const bool bStaticSwitchesChanged = RefreshParameterBindings();
+		const bool bOverridesChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("PropertyOverrides");
+		if (!Event.MemberProperty && PreUndoParent)
+			bParentChanged = FObjectKey(Parent.Get()) != *PreUndoParent;
+		PreUndoParent.reset();
+		const bool bStaticEdit = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("StaticParametersRuntime");
+		if (bParentChanged || bStaticEdit || !Event.MemberProperty) RefreshParameterBindings();
 		Super::PostEditChangeProperty(Event);
-		if (!bStaticSwitchesChanged && Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("StaticParametersRuntime")) return;
-		if (bParentChanged || bOverridesChanged || bStaticSwitchesChanged)
+		// Transaction replay can restore any of the reflected arrays without naming a member.
+		if (bParentChanged || bOverridesChanged || bStaticEdit || !Event.MemberProperty)
 		{
-			FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = !bParentChanged && !bStaticSwitchesChanged,
-				.RefreshBindings = !Event.MemberProperty || !bOverridesChanged}.Update(*this);
+			FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = !bParentChanged,
+				.RefreshBindings = bParentChanged || !Event.MemberProperty}.Update(*this);
 		}
 		else RebindMaterialParameters();
 	}
@@ -274,14 +271,6 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
-	auto DMaterialInstance::RefreshStaticSwitchCompileInputs() -> bool
-	{
-		const auto& Enabled = GetStaticBoolOverrides();
-		if (std::ranges::is_permutation(LastEnabledStaticOverrides, Enabled)) return false;
-		LastEnabledStaticOverrides = Enabled;
-		return true;
-	}
-
 	auto DMaterialInstance::SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value) -> bool
 	{
 		if (IsDynamicInstance() || !Info.IsGlobal()) return false;
@@ -299,7 +288,7 @@ namespace Durin
 			if (*Found == Record) return true;
 			*Found = Record;
 		}
-		if (RefreshStaticSwitchCompileInputs()) FMaterialUpdateContext{.Recompile = true}.Update(*this);
+		FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = true}.Update(*this);
 		MarkPackageDirty();
 		return true;
 	}
@@ -311,7 +300,7 @@ namespace Durin
 		const auto It = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (It == StaticBoolOverrides.end()) return false;
 		StaticBoolOverrides.erase(It);
-		if (RefreshStaticSwitchCompileInputs()) FMaterialUpdateContext{.Recompile = true}.Update(*this);
+		FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = true}.Update(*this);
 		MarkPackageDirty();
 		return true;
 	}
@@ -324,20 +313,25 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto DMaterialInstance::RefreshParameterBindings() -> bool
+	void DMaterialInstance::RefreshParameterBindings()
 	{
-		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		const auto Definitions = GetParameterDefinitions();
 		const auto Repair = [&](auto& Records, auto Id, EMaterialParameterType Type) {
 			// Prefer a surviving expression on rename. A stale name must not displace it.
 			using TRecord = typename std::decay_t<decltype(Records)>::value_type;
+			const auto Compatible = [Type](const TRecord& Record, const FMaterialParameterMetadata& Definition) {
+				if constexpr (std::is_same_v<TRecord, FMaterialTextureParameterValue>)
+					return Definition.Value.HasSameType(Record.GetValue());
+				else return Definition.GetType() == Type;
+			};
 			std::unordered_map<FName, TRecord*> Renamed;
 			for (auto& Record : Records)
 			{
 				const auto Guid = Record.*Id;
 				if (!Guid.IsValid()) continue;
 				const auto It = std::ranges::find(Definitions, Guid, &FMaterialParameterMetadata::Id);
-				if (It == Definitions.end() || It->GetType() != Type || Record.ParameterInfo == It->GetParameterInfo()) continue;
+				if (It == Definitions.end() || !Compatible(Record, *It) || Record.ParameterInfo == It->GetParameterInfo()) continue;
 				if (Renamed.emplace(It->Name, &Record).second) Record.ParameterInfo = It->GetParameterInfo();
 			}
 			for (auto& Record : Records)
@@ -349,7 +343,7 @@ namespace Durin
 				}
 				const FMaterialParameterKey Key{Type, Record.ParameterInfo.Name};
 				const auto It = std::ranges::find(Definitions, Key, &FMaterialParameterMetadata::GetKey);
-				if (It != Definitions.end()) Record.*Id = It->Id;
+				if (It != Definitions.end() && Compatible(Record, *It)) Record.*Id = It->Id;
 			}
 			if (!Renamed.empty())
 				std::erase_if(Records, [](const auto& Record) { return !Record.ParameterInfo.IsGlobal(); });
@@ -361,7 +355,6 @@ namespace Durin
 			using TRecord = typename std::decay_t<decltype(Records)>::value_type;
 			Repair(Records, &TRecord::ParameterId, TRecord::Type);
 		});
-		return RefreshStaticSwitchCompileInputs();
 	}
 #endif
 
@@ -370,7 +363,7 @@ namespace Durin
 		if (!Info.IsGlobal()) return false;
 		if (Type == EMaterialParameterType::StaticSwitch)
 		{
-			const auto& Enabled = GetStaticBoolOverrides();
+			const auto& Enabled = StaticParametersRuntime.StaticSwitchParameters;
 			const auto It = std::ranges::find(Enabled, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 			if (It == Enabled.end()) return false;
 			OutValue = FMaterialParameterValue::MakeStaticSwitch(It->Value);
@@ -405,33 +398,6 @@ namespace Durin
 		if (!IsDynamicInstance()) MarkPackageDirty();
 		UpdateMaterialParameters(FMaterialParameterKey{Type, Info.Name});
 		return true;
-	}
-
-	auto DMaterialInstance::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool
-	{
-		const FMaterialInheritanceChain Chain(*this);
-		if (!Chain.Root) return false;
-		const auto* Definition = Chain.Root->FindParameterDefinitionByInfo(Type, Info);
-		if (!Definition) return false;
-		OutParameter = Chain.ResolveParameter(*Definition);
-		return true;
-	}
-
-	auto FMaterialInheritanceChain::ResolveParameter(const FMaterialParameterMetadata& Definition) const -> FMaterialParameterMetadata
-	{
-		auto Result = Definition;
-		Result.Source = const_cast<DMaterial*>(Root);
-		for (const auto* Instance : Instances())
-		{
-			FMaterialParameterValue Value;
-			if (!Instance->GetLocalParameterValueByInfo(Definition.GetType(), Definition.GetParameterInfo(), Value)
-				|| !Value.HasSameType(Definition.Value)) continue;
-			Result.Value = std::move(Value);
-			Result.Source = const_cast<DMaterialInstance*>(Instance);
-			Result.bHasLocalOverride = Instance == Instances().front();
-			break;
-		}
-		return Result;
 	}
 
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
@@ -602,7 +568,7 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("DMaterialInstance.PostLoad");
 		Super::PostLoad();
-		// Break corrupt parent chains before any parameter lookup can recurse.
+		// Break corrupt links before loading the parent.
 		if (WouldCreateParentCycle(this, Parent.Get()))
 		{
 			DURIN_ERROR("PostLoad '{}': material instance parent cycle; clearing parent.", GetObjectPath());

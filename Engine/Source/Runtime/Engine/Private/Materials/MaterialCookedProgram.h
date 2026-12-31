@@ -7,7 +7,7 @@
 namespace Durin
 {
 	class FShaderMapResourceCode;
-	inline constexpr uint32 MaterialCookedMapSchemaVersion = 26;
+	inline constexpr uint32 MaterialCookedMapSchemaVersion = 27;
 
 	inline constexpr auto MaterialCookedConfigurations = [] {
 		std::array<std::pair<ERHIFeatureLevel, EMaterialQualityLevel>, MaterialSupportedConfigurationCount> Keys{};

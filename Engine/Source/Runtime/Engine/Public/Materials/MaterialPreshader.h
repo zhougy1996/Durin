@@ -20,7 +20,6 @@ namespace Durin
 
 	struct FMaterialNumericLoad
 	{
-		uint16 InputIndex;
 		uint16 Destination;
 		uint8 FirstLane;
 		uint8 Width;
@@ -56,6 +55,8 @@ namespace Durin
 		static constexpr uint32 MaxScratchSlots = 4096;
 		static constexpr uint32 MaxSerializedBytes = 64 * 1024;
 		static constexpr uint32 HeaderBytes = 5 * sizeof(uint16);
+		static constexpr uint32 LoadBytes = 4;
+		static constexpr uint32 MaxLoads = (MaxSerializedBytes - HeaderBytes) / LoadBytes;
 		static constexpr uint32 InstructionBytes = 18;
 		static constexpr uint32 MaxInstructions = (MaxSerializedBytes - HeaderBytes) / InstructionBytes;
 		static_assert((MaxOutputs + MaxScratchSlots) * 4 - 1 <= UINT16_MAX);
@@ -70,12 +71,12 @@ namespace Durin
 		// Five uint16 counts followed by fixed-width canonical records.
 		static constexpr auto RecordBytes(size_t Inputs, size_t Literals, size_t Ops, size_t Outputs) -> size_t
 		{
-			return Outputs + 6 * Inputs + 19 * Literals + InstructionBytes * Ops;
+			return Outputs + LoadBytes * Inputs + 19 * Literals + InstructionBytes * Ops;
 		}
 
 		static constexpr auto Fits(size_t Inputs, size_t Literals, size_t Ops, size_t Scratch, size_t Outputs) -> bool
 		{
-			return Inputs <= MaterialMaxParameterDefinitionCount && Literals <= MaxConstants
+			return Inputs <= MaxLoads && Literals <= MaxConstants
 				&& Ops <= MaxInstructions && Scratch <= MaxScratchSlots
 				&& Outputs <= MaxOutputs
 				&& HeaderBytes + RecordBytes(Inputs, Literals, Ops, Outputs) <= MaxSerializedBytes;

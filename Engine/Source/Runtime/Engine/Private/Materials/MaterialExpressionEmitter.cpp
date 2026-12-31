@@ -1,8 +1,7 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialExpressionGraphBuilder.h"
 #include "MaterialShaderMapInputs.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialParameters.h"
+#include "Materials/MaterialParameterTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialCustomOutput.h"
@@ -224,15 +223,6 @@ namespace Durin::MIR
 	auto FEmitter::Emit(FValue&& Pending, std::span<const FValueRef> Inputs) -> FValueRef
 	{
 		if (!Builder.Result.Diagnostics.empty()) return {};
-		if (const auto* Parameter = Pending.As<FParameter>())
-		{
-			const auto Type = Parameter->GetParameterType();
-			const auto* Definition = Builder.MaterialOwner.FindParameterDefinition(Type, FName(Parameter->GetName()));
-			const auto Dimension = Parameter->ResultType == EMaterialProgramValueType::TextureCube
-				? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D;
-			if (!Definition || (Type == EMaterialParameterType::Texture && Definition->Value.GetTexture().Dimension != Dimension))
-				return Builder.Fail(std::format("Emitted parameter '{}' disagrees with the material schema.", Parameter->GetName()));
-		}
 		auto Ref = Builder.Values.Emit(std::move(Pending), Inputs);
 		return Ref ? *Ref : Builder.Fail(std::move(Ref.error()));
 	}
@@ -258,7 +248,7 @@ namespace Durin::MIR
 		case EMaterialParameterType::Texture: ValueType = Dimension == EMaterialTextureDimension::TextureCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D; break;
 		default: return Builder.Fail("Parameter expression has an unsupported type.");
 		}
-		return Emit(FParameter{ValueType, Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Name.ToString()});
+		return Emit(FParameter{ValueType, Name.ToString()});
 	}
 
 	auto FEmitter::CollectionParameter(
@@ -279,8 +269,6 @@ namespace Durin::MIR
 			return Builder.Fail("Collection parameter expression refers to an invalid collection schema.");
 		if (Existing == Result.Collections.end())
 		{
-			if (Result.Collections.size() >= MaterialParameterCollectionMaxPerMaterial)
-				return Builder.Fail("A material closure may reference at most four parameter collections.");
 			Result.Collections.push_back({.CollectionId = Layout->CollectionId, .UniformLayout = std::move(Layout->UniformLayout),
 				.SchemaVersion = Layout->SchemaVersion});
 		}
@@ -320,11 +308,12 @@ namespace Durin::MIR
 		return Value;
 	}
 
-	auto FEmitter::StaticBool(FName Name, bool DefaultValue) -> FExpressionValue
+	auto FEmitter::StaticBool(FName Name) -> FExpressionValue
 	{
 		const auto& Values = Builder.CompileInputs.StaticBools;
 		const auto Found = Values.find(StringUtils::FoldAscii(Name.ToString()));
-		return Found == Values.end() ? DefaultValue : Found->second;
+		if (Found == Values.end()) return Builder.Fail("Static switch is missing from the shader permutation.");
+		return Found->second;
 	}
 
 	auto FEmitter::StaticSwitch(const FMaterialExpressionInput& Condition,

@@ -4,12 +4,13 @@
 
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialInheritanceChain.h"
+#include "Materials/MaterialInheritanceChain.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 
 namespace Durin
 {
 	struct FMaterialShaderMapLayout;
+	struct FMaterialCachedExpressionData;
 
 	struct FMaterialShaderMapInputs
 	{
@@ -24,14 +25,15 @@ namespace Durin
 	// Shared by all configurations of a single compile or cook request.
 	struct FMaterialShaderMapSource
 	{
-		explicit FMaterialShaderMapSource(const DMaterialInterface& Material)
-			: Chain(Material), Properties(Chain.ResolveProperties()) {}
+		explicit FMaterialShaderMapSource(const DMaterialInterface& Material);
 
 		auto BuildInputs(const FMaterialCompilationConfiguration& Configuration,
 			std::optional<FShaderTargetIdentity> CookTarget = {}) const -> std::expected<FMaterialShaderMapInputs, std::string>;
 
 		FMaterialInheritanceChain Chain;
+		std::shared_ptr<const FMaterialCachedExpressionData> Summary;
 		std::expected<FResolvedMaterialProperties, std::string> Properties;
+		std::optional<FMaterialShaderPermutation> Permutation;
 	};
 
 	auto ResolveMaterialCollection(const DMaterialInterface& Material, const FMaterialParameterCollectionLayout& Schema)

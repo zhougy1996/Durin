@@ -131,7 +131,7 @@ TEST(FMaterialFunctionTests, DiamondCallsProjectOnceAndRejectConflictingReplacem
 	EXPECT_EQ(Preview->GetParameterDefinitions().front().Id, Weight->Metadata.Id);
 }
 
-TEST(FMaterialFunctionTests, CompatibleFunctionParametersShareOneSlotWithinTheCombinedLimit)
+TEST(FMaterialFunctionTests, FirstFunctionDeclarationSuppliesTheSharedDefault)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
@@ -157,20 +157,6 @@ TEST(FMaterialFunctionTests, CompatibleFunctionParametersShareOneSlotWithinTheCo
 	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
 	EXPECT_EQ(Root->GetParameterDefinitions().front().Id, OtherId);
 	EXPECT_FLOAT_EQ(Root->GetParameterDefinitions().front().Value.GetScalar(), .75f);
-	Nodes.pop_back();
-	for (uint32 Index = 0; Index < MaterialMaxParameterDefinitionCount; ++Index)
-	{
-		auto* Parameter = NewObject<DMaterialExpressionScalarParameter>();
-		Parameter->Id = FGuid::NewGuid();
-		Parameter->Metadata = {.Id = FGuid::NewGuid(), .Name = FName(std::format("Local{}", Index))};
-		Nodes.push_back(Parameter);
-	}
-	EXPECT_FALSE(Root->SetMaterialExpressions(Nodes));
-	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
-	EXPECT_EQ(Root->GetParameterDefinitions().front().Id, OtherId);
-	Nodes.pop_back();
-	ASSERT_TRUE(Root->SetMaterialExpressions(Nodes));
-	EXPECT_EQ(Root->GetParameterDefinitions().size(), MaterialMaxParameterDefinitionCount);
 }
 
 TEST(FMaterialFunctionTests, CallRefreshRemapsOutputIndicesAndReplacementMatchesNames)

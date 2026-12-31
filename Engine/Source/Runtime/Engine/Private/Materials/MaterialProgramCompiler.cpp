@@ -170,6 +170,8 @@ namespace Durin
 			}
 			if (std::ranges::contains(Active, Reference->CollectionId, &FMaterialParameterCollectionLayout::CollectionId))
 				continue;
+			if (Active.size() >= MaterialParameterCollectionMaxPerMaterial)
+				return std::unexpected("A material program may use at most four parameter collections.");
 			if (Collection->SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
 				|| !ValidateCollectionLayout(Collection->UniformLayout, Limits))
 				return std::unexpected("Invalid material parameter collection.");

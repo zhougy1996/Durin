@@ -6,36 +6,6 @@
 
 namespace Durin
 {
-	static auto DeclareInputs(const MIR::FModule& IR, std::span<const uint32> LiveNodes)
-		-> std::expected<FUniformExpressionData, FMaterialLayoutValidationResult>
-	{
-		// MIR interns parameters and the live set visits each node once.
-		std::vector<const MIR::FParameter*> Parameters;
-		for (const auto Index : LiveNodes)
-		{
-			const auto* Parameter = IR.GetValues()[Index].As<MIR::FParameter>();
-			if (!Parameter) continue;
-			if (Parameters.size() == MaterialMaxParameterDefinitionCount)
-				return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
-			Parameters.push_back(Parameter);
-		}
-		std::ranges::sort(Parameters, {}, &MIR::FParameter::GetId);
-		FUniformExpressionData Result;
-		for (const auto* Parameter : Parameters)
-		{
-			const auto Type = Parameter->GetParameterType();
-			if (Type == EMaterialParameterType::Texture)
-			{
-				Result.TextureParameters.push_back({Parameter->GetId(), static_cast<uint16>(Result.Layout.Resources.size())});
-				Result.Layout.Resources.push_back(Parameter->ResultType == EMaterialProgramValueType::TextureCube
-					? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D);
-			}
-			else
-				Result.NumericParameters.push_back({Parameter->GetId(), Type});
-		}
-		return Result;
-	}
-
 	// Pack widest first, leaving free lanes at the end of each slot.
 	static auto AllocateOutput(FMaterialPreshader& Program, uint8 Width) -> std::optional<uint16>
 	{
@@ -69,7 +39,6 @@ namespace Durin
 			uint8 Width = 0;
 			uint8 Lane = 0;
 			uint8 FirstInputLane = 0;
-			std::optional<uint16> Input;
 
 			auto Range(std::span<const FValuePlan> Plans) const -> FPreshaderRange
 			{
@@ -152,9 +121,8 @@ namespace Durin
 		};
 
 		auto ResolveViews(const MIR::FValueList& Values, std::span<const uint32> Order,
-			std::span<FValuePlan> Plans, const FUniformExpressionData& Uniforms) -> void
+			std::span<FValuePlan> Plans) -> void
 		{
-			std::vector<std::optional<uint32>> Parameters(Uniforms.NumericParameters.size());
 			for (const auto Index : Order)
 			{
 				auto& Plan = Plans[Index];
@@ -163,16 +131,7 @@ namespace Durin
 				Plan.Owner = Index;
 				Plan.bPublished = Plan.bOutput;
 				Plan.Width = static_cast<uint8>(uint8(Value.ResultType) + 1);
-				if (const auto* Parameter = Value.As<MIR::FParameter>())
-				{
-					const auto Input = static_cast<uint16>(Uniforms.FindInput(Parameter->GetParameterType(), Parameter->GetId())->Index);
-					auto& First = Parameters[Input];
-					if (!First) First = Index;
-					Plan.Owner = *First;
-					Plans[*First].Input = Input;
-					Plans[*First].bOutput |= Plan.bOutput;
-				}
-				for (const auto Use : Value.GetUses()) ++Plans[Plans[Use].Owner].Reads;
+				for (const auto Use : Value.GetUses()) ++Plans[Use].Reads;
 			}
 
 			for (const auto Index : Order)
@@ -194,7 +153,7 @@ namespace Durin
 				{
 					// A lone parameter projection can load just the required lanes.
 					// Never promote a larger shared temporary into GPU storage.
-					if (!Owner.Input || Owner.Reads != 1) continue;
+					if (!Values[Source.Owner].As<MIR::FParameter>() || Owner.Reads != 1) continue;
 					Owner.FirstInputLane = Lane;
 					Owner.Width = Plan.Width;
 					Owner.bOutput = true;
@@ -226,13 +185,11 @@ namespace Durin
 				for (const auto Input : Values[Index].GetUses()) Plans[Input].bNeeded = true;
 		}
 
-		auto Declared = DeclareInputs(IR, Evaluation.LiveNodes);
-		if (!Declared) return std::unexpected(Declared.error());
-		auto& Uniforms = *Declared;
+		FUniformExpressionData Uniforms;
 		auto& Program = Uniforms.Preshader;
 		// MIR admission bounds the whole graph. Each owner takes at most one scratch slot.
 		static_assert(MaterialFunctionMaxExpandedNodes <= FMaterialPreshader::MaxScratchSlots);
-		ResolveViews(Values, Evaluation.LiveNodes, Plans, Uniforms);
+		ResolveViews(Values, Evaluation.LiveNodes, Plans);
 		for (uint8 Width = 4; Width > 0; --Width)
 			for (const auto Index : Evaluation.LiveNodes)
 			{
@@ -244,14 +201,31 @@ namespace Durin
 			}
 
 		// Loads and constants are resident together before the first operation.
-		FScratch Scratch{static_cast<uint16>(4 * Uniforms.Preshader.OutputWidths.size())};
+		FScratch Scratch{static_cast<uint16>(4 * Program.OutputWidths.size())};
+		Evaluation.Outputs.resize(Values.size());
+		// Interned parameters occur once in the live order. The binding position
+		// is also the numeric load or texture resource slot.
 		for (const auto Index : Evaluation.LiveNodes)
 		{
+			const auto& Value = Values[Index];
+			const auto* Parameter = Value.As<MIR::FParameter>();
+			if (Parameter && Value.ResultType > EMaterialProgramValueType::Float4)
+			{
+				Evaluation.Outputs[Index] = static_cast<uint32>(Uniforms.TextureParameters.size());
+				Uniforms.TextureParameters.push_back(Parameter->GetId());
+				Uniforms.Layout.Resources.push_back(Value.ResultType == EMaterialProgramValueType::TextureCube
+					? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D);
+				continue;
+			}
 			auto& Plan = Plans[Index];
 			if (!Plan.Width || Plan.Owner != Index || Plan.Opcode) continue;
 			if (!Plan.bOutput) Plan.Offset = Scratch.Allocate(Plan.Width);
-			if (Plan.Input)
-				Program.Loads.push_back({*Plan.Input, Plan.Offset, Plan.FirstInputLane, Plan.Width});
+			if (Parameter)
+			{
+				Uniforms.NumericParameters.push_back({Parameter->GetId(), Value.ResultType == EMaterialProgramValueType::Float
+					? EMaterialParameterType::Scalar : EMaterialParameterType::Vector4});
+				Program.Loads.push_back({Plan.Offset, Plan.FirstInputLane, Plan.Width});
+			}
 			else
 			{
 				const auto& V = Values[Index].Get<MIR::FConstant>().Literal;
@@ -259,7 +233,6 @@ namespace Durin
 			}
 		}
 
-		Evaluation.Outputs.resize(Values.size());
 		for (const auto Index : Evaluation.LiveNodes)
 		{
 			auto& Plan = Plans[Index];

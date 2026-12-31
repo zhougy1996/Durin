@@ -65,7 +65,7 @@ ordinal is part of a persisted shader map key.
 
 Editor and Cook resolve the [shader map key](MaterialSystem.md#cook-and-compatibility)
 and select the required outputs before traversing expressions. On a cache miss,
-the game thread builds immutable MIR and checks parameters against the asset.
+the game thread builds immutable MIR with typed parameter names.
 Translation derives uniform inputs from the values used by the selected stages.
 Shader jobs and published maps do not retain the graph.
 
@@ -450,9 +450,9 @@ a texture parameter at the call site.
 
 An unpublished output fails at the producing expression. Invalid connection
 selectors are errors.
-Missing collection assets/declarations, incompatible types, malformed layouts, the
-128-declaration asset limit and the four-distinct-collections program limit produce
-source-located diagnostics and publish no partial result.
+Collection assets support up to 128 declarations each. Capture checks collection
+references and types. Translation checks layouts and limits the selected
+program to four active collections. Failure publishes no partial result.
 See [Material diagnostics](MaterialSystem.md#results-and-diagnostics) for error and location contracts.
 
 Graph editing can inspect pins and change connections without compiling.
@@ -486,11 +486,11 @@ and shader state ID of each transitive function dependency, including the
 preview root. Replacement can preserve both path and state ID. The object
 key detects that change. These stamps stay on the owning thread. A default
 or display edit preserves the expression summary and its reachability data.
-Before detaching a graph, Engine checks each emitted parameter name, type
-and texture dimension against the base material's effective schema. Unused
-declarations add no inputs to the selected program.
+Each ordinary parameter value carries its name and result type, including
+the texture dimension. Only live MIR values supply ordinary bindings.
+Collection references additionally require the external collection layout.
 Only a new compilation builds the selected graph. Translation uses detached
-MIR and declarations. Consumers track the compilation without retaining the
+MIR and collection layouts. Consumers track the compilation without retaining the
 graph. Asset references stay on the owning thread.
 
 Authoring parameter reachability uses the owner's stored mode independently of

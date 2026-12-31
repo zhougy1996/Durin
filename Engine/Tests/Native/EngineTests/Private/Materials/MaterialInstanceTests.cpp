@@ -241,25 +241,24 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, PropertyResolutionRejectsDepthOverflowAndCorruptCycles)
+TEST(FMaterialInstanceTests, DeepInheritanceTerminatesOnCorruptCycles)
 {
 	using namespace Durin;
-	// Parent-depth validation does not require parameters or compiled shaders.
 	FScopedOfflinePreparation Offline;
 	auto* Root = NewObject<DMaterial>();
 	ASSERT_NE(Root, nullptr);
 	std::vector<DMaterialInstance*> Chain;
 	DMaterialInterface* Previous = Root;
-	for (uint32 Index = 1; Index < MaterialMaximumParentDepth; ++Index)
+	for (uint32 Index = 0; Index < 80; ++Index)
 	{
-		auto* Child = NewObject<DMaterialInstanceConstant>(Durin::GetTransientPackage(), FName(std::format("BoundedProperty{}", Index)));
+		auto* Child = NewObject<DMaterialInstanceConstant>(Durin::GetTransientPackage(), FName(std::format("DeepProperty{}", Index)));
 		ASSERT_TRUE(Child->SetParentEditorOnly(Previous));
 		Chain.push_back(Child);
 		Previous = Child;
 	}
 	ASSERT_TRUE(ResolveMaterialProperties(*Previous));
-	auto* Overflow = NewObject<DMaterialInstanceConstant>();
-	EXPECT_FALSE(Overflow->SetParentEditorOnly(Previous));
+	ASSERT_EQ(Previous->GetMaterial(), Root);
+	EXPECT_TRUE(Previous->GetRenderProxy());
 	auto* ParentProperty = Chain.front()->GetClass()->FindPropertyByName("Parent");
 	ASSERT_NE(ParentProperty, nullptr);
 	*ParentProperty->ContainerPtrToValuePtr<TObjectPtr<DMaterialInterface>>(Chain.front()) = Chain.back();
@@ -268,7 +267,6 @@ TEST(FMaterialInstanceTests, PropertyResolutionRejectsDepthOverflowAndCorruptCyc
 	EXPECT_FALSE(ResolveMaterialProperties(*Previous));
 	*ParentProperty->ContainerPtrToValuePtr<TObjectPtr<DMaterialInterface>>(Chain.front()) = Root;
 	for (auto* Child : Chain) MarkAsGarbage(Child);
-	MarkAsGarbage(Overflow);
 	MarkAsGarbage(Root);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }

@@ -62,7 +62,7 @@ namespace Durin
 	}
 
 	static auto GenerateMaterialEntrySlang(const MIR::FModule& IR,
-		const FUniformExpressionSet& Uniforms, std::span<const FMaterialParameterCollectionLayout> Collections,
+		std::span<const FMaterialParameterCollectionLayout> Collections,
 		std::string_view ResourceDeclarations,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant& Variant,
 		const FMaterialShaderEntryDescriptor& Descriptor) -> std::expected<void, std::string>
@@ -118,10 +118,6 @@ import SceneData;
 		OutSource += ResourceDeclarations;
 		OutSource += "#define MATERIAL_PARAMETER(Name, Type, BindingType, Optional) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n";
 
-		const auto FindTexture = [&](const FMaterialFieldKey& Id) -> const FMaterialTextureParameter* {
-			const auto It = std::ranges::find(Uniforms.TextureParameters, Id, &FMaterialTextureParameter::Id);
-			return It == Uniforms.TextureParameters.end() ? nullptr : &*It;
-		};
 		auto FindCollectionField = [&](FGuid CollectionId, FGuid ParameterId)
 			-> std::pair<uint32, const FMaterialCollectionField*> {
 			for (uint32 Index = 0; Index < Collections.size(); ++Index)
@@ -203,12 +199,17 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			for (const uint32 Index : EvaluationOrder)
 			{
 				const MIR::FValue& Node = IR.GetValues()[Index];
-				if (const auto Output = Evaluation.Outputs[Index])
+				if (const auto* Output = std::get_if<FPreshaderRange>(&Evaluation.Outputs[Index]))
 				{
 					constexpr std::string_view Components = "xyzw";
 					Expressions[Index] = std::format("Material.Output{}", Output->Slot());
 					if (Output->Width < 4)
 						Expressions[Index] += std::format(".{}", Components.substr(Output->Lane(), Output->Width));
+					continue;
+				}
+				if (const auto* TextureSlot = std::get_if<uint32>(&Evaluation.Outputs[Index]))
+				{
+					Expressions[Index] = std::format("MaterialTexture{}", *TextureSlot);
 					continue;
 				}
 				const auto Uses = Node.GetUses();
@@ -456,11 +457,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				{
 					Expression = LiteralExpression(Node.ResultType, Constant->Literal);
 				}
-				else if (const auto* Parameter = Node.As<MIR::FParameter>())
-				{
-					if (const auto* Field = FindTexture(Parameter->GetId()))
-						Expression = std::format("MaterialTexture{}", Field->ResourceIndex);
-				}
 				else if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
 				{
 					const auto& Reference = *Collection;
@@ -477,8 +473,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				}
 				else if (const auto* TextureRead = Node.As<MIR::FTextureRead>())
 				{
-					const auto& TextureNode = IR.GetValues()[Uses[0]];
-					if (const auto* Field = FindTexture(TextureNode.Get<MIR::FParameter>().GetId()))
+					if (const auto* Slot = std::get_if<uint32>(&Evaluation.Outputs[Uses[0]]))
 					{
 						const auto Mode = TextureRead->Mode;
 						const auto Method = Mode == EMaterialTextureReadMode::Level ? "SampleLevel"
@@ -486,7 +481,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 							: Mode == EMaterialTextureReadMode::Grad ? "SampleGrad" : "Sample";
 						const auto Coordinates = TextureRead->Op == MIR::ETexture::TextureSampleCube
 							? std::format("((all(isfinite({0})) && dot({0}, {0}) > 0.0) ? {0} : float3(1,0,0))", Input(1)) : Input(1);
-						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->ResourceIndex, Coordinates);
+						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, *Slot, Coordinates);
 						if (Mode == EMaterialTextureReadMode::Grad)
 							Expression += ", " + Input(2) + ", " + Input(3);
 						else if (Mode != EMaterialTextureReadMode::Implicit) Expression += ", " + Input(2);
@@ -623,7 +618,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
 		if (const auto Generated = GenerateMaterialEntrySlang(IR,
-			*Map.GetUniformProgram(), Map.GetCompilationOutput().CollectionLayouts, ResourceDeclarations, Request.Source,
+			Map.GetCompilationOutput().CollectionLayouts, ResourceDeclarations, Request.Source,
 			Evaluation, Variant, Resolved.Descriptor); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();

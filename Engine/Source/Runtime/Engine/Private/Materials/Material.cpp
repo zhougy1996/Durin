@@ -21,6 +21,7 @@
 #include "Asset/Asset.h"
 #include "DObject/Property.h"
 #include "DObject/Archive.h"
+#include "DObject/PackageFormat.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Modules/ModuleManager.h"
@@ -90,15 +91,6 @@ namespace Durin
 	auto DMaterial::GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata>
 	{
 		return CachedExpressionData->Parameters;
-	}
-
-	auto DMaterial::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool
-	{
-		const FMaterialParameterMetadata* Definition = FindParameterDefinitionByInfo(Type, Info);
-		if (!Definition) return false;
-		OutParameter = *Definition;
-		OutParameter.Source = const_cast<DMaterial*>(this);
-		return true;
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -202,12 +194,10 @@ namespace Durin
 		*Entry = std::move(Definition);
 		MarkPackageDirty();
 		if (Value.GetType() == EMaterialParameterType::StaticSwitch)
-			PublishMaterialEdit(PublishedConfiguration, true);
+			FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = true}.Update(*this);
 		else
-		{
 			UpdateMaterialParameters(Entry->GetKey(), &Entry->Value);
-			GraphChanged.Broadcast(EMaterialGraphChange::Graph);
-		}
+		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 		NotifyObjectPropertyChanged(*this, {});
 		return {};
 	}
@@ -260,7 +250,8 @@ namespace Durin
 		Super::SerializeCooked(Record);
 		if (Ar.IsError()) return;
 		for (const auto Type : {EMaterialParameterType::Scalar, EMaterialParameterType::Vector2,
-			EMaterialParameterType::Vector, EMaterialParameterType::Vector4, EMaterialParameterType::Texture})
+			EMaterialParameterType::Vector, EMaterialParameterType::Vector4, EMaterialParameterType::Texture,
+			EMaterialParameterType::StaticSwitch})
 		{
 			std::vector<FMaterialParameterMetadata> Values;
 #if DURIN_WITH_EDITOR
@@ -275,12 +266,20 @@ namespace Durin
 			SerializeSequenceField(Record, {FName("Durin::DMaterial"),
 				FName(std::format("TypedParameters{}", static_cast<uint32>(Type))),
 				FPropertyTypeName::Array(FPropertyTypeName::Struct(RecordName))},
-				Values, MaterialMaxParameterDefinitionCount, [&](FStructuredArchive::FRecord& Item, FMaterialParameterMetadata& Definition) {
+				Values, ObjectPackage::DastMaximumContainerElements, [&](FStructuredArchive::FRecord& Item, FMaterialParameterMetadata& Definition) {
 					auto& Inner = Item.GetArchive();
 					auto Member = [&](const char* Name, auto& Value, FPropertyTypeName LogicalType) {
 						SerializeField(Item, {RecordName, FName(Name), std::move(LogicalType)}, Value);
 					};
 					Member("Name", Definition.Name, FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::Name));
+					if (Type == EMaterialParameterType::StaticSwitch)
+					{
+						uint8 Enabled = Inner.IsSaving() && Definition.Value.GetStaticSwitch();
+						Member("Value", Enabled, FPropertyTypeName::Scalar<uint8>());
+						if (Enabled > 1) Inner.Fail(EArchiveFailureCode::InvalidData, "Invalid static switch default.");
+						if (Inner.IsLoading()) Definition.Value = FMaterialParameterValue::MakeStaticSwitch(Enabled != 0);
+						return;
+					}
 					{
 						VisitField(Item, {RecordName, FName("DisplayName"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::String)},
 							[&](auto& Slot) { Slot.SerializeString(Definition.DisplayName, MaterialMaxParameterTextBytes); });

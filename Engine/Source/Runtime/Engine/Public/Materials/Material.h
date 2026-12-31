@@ -133,7 +133,7 @@ namespace Durin
 		ENGINE_API auto SetMaterialGraphPresentation(
 			const FMaterialGraphPresentation& InPresentation, std::optional<std::pair<int32, int32>> RootPosition = {}) -> void;
 #endif
-		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool override;
+
 		auto GetStaticProperties() const -> FMaterialStaticProperties override { return StaticProperties; }
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetStaticProperties(const FMaterialStaticProperties& InProperties) -> std::expected<void, std::string>;

@@ -35,7 +35,8 @@ namespace Durin
 		std::array<std::array<bool, 8>, 2> CustomDataSlots{};
 		// LiveNodes retains the validated MIR closure. Entry orders stop at CPU outputs.
 		std::vector<uint32> LiveNodes;
-		std::vector<std::optional<FPreshaderRange>> Outputs;
+		// Shader expression, packed numeric output or texture slot, indexed by MIR value.
+		std::vector<std::variant<std::monostate, FPreshaderRange, uint32>> Outputs;
 		bool bVertexSuppliesSceneInstanceId = false;
 		std::map<FMaterialShaderVariant, FLinkedMaterialEntry> Entries;
 	};

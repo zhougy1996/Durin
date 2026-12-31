@@ -132,22 +132,10 @@ namespace Durin::MIR
 	struct FParameter final : FValue
 	{
 		static constexpr auto Kind = EValueKind::Parameter;
-		FParameter(EMaterialProgramValueType Type, EParameter InOp, std::string_view InName)
-			: FValue(Kind, Type), Op(InOp), Id(InName) {}
+		FParameter(EMaterialProgramValueType Type, std::string_view InName)
+			: FValue(Kind, Type), Id(InName) {}
 		auto operator==(const FParameter&) const -> bool = default;
-		EParameter Op;
 		auto GetId() const -> const FMaterialFieldKey& { return Id; }
-		auto GetParameterType() const -> EMaterialParameterType
-		{
-			switch (ResultType)
-			{
-			case EMaterialProgramValueType::Float: return EMaterialParameterType::Scalar;
-			case EMaterialProgramValueType::Float2: return EMaterialParameterType::Vector2;
-			case EMaterialProgramValueType::Float3: return EMaterialParameterType::Vector;
-			case EMaterialProgramValueType::Float4: return EMaterialParameterType::Vector4;
-			default: return EMaterialParameterType::Texture;
-			}
-		}
 		auto GetName() const -> const std::string& { return *Id.GetName(); }
 
 	private:

@@ -163,10 +163,8 @@ TEST(FMaterialFunctionCompilerTests, NestedFunctionsShareConnectedRootTexture)
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	const auto Connected = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Connected);
-	const auto& Uniforms = Connected->GetUniformExpressionSet();
-	EXPECT_EQ(Uniforms.Layout.Resources.size(), 1u);
-	ASSERT_EQ(Uniforms.InputCount(), 1u);
-	EXPECT_EQ(Uniforms.TextureParameters.front().Id, Parameter->Metadata.Name.ToString());
+	const FMaterialParameterInfo RootInput{.Name = Parameter->Metadata.Name};
+	EXPECT_TRUE(Connected->FindParameterInput(EMaterialParameterType::Texture, RootInput));
 
 	// Returning the sampled color in material attributes must keep the root texture binding.
 	Terminal->Port.Type = EMaterialProgramValueType::MaterialAttributes;
@@ -188,7 +186,7 @@ TEST(FMaterialFunctionCompilerTests, NestedFunctionsShareConnectedRootTexture)
 	Call->FunctionInputs[RootTexture].Input = {Parameter};
 	Outputs = {}; Outputs.Attributes = {Call, 0, Terminal->Port.Id}; Outputs.bUseMaterialAttributes = true;
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Resources.size(), 1u);
+	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterInput(EMaterialParameterType::Texture, RootInput));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	MarkAsGarbage(Wrapper);
 	MarkAsGarbage(Leaf);
@@ -438,12 +436,26 @@ TEST(FMaterialFunctionCompilerTests, InstanceSwitchSelectsTheFunctionBranchByTyp
 	ASSERT_TRUE(Disabled);
 	EXPECT_FALSE(Disabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Detail"}));
 
+	const FMaterialParameterInfo Detail{.Name = "Detail"};
+	TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Root.Get()));
+	ASSERT_TRUE(Parent->SetStaticBoolOverrideByInfo(Detail, false));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	ASSERT_TRUE(Instance->SetParentEditorOnly(Root.Get()));
-	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "Detail"}, true));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
+	EXPECT_EQ(Instance->ResolveShaderResourceOwner(), Parent.Get());
+	const auto Inherited = Testing::CompileForRendering(*Parent);
+	ASSERT_TRUE(Inherited);
+	EXPECT_EQ(Inherited->GetShaderMapId(), Disabled->GetShaderMapId());
+
+	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo(Detail, true));
 	const auto Enabled = Testing::CompileForRendering(*Instance);
 	ASSERT_TRUE(Enabled);
-	EXPECT_TRUE(Enabled->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Detail"}));
+	EXPECT_TRUE(Enabled->FindParameterInput(EMaterialParameterType::Scalar, Detail));
+
+	ASSERT_TRUE(Parent->SetStaticBoolOverrideByInfo(Detail, true));
+	EXPECT_EQ(Instance->GetGameThreadShaderMap(ERHIFeatureLevel::SM5, EMaterialQualityLevel::High), Enabled);
+	ASSERT_TRUE(Instance->ClearStaticBoolOverrideByInfo(Detail));
+	EXPECT_EQ(Instance->ResolveShaderResourceOwner(), Parent.Get());
 }
 
 TEST(FMaterialFunctionCompilerTests, FunctionPublicationInvalidatesOnlyTheConflictingCallerAndRecovers)
@@ -475,26 +487,4 @@ TEST(FMaterialFunctionCompilerTests, FunctionPublicationInvalidatesOnlyTheConfli
 	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .75f));
 	EXPECT_EQ(First->GetParameterDefinitions().size(), 2u);
 	EXPECT_TRUE(RequestMaterialRecompile(*First));
-}
-
-TEST(FMaterialFunctionCompilerTests, CaptureRejectsAnEmittedParameterOutsideThePublishedSchema)
-{
-	using namespace Durin;
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .25f));
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Testing::FMaterialTestGraph Graph;
-	auto* Call = Graph.Add<DMaterialExpressionFunctionCall>();
-	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
-	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
-	ASSERT_TRUE(Graph.ApplyTo(*Material));
-	// Simulate unsynchronized reflected data without publishing an edit.
-	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
-	ASSERT_TRUE(Weight);
-	Weight->Metadata.Name = "Unpublished";
-	EXPECT_FALSE(RequestMaterialRecompile(*Material));
-	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [](const auto& Diagnostic) {
-		return Diagnostic.Message.contains("material schema");
-	}));
 }

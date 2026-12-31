@@ -128,10 +128,12 @@ TEST(FDynamicMaterialRenderingTests, DynamicNumericWritesAndClearsDoNotRequireDe
 	ASSERT_TRUE(Parent->SetParentEditorOnly(nullptr));
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue("Missing", .5f));
 	ASSERT_TRUE(Dynamic->SetVectorParameterValue("Missing", FVector3(1, 2, 3)));
-	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Vector4, {.Name = "Missing"}));
-	FMaterialParameterValue Stored;
-	ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = "Missing"}, Stored));
-	EXPECT_FLOAT_EQ(Stored.GetScalar(), .5f);
+	float Scalar = 0;
+	FVector3 Vector;
+	ASSERT_TRUE(Dynamic->GetScalarParameterValue("Missing", Scalar));
+	ASSERT_TRUE(Dynamic->GetVectorParameterValue("Missing", Vector));
+	EXPECT_FLOAT_EQ(Scalar, .5f);
+	EXPECT_EQ(Vector, FVector3(1, 2, 3));
 	EXPECT_TRUE(Dynamic->ClearParameterValueByInfo(EMaterialParameterType::Scalar, Id));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(EMaterialParameterType::Scalar, Id));
 	MarkAsGarbage(Dynamic);

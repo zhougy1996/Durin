@@ -94,10 +94,6 @@ namespace Durin
 	auto ValidateMaterialParameterDefinitions(
 		std::span<const FMaterialParameterMetadata> Definitions, bool bRequireExpressionIds) -> FMaterialParameterValidationResult
 	{
-		if (std::ranges::count_if(Definitions, IsDynamicMaterialParameterType, &FMaterialParameterMetadata::GetType) > MaterialMaxParameterDefinitionCount)
-		{
-			return {.Error = EMaterialParameterError::TooManyDefinitions};
-		}
 		std::unordered_set<FGuid> Ids;
 		std::unordered_set<FMaterialParameterKey, FMaterialParameterKey::FHash> Keys;
 		for (const auto& Definition : Definitions)

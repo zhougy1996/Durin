@@ -48,15 +48,14 @@ namespace Durin
 	struct FUniformExpressionData
 	{
 		std::vector<FMaterialNumericParameter> NumericParameters;
-		std::vector<FMaterialTextureParameter> TextureParameters;
+		std::vector<FMaterialFieldKey> TextureParameters;
 		FMaterialPreshader Preshader;
-		auto InputCount() const -> size_t { return NumericParameters.size() + TextureParameters.size(); }
 		template<class F> auto VisitInputs(F&& Visit) const -> void
 		{
 			for (uint32 I = 0; I < NumericParameters.size(); ++I)
 				Visit(FMaterialInputIndex{I, NumericParameters[I].Type, NumericParameters[I].Id});
 			for (uint32 I = 0; I < TextureParameters.size(); ++I)
-				Visit(FMaterialInputIndex{I, EMaterialParameterType::Texture, TextureParameters[I].Id});
+				Visit(FMaterialInputIndex{I, EMaterialParameterType::Texture, TextureParameters[I]});
 		}
 		ENGINE_API auto FindInput(EMaterialParameterType Type, const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>;
 		ENGINE_API auto Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool;

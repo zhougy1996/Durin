@@ -10,8 +10,8 @@
 
 namespace Durin::MIR
 {
-	FGraphBuilderImpl::FGraphBuilderImpl(const DMaterial& InOwner, const FMaterialShaderMapInputs& InInputs)
-		: MaterialOwner(InOwner), CompileInputs(InInputs)
+	FGraphBuilderImpl::FGraphBuilderImpl(const FMaterialShaderMapInputs& InInputs)
+		: CompileInputs(InInputs)
 	{
 		check(IsInGameThread());
 	}
@@ -72,11 +72,7 @@ namespace Durin::MIR
 
 	auto FGraphBuilderImpl::Finish() -> FBuildResult
 	{
-		if (Result.Diagnostics.empty())
-		{
-			std::ranges::sort(Result.Collections, {}, &FMaterialParameterCollectionLayout::CollectionId);
-			Result.IR = std::move(Module).Freeze();
-		}
+		if (Result.Diagnostics.empty()) Result.IR = std::move(Module).Freeze();
 		return std::move(Result);
 	}
 }

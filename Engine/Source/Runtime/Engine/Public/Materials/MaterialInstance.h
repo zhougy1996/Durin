@@ -87,15 +87,11 @@ namespace Durin
 		ENGINE_API auto SetPropertyOverrides(const FMaterialPropertyOverrides& Overrides) -> bool;
 #endif
 		auto GetPropertyOverrides() const -> const FMaterialPropertyOverrides& { return PropertyOverrides; }
-		auto GetStaticBoolOverrides() const -> const std::vector<FMaterialStaticBoolOverride>&
-		{
-			return StaticParametersRuntime.StaticSwitchParameters;
-		}
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value) -> bool;
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
 #endif
-		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool override;
+
 		// Authored assets admit edits before compilation.
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
@@ -115,16 +111,12 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 		friend class FMaterialUpdateContext;
+		friend struct FMaterialInheritanceChain;
 		friend class DMaterialInstanceDynamic;
 #if DURIN_WITH_EDITOR
 		friend class DMaterialInstanceConstant;
 		auto ApplyParentAndPropertyOverrides(DMaterialInterface* InParent, const FMaterialPropertyOverrides& Overrides) -> bool;
-		auto RefreshParameterBindings() -> bool;
-#endif
-#if DURIN_WITH_EDITORONLY_DATA
-		// Reflected edits and transaction replay notify us after the authored records change.
-		std::vector<FMaterialStaticBoolOverride> LastEnabledStaticOverrides;
-		auto RefreshStaticSwitchCompileInputs() -> bool;
+		void RefreshParameterBindings();
 #endif
 
 		DPROPERTY(Edit)
@@ -155,7 +147,9 @@ namespace Durin
 
 		DPROPERTY(Edit)
 		FMaterialPropertyOverrides PropertyOverrides;
-		std::optional<std::pair<FObjectKey, FMaterialPropertyOverrides>> PreUndoConfiguration;
+#if DURIN_WITH_EDITOR
+		std::optional<FObjectKey> PreUndoParent;
+#endif
 
 		DPROPERTY(Edit)
 		FStaticParameterSetRuntimeData StaticParametersRuntime;

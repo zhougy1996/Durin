@@ -42,17 +42,6 @@ namespace
 	static_assert(CanSetParentAndOverrides<DMaterialInstanceConstant> == bool(DURIN_WITH_EDITOR));
 
 	template<class T>
-	constexpr bool HasExpectedStaticSwitchAPI()
-	{
-		constexpr bool WithEditorData = bool(DURIN_WITH_EDITORONLY_DATA);
-		return requires(const T& Instance) { Instance.GetStaticBoolOverrides(); }
-			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.SetStaticBoolOverrideByInfo(Info, true); } == WithEditorData)
-			&& (requires(T& Instance, FMaterialParameterInfo Info) { Instance.ClearStaticBoolOverrideByInfo(Info); } == WithEditorData);
-	}
-
-	static_assert(HasExpectedStaticSwitchAPI<DMaterialInstance>());
-
-	template<class T>
 	concept CanSetPropertyOverrides = requires(T& Instance, const FMaterialPropertyOverrides& Overrides) { Instance.SetPropertyOverrides(Overrides); };
 
 	static_assert(CanSetPropertyOverrides<DMaterialInstance> == bool(DURIN_WITH_EDITOR));

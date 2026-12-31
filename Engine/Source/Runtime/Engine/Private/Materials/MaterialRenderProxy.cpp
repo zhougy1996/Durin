@@ -26,10 +26,17 @@ namespace Durin
 			const FMaterialInputIndex& Input, FName Name)
 			-> const FMaterialParameterValue*
 		{
-			for (uint32 Depth = 0; Node && Depth < MaterialMaximumParentDepth; ++Depth, Node = Node->Parent.get())
+			// Proxy links are published independently of the object graph. Guard cycles without allocating.
+			const auto* Slow = Node;
+			bool AdvanceSlow = false;
+			while (Node)
 			{
 				const auto It = Node->Local.find({Input.Type, Name});
 				if (It != Node->Local.end() && Program.Matches(Input, It->second)) return &It->second;
+				Node = Node->Parent.get();
+				if (AdvanceSlow) Slow = Slow->Parent.get();
+				AdvanceSlow = !AdvanceSlow;
+				if (Node == Slow) break;
 			}
 			return nullptr;
 		}

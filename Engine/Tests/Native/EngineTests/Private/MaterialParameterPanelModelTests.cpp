@@ -96,7 +96,7 @@ TEST(FMaterialParameterPanelModelTests, IntegerPresentationCanonicalizesSubmitte
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialParameterPanelModelTests, ResetAndStaleValueCleanupShareUndo)
+TEST(FMaterialParameterPanelModelTests, ResetOnlyChangesTheSelectedOverride)
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
 	Durin::Testing::FMaterialTestGraph Graph;
@@ -126,10 +126,11 @@ TEST(FMaterialParameterPanelModelTests, ResetAndStaleValueCleanupShareUndo)
 	};
 	ASSERT_TRUE(OverrideModel.SetOverrideEnabled(Report, *Opacity, false));
 	ExpectOpacity(0.65f, Base);
-	const Durin::FMaterialParameterInfo Stale{.Name = "Stale"};
-	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, Stale));
+	float Stored = 0;
+	ASSERT_TRUE(Instance->GetScalarParameterValue("Stale", Stored));
+	EXPECT_FLOAT_EQ(Stored, .5f);
+	EXPECT_EQ(OverrideModel.GetEntries().size(), 1u);
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_TRUE(Instance->HasLocalParameterValueByInfo(Durin::EMaterialParameterType::Scalar, Stale));
 	ExpectOpacity(0.3f, Instance);
 	ASSERT_TRUE(Transactions->Redo());
 	ExpectOpacity(0.65f, Base);

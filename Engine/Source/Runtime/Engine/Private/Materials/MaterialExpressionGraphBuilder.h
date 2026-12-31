@@ -20,7 +20,7 @@ namespace Durin::MIR
 	class FGraphBuilderImpl
 	{
 	public:
-		FGraphBuilderImpl(const DMaterial& Owner, const FMaterialShaderMapInputs& Inputs);
+		explicit FGraphBuilderImpl(const FMaterialShaderMapInputs& Inputs);
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
 		auto BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex = {}) -> FExpressionValue;
@@ -53,7 +53,6 @@ namespace Durin::MIR
 		};
 		auto RegisterFunction(const DMaterialFunction* Function) -> void;
 		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FExpressionValue;
-		const DMaterial& MaterialOwner;
 		const FMaterialShaderMapInputs& CompileInputs;
 		FBuildResult Result;
 		FEmitter Emitter{*this};

@@ -100,6 +100,5 @@ namespace Durin
 
 	ENGINE_API auto IsValidMaterialSampling(ESamplerSourceMode State, EMaterialTextureFallback Fallback) -> bool;
 
-	inline constexpr uint32 MaterialMaxParameterDefinitionCount = 128;
 	inline constexpr uint32 MaterialMaxParameterTextBytes = 128;
 }

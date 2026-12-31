@@ -22,6 +22,7 @@
 #include "Materials/MaterialFunction.h"
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialInstance.h"
+#include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
@@ -147,7 +148,7 @@ namespace Durin
 	auto BuildMaterialGraph(const DMaterial& Owner, const FMaterialShaderMapInputs& Inputs) -> MIR::FBuildResult
 	{
 		const auto& CustomOutputs = Inputs.Layout->RequiredCustomOutputs;
-		MIR::FGraphBuilderImpl Context(Owner, Inputs);
+		MIR::FGraphBuilderImpl Context(Inputs);
 		if (const auto* Function = Owner.GetFunctionPreviewSource())
 			return Context.FinishFunctionPreview(*Function, Owner.GetFunctionPreviewOutput());
 		for (const auto& Expression : Owner.GetExpressionCollection().Expressions)
@@ -194,7 +195,7 @@ namespace Durin
 
 	auto DMaterial::GetCachedExpressionData() const -> std::shared_ptr<const FMaterialCachedExpressionData>
 	{
-		check(IsInGameThread());
+		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!CachedExpressionData->IsCurrent()) CachedExpressionData = RebuildCachedExpressionData();
 		return CachedExpressionData;
 	}

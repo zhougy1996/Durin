@@ -18,18 +18,22 @@ namespace Durin
 		Pending.insert(&Root); // Explicit roots can still be private during load.
 		std::vector<DMaterialInterface*> Ordered;
 		Ordered.reserve(Pending.size());
-		const auto Visit = [&](auto&& Self, DMaterialInterface* Owner) -> void {
-			if (!Pending.erase(Owner) || !IsValid(Owner)) return;
-			if (auto* Parent = Owner->GetParent()) Self(Self, Parent);
+		while (!Pending.empty())
+		{
+			const auto Begin = Ordered.size();
+			for (auto* Owner = *Pending.begin(); Pending.erase(Owner) && IsValid(Owner); Owner = Owner->GetParent())
+				Ordered.push_back(Owner);
+			std::ranges::reverse(std::span(Ordered).subspan(Begin));
+		}
 #if DURIN_WITH_EDITOR
+		for (auto* Owner : Ordered)
+		{
 			if (RefreshBindings && Owner != &Root)
 				if (auto* Instance = Cast<DMaterialInstance>(Owner)) Instance->RefreshParameterBindings();
 			if (Recompile)
-				Owner->InvalidateMaterialCompilation(OnlyIfShaderChanged && (Owner != &Root || Cast<DMaterialInstance>(Owner)));
+				Owner->InvalidateMaterialCompilation(OnlyIfShaderChanged);
+		}
 #endif
-			Ordered.push_back(Owner);
-		};
-		while (!Pending.empty()) Visit(Visit, *Pending.begin());
 		Refresh(Ordered);
 	}
 
