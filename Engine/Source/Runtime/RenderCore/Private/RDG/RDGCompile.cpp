@@ -872,7 +872,6 @@ namespace Durin
 
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildExecutionPlan");
-			CompiledState->Owner = State->Owner;
 			CompiledState->Resources = State->Resources;
 			CompiledState->Passes.reserve(PassCount);
 			CompiledState->Declarations = Passes;

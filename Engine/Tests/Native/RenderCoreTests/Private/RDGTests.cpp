@@ -903,7 +903,7 @@ namespace Durin
 		EXPECT_TRUE(Capture.Parameters[0].bDiscard);
 	}
 
-	TEST_F(FRDGTests, VisualizePassOutputsTracksStoredVersionsWithinViewAndSkipsCapturePasses)
+	TEST_F(FRDGTests, VisualizePassOutputsTracksStoredWritesWithinViewAndSkipsCapturePasses)
 	{
 		FRDGBuilder Graph;
 		const auto Write = [&](FRDGTextureRef Texture, ERHIRenderTargetStoreAction Store) {
@@ -913,15 +913,15 @@ namespace Durin
 			Graph.AddPass("Write", Targets, ERDGPassFlags::Raster, RDGTest::Noop);
 		};
 		Graph.SetNameScope("View[0]");
-		std::vector<uint32> Versions;
+		std::vector<uint32> WriteIndices;
 		FRDGTextureRef Selected = nullptr;
-		Graph.RequestTextureCapture({"AO", {}, true, [&](FRDGBuilder& Builder, const FRDGTextureParameter& Source, uint32 Id) {
-			Versions.push_back(Id);
+		Graph.RequestTextureCapture({"AO", {}, true, [&](FRDGBuilder& Builder, const FRDGTextureParameter& Source, uint32 WriteIndex) {
+			WriteIndices.push_back(WriteIndex);
 			EXPECT_EQ(Source.Range.FirstMip, 1u);
 			Write(CreateTestTexture(Builder, "AO", MakeGraphTexture("Auxiliary", 2)), ERHIRenderTargetStoreAction::Store);
 		}});
-		Graph.RequestTextureCapture({"AO", 1, false, [&](FRDGBuilder&, const FRDGTextureParameter& Source, uint32 Id) {
-			EXPECT_EQ(Id, 1u);
+		Graph.RequestTextureCapture({"AO", 1, false, [&](FRDGBuilder&, const FRDGTextureParameter& Source, uint32 WriteIndex) {
+			EXPECT_EQ(WriteIndex, 1u);
 			Selected = Source.Texture;
 		}});
 		const auto AO = CreateTestTexture(Graph, "AO", MakeGraphTexture("AO", 2));
@@ -936,7 +936,7 @@ namespace Durin
 		Graph.SetNameScope("View[0]");
 		Write(AO, ERHIRenderTargetStoreAction::Store);
 		EXPECT_EQ(Selected, AO);
-		EXPECT_EQ(Versions, (std::vector<uint32>{0, 1}));
+		EXPECT_EQ(WriteIndices, (std::vector<uint32>{0, 1}));
 	}
 
 	TEST_F(FRDGTests, RuntimeAttachmentLoadRetainsContentsAndDontCareStoreInvalidatesThem)

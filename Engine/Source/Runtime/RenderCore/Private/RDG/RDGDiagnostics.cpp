@@ -1,8 +1,51 @@
 #include "RDGBuilderInternal.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
 	using namespace RDGPrivate;
+
+	auto FRDGBuilder::FState::RequiresTextureReadback(std::string_view Name) const -> bool
+	{
+		return std::ranges::any_of(TextureCaptures, [&](const FTextureCapture& Capture) {
+			return Capture.Request.bReadback && Capture.Request.Name == Name;
+		});
+	}
+
+	auto FRDGBuilder::RequestTextureCapture(FRDGTextureCaptureRequest Request) -> void
+	{
+		RequireBuilding();
+		requiref(!State->bInCapturePass && !Request.Name.empty() && Request.CreateContentCapturePass,
+			"Invalid or recursive texture capture request");
+		Request.Name = State->Qualify(Request.Name);
+		State->TextureCaptures.push_back({std::move(Request)});
+	}
+
+	auto FRDGBuilder::VisualizePassOutputs(uint32 PassIndex) -> void
+	{
+		const auto& Pass = *State->Passes[PassIndex];
+		TGuardValue<bool> Guard(State->bInCapturePass, true);
+		const auto CaptureOutput = [&](const FLoweredParameter& Use) {
+			if (!IsWritableAccess(Use.Access) || !Use.StoresContents()) return;
+
+			// A capture can append resources and passes. Only graph object pointers survive vector growth.
+			const FRDGTextureParameter Source{State->Resources[Use.ResourceIndex].GraphTexture.get(), Use.TextureRange};
+			for (auto& Capture : State->TextureCaptures)
+			{
+				const auto& Request = Capture.Request;
+				if (Request.Name != State->Resources[Use.ResourceIndex].Name) continue;
+				const uint32 WriteIndex = Capture.WriteCount++;
+				if (!Request.WriteIndex || *Request.WriteIndex == WriteIndex)
+					Request.CreateContentCapturePass(*this, Source, WriteIndex);
+			}
+		};
+		EnumerateResources(Pass, ERDGResourceKind::Texture, CaptureOutput);
+		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
+		{
+			CaptureOutput(Primary);
+			if (Secondary.IsValid()) CaptureOutput(Secondary);
+		}
+	}
 
 	void FRDGBuilder::BeginCapture()
 	{

@@ -17,18 +17,11 @@ namespace Durin
 		struct FTextureCapture
 		{
 			FRDGTextureCaptureRequest Request;
-			uint32 VersionCount = 0;
-
-			auto ShouldCapture(std::string_view Name) -> std::optional<uint32>
-			{
-				if (Request.Name != Name) return {};
-				const uint32 Version = VersionCount++;
-				if (Request.Version && *Request.Version != Version) return {};
-				return Version;
-			}
+			uint32 WriteCount = 0;
 		};
 		std::vector<FTextureCapture> TextureCaptures;
 		bool bInCapturePass = false;
+		auto RequiresTextureReadback(std::string_view Name) const -> bool;
 		std::string NameScope;
 		auto Qualify(std::string_view Name) const -> std::string
 		{
@@ -121,7 +114,6 @@ namespace Durin
 
 	struct FRDGBuilder::FCompiledState
 	{
-		uint64 Owner = 0;
 		// Borrows declarations from the enclosing graph state.
 		std::span<RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;

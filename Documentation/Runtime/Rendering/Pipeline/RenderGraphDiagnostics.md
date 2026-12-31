@@ -71,12 +71,12 @@ instance processing unchanged.
 
 Call `FRDGBuilder::RequestTextureCapture` before the first producer. The builder
 qualifies the texture name with the current name scope. Each request counts
-matching stored writes from registration, starting at zero. Omit `Version` to
+matching stored writes from registration, starting at zero. Omit `WriteIndex` to
 observe every matching write. Reads, discarded stores and auxiliary passes
 authored by the callback do not advance the count.
 
 `VisualizePassOutputs` invokes `CreateContentCapturePass` during graph authoring
-with the texture, exact written range and capture ID. Declare reads immediately
+with the texture, exact written range and write index. Declare reads immediately
 to preserve the value before a later overwrite. Normal dependencies, culling
 and lifetime rules apply. Register `bReadback` before graph texture creation
 to add source-copy and CPU readback usage. Imported resources keep their

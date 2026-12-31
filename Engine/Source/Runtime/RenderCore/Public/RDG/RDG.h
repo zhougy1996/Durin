@@ -16,14 +16,6 @@ namespace Durin
 	class FRHICommandList;
 	class FRHIBufferUploadData;
 	class FRHITextureUploadData;
-	// Matched against stored texture writes in declaration order within the current name scope.
-	struct FRDGTextureCaptureRequest final
-	{
-		std::string Name;
-		std::optional<uint32> Version; // Zero-based. Omit to observe every matching write.
-		bool bReadback = false;
-		std::function<void(FRDGBuilder&, const FRDGTextureParameter&, uint32 CaptureId)> CreateContentCapturePass;
-	};
 
 	// Thread-confined, single-use graph lifecycle.
 	enum class ERDGBuilderState : uint8

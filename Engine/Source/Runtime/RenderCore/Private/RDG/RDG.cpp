@@ -319,9 +319,8 @@ namespace Durin
 		Resource.Name = State->Qualify(Name);
 		Resource.Kind = ERDGResourceKind::Texture;
 		auto TextureDesc = Desc.Texture;
-		for (const auto& Capture : State->TextureCaptures)
-			if (Capture.Request.bReadback && Capture.Request.Name == Resource.Name)
-				TextureDesc.Flags |= ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback;
+		if (State->RequiresTextureReadback(Resource.Name))
+			TextureDesc.Flags |= ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback;
 		Resource.GraphTexture.reset(new FRDGTexture(State->Owner, Index, TextureDesc));
 		Resource.ObservationTag = Desc.ObservationTag;
 		Resource.FinalAccess = FinalAccess;
@@ -748,36 +747,6 @@ namespace Durin
 		State->Passes.push_back(std::move(Owner));
 		if (!State->TextureCaptures.empty() && !State->bInCapturePass) VisualizePassOutputs(Index);
 		return {State->Owner, Index};
-	}
-
-	auto FRDGBuilder::RequestTextureCapture(FRDGTextureCaptureRequest Request) -> void
-	{
-		RequireBuilding();
-		requiref(!State->bInCapturePass && !Request.Name.empty() && Request.CreateContentCapturePass,
-			"Invalid or recursive texture capture request");
-		Request.Name = State->Qualify(Request.Name);
-		State->TextureCaptures.push_back({std::move(Request)});
-	}
-
-	auto FRDGBuilder::VisualizePassOutputs(uint32 PassIndex) -> void
-	{
-		const auto& Pass = *State->Passes[PassIndex];
-		TGuardValue<bool> Guard(State->bInCapturePass, true);
-		const auto CaptureOutput = [&](const FLoweredParameter& Use) {
-			if (!IsWritableAccess(Use.Access) || !Use.StoresContents()) return;
-
-			// A capture can append resources and passes. Only graph object pointers survive vector growth.
-			const FRDGTextureParameter Source{State->Resources[Use.ResourceIndex].GraphTexture.get(), Use.TextureRange};
-			for (auto& Capture : State->TextureCaptures)
-				if (const auto Id = Capture.ShouldCapture(State->Resources[Use.ResourceIndex].Name))
-					Capture.Request.CreateContentCapturePass(*this, Source, *Id);
-		};
-		EnumerateResources(Pass, ERDGResourceKind::Texture, CaptureOutput);
-		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
-		{
-			CaptureOutput(Primary);
-			if (Secondary.IsValid()) CaptureOutput(Secondary);
-		}
 	}
 
 	void FRDGBuilder::BeginTiming()
