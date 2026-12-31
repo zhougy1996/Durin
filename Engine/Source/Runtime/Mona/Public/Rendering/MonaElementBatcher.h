@@ -5,8 +5,6 @@
 #include "Rendering/MonaArtworkAtlas.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 
-namespace Durin { class FMonaWidgetRoot; }
-
 namespace Durin::Mona
 {
 	struct FMonaCachedFastPathRenderingData;
@@ -14,9 +12,9 @@ namespace Durin::Mona
 	class FMonaElementBatcher
 	{
 	public:
-		// One batcher per surface. Only immutable root publications may enter this path.
+		// One batcher per surface. Reuse the same immutable list until paint changes.
 		MONA_API auto AddCachedElements(const std::shared_ptr<const FMonaWindowElementList>& Elements,
-			FVector2f Logical, FVector2f Pixels, const FMonaWidgetRoot* Root = nullptr) -> FMonaSurfaceSubmission;
+			FVector2f Logical, FVector2f Pixels) -> FMonaSurfaceSubmission;
 
 		// Expand a shaped draw into visible raster regions on the font session's UI thread.
 		MONA_API static auto ResolveShapedText(const FMonaDrawElement& Element, FMonaWindowElementList& Out) -> void;

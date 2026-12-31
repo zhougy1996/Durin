@@ -4,21 +4,16 @@ namespace Durin
 {
 	auto FMonaWidgetRoot::FPaintPublisher::Publish(FMonaWidgetRoot& Root) -> std::shared_ptr<const FMonaWindowElementList>
 	{
-		const auto& Snapshot = CachedElements.Snapshot;
 		const auto PopupStart = Root.Arrangement.PopupStart;
 		const auto Traversing = Root.Traverse();
 		auto Output = std::make_shared<FMonaWindowElementList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
 
-		// Revisions identify a publication across roots without retaining widgets or snapshots.
-		static std::atomic<uint64> NextRevision{1};
-		const auto Revision = NextRevision.fetch_add(1, std::memory_order_relaxed);
 		const bool Retain = !Root.GetMenuCount();
 		auto& Entries = Root.Invalidation.Widgets.Proxies;
-		const bool Full = Root.Invalidation.ConsumeFullPaint() || !Retain || !CachedElements.bRetained;
-		FMonaCachedElementData Next;
-		Next.bRetained = Retain;
-		if (Retain) Next.Lists.reserve(Full ? PopupStart : CachedElements.Lists.size());
+		const bool Full = Root.Invalidation.ConsumeFullPaint() || !Retain || !bRetained;
+		std::vector<FPaintRange> Next;
+		if (Retain) Next.reserve(Full ? PopupStart : Ranges.size());
 
 		// Build each phase independently, then pack it into the new snapshot. Only
 		// offsets survive publication, so clean lists never pin an older window.
@@ -62,11 +57,11 @@ namespace Durin
 			if (!Repaint)
 			{
 				if (Index == SIZE_MAX) return;
-				const auto& Previous = CachedElements.Lists[Index];
+				const auto& Previous = Ranges[Index];
 				if (CopyFrom + CopyCount != Previous.First) FlushCopy();
 				if (!CopyCount) CopyFrom = Previous.First;
-				Index = Next.Lists.size();
-				Next.Lists.push_back({Previous.Handle, Out.size() + CopyCount, Previous.Count});
+				Index = Next.size();
+				Next.push_back({Out.size() + CopyCount, Previous.Count});
 				CopyCount += Previous.Count;
 				return;
 			}
@@ -85,8 +80,8 @@ namespace Durin
 			Out.insert(Out.end(), std::make_move_iterator(Scratch.begin()), std::make_move_iterator(Scratch.end()));
 			if (Retain)
 			{
-				Index = Next.Lists.size();
-				Next.Lists.push_back({{Index, Revision}, First, Scratch.size()});
+				Index = Next.size();
+				Next.push_back({First, Scratch.size()});
 			}
 		};
 
@@ -124,7 +119,6 @@ namespace Durin
 			for (auto& Element : *Layer) Element.TranslateOutput(Bounds.Min * -1.f);
 			Menu.Layer = {Bounds, std::move(Layer), Menu.Id};
 		}
-		const auto FeedbackStart = Output->size();
 		if (auto Handler = Root.IsDragDropping() ? Root.Session.Drag->Handler.lock() : nullptr)
 		{
 			const auto Geometry = Handler->GetArrangedGeometry();
@@ -143,11 +137,10 @@ namespace Durin
 			Output->insert(Output->end(), Scratch.begin(), Scratch.end());
 			if (Start < Output->size()) (*Output)[Start].bStartsLayerGroup = true;
 		}
-		if (Retain && Output->size() != FeedbackStart)
-			Next.Lists.push_back({{Next.Lists.size(), Revision}, FeedbackStart, Output->size() - FeedbackStart});
 		HasViewport = std::ranges::any_of(*Output, [](const auto& Item) { return Item.GetViewport() != nullptr; });
-		Next.Snapshot = std::move(Output);
-		CachedElements = std::move(Next);
+		Snapshot = std::move(Output);
+		Ranges = std::move(Next);
+		bRetained = Retain;
 		return Snapshot;
 	}
 }

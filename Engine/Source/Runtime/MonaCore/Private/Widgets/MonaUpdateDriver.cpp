@@ -223,7 +223,7 @@ namespace Durin
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		if (!bWindowVisible || IsTreeLocked() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets)
-			return Publisher.CachedElements.Snapshot;
+			return GetSnapshot();
 		return Driver.Update(*this, DeltaSeconds, TimeSeconds ? *TimeSeconds : GetCurrentTime());
 	}
 
@@ -249,7 +249,7 @@ namespace Durin
 			});
 		}
 		if (Root.Invalidation.NeedsLayout() || (!std::exchange(Root.bDragPaintDirty, false) && !Root.Invalidation.NeedsPaint()))
-			return Root.Publisher.CachedElements.Snapshot;
+			return Root.GetSnapshot();
 		auto Snapshot = Root.Publisher.Publish(Root);
 		Root.FlushLosses();
 		return Snapshot;

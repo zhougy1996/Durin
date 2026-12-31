@@ -480,7 +480,7 @@ TEST(FMonaSurfaceTests, SparseWidgetPhasesPreservePaintOrderAcrossSkippedFrames)
 	Root.SetSurface(Logical, 1.25f);
 	Root.SetContent(Frame);
 	Mona::FMonaElementBatcher Batcher;
-	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(), Logical, Pixels, &Root); };
+	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(), Logical, Pixels); };
 	const auto Initial = Submit();
 	EXPECT_EQ(Initial.BatchData.GetQuads().size(), 3u);
 	const auto Old = Root.GetSnapshot();
@@ -494,59 +494,16 @@ TEST(FMonaSurfaceTests, SparseWidgetPhasesPreservePaintOrderAcrossSkippedFrames)
 	EXPECT_EQ(Quads[3].Color, 0x80000044u);
 	EXPECT_EQ(Root.GetSnapshot()->at(1).Bounds.Max.x, 75.f);
 	EXPECT_EQ(Root.Pick({72 * 1.25f, 5}), Overlay);
-	Changing->Toggle();
+	Sibling->SetColor(0x80000055);
 	Root.Update();
 	Changing->Toggle();
-	const auto Restored = Submit();
-	EXPECT_EQ(Restored.BatchData.GetQuads().size(), Split.BatchData.GetQuads().size());
-	Changing->Toggle();
 	const auto Merged = Submit();
-	ASSERT_EQ(Merged.BatchData.GetQuads().size(), 3u);
-	EXPECT_EQ(Merged.BatchData.GetQuads().back().Color, 0x80000044u);
+	const auto& Current = Merged.BatchData.GetQuads();
+	ASSERT_EQ(Current.size(), 3u);
+	EXPECT_EQ(Current[1].Color, 0x80000055u);
+	EXPECT_EQ(Current[2].Color, 0x80000044u);
+	EXPECT_EQ(Quads[2].Color, 0x80000033u);
 	EXPECT_EQ(Old->size(), 3u);
-}
-
-TEST(FMonaSurfaceTests, WidgetRangesSurviveMultipleEditsSkippedPublicationsAndChangingElementCounts)
-{
-	using namespace Durin;
-	struct MStrip final : MLeafWidget
-	{
-		uint32 Count = 1;
-		auto SetCount(uint32 Value) -> void { Count = Value; Invalidate(EMonaInvalidateWidgetReason::Paint); }
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			for (uint32 I = 0; I < Count; ++I) Out.push_back({Bounds, Clip, 0xff000010 + I});
-		}
-	};
-	const FVector2f Size{100, 50};
-	auto Stack = MNew<MOverlay>({});
-	auto Strip = std::make_shared<MStrip>();
-	auto Middle = MNew<MBox>({.Size = Size, .Color = 0xff000020});
-	auto Last = MNew<MBox>({.Size = Size, .Color = 0xff000030});
-	ASSERT_TRUE(Stack->AddSlot({.Content = Strip, .Placement = 0}));
-	ASSERT_TRUE(Stack->AddSlot({.Content = Middle, .Placement = 1}));
-	ASSERT_TRUE(Stack->AddSlot({.Content = Last, .Placement = 2}));
-	FMonaWidgetRoot Root;
-	Root.SetSurface(Size, 1);
-	Root.SetContent(Stack);
-	Mona::FMonaElementBatcher Batcher;
-	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root); };
-	const auto First = Submit();
-	ASSERT_EQ(First.BatchData.GetQuads().size(), 3u);
-	Strip->SetCount(3);
-	Last->SetColor(0xff000031);
-	const auto Next = Submit();
-	ASSERT_EQ(Next.BatchData.GetQuads().size(), 5u);
-	EXPECT_EQ(Next.BatchData.GetQuads()[3].Color, 0xff000020);
-	EXPECT_EQ(Next.BatchData.GetQuads()[4].Color, 0xff000031);
-	EXPECT_EQ(First.BatchData.GetQuads().back().Color, 0xff000030);
-	Middle->SetColor(0xff000021);
-	Root.Update(0);
-	Strip->SetCount(0);
-	const auto Reduced = Submit();
-	ASSERT_EQ(Reduced.BatchData.GetQuads().size(), 2u);
-	EXPECT_EQ(Reduced.BatchData.GetQuads().front().Color, 0xff000021);
-	EXPECT_EQ(Reduced.BatchData.GetQuads().back().Color, 0xff000031);
 }
 
 TEST(FMonaSurfaceTests, DisabledStateOnlyAffectsDescendants)
@@ -570,7 +527,7 @@ TEST(FMonaSurfaceTests, DisabledStateOnlyAffectsDescendants)
 	Root.SetSurface(Size, 1);
 	Root.SetContent(Stack);
 	Mona::FMonaElementBatcher Batcher;
-	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root); };
+	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(0), Size, Size); };
 	ASSERT_EQ(Submit().BatchData.GetQuads().size(), 3u);
 	Group->SetEnabled(false);
 	const auto Dimmed = Submit();
@@ -580,48 +537,7 @@ TEST(FMonaSurfaceTests, DisabledStateOnlyAffectsDescendants)
 	EXPECT_EQ(Dimmed.BatchData.GetQuads()[2].Color, 0xffffffffu);
 }
 
-TEST(FMonaSurfaceTests, UnchangedWidgetFollowsArtworkPromotionToAnAtlas)
-{
-	using namespace Durin;
-	struct MIcon final : MLeafWidget
-	{
-		std::shared_ptr<const FMonaImageData> Image;
-		auto Show(uint8 Color) -> void
-		{
-			Image = FMonaImageData::Create(1, 1, std::array<uint8, 4>{Color, 0, 0, 255});
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-		}
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			if (Image) Out.push_back({.Bounds = Bounds, .Clip = Clip, .Color = 0xffffffff, .Payload = Image});
-		}
-	};
-	const FVector2f Size{40, 20};
-	auto Stack = MNew<MOverlay>({});
-	auto A = std::make_shared<MIcon>(), B = std::make_shared<MIcon>();
-	A->Show(10);
-	ASSERT_TRUE(Stack->AddSlot({.Content = A, .Placement = 0}));
-	ASSERT_TRUE(Stack->AddSlot({.Content = B, .Placement = 1}));
-	FMonaWidgetRoot Root;
-	Root.SetSurface(Size, 1);
-	Root.SetContent(Stack);
-	Mona::FMonaElementBatcher Batcher;
-	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root); };
-	const auto Single = Submit();
-	ASSERT_EQ(Single.Resources.size(), 1u);
-	EXPECT_EQ(Single.Resources.front().Artwork, A->Image);
-	B->Show(20);
-	const auto Pair = Submit();
-	ASSERT_EQ(Pair.Resources.size(), 1u);
-	EXPECT_NE(Pair.Resources.front().Artwork, A->Image);
-	ASSERT_FALSE(Pair.BatchData.Batches.empty());
-	const auto& First = Pair.BatchData.Batches.front();
-	const auto& Last = Pair.BatchData.Batches.back();
-	CheckArtwork(Pair, First, First.First, *A->Image);
-	CheckArtwork(Pair, Last, Last.First + Last.Count - 1, *B->Image);
-}
-
-TEST(FMonaSurfaceTests, CachedRangesRebindSharedTexturesAndCompactMissingProducersInOrder)
+TEST(FMonaSurfaceTests, CachedViewportsRebindSharedTexturesAndSkipMissingProducers)
 {
 	using namespace Durin;
 	const FVector2f Size{40, 20};
@@ -642,7 +558,7 @@ TEST(FMonaSurfaceTests, CachedRangesRebindSharedTexturesAndCompactMissingProduce
 	Mona::FMonaElementBatcher Batcher;
 	auto Submit = [&] { return Batcher.AddCachedElements(Images, Size, Size); };
 	const auto Shared = Submit();
-	EXPECT_EQ(Shared.BatchData.GetQuads().size(), 2u);
+	EXPECT_EQ(Shared.Receipts, (std::vector{A->Receipt}));
 	B->Receipt = std::make_shared<FViewportOutputReceipt>();
 	const auto Split = Submit();
 	EXPECT_EQ(Split.Resources.size(), 1u);
@@ -691,7 +607,6 @@ TEST(FMonaSurfaceTests, CachedRangesRebindSharedTexturesAndCompactMissingProduce
 	const auto Restored = Submit();
 	CheckBindings(Restored, {A});
 	EXPECT_EQ(A->SubmittedCount, 5u);
-	EXPECT_EQ(Live.BatchData.GetQuads().size(), 5u);
 }
 
 TEST(FMonaSurfaceTests, FontReplacementInvalidatesGeometryAtConstantExtent)
@@ -739,9 +654,13 @@ TEST(FMonaSurfaceTests, CachedGeometryFollowsPublicationExtentAtlasEvictionAndSu
 		return std::make_shared<const FMonaWindowElementList>(std::move(Paint));
 	};
 	auto List = Make(1);
+	const auto Icon = List->front().GetArtwork();
+	const auto Single = std::make_shared<const FMonaWindowElementList>(FMonaWindowElementList{List->front()});
+	EXPECT_EQ(Batcher.AddCachedElements(Single, Size, Size).Resources.at(0).Artwork, Icon);
 	auto First = Batcher.AddCachedElements(List, Size, Size);
+	ASSERT_EQ(First.Resources.size(), 1u);
+	EXPECT_NE(First.Resources.front().Artwork, Icon);
 	std::weak_ptr<const FMonaImageData> OldPage = First.Resources.at(0).Artwork;
-	std::weak_ptr<const std::vector<Mona::FMonaQuadInstance>> OldInstances = First.BatchData.Instances;
 	auto Check = [&](FVector2f Logical, Mona::FMonaScissorRect Clip) {
 		const auto Frame = Batcher.AddCachedElements(List, Logical, Size * 1.5f);
 		ASSERT_FALSE(Frame.BatchData.Batches.empty());
@@ -756,10 +675,9 @@ TEST(FMonaSurfaceTests, CachedGeometryFollowsPublicationExtentAtlasEvictionAndSu
 	Check(Size * 2.f, {0, 0, 30, 15});
 	Batcher = {};
 	EXPECT_FALSE(OldPage.expired());
-	EXPECT_FALSE(OldInstances.expired());
+	CheckArtwork(First, First.BatchData.Batches.at(0), 0, *Icon);
 	First = {};
 	EXPECT_TRUE(OldPage.expired());
-	EXPECT_TRUE(OldInstances.expired());
 	Check(Size * 2.f, {0, 0, 30, 15});
 }
 

@@ -153,7 +153,7 @@ namespace Durin
 		ASSERT_TRUE(Root.SetSurface(Size, 1.5f));
 		Mona::FMonaElementBatcher Batcher;
 		auto Submit = [&] {
-			return Batcher.AddCachedElements(Root.Update(0), Size, Size * 1.5f, &Root);
+			return Batcher.AddCachedElements(Root.Update(0), Size, Size * 1.5f);
 		};
 		const auto First = Submit();
 		ASSERT_EQ(First.Receipts.size(), 2u);
@@ -1755,7 +1755,7 @@ namespace Durin
 		Mona::FMonaElementBatcher Batcher;
 		auto Draw = [&](FVector2f Size) {
 			ASSERT_TRUE(Root.SetSurface(Size, 1));
-			auto Packet = Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root);
+			auto Packet = Batcher.AddCachedElements(Root.Update(0), Size, Size);
 			ASSERT_EQ(Packet.BatchData.Batches.size(), 1u);
 			const auto UITexture = Durin::ResolveMonaResource<Durin::FRHITexture>(Packet.ResourceFor(Packet.BatchData.Batches.front().Image).Texture);
 			ASSERT_EQ(UITexture, Viewport->GetDisplayTexture());

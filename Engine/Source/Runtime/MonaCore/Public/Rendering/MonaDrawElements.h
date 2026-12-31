@@ -271,26 +271,4 @@ namespace Durin
 		FClip Current{{{-Limit, -Limit}, {Limit, Limit}}};
 		std::vector<FClip> Stack;
 	};
-
-	// Slot within the original paint revision. Scrolling can move a clean list.
-	struct FMonaCachedElementsHandle
-	{
-		size_t Slot;
-		uint64 Revision;
-		auto operator==(const FMonaCachedElementsHandle&) const -> bool = default;
-	};
-
-	// One nonempty widget phase. Its elements live in the immutable publication.
-	struct FMonaCachedElementList
-	{
-		FMonaCachedElementsHandle Handle;
-		size_t First, Count;
-	};
-
-	struct FMonaCachedElementData
-	{
-		std::shared_ptr<const FMonaWindowElementList> Snapshot;
-		std::vector<FMonaCachedElementList> Lists;
-		bool bRetained = false;
-	};
 }

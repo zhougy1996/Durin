@@ -4851,7 +4851,7 @@ TEST(FMonaControls, ScrollingUpdatesVisibleRowsAndPreservesStaticSiblings)
 	Root.SetSurface(Size, 1);
 	Root.SetContent(Row);
 	Mona::FMonaElementBatcher Batcher;
-	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(), Size, Size, &Root); };
+	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(), Size, Size); };
 	auto Shows = [](const auto& Frame, uint32 Color) {
 		return std::ranges::contains(Frame.BatchData.GetQuads(), Color, &Mona::FMonaQuadInstance::Color);
 	};

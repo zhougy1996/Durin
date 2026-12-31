@@ -92,13 +92,7 @@ namespace Durin
 #if !DURIN_BUILD_SHIPPING
 		MONACORE_API auto Inspect(FVector2f Pixels) -> std::vector<FMonaWidgetInspection>;
 #endif
-		// Borrowed until the next update. Composited lists do not share the root's ranges.
-		auto GetCachedElementLists(const FMonaWindowElementList& List) const -> std::span<const FMonaCachedElementList>
-		{
-			if (&List != Publisher.CachedElements.Snapshot.get()) return {};
-			return Publisher.CachedElements.Lists;
-		}
-		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Publisher.CachedElements.Snapshot; }
+		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Publisher.Snapshot; }
 		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
 		auto GetStyleSource() const -> const std::shared_ptr<const FMonaStyleSource>& { return StyleSource; }
 		struct FToolTipTarget
@@ -298,7 +292,10 @@ namespace Durin
 		struct FPaintPublisher
 		{
 			auto Publish(FMonaWidgetRoot& Root) -> std::shared_ptr<const FMonaWindowElementList>;
-			FMonaCachedElementData CachedElements;
+			struct FPaintRange { size_t First, Count; };
+			std::shared_ptr<const FMonaWindowElementList> Snapshot;
+			std::vector<FPaintRange> Ranges;
+			bool bRetained = false;
 			bool HasViewport = false;
 		} Publisher;
 

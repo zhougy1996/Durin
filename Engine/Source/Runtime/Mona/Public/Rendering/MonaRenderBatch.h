@@ -31,12 +31,11 @@ namespace Durin::Mona
 		FMonaScissorRect Scissor;
 		static constexpr uint32 Unbound = UINT32_MAX;
 		uint32 Mask = Unbound, Image = Unbound;
-		bool External = false;
 		uint32 ReceiptIndex = Unbound;
 		int32 LayerId = 0;
 	};
 
-	// Ordered instance ranges. Slot numbers are local to the submission.
+	// Only the ordered batch ranges are drawn. Unbound viewports leave gaps in Instances.
 	struct FMonaBatchData
 	{
 		std::shared_ptr<const std::vector<FMonaQuadInstance>> Instances;

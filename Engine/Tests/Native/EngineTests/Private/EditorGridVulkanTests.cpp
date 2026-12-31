@@ -402,35 +402,26 @@ namespace Durin
 		auto NoImage = Shared, NoMask = Shared;
 		for (auto& Resource : NoImage.Resources) Resource.Artwork.reset();
 		for (auto& Resource : NoMask.Resources) Resource.Text.reset();
-		Paint[2].Color = 0xff00ff00;
-		auto Changed = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size, &Atlas);
-		FByteBuffer Actual, Expected, OnlyMask, OnlyImage, Partial, Reference, Restored;
+		FByteBuffer Actual, Expected, OnlyMask, OnlyImage;
 		EnqueueRenderCommand("MixedSurfaceReadback", [&](FRHICommandListImmediate& Cmd) {
 			FValidationFrame Frame(Cmd);
 			Mona::FSurfaceBuffers Buffers;
-			auto Render = [&](Mona::FMonaSurfaceSubmission& Packet, FByteBuffer& Bytes, Mona::FSurfaceBuffers& Storage) {
+			auto Render = [&](const Mona::FMonaSurfaceSubmission& Packet, FByteBuffer& Bytes) {
 				auto Target = GDynamicRHI->RHICreateTexture(Cmd,
 					FRHITextureCreateDesc::Create2D("MixedSurface", 64, 16, EPixelFormat::RGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
 				FConsumedViewportOutputs Outputs;
-				ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, *Resources, Storage, Packet, ERHIAccess::Discard, Outputs));
+				ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
 			};
-			Render(Separate, Expected, Buffers);
-			Render(Shared, Actual, Buffers);
-			Render(NoImage, OnlyMask, Buffers);
-			Render(NoMask, OnlyImage, Buffers);
-			Render(Changed, Partial, Buffers);
-			Render(Shared, Restored, Buffers);
-			Mona::FSurfaceBuffers Fresh;
-			Render(Changed, Reference, Fresh);
+			Render(Separate, Expected);
+			Render(Shared, Actual);
+			Render(NoImage, OnlyMask);
+			Render(NoMask, OnlyImage);
 		});
 		FlushRenderingCommands();
 		ASSERT_EQ(Actual.size(), 64u * 16 * 4);
-		EXPECT_NE(Actual, Partial);
-		EXPECT_EQ(Reference, Partial);
-		EXPECT_EQ(Actual, Restored);
 		ASSERT_EQ(Expected.size(), Actual.size());
 		ASSERT_EQ(OnlyMask.size(), Actual.size());
 		ASSERT_EQ(OnlyImage.size(), Actual.size());

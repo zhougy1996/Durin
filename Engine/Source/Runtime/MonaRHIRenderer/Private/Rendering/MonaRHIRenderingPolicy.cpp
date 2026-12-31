@@ -151,33 +151,9 @@ namespace Durin::Mona
 
 	auto FSurfaceBuffers::UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> void
 	{
-		// Compare the final stream actually bound by this surface, after viewport compaction.
-		if (UploadedInstances == Batch.Instances) return;
-		const auto Previous = std::exchange(UploadedInstances, Batch.Instances);
+		if (Batch.Batches.empty() || UploadedInstances.lock() == Batch.Instances) return;
 		const auto& Instances = Batch.GetQuads();
-		if (Instances.empty()) return;
-
-		constexpr uint32 Stride = sizeof(FMonaQuadInstance);
-		const auto Size = static_cast<uint32>(Instances.size()) * Stride;
-		if (Previous && Previous->size() == Instances.size())
-		{
-			// Keep one contiguous write even if several disjoint runs changed.
-			auto Unchanged = [&](size_t I) {
-				return std::memcmp(&(*Previous)[I], &Instances[I], Stride) == 0;
-			};
-			size_t First = 0, End = Instances.size();
-			while (First < End && Unchanged(First)) ++First;
-			while (First < End && Unchanged(End - 1)) --End;
-			if (First == End) return;
-			if (First || End < Instances.size())
-			{
-				const auto Bytes = static_cast<uint32>(End - First) * Stride;
-				Cmd.WriteBuffer(Quads, Instances.data() + First, Bytes, static_cast<uint32>(First) * Stride);
-				Cmd.Transition({Quads, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
-				return;
-			}
-		}
-
+		const auto Size = static_cast<uint32>(Instances.size() * sizeof(FMonaQuadInstance));
 		if (!Quads || Quads->GetSize() < Size)
 		{
 			auto Desc = FRHIBufferCreateDesc::CreateVertex("MonaQuads", std::max(4096u, Size));
@@ -188,6 +164,7 @@ namespace Durin::Mona
 		std::memcpy(Data, Instances.data(), Size);
 		GDynamicRHI->RHIUnlockBuffer(Cmd, Quads);
 		Cmd.Transition({Quads, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
+		UploadedInstances = Batch.Instances;
 	}
 
 	auto FMonaRHIRenderingPolicy::DrawElements(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,

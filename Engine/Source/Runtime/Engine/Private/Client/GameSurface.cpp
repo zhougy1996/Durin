@@ -192,7 +192,7 @@ namespace Durin
 		if (Logical.x <= 0 || Logical.y <= 0) return {};
 		auto List = Paint(Logical);
 		if (!List) return {};
-		auto Submission = Batcher.AddCachedElements(List, Logical, Viewport->GetDesiredSize(), &GetWidgetRoot());
+		auto Submission = Batcher.AddCachedElements(List, Logical, Viewport->GetDesiredSize());
 		auto Draw = Renderer.Prepare(std::move(Submission));
 		if (!Draw || !Presented) return Draw;
 		return [Draw = std::move(Draw), Receipt = Presented](FRHICommandListImmediate& Cmd, FRHITexture* Target,

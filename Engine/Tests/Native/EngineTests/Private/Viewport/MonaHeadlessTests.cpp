@@ -37,7 +37,7 @@ TEST(FMonaHeadlessTests, RetainedViewportSamplesTheCurrentProducerAndLeasesOnlyS
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
 	auto Publication = Root.Update();
 	Mona::FMonaElementBatcher Batcher;
-	auto Submit = [&](FVector2f Pixels) { return Batcher.AddCachedElements(Publication, Size, Pixels, &Root); };
+	auto Submit = [&](FVector2f Pixels) { return Batcher.AddCachedElements(Publication, Size, Pixels); };
 	EXPECT_TRUE(Submit(Size).BatchData.Batches.empty());
 
 	Source->Current = {std::make_shared<IMonaRenderResource>(), std::make_shared<FViewportOutputReceipt>()};
@@ -85,20 +85,21 @@ TEST(FMonaHeadlessTests, StableLayersSurviveLateViewportBindingAndMissingProduce
 	Paint->push_back({Rect, Rect, 0x80ffffff, B});
 	FMonaDrawElement::MakeBox(*Paint, 0, {Rect}, 0x80445566);
 	Mona::FMonaElementBatcher Batcher;
-	auto First = Batcher.AddCachedElements(Paint, Size, Size);
-	ASSERT_EQ(First.BatchData.GetQuads().size(), 4u);
-	EXPECT_EQ(First.BatchData.GetQuads()[0].Color, 0x80112233u);
-	EXPECT_EQ(First.BatchData.GetQuads()[2].Color, 0x80445566u);
-	ASSERT_EQ(First.Receipts.size(), 2u);
-	EXPECT_EQ(First.Receipts.front(), B->Current.Receipt);
-	EXPECT_EQ(First.Receipts.back(), A->Current.Receipt);
+	using FDraws = std::vector<std::pair<uint32, std::shared_ptr<FViewportOutputReceipt>>>;
+	auto Draws = [&] {
+		const auto Frame = Batcher.AddCachedElements(Paint, Size, Size);
+		FDraws Result;
+		for (const auto& Batch : Frame.BatchData.Batches)
+			for (uint32 I = Batch.First; I < Batch.First + Batch.Count; ++I)
+				Result.emplace_back(Frame.BatchData.GetQuads().at(I).Color, Frame.ReceiptFor(Batch));
+		return Result;
+	};
+	EXPECT_EQ(Draws(), (FDraws{
+		{0x80112233u, nullptr}, {0x80ffffffu, B->Current.Receipt},
+		{0x80445566u, nullptr}, {0x80ffffffu, A->Current.Receipt}}));
 	B.reset();
-	auto Next = Batcher.AddCachedElements(Paint, Size, Size);
-	ASSERT_EQ(Next.BatchData.GetQuads().size(), 3u);
-	EXPECT_EQ(Next.BatchData.GetQuads()[1].Color, 0x80445566u);
-	ASSERT_EQ(Next.Receipts.size(), 1u);
-	EXPECT_EQ(Next.Receipts.front(), A->Current.Receipt);
-	EXPECT_EQ(Next.BatchData.Batches.back().LayerId, 4);
+	EXPECT_EQ(Draws(), (FDraws{
+		{0x80112233u, nullptr}, {0x80445566u, nullptr}, {0x80ffffffu, A->Current.Receipt}}));
 }
 
 TEST(FMonaHeadlessTests, InvalidGeometryDoesNotHideAdjacentLayers)
@@ -153,11 +154,11 @@ TEST(FMonaHeadlessTests, NestedClipAndWidgetTransformSurviveSkippedPublications)
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
 	ASSERT_TRUE(Root.SetContent(Diagram));
 	Mona::FMonaElementBatcher Batcher;
-	auto Old = Batcher.AddCachedElements(Root.Update(), Size, Size, &Root);
+	auto Old = Batcher.AddCachedElements(Root.Update(), Size, Size);
 	Diagram->Change(8);
 	Root.Update();
 	Diagram->Change(18);
-	auto Live = Batcher.AddCachedElements(Root.Update(), Size, Size, &Root);
+	auto Live = Batcher.AddCachedElements(Root.Update(), Size, Size);
 	const auto& Quads = Live.BatchData.GetQuads();
 	ASSERT_GE(Quads.size(), 3u);
 	EXPECT_EQ(Quads.front().Color, 0xff00ff00u);
@@ -183,7 +184,7 @@ TEST(FMonaHeadlessTests, NestedClipAndWidgetTransformSurviveSkippedPublications)
 	}
 }
 
-TEST(FMonaHeadlessTests, AReusedLayerGroupCannotReorderAcrossItsSibling)
+TEST(FMonaHeadlessTests, LayersSortWithinEachWidgetPaintPhase)
 {
 	using namespace Durin;
 	struct MLayer final : MLeafWidget
@@ -202,15 +203,12 @@ TEST(FMonaHeadlessTests, AReusedLayerGroupCannotReorderAcrossItsSibling)
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
 	ASSERT_TRUE(Root.SetContent(Stack));
-	Mona::FMonaElementBatcher Batcher;
-	Batcher.AddCachedElements(Root.Update(), Size, Size, &Root);
-	Front->SetColor(0x80808080);
-	auto Live = Batcher.AddCachedElements(Root.Update(), Size, Size, &Root);
+	auto Live = Mona::FMonaElementBatcher::AddElements(*Root.Update(), Size, Size);
 	const auto& Quads = Live.BatchData.GetQuads();
 	ASSERT_EQ(Quads.size(), 3u);
 	EXPECT_EQ(Quads[0].Color, 0x80ff0000u);
 	EXPECT_EQ(Quads[1].Color, 0x800000ffu);
-	EXPECT_EQ(Quads[2].Color, 0x80808080u);
+	EXPECT_EQ(Quads[2].Color, 0x8000ff00u);
 }
 
 TEST(FMonaHeadlessTests, PreeditReplacesTheSelectionWithoutPublishingUntilAccepted)
