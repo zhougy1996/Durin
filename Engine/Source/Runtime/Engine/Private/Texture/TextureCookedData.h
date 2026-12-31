@@ -51,7 +51,7 @@ namespace Durin::TexturePrivate
 			Value = &Prepared->Primary;
 		}
 		SerializeBulkField(Record, {WireOwner,
-			FName("PlatformData"), FArchiveLogicalTypeDescriptor::BulkData()}, *Value, {.Alignment = TexturePayloadAlignment,
+			FName("PlatformData"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData)}, *Value, {.Alignment = TexturePayloadAlignment,
 			.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 	}
 

@@ -28,7 +28,7 @@ inspect all asset records; class-specific operations select an exact asset.
 `FAssetData::IsMapAsset()` identifies World exports. `FPackageData::ContainsMap()`
 reports whether the package contains a World. Cache schema 12 stores the saved hash, exported class names, custom versions and persistent
 `PackageFlags` mask, including `ContainsMap` and `CookGenerated`. Both file
-extensions share a catalog key. DAST v20 stores the mask in the fixed summary.
+extensions share a catalog key. DAST stores the mask in the fixed summary.
 Bounded scans and full reads project the same flags even before project
 classes register. The GameThread uses registered classes for per-export
 World identification. The summary remains authoritative for package queries.

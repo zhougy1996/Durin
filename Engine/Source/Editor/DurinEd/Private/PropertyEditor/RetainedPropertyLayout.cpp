@@ -61,8 +61,7 @@ namespace Durin::PropertyEditor
 
 	auto FObjectPropertyEdit::ReadState() const -> TPropertyRead<FReferenceDisplay>
 	{
-		using DurinCodeGen::EPropertyGenFlags;
-		if (Leaf->GetKind() == EPropertyGenFlags::Object)
+		if (Leaf->IsA<FObjectProperty>())
 		{
 			const auto [Access, Key] = Handle->Read<FObjectKey>();
 			if (Access == FPropertyAccess::MultipleValues) return {Access, {Key, "Multiple Values", false, true}};
@@ -71,7 +70,7 @@ namespace Durin::PropertyEditor
 			return {Access, {Key, Object ? GetReferenceName(*Object)
 				: Key.IsNull() ? "None" : "Unavailable", false, !Key.IsNull()}};
 		}
-		if (Leaf->GetKind() == EPropertyGenFlags::SoftObject)
+		if (Leaf->IsA<FSoftObjectProperty>())
 		{
 			const auto [Access, Path] = Handle->Read<FSoftObjectPath>();
 			if (Access == FPropertyAccess::MultipleValues) return {Access, {Path, "Multiple Values", false, true}};
@@ -148,8 +147,8 @@ namespace Durin::PropertyEditor
 	FDetailPropertyBinding::FDetailPropertyBinding(DObject& InOwner, std::string_view InLabel, FBinding InBinding)
 		: Label(InLabel), Binding(std::move(InBinding)), Owner(&InOwner)
 	{
-		if (const auto* Leaf = std::visit([](const auto& Edit) { return Edit->GetLeaf(); }, Binding))
-			ToolTip = Leaf->GetTypedMetadata().ToolTip;
+		if (const auto* Leaf = std::visit([](const auto& Edit) -> const FProperty* { return Edit->GetLeaf(); }, Binding))
+			ToolTip = Leaf->GetMetaData("ToolTip");
 	}
 
 	auto FDetailBindingSet::Bind(const std::shared_ptr<IPropertyHandle>& Handle, std::function<bool(bool)> Update, bool Live) -> void

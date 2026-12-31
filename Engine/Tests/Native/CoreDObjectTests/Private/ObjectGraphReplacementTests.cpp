@@ -106,12 +106,12 @@ namespace
 				static const auto Fixed = FObjectPropertyParams::ObjectPtr<DObject>("Fixed", EPropertyFlags::None,
 					2, STRUCT_OFFSET_UINT16(DReplacementOwner, FixedReferences), &DObject::StaticClass);
 				static const auto Inner = FObjectPropertyParams::ObjectPtr<DObject>("Inner", EPropertyFlags::None, 1, 0, &DObject::StaticClass);
-				static const FArrayPropertyParams ListValue{"ListValue", EPropertyFlags::None, 1, 0, &Inner, &TArrayOpsResolver<List>::Get};
+				static const FArrayPropertyParams ListValue{"ListValue", EPropertyFlags::None, 1, 0, &Inner, &ResolveArrayBinding<List>};
 				static const FArrayPropertyParams NestedValue{"Nested", EPropertyFlags::None, 1,
-					STRUCT_OFFSET_UINT16(DReplacementOwner, NestedReferences), &ListValue, &TArrayOpsResolver<Nested>::Get};
+					STRUCT_OFFSET_UINT16(DReplacementOwner, NestedReferences), &ListValue, &ResolveArrayBinding<Nested>};
 				static const auto Key = FObjectPropertyParams::Raw<DObject>("Key", EPropertyFlags::None, 1, 0, &DObject::StaticClass);
 				static const FMapPropertyParams MapValue{"Map", EPropertyFlags::None, 1,
-					STRUCT_OFFSET_UINT16(DReplacementOwner, MapReferences), &Key, &ListValue, &TMapOpsResolver<Map>::Get};
+					STRUCT_OFFSET_UINT16(DReplacementOwner, MapReferences), &Key, &ListValue, &ResolveMapBinding<Map>};
 				static const FStructPropertyParams StructValue{"Struct", EPropertyFlags::None, 1,
 					STRUCT_OFFSET_UINT16(DReplacementOwner, StructReference), &NestedReferenceStruct};
 				static const FPropertyParamsBase* Properties[]{&Ref, &Fixed, &NestedValue, &MapValue, &StructValue};
@@ -129,12 +129,11 @@ namespace
 		{
 			DObject::Serialize(Record);
 			{
-				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Weak", FArchiveLogicalTypeDescriptor::WeakObject()}, Weak.GetBase());
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Weak", FPropertyTypeName::Object()}, Weak.GetBase());
 			}
 			{
-				auto Type = FArchiveLogicalTypeDescriptor::Scalar(true, 32);
-				Type.NativeFieldVersion = NativeVersion;
-				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Value", Type}, Value);
+				auto Type = FPropertyTypeName::Scalar<int32>();
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Value", Type, NativeVersion}, Value);
 			}
 		}
 		Ptr Reference;

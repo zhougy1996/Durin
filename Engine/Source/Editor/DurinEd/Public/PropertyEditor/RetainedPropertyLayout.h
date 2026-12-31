@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Math/Color.h"
 #include "DObject/ObjectKey.h"
+#include "DObject/DurinPropertyTypes.h"
 #include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/NumericPropertyEdit.h"
 #include "PropertyEditor/DetailWidgetRow.h"
@@ -60,10 +61,10 @@ namespace Durin::PropertyEditor
 	class FObjectPropertyEdit
 	{
 	public:
-		FObjectPropertyEdit(std::shared_ptr<IPropertyHandle> InHandle, const FProperty& Field)
+		FObjectPropertyEdit(std::shared_ptr<IPropertyHandle> InHandle, const FObjectPropertyBase& Field)
 			: Handle(std::move(InHandle)), Leaf(&Field) {}
 		auto GetMemberProperty() const -> const FProperty* { return Handle->GetMemberProperty(); }
-		auto GetLeaf() const -> const FProperty* { return Leaf; }
+		auto GetLeaf() const -> const FObjectPropertyBase* { return Leaf; }
 		auto GetHandle() const -> const std::shared_ptr<IPropertyHandle>& { return Handle; }
 		auto IsEditable() const -> bool { return Handle->IsEditable(); }
 		DURINED_API auto ReadState() const -> TPropertyRead<FReferenceDisplay>;
@@ -73,7 +74,7 @@ namespace Durin::PropertyEditor
 
 	private:
 		std::shared_ptr<IPropertyHandle> Handle;
-		const FProperty* Leaf;
+		const FObjectPropertyBase* Leaf;
 	};
 
 	class FEnumPropertyEdit final : public TDiscretePropertyEdit<FPropertyEnumValue>

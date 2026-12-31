@@ -69,7 +69,9 @@ namespace Durin::PropertyEditor
 	{
 		FNumericPropertyParams Params;
 		if (!MetadataField) return Params;
-		const auto& Meta = MetadataField->GetTypedMetadata();
+		static constexpr FPropertyNumericMetadata Defaults;
+		const auto* Numeric = MetadataField->GetNumericMetadata();
+		const auto& Meta = Numeric ? *Numeric : Defaults;
 		Params.Minimum = PropertyNumberValue(Meta.ClampMin);
 		Params.Maximum = PropertyNumberValue(Meta.ClampMax);
 		Params.SliderMinimum = PropertyNumberValue(Meta.UIMin);

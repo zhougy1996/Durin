@@ -872,7 +872,6 @@ namespace Durin
 		FClassDeferredRegistry& ClassRegistry = FClassDeferredRegistry::Get();
 		FEnumDeferredRegistry& EnumRegistry = FEnumDeferredRegistry::Get();
 
-		std::vector<DStruct*> BatchStructs;
 		{
 			FTypeRegistrationBatch Batch;
 			RegisterAllCompiledInClasses();
@@ -885,7 +884,6 @@ namespace Durin
 
 			for (DStruct* Struct : Batch.Structs) require(Struct->Link());
 			for (DClass* Class : Batch.Classes) require(Class->Link());
-			BatchStructs = std::move(Batch.Structs);
 		}
 
 		std::vector<DClass*> BatchClasses;
@@ -908,7 +906,6 @@ namespace Durin
 			requiref(Error == EFunctionLinkError::None, "Failed to link functions for '{}': {}",
 				Class->GetQualifiedName().ToString(), ToString(Class->GetFunctionLinkDiagnostic()));
 		}
-		(void)Private::CreateDStructDefaultsForBatch(BatchStructs);
 		(void)Private::CreateClassDefaultObjectsForBatch(BatchClasses);
 
 		ClassRegistry.ClearRegistrations();

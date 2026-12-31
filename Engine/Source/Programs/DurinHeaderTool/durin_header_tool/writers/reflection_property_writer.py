@@ -148,9 +148,9 @@ def _property_definition(class_info, name: str, value: ValueType, symbols: Expor
     if value.kind in ("Struct", "Enum"):
         initializer = f"{{ {args}, {helper}{metadata_arguments} }}"
     elif value.kind == "Array":
-        initializer = f"{{ {args}, {child}Inner, &Durin::ResolveArrayOps<{cpp}>{metadata_arguments} }}"
+        initializer = f"{{ {args}, {child}Inner, &Durin::ResolveArrayBinding<{cpp}>{metadata_arguments} }}"
     elif value.kind == "Map":
-        initializer = f"{{ {args}, {child}Key, {child}Value, &Durin::ResolveMapOps<{cpp}>{metadata_arguments} }}"
+        initializer = f"{{ {args}, {child}Key, {child}Value, &Durin::ResolveMapBinding<{cpp}>{metadata_arguments} }}"
     elif value.kind in ("SoftObject", "WeakObject"):
         initializer = f"{factory}::Create<{cpp}>({args}, {helper}{metadata_arguments})"
     elif value.kind in ("Object", "ObjectPtr"):

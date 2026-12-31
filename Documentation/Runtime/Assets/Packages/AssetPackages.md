@@ -78,7 +78,7 @@ removal; selection and confirmation belong to `ObjectTools.h` and
 Ownership is deliberately one-way:
 
 - `CoreDObject` owns format-neutral linker tables, canonical tagged values,
-  DAST v20 reads and writes, generic live graph capture, package persistence,
+  DAST reads and writes, generic live graph capture, package persistence,
   and bounded validation. See [Package Persistence](../../ObjectSystem/PackagePersistence.md).
 - `AssetRegistry` owns canonical mounted-file discovery, bounded front-matter
   reads, and immutable package metadata/dependency snapshots.
@@ -525,7 +525,7 @@ a separate query.
 
 ### Defaults And Version Policy
 
-Ordinary `SavePackage(Package)` writes v20 deltas against paired class/default
+Ordinary `SavePackage(Package)` writes deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
@@ -579,7 +579,7 @@ canonical logical key token; insertion order and hash-table history cannot
 change package bytes. Floating NaNs use canonical bit patterns while signed
 zero and infinities retain their exact bits.
 
-The v20 writer accepts edited linker tables with local indices. Persisted
+The DAST writer accepts edited linker tables with local indices. Persisted
 references must use final table indices. Properties and Struct fields retain
 the supplied order. External BulkData offsets follow value order. Registry must match the final extent and digest.
 Validate edited input even when capture previously checked it. Reject duplicate
@@ -1031,12 +1031,12 @@ fingerprints. It constructs no `DObject`, loads no dependency, invokes no
 callback, and writes no authored file. The Editor compatibility window and
 `DevTool asset check` consume the same deterministic records.
 
-Canonical resave writes v20 through ordinary saving and accepts supported-format
+Canonical resave writes DAST through ordinary saving and accepts supported-format
 inputs. Planning captures exact package identity, main/bulk fingerprint,
 format, entry kind, residency, Dirty conflicts, compatibility, and evidence.
 Apply revalidates the fingerprint, loads through the ordinary package reader when
 required, waits for family-owned save-readiness recovery, and publishes through
-`SavePackages`. Verification rereads the exact v20 closure and
+`SavePackages`. Verification rereads the exact package closure and
 requires compatible current-format output with no remaining selected evidence;
 failure restores the prior closure and Registry state. Project batches stop at
 cancellation but do not claim project-wide atomicity.

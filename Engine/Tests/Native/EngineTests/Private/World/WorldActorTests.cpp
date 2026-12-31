@@ -43,7 +43,7 @@ namespace
 			auto& Ar = Record.GetArchive();
 			AActor::Serialize(Record);
 			if (Ar.GetPurpose() == Durin::EArchivePurpose::Duplicate)
-				SerializeField(Record, {StaticClass()->GetQualifiedName(), "WeakTarget", Durin::FArchiveLogicalTypeDescriptor::WeakObject()}, WeakTarget);
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "WeakTarget", Durin::FPropertyTypeName::Object()}, WeakTarget);
 		}
 
 		std::vector<std::pair<Durin::FActorGeneratedComponentKey, Durin::DClass*>> Desired;

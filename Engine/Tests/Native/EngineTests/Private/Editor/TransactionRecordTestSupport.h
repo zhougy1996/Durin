@@ -41,15 +41,6 @@ namespace Durin::Tests::ObjectState
 		static auto Capture(DObject& Object) { return FObjectRecord::CaptureWhole(Object); }
 	};
 
-	template<typename T>
-	inline auto SetValueLifecycle(Durin::FProperty& Property) -> void
-	{
-		const auto Ops = Durin::DurinCodeGen::MakePropertyValueOps<T>();
-		Property.SetValueLifecycle(
-			Ops.ValueSize, Ops.ValueAlignment, Ops.InitializeValue, Ops.DestroyValue,
-			Ops.CopyConstructValue, Ops.CopyAssignValue);
-	}
-
 	struct FRecordNestedValue
 	{
 		int32 Count = 0;
@@ -104,24 +95,21 @@ namespace Durin::Tests::ObjectState
 			Class->SetSuperStructBase(Durin::DObject::StaticClass());
 			Class->SetTypeNames("DTransactionRecordParticipant", "", "");
 
-			auto* ValueProperty = new Durin::FNumericProperty(
+			auto* ValueProperty = new Durin::FInt32Property(
 				Durin::FFieldVariant(Class), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Value),
-				sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*ValueProperty);
+				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Value));
 
 			auto* HardProperty = new Durin::FObjectProperty(
 				Durin::FFieldVariant(Class), Durin::FName("Hard"), Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Hard),
 				sizeof(Durin::TObjectPtr<Durin::DObject>),
-				Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(), true,
+				Durin::DObject::StaticClass(), true,
 				[](const void* Value) -> Durin::DObject* {
 					return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get();
 				},
 				[](void* Value, Durin::DObject* Object) {
 					*static_cast<Durin::TObjectPtr<Durin::DObject>*>(Value) = Object;
 				});
-			SetValueLifecycle<Durin::TObjectPtr<Durin::DObject>>(*HardProperty);
 
 			auto* WeakProperty = new Durin::FWeakObjectProperty(
 				Durin::FFieldVariant(Class), Durin::FName("Weak"), Durin::EObjectFlags::NoFlags,
@@ -134,7 +122,6 @@ namespace Durin::Tests::ObjectState
 				[](const void* Value) -> const Durin::FWeakObjectPtr* {
 					return &static_cast<const Durin::TWeakObjectPtr<Durin::DObject>*>(Value)->GetBase();
 				});
-			SetValueLifecycle<Durin::TWeakObjectPtr<Durin::DObject>>(*WeakProperty);
 
 			auto* SoftProperty = new Durin::FSoftObjectProperty(
 				Durin::FFieldVariant(Class), Durin::FName("Soft"), Durin::EObjectFlags::NoFlags,
@@ -146,76 +133,58 @@ namespace Durin::Tests::ObjectState
 				[](const void* Value) -> const Durin::FSoftObjectPtr* {
 					return &static_cast<const Durin::TSoftObjectPtr<Durin::DObject>*>(Value)->GetBase();
 				});
-			SetValueLifecycle<Durin::TSoftObjectPtr<Durin::DObject>>(*SoftProperty);
 
-			auto* ArrayInner = new Durin::FNumericProperty(
+			auto* ArrayInner = new Durin::FInt32Property(
 				Durin::FFieldVariant(), Durin::FName("Numbers_Inner"), Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-				Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*ArrayInner);
+				Durin::EPropertyFlags::None, 1, 0);
 			auto* ArrayProperty = new Durin::FArrayProperty(
 				Durin::FFieldVariant(Class), Durin::FName("Numbers"), Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Numbers),
-				sizeof(std::vector<int32>), Durin::DurinCodeGen::EPropertyGenFlags::Array,
-				nullptr, Durin::ResolveArrayOps<std::vector<int32>>());
+				sizeof(std::vector<int32>), Durin::ResolveArrayBinding<std::vector<int32>>());
 			ArrayProperty->SetInner(ArrayInner);
-			SetValueLifecycle<std::vector<int32>>(*ArrayProperty);
 
 			auto* MapKey = new Durin::FStringProperty(
 				Durin::FFieldVariant(), Durin::FName("Values_Key"), Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(std::string),
-				Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr);
-			SetValueLifecycle<std::string>(*MapKey);
-			auto* MapValue = new Durin::FNumericProperty(
+				Durin::EPropertyFlags::None, 1, 0);
+			auto* MapValue = new Durin::FInt32Property(
 				Durin::FFieldVariant(), Durin::FName("Values_Value"), Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-				Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*MapValue);
+				Durin::EPropertyFlags::None, 1, 0);
 			auto* MapProperty = new Durin::FMapProperty(
 				Durin::FFieldVariant(Class), Durin::FName("Values"), Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Values),
-				sizeof(FRecordMap), Durin::DurinCodeGen::EPropertyGenFlags::Map,
-				nullptr, Durin::ResolveMapOps<FRecordMap>());
+				sizeof(FRecordMap), Durin::ResolveMapBinding<FRecordMap>());
 			MapKey->SetOwner(Durin::FFieldVariant(MapProperty));
 			MapValue->SetOwner(Durin::FFieldVariant(MapProperty));
 			MapProperty->SetKeyProp(MapKey);
 			MapProperty->SetValueProp(MapValue);
-			SetValueLifecycle<FRecordMap>(*MapProperty);
 
 			auto* NestedStruct = new Durin::DStruct(
 				Durin::EC_StaticConstructor, Durin::FName("Tests::FRecordNestedValue"),
 				Durin::FName("FRecordNestedValue"), sizeof(FRecordNestedValue),
 				alignof(FRecordNestedValue), Durin::EObjectFlags::Transient);
 			NestedStruct->InitializeOps(&Durin::GetDStructOps<FRecordNestedValue>());
-			auto* NestedCount = new Durin::FNumericProperty(
+			auto* NestedCount = new Durin::FInt32Property(
 				Durin::FFieldVariant(NestedStruct), Durin::FName("Count"), Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, offsetof(FRecordNestedValue, Count), sizeof(int32),
-				Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*NestedCount);
-			auto* NestedSession = new Durin::FNumericProperty(Durin::FFieldVariant(NestedStruct), "Session", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::Transient, 1, offsetof(FRecordNestedValue, Session), sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*NestedSession);
-			auto* NestedIgnored = new Durin::FNumericProperty(Durin::FFieldVariant(NestedStruct), "Ignored", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::NonTransactional, 1, offsetof(FRecordNestedValue, Ignored), sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*NestedIgnored);
+				Durin::EPropertyFlags::None, 1, offsetof(FRecordNestedValue, Count));
+			auto* NestedSession = new Durin::FInt32Property(Durin::FFieldVariant(NestedStruct), "Session", Durin::EObjectFlags::NoFlags,
+				Durin::EPropertyFlags::Transient, 1, offsetof(FRecordNestedValue, Session));
+			auto* NestedIgnored = new Durin::FInt32Property(Durin::FFieldVariant(NestedStruct), "Ignored", Durin::EObjectFlags::NoFlags,
+				Durin::EPropertyFlags::NonTransactional, 1, offsetof(FRecordNestedValue, Ignored));
 			auto* NestedReference = new Durin::FObjectProperty(Durin::FFieldVariant(NestedStruct), "IgnoredReference", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::NonTransactional, 1, offsetof(FRecordNestedValue, IgnoredReference), sizeof(Durin::TObjectPtr<Durin::DObject>),
-				Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(), true,
+				Durin::DObject::StaticClass(), true,
 				[](const void* Value) -> Durin::DObject* { return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get(); },
 				[](void* Value, Durin::DObject* Object) { *static_cast<Durin::TObjectPtr<Durin::DObject>*>(Value) = Object; });
-			SetValueLifecycle<Durin::TObjectPtr<Durin::DObject>>(*NestedReference);
 			NestedCount->SetNext(NestedSession); NestedSession->SetNext(NestedIgnored); NestedIgnored->SetNext(NestedReference);
 			auto* NestedHard = new Durin::FObjectProperty(Durin::FFieldVariant(NestedStruct), "HardReference", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::None, 1, offsetof(FRecordNestedValue, HardReference), sizeof(Durin::TObjectPtr<Durin::DObject>),
-				Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(), true,
+				Durin::DObject::StaticClass(), true,
 				[](const void* Value) -> Durin::DObject* { return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get(); },
 				[](void* Value, Durin::DObject* Object) { *static_cast<Durin::TObjectPtr<Durin::DObject>*>(Value) = Object; });
-			SetValueLifecycle<Durin::TObjectPtr<Durin::DObject>>(*NestedHard);
 			auto* NestedWeak = new Durin::FWeakObjectProperty(Durin::FFieldVariant(NestedStruct), "WeakReference", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::None, 1, offsetof(FRecordNestedValue, WeakReference), sizeof(Durin::TWeakObjectPtr<Durin::DObject>), Durin::DObject::StaticClass(),
 				[](void* Value) -> Durin::FWeakObjectPtr* { return &static_cast<Durin::TWeakObjectPtr<Durin::DObject>*>(Value)->GetBase(); },
 				[](const void* Value) -> const Durin::FWeakObjectPtr* { return &static_cast<const Durin::TWeakObjectPtr<Durin::DObject>*>(Value)->GetBase(); });
-			SetValueLifecycle<Durin::TWeakObjectPtr<Durin::DObject>>(*NestedWeak);
 			NestedReference->SetNext(NestedHard); NestedHard->SetNext(NestedWeak);
 			NestedStruct->SetChildProperties(NestedCount);
 			auto* NestedProperty = new Durin::FStructProperty(
@@ -223,12 +192,10 @@ namespace Durin::Tests::ObjectState
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, Nested),
 				NestedStruct);
 
-			auto* SessionProperty = new Durin::FNumericProperty(Durin::FFieldVariant(Class), "SessionValue", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::Transient, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, SessionValue), sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*SessionProperty);
-			auto* UnrecordedProperty = new Durin::FNumericProperty(Durin::FFieldVariant(Class), "UnrecordedValue", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::NonTransactional, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, UnrecordedValue), sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-			SetValueLifecycle<int32>(*UnrecordedProperty);
+			auto* SessionProperty = new Durin::FInt32Property(Durin::FFieldVariant(Class), "SessionValue", Durin::EObjectFlags::NoFlags,
+				Durin::EPropertyFlags::Transient, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, SessionValue));
+			auto* UnrecordedProperty = new Durin::FInt32Property(Durin::FFieldVariant(Class), "UnrecordedValue", Durin::EObjectFlags::NoFlags,
+				Durin::EPropertyFlags::NonTransactional, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, UnrecordedValue));
 			ValueProperty->SetNext(SessionProperty);
 			SessionProperty->SetNext(UnrecordedProperty);
 			UnrecordedProperty->SetNext(HardProperty);
@@ -239,21 +206,17 @@ namespace Durin::Tests::ObjectState
 			MapProperty->SetNext(NestedProperty);
 			auto* NestedArray = new Durin::FArrayProperty(Durin::FFieldVariant(Class), "NestedArray", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, NestedArray),
-				sizeof(std::vector<FRecordNestedValue>), Durin::DurinCodeGen::EPropertyGenFlags::Array,
-				nullptr, Durin::ResolveArrayOps<std::vector<FRecordNestedValue>>());
+				sizeof(std::vector<FRecordNestedValue>), Durin::ResolveArrayBinding<std::vector<FRecordNestedValue>>());
 			NestedArray->SetInner(new Durin::FStructProperty(Durin::FFieldVariant(), "Element", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::None, 1, 0, NestedStruct));
-			SetValueLifecycle<std::vector<FRecordNestedValue>>(*NestedArray);
 			auto* NestedMap = new Durin::FMapProperty(Durin::FFieldVariant(Class), "NestedMap", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DTransactionRecordParticipant, NestedMap),
-				sizeof(FRecordStructMap), Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, Durin::ResolveMapOps<FRecordStructMap>());
+				sizeof(FRecordStructMap), Durin::ResolveMapBinding<FRecordStructMap>());
 			auto* NestedKey = new Durin::FStringProperty(Durin::FFieldVariant(), "Key", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(std::string), Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr);
-			SetValueLifecycle<std::string>(*NestedKey);
+				Durin::EPropertyFlags::None, 1, 0);
 			NestedMap->SetKeyProp(NestedKey);
 			NestedMap->SetValueProp(new Durin::FStructProperty(Durin::FFieldVariant(), "Value", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::None, 1, 0, NestedStruct));
-			SetValueLifecycle<FRecordStructMap>(*NestedMap);
 			NestedProperty->SetNext(NestedArray); NestedArray->SetNext(NestedMap);
 			Class->SetChildProperties(ValueProperty);
 			require(Class->Link());
@@ -275,9 +238,8 @@ namespace Durin::Tests::ObjectState
 			DObject::Serialize(Record);
 			if (Archive.IsSaving() && Archive.IsTransacting()) ++SerializationSaves;
 			if (Archive.IsLoading() && Archive.IsTransacting()) ++SerializationLoads;
-			auto Type = Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32);
-			Type.NativeFieldVersion = NativeFieldVersion;
-			SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeValue", Type, 1}, NativeValue);
+			auto Type = Durin::FPropertyTypeName::Scalar<int32>();
+			SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeValue", Type, NativeFieldVersion}, NativeValue);
 		}
 		uint32 NativeFieldVersion = 1;
 		int32 NativeValue = 0;

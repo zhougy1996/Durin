@@ -233,13 +233,13 @@ namespace Durin::PropertyEditor
 			}
 			const auto Revision = GetRevision();
 			return Publish(Change, Flags, [&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft&) -> std::expected<void, std::string> {
-				uint64 Count;
-				if (GetRevision() != Revision || Field->GetNum(Leaf.Container, Count, Leaf.ArrayIndex) != EContainerOpResult::Success
-					|| (Index && Count != Size->Minimum))
+				const FScriptArrayHelper Array(*Field, Field->GetValuePtr(Leaf.Container, Leaf.ArrayIndex));
+				const uint64 Count = Array.Num();
+				if (GetRevision() != Revision || (Index && Count != Size->Minimum))
 					return std::unexpected("The array changed during the edit.");
 				auto Resize = [&](uint64 Length) -> std::expected<void, std::string> {
-					if (auto Result = Field->Resize(Leaf.Container, Length, Leaf.ArrayIndex); !Result)
-						return std::unexpected(ToString(Result.error()));
+					if (Array.Resize(Length) != EContainerOpResult::Success)
+						return std::unexpected("The array cannot be resized.");
 					return {};
 				};
 				if (Clear) return Resize(0);
@@ -250,7 +250,7 @@ namespace Durin::PropertyEditor
 				{
 					if (auto Result = Resize(Count + 1); !Result) return Result;
 				}
-				if (From != To && Field->MoveElement(Leaf.Container, From, To, Leaf.ArrayIndex) != EContainerOpResult::Success)
+				if (From != To && Array.MoveElement(From, To) != EContainerOpResult::Success)
 					return std::unexpected("The array cannot move this element.");
 				if (Remove) return Resize(Count - 1);
 				return {};
@@ -307,7 +307,7 @@ namespace Durin::PropertyEditor
 				{
 					Enum->SetValueFromUInt64(Storage.GetContainer(), Entry.Value, 0);
 					if (std::ranges::any_of(Maps, [&](const auto& Map) {
-						return Field->Contains(Map.Container, Storage.GetValue(), Map.ArrayIndex);
+						return FConstScriptMapHelper(*Field, Field->GetValuePtr(Map.Container, Map.ArrayIndex)).Contains(Storage.GetValue());
 					})) continue;
 					Found = true;
 					break;
@@ -363,7 +363,7 @@ namespace Durin::PropertyEditor
 			std::vector<FPropertyValueSnapshot> Common;
 			auto Collect = [&](const void* Key) {
 				for (size_t I = 1; I < Maps.size(); ++I)
-					if (!Field->Contains(Maps[I].Container, Key, Maps[I].ArrayIndex)) return true;
+					if (!FConstScriptMapHelper(*Field, Field->GetValuePtr(Maps[I].Container, Maps[I].ArrayIndex)).Contains(Key)) return true;
 				FPropertyValueSnapshot Snapshot;
 				if (!CapturePropertyValue(Field->GetKeyProp(), Key, 0, Snapshot)) return false;
 				Common.push_back(std::move(Snapshot));
@@ -372,7 +372,8 @@ namespace Durin::PropertyEditor
 			auto Visit = [](void* Context, const void* Key, void*) {
 				return (*static_cast<decltype(Collect)*>(Context))(Key);
 			};
-			if (Field->VisitMutableEntries(Maps.front().Container, Visit, &Collect, Maps.front().ArrayIndex)
+			const FScriptMapHelper View(*Field, Field->GetValuePtr(Maps.front().Container, Maps.front().ArrayIndex));
+			if (View.VisitMutable(Visit, &Collect)
 				!= EContainerOpResult::Success) return false;
 			Keys = std::move(Common);
 			Counts = std::move(Sizes);
@@ -408,9 +409,8 @@ namespace Durin::PropertyEditor
 			}
 			return Publish(Change, Flags, [&](const FResolvedPropertyValue& Map, FPropertyValueDraft&)
 				-> std::expected<void, std::string> {
-				const auto Result = Add
-					? Field->InsertChecked(Map.Container, KeyStorage.GetValue(), ValueStorage.GetValue(), Map.ArrayIndex)
-					: Field->RemoveChecked(Map.Container, KeyStorage.GetValue(), Map.ArrayIndex);
+				const FScriptMapHelper View(*Field, Field->GetValuePtr(Map.Container, Map.ArrayIndex));
+				const auto Result = Add ? View.Insert(KeyStorage.GetValue(), ValueStorage.GetValue()) : View.Remove(KeyStorage.GetValue());
 				if (Result == EContainerOpResult::DuplicateKey) return std::unexpected("Map keys must be unique.");
 				if (Result != EContainerOpResult::Success) return std::unexpected("The map entry cannot be added or removed.");
 				return {};
@@ -422,19 +422,11 @@ namespace Durin::PropertyEditor
 		mutable uint64 KeyRevision = 0;
 	};
 
-	auto SupportsMap(const FMapProperty& Map) -> bool
-	{
-		return Map.GetKeyProp() && Map.GetValueProp() && Map.HasMapOps()
-			&& Map.HasCapability(EMapOpsFlags::Count | EMapOpsFlags::MutableMappedTraversal | EMapOpsFlags::MutableLookup);
-	}
-
 	auto IPropertyHandle::AsMap() const -> std::shared_ptr<IPropertyHandleMap>
 	{
 		const auto Target = ResolveTarget();
 		if (!Target.Object || !Target.LeafProperty || Target.LeafProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Map)
 			return {};
-		const auto* Field = static_cast<const FMapProperty*>(Target.LeafProperty);
-		if (!SupportsMap(*Field) || (!PerObject.empty() && !Field->HasCapability(EMapOpsFlags::Lookup))) return {};
 		return std::make_shared<FPropertyHandleMap>(Target, static_cast<const FPropertyHandleBase&>(*this).GetNodeBindings());
 	}
 
@@ -464,9 +456,7 @@ namespace Durin::PropertyEditor
 		const auto Target = ResolveTarget();
 		if (!Target.Object || !Target.LeafProperty || Target.LeafProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Array)
 			return {};
-		const auto* Field = static_cast<const FArrayProperty*>(Target.LeafProperty);
-		if (!Field->GetInner() || !Field->HasArrayOps()
-			|| !Field->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess)) return {};
+		if (!SupportsPropertyEditing(Target.LeafProperty)) return {};
 		return std::make_shared<FPropertyHandleArray>(Target, static_cast<const FPropertyHandleBase&>(*this).GetNodeBindings());
 	}
 }

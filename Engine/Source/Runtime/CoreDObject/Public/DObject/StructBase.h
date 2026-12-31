@@ -8,7 +8,7 @@ namespace Durin
 {
 	class FField;
 	class FProperty;
-	namespace Private { class FGCReferenceSchema; class FGCReferenceSchemaRegistry; }
+	namespace Private { class FGCReferenceSchema; class FGCReferenceSchemaRegistry; struct FGCReferenceBuilder; }
 
 	enum class EPropertyScope : uint8
 	{
@@ -64,12 +64,13 @@ namespace Durin
 		std::vector<std::shared_ptr<const FProperty>> OwnedProperties;
 
 		friend class Private::FGCReferenceSchemaRegistry;
+		friend struct Private::FGCReferenceBuilder;
 		auto ValidateInheritedPropertyNames() const -> void;
 		auto ValidateSerializedPropertyNames() const -> void;
 
 		// Functions compile a parameter schema instead of an object member schema.
 		friend class DFunction;
-		auto SealProperties() -> void { PropertyLinkState = EPropertyLinkState::Linked; }
+		auto SealProperties() -> void;
 
 	public:
 		// Seals field configuration. Class dispatch admission is a separate step.

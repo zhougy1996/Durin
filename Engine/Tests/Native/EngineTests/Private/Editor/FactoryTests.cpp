@@ -141,24 +141,21 @@ namespace
 					(Durin::DClass::ClassConstructorType)
 						Durin::InternalConstructor<DAssetRenameReferencesForTest>);
 				Class->SetSuperStructBase(Durin::DObject::StaticClass());
-				auto* ValueProperty = new Durin::FNumericProperty(
+				auto* ValueProperty = new Durin::FInt32Property(
 					Durin::FFieldVariant(Class), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-					Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DAssetRenameReferencesForTest, Value),
-					sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-				Durin::Tests::ObjectState::SetValueLifecycle<int32>(*ValueProperty);
+					Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DAssetRenameReferencesForTest, Value));
 
 				auto* HardProperty = new Durin::FObjectProperty(
 					Durin::FFieldVariant(Class), Durin::FName("Hard"), Durin::EObjectFlags::NoFlags,
 					Durin::EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DAssetRenameReferencesForTest, Hard),
 					sizeof(Durin::TObjectPtr<Durin::DObject>),
-					Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(), true,
+					Durin::DObject::StaticClass(), true,
 					[](const void* Value) -> Durin::DObject* {
 						return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get();
 					},
 					[](void* Value, Durin::DObject* Object) {
 						*static_cast<Durin::TObjectPtr<Durin::DObject>*>(Value) = Object;
 					});
-				Durin::Tests::ObjectState::SetValueLifecycle<Durin::TObjectPtr<Durin::DObject>>(*HardProperty);
 
 				auto* SoftProperty = new Durin::FSoftObjectProperty(
 					Durin::FFieldVariant(Class), Durin::FName("Soft"), Durin::EObjectFlags::NoFlags,
@@ -170,7 +167,6 @@ namespace
 					[](const void* Value) -> const Durin::FSoftObjectPtr* {
 						return &static_cast<const Durin::TSoftObjectPtr<Durin::DObject>*>(Value)->GetBase();
 					});
-				Durin::Tests::ObjectState::SetValueLifecycle<Durin::TSoftObjectPtr<Durin::DObject>>(*SoftProperty);
 
 				ValueProperty->SetNext(HardProperty); HardProperty->SetNext(SoftProperty);
 				Class->SetChildProperties(ValueProperty);

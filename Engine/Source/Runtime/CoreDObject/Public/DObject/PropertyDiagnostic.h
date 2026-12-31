@@ -13,7 +13,7 @@ namespace Durin
 	enum class EPropertyValueError : uint8
 	{
 		None, NullProperty, NullValue, UnavailableOperation, StorageAlreadyLive,
-		StorageNotLive, CustomAccessorStorage, InvalidArrayIndex, InvalidLayout, CopyFailed,
+		StorageNotLive, CustomAccessorStorage, InvalidArrayIndex, InvalidLayout, CopyFailed, ConstructionFailed,
 	};
 	enum class EPropertyValueOperation : uint8 { Storage, DefaultConstruct, CopyConstruct, CopyAssign };
 	struct FPropertyValueError
@@ -61,8 +61,7 @@ namespace Durin
 
 	enum class EPropertySnapshotError : uint8
 	{
-		None, NullProperty, NullContainer, MissingStruct, MissingArrayOperations,
-		MissingMapOperations, UnsupportedKind, InvalidMapKey, InvalidArrayIndex,
+		None, NullProperty, NullContainer, MissingStruct, UnsupportedContainerSnapshot, UnsupportedKind, InvalidMapKey, InvalidArrayIndex,
 		IncompatibleType, ArchiveFailure, InvalidReferenceIndex, UnresolvedReference, TrailingBytes,
 	};
 	enum class EPropertySnapshotOperation : uint8 { Capture, Restore };
@@ -132,22 +131,5 @@ namespace Durin
 		FPropertyMetadataNumber Maximum;
 	};
 	COREDOBJECT_API auto ToString(const FPropertyEditValueError& Error) -> std::string;
-
-	enum class EPropertyContainerOperation : uint8 { Resize, Insert, RenameKey };
-	enum class EPropertyContainerRequirement : uint8 { None, DefaultConstruct, Destroy, CopyConstruct, CopyAssign };
-	struct FPropertyContainerError
-	{
-		EContainerOpResult Code = EContainerOpResult::Success;
-		EPropertyContainerOperation Operation = EPropertyContainerOperation::Resize;
-		EPropertyContainerRequirement Requirement = EPropertyContainerRequirement::None;
-		std::string PropertyName;
-		std::string ValuePropertyName;
-		std::string StructName;
-		uint32 ArrayIndex = 0;
-		uint32 ArrayDim = 0;
-		uint64 CurrentCount = 0;
-		uint64 RequestedCount = 0;
-	};
-	COREDOBJECT_API auto ToString(const FPropertyContainerError& Error) -> std::string;
 
 }

@@ -10,17 +10,9 @@ namespace Durin::ObjectPackage
 		for (size_t Side = 0; Side < Children.size(); ++Side)
 		{
 			const auto Child = Children[Side];
-			using K = EValueKind;
-			const K Kind = Child.GetKind() == K::Enum ? static_cast<K>(Child.GetNumericParameter()) : Child.GetKind();
-			Kinds[Side] = Kind;
-			switch (Kind)
-			{
-			case K::Bool: case K::Byte: case K::I8: case K::U8: Widths[Side] = 1; break;
-			case K::I16: case K::U16: Widths[Side] = 2; break;
-			case K::I32: case K::U32: case K::F32: Widths[Side] = 4; break;
-			case K::I64: case K::U64: case K::F64: Widths[Side] = 8; break;
-			default: return;
-			}
+			Kinds[Side] = Child.GetStorageKind();
+			Widths[Side] = Child.GetScalarWidth();
+			if (!Widths[Side]) return;
 		}
 		Stride = Widths[0] + Widths[1];
 	}
@@ -34,7 +26,7 @@ namespace Durin::ObjectPackage
 		}
 		if (!Value.Elements.empty() || Value.Bytes.size() % Stride) return {};
 		for (size_t Side = 0; Side < Arity; ++Side)
-			if (Kinds[Side] == EValueKind::Bool)
+			if (Kinds[Side] == EPropertyTypeKind::Bool)
 				for (size_t Pos = Offset(0, Side); Pos < Value.Bytes.size(); Pos += Stride)
 					if (Value.Bytes[Pos] > std::byte{1}) return {};
 		return Value.Bytes.size() / Stride;
@@ -50,9 +42,9 @@ namespace Durin::ObjectPackage
 		for (uint8 I = 0; I < Width; ++I)
 			Bits |= uint64(std::to_integer<uint8>(Data[I])) << (I * 8);
 		const auto Kind = Kinds[Side];
-		if (Kind == EValueKind::Bool) Scratch.Bool = Bits != 0;
-		else if (Kind == EValueKind::F32 || Kind == EValueKind::F64) Scratch.FloatingBits = Bits;
-		else if (Kind >= EValueKind::I8 && Kind <= EValueKind::I64)
+		if (Kind == EPropertyTypeKind::Bool) Scratch.Bool = Bits != 0;
+		else if (Kind == EPropertyTypeKind::F32 || Kind == EPropertyTypeKind::F64) Scratch.FloatingBits = Bits;
+		else if (Kind >= EPropertyTypeKind::I8 && Kind <= EPropertyTypeKind::I64)
 		{
 			const auto Shift = 64 - Width * 8;
 			Scratch.Signed = std::bit_cast<int64>(Bits << Shift) >> Shift;
@@ -65,9 +57,9 @@ namespace Durin::ObjectPackage
 		const FSerializedValue& Scalar) const -> void
 	{
 		const auto Kind = Kinds[Side];
-		const uint64 Bits = Kind == EValueKind::Bool ? Scalar.Bool
-			: Kind == EValueKind::F32 || Kind == EValueKind::F64 ? Scalar.FloatingBits
-			: Kind >= EValueKind::I8 && Kind <= EValueKind::I64 ? static_cast<uint64>(Scalar.Signed)
+		const uint64 Bits = Kind == EPropertyTypeKind::Bool ? Scalar.Bool
+			: Kind == EPropertyTypeKind::F32 || Kind == EPropertyTypeKind::F64 ? Scalar.FloatingBits
+			: Kind >= EPropertyTypeKind::I8 && Kind <= EPropertyTypeKind::I64 ? static_cast<uint64>(Scalar.Signed)
 			: Scalar.Unsigned;
 		auto* Data = Bytes.data() + Offset(Row, Side);
 		for (uint8 I = 0; I < Widths[Side]; ++I)

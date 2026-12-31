@@ -4,6 +4,7 @@
 
 #include "CoreDObjectAPI.h"
 #include "DObject/PropertyDiagnostic.h"
+#include "DObject/PropertyTypeName.h"
 #include "DObject/AuthoredOverridePath.h"
 #include "DObjectFwd.h"
 #include "DObject/ObjectMacros.h"
@@ -21,52 +22,18 @@ namespace Durin
 	class FPropertyValueSnapshotPayload;
 	class FPropertyValueSnapshot;
 
-	inline constexpr uint32 ArchiveMaxDepth = 64;
+	inline constexpr uint32 ArchiveMaxDepth = PropertyTypeMaxDepth;
 	inline constexpr uint64 ArchiveMaxFields = 1'000'000;
 	inline constexpr size_t ArchiveMaxPathLength = 1024;
-
-	struct FArchiveLogicalTypeDescriptor
-	{
-		enum class EKind : uint8
-		{
-			Scalar, Enum, String, Name, Guid, Bytes, BulkData, Object, SoftObject, WeakObject,
-			Struct, Array, Map, FixedArray, Bool, Byte
-		};
-
-		EKind Kind = EKind::Bytes;
-		bool bSigned = false;
-		bool bFloating = false;
-		uint8 BitWidth = 0;
-		FName QualifiedType;
-		uint32 NativeFieldVersion = 0;
-		uint32 FixedArrayDimension = 0;
-		std::shared_ptr<FArchiveLogicalTypeDescriptor> ElementType;
-		std::shared_ptr<FArchiveLogicalTypeDescriptor> KeyType;
-		std::shared_ptr<FArchiveLogicalTypeDescriptor> ValueType;
-
-		COREDOBJECT_API static auto Scalar(bool bSigned, uint8 BitWidth, bool bFloating = false) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Enum(FName QualifiedType, bool bSigned, uint8 BitWidth) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto String() -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Name() -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Guid() -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Bytes() -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto BulkData() -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Object(FName QualifiedType = {}) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto SoftObject(FName QualifiedType = {}) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto WeakObject(FName QualifiedType = {}) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Struct(FName QualifiedType, uint32 NativeFieldVersion = 0) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Array(FArchiveLogicalTypeDescriptor Element) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto Map(FArchiveLogicalTypeDescriptor Key, FArchiveLogicalTypeDescriptor Value) -> FArchiveLogicalTypeDescriptor;
-		COREDOBJECT_API static auto FixedArray(FArchiveLogicalTypeDescriptor Element, uint32 Dimension) -> FArchiveLogicalTypeDescriptor;
-	};
 
 	struct FArchiveFieldDescriptor
 	{
 		FName DeclaringType;
 		FName Name;
-		FArchiveLogicalTypeDescriptor LogicalType;
-		uint32 ArrayDimension = 1;
+		FPropertyTypeName Type;
+		uint32 NativeFieldVersion = 0;
 		EPropertyFlags PropertyFlags = EPropertyFlags::None;
+		auto operator==(const FArchiveFieldDescriptor&) const -> bool = default;
 	};
 
 	// Borrowed during field selection and entry. Schema consumers materialize an owned descriptor.

@@ -4,7 +4,7 @@
 
 #include "CoreDObjectAPI.h"
 #include "DObject/ObjectValidation.h"
-#include "Misc/EnumClassFlags.h"
+#include "DObject/ValueOps.h"
 #include "Misc/Name.h"
 
 namespace Durin
@@ -12,25 +12,6 @@ namespace Durin
 	class FArchive;
 	struct FArchiveVersionContext;
 	class FReferenceCollector;
-
-	inline constexpr uint32 DStructOpsVersion = 2;
-
-	enum class EDStructOpsFlags : uint16
-	{
-		None = 0,
-		DefaultConstruct = 1 << 0,
-		TriviallyDestructible = 1 << 1,
-		Destroy = 1 << 2,
-		CopyConstruct = 1 << 3,
-		CopyAssign = 1 << 4,
-		ZeroConstruct = 1 << 5,
-		Identical = 1 << 6,
-		Serialize = 1 << 7,
-		PostDeserialize = 1 << 8,
-		CollectReferences = 1 << 9,
-		AuthoredFieldsComplete = 1 << 10
-	};
-	ENUM_CLASS_FLAGS(EDStructOpsFlags)
 
 	enum class EDStructDeserializeSource : uint8
 	{
@@ -53,24 +34,15 @@ namespace Durin
 
 	};
 
-	struct FDStructOps
+	struct FDStructOps : FValueOps
 	{
-		using FDefaultConstruct = void (*)(void* Destination);
-		using FDestroy = void (*)(void* Value);
-		using FCopyConstruct = void (*)(void* Destination, const void* Source);
-		using FCopyAssign = void (*)(void* Destination, const void* Source);
 		using FZeroConstruct = void (*)(void* Destination);
 		using FIdentical = bool (*)(const void* Left, const void* Right);
 		using FSerialize = void (*)(FArchive& Archive, void* Value);
 		using FPostDeserialize = std::expected<void, FObjectValidationError> (*)(void* Value, FDStructPostDeserializeContext& Context);
 		using FCollectReferences = void (*)(void* Value, FReferenceCollector& Collector);
 
-		uint32 Version = DStructOpsVersion;
-		EDStructOpsFlags Flags = EDStructOpsFlags::None;
-		FDefaultConstruct DefaultConstruct = nullptr;
-		FDestroy Destroy = nullptr;
-		FCopyConstruct CopyConstruct = nullptr;
-		FCopyAssign CopyAssign = nullptr;
+		bool bHasCompleteAuthoredFields = false;
 		FZeroConstruct ZeroConstruct = nullptr;
 		FIdentical Identical = nullptr;
 		FSerialize Serialize = nullptr;
@@ -248,109 +220,67 @@ namespace Durin
 			{
 				constexpr bool bValid = CValidDStructDefaultConstructTrait<Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::DefaultConstruct must have signature void(void*).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::DefaultConstruct;
-					Ops.DefaultConstruct = &DefaultConstructDStruct<T>;
-				}
+				if constexpr (bValid) Ops.DefaultConstruct = &DefaultConstructDStruct<T>;
 			}
 
-			if constexpr (Traits::bIsTriviallyDestructible)
-			{
-				Ops.Flags |= EDStructOpsFlags::TriviallyDestructible;
-			}
-			else if constexpr (Traits::bWithDestroy)
+			Ops.bIsTriviallyDestructible = Traits::bIsTriviallyDestructible;
+			if constexpr (!Traits::bIsTriviallyDestructible && Traits::bWithDestroy)
 			{
 				constexpr bool bValid = CValidDStructDestroyTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::Destroy must have signature void(T&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::Destroy;
-					Ops.Destroy = &DestroyDStruct<T>;
-				}
+				if constexpr (bValid) Ops.Destroy = &DestroyDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithCopyConstruct)
 			{
 				constexpr bool bValid = CValidDStructCopyConstructTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::CopyConstruct must have signature void(void*, const T&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::CopyConstruct;
-					Ops.CopyConstruct = &CopyConstructDStruct<T>;
-				}
+				if constexpr (bValid) Ops.CopyConstruct = &CopyConstructDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithCopyAssign)
 			{
 				constexpr bool bValid = CValidDStructCopyAssignTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::CopyAssign must have signature void(T&, const T&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::CopyAssign;
-					Ops.CopyAssign = &CopyAssignDStruct<T>;
-				}
+				if constexpr (bValid) Ops.CopyAssign = &CopyAssignDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithZeroConstruct)
 			{
 				constexpr bool bValid = CValidDStructZeroConstructTrait<Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::ZeroConstruct must have signature void(void*).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::ZeroConstruct;
-					Ops.ZeroConstruct = &ZeroConstructDStruct<T>;
-				}
+				if constexpr (bValid) Ops.ZeroConstruct = &ZeroConstructDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithIdentical)
 			{
 				constexpr bool bValid = CValidDStructIdenticalTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::Identical must have signature bool(const T&, const T&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::Identical;
-					Ops.Identical = &IdenticalDStruct<T>;
-				}
+				if constexpr (bValid) Ops.Identical = &IdenticalDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithSerializer)
 			{
 				constexpr bool bValid = CValidDStructSerializeTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::Serialize must have signature void(FArchive&, T&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::Serialize;
-					Ops.Serialize = &SerializeDStruct<T>;
-				}
+				if constexpr (bValid) Ops.Serialize = &SerializeDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithPostDeserialize)
 			{
 				constexpr bool bValid = CValidDStructPostDeserializeTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::PostDeserialize must have signature std::expected<void, FObjectValidationError>(T&, FDStructPostDeserializeContext&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::PostDeserialize;
-					Ops.PostDeserialize = &PostDeserializeDStruct<T>;
-				}
+				if constexpr (bValid) Ops.PostDeserialize = &PostDeserializeDStruct<T>;
 			}
 
 			if constexpr (Traits::bWithReferenceCollector)
 			{
 				constexpr bool bValid = CValidDStructReferenceCollectorTrait<T, Traits>;
 				static_assert(bValid, "TDStructOpsTraits<T>::CollectReferences must have signature void(T&, FReferenceCollector&).");
-				if constexpr (bValid)
-				{
-					Ops.Flags |= EDStructOpsFlags::CollectReferences;
-					Ops.CollectReferences = &CollectDStructReferences<T>;
-				}
+				if constexpr (bValid) Ops.CollectReferences = &CollectDStructReferences<T>;
 			}
 
-			if constexpr (Traits::bHasCompleteAuthoredFields)
-			{
-				Ops.Flags |= EDStructOpsFlags::AuthoredFieldsComplete;
-			}
+			Ops.bHasCompleteAuthoredFields = Traits::bHasCompleteAuthoredFields;
 
 			return Ops;
 		}
@@ -367,23 +297,5 @@ namespace Durin
 	{
 		static const FDStructOps Ops;
 		return Ops;
-	}
-
-	inline auto IsValidDStructOps(const FDStructOps& Ops) -> bool
-	{
-		if (Ops.Version != DStructOpsVersion) return false;
-		const auto Matches = [&Ops](EDStructOpsFlags Flag, bool bHasCallback)
-		{
-			return EnumHasAnyFlags(Ops.Flags, Flag) == bHasCallback;
-		};
-		return Matches(EDStructOpsFlags::DefaultConstruct, Ops.DefaultConstruct != nullptr)
-			&& Matches(EDStructOpsFlags::Destroy, Ops.Destroy != nullptr)
-			&& Matches(EDStructOpsFlags::CopyConstruct, Ops.CopyConstruct != nullptr)
-			&& Matches(EDStructOpsFlags::CopyAssign, Ops.CopyAssign != nullptr)
-			&& Matches(EDStructOpsFlags::ZeroConstruct, Ops.ZeroConstruct != nullptr)
-			&& Matches(EDStructOpsFlags::Identical, Ops.Identical != nullptr)
-			&& Matches(EDStructOpsFlags::Serialize, Ops.Serialize != nullptr)
-			&& Matches(EDStructOpsFlags::PostDeserialize, Ops.PostDeserialize != nullptr)
-			&& Matches(EDStructOpsFlags::CollectReferences, Ops.CollectReferences != nullptr);
 	}
 }

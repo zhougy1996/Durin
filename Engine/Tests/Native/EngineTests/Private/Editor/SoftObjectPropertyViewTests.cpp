@@ -166,7 +166,7 @@ TEST(FSoftObjectPropertyViewTests, RetainedPickerCommitsPathBeforeExplicitLoad)
 	FObjectPropertyEdit Binding(MakePropertyHandle(*Owner.Get(), "SoftValues", 0), *Reflection.SoftProperty);
 	ASSERT_TRUE(Binding.Read());
 	std::string Error;
-	auto Row = MNew<MObjectReference>({.Label = "Soft", .Required = Reflection.SoftProperty->GetExpectedClass(), .Initial = *Binding.Read(),
+	auto Row = MNew<MObjectReference>({.Label = "Soft", .Required = Reflection.SoftProperty->GetReferencedClass(), .Initial = *Binding.Read(),
 		.Assign = [&](FReferenceValue Next) { return Binding.Submit(Next, Error); }, .Load = [&] { EXPECT_TRUE(Binding.Load(Error)) << Error; },
 		.Error = [](std::string Message) { ADD_FAILURE() << Message; }});
 	FMonaWidgetRoot Root;

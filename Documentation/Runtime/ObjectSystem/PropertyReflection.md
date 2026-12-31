@@ -4,7 +4,7 @@ Summary: Define reflected property authoring, registration, value access, contai
 
 Modules: CoreDObject
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 For type ownership and registration, see [Reflection system](ReflectionSystem.md).
 Struct value capabilities are defined by [Reflected struct operations](StructOperations.md).
@@ -23,13 +23,37 @@ where permitted by the family's authoring restrictions:
 | Container | `std::vector<T>`, `std::unordered_map<K, V>` |
 | Opaque storage | Direct `FByteBuffer` and distinct `FEditorBulkData` fields |
 
-`FProperty` stores field identity, flags, array dimension, byte offset, element
-size, kind, and ownership. Typed properties additionally resolve the referenced
-class, enum, struct, or nested element descriptors. `DObject/Property.h` owns
-the common base and value access helpers; `DObject/DurinPropertyTypes.h` owns
-concrete typed accessors. Byte, Blob, and BulkData use dedicated kind and value
-operations rather than numeric or ordinary Array semantics. The resource and
-persistence contract for BulkData belongs to [Package bulk data](BulkData.md).
+`FField::GetClass()` identifies the concrete field by its shared `FFieldClass`.
+Use `IsA<FNumericProperty>()` for a family and `CastField<FInt32Property>(Field)`
+for a checked downcast. Each class records its immediate parent. `GetKind()`
+reads the class's compact tag for format mappings, diagnostics and filters.
+Properties have no per-instance kind or cast mask.
+
+Concrete properties implement value comparison, edit bounds, logical archive
+types and serialization through `CompareValue`, `ValidateBounds`, `GetLogicalType`
+and `SerializeValue`. Scalar comparisons use the native value size. The stride
+locates the next element and may include padding. `SameType` checks the field
+class and layout before calling `SameTypeDetails`. Native matching requires the
+same referenced type object. Snapshots can match reloaded types by qualified name.
+
+`VisitInnerFields` enumerates direct container descriptors in order (array
+element, or map key then value). Callers decide whether to descend into a
+referenced struct and how to handle cycles and field flags.
+
+`FProperty` holds flags, array dimension, offset and element stride. Typed
+properties additionally resolve referenced classes, enums, structs or nested
+element descriptors. `DObject/Property.h` owns the common base and value access
+helpers. `DObject/DurinPropertyTypes.h` defines the concrete classes including
+`FByteProperty`, `FBlobProperty` and `FBulkDataProperty`.
+
+`FObjectPropertyBase` owns the target class shared by hard, soft and weak
+references. Use `CastField<FObjectPropertyBase>` and `GetReferencedClass()`
+for this constraint. Only `FObjectProperty` exposes `IsObjectPtrWrapper()`.
+Membership in the reference family alone does not imply a GC edge.
+
+`FBulkDataProperty` stores its serialization and equality callbacks at
+construction. Registration validates both callbacks before publishing the
+field. See [Package bulk data](BulkData.md) for resource and persistence rules.
 
 `DPROPERTY(AlwaysSerialize)` marks a required wire field. Delta serialization
 emits its complete value even when equal to the paired default. This flag is
@@ -71,10 +95,11 @@ units, inapplicable keys, and inconsistent ranges with a source-located
 `DHT-META` diagnostic. A selected typed key may not also be supplied through
 `MetaData`; unrelated extension metadata remains supported. Generated
 `FPropertyMetadataParams` records keep signed, unsigned, float, and double
-numbers in distinct channels. Registration validates hand-authored records and
-copies them into immutable `FPropertyMetadata`. The three presentation strings
-are also mirrored into raw metadata lookup for compatibility, while first-party
-consumers use `GetTypedMetadata()`.
+numbers in distinct channels. Registration validates hand-authored records.
+`DisplayName`, `ToolTip` and `Category` live in the optional field metadata map
+and are read through `GetMetaData()`. A property with units, precision, step
+or ranges owns an immutable `FPropertyNumericMetadata` record. Otherwise
+`GetNumericMetadata()` returns null, and numeric controls use their defaults.
 
 `ClampMin` and `ClampMax` constrain new editor-authored proposals through
 `ValidatePropertyEditValue()`, which returns `std::expected<void, FPropertyEditValueError>` with
@@ -130,11 +155,21 @@ for load dependencies.
 ## Leaf Property Registration
 
 Owner property arrays hold `const FPropertyParamsBase* const*`. Each concrete
-descriptor initializes one immutable `Kind` for dispatch. Only the concrete
+descriptor fixes its `Kind` for construction. The plain property list pairs
+each native type with a concrete class and a generation tag. Handwritten fields
+select that class directly, for example `FInt32Property`. Only the concrete
 descriptor families can construct or copy the common header. This prevents
 slicing a descriptor into a standalone header that lacks its payload. The
 registration boundary still validates caller-supplied accessors, metadata,
 resolvers and storage operations.
+
+`FProperty` dispatches construction, destruction and copying through `FValueOps`.
+A struct uses its referenced `DStruct` for layout and `FDStructOps` for behavior.
+Other properties borrow one immutable `FStorageOps` table containing layout and
+behavior. The table must outlive the property. Generated descriptors use static
+tables, so temporary parameter records can expire after registration.
+Function parameters use the same operations as members. The function frame
+still constructs and destroys the complete native argument block.
 
 Bool, Byte, fixed-width integers, floating-point values, String, Name and Guid
 use `TPlainPropertyParams<TValue>` aliases. The C++ value type determines the
@@ -156,10 +191,9 @@ Every built-in leaf property supports default construction, destruction, copy
 construction, and copy assignment. Scalars and Enums use their exact fixed
 type, String/Name/Guid use their C++ value type, raw Object defaults to null,
 and ObjectPtr operations use the declared wrapper specialization. Fixed arrays
-apply those operations per element through the property stride. Intentional
-custom `None` registrations use `FGenericPropertyParams` and must explicitly
-supply element/value size, alignment, and all four operations; those facts are
-not part of the common base.
+apply those operations per element through the property stride. Custom `None`
+registrations pass a stride and a typed storage table such as `&TNativeValueOps<T>`
+to `FGenericPropertyParams`.
 
 Generated leaf records do not emit element-size expressions. Plain aliases own
 their exact C++ value type, Enum records resolve their underlying type, and
@@ -228,55 +262,37 @@ DurinHeaderTool currently recognizes these standard library container spellings 
 
 `std::unordered_map<K, V>` creates an `FMapProperty` whose `KeyProp` and `ValueProp` describe the key and value types.
 
-Generated Array and Map records are typed `FArrayPropertyParams` and
-`FMapPropertyParams`. Each record owns the nested logical property descriptors
-and resolves one immutable, process-lifetime `FArrayOps` or `FMapOps` table for
-its concrete storage specialization. Generated source does not contain
-property-local count, element, traversal, construction, insertion, or removal
-functions. The current reusable adapters accept only default-form
-`std::vector<T>` and `std::unordered_map<K, V>`; storage is a replaceable C++
-backend and is not part of reflected type identity or serialized schema.
+Generated `FArrayPropertyParams` and `FMapPropertyParams` describe the nested
+properties and resolve an immutable binding for the concrete default-form
+`std::vector<T>` or `std::unordered_map<K, V>`. The binding owns native type
+erasure. Its callbacks are private and do not participate in logical type
+identity or the serialized schema.
 
-The operation tables advertise individual capabilities instead of
-assuming every container can perform every operation. Consumers request and
-check only what they need: count and const/mutable traversal, indexed Array
-element access, resizing, moving, Map lookup/insertion/removal/key rename, and detached
-construction plus transactional commit. Missing capability slots return a
-typed `EContainerOpResult`; a property is never treated as empty and a mutation
-is never silently skipped. Map traversal is single-pass and callback-scoped.
-There is no indexed Map API, no persistent iterator identity, and no permission
-to retain entry pointers across structural mutation.
+Bind `FScriptArrayHelper` or `FScriptMapHelper` to the property and its native
+value address from `GetValuePtr(Container, ArrayIndex)`. Use the corresponding
+`FConstScriptArrayHelper` or `FConstScriptMapHelper` for read-only access.
+Every array provides dense indexing and traversal. Every map provides
+lookup and single-pass traversal. Structural mutation invalidates borrowed
+entry addresses. `FindMutableEntry` exposes a const key and a writable mapped
+value and clears both addresses on failure. Change keys through `RenameKey`.
 
-Container operation table version 6 returns a borrowed key and mapped value
-together from `FindMutableEntry`. The stored key remains const. A failed
-lookup clears both addresses. Use the checked rename operation to change a
-key. This in-process interface change leaves serialized maps unchanged.
+Fallible operations return `EContainerOpResult`. Growth needs default construction
+and relocation. Shrinking remains available independently. `MoveElement` uses
+existing indices and preserves the order of intervening elements. The vector
+adapter moves in place when moves cannot throw and otherwise stages a reordered
+copy for copyable elements. Map insertion and renaming copy-construct keys
+and values without requiring assignment.
 
-Version 5 added the optional Array `MoveElement`
-callback. Both indices must refer to existing items. The destination is the
-final index and intervening items keep their relative order. The vector
-adapter moves elements in place when move construction and assignment
-cannot throw. For other copyable elements it builds a reordered copy and
-swaps it in after success. This changes the in-process table layout.
-The serialized array representation stays unchanged.
+`FReflectedValueStorage` owns temporary containers. The adapters check nested
+element copyability and implement assignment by copying and swapping, so
+failed copies leave the destination intact. Copies own independent storage
+and preserve normal object reference semantics.
 
-Array/Map tables also advertise optional `CopyConstruct` and `CopyAssign`
-callbacks. Generated properties install these callbacks into the ordinary
-`FProperty` value lifecycle, so `FReflectedValueStorage::CopyConstruct` works
-for copyable containers, including nested containers. Copies own independent
-container storage; object references retain their normal pointer semantics.
-The standard adapters check nested element copyability instead of trusting a
-container's declared copy constructor. Unsupported copies remain explicit
-capability failures. Copy assignment builds a temporary and uses a nonthrowing
-swap, preserving the destination if copying fails and supporting self-assignment.
-The `FProperty` copy boundary reports thrown copy callbacks as failure; failed
-construction leaves value storage non-live. The strong assignment guarantee
-belongs to these container adapters, not arbitrary user-defined struct assignment.
-
-Array and Map loads bound counts before allocation, reject duplicate logical
-Map keys and propagate nested failures. The copy adapter guarantee does not
-extend to [Archive reads](Serialization.md). A failed load may leave partially
-decoded elements in the destination.
+[Archive reads](Serialization.md) bound counts before allocation and reject
+duplicate map keys. Staged loads commit by nonthrowing swap after all elements
+succeed. A transaction can start from a copy of the parent array to preserve
+omitted fields. Package loading into unpublished storage can decode directly
+when no parent values need to be preserved.
 
 Containers may be nested up to `MAX_CONTAINER_PROPERTY_DEPTH` in DurinHeaderTool, currently 4. For example:
 
@@ -328,9 +344,9 @@ float ExposureEV = 0.0f;
 DHT requires an explicitly quoted semicolon-separated list of unqualified C++
 identifiers. Within one declaring class or struct, an alias must differ from its
 property's current name and must not collide with any current property name or
-another property alias. Generated property descriptors carry the aliases as
-first-class compatibility data, and runtime registration repeats the collision
-checks for manually authored descriptors.
+another property alias. Only properties with aliases allocate a name list.
+`GetLegacyNames()` exposes a read-only span. Linking checks current names and
+aliases together within the declaring type.
 
 `FindPropertyByName(...)` remains current-name-only. Serialized readers use
 `FindPropertyBySerializedName(..., EPropertyScope::DeclaredOnly)` on the field's declaring class or
@@ -356,15 +372,14 @@ DPROPERTY(Deprecated)
 int32 Distance_DEPRECATED = 0;
 ```
 
-`Deprecated` is explicit; the `_DEPRECATED` suffix alone has no special
-behavior. An explicitly deprecated field must use that suffix, cannot be
-`Edit` or `Transient`. The historical stored name is inferred by removing the
-suffix; deprecated-property annotations do not accept migration targets,
-custom-version domains, or version bounds.
+`IsDeprecated()` reads the explicit `Deprecated` flag. A deprecated field must
+end in `_DEPRECATED` and cannot be `Edit` or `Transient`. `GetDeprecatedName()`
+derives the historical name on demand by removing the suffix. Deprecated
+properties accept no migration targets, custom-version domains or version bounds.
 
 Routing is exact on declaring type, inferred historical name, and logical type
-signature. It happens before a reused current name is considered, so an old
-integer `Distance` loads into `Distance_DEPRECATED` while the current float
+signature. The loader tries a matching current field first, then historical
+routes. An old integer `Distance` loads into `Distance_DEPRECATED` while the current float
 `Distance` remains untouched. The owning class performs semantic conversion in
 `PostLoad`; reflected structs do so in `PostDeserialize`. Those callbacks can
 use `WasDeprecatedPropertyLoaded` to distinguish a consumed old route from an

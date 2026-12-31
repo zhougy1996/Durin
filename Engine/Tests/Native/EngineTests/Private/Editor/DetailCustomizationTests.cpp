@@ -37,11 +37,10 @@ namespace
 					sizeof(DFixedArrayDetailsTarget), alignof(DFixedArrayDetailsTarget), EObjectFlags::NoFlags,
 					EClassFlags::NoClassDefaultObject, EClassCastFlags::DClass, &InternalConstructor<DFixedArrayDetailsTarget>);
 				Result->SetSuperStructBase(DObject::StaticClass());
-				auto* ValuesProperty = new FNumericProperty(FFieldVariant(Result), "Values", EObjectFlags::NoFlags,
-					EPropertyFlags::Edit, 3, STRUCT_OFFSET_UINT16(DFixedArrayDetailsTarget, Values), sizeof(int32),
-					DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+				auto* ValuesProperty = new FInt32Property(FFieldVariant(Result), "Values", EObjectFlags::NoFlags,
+					EPropertyFlags::Edit, 3, STRUCT_OFFSET_UINT16(DFixedArrayDetailsTarget, Values));
 				const FPropertyMetadataParams Metadata{.ToolTip = "Sample counts", .Category = "Sampling"};
-				ValuesProperty->SetTypedMetadata(&Metadata);
+				ValuesProperty->ApplyMetadata(Metadata);
 				Result->SetChildProperties(ValuesProperty);
 				require(Result->Link());
 				Result->Register(DClass::StaticClass, "", "DFixedArrayDetailsTarget");

@@ -119,9 +119,9 @@ namespace Durin
 		while (Frame.NextElement < Frame.ElementCount)
 		{
 			const uint64 Index = Frame.NextElement++;
-			const void* Element = nullptr;
-			Status = Frame.Array->GetElement(Frame.ArrayContainer, Index, &Element, Frame.ArrayStaticIndex);
-			if (Status != EContainerOpResult::Success) return false;
+			const FConstScriptArrayHelper Array(*Frame.Array, Frame.Array->GetValuePtr(Frame.ArrayContainer, Frame.ArrayStaticIndex));
+			const void* Element = Array.GetElement(Index);
+			if (!Element) { Status = EContainerOpResult::OutOfRange; return false; }
 			AddProperty(Frame, Frame.Array->GetInner(), Element, EPropertyValuePathKind::ArrayElement, Index);
 			if (Status != EContainerOpResult::Success) return false;
 			if (!Frame.Entries.empty()) return true;
@@ -131,47 +131,30 @@ namespace Durin
 
 	auto FPropertyValueIterator::Descend(FFrame& Frame, const FEntry& Entry) -> void
 	{
-		using K = DurinCodeGen::EPropertyGenFlags;
-		if (Entry.Property->GetKind() == K::Struct)
+		if (const auto* Struct = CastField<FStructProperty>(Entry.Property))
 		{
-			AddStruct(Frame, static_cast<const FStructProperty*>(Entry.Property)->GetStruct(), Value());
+			AddStruct(Frame, Struct->GetStruct(), Value());
 		}
-		else if (Entry.Property->GetKind() == K::Array)
+		else if (const auto* Array = CastField<FArrayProperty>(Entry.Property))
 		{
-			const auto* Array = static_cast<const FArrayProperty*>(Entry.Property);
 			if (!Array->GetInner()) { Status = EContainerOpResult::InvalidInput; return; }
-			if (Array->HasArrayOps() && Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess))
-			{
-				Frame.Array = Array;
-				Frame.ArrayContainer = Entry.Container;
-				Frame.ArrayStaticIndex = Entry.ArrayIndex;
-				Status = Array->GetNum(Entry.Container, Frame.ElementCount, Entry.ArrayIndex);
-				if (Status == EContainerOpResult::Success) LoadNextArrayElement(Frame);
-				return;
-			}
-			if (!Array->HasArrayOps() || !Array->GetOps().VisitConst)
-			{ Status = EContainerOpResult::Unsupported; return; }
-			struct FContext { FPropertyValueIterator& Iterator; FFrame& Frame; const FProperty* Inner; } Context{*this, Frame, Array->GetInner()};
-			const auto Result = Array->VisitElements(Entry.Container, [](void* Raw, uint64 Index, const void* Element) {
-				auto& C = *static_cast<FContext*>(Raw);
-				C.Iterator.AddProperty(C.Frame, C.Inner, Element, EPropertyValuePathKind::ArrayElement, Index);
-				return C.Iterator.Status == EContainerOpResult::Success;
-			}, &Context, Entry.ArrayIndex);
-			if (Status == EContainerOpResult::Success) Status = Result;
+			Frame.Array = Array;
+			Frame.ArrayContainer = Entry.Container;
+			Frame.ArrayStaticIndex = Entry.ArrayIndex;
+			Frame.ElementCount = FConstScriptArrayHelper(*Array, Array->GetValuePtr(Entry.Container, Entry.ArrayIndex)).Num();
+			LoadNextArrayElement(Frame);
 		}
-		else if (Entry.Property->GetKind() == K::Map)
+		else if (const auto* Map = CastField<FMapProperty>(Entry.Property))
 		{
-			const auto* Map = static_cast<const FMapProperty*>(Entry.Property);
 			if (!Map->GetKeyProp() || !Map->GetValueProp()) { Status = EContainerOpResult::InvalidInput; return; }
-			if (!Map->HasMapOps() || !Map->GetOps().VisitConst)
-			{ Status = EContainerOpResult::Unsupported; return; }
+			const FConstScriptMapHelper View(*Map, Map->GetValuePtr(Entry.Container, Entry.ArrayIndex));
 			struct FContext { FPropertyValueIterator& Iterator; FFrame& Frame; const FMapProperty* Map; uint64 Index = 0; } Context{*this, Frame, Map};
-			const auto Result = Map->VisitEntries(Entry.Container, [](void* Raw, const void* Key, const void* Value) {
+			const auto Result = View.Visit([](void* Raw, const void* Key, const void* Value) {
 				auto& C = *static_cast<FContext*>(Raw);
 				C.Iterator.AddProperty(C.Frame, C.Map->GetKeyProp(), Key, EPropertyValuePathKind::MapKey, C.Index);
 				C.Iterator.AddProperty(C.Frame, C.Map->GetValueProp(), Value, EPropertyValuePathKind::MapValue, C.Index++);
 				return C.Iterator.Status == EContainerOpResult::Success;
-			}, &Context, Entry.ArrayIndex);
+			}, &Context);
 			if (Status == EContainerOpResult::Success) Status = Result;
 		}
 	}

@@ -19,9 +19,8 @@ namespace Durin
 			if (!Property) return {};
 			FDetailPropertyBinding::FBinding Binding;
 			using DurinCodeGen::EPropertyGenFlags;
-			if ((Property->GetKind() == EPropertyGenFlags::Object || Property->GetKind() == EPropertyGenFlags::SoftObject
-				|| Property->GetKind() == EPropertyGenFlags::WeakObject) && Property->GetReferencedClass())
-				Binding = std::make_shared<FObjectPropertyEdit>(Handle, *Property);
+			if (const auto* Reference = CastField<FObjectPropertyBase>(Property); Reference && Reference->GetReferencedClass())
+				Binding = std::make_shared<FObjectPropertyEdit>(Handle, *Reference);
 			else if (Property->GetKind() == EPropertyGenFlags::Enum)
 			{
 				const auto* Enum = static_cast<const FEnumProperty*>(Property)->GetEnum();

@@ -25,7 +25,6 @@
 #include "DObject/Package.h"
 #include "DObject/PackageCapture.h"
 #include "DObject/PackageFormat.h"
-#include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyValueIterator.h"
 #include "CoreGlobals.h"
 #include "Misc/Paths.h"
@@ -41,33 +40,6 @@
 
 namespace StructOpsTest
 {
-	inline uint32 DefaultSequence = 0;
-	inline Durin::DStruct* ReentrantDefaultStruct = nullptr;
-	inline Durin::DObject* DefaultReferenceTarget = nullptr;
-	inline uint32 SideEffectSequence = 0;
-	inline std::vector<Durin::DObject*> SideEffectObjects;
-
-	auto ConstructStableDefault(void* Destination) -> void
-	{
-		std::construct_at(static_cast<int32*>(Destination), 7);
-	}
-
-	auto ConstructChangingDefault(void* Destination) -> void
-	{
-		std::construct_at(static_cast<int32*>(Destination), static_cast<int32>(++DefaultSequence));
-	}
-
-	auto ConstructReentrantDefault(void* Destination) -> void
-	{
-		(void)ReentrantDefaultStruct->GetDefaultValue();
-		std::construct_at(static_cast<int32*>(Destination), 7);
-	}
-
-	struct FReferenceDefault
-	{
-		Durin::DObject* Value = nullptr;
-	};
-
 	struct FAuthoritativeText
 	{
 		std::string Value = "default";
@@ -93,34 +65,6 @@ namespace StructOpsTest
 		};
 		return Fold(static_cast<const FAuthoritativeText*>(Left)->Value)
 			== Fold(static_cast<const FAuthoritativeText*>(Right)->Value);
-	}
-
-	auto ConstructReferenceDefault(void* Destination) -> void
-	{
-		std::construct_at(
-			static_cast<FReferenceDefault*>(Destination),
-			FReferenceDefault{DefaultReferenceTarget});
-	}
-
-	auto ConstructSideEffectDefault(void* Destination) -> void
-	{
-		SideEffectObjects.push_back(Durin::NewObject<Durin::DObject>(
-			Durin::GetTransientPackage(), Durin::FName(std::format("StructDefaultSideEffect{}", ++SideEffectSequence))));
-		std::construct_at(static_cast<int32*>(Destination), 7);
-	}
-
-	auto DestroyReferenceDefault(void* Value) -> void
-	{
-		std::destroy_at(static_cast<FReferenceDefault*>(Value));
-	}
-
-	auto CollectReferenceDefault(void* Value, Durin::FReferenceCollector& Collector) -> void
-	{
-		Collector.AddReferencedObject(static_cast<FReferenceDefault*>(Value)->Value);
-	}
-
-	auto SerializeDefault(Durin::FArchive&, void*) -> void
-	{
 	}
 
 	struct FUnsupportedArchiveLayout
@@ -328,10 +272,9 @@ namespace
 
 TEST(FCoreDObjectReflectionTests, BitwiseIdentityDistinguishesFloatingPointRepresentations)
 {
-	Durin::FNumericProperty Property(
+	Durin::FFloatProperty Property(
 		Durin::FFieldVariant(), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-		Durin::EPropertyFlags::None, 1, 0, sizeof(float),
-		Durin::DurinCodeGen::EPropertyGenFlags::Float, nullptr
+		Durin::EPropertyFlags::None, 1, 0
 	);
 	const float PositiveZero = 0.0f;
 	const float NegativeZero = -0.0f;
@@ -397,122 +340,18 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 	}
 
 	template<typename T>
-	auto VectorPropertyNum(const void* Container) -> uint64
+	auto GVectorPropertyHelper() -> const Durin::FArrayBinding*
 	{
-		const auto* Value = static_cast<const std::vector<T>*>(Container);
-		return static_cast<uint64>(Value->size());
-	}
-
-	template<typename T>
-	auto VectorPropertyGetElement(const void* Container, uint64 Index) -> const void*
-	{
-		const auto* Value = static_cast<const std::vector<T>*>(Container);
-		return &(*Value)[static_cast<size_t>(Index)];
-	}
-
-	template<typename T>
-	auto VectorPropertyGetMutableElement(void* Container, uint64 Index) -> void*
-	{
-		auto* Value = static_cast<std::vector<T>*>(Container);
-		return &(*Value)[static_cast<size_t>(Index)];
-	}
-
-	template<typename T>
-	auto VectorPropertyResize(void* Container, uint64 Num) -> bool
-	{
-		auto* Value = static_cast<std::vector<T>*>(Container);
-		Value->resize(static_cast<size_t>(Num));
-		return true;
-	}
-
-	template<typename T>
-	auto GVectorPropertyHelper() -> const Durin::FArrayOps*
-	{
-		return Durin::ResolveArrayOps<std::vector<T>>();
+		return Durin::ResolveArrayBinding<std::vector<T>>();
 	}
 
 	template<typename K, typename V>
 	using TTestMap = std::unordered_map<K, V>;
 
 	template<typename K, typename V>
-	auto MapPropertyNum(const void* Container) -> uint64
+	auto GMapPropertyHelper() -> const Durin::FMapBinding*
 	{
-		return static_cast<uint64>(static_cast<const TTestMap<K, V>*>(Container)->size());
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyGetKey(const void* Container, uint64 Index) -> const void*
-	{
-		auto It = static_cast<const TTestMap<K, V>*>(Container)->begin();
-		std::advance(It, static_cast<size_t>(Index));
-		return &It->first;
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyGetValue(const void* Container, uint64 Index) -> const void*
-	{
-		auto It = static_cast<const TTestMap<K, V>*>(Container)->begin();
-		std::advance(It, static_cast<size_t>(Index));
-		return &It->second;
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyGetMutableValue(void* Container, uint64 Index) -> void*
-	{
-		auto It = static_cast<TTestMap<K, V>*>(Container)->begin();
-		std::advance(It, static_cast<size_t>(Index));
-		return &It->second;
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyClear(void* Container) -> void { static_cast<TTestMap<K, V>*>(Container)->clear(); }
-
-	template<typename T>
-	auto MapPropertyCreateValue() -> void* { return new T(); }
-
-	template<typename T>
-	auto MapPropertyCreateValueCopy(const void* Value) -> void* { return new T(*static_cast<const T*>(Value)); }
-
-	template<typename T>
-	auto MapPropertyDestroyValue(void* Value) -> void { delete static_cast<T*>(Value); }
-
-	template<typename K, typename V>
-	auto MapPropertyInsert(void* Container, const void* Key, const void* Value) -> bool
-	{
-		static_cast<TTestMap<K, V>*>(Container)->insert_or_assign(*static_cast<const K*>(Key), *static_cast<const V*>(Value));
-		return true;
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyContains(const void* Container, const void* Key) -> bool
-	{
-		return static_cast<const TTestMap<K, V>*>(Container)->contains(*static_cast<const K*>(Key));
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyRenameKey(void* Container, const void* OldKey, const void* NewKey) -> bool
-	{
-		auto* Map = static_cast<TTestMap<K, V>*>(Container);
-		const K OldKeyCopy = *static_cast<const K*>(OldKey);
-		const K NewKeyCopy = *static_cast<const K*>(NewKey);
-		if (OldKeyCopy == NewKeyCopy || Map->contains(NewKeyCopy)) return false;
-		auto Node = Map->extract(OldKeyCopy);
-		if (Node.empty()) return false;
-		Node.key() = NewKeyCopy;
-		Map->insert(std::move(Node));
-		return true;
-	}
-
-	template<typename K, typename V>
-	auto MapPropertyRemove(void* Container, const void* Key) -> bool
-	{
-		return static_cast<TTestMap<K, V>*>(Container)->erase(*static_cast<const K*>(Key)) != 0;
-	}
-
-	template<typename K, typename V>
-	auto GMapPropertyHelper() -> const Durin::FMapOps*
-	{
-		return Durin::ResolveMapOps<TTestMap<K, V>>();
+		return Durin::ResolveMapBinding<TTestMap<K, V>>();
 	}
 
 	Durin::DEnum* Z_Construct_DEnum_EReflectedEnumForTest_NoRegister();
@@ -702,16 +541,16 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		{
 			DObject::Serialize(Record);
 			const Durin::FName Owner("Tests::DDefaultGraphOwnerForTest");
-			using Type = Durin::FArchiveLogicalTypeDescriptor;
-			SerializeField(Record, {Owner, "NativeFirst", Type::Scalar(true, 32)}, NativeFirst);
+			using Type = Durin::FPropertyTypeName;
+			SerializeField(Record, {Owner, "NativeFirst", Type::Scalar<int32>()}, NativeFirst);
 			const Durin::FName Nested("Tests::FNativeOnlyStruct");
 			SerializeStructField(Record, {Owner, "NativeOnlyStruct", Type::Struct(Nested, 1)}, [&](auto& Child) {
-				SerializeField(Child, {Nested, "Value", Type::Scalar(true, 32)}, NativeOnlyStructValue);
+				SerializeField(Child, {Nested, "Value", Type::Scalar<int32>()}, NativeOnlyStructValue);
 			});
 			if (bEmitOversizedArray)
 			{
 				uint64 Count = Durin::ArchiveMaxFields + 1;
-				SerializeArrayField(Record, {Owner, "OversizedArray", Type::Array(Type::Scalar(true, 32))},
+				SerializeArrayField(Record, {Owner, "OversizedArray", Type::Array(Type::Scalar<int32>())},
 					Count, Durin::ArchiveMaxFields, [](auto&, uint64) {});
 			}
 		}
@@ -745,7 +584,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					Durin::EPropertyFlags::None, 1,
 					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, Child),
 					static_cast<uint16>(sizeof(Durin::DObject*)),
-					Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(),
+					Durin::DObject::StaticClass(),
 					true, Params.ReadObjectValue, Params.WriteObjectValue
 				);
 				auto* ClassSpecificProperty = new Durin::FStructProperty(
@@ -754,30 +593,22 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, ClassSpecific),
 					Durin::Z_Construct_DStruct_FVector3()
 				);
-				auto* FixedProperty = new Durin::FNumericProperty(
+				auto* FixedProperty = new Durin::FInt32Property(
 					Durin::FFieldVariant(Class), Durin::FName("Fixed"), Durin::EObjectFlags::NoFlags,
 					Durin::EPropertyFlags::None, 2,
-					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, Fixed),
-					sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-				auto* ExactFloatProperty = new Durin::FNumericProperty(
+					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, Fixed));
+				auto* ExactFloatProperty = new Durin::FDoubleProperty(
 					Durin::FFieldVariant(Class), Durin::FName("ExactFloat"), Durin::EObjectFlags::NoFlags,
 					Durin::EPropertyFlags::None, 1,
-					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, ExactFloat),
-					sizeof(double), Durin::DurinCodeGen::EPropertyGenFlags::Double, nullptr);
-				auto* BlobProperty = new Durin::FProperty(
+					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, ExactFloat));
+				auto* BlobProperty = new Durin::FBlobProperty(
 					Durin::FFieldVariant(Class), Durin::FName("Blob"), Durin::EObjectFlags::NoFlags,
 					Durin::EPropertyFlags::None, 1,
-					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, Blob),
-					static_cast<uint16>(sizeof(Durin::FByteBuffer)),
-					Durin::DurinCodeGen::EPropertyGenFlags::Blob, nullptr);
-				const auto BlobOps = Durin::DurinCodeGen::MakePropertyValueOps<Durin::FByteBuffer>();
-				BlobProperty->SetValueLifecycle(BlobOps.ValueSize, BlobOps.ValueAlignment,
-					BlobOps.InitializeValue, BlobOps.DestroyValue,
-					BlobOps.CopyConstructValue, BlobOps.CopyAssignValue);
+					STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, Blob));
 				auto* SignedEnumProperty = new Durin::FEnumProperty(
 					Durin::FFieldVariant(Class), "SignedEnum", Durin::EObjectFlags::NoFlags,
 					Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DDefaultGraphOwnerForTest, SignedEnum),
-					sizeof(int8), Durin::DurinCodeGen::EPropertyGenFlags::Enum, nullptr,
+					sizeof(int8),
 					GetBuiltInLeafEnumForTest<Durin::DurinCodeGen::EEnumUnderlyingType::Int8, int8>());
 				BlobProperty->SetNext(SignedEnumProperty);
 				ChildProperty->SetNext(ClassSpecificProperty);
@@ -801,28 +632,28 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		bool bEmitOversizedArray = false;
 	};
 
-	class DTypeDefaultOwnerForTest : public Durin::DObject
+	class DFixedStructOwnerForTest : public Durin::DObject
 	{
 	public:
-		explicit DTypeDefaultOwnerForTest(const Durin::FObjectInitializer& X = Durin::FObjectInitializer::Get()) : DObject(X) {}
-		static void __DefaultConstructor(const Durin::FObjectInitializer& X) { new (X.GetObj()) DTypeDefaultOwnerForTest(X); }
+		explicit DFixedStructOwnerForTest(const Durin::FObjectInitializer& X = Durin::FObjectInitializer::Get()) : DObject(X) {}
+		static void __DefaultConstructor(const Durin::FObjectInitializer& X) { new (X.GetObj()) DFixedStructOwnerForTest(X); }
 		static auto StaticClass() -> Durin::DClass*
 		{
 			using namespace Durin;
 			static DClass* Class = nullptr;
 			if (!Class)
 			{
-				Class = new DClass(EC_StaticConstructor, "Tests::DTypeDefaultOwnerForTest",
-					sizeof(DTypeDefaultOwnerForTest), alignof(DTypeDefaultOwnerForTest), EObjectFlags::NoFlags,
+				Class = new DClass(EC_StaticConstructor, "Tests::DFixedStructOwnerForTest",
+					sizeof(DFixedStructOwnerForTest), alignof(DFixedStructOwnerForTest), EObjectFlags::NoFlags,
 					EClassFlags::None, EClassCastFlags::DClass,
-					(DClass::ClassConstructorType)InternalConstructor<DTypeDefaultOwnerForTest>);
+					(DClass::ClassConstructorType)InternalConstructor<DFixedStructOwnerForTest>);
 				Class->SetSuperStructBase(DObject::StaticClass());
-				Class->Register(DClass::StaticClass, "", "DTypeDefaultOwnerForTest");
+				Class->Register(DClass::StaticClass, "", "DFixedStructOwnerForTest");
 				DObjectForceRegistration(Class);
 				auto* ValuesProperty = new FStructProperty(FFieldVariant(Class), "Values", EObjectFlags::NoFlags,
-					EPropertyFlags::None, 2, STRUCT_OFFSET_UINT16(DTypeDefaultOwnerForTest, Values), Z_Construct_DStruct_FTransform());
+					EPropertyFlags::None, 2, STRUCT_OFFSET_UINT16(DFixedStructOwnerForTest, Values), Z_Construct_DStruct_FTransform());
 				auto* RequiredProperty = new FStructProperty(FFieldVariant(Class), "Required", EObjectFlags::NoFlags,
-					EPropertyFlags::AlwaysSerialize, 2, STRUCT_OFFSET_UINT16(DTypeDefaultOwnerForTest, Required), Z_Construct_DStruct_FTransform());
+					EPropertyFlags::AlwaysSerialize, 2, STRUCT_OFFSET_UINT16(DFixedStructOwnerForTest, Required), Z_Construct_DStruct_FTransform());
 				ValuesProperty->SetNext(RequiredProperty);
 				Class->SetChildProperties(ValuesProperty);
 				require(Class->Link());
@@ -854,10 +685,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			if (!TextStruct)
 			{
 				static Durin::FDStructOps Ops;
-				Ops.Flags = Durin::EDStructOpsFlags::DefaultConstruct
-					| Durin::EDStructOpsFlags::Destroy
-					| Durin::EDStructOpsFlags::Identical
-					| Durin::EDStructOpsFlags::AuthoredFieldsComplete;
+				Ops.bHasCompleteAuthoredFields = true;
 				Ops.DefaultConstruct = &StructOpsTest::ConstructAuthoritativeText;
 				Ops.Destroy = &StructOpsTest::DestroyAuthoritativeText;
 				Ops.Identical = &StructOpsTest::IdenticalAuthoritativeText;
@@ -1304,17 +1132,17 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			if (Ar.IsError()) return;
 
 			const Durin::FName DeclaringType("Tests::DLifecycleReferenceOwnerForTest");
-			using Type = Durin::FArchiveLogicalTypeDescriptor;
+			using Type = Durin::FPropertyTypeName;
 			SerializeField(Record, {DeclaringType, "NativeSoftReference", Type::SoftObject()}, NativeSoftReference);
-			SerializeField(Record, {DeclaringType, "NativeScalar", Type::Scalar(true, 32)}, NativeScalar);
+			SerializeField(Record, {DeclaringType, "NativeScalar", Type::Scalar<int32>()}, NativeScalar);
 			const Durin::FName Nested("Tests::DLifecycleReferenceOwnerForTest::FNativeStruct");
 			SerializeStructField(Record, {DeclaringType, "NativeStruct", Type::Struct(Nested, 1)}, [&](auto& Child) {
-				SerializeField(Child, {Nested, "Value", Type::Scalar(true, 32)}, NativeStruct.Value);
-				SerializeField(Child, {Nested, "Label", Type::Name()}, NativeStruct.Label);
+				SerializeField(Child, {Nested, "Value", Type::Scalar<int32>()}, NativeStruct.Value);
+				SerializeField(Child, {Nested, "Label", Type::TryIntern(Durin::EPropertyTypeKind::Name)}, NativeStruct.Label);
 			});
 			std::vector<int32> Loaded;
 			uint64 Count = NativeValues.size();
-			SerializeArrayField(Record, {DeclaringType, "NativeValues", Type::Array(Type::Scalar(true, 32))},
+			SerializeArrayField(Record, {DeclaringType, "NativeValues", Type::Array(Type::Scalar<int32>())},
 				Count, 1024, [&](auto& Item, uint64 Index) {
 					Item << (Ar.IsLoading() ? Loaded.emplace_back() : NativeValues[Index]);
 				});
@@ -1482,7 +1310,7 @@ namespace
 	{
 		static Durin::DStruct* Struct = [] {
 			static Durin::FDStructOps Ops;
-			Ops.Flags = Durin::EDStructOpsFlags::AuthoredFieldsComplete;
+			Ops.bHasCompleteAuthoredFields = true;
 			static const Durin::DurinCodeGen::FInt32PropertyParams RuntimeValue = {
 				"RuntimeValue", Durin::EPropertyFlags::None, 1,
 				STRUCT_OFFSET_UINT16(FEditorOnlyNestedForTest, RuntimeValue)};
@@ -2349,14 +2177,14 @@ namespace
 		(void)bMounted;
 	}
 
-	TEST(FCoreDObjectReflectionTests, DeltaFixedStructElementsUseTypeDefaultsExceptRequiredAndForcedValues)
+	TEST(FCoreDObjectReflectionTests, DeltaWritesCompleteFixedStructElementsAndPreservesProvenance)
 	{
 		using namespace Durin;
 		EnsurePackageTestMount();
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/StructElements", Path));
 		auto* Package = CreatePackage(Path);
-		auto* Owner = NewObject<DTypeDefaultOwnerForTest>(Package, "Asset", EObjectFlags::Public);
+		auto* Owner = NewObject<DFixedStructOwnerForTest>(Package, "Asset", EObjectFlags::Public);
 		Owner->Values[1].Translation.x = 42.0;
 		ObjectPackage::FLinkerTables Linker;
 		for (bool Forced : {false, true})
@@ -2377,45 +2205,11 @@ namespace
 				ASSERT_EQ(Tag.Value.Elements.size(), 2u);
 				for (const auto& Element : Tag.Value.Elements)
 				{
-					EXPECT_EQ(Element.Baseline, Required || Forced
-						? EArchiveStructBaseline::Complete : EArchiveStructBaseline::TypeDefault);
-					if (Required || Forced) EXPECT_FALSE(Element.Properties.empty());
-				}
-				if (!Required && !Forced)
-				{
-					EXPECT_TRUE(Tag.Value.Elements.front().Properties.empty());
-					EXPECT_FALSE(Tag.Value.Elements.back().Properties.empty());
+					EXPECT_EQ(Element.Baseline, EArchiveStructBaseline::Complete);
+					EXPECT_FALSE(Element.Properties.empty());
 				}
 			}
 		}
-		MarkObjectHierarchyAsGarbage(Package);
-	}
-
-	TEST(FCoreDObjectReflectionTests, StructTypeDefaultUnavailableFailsOnlyRelativeSave)
-	{
-		using namespace Durin;
-		EnsurePackageTestMount();
-		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/MissingTypeDefault", Path));
-		auto* Package = CreatePackage(Path);
-		ASSERT_NE(Package, nullptr);
-		auto* Owner = NewObject<DEditorOnlyArchiveOwnerForTest>(Package, "Asset", EObjectFlags::Public);
-		Owner->Array[0].RuntimeValue = 99;
-		auto Mode = EPackageSaveMode::Complete;
-		ObjectPackage::FLinkerTables Linker;
-		const auto Complete = CapturePackage(Package, Linker, Mode);
-		ASSERT_TRUE(Complete) << ToString(Complete.error());
-		ASSERT_EQ(Linker.Exports.size(), 1u);
-		EXPECT_FALSE(Linker.Exports.front().bUseClassDefaults);
-		const auto& Fields = Linker.Exports.front().Properties;
-		const auto Array = std::ranges::find(Fields, "Array", &ObjectPackage::FPropertyTag::FieldName);
-		ASSERT_NE(Array, Fields.end());
-		ASSERT_FALSE(Array->Value.Elements.empty());
-		EXPECT_EQ(Array->Value.Elements.front().Baseline, EArchiveStructBaseline::Complete);
-		Mode = EPackageSaveMode::Delta;
-		const auto Delta = CapturePackage(Package, Linker, Mode);
-		ASSERT_FALSE(Delta);
-		EXPECT_EQ(Delta.error().Reason, EPackageCaptureReason::MissingStructDefault);
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
@@ -2600,9 +2394,9 @@ namespace
 		DStructBase Derived(EC_StaticConstructor, 3 * sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
 		Derived.SetSuperStructBase(&Base);
 		using Kind = DurinCodeGen::EPropertyGenFlags;
-		FNumericProperty First({}, "First", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0, sizeof(int32), Kind::Int32, nullptr);
-		FNumericProperty Second({}, "Second", EObjectFlags::NoFlags, EPropertyFlags::None, 1, sizeof(int32), sizeof(int32), Kind::Int32, nullptr);
-		FNumericProperty Third({}, "Third", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 2 * sizeof(int32), sizeof(int32), Kind::Int32, nullptr);
+		FInt32Property First({}, "First", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0);
+		FInt32Property Second({}, "Second", EObjectFlags::NoFlags, EPropertyFlags::None, 1, sizeof(int32));
+		FInt32Property Third({}, "Third", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 2 * sizeof(int32));
 		const char* BaseAliases[]{"Old"};
 		const char* DerivedAliases[]{"Old", "First"};
 		First.SetLegacyNames(BaseAliases);
@@ -2649,8 +2443,8 @@ namespace
 		Intermediate.SetSuperStructBase(&Base);
 		Derived.SetSuperStructBase(&Intermediate);
 		using Kind = DurinCodeGen::EPropertyGenFlags;
-		FNumericProperty First({}, "Value", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0, sizeof(int32), Kind::Int32, nullptr);
-		FNumericProperty Hidden({}, "Value", EObjectFlags::NoFlags, EPropertyFlags::None, 1, sizeof(int32), sizeof(int32), Kind::Int32, nullptr);
+		FInt32Property First({}, "Value", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0);
+		FInt32Property Hidden({}, "Value", EObjectFlags::NoFlags, EPropertyFlags::None, 1, sizeof(int32));
 		Base.AddCppProperty(&First);
 		Derived.AddCppProperty(&Hidden);
 		ASSERT_TRUE(Base.Link());
@@ -2798,10 +2592,6 @@ namespace
 		EXPECT_EQ(
 			Durin::CompareObjectPropertyToClassDefault(ClassSpecificProperty, Instance, 0, Graph),
 			Durin::EPropertyIdentityResult::Identical
-		);
-		EXPECT_EQ(
-			Durin::CompareStructPropertyToTypeDefault(ClassSpecificProperty, Instance, 0),
-			Durin::EPropertyIdentityResult::Different
 		);
 		Durin::DObject* OriginalChild = Instance->Child;
 		Instance->Child = Durin::NewObject<DLifecycleTestObject>(Instance, Durin::FName("ExternalChild"));
@@ -5597,17 +5387,17 @@ namespace
 		auto* Owner = Durin::NewObject<DGCReferenceSchemaDerivedForTest>();
 		auto* Property = static_cast<Durin::FMapProperty*>(Owner->GetClass()->FindPropertyByName("DirectMap"));
 		ASSERT_NE(Property, nullptr);
-		ASSERT_TRUE(Property->HasMapOps());
+		const Durin::FScriptMapHelper View(*Property, Property->GetValuePtr(Owner));
 
 		const std::string InitialKey = "Initial";
 		Durin::TObjectPtr<Durin::DObject> InitialValue;
-		Property->Insert(Owner, &InitialKey, &InitialValue);
-		ASSERT_EQ(Property->Num(Owner), 1u);
-		EXPECT_TRUE(Property->Contains(Owner, &InitialKey));
+		View.Insert(&InitialKey, &InitialValue);
+		ASSERT_EQ(View.Num(), 1u);
+		EXPECT_TRUE(View.Contains(&InitialKey));
 
 		Durin::DObject* ReferencedObject = Durin::NewObject<Durin::DObject>();
 		Durin::FMutableMapEntry Entry;
-		ASSERT_EQ(Property->FindMutableEntry(Owner, &InitialKey, Entry), Durin::EContainerOpResult::Success);
+		ASSERT_EQ(View.FindMutableEntry(&InitialKey, Entry), Durin::EContainerOpResult::Success);
 		EXPECT_EQ(Entry.Key, &Owner->DirectMap.find(InitialKey)->first);
 		auto* MutableValue = static_cast<Durin::TObjectPtr<Durin::DObject>*>(Entry.Value);
 		ASSERT_NE(MutableValue, nullptr);
@@ -5615,35 +5405,29 @@ namespace
 		EXPECT_EQ(Owner->DirectMap.at(InitialKey).Get(), ReferencedObject);
 
 		const std::string RenamedKey = "Renamed";
-		EXPECT_TRUE(Property->RenameKey(Owner, &InitialKey, &RenamedKey));
-		EXPECT_FALSE(Property->Contains(Owner, &InitialKey));
-		EXPECT_EQ(Property->FindMutableEntry(Owner, &InitialKey, Entry), Durin::EContainerOpResult::NotFound);
+		EXPECT_EQ(View.RenameKey(&InitialKey, &RenamedKey), Durin::EContainerOpResult::Success);
+		EXPECT_FALSE(View.Contains(&InitialKey));
+		EXPECT_EQ(View.FindMutableEntry(&InitialKey, Entry), Durin::EContainerOpResult::NotFound);
 		EXPECT_EQ(Entry.Key, nullptr);
 		EXPECT_EQ(Entry.Value, nullptr);
 		EXPECT_EQ(Owner->DirectMap.at(RenamedKey).Get(), ReferencedObject);
 		const std::string OtherKey = "Other";
-		ASSERT_TRUE(Property->Insert(Owner, &OtherKey, &InitialValue));
-		const auto Collision = Property->RenameKey(Owner, &RenamedKey, &OtherKey);
-		EXPECT_EQ(Collision.error().Code, Durin::EContainerOpResult::DuplicateKey);
-		EXPECT_EQ(Collision.error().Operation, Durin::EPropertyContainerOperation::RenameKey);
-		EXPECT_EQ(Collision.error().PropertyName, "DirectMap");
+		ASSERT_EQ(View.Insert(&OtherKey, &InitialValue), Durin::EContainerOpResult::Success);
+		const auto Collision = View.RenameKey(&RenamedKey, &OtherKey);
+		EXPECT_EQ(Collision, Durin::EContainerOpResult::DuplicateKey);
 		EXPECT_EQ(Owner->DirectMap.at(RenamedKey).Get(), ReferencedObject);
 		EXPECT_EQ(Owner->DirectMap.size(), 2u);
-		const auto Missing = Property->RenameKey(Owner, &InitialKey, &OtherKey);
-		EXPECT_EQ(Missing.error().Code, Durin::EContainerOpResult::NotFound);
-		const auto InvalidIndex = Property->Insert(Owner, &InitialKey, &InitialValue, 1);
-		EXPECT_EQ(InvalidIndex.error().Code, Durin::EContainerOpResult::OutOfRange);
-		EXPECT_EQ(InvalidIndex.error().ArrayIndex, 1u);
-		EXPECT_EQ(InvalidIndex.error().ArrayDim, 1u);
+		const auto Missing = View.RenameKey(&InitialKey, &OtherKey);
+		EXPECT_EQ(Missing, Durin::EContainerOpResult::NotFound);
 		EXPECT_EQ(Owner->DirectMap.size(), 2u);
-		EXPECT_TRUE(Property->Remove(Owner, &OtherKey));
-		EXPECT_TRUE(Property->Remove(Owner, &RenamedKey));
+		EXPECT_EQ(View.Remove(&OtherKey), Durin::EContainerOpResult::Success);
+		EXPECT_EQ(View.Remove(&RenamedKey), Durin::EContainerOpResult::Success);
 		EXPECT_TRUE(Owner->DirectMap.empty());
 
 		const std::string ClearKey = "Clear";
-		Property->Insert(Owner, &ClearKey, &InitialValue);
-		ASSERT_EQ(Property->Num(Owner), 1u);
-		Property->Clear(Owner);
+		View.Insert(&ClearKey, &InitialValue);
+		ASSERT_EQ(View.Num(), 1u);
+		View.Clear();
 		EXPECT_TRUE(Owner->DirectMap.empty());
 
 		Durin::MarkAsGarbage(Owner);
@@ -5715,7 +5499,7 @@ namespace
 		EXPECT_EQ(Empty.GetStatus(), Durin::EContainerOpResult::Success);
 	}
 
-	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorReportsInvalidAndUnsupportedStorage)
+	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorReportsInvalidInput)
 	{
 		using namespace Durin;
 		FPropertyValueIterator Empty;
@@ -5724,63 +5508,30 @@ namespace
 		FPropertyValueIterator Invalid(static_cast<const FProperty*>(nullptr), nullptr);
 		EXPECT_FALSE(Invalid);
 		EXPECT_EQ(Invalid.GetStatus(), EContainerOpResult::InvalidInput);
-		FNumericProperty Inner({}, "Inner", EObjectFlags::NoFlags, EPropertyFlags::None,
-			1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-		FArrayOps Ops;
-		Ops.ContainerSize = sizeof(int32);
-		Ops.ContainerAlignment = alignof(int32);
-		Ops.Initialize = [](void* Value) { std::construct_at(static_cast<int32*>(Value)); };
-		Ops.Destroy = [](void* Value) { std::destroy_at(static_cast<int32*>(Value)); };
-		FArrayProperty Array({}, "Array", EObjectFlags::NoFlags, EPropertyFlags::None,
-			1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Array, nullptr, &Ops);
-		Array.SetInner(&Inner);
-		int32 Storage = 0;
-		FPropertyValueIterator It(&Array, &Storage);
-		ASSERT_TRUE(It);
-		++It;
-		EXPECT_FALSE(It);
-		EXPECT_EQ(It.GetStatus(), EContainerOpResult::Unsupported);
-		Ops.Flags = EArrayOpsFlags::ConstTraversal;
-		Ops.VisitConst = [](const void* Value, FArrayConstVisitor Visitor, void* Context) {
-			Visitor(Context, 0, Value);
-			return EContainerOpResult::BackendRejected;
-		};
-		FPropertyValueIterator Failed(&Array, &Storage);
-		++Failed;
-		EXPECT_FALSE(Failed);
-		EXPECT_EQ(Failed.GetStatus(), EContainerOpResult::BackendRejected);
-		EXPECT_TRUE(Failed.GetPropertyChain().empty());
 	}
 
 	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorHandlesDeepStorageWithoutRecursiveCalls)
 	{
 		using namespace Durin;
-		struct FNode { const FNode* Next = nullptr; };
-		std::vector<FNode> Nodes(4096);
-		for (size_t Index = 1; Index < Nodes.size(); ++Index) Nodes[Index - 1].Next = &Nodes[Index];
-		FArrayOps Ops;
-		Ops.ContainerSize = sizeof(FNode);
-		Ops.ContainerAlignment = alignof(FNode);
-		Ops.Initialize = [](void* Value) { std::construct_at(static_cast<FNode*>(Value)); };
-		Ops.Destroy = [](void* Value) { std::destroy_at(static_cast<FNode*>(Value)); };
-		Ops.Flags = EArrayOpsFlags::ConstTraversal;
-		Ops.VisitConst = [](const void* Value, FArrayConstVisitor Visitor, void* Context) {
-			if (const auto* Next = static_cast<const FNode*>(Value)->Next) Visitor(Context, 0, Next);
-			return EContainerOpResult::Success;
-		};
+		struct FNode { std::vector<FNode> Children; };
+		std::vector<FNode> Root;
+		std::vector<std::vector<FNode>*> Nodes{&Root};
+		while (Nodes.size() < 4096)
+			Nodes.push_back(&Nodes.back()->emplace_back().Children);
 		FArrayProperty Array({}, "Children", EObjectFlags::NoFlags, EPropertyFlags::None,
-			1, 0, sizeof(FNode), DurinCodeGen::EPropertyGenFlags::Array, nullptr, &Ops);
+			1, 0, sizeof(Root), ResolveArrayBinding<decltype(Root)>());
 		Array.SetInner(&Array);
-		FPropertyValueIterator It(&Array, Nodes.data());
+		FPropertyValueIterator It(&Array, &Root);
 		size_t Count = 0;
 		for (; It; ++It)
 		{
 			ASSERT_LT(Count, Nodes.size());
-			EXPECT_EQ(It.Value(), &Nodes[Count++]);
+			EXPECT_EQ(It.Value(), Nodes[Count++]);
 		}
 		EXPECT_EQ(Count, Nodes.size());
 		EXPECT_EQ(It.GetStatus(), EContainerOpResult::Success);
-		Array.SetInner(nullptr);
+		// Avoid recursive destruction of the test fixture.
+		for (auto ItNode = Nodes.rbegin(); ItNode != Nodes.rend(); ++ItNode) (*ItNode)->clear();
 	}
 
 	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorHonorsInheritanceDeprecationAndAccessors)
@@ -5798,9 +5549,8 @@ namespace
 			EXPECT_NE(Own.Key()->NamePrivate, FName("BaseReference"));
 			EXPECT_NE(Own.Key()->NamePrivate, FName("RawReference"));
 		}
-		FNumericProperty Property({}, "Value_DEPRECATED", EObjectFlags::NoFlags, EPropertyFlags::Deprecated,
-			2, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-		Property.InitializeDeprecation();
+		FInt32Property Property({}, "Value_DEPRECATED", EObjectFlags::NoFlags, EPropertyFlags::Deprecated,
+			2, 0);
 		Property.SetValueAccessors(nullptr, [](const void* Container, uint32 Index) -> const void* {
 			return &static_cast<const int32*>(Container)[2 - Index];
 		});
@@ -5859,40 +5609,6 @@ namespace
 			{.Kind = DurinCodeGen::EPropertyGenFlags::String});
 		ASSERT_TRUE(Key);
 		EXPECT_EQ(Key.GetPropertyPathDebugString(), "Map{0}.Key");
-	}
-
-	TEST(FCoreDObjectReflectionTests, PropertyValueIteratorAdvancesArraysLazilyAndPreservesErrors)
-	{
-		using namespace Durin;
-		struct FStorage { int32 Values[3]{1, 2, 3}; mutable uint32 Reads = 0; } Storage;
-		FArrayOps Ops;
-		Ops.ContainerSize = sizeof(FStorage); Ops.ContainerAlignment = alignof(FStorage);
-		Ops.Initialize = [](void* P) { std::construct_at(static_cast<FStorage*>(P)); };
-		Ops.Destroy = [](void* P) { std::destroy_at(static_cast<FStorage*>(P)); };
-		Ops.Flags = EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess;
-		Ops.Num = [](const void*) -> uint64 { return 3; };
-		Ops.GetConstAt = [](const void* P, uint64 Index, const void** Out) {
-			const auto& S = *static_cast<const FStorage*>(P); ++S.Reads;
-			if (Index == 2) return EContainerOpResult::BackendRejected;
-			*Out = &S.Values[Index]; return EContainerOpResult::Success;
-		};
-		Ops.GetMutableAt = [](void*, uint64, void**) { return EContainerOpResult::Unsupported; };
-		FNumericProperty Inner({}, "Inner", EObjectFlags::NoFlags, EPropertyFlags::None,
-			1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-		FArrayProperty Array({}, "Values", EObjectFlags::NoFlags, EPropertyFlags::None,
-			1, 0, sizeof(FStorage), DurinCodeGen::EPropertyGenFlags::Array, nullptr, &Ops);
-		Array.SetInner(&Inner);
-		FPropertyValueIterator It(&Array, &Storage, {.Kind = DurinCodeGen::EPropertyGenFlags::Int32});
-		ASSERT_TRUE(It); EXPECT_EQ(Storage.Reads, 1); EXPECT_EQ(It.Value(), &Storage.Values[0]);
-		++It;
-		ASSERT_TRUE(It); EXPECT_EQ(Storage.Reads, 2); EXPECT_EQ(It.Value(), &Storage.Values[1]);
-		EXPECT_EQ(It.GetPropertyPathDebugString(), "Values[1]");
-		++It;
-		EXPECT_FALSE(It); EXPECT_EQ(Storage.Reads, 3);
-		EXPECT_EQ(It.GetStatus(), EContainerOpResult::BackendRejected);
-		FPropertyValueIterator Skipped(&Array, &Storage);
-		Skipped.SkipRecursiveProperty(); ++Skipped;
-		EXPECT_FALSE(Skipped); EXPECT_EQ(Storage.Reads, 3);
 	}
 
 	TEST(FCoreDObjectReflectionTests, EditorOnlyFilteringRecursesThroughStructContainers)
@@ -6690,19 +6406,17 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 	{
 		EnsurePackageTestMount();
 		Durin::DStruct* OwnerStruct = GetSoftObjectPropertyOwner();
-		auto* Direct = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
-		auto* Fixed = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Fixed", Durin::EPropertyScope::DeclaredOnly));
-		auto* Accessed = static_cast<Durin::FSoftObjectProperty*>(OwnerStruct->FindPropertyByName("Accessed", Durin::EPropertyScope::DeclaredOnly));
-		auto* Array = static_cast<Durin::FArrayProperty*>(OwnerStruct->FindPropertyByName("Array", Durin::EPropertyScope::DeclaredOnly));
-		auto* Map = static_cast<Durin::FMapProperty*>(OwnerStruct->FindPropertyByName("Map", Durin::EPropertyScope::DeclaredOnly));
+		auto* Direct = Durin::CastField<Durin::FSoftObjectProperty>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
+		auto* Fixed = Durin::CastField<Durin::FSoftObjectProperty>(OwnerStruct->FindPropertyByName("Fixed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Accessed = Durin::CastField<Durin::FSoftObjectProperty>(OwnerStruct->FindPropertyByName("Accessed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Array = Durin::CastField<Durin::FArrayProperty>(OwnerStruct->FindPropertyByName("Array", Durin::EPropertyScope::DeclaredOnly));
+		auto* Map = Durin::CastField<Durin::FMapProperty>(OwnerStruct->FindPropertyByName("Map", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(Direct, nullptr);
 		ASSERT_NE(Fixed, nullptr);
 		ASSERT_NE(Accessed, nullptr);
 		ASSERT_NE(Array, nullptr);
 		ASSERT_NE(Map, nullptr);
-		EXPECT_EQ(Direct->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::SoftObject);
-		EXPECT_EQ(Direct->GetExpectedClass(), Durin::DObject::StaticClass());
-		EXPECT_TRUE(Direct->ClassPrivate->IsChildOf(Durin::FSoftObjectProperty::StaticClass()));
+		EXPECT_EQ(Direct->GetReferencedClass(), Durin::DObject::StaticClass());
 		EXPECT_EQ(Direct->GetMetaData(Durin::FName("Category")), "SoftObject");
 		EXPECT_FALSE(Direct->HasValueAccessors());
 		EXPECT_TRUE(Accessed->HasValueAccessors());
@@ -6725,9 +6439,10 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Owner.Array.emplace_back(SoftPath);
 		auto* ArrayInner = static_cast<Durin::FSoftObjectProperty*>(Array->GetInner());
 		ASSERT_NE(ArrayInner, nullptr);
-		ASSERT_NE(ArrayInner->GetSoftObjectPtr(Array->GetElementPtr(&Owner, 0)), nullptr);
+		const Durin::FConstScriptArrayHelper ArrayView(*Array, Array->GetValuePtr(&Owner));
+		ASSERT_NE(ArrayInner->GetSoftObjectPtr(ArrayView.GetElement(0)), nullptr);
 		EXPECT_EQ(
-			ArrayInner->GetSoftObjectPtr(Array->GetElementPtr(&Owner, 0))->ToSoftObjectPath(),
+			ArrayInner->GetSoftObjectPtr(ArrayView.GetElement(0))->ToSoftObjectPath(),
 			SoftPath
 		);
 
@@ -6735,7 +6450,7 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		auto* MapValue = static_cast<Durin::FSoftObjectProperty*>(Map->GetValueProp());
 		const void* RawMapValue = nullptr;
 		const std::string Key = "Target";
-		ASSERT_EQ(Map->FindValue(&Owner, &Key, &RawMapValue), Durin::EContainerOpResult::Success);
+		ASSERT_EQ(Durin::FConstScriptMapHelper(*Map, Map->GetValuePtr(&Owner)).FindValue(&Key, &RawMapValue), Durin::EContainerOpResult::Success);
 		ASSERT_NE(MapValue, nullptr);
 		ASSERT_NE(MapValue->GetSoftObjectPtr(RawMapValue), nullptr);
 		EXPECT_EQ(MapValue->GetSoftObjectPtr(RawMapValue)->ToSoftObjectPath(), SoftPath);
@@ -6793,16 +6508,15 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 	TEST(FCoreDObjectReflectionTests, WeakObjectPropertySupportsTransientTypedContainersWithoutRootingTargets)
 	{
 		Durin::DStruct* OwnerStruct = GetWeakObjectPropertyOwner();
-		auto* Direct = static_cast<Durin::FWeakObjectProperty*>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
-		auto* Fixed = static_cast<Durin::FWeakObjectProperty*>(OwnerStruct->FindPropertyByName("Fixed", Durin::EPropertyScope::DeclaredOnly));
-		auto* Array = static_cast<Durin::FArrayProperty*>(OwnerStruct->FindPropertyByName("Array", Durin::EPropertyScope::DeclaredOnly));
-		auto* Map = static_cast<Durin::FMapProperty*>(OwnerStruct->FindPropertyByName("Map", Durin::EPropertyScope::DeclaredOnly));
+		auto* Direct = Durin::CastField<Durin::FWeakObjectProperty>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
+		auto* Fixed = Durin::CastField<Durin::FWeakObjectProperty>(OwnerStruct->FindPropertyByName("Fixed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Array = Durin::CastField<Durin::FArrayProperty>(OwnerStruct->FindPropertyByName("Array", Durin::EPropertyScope::DeclaredOnly));
+		auto* Map = Durin::CastField<Durin::FMapProperty>(OwnerStruct->FindPropertyByName("Map", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(Direct, nullptr);
 		ASSERT_NE(Fixed, nullptr);
 		ASSERT_NE(Array, nullptr);
 		ASSERT_NE(Map, nullptr);
-		EXPECT_EQ(Direct->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::WeakObject);
-		EXPECT_EQ(Direct->GetExpectedClass(), Durin::DObject::StaticClass());
+		EXPECT_EQ(Direct->GetReferencedClass(), Durin::DObject::StaticClass());
 		EXPECT_TRUE(Direct->HasAnyPropertyFlags(Durin::EPropertyFlags::Transient));
 
 		Durin::DObject* Target = Durin::NewObject<Durin::DObject>();
@@ -6813,8 +6527,6 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Owner.Map.emplace("Target", Target);
 		EXPECT_EQ(Direct->GetWeakObjectPtr(&Owner)->Get(), Target);
 		EXPECT_EQ(Fixed->GetWeakObjectPtr(&Owner, 1)->Get(), Target);
-		EXPECT_EQ(static_cast<Durin::FWeakObjectProperty*>(Array->GetInner())->GetExpectedClass(), Durin::DObject::StaticClass());
-		EXPECT_EQ(static_cast<Durin::FWeakObjectProperty*>(Map->GetValueProp())->GetExpectedClass(), Durin::DObject::StaticClass());
 
 		Durin::FPropertyValueSnapshot Snapshot;
 		ASSERT_TRUE(Durin::CapturePropertyValue(Direct, &Owner, 0, Snapshot));
@@ -6959,11 +6671,10 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		};
 
 		Durin::DClass* Class = Durin::DurinCodeGen::ConstructDClass(ClassParams);
-		auto* EnumProperty = static_cast<Durin::FEnumProperty*>(Class->FindPropertyByName("Mode"));
+		auto* EnumProperty = Durin::CastField<Durin::FEnumProperty>(Class->FindPropertyByName("Mode"));
 
 		ASSERT_NE(EnumProperty, nullptr);
 		ASSERT_NE(EnumProperty->GetEnum(), nullptr);
-		EXPECT_EQ(EnumProperty->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Enum);
 		EXPECT_EQ(EnumProperty->GetEnum()->GetUnderlyingType(), Durin::DurinCodeGen::EEnumUnderlyingType::UInt8);
 
 		FReflectedEnumPropertyOwnerForTest Instance;
@@ -7007,12 +6718,12 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Durin::FEnumProperty SignedProperty(
 			{}, Durin::FName("Signed"), Durin::EObjectFlags::NoFlags, Durin::EPropertyFlags::None, 1,
 			STRUCT_OFFSET_UINT16(FWideEnumPropertyOwnerForTest, Signed),
-			static_cast<uint16>(sizeof(ESignedEnumValueForTest)), Durin::DurinCodeGen::EPropertyGenFlags::Enum, nullptr, SignedEnum.get()
+			static_cast<uint16>(sizeof(ESignedEnumValueForTest)), SignedEnum.get()
 		);
 		Durin::FEnumProperty UnsignedProperty(
 			{}, Durin::FName("Unsigned"), Durin::EObjectFlags::NoFlags, Durin::EPropertyFlags::None, 1,
 			STRUCT_OFFSET_UINT16(FWideEnumPropertyOwnerForTest, Unsigned),
-			static_cast<uint16>(sizeof(EUnsignedEnumValueForTest)), Durin::DurinCodeGen::EPropertyGenFlags::Enum, nullptr, UnsignedEnum.get()
+			static_cast<uint16>(sizeof(EUnsignedEnumValueForTest)), UnsignedEnum.get()
 		);
 		FWideEnumPropertyOwnerForTest Instance;
 		const uint64 MaxValue = std::numeric_limits<uint64>::max();
@@ -7196,13 +6907,15 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Durin::DClass* Class = Durin::DurinCodeGen::ConstructDClass(ClassParams);
 
 		ASSERT_NE(Class, nullptr);
-		auto* ValueProperty = Class->FindPropertyByName("Value");
+		auto* ValueProperty = Durin::CastField<Durin::FInt32Property>(Class->FindPropertyByName("Value"));
 		ASSERT_NE(ValueProperty, nullptr);
+		EXPECT_TRUE(ValueProperty->IsA<Durin::FNumericProperty>());
+		EXPECT_EQ(Durin::CastField<Durin::FFloatProperty>(ValueProperty), nullptr);
 		FReflectedPropertyOwnerForTest Instance;
 		*ValueProperty->ContainerPtrToValuePtr<int32>(&Instance) = 42;
 		EXPECT_EQ(Instance.Value, 42);
 
-		auto* ObjectProperty = static_cast<Durin::FObjectProperty*>(Class->FindPropertyByName("ObjectValue"));
+		auto* ObjectProperty = Durin::CastField<Durin::FObjectProperty>(Class->FindPropertyByName("ObjectValue"));
 		ASSERT_NE(ObjectProperty, nullptr);
 		EXPECT_EQ(ObjectProperty->GetReferencedClass(), Durin::DObject::StaticClass());
 		EXPECT_TRUE(ObjectProperty->HasAnyPropertyFlags(Durin::EPropertyFlags::Edit));
@@ -7214,23 +6927,22 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		ObjectProperty->SetObjectPropertyValue(&Instance, ReferencedObject);
 		EXPECT_EQ(Instance.ObjectValue, ReferencedObject);
 
-		auto* ObjectPtrProperty = static_cast<Durin::FObjectProperty*>(Class->FindPropertyByName("ObjectPtrValue"));
+		auto* ObjectPtrProperty = Durin::CastField<Durin::FObjectProperty>(Class->FindPropertyByName("ObjectPtrValue"));
 		ASSERT_NE(ObjectPtrProperty, nullptr);
-		EXPECT_TRUE(ObjectPtrProperty->IsObjectPtrWrapper());
 		Instance.ObjectPtrValue = ReferencedObject;
 		EXPECT_EQ(ObjectPtrProperty->GetObjectPropertyValue(&Instance), ReferencedObject);
 		Instance.ObjectPtrValue.Reset();
 		ObjectPtrProperty->SetObjectPropertyValue(&Instance, ReferencedObject);
 		EXPECT_EQ(Instance.ObjectPtrValue.Get(), ReferencedObject);
 
-		auto* StringProperty = static_cast<Durin::FStringProperty*>(Class->FindPropertyByName("StringValue"));
+		auto* StringProperty = Durin::CastField<Durin::FStringProperty>(Class->FindPropertyByName("StringValue"));
 		ASSERT_NE(StringProperty, nullptr);
-		*StringProperty->GetStringValuePtr(&Instance) = "Durin";
+		*StringProperty->ContainerPtrToValuePtr<std::string>(&Instance) = "Durin";
 		EXPECT_EQ(Instance.StringValue, "Durin");
 
-		auto* NameProperty = static_cast<Durin::FNameProperty*>(Class->FindPropertyByName("NameValue"));
+		auto* NameProperty = Durin::CastField<Durin::FNameProperty>(Class->FindPropertyByName("NameValue"));
 		ASSERT_NE(NameProperty, nullptr);
-		*NameProperty->GetNameValuePtr(&Instance) = Durin::FName("ReflectedName_7");
+		*NameProperty->ContainerPtrToValuePtr<Durin::FName>(&Instance) = Durin::FName("ReflectedName_7");
 		EXPECT_EQ(Instance.NameValue.ToString(), "ReflectedName_7");
 
 		auto* ArrayProperty = static_cast<Durin::FArrayProperty*>(Class->FindPropertyByName("ObjectArray"));
@@ -7238,22 +6950,22 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		ASSERT_NE(ArrayProperty->GetInner(), nullptr);
 		EXPECT_EQ(Class->FindPropertyByName("ObjectArray_Inner"), nullptr);
 		Instance.ObjectArray.push_back(ReferencedObject);
-		ASSERT_EQ(ArrayProperty->Num(&Instance), 1u);
-		EXPECT_EQ(*static_cast<Durin::DObject* const*>(ArrayProperty->GetElementPtr(&Instance, 0)), ReferencedObject);
+		const Durin::FConstScriptArrayHelper ArrayView(*ArrayProperty, ArrayProperty->GetValuePtr(&Instance));
+		ASSERT_EQ(ArrayView.Num(), 1u);
+		EXPECT_EQ(*static_cast<Durin::DObject* const*>(ArrayView.GetElement(0)), ReferencedObject);
 
-		auto* ObjectPtrArrayProperty = static_cast<Durin::FArrayProperty*>(Class->FindPropertyByName("ObjectPtrArray"));
+		auto* ObjectPtrArrayProperty = Durin::CastField<Durin::FArrayProperty>(Class->FindPropertyByName("ObjectPtrArray"));
 		ASSERT_NE(ObjectPtrArrayProperty, nullptr);
-		ASSERT_NE(ObjectPtrArrayProperty->GetInner(), nullptr);
-		EXPECT_TRUE(ObjectPtrArrayProperty->GetInner()->IsObjectPtrWrapper());
-		ObjectPtrArrayProperty->Resize(&Instance, 1);
-		static_cast<Durin::TObjectPtr<Durin::DObject>*>(ObjectPtrArrayProperty->GetMutableElementPtr(&Instance, 0))->operator=(ReferencedObject);
+		const Durin::FScriptArrayHelper ObjectView(*ObjectPtrArrayProperty, ObjectPtrArrayProperty->GetValuePtr(&Instance));
+		ASSERT_EQ(ObjectView.Resize(1), Durin::EContainerOpResult::Success);
+		static_cast<Durin::TObjectPtr<Durin::DObject>*>(ObjectView.GetElement(0))->operator=(ReferencedObject);
 		EXPECT_EQ(Instance.ObjectPtrArray[0].Get(), ReferencedObject);
 
 		auto* MapProperty = static_cast<Durin::FMapProperty*>(Class->FindPropertyByName("StringToInt"));
 		ASSERT_NE(MapProperty, nullptr);
 		ASSERT_NE(MapProperty->GetKeyProp(), nullptr);
 		ASSERT_NE(MapProperty->GetValueProp(), nullptr);
-		EXPECT_EQ(MapProperty->GetContainerPtr(&Instance), &Instance.StringToInt);
+		EXPECT_EQ(MapProperty->GetValuePtr(&Instance), &Instance.StringToInt);
 		EXPECT_EQ(MapProperty->GetKeyProp()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::String);
 		EXPECT_EQ(MapProperty->GetValueProp()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Int32);
 		EXPECT_EQ(Class->FindPropertyByName("StringToInt_Key"), nullptr);
@@ -7284,13 +6996,13 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		auto* ObjectListsProperty = static_cast<Durin::FMapProperty*>(Class->FindPropertyByName("ObjectLists"));
 		ASSERT_NE(ObjectListsProperty, nullptr);
 		ASSERT_NE(ObjectListsProperty->GetKeyProp(), nullptr);
-		auto* ObjectListsValue = static_cast<Durin::FArrayProperty*>(ObjectListsProperty->GetValueProp());
+		auto* ObjectListsValue = Durin::CastField<Durin::FArrayProperty>(ObjectListsProperty->GetValueProp());
 		ASSERT_NE(ObjectListsValue, nullptr);
-		ASSERT_NE(ObjectListsValue->GetInner(), nullptr);
 		EXPECT_EQ(ObjectListsProperty->GetKeyProp()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::String);
 		EXPECT_EQ(ObjectListsValue->GetOwnerProperty(), ObjectListsProperty);
-		EXPECT_EQ(ObjectListsValue->GetInner()->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Object);
-		EXPECT_EQ(ObjectListsValue->GetInner()->GetReferencedClass(), Durin::DObject::StaticClass());
+		const auto* InnerObject = Durin::CastField<Durin::FObjectProperty>(ObjectListsValue->GetInner());
+		ASSERT_NE(InnerObject, nullptr);
+		EXPECT_EQ(InnerObject->GetReferencedClass(), Durin::DObject::StaticClass());
 
 		Durin::MarkAsGarbage(ReferencedObject);
 	}
@@ -7373,15 +7085,9 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 	TEST(FCoreDObjectReflectionTests, DeclarativeStructOpsMatchCompilerAndTraitCapabilities)
 	{
 		const Durin::FDStructOps& Ordinary = Durin::GetDStructOps<StructOpsTest::FOrdinary>();
-		EXPECT_EQ(Ordinary.Version, 2u);
-		auto Obsolete = Ordinary;
-		Obsolete.Version = 1;
-		EXPECT_FALSE(Durin::IsValidDStructOps(Obsolete));
-		EXPECT_TRUE(Durin::EnumHasAnyFlags(Ordinary.Flags, Durin::EDStructOpsFlags::DefaultConstruct));
-		EXPECT_TRUE(Durin::EnumHasAnyFlags(Ordinary.Flags, Durin::EDStructOpsFlags::TriviallyDestructible));
-		EXPECT_TRUE(Durin::EnumHasAnyFlags(Ordinary.Flags, Durin::EDStructOpsFlags::CopyConstruct));
-		EXPECT_TRUE(Durin::EnumHasAnyFlags(Ordinary.Flags, Durin::EDStructOpsFlags::CopyAssign));
-		EXPECT_TRUE(Durin::EnumHasAnyFlags(Ordinary.Flags, Durin::EDStructOpsFlags::AuthoredFieldsComplete));
+		ASSERT_NE(Ordinary.DefaultConstruct, nullptr);
+		EXPECT_TRUE(Ordinary.bIsTriviallyDestructible);
+		EXPECT_TRUE(Ordinary.bHasCompleteAuthoredFields);
 		EXPECT_EQ(Ordinary.Destroy, nullptr);
 		EXPECT_EQ(Ordinary.ZeroConstruct, nullptr);
 		EXPECT_EQ(Ordinary.Identical, nullptr);
@@ -7405,7 +7111,6 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		EXPECT_NE(DeletedDefault.CopyAssign, nullptr);
 
 		const Durin::FDStructOps& NonTrivial = Durin::GetDStructOps<StructOpsTest::FNonTrivial>();
-		EXPECT_FALSE(Durin::EnumHasAnyFlags(NonTrivial.Flags, Durin::EDStructOpsFlags::TriviallyDestructible));
 		ASSERT_NE(NonTrivial.DefaultConstruct, nullptr);
 		ASSERT_NE(NonTrivial.Destroy, nullptr);
 		alignas(StructOpsTest::FNonTrivial) std::byte NonTrivialStorage[sizeof(StructOpsTest::FNonTrivial)];
@@ -7418,7 +7123,7 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		EXPECT_NE(Custom.Serialize, nullptr);
 		EXPECT_NE(Custom.PostDeserialize, nullptr);
 		EXPECT_NE(Custom.CollectReferences, nullptr);
-		EXPECT_FALSE(Durin::EnumHasAnyFlags(Custom.Flags, Durin::EDStructOpsFlags::AuthoredFieldsComplete));
+		EXPECT_FALSE(Custom.bHasCompleteAuthoredFields);
 		const StructOpsTest::FCustomOps EqualLeft{42};
 		const StructOpsTest::FCustomOps EqualRight{42};
 		EXPECT_TRUE(Custom.Identical(&EqualLeft, &EqualRight));
@@ -7471,11 +7176,10 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 			Durin::EObjectFlags::Transient);
 		Durin::FDStructOps IncompleteOps;
 		IncompleteStruct.InitializeOps(&IncompleteOps);
-		Durin::FNumericProperty ReflectedValue(
+		Durin::FInt32Property ReflectedValue(
 			Durin::FFieldVariant(&IncompleteStruct), Durin::FName("Value"),
 			Durin::EObjectFlags::NoFlags, Durin::EPropertyFlags::None, 1,
-			STRUCT_OFFSET_UINT16(StructOpsTest::FIncompleteAuthoredStruct, Value),
-			sizeof(int32), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+			STRUCT_OFFSET_UINT16(StructOpsTest::FIncompleteAuthoredStruct, Value));
 		IncompleteStruct.SetChildProperties(&ReflectedValue);
 		Durin::FStructProperty IncompleteProperty(
 			Durin::FFieldVariant(), Durin::FName("Incomplete"), Durin::EObjectFlags::NoFlags,
@@ -7560,30 +7264,28 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 			EXPECT_EQ(Column->GetStruct(), FloatVector4Struct);
 			EXPECT_EQ(Column->GetValuePtr(&Matrix), &Matrix[ColumnIndex]);
 		}
-		const auto* DefaultQuat = static_cast<const Durin::FQuatf*>(FloatQuatStruct->GetDefaultValue());
-		const auto* DefaultMatrix = static_cast<const Durin::FMatrix4f*>(FloatMatrixStruct->GetDefaultValue());
-		ASSERT_NE(DefaultQuat, nullptr);
-		ASSERT_NE(DefaultMatrix, nullptr);
-		EXPECT_EQ(*DefaultQuat, Durin::FQuatf(1.0f, 0.0f, 0.0f, 0.0f));
-		EXPECT_EQ(*DefaultMatrix, Durin::FMatrix4f(1.0f));
+		Durin::FStructProperty QuatProperty({}, "Quat", Durin::EObjectFlags::Transient,
+			Durin::EPropertyFlags::None, 1, 0, FloatQuatStruct);
+		Durin::FStructProperty MatrixProperty({}, "Matrix", Durin::EObjectFlags::Transient,
+			Durin::EPropertyFlags::None, 1, 0, FloatMatrixStruct);
+		Durin::FReflectedValueStorage QuatValue, MatrixValue;
+		ASSERT_TRUE(QuatValue.DefaultConstruct(&QuatProperty, 0));
+		ASSERT_TRUE(MatrixValue.DefaultConstruct(&MatrixProperty, 0));
+		EXPECT_EQ(*static_cast<const Durin::FQuatf*>(QuatValue.GetValue()), Durin::FQuatf(1.0f, 0.0f, 0.0f, 0.0f));
+		EXPECT_EQ(*static_cast<const Durin::FMatrix4f*>(MatrixValue.GetValue()), Durin::FMatrix4f(1.0f));
 	}
 
 	TEST(FCoreDObjectReflectionTests, TypedMetadataPreservesExactNumericChannelsAndValidatesPropertyEditBounds)
 	{
-		Durin::FNumericProperty UnsignedProperty(
+		Durin::FUInt64Property UnsignedProperty(
 			Durin::FFieldVariant(), Durin::FName("Unsigned"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::Edit, 1, 0, sizeof(uint64),
-			Durin::DurinCodeGen::EPropertyGenFlags::UInt64, nullptr);
+			Durin::EPropertyFlags::Edit, 1, 0);
 		const Durin::FPropertyMetadataParams UnsignedMetadata{
 			"Counter", "Exact unsigned value", "Numbers", Durin::EPropertyUnit::Unitless,
 			Durin::FPropertyMetadataNumber::FromUnsigned(1), -1,
 			Durin::FPropertyMetadataNumber::FromUnsigned(9'007'199'254'740'993ULL),
 			Durin::FPropertyMetadataNumber::FromUnsigned(std::numeric_limits<uint64>::max())};
-		UnsignedProperty.SetTypedMetadata(&UnsignedMetadata);
-		EXPECT_EQ(UnsignedProperty.GetTypedMetadata().ClampMin.Unsigned, 9'007'199'254'740'993ULL);
-		EXPECT_EQ(UnsignedProperty.GetTypedMetadata().ClampMax.Unsigned,
-			std::numeric_limits<uint64>::max());
-		EXPECT_EQ(UnsignedProperty.GetMetaData(Durin::FName("DisplayName")), "Counter");
+		UnsignedProperty.ApplyMetadata(UnsignedMetadata);
 
 		uint64 Value = 9'007'199'254'740'993ULL;
 		EXPECT_TRUE(Durin::ValidatePropertyEditValue(&UnsignedProperty, &Value));
@@ -7593,15 +7295,14 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		EXPECT_EQ(Below.error().Current.Unsigned, Value);
 		EXPECT_EQ(Below.error().Minimum.Unsigned, 9'007'199'254'740'993ULL);
 
-		Durin::FNumericProperty FloatProperty(
+		Durin::FFloatProperty FloatProperty(
 			Durin::FFieldVariant(), Durin::FName("Float"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::Edit, 1, 0, sizeof(float),
-			Durin::DurinCodeGen::EPropertyGenFlags::Float, nullptr);
+			Durin::EPropertyFlags::Edit, 1, 0);
 		const Durin::FPropertyMetadataParams FloatMetadata{
 			nullptr, nullptr, nullptr, Durin::EPropertyUnit::None, {}, 3,
 			Durin::FPropertyMetadataNumber::FromFloat(-1.0f),
 			Durin::FPropertyMetadataNumber::FromFloat(1.0f)};
-		FloatProperty.SetTypedMetadata(&FloatMetadata);
+		FloatProperty.ApplyMetadata(FloatMetadata);
 		float FloatValue = std::numeric_limits<float>::quiet_NaN();
 		const auto NonFinite = Durin::ValidatePropertyEditValue(&FloatProperty, &FloatValue);
 		EXPECT_EQ(NonFinite.error().Code, Durin::EPropertyEditValueError::NonFinite);
@@ -7616,9 +7317,8 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		{
 			Durin::DStruct Struct(Durin::EC_StaticConstructor, "Tests::FEditBounds", "FEditBounds",
 				sizeof(int32), alignof(int32), Durin::EObjectFlags::Transient);
-			Durin::FNumericProperty Count(Durin::FFieldVariant(&Struct), "Count", Durin::EObjectFlags::NoFlags,
-				Durin::EPropertyFlags::Edit, 1, 0, sizeof(int32),
-				Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+			Durin::FInt32Property Count(Durin::FFieldVariant(&Struct), "Count", Durin::EObjectFlags::NoFlags,
+				Durin::EPropertyFlags::Edit, 1, 0);
 			Struct.SetChildProperties(&Count);
 			Durin::FStructProperty Parent(Durin::FFieldVariant(), "Parent", Durin::EObjectFlags::NoFlags,
 				Durin::EPropertyFlags::Edit, 2, 0, &Struct);
@@ -7626,7 +7326,7 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 				Durin::EPropertyUnit::None, {}, -1,
 				Durin::FPropertyMetadataNumber::FromSigned(1),
 				Durin::FPropertyMetadataNumber::FromSigned(10)};
-			Parent.SetTypedMetadata(&Metadata);
+			Parent.ApplyMetadata(Metadata);
 			int32 Values[] = {5, 0};
 			Failure = Durin::ValidatePropertyEditValue(&Parent, Values, 1);
 			const auto Invalid = Durin::ValidatePropertyEditValue(&Parent, Values, 2);
@@ -7650,223 +7350,6 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		EXPECT_EQ(Failure.error().Maximum.Signed, 10);
 	}
 
-	TEST(FCoreDObjectReflectionTests, StructDefaultsPublishAtomicallyAndRejectUnstableOrReentrantConstruction)
-	{
-		auto MakeOps = [](Durin::FDStructOps::FDefaultConstruct Construct) {
-			Durin::FDStructOps Ops;
-			Ops.Flags = Durin::EDStructOpsFlags::DefaultConstruct
-				| Durin::EDStructOpsFlags::TriviallyDestructible
-				| Durin::EDStructOpsFlags::AuthoredFieldsComplete;
-			Ops.DefaultConstruct = Construct;
-			return Ops;
-		};
-		auto AttachValue = [](Durin::DStruct& Struct, Durin::FNumericProperty& Property) {
-			Struct.SetChildProperties(&Property);
-		};
-
-		Durin::FDStructOps StableOps = MakeOps(&StructOpsTest::ConstructStableDefault);
-		Durin::DStruct Stable(
-			Durin::EC_StaticConstructor, Durin::FName("Tests::FStableDefault"), Durin::FName("FStableDefault"),
-			sizeof(int32), alignof(int32), Durin::EObjectFlags::Transient
-		);
-		Stable.InitializeOps(&StableOps);
-		Durin::FNumericProperty StableValue(
-			Durin::FFieldVariant(&Stable), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
-		);
-		AttachValue(Stable, StableValue);
-		const std::array StableBatch{&Stable};
-		ASSERT_TRUE(Durin::Private::CreateDStructDefaultsForBatch(StableBatch));
-		ASSERT_EQ(Stable.GetDefaultState(), Durin::EDStructDefaultState::Ready);
-		EXPECT_EQ(*static_cast<const int32*>(Stable.GetDefaultValue()), 7);
-		const void* WorkerDefault = nullptr;
-		std::thread Worker([&] { WorkerDefault = Stable.GetDefaultValue(); });
-		Worker.join();
-		EXPECT_EQ(WorkerDefault, Stable.GetDefaultValue());
-
-		StructOpsTest::DefaultSequence = 0;
-		Durin::FDStructOps ChangingOps = MakeOps(&StructOpsTest::ConstructChangingDefault);
-		Durin::DStruct AtomicStable(
-			Durin::EC_StaticConstructor, Durin::FName("Tests::AAtomicStableDefault"), Durin::FName("AAtomicStableDefault"),
-			sizeof(int32), alignof(int32), Durin::EObjectFlags::Transient
-		);
-		AtomicStable.InitializeOps(&StableOps);
-		Durin::FNumericProperty AtomicStableValue(
-			Durin::FFieldVariant(&AtomicStable), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
-		);
-		AttachValue(AtomicStable, AtomicStableValue);
-		Durin::DStruct Changing(
-			Durin::EC_StaticConstructor, Durin::FName("Tests::ZChangingDefault"), Durin::FName("ZChangingDefault"),
-			sizeof(int32), alignof(int32), Durin::EObjectFlags::Transient
-		);
-		Changing.InitializeOps(&ChangingOps);
-		Durin::FNumericProperty ChangingValue(
-			Durin::FFieldVariant(&Changing), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
-		);
-		AttachValue(Changing, ChangingValue);
-		const std::array ChangingBatch{&Changing, &AtomicStable};
-		EXPECT_FALSE(Durin::Private::CreateDStructDefaultsForBatch(ChangingBatch));
-		EXPECT_EQ(AtomicStable.GetDefaultState(), Durin::EDStructDefaultState::Failed);
-		EXPECT_EQ(AtomicStable.GetDefaultReason(), Durin::EDStructDefaultReason::ConstructionFailed);
-		EXPECT_EQ(AtomicStable.GetDefaultValue(), nullptr);
-		EXPECT_EQ(Changing.GetDefaultState(), Durin::EDStructDefaultState::Failed);
-		EXPECT_EQ(Changing.GetDefaultReason(), Durin::EDStructDefaultReason::NonDeterministicConstruction);
-		EXPECT_EQ(Changing.GetDefaultValue(), nullptr);
-
-		Durin::FDStructOps ReentrantOps = MakeOps(&StructOpsTest::ConstructReentrantDefault);
-		Durin::DStruct Reentrant(
-			Durin::EC_StaticConstructor, Durin::FName("Tests::FReentrantDefault"), Durin::FName("FReentrantDefault"),
-			sizeof(int32), alignof(int32), Durin::EObjectFlags::Transient
-		);
-		Reentrant.InitializeOps(&ReentrantOps);
-		Durin::FNumericProperty ReentrantValue(
-			Durin::FFieldVariant(&Reentrant), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
-		);
-		AttachValue(Reentrant, ReentrantValue);
-		StructOpsTest::ReentrantDefaultStruct = &Reentrant;
-		const std::array ReentrantBatch{&Reentrant};
-		EXPECT_FALSE(Durin::Private::CreateDStructDefaultsForBatch(ReentrantBatch));
-		EXPECT_EQ(Reentrant.GetDefaultState(), Durin::EDStructDefaultState::Failed);
-		EXPECT_EQ(Reentrant.GetDefaultReason(), Durin::EDStructDefaultReason::RecursiveConstruction);
-		StructOpsTest::ReentrantDefaultStruct = nullptr;
-
-		Durin::FDStructOps SideEffectOps = MakeOps(&StructOpsTest::ConstructSideEffectDefault);
-		Durin::DStruct SideEffect(
-			Durin::EC_StaticConstructor, Durin::FName("Tests::FSideEffectDefault"),
-			Durin::FName("FSideEffectDefault"), sizeof(int32), alignof(int32),
-			Durin::EObjectFlags::Transient);
-		SideEffect.InitializeOps(&SideEffectOps);
-		Durin::FNumericProperty SideEffectValue(
-			Durin::FFieldVariant(&SideEffect), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-		AttachValue(SideEffect, SideEffectValue);
-		StructOpsTest::SideEffectObjects.clear();
-		const uint64 ObjectCountBefore = Durin::GDObjectArray.GetNum();
-		const std::array SideEffectBatch{&SideEffect};
-		EXPECT_FALSE(Durin::Private::CreateDStructDefaultsForBatch(SideEffectBatch));
-		EXPECT_EQ(SideEffect.GetDefaultReason(), Durin::EDStructDefaultReason::PublicationSideEffect);
-		EXPECT_TRUE(Durin::IsGarbageCollectionRequested());
-		for (Durin::DObject* Object : StructOpsTest::SideEffectObjects)
-			EXPECT_TRUE(Object->IsGarbage());
-		const std::vector<Durin::FObjectKey> Keys(StructOpsTest::SideEffectObjects.begin(), StructOpsTest::SideEffectObjects.end());
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_LE(Durin::GDObjectArray.GetNum(), ObjectCountBefore);
-		for (const auto& Key : Keys)
-			EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), nullptr);
-		StructOpsTest::SideEffectObjects.clear();
-	}
-
-	TEST(FCoreDObjectReflectionTests, PublishedStructDefaultsRootReferencesUntilModuleRelease)
-	{
-		StructOpsTest::DefaultReferenceTarget = Durin::NewObject<Durin::DObject>();
-		Durin::DObject* Target = StructOpsTest::DefaultReferenceTarget;
-		const Durin::FObjectKey TargetKey(Target);
-
-		static Durin::FDStructOps ReferenceOps;
-		ReferenceOps.Flags = Durin::EDStructOpsFlags::DefaultConstruct
-			| Durin::EDStructOpsFlags::Destroy
-			| Durin::EDStructOpsFlags::CollectReferences
-			| Durin::EDStructOpsFlags::AuthoredFieldsComplete;
-		ReferenceOps.DefaultConstruct = &StructOpsTest::ConstructReferenceDefault;
-		ReferenceOps.Destroy = &StructOpsTest::DestroyReferenceDefault;
-		ReferenceOps.CollectReferences = &StructOpsTest::CollectReferenceDefault;
-
-		auto* Struct = new Durin::DStruct(
-			Durin::EC_StaticConstructor, Durin::FName("Tests::FReferenceDefault"),
-			Durin::FName("FReferenceDefault"), sizeof(StructOpsTest::FReferenceDefault),
-			alignof(StructOpsTest::FReferenceDefault), Durin::EObjectFlags::NoFlags);
-		Struct->InitializeOps(&ReferenceOps);
-		const auto Params = Durin::DurinCodeGen::FObjectPropertyParams::Raw<Durin::DObject>(
-			"Value", Durin::EPropertyFlags::None, 1,
-			STRUCT_OFFSET_UINT16(StructOpsTest::FReferenceDefault, Value),
-			&Durin::DObject::StaticClass);
-		auto* ValueProperty = new Durin::FObjectProperty(
-			Durin::FFieldVariant(Struct), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1,
-			STRUCT_OFFSET_UINT16(StructOpsTest::FReferenceDefault, Value),
-			static_cast<uint16>(sizeof(Durin::DObject*)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(),
-			false, Params.ReadObjectValue, Params.WriteObjectValue);
-		Struct->SetChildProperties(ValueProperty);
-		ASSERT_TRUE(Struct->Link());
-		Struct->Register(
-			Durin::DStruct::StaticClass, "/Cpp/StructDefaultLifecycleTest", "Tests::FReferenceDefault");
-		Durin::DObjectForceRegistration(Struct);
-
-		const std::array Batch{Struct};
-		ASSERT_TRUE(Durin::Private::CreateDStructDefaultsForBatch(Batch));
-		ASSERT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Ready);
-		StructOpsTest::DefaultReferenceTarget = nullptr;
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_EQ(Durin::GDObjectArray.Resolve(TargetKey), Target);
-
-		Durin::ReleaseDStructDefaultsForModule(Durin::FName("StructDefaultLifecycleTest"));
-		EXPECT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Released);
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(Durin::GDObjectArray.Resolve(TargetKey), nullptr);
-	}
-
-	TEST(FCoreDObjectReflectionTests, StructDefaultEligibilityReportsStableReasons)
-	{
-		auto ExpectReason = [](Durin::DStruct& Struct, Durin::EDStructDefaultReason Expected) {
-			const std::array Batch{&Struct};
-			EXPECT_TRUE(Durin::Private::CreateDStructDefaultsForBatch(Batch));
-			EXPECT_EQ(Struct.GetDefaultState(), Durin::EDStructDefaultState::Unavailable);
-			EXPECT_EQ(Struct.GetDefaultReason(), Expected);
-			EXPECT_EQ(Struct.GetDefaultValue(), nullptr);
-		};
-		auto MakeStruct = [](const char* Name) {
-			return Durin::DStruct(
-				Durin::EC_StaticConstructor, Durin::FName(Name), Durin::FName(Name),
-				sizeof(int32), alignof(int32), Durin::EObjectFlags::Transient);
-		};
-
-		auto MissingOps = MakeStruct("Tests::FMissingOpsDefault");
-		ExpectReason(MissingOps, Durin::EDStructDefaultReason::MissingInitializedOps);
-
-		auto MissingConstructor = MakeStruct("Tests::FMissingConstructorDefault");
-		Durin::FDStructOps MissingConstructorOps;
-		MissingConstructorOps.Flags = Durin::EDStructOpsFlags::TriviallyDestructible
-			| Durin::EDStructOpsFlags::AuthoredFieldsComplete;
-		MissingConstructor.InitializeOps(&MissingConstructorOps);
-		ExpectReason(MissingConstructor, Durin::EDStructDefaultReason::MissingDefaultConstructor);
-
-		auto MissingDestructor = MakeStruct("Tests::FMissingDestructorDefault");
-		Durin::FDStructOps MissingDestructorOps;
-		MissingDestructorOps.Flags = Durin::EDStructOpsFlags::DefaultConstruct
-			| Durin::EDStructOpsFlags::AuthoredFieldsComplete;
-		MissingDestructorOps.DefaultConstruct = &StructOpsTest::ConstructStableDefault;
-		MissingDestructor.InitializeOps(&MissingDestructorOps);
-		ExpectReason(MissingDestructor, Durin::EDStructDefaultReason::MissingDestructor);
-
-		auto Incomplete = MakeStruct("Tests::FIncompleteDefault");
-		Durin::FDStructOps IncompleteOps;
-		IncompleteOps.Flags = Durin::EDStructOpsFlags::DefaultConstruct
-			| Durin::EDStructOpsFlags::TriviallyDestructible;
-		IncompleteOps.DefaultConstruct = &StructOpsTest::ConstructStableDefault;
-		Incomplete.InitializeOps(&IncompleteOps);
-		ExpectReason(Incomplete, Durin::EDStructDefaultReason::IncompleteAuthoredFields);
-
-		auto CustomSerializer = MakeStruct("Tests::FCustomSerializerDefault");
-		Durin::FDStructOps CustomSerializerOps;
-		CustomSerializerOps.Flags = Durin::EDStructOpsFlags::DefaultConstruct
-			| Durin::EDStructOpsFlags::TriviallyDestructible
-			| Durin::EDStructOpsFlags::AuthoredFieldsComplete
-			| Durin::EDStructOpsFlags::Serialize;
-		CustomSerializerOps.DefaultConstruct = &StructOpsTest::ConstructStableDefault;
-		CustomSerializerOps.Serialize = &StructOpsTest::SerializeDefault;
-		CustomSerializer.InitializeOps(&CustomSerializerOps);
-		ExpectReason(CustomSerializer, Durin::EDStructDefaultReason::CustomSerializer);
-	}
-
 	static_assert(std::is_base_of_v<Durin::DurinCodeGen::FPropertyParamsBase,
 		Durin::DurinCodeGen::FStructPropertyParams>);
 
@@ -7874,11 +7357,10 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 	{
 		Durin::DStruct* OwnerStruct = GetTypedStructPropertyOwner();
 		Durin::DStruct* VectorStruct = Durin::Z_Construct_DStruct_FVector3();
-		auto* Direct = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
-		auto* Accessed = static_cast<Durin::FStructProperty*>(OwnerStruct->FindPropertyByName("Accessed", Durin::EPropertyScope::DeclaredOnly));
+		auto* Direct = Durin::CastField<Durin::FStructProperty>(OwnerStruct->FindPropertyByName("Direct", Durin::EPropertyScope::DeclaredOnly));
+		auto* Accessed = Durin::CastField<Durin::FStructProperty>(OwnerStruct->FindPropertyByName("Accessed", Durin::EPropertyScope::DeclaredOnly));
 		ASSERT_NE(Direct, nullptr);
 		ASSERT_NE(Accessed, nullptr);
-		EXPECT_EQ(Direct->GetKind(), Durin::DurinCodeGen::EPropertyGenFlags::Struct);
 		EXPECT_EQ(Direct->GetStruct(), VectorStruct);
 		EXPECT_EQ(Accessed->GetStruct(), VectorStruct);
 		EXPECT_EQ(Direct->GetElementSize(), VectorStruct->GetStructureSize());
@@ -8075,7 +7557,7 @@ TEST(FCoreDObjectReflectionTests, TypedStructPropertyRegistrationRejectsInvalidM
 				Durin::Testing::InitializeDObjectSystemForTests();
 				const Durin::DurinCodeGen::FGenericPropertyParams Params = {
 					"InvalidGeneric", Durin::EPropertyFlags::None, 1, 0, 0,
-					Durin::DurinCodeGen::MakePropertyValueOps<int32>()
+					&Durin::TNativeValueOps<int32>
 				};
 				ConstructInvalidStructProperty(Params);
 			}()),

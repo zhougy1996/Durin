@@ -1,6 +1,6 @@
 # Texture Cooked Base-State Fixtures
 
-`CookedPackages/Game/` contains three source-free DAST v20 Win64 Game packages.
+`CookedPackages/Game/` contains three source-free DAST v21 Win64 Game packages.
 Each concrete texture class declares its native `PlatformData`. The 2×1
 Texture2D and six 1×1 cube faces store their payloads inline. The 65³ R8
 volume uses an external `VolumeTexture.dbulk` file.

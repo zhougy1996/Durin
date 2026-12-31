@@ -2,7 +2,7 @@
 
 Summary: Align Durin package loading and saving with UE 5.8 archive and linker responsibilities, including asset migration where needed.
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 Status: Active
 Completed:
@@ -12,10 +12,19 @@ Completed:
 **Stage 2 in progress.** [Core memory archives](#core-foundations-for-the-paired-linkers)
 now share positioning and encoding. Both binary wrappers are removed.
 Core now reconstructs exact names from plain UTF-8 bytes and internal numbers.
-This development revision reads and writes v20 only. Authored packages
-switched in `5d95e93330`. The Stage 4 texture fixture refresh is complete.
-All 58 tracked package headers now read DAST v20. The remaining Cook
-integration and migration checks are still open.
+Stage 2 targets v21 only. All 58 tracked packages now use v21. The offline
+migration used the v20 inputs at `f2a8d54d2` and the struct definitions shared
+with the last v20 runtime at `9b193d1ca8`. The reader still accepts only v21.
+Stage 3 records the conversion checks and remaining editor rehearsal.
+
+- [x] Remove global Struct instances and their registration, comparison
+  preflight and shutdown contracts. Class defaults still seed parent patches.
+  Whole-container replacement now writes complete elements, so registration
+  no longer has to construct values for package delta encoding.
+  On `9b193d1ca8` plus this change, Win64-Debug-DurinEditor passed
+  `build all` and `test CoreObjectTests CoreTransactionContractTests PackageWriterContractTests PackageLinkerContractTests AssetPackageTests MaterialEditorInteractionTests`.
+  This covers generated v21 packages. Direct replay in the old v20 executable
+  remains unverified.
 
 Ordinary saves now assign final slots once after harvest. The validated
 load image keeps export views and import uses. Restoration follows sized
@@ -510,8 +519,8 @@ Use the following Durin rules.
   persistent values before opening tags. For equal values, harvest inherited
   hard facts and validate omitted bulk on write. Skip other work unless
   required descendants can survive. An unsupported comparison still fails.
-- Keep parent or type defaults for eligible Struct patches and complete Map
-  keys. For tentative tags save offsets and required-child state on the
+- Keep parent defaults for eligible Struct patches and complete container
+  elements. For tentative tags save offsets and required-child state on the
   open scope. On close patch length or rewind empty optional output,
   including any tentative companion padding and generated ID counter.
   Roll back tentative soft facts in harvest. Keep inherited hard facts.
@@ -577,7 +586,7 @@ before popping the property path. Keep rejecting unbound field names.
 | Existing site | Shared work | Harvest | Write |
 | --- | --- | --- | --- |
 | OnResolvePropertySaveValue and OnEnterField | Resolve replacements before Delta. Select Exclude, Visit or Emit. Only Exclude suppresses the visitor. | Collect identities and type names for emitted tags. | Write tag and reserve size for Emit. Visit suppresses output throughout the subtree. |
-| OnSelectElement and OnReflectedPropertyValue | Check element shape, Map side and baseline. A Struct element can acquire its type default after selection. | Follow the same child policy. | Write the baseline when entering the Struct record. A Map pair record has no Struct header. |
+| OnSelectElement and OnReflectedPropertyValue | Check element shape, Map side and baseline. Container elements start a complete subtree. | Follow the same child policy. | Write the baseline when entering the Struct record. A Map pair record has no Struct header. |
 | FPackageSaveFormatter | Validate leaf type, count and assignment once. | Collect FName values. Discard ordinary scalar data. | Use DAST name IDs, variable integers, canonical floats and counts. Share low-level encoding with detached writes. |
 | FPackageArchive | Receive object, weak, soft, raw and bulk calls through existing archive hooks. | Gather reference facts and skip payload reads. | Map references to frozen indices. Bound raw writes and validate bulk even on Visit. |
 | OnLeaveValue and OnLeaveObject | Propagate retained children and check completion. Unwind on error without finalizing partial data. | Discard tentative soft facts for omitted patches. | Terminate records, patch sizes or rewind. Measure export spans at the loop boundary. |
@@ -815,15 +824,34 @@ permanent benchmark. Switch the deployment once in Stage 4.
 
 ### Stage 3: Rehearse authored asset migration
 
-- [ ] Convert copies before changing originals. Compare resolved identities,
+- [x] Expand v20 type-relative elements against the original v20 defaults,
+  including nested parent patches. Reject lost overrides or changed values.
+- [x] Convert copies before changing originals. Compare resolved identities,
   field values, authored intent, dependencies, thumbnails and bulk contents
   after reopening. Exercise interrupted writes, rollback, repeat runs and
   unsupported sources. Stop on unexplained loss.
+  The temporary offline converter staged 55 authored packages and maps.
+  It expanded 115 type-relative elements and 275 nested parent patches using
+  the enclosing defaults. The v21 linker reopened all outputs and reproduced
+  their bytes on a second write. Imports, resolved exports, registry data and
+  dependencies matched. There were no embedded thumbnails. External bulk
+  bytes were identical. A separate comparison across all 58 packages checked
+  5,625 original tags including values, types and provenance, and found 775
+  additional fields. Simulated interruption and unsupported input rolled
+  back the rehearsal set. A repeat publication changed zero files.
 - [ ] Verify editor open, save, reopen and asset relocation on the rehearsal
-  set for Engine and Sandbox.
+  set for Engine and Sandbox. On Win64-Debug-DurinEditor, the Sandbox
+  project reached first presentation and exited normally after three ticks.
+  The combined run passed all 13 targets covering World, viewport, asset
+  packages, asset workflow, references, Cook, textures, static meshes and
+  materials. This does not cover interactive relocation of each migrated asset.
 
 ### Stage 4: Integrate Cook, verify Game loading and switch formats
 
+- [x] Regenerate the three cooked texture fixtures for v21 and rerun their
+  loading and shutdown tests. The synthetic Cook produced identical bytes
+  after the package headers and an unchanged volume sidecar. Redeploying
+  the fixtures replaced stale v20 copies in the local TextureTests directory.
 - [x] Rebuild the [three cooked textures](../../Engine/Tests/Native/EngineTests/Data/TextureCookedBaseState/README.md)
   from synthetic sources. On `3bd1437a1d` plus the fixture changes,
   two Win64-Debug-DurinEditor runs of `TextureFixtureGeneration.DISABLED_CookBaseState`

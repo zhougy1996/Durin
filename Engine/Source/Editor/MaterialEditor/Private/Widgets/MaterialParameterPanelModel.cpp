@@ -132,10 +132,11 @@ namespace Durin::MaterialEditor
 			if (Record->GetStruct() != TRecord::StaticStruct()) return false;
 			const auto* Field = Record->GetStruct()->FindPropertyByName("Value");
 			if (!Field) return false;
-			const uint64 Count = Property->Num(Instance, 0);
+			const FConstScriptArrayHelper View(*Property, Property->GetValuePtr(Instance));
+			const uint64 Count = View.Num();
 			for (uint64 Index = 0; Index < Count; ++Index)
 			{
-				const auto* Row = static_cast<const TRecord*>(Property->GetMutableElementPtr(Instance, Index, 0));
+				const auto* Row = static_cast<const TRecord*>(View.GetElement(Index));
 				if (!Row || Row->ParameterInfo != Entry.Definition.GetParameterInfo() || Row->ParameterId != Entry.Definition.Id) continue;
 				auto Target = FPropertyEditTarget::ForMember(Instance, Property).ForArrayElement(Record, Index).ForStructMember(Field);
 				Target.BindArrayRow(&TRecord::ParameterInfo, Row->ParameterInfo, &TRecord::ParameterId, Row->ParameterId);

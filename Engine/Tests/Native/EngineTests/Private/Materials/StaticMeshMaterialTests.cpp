@@ -123,7 +123,8 @@ TEST(FStaticMeshMaterialTests, StaticMeshMaterialSlotDefinitionsRoundTripWithDef
 	ASSERT_TRUE(Durin::SavePackage(DefaultMaterial->GetPackage()));
 	auto* SlotsProperty = static_cast<Durin::FArrayProperty*>(Import.Asset->GetClass()->FindPropertyByName("MaterialSlots"));
 	ASSERT_NE(SlotsProperty, nullptr);
-	auto* FirstSlot = static_cast<Durin::FMeshMaterialSlotDefinition*>(SlotsProperty->GetMutableElementPtr(Import.Asset, 0));
+	const Durin::FScriptArrayHelper Slots(*SlotsProperty, SlotsProperty->GetValuePtr(Import.Asset));
+	auto* FirstSlot = static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots.GetElement(0));
 	ASSERT_NE(FirstSlot, nullptr);
 	FirstSlot->DefaultMaterial = DefaultMaterial;
 	Import.Asset->MarkPackageDirty();

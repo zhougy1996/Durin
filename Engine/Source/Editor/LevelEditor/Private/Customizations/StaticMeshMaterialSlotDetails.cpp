@@ -29,15 +29,16 @@ namespace Durin::LevelEditor
 		auto TrimScratchOverrides(const FArrayProperty& Property, void* Container, uint32 ArrayIndex) -> void
 		{
 			const auto* ObjectProperty = static_cast<const FObjectProperty*>(Property.GetInner());
-			uint64 Count = Property.Num(Container, ArrayIndex);
+			const FScriptArrayHelper View(Property, Property.GetValuePtr(Container, ArrayIndex));
+			uint64 Count = View.Num();
 			while (Count > 0)
 			{
-				const void* Element = Property.GetElementPtr(Container, Count - 1, ArrayIndex);
+				const void* Element = View.GetElement(Count - 1);
 				if (ObjectProperty->GetObjectPropertyValue(Element) != nullptr) break;
 				--Count;
 			}
-			const auto Resized = Property.Resize(Container, Count, ArrayIndex);
-			requiref(Resized.has_value(), "Failed to trim material overrides: {}", ToString(Resized.error()));
+			const auto Resized = View.Resize(Count);
+			require(Resized == EContainerOpResult::Success);
 		}
 
 		struct FMaterialInputs
@@ -329,14 +330,14 @@ namespace Durin::LevelEditor
 		if (Handle->SetValueFromCallback([SlotIndex, Material](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 				auto& Array = *static_cast<FArrayProperty*>(ScratchProperty);
 				auto& Object = *static_cast<FObjectProperty*>(Array.GetInner());
-				if (Material && Array.Num(ScratchContainer, ScratchArrayIndex) <= SlotIndex)
+				const FScriptArrayHelper View(Array, Array.GetValuePtr(ScratchContainer, ScratchArrayIndex));
+				if (Material && View.Num() <= SlotIndex)
 				{
-					const auto Resized = Array.Resize(ScratchContainer, static_cast<uint64>(SlotIndex) + 1, ScratchArrayIndex);
-					requiref(Resized.has_value(), "Failed to grow material overrides: {}", ToString(Resized.error()));
+					const auto Resized = View.Resize(static_cast<uint64>(SlotIndex) + 1);
+					require(Resized == EContainerOpResult::Success);
 				}
-				if (SlotIndex >= Array.Num(ScratchContainer, ScratchArrayIndex)) return;
-				Object.SetObjectPropertyValue(
-					Array.GetMutableElementPtr(ScratchContainer, SlotIndex, ScratchArrayIndex), Material);
+				if (SlotIndex >= View.Num()) return;
+				Object.SetObjectPropertyValue(View.GetElement(SlotIndex), Material);
 				if (!Material) TrimScratchOverrides(Array, ScratchContainer, ScratchArrayIndex);
 			}) == PropertyEditor::FPropertyAccess::Success) return true;
 		if (Error) Error(Handle->GetLastError());
@@ -365,8 +366,8 @@ namespace Durin::LevelEditor
 		Target.ChangeType = EPropertyChangeType::ArrayRemove;
 		auto Handle = PropertyEditor::MakePropertyHandle(std::move(Target));
 		if (Handle->SetValueFromCallback([](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
-				const auto Resized = static_cast<FArrayProperty*>(ScratchProperty)->Resize(ScratchContainer, 0, ScratchArrayIndex);
-				requiref(Resized.has_value(), "Failed to clear material overrides: {}", ToString(Resized.error()));
+				const auto& Array = *static_cast<FArrayProperty*>(ScratchProperty);
+				FScriptArrayHelper(Array, Array.GetValuePtr(ScratchContainer, ScratchArrayIndex)).Clear();
 			}) == PropertyEditor::FPropertyAccess::Success) return true;
 		if (Error) Error(Handle->GetLastError());
 		return false;

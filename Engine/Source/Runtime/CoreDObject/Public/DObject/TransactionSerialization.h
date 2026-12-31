@@ -33,10 +33,17 @@ namespace Durin
 		}
 	};
 
+	struct FTransactionSchema
+	{
+		FByteBuffer Layout;
+		std::vector<FArchiveFieldDescriptor> Fields;
+		auto operator==(const FTransactionSchema&) const -> bool = default;
+	};
+
 	// Compatibility, filtering and reference layout belong to transfer, not annotations.
 	struct FTransactionSerializationContext
 	{
-		FByteBuffer Schema;
+		FTransactionSchema Schema;
 		FArchiveVersionContext Versions;
 		std::vector<FName> ExcludedMembers;
 		std::vector<uint64> ReferenceOffsets;

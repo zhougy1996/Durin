@@ -105,7 +105,10 @@ Editor object records and domain commands use this same runtime identity.
 target/class/Outer/package references and supported flags. The ID owns original
 Name and path text without mixing identity with change flags.
 `FTransactionSerializationContext` owns schema, versions, frozen field
-exclusions and archive-recorded reference offsets. Capture uses `FObjectArchive`, includes reflected and native
+exclusions and archive-recorded reference offsets. Its schema compares the
+reflected layout and ordered field descriptors, including native field versions
+and interned property types. Type handles stay in the in-memory context.
+Capture uses `FObjectArchive`, includes reflected and native
 serialized fields, and records soft references as paths. A weak field resolves its exact generation
 against the object registry at capture, including objects marked garbage. A destroyed
 generation writes a null index. These helpers never acquire annotations.

@@ -194,7 +194,8 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	Durin::FPropertyValueSnapshot Original;
 	Durin::FPropertyValueSnapshot InvalidProposal;
 	ASSERT_TRUE(Durin::CapturePropertyValue(Overrides, Component, 0, Original));
-	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 0), Mesh);
+	const Durin::FScriptArrayHelper View(*Overrides, Overrides->GetValuePtr(Component));
+	Inner->SetObjectPropertyValue(View.GetElement(0), Mesh);
 	ASSERT_TRUE(Durin::CapturePropertyValue(Overrides, Component, 0, InvalidProposal));
 	ASSERT_TRUE(Durin::RestorePropertyValue(Overrides, Component, 0, Original));
 	auto Session = Durin::PropertyEditor::MakePropertyHandle(Durin::FPropertyEditTarget::ForMember(Component, Overrides));
@@ -206,16 +207,16 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	EXPECT_EQ(Component->GetMaterialOverride(0), Material);
 	EXPECT_TRUE(Session->CommitInteractiveChange());
 
-	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 0), Mesh);
+	Inner->SetObjectPropertyValue(View.GetElement(0), Mesh);
 	Component->PostLoad();
 	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
 	EXPECT_EQ(Component->GetMaterialOverride(0), nullptr);
-	ASSERT_TRUE(Overrides->Resize(Component, Durin::MaximumMeshMaterialSlots + 1ull));
+	ASSERT_EQ(View.Resize(Durin::MaximumMeshMaterialSlots + 1ull), Durin::EContainerOpResult::Success);
 	Component->PostLoad();
 	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
-	ASSERT_TRUE(Overrides->Resize(Component, 2));
-	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 0), Material);
-	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 1), nullptr);
+	ASSERT_EQ(View.Resize(2), Durin::EContainerOpResult::Success);
+	Inner->SetObjectPropertyValue(View.GetElement(0), Material);
+	Inner->SetObjectPropertyValue(View.GetElement(1), nullptr);
 	Component->PostLoad();
 	EXPECT_EQ(Component->GetOverrideMaterials().size(), 1u);
 
@@ -453,19 +454,6 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRestoreInheritedValues)
 
 TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObjectGraphs)
 {
-	(void)Durin::Z_Construct_DStruct_FVector4();
-	uint32 ProductionStructCount = 0;
-	for (auto* Struct : Durin::GDObjectArray.GetObjectsOfClass<Durin::DStruct>(Durin::EObjectQueryScope::IncludeTemplates))
-	{
-		if (!Struct->GetQualifiedName().ToString().starts_with("Durin::")) continue;
-		++ProductionStructCount;
-		EXPECT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Ready)
-			<< Struct->GetQualifiedName().ToString()
-			<< " reason=" << static_cast<int>(Struct->GetDefaultReason());
-		EXPECT_NE(Struct->GetDefaultValue(), nullptr) << Struct->GetQualifiedName().ToString();
-	}
-	EXPECT_GT(ProductionStructCount, 0u);
-
 	std::vector<Durin::DClass*> Classes;
 	uint32 ProductionClassCount = 0;
 	for (auto* Class : Durin::GDObjectArray.GetObjectsOfClass<Durin::DClass>(Durin::EObjectQueryScope::IncludeTemplates))

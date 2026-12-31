@@ -11,7 +11,7 @@ namespace Durin::ObjectPackage
 
 	struct FPackageFileSummary
 	{
-		static constexpr uint32 Version = 20;
+		static constexpr uint32 Version = 21;
 		static constexpr uint32 SerializedSize = 116;
 
 		uint32 FileSize = 0;

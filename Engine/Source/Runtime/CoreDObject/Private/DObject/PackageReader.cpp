@@ -377,8 +377,8 @@ namespace Durin::ObjectPackage
 			--Remaining;
 			const uint8 Code = Header & TypeKindMask;
 			const uint32 Count = Header >> 6;
-			if (!Code || Code > static_cast<uint8>(EValueKind::BulkData) + 1 || Count > 2) return {};
-			const auto Kind = static_cast<EValueKind>(Code - 1);
+			if (!Code || Code > static_cast<uint8>(EPropertyTypeKind::BulkData) + 1 || Count > 2) return {};
+			const auto Kind = static_cast<EPropertyTypeKind>(Code - 1);
 			uint32 NameId = 0;
 			uint64 Number = 0;
 			if (HasTypeName(Kind) && !ReadNameId(Reader, Names, NameId, true)) return {};
@@ -413,37 +413,38 @@ namespace Durin::ObjectPackage
 
 		auto ReadRecord(FMemoryReader& Reader, FValueReader& State, const FLinkerTables& Linker,
 			std::vector<FPropertyTag>& Fields, bool bKeep, uint32 Depth, FPackageReaderResult* Diagnostic,
-			const std::string& Path, bool bDefaults, bool bAllowTypeDefault, uint32& Count,
+			const std::string& Path, bool bDefaults, uint32& Count,
 			std::string_view Owner = {}) -> bool;
 
 		auto ReadValue(FMemoryReader& Reader, FValueReader& State, const FLinkerTables& Linker, FPropertyTypeName Type,
 			FSerializedValue& Value, bool bKeep, uint32 Depth,
 			FPackageReaderResult* Diagnostic, const std::string& Path,
-			bool bAllowBaseline = false, bool bAllowTypeDefault = false) -> bool
+			bool bAllowBaseline = false) -> bool
 		{
 			const auto& Names = Linker.Names;
 			if (Depth > DastMaximumValueDepth) return Fail(Diagnostic,
 				EPackageReaderFailure::LimitExceeded, EPackageReaderReason::ValueDepth, Path);
-			switch (Type.GetKind())
+			const auto Storage = Type.GetStorageKind();
+			switch (Storage)
 			{
-			case EValueKind::Bool:
+			case EPropertyTypeKind::Bool:
 			{ uint8 V = 0; if (!Reader.ReadInteger<uint8>(V) || V > 1) return false; Value.Bool = V != 0; break; }
-			case EValueKind::I8: case EValueKind::I16: case EValueKind::I32: case EValueKind::I64:
-				if (!Reader.ReadVarInt(Value.Signed) || !SignedFits(Type.GetKind(), Value.Signed))
+			case EPropertyTypeKind::I8: case EPropertyTypeKind::I16: case EPropertyTypeKind::I32: case EPropertyTypeKind::I64:
+				if (!Reader.ReadVarInt(Value.Signed) || !SignedFits(Storage, Value.Signed))
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::ValueShape, Path); break;
-			case EValueKind::U8: case EValueKind::U16: case EValueKind::U32: case EValueKind::U64:
-				if (!Reader.ReadVarUInt(Value.Unsigned) || !UnsignedFits(Type.GetKind(), Value.Unsigned))
+			case EPropertyTypeKind::U8: case EPropertyTypeKind::U16: case EPropertyTypeKind::U32: case EPropertyTypeKind::U64:
+				if (!Reader.ReadVarUInt(Value.Unsigned) || !UnsignedFits(Storage, Value.Unsigned))
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::ValueShape, Path); break;
-			case EValueKind::F32:
+			case EPropertyTypeKind::F32:
 			{ uint32 V = 0; if (!Reader.ReadInteger<uint32>(V)) return false;
 				if (V != CanonicalFloat32(V)) return Fail(Diagnostic, EPackageReaderFailure::NonCanonical, EPackageReaderReason::NonCanonicalBytes, Path); Value.FloatingBits = V; break; }
-			case EValueKind::F64:
+			case EPropertyTypeKind::F64:
 				if (!Reader.ReadInteger<uint64>(Value.FloatingBits)) return false;
 				if (Value.FloatingBits != CanonicalFloat64(Value.FloatingBits)) return Fail(Diagnostic, EPackageReaderFailure::NonCanonical, EPackageReaderReason::NonCanonicalBytes, Path); break;
-			case EValueKind::String:
+			case EPropertyTypeKind::String:
 				if (!Reader.ReadString(Value.Text, DastMaximumStringBytes) || !StringUtils::IsValidUtf8(Value.Text)) return false;
 				break;
-			case EValueKind::Name:
+			case EPropertyTypeKind::Name:
 			{
 				uint32 NameId = 0;
 				uint64 Number = 0;
@@ -452,15 +453,9 @@ namespace Durin::ObjectPackage
 					|| Names[NameId - 1].contains('\0')) return false;
 				Value.Text = Names[NameId - 1]; Value.NameNumber = static_cast<uint32>(Number); break;
 			}
-			case EValueKind::Guid: if (!Reader.ReadGuid(Value.Guid)) return false; break;
-			case EValueKind::Enum:
-				if (Type.GetNumericParameter() >= uint64(EValueKind::I8) && Type.GetNumericParameter() <= uint64(EValueKind::I64))
-				{ if (!Reader.ReadVarInt(Value.Signed) || !SignedFits(static_cast<EValueKind>(Type.GetNumericParameter()), Value.Signed))
-					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::ValueShape, Path); }
-				else if (!Reader.ReadVarUInt(Value.Unsigned) || !UnsignedFits(static_cast<EValueKind>(Type.GetNumericParameter()), Value.Unsigned))
-					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::ValueShape, Path);
-				break;
-			case EValueKind::Intrinsic:
+			case EPropertyTypeKind::Guid: if (!Reader.ReadGuid(Value.Guid)) return false; break;
+			case EPropertyTypeKind::Enum: return false; // GetStorageKind resolves enums.
+			case EPropertyTypeKind::Intrinsic:
 			{
 				const auto Layout = Type.GetNumericParameter();
 				uint64 Count = 0;
@@ -479,29 +474,28 @@ namespace Durin::ObjectPackage
 				}
 				break;
 			}
-			case EValueKind::Struct:
+			case EPropertyTypeKind::Struct:
 			{
 				uint8 Baseline = 0;
-				if (!Reader.ReadInteger<uint8>(Baseline) || Baseline > 2)
+				if (!Reader.ReadInteger<uint8>(Baseline) || Baseline > uint8(EArchiveStructBaseline::Parent))
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::StructBaseline, Path);
 				Value.Baseline = static_cast<EArchiveStructBaseline>(Baseline);
-				if ((Value.Baseline == EArchiveStructBaseline::Parent && !bAllowBaseline)
-					|| (Value.Baseline == EArchiveStructBaseline::TypeDefault && !bAllowTypeDefault))
+				if (Value.Baseline == EArchiveStructBaseline::Parent && !bAllowBaseline)
 					return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::StructBaseline, Path);
 				uint32 Count = 0;
 				if (!ReadRecord(Reader, State, Linker, Value.Properties, bKeep, Depth + 1, Diagnostic, Path,
-					Value.Baseline != EArchiveStructBaseline::Complete, bAllowTypeDefault, Count, Type.GetQualifiedName())) return false;
+					Value.Baseline != EArchiveStructBaseline::Complete, Count, Type.GetQualifiedName())) return false;
 				break;
 			}
-			case EValueKind::FixedArray:
-			case EValueKind::Array:
-			case EValueKind::Map:
+			case EPropertyTypeKind::FixedArray:
+			case EPropertyTypeKind::Array:
+			case EPropertyTypeKind::Map:
 			{
 				uint64 Count = 0;
 				if (!Reader.ReadVarUInt(Count) || Count > DastMaximumContainerElements
-					|| (Type.GetKind() == EValueKind::FixedArray && Count != Type.GetNumericParameter())) return false;
+					|| (Type.GetKind() == EPropertyTypeKind::FixedArray && Count != Type.GetNumericParameter())) return false;
 				const auto Types = Type.GetParameters();
-				const bool Map = Type.GetKind() == EValueKind::Map;
+				const bool Map = Type.GetKind() == EPropertyTypeKind::Map;
 				const FContainerLayout Layout(Type);
 				if (Layout.IsPacked())
 				{
@@ -532,7 +526,7 @@ namespace Durin::ObjectPackage
 						{
 							if (State.Dependencies) State.Dependencies->Element(Depth + 1, Map, Side);
 							if (!ReadValue(Reader, State, Linker, Types[Side], Child, bKeep || bKey, Depth + 1, Diagnostic,
-								Path + "[" + std::to_string(Index) + "]", false, bAllowTypeDefault && !bKey)) return false;
+								Path + "[" + std::to_string(Index) + "]")) return false;
 						}
 						if (bKeep && Layout.IsPacked()) Layout.StoreScalar(Value.Bytes, Index, Side, Child);
 						else if (State.bMaterialize && State.Retained) *State.Retained += ValueBytes(Child);
@@ -548,7 +542,7 @@ namespace Durin::ObjectPackage
 				}
 				break;
 			}
-			case EValueKind::HardReference:
+			case EPropertyTypeKind::HardReference:
 			{
 				int64 Raw = 0;
 				if (!Reader.ReadVarInt(Raw) || !FPackageIndex::TryFromRaw(Raw, Value.Reference)) return false;
@@ -558,13 +552,13 @@ namespace Durin::ObjectPackage
 				if (State.Dependencies && !State.Dependencies->Observe(Value.Reference)) return false;
 				break;
 			}
-			case EValueKind::SoftReference:
+			case EPropertyTypeKind::SoftReference:
 			{ uint32 NameId = 0; if (!ReadNameId(Reader, Names, NameId, true)) return false;
 				if (NameId) { Value.Text = Names[NameId - 1]; FSoftObjectPath ObjectPath;
 					if (!FSoftObjectPath::TryCreateSerializedReference(Value.Text, ObjectPath)) return Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::PropertyValue, Path); } break; }
-			case EValueKind::Byte:
+			case EPropertyTypeKind::Byte:
 			{ uint8 V = 0; if (!Reader.ReadInteger<uint8>(V)) return false; Value.Unsigned = V; break; }
-			case EValueKind::Bytes:
+			case EPropertyTypeKind::Bytes:
 			{
 				uint64 Count = 0; FByteView Bytes;
 				if (!Reader.ReadVarUInt(Count) || Count > DastMaximumPackageBytes
@@ -573,7 +567,7 @@ namespace Durin::ObjectPackage
 				else if (bKeep) Value.Bytes.assign(Bytes.begin(), Bytes.end());
 				break;
 			}
-			case EValueKind::BulkData:
+			case EPropertyTypeKind::BulkData:
 			{
 				uint8 Storage = 0;
 				uint64 Size = 0;
@@ -634,7 +628,7 @@ namespace Durin::ObjectPackage
 
 		auto ReadRecord(FMemoryReader& Reader, FValueReader& State, const FLinkerTables& Linker,
 			std::vector<FPropertyTag>& Fields, bool bKeep, uint32 Depth, FPackageReaderResult* Diagnostic,
-			const std::string& Path, bool bDefaults, bool bAllowTypeDefault, uint32& Count, std::string_view Owner) -> bool
+			const std::string& Path, bool bDefaults, uint32& Count, std::string_view Owner) -> bool
 		{
 			const auto& Names = Linker.Names;
 			std::set<std::pair<uint32, uint32>> Seen;
@@ -656,7 +650,7 @@ namespace Durin::ObjectPackage
 				FMemoryReader ValueReader(Payload);
 				const auto FieldPath = Path + "." + (Depth ? std::string{} : Tag.DeclaringType + ".") + Tag.FieldName;
 				if (!ReadValue(ValueReader, State, Linker, Tag.Type, Tag.Value, bKeep, Depth, Diagnostic,
-					FieldPath, Inherited, bAllowTypeDefault && Inherited) || !ValueReader.IsAtEnd())
+					FieldPath, Inherited) || !ValueReader.IsAtEnd())
 					return Diagnostic && !Diagnostic->Succeeded() ? false
 						: Fail(Diagnostic, EPackageReaderFailure::InvalidValue, EPackageReaderReason::PropertyValue, FieldPath);
 				if (bKeep) State.AddField(Fields, std::move(Tag));
@@ -675,7 +669,7 @@ namespace Durin::ObjectPackage
 				FMemoryReader Reader(Data);
 				uint32 Count = 0;
 				if (!ReadRecord(Reader, State, Tables, Export.Properties, State.bMaterialize, 0, Diagnostic,
-					Export.ObjectName, Export.bUseClassDefaults, Export.bUseClassDefaults, Count)) return false;
+					Export.ObjectName, Export.bUseClassDefaults, Count)) return false;
 				if (!Reader.IsAtEnd()) return Fail(Diagnostic, EPackageReaderFailure::InvalidValue,
 					EPackageReaderReason::ValueTrailing, Export.ObjectName);
 				if (Payloads)
@@ -954,13 +948,13 @@ namespace Durin::ObjectPackage
 		if (Next >= Bytes.size() || Type.IsEmpty()) return false;
 		FMemoryReader Reader(FByteView(Bytes).subspan(Next));
 		const auto Kind = Type.GetKind();
-		if (Kind == EValueKind::Struct)
+		if (Kind == EPropertyTypeKind::Struct)
 		{
 			uint8 Baseline;
 			if (!Reader.ReadInteger(Baseline)) return false;
 			Leaf.Baseline = static_cast<EArchiveStructBaseline>(Baseline);
 		}
-		else if (Kind == EValueKind::Array || Kind == EValueKind::FixedArray || Kind == EValueKind::Map)
+		else if (Kind == EPropertyTypeKind::Array || Kind == EPropertyTypeKind::FixedArray || Kind == EPropertyTypeKind::Map)
 		{
 			uint64 Size;
 			if (!Reader.ReadVarUInt(Size) || Size > DastMaximumContainerElements) return false;
@@ -969,9 +963,9 @@ namespace Durin::ObjectPackage
 		else
 		{
 			// Leaf scratch is reused across siblings. Reset only non-overwritten data.
-			if (Kind == EValueKind::Intrinsic) Leaf.ComponentBits.clear();
-			if (Kind == EValueKind::SoftReference) Leaf.Text.clear();
-			if (Kind == EValueKind::BulkData) Leaf = {};
+			if (Kind == EPropertyTypeKind::Intrinsic) Leaf.ComponentBits.clear();
+			if (Kind == EPropertyTypeKind::SoftReference) Leaf.Text.clear();
+			if (Kind == EPropertyTypeKind::BulkData) Leaf = {};
 			FValueReader State{{}, Tables.Metadata.Summary.BulkDataSize, false, EExternalBulkPolicy::ValidateOnly,
 				nullptr, false, nullptr, nullptr};
 			State.bValidated = true;

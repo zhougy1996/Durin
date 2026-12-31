@@ -215,8 +215,9 @@ codecs keep their byte archive signatures.
 
 For reflected fields, the archive selects the field and source, opens the
 slot and frames fixed arrays. Within CoreDObject, `FProperty::SerializeItem`
-transfers one selected value using its container and index so generated
-accessors remain effective. Structs and dynamic containers own their nested
+checks the selected container and notifies the archive before calling the
+concrete field's virtual `SerializeValue`. The item retains the container and
+index so generated accessors remain effective. Structs and dynamic containers own their nested
 value transfers and commit rules. They reuse the active archive for nested
 fields, elements and references. Snapshots use the same value operations.
 
@@ -303,13 +304,16 @@ stored Struct versions even for empty containers. The reflection catalog
 uses the same type identities and compatibility rules as loading. Text
 signatures are derived for diagnostics and Cook dependency records.
 
-`FArchiveLogicalTypeDescriptor` describes Bool, Byte, fixed-width numbers,
-enums, String, Name, Guid, Bytes, hard and soft objects, structs, Array, Map, and fixed arrays
-without using C++ layout. There is no generic `sizeof(T)` serialization
-fallback. `FArchiveFieldDescriptor` combines that recursive logical type with
-the stable declaring type, field name, array dimension, and property flags;
-offsets, padding, addresses, registration order, and RTTI are not persistent
-identities. Raw bytes require explicit Archive support and, for a structured
+`FPropertyTypeName` identifies the serialized value independently of C++ layout.
+A linked property supplies the interned handle directly. Native fields use
+the same factories and identity rules. Ordered child handles describe Array
+elements and Map keys and values. A fixed array stores its extent once as
+a numeric type parameter. Enum storage retains width and signedness.
+`FArchiveFieldDescriptor` carries the declaring type, field name, type handle,
+native transaction version and property flags. Struct format versions belong
+to the Struct type, including when a container has no elements.
+
+Raw bytes require explicit Archive support and, for a structured
 package archive, an active field with a byte logical type. A byte consumes
 one byte. Bounded byte buffers and Blobs retain their length prefix. Bulk
 uses its semantic operation. Tagged Structs require declared fields.
@@ -399,7 +403,7 @@ Property identity compares logical size and verified content identity, never dom
 schema, physical placement, or authority state. Multi-megabyte values still
 contribute one Delta decision. Complete exports copy the payload directly.
 
-DAST v20 preserves field ownership from the Archive declaration. CoreDObject
+DAST preserves field ownership from the Archive declaration. CoreDObject
 emits canonical tagged values and specifies inline or external placement
 for each BulkData field. Saving never writes offsets, handles, flags or residency back into
 the live value. Complete package validation binds every range and segment before
@@ -416,9 +420,9 @@ native structure layouts.
 In `EPackageSaveMode::Delta`, fields compare with the paired class default
 object, including the corresponding default subobject. Ordinary Structs pass
 the paired default field down recursively. Arrays, fixed arrays, and Maps
-replace their contents. Array order is significant. Reflected Struct elements compare
-with the authoritative registered type default, never with a class-default
-container element by index or key. Map keys always carry complete values.
+compare as whole values. Once emitted, each container replaces its contents.
+All elements, keys and mapped values are complete, including nested Structs
+and containers. Array order is significant.
 Forced replacements also emit complete descendant values.
 Dynamic owned roots establish their own class-default correspondence.
 `AlwaysSerialize` reflected fields bypass default omission and emit a complete
@@ -427,27 +431,20 @@ It does not allocate an authored-override ledger. Required descendants also
 keep their enclosing values present. Signed enum capture retains the underlying
 signedness, so negative and positive enum changes participate in delta comparison.
 
-DAST v20 carries an export baseline byte and a baseline byte before each Struct
+DAST v21 carries an export baseline byte and a baseline byte before each Struct
 value. Mode 0 starts from constructor defaults and requires complete data.
-Mode 1 patches the initialized parent value. Mode 2 starts from the registered
-Struct type default and applies present fields.
-Complete saving emits all selected fields and skips the registered type default.
-Type defaults can be nonzero and differ from the paired parent value.
-Missing eligible defaults fail. Each present field retains its own name,
+Mode 1 patches the initialized parent value only for a Struct field with an
+inherited baseline. Complete subtrees and container elements reject parent
+patches. Other baseline codes are invalid. Each present field retains its own name,
 type, provenance and value. All stored fields, including removed fields,
 must pass wire identity, shape and canonical ordering checks. Validate bounds
 before accessing data. A wire failure rejects the package even if the
 affected field has no live destination.
 
-An omitted type-relative field follows later changes to the registered default.
-Complete saving or a whole-container Forced replacement pins
-all saved fields. Per-element override editing and stable element identity remain
-deferred; ordinary omission creates no ledger marks. Hard-reference-bearing
-fields of a type-relative Struct remain complete, including their descendants,
-so dependency discovery and reference binding stay explicit. During binding the load archive
-rejects an omitted direct hard reference under a Struct type default, including
-through a chain of parent baselines. The detached v20 reader has no declaration
-for an absent field.
+An omitted container follows changes to the paired class default. A stored
+container retains the saved values when native initializers change. New fields
+absent from an older schema start with constructor values. Ordinary omission
+creates no override marks. Per-element override editing remains deferred.
 
 Authored loading copies reflected defaults for delta exports from the paired
 CDO/default subobject before applying saved fields. Both hard and weak references
@@ -461,7 +458,7 @@ complete values and do not require CDO initialization. This initialization
 copies values only, never authored override state or PostLoad notifications.
 A Struct with derived caches must invalidate them in PostDeserialize when
 reflected fields change; FTextureSource detaches its decoded mip cache there.
-Ordinary saving selects v20 delta mode; explicit complete exports skip default
+Ordinary saving selects delta mode; explicit complete exports skip default
 initialization. Missing constructor-created default children reject delta saving.
 Missing defaults, unsupported identity, graph or archive failures,
 duplicate fields and limit violations return a typed diagnostic.
@@ -488,7 +485,7 @@ An inherited hard target can still be a package dependency. Omitted bulk
 must have valid source data. An empty default container has no required
 elements, even when its element type declares required fields.
 
-Preserve Map key/value associations. DAST v20 requires canonical key order
+Preserve Map key/value associations. DAST requires canonical key order
 and rejects duplicate canonical keys, including in edited tables.
 Name tokens fold ASCII case and include the internal number. Struct tokens
 use dense member ordinals in field name order within their declaring type.
@@ -517,8 +514,7 @@ requires complete reflected Struct fields and rejects custom byte codecs.
 Loading honors the selected Struct baseline. After the complete field walk
 or custom serializer succeeds, an optional `PostDeserialize` callback receives
 the Archive purpose and source format version and returns `std::expected<void, FObjectValidationError>`.
-The context has no error-text slot or text rejection helper. `FDStructOps` version 2
-requires this typed callback signature. Failures retain the Struct identity,
+Failures retain the Struct identity,
 source version and module-owned cause through Archive/snapshot results.
 Rejection fails the read. Hidden GC references remain the separate
 responsibility of `CollectReferences`. A custom

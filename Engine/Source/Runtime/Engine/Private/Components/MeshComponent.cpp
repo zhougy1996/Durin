@@ -247,10 +247,11 @@ namespace Durin
 			return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::InvalidMetadata);
 		}
 		const auto* Inner = static_cast<const FObjectProperty*>(ArrayProperty->GetInner());
-		const auto Count = ArrayProperty->Num(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
+		const FConstScriptArrayHelper View(*ArrayProperty, ArrayProperty->GetValuePtr(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex));
+		const auto Count = View.Num();
 		const auto Validation = Private::ValidateMaterialOverrideElements(Count, [&](uint64 Index) {
 			return Inner->GetObjectPropertyValue(
-				ArrayProperty->GetElementPtr(Proposal.DraftRootContainer, Index, Proposal.DraftRootArrayIndex));
+				View.GetElement(Index));
 		});
 		if (!Validation) return RejectEnginePropertyEdit(*this, Proposal, Validation.error());
 		return {};

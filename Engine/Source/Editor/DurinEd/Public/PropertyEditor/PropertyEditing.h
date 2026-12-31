@@ -42,8 +42,8 @@ namespace Durin
 	enum class EPropertyEditPathError : uint8
 	{
 		None, MissingOwner, IncompleteTarget, SnapshotIndex, StaticArrayIndex, Endpoints, EmptySegment,
-		UnexpectedKeyData, SnapshotRoot, ArrayProperty, ArrayCount, ArrayIndex,
-		ArrayAccess, MapSnapshot, MapLookup, MapRestore, MapMissing, MapSelection,
+		UnexpectedKeyData, SnapshotRoot, ArrayProperty, ArrayIndex,
+		MapSnapshot, MapLookup, MapRestore, MapMissing, MapSelection,
 		Selector, Unresolved, Empty
 	};
 	struct FPropertyEditPathContext

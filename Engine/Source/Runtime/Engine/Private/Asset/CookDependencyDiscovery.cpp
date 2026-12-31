@@ -581,11 +581,18 @@ namespace Durin::AssetPrivate
 				if (!Type) { RejectSchema(ECookInputError::SchemaType, 0, 0, Field); return; }
 				const auto TypeName = Type->GetQualifiedName().ToString();
 				Writer.WriteString(TypeName);
-				Writer.WriteInteger<uint32>(Type->GetOps().Version);
-				Writer.WriteInteger<uint64>(static_cast<uint64>(Type->GetOps().Flags));
 				const bool Fresh = SeenTypes.insert(TypeName).second;
 				Writer.WriteInteger<uint8>(Fresh);
-				if (Fresh) Struct(Type, Depth + 1);
+				if (Fresh)
+				{
+					// Capture the type's behavior once, independent of the in-process ops layout.
+					for (bool Supported : {Type->CanDefaultConstruct(), Type->CanDestroy(), Type->NeedsDestroy(),
+						Type->CanCopyConstruct(), Type->CanCopyAssign(), Type->CanZeroConstruct(), Type->HasIdentical(),
+						Type->HasSerializer(), Type->HasPostDeserialize(), Type->HasReferenceCollector(),
+						Type->HasCompleteAuthoredFields()})
+						Writer.WriteInteger<uint8>(Supported);
+					Struct(Type, Depth + 1);
+				}
 			}
 			else if (Field->GetKind() == K::Array) Property(static_cast<FArrayProperty*>(Field)->GetInner(), Depth + 1);
 			else if (Field->GetKind() == K::Map)
@@ -603,10 +610,9 @@ namespace Durin::AssetPrivate
 				for (const auto& Value : Enum->GetValues()) { Writer.WriteString(Value.Name.ToString()); Writer.WriteInteger<uint64>(Value.Value); }
 				SeenTypes.insert(Enum->GetQualifiedName().ToString());
 			}
-			else if (Field->GetKind() == K::Object || Field->GetKind() == K::SoftObject)
+			else if (const auto* Reference = CastField<FObjectPropertyBase>(Field); Reference && !Reference->IsA<FWeakObjectProperty>())
 			{
-				const DClass* Expected = Field->GetKind() == K::Object ? Field->GetReferencedClass()
-					: static_cast<FSoftObjectProperty*>(Field)->GetExpectedClass();
+				const auto* Expected = Reference->GetReferencedClass();
 				Writer.WriteString(Expected ? Expected->GetQualifiedName().ToString() : "");
 			}
 		};

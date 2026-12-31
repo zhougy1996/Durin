@@ -33,11 +33,11 @@ namespace Durin
 			return FSoftObjectPath::TryCreate(
 				AssetPath, Source.GetSubobjectNames(), Out);
 		};
-		std::function<bool(ObjectPackage::FPropertyTypeName,
+		std::function<bool(FPropertyTypeName,
 			ObjectPackage::FSerializedValue&)> RewriteValue;
-		RewriteValue = [&](ObjectPackage::FPropertyTypeName Type,
+		RewriteValue = [&](FPropertyTypeName Type,
 			ObjectPackage::FSerializedValue& Value) -> bool {
-			using K = ObjectPackage::EValueKind;
+			using K = EPropertyTypeKind;
 			if (Type.GetKind() == K::HardReference && Value.Reference.IsImport())
 			{
 				if (Value.Reference.GetTableIndex() >= Linker.Imports.size()) return false;
@@ -193,11 +193,11 @@ namespace Durin
 				return Result;
 
 		// Cook needs the target and expected class, not an index of reference occurrences.
-		auto ResolveValue = [&](auto&& Self, ObjectPackage::FPropertyTypeName Type,
+		auto ResolveValue = [&](auto&& Self, FPropertyTypeName Type,
 			const ObjectPackage::FSerializedValue& Value, const std::string& Route)
 			-> std::expected<void, UnifiedError::FError>
 		{
-			using K = ObjectPackage::EValueKind;
+			using K = EPropertyTypeKind;
 			if (Type.GetKind() == K::HardReference && Value.Reference.IsImport())
 			{
 				const ObjectPackage::FPackageImport* Import = nullptr;

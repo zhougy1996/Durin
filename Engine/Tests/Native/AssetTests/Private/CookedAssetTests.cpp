@@ -867,7 +867,7 @@ namespace
 		External.BulkAlignment = 1;
 		External.BulkStorage = EBulkStorageKind::External;
 		Linker.Exports.front().Properties.push_back({.DeclaringType = "Durin::DObject", .FieldName = "External",
-			.Type = FPropertyTypeName::TryIntern(EValueKind::BulkData), .Value = std::move(External)});
+			.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::BulkData), .Value = std::move(External)});
 		Linker.Names.clear();
 		FCookCapturedPackage Capture;
 		EXPECT_TRUE(WritePackage(Linker, Capture.PackageBytes, Capture.BulkBytes));

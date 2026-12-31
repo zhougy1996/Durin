@@ -2,64 +2,94 @@
 
 #include "DObject/Class.h"
 #include "PropertyIdentityPrivate.h"
+#include "PropertyStorage.h"
 #include "NumericArray.h"
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/DefaultObjectGraph.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectPtr.h"
+#include "DObject/SoftObjectPtr.h"
+#include "DObject/WeakObjectPtr.h"
 #include "DObject/PropertyKindTraits.h"
 
 namespace Durin
 {
 	auto ArePropertyTypesSame(const FProperty* A, const FProperty* B) -> bool
 	{
-		if (!A || !B || A->GetKind() != B->GetKind() || A->GetValueSize() != B->GetValueSize()
-			|| A->GetValueAlignment() != B->GetValueAlignment() || A->GetArrayDim() != B->GetArrayDim()
-			|| (A->GetArrayDim() > 1 && A->GetElementSize() != B->GetElementSize())) return false;
-		using K = DurinCodeGen::EPropertyGenFlags;
-		switch (A->GetKind())
+		return A && A->SameType(B, EPropertyTypeMatch::Native);
+	}
+
+	auto FProperty::SameType(const FProperty* Other, EPropertyTypeMatch Match) const -> bool
+	{
+		if (!Other || GetClass() != Other->GetClass() || GetArrayDim() != Other->GetArrayDim()) return false;
+		if (Match == EPropertyTypeMatch::Snapshot && this == Other) return true;
+		if ((Match == EPropertyTypeMatch::Snapshot || GetArrayDim() > 1) && GetElementSize() != Other->GetElementSize()) return false;
+		if (Match == EPropertyTypeMatch::Native && (GetValueSize() != Other->GetValueSize()
+			|| GetValueAlignment() != Other->GetValueAlignment())) return false;
+		return SameTypeDetails(*Other, Match);
+	}
+
+	auto FObjectPropertyBase::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	{
+		const auto* Type = static_cast<const FObjectPropertyBase&>(Other).GetReferencedClass();
+		if (Match == EPropertyTypeMatch::Native) return ReferencedClass == Type;
+		auto Name = [](const DClass* Class) { return Class ? Class->GetQualifiedName() : FName(); };
+		return Name(ReferencedClass) == Name(Type);
+	}
+
+	auto FObjectProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	{
+		return FObjectPropertyBase::SameTypeDetails(Other, Match)
+			&& (Match == EPropertyTypeMatch::Snapshot || bIsObjectPtrWrapper == static_cast<const FObjectProperty&>(Other).IsObjectPtrWrapper());
+	}
+
+	auto FEnumProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	{
+		const auto* Type = static_cast<const FEnumProperty&>(Other).GetEnum();
+		if (Match == EPropertyTypeMatch::Native) return GetEnum() == Type;
+		return GetEnum() && Type && GetEnum()->GetQualifiedName() == Type->GetQualifiedName();
+	}
+
+	auto FStructProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	{
+		const auto* Type = static_cast<const FStructProperty&>(Other).GetStruct();
+		if (Match == EPropertyTypeMatch::Native) return GetStruct() == Type;
+		return GetStruct() && Type && GetStruct()->GetQualifiedName() == Type->GetQualifiedName();
+	}
+
+	auto FArrayProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	{
+		return Inner && Inner->SameType(static_cast<const FArrayProperty&>(Other).GetInner(), Match);
+	}
+
+	auto FMapProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	{
+		const auto& Map = static_cast<const FMapProperty&>(Other);
+		return KeyProp && ValueProp && KeyProp->SameType(Map.GetKeyProp(), Match) && ValueProp->SameType(Map.GetValueProp(), Match);
+	}
+
+	auto FProperty::GetDeprecatedName() const -> std::optional<FName>
+	{
+		if (!IsDeprecated()) return std::nullopt;
+		constexpr std::string_view Suffix = "_DEPRECATED";
+		const auto Name = NamePrivate.GetPlainNameView();
+		if (NamePrivate.HasNumber() || Name.size() <= Suffix.size() || !Name.ends_with(Suffix)) return std::nullopt;
+		return FName(Name.substr(0, Name.size() - Suffix.size()));
+	}
+
+	auto FProperty::ApplyMetadata(const FPropertyMetadataParams& Params) -> void
+	{
+		CheckMutable();
+		if (Params.DisplayName && *Params.DisplayName) SetMetaData("DisplayName", Params.DisplayName);
+		if (Params.ToolTip && *Params.ToolTip) SetMetaData("ToolTip", Params.ToolTip);
+		if (Params.Category && *Params.Category) SetMetaData("Category", Params.Category);
+		if (Params.HasNumericMetadata())
 		{
-		case K::Enum: return static_cast<const FEnumProperty*>(A)->GetEnum() == static_cast<const FEnumProperty*>(B)->GetEnum();
-		case K::SoftObject:
-		case K::WeakObject: return A->GetReferencedClass() == B->GetReferencedClass();
-		case K::Object: return A->GetReferencedClass() == B->GetReferencedClass() && A->IsObjectPtrWrapper() == B->IsObjectPtrWrapper();
-		case K::Struct: return static_cast<const FStructProperty*>(A)->GetStruct() == static_cast<const FStructProperty*>(B)->GetStruct();
-		case K::Array: return ArePropertyTypesSame(static_cast<const FArrayProperty*>(A)->GetInner(), static_cast<const FArrayProperty*>(B)->GetInner());
-		case K::Map:
-			return ArePropertyTypesSame(static_cast<const FMapProperty*>(A)->GetKeyProp(), static_cast<const FMapProperty*>(B)->GetKeyProp())
-				&& ArePropertyTypesSame(static_cast<const FMapProperty*>(A)->GetValueProp(), static_cast<const FMapProperty*>(B)->GetValueProp());
-		default: return true;
+			NumericMetadata = std::make_unique<const FPropertyNumericMetadata>(FPropertyNumericMetadata{
+				.Units = Params.Units, .Step = Params.Step, .Precision = Params.Precision,
+				.ClampMin = Params.ClampMin, .ClampMax = Params.ClampMax,
+				.UIMin = Params.UIMin, .UIMax = Params.UIMax});
 		}
-	}
-
-	auto FProperty::InitializeDeprecation() -> void
-	{
-		CheckMutable();
-		Deprecation.reset();
-		if (!HasAnyPropertyFlags(EPropertyFlags::Deprecated)) return;
-		std::string HistoricalName = NamePrivate.ToString();
-		HistoricalName.resize(HistoricalName.size() - std::string_view("_DEPRECATED").size());
-		Deprecation = FPropertyDeprecation{.HistoricalName = FName(HistoricalName)};
-	}
-
-	auto FProperty::SetTypedMetadata(const FPropertyMetadataParams* InMetadata) -> void
-	{
-		CheckMutable();
-		TypedMetadata = {};
-		if (!InMetadata) return;
-		TypedMetadata.DisplayName = InMetadata->DisplayName ? InMetadata->DisplayName : "";
-		TypedMetadata.ToolTip = InMetadata->ToolTip ? InMetadata->ToolTip : "";
-		TypedMetadata.Category = InMetadata->Category ? InMetadata->Category : "";
-		TypedMetadata.Units = InMetadata->Units;
-		TypedMetadata.Step = InMetadata->Step;
-		TypedMetadata.Precision = InMetadata->Precision;
-		TypedMetadata.ClampMin = InMetadata->ClampMin;
-		TypedMetadata.ClampMax = InMetadata->ClampMax;
-		TypedMetadata.UIMin = InMetadata->UIMin;
-		TypedMetadata.UIMax = InMetadata->UIMax;
-		if (!TypedMetadata.DisplayName.empty()) SetMetaData(FName("DisplayName"), TypedMetadata.DisplayName);
-		if (!TypedMetadata.ToolTip.empty()) SetMetaData(FName("ToolTip"), TypedMetadata.ToolTip);
-		if (!TypedMetadata.Category.empty()) SetMetaData(FName("Category"), TypedMetadata.Category);
 	}
 
 	namespace
@@ -74,7 +104,7 @@ namespace Durin
 		}
 
 		template<typename T>
-		auto ValidateScalarMetadata(const FPropertyMetadata& Metadata, const void* Value) -> std::expected<void, FPropertyEditValueError>
+		auto ValidateScalarMetadata(const FPropertyNumericMetadata& Metadata, const void* Value) -> std::expected<void, FPropertyEditValueError>
 		{
 			const T Current = *static_cast<const T*>(Value);
 			FPropertyEditValueError Error{.Minimum = Metadata.ClampMin, .Maximum = Metadata.ClampMax};
@@ -96,35 +126,10 @@ namespace Durin
 			return std::unexpected(std::move(Error));
 		}
 
-		auto ValidateMetadataValue(const FProperty* Property, const FPropertyMetadata& Metadata,
+		auto ValidateMetadataValue(const FProperty* Property, const FPropertyNumericMetadata& Metadata,
 			const void* Value) -> std::expected<void, FPropertyEditValueError>
 		{
-			auto Result = [&]() -> std::expected<void, FPropertyEditValueError> {
-				switch (Property->GetKind())
-				{
-				case DurinCodeGen::EPropertyGenFlags::Int8: return ValidateScalarMetadata<int8>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::Int16: return ValidateScalarMetadata<int16>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::Int32: return ValidateScalarMetadata<int32>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::Int64: return ValidateScalarMetadata<int64>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::UInt8: return ValidateScalarMetadata<uint8>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::UInt16: return ValidateScalarMetadata<uint16>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::UInt32: return ValidateScalarMetadata<uint32>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::UInt64: return ValidateScalarMetadata<uint64>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::Float: return ValidateScalarMetadata<float>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::Double: return ValidateScalarMetadata<double>(Metadata, Value);
-				case DurinCodeGen::EPropertyGenFlags::Struct:
-				{
-					auto* Struct = static_cast<const FStructProperty*>(Property)->GetStruct();
-					if (!Struct) return std::unexpected(FPropertyEditValueError{.Code = EPropertyEditValueError::MissingStruct});
-					std::expected<void, FPropertyEditValueError> Nested;
-					Struct->ForEachProperty([&](FProperty* Field) {
-						if (Nested && Field) Nested = ValidateMetadataValue(Field, Metadata, Field->GetValuePtr(Value));
-					}, EPropertyScope::DeclaredOnly);
-					return Nested;
-				}
-				default: return {};
-				}
-			}();
+			auto Result = Property->ValidateBounds(Metadata, Value);
 			if (!Result)
 			{
 				if (Result.error().PropertyName.empty()) Result.error().PropertyName = Property->NamePrivate.ToString();
@@ -132,6 +137,36 @@ namespace Durin
 			}
 			return Result;
 		}
+	}
+
+	template<typename T>
+	static auto ValidatePlainBounds(const FPropertyNumericMetadata& Metadata, const void* Value)
+		-> std::expected<void, FPropertyEditValueError>
+	{
+		if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
+			return ValidateScalarMetadata<T>(Metadata, Value);
+		else return {};
+	}
+
+#define DURIN_VALIDATE_BOUNDS(Tag, Native, Base) \
+	auto F##Tag##Property::ValidateBounds(const FPropertyNumericMetadata& Metadata, const void* Value) const \
+		-> std::expected<void, FPropertyEditValueError> \
+	{ \
+		return ValidatePlainBounds<Native>(Metadata, Value); \
+	}
+	DURIN_FOR_EACH_PLAIN_PROPERTY(DURIN_VALIDATE_BOUNDS)
+	DURIN_VALIDATE_BOUNDS(Blob, FByteBuffer, FProperty)
+#undef DURIN_VALIDATE_BOUNDS
+
+	auto FStructProperty::ValidateBounds(const FPropertyNumericMetadata& Metadata, const void* Value) const
+		-> std::expected<void, FPropertyEditValueError>
+	{
+		if (!Struct) return std::unexpected(FPropertyEditValueError{.Code = EPropertyEditValueError::MissingStruct});
+		std::expected<void, FPropertyEditValueError> Nested;
+		Struct->ForEachProperty([&](FProperty* Field) {
+			if (Nested && Field) Nested = ValidateMetadataValue(Field, Metadata, Field->GetValuePtr(Value));
+		}, EPropertyScope::DeclaredOnly);
+		return Nested;
 	}
 
 	auto ToString(const FPropertyEditValueError& Error) -> std::string
@@ -156,10 +191,9 @@ namespace Durin
 		else if (ArrayIndex >= Property->GetArrayDim()) Result = std::unexpected(FPropertyEditValueError{.Code = EPropertyEditValueError::InvalidArrayIndex});
 		else
 		{
-			const auto& Metadata = Property->GetTypedMetadata();
-			if (Metadata.ClampMin.Kind == EPropertyMetadataNumericKind::None
-				&& Metadata.ClampMax.Kind == EPropertyMetadataNumericKind::None) return {};
-			Result = ValidateMetadataValue(Property, Metadata, Property->GetValuePtr(Container, ArrayIndex));
+			const auto* Metadata = Property->GetNumericMetadata();
+			if (!Metadata || !Metadata->HasBounds()) return {};
+			Result = ValidateMetadataValue(Property, *Metadata, Property->GetValuePtr(Container, ArrayIndex));
 		}
 		if (!Result)
 		{
@@ -195,36 +229,8 @@ namespace Durin
 
 		auto GetPropertyStruct(const FProperty* Property) -> DStruct*
 		{
-			if (!Property || Property->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return nullptr;
-			return static_cast<const FStructProperty*>(Property)->GetStruct();
-		}
-
-		auto HasBuiltInValueLifecycle(const FProperty* Property) -> bool
-		{
-			if (!Property) return false;
-			switch (Property->GetKind())
-			{
-			case DurinCodeGen::EPropertyGenFlags::Bool:
-			case DurinCodeGen::EPropertyGenFlags::Int8:
-			case DurinCodeGen::EPropertyGenFlags::Int16:
-			case DurinCodeGen::EPropertyGenFlags::Int32:
-			case DurinCodeGen::EPropertyGenFlags::Int64:
-			case DurinCodeGen::EPropertyGenFlags::UInt8:
-			case DurinCodeGen::EPropertyGenFlags::UInt16:
-			case DurinCodeGen::EPropertyGenFlags::UInt32:
-			case DurinCodeGen::EPropertyGenFlags::UInt64:
-			case DurinCodeGen::EPropertyGenFlags::Float:
-			case DurinCodeGen::EPropertyGenFlags::Double:
-			case DurinCodeGen::EPropertyGenFlags::Enum:
-			case DurinCodeGen::EPropertyGenFlags::String:
-			case DurinCodeGen::EPropertyGenFlags::Name:
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-			case DurinCodeGen::EPropertyGenFlags::Byte:
-			case DurinCodeGen::EPropertyGenFlags::Object:
-				return true;
-			default:
-				return false;
-			}
+			const auto* Field = CastField<FStructProperty>(Property);
+			return Field ? Field->GetStruct() : nullptr;
 		}
 
 		auto PropertyValueFailure(const FProperty* Property, EPropertyValueError Code,
@@ -242,20 +248,6 @@ namespace Durin
 				Error.ValueAlignment = Property->GetValueAlignment();
 				if (const auto* Struct = GetPropertyStruct(Property))
 					Error.StructName = Struct->GetQualifiedName().ToString();
-			}
-			return std::unexpected(std::move(Error));
-		}
-
-		auto ContainerFailure(const FProperty* Property, EPropertyContainerOperation Operation,
-			uint32 Index, EContainerOpResult Code, const FProperty* ValueProperty = nullptr,
-			EPropertyContainerRequirement Requirement = EPropertyContainerRequirement::None) -> std::expected<void, FPropertyContainerError>
-		{
-			FPropertyContainerError Error{.Code = Code, .Operation = Operation, .Requirement = Requirement,
-				.PropertyName = Property->NamePrivate.ToString(), .ArrayIndex = Index, .ArrayDim = Property->GetArrayDim()};
-			if (ValueProperty)
-			{
-				Error.ValuePropertyName = ValueProperty->NamePrivate.ToString();
-				if (auto* Struct = GetPropertyStruct(ValueProperty)) Error.StructName = Struct->GetQualifiedName().ToString();
 			}
 			return std::unexpected(std::move(Error));
 		}
@@ -322,6 +314,27 @@ namespace Durin
 			return Result;
 		}
 
+	}
+
+	struct Private::FPropertyComparison
+	{
+		const void* LeftContainer;
+		uint32 LeftArrayIndex;
+		const void* RightContainer;
+		uint32 RightArrayIndex;
+		uint32 Depth;
+		std::string_view Path;
+		FPropertyIdentityContext& Context;
+
+		auto Result(const FProperty& Field, bool Equal) const -> EPropertyIdentityResult
+		{
+			return Equal ? EPropertyIdentityResult::Identical : SetIdentityDiagnostic(Context, Path, Field.GetKind(),
+				EPropertyIdentityReason::ValueMismatch, EPropertyIdentityResult::Different);
+		}
+	};
+
+	namespace
+	{
 		auto CompareStructValuesImpl(
 			const DStruct* Struct,
 			const void* LeftValue,
@@ -352,237 +365,218 @@ namespace Durin
 			if (Depth > PropertyIdentityMaxDepth)
 				return SetIdentityDiagnostic(Context, Path, Kind, DepthLimit, Unsupported);
 
-			if (DurinCodeGen::IsBitwiseIdentityKind(Kind))
-			{
-				return std::memcmp(
-						   Property->GetValuePtr(LeftContainer, LeftArrayIndex),
-						   Property->GetValuePtr(RightContainer, RightArrayIndex),
-						   Property->GetElementSize()
-					   )
-					   == 0 ? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-			}
+			return Property->CompareValue({LeftContainer, LeftArrayIndex, RightContainer, RightArrayIndex, Depth, Path, Context});
+		}
+	}
 
-			switch (Kind)
-			{
-			case DurinCodeGen::EPropertyGenFlags::String:
-				{
-					const auto* StringProperty = static_cast<const FStringProperty*>(Property);
-					return *StringProperty->GetStringValuePtr(LeftContainer, LeftArrayIndex)
-						   == *StringProperty->GetStringValuePtr(RightContainer, RightArrayIndex)
-						? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Name:
-				{
-					const auto* NameProperty = static_cast<const FNameProperty*>(Property);
-					const auto& Left = *NameProperty->GetNameValuePtr(LeftContainer, LeftArrayIndex);
-					const auto& Right = *NameProperty->GetNameValuePtr(RightContainer, RightArrayIndex);
-					return (Context.bPersistent ? Left.Equals(Right, ENameCase::CaseSensitive) : Left == Right)
-						? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-				{
-					const auto* GuidProperty = static_cast<const FGuidProperty*>(Property);
-					return *GuidProperty->GetGuidValuePtr(LeftContainer, LeftArrayIndex)
-						   == *GuidProperty->GetGuidValuePtr(RightContainer, RightArrayIndex)
-						? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Blob:
-				{
-					const auto& Left = *static_cast<const FByteBuffer*>(
-						Property->GetValuePtr(LeftContainer, LeftArrayIndex));
-					const auto& Right = *static_cast<const FByteBuffer*>(
-						Property->GetValuePtr(RightContainer, RightArrayIndex));
-					return Left == Right ? Identical
-						: SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::BulkData:
-				{
-					const std::optional<bool> bIdentical = Property->AreBulkDataValuesIdentical(
-						Property->GetValuePtr(LeftContainer, LeftArrayIndex),
-						Property->GetValuePtr(RightContainer, RightArrayIndex));
-					if (!bIdentical)
-						return SetIdentityDiagnostic(Context, Path, Kind,
-							UnsupportedLogicalKind, Unsupported);
-					return *bIdentical ? Identical
-						: SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Object:
-				{
-					const auto* ObjectProperty = static_cast<const FObjectProperty*>(Property);
-					const DObject* Left = ObjectProperty->GetObjectPropertyValue(LeftContainer, LeftArrayIndex);
-					const DObject* Right = ObjectProperty->GetObjectPropertyValue(RightContainer, RightArrayIndex);
-					return (Left == Right || (Context.DefaultGraph && Context.DefaultGraph->AreReferencesEquivalent(Left, Right)))
-						? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::SoftObject:
-				{
-					const auto* SoftProperty = static_cast<const FSoftObjectProperty*>(Property);
-					const FSoftObjectPtr* Left = SoftProperty->GetSoftObjectPtr(LeftContainer, LeftArrayIndex);
-					const FSoftObjectPtr* Right = SoftProperty->GetSoftObjectPtr(RightContainer, RightArrayIndex);
-					if (!Left || !Right) return SetIdentityDiagnostic(Context, Path, Kind, InvalidInput, Unsupported);
-					const bool Equal = Context.bPersistent
-						? Left->ToSoftObjectPath().ToString() == Right->ToSoftObjectPath().ToString() : *Left == *Right;
-					return Equal ? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::WeakObject:
-				{
-					const auto* WeakProperty = static_cast<const FWeakObjectProperty*>(Property);
-					const FWeakObjectPtr* Left = WeakProperty->GetWeakObjectPtr(LeftContainer, LeftArrayIndex);
-					const FWeakObjectPtr* Right = WeakProperty->GetWeakObjectPtr(RightContainer, RightArrayIndex);
-					if (!Left || !Right) return SetIdentityDiagnostic(Context, Path, Kind, InvalidInput, Unsupported);
-					const DObject* LeftObject = Left->Get();
-					const DObject* RightObject = Right->Get();
-					return (LeftObject == RightObject || (Context.DefaultGraph && Context.DefaultGraph->AreReferencesEquivalent(LeftObject, RightObject)))
-						? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-				{
-					const auto* StructProperty = static_cast<const FStructProperty*>(Property);
-					DStruct* Struct = StructProperty->GetStruct();
-					const void* LeftValue = Property->GetValuePtr(LeftContainer, LeftArrayIndex);
-					const void* RightValue = Property->GetValuePtr(RightContainer, RightArrayIndex);
-					return CompareStructValuesImpl(Struct, LeftValue, RightValue, Depth, Path, Context);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Array:
-				{
-					const auto* ArrayProperty = static_cast<const FArrayProperty*>(Property);
-					FProperty* Inner = ArrayProperty->GetInner();
-					if (!Inner) return SetIdentityDiagnostic(Context, Path, Kind, MissingArrayDescriptor, Unsupported);
-					if (!ArrayProperty->HasArrayOps()) return SetIdentityDiagnostic(Context, Path, Kind, MissingArrayOperations, Unsupported);
-					uint64 LeftNum = 0;
-					uint64 RightNum = 0;
-					if (ArrayProperty->GetNum(LeftContainer, LeftNum, LeftArrayIndex) != EContainerOpResult::Success
-						|| ArrayProperty->GetNum(RightContainer, RightNum, RightArrayIndex) != EContainerOpResult::Success)
-						return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
-					if (LeftNum != RightNum)
-						return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
-					// Persistent differences are reported at the property path. Other callers
-					// need the first differing index, and depth failures still belong to the child.
-					if (Context.bPersistent && LeftNum && Depth < PropertyIdentityMaxDepth
-						&& Private::HasContiguousNumericLayout(*ArrayProperty) && DurinCodeGen::IsBitwiseIdentityKind(Inner->GetKind()))
-					{
-						const auto Left = Private::GetNumericArrayBytes(*ArrayProperty, LeftContainer, LeftArrayIndex, LeftNum);
-						const auto Right = Private::GetNumericArrayBytes(*ArrayProperty, RightContainer, RightArrayIndex, RightNum);
-						if (Left.empty() || Right.empty())
-							return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
-						return std::memcmp(Left.data(), Right.data(), Left.size()) == 0 ? Identical
-							: SetIdentityDiagnostic(Context, Path, Inner->GetKind(), ValueMismatch, Different);
-					}
-					for (uint64 Index = 0; Index < LeftNum; ++Index)
-					{
-						const void* LeftElement = nullptr;
-						const void* RightElement = nullptr;
-						if (ArrayProperty->GetElement(LeftContainer, Index, &LeftElement, LeftArrayIndex) != EContainerOpResult::Success
-							|| ArrayProperty->GetElement(RightContainer, Index, &RightElement, RightArrayIndex) != EContainerOpResult::Success)
-							return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
-						std::string ChildPath;
-						if (!Context.bPersistent && !AppendIdentityPath(Context, Path, std::format("[{}]", Index),
-							Inner->GetKind(), ChildPath)) return Unsupported;
-						const auto Result = ComparePropertyValuesImpl(
-							Inner, LeftElement, 0, RightElement, 0, Depth + 1, Context.bPersistent ? Path : ChildPath, Context
-						);
-						if (Result != Identical) return Result;
-					}
-					return Identical;
-				}
-			case DurinCodeGen::EPropertyGenFlags::Map:
-				{
-					const auto* MapProperty = static_cast<const FMapProperty*>(Property);
-					FProperty* KeyProperty = MapProperty->GetKeyProp();
-					FProperty* ValueProperty = MapProperty->GetValueProp();
-					if (!KeyProperty || !ValueProperty)
-						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapDescriptor, Unsupported);
-					if (!MapProperty->HasMapOps() || !MapProperty->HasCapability(EMapOpsFlags::ConstTraversal)
-						|| (!Context.bPersistent && !MapProperty->HasCapability(EMapOpsFlags::Lookup)))
-						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-					uint64 LeftNum = 0;
-					uint64 RightNum = 0;
-					if (MapProperty->GetNum(LeftContainer, LeftNum, LeftArrayIndex) != EContainerOpResult::Success
-						|| MapProperty->GetNum(RightContainer, RightNum, RightArrayIndex) != EContainerOpResult::Success)
-						return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
-					if (LeftNum != RightNum)
-						return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
+	auto FProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		return SetIdentityDiagnostic(Pair.Context, Pair.Path, GetKind(), EPropertyIdentityReason::UnsupportedLogicalKind,
+			EPropertyIdentityResult::Unsupported);
+	}
 
-					// With exact native key equality, the count and one lookup per live
-					// key establish membership. Persistent diagnostics need no key path.
-					if (Context.bPersistent && MapProperty->HasCapability(EMapOpsFlags::CanonicalLookup | EMapOpsFlags::Lookup)
-						&& !KeyProperty->HasValueAccessors() && !KeyProperty->GetOffset()
-						&& (DurinCodeGen::IsIntegralKind(KeyProperty->GetKind())
-							|| KeyProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::String))
-					{
-						auto Result = Identical;
-						uint64 Visited = 0;
-						auto Compare = [&](const void* Key, const void* Value) {
-							++Visited;
-							const void* Default = nullptr;
-							const auto Found = MapProperty->FindValue(RightContainer, Key, &Default, RightArrayIndex);
-							if (Found == EContainerOpResult::NotFound)
-								Result = SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
-							else if (Found != EContainerOpResult::Success)
-								Result = SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
-							else
-								Result = ComparePropertyValuesImpl(ValueProperty, Value, 0, Default, 0, Depth + 1, Path, Context);
-							return Result == Identical;
-						};
-						auto Visit = [](void* Raw, const void* Key, const void* Value) {
-							return (*static_cast<decltype(Compare)*>(Raw))(Key, Value);
-						};
-						if (MapProperty->VisitEntries(LeftContainer, Visit, &Compare, LeftArrayIndex) != EContainerOpResult::Success
-							|| (Result == Identical && Visited != LeftNum))
-							return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
-						return Result;
-					}
+	template<typename T>
+	static auto ComparePlain(const FProperty& Property, const Private::FPropertyComparison& Pair) -> EPropertyIdentityResult
+	{
+		const auto* Left = Property.ContainerPtrToValuePtr<T>(Pair.LeftContainer, Pair.LeftArrayIndex);
+		const auto* Right = Property.ContainerPtrToValuePtr<T>(Pair.RightContainer, Pair.RightArrayIndex);
+		if constexpr (std::is_same_v<T, FName>)
+			return Pair.Result(Property, Pair.Context.bPersistent ? Left->Equals(*Right, ENameCase::CaseSensitive) : *Left == *Right);
+		else if constexpr (std::is_arithmetic_v<T> || std::is_same_v<T, std::byte>)
+			return Pair.Result(Property, std::memcmp(Left, Right, sizeof(T)) == 0);
+		else return Pair.Result(Property, *Left == *Right);
+	}
 
-					Private::FCanonicalMapEntries Live;
-					if (!Live.Collect(*MapProperty, LeftContainer, LeftArrayIndex, LeftNum) || !Live.BuildKeys())
-						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-					if (Context.bPersistent)
-					{
-						// Native lookup may equate keys whose persisted tokens differ.
-						Private::FCanonicalMapEntries Defaults;
-						if (!Defaults.Collect(*MapProperty, RightContainer, RightArrayIndex, RightNum))
-							return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-						const auto* Matched = Defaults.MatchKeys(Live.Keys);
-						if (!Matched)
-						{
-							if (Defaults.Error) return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-							return SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
-						}
-						for (size_t Index = 0; Index < LeftNum; ++Index)
-						{
-							const void* Left = Live.Entries[Live.Keys.Order[Index].Index].Value;
-							const void* Right = Defaults.Entries[Matched->Order[Index].Index].Value;
-							const auto Result = ComparePropertyValuesImpl(ValueProperty, Left, 0, Right, 0, Depth + 1, Path, Context);
-							if (Result != Identical) return Result;
-						}
-						return Identical;
-					}
-					for (const auto& Key : Live.Keys.Order)
-					{
-						const auto& Entry = Live.Entries[Key.Index];
-						const std::string Segment = HexToken(Live.Keys.Token(Key));
-						std::string ChildPath;
-						if (!AppendIdentityPath(Context, Path, Segment, ValueProperty->GetKind(), ChildPath)) return Unsupported;
-						const void* RightValue = nullptr;
-						const EContainerOpResult Lookup = MapProperty->FindValue(
-							RightContainer, Entry.Key, &RightValue, RightArrayIndex
-						);
-						if (Lookup == EContainerOpResult::NotFound)
-							return SetIdentityDiagnostic(Context, ChildPath, Kind, MapKeyMissing, Different);
-						if (Lookup != EContainerOpResult::Success)
-							return SetIdentityDiagnostic(Context, ChildPath, Kind, ContainerOperationFailed, Unsupported);
-						const auto Result = ComparePropertyValuesImpl(
-							ValueProperty, Entry.Value, 0, RightValue, 0, Depth + 1, ChildPath, Context
-						);
-						if (Result != Identical) return Result;
-					}
-					return Identical;
-				}
-			default:
-				return SetIdentityDiagnostic(Context, Path, Kind, UnsupportedLogicalKind, Unsupported);
-			}
+#define DURIN_COMPARE_PLAIN(Tag, Native, Base) \
+	auto F##Tag##Property::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult \
+	{ \
+		return ComparePlain<Native>(*this, Pair); \
+	}
+	DURIN_FOR_EACH_PLAIN_PROPERTY(DURIN_COMPARE_PLAIN)
+	DURIN_COMPARE_PLAIN(Blob, FByteBuffer, FProperty)
+#undef DURIN_COMPARE_PLAIN
+
+	auto FEnumProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		return Pair.Result(*this, std::memcmp(GetValuePtr(Pair.LeftContainer, Pair.LeftArrayIndex),
+			GetValuePtr(Pair.RightContainer, Pair.RightArrayIndex), GetValueSize()) == 0);
+	}
+
+	auto FBulkDataProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		return Pair.Result(*this, Identical(GetValuePtr(Pair.LeftContainer, Pair.LeftArrayIndex),
+			GetValuePtr(Pair.RightContainer, Pair.RightArrayIndex)));
+	}
+
+	auto FObjectProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		const auto* Left = GetObjectPropertyValue(Pair.LeftContainer, Pair.LeftArrayIndex);
+		const auto* Right = GetObjectPropertyValue(Pair.RightContainer, Pair.RightArrayIndex);
+		const auto* Graph = Pair.Context.DefaultGraph;
+		return Pair.Result(*this, Left == Right || (Graph && Graph->AreReferencesEquivalent(Left, Right)));
+	}
+
+	auto FWeakObjectProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		const auto* A = GetWeakObjectPtr(Pair.LeftContainer, Pair.LeftArrayIndex);
+		const auto* B = GetWeakObjectPtr(Pair.RightContainer, Pair.RightArrayIndex);
+		if (!A || !B) return SetIdentityDiagnostic(Pair.Context, Pair.Path, GetKind(), EPropertyIdentityReason::InvalidInput,
+			EPropertyIdentityResult::Unsupported);
+		const auto* Left = A->Get();
+		const auto* Right = B->Get();
+		const auto* Graph = Pair.Context.DefaultGraph;
+		return Pair.Result(*this, Left == Right || (Graph && Graph->AreReferencesEquivalent(Left, Right)));
+	}
+
+	auto FSoftObjectProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		const auto* Left = GetSoftObjectPtr(Pair.LeftContainer, Pair.LeftArrayIndex);
+		const auto* Right = GetSoftObjectPtr(Pair.RightContainer, Pair.RightArrayIndex);
+		if (!Left || !Right) return SetIdentityDiagnostic(Pair.Context, Pair.Path, GetKind(), EPropertyIdentityReason::InvalidInput,
+			EPropertyIdentityResult::Unsupported);
+		return Pair.Result(*this, Pair.Context.bPersistent
+			? Left->ToSoftObjectPath().ToString() == Right->ToSoftObjectPath().ToString() : *Left == *Right);
+	}
+
+	auto FStructProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		return CompareStructValuesImpl(GetStruct(), GetValuePtr(Pair.LeftContainer, Pair.LeftArrayIndex),
+			GetValuePtr(Pair.RightContainer, Pair.RightArrayIndex), Pair.Depth, Pair.Path, Pair.Context);
+	}
+
+	auto FArrayProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		using enum EPropertyIdentityResult;
+		using enum EPropertyIdentityReason;
+		const auto& [LeftContainer, LeftArrayIndex, RightContainer, RightArrayIndex, Depth, Path, Context] = Pair;
+		const auto Kind = GetKind();
+		if (!Inner) return SetIdentityDiagnostic(Context, Path, Kind, MissingArrayDescriptor, Unsupported);
+		const FConstScriptArrayHelper LeftArray(*this, GetValuePtr(LeftContainer, LeftArrayIndex));
+		const FConstScriptArrayHelper RightArray(*this, GetValuePtr(RightContainer, RightArrayIndex));
+		const uint64 LeftNum = LeftArray.Num();
+		const uint64 RightNum = RightArray.Num();
+		if (LeftNum != RightNum)
+			return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
+		// Persistent differences are reported at the property path. Other callers
+		// need the first differing index, and depth failures still belong to the child.
+		if (Context.bPersistent && LeftNum && Depth < PropertyIdentityMaxDepth
+			&& Private::HasContiguousNumericLayout(*this))
+		{
+			const auto Left = Private::GetNumericArrayBytes(*this, LeftContainer, LeftArrayIndex, LeftNum);
+			const auto Right = Private::GetNumericArrayBytes(*this, RightContainer, RightArrayIndex, RightNum);
+			if (Left.empty() || Right.empty())
+				return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+			return std::memcmp(Left.data(), Right.data(), Left.size()) == 0 ? Identical
+				: SetIdentityDiagnostic(Context, Path, Inner->GetKind(), ValueMismatch, Different);
+		}
+		for (uint64 Index = 0; Index < LeftNum; ++Index)
+		{
+			const void* LeftElement = LeftArray.GetElement(Index);
+			const void* RightElement = RightArray.GetElement(Index);
+			std::string ChildPath;
+			if (!Context.bPersistent && !AppendIdentityPath(Context, Path, std::format("[{}]", Index),
+				Inner->GetKind(), ChildPath)) return Unsupported;
+			const auto Result = ComparePropertyValuesImpl(
+				Inner, LeftElement, 0, RightElement, 0, Depth + 1, Context.bPersistent ? Path : ChildPath, Context
+			);
+			if (Result != Identical) return Result;
+		}
+		return Identical;
+	}
+
+	auto FMapProperty::CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult
+	{
+		using enum EPropertyIdentityResult;
+		using enum EPropertyIdentityReason;
+		const auto& [LeftContainer, LeftArrayIndex, RightContainer, RightArrayIndex, Depth, Path, Context] = Pair;
+		const auto Kind = GetKind();
+		FProperty* KeyProperty = GetKeyProp();
+		FProperty* ValueProperty = GetValueProp();
+		if (!KeyProperty || !ValueProperty)
+			return SetIdentityDiagnostic(Context, Path, Kind, MissingMapDescriptor, Unsupported);
+		const FConstScriptMapHelper LeftMap(*this, GetValuePtr(LeftContainer, LeftArrayIndex));
+		const FConstScriptMapHelper RightMap(*this, GetValuePtr(RightContainer, RightArrayIndex));
+		const uint64 LeftNum = LeftMap.Num();
+		const uint64 RightNum = RightMap.Num();
+		if (LeftNum != RightNum)
+			return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
+
+		// With exact native key equality, the count and one lookup per live
+		// key establish membership. Persistent diagnostics need no key path.
+		if (Context.bPersistent && Binding().bCanonicalLookup
+			&& !KeyProperty->HasValueAccessors() && !KeyProperty->GetOffset()
+			&& (DurinCodeGen::IsIntegralKind(KeyProperty->GetKind())
+				|| KeyProperty->IsA<FStringProperty>()))
+		{
+			auto Result = Identical;
+			uint64 Visited = 0;
+			auto Compare = [&](const void* Key, const void* Value) {
+				++Visited;
+				const void* Default = nullptr;
+				const auto Found = RightMap.FindValue(Key, &Default);
+				if (Found == EContainerOpResult::NotFound)
+					Result = SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
+				else if (Found != EContainerOpResult::Success)
+					Result = SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+				else
+					Result = ComparePropertyValuesImpl(ValueProperty, Value, 0, Default, 0, Depth + 1, Path, Context);
+				return Result == Identical;
+			};
+			auto Visit = [](void* Raw, const void* Key, const void* Value) {
+				return (*static_cast<decltype(Compare)*>(Raw))(Key, Value);
+			};
+			if (LeftMap.Visit(Visit, &Compare) != EContainerOpResult::Success
+				|| (Result == Identical && Visited != LeftNum))
+				return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+			return Result;
 		}
 
+		Private::FCanonicalMapEntries Live;
+		if (!Live.Collect(*this, LeftContainer, LeftArrayIndex, LeftNum) || !Live.BuildKeys())
+			return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+		if (Context.bPersistent)
+		{
+			// Native lookup may equate keys whose persisted tokens differ.
+			Private::FCanonicalMapEntries Defaults;
+			if (!Defaults.Collect(*this, RightContainer, RightArrayIndex, RightNum))
+				return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+			const auto* Matched = Defaults.MatchKeys(Live.Keys);
+			if (!Matched)
+			{
+				if (Defaults.Error) return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+				return SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
+			}
+			for (size_t Index = 0; Index < LeftNum; ++Index)
+			{
+				const void* Left = Live.Entries[Live.Keys.Order[Index].Index].Value;
+				const void* Right = Defaults.Entries[Matched->Order[Index].Index].Value;
+				const auto Result = ComparePropertyValuesImpl(ValueProperty, Left, 0, Right, 0, Depth + 1, Path, Context);
+				if (Result != Identical) return Result;
+			}
+			return Identical;
+		}
+		for (const auto& Key : Live.Keys.Order)
+		{
+			const auto& Entry = Live.Entries[Key.Index];
+			const std::string Segment = HexToken(Live.Keys.Token(Key));
+			std::string ChildPath;
+			if (!AppendIdentityPath(Context, Path, Segment, ValueProperty->GetKind(), ChildPath)) return Unsupported;
+			const void* RightValue = nullptr;
+			const EContainerOpResult Lookup = RightMap.FindValue(Entry.Key, &RightValue);
+			if (Lookup == EContainerOpResult::NotFound)
+				return SetIdentityDiagnostic(Context, ChildPath, Kind, MapKeyMissing, Different);
+			if (Lookup != EContainerOpResult::Success)
+				return SetIdentityDiagnostic(Context, ChildPath, Kind, ContainerOperationFailed, Unsupported);
+			const auto Result = ComparePropertyValuesImpl(
+				ValueProperty, Entry.Value, 0, RightValue, 0, Depth + 1, ChildPath, Context
+			);
+			if (Result != Identical) return Result;
+		}
+		return Identical;
+	}
+
+	namespace
+	{
 		auto CompareStructValuesImpl(
 			const DStruct* Struct,
 			const void* LeftValue,
@@ -631,157 +625,50 @@ namespace Durin
 			Context.ActiveStructs.pop_back();
 			return Result;
 		}
-
-		auto ValidatePropertyIdentityDescriptorImpl(
-			const FProperty* Property,
-			uint32 Depth,
-			std::string_view Path,
-			FPropertyIdentityContext& Context
-		) -> bool
-		{
-			using enum EPropertyIdentityReason;
-			using enum EPropertyIdentityResult;
-			const auto Kind = Property ? Property->GetKind() : DurinCodeGen::EPropertyGenFlags::None;
-			if (!Property)
-			{
-				SetIdentityDiagnostic(Context, Path, Kind, InvalidInput, Unsupported);
-				return false;
-			}
-			if (Depth > PropertyIdentityMaxDepth)
-			{
-				SetIdentityDiagnostic(Context, Path, Kind, DepthLimit, Unsupported);
-				return false;
-			}
-
-			switch (Kind)
-			{
-			case DurinCodeGen::EPropertyGenFlags::Bool:
-			case DurinCodeGen::EPropertyGenFlags::Int8:
-			case DurinCodeGen::EPropertyGenFlags::Int16:
-			case DurinCodeGen::EPropertyGenFlags::Int32:
-			case DurinCodeGen::EPropertyGenFlags::Int64:
-			case DurinCodeGen::EPropertyGenFlags::UInt8:
-			case DurinCodeGen::EPropertyGenFlags::UInt16:
-			case DurinCodeGen::EPropertyGenFlags::UInt32:
-			case DurinCodeGen::EPropertyGenFlags::UInt64:
-			case DurinCodeGen::EPropertyGenFlags::Float:
-			case DurinCodeGen::EPropertyGenFlags::Double:
-			case DurinCodeGen::EPropertyGenFlags::Enum:
-			case DurinCodeGen::EPropertyGenFlags::String:
-			case DurinCodeGen::EPropertyGenFlags::Name:
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-			case DurinCodeGen::EPropertyGenFlags::Byte:
-			case DurinCodeGen::EPropertyGenFlags::Blob:
-			case DurinCodeGen::EPropertyGenFlags::BulkData:
-			case DurinCodeGen::EPropertyGenFlags::Object:
-			case DurinCodeGen::EPropertyGenFlags::SoftObject:
-			case DurinCodeGen::EPropertyGenFlags::WeakObject:
-				return true;
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-				{
-					const DStruct* Struct = static_cast<const FStructProperty*>(Property)->GetStruct();
-					if (!Struct)
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, MissingStructDescriptor, Unsupported);
-						return false;
-					}
-					if (!Struct->HasCompleteAuthoredFields())
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, IncompleteAuthoredFields, Unsupported);
-						return false;
-					}
-					if (std::ranges::contains(Context.ActiveStructs, Struct))
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, DescriptorCycle, Unsupported);
-						return false;
-					}
-					if (Struct->HasIdentical()) return true;
-					Context.ActiveStructs.push_back(Struct);
-					bool bSupported = true;
-					Struct->ForEachProperty([&](FProperty* Field) {
-						if (!bSupported || !Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)) return;
-						std::string ChildPath;
-						const std::string Segment = std::format(".{}", Field->NamePrivate);
-						bSupported = AppendIdentityPath(Context, Path, Segment, Field->GetKind(), ChildPath)
-							&& ValidatePropertyIdentityDescriptorImpl(Field, Depth + 1, ChildPath, Context);
-					}, EPropertyScope::DeclaredOnly);
-					Context.ActiveStructs.pop_back();
-					return bSupported;
-				}
-			case DurinCodeGen::EPropertyGenFlags::Array:
-				{
-					const auto* Array = static_cast<const FArrayProperty*>(Property);
-					if (!Array->GetInner())
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, MissingArrayDescriptor, Unsupported);
-						return false;
-					}
-					if (!Array->HasArrayOps()
-						|| !Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess))
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, MissingArrayOperations, Unsupported);
-						return false;
-					}
-					std::string ChildPath;
-					return AppendIdentityPath(Context, Path, "[]", Array->GetInner()->GetKind(), ChildPath)
-						&& ValidatePropertyIdentityDescriptorImpl(Array->GetInner(), Depth + 1, ChildPath, Context);
-				}
-			case DurinCodeGen::EPropertyGenFlags::Map:
-				{
-					const auto* Map = static_cast<const FMapProperty*>(Property);
-					if (!Map->GetKeyProp() || !Map->GetValueProp())
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, MissingMapDescriptor, Unsupported);
-						return false;
-					}
-					if (!Map->HasMapOps()
-						|| !Map->HasCapability(EMapOpsFlags::Count | EMapOpsFlags::ConstTraversal | EMapOpsFlags::Lookup))
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-						return false;
-					}
-					if (!ValidateCanonicalMapKeyProperty(Map->GetKeyProp()))
-					{
-						SetIdentityDiagnostic(Context, Path, Kind, UnsupportedMapKey, Unsupported);
-						return false;
-					}
-					std::string ChildPath;
-					return AppendIdentityPath(Context, Path, "{}", Map->GetValueProp()->GetKind(), ChildPath)
-						&& ValidatePropertyIdentityDescriptorImpl(Map->GetValueProp(), Depth + 1, ChildPath, Context);
-				}
-			default:
-				SetIdentityDiagnostic(Context, Path, Kind, UnsupportedLogicalKind, Unsupported);
-				return false;
-			}
-		}
 	} // namespace
 
-	IMPLEMENT_FIELD(FProperty, FField, EClassCastFlags::FProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FNumericProperty, FProperty, EClassCastFlags::FNumericProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FBoolProperty, FProperty, EClassCastFlags::FBoolProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FStringProperty, FProperty, EClassCastFlags::FStringProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FNameProperty, FProperty, EClassCastFlags::FNameProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FGuidProperty, FProperty, EClassCastFlags::FGuidProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FEnumProperty, FProperty, EClassCastFlags::FEnumProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FObjectProperty, FProperty, EClassCastFlags::FObjectProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FSoftObjectProperty, FProperty, EClassCastFlags::FSoftObjectProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FWeakObjectProperty, FProperty, EClassCastFlags::FWeakObjectProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FStructProperty, FProperty, EClassCastFlags::FStructProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FArrayProperty, FProperty, EClassCastFlags::FArrayProperty, COREDOBJECT_API)
-	IMPLEMENT_FIELD(FMapProperty, FProperty, EClassCastFlags::FMapProperty, COREDOBJECT_API)
+	auto FProperty::StaticClass() -> const FFieldClass*
+	{
+		static const FFieldClass Type("Property", FField::StaticClass());
+		return &Type;
+	}
 
-	FProperty::FProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(
-			  InOwner,
-			  InName,
-			  InObjectFlags,
-			  EPropertyFlags::None,
-			  1,
-			  0,
-			  0,
-			  DurinCodeGen::EPropertyGenFlags::None,
-			  nullptr
-		  )
+	auto FNumericProperty::StaticClass() -> const FFieldClass*
+	{
+		static const FFieldClass Type("NumericProperty", FProperty::StaticClass());
+		return &Type;
+	}
+
+	auto FObjectPropertyBase::StaticClass() -> const FFieldClass*
+	{
+		static const FFieldClass Type("ObjectPropertyBase", FProperty::StaticClass());
+		return &Type;
+	}
+
+#define DURIN_DEFINE_PROPERTY_CLASS(Tag, Native, Base) \
+	auto F##Tag##Property::StaticClass() -> const FFieldClass* \
+	{ \
+		static const FFieldClass Type(#Tag "Property", Base::StaticClass(), DurinCodeGen::EPropertyGenFlags::Tag); \
+		return &Type; \
+	}
+
+	DURIN_FOR_EACH_PLAIN_PROPERTY(DURIN_DEFINE_PROPERTY_CLASS)
+	DURIN_DEFINE_PROPERTY_CLASS(Blob, void, FProperty)
+	DURIN_DEFINE_PROPERTY_CLASS(BulkData, void, FProperty)
+	DURIN_DEFINE_PROPERTY_CLASS(Enum, void, FProperty)
+	DURIN_DEFINE_PROPERTY_CLASS(Object, void, FObjectPropertyBase)
+	DURIN_DEFINE_PROPERTY_CLASS(SoftObject, void, FObjectPropertyBase)
+	DURIN_DEFINE_PROPERTY_CLASS(WeakObject, void, FObjectPropertyBase)
+	DURIN_DEFINE_PROPERTY_CLASS(Struct, void, FProperty)
+	DURIN_DEFINE_PROPERTY_CLASS(Map, void, FProperty)
+	DURIN_DEFINE_PROPERTY_CLASS(Array, void, FProperty)
+#undef DURIN_DEFINE_PROPERTY_CLASS
+
+	FProperty::FProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags,
+		EPropertyFlags InPropertyFlags, uint16 InArrayDim, uint32 InOffset, uint16 InElementSize,
+		const FStorageOps* InStorageOps)
+		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize,
+			StaticClass(), InStorageOps)
 	{
 	}
 
@@ -793,168 +680,104 @@ namespace Durin
 		uint16 InArrayDim,
 		uint32 InOffset,
 		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass,
-		bool bInIsObjectPtrWrapper
+		const FFieldClass* InClass,
+		const FStorageOps* InStorageOps
 	)
-		: FField(InOwner, InName, InObjectFlags)
+		: FField(InOwner, InName, InObjectFlags, InClass)
 		, PropertyFlags(InPropertyFlags)
 		, ArrayDim(InArrayDim)
-		, Offset(InOffset)
 		, ElementSize(InElementSize)
-		, Kind(InKind)
-		, ReferencedClass(InReferencedClass)
-		, bIsObjectPtrWrapper(bInIsObjectPtrWrapper)
+		, Offset(InOffset)
+		, StorageOps(InStorageOps)
 	{
-		ClassPrivate = StaticClass();
 	}
 
 	auto FProperty::SetLegacyNames(std::span<const char* const> InLegacyNames) -> void
 	{
 		CheckMutable();
-		LegacyNames.clear();
-		LegacyNames.reserve(InLegacyNames.size());
+		if (InLegacyNames.empty())
+		{
+			LegacyNames.reset();
+			return;
+		}
+		auto Names = std::make_unique<std::vector<FName>>();
+		Names->reserve(InLegacyNames.size());
 		for (const char* LegacyName : InLegacyNames)
 		{
 			const FName Name(LegacyName ? LegacyName : "");
 			check(!Name.IsNone());
-			check(Name != NamePrivate && "A property legacy name must differ from its current name.");
-			check(!std::ranges::contains(LegacyNames, Name)
-				&& "Property legacy names must be unique.");
-			LegacyNames.push_back(Name);
+			Names->push_back(Name);
 		}
+		LegacyNames = std::move(Names);
+	}
+
+	auto FProperty::GetValueOps() const -> const FValueOps&
+	{
+		if (StorageOps) return *StorageOps;
+		if (const auto* Struct = GetPropertyStruct(this)) return Struct->GetOps();
+		static constexpr FValueOps Empty{};
+		return Empty;
 	}
 
 	auto FProperty::GetValueSize() const -> uint32
 	{
-		if (ValueSize != 0) return ValueSize;
-		if (DStruct* Struct = GetPropertyStruct(this)) return Struct->GetStructureSize();
+		if (StorageOps) return StorageOps->ValueSize;
+		if (const auto* Struct = GetPropertyStruct(this)) return Struct->GetStructureSize();
 		return ElementSize;
 	}
 
 	auto FProperty::GetValueAlignment() const -> uint32
 	{
-		if (ValueAlignment != 0) return ValueAlignment;
-		if (DStruct* Struct = GetPropertyStruct(this)) return Struct->GetMinAlignment();
-		switch (Kind)
-		{
-		case DurinCodeGen::EPropertyGenFlags::Bool: return alignof(bool);
-		case DurinCodeGen::EPropertyGenFlags::Int8: return alignof(int8);
-		case DurinCodeGen::EPropertyGenFlags::Int16: return alignof(int16);
-		case DurinCodeGen::EPropertyGenFlags::Int32: return alignof(int32);
-		case DurinCodeGen::EPropertyGenFlags::Int64: return alignof(int64);
-		case DurinCodeGen::EPropertyGenFlags::UInt8: return alignof(uint8);
-		case DurinCodeGen::EPropertyGenFlags::UInt16: return alignof(uint16);
-		case DurinCodeGen::EPropertyGenFlags::UInt32: return alignof(uint32);
-		case DurinCodeGen::EPropertyGenFlags::UInt64: return alignof(uint64);
-		case DurinCodeGen::EPropertyGenFlags::Float: return alignof(float);
-		case DurinCodeGen::EPropertyGenFlags::Double: return alignof(double);
-		case DurinCodeGen::EPropertyGenFlags::Enum: return std::bit_floor<uint32>(std::max<uint32>(1, ElementSize));
-		case DurinCodeGen::EPropertyGenFlags::String: return alignof(std::string);
-		case DurinCodeGen::EPropertyGenFlags::Name: return alignof(FName);
-		case DurinCodeGen::EPropertyGenFlags::Guid: return alignof(FGuid);
-		case DurinCodeGen::EPropertyGenFlags::Object:
-			return bIsObjectPtrWrapper ? alignof(FObjectPtr) : alignof(DObject*);
-		default: return 0;
-		}
+		if (StorageOps) return StorageOps->ValueAlignment;
+		if (const auto* Struct = GetPropertyStruct(this)) return Struct->GetMinAlignment();
+		return 0;
 	}
 
 	auto FProperty::CanDefaultConstructValue() const -> bool
 	{
-		if (DStruct* Struct = GetPropertyStruct(this)) return Struct->CanDefaultConstruct();
-		return InitializeValueFunction != nullptr || HasBuiltInValueLifecycle(this);
+		return GetValueOps().DefaultConstruct != nullptr;
 	}
 
 	auto FProperty::CanDestroyValue() const -> bool
 	{
-		if (DStruct* Struct = GetPropertyStruct(this)) return Struct->CanDestroy();
-		return DestroyValueFunction != nullptr || HasBuiltInValueLifecycle(this);
+		return GetValueOps().CanDestroy();
 	}
 
 	auto FProperty::CanCopyConstructValue() const -> bool
 	{
-		if (DStruct* Struct = GetPropertyStruct(this)) return Struct->CanCopyConstruct();
-		return CopyConstructValueFunction != nullptr;
+		return GetValueOps().CopyConstruct != nullptr;
 	}
 
 	auto FProperty::CanCopyAssignValue() const -> bool
 	{
-		if (DStruct* Struct = GetPropertyStruct(this)) return Struct->CanCopyAssign();
-		return CopyAssignValueFunction != nullptr;
+		return GetValueOps().CopyAssign != nullptr;
 	}
 
 	auto FProperty::InitializeValue(void* Memory) const -> std::expected<void, FPropertyValueError>
 	{
 		if (!Memory) return PropertyValueFailure(this, EPropertyValueError::NullValue, EPropertyValueOperation::DefaultConstruct);
-		if (!CanDefaultConstructValue() || !CanDestroyValue())
+		const auto& Ops = GetValueOps();
+		if (!Ops.DefaultConstruct || !Ops.CanDestroy())
 			return PropertyValueFailure(this, EPropertyValueError::UnavailableOperation, EPropertyValueOperation::DefaultConstruct);
-		if (DStruct* Struct = GetPropertyStruct(this))
-		{
-			Struct->GetOps().DefaultConstruct(Memory);
-		}
-		else if (InitializeValueFunction)
-		{
-			InitializeValueFunction(Memory);
-		}
-		else
-		{
-			switch (Kind)
-			{
-			case DurinCodeGen::EPropertyGenFlags::String: std::construct_at(static_cast<std::string*>(Memory)); break;
-			case DurinCodeGen::EPropertyGenFlags::Name: std::construct_at(static_cast<FName*>(Memory)); break;
-			case DurinCodeGen::EPropertyGenFlags::Guid: std::construct_at(static_cast<FGuid*>(Memory)); break;
-			case DurinCodeGen::EPropertyGenFlags::Object:
-				if (bIsObjectPtrWrapper)
-					std::construct_at(static_cast<FObjectPtr*>(Memory));
-				else
-					std::construct_at(static_cast<DObject**>(Memory), nullptr);
-				break;
-			default: std::memset(Memory, 0, GetValueSize()); break;
-			}
-		}
+		Ops.DefaultConstruct(Memory);
 		return {};
 	}
 
 	auto FProperty::DestroyValue(void* Memory) const -> void
 	{
 		if (!Memory) return;
-		if (DStruct* Struct = GetPropertyStruct(this))
-		{
-			if (Struct->NeedsDestroy()) Struct->GetOps().Destroy(Memory);
-		}
-		else if (DestroyValueFunction)
-		{
-			DestroyValueFunction(Memory);
-		}
-		else if (Kind == DurinCodeGen::EPropertyGenFlags::String)
-		{
-			std::destroy_at(static_cast<std::string*>(Memory));
-		}
-		else if (Kind == DurinCodeGen::EPropertyGenFlags::Name)
-		{
-			std::destroy_at(static_cast<FName*>(Memory));
-		}
-		else if (Kind == DurinCodeGen::EPropertyGenFlags::Guid)
-		{
-			std::destroy_at(static_cast<FGuid*>(Memory));
-		}
-		else if (Kind == DurinCodeGen::EPropertyGenFlags::Object && bIsObjectPtrWrapper)
-		{
-			std::destroy_at(static_cast<FObjectPtr*>(Memory));
-		}
+		if (const auto Destroy = GetValueOps().Destroy) Destroy(Memory);
 	}
 
 	auto FProperty::CopyConstructValue(void* Destination, const void* Source) const -> std::expected<void, FPropertyValueError>
 	{
 		if (!Destination || !Source) return PropertyValueFailure(this, EPropertyValueError::NullValue, EPropertyValueOperation::CopyConstruct);
-		if (!CanCopyConstructValue() || !CanDestroyValue())
+		const auto& Ops = GetValueOps();
+		if (!Ops.CopyConstruct || !Ops.CanDestroy())
 			return PropertyValueFailure(this, EPropertyValueError::UnavailableOperation, EPropertyValueOperation::CopyConstruct);
 		try
 		{
-			if (DStruct* Struct = GetPropertyStruct(this))
-				Struct->GetOps().CopyConstruct(Destination, Source);
-			else
-				CopyConstructValueFunction(Destination, Source);
+			Ops.CopyConstruct(Destination, Source);
 		}
 		catch (...)
 		{
@@ -966,14 +789,12 @@ namespace Durin
 	auto FProperty::CopyAssignValue(void* Destination, const void* Source) const -> std::expected<void, FPropertyValueError>
 	{
 		if (!Destination || !Source) return PropertyValueFailure(this, EPropertyValueError::NullValue, EPropertyValueOperation::CopyAssign);
-		if (!CanCopyAssignValue())
+		const auto Copy = GetValueOps().CopyAssign;
+		if (!Copy)
 			return PropertyValueFailure(this, EPropertyValueError::UnavailableOperation, EPropertyValueOperation::CopyAssign);
 		try
 		{
-			if (DStruct* Struct = GetPropertyStruct(this))
-				Struct->GetOps().CopyAssign(Destination, Source);
-			else
-				CopyAssignValueFunction(Destination, Source);
+			Copy(Destination, Source);
 		}
 		catch (...)
 		{
@@ -1018,64 +839,65 @@ namespace Durin
 		return *this;
 	}
 
-	auto FReflectedValueStorage::Allocate(const FProperty* InProperty, uint32 InArrayIndex) -> std::expected<void, FPropertyValueError>
-	{
-		Property = InProperty;
-		using C = EPropertyValueError;
-		constexpr auto Op = EPropertyValueOperation::Storage;
-		if (!Property) return Fail(C::NullProperty, Op, InArrayIndex);
-		if (Property->HasValueAccessors()) return Fail(C::CustomAccessorStorage, Op, InArrayIndex);
-		if (InArrayIndex >= Property->GetArrayDim()) return Fail(C::InvalidArrayIndex, Op, InArrayIndex);
-		if (Property->GetValueSize() == 0 || Property->GetValueAlignment() == 0)
-			return Fail(C::InvalidLayout, Op, InArrayIndex);
-		ArrayIndex = InArrayIndex;
-		Alignment = std::max<size_t>(InProperty->GetValueAlignment(), __STDCPP_DEFAULT_NEW_ALIGNMENT__);
-		const size_t Size = std::max<size_t>(1, static_cast<size_t>(InProperty->GetOffset()) + static_cast<size_t>(InProperty->GetElementSize()) * static_cast<size_t>(InArrayIndex) + static_cast<size_t>(InProperty->GetValueSize()));
-		Memory = ::operator new(Size, std::align_val_t(Alignment));
-		Value = InProperty->GetValuePtr(Memory, InArrayIndex);
-		return {};
-	}
-
 	auto FReflectedValueStorage::DefaultConstruct(const FProperty* InProperty, uint32 InArrayIndex) -> std::expected<void, FPropertyValueError>
 	{
-		using C = EPropertyValueError;
-		constexpr auto Op = EPropertyValueOperation::DefaultConstruct;
-		if (Memory || bLive) return Fail(C::StorageAlreadyLive, Op, InArrayIndex);
-		Property = InProperty;
-		if (!Property) return Fail(C::NullProperty, Op, InArrayIndex);
-		if (!Property->CanDefaultConstructValue() || !Property->CanDestroyValue())
-			return Fail(C::UnavailableOperation, Op, InArrayIndex);
-		if (auto Result = Allocate(InProperty, InArrayIndex); !Result) return Result;
-		if (auto Result = Property->InitializeValue(Value); !Result)
-		{
-			Result.error().ArrayIndex = InArrayIndex;
-			Reset();
-			return Result;
-		}
-		bLive = true;
-		return {};
+		return Construct(InProperty, InArrayIndex, EPropertyValueOperation::DefaultConstruct, nullptr);
 	}
 
 	auto FReflectedValueStorage::CopyConstruct(const FProperty* InProperty, const void* SourceValue,
 		uint32 InArrayIndex) -> std::expected<void, FPropertyValueError>
 	{
+		return Construct(InProperty, InArrayIndex, EPropertyValueOperation::CopyConstruct, SourceValue);
+	}
+
+	auto FReflectedValueStorage::ConstructStandalone(const FProperty& InProperty, const void* SourceValue)
+		-> std::expected<void, FPropertyValueError>
+	{
+		return Construct(&InProperty, std::nullopt, SourceValue ? EPropertyValueOperation::CopyConstruct
+			: EPropertyValueOperation::DefaultConstruct, SourceValue);
+	}
+
+	auto FReflectedValueStorage::Construct(const FProperty* InProperty, std::optional<uint32> Index,
+		EPropertyValueOperation Operation, const void* SourceValue) -> std::expected<void, FPropertyValueError>
+	{
 		using C = EPropertyValueError;
-		constexpr auto Op = EPropertyValueOperation::CopyConstruct;
-		if (Memory || bLive) return Fail(C::StorageAlreadyLive, Op, InArrayIndex);
+		constexpr auto Storage = EPropertyValueOperation::Storage;
+		const uint32 Requested = Index.value_or(0);
+		if (Memory || Value) return Fail(C::StorageAlreadyLive, Operation, Requested);
 		Property = InProperty;
-		if (!Property) return Fail(C::NullProperty, Op, InArrayIndex);
-		if (!SourceValue) return Fail(C::NullValue, Op, InArrayIndex);
-		if (!Property->CanCopyConstructValue() || !Property->CanDestroyValue())
-			return Fail(C::UnavailableOperation, Op, InArrayIndex);
-		if (auto Result = Allocate(InProperty, InArrayIndex); !Result) return Result;
-		if (auto Result = Property->CopyConstructValue(Value, SourceValue); !Result)
+		if (!Property) return Fail(C::NullProperty, Operation, Requested);
+		const bool Copy = Operation == EPropertyValueOperation::CopyConstruct;
+		if (Copy && !SourceValue) return Fail(C::NullValue, Operation, Requested);
+		if (!Property->CanDestroyValue() || !(Copy ? Property->CanCopyConstructValue() : Property->CanDefaultConstructValue()))
+			return Fail(C::UnavailableOperation, Operation, Requested);
+		if (Index && Property->HasValueAccessors()) return Fail(C::CustomAccessorStorage, Storage, Requested);
+		if (Requested >= Property->GetArrayDim()) return Fail(C::InvalidArrayIndex, Storage, Requested);
+		if (!Property->GetValueSize() || !Property->GetValueAlignment()) return Fail(C::InvalidLayout, Storage, Requested);
+
+		ArrayIndex = Requested;
+		Alignment = std::max<size_t>(Property->GetValueAlignment(), __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+		const size_t Offset = Index ? Property->GetOffset() + static_cast<size_t>(Property->GetElementSize()) * Requested : 0;
+		try
 		{
-			Result.error().ArrayIndex = InArrayIndex;
-			Reset();
-			return Result;
+			void* Allocation = ::operator new(Offset + Property->GetValueSize(), std::align_val_t(Alignment));
+			Memory = Index ? Allocation : nullptr;
+			Value = Index ? Property->GetValuePtr(Memory, Requested) : Allocation;
+			auto Result = Copy ? Property->CopyConstructValue(Value, SourceValue) : Property->InitializeValue(Value);
+			if (!Result)
+			{
+				Result.error().ArrayIndex = Requested;
+				Reset();
+				return Result;
+			}
+			bLive = true;
+			return {};
 		}
-		bLive = true;
-		return {};
+		catch (...)
+		{
+			auto Failure = Fail(C::ConstructionFailed, Operation, Requested);
+			Reset();
+			return Failure;
+		}
 	}
 
 	auto FReflectedValueStorage::CopyAssign(const void* SourceValue) -> std::expected<void, FPropertyValueError>
@@ -1093,7 +915,7 @@ namespace Durin
 	auto FReflectedValueStorage::Reset() -> void
 	{
 		if (bLive && Property) Property->DestroyValue(Value);
-		if (Memory) ::operator delete(Memory, std::align_val_t(Alignment));
+		if (Value) ::operator delete(Memory ? Memory : Value, std::align_val_t(Alignment));
 		Property = nullptr;
 		ArrayIndex = 0;
 		Memory = nullptr;
@@ -1111,6 +933,7 @@ namespace Durin
 	auto ToString(const FPropertyValueError& Error) -> std::string
 	{
 		if (!Error.HasError()) return {};
+		if (Error.Code == EPropertyValueError::ConstructionFailed) return "Reflected value construction failed.";
 		if (Error.Code == EPropertyValueError::CopyFailed)
 			return Error.Operation == EPropertyValueOperation::CopyConstruct
 				? "ReflectedValueCopyFailed: copy construction failed."
@@ -1232,31 +1055,6 @@ namespace Durin
 		);
 	}
 
-	auto CompareStructPropertyToTypeDefault(
-		const FStructProperty* Property,
-		const void* LiveContainer,
-		uint32 ArrayIndex,
-		FPropertyIdentityDiagnostic* OutDiagnostic
-	) -> EPropertyIdentityResult
-	{
-		DStruct* Struct = Property ? Property->GetStruct() : nullptr;
-		const void* DefaultValue = Struct ? Struct->GetDefaultValue() : nullptr;
-		if (!Property || !LiveContainer || ArrayIndex >= Property->GetArrayDim() || !DefaultValue)
-		{
-			if (OutDiagnostic)
-			{
-				OutDiagnostic->Reset();
-				OutDiagnostic->PropertyPath = Property ? Property->NamePrivate.ToString() : "<null>";
-				OutDiagnostic->LogicalKind = DurinCodeGen::EPropertyGenFlags::Struct;
-				OutDiagnostic->Reason = EPropertyIdentityReason::InvalidInput;
-			}
-			return EPropertyIdentityResult::Unsupported;
-		}
-		return CompareStructValues(
-			Struct, Property->GetValuePtr(LiveContainer, ArrayIndex), DefaultValue, OutDiagnostic
-		);
-	}
-
 	auto CompareStructValues(
 		const DStruct* Struct,
 		const void* LeftValue,
@@ -1268,17 +1066,6 @@ namespace Durin
 		FPropertyIdentityContext Context{OutDiagnostic, nullptr};
 		const std::string Path = Struct ? Struct->GetQualifiedName().ToString() : std::string("<null>");
 		return CompareStructValuesImpl(Struct, LeftValue, RightValue, 0, Path, Context);
-	}
-
-	auto ValidatePropertyIdentityDescriptor(
-		const FProperty* Property,
-		FPropertyIdentityDiagnostic* OutDiagnostic
-	) -> bool
-	{
-		if (OutDiagnostic) OutDiagnostic->Reset();
-		FPropertyIdentityContext Context{OutDiagnostic, nullptr};
-		const std::string Path = Property ? Property->NamePrivate.ToString() : std::string("<null>");
-		return ValidatePropertyIdentityDescriptorImpl(Property, 0, Path, Context);
 	}
 
 	auto ArePropertyValuesIdentical(
@@ -1294,122 +1081,6 @@ namespace Durin
 		) == EPropertyIdentityResult::Identical;
 	}
 
-	FNumericProperty::FNumericProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FNumericProperty::FNumericProperty(
-		FFieldVariant InOwner,
-		FName InName,
-		EObjectFlags InObjectFlags,
-		EPropertyFlags InPropertyFlags,
-		uint16 InArrayDim,
-		uint32 InOffset,
-		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass
-	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FBoolProperty::FBoolProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FBoolProperty::FBoolProperty(
-		FFieldVariant InOwner,
-		FName InName,
-		EObjectFlags InObjectFlags,
-		EPropertyFlags InPropertyFlags,
-		uint16 InArrayDim,
-		uint32 InOffset,
-		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass
-	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FStringProperty::FStringProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FStringProperty::FStringProperty(
-		FFieldVariant InOwner,
-		FName InName,
-		EObjectFlags InObjectFlags,
-		EPropertyFlags InPropertyFlags,
-		uint16 InArrayDim,
-		uint32 InOffset,
-		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass
-	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FNameProperty::FNameProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FNameProperty::FNameProperty(
-		FFieldVariant InOwner,
-		FName InName,
-		EObjectFlags InObjectFlags,
-		EPropertyFlags InPropertyFlags,
-		uint16 InArrayDim,
-		uint32 InOffset,
-		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass
-	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FGuidProperty::FGuidProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FGuidProperty::FGuidProperty(
-		FFieldVariant InOwner,
-		FName InName,
-		EObjectFlags InObjectFlags,
-		EPropertyFlags InPropertyFlags,
-		uint16 InArrayDim,
-		uint32 InOffset,
-		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass
-	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-	{
-		ClassPrivate = StaticClass();
-	}
-
-	FEnumProperty::FEnumProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
 	FEnumProperty::FEnumProperty(
 		FFieldVariant InOwner,
 		FName InName,
@@ -1418,14 +1089,12 @@ namespace Durin
 		uint16 InArrayDim,
 		uint32 InOffset,
 		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass,
-		DEnum* InReferencedEnum
+		DEnum* InReferencedEnum, const FStorageOps* InStorageOps
 	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
+		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize,
+			StaticClass(), InStorageOps ? InStorageOps : Private::EnumStorageOps(InReferencedEnum))
 		, ReferencedEnum(InReferencedEnum)
 	{
-		ClassPrivate = StaticClass();
 	}
 
 	auto FEnumProperty::GetUnderlyingType() const -> DurinCodeGen::EEnumUnderlyingType
@@ -1475,12 +1144,6 @@ namespace Durin
 		}
 	}
 
-	FObjectProperty::FObjectProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
 	FObjectProperty::FObjectProperty(
 		FFieldVariant InOwner,
 		FName InName,
@@ -1489,17 +1152,18 @@ namespace Durin
 		uint16 InArrayDim,
 		uint32 InOffset,
 		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
 		DClass* InReferencedClass,
 		bool bInIsObjectPtrWrapper,
 		FReadObjectValue InReadObjectValue,
-		FWriteObjectValue InWriteObjectValue
+		FWriteObjectValue InWriteObjectValue, const FStorageOps* InStorageOps
 	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass, bInIsObjectPtrWrapper)
+		: FObjectPropertyBase(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize,
+			StaticClass(), InReferencedClass,
+			InStorageOps ? InStorageOps : (bInIsObjectPtrWrapper ? &TNativeValueOps<TObjectPtr<DObject>> : &TNativeValueOps<DObject*>))
+		, bIsObjectPtrWrapper(bInIsObjectPtrWrapper)
 		, ReadObjectValue(InReadObjectValue)
 		, WriteObjectValue(InWriteObjectValue)
 	{
-		ClassPrivate = StaticClass();
 	}
 
 	auto FObjectProperty::GetObjectPropertyValue(const void* Container, uint32 ArrayIndex) const -> DObject*
@@ -1512,12 +1176,6 @@ namespace Durin
 		if (WriteObjectValue) WriteObjectValue(GetValuePtr(Container, ArrayIndex), Value);
 	}
 
-	FSoftObjectProperty::FSoftObjectProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
 	FSoftObjectProperty::FSoftObjectProperty(
 		FFieldVariant InOwner,
 		FName InName,
@@ -1528,15 +1186,16 @@ namespace Durin
 		uint16 InElementSize,
 		DClass* InExpectedClass,
 		FMutableSoftValueAccessor InMutableSoftValueAccessor,
-		FConstSoftValueAccessor InConstSoftValueAccessor
+		FConstSoftValueAccessor InConstSoftValueAccessor, const FStorageOps* InStorageOps
 	)
-		: FProperty(
-			  InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, DurinCodeGen::EPropertyGenFlags::SoftObject, InExpectedClass
+		: FObjectPropertyBase(
+			  InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize,
+			StaticClass(), InExpectedClass,
+			InStorageOps ? InStorageOps : &TNativeValueOps<TSoftObjectPtr<DObject>>
 		  )
 		, MutableSoftValueAccessor(InMutableSoftValueAccessor)
 		, ConstSoftValueAccessor(InConstSoftValueAccessor)
 	{
-		ClassPrivate = StaticClass();
 	}
 
 	auto FSoftObjectProperty::GetSoftObjectPtr(void* Container, uint32 ArrayIndex) const -> FSoftObjectPtr*
@@ -1549,24 +1208,18 @@ namespace Durin
 		return Container && ConstSoftValueAccessor ? ConstSoftValueAccessor(GetValuePtr(Container, ArrayIndex)) : nullptr;
 	}
 
-	FWeakObjectProperty::FWeakObjectProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
 	FWeakObjectProperty::FWeakObjectProperty(
 		FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags,
 		EPropertyFlags InPropertyFlags, uint16 InArrayDim, uint32 InOffset,
 		uint16 InElementSize, DClass* InExpectedClass,
 		FMutableWeakValueAccessor InMutableWeakValueAccessor,
-		FConstWeakValueAccessor InConstWeakValueAccessor)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset,
-			InElementSize, DurinCodeGen::EPropertyGenFlags::WeakObject, InExpectedClass)
+		FConstWeakValueAccessor InConstWeakValueAccessor, const FStorageOps* InStorageOps)
+		: FObjectPropertyBase(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset,
+			InElementSize, StaticClass(), InExpectedClass,
+			InStorageOps ? InStorageOps : &TNativeValueOps<TWeakObjectPtr<DObject>>)
 		, MutableWeakValueAccessor(InMutableWeakValueAccessor)
 		, ConstWeakValueAccessor(InConstWeakValueAccessor)
 	{
-		ClassPrivate = StaticClass();
 	}
 
 	auto FWeakObjectProperty::GetWeakObjectPtr(void* Container, uint32 ArrayIndex) const -> FWeakObjectPtr*
@@ -1579,12 +1232,6 @@ namespace Durin
 		return Container && ConstWeakValueAccessor ? ConstWeakValueAccessor(GetValuePtr(Container, ArrayIndex)) : nullptr;
 	}
 
-	FStructProperty::FStructProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
-	}
-
 	FStructProperty::FStructProperty(
 		FFieldVariant InOwner,
 		FName InName,
@@ -1594,26 +1241,10 @@ namespace Durin
 		uint32 InOffset,
 		DStruct* InStruct
 	)
-		: FProperty(
-			  InOwner,
-			  InName,
-			  InObjectFlags,
-			  InPropertyFlags,
-			  InArrayDim,
-			  InOffset,
-			  static_cast<uint16>(InStruct->GetStructureSize()),
-			  DurinCodeGen::EPropertyGenFlags::Struct,
-			  nullptr
-		  )
+		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset,
+			static_cast<uint16>(InStruct->GetStructureSize()), StaticClass(), nullptr)
 		, Struct(InStruct)
 	{
-		ClassPrivate = StaticClass();
-	}
-
-	FArrayProperty::FArrayProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
 	}
 
 	FArrayProperty::FArrayProperty(
@@ -1624,143 +1255,12 @@ namespace Durin
 		uint16 InArrayDim,
 		uint32 InOffset,
 		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass,
-		const FArrayOps* InOps
+		const FArrayBinding* InOps
 	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-		, Ops(InOps)
+		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize,
+			StaticClass(), InOps)
 	{
-		check(IsValidArrayOps(Ops));
-		ClassPrivate = StaticClass();
-	}
-
-	auto FArrayProperty::GetNum(const void* Container, uint64& OutNum, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		OutNum = 0;
-		if (!Container) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EArrayOpsFlags::Count)) return EContainerOpResult::Unsupported;
-		OutNum = Ops->Num(GetValuePtr(Container, ArrayIndex));
-		return EContainerOpResult::Success;
-	}
-
-	auto FArrayProperty::VisitElements(const void* Container, FArrayConstVisitor Visitor, void* Context, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !Visitor) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EArrayOpsFlags::ConstTraversal)) return EContainerOpResult::Unsupported;
-		return Ops->VisitConst(GetValuePtr(Container, ArrayIndex), Visitor, Context);
-	}
-
-	auto FArrayProperty::VisitMutableElements(void* Container, FArrayMutableVisitor Visitor, void* Context, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !Visitor) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EArrayOpsFlags::MutableTraversal)) return EContainerOpResult::Unsupported;
-		return Ops->VisitMutable(GetValuePtr(Container, ArrayIndex), Visitor, Context);
-	}
-
-	auto FArrayProperty::GetElement(const void* Container, uint64 Index, const void** OutElement, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (OutElement) *OutElement = nullptr;
-		if (!Container || !OutElement) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EArrayOpsFlags::RandomAccess)) return EContainerOpResult::Unsupported;
-		return Ops->GetConstAt(GetValuePtr(Container, ArrayIndex), Index, OutElement);
-	}
-
-	auto FArrayProperty::GetMutableElement(void* Container, uint64 Index, void** OutElement, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (OutElement) *OutElement = nullptr;
-		if (!Container || !OutElement) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EArrayOpsFlags::RandomAccess)) return EContainerOpResult::Unsupported;
-		return Ops->GetMutableAt(GetValuePtr(Container, ArrayIndex), Index, OutElement);
-	}
-
-	auto FArrayProperty::MoveElement(void* Container, uint64 From, uint64 To, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container) return EContainerOpResult::InvalidInput;
-		if (ArrayIndex >= GetArrayDim()) return EContainerOpResult::OutOfRange;
-		if (!HasArrayOps() || !HasCapability(EArrayOpsFlags::MoveElement)) return EContainerOpResult::Unsupported;
-		return Ops->MoveElement(GetValuePtr(Container, ArrayIndex), From, To);
-	}
-
-	auto FArrayProperty::ResizeChecked(void* Container, uint64 Num, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container) return EContainerOpResult::InvalidInput;
-		uint64 CurrentNum = 0;
-		const EContainerOpResult CountResult = GetNum(Container, CurrentNum, ArrayIndex);
-		if (CountResult != EContainerOpResult::Success) return CountResult;
-		if (Num < CurrentNum && !HasCapability(EArrayOpsFlags::Shrink)) return EContainerOpResult::Unsupported;
-		if (Num > CurrentNum && !HasCapability(EArrayOpsFlags::DefaultGrow)) return EContainerOpResult::Unsupported;
-		if (Num == CurrentNum) return EContainerOpResult::Success;
-		return Ops->Resize(GetValuePtr(Container, ArrayIndex), Num);
-	}
-
-	auto FArrayProperty::Num(const void* Container, uint32 ArrayIndex) const -> uint64
-	{
-		uint64 Result = 0;
-		requiref(GetNum(Container, Result, ArrayIndex) == EContainerOpResult::Success,
-			"Array Count capability is unavailable.");
-		return Result;
-	}
-
-	auto FArrayProperty::GetElementPtr(const void* Container, uint64 Index, uint32 ArrayIndex) const -> const void*
-	{
-		const void* Result = nullptr;
-		requiref(GetElement(Container, Index, &Result, ArrayIndex) == EContainerOpResult::Success,
-			"Array random access failed.");
-		return Result;
-	}
-
-	auto FArrayProperty::GetMutableElementPtr(void* Container, uint64 Index, uint32 ArrayIndex) const -> void*
-	{
-		void* Result = nullptr;
-		requiref(GetMutableElement(Container, Index, &Result, ArrayIndex) == EContainerOpResult::Success,
-			"Array mutable random access failed.");
-		return Result;
-	}
-
-	auto ToString(const FPropertyContainerError& Error) -> std::string
-	{
-		if (Error.Code == EContainerOpResult::Success) return {};
-		std::string_view Requirement;
-		switch (Error.Requirement)
-		{
-		case EPropertyContainerRequirement::DefaultConstruct: Requirement = "DefaultConstruct"; break;
-		case EPropertyContainerRequirement::Destroy: Requirement = "Destroy"; break;
-		case EPropertyContainerRequirement::CopyConstruct: Requirement = "CopyConstruct"; break;
-		case EPropertyContainerRequirement::CopyAssign: Requirement = "CopyAssign"; break;
-		default: break;
-		}
-		if (!Requirement.empty())
-			return Error.StructName.empty()
-				? std::format("ReflectedValueOperationUnavailable: {} is unavailable for property '{}'.", Requirement, Error.ValuePropertyName)
-				: std::format("DStructOperationUnavailable: {} is unavailable for '{}'.", Requirement, Error.StructName);
-		return std::format("Reflected container '{}' operation failed, code={}.", Error.PropertyName, static_cast<uint32>(Error.Code));
-	}
-
-	auto FArrayProperty::Resize(void* Container, uint64 Num, uint32 ArrayIndex) const -> std::expected<void, FPropertyContainerError>
-	{
-		using R = EPropertyContainerRequirement;
-		auto Fail = [&](EContainerOpResult Code, R Requirement = R::None) {
-			auto Result = ContainerFailure(this, EPropertyContainerOperation::Resize, ArrayIndex, Code, Inner, Requirement);
-			Result.error().RequestedCount = Num;
-			return Result;
-		};
-		if (!Container || !Inner) return Fail(EContainerOpResult::InvalidInput);
-		if (ArrayIndex >= GetArrayDim()) return Fail(EContainerOpResult::OutOfRange);
-		if (!HasArrayOps()) return Fail(EContainerOpResult::Unsupported);
-		uint64 CurrentNum = 0;
-		if (auto Code = GetNum(Container, CurrentNum, ArrayIndex); Code != EContainerOpResult::Success) return Fail(Code);
-		std::expected<void, FPropertyContainerError> Result;
-		if (Num != CurrentNum && !Inner->CanDestroyValue()) Result = Fail(EContainerOpResult::Unsupported, R::Destroy);
-		else if (Num > CurrentNum && !Inner->CanDefaultConstructValue()) Result = Fail(EContainerOpResult::Unsupported, R::DefaultConstruct);
-		else if (auto Code = ResizeChecked(Container, Num, ArrayIndex); Code != EContainerOpResult::Success) Result = Fail(Code);
-		if (!Result) Result.error().CurrentCount = CurrentNum;
-		return Result;
-	}
-	FMapProperty::FMapProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags)
-		: FProperty(InOwner, InName, InObjectFlags)
-	{
-		ClassPrivate = StaticClass();
+		check(InOps && InOps->ValueSize == InElementSize);
 	}
 
 	FMapProperty::FMapProperty(
@@ -1771,129 +1271,13 @@ namespace Durin
 		uint16 InArrayDim,
 		uint32 InOffset,
 		uint16 InElementSize,
-		DurinCodeGen::EPropertyGenFlags InKind,
-		DClass* InReferencedClass,
-		const FMapOps* InOps
+		const FMapBinding* InOps
 	)
-		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize, InKind, InReferencedClass)
-		, Ops(InOps)
+		: FProperty(InOwner, InName, InObjectFlags, InPropertyFlags, InArrayDim, InOffset, InElementSize,
+			StaticClass(), InOps)
 	{
-		check(IsValidMapOps(Ops));
-		ClassPrivate = StaticClass();
+		check(InOps && InOps->ValueSize == InElementSize);
 	}
-
-	auto FMapProperty::GetNum(const void* Container, uint64& OutNum, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		OutNum = 0;
-		if (!Container) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::Count)) return EContainerOpResult::Unsupported;
-		OutNum = Ops->Num(GetValuePtr(Container, ArrayIndex));
-		return EContainerOpResult::Success;
-	}
-	auto FMapProperty::VisitEntries(const void* Container, FMapConstVisitor Visitor, void* Context, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !Visitor) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::ConstTraversal)) return EContainerOpResult::Unsupported;
-		return Ops->VisitConst(GetValuePtr(Container, ArrayIndex), Visitor, Context);
-	}
-	auto FMapProperty::VisitMutableEntries(void* Container, FMapMutableVisitor Visitor, void* Context, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !Visitor) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::MutableMappedTraversal)) return EContainerOpResult::Unsupported;
-		return Ops->VisitMutable(GetValuePtr(Container, ArrayIndex), Visitor, Context);
-	}
-	auto FMapProperty::FindValue(const void* Container, const void* Key, const void** OutValue, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (OutValue) *OutValue = nullptr;
-		if (!Container || !Key || !OutValue) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::Lookup)) return EContainerOpResult::Unsupported;
-		return Ops->Lookup(GetValuePtr(Container, ArrayIndex), Key, OutValue);
-	}
-	auto FMapProperty::FindMutableEntry(void* Container, const void* Key, FMutableMapEntry& OutEntry, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		OutEntry = {};
-		if (!Container || !Key) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::MutableLookup)) return EContainerOpResult::Unsupported;
-		return Ops->LookupMutable(GetValuePtr(Container, ArrayIndex), Key, OutEntry);
-	}
-	auto FMapProperty::ClearChecked(void* Container, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::Clear)) return EContainerOpResult::Unsupported;
-		return Ops->Clear(GetValuePtr(Container, ArrayIndex));
-	}
-	auto FMapProperty::InsertChecked(void* Container, const void* Key, const void* Value, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !Key || !Value) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::Insert)) return EContainerOpResult::Unsupported;
-		return Ops->InsertCopy(GetValuePtr(Container, ArrayIndex), Key, Value);
-	}
-	auto FMapProperty::RenameKeyChecked(void* Container, const void* OldKey, const void* NewKey, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !OldKey || !NewKey) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::RenameKey)) return EContainerOpResult::Unsupported;
-		return Ops->RenameKey(GetValuePtr(Container, ArrayIndex), OldKey, NewKey);
-	}
-	auto FMapProperty::RemoveChecked(void* Container, const void* Key, uint32 ArrayIndex) const -> EContainerOpResult
-	{
-		if (!Container || !Key) return EContainerOpResult::InvalidInput;
-		if (!HasCapability(EMapOpsFlags::Remove)) return EContainerOpResult::Unsupported;
-		return Ops->Remove(GetValuePtr(Container, ArrayIndex), Key);
-	}
-	auto FMapProperty::Num(const void* Container, uint32 ArrayIndex) const -> uint64
-	{
-		uint64 Result = 0;
-		requiref(GetNum(Container, Result, ArrayIndex) == EContainerOpResult::Success,
-			"Map Count capability is unavailable.");
-		return Result;
-	}
-	auto FMapProperty::Clear(void* Container, uint32 ArrayIndex) const -> void
-	{
-		requiref(ClearChecked(Container, ArrayIndex) == EContainerOpResult::Success,
-			"Map Clear capability is unavailable.");
-	}
-	auto FMapProperty::Insert(void* Container, const void* Key, const void* Value, uint32 ArrayIndex) const -> std::expected<void, FPropertyContainerError>
-	{
-		using R = EPropertyContainerRequirement;
-		auto Fail = [&](EContainerOpResult Code, const FProperty* ValueProperty = nullptr, R Requirement = R::None) {
-			return ContainerFailure(this, EPropertyContainerOperation::Insert, ArrayIndex, Code, ValueProperty, Requirement);
-		};
-		if (!Container || !Key || !Value || !KeyProp || !ValueProp) return Fail(EContainerOpResult::InvalidInput);
-		if (ArrayIndex >= GetArrayDim()) return Fail(EContainerOpResult::OutOfRange);
-		if (!HasMapOps()) return Fail(EContainerOpResult::Unsupported);
-		if (GetPropertyStruct(KeyProp) && !KeyProp->CanCopyConstructValue())
-			return Fail(EContainerOpResult::Unsupported, KeyProp, R::CopyConstruct);
-		if (GetPropertyStruct(ValueProp) && !ValueProp->CanCopyConstructValue())
-			return Fail(EContainerOpResult::Unsupported, ValueProp, R::CopyConstruct);
-		if (GetPropertyStruct(ValueProp) && !ValueProp->CanCopyAssignValue())
-			return Fail(EContainerOpResult::Unsupported, ValueProp, R::CopyAssign);
-		const auto Code = InsertChecked(Container, Key, Value, ArrayIndex);
-		return Code == EContainerOpResult::Success ? std::expected<void, FPropertyContainerError>{} : Fail(Code);
-	}
-
-	auto FMapProperty::Contains(const void* Container, const void* Key, uint32 ArrayIndex) const -> bool
-	{
-		const void* Value = nullptr;
-		return FindValue(Container, Key, &Value, ArrayIndex) == EContainerOpResult::Success;
-	}
-	auto FMapProperty::RenameKey(void* Container, const void* OldKey, const void* NewKey, uint32 ArrayIndex) const -> std::expected<void, FPropertyContainerError>
-	{
-		using R = EPropertyContainerRequirement;
-		auto Fail = [&](EContainerOpResult Code, const FProperty* ValueProperty = nullptr, R Requirement = R::None) {
-			return ContainerFailure(this, EPropertyContainerOperation::RenameKey, ArrayIndex, Code, ValueProperty, Requirement);
-		};
-		if (!Container || !OldKey || !NewKey || !KeyProp) return Fail(EContainerOpResult::InvalidInput);
-		if (ArrayIndex >= GetArrayDim()) return Fail(EContainerOpResult::OutOfRange);
-		if (!HasMapOps()) return Fail(EContainerOpResult::Unsupported);
-		if (GetPropertyStruct(KeyProp) && !KeyProp->CanCopyConstructValue())
-			return Fail(EContainerOpResult::Unsupported, KeyProp, R::CopyConstruct);
-		if (GetPropertyStruct(KeyProp) && !KeyProp->CanCopyAssignValue())
-			return Fail(EContainerOpResult::Unsupported, KeyProp, R::CopyAssign);
-		const auto Code = RenameKeyChecked(Container, OldKey, NewKey, ArrayIndex);
-		return Code == EContainerOpResult::Success ? std::expected<void, FPropertyContainerError>{} : Fail(Code);
-	}
-
-	auto FMapProperty::Remove(void* Container, const void* Key, uint32 ArrayIndex) const -> bool { return RemoveChecked(Container, Key, ArrayIndex) == EContainerOpResult::Success; }
 
 	namespace
 	{
@@ -1941,6 +1325,11 @@ namespace Durin
 			}
 		}
 
+		auto SupportsCanonicalFields(const DStruct* Struct) -> bool
+		{
+			return Struct && Struct->HasCompleteAuthoredFields() && !Struct->HasIdentical() && !Struct->HasSerializer();
+		}
+
 		auto AppendCanonicalProperty(const FProperty* Property, const void* Container,
 			uint32 ArrayIndex, ObjectPackage::FCanonicalMapKeyWriter& Writer) -> std::expected<void, FReflectedMapKeyError>
 		{
@@ -1954,32 +1343,33 @@ namespace Durin
 				return FailCanonicalToken(EReflectedMapKeyError::UnsupportedKind, Property, ArrayIndex);
 			Writer.WriteType(*Tag);
 			const void* Value = Property->GetValuePtr(Container, ArrayIndex);
-			switch (Property->GetKind())
+			using ETokenKind = ObjectPackage::ECanonicalMapKeyKind;
+			switch (*Tag)
 			{
-			case DurinCodeGen::EPropertyGenFlags::Bool: Writer.WriteBool(*static_cast<const bool*>(Value)); return {};
-			case DurinCodeGen::EPropertyGenFlags::Int8: Writer.WriteSigned(*static_cast<const int8*>(Value), EWidth::One); return {};
-			case DurinCodeGen::EPropertyGenFlags::Int16: Writer.WriteSigned(*static_cast<const int16*>(Value), EWidth::Two); return {};
-			case DurinCodeGen::EPropertyGenFlags::Int32: Writer.WriteSigned(*static_cast<const int32*>(Value), EWidth::Four); return {};
-			case DurinCodeGen::EPropertyGenFlags::Int64: Writer.WriteSigned(*static_cast<const int64*>(Value), EWidth::Eight); return {};
-			case DurinCodeGen::EPropertyGenFlags::UInt8: Writer.WriteUnsigned(*static_cast<const uint8*>(Value), EWidth::One); return {};
-			case DurinCodeGen::EPropertyGenFlags::UInt16: Writer.WriteUnsigned(*static_cast<const uint16*>(Value), EWidth::Two); return {};
-			case DurinCodeGen::EPropertyGenFlags::UInt32: Writer.WriteUnsigned(*static_cast<const uint32*>(Value), EWidth::Four); return {};
-			case DurinCodeGen::EPropertyGenFlags::UInt64: Writer.WriteUnsigned(*static_cast<const uint64*>(Value), EWidth::Eight); return {};
-			case DurinCodeGen::EPropertyGenFlags::Float: Writer.WriteFloat32Bits(std::bit_cast<uint32>(*static_cast<const float*>(Value))); return {};
-			case DurinCodeGen::EPropertyGenFlags::Double: Writer.WriteFloat64Bits(std::bit_cast<uint64>(*static_cast<const double*>(Value))); return {};
-			case DurinCodeGen::EPropertyGenFlags::String:
-				Writer.WriteString(*static_cast<const FStringProperty*>(Property)->GetStringValuePtr(Container, ArrayIndex)); return {};
-			case DurinCodeGen::EPropertyGenFlags::Name:
+			case ETokenKind::Bool: Writer.WriteBool(*static_cast<const bool*>(Value)); return {};
+			case ETokenKind::I8: Writer.WriteSigned(*static_cast<const int8*>(Value), EWidth::One); return {};
+			case ETokenKind::I16: Writer.WriteSigned(*static_cast<const int16*>(Value), EWidth::Two); return {};
+			case ETokenKind::I32: Writer.WriteSigned(*static_cast<const int32*>(Value), EWidth::Four); return {};
+			case ETokenKind::I64: Writer.WriteSigned(*static_cast<const int64*>(Value), EWidth::Eight); return {};
+			case ETokenKind::U8: Writer.WriteUnsigned(*static_cast<const uint8*>(Value), EWidth::One); return {};
+			case ETokenKind::U16: Writer.WriteUnsigned(*static_cast<const uint16*>(Value), EWidth::Two); return {};
+			case ETokenKind::U32: Writer.WriteUnsigned(*static_cast<const uint32*>(Value), EWidth::Four); return {};
+			case ETokenKind::U64: Writer.WriteUnsigned(*static_cast<const uint64*>(Value), EWidth::Eight); return {};
+			case ETokenKind::F32: Writer.WriteFloat32Bits(std::bit_cast<uint32>(*static_cast<const float*>(Value))); return {};
+			case ETokenKind::F64: Writer.WriteFloat64Bits(std::bit_cast<uint64>(*static_cast<const double*>(Value))); return {};
+			case ETokenKind::String:
+				Writer.WriteString(*static_cast<const std::string*>(Value)); return {};
+			case ETokenKind::Name:
 			{
-				const FName& Name = *static_cast<const FNameProperty*>(Property)->GetNameValuePtr(Container, ArrayIndex);
+				const FName& Name = *static_cast<const FName*>(Value);
 				Writer.WriteName(Name.GetPlainNameView(), Name.GetNumber());
 				return {};
 			}
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-				Writer.WriteGuid(*static_cast<const FGuidProperty*>(Property)->GetGuidValuePtr(Container, ArrayIndex)); return {};
-			case DurinCodeGen::EPropertyGenFlags::Byte:
+			case ETokenKind::Guid:
+				Writer.WriteGuid(*static_cast<const FGuid*>(Value)); return {};
+			case ETokenKind::Byte:
 				Writer.WriteUnsigned(std::to_integer<uint8>(*static_cast<const std::byte*>(Value)), EWidth::One); return {};
-			case DurinCodeGen::EPropertyGenFlags::Enum:
+			case ETokenKind::Enum:
 			{
 				const auto* Enum = static_cast<const FEnumProperty*>(Property);
 				const uint64 Raw = Enum->GetValueAsUInt64(Container, ArrayIndex);
@@ -1996,11 +1386,11 @@ namespace Durin
 				default: return FailCanonicalToken(EReflectedMapKeyError::UnknownEnumStorage, Property, ArrayIndex);
 				}
 			}
-			case DurinCodeGen::EPropertyGenFlags::Struct:
+			case ETokenKind::Struct:
 			{
 				const auto* StructProperty = static_cast<const FStructProperty*>(Property);
 				DStruct* Struct = StructProperty->GetStruct();
-				if (!Struct || !Struct->HasCompleteAuthoredFields() || Struct->HasIdentical() || Struct->HasSerializer())
+				if (!SupportsCanonicalFields(Struct))
 					return FailCanonicalToken(EReflectedMapKeyError::IncompleteStructEquality, Property, ArrayIndex);
 				// Only the key token uses sorted, dense member ordinals. The payload follows Serialize.
 				std::vector<std::pair<std::string, FProperty*>> Fields;
@@ -2037,7 +1427,7 @@ namespace Durin
 			static_cast<FCanonicalMapEntries*>(Context)->Entries.push_back({Key, Value});
 			return true;
 		};
-		return Map.VisitEntries(Container, Append, this, ArrayIndex) == EContainerOpResult::Success && Entries.size() == Count;
+		return FConstScriptMapHelper(Map, Map.GetValuePtr(Container, ArrayIndex)).Visit(Append, this) == EContainerOpResult::Success && Entries.size() == Count;
 	}
 
 	auto Private::FCanonicalMapEntries::BuildKeys() -> const FCanonicalMapKeys*
@@ -2105,33 +1495,15 @@ namespace Durin
 	auto ValidateCanonicalMapKeyProperty(const FProperty* Property) -> std::expected<void, FReflectedMapKeyError>
 	{
 		if (!Property) return FailCanonicalToken(EReflectedMapKeyError::NullProperty, Property);
-		switch (Property->GetKind())
+		if (!CanonicalKind(Property->GetKind()))
+			return FailCanonicalToken(EReflectedMapKeyError::UnsupportedKind, Property);
+		if (const auto* Enum = CastField<FEnumProperty>(Property);
+			Enum && Enum->GetUnderlyingType() == DurinCodeGen::EEnumUnderlyingType::Unknown)
+			return FailCanonicalToken(EReflectedMapKeyError::UnknownEnumStorage, Property);
+		if (const auto* StructField = CastField<FStructProperty>(Property))
 		{
-		case DurinCodeGen::EPropertyGenFlags::Bool:
-		case DurinCodeGen::EPropertyGenFlags::Int8:
-		case DurinCodeGen::EPropertyGenFlags::Int16:
-		case DurinCodeGen::EPropertyGenFlags::Int32:
-		case DurinCodeGen::EPropertyGenFlags::Int64:
-		case DurinCodeGen::EPropertyGenFlags::UInt8:
-		case DurinCodeGen::EPropertyGenFlags::UInt16:
-		case DurinCodeGen::EPropertyGenFlags::UInt32:
-		case DurinCodeGen::EPropertyGenFlags::UInt64:
-		case DurinCodeGen::EPropertyGenFlags::Float:
-		case DurinCodeGen::EPropertyGenFlags::Double:
-		case DurinCodeGen::EPropertyGenFlags::String:
-		case DurinCodeGen::EPropertyGenFlags::Name:
-		case DurinCodeGen::EPropertyGenFlags::Guid:
-		case DurinCodeGen::EPropertyGenFlags::Byte:
-			return {};
-		case DurinCodeGen::EPropertyGenFlags::Enum:
-			if (static_cast<const FEnumProperty*>(Property)->GetUnderlyingType()
-				== DurinCodeGen::EEnumUnderlyingType::Unknown)
-				return FailCanonicalToken(EReflectedMapKeyError::UnknownEnumStorage, Property);
-			return {};
-		case DurinCodeGen::EPropertyGenFlags::Struct:
-			{
-				DStruct* Struct = static_cast<const FStructProperty*>(Property)->GetStruct();
-				if (!Struct || !Struct->HasCompleteAuthoredFields() || Struct->HasIdentical() || Struct->HasSerializer())
+			DStruct* Struct = StructField->GetStruct();
+			if (!SupportsCanonicalFields(Struct))
 					return FailCanonicalToken(EReflectedMapKeyError::IncompleteStructEquality, Property);
 				std::expected<void, FReflectedMapKeyError> Result;
 				Struct->ForEachProperty([&](FProperty* Field) {
@@ -2144,9 +1516,7 @@ namespace Durin
 				}, EPropertyScope::DeclaredOnly);
 				return Result;
 			}
-		default:
-			return FailCanonicalToken(EReflectedMapKeyError::UnsupportedKind, Property);
-		}
+		return {};
 	}
 
 	auto ToString(const FReflectedMapKeyError& Error) -> std::string
@@ -2168,49 +1538,27 @@ namespace Durin
 		return {};
 	}
 
+	auto FArrayProperty::VisitInnerFields(const std::function<void(FProperty*)>& Visitor) const -> void
+	{
+		Visitor(Inner);
+	}
+
+	auto FMapProperty::VisitInnerFields(const std::function<void(FProperty*)>& Visitor) const -> void
+	{
+		Visitor(KeyProp);
+		Visitor(ValueProp);
+	}
+
 	auto ForEachNestedProperty(FProperty* Property, const std::function<void(FProperty*)>& Visitor) -> void
 	{
-		if (!Property)
-		{
-			return;
-		}
-
-		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
-		{
-			FProperty* Inner = static_cast<FArrayProperty*>(Property)->GetInner();
-			if (Inner)
-			{
-				Visitor(Inner);
-				ForEachNestedProperty(Inner, Visitor);
-			}
-			return;
-		}
-
-		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map)
-		{
-			auto* MapProperty = static_cast<FMapProperty*>(Property);
-			if (FProperty* Key = MapProperty->GetKeyProp())
-			{
-				Visitor(Key);
-				ForEachNestedProperty(Key, Visitor);
-			}
-			if (FProperty* Value = MapProperty->GetValueProp())
-			{
-				Visitor(Value);
-				ForEachNestedProperty(Value, Visitor);
-			}
-		}
-
-		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct)
-		{
-			if (DStruct* Struct = static_cast<FStructProperty*>(Property)->GetStruct())
-			{
-				Struct->ForEachProperty([&](FProperty* Field) {
-					Visitor(Field);
-					ForEachNestedProperty(Field, Visitor);
-				},
-										EPropertyScope::DeclaredOnly);
-			}
-		}
+		if (!Property) return;
+		auto Visit = [&](FProperty* Child) {
+			if (!Child) return;
+			Visitor(Child);
+			ForEachNestedProperty(Child, Visitor);
+		};
+		if (auto* Struct = GetPropertyStruct(Property))
+			Struct->ForEachProperty(Visit, EPropertyScope::DeclaredOnly);
+		else Property->VisitInnerFields(Visit);
 	}
 } // namespace Durin

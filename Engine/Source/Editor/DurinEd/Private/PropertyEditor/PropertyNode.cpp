@@ -196,12 +196,10 @@ namespace Durin::PropertyEditor
 		}
 		else if (!ResolveReflectedPropertyValue(Target, Leaf)) return {};
 		if (Leaf.Property != Target.LeafProperty) return {};
-		uint64 Count;
-		const auto Result = Leaf.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array
-			? static_cast<const FArrayProperty*>(Leaf.Property)->GetNum(Leaf.Container, Count, Leaf.ArrayIndex)
-			: static_cast<const FMapProperty*>(Leaf.Property)->GetNum(Leaf.Container, Count, Leaf.ArrayIndex);
-		if (Result != EContainerOpResult::Success) return {};
-		return Count;
+		const void* Value = Leaf.Property->GetValuePtr(Leaf.Container, Leaf.ArrayIndex);
+		if (const auto* Array = CastField<FArrayProperty>(Leaf.Property))
+			return FConstScriptArrayHelper(*Array, Value).Num();
+		return FConstScriptMapHelper(*static_cast<const FMapProperty*>(Leaf.Property), Value).Num();
 	}
 
 	auto FItemPropertyNode::EnsureDataIsValid() -> EValidation

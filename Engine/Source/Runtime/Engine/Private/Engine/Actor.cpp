@@ -709,7 +709,7 @@ namespace Durin
 						Components.push_back(Component.Get());
 			}
 			uint64 Count = Components.size();
-			using Type = FArchiveLogicalTypeDescriptor;
+			using Type = FPropertyTypeName;
 			SerializeArrayField(Record, {StaticClass()->GetQualifiedName(), "OwnedComponents", Type::Array(Type::Object())},
 				Count, Ar.GetRemainingPayloadBytes(), [&](auto& Item, uint64 Index) {
 					DObject* Component = Ar.IsSaving() ? Components[Index] : nullptr;

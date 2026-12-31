@@ -48,17 +48,18 @@ namespace Durin::PythonReflection::Private
                 else if (P.GetKind() == K::Array)
                 {
                     const auto& A = static_cast<const FArrayProperty&>(P);
-                    for (uint64 I = 0; I < A.Num(Container, Index); ++I)
-                        PropertyReferences(*A.GetInner(), A.GetElementPtr(Container, I, Index), Depth + 1);
+                    const FConstScriptArrayHelper View(A, A.GetValuePtr(Container, Index));
+                    for (uint64 I = 0; I < View.Num(); ++I)
+                        PropertyReferences(*A.GetInner(), View.GetElement(I), Depth + 1);
                 }
                 else if (P.GetKind() == K::Map)
                 {
                     const auto& M = static_cast<const FMapProperty&>(P);
                     struct FVisit { const FMapProperty& M; decltype(PropertyReferences)& Visit; unsigned Depth; } V{M, PropertyReferences, Depth};
-                    M.VisitEntries(Container, [](void* Context, const void* Key, const void* Value) {
+                    FConstScriptMapHelper(M, M.GetValuePtr(Container, Index)).Visit([](void* Context, const void* Key, const void* Value) {
                         auto& V = *static_cast<FVisit*>(Context);
                         V.Visit(*V.M.GetKeyProp(), Key, V.Depth + 1); V.Visit(*V.M.GetValueProp(), Value, V.Depth + 1); return true;
-                    }, &V, Index);
+                    }, &V);
                 }
             }
         };

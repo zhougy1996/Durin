@@ -1,6 +1,6 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
 #include "PropertyEditor/MObjectReference.h"
-#include "DObject/Property.h"
+#include "DObject/DurinPropertyTypes.h"
 #include "Engine/Actor.h"
 
 namespace Durin::PropertyEditor

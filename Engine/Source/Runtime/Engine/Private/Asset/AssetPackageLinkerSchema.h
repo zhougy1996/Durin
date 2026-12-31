@@ -8,7 +8,7 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/DurinPropertyTypes.h"
 
-namespace Durin { class DStructBase; class DClass; class DEnum; class DStruct; struct FArchiveLogicalTypeDescriptor; }
+namespace Durin { class DStructBase; class DClass; class DEnum; class DStruct; }
 
 namespace Durin::AssetPrivate::LinkerSchema
 {
@@ -21,14 +21,13 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	// One compatibility rule shared by linker admission and the load Archive.
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
-	auto MatchesType(ObjectPackage::FPropertyTypeName Expected, ObjectPackage::FPropertyTypeName Stored) -> bool;
-	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, ObjectPackage::FPropertyTypeName Type) -> bool;
-	auto TypeKind(ObjectPackage::FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
+	auto MatchesType(FPropertyTypeName Expected, FPropertyTypeName Stored) -> bool;
+	auto TypeKind(FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
 
 	struct FBoundTag
 	{
 		std::string DeclaringType, FieldName;
-		ObjectPackage::FPropertyTypeName Type;
+		FPropertyTypeName Type;
 		FPropertyLoadBinding Binding;
 	};
 
@@ -41,7 +40,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		auto FindOwner(FName Name) -> DStructBase*;
 		// Package-local name ids identify a stored schema before redirects.
 		// Nodes stay stable across recursive preload and worker handoff.
-		using FKey = std::tuple<uint32, uint32, ObjectPackage::FPropertyTypeName, bool, DClass*>;
+		using FKey = std::tuple<uint32, uint32, FPropertyTypeName, bool, DClass*>;
 		std::map<FKey, FBoundTag> Bindings;
 	private:
 		// Standalone archive reads have no linker. Linked reads use only owner-bound identities.
@@ -77,15 +76,15 @@ namespace Durin::AssetPrivate::LinkerSchema
 		FAssetLoadAudit* Audit;
 	};
 
-	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string;
+	auto TypeSignature(FPropertyTypeName Type) -> std::string;
 
 	// Re-intern only changed paths. Views into the original type remain valid.
 	template<typename F>
-	auto RemapType(ObjectPackage::FPropertyTypeName Type, const F& Rename) -> ObjectPackage::FPropertyTypeName
+	auto RemapType(FPropertyTypeName Type, const F& Rename) -> FPropertyTypeName
 	{
 		if (Type.IsEmpty()) return {};
 		const auto Parameters = Type.GetParameters();
-		std::vector<ObjectPackage::FPropertyTypeName> Changed;
+		std::vector<FPropertyTypeName> Changed;
 		for (size_t Index = 0; Index < Parameters.size(); ++Index)
 		{
 			const auto Child = RemapType(Parameters[Index], Rename);
@@ -97,8 +96,8 @@ namespace Durin::AssetPrivate::LinkerSchema
 		std::string Name = Type.GetQualifiedName();
 		if (!Name.empty()) Rename(Type.GetKind(), Name);
 		if (Changed.empty() && Name == Type.GetQualifiedName()) return Type;
-		return ObjectPackage::FPropertyTypeName::TryIntern(Type.GetKind(), Name,
-			Type.GetNumericParameter(), Changed.empty() ? Parameters : std::span<const ObjectPackage::FPropertyTypeName>(Changed));
+		return FPropertyTypeName::TryIntern(Type.GetKind(), Name,
+			Type.GetNumericParameter(), Changed.empty() ? Parameters : std::span<const FPropertyTypeName>(Changed));
 	}
 
 	auto IntrinsicName(uint64 Layout) -> std::string_view;

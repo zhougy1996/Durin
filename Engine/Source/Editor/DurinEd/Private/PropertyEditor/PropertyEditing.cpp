@@ -206,9 +206,7 @@ namespace Durin
 		case EPropertyEditPathError::UnexpectedKeyData: return "Only map-key path segments may contain serialized key data.";
 		case EPropertyEditPathError::SnapshotRoot: return "The property path does not begin at the snapshot root.";
 		case EPropertyEditPathError::ArrayProperty: return "The reflected array path property is not an array.";
-		case EPropertyEditPathError::ArrayCount: return "The reflected array path count is unavailable.";
 		case EPropertyEditPathError::ArrayIndex: return "The reflected array path index is unavailable.";
-		case EPropertyEditPathError::ArrayAccess: return "The reflected array path requires mutable random access.";
 		case EPropertyEditPathError::MapSnapshot: return "The reflected map path lacks a stable key snapshot.";
 		case EPropertyEditPathError::MapLookup: return "The reflected map path requires mutable lookup.";
 		case EPropertyEditPathError::MapRestore: return "The reflected map key snapshot could not be restored.";
@@ -257,17 +255,11 @@ namespace Durin
 					? static_cast<FArrayProperty*>(CurrentProperty) : nullptr;
 				if (!ArrayProperty) return RejectPath(Target, EPropertyEditPathError::ArrayProperty, PathIndex,
 					static_cast<uint64>(CurrentProperty->GetKind()), static_cast<uint64>(DurinCodeGen::EPropertyGenFlags::Array));
-				uint64 Num = 0;
-				const auto Counted = ArrayProperty->GetNum(Container, Num, CurrentArrayIndex);
-				if (Counted != EContainerOpResult::Success)
-					return RejectPath(Target, EPropertyEditPathError::ArrayCount, PathIndex, 0, 0, Counted);
+				const FScriptArrayHelper Array(*ArrayProperty, ArrayProperty->GetValuePtr(Container, CurrentArrayIndex));
+				const uint64 Num = Array.Num();
 				if (Segment.Index >= Num)
 					return RejectPath(Target, EPropertyEditPathError::ArrayIndex, PathIndex, Segment.Index, Num);
-				void* Element = nullptr;
-				const auto Accessed = ArrayProperty->GetMutableElement(Container, Segment.Index, &Element, CurrentArrayIndex);
-				if (Accessed != EContainerOpResult::Success)
-					return RejectPath(Target, EPropertyEditPathError::ArrayAccess, PathIndex, Segment.Index, Num, Accessed);
-				Container = Element;
+				Container = Array.GetElement(Segment.Index);
 				CurrentArrayIndex = 0;
 				break;
 			}
@@ -285,7 +277,7 @@ namespace Durin
 				if (auto Result = RestorePropertyValuePayload(Key, LookupKey.GetContainer(), 0, Segment.MapKey); !Result)
 					return RejectPath(Target, EPropertyEditPathError::MapRestore, PathIndex, 0, 0, {}, Result.error());
 				FMutableMapEntry Entry;
-				const auto Result = MapProperty->FindMutableEntry(Container, LookupKey.GetValue(), Entry, CurrentArrayIndex);
+				const auto Result = FScriptMapHelper(*MapProperty, MapProperty->GetValuePtr(Container, CurrentArrayIndex)).FindMutableEntry(LookupKey.GetValue(), Entry);
 				if (Result == EContainerOpResult::NotFound) return RejectPath(Target, EPropertyEditPathError::MapMissing, PathIndex);
 				if (Result != EContainerOpResult::Success)
 					return RejectPath(Target, EPropertyEditPathError::MapLookup, PathIndex, 0, 0, Result);
@@ -364,10 +356,11 @@ namespace Durin
 		const auto* Inner = Array->GetInner();
 		if (!Inner || Inner->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct || Path[1].Property != Inner) return false;
 		const auto* Type = static_cast<const FStructProperty*>(Inner)->GetStruct();
-		const uint64 Count = Array->Num(Object, SnapshotArrayIndex);
+		const FConstScriptArrayHelper View(*Array, Array->GetValuePtr(Object, SnapshotArrayIndex));
+		const uint64 Count = View.Num();
 		for (uint64 Index = 0; Index < Count; ++Index)
 		{
-			const auto* Row = Array->GetMutableElementPtr(Object, Index, SnapshotArrayIndex);
+			const auto* Row = View.GetElement(Index);
 			if (!Row || !MatchesRow(Type, Row)) continue;
 			Path.front().Index = Index;
 			return true;
@@ -470,7 +463,8 @@ namespace Durin
 			return std::unexpected(ToString(Result.error()));
 		if (Snapshot.GetPayload() == Parent.Path.back().MapKey) return {};
 
-		const auto Result = MapProperty->RenameKeyChecked(Map.Container, Leaf.Container, Proposed.GetValue(), Map.ArrayIndex);
+		const FScriptMapHelper View(*MapProperty, MapProperty->GetValuePtr(Map.Container, Map.ArrayIndex));
+		const auto Result = View.RenameKey(Leaf.Container, Proposed.GetValue());
 		if (Result == EContainerOpResult::DuplicateKey)
 			return std::unexpected(std::string("Map keys must be unique."));
 		if (Result != EContainerOpResult::Success)
@@ -537,7 +531,7 @@ namespace Durin
 			const auto* Field = static_cast<const FSoftObjectProperty*>(DraftLeaf.Property);
 			const auto* Reference = Field->GetSoftObjectPtr(DraftLeaf.Container, DraftLeaf.ArrayIndex);
 			if (!Reference) return std::unexpected("The soft reference is unavailable.");
-			const auto State = InspectSoftObject(*Reference, Field->GetExpectedClass());
+			const auto State = InspectSoftObject(*Reference, Field->GetReferencedClass());
 			if (State.State == ESoftObjectViewState::TypeMismatch)
 				return std::unexpected("The selected asset does not match the soft reference class.");
 		}
@@ -572,8 +566,7 @@ namespace Durin
 		if (bResolvedLeaf && DraftLeaf.Property->HasValueAccessors() && WriteTarget.Path.size() > 2)
 		{
 			const auto* Parent = WriteTarget.Path[WriteTarget.Path.size() - 2].Property;
-			const auto& Meta = Parent->GetTypedMetadata();
-			if (Meta.ClampMin.Kind != EPropertyMetadataNumericKind::None || Meta.ClampMax.Kind != EPropertyMetadataNumericKind::None)
+			if (const auto* Meta = Parent->GetNumericMetadata(); Meta && Meta->HasBounds())
 			{
 				auto Enclosing = WriteTarget;
 				Enclosing.Path.pop_back();

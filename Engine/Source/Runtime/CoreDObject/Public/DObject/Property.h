@@ -4,17 +4,14 @@
 
 #include "CoreDObjectAPI.h"
 #include "DObject/PropertyDiagnostic.h"
+#include "DObject/PropertyTypeName.h"
 #include "DObjectGlobals.h"
 #include "Field.h"
 
 namespace Durin
 {
-	// Runtime-owned immutable view of selected first-party property metadata.
-	struct FPropertyMetadata
+	struct FPropertyNumericMetadata
 	{
-		std::string DisplayName;
-		std::string ToolTip;
-		std::string Category;
 		EPropertyUnit Units = EPropertyUnit::None;
 		FPropertyMetadataNumber Step;
 		int8 Precision = -1;
@@ -22,23 +19,28 @@ namespace Durin
 		FPropertyMetadataNumber ClampMax;
 		FPropertyMetadataNumber UIMin;
 		FPropertyMetadataNumber UIMax;
-	};
 
-	struct FPropertyDeprecation
-	{
-		FName HistoricalName;
+		auto HasBounds() const -> bool
+		{
+			return ClampMin.Kind != EPropertyMetadataNumericKind::None || ClampMax.Kind != EPropertyMetadataNumericKind::None;
+		}
 	};
 
 	class FDefaultObjectGraphMap;
 	class FStructProperty;
-	namespace Private { struct FPropertyItem; }
-	// Describes one reflected field's storage, flags, referenced type, and value lifecycle.
+	namespace Private
+	{
+		struct FPropertyItem;
+		struct FPropertyComparison;
+		struct FGCReferenceBuilder;
+	}
+	enum class EPropertyIdentityResult : uint8;
+	enum class EPropertyTypeMatch : uint8 { Native, Snapshot };
+	// Describes a field's storage, flags and value lifecycle.
 	class FProperty : public FField
 	{
-		DECLARE_FIELD(FProperty, FField, EClassCastFlags::FProperty, COREDOBJECT_API)
 	public:
-		COREDOBJECT_API FProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags);
-
+		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
 		COREDOBJECT_API FProperty(
 			FFieldVariant InOwner,
 			FName InName,
@@ -47,9 +49,7 @@ namespace Durin
 			uint16 InArrayDim,
 			uint32 InOffset,
 			uint16 InElementSize,
-			DurinCodeGen::EPropertyGenFlags InKind,
-			DClass* InReferencedClass,
-			bool bInIsObjectPtrWrapper = false
+			const FStorageOps* InStorageOps = nullptr
 		);
 
 		auto GetPropertyFlags() const -> EPropertyFlags { return PropertyFlags; }
@@ -57,18 +57,14 @@ namespace Durin
 		auto GetArrayDim() const -> uint16 { return ArrayDim; }
 		auto GetOffset() const -> uint32 { return Offset; }
 		auto GetElementSize() const -> uint16 { return ElementSize; }
-		auto GetKind() const -> DurinCodeGen::EPropertyGenFlags { return Kind; }
-		auto GetReferencedClass() const -> DClass* { return ReferencedClass; }
-		auto IsObjectPtrWrapper() const -> bool { return bIsObjectPtrWrapper; }
-		auto GetLegacyNames() const -> const std::vector<FName>& { return LegacyNames; }
-		auto GetTypedMetadata() const -> const FPropertyMetadata& { return TypedMetadata; }
-		COREDOBJECT_API auto SetTypedMetadata(const FPropertyMetadataParams* InMetadata) -> void;
-		auto IsDeprecated() const -> bool { return Deprecation.has_value(); }
-		auto GetDeprecation() const -> const FPropertyDeprecation* { return Deprecation ? &*Deprecation : nullptr; }
-		COREDOBJECT_API auto InitializeDeprecation() -> void;
-		auto MatchesSerializedName(FName InName) const -> bool
+		auto GetKind() const -> DurinCodeGen::EPropertyGenFlags { return GetClass()->GetKind(); }
+		auto GetNumericMetadata() const -> const FPropertyNumericMetadata* { return NumericMetadata.get(); }
+		COREDOBJECT_API auto ApplyMetadata(const FPropertyMetadataParams& Params) -> void;
+		auto IsDeprecated() const -> bool { return HasAnyPropertyFlags(EPropertyFlags::Deprecated); }
+		COREDOBJECT_API auto GetDeprecatedName() const -> std::optional<FName>;
+		auto GetLegacyNames() const -> std::span<const FName>
 		{
-			return NamePrivate == InName || std::ranges::contains(LegacyNames, InName);
+			return LegacyNames ? std::span<const FName>(*LegacyNames) : std::span<const FName>{};
 		}
 		COREDOBJECT_API auto SetLegacyNames(std::span<const char* const> InLegacyNames) -> void;
 		COREDOBJECT_API auto GetValueSize() const -> uint32;
@@ -104,46 +100,14 @@ namespace Durin
 			ConstValueAccessor = InConstAccessor;
 		}
 
-		auto SetValueLifecycle(
-			uint32 InValueSize,
-			uint32 InValueAlignment,
-			void (*InInitializeValue)(void*),
-			void (*InDestroyValue)(void*),
-			void (*InCopyConstructValue)(void*, const void*) = nullptr,
-			void (*InCopyAssignValue)(void*, const void*) = nullptr
-		) -> void
-		{
-			CheckMutable();
-			ValueSize = InValueSize;
-			ValueAlignment = InValueAlignment;
-			InitializeValueFunction = InInitializeValue;
-			DestroyValueFunction = InDestroyValue;
-			CopyConstructValueFunction = InCopyConstructValue;
-			CopyAssignValueFunction = InCopyAssignValue;
-		}
-
-		auto SetBulkDataOperations(
-			void (*InSerializeValue)(FArchive&, void*),
-			bool (*InIdenticalValue)(const void*, const void*)) -> void
-		{
-			CheckMutable();
-			SerializeBulkDataValueFunction = InSerializeValue;
-			IdenticalBulkDataValueFunction = InIdenticalValue;
-		}
-		auto SerializeBulkDataValue(FArchive& Ar, void* Value) const -> bool
-		{
-			if (!SerializeBulkDataValueFunction) return false;
-			SerializeBulkDataValueFunction(Ar, Value);
-			return true;
-		}
-		auto AreBulkDataValuesIdentical(const void* Left, const void* Right) const -> std::optional<bool>
-		{
-			if (!IdenticalBulkDataValueFunction) return std::nullopt;
-			return IdenticalBulkDataValueFunction(Left, Right);
-		}
-
 		// Transfer one selected value. Field policy and fixed-array framing belong to the archive.
 		auto SerializeItem(Private::FPropertyItem Item) -> void;
+		COREDOBJECT_API auto GetTypeName() const -> FPropertyTypeName;
+		auto SameType(const FProperty* Other, EPropertyTypeMatch Match) const -> bool;
+		virtual COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult;
+		virtual COREDOBJECT_API auto VisitInnerFields(const std::function<void(FProperty*)>& Visitor) const -> void {}
+		virtual COREDOBJECT_API auto ValidateBounds(const FPropertyNumericMetadata& Metadata, const void* Value) const
+			-> std::expected<void, FPropertyEditValueError> { return {}; }
 
 		COREDOBJECT_API auto InitializeValue(void* Memory) const -> std::expected<void, FPropertyValueError>;
 		COREDOBJECT_API auto DestroyValue(void* Memory) const -> void;
@@ -164,25 +128,29 @@ namespace Durin
 			return static_cast<const T*>(GetValuePtr(Container, ArrayIndex));
 		}
 
+	protected:
+		auto GetStorageOps() const -> const FStorageOps* { return StorageOps; }
+
+		COREDOBJECT_API FProperty(FFieldVariant InOwner, FName InName, EObjectFlags InObjectFlags,
+			EPropertyFlags InPropertyFlags, uint16 InArrayDim, uint32 InOffset, uint16 InElementSize,
+			const FFieldClass* InClass, const FStorageOps* InStorageOps);
+
 	private:
+		friend class DStructBase;
+		virtual COREDOBJECT_API auto BuildTypeName() const -> FPropertyTypeName;
+		friend struct Private::FGCReferenceBuilder;
+		virtual COREDOBJECT_API auto EmitReferenceInfo(Private::FGCReferenceBuilder&) -> void {}
+		virtual auto SameTypeDetails(const FProperty&, EPropertyTypeMatch) const -> bool { return true; }
+		virtual COREDOBJECT_API auto SerializeValue(Private::FPropertyItem& Item) -> void;
+		auto GetValueOps() const -> const FValueOps&;
 		EPropertyFlags PropertyFlags = EPropertyFlags::None;
 		uint16 ArrayDim = 1;
-		uint32 Offset = 0;
 		uint16 ElementSize = 0;
-		DurinCodeGen::EPropertyGenFlags Kind = DurinCodeGen::EPropertyGenFlags::None;
-		DClass* ReferencedClass = nullptr;
-		bool bIsObjectPtrWrapper = false;
-		std::vector<FName> LegacyNames;
-		FPropertyMetadata TypedMetadata;
-		std::optional<FPropertyDeprecation> Deprecation;
-		uint32 ValueSize = 0;
-		uint32 ValueAlignment = 0;
-		void (*InitializeValueFunction)(void*) = nullptr;
-		void (*DestroyValueFunction)(void*) = nullptr;
-		void (*CopyConstructValueFunction)(void*, const void*) = nullptr;
-		void (*CopyAssignValueFunction)(void*, const void*) = nullptr;
-		void (*SerializeBulkDataValueFunction)(FArchive&, void*) = nullptr;
-		bool (*IdenticalBulkDataValueFunction)(const void*, const void*) = nullptr;
+		uint32 Offset = 0;
+		FPropertyTypeName LinkedType;
+		std::unique_ptr<const FPropertyNumericMetadata> NumericMetadata;
+		std::unique_ptr<const std::vector<FName>> LegacyNames;
+		const FStorageOps* const StorageOps = nullptr;
 		void* (*MutableValueAccessor)(void*, uint32) = nullptr;
 		const void* (*ConstValueAccessor)(const void*, uint32) = nullptr;
 	};
@@ -208,6 +176,9 @@ namespace Durin
 		COREDOBJECT_API auto CopyConstruct(
 			const FProperty* InProperty, const void* SourceValue,
 			uint32 InArrayIndex = 0) -> std::expected<void, FPropertyValueError>;
+		// Own only the native value. GetContainer() stays null even for accessor-backed fields.
+		COREDOBJECT_API auto ConstructStandalone(const FProperty& InProperty, const void* SourceValue = nullptr)
+			-> std::expected<void, FPropertyValueError>;
 		COREDOBJECT_API auto CopyAssign(const void* SourceValue) -> std::expected<void, FPropertyValueError>;
 		COREDOBJECT_API auto Reset() -> void;
 
@@ -218,7 +189,8 @@ namespace Durin
 		auto GetArrayIndex() const -> uint32 { return ArrayIndex; }
 
 	private:
-		auto Allocate(const FProperty* InProperty, uint32 InArrayIndex) -> std::expected<void, FPropertyValueError>;
+		auto Construct(const FProperty* InProperty, std::optional<uint32> Index,
+			EPropertyValueOperation Operation, const void* SourceValue) -> std::expected<void, FPropertyValueError>;
 		auto Fail(EPropertyValueError Code, EPropertyValueOperation Operation, uint32 RequestedIndex) const -> std::expected<void, FPropertyValueError>;
 
 		const FProperty* Property = nullptr;
@@ -257,9 +229,7 @@ namespace Durin
 		MissingStructDescriptor,
 		IncompleteAuthoredFields,
 		MissingArrayDescriptor,
-		MissingArrayOperations,
 		MissingMapDescriptor,
-		MissingMapOperations,
 		UnsupportedMapKey,
 		ContainerOperationFailed,
 		DescriptorCycle,
@@ -308,21 +278,11 @@ namespace Durin
 		const FDefaultObjectGraphMap& DefaultGraph,
 		FPropertyIdentityDiagnostic* OutDiagnostic = nullptr) -> EPropertyIdentityResult;
 
-	COREDOBJECT_API auto CompareStructPropertyToTypeDefault(
-		const FStructProperty* Property,
-		const void* LiveContainer,
-		uint32 ArrayIndex,
-		FPropertyIdentityDiagnostic* OutDiagnostic = nullptr) -> EPropertyIdentityResult;
-
 	COREDOBJECT_API auto CompareStructValues(
 		const DStruct* Struct,
 		const void* LeftValue,
 		const void* RightValue,
 		FPropertyIdentityDiagnostic* OutDiagnostic = nullptr) -> EPropertyIdentityResult;
-
-	COREDOBJECT_API auto ValidatePropertyIdentityDescriptor(
-		const FProperty* Property,
-		FPropertyIdentityDiagnostic* OutDiagnostic = nullptr) -> bool;
 
 	// True only when comparison confirms equality; different or unsupported values return false.
 	COREDOBJECT_API auto ArePropertyValuesIdentical(

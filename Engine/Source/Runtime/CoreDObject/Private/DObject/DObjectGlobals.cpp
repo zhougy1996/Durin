@@ -6,6 +6,7 @@
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyValidation.h"
 #include "QualifiedTypeRegistry.h"
+#include "PropertyStorage.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/Name.h"
 
@@ -40,90 +41,9 @@ namespace Durin
 			return "<null>";
 		}
 
-		auto IsValidValueOps(const DurinCodeGen::FPropertyValueOps& Ops) -> bool
+		auto IsValidValueOps(const FStorageOps* Ops) -> bool
 		{
-			return Ops.ValueSize > 0
-				   && Ops.ValueAlignment > 0
-				   && (Ops.ValueAlignment & (Ops.ValueAlignment - 1)) == 0
-				   && Ops.InitializeValue
-				   && Ops.DestroyValue
-				   && Ops.CopyConstructValue
-				   && Ops.CopyAssignValue;
-		}
-
-		auto SetValueOps(FProperty* Property, const DurinCodeGen::FPropertyValueOps& Ops) -> void
-		{
-			Property->SetValueLifecycle(
-				Ops.ValueSize,
-				Ops.ValueAlignment,
-				Ops.InitializeValue,
-				Ops.DestroyValue,
-				Ops.CopyConstructValue,
-				Ops.CopyAssignValue
-			);
-		}
-
-		template<typename TValue, typename TProperty>
-		auto ConstructPlainProperty(
-			const FFieldVariant& Owner,
-			const DurinCodeGen::FPropertyParamsBase* Params
-		) -> std::shared_ptr<FProperty>
-		{
-			static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
-			auto Property = std::make_shared<TProperty>(
-				Owner,
-				FName(Params->NameUTF8),
-				EObjectFlags::NoFlags,
-				Params->Flags,
-				Params->ArrayDim,
-				Params->Offset,
-				static_cast<uint16>(sizeof(TValue)),
-				Params->Kind,
-				nullptr
-			);
-			SetValueOps(Property.get(), DurinCodeGen::MakePropertyValueOps<TValue>());
-			return Property;
-		}
-
-		template<typename TValue>
-		auto SetEnumValueOps(FProperty* Property) -> void
-		{
-			SetValueOps(Property, DurinCodeGen::MakePropertyValueOps<TValue>());
-		}
-
-		auto InstallEnumValueOps(
-			FProperty* Property,
-			DurinCodeGen::EEnumUnderlyingType UnderlyingType
-		) -> bool
-		{
-			switch (UnderlyingType)
-			{
-			case DurinCodeGen::EEnumUnderlyingType::Int8: SetEnumValueOps<int8>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::Int16: SetEnumValueOps<int16>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::Int32: SetEnumValueOps<int32>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::Int64: SetEnumValueOps<int64>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::UInt8: SetEnumValueOps<uint8>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::UInt16: SetEnumValueOps<uint16>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::UInt32: SetEnumValueOps<uint32>(Property); return true;
-			case DurinCodeGen::EEnumUnderlyingType::UInt64: SetEnumValueOps<uint64>(Property); return true;
-			default: return false;
-			}
-		}
-
-		auto IsMatchingEnumSize(DurinCodeGen::EEnumUnderlyingType UnderlyingType, uint16 UnderlyingSize) -> bool
-		{
-			switch (UnderlyingType)
-			{
-			case DurinCodeGen::EEnumUnderlyingType::Int8: return UnderlyingSize == sizeof(int8);
-			case DurinCodeGen::EEnumUnderlyingType::Int16: return UnderlyingSize == sizeof(int16);
-			case DurinCodeGen::EEnumUnderlyingType::Int32: return UnderlyingSize == sizeof(int32);
-			case DurinCodeGen::EEnumUnderlyingType::Int64: return UnderlyingSize == sizeof(int64);
-			case DurinCodeGen::EEnumUnderlyingType::UInt8: return UnderlyingSize == sizeof(uint8);
-			case DurinCodeGen::EEnumUnderlyingType::UInt16: return UnderlyingSize == sizeof(uint16);
-			case DurinCodeGen::EEnumUnderlyingType::UInt32: return UnderlyingSize == sizeof(uint32);
-			case DurinCodeGen::EEnumUnderlyingType::UInt64: return UnderlyingSize == sizeof(uint64);
-			default: return false;
-			}
+			return Ops && Ops->HasValidStorage() && Ops->CopyConstruct && Ops->CopyAssign;
 		}
 
 		auto ExpectedMetadataNumericKind(const FProperty* Property) -> EPropertyMetadataNumericKind
@@ -134,11 +54,9 @@ namespace Durin
 			if (DurinCodeGen::IsUnsignedIntegralKind(Kind)) return EPropertyMetadataNumericKind::Unsigned;
 			if (Kind == DurinCodeGen::EPropertyGenFlags::Float) return EPropertyMetadataNumericKind::Float;
 			if (Kind == DurinCodeGen::EPropertyGenFlags::Double) return EPropertyMetadataNumericKind::Double;
-			switch (Kind)
+			if (const auto* Field = CastField<FStructProperty>(Property))
 			{
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-			{
-				const DStruct* Struct = static_cast<const FStructProperty*>(Property)->GetStruct();
+				const DStruct* Struct = Field->GetStruct();
 				if (Struct == Z_Construct_DStruct_FVector2f()
 					|| Struct == Z_Construct_DStruct_FVector3f()
 					|| Struct == Z_Construct_DStruct_FVector4f()
@@ -147,44 +65,30 @@ namespace Durin
 					|| Struct == Z_Construct_DStruct_FVector3()
 					|| Struct == Z_Construct_DStruct_FVector4()
 					|| Struct == Z_Construct_DStruct_FQuat()) return EPropertyMetadataNumericKind::Double;
-				return EPropertyMetadataNumericKind::None;
 			}
-			default: return EPropertyMetadataNumericKind::None;
-			}
-		}
-
-		template<typename T>
-		auto MetadataNumbersFitIntegralProperty(const FPropertyMetadataParams& Metadata) -> bool
-		{
-			for (const FPropertyMetadataNumber* Number : {&Metadata.Step, &Metadata.ClampMin,
-				&Metadata.ClampMax, &Metadata.UIMin, &Metadata.UIMax})
-			{
-				if (Number->Kind == EPropertyMetadataNumericKind::None) continue;
-				if constexpr (std::is_signed_v<T>)
-				{
-					if (Number->Signed < std::numeric_limits<T>::min()
-						|| Number->Signed > std::numeric_limits<T>::max()) return false;
-				}
-				else if (Number->Unsigned > std::numeric_limits<T>::max()) return false;
-			}
-			return true;
+			return EPropertyMetadataNumericKind::None;
 		}
 
 		auto MetadataNumbersFitProperty(const FProperty* Property,
 			const FPropertyMetadataParams& Metadata) -> bool
 		{
-			switch (Property->GetKind())
+			const auto Kind = Property->GetKind();
+			const bool Signed = DurinCodeGen::IsSignedIntegralKind(Kind);
+			if (!Signed && !DurinCodeGen::IsUnsignedIntegralKind(Kind)) return true;
+			const uint32 Bits = Property->GetValueSize() * 8;
+			if (Bits == 64) return true;
+			const uint64 Limit = uint64{1} << (Bits - (Signed ? 1 : 0));
+			for (const FPropertyMetadataNumber* Number : {&Metadata.Step, &Metadata.ClampMin,
+				&Metadata.ClampMax, &Metadata.UIMin, &Metadata.UIMax})
 			{
-			case DurinCodeGen::EPropertyGenFlags::Int8: return MetadataNumbersFitIntegralProperty<int8>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::Int16: return MetadataNumbersFitIntegralProperty<int16>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::Int32: return MetadataNumbersFitIntegralProperty<int32>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::Int64: return MetadataNumbersFitIntegralProperty<int64>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::UInt8: return MetadataNumbersFitIntegralProperty<uint8>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::UInt16: return MetadataNumbersFitIntegralProperty<uint16>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::UInt32: return MetadataNumbersFitIntegralProperty<uint32>(Metadata);
-			case DurinCodeGen::EPropertyGenFlags::UInt64: return MetadataNumbersFitIntegralProperty<uint64>(Metadata);
-			default: return true;
+				if (Number->Kind == EPropertyMetadataNumericKind::None) continue;
+				if (Signed)
+				{
+					if (Number->Signed < -static_cast<int64>(Limit) || Number->Signed >= static_cast<int64>(Limit)) return false;
+				}
+				else if (Number->Unsigned >= Limit) return false;
 			}
+			return true;
 		}
 
 		template<typename T>
@@ -230,14 +134,8 @@ namespace Durin
 				|| (Metadata->Category && Metadata->Category[0] == '\0')) return false;
 			if (Metadata->Units > EPropertyUnit::Kilometers || Metadata->Precision < -1) return false;
 
+			if (!Metadata->HasNumericMetadata()) return true;
 			const EPropertyMetadataNumericKind Expected = ExpectedMetadataNumericKind(Property);
-			const bool bHasNumericMetadata = Metadata->Units != EPropertyUnit::None
-				|| Metadata->Precision >= 0 || Metadata->Step.Kind != EPropertyMetadataNumericKind::None
-				|| Metadata->ClampMin.Kind != EPropertyMetadataNumericKind::None
-				|| Metadata->ClampMax.Kind != EPropertyMetadataNumericKind::None
-				|| Metadata->UIMin.Kind != EPropertyMetadataNumericKind::None
-				|| Metadata->UIMax.Kind != EPropertyMetadataNumericKind::None;
-			if (!bHasNumericMetadata) return true;
 			if (Expected == EPropertyMetadataNumericKind::None
 				|| !Property->HasAnyPropertyFlags(EPropertyFlags::Edit)) return false;
 			for (const FPropertyMetadataNumber* Number : {&Metadata->Step, &Metadata->ClampMin,
@@ -260,11 +158,8 @@ namespace Durin
 
 		auto ValidateDeprecationRegistration(const FProperty* Property) -> bool
 		{
-			if (!Property->HasAnyPropertyFlags(EPropertyFlags::Deprecated)) return true;
-			if (Property->HasAnyPropertyFlags(EPropertyFlags::Edit | EPropertyFlags::Transient)) return false;
-			const std::string Name = Property->NamePrivate.ToString();
-			return Name.size() > std::string_view("_DEPRECATED").size()
-				&& Name.ends_with("_DEPRECATED");
+			return !Property->IsDeprecated() || (!Property->HasAnyPropertyFlags(EPropertyFlags::Edit | EPropertyFlags::Transient)
+				&& Property->GetDeprecatedName().has_value());
 		}
 
 		auto ConstructGeneratedProperty(
@@ -310,27 +205,12 @@ namespace Durin
 
 			switch (PropertyParams->Kind)
 			{
-			case DurinCodeGen::EPropertyGenFlags::Bool:
-				Tree->Root = ConstructPlainProperty<bool, FBoolProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::String:
-				Tree->Root = ConstructPlainProperty<std::string, FStringProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Name:
-				Tree->Root = ConstructPlainProperty<FName, FNameProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-				Tree->Root = ConstructPlainProperty<FGuid, FGuidProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
 			case DurinCodeGen::EPropertyGenFlags::Enum:
 				{
 					const auto* EnumParams = static_cast<const DurinCodeGen::FEnumPropertyParams*>(PropertyParams);
 					DEnum* ReferencedEnum = EnumParams->EnumResolver ? EnumParams->EnumResolver() : nullptr;
-					if (!ReferencedEnum || !IsMatchingEnumSize(ReferencedEnum->GetUnderlyingType(), ReferencedEnum->GetUnderlyingSize()))
+					const auto* Underlying = Private::EnumStorageOps(ReferencedEnum);
+					if (!Underlying || Underlying->ValueSize != ReferencedEnum->GetUnderlyingSize())
 					{
 						checkf(false, "EnumPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
 						return nullptr;
@@ -343,12 +223,8 @@ namespace Durin
 						PropertyParams->ArrayDim,
 						PropertyParams->Offset,
 						ReferencedEnum->GetUnderlyingSize(),
-						PropertyParams->Kind,
-						nullptr,
-						ReferencedEnum
+						ReferencedEnum, EnumParams->ValueOps
 					));
-					requiref(InstallEnumValueOps(Property, ReferencedEnum->GetUnderlyingType()),
-						"A reflected enum property has an unsupported underlying type.");
 					break;
 				}
 			case DurinCodeGen::EPropertyGenFlags::Object:
@@ -358,7 +234,7 @@ namespace Durin
 					const bool bValidStorage = ObjectParams->Storage == DurinCodeGen::FObjectPropertyParams::EStorage::Raw
 											   || ObjectParams->Storage == DurinCodeGen::FObjectPropertyParams::EStorage::ObjectPtr;
 					if (!ExpectedClass || !bValidStorage || !IsValidValueOps(ObjectParams->ValueOps)
-						|| ObjectParams->ValueOps.ValueSize > std::numeric_limits<uint16>::max()
+						|| ObjectParams->ValueOps->ValueSize > std::numeric_limits<uint16>::max()
 						|| !ObjectParams->ReadObjectValue || !ObjectParams->WriteObjectValue)
 					{
 						checkf(false, "ObjectPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
@@ -371,14 +247,12 @@ namespace Durin
 						PropertyParams->Flags,
 						PropertyParams->ArrayDim,
 						PropertyParams->Offset,
-						static_cast<uint16>(ObjectParams->ValueOps.ValueSize),
-						PropertyParams->Kind,
+						static_cast<uint16>(ObjectParams->ValueOps->ValueSize),
 						ExpectedClass,
 						ObjectParams->Storage == DurinCodeGen::FObjectPropertyParams::EStorage::ObjectPtr,
 						ObjectParams->ReadObjectValue,
-						ObjectParams->WriteObjectValue
+						ObjectParams->WriteObjectValue, ObjectParams->ValueOps
 					));
-					SetValueOps(Property, ObjectParams->ValueOps);
 					break;
 				}
 			case DurinCodeGen::EPropertyGenFlags::SoftObject:
@@ -389,7 +263,7 @@ namespace Durin
 					DClass* ExpectedClass = SoftParams->ExpectedClassResolver ? SoftParams->ExpectedClassResolver() : nullptr;
 					if (!ExpectedClass || !SoftParams->MutableSoftValueAccessor || !SoftParams->ConstSoftValueAccessor
 						|| !IsValidValueOps(SoftParams->ValueOps)
-						|| SoftParams->ValueOps.ValueSize > std::numeric_limits<uint16>::max())
+						|| SoftParams->ValueOps->ValueSize > std::numeric_limits<uint16>::max())
 					{
 						checkf(false, "SoftObjectPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", OwnerName, PropertyName);
 						return nullptr;
@@ -401,12 +275,11 @@ namespace Durin
 						PropertyParams->Flags,
 						PropertyParams->ArrayDim,
 						PropertyParams->Offset,
-						static_cast<uint16>(SoftParams->ValueOps.ValueSize),
+						static_cast<uint16>(SoftParams->ValueOps->ValueSize),
 						ExpectedClass,
 						SoftParams->MutableSoftValueAccessor,
-						SoftParams->ConstSoftValueAccessor
+						SoftParams->ConstSoftValueAccessor, SoftParams->ValueOps
 					));
-					SetValueOps(Property, SoftParams->ValueOps);
 					break;
 				}
 			case DurinCodeGen::EPropertyGenFlags::WeakObject:
@@ -417,7 +290,7 @@ namespace Durin
 					DClass* ExpectedClass = WeakParams->ExpectedClassResolver ? WeakParams->ExpectedClassResolver() : nullptr;
 					if (!ExpectedClass || !WeakParams->MutableWeakValueAccessor || !WeakParams->ConstWeakValueAccessor
 						|| !IsValidValueOps(WeakParams->ValueOps)
-						|| WeakParams->ValueOps.ValueSize > std::numeric_limits<uint16>::max())
+						|| WeakParams->ValueOps->ValueSize > std::numeric_limits<uint16>::max())
 					{
 						checkf(false, "WeakObjectPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", OwnerName, PropertyName);
 						return nullptr;
@@ -425,9 +298,8 @@ namespace Durin
 					Property = Own(new FWeakObjectProperty(
 						Owner, FName(PropertyParams->NameUTF8), EObjectFlags::NoFlags,
 						PropertyParams->Flags, PropertyParams->ArrayDim, PropertyParams->Offset,
-						static_cast<uint16>(WeakParams->ValueOps.ValueSize), ExpectedClass,
-						WeakParams->MutableWeakValueAccessor, WeakParams->ConstWeakValueAccessor));
-					SetValueOps(Property, WeakParams->ValueOps);
+						static_cast<uint16>(WeakParams->ValueOps->ValueSize), ExpectedClass,
+						WeakParams->MutableWeakValueAccessor, WeakParams->ConstWeakValueAccessor, WeakParams->ValueOps));
 					break;
 				}
 			case DurinCodeGen::EPropertyGenFlags::Struct:
@@ -471,8 +343,8 @@ namespace Durin
 			case DurinCodeGen::EPropertyGenFlags::Array:
 				{
 					const auto* ArrayParams = static_cast<const DurinCodeGen::FArrayPropertyParams*>(PropertyParams);
-					const FArrayOps* Ops = ArrayParams->OpsResolver ? ArrayParams->OpsResolver() : nullptr;
-					if (!IsValidArrayOps(Ops) || !ArrayParams->InnerParams || Ops->ContainerSize > std::numeric_limits<uint16>::max())
+					const FArrayBinding* Ops = ArrayParams->BindingResolver ? ArrayParams->BindingResolver() : nullptr;
+					if (!Ops || !ArrayParams->InnerParams || Ops->ValueSize > std::numeric_limits<uint16>::max())
 					{
 						checkf(false, "ArrayPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
 						return nullptr;
@@ -484,9 +356,7 @@ namespace Durin
 						PropertyParams->Flags,
 						PropertyParams->ArrayDim,
 						PropertyParams->Offset,
-						static_cast<uint16>(Ops->ContainerSize),
-						PropertyParams->Kind,
-						nullptr,
+						static_cast<uint16>(Ops->ValueSize),
 						Ops
 					));
 					static_cast<FArrayProperty*>(Property)->SetInner(Child(ArrayParams->InnerParams));
@@ -495,13 +365,8 @@ namespace Durin
 			case DurinCodeGen::EPropertyGenFlags::Map:
 				{
 					const auto* MapParams = static_cast<const DurinCodeGen::FMapPropertyParams*>(PropertyParams);
-					if (MapParams->KeyParams && MapParams->KeyParams->Kind == DurinCodeGen::EPropertyGenFlags::WeakObject)
-					{
-						checkf(false, "MapPropertyRegistration.WeakKeyUnsupported owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
-						return nullptr;
-					}
-					const FMapOps* Ops = MapParams->OpsResolver ? MapParams->OpsResolver() : nullptr;
-					if (!IsValidMapOps(Ops) || !MapParams->KeyParams || !MapParams->ValueParams || Ops->ContainerSize > std::numeric_limits<uint16>::max())
+					const FMapBinding* Ops = MapParams->BindingResolver ? MapParams->BindingResolver() : nullptr;
+					if (!Ops || !MapParams->KeyParams || !MapParams->ValueParams || Ops->ValueSize > std::numeric_limits<uint16>::max())
 					{
 						checkf(false, "MapPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
 						return nullptr;
@@ -513,13 +378,11 @@ namespace Durin
 						PropertyParams->Flags,
 						PropertyParams->ArrayDim,
 						PropertyParams->Offset,
-						static_cast<uint16>(Ops->ContainerSize),
-						PropertyParams->Kind,
-						nullptr,
+						static_cast<uint16>(Ops->ValueSize),
 						Ops
 					));
 					FProperty* KeyProperty = Child(MapParams->KeyParams);
-					if (KeyProperty && KeyProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject)
+					if (KeyProperty && KeyProperty->IsA<FWeakObjectProperty>())
 					{
 						checkf(false, "MapPropertyRegistration.WeakKeyUnsupported owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
 						return nullptr;
@@ -528,65 +391,11 @@ namespace Durin
 					static_cast<FMapProperty*>(Property)->SetValueProp(Child(MapParams->ValueParams));
 					break;
 				}
-			case DurinCodeGen::EPropertyGenFlags::Int8:
-				Tree->Root = ConstructPlainProperty<int8, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Int16:
-				Tree->Root = ConstructPlainProperty<int16, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Int32:
-				Tree->Root = ConstructPlainProperty<int32, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Int64:
-				Tree->Root = ConstructPlainProperty<int64, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::UInt8:
-				Tree->Root = ConstructPlainProperty<uint8, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::UInt16:
-				Tree->Root = ConstructPlainProperty<uint16, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::UInt32:
-				Tree->Root = ConstructPlainProperty<uint32, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::UInt64:
-				Tree->Root = ConstructPlainProperty<uint64, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Byte:
-				Tree->Root = ConstructPlainProperty<std::byte, FProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Blob:
-				{
-					const auto* BlobParams = static_cast<const DurinCodeGen::FBlobPropertyParams*>(PropertyParams);
-					if (!IsValidValueOps(BlobParams->ValueOps)
-						|| BlobParams->ValueOps.ValueSize > std::numeric_limits<uint16>::max())
-					{
-						checkf(false, "BlobPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.",
-							GetGeneratedPropertyOwnerName(Owner),
-							PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
-						return nullptr;
-					}
-					Property = Own(new FProperty(
-						Owner, FName(PropertyParams->NameUTF8), EObjectFlags::NoFlags,
-						PropertyParams->Flags, PropertyParams->ArrayDim, PropertyParams->Offset,
-						static_cast<uint16>(BlobParams->ValueOps.ValueSize), PropertyParams->Kind, nullptr));
-					SetValueOps(Property, BlobParams->ValueOps);
-					break;
-				}
 			case DurinCodeGen::EPropertyGenFlags::BulkData:
 				{
 					const auto* BulkParams = static_cast<const DurinCodeGen::FBulkDataPropertyParams*>(PropertyParams);
 					if (!IsValidValueOps(BulkParams->Ops.ValueOps)
-						|| BulkParams->Ops.ValueOps.ValueSize > std::numeric_limits<uint16>::max()
+						|| BulkParams->Ops.ValueOps->ValueSize > std::numeric_limits<uint16>::max()
 						|| !BulkParams->Ops.SerializeValue || !BulkParams->Ops.IdenticalValue)
 					{
 						checkf(false, "BulkDataPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.",
@@ -594,29 +403,16 @@ namespace Durin
 							PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
 						return nullptr;
 					}
-					Property = Own(new FProperty(
+					Property = Own(new FBulkDataProperty(
 						Owner, FName(PropertyParams->NameUTF8), EObjectFlags::NoFlags,
-						PropertyParams->Flags, PropertyParams->ArrayDim, PropertyParams->Offset,
-						static_cast<uint16>(BulkParams->Ops.ValueOps.ValueSize),
-						PropertyParams->Kind, nullptr));
-					SetValueOps(Property, BulkParams->Ops.ValueOps);
-					Property->SetBulkDataOperations(
-						BulkParams->Ops.SerializeValue, BulkParams->Ops.IdenticalValue);
+						PropertyParams->Flags, PropertyParams->ArrayDim, PropertyParams->Offset, BulkParams->Ops));
 					break;
 				}
-			case DurinCodeGen::EPropertyGenFlags::Float:
-				Tree->Root = ConstructPlainProperty<float, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
-			case DurinCodeGen::EPropertyGenFlags::Double:
-				Tree->Root = ConstructPlainProperty<double, FNumericProperty>(Owner, PropertyParams);
-				Property = Tree->Root.get();
-				break;
 			case DurinCodeGen::EPropertyGenFlags::None:
 				{
 					const auto* GenericParams = static_cast<const DurinCodeGen::FGenericPropertyParams*>(PropertyParams);
 					if (GenericParams->ElementSize == 0 || !IsValidValueOps(GenericParams->ValueOps)
-						|| GenericParams->ValueOps.ValueSize > GenericParams->ElementSize)
+						|| GenericParams->ValueOps->ValueSize > GenericParams->ElementSize)
 					{
 						checkf(false, "GenericPropertyRegistration.InvalidDescriptor owner '{}' property '{}'.", GetGeneratedPropertyOwnerName(Owner), PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>");
 						return nullptr;
@@ -629,15 +425,22 @@ namespace Durin
 						PropertyParams->ArrayDim,
 						PropertyParams->Offset,
 						GenericParams->ElementSize,
-						PropertyParams->Kind,
-						nullptr
+						GenericParams->ValueOps
 					));
-					SetValueOps(Property, GenericParams->ValueOps);
 					break;
 				}
-			default:
-				check(false);
-				return nullptr;
+			case DurinCodeGen::EPropertyGenFlags::Blob:
+				Property = Own(new FBlobProperty(Owner, FName(PropertyParams->NameUTF8), EObjectFlags::NoFlags,
+					PropertyParams->Flags, PropertyParams->ArrayDim, PropertyParams->Offset));
+				break;
+#define DURIN_CONSTRUCT_PLAIN(Tag, Native, Base) \
+			case DurinCodeGen::EPropertyGenFlags::Tag: \
+				Property = Own(new TPlainPropertyType<Native>::Type(Owner, FName(PropertyParams->NameUTF8), EObjectFlags::NoFlags, \
+					PropertyParams->Flags, PropertyParams->ArrayDim, PropertyParams->Offset)); \
+				break;
+			DURIN_FOR_EACH_PLAIN_PROPERTY(DURIN_CONSTRUCT_PLAIN)
+#undef DURIN_CONSTRUCT_PLAIN
+			default: return nullptr;
 			}
 
 			if (!ValidateTypedMetadataRegistration(Property, PropertyParams->TypedMetadata))
@@ -655,27 +458,14 @@ namespace Durin
 				return nullptr;
 			}
 			Property->SetValueAccessors(PropertyParams->MutableValueAccessor, PropertyParams->ConstValueAccessor);
-			Property->SetTypedMetadata(PropertyParams->TypedMetadata);
-			Property->InitializeDeprecation();
-			if (PropertyParams->Kind == DurinCodeGen::EPropertyGenFlags::Array)
-			{
-				const FArrayOps& Ops = static_cast<FArrayProperty*>(Property)->GetOps();
-				Property->SetValueLifecycle(Ops.ContainerSize, Ops.ContainerAlignment, Ops.Initialize, Ops.Destroy,
-					Ops.CopyConstruct, Ops.CopyAssign);
-			}
-			else if (PropertyParams->Kind == DurinCodeGen::EPropertyGenFlags::Map)
-			{
-				const FMapOps& Ops = static_cast<FMapProperty*>(Property)->GetOps();
-				Property->SetValueLifecycle(Ops.ContainerSize, Ops.ContainerAlignment, Ops.Initialize, Ops.Destroy,
-					Ops.CopyConstruct, Ops.CopyAssign);
-			}
+			if (PropertyParams->TypedMetadata) Property->ApplyMetadata(*PropertyParams->TypedMetadata);
 			for (size_t Index = 0; PropertyParams->MetaData && Index < PropertyParams->NumMetaData; ++Index)
 			{
 				const DurinCodeGen::FMetaDataPair& Pair = PropertyParams->MetaData[Index];
 				if (Pair.Key && Pair.Key[0] != '\0') Property->SetMetaData(FName(Pair.Key), Pair.Value ? Pair.Value : "");
 			}
-			Property->SetLegacyNames(std::span(PropertyParams->LegacyNames, PropertyParams->NumLegacyNames));
-			if (PropertyParams->NativeValueOps.ValueSize) SetValueOps(Property, PropertyParams->NativeValueOps);
+			if (PropertyParams->NumLegacyNames)
+				Property->SetLegacyNames(std::span(PropertyParams->LegacyNames, PropertyParams->NumLegacyNames));
 			if (const auto Error = ValidateNativeProperty(*Property))
 			{
 				checkf(false, "PropertyRegistration.InvalidNativeStorage owner '{}' property '{}': {}",
@@ -735,7 +525,6 @@ namespace Durin
 		if (IsDObjectInitialized())
 		{
 			ReleaseClassDefaultObjects();
-			ReleaseDStructDefaults();
 		}
 		GDObjectArray.BeginExitPurge();
 		CollectGarbage(EObjectFlags::NoFlags);
@@ -1045,12 +834,7 @@ namespace Durin
 		Struct->InitializeOps(Params.Ops);
 		if (Params.NumProperties && !Struct->GetChildProperties()) ConstructProperties(*Struct, Params.PropertyParams, Params.NumProperties);
 		if (auto* Batch = FTypeRegistrationBatch::Current) Batch->Structs.push_back(Struct);
-		else
-		{
-			require(Struct->Link());
-			const std::array Standalone{Struct};
-			(void)Private::CreateDStructDefaultsForBatch(Standalone);
-		}
+		else require(Struct->Link());
 		return Struct;
 	}
 } // namespace Durin

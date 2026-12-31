@@ -22,7 +22,7 @@ namespace Durin::AssetPrivate
 {
 	namespace
 	{
-		using K = ObjectPackage::EValueKind;
+		using K = EPropertyTypeKind;
 		using ERoute = LinkerSchema::EPropertyLoadRoute;
 
 		struct FLoadField
@@ -132,14 +132,14 @@ namespace Durin::AssetPrivate
 
 			// Reused objects need schema checks without mutation. For a worker restore
 			// the same walk resolves reflection on the owner, retaining only distinct bindings.
-			static auto HasRecord(ObjectPackage::FPropertyTypeName Type) -> bool
+			static auto HasRecord(FPropertyTypeName Type) -> bool
 			{
 				if (Type.GetKind() == K::Struct) return true;
 				for (auto Child : Type.GetParameters()) if (HasRecord(Child)) return true;
 				return false;
 			}
 
-			auto BindValue(ObjectPackage::FPropertyTypeName Type, uint32& Offset, bool Suppress,
+			auto BindValue(FPropertyTypeName Type, uint32& Offset, bool Suppress,
 				const std::string& Path) -> void
 			{
 				uint32 Count = 0;
@@ -198,7 +198,7 @@ namespace Durin::AssetPrivate
 
 			struct FLoadScope
 			{
-				ObjectPackage::FPropertyTypeName Type;
+				FPropertyTypeName Type;
 				bool bRestoreChildren = false;
 				const ObjectPackage::FSerializedValue* Value = nullptr;
 				FLoadCursor Cursor;
@@ -250,7 +250,7 @@ namespace Durin::AssetPrivate
 			// A leaf is consumed before its next sibling. Intrinsic components share its bits.
 			ObjectPackage::FSerializedValue Scalar;
 
-			auto PushValue(ObjectPackage::FPropertyTypeName Type, uint32 Offset, bool bRestoreChildren,
+			auto PushValue(FPropertyTypeName Type, uint32 Offset, bool bRestoreChildren,
 				bool Suppress, std::string AuditPath) -> bool
 			{
 				auto& Scope = Scopes.emplace_back();
@@ -284,8 +284,7 @@ namespace Durin::AssetPrivate
 			{
 				if (Scopes.empty()) return false;
 				auto& Parent = Scopes.back();
-				const size_t Arity = Kind == K::Map ? 2 : 1;
-				if (Parent.Type.GetKind() != Kind || Parent.Type.GetParameters().size() != Arity
+				if (Parent.Type.GetKind() != Kind
 					|| Index >= Parent.Count || Parent.Cursor.Position != Parent.ElementPosition(Index, Side)) return false;
 				++Parent.Cursor.Position;
 				const auto Type = Parent.Type.GetParameter(Side);
@@ -557,7 +556,6 @@ namespace Durin::AssetPrivate
 				auto* Parent = Input.Scopes.empty() ? nullptr : &Input.Scopes.back();
 				if (Parent && Parent->Type.GetKind() != K::Struct) { Invalid("Nested fields require a struct value."); return false; }
 				FProperty* Property = Field.Property;
-				const auto* Deprecation = Property ? Property->GetDeprecation() : nullptr;
 				auto& Cursor = Input.CurrentRecord();
 				auto Found = std::exchange(Input.Visiting, std::nullopt);
 				if (!Found && Property)
@@ -570,36 +568,18 @@ namespace Durin::AssetPrivate
 						return Tag.Schema->DeclaringType == Owner && Tag.Schema->FieldName == Name;
 					});
 				}
-				auto Missing = [&] {
-					if (Parent && !Deprecation)
-					{
-						using G = DurinCodeGen::EPropertyGenFlags;
-						using E = FArchiveLogicalTypeDescriptor::EKind;
-						if (Property)
-						{
-							if (Property->GetKind() == G::Object || Property->GetKind() == G::WeakObject) CheckMissingReference();
-						}
-						else if (Field.Native)
-						{
-							const auto& Type = Field.Native->LogicalType;
-							const auto Kind = Type.Kind == E::FixedArray && Type.ElementType ? Type.ElementType->Kind : Type.Kind;
-							if (Kind == E::Object || Kind == E::WeakObject) CheckMissingReference();
-						}
-					}
-					return false;
-				};
-				if (!Found) return Missing();
+				if (!Found) return false;
 				const auto& Tag = *Found;
 				const auto Binding = Tag.Schema->Binding;
 				const auto Route = Binding.Route;
 				if (Binding.Property != Property || (Route == ERoute::Native) != (Field.Native != nullptr)
-					|| (Field.Native && !LinkerSchema::MatchesNativeType(Field.Native->LogicalType, Tag.Schema->Type)))
+					|| (Field.Native && !LinkerSchema::MatchesType(Field.Native->Type, Tag.Schema->Type)))
 				{
 					FailLoad(EArchiveFailureCode::MalformedSerializer,
 						UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Incompatible named field."});
 					return false;
 				}
-				if (Deprecation) Cursor.DeprecatedProperties.push_back(Property->NamePrivate);
+				if (Property && Property->IsDeprecated()) Cursor.DeprecatedProperties.push_back(Property->NamePrivate);
 				// Only current reflected paths carry intent. A replacement owns its entire subtree.
 				const bool bCurrent = Route == LinkerSchema::EPropertyLoadRoute::Current && (!Parent || Parent->bRestoreChildren);
 				const bool bForced = Tag.Provenance == ObjectPackage::EPropertyProvenance::Forced;
@@ -609,17 +589,6 @@ namespace Durin::AssetPrivate
 					Cursor.bSuppressDeprecated || Route == ERoute::Deprecated, std::move(Found->AuditPath))) return true;
 				Invalid("Invalid container storage.");
 				return false;
-			}
-
-			auto CheckMissingReference() -> void
-			{
-				for (auto It = Input.Scopes.rbegin(); It != Input.Scopes.rend(); ++It)
-				{
-					if (It->Baseline == EArchiveStructBaseline::Parent) continue;
-					if (It->Baseline == EArchiveStructBaseline::TypeDefault)
-						Invalid("Type-default struct omitted a hard reference.");
-					break;
-				}
 			}
 
 			auto OnSelectElement(EPropertyVisitorSegmentKind Kind, uint64 Index) -> void override
@@ -754,8 +723,7 @@ namespace Durin::AssetPrivate
 			{
 				if (!Context.RequireValue()) return;
 				auto& Scope = Context.Input.Scopes.back();
-				K Stored = Scope.Type.GetKind();
-				if (Stored == K::Enum) Stored = static_cast<K>(Scope.Type.GetNumericParameter());
+				K Stored = Scope.Type.GetStorageKind();
 				if (Scope.IsIntrinsicComponent()) Stored = Scope.Type.GetNumericParameter() == 6 ? K::F32 : K::F64;
 				if (!Scope.Value) return Context.Invalid("Primitive read requires a leaf value.");
 				const auto& V = *Scope.Value;

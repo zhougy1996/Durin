@@ -123,12 +123,12 @@ namespace Durin::AssetPrivate::TaggedPackage
 		using LinkerSchema::TypeKind;
 		using LinkerSchema::TypeSignature;
 
-		auto CanonicalizeInspectionType(ObjectPackage::FPropertyTypeName Type,
+		auto CanonicalizeInspectionType(FPropertyTypeName Type,
 			const FReflectionSchemaCatalog& Catalog, const FPackagePath& Path,
 			std::string_view LogicalPath, std::vector<FAssetCanonicalizationEvidence>& Evidence)
-			-> ObjectPackage::FPropertyTypeName
+			-> FPropertyTypeName
 		{
-			using K = ObjectPackage::EValueKind;
+			using K = EPropertyTypeKind;
 			return LinkerSchema::RemapType(Type, [&](K ValueKind, std::string& Name)
 			{
 				EAssetReflectedIdentityKind Kind;

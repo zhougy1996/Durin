@@ -26,9 +26,9 @@ namespace Durin
 	constexpr uint64 MaximumReferenceRouteTokenBytes = 1024 * 1024;
 
 	// Structs may contain native fields absent from the reflection catalog.
-	auto MayContainReferences(ObjectPackage::FPropertyTypeName Type) -> bool
+	auto MayContainReferences(FPropertyTypeName Type) -> bool
 	{
-		using K = ObjectPackage::EValueKind;
+		using K = EPropertyTypeKind;
 		switch (Type.GetKind())
 		{
 		case K::Struct:
@@ -151,7 +151,7 @@ namespace Durin
 		using FReferenceResult = std::expected<void, UnifiedError::FError>;
 		using namespace AssetPrivate::LinkerSchema;
 
-		auto NativeClass(ObjectPackage::FPropertyTypeName Type) -> DClass*
+		auto NativeClass(FPropertyTypeName Type) -> DClass*
 		{
 			const auto& Name = Type.GetQualifiedName();
 			return Name.empty() || Name == "DObject" ? DObject::StaticClass() : FindClassBySerializedName(FName(Name));
@@ -177,10 +177,10 @@ namespace Durin
 				return Visit(Property, Tag.Type, Tag.Value, Context, Path, Depth);
 			}
 
-			auto Visit(FProperty* Property, ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
+			auto Visit(FProperty* Property, FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
 				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
 			{
-				using K = ObjectPackage::EValueKind;
+				using K = EPropertyTypeKind;
 				if (!MayContainReferences(Type)) return {};
 				if (Path.size() > MaximumReferenceDisplayRouteBytes || Depth > MaximumReferenceContainerDepth)
 					return Error(PackageReadErrors::CorruptFile, "AssetReferenceIndexRouteExceeded: reference route exceeds limits.");
@@ -190,7 +190,9 @@ namespace Durin
 				case K::HardReference:
 				{
 					if (Value.Reference.IsNull()) return {};
-					if (Property && Property->GetKind() != DurinCodeGen::EPropertyGenFlags::WeakObject && !Property->IsObjectPtrWrapper())
+					const auto* Reference = CastField<FObjectPropertyBase>(Property);
+					const auto* Object = CastField<FObjectProperty>(Reference);
+					if (Property && !(Object ? Object->IsObjectPtrWrapper() : Property->IsA<FWeakObjectProperty>()))
 						return Error(AssetLoadErrors::UnsupportedProperty, "AssetReferenceSchemaMismatch: raw object pointers are unsupported.");
 					FSoftObjectPath Target;
 					if (Value.Reference.IsExport())
@@ -207,7 +209,7 @@ namespace Durin
 							return Error(AssetLoadErrors::InvalidObjectGraph, "AssetReferenceImport: missing target.");
 						Target = Import->ObjectPath;
 					}
-					return AppendReference(Context, Route, Path, Context.ObjectKind, Property ? Property->GetReferencedClass() : NativeClass(Type), std::move(Target));
+					return AppendReference(Context, Route, Path, Context.ObjectKind, Reference ? Reference->GetReferencedClass() : NativeClass(Type), std::move(Target));
 				}
 				case K::SoftReference:
 				{
@@ -216,7 +218,7 @@ namespace Durin
 					if (!FSoftObjectPath::TryCreate(Value.Text, Target))
 						return Error(AssetLoadErrors::InvalidPath, std::format("SoftReferenceInvalidPath: {} has an invalid path.", Path));
 					return AppendReference(Context, Route, Path, EAssetReferenceKind::SoftObject,
-						Property ? static_cast<FSoftObjectProperty*>(Property)->GetExpectedClass() : NativeClass(Type), std::move(Target));
+						Property ? static_cast<FSoftObjectProperty*>(Property)->GetReferencedClass() : NativeClass(Type), std::move(Target));
 				}
 				case K::Struct:
 				{

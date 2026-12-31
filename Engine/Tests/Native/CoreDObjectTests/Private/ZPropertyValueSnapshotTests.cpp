@@ -176,47 +176,15 @@ namespace
 	}
 
 	template<typename T>
-	auto VectorNum(const void* Container) -> uint64
+	auto GSnapshotVectorHelper() -> const Durin::FArrayBinding*
 	{
-		return static_cast<uint64>(static_cast<const std::vector<T>*>(Container)->size());
-	}
-
-	template<typename T>
-	auto VectorElement(const void* Container, uint64 Index) -> const void*
-	{
-		return &(*static_cast<const std::vector<T>*>(Container))[static_cast<size_t>(Index)];
-	}
-
-	template<typename T>
-	auto MutableVectorElement(void* Container, uint64 Index) -> void*
-	{
-		return &(*static_cast<std::vector<T>*>(Container))[static_cast<size_t>(Index)];
-	}
-
-	template<typename T>
-	auto ResizeVector(void* Container, uint64 Num) -> bool
-	{
-		auto* Value = static_cast<std::vector<T>*>(Container);
-		while (Value->size() > Num)
-			Value->pop_back();
-		if constexpr (std::is_default_constructible_v<T>)
-		{
-			Value->resize(static_cast<size_t>(Num));
-			return true;
-		}
-		return Value->size() == Num;
-	}
-
-	template<typename T>
-	auto GSnapshotVectorHelper() -> const Durin::FArrayOps*
-	{
-		return Durin::ResolveArrayOps<std::vector<T>>();
+		return Durin::ResolveArrayBinding<std::vector<T>>();
 	}
 
 	using FEqualityMap = std::unordered_map<int32, std::string>;
-	auto GEqualityMapHelper() -> const Durin::FMapOps*
+	auto GEqualityMapHelper() -> const Durin::FMapBinding*
 	{
-		return Durin::ResolveMapOps<FEqualityMap>();
+		return Durin::ResolveMapBinding<FEqualityMap>();
 	}
 
 	struct FSnapshotOwner
@@ -250,20 +218,17 @@ namespace
 	{
 		std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
 		EnsureSnapshotTestsInitialized();
-		Durin::FNumericProperty ValueProperty(
+		Durin::FInt32Property ValueProperty(
 			Durin::FFieldVariant(), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Value)),
-			static_cast<uint16>(sizeof(int32)), Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Value))
 		);
 		Durin::FStringProperty LabelProperty(
 			Durin::FFieldVariant(), Durin::FName("Label"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Label)),
-			static_cast<uint16>(sizeof(std::string)), Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
+			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Label))
 		);
 		Durin::FNameProperty NameProperty(
 			Durin::FFieldVariant(), Durin::FName("Name"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Name)),
-			static_cast<uint16>(sizeof(Durin::FName)), Durin::DurinCodeGen::EPropertyGenFlags::Name, nullptr
+			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Name))
 		);
 		FSnapshotOwner Owner;
 		Owner.Value = 17;
@@ -299,19 +264,16 @@ namespace
 		EnsureSnapshotTestsInitialized();
 		Durin::FGuidProperty GuidProperty(
 			Durin::FFieldVariant(), Durin::FName("Guid"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Guid)),
-			static_cast<uint16>(sizeof(Durin::FGuid)), Durin::DurinCodeGen::EPropertyGenFlags::Guid, nullptr
+			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Guid))
 		);
 		Durin::FArrayProperty GuidArrayProperty(
 			Durin::FFieldVariant(), Durin::FName("Guids"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, Guids)),
-			static_cast<uint16>(sizeof(std::vector<Durin::FGuid>)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr, GSnapshotVectorHelper<Durin::FGuid>()
+			static_cast<uint16>(sizeof(std::vector<Durin::FGuid>)), GSnapshotVectorHelper<Durin::FGuid>()
 		);
 		Durin::FGuidProperty GuidArrayInner(
 			Durin::FFieldVariant(&GuidArrayProperty), Durin::FName("Guids_Inner"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, static_cast<uint16>(sizeof(Durin::FGuid)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Guid, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		GuidArrayProperty.SetInner(&GuidArrayInner);
 
@@ -322,8 +284,7 @@ namespace
 		NestedStruct.InitializeOps(&Durin::GetDStructOps<FNestedGuid>());
 		Durin::FGuidProperty NestedValueProperty(
 			Durin::FFieldVariant(&NestedStruct), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FNestedGuid, Value)),
-			static_cast<uint16>(sizeof(Durin::FGuid)), Durin::DurinCodeGen::EPropertyGenFlags::Guid, nullptr
+			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FNestedGuid, Value))
 		);
 		NestedStruct.SetChildProperties(&NestedValueProperty);
 		ASSERT_TRUE(NestedStruct.Link());
@@ -384,7 +345,6 @@ namespace
 			Durin::EPropertyFlags::None, 1,
 			static_cast<uint16>(offsetof(FMathSnapshotOwner, Vectors)),
 			static_cast<uint16>(sizeof(std::vector<Durin::FVector3>)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr,
 			GSnapshotVectorHelper<Durin::FVector3>()
 		);
 		Durin::FStructProperty VectorsInner(
@@ -437,13 +397,12 @@ namespace
 			Durin::FFieldVariant(), Durin::FName("References"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FSnapshotOwner, References)),
 			static_cast<uint16>(sizeof(std::vector<Durin::TObjectPtr<Durin::DObject>>)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr,
 			GSnapshotVectorHelper<Durin::TObjectPtr<Durin::DObject>>()
 		);
 		Durin::FObjectProperty InnerProperty(
 			Durin::FFieldVariant(&ReferencesProperty), Durin::FName("References_Inner"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, 0, static_cast<uint16>(sizeof(Durin::TObjectPtr<Durin::DObject>)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(), true,
+			Durin::DObject::StaticClass(), true,
 			[](const void* Value) -> Durin::DObject* {
 				return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get();
 			},
@@ -504,7 +463,6 @@ namespace
 			Durin::FFieldVariant(), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FObjectOwner, Value)),
 			static_cast<uint16>(sizeof(Durin::TObjectPtr<Durin::DObject>)),
-			Durin::DurinCodeGen::EPropertyGenFlags::Object,
 			Durin::DObject::StaticClass(), true,
 			[](const void* Value) -> Durin::DObject* {
 				return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get();
@@ -588,21 +546,17 @@ TEST(FReflectedStructConsumerTests, UnavailableConstructionLeavesNestedArrayUnch
 		);
 		Durin::FArrayProperty Array(
 			Durin::FFieldVariant(), Durin::FName("Values"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<FNoDefault>),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr, GSnapshotVectorHelper<FNoDefault>()
+			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<FNoDefault>), GSnapshotVectorHelper<FNoDefault>()
 		);
 		Array.SetInner(&Inner);
 		std::vector<FNoDefault> Values;
 		Values.emplace_back(7);
 
-		const auto Resize = Array.Resize(&Values, 2);
-		EXPECT_FALSE(Resize);
+		const Durin::FScriptArrayHelper View(Array, &Values);
+		EXPECT_EQ(View.Resize(2), Durin::EContainerOpResult::Unsupported);
 		EXPECT_EQ(Values.size(), 1u);
 		EXPECT_EQ(Values[0].Value, 7);
-		EXPECT_EQ(Resize.error().Requirement, Durin::EPropertyContainerRequirement::DefaultConstruct);
-		EXPECT_EQ(Resize.error().CurrentCount, 1u);
-		EXPECT_EQ(Resize.error().RequestedCount, 2u);
-		EXPECT_TRUE(Array.Resize(&Values, 0));
+		EXPECT_EQ(View.Resize(0), Durin::EContainerOpResult::Success);
 		EXPECT_TRUE(Values.empty());
 
 		Durin::FReflectedValueStorage Storage;
@@ -617,15 +571,14 @@ TEST(FReflectedStructConsumerTests, UnavailableConstructionLeavesNestedArrayUnch
 			Durin::EObjectFlags::Transient
 		);
 		MoveOnlyStruct.InitializeOps(&Durin::GetDStructOps<StructConsumerTest::FMoveOnly>());
+		using FMoveOnlyMap = std::unordered_map<int32, StructConsumerTest::FMoveOnly>;
 		Durin::FMapProperty Map(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap),
-			Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, GEqualityMapHelper()
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FMoveOnlyMap), Durin::ResolveMapBinding<FMoveOnlyMap>()
 		);
-		Durin::FNumericProperty Key(
+		Durin::FInt32Property Key(
 			Durin::FFieldVariant(&Map), Durin::FName("Map_Key"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		Durin::FStructProperty MoveOnlyValue(
 			Durin::FFieldVariant(&Map), Durin::FName("Map_Value"), Durin::EObjectFlags::NoFlags,
@@ -633,27 +586,23 @@ TEST(FReflectedStructConsumerTests, UnavailableConstructionLeavesNestedArrayUnch
 		);
 		Map.SetKeyProp(&Key);
 		Map.SetValueProp(&MoveOnlyValue);
-		FEqualityMap MapValue;
+		FMoveOnlyMap MapValue;
 		const int32 MapKey = 3;
 		const StructConsumerTest::FMoveOnly ProposedValue;
-		const auto Insert = Map.Insert(&MapValue, &MapKey, &ProposedValue);
-		EXPECT_FALSE(Insert);
+		const Durin::FScriptMapHelper MapView(Map, &MapValue);
+		EXPECT_EQ(MapView.Insert(&MapKey, &ProposedValue), Durin::EContainerOpResult::Unsupported);
 		EXPECT_TRUE(MapValue.empty());
-		EXPECT_EQ(Insert.error().Requirement, Durin::EPropertyContainerRequirement::CopyConstruct);
-		EXPECT_EQ(Insert.error().ValuePropertyName, "Map_Value");
 	}
 
-TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDuplicateKeys)
+	TEST(FScriptContainerTests, ArchiveRejectsTruncationOversizedArraysAndDuplicateKeys)
 	{
-		Durin::FNumericProperty ArrayInner(
+		Durin::FInt32Property ArrayInner(
 			Durin::FFieldVariant(), Durin::FName("Values_Inner"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		Durin::FArrayProperty ArrayProperty(
 			Durin::FFieldVariant(), Durin::FName("Values"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<int32>),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr,
 			GSnapshotVectorHelper<int32>()
 		);
 		ArrayProperty.SetInner(&ArrayInner);
@@ -664,12 +613,23 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 		Durin::SerializeReflectedPropertyValue(ArrayWriter, ArrayProperty, &SourceArray);
 		ASSERT_FALSE(ArrayWriter.IsError()) << ArrayWriter.GetError();
 		ASSERT_GT(ArrayBytes.size(), 1u);
+		struct FOwner { int32 Sentinel = 17; std::vector<int32> Items; } Owner;
+		ArrayProperty.SetValueAccessors(
+			[](void* Object, uint32) -> void* { return &static_cast<FOwner*>(Object)->Items; },
+			[](const void* Object, uint32) -> const void* { return &static_cast<const FOwner*>(Object)->Items; });
+		Durin::FObjectMemoryReader Complete(ArrayBytes);
+		Durin::SerializeReflectedPropertyValue(Complete, ArrayProperty, &Owner);
+		ASSERT_FALSE(Complete.IsError()) << Complete.GetError();
+		EXPECT_EQ(Owner.Items, SourceArray);
+		EXPECT_EQ(Owner.Sentinel, 17);
+		ArrayProperty.SetValueAccessors(nullptr, nullptr);
 		ArrayBytes.pop_back();
 
-		std::vector<int32> DestinationArray;
+		std::vector<int32> DestinationArray{42};
 		Durin::FObjectMemoryReader ArrayReader(ArrayBytes);
 		Durin::SerializeReflectedPropertyValue(ArrayReader, ArrayProperty, &DestinationArray);
 		ASSERT_TRUE(ArrayReader.IsError());
+		EXPECT_EQ(DestinationArray, std::vector<int32>{42});
 
 		Durin::FByteBuffer OversizedBytes;
 		Durin::FObjectMemoryWriter OversizedWriter(OversizedBytes);
@@ -684,18 +644,15 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 
 		Durin::FMapProperty MapProperty(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap),
-			Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, GEqualityMapHelper()
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap), GEqualityMapHelper()
 		);
-		Durin::FNumericProperty MapKey(
+		Durin::FInt32Property MapKey(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Key"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		Durin::FStringProperty MapValue(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::string),
-			Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		MapProperty.SetKeyProp(&MapKey);
 		MapProperty.SetValueProp(&MapValue);
@@ -712,29 +669,27 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 		MapWriter << SecondValue;
 		ASSERT_FALSE(MapWriter.IsError()) << MapWriter.GetError();
 
-		FEqualityMap DestinationMap;
+		FEqualityMap DestinationMap{{9, "preserved"}};
 		Durin::FObjectMemoryReader MapReader(MapBytes);
 		Durin::SerializeReflectedPropertyValue(MapReader, MapProperty, &DestinationMap);
 		ASSERT_TRUE(MapReader.IsError());
+		EXPECT_EQ(DestinationMap, (FEqualityMap{{9, "preserved"}}));
 		EXPECT_NE(MapReader.GetError().find("MapDuplicateKey"), std::string_view::npos);
 	}
 
-	TEST(FReflectedContainerOpsTests, MapVisitorTraversesEachEntryExactlyOnce)
+	TEST(FScriptContainerTests, MapVisitorTraversesEachEntryExactlyOnce)
 	{
 		Durin::FMapProperty MapProperty(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap),
-			Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, GEqualityMapHelper()
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap), GEqualityMapHelper()
 		);
-		Durin::FNumericProperty KeyProperty(
+		Durin::FInt32Property KeyProperty(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Key"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		Durin::FStringProperty ValueProperty(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::string),
-			Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		MapProperty.SetKeyProp(&KeyProperty);
 		MapProperty.SetValueProp(&ValueProperty);
@@ -745,47 +700,45 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 			for (uint64 Index = 0; Index < Count; ++Index)
 				Value.emplace(static_cast<int32>(Index), std::to_string(Index));
 
+			const Durin::FScriptMapHelper View(MapProperty, &Value);
 			uint64 Visits = 0;
-			EXPECT_EQ(MapProperty.VisitEntries(&Value, [](void* Context, const void*, const void*) -> bool {
+			EXPECT_EQ(View.Visit([](void* Context, const void*, const void*) -> bool {
 					++*static_cast<uint64*>(Context);
 					return true; }, &Visits), Durin::EContainerOpResult::Success);
 			EXPECT_EQ(Visits, Count);
 
 			uint64 MutableVisits = 0;
-			EXPECT_EQ(MapProperty.VisitMutableEntries(&Value, [](void* Context, const void*, void* Mapped) -> bool {
+			EXPECT_EQ(View.VisitMutable([](void* Context, const void*, void* Mapped) -> bool {
 					++*static_cast<uint64*>(Context);
 					static_cast<std::string*>(Mapped)->append("!");
 					return true; }, &MutableVisits), Durin::EContainerOpResult::Success);
 			EXPECT_EQ(MutableVisits, Count);
 
 			uint64 EarlyStopVisits = 0;
-			EXPECT_EQ(MapProperty.VisitEntries(&Value, [](void* Context, const void*, const void*) -> bool {
+			EXPECT_EQ(View.Visit([](void* Context, const void*, const void*) -> bool {
 					++*static_cast<uint64*>(Context);
 					return false; }, &EarlyStopVisits), Durin::EContainerOpResult::Success);
 			EXPECT_EQ(EarlyStopVisits, Count == 0 ? 0u : 1u);
 		}
 	}
 
-	TEST(FReflectedContainerOpsTests, MoveElementPreservesInterveningOrderAndRejectsBadIndices)
+	TEST(FScriptContainerTests, MoveElementPreservesInterveningOrderAndRejectsBadIndices)
 	{
 		using namespace Durin;
-		const auto* Ops = ResolveArrayOps<std::vector<std::string>>();
-		ASSERT_TRUE(IsValidArrayOps(Ops));
-		ASSERT_TRUE(Ops->MoveElement);
+		Durin::FArrayProperty Property({}, "Property", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<std::string>), Durin::ResolveArrayBinding<std::vector<std::string>>());
 		std::vector<std::string> Values{"one", "two", "three", "four"};
+		const FScriptArrayHelper View(Property, &Values);
 		const auto Original = Values;
-		ASSERT_EQ(Ops->MoveElement(&Values, 0, 3), EContainerOpResult::Success);
+		ASSERT_EQ(View.MoveElement(0, 3), EContainerOpResult::Success);
 		EXPECT_EQ(Values, (std::vector<std::string>{"two", "three", "four", "one"}));
-		ASSERT_EQ(Ops->MoveElement(&Values, 3, 0), EContainerOpResult::Success);
-		EXPECT_EQ(Ops->MoveElement(&Values, 4, 1), EContainerOpResult::OutOfRange);
-		EXPECT_EQ(Ops->MoveElement(&Values, 2, 4), EContainerOpResult::OutOfRange);
+		ASSERT_EQ(View.MoveElement(3, 0), EContainerOpResult::Success);
+		EXPECT_EQ(View.MoveElement(4, 1), EContainerOpResult::OutOfRange);
+		EXPECT_EQ(View.MoveElement(2, 4), EContainerOpResult::OutOfRange);
 		EXPECT_EQ(Values, Original);
-		auto Missing = *Ops;
-		Missing.MoveElement = nullptr;
-		EXPECT_FALSE(IsValidArrayOps(&Missing));
 	}
 
-	TEST(FReflectedContainerOpsTests, FailedReorderPreservesCopyOnlyElements)
+	TEST(FScriptContainerTests, FailedReorderPreservesCopyOnlyElements)
 	{
 		struct FItem
 		{
@@ -800,39 +753,26 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 		std::vector<FItem> Items;
 		Items.reserve(3);
 		for (int Value : {1, 2, 3}) Items.emplace_back(Value);
-		const auto* Ops = Durin::ResolveArrayOps<std::vector<FItem>>();
-		ASSERT_TRUE(Ops->MoveElement);
-		EXPECT_EQ(Ops->MoveElement(&Items, 2, 0), Durin::EContainerOpResult::ConstructionFailure);
+		Durin::FArrayProperty Property({}, "Property", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(decltype(Items)), Durin::ResolveArrayBinding<decltype(Items)>());
+		const Durin::FScriptArrayHelper View(Property, &Items);
+		EXPECT_EQ(View.MoveElement(2, 0), Durin::EContainerOpResult::ConstructionFailure);
 		ASSERT_EQ(Items.size(), 3u);
 		EXPECT_EQ(Items[0].Value, 1);
 		EXPECT_EQ(Items[1].Value, 2);
 		EXPECT_EQ(Items[2].Value, 3);
 	}
 
-	TEST(FReflectedContainerOpsTests, DescriptorValidationAndUnsupportedCapabilitiesAreStable)
+	TEST(FScriptContainerTests, ImmovableElementsRejectGrowth)
 	{
-		const Durin::FArrayOps* IntOps = Durin::ResolveArrayOps<std::vector<int32>>();
-		ASSERT_TRUE(Durin::IsValidArrayOps(IntOps));
-		EXPECT_TRUE(Durin::EnumHasAllFlags(IntOps->Flags, Durin::EArrayOpsFlags::DefaultGrow | Durin::EArrayOpsFlags::Reserve));
-
-		Durin::FArrayOps InvalidVersion = *IntOps;
-		++InvalidVersion.Version;
-		EXPECT_FALSE(Durin::IsValidArrayOps(&InvalidVersion));
-		Durin::FArrayOps MissingCallback = *IntOps;
-		MissingCallback.VisitConst = nullptr;
-		EXPECT_FALSE(Durin::IsValidArrayOps(&MissingCallback));
-
-		const Durin::FArrayOps* ImmovableOps = Durin::ResolveArrayOps<std::vector<StructConsumerTest::FImmovable>>();
-		ASSERT_TRUE(Durin::IsValidArrayOps(ImmovableOps));
-		EXPECT_FALSE(ImmovableOps->MoveElement);
-		EXPECT_FALSE(Durin::EnumHasAnyFlags(ImmovableOps->Flags, Durin::EArrayOpsFlags::Reserve));
-		EXPECT_FALSE(Durin::EnumHasAnyFlags(ImmovableOps->Flags, Durin::EArrayOpsFlags::DefaultGrow));
+		Durin::FArrayProperty Property({}, "Property", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(std::vector<StructConsumerTest::FImmovable>), Durin::ResolveArrayBinding<std::vector<StructConsumerTest::FImmovable>>());
 		std::vector<StructConsumerTest::FImmovable> Values;
-		EXPECT_EQ(ImmovableOps->Resize(&Values, 1), Durin::EContainerOpResult::Unsupported);
+		EXPECT_EQ(Durin::FScriptArrayHelper(Property, &Values).Resize(1), Durin::EContainerOpResult::Unsupported);
 		EXPECT_TRUE(Values.empty());
 	}
 
-	TEST(FReflectedContainerOpsTests, KeyRenamePreservesMappedValueAcrossRehash)
+	TEST(FScriptContainerTests, KeyRenamePreservesMappedValueAcrossRehash)
 	{
 		using FMap = std::unordered_map<int32, int32>;
 		FMap Map;
@@ -842,7 +782,9 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 		for (int32 Key = 0; Key < static_cast<int32>(Buckets); ++Key) Map.emplace(Key, Key + 10);
 		const int32 NewKey = -1;
 		const auto* OldKey = &Map.find(0)->first;
-		ASSERT_EQ(Durin::ResolveMapOps<FMap>()->RenameKey(&Map, OldKey, &NewKey), Durin::EContainerOpResult::Success);
+		Durin::FMapProperty Property({}, "Property", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), Durin::ResolveMapBinding<FMap>());
+		ASSERT_EQ(Durin::FScriptMapHelper(Property, &Map).RenameKey(OldKey, &NewKey), Durin::EContainerOpResult::Success);
 		EXPECT_GT(Map.bucket_count(), Buckets);
 		EXPECT_EQ(Map.size(), Buckets);
 		EXPECT_FALSE(Map.contains(0));
@@ -850,14 +792,27 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 		EXPECT_EQ(Map.at(1), 11);
 	}
 
-	TEST(FReflectedContainerOpsTests, ValueStorageCopiesNestedContainersWithoutAliasing)
+	TEST(FScriptContainerTests, MapInsertsAndRenamesWithoutAssigningMappedValues)
+	{
+		struct FValue { const int32 Number; };
+		using FMap = std::unordered_map<int32, FValue>;
+		Durin::FMapProperty Property({}, "Property", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), Durin::ResolveMapBinding<FMap>());
+		FMap Values;
+		const Durin::FScriptMapHelper View(Property, &Values);
+		const int32 Key = 1, NewKey = 2;
+		const FValue Value{42};
+		ASSERT_EQ(View.Insert(&Key, &Value), Durin::EContainerOpResult::Success);
+		ASSERT_EQ(View.RenameKey(&Key, &NewKey), Durin::EContainerOpResult::Success);
+		EXPECT_EQ(Values.at(NewKey).Number, 42);
+	}
+
+	TEST(FScriptContainerTests, ValueStorageCopiesNestedContainersWithoutAliasing)
 	{
 		using FMap = std::unordered_map<int32, std::vector<std::string>>;
-		const auto& Ops = *Durin::ResolveMapOps<FMap>();
+		const auto& Ops = *Durin::ResolveMapBinding<FMap>();
 		Durin::FMapProperty Property({}, "NestedMap", Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, &Ops);
-		Property.SetValueLifecycle(Ops.ContainerSize, Ops.ContainerAlignment, Ops.Initialize, Ops.Destroy,
-			Ops.CopyConstruct, Ops.CopyAssign);
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), &Ops);
 		FMap Source{{1, {"saved", "second"}}};
 		Durin::FReflectedValueStorage Copy;
 		ASSERT_TRUE(Copy.CopyConstruct(&Property, &Source));
@@ -871,43 +826,38 @@ TEST(FReflectedContainerOpsTests, ArchiveRejectsTruncationOversizedArraysAndDupl
 		EXPECT_EQ(Value.at(1)[0], "edited");
 	}
 
-TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAndMalformedDescriptors)
+	TEST(FScriptContainerTests, NestedMoveOnlyElementsDoNotSupportCopy)
 	{
 		using FMoveOnly = std::unique_ptr<int32>;
 		using FNested = std::vector<std::vector<FMoveOnly>>;
-		const auto& Array = *Durin::ResolveArrayOps<FNested>();
-		EXPECT_EQ(Array.CopyConstruct, nullptr);
-		EXPECT_EQ(Array.CopyAssign, nullptr);
-		EXPECT_TRUE(Durin::IsValidArrayOps(&Array));
+		Durin::FArrayProperty Array({}, "Array", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FNested), Durin::ResolveArrayBinding<FNested>());
+		FNested Values;
+		Durin::FReflectedValueStorage Copy;
+		EXPECT_FALSE(Copy.CopyConstruct(&Array, &Values));
 		using FMap = std::unordered_map<int32, std::vector<FMoveOnly>>;
-		const auto& Map = *Durin::ResolveMapOps<FMap>();
-		EXPECT_EQ(Map.CopyConstruct, nullptr);
-		EXPECT_EQ(Map.CopyAssign, nullptr);
-		EXPECT_EQ(Map.InsertCopy, nullptr);
-		EXPECT_TRUE(Durin::IsValidMapOps(&Map));
-		auto Invalid = *Durin::ResolveArrayOps<std::vector<int32>>();
-		Invalid.CopyConstruct = nullptr;
-		EXPECT_FALSE(Durin::IsValidArrayOps(&Invalid));
-		auto InvalidMap = *Durin::ResolveMapOps<std::unordered_map<int32, int32>>();
-		InvalidMap.CopyAssign = nullptr;
-		EXPECT_FALSE(Durin::IsValidMapOps(&InvalidMap));
+		Durin::FMapProperty Map({}, "Map", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), Durin::ResolveMapBinding<FMap>());
+		FMap Entries;
+		EXPECT_FALSE(Copy.CopyConstruct(&Map, &Entries));
 	}
 
-	TEST(FReflectedContainerOpsTests, DetachedCommitOwnsOldStorageAndRollbackLeavesDestinationUntouched)
+	TEST(FScriptContainerTests, DetachedCommitOwnsOldStorageAndRollbackLeavesDestinationUntouched)
 	{
 		using FTracked = StructConsumerTest::FLifetimeTracked;
 		using FTrackedArray = std::vector<FTracked>;
-		const Durin::FArrayOps& ArrayOps = *Durin::ResolveArrayOps<FTrackedArray>();
+		Durin::FArrayProperty Array({}, "Array", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FTrackedArray), Durin::ResolveArrayBinding<FTrackedArray>());
 		FTracked::ResetCounts();
 		{
 			FTrackedArray Destination(1);
 			Destination[0].Value = 7;
-			Durin::FDetachedContainerStorage Detached;
-			ASSERT_EQ(Detached.Create(ArrayOps), Durin::EContainerOpResult::Success);
-			ASSERT_EQ(ArrayOps.Resize(Detached.Get(), 2), Durin::EContainerOpResult::Success);
+			Durin::FReflectedValueStorage Detached;
+			ASSERT_TRUE(Detached.ConstructStandalone(Array));
+			ASSERT_EQ(Durin::FScriptArrayHelper(Array, Detached.GetValue()).Resize(2), Durin::EContainerOpResult::Success);
 			EXPECT_EQ(Destination.size(), 1u);
 			EXPECT_EQ(Destination[0].Value, 7);
-			ASSERT_EQ(ArrayOps.Commit(&Destination, Detached.Get()), Durin::EContainerOpResult::Success);
+			ASSERT_EQ(Durin::FScriptArrayHelper(Array, &Destination).Commit(Detached.GetValue()), Durin::EContainerOpResult::Success);
 			EXPECT_EQ(Destination.size(), 2u);
 			Detached.Reset();
 			EXPECT_EQ(FTracked::DestroyCount, 2);
@@ -917,15 +867,17 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(FTracked::DestroyCount, 4);
 
 		using FMap = std::unordered_map<int32, std::string>;
-		const Durin::FMapOps& MapOps = *Durin::ResolveMapOps<FMap>();
+		Durin::FMapProperty Map({}, "Map", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FMap), Durin::ResolveMapBinding<FMap>());
 		FMap Destination{{9, "sentinel"}};
-		Durin::FDetachedContainerStorage Detached;
-		ASSERT_EQ(Detached.Create(MapOps), Durin::EContainerOpResult::Success);
+		Durin::FReflectedValueStorage Detached;
+		ASSERT_TRUE(Detached.ConstructStandalone(Map));
+		const Durin::FScriptMapHelper Staged(Map, Detached.GetValue());
 		const int32 Key = 1;
 		const std::string First = "first";
 		const std::string Duplicate = "duplicate";
-		EXPECT_EQ(MapOps.InsertCopy(Detached.Get(), &Key, &First), Durin::EContainerOpResult::Success);
-		EXPECT_EQ(MapOps.InsertCopy(Detached.Get(), &Key, &Duplicate), Durin::EContainerOpResult::DuplicateKey);
+		EXPECT_EQ(Staged.Insert(&Key, &First), Durin::EContainerOpResult::Success);
+		EXPECT_EQ(Staged.Insert(&Key, &Duplicate), Durin::EContainerOpResult::DuplicateKey);
 		EXPECT_EQ(Destination, (FMap{{9, "sentinel"}}));
 		Detached.Reset();
 		EXPECT_EQ(Destination, (FMap{{9, "sentinel"}}));
@@ -934,10 +886,9 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 	TEST(FReflectedStructConsumerTests, LogicalEqualityUsesFieldsAssociationsAndExactFloatingBits)
 	{
 		std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
-		Durin::FNumericProperty DoubleProperty(
+		Durin::FDoubleProperty DoubleProperty(
 			Durin::FFieldVariant(), Durin::FName("Double"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(double),
-			Durin::DurinCodeGen::EPropertyGenFlags::Double, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		double PositiveZero = 0.0;
 		double NegativeZero = -0.0;
@@ -983,26 +934,18 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 
 		Durin::FMapProperty MapProperty(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap),
-			Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, GEqualityMapHelper()
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap), GEqualityMapHelper()
 		);
-		Durin::FNumericProperty KeyProperty(
+		Durin::FInt32Property KeyProperty(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Key"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		Durin::FStringProperty ValueProperty(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::string),
-			Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		MapProperty.SetKeyProp(&KeyProperty);
 		MapProperty.SetValueProp(&ValueProperty);
-		MapProperty.SetValueLifecycle(
-			sizeof(FEqualityMap), alignof(FEqualityMap),
-			&Durin::DurinCodeGen::InitializePropertyValue<FEqualityMap>,
-			&Durin::DurinCodeGen::DestroyPropertyValue<FEqualityMap>
-		);
 		FEqualityMap LeftMap;
 		LeftMap.emplace(1, "one");
 		LeftMap.emplace(2, "two");
@@ -1022,12 +965,11 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(LeftSnapshot.GetBytes(), RightSnapshot.GetBytes());
 	}
 
-	TEST(FReflectedStructConsumerTests, LogicalIdentityDistinguishesDifferencesFromUnsupportedSemantics)
+	TEST(FReflectedStructConsumerTests, LogicalIdentityReportsFixedArrayDifference)
 	{
-		Durin::FNumericProperty Values(
+		Durin::FInt32Property Values(
 			Durin::FFieldVariant(), Durin::FName("Values"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 2, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 2, 0
 		);
 		const std::array<int32, 2> LeftValues{7, 11};
 		const std::array<int32, 2> RightValues{7, 13};
@@ -1040,50 +982,21 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		EXPECT_EQ(Diagnostic.LogicalKind, Durin::DurinCodeGen::EPropertyGenFlags::Int32);
 		EXPECT_EQ(Diagnostic.Reason, Durin::EPropertyIdentityReason::ValueMismatch);
 		EXPECT_FALSE(Durin::ArePropertyValuesIdentical(&Values, &LeftValues, 1, &RightValues, 1));
-
-		using FArray = std::vector<int32>;
-		Durin::FArrayOps MissingRandomAccess = *Durin::ResolveArrayOps<FArray>();
-		MissingRandomAccess.Flags &= ~Durin::EArrayOpsFlags::RandomAccess;
-		MissingRandomAccess.GetConstAt = nullptr;
-		MissingRandomAccess.GetMutableAt = nullptr;
-		Durin::FArrayProperty ArrayProperty(
-			Durin::FFieldVariant(), Durin::FName("Array"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FArray),
-			Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr, &MissingRandomAccess
-		);
-		Durin::FNumericProperty Inner(
-			Durin::FFieldVariant(&ArrayProperty), Durin::FName("Array_Inner"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
-		);
-		ArrayProperty.SetInner(&Inner);
-		const FArray LeftArray{1};
-		const FArray RightArray{2};
-		EXPECT_EQ(
-			Durin::ComparePropertyValues(&ArrayProperty, &LeftArray, 0, &RightArray, 0, &Diagnostic),
-			Durin::EPropertyIdentityResult::Unsupported
-		);
-		EXPECT_EQ(Diagnostic.PropertyPath, "Array");
-		EXPECT_EQ(Diagnostic.Reason, Durin::EPropertyIdentityReason::ContainerOperationFailed);
-		EXPECT_FALSE(Durin::ArePropertyValuesIdentical(&ArrayProperty, &LeftArray, 0, &RightArray, 0));
 	}
 
 	TEST(FReflectedStructConsumerTests, LogicalIdentityReportsCanonicalMapPathsIndependentOfIterationOrder)
 	{
 		Durin::FMapProperty MapProperty(
 			Durin::FFieldVariant(), Durin::FName("Map"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap),
-			Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr, GEqualityMapHelper()
+			Durin::EPropertyFlags::None, 1, 0, sizeof(FEqualityMap), GEqualityMapHelper()
 		);
-		Durin::FNumericProperty KeyProperty(
+		Durin::FInt32Property KeyProperty(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Key"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		Durin::FStringProperty ValueProperty(
 			Durin::FFieldVariant(&MapProperty), Durin::FName("Map_Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, sizeof(std::string),
-			Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
+			Durin::EPropertyFlags::None, 1, 0
 		);
 		MapProperty.SetKeyProp(&KeyProperty);
 		MapProperty.SetValueProp(&ValueProperty);
@@ -1109,7 +1022,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 	TEST(FReflectedStructConsumerTests, LogicalIdentityRejectsDescriptorCyclesAndExcessiveDepth)
 	{
 		Durin::FDStructOps CompleteOps;
-		CompleteOps.Flags = Durin::EDStructOpsFlags::AuthoredFieldsComplete;
+		CompleteOps.bHasCompleteAuthoredFields = true;
 		std::array<std::byte, 64> Left{};
 		std::array<std::byte, 64> Right{};
 
@@ -1192,8 +1105,7 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 		Struct.InitializeOps(&Durin::GetDStructOps<FHiddenReference>());
 		using FValues = std::vector<FHiddenReference>;
 		Durin::FArrayProperty Property({}, "Hidden", Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 2, 0, sizeof(FValues), Durin::DurinCodeGen::EPropertyGenFlags::Array,
-			nullptr, GSnapshotVectorHelper<FHiddenReference>());
+			Durin::EPropertyFlags::None, 2, 0, sizeof(FValues), GSnapshotVectorHelper<FHiddenReference>());
 		Durin::FStructProperty Inner(Durin::FFieldVariant(&Property), "Element", Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, 0, &Struct);
 		Property.SetInner(&Inner);
@@ -1230,11 +1142,10 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 			sizeof(FValue), alignof(FValue), Durin::EObjectFlags::Transient
 		);
 		Struct.InitializeOps(&Durin::GetDStructOps<FValue>());
-		Durin::FNumericProperty ReflectedValue(
+		Durin::FInt32Property ReflectedValue(
 			Durin::FFieldVariant(&Struct), Durin::FName("Value"),
 			Durin::EObjectFlags::NoFlags, Durin::EPropertyFlags::None, 1,
-			static_cast<uint16>(offsetof(FValue, Value)), sizeof(int32),
-			Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+			static_cast<uint16>(offsetof(FValue, Value))
 		);
 		Struct.SetChildProperties(&ReflectedValue);
 		Durin::FStructProperty Property(
@@ -1289,8 +1200,8 @@ TEST(FReflectedStructConsumerTests, TypedStorageFailureOwnsContextAndPreservesLi
 	using namespace Durin;
 	std::expected<void, FPropertyValueError> Saved;
 	{
-		FNumericProperty Property({}, "TemporaryValue", EObjectFlags::NoFlags,
-			EPropertyFlags::None, 2, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+		FInt32Property Property({}, "TemporaryValue", EObjectFlags::NoFlags,
+			EPropertyFlags::None, 2, 0);
 		FReflectedValueStorage Storage;
 		Saved = Storage.DefaultConstruct(&Property, 5);
 		ASSERT_FALSE(Saved);
@@ -1325,8 +1236,8 @@ TEST(FPropertyValueSnapshotTests, TypedSnapshotValidationOwnsContextAndPreserves
 	using namespace Durin;
 	std::expected<void, FPropertySnapshotError> Saved;
 	{
-		FNumericProperty Property({}, "TemporarySnapshot", EObjectFlags::NoFlags,
-			EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+		FInt32Property Property({}, "TemporarySnapshot", EObjectFlags::NoFlags,
+			EPropertyFlags::None, 1, 0);
 		int32 Value = 42;
 		FPropertyValueSnapshotPayload Payload;
 		ASSERT_TRUE(CapturePropertyValuePayload(&Property, &Value, 0, Payload));
@@ -1367,14 +1278,14 @@ TEST(FPropertyValueSnapshotTests, SnapshotReportsUnavailableMapValueConstruction
 	DStruct Struct(EC_StaticConstructor, "Tests::SnapshotNoDefault", "SnapshotNoDefault",
 		sizeof(V), alignof(V), EObjectFlags::Transient);
 	Struct.InitializeOps(&GetDStructOps<V>());
-	FNumericProperty Field(FFieldVariant(&Struct), "Value", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+	FInt32Property Field(FFieldVariant(&Struct), "Value", EObjectFlags::NoFlags,
+		EPropertyFlags::None, 1, 0);
 	Struct.SetChildProperties(&Field);
 	ASSERT_TRUE(Struct.Link());
 	FMapProperty Map({}, "Values", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0,
-		sizeof(M), DurinCodeGen::EPropertyGenFlags::Map, nullptr, ResolveMapOps<M>());
-	FNumericProperty Key(FFieldVariant(&Map), "Key", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+		sizeof(M), ResolveMapBinding<M>());
+	FInt32Property Key(FFieldVariant(&Map), "Key", EObjectFlags::NoFlags,
+		EPropertyFlags::None, 1, 0);
 	FStructProperty Value(FFieldVariant(&Map), "Element", EObjectFlags::NoFlags,
 		EPropertyFlags::None, 1, 0, &Struct);
 	Map.SetKeyProp(&Key);
@@ -1395,11 +1306,11 @@ TEST(FPropertyValueSnapshotTests, SnapshotRejectsInvalidMapKey)
 	using namespace Durin;
 	using M = std::unordered_map<int32, int32>;
 	FMapProperty Map({}, "UnsupportedKeyMap", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0,
-		sizeof(M), DurinCodeGen::EPropertyGenFlags::Map, nullptr, ResolveMapOps<M>());
+		sizeof(M), ResolveMapBinding<M>());
 	FEnumProperty Key(FFieldVariant(&Map), "UnknownKeyEnum", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Enum, nullptr, nullptr);
-	FNumericProperty Value(FFieldVariant(&Map), "Value", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+		EPropertyFlags::None, 1, 0, sizeof(int32), nullptr);
+	FInt32Property Value(FFieldVariant(&Map), "Value", EObjectFlags::NoFlags,
+		EPropertyFlags::None, 1, 0);
 	Map.SetKeyProp(&Key);
 	Map.SetValueProp(&Value);
 	M Input;
@@ -1416,12 +1327,18 @@ TEST(FPropertyValueSnapshotTests, SaveOverrideCopyFailureDoesNotPublishEntry)
 	using namespace Durin;
 	DClass Class(EC_StaticConstructor, "Tests::OverrideCopyOwner", sizeof(DObject), alignof(DObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
-	FNumericProperty Property(FFieldVariant(&Class), "Value", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+	struct FRejectCopy
+	{
+		FRejectCopy() = default;
+		FRejectCopy(const FRejectCopy&) { throw std::runtime_error("copy rejected"); }
+		auto operator=(const FRejectCopy&) -> FRejectCopy& = default;
+	};
+	FProperty Property(FFieldVariant(&Class), "Value", EObjectFlags::NoFlags,
+		EPropertyFlags::None, 1, 0, sizeof(FRejectCopy), &TNativeValueOps<FRejectCopy>);
 	Class.SetChildProperties(&Property);
 	DObject Object(FObjectInitializer{.Class = &Class, .Name = "OverrideOwner"});
 	FObjectSaveOverrides Overrides;
-	const auto Result = Overrides.AddPropertyValue(Object, Property, int32{17});
+	const auto Result = Overrides.AddPropertyValue(Object, Property, FRejectCopy{});
 	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, ESaveOverrideError::ValueCopyFailed);
 	EXPECT_EQ(Result.error().PropertyName, "Value");
@@ -1440,13 +1357,8 @@ TEST(FPropertyValueSnapshotTests, SaveOverrideSnapshotFailureDoesNotPublishEntry
 	struct FUnreflectedValue { int32 Value; };
 	DClass Class(EC_StaticConstructor, "Tests::OverrideSnapshotOwner", sizeof(DObject), alignof(DObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
-	FNumericProperty Property(FFieldVariant(&Class), "Opaque", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(FUnreflectedValue), DurinCodeGen::EPropertyGenFlags::None, nullptr);
-	Property.SetValueLifecycle(sizeof(FUnreflectedValue), alignof(FUnreflectedValue),
-		[](void* P) { std::construct_at(static_cast<FUnreflectedValue*>(P)); },
-		[](void* P) { std::destroy_at(static_cast<FUnreflectedValue*>(P)); },
-		[](void* D, const void* S) { std::construct_at(static_cast<FUnreflectedValue*>(D), *static_cast<const FUnreflectedValue*>(S)); },
-		[](void* D, const void* S) { *static_cast<FUnreflectedValue*>(D) = *static_cast<const FUnreflectedValue*>(S); });
+	FProperty Property(FFieldVariant(&Class), "Opaque", EObjectFlags::NoFlags,
+		EPropertyFlags::None, 1, 0, sizeof(FUnreflectedValue), &TNativeValueOps<FUnreflectedValue>);
 	Class.SetChildProperties(&Property);
 	DObject Object(FObjectInitializer{.Class = &Class, .Name = "OverrideOwner"});
 	FObjectSaveOverrides Overrides;
@@ -1486,12 +1398,13 @@ TEST(FPropertyValueSnapshotTests, DefaultCopyRejectsUnavailablePropertyLifecycle
 	using namespace Durin;
 	DClass Class(EC_StaticConstructor, "Tests::DefaultCopyOwner", sizeof(DObject), alignof(DObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
-	FNumericProperty Property(FFieldVariant(&Class), "Unavailable", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
+	FProperty Property(FFieldVariant(&Class), "Unavailable", EObjectFlags::NoFlags,
+		EPropertyFlags::None, 1, 0, sizeof(int32));
 	Class.SetChildProperties(&Property);
 	DObject Source(FObjectInitializer{.Class = &Class, .Name = "Source"});
 	DObject Destination(FObjectInitializer{.Class = &Class, .Name = "Destination"});
 	const auto Result = InitializeObjectFromDefaults(&Source, &Destination, {});
+	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, EObjectPropertyCopyError::ValueCopy);
 	EXPECT_EQ(Result.error().PropertyName, "Unavailable");
 }
@@ -1507,10 +1420,10 @@ TEST(FPropertyValueSnapshotTests, EditableCopyFailureRollsBackEarlierFields)
 	};
 	DClass Class(EC_StaticConstructor, "Tests::EditableCopyOwner", sizeof(FCopyObject), alignof(FCopyObject),
 		EObjectFlags::Transient, EClassFlags::None, EClassCastFlags::DClass, nullptr);
-	FNumericProperty First(FFieldVariant(&Class), "Value", EObjectFlags::NoFlags,
-		EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(FCopyObject, Value), sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-	FNumericProperty Second(FFieldVariant(&Class), "Opaque", EObjectFlags::NoFlags,
-		EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(FCopyObject, Opaque), sizeof(int32), DurinCodeGen::EPropertyGenFlags::None, nullptr);
+	FInt32Property First(FFieldVariant(&Class), "Value", EObjectFlags::NoFlags,
+		EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(FCopyObject, Value));
+	FProperty Second(FFieldVariant(&Class), "Opaque", EObjectFlags::NoFlags,
+		EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(FCopyObject, Opaque), sizeof(int32));
 	First.SetNext(&Second);
 	Class.SetChildProperties(&First);
 	FCopyObject Source(&Class, "Source"), Destination(&Class, "Destination");

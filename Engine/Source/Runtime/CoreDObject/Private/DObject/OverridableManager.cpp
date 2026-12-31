@@ -43,17 +43,9 @@ namespace Durin
 			if (Reason != R::None) return;
 			if (Depth > ArchiveMaxDepth) { Reason = R::UnprovenMetadata; return; }
 			if (!Property) { Reason = R::UnsupportedPath; return; }
-			switch (Property->GetKind())
-			{
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-				VisitType(static_cast<FStructProperty*>(Property)->GetStruct(), Depth + 1); break;
-			case DurinCodeGen::EPropertyGenFlags::Array:
-				VisitProperty(static_cast<FArrayProperty*>(Property)->GetInner(), Depth + 1); break;
-			case DurinCodeGen::EPropertyGenFlags::Map:
-				VisitProperty(static_cast<FMapProperty*>(Property)->GetKeyProp(), Depth + 1);
-				VisitProperty(static_cast<FMapProperty*>(Property)->GetValueProp(), Depth + 1); break;
-			default: break;
-			}
+			if (auto* Field = CastField<FStructProperty>(Property))
+				VisitType(Field->GetStruct(), Depth + 1);
+			else Property->VisitInnerFields([&](FProperty* Child) { VisitProperty(Child, Depth + 1); });
 		};
 		for (auto* Class = Object.GetClass(); Class && Reason == R::None; Class = Class->GetSuperClass()) VisitType(Class, 0);
 	}
@@ -129,7 +121,7 @@ namespace Durin
 				}
 				return Search.Error == EPathError::None;
 			};
-			const auto Result = Map.VisitEntries(Container, Visit, &Lookup, ArrayIndex);
+			const auto Result = FConstScriptMapHelper(Map, Map.GetValuePtr(Container, ArrayIndex)).Visit(Visit, &Lookup);
 			if (Lookup.Error != EPathError::None) return Lookup.Error;
 			if (Result != EContainerOpResult::Success) return EPathError::MapKeyUnavailable;
 			if (!Lookup.Match) return EPathError::MapKeyNotFound;
@@ -141,7 +133,6 @@ namespace Durin
 		// are reduced to the owning container. No serializer is invoked here.
 		auto ResolveOverridePath(DObject& Object, const FAuthoredOverridePath& Path) -> EPathError
 		{
-			using K = DurinCodeGen::EPropertyGenFlags;
 			using T = EAuthoredOverridePathTokenKind;
 			const void* Container = &Object;
 			FProperty* Field = nullptr;
@@ -164,8 +155,9 @@ namespace Durin
 					DStructBase* Type = Object.GetClass();
 					if (Field)
 					{
-						if (Field->GetKind() != K::Struct) return EPathError::TypeMismatch;
-						auto* Struct = static_cast<FStructProperty*>(Field)->GetStruct();
+						auto* Member = CastField<FStructProperty>(Field);
+						if (!Member) return EPathError::TypeMismatch;
+						auto* Struct = Member->GetStruct();
 						if (!Struct || Struct->HasSerializer() || !Struct->HasCompleteAuthoredFields())
 							return EPathError::SchemaMismatch;
 						if (!Struct->GetQualifiedName().Equals(Token.DeclaringType, ENameCase::CaseSensitive))
@@ -192,21 +184,18 @@ namespace Durin
 					return EPathError::TypeMismatch;
 				case T::ArrayElement:
 				{
-					if (Field->GetKind() != K::Array) return EPathError::TypeMismatch;
-					auto* Array = static_cast<FArrayProperty*>(Field);
-					uint64 Count = 0;
-					if (Array->GetNum(Container, Count, ArrayIndex) != EContainerOpResult::Success)
-						return EPathError::ArchiveFailure;
-					if (Token.Index >= Count) return EPathError::IndexOutOfRange;
-					if (Array->GetElement(Container, Token.Index, &Container, ArrayIndex) != EContainerOpResult::Success)
-						return EPathError::ArchiveFailure;
+					auto* Array = CastField<FArrayProperty>(Field);
+					if (!Array) return EPathError::TypeMismatch;
+					const FConstScriptArrayHelper View(*Array, Array->GetValuePtr(Container, ArrayIndex));
+					Container = View.GetElement(Token.Index);
+					if (!Container) return EPathError::IndexOutOfRange;
 					Field = Array->GetInner();
 					break;
 				}
 				case T::MapValue:
 				{
-					if (Field->GetKind() != K::Map) return EPathError::TypeMismatch;
-					auto* Map = static_cast<FMapProperty*>(Field);
+					auto* Map = CastField<FMapProperty>(Field);
+					if (!Map) return EPathError::TypeMismatch;
 					const auto Result = ResolveMapValue(*Map, Token.MapKeyToken, ArrayIndex, Container);
 					if (Result != EPathError::None) return Result;
 					Field = Map->GetValueProp();

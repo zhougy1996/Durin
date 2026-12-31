@@ -145,16 +145,16 @@ versions have no legacy load fallback.
 
 CoreDObject owns the DAST tag and a single `DastFormatVersion` for
 [authored and cooked packages](../Assets/Packages/AssetPackages.md#tagged-package-codec)
-and the Archive format context. Both extensions use v20. The reader rejects
+and the Archive format context. Both extensions use v21. The reader rejects
 other versions before reading tables. The only persistent package flags are
 `ContainsMap` and `CookGenerated`. The summary stores their combined mask in a
 little-endian uint32 and rejects unknown or session bits before narrowing.
 The header digest covers this field. Asset tags have no package flag semantics.
 
-DAST v20 uses sized, terminated records and absolute export ranges.
-The projection is independent of package flags. Tracked authored packages
-and cooked texture fixtures use v20. Rebuild derived Cook outputs with the
-current writer.
+DAST v21 uses sized, terminated records and absolute export ranges.
+The projection is independent of package flags. Structs support Complete
+and Parent baselines only. Upgrade earlier authored packages offline and
+rebuild derived Cook outputs with the current writer.
 
 Each asset stores its tags after its primary ID and bundles. Exports
 carry persistent flags and the Linker stores custom versions.

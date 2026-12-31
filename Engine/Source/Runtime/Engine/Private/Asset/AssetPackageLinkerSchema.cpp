@@ -3,14 +3,13 @@
 #include "Asset/LoadErrors.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
-#include "DObject/PackageTypeSignature.h"
 
 namespace Durin::AssetPrivate::LinkerSchema
 {
 	namespace
 	{
-		using FType = ObjectPackage::FPropertyTypeName;
-		using K = ObjectPackage::EValueKind;
+		using FType = FPropertyTypeName;
+		using K = EPropertyTypeKind;
 		using G = DurinCodeGen::EPropertyGenFlags;
 
 		auto ElementType(FType Type) -> FType
@@ -20,59 +19,40 @@ namespace Durin::AssetPrivate::LinkerSchema
 		}
 	}
 
-	auto TypeKind(ObjectPackage::FPropertyTypeName Type)
+	auto TypeKind(FPropertyTypeName Type)
 		-> DurinCodeGen::EPropertyGenFlags
 	{
 		if (Type.IsEmpty()) return G::None;
 		Type = ElementType(Type);
 		switch (Type.GetKind())
 		{
-		case ObjectPackage::EValueKind::Bool: return G::Bool;
-		case ObjectPackage::EValueKind::I8: return G::Int8;
-		case ObjectPackage::EValueKind::I16: return G::Int16;
-		case ObjectPackage::EValueKind::I32: return G::Int32;
-		case ObjectPackage::EValueKind::I64: return G::Int64;
-		case ObjectPackage::EValueKind::U8: return G::UInt8;
-		case ObjectPackage::EValueKind::U16: return G::UInt16;
-		case ObjectPackage::EValueKind::U32: return G::UInt32;
-		case ObjectPackage::EValueKind::U64: return G::UInt64;
-		case ObjectPackage::EValueKind::F32: return G::Float;
-		case ObjectPackage::EValueKind::F64: return G::Double;
-		case ObjectPackage::EValueKind::String: return G::String;
-		case ObjectPackage::EValueKind::Name: return G::Name;
-		case ObjectPackage::EValueKind::Guid: return G::Guid;
-		case ObjectPackage::EValueKind::Enum: return G::Enum;
-		case ObjectPackage::EValueKind::Intrinsic:
-		case ObjectPackage::EValueKind::Struct: return G::Struct;
-		case ObjectPackage::EValueKind::Array: return G::Array;
-		case ObjectPackage::EValueKind::Map: return G::Map;
-		case ObjectPackage::EValueKind::HardReference: return G::Object;
-		case ObjectPackage::EValueKind::SoftReference: return G::SoftObject;
-		case ObjectPackage::EValueKind::Byte: return G::Byte;
-		case ObjectPackage::EValueKind::Bytes: return G::Blob;
-		case ObjectPackage::EValueKind::BulkData: return G::BulkData;
-		case ObjectPackage::EValueKind::FixedArray: break;
+		case EPropertyTypeKind::Bool: return G::Bool;
+		case EPropertyTypeKind::I8: return G::Int8;
+		case EPropertyTypeKind::I16: return G::Int16;
+		case EPropertyTypeKind::I32: return G::Int32;
+		case EPropertyTypeKind::I64: return G::Int64;
+		case EPropertyTypeKind::U8: return G::UInt8;
+		case EPropertyTypeKind::U16: return G::UInt16;
+		case EPropertyTypeKind::U32: return G::UInt32;
+		case EPropertyTypeKind::U64: return G::UInt64;
+		case EPropertyTypeKind::F32: return G::Float;
+		case EPropertyTypeKind::F64: return G::Double;
+		case EPropertyTypeKind::String: return G::String;
+		case EPropertyTypeKind::Name: return G::Name;
+		case EPropertyTypeKind::Guid: return G::Guid;
+		case EPropertyTypeKind::Enum: return G::Enum;
+		case EPropertyTypeKind::Intrinsic:
+		case EPropertyTypeKind::Struct: return G::Struct;
+		case EPropertyTypeKind::Array: return G::Array;
+		case EPropertyTypeKind::Map: return G::Map;
+		case EPropertyTypeKind::HardReference: return G::Object;
+		case EPropertyTypeKind::SoftReference: return G::SoftObject;
+		case EPropertyTypeKind::Byte: return G::Byte;
+		case EPropertyTypeKind::Bytes: return G::Blob;
+		case EPropertyTypeKind::BulkData: return G::BulkData;
+		case EPropertyTypeKind::FixedArray: break;
 		}
 		return G::None;
-	}
-
-	auto TypeWidth(ObjectPackage::EValueKind Kind) -> uint64
-	{
-		switch (Kind)
-		{
-		case ObjectPackage::EValueKind::Bool:
-		case ObjectPackage::EValueKind::I8:
-		case ObjectPackage::EValueKind::U8: return 1;
-		case ObjectPackage::EValueKind::I16:
-		case ObjectPackage::EValueKind::U16: return 2;
-		case ObjectPackage::EValueKind::I32:
-		case ObjectPackage::EValueKind::U32:
-		case ObjectPackage::EValueKind::F32: return 4;
-		case ObjectPackage::EValueKind::I64:
-		case ObjectPackage::EValueKind::U64:
-		case ObjectPackage::EValueKind::F64: return 8;
-		default: return 0;
-		}
 	}
 
 	auto IntrinsicName(uint64 Layout) -> std::string_view
@@ -86,32 +66,31 @@ namespace Durin::AssetPrivate::LinkerSchema
 		}
 	}
 
-	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string
+	auto TypeSignature(FPropertyTypeName Type) -> std::string
 	{
 		if (Type.IsEmpty()) return "Invalid";
 		Type = ElementType(Type);
 		switch (Type.GetKind())
 		{
-		case ObjectPackage::EValueKind::Array:
+		case EPropertyTypeKind::Array:
 			return std::format("Array<{}>", TypeSignature(Type.GetParameter(0)));
-		case ObjectPackage::EValueKind::Map:
+		case EPropertyTypeKind::Map:
 			return std::format("Map<{},{}>", TypeSignature(Type.GetParameter(0)), TypeSignature(Type.GetParameter(1)));
-		case ObjectPackage::EValueKind::HardReference:
+		case EPropertyTypeKind::HardReference:
 			return std::format("Object:{}:true", Type.GetQualifiedName().empty() ? "DObject" : Type.GetQualifiedName());
-		case ObjectPackage::EValueKind::SoftReference:
+		case EPropertyTypeKind::SoftReference:
 			return std::format("SoftObject:{}:v1", Type.GetQualifiedName().empty() ? "DObject" : Type.GetQualifiedName());
-		case ObjectPackage::EValueKind::Enum:
-			return std::format("Enum:{}:{}", Type.GetQualifiedName(),
-				TypeWidth(static_cast<ObjectPackage::EValueKind>(Type.GetNumericParameter())));
-		case ObjectPackage::EValueKind::Struct: return std::format("Struct<{}>", Type.GetQualifiedName());
-		case ObjectPackage::EValueKind::Intrinsic: return std::format("Struct<{}>", IntrinsicName(Type.GetNumericParameter()));
-		case ObjectPackage::EValueKind::String: return std::format("{}:v1", uint32(G::String));
-		case ObjectPackage::EValueKind::Name: return std::format("{}:v1", uint32(G::Name));
-		case ObjectPackage::EValueKind::Guid: return std::format("{}:v1", uint32(G::Guid));
-		case ObjectPackage::EValueKind::Byte: return std::format("{}:v1", uint32(G::Byte));
-		case ObjectPackage::EValueKind::Bytes: return std::format("{}:v1", uint32(G::Blob));
-		case ObjectPackage::EValueKind::BulkData: return std::format("{}:v1", uint32(G::BulkData));
-		default: return std::format("{}:{}", uint32(TypeKind(Type)), TypeWidth(Type.GetKind()));
+		case EPropertyTypeKind::Enum:
+			return std::format("Enum:{}:{}", Type.GetQualifiedName(), Type.GetScalarWidth());
+		case EPropertyTypeKind::Struct: return std::format("Struct<{}>", Type.GetQualifiedName());
+		case EPropertyTypeKind::Intrinsic: return std::format("Struct<{}>", IntrinsicName(Type.GetNumericParameter()));
+		case EPropertyTypeKind::String: return std::format("{}:v1", uint32(G::String));
+		case EPropertyTypeKind::Name: return std::format("{}:v1", uint32(G::Name));
+		case EPropertyTypeKind::Guid: return std::format("{}:v1", uint32(G::Guid));
+		case EPropertyTypeKind::Byte: return std::format("{}:v1", uint32(G::Byte));
+		case EPropertyTypeKind::Bytes: return std::format("{}:v1", uint32(G::Blob));
+		case EPropertyTypeKind::BulkData: return std::format("{}:v1", uint32(G::BulkData));
+		default: return std::format("{}:{}", uint32(TypeKind(Type)), Type.GetScalarWidth());
 		}
 	}
 	namespace
@@ -119,11 +98,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 		auto MatchesName(FName Name, std::string_view Stored) -> bool
 		{
 			return Name.HasNumber() ? Name.ToString() == Stored : Name.GetPlainNameView() == Stored;
-		}
-
-		auto MatchesProperty(FProperty* Property, FType Type) -> bool
-		{
-			return MatchesType(PackagePrivate::MakePackageType(*Property), Type);
 		}
 	}
 
@@ -135,7 +109,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		const K Actual = Stored.GetKind();
 		if (Kind != Actual)
 		{
-			if (Kind == K::Struct && Actual == K::Intrinsic)
+			if (Kind == K::Struct && Actual == K::Intrinsic && Expected.GetNumericParameter() == 0)
 				return Expected.GetQualifiedName() == IntrinsicName(Stored.GetNumericParameter());
 			return false;
 		}
@@ -157,31 +131,21 @@ namespace Durin::AssetPrivate::LinkerSchema
 		}
 	}
 
-	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, FType Type) -> bool
-	{
-		const auto Expected = PackagePrivate::MakePackageType(Input);
-		if (!Expected || Type.IsEmpty()) return false;
-		// Unversioned top-level native structs predate explicit version checks.
-		if (Type.GetKind() == K::Struct && Expected->GetKind() == K::Struct && !Type.GetNumericParameter())
-			return Expected->GetQualifiedName() == Type.GetQualifiedName();
-		return MatchesType(*Expected, Type);
-	}
-
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
 	{
 		if (Tag.bNative) return {EPropertyLoadRoute::Native};
 		if (!Owner) return {};
 		FProperty* Current = Owner->FindPropertyByName(FName(Tag.FieldName), EPropertyScope::DeclaredOnly);
-		if (Current && !Current->IsDeprecated() && MatchesProperty(Current, Tag.Type))
+		if (Current && !Current->IsDeprecated() && MatchesType(Current->GetTypeName(), Tag.Type))
 			return {EPropertyLoadRoute::Current, Current};
 		FProperty* Match = nullptr;
 		bool bAmbiguous = false;
 		bool bHistoricalIdentity = false;
 		Owner->ForEachProperty([&](FProperty* Property) {
-			const auto* Route = Property ? Property->GetDeprecation() : nullptr;
-			if (!Route || !MatchesName(Route->HistoricalName, Tag.FieldName)) return;
+			const auto HistoricalName = Property->GetDeprecatedName();
+			if (!HistoricalName || !MatchesName(*HistoricalName, Tag.FieldName)) return;
 			bHistoricalIdentity = true;
-			if (!MatchesProperty(Property, Tag.Type)) return;
+			if (!MatchesType(Property->GetTypeName(), Tag.Type)) return;
 			if (Match) bAmbiguous = true;
 			else Match = Property;
 		}, EPropertyScope::DeclaredOnly);

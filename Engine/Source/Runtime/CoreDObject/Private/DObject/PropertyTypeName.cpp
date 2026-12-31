@@ -1,15 +1,14 @@
 #include "DObject/PropertyTypeName.h"
 
-#include "DObject/PackageFormat.h"
 #include "Misc/StringConvert.h"
 
-namespace Durin::ObjectPackage
+namespace Durin
 {
 	namespace
 	{
 		struct FEntry
 		{
-			EValueKind Kind;
+			EPropertyTypeKind Kind;
 			std::string QualifiedName;
 			uint64 Parameter;
 			std::vector<FPropertyTypeName> Children;
@@ -61,31 +60,31 @@ namespace Durin::ObjectPackage
 		}
 	}
 
-	auto FPropertyTypeName::TryIntern(EValueKind Kind, std::string_view QualifiedName, uint64 Parameter,
+	auto FPropertyTypeName::TryIntern(EPropertyTypeKind Kind, std::string_view QualifiedName, uint64 Parameter,
 		std::span<const FPropertyTypeName> Children) -> FPropertyTypeName
 	{
-		if (Kind > EValueKind::BulkData || QualifiedName.size() > DastMaximumStringBytes
+		if (Kind > EPropertyTypeKind::BulkData || QualifiedName.size() > PropertyTypeMaxNameBytes
 			|| !StringUtils::IsValidUtf8WithoutNulls(QualifiedName)) return {};
 		switch (Kind)
 		{
-		case EValueKind::Struct:
+		case EPropertyTypeKind::Struct:
 			if (QualifiedName.empty() || !Children.empty() || Parameter > std::numeric_limits<uint32>::max()) return {};
 			break;
-		case EValueKind::Enum:
-			if (QualifiedName.empty() || !Children.empty() || Parameter < uint64(EValueKind::I8) || Parameter > uint64(EValueKind::U64)) return {};
+		case EPropertyTypeKind::Enum:
+			if (QualifiedName.empty() || !Children.empty() || Parameter < uint64(EPropertyTypeKind::I8) || Parameter > uint64(EPropertyTypeKind::U64)) return {};
 			break;
-		case EValueKind::HardReference:
-		case EValueKind::SoftReference:
+		case EPropertyTypeKind::HardReference:
+		case EPropertyTypeKind::SoftReference:
 			if (!Children.empty() || Parameter != 0) return {};
 			break;
-		case EValueKind::Intrinsic:
+		case EPropertyTypeKind::Intrinsic:
 			if (!QualifiedName.empty() || !Children.empty() || Parameter < 1 || Parameter > 6) return {};
 			break;
-		case EValueKind::FixedArray:
-			if (!QualifiedName.empty() || Children.size() != 1 || Parameter == 0 || Parameter > DastMaximumContainerElements) return {};
+		case EPropertyTypeKind::FixedArray:
+			if (!QualifiedName.empty() || Children.size() != 1 || Parameter == 0 || Parameter > PropertyTypeMaxArrayDim) return {};
 			break;
 		default:
-			const size_t Arity = Kind == EValueKind::Array ? 1 : Kind == EValueKind::Map ? 2 : 0;
+			const size_t Arity = Kind == EPropertyTypeKind::Array ? 1 : Kind == EPropertyTypeKind::Map ? 2 : 0;
 			if (!QualifiedName.empty() || Parameter != 0 || Children.size() != Arity) return {};
 		}
 
@@ -130,16 +129,29 @@ namespace Durin::ObjectPackage
 			const auto& Entry = Table.ResolveByIndex(Child.Index);
 			Depth = std::max(Depth, Entry.Depth + 1);
 			NodeCount += Entry.NodeCount;
-			if (Depth > DastMaximumValueDepth || NodeCount > DastMaximumTableEntries) return {};
+			if (Depth > PropertyTypeMaxDepth || NodeCount > PropertyTypeMaxNodes) return {};
 		}
 		Result.Index = Table.Store(Hash, {Kind, std::string(QualifiedName), Parameter,
 			{Children.begin(), Children.end()}, Depth, NodeCount});
 		return Result;
 	}
 
-	auto FPropertyTypeName::GetKind() const -> EValueKind
+	auto FPropertyTypeName::GetKind() const -> EPropertyTypeKind
 	{
 		return TypeTable().ResolveByIndex(Index).Kind;
+	}
+
+	auto FPropertyTypeName::GetScalarWidth() const -> uint8
+	{
+		using K = EPropertyTypeKind;
+		switch (GetStorageKind())
+		{
+		case K::Bool: case K::Byte: case K::I8: case K::U8: return 1;
+		case K::I16: case K::U16: return 2;
+		case K::I32: case K::U32: case K::F32: return 4;
+		case K::I64: case K::U64: case K::F64: return 8;
+		default: return 0;
+		}
 	}
 
 	auto FPropertyTypeName::GetQualifiedName() const -> const std::string&

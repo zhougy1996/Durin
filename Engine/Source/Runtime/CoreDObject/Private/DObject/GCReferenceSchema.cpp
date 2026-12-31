@@ -11,9 +11,11 @@ namespace Durin::Private
 	{
 		// Preorder layout: a container is followed by its children, map key first.
 		// Relative lengths survive vector growth and copying a superclass prefix.
+		struct FTraversal;
 		struct FGCReferenceOperation
 		{
 			FProperty* Property;
+			void (*Visit)(const FGCReferenceOperation*, void*, uint32, FTraversal);
 			uint32 SubtreeSize = 1;
 			uint32 KeySize = 0;
 		};
@@ -84,6 +86,57 @@ namespace Durin::Private
 				VisitOperation(Context.Value, Value, Context.Traversal);
 			return true;
 		}
+
+		auto VisitObject(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FTraversal Traversal) -> void
+		{
+			auto* ObjectProperty = static_cast<FObjectProperty*>(Operation->Property);
+			DObject* ReferencedObject = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
+			auto* Original = ReferencedObject;
+			Traversal.Collector.AddReferencedObject(ReferencedObject);
+			if (ReferencedObject == Original) return;
+			if (Traversal.Clears)
+			{
+				check(!ReferencedObject);
+				Traversal.Clears->Add(ObjectProperty, Container, ArrayIndex);
+			}
+			else ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
+		}
+
+		auto VisitStruct(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FTraversal Traversal) -> void
+		{
+			auto* StructProperty = static_cast<FStructProperty*>(Operation->Property);
+			void* StructValue = StructProperty->GetValuePtr(Container, ArrayIndex);
+			Traversal.Visit(StructProperty->GetStruct(), StructValue);
+		}
+
+		auto VisitArray(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FTraversal Traversal) -> void
+		{
+			auto* ArrayProperty = static_cast<FArrayProperty*>(Operation->Property);
+			FArrayReferenceVisitContext Context{Operation + 1, Traversal};
+			const auto Result = FScriptArrayHelper(*ArrayProperty, ArrayProperty->GetValuePtr(Container, ArrayIndex))
+				.VisitMutable(&VisitArrayReference, &Context);
+			checkf(Result == EContainerOpResult::Success,
+				"Reference-bearing reflected array traversal failed.");
+		}
+
+		auto VisitMap(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FTraversal Traversal) -> void
+		{
+			auto* MapProperty = static_cast<FMapProperty*>(Operation->Property);
+			const auto ValueOffset = 1 + Operation->KeySize;
+			FMapReferenceVisitContext Context{
+				Operation->KeySize ? Operation + 1 : nullptr,
+				ValueOffset < Operation->SubtreeSize ? Operation + ValueOffset : nullptr,
+				Traversal, {}};
+			const FScriptMapHelper Map(*MapProperty, MapProperty->GetValuePtr(Container, ArrayIndex));
+			const auto Result = Map.VisitMutable(&VisitMapReference, &Context);
+			checkf(Result == EContainerOpResult::Success,
+				"Reference-bearing reflected map traversal failed.");
+			for (const auto& Key : Context.RemovedKeys)
+			{
+				const auto Removed = Map.Remove(Key.GetValue());
+				require(Removed == EContainerOpResult::Success);
+			}
+		}
 	}
 
 	class FGCReferenceSchema
@@ -100,88 +153,73 @@ namespace Durin::Private
 		}
 	};
 
-	struct FGCReferenceSchemaRegistry::FPropertyCompiler
+	struct FGCReferenceBuilder
 	{
 		bool bIncludeRawObjectReferences = false;
 		FGCReferenceSchema Schema{};
 
 		// Reserve the parent before compiling children. Keep only indices across
 		// recursive calls, which can reallocate the operation buffer.
-		auto FinishContainer(size_t Start, size_t KeySize = 0) -> bool
+		auto FinishContainer(size_t Start, size_t KeySize = 0) -> void
 		{
 			auto& Operations = Schema.Operations;
 			const size_t Size = Operations.size() - Start;
 			if (Size == 1)
 			{
 				Operations.pop_back();
-				return false;
+				return;
 			}
 			require(Size <= UINT32_MAX);
 			Operations[Start].SubtreeSize = static_cast<uint32>(Size);
 			Operations[Start].KeySize = static_cast<uint32>(KeySize);
-			return true;
 		}
 
 		auto Compile(FProperty* Property) -> void
 		{
-			if (!Property) return;
-			auto& Operations = Schema.Operations;
-			switch (Property->GetKind())
+			if (Property) Property->EmitReferenceInfo(*this);
+		}
+
+		auto Emit(FObjectProperty& Property) -> void
+		{
+			if (Property.IsObjectPtrWrapper() || bIncludeRawObjectReferences)
+				Schema.Operations.push_back({&Property, VisitObject});
+		}
+
+		auto Emit(FStructProperty& Property) -> void
+		{
+			DStruct* Struct = Property.GetStruct();
+			check(Struct && "Reflected struct properties must resolve their DStruct before GC schema assembly.");
+			// Parameter schemas retain a live struct operation, even before its ordinary
+			// member layout is registered. Visit reads the published schema.
+			require(bIncludeRawObjectReferences || Struct->ArePropertiesLinked() || !Struct->GetChildProperties());
+			if (bIncludeRawObjectReferences || Struct->HasReferenceCollector()) Schema.bRequiresGameThread = true;
+			else
 			{
-			case DurinCodeGen::EPropertyGenFlags::Object:
-			{
-				auto* ObjectProperty = static_cast<FObjectProperty*>(Property);
-				if (ObjectProperty->IsObjectPtrWrapper() || bIncludeRawObjectReferences)
-					Operations.push_back({Property});
-				return;
+				const auto& Nested = Struct->ReferenceSchema;
+				if (!Nested || Nested->Operations.empty()) return;
+				Schema.bRequiresGameThread |= Nested->bRequiresGameThread;
 			}
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-			{
-				auto* StructProperty = static_cast<FStructProperty*>(Property);
-				DStruct* Struct = StructProperty->GetStruct();
-				check(Struct && "Reflected struct properties must resolve their DStruct before GC schema assembly.");
-				// Parameter schemas retain a live struct operation, even before its ordinary
-				// member layout is registered. Visit reads the published schema.
-				require(bIncludeRawObjectReferences || Struct->ArePropertiesLinked() || !Struct->GetChildProperties());
-				if (bIncludeRawObjectReferences || Struct->HasReferenceCollector()) Schema.bRequiresGameThread = true;
-				else
-				{
-					const auto& Nested = Struct->ReferenceSchema;
-					if (!Nested || Nested->Operations.empty()) return;
-					Schema.bRequiresGameThread |= Nested->bRequiresGameThread;
-				}
-				Operations.push_back({Property});
-				return;
-			}
-			case DurinCodeGen::EPropertyGenFlags::Array:
-			{
-				auto* Array = static_cast<FArrayProperty*>(Property);
-				const size_t Start = Operations.size();
-				Operations.push_back({Property});
-				Compile(Array->GetInner());
-				if (FinishContainer(Start))
-					check(Array->HasArrayOps() && Array->HasCapability(EArrayOpsFlags::MutableTraversal)
-						&& "Reference-bearing reflected arrays require mutable traversal.");
-				return;
-			}
-			case DurinCodeGen::EPropertyGenFlags::Map:
-			{
-				auto* Map = static_cast<FMapProperty*>(Property);
-				const size_t Start = Operations.size();
-				Operations.push_back({Property});
-				Compile(Map->GetKeyProp());
-				const size_t KeySize = Operations.size() - Start - 1;
-				// Eliminating a key must skip its value before marking can retain it.
-				if (KeySize) Schema.bRequiresGameThread = true;
-				Compile(Map->GetValueProp());
-				if (FinishContainer(Start, KeySize))
-					check(Map->HasMapOps() && Map->HasCapability(EMapOpsFlags::MutableMappedTraversal)
-						&& "Reference-bearing reflected maps require mutable value traversal.");
-				return;
-			}
-			default:
-				return;
-			}
+			Schema.Operations.push_back({&Property, VisitStruct});
+		}
+
+		auto Emit(FArrayProperty& Array) -> void
+		{
+			const size_t Start = Schema.Operations.size();
+			Schema.Operations.push_back({&Array, VisitArray});
+			Compile(Array.GetInner());
+			FinishContainer(Start);
+		}
+
+		auto Emit(FMapProperty& Map) -> void
+		{
+			const size_t Start = Schema.Operations.size();
+			Schema.Operations.push_back({&Map, VisitMap});
+			Compile(Map.GetKeyProp());
+			const size_t KeySize = Schema.Operations.size() - Start - 1;
+			// Eliminating a key must skip its value before marking can retain it.
+			if (KeySize) Schema.bRequiresGameThread = true;
+			Compile(Map.GetValueProp());
+			FinishContainer(Start, KeySize);
 		}
 
 		auto CompileDeclared(const DStructBase& Type, const DStructBase* Super = nullptr) -> std::shared_ptr<const FGCReferenceSchema>
@@ -200,71 +238,11 @@ namespace Durin::Private
 
 	namespace
 	{
-		auto VisitOperationValue(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FTraversal Traversal) -> void
-		{
-			switch (Operation->Property->GetKind())
-			{
-			case DurinCodeGen::EPropertyGenFlags::Object:
-			{
-				auto* ObjectProperty = static_cast<FObjectProperty*>(Operation->Property);
-				DObject* ReferencedObject = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
-				auto* Original = ReferencedObject;
-				Traversal.Collector.AddReferencedObject(ReferencedObject);
-				if (ReferencedObject == Original) break;
-				if (Traversal.Clears)
-				{
-					check(!ReferencedObject);
-					Traversal.Clears->Add(ObjectProperty, Container, ArrayIndex);
-				}
-				else ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
-				break;
-			}
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-			{
-				auto* StructProperty = static_cast<FStructProperty*>(Operation->Property);
-				void* StructValue = StructProperty->GetValuePtr(Container, ArrayIndex);
-				Traversal.Visit(StructProperty->GetStruct(), StructValue);
-				break;
-			}
-			case DurinCodeGen::EPropertyGenFlags::Array:
-			{
-				auto* ArrayProperty = static_cast<FArrayProperty*>(Operation->Property);
-				FArrayReferenceVisitContext Context{Operation + 1, Traversal};
-				const EContainerOpResult Result = ArrayProperty->VisitMutableElements(
-					Container, &VisitArrayReference, &Context, ArrayIndex);
-				checkf(Result == EContainerOpResult::Success,
-					"Reference-bearing reflected array traversal failed.");
-				break;
-			}
-			case DurinCodeGen::EPropertyGenFlags::Map:
-			{
-				auto* MapProperty = static_cast<FMapProperty*>(Operation->Property);
-				const auto ValueOffset = 1 + Operation->KeySize;
-				FMapReferenceVisitContext Context{
-					Operation->KeySize ? Operation + 1 : nullptr,
-					ValueOffset < Operation->SubtreeSize ? Operation + ValueOffset : nullptr,
-					Traversal, {}};
-				const EContainerOpResult Result = MapProperty->VisitMutableEntries(
-					Container, &VisitMapReference, &Context, ArrayIndex);
-				checkf(Result == EContainerOpResult::Success,
-					"Reference-bearing reflected map traversal failed.");
-				for (const auto& Key : Context.RemovedKeys)
-				{
-					const auto Removed = MapProperty->RemoveChecked(Container, Key.GetValue(), ArrayIndex);
-					require(Removed == EContainerOpResult::Success);
-				}
-				break;
-			}
-			default:
-				check(false && "Invalid property in GC reference schema.");
-			}
-		}
-
 		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FTraversal Traversal) -> void
 		{
 			for (uint32 ArrayIndex = 0; ArrayIndex < Operation->Property->GetArrayDim(); ++ArrayIndex)
 			{
-				VisitOperationValue(Operation, Container, ArrayIndex, Traversal);
+				Operation->Visit(Operation, Container, ArrayIndex, Traversal);
 			}
 		}
 
@@ -301,7 +279,7 @@ namespace Durin::Private
 
 	auto FGCReferenceSchemaRegistry::CompileParameters(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
 	{
-		return FPropertyCompiler{.bIncludeRawObjectReferences = true}.CompileDeclared(Type);
+		return FGCReferenceBuilder{.bIncludeRawObjectReferences = true}.CompileDeclared(Type);
 	}
 
 	auto FGCReferenceSchemaRegistry::Visit(const FGCReferenceSchema& Schema, void* Instance, FReferenceCollector& Collector) -> void
@@ -312,7 +290,7 @@ namespace Durin::Private
 
 	auto FGCReferenceSchemaRegistry::CompileMembers(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
 	{
-		return FPropertyCompiler{}.CompileDeclared(Type, Type.GetSuperStructBase());
+		return FGCReferenceBuilder{}.CompileDeclared(Type, Type.GetSuperStructBase());
 	}
 
 	auto FGCReferenceSchemaRegistry::GetMemberSchema(const DStructBase* Type) -> const FGCReferenceSchema*
@@ -340,4 +318,12 @@ namespace Durin::Private
 	{
 		FTraversal{Collector}.Visit(Type, Instance);
 	}
+}
+
+namespace Durin
+{
+	auto FObjectProperty::EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void { Builder.Emit(*this); }
+	auto FStructProperty::EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void { Builder.Emit(*this); }
+	auto FArrayProperty::EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void { Builder.Emit(*this); }
+	auto FMapProperty::EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void { Builder.Emit(*this); }
 }

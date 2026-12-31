@@ -74,7 +74,6 @@ namespace
 			static auto* Struct = [] {
 				static const FDStructOps Ops = [] {
 					auto Result = GetDStructOps<FNativeReferenceFunctionPayload>();
-					Result.Flags |= EDStructOpsFlags::CollectReferences;
 					Result.CollectReferences = +[](void* Value, FReferenceCollector& Collector) {
 						Collector.AddReferencedObject(static_cast<FNativeReferenceFunctionPayload*>(Value)->Object);
 					};
@@ -707,7 +706,6 @@ TEST(DFunctionReflectionTests, LinkedMetadataRejectsLayoutChainFlagsAndValueOper
 	EXPECT_DEATH(Property->SetPropertyFlags(EPropertyFlags::OutParm), "linked and cannot be modified");
 	EXPECT_DEATH(Property->SetNext(nullptr), "linked and cannot be modified");
 	EXPECT_DEATH(Property->SetOwner(FFieldVariant(nullptr)), "linked and cannot be modified");
-	EXPECT_DEATH(Property->SetValueLifecycle(0, 0, nullptr, nullptr), "linked and cannot be modified");
 	EXPECT_DEATH(Property->SetValueAccessors(nullptr, nullptr), "linked and cannot be modified");
 	const auto* Container = FunctionFixtures::DParameterTarget::StaticClass()->FindFunctionByName("EchoObjects");
 	auto* Array = const_cast<FArrayProperty*>(static_cast<const FArrayProperty*>(Container->GetParameterProperty(0)));
@@ -763,9 +761,12 @@ TEST(DFunctionReflectionTests, NestedStorageDiagnosticsUseTheSharedValidatorAndC
 	auto* Function = MakeFunction(Owner, "Run", Layout);
 	Owner->RegisterFunctions({Function});
 	auto* Map = static_cast<FMapProperty*>(Function->GetChildProperties());
-	auto* Inner = static_cast<FArrayProperty*>(Map->GetValueProp())->GetInner();
-	Inner->SetValueLifecycle(sizeof(int16), alignof(int16), nullptr, nullptr);
-	const auto Error = ValidateNativeProperty(*Inner);
+	auto* Array = static_cast<FArrayProperty*>(Map->GetValueProp());
+	auto* Inner = Array->GetInner();
+	FInt32Property Invalid(FFieldVariant(Array), "Inner", EObjectFlags::NoFlags, EPropertyFlags::None,
+		1, 0, sizeof(int16));
+	Array->SetInner(&Invalid);
+	const auto Error = ValidateNativeProperty(Invalid);
 	ASSERT_TRUE(Error);
 	EXPECT_EQ(Error->Code, EPropertyValidationError::InvalidStorage);
 	EXPECT_EQ(Owner->LinkFunctions(), EFunctionLinkError::InvalidDescriptor);
@@ -773,8 +774,7 @@ TEST(DFunctionReflectionTests, NestedStorageDiagnosticsUseTheSharedValidatorAndC
 	EXPECT_EQ(Diagnostic.PropertyPath, "Values.Value.Inner");
 	EXPECT_EQ(Diagnostic.Reason, Error->Reason);
 	EXPECT_EQ(ToString(Diagnostic), "Tests::DNestedStorageDiagnostic::Run.Values.Value.Inner: " + Error->Reason);
-	const auto Ops = MakePropertyValueOps<int32>();
-	Inner->SetValueLifecycle(Ops.ValueSize, Ops.ValueAlignment, Ops.InitializeValue, Ops.DestroyValue, Ops.CopyConstructValue, Ops.CopyAssignValue);
+	Array->SetInner(Inner);
 	ASSERT_EQ(Owner->LinkFunctions(), EFunctionLinkError::None);
 	EXPECT_FALSE(Owner->GetFunctionLinkDiagnostic().HasError());
 	EXPECT_FALSE(Function->GetLinkDiagnostic().HasError());
@@ -804,23 +804,6 @@ TEST(DFunctionReflectionTests, ParentLinkFailuresPreserveTheirOriginAndClearOnRe
 	EXPECT_FALSE(Base->GetFunctionLinkDiagnostic().HasError());
 	EXPECT_FALSE(Derived->GetFunctionLinkDiagnostic().HasError());
 }
-
-#if GTEST_HAS_DEATH_TEST
-TEST(DFunctionReflectionTests, SharedConstructionRejectsNativeStorageOverridesForMembersAndParameters)
-{
-	using namespace DurinCodeGen;
-	auto* Owner = MakeFunctionClass("Tests::DInvalidNativeStorage");
-	TNativePropertyParams<int32> Value("Value", 0);
-	Value.Params.NativeValueOps = MakePropertyValueOps<int16>();
-	const FPropertyParamsBase* Properties[]{&Value.Params};
-	EXPECT_DEATH(ConstructProperties(*Owner, Properties, 1), "PropertyRegistration.InvalidNativeStorage.*DInvalidNativeStorage.*Value");
-	struct FArguments { int32 Value; };
-	Value.Params.Flags = EPropertyFlags::Parm;
-	auto Layout = MakeFunctionLayoutParams<FArguments>(Properties, 1);
-	const FFunctionParams Params{"Run", &Layout, EFunctionFlags::Native, "", "", "", nullptr};
-	EXPECT_DEATH(ConstructDFunction(Owner, Params), "PropertyRegistration.InvalidNativeStorage.*Run.*Value");
-}
-#endif
 
 TEST(DFunctionReflectionTests, PropertyRolesAreValidatedBeforeLinking)
 {
@@ -1411,13 +1394,17 @@ TEST(DFunctionReflectionTests, SharedPropertyTypeIdentityIgnoresFieldNamesAndOff
 	EXPECT_FALSE(ArePropertyTypesSame(First.get(), nullptr));
 	EXPECT_FALSE(ArePropertyTypesSame(nullptr, nullptr));
 
-	const FProperty Pair({}, "Pair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0, sizeof(int32), EPropertyGenFlags::Int32, nullptr);
-	const FProperty RenamedPair({}, "RenamedPair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 16, sizeof(int32), EPropertyGenFlags::Int32, nullptr);
-	const FProperty Triple({}, "Triple", EObjectFlags::NoFlags, EPropertyFlags::None, 3, 0, sizeof(int32), EPropertyGenFlags::Int32, nullptr);
-	const FProperty PaddedPair({}, "PaddedPair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0, 2 * sizeof(int32), EPropertyGenFlags::Int32, nullptr);
+	const FInt32Property Pair({}, "Pair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0);
+	const FInt32Property RenamedPair({}, "RenamedPair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 16);
+	const FInt32Property Triple({}, "Triple", EObjectFlags::NoFlags, EPropertyFlags::None, 3, 0);
+	const FInt32Property PaddedPair({}, "PaddedPair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0, 2 * sizeof(int32));
 	EXPECT_TRUE(ArePropertyTypesSame(&Pair, &RenamedPair));
 	EXPECT_FALSE(ArePropertyTypesSame(&Pair, &Triple));
 	EXPECT_FALSE(ArePropertyTypesSame(&Pair, &PaddedPair));
+	const int32 Left[] = {1, 0, 2, 0};
+	const int32 Right[] = {1, 0, 2, 99};
+	EXPECT_TRUE(ArePropertyValuesIdentical(&PaddedPair, Left, 1, Right, 1));
+	EXPECT_FALSE(ArePropertyValuesIdentical(&PaddedPair, Left, 0, Right, 1));
 }
 
 TEST(DFunctionReflectionTests, NestedPropertyTreeOutlivesGeneratedRecordsWithoutAnOwnershipCycle)

@@ -264,20 +264,20 @@ namespace Durin
 			const FName RecordName(std::format("Durin::CookedMaterialParameter{}", static_cast<uint32>(Type)));
 			SerializeSequenceField(Record, {FName("Durin::DMaterial"),
 				FName(std::format("TypedParameters{}", static_cast<uint32>(Type))),
-				FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct(RecordName))},
+				FPropertyTypeName::Array(FPropertyTypeName::Struct(RecordName))},
 				Values, MaterialMaxParameterDefinitionCount, [&](FStructuredArchive::FRecord& Item, FMaterialParameterMetadata& Definition) {
 					auto& Inner = Item.GetArchive();
-					auto Member = [&](const char* Name, auto& Value, FArchiveLogicalTypeDescriptor LogicalType) {
+					auto Member = [&](const char* Name, auto& Value, FPropertyTypeName LogicalType) {
 						SerializeField(Item, {RecordName, FName(Name), std::move(LogicalType)}, Value);
 					};
-					Member("Name", Definition.Name, FArchiveLogicalTypeDescriptor::Name());
+					Member("Name", Definition.Name, FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::Name));
 					{
-						VisitField(Item, {RecordName, FName("DisplayName"), FArchiveLogicalTypeDescriptor::String()},
+						VisitField(Item, {RecordName, FName("DisplayName"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::String)},
 							[&](auto& Slot) { Slot.SerializeString(Definition.DisplayName, MaterialMaxParameterTextBytes); });
 					}
-					Member("GroupName", Definition.GroupName, FArchiveLogicalTypeDescriptor::Name());
-					Member("SortOrder", Definition.SortOrder, FArchiveLogicalTypeDescriptor::Scalar(true, 32));
-					Member("Presentation", Definition.Presentation, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialParameterPresentation"), false, 8));
+					Member("GroupName", Definition.GroupName, FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::Name));
+					Member("SortOrder", Definition.SortOrder, FPropertyTypeName::Scalar<int32>());
+					Member("Presentation", Definition.Presentation, FPropertyTypeName::Enum(FName("Durin::EMaterialParameterPresentation"), Durin::EPropertyTypeKind::U8));
 					if (Inner.IsLoading())
 					{
 						switch (Type)
@@ -292,39 +292,39 @@ namespace Durin
 					switch (Type)
 					{
 					case EMaterialParameterType::Scalar:
-						Member("Value", Definition.Value.GetScalar(), FArchiveLogicalTypeDescriptor::Scalar(true, 32, true));
-						Member("HasRange", Definition.bHasRange, FArchiveLogicalTypeDescriptor::Scalar(false, 8));
-						Member("Minimum", Definition.MinimumValue, FArchiveLogicalTypeDescriptor::Scalar(true, 32, true));
-						Member("Maximum", Definition.MaximumValue, FArchiveLogicalTypeDescriptor::Scalar(true, 32, true));
+						Member("Value", Definition.Value.GetScalar(), FPropertyTypeName::Scalar<float>());
+						Member("HasRange", Definition.bHasRange, FPropertyTypeName::Scalar<uint8>());
+						Member("Minimum", Definition.MinimumValue, FPropertyTypeName::Scalar<float>());
+						Member("Maximum", Definition.MaximumValue, FPropertyTypeName::Scalar<float>());
 						break;
 					case EMaterialParameterType::Vector2:
-						Member("X", Definition.Value.GetVector2().x, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
-						Member("Y", Definition.Value.GetVector2().y, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("X", Definition.Value.GetVector2().x, FPropertyTypeName::Scalar<double>());
+						Member("Y", Definition.Value.GetVector2().y, FPropertyTypeName::Scalar<double>());
 						break;
 					case EMaterialParameterType::Vector:
-						Member("X", Definition.Value.GetVector().x, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
-						Member("Y", Definition.Value.GetVector().y, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
-						Member("Z", Definition.Value.GetVector().z, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("X", Definition.Value.GetVector().x, FPropertyTypeName::Scalar<double>());
+						Member("Y", Definition.Value.GetVector().y, FPropertyTypeName::Scalar<double>());
+						Member("Z", Definition.Value.GetVector().z, FPropertyTypeName::Scalar<double>());
 						break;
 					case EMaterialParameterType::Vector4:
-						Member("X", Definition.Value.GetVector4().x, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
-						Member("Y", Definition.Value.GetVector4().y, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
-						Member("Z", Definition.Value.GetVector4().z, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
-						Member("W", Definition.Value.GetVector4().w, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("X", Definition.Value.GetVector4().x, FPropertyTypeName::Scalar<double>());
+						Member("Y", Definition.Value.GetVector4().y, FPropertyTypeName::Scalar<double>());
+						Member("Z", Definition.Value.GetVector4().z, FPropertyTypeName::Scalar<double>());
+						Member("W", Definition.Value.GetVector4().w, FPropertyTypeName::Scalar<double>());
 						break;
 					case EMaterialParameterType::Texture:
 					{
 						auto& Texture = Definition.Value.GetTexture();
 						{
 							DObject* Object = Texture.Texture.Get();
-							SerializeField(Item, {RecordName, FName("Texture"), FArchiveLogicalTypeDescriptor::Object(FName("Durin::DTexture"))}, Object);
+							SerializeField(Item, {RecordName, FName("Texture"), FPropertyTypeName::Object(FName("Durin::DTexture"))}, Object);
 							if (Object && !Object->IsA(DTexture::StaticClass())) Inner.Fail(EArchiveFailureCode::InvalidData, "Cooked texture parameter has a non-texture reference.");
 							Texture.Texture = Cast<DTexture>(Object);
 						}
-						Member("SamplerSource", Texture.SamplerSource, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::ESamplerSourceMode"), false, 8));
-						Member("Dimension", Texture.Dimension, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialTextureDimension"), false, 8));
-						Member("Fallback", Texture.TextureFallback, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialTextureFallback"), false, 8));
-						Member("Usage", Definition.TextureUsage, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::ETextureUsage"), false, 8));
+						Member("SamplerSource", Texture.SamplerSource, FPropertyTypeName::Enum(FName("Durin::ESamplerSourceMode"), Durin::EPropertyTypeKind::U8));
+						Member("Dimension", Texture.Dimension, FPropertyTypeName::Enum(FName("Durin::EMaterialTextureDimension"), Durin::EPropertyTypeKind::U8));
+						Member("Fallback", Texture.TextureFallback, FPropertyTypeName::Enum(FName("Durin::EMaterialTextureFallback"), Durin::EPropertyTypeKind::U8));
+						Member("Usage", Definition.TextureUsage, FPropertyTypeName::Enum(FName("Durin::ETextureUsage"), Durin::EPropertyTypeKind::U8));
 						break;
 					}
 					}

@@ -18,25 +18,6 @@ namespace Durin
 {
 	namespace
 	{
-		auto AppendType(FArchive& Ar, const FArchiveLogicalTypeDescriptor& Type, uint32 Depth = 0) -> void
-		{
-			if (Depth > 64) { Ar.SetError("Transaction field type exceeds the schema depth limit."); return; }
-			auto Kind = Type.Kind;
-			auto Signed = Type.bSigned;
-			auto Floating = Type.bFloating;
-			auto Width = Type.BitWidth;
-			auto Name = Type.QualifiedType;
-			auto Version = Type.NativeFieldVersion;
-			auto Dimension = Type.FixedArrayDimension;
-			Ar << Kind << Signed << Floating << Width << Name << Version << Dimension;
-			for (const auto& Child : {Type.ElementType, Type.KeyType, Type.ValueType})
-			{
-				bool Present = Child != nullptr;
-				Ar << Present;
-				if (Child) AppendType(Ar, *Child, Depth + 1);
-			}
-		}
-
 		auto AppendProperty(FArchive& Ar, const FProperty& Property,
 			std::unordered_set<const DStruct*>& Active, uint32 Depth = 0) -> void
 		{
@@ -47,23 +28,21 @@ namespace Durin
 			auto Size = static_cast<uint64>(Property.GetElementSize());
 			auto Flags = Property.GetPropertyFlags();
 			Ar << Name << Kind << Dimension << Size << Flags;
-			if (const auto* Referenced = Property.GetReferencedClass())
+			if (const auto* Reference = CastField<FObjectPropertyBase>(&Property))
 			{
-				auto TypeName = Referenced->GetQualifiedName(); Ar << TypeName;
+				auto* Class = Reference->GetReferencedClass();
+				auto TypeName = Class ? Class->GetQualifiedName() : FName();
+				Ar << TypeName;
 			}
-			switch (Kind)
+			else if (const auto* Enum = CastField<FEnumProperty>(&Property))
 			{
-			case DurinCodeGen::EPropertyGenFlags::Enum:
-			{
-				const auto& Enum = static_cast<const FEnumProperty&>(Property);
-				auto TypeName = Enum.GetEnum() ? Enum.GetEnum()->GetQualifiedName() : FName();
-				auto Underlying = Enum.GetUnderlyingType();
+				auto TypeName = Enum->GetEnum() ? Enum->GetEnum()->GetQualifiedName() : FName();
+				auto Underlying = Enum->GetUnderlyingType();
 				Ar << TypeName << Underlying;
-				break;
 			}
-			case DurinCodeGen::EPropertyGenFlags::Struct:
+			else if (const auto* FieldType = CastField<FStructProperty>(&Property))
 			{
-				const auto* Struct = static_cast<const FStructProperty&>(Property).GetStruct();
+				const auto* Struct = FieldType->GetStruct();
 				if (!Struct) { Ar.SetError("Transaction struct metadata is unavailable."); return; }
 				auto TypeName = Struct->GetQualifiedName(); Ar << TypeName;
 				bool Repeated = Active.contains(Struct); Ar << Repeated;
@@ -76,31 +55,17 @@ namespace Durin
 					}, EPropertyScope::DeclaredOnly);
 					Active.erase(Struct);
 				}
-				break;
 			}
-			case DurinCodeGen::EPropertyGenFlags::Array:
+			else
 			{
-				const auto& Array = static_cast<const FArrayProperty&>(Property);
-				if (!Array.HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::ConstTraversal
-					| EArrayOpsFlags::DetachedStorage | EArrayOpsFlags::TransactionalCommit
-					| EArrayOpsFlags::RandomAccess | EArrayOpsFlags::DefaultGrow | EArrayOpsFlags::CopyAssign))
+				if (const auto* Array = CastField<FArrayProperty>(&Property); Array && !Array->CanSerializeSnapshot(true))
 				{ Ar.SetError("Transaction array requires reversible operations and parent baseline copying."); return; }
-				if (auto* Inner = Array.GetInner()) AppendProperty(Ar, *Inner, Active, Depth + 1);
-				else Ar.SetError("Transaction array element metadata is unavailable.");
-				break;
-			}
-			case DurinCodeGen::EPropertyGenFlags::Map:
-			{
-				const auto& Map = static_cast<const FMapProperty&>(Property);
-				if (!Map.HasCapability(EMapOpsFlags::Count | EMapOpsFlags::ConstTraversal
-					| EMapOpsFlags::DetachedStorage | EMapOpsFlags::TransactionalCommit
-					| EMapOpsFlags::Insert | EMapOpsFlags::Lookup))
+				if (const auto* Map = CastField<FMapProperty>(&Property); Map && !Map->CanSerializeSnapshot(true))
 				{ Ar.SetError("Transaction map requires reversible operations and parent baseline lookup."); return; }
-				if (!Map.GetKeyProp() || !Map.GetValueProp()) Ar.SetError("Transaction map metadata is unavailable.");
-				else { AppendProperty(Ar, *Map.GetKeyProp(), Active, Depth + 1); AppendProperty(Ar, *Map.GetValueProp(), Active, Depth + 1); }
-				break;
-			}
-			default: break;
+				Property.VisitInnerFields([&](FProperty* Child) {
+					if (Child) AppendProperty(Ar, *Child, Active, Depth + 1);
+					else Ar.SetError("Transaction container metadata is unavailable.");
+				});
 			}
 		}
 
@@ -113,7 +78,7 @@ namespace Durin
 				: FObjectArchive({Loading ? EArchiveDirection::Load : EArchiveDirection::Save,
 					EArchivePurpose::Transaction, EArchiveCapability::RawBytes | EArchiveCapability::Position
 					| EArchiveCapability::RemainingPayload | EArchiveCapability::CanonicalMapOrder | EArchiveCapability::CustomVersions}, std::move(Versions))
-				, Object(InObject), Excluded(InExcluded), SchemaWriter(Schema, EArchivePurpose::Transaction)
+				, Object(InObject), Excluded(InExcluded), SchemaWriter(Schema.Layout, EArchivePurpose::Transaction)
 			{
 				std::unordered_set<const DStruct*> Active;
 				Object.GetClass()->ForEachProperty([&](FProperty* Property) {
@@ -124,7 +89,7 @@ namespace Durin
 				if (SchemaWriter.IsError()) SetError(SchemaWriter.GetError());
 			}
 			auto GetStructBaseline() -> EArchiveStructBaseline override { return EArchiveStructBaseline::Parent; }
-			FByteBuffer Schema;
+			FTransactionSchema Schema;
 			std::vector<FSerializedTaggedData> Fields;
 		protected:
 			auto OnEnterField(const FArchiveFieldView& Field) -> bool override
@@ -133,12 +98,15 @@ namespace Durin
 				if (EnumHasAnyFlags(Flags, EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated)) return false;
 				if (GetSerializedPropertyChain().GetSegments().size() != 1) return true;
 				if (std::ranges::contains(Excluded, Field.Name)) return false;
-				auto Declaring = Field.DeclaringType;
-				auto Name = Field.Name;
 				const auto Descriptor = Field.MakeDescriptor();
-				auto Dimension = Descriptor.ArrayDimension;
-				SchemaWriter << Declaring << Name << Dimension << Flags;
-				AppendType(SchemaWriter, Descriptor.LogicalType);
+				if (Field.Native && Descriptor.Type.IsEmpty())
+				{
+					SetError("Transaction native field has no type.");
+					return false;
+				}
+				Schema.Fields.push_back(Descriptor);
+				const auto Declaring = Field.DeclaringType;
+				const auto Name = Field.Name;
 				const bool bReflected = Field.Property && Object.GetClass()->FindPropertyByName(Name) == Field.Property;
 				Fields.push_back({Declaring, Name, Tell(), Tell(), bReflected});
 				return true;
@@ -205,9 +173,9 @@ namespace Durin
 				return EArchivePropertySaveDisposition::Omit;
 			const auto Policy = FTransactionArchive::OnResolvePropertySaveValue(Property, Container, Index, Out);
 			if (Policy == EArchivePropertySaveDisposition::Omit || Container != &Object) return Policy;
-			if (Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Object)
+			if (const auto* ObjectField = CastField<FObjectProperty>(&Property))
 				for (uint32 Element = 0; Element < Property.GetArrayDim(); ++Element)
-					if (auto* Reference = static_cast<const FObjectProperty&>(Property).GetObjectPropertyValue(Container, Element);
+					if (auto* Reference = ObjectField->GetObjectPropertyValue(Container, Element);
 						Reference && Reference->GetConstructionPurpose() == EObjectConstructionPurpose::Generated)
 					{
 						if (bFrozenPolicy) SetError("A captured transaction field acquired a construction-owned generated reference.");
@@ -455,7 +423,8 @@ namespace Durin
 			if (!Add(Info.Identity.OriginalOuterPath.capacity(), 1)
 				|| !Add(Info.Identity.OriginalClassPath.capacity(), 1)
 				|| !Add(Info.Identity.OriginalPackagePath.capacity(), 1)) return false;
-			if (!Add(Data->SerializedData->capacity(), 1) || !Add(Context->Schema.capacity(), 1)
+			if (!Add(Data->SerializedData->capacity(), 1) || !Add(Context->Schema.Layout.capacity(), 1)
+				|| !Add(Context->Schema.Fields.capacity(), sizeof(FArchiveFieldDescriptor))
 				|| !Add(Data->ReferencedObjects.capacity(), sizeof(FPersistentObjectRef))
 				|| !Add(Context->ExcludedMembers.capacity(), sizeof(FName))
 				|| !Add(Context->ReferenceOffsets.capacity(), sizeof(uint64))

@@ -13,15 +13,11 @@ namespace Durin
 	class FObjectInitializer;
 	class FReferenceCollector;
 	class DStruct;
-	COREDOBJECT_API auto ReleaseDStructDefaults() -> void;
-	COREDOBJECT_API auto ReleaseDStructDefaultsForModule(FName ModuleName) -> void;
 	namespace Private
 	{
 		class FGCReferenceSchema;
 		class FGCReferenceSchemaRegistry;
 		COREDOBJECT_API auto CreateClassDefaultObjectsForBatch(std::span<DClass* const> Classes) -> bool;
-		COREDOBJECT_API auto CreateDStructDefaultsForBatch(std::span<DStruct* const> Structs) -> bool;
-		auto ReleaseDStructDefaultOwnership(DStruct* Struct) -> void;
 		COREDOBJECT_API auto ReleaseClassDefaultObjectsForBatch(std::vector<DClass*> Classes) -> bool;
 	}
 
@@ -46,35 +42,6 @@ namespace Durin
 		InvalidLayout,
 		MissingSuperclassDisposition,
 		RecursiveConstruction,
-		ConstructionFailed,
-	};
-
-	// Describes immutable type-default publication independently from class defaults.
-	enum class EDStructDefaultState : uint8
-	{
-		Uninitialized,
-		Constructing,
-		Ready,
-		Unavailable,
-		Failed,
-		Released,
-	};
-
-	// Stable registration-time reasons why a DStruct cannot publish a type default.
-	enum class EDStructDefaultReason : uint8
-	{
-		None,
-		InvalidLayout,
-		MissingInitializedOps,
-		MissingDefaultConstructor,
-		MissingDestructor,
-		IncompleteAuthoredFields,
-		CustomSerializer,
-		UnsupportedPropertyIdentity,
-		RecursiveDependency,
-		RecursiveConstruction,
-		NonDeterministicConstruction,
-		PublicationSideEffect,
 		ConstructionFailed,
 	};
 
@@ -192,42 +159,26 @@ namespace Durin
 			, ShortName(InShortName)
 		{
 		}
-		COREDOBJECT_API ~DStruct() override;
 
 		auto GetQualifiedName() const -> FName { return QualifiedName; }
 		auto GetShortName() const -> FName { return ShortName; }
 		auto GetOps() const -> const FDStructOps& { return *Ops; }
 		auto AreOpsInitialized() const -> bool { return bOpsInitialized; }
-		auto CanDefaultConstruct() const -> bool { return HasOpsFlag(EDStructOpsFlags::DefaultConstruct); }
-		auto CanDestroy() const -> bool
-		{
-			return HasOpsFlag(EDStructOpsFlags::TriviallyDestructible)
-				|| HasOpsFlag(EDStructOpsFlags::Destroy);
-		}
-		auto NeedsDestroy() const -> bool { return HasOpsFlag(EDStructOpsFlags::Destroy); }
-		auto CanCopyConstruct() const -> bool { return HasOpsFlag(EDStructOpsFlags::CopyConstruct); }
-		auto CanCopyAssign() const -> bool { return HasOpsFlag(EDStructOpsFlags::CopyAssign); }
-		auto CanZeroConstruct() const -> bool { return HasOpsFlag(EDStructOpsFlags::ZeroConstruct); }
-		auto HasIdentical() const -> bool { return HasOpsFlag(EDStructOpsFlags::Identical); }
-		auto HasSerializer() const -> bool { return HasOpsFlag(EDStructOpsFlags::Serialize); }
-		auto HasPostDeserialize() const -> bool { return HasOpsFlag(EDStructOpsFlags::PostDeserialize); }
-		auto HasReferenceCollector() const -> bool { return HasOpsFlag(EDStructOpsFlags::CollectReferences); }
-		auto HasCompleteAuthoredFields() const -> bool { return HasOpsFlag(EDStructOpsFlags::AuthoredFieldsComplete); }
-		auto GetDefaultState() const -> EDStructDefaultState
-		{
-			return DefaultState.load(std::memory_order_acquire);
-		}
-		auto GetDefaultReason() const -> EDStructDefaultReason
-		{
-			return DefaultReason.load(std::memory_order_acquire);
-		}
-		COREDOBJECT_API auto GetDefaultValue() const -> const void*;
-		COREDOBJECT_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
+		auto CanDefaultConstruct() const -> bool { return Ops->DefaultConstruct != nullptr; }
+		auto CanDestroy() const -> bool { return Ops->CanDestroy(); }
+		auto NeedsDestroy() const -> bool { return Ops->Destroy != nullptr; }
+		auto CanCopyConstruct() const -> bool { return Ops->CopyConstruct != nullptr; }
+		auto CanCopyAssign() const -> bool { return Ops->CopyAssign != nullptr; }
+		auto CanZeroConstruct() const -> bool { return Ops->ZeroConstruct != nullptr; }
+		auto HasIdentical() const -> bool { return Ops->Identical != nullptr; }
+		auto HasSerializer() const -> bool { return Ops->Serialize != nullptr; }
+		auto HasPostDeserialize() const -> bool { return Ops->PostDeserialize != nullptr; }
+		auto HasReferenceCollector() const -> bool { return Ops->CollectReferences != nullptr; }
+		auto HasCompleteAuthoredFields() const -> bool { return Ops->bHasCompleteAuthoredFields; }
 
 		auto InitializeOps(const FDStructOps* InOps) -> void
 		{
 			const FDStructOps* ResolvedOps = InOps ? InOps : &GetEmptyDStructOps();
-			check(IsValidDStructOps(*ResolvedOps));
 			if (bOpsInitialized)
 			{
 				check(Ops == ResolvedOps && "A DStruct operation table is immutable after registration.");
@@ -239,33 +190,10 @@ namespace Durin
 		}
 
 	private:
-		auto HasOpsFlag(EDStructOpsFlags Flag) const -> bool
-		{
-			return EnumHasAnyFlags(Ops->Flags, Flag);
-		}
-
 		FName QualifiedName;
 		FName ShortName;
 		const FDStructOps* Ops = &GetEmptyDStructOps();
 		bool bOpsInitialized = false;
-		void* DefaultValue = nullptr;
-		void* PendingDefaultValue = nullptr;
-		std::atomic<EDStructDefaultReason> DefaultReason{EDStructDefaultReason::None};
-		std::atomic<EDStructDefaultState> DefaultState{EDStructDefaultState::Uninitialized};
-		mutable std::atomic<bool> bRecursiveDefaultAccess = false;
-
-		auto ResolveDefaultEligibility() -> bool;
-		auto BeginDefaultConstruction() -> bool;
-		auto SetPendingDefaultValue(void* Value) -> void;
-		auto PublishDefaultValue() -> void;
-		auto FailDefaultConstruction(EDStructDefaultReason Reason) -> void*;
-		auto ReleaseDefaultValue() -> void*;
-		auto DestroyDefaultStorage(void* Value) const -> void;
-
-		friend COREDOBJECT_API auto Private::CreateDStructDefaultsForBatch(std::span<DStruct* const> Structs) -> bool;
-		friend auto Private::ReleaseDStructDefaultOwnership(DStruct* Struct) -> void;
-		friend COREDOBJECT_API auto ReleaseDStructDefaults() -> void;
-		friend COREDOBJECT_API auto ReleaseDStructDefaultsForModule(FName ModuleName) -> void;
 	};
 
 	// Stores one reflected enum value with its stable code name and editor label.

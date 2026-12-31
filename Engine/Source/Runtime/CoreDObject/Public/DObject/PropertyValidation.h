@@ -9,7 +9,7 @@ namespace Durin
 	enum class EPropertyValidationError : uint8
 	{
 		InvalidType, InvalidStorage, MissingReferencedType, MissingValueOperations,
-		InvalidContainerOperations, MissingContainerField,
+		MissingContainerField,
 	};
 	struct FPropertyValidationError
 	{

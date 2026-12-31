@@ -43,8 +43,10 @@ namespace Durin::PythonReflection::Private
         case K::Enum: return TypeName(static_cast<const FEnumProperty&>(P).GetEnum(), Names);
         case K::Struct: return TypeName(static_cast<const FStructProperty&>(P).GetStruct(), Names);
         case K::Object:
-            return P.GetReferencedClass() == DClass::StaticClass() ? "type[Any] | None"
-                : TypeName(P.GetReferencedClass(), Names) + " | None";
+        {
+            auto* Class = static_cast<const FObjectProperty&>(P).GetReferencedClass();
+            return Class == DClass::StaticClass() ? "type[Any] | None" : TypeName(Class, Names) + " | None";
+        }
         case K::Array:
         {
             const auto Item = Annotation(*static_cast<const FArrayProperty&>(P).GetInner(), Names, Input);

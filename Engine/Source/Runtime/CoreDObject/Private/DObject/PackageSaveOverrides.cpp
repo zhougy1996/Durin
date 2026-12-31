@@ -84,18 +84,17 @@ namespace Durin
 			if (ReplacementStruct) Result.error().ActualType = ReplacementStruct->GetQualifiedName().ToString();
 			return Result;
 		}
-		if ((ReplacementKind == DurinCodeGen::EPropertyGenFlags::Object
-				|| ReplacementKind == DurinCodeGen::EPropertyGenFlags::WeakObject
-				|| ReplacementKind == DurinCodeGen::EPropertyGenFlags::SoftObject)
-			&& (Property.GetReferencedClass() != ReplacementClass
-				|| (ReplacementKind == DurinCodeGen::EPropertyGenFlags::Object
-					&& !Property.IsObjectPtrWrapper())))
+		if (const auto* Reference = CastField<FObjectPropertyBase>(&Property))
 		{
-			auto Result = FailSaveOverride(ESaveOverrideError::ObjectWrapperMismatch, Object, &Property);
-			if (const auto* Expected = Property.GetReferencedClass())
-				Result.error().ExpectedType = Expected->GetQualifiedName().ToString();
-			if (ReplacementClass) Result.error().ActualType = ReplacementClass->GetQualifiedName().ToString();
-			return Result;
+			const auto* ObjectField = CastField<FObjectProperty>(Reference);
+			const auto* Expected = Reference->GetReferencedClass();
+			if (Expected != ReplacementClass || (ObjectField && !ObjectField->IsObjectPtrWrapper()))
+			{
+				auto Result = FailSaveOverride(ESaveOverrideError::ObjectWrapperMismatch, Object, &Property);
+				if (Expected) Result.error().ExpectedType = Expected->GetQualifiedName().ToString();
+				if (ReplacementClass) Result.error().ActualType = ReplacementClass->GetQualifiedName().ToString();
+				return Result;
+			}
 		}
 		const auto* Existing = FindObject(Object);
 		if (Existing && (Existing->OmitsObject() || Existing->Properties.contains(&Property)))

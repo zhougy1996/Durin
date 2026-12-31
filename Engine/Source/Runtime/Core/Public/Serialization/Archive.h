@@ -17,7 +17,7 @@ namespace Durin
 	class DObject;
 	class FWeakObjectPtr;
 	class FSoftObjectPath;
-	enum class EArchiveStructBaseline : uint8 { Complete, Parent, TypeDefault };
+	enum class EArchiveStructBaseline : uint8 { Complete, Parent };
 
 	// Selects the direction of a bidirectional serialization operation.
 	enum class EArchiveDirection : uint8 { Load, Save };
@@ -197,8 +197,7 @@ namespace Durin
 		auto GetVersionContext() const -> const FArchiveVersionContext& { return Versions; }
 		// Saving records the registered current version once. Loading never changes file versions.
 		CORE_API auto UsingCustomVersion(const FGuid& Guid) -> void;
-		// Loading adapters select constructor storage, the initialized parent, or a registered type default.
-		// Complete adapters never query registered defaults.
+		// Load a complete value into fresh storage or patch the initialized parent.
 		virtual auto GetStructBaseline() -> EArchiveStructBaseline { return EArchiveStructBaseline::Complete; }
 		// Container overlay policy is a non-consuming query. GetStructBaseline may
 		// decode a per-struct wire marker and must only be called at a struct boundary.

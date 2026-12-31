@@ -50,9 +50,6 @@ namespace Durin
 			static auto Visit(const DStruct* Type, void* Instance, FReferenceCollector& Collector) -> void;
 
 			static auto GetMemberSchema(const DStructBase* Type) -> const FGCReferenceSchema*;
-
-		private:
-			struct FPropertyCompiler;
 		};
 	}
 }

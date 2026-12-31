@@ -170,11 +170,12 @@ TEST(FDirectionalLightTests, ShadowBiasPropertiesValidateAuthoredValues)
 	{
 		auto* Property = DDirectionalLightComponent::StaticClass()->FindPropertyByName(Name);
 		ASSERT_NE(Property, nullptr);
-		const auto& Metadata = Property->GetTypedMetadata();
-		EXPECT_EQ(Metadata.Category, "Shadows");
-		EXPECT_FALSE(Metadata.DisplayName.empty());
-		EXPECT_FLOAT_EQ(Metadata.ClampMin.Float, 0.0f);
-		EXPECT_FLOAT_EQ(Metadata.ClampMax.Float, 4.0f);
+		const auto* Metadata = Property->GetNumericMetadata();
+		ASSERT_NE(Metadata, nullptr);
+		EXPECT_EQ(Property->GetMetaData("Category"), "Shadows");
+		EXPECT_FALSE(Property->GetMetaData("DisplayName").empty());
+		EXPECT_FLOAT_EQ(Metadata->ClampMin.Float, 0.0f);
+		EXPECT_FLOAT_EQ(Metadata->ClampMax.Float, 4.0f);
 		*Property->ContainerPtrToValuePtr<float>(Light) =
 			std::numeric_limits<float>::quiet_NaN();
 	}

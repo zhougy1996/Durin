@@ -81,7 +81,7 @@ namespace Durin
 			ViewState.Error = ESoftObjectViewError::Accessor;
 			return ViewState;
 		}
-		auto State = InspectSoftObject(*Reference, Property->GetExpectedClass());
+		auto State = InspectSoftObject(*Reference, Property->GetReferencedClass());
 		State.PropertyName = std::move(ViewState.PropertyName);
 		State.ArrayIndex = ArrayIndex;
 		State.ArrayDim = ViewState.ArrayDim;
@@ -159,7 +159,7 @@ namespace Durin
 			Result.Error = EPropertySoftLoadError::Accessor;
 			return Result;
 		}
-		auto Loaded = LoadSoftObjectPath(Reference->ToSoftObjectPath(), Property->GetExpectedClass(), OutObject);
+		auto Loaded = LoadSoftObjectPath(Reference->ToSoftObjectPath(), Property->GetReferencedClass(), OutObject);
 		Loaded.PropertyName = std::move(Result.PropertyName);
 		Loaded.ArrayIndex = ArrayIndex;
 		Loaded.ArrayDim = Result.ArrayDim;

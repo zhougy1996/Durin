@@ -19,12 +19,11 @@ namespace Durin
 
 	auto PropertyEditor::MakeMemberLabel(const FProperty& Property) -> std::string
 	{
-		const FPropertyMetadata& Metadata = Property.GetTypedMetadata();
 		static const FName DisplayNameMetaDataKey("DisplayName");
 		return MakePropertyDisplayName(
 			Property.NamePrivate.ToString(),
 			Property.GetKind(),
-			Metadata.DisplayName.empty() ? Property.GetMetaData(DisplayNameMetaDataKey) : Metadata.DisplayName
+			Property.GetMetaData(DisplayNameMetaDataKey)
 		);
 	}
 

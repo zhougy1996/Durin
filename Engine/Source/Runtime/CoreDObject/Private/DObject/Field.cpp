@@ -6,52 +6,20 @@
 
 namespace Durin
 {
-	FFieldClass::FFieldClass(const char* InCPPName, uint64 InId, uint64 InCastFlags, FFieldClass* InSuperClass, FFieldConstructFuncType InConstructFunc)
-		: Id(InId)
-		, CastFlags(InCastFlags)
-		, SuperClass(InSuperClass)
-		, ConstructFunc(InConstructFunc)
-	{
-		check(InCPPName);
-		// Skip the "F" prefix
-		check(InCPPName[0] == 'F');
-		Name = ++InCPPName;
-
-		GetAllFieldClasses().push_back(this);
-		GetNameToFieldClassMap().emplace(Name, this);
-	}
-
-	auto FFieldClass::GetAllFieldClasses() -> std::vector<FFieldClass*>&
-	{
-		static std::vector<FFieldClass*> AllFieldClasses;
-		return AllFieldClasses;
-	}
-
-	auto FFieldClass::GetNameToFieldClassMap() -> std::unordered_map<FName, FFieldClass*>&
-	{
-		static std::unordered_map<FName, FFieldClass*> NameToFieldClassMap;
-		return NameToFieldClassMap;
-	}
-
-	auto FField::StaticClass() -> FFieldClass*
-	{
-		static FFieldClass StaticFieldClass(STR("FField"), FField::StaticClassCastFlagsPrivate(), FField::StaticClassCastFlags(), nullptr, nullptr);
-		return &StaticFieldClass;
-	}
-	FField* FField::Construct(const FFieldVariant& InOwner, const FName& InName, EObjectFlags InFlags /*= EObjectFlags::NoFlags*/)
-	{
-		DURIN_ERROR("FField::Construct should not be called directly.");
-		check(false);
-		return nullptr;
-	}
-
 	auto FFieldVariant::IsA(const DClass* InClass) const -> bool
 	{
 		return IsDObject() && ToDObjectUnSafe()->IsA(InClass);
 	}
 
-	FField::FField(FFieldVariant InOwner, FName InName, EObjectFlags InFlags)
-		: Owner(InOwner)
+	auto FField::StaticClass() -> const FFieldClass*
+	{
+		static constexpr FFieldClass Type("Field", nullptr);
+		return &Type;
+	}
+
+	FField::FField(FFieldVariant InOwner, FName InName, EObjectFlags InFlags, const FFieldClass* InClass)
+		: ClassPrivate(InClass)
+		, Owner(InOwner)
 		, Next(nullptr)
 		, NamePrivate(InName)
 		, FlagsPrivate(InFlags)

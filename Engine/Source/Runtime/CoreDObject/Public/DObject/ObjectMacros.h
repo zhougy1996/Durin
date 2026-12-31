@@ -73,23 +73,6 @@ namespace Durin
 		DEnum = 1 << 4,
 		DStruct = 1 << 5,
 		DFunction = 1 << 6,
-
-		FField = 1 << 11,
-		FProperty = 1 << 12,
-		FNumericProperty = 1 << 13,
-		FInt8Property = 1 << 14,
-		FIntProperty = 1 << 15,
-		FStructProperty = 1 << 16,
-		FBoolProperty = 1 << 17,
-		FStringProperty = 1 << 18,
-		FEnumProperty = 1 << 19,
-		FObjectProperty = 1 << 20,
-		FArrayProperty = 1 << 21,
-		FMapProperty = 1 << 22,
-		FNameProperty = 1 << 23,
-		FGuidProperty = 1 << 24,
-		FSoftObjectProperty = 1 << 25,
-		FWeakObjectProperty = 1 << 26,
 	};
 
 	enum class EPropertyFlags

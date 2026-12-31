@@ -23,39 +23,6 @@ namespace
 	using FSoftObjectViewMap = std::unordered_map<std::string, FSoftObjectViewValue>;
 	using FWeakObjectViewValue = Durin::TWeakObjectPtr<Durin::DObject>;
 
-	template<typename T>
-	auto InitializePropertyViewValue(void* Memory) -> void
-	{
-		std::construct_at(static_cast<T*>(Memory));
-	}
-
-	template<typename T>
-	auto DestroyPropertyViewValue(void* Memory) -> void
-	{
-		std::destroy_at(static_cast<T*>(Memory));
-	}
-
-	template<typename T>
-	auto CopyConstructPropertyViewValue(void* Destination, const void* Source) -> void
-	{
-		std::construct_at(static_cast<T*>(Destination), *static_cast<const T*>(Source));
-	}
-
-	template<typename T>
-	auto CopyAssignPropertyViewValue(void* Destination, const void* Source) -> void
-	{
-		*static_cast<T*>(Destination) = *static_cast<const T*>(Source);
-	}
-
-	template<typename T>
-	auto SetPropertyViewValueLifecycle(Durin::FProperty& Property) -> void
-	{
-		Property.SetValueLifecycle(
-			sizeof(T), alignof(T),
-			&InitializePropertyViewValue<T>, &DestroyPropertyViewValue<T>,
-			&CopyConstructPropertyViewValue<T>, &CopyAssignPropertyViewValue<T>);
-	}
-
 	auto GetMutableSoftObjectViewValue(void* Value) -> Durin::FSoftObjectPtr*
 	{
 		return Value ? &static_cast<FSoftObjectViewValue*>(Value)->GetBase() : nullptr;
@@ -158,14 +125,10 @@ namespace
 				reinterpret_cast<const uint8*>(&OffsetProbe.Value)
 				- reinterpret_cast<const uint8*>(&OffsetProbe)
 			);
-			Property = new Durin::FNumericProperty(
+			Property = new Durin::FInt32Property(
 				Durin::FFieldVariant(Class), Durin::FName("Value"), Durin::EObjectFlags::Transient,
-				Durin::EPropertyFlags::Edit, 1, Offset, sizeof(int32),
-				Durin::DurinCodeGen::EPropertyGenFlags::Int32, nullptr
+				Durin::EPropertyFlags::Edit, 1, Offset
 			);
-			Property->SetValueLifecycle(sizeof(int32), alignof(int32),
-				[](void* Memory) { std::construct_at(static_cast<int32*>(Memory)); },
-				[](void* Memory) { std::destroy_at(static_cast<int32*>(Memory)); });
 			const Durin::FPropertyMetadataParams Metadata{
 				.DisplayName = "Bounded Value",
 				.ToolTip = "A value with property-edit bounds.",
@@ -176,7 +139,7 @@ namespace
 				.UIMin = Durin::FPropertyMetadataNumber::FromSigned(2),
 				.UIMax = Durin::FPropertyMetadataNumber::FromSigned(8),
 			};
-			Property->SetTypedMetadata(&Metadata);
+			Property->ApplyMetadata(Metadata);
 
 			const auto SoftValuesOffset = static_cast<uint16>(
 				reinterpret_cast<const uint8*>(&OffsetProbe.SoftValues)
@@ -185,58 +148,46 @@ namespace
 				Durin::FFieldVariant(Class), Durin::FName("SoftValues"), Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::Edit, 2, SoftValuesOffset, sizeof(FSoftObjectViewValue),
 				Durin::DObject::StaticClass(), &GetMutableSoftObjectViewValue, &GetConstSoftObjectViewValue);
-			SetPropertyViewValueLifecycle<FSoftObjectViewValue>(*SoftProperty);
 			WeakProperty = new Durin::FWeakObjectProperty(
 				Durin::FFieldVariant(Class), "WeakValues", Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::Edit, 2, static_cast<uint16>(reinterpret_cast<const uint8*>(&OffsetProbe.WeakValues)
 					- reinterpret_cast<const uint8*>(&OffsetProbe)), sizeof(FWeakObjectViewValue),
 				Durin::DObject::StaticClass(), &GetMutableWeakObjectViewValue, &GetConstWeakObjectViewValue);
-			SetPropertyViewValueLifecycle<FWeakObjectViewValue>(*WeakProperty);
 
 			ArrayInner = new Durin::FSoftObjectProperty(
 				Durin::FFieldVariant(), Durin::FName("SoftArray_Inner"), Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::None, 1, 0, sizeof(FSoftObjectViewValue),
 				Durin::DObject::StaticClass(), &GetMutableSoftObjectViewValue, &GetConstSoftObjectViewValue);
-			SetPropertyViewValueLifecycle<FSoftObjectViewValue>(*ArrayInner);
 			const auto SoftArrayOffset = static_cast<uint16>(
 				reinterpret_cast<const uint8*>(&OffsetProbe.SoftArray)
 				- reinterpret_cast<const uint8*>(&OffsetProbe));
 			ArrayProperty = new Durin::FArrayProperty(
 				Durin::FFieldVariant(Class), Durin::FName("SoftArray"), Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::Edit, 1, SoftArrayOffset, sizeof(FSoftObjectViewArray),
-				Durin::DurinCodeGen::EPropertyGenFlags::Array, nullptr,
-				Durin::ResolveArrayOps<FSoftObjectViewArray>());
+				Durin::ResolveArrayBinding<FSoftObjectViewArray>());
 			ArrayProperty->SetInner(ArrayInner);
-			SetPropertyViewValueLifecycle<FSoftObjectViewArray>(*ArrayProperty);
 
 			MapKey = new Durin::FStringProperty(
 				Durin::FFieldVariant(), Durin::FName("SoftMap_Key"), Durin::EObjectFlags::Transient,
-				Durin::EPropertyFlags::None, 1, 0, sizeof(std::string),
-				Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr);
-			SetPropertyViewValueLifecycle<std::string>(*MapKey);
+				Durin::EPropertyFlags::None, 1, 0);
 			MapValue = new Durin::FSoftObjectProperty(
 				Durin::FFieldVariant(), Durin::FName("SoftMap_Value"), Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::None, 1, 0, sizeof(FSoftObjectViewValue),
 				Durin::DObject::StaticClass(), &GetMutableSoftObjectViewValue, &GetConstSoftObjectViewValue);
-			SetPropertyViewValueLifecycle<FSoftObjectViewValue>(*MapValue);
 			const auto SoftMapOffset = static_cast<uint16>(
 				reinterpret_cast<const uint8*>(&OffsetProbe.SoftMap)
 				- reinterpret_cast<const uint8*>(&OffsetProbe));
 			MapProperty = new Durin::FMapProperty(
 				Durin::FFieldVariant(Class), Durin::FName("SoftMap"), Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::Edit, 1, SoftMapOffset, sizeof(FSoftObjectViewMap),
-				Durin::DurinCodeGen::EPropertyGenFlags::Map, nullptr,
-				Durin::ResolveMapOps<FSoftObjectViewMap>());
+				Durin::ResolveMapBinding<FSoftObjectViewMap>());
 			MapProperty->SetKeyProp(MapKey);
 			MapProperty->SetValueProp(MapValue);
-			SetPropertyViewValueLifecycle<FSoftObjectViewMap>(*MapProperty);
 
 			TextProperty = new Durin::FStringProperty(
 				Durin::FFieldVariant(Class), Durin::FName("Text"), Durin::EObjectFlags::Transient,
 				Durin::EPropertyFlags::Edit, 1, static_cast<uint16>(reinterpret_cast<const uint8*>(&OffsetProbe.Text)
-					- reinterpret_cast<const uint8*>(&OffsetProbe)), sizeof(std::string),
-				Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr);
-			SetPropertyViewValueLifecycle<std::string>(*TextProperty);
+					- reinterpret_cast<const uint8*>(&OffsetProbe)));
 			Property->SetNext(TextProperty);
 			TextProperty->SetNext(SoftProperty);
 			SoftProperty->SetNext(ArrayProperty);
@@ -249,14 +200,14 @@ namespace
 		}
 
 		Durin::DClass* Class = nullptr;
-		Durin::FStringProperty* TextProperty = nullptr;
-		Durin::FNumericProperty* Property = nullptr;
+		Durin::FProperty* TextProperty = nullptr;
+		Durin::FProperty* Property = nullptr;
 		Durin::FSoftObjectProperty* SoftProperty = nullptr;
 		Durin::FWeakObjectProperty* WeakProperty = nullptr;
 		Durin::FArrayProperty* ArrayProperty = nullptr;
 		Durin::FSoftObjectProperty* ArrayInner = nullptr;
 		Durin::FMapProperty* MapProperty = nullptr;
-		Durin::FStringProperty* MapKey = nullptr;
+		Durin::FProperty* MapKey = nullptr;
 		Durin::FSoftObjectProperty* MapValue = nullptr;
 	};
 

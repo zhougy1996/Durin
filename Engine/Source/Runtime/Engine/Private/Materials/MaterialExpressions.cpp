@@ -285,11 +285,11 @@ namespace Durin
 			if (Field.GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
 			{
 				const auto& Array = static_cast<const FArrayProperty&>(Field);
-				uint64 LeftCount = 0, RightCount = 0;
-				if (Array.GetNum(Left, LeftCount, Index) != EContainerOpResult::Success
-					|| Array.GetNum(Right, RightCount, Index) != EContainerOpResult::Success || LeftCount != RightCount) return false;
-				for (uint64 I = 0; I < LeftCount; ++I)
-					if (!SameField(*Array.GetInner(), Array.GetElementPtr(Left, I, Index), Array.GetElementPtr(Right, I, Index), 0)) return false;
+				const FConstScriptArrayHelper A(Array, Array.GetValuePtr(Left, Index));
+				const FConstScriptArrayHelper B(Array, Array.GetValuePtr(Right, Index));
+				if (A.Num() != B.Num()) return false;
+				for (uint64 I = 0; I < A.Num(); ++I)
+					if (!SameField(*Array.GetInner(), A.GetElement(I), B.GetElement(I), 0)) return false;
 				return true;
 			}
 			return ArePropertyValuesIdentical(&Field, Left, Index, Right, Index);

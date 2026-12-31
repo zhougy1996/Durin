@@ -263,7 +263,9 @@ without adding an undo entry.
 
 ## Typed Metadata Presentation
 
-Read `FProperty::GetTypedMetadata()` for presentation. Runtime authoring rules
+Read labels, categories and tooltips through `FField::GetMetaData()`.
+Numeric controls use `FProperty::GetNumericMetadata()` when present and
+apply their own defaults otherwise. Runtime authoring rules
 and hard bounds live in
 [Property Reflection](../../../Runtime/ObjectSystem/PropertyReflection.md#typed-authoring-metadata).
 

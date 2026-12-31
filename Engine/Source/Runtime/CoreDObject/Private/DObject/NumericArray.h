@@ -1,7 +1,6 @@
 #pragma once
 
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/PropertyKindTraits.h"
 
 namespace Durin::Private
 {
@@ -9,14 +8,13 @@ namespace Durin::Private
 	// not of comparing two values on the same host.
 	inline auto HasDirectNumericLayout(const FProperty& Inner) -> bool
 	{
-		return DurinCodeGen::IsNumericKind(Inner.GetKind()) && !Inner.HasValueAccessors()
+		return Inner.IsA<FNumericProperty>() && Inner.GetElementSize() == Inner.GetValueSize() && !Inner.HasValueAccessors()
 			&& Inner.GetOffset() == 0 && Inner.GetArrayDim() == 1;
 	}
 
 	inline auto HasContiguousNumericLayout(const FArrayProperty& Array) -> bool
 	{
-		return HasDirectNumericLayout(*Array.GetInner())
-			&& Array.HasCapability(EArrayOpsFlags::Contiguous | EArrayOpsFlags::RandomAccess);
+		return HasDirectNumericLayout(*Array.GetInner());
 	}
 
 	// Borrow a nonempty range using the count already obtained by the caller.
@@ -24,9 +22,8 @@ namespace Durin::Private
 		uint64 Count) -> FByteView
 	{
 		const size_t Width = Array.GetInner()->GetElementSize();
-		const void* Data = nullptr;
-		if (!Width || Count > std::numeric_limits<size_t>::max() / Width
-			|| Array.GetElement(Container, 0, &Data, ArrayIndex) != EContainerOpResult::Success || !Data)
+		const void* Data = FConstScriptArrayHelper(Array, Array.GetValuePtr(Container, ArrayIndex)).GetElement(0);
+		if (!Width || Count > std::numeric_limits<size_t>::max() / Width || !Data)
 			return {};
 		return {static_cast<const std::byte*>(Data), Count * Width};
 	}

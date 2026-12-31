@@ -64,13 +64,13 @@ namespace Durin::ObjectPackage
 	{
 		None, TransformComponentCount, IntrinsicLayout, StructFieldCount,
 		FixedArrayShape, UnsupportedType, SignedOutOfRange, UnsignedOutOfRange,
-		ByteOutOfRange, InvalidEnumStorage, EnumOutOfRange,
+		ByteOutOfRange, EnumOutOfRange,
 	};
 
 	struct FCanonicalMapKeyError
 	{
 		ECanonicalMapKeyError Code = ECanonicalMapKeyError::None;
-		EValueKind Kind = EValueKind::Bool;
+		EPropertyTypeKind Kind = EPropertyTypeKind::Bool;
 		uint64 TypeParameter = 0;
 		int64 SignedValue = 0;
 		uint64 UnsignedValue = 0;

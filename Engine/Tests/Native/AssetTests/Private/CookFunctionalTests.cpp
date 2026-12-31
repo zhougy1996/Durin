@@ -540,7 +540,7 @@ TEST_F(FCookFunctionalTests, RemovedReferenceFieldsDoNotBlockCookOrDropSurviving
 		{
 			// A known field with a different type is incompatible, never "removed".
 			auto& Current = *std::ranges::find(Properties, "RuntimeReference", &ObjectPackage::FPropertyTag::FieldName);
-			Current.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool); Current.Value = {.Bool = true};
+			Current.Type = Durin::FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::Bool); Current.Value = {.Bool = true};
 			ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
 			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Main, File));
 			ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));

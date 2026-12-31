@@ -145,6 +145,16 @@ namespace Durin
 		FPropertyMetadataNumber ClampMax;
 		FPropertyMetadataNumber UIMin;
 		FPropertyMetadataNumber UIMax;
+
+		constexpr auto HasNumericMetadata() const -> bool
+		{
+			return Units != EPropertyUnit::None || Precision >= 0
+				|| Step.Kind != EPropertyMetadataNumericKind::None
+				|| ClampMin.Kind != EPropertyMetadataNumericKind::None
+				|| ClampMax.Kind != EPropertyMetadataNumericKind::None
+				|| UIMin.Kind != EPropertyMetadataNumericKind::None
+				|| UIMax.Kind != EPropertyMetadataNumericKind::None;
+		}
 	};
 
 	COREDOBJECT_API auto GetTransientPackage() -> DPackage*;
@@ -239,58 +249,9 @@ namespace Durin
 			Byte,
 			Blob,
 			BulkData,
-			// Sentinel for exhaustive classification; not a property kind.
-			Count
 		};
 
 		struct FPropertyParamsBase;
-
-		template<typename T>
-		auto InitializePropertyValue(void* Memory) -> void
-		{
-			std::construct_at(static_cast<T*>(Memory));
-		}
-
-		template<typename T>
-		auto DestroyPropertyValue(void* Memory) -> void
-		{
-			std::destroy_at(static_cast<T*>(Memory));
-		}
-
-		template<typename T>
-		auto CopyConstructPropertyValue(void* Destination, const void* Source) -> void
-		{
-			std::construct_at(static_cast<T*>(Destination), *static_cast<const T*>(Source));
-		}
-
-		template<typename T>
-		auto CopyAssignPropertyValue(void* Destination, const void* Source) -> void
-		{
-			*static_cast<T*>(Destination) = *static_cast<const T*>(Source);
-		}
-
-		struct FPropertyValueOps
-		{
-			uint32 ValueSize = 0;
-			uint32 ValueAlignment = 0;
-			void (*InitializeValue)(void* Memory) = nullptr;
-			void (*DestroyValue)(void* Memory) = nullptr;
-			void (*CopyConstructValue)(void* Destination, const void* Source) = nullptr;
-			void (*CopyAssignValue)(void* Destination, const void* Source) = nullptr;
-		};
-
-		template<typename TValue>
-		constexpr auto MakePropertyValueOps() -> FPropertyValueOps
-		{
-			return {
-				sizeof(TValue),
-				alignof(TValue),
-				&InitializePropertyValue<TValue>,
-				&DestroyPropertyValue<TValue>,
-				&CopyConstructPropertyValue<TValue>,
-				&CopyAssignPropertyValue<TValue>
-			};
-		}
 
 		struct FEnumValueParams
 		{
@@ -380,8 +341,6 @@ namespace Durin
 			const char* const* LegacyNames = nullptr;
 			size_t NumLegacyNames = 0;
 			const FPropertyMetadataParams* TypedMetadata = nullptr;
-			// Optional target-compiler storage operations, shared by generated members and parameters.
-			FPropertyValueOps NativeValueOps{};
 
 		private:
 			// Dispatch downcasts by Kind. Only concrete records may create or copy
@@ -444,27 +403,34 @@ namespace Durin
 			return Params;
 		}
 
+		// One declaration drives native type lookup, concrete field classes and registration.
+#define DURIN_FOR_EACH_PLAIN_PROPERTY(Apply) \
+	Apply(Bool, bool, FProperty) \
+	Apply(Int8, int8, FNumericProperty) \
+	Apply(Int16, int16, FNumericProperty) \
+	Apply(Int32, int32, FNumericProperty) \
+	Apply(Int64, int64, FNumericProperty) \
+	Apply(UInt8, uint8, FNumericProperty) \
+	Apply(UInt16, uint16, FNumericProperty) \
+	Apply(UInt32, uint32, FNumericProperty) \
+	Apply(UInt64, uint64, FNumericProperty) \
+	Apply(Float, float, FNumericProperty) \
+	Apply(Double, double, FNumericProperty) \
+	Apply(String, std::string, FProperty) \
+	Apply(Name, FName, FProperty) \
+	Apply(Guid, FGuid, FProperty) \
+	Apply(Byte, std::byte, FProperty)
+
+		template<typename T> inline constexpr auto PlainPropertyKind = EPropertyGenFlags::None;
+#define DURIN_PLAIN_KIND(Tag, Type, Base) template<> inline constexpr auto PlainPropertyKind<Type> = EPropertyGenFlags::Tag;
+		DURIN_FOR_EACH_PLAIN_PROPERTY(DURIN_PLAIN_KIND)
+#undef DURIN_PLAIN_KIND
+
 		template<typename TValue>
 		struct TPlainPropertyParams final : public FPropertyParamsBase
 		{
-			static constexpr auto PropertyKind = [] {
-				if constexpr (std::is_same_v<TValue, int8>) return EPropertyGenFlags::Int8;
-				else if constexpr (std::is_same_v<TValue, int16>) return EPropertyGenFlags::Int16;
-				else if constexpr (std::is_same_v<TValue, int32>) return EPropertyGenFlags::Int32;
-				else if constexpr (std::is_same_v<TValue, int64>) return EPropertyGenFlags::Int64;
-				else if constexpr (std::is_same_v<TValue, uint8>) return EPropertyGenFlags::UInt8;
-				else if constexpr (std::is_same_v<TValue, uint16>) return EPropertyGenFlags::UInt16;
-				else if constexpr (std::is_same_v<TValue, uint32>) return EPropertyGenFlags::UInt32;
-				else if constexpr (std::is_same_v<TValue, uint64>) return EPropertyGenFlags::UInt64;
-				else if constexpr (std::is_same_v<TValue, float>) return EPropertyGenFlags::Float;
-				else if constexpr (std::is_same_v<TValue, double>) return EPropertyGenFlags::Double;
-				else if constexpr (std::is_same_v<TValue, bool>) return EPropertyGenFlags::Bool;
-				else if constexpr (std::is_same_v<TValue, std::string>) return EPropertyGenFlags::String;
-				else if constexpr (std::is_same_v<TValue, FName>) return EPropertyGenFlags::Name;
-				else if constexpr (std::is_same_v<TValue, FGuid>) return EPropertyGenFlags::Guid;
-				else if constexpr (std::is_same_v<TValue, std::byte>) return EPropertyGenFlags::Byte;
-				else static_assert(!std::is_same_v<TValue, TValue>, "Unsupported plain property type.");
-			}();
+			static constexpr auto PropertyKind = PlainPropertyKind<TValue>;
+			static_assert(PropertyKind != EPropertyGenFlags::None, "Unsupported plain property type.");
 
 			constexpr TPlainPropertyParams(
 				const char* InNameUTF8,
@@ -543,16 +509,13 @@ namespace Durin
 					  InNameUTF8, InFlags, InArrayDim, InOffset,
 					  EPropertyGenFlags::Blob,
 					  nullptr, nullptr, InMetaData, InNumMetaData)
-				, ValueOps(MakePropertyValueOps<FByteBuffer>())
 			{
 			}
-
-			FPropertyValueOps ValueOps;
 		};
 
 		struct FBulkDataPropertyOps
 		{
-			FPropertyValueOps ValueOps;
+			const FStorageOps* ValueOps = nullptr;
 			void (*SerializeValue)(FArchive& Ar, void* Value) = nullptr;
 			bool (*IdenticalValue)(const void* Left, const void* Right) = nullptr;
 		};
@@ -561,7 +524,7 @@ namespace Durin
 		constexpr auto MakeBulkDataPropertyOps() -> FBulkDataPropertyOps
 		{
 			return {
-				.ValueOps = MakePropertyValueOps<TValue>(),
+				.ValueOps = &TNativeValueOps<TValue>,
 				.SerializeValue = [](FArchive& Ar, void* Value) {
 					static_cast<TValue*>(Value)->Serialize(Ar);
 				},
@@ -628,6 +591,7 @@ namespace Durin
 			}
 
 			FEnumResolver EnumResolver = nullptr;
+			const FStorageOps* ValueOps = nullptr;
 		};
 
 		struct FObjectPropertyParams final : public FPropertyParamsBase
@@ -658,7 +622,7 @@ namespace Durin
 				static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
 				return FObjectPropertyParams(
 					InNameUTF8, InFlags, InArrayDim, InOffset, InClassResolver,
-					EStorage::Raw, MakePropertyValueOps<TValue>(),
+					EStorage::Raw, &TNativeValueOps<TValue>,
 					&ReadRaw<TObject>, &WriteRaw<TObject>, InMetaData, InNumMetaData
 				);
 			}
@@ -678,14 +642,14 @@ namespace Durin
 				static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
 				return FObjectPropertyParams(
 					InNameUTF8, InFlags, InArrayDim, InOffset, InClassResolver,
-					EStorage::ObjectPtr, MakePropertyValueOps<TValue>(),
+					EStorage::ObjectPtr, &TNativeValueOps<TValue>,
 					&ReadObjectPtr<TObject>, &WriteObjectPtr<TObject>, InMetaData, InNumMetaData
 				);
 			}
 
 			FClassResolver ClassResolver = nullptr;
 			EStorage Storage = EStorage::Invalid;
-			FPropertyValueOps ValueOps;
+			const FStorageOps* ValueOps = nullptr;
 			FReadObjectValue ReadObjectValue = nullptr;
 			FWriteObjectValue WriteObjectValue = nullptr;
 
@@ -697,7 +661,7 @@ namespace Durin
 				uint32 InOffset,
 				FClassResolver InClassResolver,
 				EStorage InStorage,
-				FPropertyValueOps InValueOps,
+				const FStorageOps* InValueOps,
 				FReadObjectValue InReadObjectValue,
 				FWriteObjectValue InWriteObjectValue,
 				const FMetaDataPair* InMetaData,
@@ -749,7 +713,7 @@ namespace Durin
 				uint16 InArrayDim,
 				uint32 InOffset,
 				uint16 InElementSize,
-				FPropertyValueOps InValueOps,
+				const FStorageOps* InValueOps,
 				const FMetaDataPair* InMetaData = nullptr,
 				size_t InNumMetaData = 0
 			)
@@ -762,7 +726,7 @@ namespace Durin
 			}
 
 			uint16 ElementSize = 0;
-			FPropertyValueOps ValueOps;
+			const FStorageOps* ValueOps = nullptr;
 		};
 
 		struct FSoftObjectPropertyParams final : public FPropertyParamsBase
@@ -787,7 +751,7 @@ namespace Durin
 				static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
 				return FSoftObjectPropertyParams(
 					InNameUTF8, InFlags, InArrayDim, InOffset, InExpectedClassResolver,
-					MakePropertyValueOps<TValue>(), &AccessMutableSoftValue<TValue>,
+					&TNativeValueOps<TValue>, &AccessMutableSoftValue<TValue>,
 					&AccessConstSoftValue<TValue>, nullptr, nullptr, InMetaData, InNumMetaData
 				);
 			}
@@ -807,14 +771,14 @@ namespace Durin
 				static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
 				return FSoftObjectPropertyParams(
 					InNameUTF8, InFlags, InArrayDim, 0, InExpectedClassResolver,
-					MakePropertyValueOps<TValue>(), &AccessMutableSoftValue<TValue>,
+					&TNativeValueOps<TValue>, &AccessMutableSoftValue<TValue>,
 					&AccessConstSoftValue<TValue>, InMutableValueAccessor,
 					InConstValueAccessor, InMetaData, InNumMetaData
 				);
 			}
 
 			FExpectedClassResolver ExpectedClassResolver = nullptr;
-			FPropertyValueOps ValueOps;
+			const FStorageOps* ValueOps = nullptr;
 			FMutableSoftValueAccessor MutableSoftValueAccessor = nullptr;
 			FConstSoftValueAccessor ConstSoftValueAccessor = nullptr;
 
@@ -837,7 +801,7 @@ namespace Durin
 				uint16 InArrayDim,
 				uint32 InOffset,
 				FExpectedClassResolver InExpectedClassResolver,
-				FPropertyValueOps InValueOps,
+				const FStorageOps* InValueOps,
 				FMutableSoftValueAccessor InMutableSoftValueAccessor,
 				FConstSoftValueAccessor InConstSoftValueAccessor,
 				FMutableValueAccessor InMutableValueAccessor,
@@ -874,7 +838,7 @@ namespace Durin
 				static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
 				return FWeakObjectPropertyParams(
 					InNameUTF8, InFlags, InArrayDim, InOffset, InExpectedClassResolver,
-					MakePropertyValueOps<TValue>(), &AccessMutableWeakValue<TValue>,
+					&TNativeValueOps<TValue>, &AccessMutableWeakValue<TValue>,
 					&AccessConstWeakValue<TValue>, nullptr, nullptr, InMetaData, InNumMetaData);
 			}
 
@@ -890,13 +854,13 @@ namespace Durin
 				static_assert(sizeof(TValue) <= std::numeric_limits<uint16>::max());
 				return FWeakObjectPropertyParams(
 					InNameUTF8, InFlags, InArrayDim, 0, InExpectedClassResolver,
-					MakePropertyValueOps<TValue>(), &AccessMutableWeakValue<TValue>,
+					&TNativeValueOps<TValue>, &AccessMutableWeakValue<TValue>,
 					&AccessConstWeakValue<TValue>, InMutableValueAccessor,
 					InConstValueAccessor, InMetaData, InNumMetaData);
 			}
 
 			FExpectedClassResolver ExpectedClassResolver = nullptr;
-			FPropertyValueOps ValueOps;
+			const FStorageOps* ValueOps = nullptr;
 			FMutableWeakValueAccessor MutableWeakValueAccessor = nullptr;
 			FConstWeakValueAccessor ConstWeakValueAccessor = nullptr;
 
@@ -916,7 +880,7 @@ namespace Durin
 			constexpr FWeakObjectPropertyParams(
 				const char* InNameUTF8, EPropertyFlags InFlags, uint16 InArrayDim,
 				uint32 InOffset, FExpectedClassResolver InExpectedClassResolver,
-				FPropertyValueOps InValueOps,
+				const FStorageOps* InValueOps,
 				FMutableWeakValueAccessor InMutableWeakValueAccessor,
 				FConstWeakValueAccessor InConstWeakValueAccessor,
 				FMutableValueAccessor InMutableValueAccessor,
@@ -936,7 +900,7 @@ namespace Durin
 
 		struct FArrayPropertyParams final : public FPropertyParamsBase
 		{
-			using FOpsResolver = const FArrayOps* (*)();
+			using FBindingResolver = const FArrayBinding* (*)();
 			using FMutableValueAccessor = void* (*)(void* Container, uint32 ArrayIndex);
 			using FConstValueAccessor = const void* (*)(const void* Container, uint32 ArrayIndex);
 
@@ -946,7 +910,7 @@ namespace Durin
 				uint16 InArrayDim,
 				uint32 InOffset,
 				const FPropertyParamsBase* InInnerParams,
-				FOpsResolver InOpsResolver,
+				FBindingResolver InBindingResolver,
 				const FMetaDataPair* InMetaData = nullptr,
 				size_t InNumMetaData = 0
 			)
@@ -954,7 +918,7 @@ namespace Durin
 					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Array, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, InnerParams(InInnerParams)
-				, OpsResolver(InOpsResolver)
+				, BindingResolver(InBindingResolver)
 			{
 			}
 
@@ -963,26 +927,26 @@ namespace Durin
 				EPropertyFlags InFlags,
 				uint16 InArrayDim,
 				const FPropertyParamsBase* InInnerParams,
-				FOpsResolver InOpsResolver,
+				FBindingResolver InBindingResolver,
 				FMutableValueAccessor InMutableValueAccessor,
 				FConstValueAccessor InConstValueAccessor,
 				const FMetaDataPair* InMetaData = nullptr,
 				size_t InNumMetaData = 0
 			) -> FArrayPropertyParams
 			{
-				FArrayPropertyParams Params(InNameUTF8, InFlags, InArrayDim, 0, InInnerParams, InOpsResolver, InMetaData, InNumMetaData);
+				FArrayPropertyParams Params(InNameUTF8, InFlags, InArrayDim, 0, InInnerParams, InBindingResolver, InMetaData, InNumMetaData);
 				Params.MutableValueAccessor = InMutableValueAccessor;
 				Params.ConstValueAccessor = InConstValueAccessor;
 				return Params;
 			}
 
 			const FPropertyParamsBase* InnerParams = nullptr;
-			FOpsResolver OpsResolver = nullptr;
+			FBindingResolver BindingResolver = nullptr;
 		};
 
 		struct FMapPropertyParams final : public FPropertyParamsBase
 		{
-			using FOpsResolver = const FMapOps* (*)();
+			using FBindingResolver = const FMapBinding* (*)();
 			using FMutableValueAccessor = void* (*)(void* Container, uint32 ArrayIndex);
 			using FConstValueAccessor = const void* (*)(const void* Container, uint32 ArrayIndex);
 
@@ -993,7 +957,7 @@ namespace Durin
 				uint32 InOffset,
 				const FPropertyParamsBase* InKeyParams,
 				const FPropertyParamsBase* InValueParams,
-				FOpsResolver InOpsResolver,
+				FBindingResolver InBindingResolver,
 				const FMetaDataPair* InMetaData = nullptr,
 				size_t InNumMetaData = 0
 			)
@@ -1002,7 +966,7 @@ namespace Durin
 				  )
 				, KeyParams(InKeyParams)
 				, ValueParams(InValueParams)
-				, OpsResolver(InOpsResolver)
+				, BindingResolver(InBindingResolver)
 			{
 			}
 
@@ -1012,14 +976,14 @@ namespace Durin
 				uint16 InArrayDim,
 				const FPropertyParamsBase* InKeyParams,
 				const FPropertyParamsBase* InValueParams,
-				FOpsResolver InOpsResolver,
+				FBindingResolver InBindingResolver,
 				FMutableValueAccessor InMutableValueAccessor,
 				FConstValueAccessor InConstValueAccessor,
 				const FMetaDataPair* InMetaData = nullptr,
 				size_t InNumMetaData = 0
 			) -> FMapPropertyParams
 			{
-				FMapPropertyParams Params(InNameUTF8, InFlags, InArrayDim, 0, InKeyParams, InValueParams, InOpsResolver, InMetaData, InNumMetaData);
+				FMapPropertyParams Params(InNameUTF8, InFlags, InArrayDim, 0, InKeyParams, InValueParams, InBindingResolver, InMetaData, InNumMetaData);
 				Params.MutableValueAccessor = InMutableValueAccessor;
 				Params.ConstValueAccessor = InConstValueAccessor;
 				return Params;
@@ -1027,7 +991,7 @@ namespace Durin
 
 			const FPropertyParamsBase* KeyParams = nullptr;
 			const FPropertyParamsBase* ValueParams = nullptr;
-			FOpsResolver OpsResolver = nullptr;
+			FBindingResolver BindingResolver = nullptr;
 		};
 
 		struct FStructPropertyParams final : public FPropertyParamsBase

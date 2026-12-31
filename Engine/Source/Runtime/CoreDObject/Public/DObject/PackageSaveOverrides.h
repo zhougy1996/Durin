@@ -46,27 +46,12 @@ namespace Durin
 		{
 			using TValue = std::remove_cvref_t<T>;
 			using enum DurinCodeGen::EPropertyGenFlags;
-			if constexpr (std::is_same_v<TValue, bool>) return Bool;
-			else if constexpr (std::is_same_v<TValue, int8>) return Int8;
-			else if constexpr (std::is_same_v<TValue, int16>) return Int16;
-			else if constexpr (std::is_same_v<TValue, int32>) return Int32;
-			else if constexpr (std::is_same_v<TValue, int64>) return Int64;
-			else if constexpr (std::is_same_v<TValue, uint8>) return UInt8;
-			else if constexpr (std::is_same_v<TValue, uint16>) return UInt16;
-			else if constexpr (std::is_same_v<TValue, uint32>) return UInt32;
-			else if constexpr (std::is_same_v<TValue, uint64>) return UInt64;
-			else if constexpr (std::is_same_v<TValue, float>) return Float;
-			else if constexpr (std::is_same_v<TValue, double>) return Double;
-			else if constexpr (std::is_same_v<TValue, std::string>) return String;
-			else if constexpr (std::is_same_v<TValue, FName>) return Name;
-			else if constexpr (std::is_same_v<TValue, FGuid>) return Guid;
-			else if constexpr (std::is_same_v<TValue, std::byte>) return Byte;
-			else if constexpr (TObjectPtrType<TValue>::Value) return Object;
+			if constexpr (TObjectPtrType<TValue>::Value) return Object;
 			else if constexpr (TSoftObjectPtrType<TValue>::Value) return SoftObject;
 			else if constexpr (TWeakObjectPtrType<TValue>::Value) return WeakObject;
 			else if constexpr (std::is_enum_v<TValue>) return Enum;
 			else if constexpr (requires { TValue::StaticStruct(); }) return Struct;
-			else return None;
+			else return DurinCodeGen::PlainPropertyKind<TValue>;
 		}
 
 		template<typename T> auto ReflectedStruct() -> DStruct*

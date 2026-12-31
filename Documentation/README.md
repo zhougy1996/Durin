@@ -19,7 +19,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Reflected type identity, registration, class defaults, or enum metadata | [Reflection system](Runtime/ObjectSystem/ReflectionSystem.md) |
 | Runtime transaction capture, custom-change participants, or transaction object contracts | [Runtime transactions](Runtime/ObjectSystem/Transactions.md) |
 | DPROPERTY types, typed metadata, containers, or serialized field compatibility | [Property reflection](Runtime/ObjectSystem/PropertyReflection.md) |
-| DSTRUCT value capabilities, detached storage, logical comparison, or type defaults | [Reflected struct operations](Runtime/ObjectSystem/StructOperations.md) |
+| DSTRUCT value capabilities, detached storage, logical comparison, or construction | [Reflected struct operations](Runtime/ObjectSystem/StructOperations.md) |
 | DHT parsing, reflected symbol exports, or generated C++ | [Reflection generation](Development/Tooling/ReflectionGeneration.md) |
 | DFUNCTION native invocation, inherited CallInEditor buttons, or action transactions | [Native function reflection](Runtime/ObjectSystem/FunctionReflection.md), [Editor function actions](Editor/Architecture/PropertyEditing/EditorFunctionActions.md) |
 | CMake metadata, target generation, or module binaries | [Build system](Development/Build/BuildSystem.md) |

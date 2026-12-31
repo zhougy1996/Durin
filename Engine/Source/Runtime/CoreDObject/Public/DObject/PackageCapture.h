@@ -41,12 +41,10 @@ namespace Durin
 		OmittedAsset,
 		SelectionMutation,
 		CookGraph,
-		MissingChildType = 33,
-		InvalidFieldType,
+		InvalidFieldType = 34,
 		ReplacementValue,
 		ArchiveFailure,
 		DefaultObjectGraphFailure,
-		MissingStructDefault,
 		UnsupportedIdentity,
 	};
 	struct FPackageCaptureError

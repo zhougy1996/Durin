@@ -52,10 +52,9 @@ namespace Durin::PropertyEditor
 			if (Stop || !Child || !IsVisibleField(*Child)) return;
 			if (Type == Z_Construct_DStruct_FLinearColor() && Child->NamePrivate == "A"
 				&& Parent.GetMetaData("HideAlpha") == "true") return;
-			const auto& Meta = Child->GetTypedMetadata();
 			const bool Match = Filter.empty() || StringUtils::ContainsInsensitive(Child->NamePrivate.ToString(), Filter)
 				|| StringUtils::ContainsInsensitive(MakeMemberLabel(*Child), Filter)
-				|| StringUtils::ContainsInsensitive(Meta.Category, Filter) || StringUtils::ContainsInsensitive(Meta.ToolTip, Filter);
+				|| StringUtils::ContainsInsensitive(Child->GetMetaData("Category"), Filter) || StringUtils::ContainsInsensitive(Child->GetMetaData("ToolTip"), Filter);
 			Stop = Visit(*Child, Match ? std::string_view{} : Filter);
 		});
 		return Stop;

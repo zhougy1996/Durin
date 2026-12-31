@@ -12,8 +12,8 @@
 namespace
 {
 	namespace Package = Durin::ObjectPackage;
-	using Package::FPropertyTypeName;
-	using Package::EValueKind;
+	using Durin::FPropertyTypeName;
+	using Durin::EPropertyTypeKind;
 
 	auto EnsurePathMount() -> void
 	{
@@ -52,11 +52,11 @@ namespace
 	auto MakeFixture(bool bShuffled = false) -> Package::FLinkerTables
 	{
 		EnsurePathMount();
-		const auto I32 = FPropertyTypeName::TryIntern(EValueKind::I32);
-		const auto String = FPropertyTypeName::TryIntern(EValueKind::String);
-		const auto U32 = FPropertyTypeName::TryIntern(EValueKind::U32);
-		const auto Map = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{String, U32});
-		const auto Bulk = FPropertyTypeName::TryIntern(EValueKind::BulkData);
+		const auto I32 = FPropertyTypeName::TryIntern(EPropertyTypeKind::I32);
+		const auto String = FPropertyTypeName::TryIntern(EPropertyTypeKind::String);
+		const auto U32 = FPropertyTypeName::TryIntern(EPropertyTypeKind::U32);
+		const auto Map = FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0, std::array{String, U32});
+		const auto Bulk = FPropertyTypeName::TryIntern(EPropertyTypeKind::BulkData);
 
 		Package::FLinkerTables Linker;
 		Linker.Metadata.SearchableNames = {"SearchB", "SearchA"};
@@ -119,51 +119,51 @@ namespace
 		Package::FPackageIndex Self;
 		Package::FPackageIndex::TryExport(0, Self);
 		Package::FPackageExport Export{.ObjectName = "AllKinds", .ClassName = "Example::AllKinds"};
-		auto Add = [&](std::string Name, Package::FPropertyTypeName Type, Package::FSerializedValue Value)
+		auto Add = [&](std::string Name, Durin::FPropertyTypeName Type, Package::FSerializedValue Value)
 		{
 			Export.Properties.push_back({.DeclaringType = "Example::AllKinds", .FieldName = std::move(Name),
 				.Type = std::move(Type), .Value = std::move(Value)});
 		};
 
-		Add("Bool", FPropertyTypeName::TryIntern(EValueKind::Bool), {.Bool = true});
-		Add("I8", FPropertyTypeName::TryIntern(EValueKind::I8), {.Signed = -8});
-		Add("I16", FPropertyTypeName::TryIntern(EValueKind::I16), {.Signed = -1600});
-		Add("I32", FPropertyTypeName::TryIntern(EValueKind::I32), {.Signed = -32000});
-		Add("I64", FPropertyTypeName::TryIntern(EValueKind::I64), {.Signed = -64000});
-		Add("U8", FPropertyTypeName::TryIntern(EValueKind::U8), {.Unsigned = 8});
-		Add("U16", FPropertyTypeName::TryIntern(EValueKind::U16), {.Unsigned = 1600});
-		Add("U32", FPropertyTypeName::TryIntern(EValueKind::U32), {.Unsigned = 32000});
-		Add("U64", FPropertyTypeName::TryIntern(EValueKind::U64), {.Unsigned = 64000});
-		Add("F32", FPropertyTypeName::TryIntern(EValueKind::F32), {.FloatingBits = FloatNanBits});
-		Add("F64", FPropertyTypeName::TryIntern(EValueKind::F64), {.FloatingBits = 0x8000000000000000ull});
-		Add("String", FPropertyTypeName::TryIntern(EValueKind::String), {.Text = "hello"});
-		Add("Name", FPropertyTypeName::TryIntern(EValueKind::Name), {.Text = "PlainName", .NameNumber = 7});
-		Add("Guid", FPropertyTypeName::TryIntern(EValueKind::Guid), {.Guid = Durin::FGuid{1, 2, 3, 4}});
-		Add("Enum", FPropertyTypeName::TryIntern(EValueKind::Enum, "Example::Mode", uint64(EValueKind::U8)), {.Unsigned = 2});
-		Add("Intrinsic", FPropertyTypeName::TryIntern(EValueKind::Intrinsic, {}, 2),
+		Add("Bool", FPropertyTypeName::TryIntern(EPropertyTypeKind::Bool), {.Bool = true});
+		Add("I8", FPropertyTypeName::TryIntern(EPropertyTypeKind::I8), {.Signed = -8});
+		Add("I16", FPropertyTypeName::TryIntern(EPropertyTypeKind::I16), {.Signed = -1600});
+		Add("I32", FPropertyTypeName::TryIntern(EPropertyTypeKind::I32), {.Signed = -32000});
+		Add("I64", FPropertyTypeName::TryIntern(EPropertyTypeKind::I64), {.Signed = -64000});
+		Add("U8", FPropertyTypeName::TryIntern(EPropertyTypeKind::U8), {.Unsigned = 8});
+		Add("U16", FPropertyTypeName::TryIntern(EPropertyTypeKind::U16), {.Unsigned = 1600});
+		Add("U32", FPropertyTypeName::TryIntern(EPropertyTypeKind::U32), {.Unsigned = 32000});
+		Add("U64", FPropertyTypeName::TryIntern(EPropertyTypeKind::U64), {.Unsigned = 64000});
+		Add("F32", FPropertyTypeName::TryIntern(EPropertyTypeKind::F32), {.FloatingBits = FloatNanBits});
+		Add("F64", FPropertyTypeName::TryIntern(EPropertyTypeKind::F64), {.FloatingBits = 0x8000000000000000ull});
+		Add("String", FPropertyTypeName::TryIntern(EPropertyTypeKind::String), {.Text = "hello"});
+		Add("Name", FPropertyTypeName::TryIntern(EPropertyTypeKind::Name), {.Text = "PlainName", .NameNumber = 7});
+		Add("Guid", FPropertyTypeName::TryIntern(EPropertyTypeKind::Guid), {.Guid = Durin::FGuid{1, 2, 3, 4}});
+		Add("Enum", FPropertyTypeName::TryIntern(EPropertyTypeKind::Enum, "Example::Mode", uint64(EPropertyTypeKind::U8)), {.Unsigned = 2});
+		Add("Intrinsic", FPropertyTypeName::TryIntern(EPropertyTypeKind::Intrinsic, {}, 2),
 			{.ComponentBits = {0x3ff0000000000000ull, 0x4000000000000000ull, 0x4008000000000000ull}});
-		Add("Struct", FPropertyTypeName::TryIntern(EValueKind::Struct, "Example::Pair"),
+		Add("Struct", FPropertyTypeName::TryIntern(EPropertyTypeKind::Struct, "Example::Pair"),
 			{.Properties = {
 				{.DeclaringType = "Example::Pair", .FieldName = "Number",
-					.Type = FPropertyTypeName::TryIntern(EValueKind::I32), .Value = {.Signed = 5}},
+					.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::I32), .Value = {.Signed = 5}},
 				{.DeclaringType = "Example::Pair", .FieldName = "Text",
-					.Type = FPropertyTypeName::TryIntern(EValueKind::String), .Value = {.Text = "value"}}}});
-		Add("Fixed", FPropertyTypeName::TryIntern(EValueKind::FixedArray, {}, 2, std::array{FPropertyTypeName::TryIntern(EValueKind::U16)}),
+					.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::String), .Value = {.Text = "value"}}}});
+		Add("Fixed", FPropertyTypeName::TryIntern(EPropertyTypeKind::FixedArray, {}, 2, std::array{FPropertyTypeName::TryIntern(EPropertyTypeKind::U16)}),
 			{.Bytes = Bytes({1, 0, 2, 0})});
-		Add("Array", FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(EValueKind::String)}),
+		Add("Array", FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(EPropertyTypeKind::String)}),
 			{.Elements = {{.Text = "x"}, {.Text = "y"}}});
-		Add("Map", FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{FPropertyTypeName::TryIntern(EValueKind::String), FPropertyTypeName::TryIntern(EValueKind::I64)}),
+		Add("Map", FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0, std::array{FPropertyTypeName::TryIntern(EPropertyTypeKind::String), FPropertyTypeName::TryIntern(EPropertyTypeKind::I64)}),
 			{.Elements = {{.Text = "b"}, {.Signed = 2}, {.Text = "a"}, {.Signed = 1}}});
-		Add("Hard", FPropertyTypeName::TryIntern(EValueKind::HardReference), {.Reference = Self});
-		Add("Soft", FPropertyTypeName::TryIntern(EValueKind::SoftReference), {.Text = "/Game/Soft.Target"});
-		Add("Byte", FPropertyTypeName::TryIntern(EValueKind::Byte), {.Unsigned = 0xfe});
-		Add("Bytes", FPropertyTypeName::TryIntern(EValueKind::Bytes), {.Bytes = Bytes({1, 2, 3, 4})});
+		Add("Hard", FPropertyTypeName::TryIntern(EPropertyTypeKind::HardReference), {.Reference = Self});
+		Add("Soft", FPropertyTypeName::TryIntern(EPropertyTypeKind::SoftReference), {.Text = "/Game/Soft.Target"});
+		Add("Byte", FPropertyTypeName::TryIntern(EPropertyTypeKind::Byte), {.Unsigned = 0xfe});
+		Add("Bytes", FPropertyTypeName::TryIntern(EPropertyTypeKind::Bytes), {.Bytes = Bytes({1, 2, 3, 4})});
 		Package::FSerializedValue Bulk;
 		Bulk.Bytes = Bytes({9, 8, 7, 6});
 		Bulk.BulkElementSize = 1;
 		Bulk.BulkAlignment = 4;
 		Bulk.BulkStorage = Package::EBulkStorageKind::Inline;
-		Add("Bulk", FPropertyTypeName::TryIntern(EValueKind::BulkData), std::move(Bulk));
+		Add("Bulk", FPropertyTypeName::TryIntern(EPropertyTypeKind::BulkData), std::move(Bulk));
 		Linker.Exports = {std::move(Export)};
 		Durin::FPackagePath PackagePath;
 		Durin::FTopLevelAssetPath AssetPath;
@@ -177,7 +177,7 @@ namespace
 	auto MakeReferenceFixture(bool bShuffled) -> Package::FLinkerTables
 	{
 		EnsurePathMount();
-		const auto Hard = FPropertyTypeName::TryIntern(EValueKind::HardReference);
+		const auto Hard = FPropertyTypeName::TryIntern(EPropertyTypeKind::HardReference);
 		Package::FLinkerTables Linker;
 		Durin::FSoftObjectPath DepA;
 		Durin::FSoftObjectPath DepB;
@@ -253,8 +253,8 @@ TEST(FPackageFormatContractTests, MetadataEstimateTracksRetainedDataIndependentl
 	auto& Fields = Fixture.Exports.front().Properties;
 	auto Fixed = std::ranges::find(Fields, "Fixed", &Package::FPropertyTag::FieldName);
 	ASSERT_NE(Fixed, Fields.end());
-	Fixed->Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0,
-		std::array{FPropertyTypeName::TryIntern(EValueKind::U16)});
+	Fixed->Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0,
+		std::array{FPropertyTypeName::TryIntern(EPropertyTypeKind::U16)});
 	uint64 Small = 0;
 	uint64 Large = 0;
 	Durin::FByteBuffer Main, Bulk;
@@ -282,7 +282,7 @@ TEST(FPackageFormatContractTests, BulkDirectoryFollowsNestedWireOrderAndPublishe
 {
 	auto Fixture = MakeFixture();
 	auto& Field = Fixture.Exports.front().Properties[1];
-	Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{Field.Type});
+	Field.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0, std::array{Field.Type});
 	const auto Element = Field.Value;
 	Field.Value = {.Elements = {Element, Element}};
 	Durin::FByteBuffer Main, Bulk;
@@ -349,7 +349,7 @@ TEST(FPackageReaderContractTests, LoadImageRestoresExportsOutOfOrderAfterSourceR
 			uint32 Next = Field.Offset, Count = 0;
 			Package::FSerializedValue Leaf;
 			ASSERT_TRUE(Data.Read(Image.Tables, Field.Type, Next, Leaf, Count));
-			if (Field.Type.GetKind() == EValueKind::Map)
+			if (Field.Type.GetKind() == EPropertyTypeKind::Map)
 			{
 				ASSERT_EQ(Count, 2u);
 				for (size_t J = 0; J < Tags[I].Value.Elements.size(); ++J)
@@ -520,9 +520,9 @@ TEST(FPackageWriterContractTests, NumericContainersUseDeclaredWidthsAndCanonical
 {
 	auto Fixture = MakeFixture();
 	auto& Field = Fixture.Exports.front().Properties.back();
-	const auto I16 = FPropertyTypeName::TryIntern(EValueKind::I16);
-	const auto Enum = FPropertyTypeName::TryIntern(EValueKind::Enum, "Example::Signed", uint64(EValueKind::I8));
-	Field.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{I16, Enum});
+	const auto I16 = FPropertyTypeName::TryIntern(EPropertyTypeKind::I16);
+	const auto Enum = FPropertyTypeName::TryIntern(EPropertyTypeKind::Enum, "Example::Signed", uint64(EPropertyTypeKind::I8));
+	Field.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0, std::array{I16, Enum});
 	Field.Value = {.Bytes = Bytes({1, 0, 0xff, 0, 0x80, 0x7f})};
 	Durin::FByteBuffer Main, Bulk;
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
@@ -538,9 +538,9 @@ TEST(FPackageWriterContractTests, NumericContainersUseDeclaredWidthsAndCanonical
 	EXPECT_EQ(Map.At(Sorted.Value, 1, 0, Scratch).Signed, 1);
 	EXPECT_EQ(Map.At(Sorted.Value, 1, 1, Scratch).Signed, -1);
 
-	const auto Array = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0,
-		std::array{FPropertyTypeName::TryIntern(EValueKind::F32)});
-	Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{Array});
+	const auto Array = FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0,
+		std::array{FPropertyTypeName::TryIntern(EPropertyTypeKind::F32)});
+	Field.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0, std::array{Array});
 	Field.Value = {.Elements = {{}, {.Bytes = Bytes({0, 0, 0, 0x80, 1, 0, 0xc0, 0x7f})}}};
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
@@ -560,17 +560,17 @@ TEST(FPackageWriterContractTests, RejectsInvalidNumericContainerStorage)
 	auto Fixture = MakeFixture();
 	auto& Field = Fixture.Exports.front().Properties.back();
 	Durin::FByteBuffer Main, Bulk;
-	auto Reject = [&](EValueKind Kind, Package::FSerializedValue Value) {
-		Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(Kind)});
+	auto Reject = [&](EPropertyTypeKind Kind, Package::FSerializedValue Value) {
+		Field.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(Kind)});
 		Field.Value = std::move(Value);
 		auto Result = Package::WritePackage(Fixture, Main, Bulk);
 		EXPECT_FALSE(Result);
 		EXPECT_EQ(Result.Reason, Package::EPackageWriterReason::ContainerShape);
 	};
-	Reject(EValueKind::I32, {.Bytes = Bytes({1, 0, 0})});
-	Reject(EValueKind::Bool, {.Bytes = Bytes({2})});
-	Reject(EValueKind::U8, {.Elements = {{.Unsigned = 1}}});
-	Reject(EValueKind::String, {.Bytes = Bytes({0})});
+	Reject(EPropertyTypeKind::I32, {.Bytes = Bytes({1, 0, 0})});
+	Reject(EPropertyTypeKind::Bool, {.Bytes = Bytes({2})});
+	Reject(EPropertyTypeKind::U8, {.Elements = {{.Unsigned = 1}}});
+	Reject(EPropertyTypeKind::String, {.Bytes = Bytes({0})});
 }
 
 TEST(FPackageWriterContractTests, ReportsInvalidBulkAlignmentAndAliasedOutputs)
@@ -590,7 +590,7 @@ TEST(FPackageWriterContractTests, MapOrderDeterminesExternalBulkOffsets)
 	auto Fixture = MakeFixture();
 	auto& Properties = Fixture.Exports.front().Properties;
 	auto& Map = Properties.back();
-	Map.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0,
+	Map.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0,
 		std::array{Map.Type.GetParameter(0), Properties[1].Type});
 	auto Payload = Properties[1].Value;
 	Payload.BulkAlignment = 8;
@@ -659,7 +659,7 @@ TEST(FPackageWriterContractTests, RedirectWithoutBulkHasNoSidecar)
 	Linker.Metadata.TopLevelAssets.front().RedirectDestination =
 		ObjectPath("/Game/RedirectTarget.RedirectTarget");
 	std::erase_if(Linker.Exports.front().Properties, [](const Package::FPropertyTag& Property)
-	{ return Property.Type.GetKind() == EValueKind::BulkData; });
+	{ return Property.Type.GetKind() == EPropertyTypeKind::BulkData; });
 	Durin::FByteBuffer Main;
 	Durin::FByteBuffer Bulk;
 	ASSERT_TRUE(Package::WritePackage(Linker, Main, Bulk));
@@ -1018,8 +1018,8 @@ TEST(FPackageWriterContractTests, SparseStructCarriesItsOwnTags)
 	auto& Export = Fixture.Exports.front();
 	Export.bUseClassDefaults = true;
 	auto& Tag = Export.Properties.front();
-	const auto Name = FPropertyTypeName::TryIntern(EValueKind::Name);
-	Tag.Type = FPropertyTypeName::TryIntern(EValueKind::Struct, "Example::NamedPair");
+	const auto Name = FPropertyTypeName::TryIntern(EPropertyTypeKind::Name);
+	Tag.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Struct, "Example::NamedPair");
 	Tag.Value = {.Baseline = Durin::EArchiveStructBaseline::Parent, .Properties = {{
 		.DeclaringType = "Example::NamedPair", .FieldName = "Label", .Type = Name,
 		.Provenance = Package::EPropertyProvenance::Explicit, .Value = {.Text = "SparseLabel"}}}};
@@ -1031,6 +1031,21 @@ TEST(FPackageWriterContractTests, SparseStructCarriesItsOwnTags)
 	const auto& Value = Decoded.Exports.front().Properties.front().Value;
 	EXPECT_EQ(Value.Properties, Tag.Value.Properties);
 	EXPECT_TRUE(Value.Elements.empty());
+
+	// A parent patch is legal here, but the retired baseline code is not.
+	Package::FPackageLoadImage Image;
+	ASSERT_TRUE(Image.Read(Durin::FSharedByteBuffer::Copy(Main), Bulk.size(), Fixture.Metadata.PackagePath));
+	auto Data = Image.TakeExport(0);
+	Package::FExportData::FField Field;
+	uint32 Position = 0;
+	ASSERT_TRUE(Data.ReadField(Image.Tables, Position, Field));
+	const auto Offset = ReadSummary(Main).ValuesOffset + Field.Offset;
+	ASSERT_EQ(Main.at(Offset), std::byte{1});
+	Main[Offset] = std::byte{2};
+	Rehash(Main, Bulk);
+	const auto Invalid = Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Decoded);
+	EXPECT_EQ(Invalid.Reason, Package::EPackageReaderReason::StructBaseline);
+
 	Tag.Value.Properties.front().DeclaringType = "Example::WrongOwner";
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
 }
@@ -1039,8 +1054,8 @@ TEST(FPackageWriterContractTests, NestedSoftReferencesAllowNullAndReportInvalidE
 {
 	auto Fixture = MakeFixture();
 	auto& Labels = Fixture.Exports.front().Properties.back();
-	Labels.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0,
-		std::array{Labels.Type.GetParameter(0), FPropertyTypeName::TryIntern(EValueKind::SoftReference)});
+	Labels.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0,
+		std::array{Labels.Type.GetParameter(0), FPropertyTypeName::TryIntern(EPropertyTypeKind::SoftReference)});
 	Labels.Value.Elements = {{.Text = "z"}, {.Text = "/Game/Soft.Target"}, {.Text = "a"}, {}};
 	Durin::FByteBuffer Main, Bulk;
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
@@ -1065,8 +1080,8 @@ TEST(FPackageWriterContractTests, WriterFailuresIdentifyInvalidTopologyAndMapKey
 
 	Fixture = MakeFixture();
 	auto& Labels = Fixture.Exports.front().Properties.back();
-	Labels.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0,
-		std::array{FPropertyTypeName::TryIntern(EValueKind::I8), FPropertyTypeName::TryIntern(EValueKind::String)});
+	Labels.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0,
+		std::array{FPropertyTypeName::TryIntern(EPropertyTypeKind::I8), FPropertyTypeName::TryIntern(EPropertyTypeKind::String)});
 	Labels.Value.Elements[0].Signed = 128;
 	const auto Key = Package::WritePackage(Fixture, Main, Bulk);
 	ASSERT_FALSE(Key);
@@ -1078,13 +1093,13 @@ TEST(FPackageReaderContractTests, CanonicalValidationPreservesOutput)
 {
 	auto Fixture = MakeFixture();
 	Fixture.Exports.front().Properties.resize(1);
-	Fixture.Exports.front().Properties.front().Type = FPropertyTypeName::TryIntern(EValueKind::I8);
+	Fixture.Exports.front().Properties.front().Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::I8);
 	Fixture.Exports.front().Properties.front().Value.Signed = 64;
 	Durin::FByteBuffer Main, Bulk;
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	const auto ValuesOffset = ReadSummary(Main).ValuesOffset;
 	// One export and one scalar field: header, identities, provenance, tag, zigzag value.
-	ASSERT_EQ(Main[ValuesOffset + 2], std::byte(uint8(EValueKind::I8) + 1));
+	ASSERT_EQ(Main[ValuesOffset + 2], std::byte(uint8(EPropertyTypeKind::I8) + 1));
 	ASSERT_EQ(Main[ValuesOffset + 8], std::byte{0x80});
 	ASSERT_EQ(Main[ValuesOffset + 9], std::byte{1});
 	Main[ValuesOffset + 9] = std::byte{2}; // 128 is decodable but outside I8 storage.
@@ -1198,7 +1213,7 @@ TEST(FPackageWriterContractTests, RejectsInvalidExportAndNestedProvenance)
 	EXPECT_FALSE(Package::WritePackage(Fixture, Main, Bulk));
 	Fixture = MakeAllKindsFixture();
 	const auto Struct = std::ranges::find_if(Fixture.Exports.front().Properties,
-		[](const auto& Field) { return Field.Type.GetKind() == EValueKind::Struct; });
+		[](const auto& Field) { return Field.Type.GetKind() == EPropertyTypeKind::Struct; });
 	ASSERT_NE(Struct, Fixture.Exports.front().Properties.end());
 	ASSERT_FALSE(Struct->Value.Properties.empty());
 	Struct->Value.Properties.front().Provenance = static_cast<Package::EPropertyProvenance>(3);
@@ -1210,10 +1225,10 @@ TEST(FPackageFormatContractTests, TaggedValuesRoundTripWithoutSchemaOrTypeTables
 	auto Fixture = MakeAllKindsFixture();
 	auto& Tags = Fixture.Exports.front().Properties;
 	auto& Enum = *std::ranges::find(Tags, "Enum", &Package::FPropertyTag::FieldName);
-	Enum.Type = FPropertyTypeName::TryIntern(EValueKind::Enum, "Example::Mode", uint64(EValueKind::I16));
+	Enum.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Enum, "Example::Mode", uint64(EPropertyTypeKind::I16));
 	Enum.Value = {.Signed = -42};
 	auto& Pair = *std::ranges::find(Tags, "Struct", &Package::FPropertyTag::FieldName);
-	Pair.Type = FPropertyTypeName::TryIntern(EValueKind::Struct, "Example::Pair", 7);
+	Pair.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Struct, "Example::Pair", 7);
 	Pair.Value.Properties.back().Provenance = Package::EPropertyProvenance::Forced;
 	Durin::FByteBuffer Main, Bulk, Again, Sidecar;
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
@@ -1279,9 +1294,9 @@ TEST(FPackageFormatContractTests, TaggedStructMapKeysUseCanonicalMemberOrder)
 	auto Fixture = MakeFixture();
 	auto& Tags = Fixture.Exports.front().Properties;
 	Tags.resize(1);
-	const auto Int = FPropertyTypeName::TryIntern(EValueKind::I32);
-	const auto Key = FPropertyTypeName::TryIntern(EValueKind::Struct, "Pair");
-	Tags.front().Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{Key, Int});
+	const auto Int = FPropertyTypeName::TryIntern(EPropertyTypeKind::I32);
+	const auto Key = FPropertyTypeName::TryIntern(EPropertyTypeKind::Struct, "Pair");
+	Tags.front().Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Map, {}, 0, std::array{Key, Int});
 	auto Pair = [&](int A, int B) {
 		return Package::FSerializedValue{.Properties = {
 			{.DeclaringType = "Pair", .FieldName = "B", .Type = Int, .Value = {.Signed = B}},
@@ -1322,7 +1337,7 @@ TEST(FPackageReaderContractTests, TaggedDecoderRejectsMalformedIdentitiesAndType
 	Reject(0, std::byte{0});
 	Reject(1, std::byte{127});
 	Reject(2, std::byte{0});
-	Reject(2, std::byte(uint8(EValueKind::Map) + 1)); // Missing both parameters.
+	Reject(2, std::byte(uint8(EPropertyTypeKind::Map) + 1)); // Missing both parameters.
 	Reject(2, std::byte{0xff});
 	Reject(3, std::byte{3});
 	Reject(4, std::byte{2}); // Payload spills into the next tag.
@@ -1331,7 +1346,7 @@ TEST(FPackageReaderContractTests, TaggedDecoderRejectsMalformedIdentitiesAndType
 	auto& Tag = Tags.front();
 	Tag.Value = {};
 	for (int Level = 0; Level < 3; ++Level)
-		Tag.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{Tag.Type});
+		Tag.Type = FPropertyTypeName::TryIntern(EPropertyTypeKind::Array, {}, 0, std::array{Tag.Type});
 	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
 	Package::FLinkerTables Loaded;
 	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));

@@ -21,7 +21,6 @@ namespace Durin
 
 	namespace
 	{
-		using K = DurinCodeGen::EPropertyGenFlags;
 		using E = EObjectReplacementError;
 		using R = EObjectReplacementReason;
 		bool GReplacementActive = false;
@@ -82,30 +81,26 @@ namespace Durin
 		auto HasReferenceMetadata(FProperty* P, uint32 Depth = 0) -> bool
 		{
 			if (!P || Depth > 64) return true;
-			switch (P->GetKind())
+			if (P->IsA<FObjectProperty>()) return true;
+			bool HasReferences = false;
+			auto Visit = [&](FProperty* Field) {
+				if (!HasReferences) HasReferences = HasReferenceMetadata(Field, Depth + 1);
+			};
+			if (auto* Field = CastField<FStructProperty>(P))
 			{
-			case K::Object: return true;
-			case K::Array: return HasReferenceMetadata(static_cast<FArrayProperty*>(P)->GetInner(), Depth + 1);
-			case K::Map:
-				return HasReferenceMetadata(static_cast<FMapProperty*>(P)->GetKeyProp(), Depth + 1)
-					|| HasReferenceMetadata(static_cast<FMapProperty*>(P)->GetValueProp(), Depth + 1);
-			case K::Struct:
-			{
-				auto* Type = static_cast<FStructProperty*>(P)->GetStruct();
+				auto* Type = Field->GetStruct();
 				if (!Type || Type->HasReferenceCollector()) return true;
-				bool HasReferences = false;
-				Type->ForEachProperty([&](FProperty* Field) { HasReferences |= HasReferenceMetadata(Field, Depth + 1); });
-				return HasReferences;
+				Type->ForEachProperty(Visit);
 			}
-			default: return false;
-			}
+			else P->VisitInnerFields(Visit);
+			return HasReferences;
 		}
 
 		// Includes storage identity so container reallocations cannot leave a stale write address.
 		struct FReferenceEdge
 		{
 			DObject* Owner;
-			const FProperty* Property;
+			const FObjectProperty* Property;
 			const void* Address;
 			DObject* Value;
 			auto operator==(const FReferenceEdge&) const -> bool = default;
@@ -142,42 +137,33 @@ namespace Durin
 
 		auto Equal(FProperty* P, const void* A, uint32 AI, const void* B, uint32 BI) -> bool
 		{
-			if (P->GetKind() == K::Array)
+			if (auto* Array = CastField<FArrayProperty>(P))
 			{
-				auto* Array = static_cast<FArrayProperty*>(P);
-				const auto& Ops = Array->GetOps();
-				const void* AV = P->GetValuePtr(A, AI);
-				const void* BV = P->GetValuePtr(B, BI);
-				if (!Ops.Num || !Ops.GetConstAt || Ops.Num(AV) != Ops.Num(BV)) return false;
-				for (uint64 I = 0; I < Ops.Num(AV); ++I)
-				{
-					const void* Left = nullptr; const void* Right = nullptr;
-					if (Ops.GetConstAt(AV, I, &Left) != EContainerOpResult::Success
-						|| Ops.GetConstAt(BV, I, &Right) != EContainerOpResult::Success
-						|| !Equal(Array->GetInner(), Left, 0, Right, 0)) return false;
-				}
+				const FConstScriptArrayHelper Left(*Array, P->GetValuePtr(A, AI));
+				const FConstScriptArrayHelper Right(*Array, P->GetValuePtr(B, BI));
+				if (Left.Num() != Right.Num()) return false;
+				for (uint64 I = 0; I < Left.Num(); ++I)
+					if (!Equal(Array->GetInner(), Left.GetElement(I), 0, Right.GetElement(I), 0)) return false;
 				return true;
 			}
-			if (P->GetKind() == K::Map)
+			if (auto* Map = CastField<FMapProperty>(P))
 			{
-				auto* Map = static_cast<FMapProperty*>(P);
-				const auto& Ops = Map->GetOps();
-				const void* AV = P->GetValuePtr(A, AI);
-				const void* BV = P->GetValuePtr(B, BI);
-				if (!Ops.Num || !Ops.VisitConst || !Ops.Lookup || Ops.Num(AV) != Ops.Num(BV)) return false;
-				struct FContext { FMapProperty* Map; const void* Other; bool Same = true; } Context{Map, BV};
-				const auto Result = Ops.VisitConst(AV, [](void* Raw, const void* Key, const void* Value) {
+				const FConstScriptMapHelper Left(*Map, P->GetValuePtr(A, AI));
+				const FConstScriptMapHelper Right(*Map, P->GetValuePtr(B, BI));
+				if (Left.Num() != Right.Num()) return false;
+				struct FContext { FMapProperty* Map; FConstScriptMapHelper Other; bool Same = true; } Context{Map, Right};
+				const auto Result = Left.Visit([](void* Raw, const void* Key, const void* Value) {
 					auto& C = *static_cast<FContext*>(Raw);
 					const void* Other = nullptr;
-					C.Same = C.Map->GetOps().Lookup(C.Other, Key, &Other) == EContainerOpResult::Success
+					C.Same = C.Other.FindValue(Key, &Other) == EContainerOpResult::Success
 						&& Equal(C.Map->GetValueProp(), Value, 0, Other, 0);
 					return C.Same;
 				}, &Context);
 				return Result == EContainerOpResult::Success && Context.Same;
 			}
-			if (P->GetKind() == K::Struct)
+			if (auto* Struct = CastField<FStructProperty>(P))
 			{
-				auto* Type = static_cast<FStructProperty*>(P)->GetStruct();
+				auto* Type = Struct->GetStruct();
 				if (!Type->HasIdentical()) return EqualStruct(Type, P->GetValuePtr(A, AI), P->GetValuePtr(B, BI));
 			}
 			return ArePropertyValuesIdentical(P, A, AI, B, BI);
@@ -196,18 +182,16 @@ namespace Durin
 			const FObjectReplacementMap& Map) -> std::expected<void, FObjectReplacementError>
 		{
 			if (!HasReferenceMetadata(P)) return {};
-			if (P->GetKind() == K::Object)
+			if (auto* ObjectProperty = CastField<FObjectProperty>(P))
 			{
-				auto* ObjectProperty = static_cast<FObjectProperty*>(P);
 				if (const auto* Entry = Map.Find(ObjectProperty->GetObjectPropertyValue(Container, Index)))
 				{
 					if (!Entry->Replacement) return Fail(E::UnmappedReference, R::DetachedUnmappedReference);
 					ObjectProperty->SetObjectPropertyValue(Container, Entry->Replacement, Index);
 				}
 			}
-			else if (P->GetKind() == K::Struct)
+			else if (auto* Struct = CastField<FStructProperty>(P))
 			{
-				auto* Struct = static_cast<FStructProperty*>(P);
 				std::expected<void, FObjectReplacementError> Result;
 				Struct->GetStruct()->ForEachProperty([&](FProperty* Field) {
 					for (uint32 I = 0; Result && I < Field->GetArrayDim(); ++I)
@@ -215,36 +199,31 @@ namespace Durin
 				});
 				return Result;
 			}
-			else if (P->GetKind() == K::Array)
+			else if (auto* Array = CastField<FArrayProperty>(P))
 			{
-				auto* Array = static_cast<FArrayProperty*>(P);
-				if (!Array->HasArrayOps() || !Array->GetOps().VisitMutable)
-					return Fail(E::Unsupported, R::ArrayMutableTraversal);
+				const FScriptArrayHelper View(*Array, P->GetValuePtr(Container, Index));
 				struct FContext { FProperty* Inner; const FObjectReplacementMap& Map; std::expected<void, FObjectReplacementError> Result; }
 					Context{Array->GetInner(), Map, {}};
-				const auto Result = Array->VisitMutableElements(Container, [](void* Raw, uint64 ElementIndex, void* Value) {
+				const auto Result = View.VisitMutable([](void* Raw, uint64 ElementIndex, void* Value) {
 					auto& C = *static_cast<FContext*>(Raw);
 					C.Result = Rewrite(C.Inner, Value, 0, C.Map);
 					if (!C.Result) C.Result.error().Route.insert(C.Result.error().Route.begin(), std::to_string(ElementIndex));
 					return bool(C.Result);
-				}, &Context, Index);
+				}, &Context);
 				if (!Context.Result) return Context.Result;
 				if (Result != EContainerOpResult::Success) return std::unexpected(FObjectReplacementError{.Code = E::Unsupported, .Reason = R::ArrayTraversal, .Cause = Result});
 			}
-			else if (P->GetKind() == K::Map)
+			else if (auto* Property = CastField<FMapProperty>(P))
 			{
-				auto* Property = static_cast<FMapProperty*>(P);
-				if (!Property->HasMapOps()) return Fail(E::Unsupported, R::MapOperations);
-				const auto& Ops = Property->GetOps();
-				if (!Ops.CreateDetached || !Ops.DestroyDetached || !Ops.Commit || !Ops.InsertCopy || !Ops.VisitConst)
+				if (!Property->CanCommit() || !Property->CanInsert())
 					return Fail(E::Unsupported, R::MapTransactionalOperations);
-				void* Detached = nullptr;
-				if (const auto Created = Ops.CreateDetached(&Detached); Created != EContainerOpResult::Success)
-					return std::unexpected(FObjectReplacementError{.Code = E::AllocationFailure, .Reason = R::MapAllocation, .Cause = Created});
-				std::unique_ptr<void, decltype(Ops.DestroyDetached)> Storage(Detached, Ops.DestroyDetached);
+				const FScriptMapHelper View(*Property, P->GetValuePtr(Container, Index));
+				FReflectedValueStorage Detached;
+				if (!Detached.ConstructStandalone(*Property))
+					return Fail(E::AllocationFailure, R::MapAllocation);
 				struct FContext { FMapProperty* Property; const FObjectReplacementMap& Map; void* Storage; std::expected<void, FObjectReplacementError> Result; }
-					Context{Property, Map, Detached, {}};
-				const auto Result = Property->VisitEntries(Container, [](void* Raw, const void* Key, const void* Value) {
+					Context{Property, Map, Detached.GetValue(), {}};
+				const auto Result = View.Visit([](void* Raw, const void* Key, const void* Value) {
 					auto& C = *static_cast<FContext*>(Raw);
 					FReflectedValueStorage KCopy, VCopy;
 					auto Copied = KCopy.CopyConstruct(C.Property->GetKeyProp(), C.Property->GetKeyProp()->GetValuePtr(Key));
@@ -256,15 +235,15 @@ namespace Durin
 					C.Result = Rewrite(C.Property->GetKeyProp(), KCopy.GetContainer(), 0, C.Map);
 					if (C.Result) C.Result = Rewrite(C.Property->GetValueProp(), VCopy.GetContainer(), 0, C.Map);
 					if (!C.Result) return false;
-					const auto Insert = C.Property->GetOps().InsertCopy(C.Storage, KCopy.GetValue(), VCopy.GetValue());
+					const auto Insert = FScriptMapHelper(*C.Property, C.Storage).Insert(KCopy.GetValue(), VCopy.GetValue());
 					if (Insert != EContainerOpResult::Success)
 						C.Result = std::unexpected(FObjectReplacementError{.Code = Insert == EContainerOpResult::DuplicateKey ? E::MapCollision : E::Unsupported,
 							.Reason = R::MapInsertion, .Cause = Insert});
 					return bool(C.Result);
-				}, &Context, Index);
+				}, &Context);
 				if (!Context.Result) return Context.Result;
 				if (Result != EContainerOpResult::Success) return std::unexpected(FObjectReplacementError{.Code = E::Unsupported, .Reason = R::MapTraversal, .Cause = Result});
-				const auto Commit = Ops.Commit(P->GetValuePtr(Container, Index), Detached);
+				const auto Commit = View.Commit(Detached.GetValue());
 				require(Commit == EContainerOpResult::Success);
 			}
 			return {};
@@ -426,9 +405,7 @@ namespace Durin
 		{
 		case EObjectReplacementReason::None: return {};
 		case EObjectReplacementReason::DetachedUnmappedReference: return "Detached value has an unmapped reference.";
-		case EObjectReplacementReason::ArrayMutableTraversal: return "Array lacks mutable detached traversal.";
 		case EObjectReplacementReason::ArrayTraversal: return "Array traversal failed.";
-		case EObjectReplacementReason::MapOperations: return "Map has no operations.";
 		case EObjectReplacementReason::MapTransactionalOperations: return "Map lacks transactional detached operations.";
 		case EObjectReplacementReason::MapAllocation: return "Could not allocate detached Map.";
 		case EObjectReplacementReason::MapValueCopy: return "Map key/value cannot be copied.";
@@ -521,30 +498,29 @@ namespace Durin
 			if (!P || Depth > 64) return std::unexpected(FObjectReplacementError{.Code = E::Unsupported, .Reason = R::ReferenceMetadata,
 				.ActualCount = Depth, .MaximumCount = 64});
 			if (!HasReferenceMetadata(P)) return {};
-			if (P->GetKind() == K::Object)
+			if (auto* Property = CastField<FObjectProperty>(P))
 			{
-				auto* Property = static_cast<FObjectProperty*>(P);
 				DObject* Value = Property->GetObjectPropertyValue(Container, Index);
 				if (Edges.size() >= MaximumSlots) return std::unexpected(FObjectReplacementError{.Code = E::BudgetExceeded, .Reason = R::ReferenceBudget,
 					.ActualCount = Edges.size() + 1, .MaximumCount = MaximumSlots});
-				Edges.push_back({Owner, P, P->GetValuePtr(Container, Index), Value});
+				Edges.push_back({Owner, Property, Property->GetValuePtr(Container, Index), Value});
 				if (const auto* Entry = Map.Find(Value))
 				{
 					if (!Property->HasObjectValueWriter()) return Fail(E::Unsupported, R::ReferenceWriter);
 					if (Owner->IsTemplateObject()) return Fail(E::Unsupported, R::TemplateReference);
 					if (!Entry->Replacement) return Fail(E::UnmappedReference, R::ExternalUnmappedReference);
-					if (P->GetReferencedClass() && !Entry->Replacement->IsA(P->GetReferencedClass()))
+					if (Property->GetReferencedClass() && !Entry->Replacement->IsA(Property->GetReferencedClass()))
 						return std::unexpected(FObjectReplacementError{.Code = E::IncompatibleType, .Reason = R::ReferenceType,
-							.ExpectedType = P->GetReferencedClass()->GetQualifiedName().ToString(),
+							.ExpectedType = Property->GetReferencedClass()->GetQualifiedName().ToString(),
 							.ActualType = Entry->Replacement->GetClass()->GetQualifiedName().ToString()});
 					Changed = true;
 					if (!bDetachedAncestor) Slots.push_back({Property, Container, Index, Entry->Replacement});
 				}
 				return {};
 			}
-			if (P->GetKind() == K::Struct)
+			if (auto* Struct = CastField<FStructProperty>(P))
 			{
-				auto* Type = static_cast<FStructProperty*>(P)->GetStruct();
+				auto* Type = Struct->GetStruct();
 				if (!Type) return Fail(E::Unsupported, R::StructMetadata);
 				std::expected<void, FObjectReplacementError> Result;
 				bool StructChanged = false;
@@ -558,7 +534,6 @@ namespace Durin
 					return Fail(E::Unsupported, R::NativeStructAdapter);
 				return Result;
 			}
-			if (P->GetKind() != K::Array && P->GetKind() != K::Map) return {};
 			bool LocalChanged = false;
 			struct FContext
 			{
@@ -566,40 +541,41 @@ namespace Durin
 				bool& Changed; std::expected<void, FObjectReplacementError> Result; uint32 Depth;
 			} Context{*this, Owner, P, Map, LocalChanged, {}, Depth};
 			EContainerOpResult Traversal;
-			if (P->GetKind() == K::Array)
+			bool CanCommit;
+			if (auto* Array = CastField<FArrayProperty>(P))
 			{
-				auto* Array = static_cast<FArrayProperty*>(P);
-				if (!Array->HasArrayOps() || !Array->GetInner() || !Array->GetOps().VisitConst)
+				if (!Array->GetInner())
 					return Fail(E::Unsupported, R::ArrayReferenceMetadata);
-				Traversal = Array->VisitElements(Container, [](void* Raw, uint64 ElementIndex, const void* Value) {
+				CanCommit = Array->CanCommit();
+				const FConstScriptArrayHelper View(*Array, P->GetValuePtr(Container, Index));
+				Traversal = View.Visit([](void* Raw, uint64 ElementIndex, const void* Value) {
 					auto& C = *static_cast<FContext*>(Raw);
 					C.Result = C.Plan.ScanProperty(C.Owner, static_cast<FArrayProperty*>(C.P)->GetInner(),
 						const_cast<void*>(Value), 0, C.Map, true, C.Changed, C.Depth + 1);
 					if (!C.Result) C.Result.error().Route.insert(C.Result.error().Route.begin(), std::to_string(ElementIndex));
 					return bool(C.Result);
-				}, &Context, Index);
+				}, &Context);
 			}
-			else
+			else if (auto* Property = CastField<FMapProperty>(P))
 			{
-				auto* Property = static_cast<FMapProperty*>(P);
-				if (!Property->HasMapOps() || !Property->GetKeyProp() || !Property->GetValueProp() || !Property->GetOps().VisitConst)
+				if (!Property->GetKeyProp() || !Property->GetValueProp())
 					return Fail(E::Unsupported, R::MapReferenceMetadata);
-				Traversal = Property->VisitEntries(Container, [](void* Raw, const void* Key, const void* Value) {
+				CanCommit = Property->CanCommit();
+				const FConstScriptMapHelper View(*Property, P->GetValuePtr(Container, Index));
+				Traversal = View.Visit([](void* Raw, const void* Key, const void* Value) {
 					auto& C = *static_cast<FContext*>(Raw);
 					auto* M = static_cast<FMapProperty*>(C.P);
 					C.Result = C.Plan.ScanProperty(C.Owner, M->GetKeyProp(), const_cast<void*>(Key), 0, C.Map, true, C.Changed, C.Depth + 1);
 					if (C.Result) C.Result = C.Plan.ScanProperty(C.Owner, M->GetValueProp(), const_cast<void*>(Value), 0, C.Map, true, C.Changed, C.Depth + 1);
 					return bool(C.Result);
-				}, &Context, Index);
+				}, &Context);
 			}
+			else return {};
 			if (!Context.Result) return Context.Result;
 			if (Traversal != EContainerOpResult::Success) return std::unexpected(FObjectReplacementError{.Code = E::Unsupported, .Reason = R::ReferenceTraversal, .Cause = Traversal});
 			Changed |= LocalChanged;
 			if (!LocalChanged || bDetachedAncestor) return {};
-			const bool bCanCommit = P->GetKind() == K::Array
-				? static_cast<FArrayProperty*>(P)->HasCapability(EArrayOpsFlags::TransactionalCommit)
-				: static_cast<FMapProperty*>(P)->HasCapability(EMapOpsFlags::TransactionalCommit);
-			if (!bCanCommit) return Fail(E::Unsupported, R::ContainerCommit);
+			if (!CanCommit) return Fail(E::Unsupported, R::ContainerCommit);
 			FContainerWrite Write{P, Container, Index, {}, {}};
 			auto Copied = Write.Before.CopyConstruct(P, P->GetValuePtr(Container, Index), Index);
 			if (Copied) Copied = Write.After.CopyConstruct(P, P->GetValuePtr(Container, Index), Index);
@@ -654,9 +630,9 @@ namespace Durin
 			for (auto& Write : Containers)
 			{
 				void* Live = Write.Property->GetValuePtr(Write.Container, Write.Index);
-				const auto Result = Write.Property->GetKind() == K::Array
-					? static_cast<FArrayProperty*>(Write.Property)->GetOps().Commit(Live, Write.After.GetValue())
-					: static_cast<FMapProperty*>(Write.Property)->GetOps().Commit(Live, Write.After.GetValue());
+				const auto Result = Write.Property->IsA<FArrayProperty>()
+					? FScriptArrayHelper(*static_cast<FArrayProperty*>(Write.Property), Live).Commit(Write.After.GetValue())
+					: FScriptMapHelper(*static_cast<FMapProperty*>(Write.Property), Live).Commit(Write.After.GetValue());
 				require(Result == EContainerOpResult::Success);
 			}
 		}

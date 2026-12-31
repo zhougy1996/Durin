@@ -28,7 +28,7 @@ namespace Durin::ObjectPackage
 
 	private:
 		auto Offset(size_t Row, size_t Side) const -> size_t { return Row * Stride + Side * Widths[0]; }
-		EValueKind Kinds[2]{};
+		EPropertyTypeKind Kinds[2]{};
 		uint8 Widths[2]{};
 		uint8 Arity = 1;
 		uint8 Stride = 0;

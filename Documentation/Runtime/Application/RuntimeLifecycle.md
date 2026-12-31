@@ -599,7 +599,7 @@ depends on how far startup progressed.
 | Retire host services | After asset compilation retires, prepare the engine host before UI, cooked-mesh and task teardown; see [Subsystems](../Engine/Subsystems.md). |
 | Detach render consumers | Shut down Mona to destroy windows and viewports and detach world, preview, thumbnail, and scene consumers. |
 | Release Engine defaults | After Engine consumer detachment, stop default-material bindings and release the retained asset/proxy before Engine shutdown. |
-| Terminate DObject | Shut down asset services and broadcast `FCoreDelegates::OnExit`. The CoreDObject listener releases class and struct defaults, drains object destruction, and clears class readiness. |
+| Terminate DObject | Shut down asset services and broadcast `FCoreDelegates::OnExit`. The CoreDObject listener releases class defaults, drains object destruction, and clears class readiness. |
 | Shut down modules | Call module Shutdown in reverse Startup-completion order after object cleanup; keep task executors and render/RHI threads available for module-owned waits. |
 | Stop rendering | After render producers retire, request render-thread exit and join it after accepted commands, derived cleanup and the final resource audit and RHI drain. |
 | Stop RHI | Flush recorded commands, stop and join the RHI thread, then drain deferred resources and shut down the backend inline on the game thread. |
@@ -658,7 +658,7 @@ module callback so subsequent reflected registration and CDO creation precede
 `StartupModule()`. The exit module pass runs even if class initialization was
 never reached. CoreDObject does not
 install a module pre-shutdown drain. Process exit explicitly releases all class
-and struct defaults before shutdown GC. Runtime DLL unload is disabled by default;
+defaults before shutdown GC. Runtime DLL unload is disabled by default;
 a reflected module must implement a complete object/type teardown protocol before
 opting in. `FModuleManager` does not supply that protocol.
 

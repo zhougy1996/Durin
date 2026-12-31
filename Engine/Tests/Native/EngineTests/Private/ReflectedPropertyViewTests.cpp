@@ -45,7 +45,6 @@ namespace
 TEST(FReflectedPropertyViewTests, NegatedConditionsAndUnknownFlagsKeepPermissionChecks)
 {
 	using namespace Durin;
-	using Kind = DurinCodeGen::EPropertyGenFlags;
 	DClass Type(EC_StaticConstructor, FName("FEditConditionTestObject"),
 		sizeof(DPropertyViewHostTestObject), alignof(DPropertyViewHostTestObject), EObjectFlags::Transient,
 		EClassFlags::Native, EClassCastFlags::DClass, nullptr);
@@ -54,9 +53,9 @@ TEST(FReflectedPropertyViewTests, NegatedConditionsAndUnknownFlagsKeepPermission
 		return static_cast<uint32>(reinterpret_cast<const uint8*>(&Member) - reinterpret_cast<const uint8*>(&Object));
 	};
 	FBoolProperty Flag(FFieldVariant(&Type), "Locked", EObjectFlags::Transient, EPropertyFlags::Edit,
-		1, Offset(Object.bLockOnProposal), sizeof(bool), Kind::Bool, nullptr);
-	FNumericProperty Value(FFieldVariant(&Type), "Value", EObjectFlags::Transient, EPropertyFlags::Edit,
-		1, Offset(Object.Value), sizeof(int32), Kind::Int32, nullptr);
+		1, Offset(Object.bLockOnProposal));
+	FInt32Property Value(FFieldVariant(&Type), "Value", EObjectFlags::Transient, EPropertyFlags::Edit,
+		1, Offset(Object.Value));
 	Value.SetNext(&Flag);
 	Type.SetChildProperties(&Value);
 	ASSERT_EQ(Object.GetClass(), &Type);
@@ -78,7 +77,6 @@ TEST(FReflectedPropertyViewTests, NegatedConditionsAndUnknownFlagsKeepPermission
 TEST(FReflectedPropertyViewTests, ExpressionsUseTypedOperandsAndUEGrouping)
 {
 	using namespace Durin;
-	using Kind = DurinCodeGen::EPropertyGenFlags;
 	using State = EPropertyEditState;
 	struct DConditionOwner : DPropertyViewHostTestObject
 	{
@@ -102,14 +100,14 @@ TEST(FReflectedPropertyViewTests, ExpressionsUseTypedOperandsAndUEGrouping)
 	auto* ResponseType = FindEnumByQualifiedName("Durin::ECollisionResponse");
 	auto* ChannelType = FindEnumByQualifiedName("Durin::ECollisionChannel");
 	ASSERT_TRUE(ResponseType && ChannelType);
-	FEnumProperty Response(Owner, "Response", Transient, Flags, 1, Offset(Object.Response), 1, Kind::Enum, nullptr, ResponseType);
-	FEnumProperty Peer(Owner, "Peer", Transient, Flags, 1, Offset(Object.Peer), 1, Kind::Enum, nullptr, ResponseType);
-	FEnumProperty Channel(Owner, "Channel", Transient, Flags, 1, Offset(Object.Channel), 1, Kind::Enum, nullptr, ChannelType);
-	FNumericProperty Count(Owner, "Count", Transient, Flags, 1, Offset(Object.Count), sizeof(int64), Kind::Int64, nullptr);
-	FNumericProperty Serial(Owner, "Serial", Transient, Flags, 1, Offset(Object.Serial), sizeof(uint64), Kind::UInt64, nullptr);
-	FNumericProperty Threshold(Owner, "Threshold", Transient, Flags, 1, Offset(Object.Threshold), sizeof(double), Kind::Double, nullptr);
-	FBoolProperty Flag(Owner, "Flag", Transient, Flags, 1, Offset(Object.bEditable), sizeof(bool), Kind::Bool, nullptr);
-	FNumericProperty Value(Owner, "Value", Transient, Flags, 1, Offset(Object.Value), sizeof(int32), Kind::Int32, nullptr);
+	FEnumProperty Response(Owner, "Response", Transient, Flags, 1, Offset(Object.Response), 1, ResponseType);
+	FEnumProperty Peer(Owner, "Peer", Transient, Flags, 1, Offset(Object.Peer), 1, ResponseType);
+	FEnumProperty Channel(Owner, "Channel", Transient, Flags, 1, Offset(Object.Channel), 1, ChannelType);
+	FInt64Property Count(Owner, "Count", Transient, Flags, 1, Offset(Object.Count));
+	FUInt64Property Serial(Owner, "Serial", Transient, Flags, 1, Offset(Object.Serial));
+	FDoubleProperty Threshold(Owner, "Threshold", Transient, Flags, 1, Offset(Object.Threshold));
+	FBoolProperty Flag(Owner, "Flag", Transient, Flags, 1, Offset(Object.bEditable));
+	FInt32Property Value(Owner, "Value", Transient, Flags, 1, Offset(Object.Value));
 	Value.SetNext(&Response);
 	Response.SetNext(&Peer);
 	Peer.SetNext(&Channel);
@@ -155,8 +153,8 @@ TEST(FReflectedPropertyViewTests, ArrayIndexEnumFiltersGenericArraysAndFallsBack
 	DClass TestClass(EC_StaticConstructor, FName("FEnumIndexedArrayViewTestObject"),
 		sizeof(DObject), alignof(DObject), EObjectFlags::Transient,
 		EClassFlags::Native, EClassCastFlags::DClass, nullptr);
-	FNumericProperty Property(FFieldVariant(&TestClass), FName("Values"), EObjectFlags::Transient,
-		EPropertyFlags::Edit, 8, 0, sizeof(float), DurinCodeGen::EPropertyGenFlags::Float, nullptr);
+	FFloatProperty Property(FFieldVariant(&TestClass), FName("Values"), EObjectFlags::Transient,
+		EPropertyFlags::Edit, 8, 0);
 	TestClass.SetChildProperties(&Property);
 	DObject Object(FObjectInitializer{.Class = &TestClass, .Name = "Object"});
 	const auto CountRows = [&](std::string_view Search = {}) {
@@ -339,7 +337,6 @@ namespace
 		{
 			using namespace Durin;
 			static auto* Type = [] {
-				using Kind = DurinCodeGen::EPropertyGenFlags;
 				using Number = FPropertyMetadataNumber;
 				constexpr uint64 Max = std::numeric_limits<uint64>::max();
 				auto* Class = new DClass(EC_StaticConstructor, FName("DNumericMetadataObject"), sizeof(DNumericMetadataObject),
@@ -353,30 +350,28 @@ namespace
 				};
 				auto* Group = new FStructProperty(FFieldVariant(Class), "Group", EObjectFlags::Transient,
 					EPropertyFlags::Edit, 1, OffsetOf(Probe.Group), NumericGroupType());
-				SetPropertyViewValueLifecycle<FNumericGroup>(*Group);
 				Class->SetChildProperties(Group);
 				FProperty* Previous = Group;
-				auto Add = [&]<typename T>(FName Name, const T& Member, Kind Storage, FPropertyMetadataParams Meta = {}) {
-					auto* Field = new FNumericProperty(FFieldVariant(Class), Name, EObjectFlags::Transient, EPropertyFlags::Edit,
-						1, OffsetOf(Member), sizeof(T), Storage, nullptr);
-					SetPropertyViewValueLifecycle<T>(*Field);
-					Field->SetTypedMetadata(&Meta);
+				auto Add = [&]<typename T>(FName Name, const T& Member, FPropertyMetadataParams Meta = {}) {
+					auto* Field = new typename TPlainPropertyType<T>::Type(FFieldVariant(Class), Name, EObjectFlags::Transient, EPropertyFlags::Edit,
+						1, OffsetOf(Member));
+					Field->ApplyMetadata(Meta);
 					Previous->SetNext(Field);
 					Previous = Field;
 					return Field;
 				};
-				Add("Serial", Probe.Serial, Kind::UInt64, {.Step = Number::FromUnsigned(2),
+				Add("Serial", Probe.Serial, {.Step = Number::FromUnsigned(2),
 					.ClampMax = Number::FromUnsigned(Max), .UIMax = Number::FromUnsigned(Max - 1)});
-				Add("Balance", Probe.Balance, Kind::Int64);
-				Add("Level", Probe.Level, Kind::UInt8)->SetMetaData("NoSpinbox", "true");
-				Add("Offset", Probe.Offset, Kind::Int16);
+				Add("Balance", Probe.Balance);
+				Add("Level", Probe.Level)->SetMetaData("NoSpinbox", "true");
+				Add("Offset", Probe.Offset);
 				const auto Step = Number::FromSigned(1);
 				const auto Zero = Number::FromSigned(0);
 				const auto Ten = Number::FromSigned(10);
-				Add("Bounded", Probe.Bounded, Kind::Int32, {.Step = Step, .ClampMin = Zero, .ClampMax = Ten});
-				Add("LowerBounded", Probe.LowerBounded, Kind::Int32, {.Step = Step, .ClampMin = Zero});
-				Add("UpperBounded", Probe.UpperBounded, Kind::Int32, {.Step = Step, .ClampMax = Ten});
-				Add("Fixed", Probe.Fixed, Kind::Int32, {.Step = Step, .ClampMin = Zero, .ClampMax = Zero});
+				Add("Bounded", Probe.Bounded, {.Step = Step, .ClampMin = Zero, .ClampMax = Ten});
+				Add("LowerBounded", Probe.LowerBounded, {.Step = Step, .ClampMin = Zero});
+				Add("UpperBounded", Probe.UpperBounded, {.Step = Step, .ClampMax = Ten});
+				Add("Fixed", Probe.Fixed, {.Step = Step, .ClampMin = Zero, .ClampMax = Zero});
 				Class->Register(DClass::StaticClass, "", "DNumericMetadataObject");
 				DObjectForceRegistration(Class);
 				require(Class->Link());
@@ -415,11 +410,10 @@ namespace
 				FProperty* Previous = nullptr;
 				auto Add = [&](int Index, FName Name, const char* Group, EPropertyFlags Flags, int Count = 1) {
 					const auto Offset = reinterpret_cast<const uint8*>(&Probe.Values[Index]) - reinterpret_cast<const uint8*>(&Probe);
-					auto* Field = new FNumericProperty(FFieldVariant(Class), Name, EObjectFlags::Transient,
-						Flags, Count, static_cast<uint16>(Offset), sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-					SetPropertyViewValueLifecycle<int32>(*Field);
+					auto* Field = new FInt32Property(FFieldVariant(Class), Name, EObjectFlags::Transient,
+						Flags, Count, static_cast<uint16>(Offset));
 					const FPropertyMetadataParams Meta{.DisplayName = Group ? "Same" : "", .Category = Group ? Group : ""};
-					Field->SetTypedMetadata(&Meta);
+					Field->ApplyMetadata(Meta);
 					if (Previous) Previous->SetNext(Field);
 					else Class->SetChildProperties(Field);
 					Previous = Field;
@@ -437,32 +431,26 @@ namespace
 				const auto Offset = reinterpret_cast<const uint8*>(&Probe.Choice) - reinterpret_cast<const uint8*>(&Probe);
 				auto* ChoiceField = new FEnumProperty(FFieldVariant(Class), "Choice", EObjectFlags::Transient,
 					EPropertyFlags::Edit, 1, static_cast<uint32>(Offset), sizeof(int64),
-					DurinCodeGen::EPropertyGenFlags::Enum, nullptr, Enum);
-				SetPropertyViewValueLifecycle<int64>(*ChoiceField);
+					Enum);
 				auto* Soft = new FSoftObjectProperty(FFieldVariant(Class), "Soft", EObjectFlags::Transient,
 					EPropertyFlags::Edit, 1, static_cast<uint32>(reinterpret_cast<const uint8*>(&Probe.Soft)
 						- reinterpret_cast<const uint8*>(&Probe)), sizeof(FSoftObjectViewValue), DObject::StaticClass(),
 					&GetMutableSoftObjectViewValue, &GetConstSoftObjectViewValue);
-				SetPropertyViewValueLifecycle<FSoftObjectViewValue>(*Soft);
 				auto* Weak = new FWeakObjectProperty(FFieldVariant(Class), "Weak", EObjectFlags::Transient,
 					EPropertyFlags::Edit | EPropertyFlags::Transient, 1, static_cast<uint32>(reinterpret_cast<const uint8*>(&Probe.Weak)
 						- reinterpret_cast<const uint8*>(&Probe)), sizeof(FWeakObjectViewValue), DObject::StaticClass(),
 					&GetMutableWeakObjectViewValue, &GetConstWeakObjectViewValue);
-				SetPropertyViewValueLifecycle<FWeakObjectViewValue>(*Weak);
 				Previous->SetNext(Soft);
 				Soft->SetNext(Weak);
 				Weak->SetNext(ChoiceField);
 				const auto MapOffset = reinterpret_cast<const uint8*>(&Probe.Choices) - reinterpret_cast<const uint8*>(&Probe);
 				auto* Map = new FMapProperty(FFieldVariant(Class), "Choices", EObjectFlags::Transient,
 					EPropertyFlags::Edit, 1, static_cast<uint32>(MapOffset), sizeof(FChoiceMap),
-					DurinCodeGen::EPropertyGenFlags::Map, nullptr, ResolveMapOps<FChoiceMap>());
+					ResolveMapBinding<FChoiceMap>());
 				auto* Key = new FEnumProperty(FFieldVariant(Map), "Key", EObjectFlags::Transient,
-					EPropertyFlags::None, 1, 0, sizeof(int64), DurinCodeGen::EPropertyGenFlags::Enum, nullptr, Enum);
-				auto* Value = new FNumericProperty(FFieldVariant(Map), "Value", EObjectFlags::Transient,
-					EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-				SetPropertyViewValueLifecycle<int64>(*Key);
-				SetPropertyViewValueLifecycle<int32>(*Value);
-				SetPropertyViewValueLifecycle<FChoiceMap>(*Map);
+					EPropertyFlags::None, 1, 0, sizeof(int64), Enum);
+				auto* Value = new FInt32Property(FFieldVariant(Map), "Value", EObjectFlags::Transient,
+					EPropertyFlags::None, 1, 0);
 				Map->SetKeyProp(Key);
 				Map->SetValueProp(Value);
 				ChoiceField->SetNext(Map);
@@ -940,7 +928,8 @@ TEST(FReflectedPropertyViewTests, ArrayAddEditAndRemoveReplayThroughOwnerHistory
 		auto Target = Member;
 		Target.ChangeType = ChangeType;
 		return Durin::PropertyEditor::MakePropertyHandle(Target)->SetValueFromCallback([Count](FProperty* Property, void* Container, uint32 ArrayIndex) {
-			ASSERT_TRUE(static_cast<FArrayProperty*>(Property)->Resize(Container, Count, ArrayIndex));
+			const auto& Array = *static_cast<FArrayProperty*>(Property);
+			ASSERT_EQ(FScriptArrayHelper(Array, Array.GetValuePtr(Container, ArrayIndex)).Resize(Count), EContainerOpResult::Success);
 		}) == Durin::PropertyEditor::FPropertyAccess::Success;
 	};
 	auto ExpectArray = [&](std::vector<FSoftObjectPath> Expected) {

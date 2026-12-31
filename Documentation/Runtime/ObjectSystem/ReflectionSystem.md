@@ -19,7 +19,7 @@ The contracts are owned by the following documents:
 | --- | --- |
 | Header parsing, symbol exports, generated files, and build integration | [Reflection generation](../../Development/Tooling/ReflectionGeneration.md) |
 | Property types, metadata, registration, containers, and field compatibility | [Property reflection](PropertyReflection.md) |
-| Struct lifecycle capabilities, detached values, comparison, and type defaults | [Reflected struct operations](StructOperations.md) |
+| Struct lifecycle capabilities, detached values, comparison, and construction | [Reflected struct operations](StructOperations.md) |
 | `DFUNCTION` signatures, parameter storage, inheritance, and invocation | [Native function reflection](FunctionReflection.md) |
 | Object lifetime, reference schemas, and collection | [Garbage collection](GarbageCollection.md) |
 | Archives, duplication, defaults, and authored override intent | [Serialization](Serialization.md) |

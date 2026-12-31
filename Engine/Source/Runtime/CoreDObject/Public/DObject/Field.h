@@ -10,73 +10,29 @@ namespace Durin
 	class DObject;
 	class DClass;
 	class FField;
-	class FFieldVariant;
+	namespace DurinCodeGen { enum class EPropertyGenFlags : uint8; }
 
-	using FFieldConstructFuncType = FField* (*)(const FFieldVariant&, const FName&, EObjectFlags);
-
-	// Describes an FField runtime type and constructs field instances without DObject allocation.
+	// The class chain is the sole runtime identity. Kind is its compact dispatch tag.
 	class FFieldClass
 	{
-		/** Name of this field class */
-		FName Name;
-		/** Unique id of this field class (for casting) */
-		uint64 Id;
-		/** Cast flags used for casting to other classes */
-		uint64 CastFlags;
-		/** Super of this class */
-		FFieldClass* SuperClass;
-		/** Function to construct an instance of this class */
-		FFieldConstructFuncType ConstructFunc;
-
-		/** Default instance of this class */
-		// FField* DefaultObject;
-
 	public:
-		COREDOBJECT_API FFieldClass(const char* InCPPName, uint64 InId, uint64 InCastFlags, FFieldClass* InSuperClass, FFieldConstructFuncType InConstructFunc);
+		constexpr FFieldClass(const char* InName, const FFieldClass* InSuper, DurinCodeGen::EPropertyGenFlags InKind = {})
+			: Name(InName), Super(InSuper), Kind(InKind) {}
 
-		inline auto GetId() const -> uint64 { return Id; }
-
-		inline auto IsChildOf(const FFieldClass* InClass) const -> bool
+		auto GetName() const -> const char* { return Name; }
+		auto GetKind() const -> DurinCodeGen::EPropertyGenFlags { return Kind; }
+		auto IsChildOf(const FFieldClass* Base) const -> bool
 		{
-			const uint64 InClassId = InClass->GetId();
-			return (CastFlags & InClassId) == InClassId;
+			for (auto* Type = this; Type; Type = Type->Super)
+				if (Type == Base) return true;
+			return false;
 		}
 
-		/** Get all registered field classes */
-		static COREDOBJECT_API auto GetAllFieldClasses() -> std::vector<FFieldClass*>&;
-
-		/** Get a mapping from name to field class */
-		static COREDOBJECT_API auto GetNameToFieldClassMap() -> std::unordered_map<FName, FFieldClass*>&;
-
-		auto Construct(const FFieldVariant& InOwner, const FName& InName, EObjectFlags InFlags = EObjectFlags::NoFlags) const -> FField*
-		{
-			return ConstructFunc(InOwner, InName, InFlags);
-		}
+	private:
+		const char* Name;
+		const FFieldClass* Super;
+		DurinCodeGen::EPropertyGenFlags Kind;
 	};
-
-	#define DECLARE_FIELD(TClass, TSuperClass, TStaticFlags, TRequiredAPI) \
-		public: \
-		TClass& operator=(TClass&&) = delete; \
-		TClass& operator=(const TClass&) = delete; \
-		\
-		using Super = DURIN_REMOVE_OPTIONAL_PARENS(TSuperClass); \
-		static TRequiredAPI auto StaticClass() -> FFieldClass*; \
-		static TRequiredAPI FField* Construct(const FFieldVariant& InOwner, const FName& InName, EObjectFlags InFlags = EObjectFlags::NoFlags); \
-		/* Internal ClassCastFlags without super class flags */ \
-		inline static constexpr auto StaticClassCastFlagsPrivate() -> uint64 { return static_cast<uint64>(TStaticFlags); } \
-		/* ClassCastFlags including super class flags, also used as id in FFieldClass */ \
-		inline static constexpr auto StaticClassCastFlags() -> uint64 { return static_cast<uint64>(TStaticFlags) | Super::StaticClassCastFlags(); }
-
-	#define IMPLEMENT_FIELD(TClass, TSuperClass, TStaticFlags, TRequiredAPI) \
-		TRequiredAPI auto TClass::StaticClass() -> FFieldClass* \
-		{ \
-		static FFieldClass StaticFieldClass(STR(#TClass), TClass::StaticClassCastFlagsPrivate(), TClass::StaticClassCastFlags(), TSuperClass::StaticClass(), &TClass::Construct); \
-		return &StaticFieldClass; \
-		} \
-		TRequiredAPI FField* TClass::Construct(const FFieldVariant& InOwner, const FName& InName, EObjectFlags InFlags) \
-		{ \
-		return new TClass(InOwner, InName, InFlags); \
-		}
 
 	// Stores either an FField owner or a tagged DObject owner in one pointer-sized value.
 	class FFieldVariant
@@ -161,23 +117,13 @@ namespace Durin
 	public:
 		DURIN_NONCOPYABLE(FField)
 
-		static COREDOBJECT_API auto StaticClass() -> FFieldClass*;
-
-		static COREDOBJECT_API FField* Construct(const FFieldVariant& InOwner, const FName& InName, EObjectFlags InFlags = EObjectFlags::NoFlags);
-
-		inline static constexpr auto StaticClassCastFlagsPrivate() -> uint64
-		{
-			return static_cast<uint64>(EClassCastFlags::FField);
-		}
-
-		inline static constexpr auto StaticClassCastFlags() -> uint64
-		{
-			return static_cast<uint64>(EClassCastFlags::FField);
-		}
-
-		FFieldClass* ClassPrivate = nullptr;
+		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
+		auto GetClass() const -> const FFieldClass* { return ClassPrivate; }
+		auto IsA(const FFieldClass* Type) const -> bool { return ClassPrivate->IsChildOf(Type); }
+		template<typename T> auto IsA() const -> bool { return IsA(T::StaticClass()); }
 
 	private:
+		const FFieldClass* const ClassPrivate;
 		FFieldVariant Owner;
 		FField* Next;
 	public:
@@ -191,17 +137,29 @@ namespace Durin
 
 		EObjectFlags FlagsPrivate;
 
-		COREDOBJECT_API FField(FFieldVariant InOwner, FName InName, EObjectFlags InFlags);
-		COREDOBJECT_API ~FField();
+	protected:
+		COREDOBJECT_API FField(FFieldVariant InOwner, FName InName, EObjectFlags InFlags, const FFieldClass* InClass);
 
 	public:
+		virtual COREDOBJECT_API ~FField();
 
 		COREDOBJECT_API auto SetMetaData(const FName& InKey, const std::string& InValue) -> void;
 
 		COREDOBJECT_API auto GetMetaData(const FName& InKey) const -> const std::string&;
 
 	private:
-
 		std::unordered_map<FName, std::string>* MetaDataMap;
 	};
+
+	template<typename T>
+	auto CastField(FField* Field) -> T*
+	{
+		return Field && Field->IsA<T>() ? static_cast<T*>(Field) : nullptr;
+	}
+
+	template<typename T>
+	auto CastField(const FField* Field) -> const T*
+	{
+		return Field && Field->IsA<T>() ? static_cast<const T*>(Field) : nullptr;
+	}
 }

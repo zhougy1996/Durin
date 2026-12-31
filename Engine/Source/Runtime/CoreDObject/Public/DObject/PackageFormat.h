@@ -16,10 +16,10 @@ namespace Durin::ObjectPackage
 	inline constexpr uint64 DastMaximumHeaderBytes = 16ull * 1024ull * 1024ull;
 	inline constexpr uint64 DastMaximumPackageBytes = 1024ull * 1024ull * 1024ull;
 	inline constexpr uint64 DastMaximumBulkBytes = 1024ull * 1024ull * 1024ull;
-	inline constexpr uint64 DastMaximumTableEntries = 1'048'575;
-	inline constexpr uint64 DastMaximumStringBytes = 1024ull * 1024ull;
-	inline constexpr uint64 DastMaximumContainerElements = 1'048'575;
-	inline constexpr uint32 DastMaximumValueDepth = 64;
+	inline constexpr uint64 DastMaximumTableEntries = PropertyTypeMaxNodes;
+	inline constexpr uint64 DastMaximumStringBytes = PropertyTypeMaxNameBytes;
+	inline constexpr uint64 DastMaximumContainerElements = PropertyTypeMaxArrayDim;
+	inline constexpr uint32 DastMaximumValueDepth = PropertyTypeMaxDepth;
 
 	enum class EPackageWriterFailure : uint8
 	{

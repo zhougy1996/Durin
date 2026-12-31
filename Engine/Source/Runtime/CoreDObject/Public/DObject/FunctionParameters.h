@@ -96,8 +96,8 @@ namespace Durin
 					&& static_cast<const FEnumProperty&>(Property).GetUnderlyingType() == Traits::UnderlyingType;
 			else if constexpr (Kind == K::Object || Kind == K::SoftObject || Kind == K::WeakObject)
 			{
-				if (Property.GetReferencedClass() != Traits::GetReferencedClass()) return false;
-				if constexpr (Kind == K::Object) return Property.IsObjectPtrWrapper() == Traits::Wrapper;
+				if (static_cast<const FObjectPropertyBase&>(Property).GetReferencedClass() != Traits::GetReferencedClass()) return false;
+				if constexpr (Kind == K::Object) return static_cast<const FObjectProperty&>(Property).IsObjectPtrWrapper() == Traits::Wrapper;
 				else return true;
 			}
 			else if constexpr (Kind == K::Array)
@@ -190,7 +190,12 @@ namespace Durin::DurinCodeGen
 		using Traits = Private::TNativePropertyTraits<T>;
 		constexpr auto Kind = Traits::Kind;
 		using K = EPropertyGenFlags;
-		if constexpr (Kind == K::Enum) return FEnumPropertyParams(Name, Flags, 1, Offset, &Traits::GetEnum);
+		if constexpr (Kind == K::Enum)
+		{
+			FEnumPropertyParams Params(Name, Flags, 1, Offset, &Traits::GetEnum);
+			Params.ValueOps = &TNativeValueOps<T>;
+			return Params;
+		}
 		else if constexpr (Kind == K::Struct) return FStructPropertyParams(Name, Flags, 1, Offset, &Traits::GetStruct);
 		else if constexpr (Kind == K::SoftObject)
 			return FSoftObjectPropertyParams::Create<T>(Name, Flags, 1, Offset, &Traits::GetReferencedClass);
@@ -212,7 +217,7 @@ namespace Durin::DurinCodeGen
 		decltype(MakeNativeLeafPropertyParams<T>(nullptr, 0, EPropertyFlags::None)) Params;
 		TNativePropertyParams(const char* Name, uint32 Offset, EPropertyFlags Flags = EPropertyFlags::None)
 			: Params(MakeNativeLeafPropertyParams<T>(Name, Offset, Flags))
-		{ Params.NativeValueOps = MakePropertyValueOps<T>(); }
+		{}
 		TNativePropertyParams(const TNativePropertyParams&) = delete;
 		auto operator=(const TNativePropertyParams&) -> TNativePropertyParams& = delete;
 	};
@@ -221,8 +226,8 @@ namespace Durin::DurinCodeGen
 		TNativePropertyParams<typename Private::TNativePropertyTraits<T>::Element> Inner;
 		FArrayPropertyParams Params;
 		TNativePropertyParams(const char* Name, uint32 Offset, EPropertyFlags Flags = EPropertyFlags::None)
-			: Inner("Inner", 0), Params(Name, Flags, 1, Offset, &Inner.Params, &ResolveArrayOps<T>)
-		{ Params.NativeValueOps = MakePropertyValueOps<T>(); }
+			: Inner("Inner", 0), Params(Name, Flags, 1, Offset, &Inner.Params, &ResolveArrayBinding<T>)
+		{}
 		TNativePropertyParams(const TNativePropertyParams&) = delete;
 		auto operator=(const TNativePropertyParams&) -> TNativePropertyParams& = delete;
 	};
@@ -232,8 +237,8 @@ namespace Durin::DurinCodeGen
 		TNativePropertyParams<typename Private::TNativePropertyTraits<T>::Mapped> Value;
 		FMapPropertyParams Params;
 		TNativePropertyParams(const char* Name, uint32 Offset, EPropertyFlags Flags = EPropertyFlags::None)
-			: Key("Key", 0), Value("Value", 0), Params(Name, Flags, 1, Offset, &Key.Params, &Value.Params, &ResolveMapOps<T>)
-		{ Params.NativeValueOps = MakePropertyValueOps<T>(); }
+			: Key("Key", 0), Value("Value", 0), Params(Name, Flags, 1, Offset, &Key.Params, &Value.Params, &ResolveMapBinding<T>)
+		{}
 		TNativePropertyParams(const TNativePropertyParams&) = delete;
 		auto operator=(const TNativePropertyParams&) -> TNativePropertyParams& = delete;
 	};
@@ -241,6 +246,7 @@ namespace Durin::DurinCodeGen
 	template<typename T> constexpr auto MakeFunctionLayoutParams(const FPropertyParamsBase* const* Properties, size_t NumProperties) -> FFunctionLayoutParams
 	{
 		static_assert(sizeof(T) <= std::numeric_limits<uint16>::max());
-		return {Properties, NumProperties, sizeof(T), alignof(T), &InitializePropertyValue<T>, &DestroyPropertyValue<T>};
+		return {Properties, NumProperties, sizeof(T), alignof(T), [](void* P) { std::construct_at(static_cast<T*>(P)); },
+			[](void* P) { std::destroy_at(static_cast<T*>(P)); }};
 	}
 }

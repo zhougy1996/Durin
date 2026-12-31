@@ -186,7 +186,7 @@ namespace Durin
 		if (!Property) return true;
 		// A direct weak snapshot stores the exact key. Clearing an expired key changes
 		// that identity even though both values resolve to null in object comparisons.
-		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject) return Bytes == Other.Bytes;
+		if (Property->IsA<FWeakObjectProperty>()) return Bytes == Other.Bytes;
 
 		FReflectedValueStorage Left;
 		FReflectedValueStorage Right;
@@ -213,13 +213,10 @@ namespace Durin
 			std::unordered_set<const DStruct*> VisitedStructs;
 			std::function<bool(const FProperty*)> ContainsWeak = [&](const FProperty* Candidate) {
 				if (!Candidate) return false;
-				switch (Candidate->GetKind())
+				if (Candidate->IsA<FWeakObjectProperty>()) return true;
+				if (const auto* Field = CastField<FStructProperty>(Candidate))
 				{
-				case DurinCodeGen::EPropertyGenFlags::WeakObject:
-					return true;
-				case DurinCodeGen::EPropertyGenFlags::Struct:
-				{
-					const DStruct* Struct = static_cast<const FStructProperty*>(Candidate)->GetStruct();
+					const DStruct* Struct = Field->GetStruct();
 					if (!Struct || !VisitedStructs.emplace(Struct).second) return false;
 					bool bContainsWeak = false;
 					Struct->ForEachProperty([&](FProperty* Field) {
@@ -227,76 +224,109 @@ namespace Durin
 					}, EPropertyScope::DeclaredOnly);
 					return bContainsWeak;
 				}
-				case DurinCodeGen::EPropertyGenFlags::Array:
-					return ContainsWeak(static_cast<const FArrayProperty*>(Candidate)->GetInner());
-				case DurinCodeGen::EPropertyGenFlags::Map:
-					return ContainsWeak(static_cast<const FMapProperty*>(Candidate)->GetValueProp());
-				default:
-					return false;
-				}
+				bool Found = false;
+				Candidate->VisitInnerFields([&](FProperty* Child) { if (!Found) Found = ContainsWeak(Child); });
+				return Found;
 			};
 			return ContainsWeak(Property);
 		}
+	}
 
-		auto MakeLogicalTypeDescriptor(FProperty* Property) -> FArchiveLogicalTypeDescriptor
+	auto FProperty::GetTypeName() const -> FPropertyTypeName
+	{
+		if (!LinkedType.IsEmpty()) return LinkedType;
+		const auto Type = BuildTypeName();
+		return GetArrayDim() > 1 ? FPropertyTypeName::FixedArray(Type, GetArrayDim()) : Type;
+	}
+
+	auto FProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		return {};
+	}
+
+	template<typename T>
+	static auto PlainLogicalType() -> FPropertyTypeName
+	{
+		using K = EPropertyTypeKind;
+		if constexpr (std::is_same_v<T, bool>) return FPropertyTypeName::TryIntern(K::Bool);
+		else if constexpr (std::is_same_v<T, std::byte>) return FPropertyTypeName::TryIntern(K::Byte);
+		else if constexpr (std::is_same_v<T, std::string>) return FPropertyTypeName::TryIntern(K::String);
+		else if constexpr (std::is_same_v<T, FName>) return FPropertyTypeName::TryIntern(K::Name);
+		else if constexpr (std::is_same_v<T, FGuid>) return FPropertyTypeName::TryIntern(K::Guid);
+		else return FPropertyTypeName::Scalar<T>();
+	}
+
+#define DURIN_DEFINE_LOGICAL_TYPE(Tag, Native, Base) \
+	auto F##Tag##Property::BuildTypeName() const -> FPropertyTypeName \
+	{ \
+		return PlainLogicalType<Native>(); \
+	}
+
+	DURIN_FOR_EACH_PLAIN_PROPERTY(DURIN_DEFINE_LOGICAL_TYPE)
+#undef DURIN_DEFINE_LOGICAL_TYPE
+
+	auto FBlobProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		return FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::Bytes);
+	}
+
+	auto FBulkDataProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		return FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData);
+	}
+
+	auto FObjectProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		if (!IsObjectPtrWrapper()) return {};
+		return FPropertyTypeName::Object(GetReferencedClass() ? GetReferencedClass()->GetQualifiedName() : FName());
+	}
+
+	auto FSoftObjectProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		return FPropertyTypeName::SoftObject(GetReferencedClass()
+			? GetReferencedClass()->GetQualifiedName() : FName());
+	}
+
+	auto FWeakObjectProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		return FPropertyTypeName::Object(GetReferencedClass()
+			? GetReferencedClass()->GetQualifiedName() : FName());
+	}
+
+	auto FStructProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		const auto* Type = GetStruct();
+		return Type ? FPropertyTypeName::Struct(Type->GetQualifiedName()) : FPropertyTypeName{};
+	}
+
+	auto FArrayProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		return GetInner() ? FPropertyTypeName::Array(GetInner()->GetTypeName()) : FPropertyTypeName{};
+	}
+
+	auto FMapProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		if (!GetKeyProp() || !GetValueProp()) return {};
+		return FPropertyTypeName::Map(GetKeyProp()->GetTypeName(), GetValueProp()->GetTypeName());
+	}
+
+	auto FEnumProperty::BuildTypeName() const -> FPropertyTypeName
+	{
+		if (!GetEnum()) return {};
+		using U = DurinCodeGen::EEnumUnderlyingType;
+		using K = EPropertyTypeKind;
+		const FName Name = GetEnum()->GetQualifiedName();
+		switch (GetUnderlyingType())
 		{
-			if (!Property) return FArchiveLogicalTypeDescriptor::Bytes();
-			switch (Property->GetKind())
-			{
-			case DurinCodeGen::EPropertyGenFlags::Bool: return {.Kind = FArchiveLogicalTypeDescriptor::EKind::Bool};
-			case DurinCodeGen::EPropertyGenFlags::Int8: return FArchiveLogicalTypeDescriptor::Scalar(true, 8);
-			case DurinCodeGen::EPropertyGenFlags::Int16: return FArchiveLogicalTypeDescriptor::Scalar(true, 16);
-			case DurinCodeGen::EPropertyGenFlags::Int32: return FArchiveLogicalTypeDescriptor::Scalar(true, 32);
-			case DurinCodeGen::EPropertyGenFlags::Int64: return FArchiveLogicalTypeDescriptor::Scalar(true, 64);
-			case DurinCodeGen::EPropertyGenFlags::UInt8: return FArchiveLogicalTypeDescriptor::Scalar(false, 8);
-			case DurinCodeGen::EPropertyGenFlags::UInt16: return FArchiveLogicalTypeDescriptor::Scalar(false, 16);
-			case DurinCodeGen::EPropertyGenFlags::UInt32: return FArchiveLogicalTypeDescriptor::Scalar(false, 32);
-			case DurinCodeGen::EPropertyGenFlags::UInt64: return FArchiveLogicalTypeDescriptor::Scalar(false, 64);
-			case DurinCodeGen::EPropertyGenFlags::Float: return FArchiveLogicalTypeDescriptor::Scalar(true, 32, true);
-			case DurinCodeGen::EPropertyGenFlags::Double: return FArchiveLogicalTypeDescriptor::Scalar(true, 64, true);
-			case DurinCodeGen::EPropertyGenFlags::String: return FArchiveLogicalTypeDescriptor::String();
-			case DurinCodeGen::EPropertyGenFlags::Name: return FArchiveLogicalTypeDescriptor::Name();
-			case DurinCodeGen::EPropertyGenFlags::Guid: return FArchiveLogicalTypeDescriptor::Guid();
-			case DurinCodeGen::EPropertyGenFlags::Byte: return {.Kind = FArchiveLogicalTypeDescriptor::EKind::Byte};
-			case DurinCodeGen::EPropertyGenFlags::Blob: return FArchiveLogicalTypeDescriptor::Bytes();
-			case DurinCodeGen::EPropertyGenFlags::BulkData: return FArchiveLogicalTypeDescriptor::BulkData();
-			case DurinCodeGen::EPropertyGenFlags::Object:
-				return FArchiveLogicalTypeDescriptor::Object(Property->GetReferencedClass()
-					? Property->GetReferencedClass()->GetQualifiedName() : FName());
-			case DurinCodeGen::EPropertyGenFlags::SoftObject:
-				return FArchiveLogicalTypeDescriptor::SoftObject(Property->GetReferencedClass()
-					? Property->GetReferencedClass()->GetQualifiedName() : FName());
-			case DurinCodeGen::EPropertyGenFlags::WeakObject:
-				return FArchiveLogicalTypeDescriptor::WeakObject(Property->GetReferencedClass()
-					? Property->GetReferencedClass()->GetQualifiedName() : FName());
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-			{
-				auto* Struct = static_cast<FStructProperty*>(Property)->GetStruct();
-				return FArchiveLogicalTypeDescriptor::Struct(Struct ? Struct->GetQualifiedName() : FName());
-			}
-			case DurinCodeGen::EPropertyGenFlags::Array:
-				return FArchiveLogicalTypeDescriptor::Array(MakeLogicalTypeDescriptor(static_cast<FArrayProperty*>(Property)->GetInner()));
-			case DurinCodeGen::EPropertyGenFlags::Map:
-			{
-				auto* Map = static_cast<FMapProperty*>(Property);
-				return FArchiveLogicalTypeDescriptor::Map(
-					MakeLogicalTypeDescriptor(Map->GetKeyProp()), MakeLogicalTypeDescriptor(Map->GetValueProp()));
-			}
-			case DurinCodeGen::EPropertyGenFlags::Enum:
-			{
-				auto* EnumProperty = static_cast<FEnumProperty*>(Property);
-				DEnum* Enum = EnumProperty->GetEnum();
-				const auto Underlying = EnumProperty->GetUnderlyingType();
-				const bool bSigned = Underlying == DurinCodeGen::EEnumUnderlyingType::Int8
-					|| Underlying == DurinCodeGen::EEnumUnderlyingType::Int16
-					|| Underlying == DurinCodeGen::EEnumUnderlyingType::Int32
-					|| Underlying == DurinCodeGen::EEnumUnderlyingType::Int64;
-				return FArchiveLogicalTypeDescriptor::Enum(
-					Enum ? Enum->GetQualifiedName() : FName(), bSigned,
-					static_cast<uint8>(Property->GetElementSize() * 8));
-			}
-			default: return FArchiveLogicalTypeDescriptor::Bytes();
-			}
+		case U::Int8: return FPropertyTypeName::Enum(Name, K::I8);
+		case U::Int16: return FPropertyTypeName::Enum(Name, K::I16);
+		case U::Int32: return FPropertyTypeName::Enum(Name, K::I32);
+		case U::Int64: return FPropertyTypeName::Enum(Name, K::I64);
+		case U::UInt8: return FPropertyTypeName::Enum(Name, K::U8);
+		case U::UInt16: return FPropertyTypeName::Enum(Name, K::U16);
+		case U::UInt32: return FPropertyTypeName::Enum(Name, K::U32);
+		case U::UInt64: return FPropertyTypeName::Enum(Name, K::U64);
+		default: return {};
 		}
 	}
 
@@ -304,8 +334,8 @@ namespace Durin
 	{
 		auto IncludeProperty(FObjectArchive& Ar, FProperty& Property, bool bIncludeRawObjectReferences) -> bool
 		{
-			if (bIncludeRawObjectReferences || Property.GetKind() != DurinCodeGen::EPropertyGenFlags::Object
-				|| Property.IsObjectPtrWrapper()) return true;
+			const auto* Object = CastField<FObjectProperty>(&Property);
+			if (bIncludeRawObjectReferences || !Object || Object->IsObjectPtrWrapper()) return true;
 			if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage || Ar.GetPurpose() == EArchivePurpose::CookedPackage)
 				Ar.Fail(EArchiveFailureCode::UnsupportedType, "Raw object pointer properties are not serializable in packages.");
 			return false;
@@ -393,33 +423,10 @@ namespace Durin
 				return SnapshotFailure(EPropertySnapshotError::NullProperty, Property);
 			}
 
-			switch (Property->GetKind())
+			if (Property->GetClass() == FProperty::StaticClass())
+				return SnapshotFailure(EPropertySnapshotError::UnsupportedKind, Property);
+			if (const auto* StructProperty = CastField<FStructProperty>(Property))
 			{
-			case DurinCodeGen::EPropertyGenFlags::Bool:
-			case DurinCodeGen::EPropertyGenFlags::Int8:
-			case DurinCodeGen::EPropertyGenFlags::Int16:
-			case DurinCodeGen::EPropertyGenFlags::Int32:
-			case DurinCodeGen::EPropertyGenFlags::Int64:
-			case DurinCodeGen::EPropertyGenFlags::UInt8:
-			case DurinCodeGen::EPropertyGenFlags::UInt16:
-			case DurinCodeGen::EPropertyGenFlags::UInt32:
-			case DurinCodeGen::EPropertyGenFlags::UInt64:
-			case DurinCodeGen::EPropertyGenFlags::Float:
-			case DurinCodeGen::EPropertyGenFlags::Double:
-			case DurinCodeGen::EPropertyGenFlags::Enum:
-			case DurinCodeGen::EPropertyGenFlags::String:
-			case DurinCodeGen::EPropertyGenFlags::Name:
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-			case DurinCodeGen::EPropertyGenFlags::Byte:
-			case DurinCodeGen::EPropertyGenFlags::Blob:
-			case DurinCodeGen::EPropertyGenFlags::BulkData:
-			case DurinCodeGen::EPropertyGenFlags::Object:
-			case DurinCodeGen::EPropertyGenFlags::SoftObject:
-			case DurinCodeGen::EPropertyGenFlags::WeakObject:
-				return {};
-			case DurinCodeGen::EPropertyGenFlags::Struct:
-			{
-				const auto* StructProperty = static_cast<const FStructProperty*>(Property);
 				if (!StructProperty->GetStruct())
 				{
 					return SnapshotFailure(EPropertySnapshotError::MissingStruct, Property);
@@ -436,28 +443,18 @@ namespace Durin
 				}, EPropertyScope::DeclaredOnly);
 				return Result;
 			}
-			case DurinCodeGen::EPropertyGenFlags::Array:
+			if (const auto* ArrayProperty = CastField<FArrayProperty>(Property))
 			{
-				const auto* ArrayProperty = static_cast<const FArrayProperty*>(Property);
-				if (!ArrayProperty->HasArrayOps() || !ArrayProperty->GetInner()
-					|| !ArrayProperty->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::ConstTraversal
-						| EArrayOpsFlags::RandomAccess | EArrayOpsFlags::DefaultGrow
-						| EArrayOpsFlags::DetachedStorage | EArrayOpsFlags::TransactionalCommit))
+				if (!ArrayProperty->GetInner() || !ArrayProperty->CanSerializeSnapshot(bTransacting))
 				{
-					return SnapshotFailure(EPropertySnapshotError::MissingArrayOperations, Property);
+					return SnapshotFailure(EPropertySnapshotError::UnsupportedContainerSnapshot, Property);
 				}
-				auto Result = ValidateSnapshotProperty(ArrayProperty->GetInner(), bTransacting);
-				if (!Result) Result.error().PropertyRoute.insert(Result.error().PropertyRoute.begin(), Property->NamePrivate.ToString());
-				return Result;
 			}
-			case DurinCodeGen::EPropertyGenFlags::Map:
+			else if (const auto* MapProperty = CastField<FMapProperty>(Property))
 			{
-				const auto* MapProperty = static_cast<const FMapProperty*>(Property);
-				if (!MapProperty->HasMapOps() || !MapProperty->GetKeyProp() || !MapProperty->GetValueProp()
-					|| !MapProperty->HasCapability(EMapOpsFlags::Count | EMapOpsFlags::ConstTraversal
-						| EMapOpsFlags::Insert | EMapOpsFlags::DetachedStorage | EMapOpsFlags::TransactionalCommit))
+				if (!MapProperty->GetKeyProp() || !MapProperty->GetValueProp() || !MapProperty->CanSerializeSnapshot(bTransacting))
 				{
-					return SnapshotFailure(EPropertySnapshotError::MissingMapOperations, Property);
+					return SnapshotFailure(EPropertySnapshotError::UnsupportedContainerSnapshot, Property);
 				}
 				if (const auto Result = ValidateCanonicalMapKeyProperty(MapProperty->GetKeyProp()); !Result)
 				{
@@ -465,55 +462,14 @@ namespace Durin
 					Failure.error().Cause = Result.error();
 					return Failure;
 				}
-				auto Result = ValidateSnapshotProperty(MapProperty->GetKeyProp(), bTransacting);
-				if (Result) Result = ValidateSnapshotProperty(MapProperty->GetValueProp(), bTransacting);
-				if (!Result) Result.error().PropertyRoute.insert(Result.error().PropertyRoute.begin(), Property->NamePrivate.ToString());
-				return Result;
 			}
-			default:
-				return SnapshotFailure(EPropertySnapshotError::UnsupportedKind, Property);
-			}
+			std::expected<void, FPropertySnapshotError> Result;
+			Property->VisitInnerFields([&](FProperty* Child) {
+				if (Result) Result = ValidateSnapshotProperty(Child, bTransacting);
+			});
+			if (!Result) Result.error().PropertyRoute.insert(Result.error().PropertyRoute.begin(), Property->NamePrivate.ToString());
+			return Result;
 		}
-	}
-
-	auto FArchiveLogicalTypeDescriptor::Scalar(bool bInSigned, uint8 InBitWidth, bool bInFloating) -> FArchiveLogicalTypeDescriptor
-	{
-		return {.Kind = EKind::Scalar, .bSigned = bInSigned, .bFloating = bInFloating, .BitWidth = InBitWidth};
-	}
-	auto FArchiveLogicalTypeDescriptor::Enum(FName InQualifiedType, bool bInSigned, uint8 InBitWidth) -> FArchiveLogicalTypeDescriptor
-	{
-		return {.Kind = EKind::Enum, .bSigned = bInSigned, .BitWidth = InBitWidth, .QualifiedType = InQualifiedType};
-	}
-	auto FArchiveLogicalTypeDescriptor::String() -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::String}; }
-	auto FArchiveLogicalTypeDescriptor::Name() -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::Name}; }
-	auto FArchiveLogicalTypeDescriptor::Guid() -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::Guid}; }
-	auto FArchiveLogicalTypeDescriptor::Bytes() -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::Bytes}; }
-	auto FArchiveLogicalTypeDescriptor::BulkData() -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::BulkData}; }
-	auto FArchiveLogicalTypeDescriptor::Object(FName Type) -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::Object, .QualifiedType = Type}; }
-	auto FArchiveLogicalTypeDescriptor::SoftObject(FName Type) -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::SoftObject, .QualifiedType = Type}; }
-	auto FArchiveLogicalTypeDescriptor::WeakObject(FName Type) -> FArchiveLogicalTypeDescriptor { return {.Kind = EKind::WeakObject, .QualifiedType = Type}; }
-	auto FArchiveLogicalTypeDescriptor::Struct(FName Type, uint32 Version) -> FArchiveLogicalTypeDescriptor
-	{
-		return {.Kind = EKind::Struct, .QualifiedType = Type, .NativeFieldVersion = Version};
-	}
-	auto FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor Element) -> FArchiveLogicalTypeDescriptor
-	{
-		FArchiveLogicalTypeDescriptor Result{.Kind = EKind::Array};
-		Result.ElementType = std::make_shared<FArchiveLogicalTypeDescriptor>(std::move(Element));
-		return Result;
-	}
-	auto FArchiveLogicalTypeDescriptor::Map(FArchiveLogicalTypeDescriptor Key, FArchiveLogicalTypeDescriptor Value) -> FArchiveLogicalTypeDescriptor
-	{
-		FArchiveLogicalTypeDescriptor Result{.Kind = EKind::Map};
-		Result.KeyType = std::make_shared<FArchiveLogicalTypeDescriptor>(std::move(Key));
-		Result.ValueType = std::make_shared<FArchiveLogicalTypeDescriptor>(std::move(Value));
-		return Result;
-	}
-	auto FArchiveLogicalTypeDescriptor::FixedArray(FArchiveLogicalTypeDescriptor Element, uint32 Dimension) -> FArchiveLogicalTypeDescriptor
-	{
-		FArchiveLogicalTypeDescriptor Result{.Kind = EKind::FixedArray, .FixedArrayDimension = Dimension};
-		Result.ElementType = std::make_shared<FArchiveLogicalTypeDescriptor>(std::move(Element));
-		return Result;
 	}
 
 	FObjectArchive::FObjectArchive(FArchiveState State, FArchiveVersionContext Versions)
@@ -668,10 +624,7 @@ namespace Durin
 	auto FArchiveFieldView::MakeDescriptor() const -> FArchiveFieldDescriptor
 	{
 		if (Native) return *Native;
-		auto Type = MakeLogicalTypeDescriptor(Property);
-		const uint32 Dimension = Property->GetArrayDim();
-		if (Dimension > 1) Type = FArchiveLogicalTypeDescriptor::FixedArray(std::move(Type), Dimension);
-		return {DeclaringType, Name, std::move(Type), Dimension, Property->GetPropertyFlags()};
+		return {DeclaringType, Name, Property->GetTypeName(), 0, Property->GetPropertyFlags()};
 	}
 
 	auto Private::ShouldSerializeReflectedProperty(const FArchive& Ar, const FProperty* Property) -> bool
@@ -947,7 +900,7 @@ namespace Durin
 		const FProperty* Property = Payload.GetProperty();
 		if (Property != Other.Payload.GetProperty()) return false;
 		if (!Property) return true;
-		if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject) return Payload == Other.Payload;
+		if (Property->IsA<FWeakObjectProperty>()) return Payload == Other.Payload;
 
 		FReflectedValueStorage Left;
 		FReflectedValueStorage Right;
@@ -969,60 +922,7 @@ namespace Durin
 		const FProperty* CandidateProperty
 	) -> bool
 	{
-		if (CapturedProperty == CandidateProperty) return CapturedProperty != nullptr;
-		if (!CapturedProperty || !CandidateProperty
-			|| CapturedProperty->GetKind() != CandidateProperty->GetKind()
-			|| CapturedProperty->GetArrayDim() != CandidateProperty->GetArrayDim()
-			|| CapturedProperty->GetElementSize() != CandidateProperty->GetElementSize())
-		{
-			return false;
-		}
-
-		auto ReferencedClassName = [](const FProperty* Property) {
-			const DClass* Class = Property->GetReferencedClass();
-			return Class ? Class->GetQualifiedName() : FName();
-		};
-		switch (CapturedProperty->GetKind())
-		{
-		case DurinCodeGen::EPropertyGenFlags::Object:
-		case DurinCodeGen::EPropertyGenFlags::SoftObject:
-		case DurinCodeGen::EPropertyGenFlags::WeakObject:
-			return ReferencedClassName(CapturedProperty)
-				== ReferencedClassName(CandidateProperty);
-		case DurinCodeGen::EPropertyGenFlags::Struct:
-		{
-			const DStruct* CapturedStruct =
-				static_cast<const FStructProperty*>(CapturedProperty)->GetStruct();
-			const DStruct* CandidateStruct =
-				static_cast<const FStructProperty*>(CandidateProperty)->GetStruct();
-			return CapturedStruct && CandidateStruct
-				&& CapturedStruct->GetQualifiedName() == CandidateStruct->GetQualifiedName();
-		}
-		case DurinCodeGen::EPropertyGenFlags::Array:
-			return ArePropertySnapshotTypesCompatible(
-				static_cast<const FArrayProperty*>(CapturedProperty)->GetInner(),
-				static_cast<const FArrayProperty*>(CandidateProperty)->GetInner());
-		case DurinCodeGen::EPropertyGenFlags::Map:
-		{
-			const auto* CapturedMap = static_cast<const FMapProperty*>(CapturedProperty);
-			const auto* CandidateMap = static_cast<const FMapProperty*>(CandidateProperty);
-			return ArePropertySnapshotTypesCompatible(
-				CapturedMap->GetKeyProp(), CandidateMap->GetKeyProp())
-				&& ArePropertySnapshotTypesCompatible(
-					CapturedMap->GetValueProp(), CandidateMap->GetValueProp());
-		}
-		case DurinCodeGen::EPropertyGenFlags::Enum:
-		{
-			const DEnum* CapturedEnum =
-				static_cast<const FEnumProperty*>(CapturedProperty)->GetEnum();
-			const DEnum* CandidateEnum =
-				static_cast<const FEnumProperty*>(CandidateProperty)->GetEnum();
-			return CapturedEnum && CandidateEnum
-				&& CapturedEnum->GetQualifiedName() == CandidateEnum->GetQualifiedName();
-		}
-		default:
-			return true;
-		}
+		return CapturedProperty && CapturedProperty->SameType(CandidateProperty, EPropertyTypeMatch::Snapshot);
 	}
 
 	static auto SnapshotArchiveFailure(const FObjectArchive& Archive, const FProperty* Property,
@@ -1107,7 +1007,7 @@ namespace Durin
 		private:
 			auto OnReflectedPropertyValue(FProperty& Field, const void* Storage, uint32 Index) -> void override
 			{
-				if (IsTransacting() || Field.GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return;
+				if (IsTransacting() || !Field.IsA<FStructProperty>()) return;
 				// The outermost struct's schema already covers nested fields, including
 				// omitted members and native references invisible to serialization.
 				for (const auto& Segment : GetSerializedPropertyChain().GetSegments())
@@ -1285,8 +1185,7 @@ namespace Durin
 		{
 		case EPropertySnapshotError::NullProperty: return "Cannot snapshot a null property.";
 		case EPropertySnapshotError::MissingStruct: return "Cannot snapshot a struct property without reflected fields.";
-		case EPropertySnapshotError::MissingArrayOperations: return "Cannot snapshot an array without Count, ConstTraversal, RandomAccess, DefaultGrow, DetachedStorage, and TransactionalCommit.";
-		case EPropertySnapshotError::MissingMapOperations: return "Cannot snapshot a map without Count, ConstTraversal, Insert, DetachedStorage, and TransactionalCommit.";
+		case EPropertySnapshotError::UnsupportedContainerSnapshot: return "Cannot stage and restore this container snapshot.";
 		case EPropertySnapshotError::UnsupportedKind: return "The reflected property kind does not support value snapshots.";
 		case EPropertySnapshotError::None: return {};
 		case EPropertySnapshotError::NullContainer: return Error.Operation == EPropertySnapshotOperation::Capture
@@ -1782,11 +1681,9 @@ namespace Durin
 		FRemap Remap;
 		Remap = [&](FProperty* Property, void* Container, uint32 Index) -> std::expected<void, FObjectPropertyCopyError> {
 			auto Value = [&]() -> std::expected<void, FObjectPropertyCopyError> {
-				switch (Property->GetKind())
+				if (auto* Field = CastField<FWeakObjectProperty>(Property))
 				{
-				case DurinCodeGen::EPropertyGenFlags::WeakObject:
-				{
-					auto* Weak = static_cast<FWeakObjectProperty*>(Property)->GetWeakObjectPtr(Container, Index);
+					auto* Weak = Field->GetWeakObjectPtr(Container, Index);
 					if (!Weak) return Fail(E::ValueCopy, Property, Index);
 					// A copied weak handle still points at its template. Resolve it
 					// through the same exported pairs as hard references.
@@ -1795,9 +1692,8 @@ namespace Durin
 					else if (Target && Target->IsTemplateObject()) Weak->Reset();
 					return {};
 				}
-				case DurinCodeGen::EPropertyGenFlags::Object:
+				if (auto* ObjectProperty = CastField<FObjectProperty>(Property))
 				{
-					auto* ObjectProperty = static_cast<FObjectProperty*>(Property);
 					DObject* Object = ObjectProperty->GetObjectPropertyValue(Container, Index);
 					if (const auto It = ReferenceMap.find(Object); It != ReferenceMap.end()) Object = It->second;
 					if (Object && Object->IsTemplateObject())
@@ -1809,9 +1705,8 @@ namespace Durin
 					ObjectProperty->SetObjectPropertyValue(Container, Object, Index);
 					return {};
 				}
-				case DurinCodeGen::EPropertyGenFlags::Struct:
+				if (auto* Struct = CastField<FStructProperty>(Property))
 				{
-					auto* Struct = static_cast<FStructProperty*>(Property);
 					std::expected<void, FObjectPropertyCopyError> Result;
 					Struct->GetStruct()->ForEachProperty([&](FProperty* Field) {
 						for (uint32 Element = 0; Result && Element < Field->GetArrayDim(); ++Element)
@@ -1819,43 +1714,38 @@ namespace Durin
 					});
 					return Result;
 				}
-				case DurinCodeGen::EPropertyGenFlags::Array:
-				case DurinCodeGen::EPropertyGenFlags::Map:
+				FRemapContext Context{&Remap, nullptr, {}};
+				EContainerOpResult Traversal;
+				if (auto* Array = CastField<FArrayProperty>(Property))
 				{
-					FRemapContext Context{&Remap, nullptr, {}};
-					EContainerOpResult Traversal;
-					if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
-					{
-						auto* Array = static_cast<FArrayProperty*>(Property);
-						Context.Property = Array->GetInner();
-						Traversal = Array->VisitMutableElements(Container, [](void* Raw, uint64 ElementIndex, void* Value) {
-							auto& C = *static_cast<FRemapContext*>(Raw);
-							C.Result = (*C.Function)(C.Property, Value, 0);
-							if (!C.Result) C.Result.error().PropertyRoute.insert(C.Result.error().PropertyRoute.begin(), std::to_string(ElementIndex));
-							return C.Result.has_value();
-						}, &Context, Index);
-					}
-					else
-					{
-						auto* Map = static_cast<FMapProperty*>(Property);
-						Context.Property = Map->GetValueProp();
-						Traversal = Map->VisitMutableEntries(Container, [](void* Raw, const void*, void* Value) {
-							auto& C = *static_cast<FRemapContext*>(Raw);
-							C.Result = (*C.Function)(C.Property, Value, 0);
-							return C.Result.has_value();
-						}, &Context, Index);
-					}
-					if (!Context.Result) return Context.Result;
-					if (Traversal != EContainerOpResult::Success)
-					{
-						auto Result = Fail(E::ContainerTraversal, Property, Index);
-						Result.error().Cause = Traversal;
-						return Result;
-					}
-					return {};
+					Context.Property = Array->GetInner();
+					const FScriptArrayHelper View(*Array, Array->GetValuePtr(Container, Index));
+					Traversal = View.VisitMutable([](void* Raw, uint64 ElementIndex, void* Value) {
+						auto& C = *static_cast<FRemapContext*>(Raw);
+						C.Result = (*C.Function)(C.Property, Value, 0);
+						if (!C.Result) C.Result.error().PropertyRoute.insert(C.Result.error().PropertyRoute.begin(), std::to_string(ElementIndex));
+						return C.Result.has_value();
+					}, &Context);
 				}
-				default: return {};
+				else if (auto* Map = CastField<FMapProperty>(Property))
+				{
+					Context.Property = Map->GetValueProp();
+					const FScriptMapHelper View(*Map, Map->GetValuePtr(Container, Index));
+					Traversal = View.VisitMutable([](void* Raw, const void*, void* Value) {
+						auto& C = *static_cast<FRemapContext*>(Raw);
+						C.Result = (*C.Function)(C.Property, Value, 0);
+						return C.Result.has_value();
+					}, &Context);
 				}
+				else return {};
+				if (!Context.Result) return Context.Result;
+				if (Traversal != EContainerOpResult::Success)
+				{
+					auto Result = Fail(E::ContainerTraversal, Property, Index);
+					Result.error().Cause = Traversal;
+					return Result;
+				}
+				return {};
 			}();
 			if (!Value) Value.error().PropertyRoute.insert(Value.error().PropertyRoute.begin(),
 				std::format("{}[{}]", Property->NamePrivate.ToString(), Index));

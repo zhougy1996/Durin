@@ -45,12 +45,8 @@ namespace
 					EClassFlags::NoClassDefaultObject, EClassCastFlags::DClass, &InternalConstructor<DFunctionTarget>);
 				Result->SetSuperStructBase(DObject::StaticClass());
 				Result->SetTypeNames("DFunctionTarget", "", "");
-				auto* Property = new FNumericProperty(FFieldVariant(Result), "Value", EObjectFlags::NoFlags,
-					EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DFunctionTarget, Value), sizeof(int32),
-					DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-				Property->SetValueLifecycle(sizeof(int32), alignof(int32),
-					[](void* Memory) { std::construct_at(static_cast<int32*>(Memory)); },
-					[](void* Memory) { std::destroy_at(static_cast<int32*>(Memory)); });
+				auto* Property = new FInt32Property(FFieldVariant(Result), "Value", EObjectFlags::NoFlags,
+					EPropertyFlags::Edit, 1, STRUCT_OFFSET_UINT16(DFunctionTarget, Value));
 				Result->SetChildProperties(Property);
 				require(Result->Link());
 				Result->Register(DClass::StaticClass, "", "DFunctionTarget");

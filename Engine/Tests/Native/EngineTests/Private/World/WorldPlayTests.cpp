@@ -338,14 +338,15 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 	ASSERT_NE(NearClip, nullptr);
 	ASSERT_NE(AspectRatioMode, nullptr);
 	ASSERT_NE(CustomAspectRatio, nullptr);
-	const Durin::FPropertyMetadata& FieldOfViewMetadata = FieldOfView->GetTypedMetadata();
-	EXPECT_EQ(FieldOfViewMetadata.Category, "Projection");
-	EXPECT_EQ(FieldOfViewMetadata.Units, Durin::EPropertyUnit::Degrees);
-	EXPECT_EQ(FieldOfViewMetadata.Precision, 1);
-	EXPECT_EQ(FieldOfViewMetadata.Step.Kind, Durin::EPropertyMetadataNumericKind::Float);
-	EXPECT_FLOAT_EQ(FieldOfViewMetadata.Step.Float, 0.1f);
-	EXPECT_FLOAT_EQ(FieldOfViewMetadata.ClampMin.Float, 1.0f);
-	EXPECT_FLOAT_EQ(FieldOfViewMetadata.ClampMax.Float, 170.0f);
+	const auto* FieldOfViewMetadata = FieldOfView->GetNumericMetadata();
+	ASSERT_NE(FieldOfViewMetadata, nullptr);
+	EXPECT_EQ(FieldOfView->GetMetaData("Category"), "Projection");
+	EXPECT_EQ(FieldOfViewMetadata->Units, Durin::EPropertyUnit::Degrees);
+	EXPECT_EQ(FieldOfViewMetadata->Precision, 1);
+	EXPECT_EQ(FieldOfViewMetadata->Step.Kind, Durin::EPropertyMetadataNumericKind::Float);
+	EXPECT_FLOAT_EQ(FieldOfViewMetadata->Step.Float, 0.1f);
+	EXPECT_FLOAT_EQ(FieldOfViewMetadata->ClampMin.Float, 1.0f);
+	EXPECT_FLOAT_EQ(FieldOfViewMetadata->ClampMax.Float, 170.0f);
 
 	auto GetSettings = [&] {
 		return Projection->ContainerPtrToValuePtr<Durin::FCameraProjectionSettings>(Camera);

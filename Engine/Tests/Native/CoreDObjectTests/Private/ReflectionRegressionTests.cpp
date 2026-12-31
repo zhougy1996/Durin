@@ -283,27 +283,6 @@ TEST(FCoreDObjectReflectionRegressionTests, FailedAssetRetryReleasesTheRetainedN
 	EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Package.Get(), EObjectQueryScope::IncludeUnpublished, true).empty());
 }
 
-TEST(FCoreDObjectReflectionRegressionTests, FieldClassInheritanceIncludesEveryAncestor)
-{
-	const auto* Numeric = FNumericProperty::StaticClass();
-	EXPECT_TRUE(Numeric->IsChildOf(Numeric));
-	EXPECT_TRUE(Numeric->IsChildOf(FProperty::StaticClass()));
-	EXPECT_TRUE(Numeric->IsChildOf(FField::StaticClass()));
-	EXPECT_FALSE(FProperty::StaticClass()->IsChildOf(Numeric));
-	EXPECT_FALSE(Numeric->IsChildOf(FStringProperty::StaticClass()));
-}
-
-TEST(FCoreDObjectReflectionRegressionTests, FieldClassNameRegistryRetainsRegistration)
-{
-	auto* Numeric = FNumericProperty::StaticClass();
-	auto* String = FStringProperty::StaticClass();
-	const auto& Types = FFieldClass::GetNameToFieldClassMap();
-	ASSERT_TRUE(Types.contains("NumericProperty"));
-	ASSERT_TRUE(Types.contains("StringProperty"));
-	EXPECT_EQ(Types.at("NumericProperty"), Numeric);
-	EXPECT_EQ(Types.at("StringProperty"), String);
-}
-
 TEST(FCoreDObjectReflectionRegressionTests, GeneratedClassesKeepTheIntrinsicObjectRootAndNativeLayout)
 {
 	auto* Root = DObject::StaticClass();

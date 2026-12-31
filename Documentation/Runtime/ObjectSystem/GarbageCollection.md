@@ -380,8 +380,10 @@ schema after the superclass and embedded struct layouts are complete. A class
 that contributes no reference operations shares its superclass schema. Otherwise
 the parent operations precede the declared fields in one contiguous buffer.
 
+During linking, each property contributes operations through `EmitReferenceInfo`.
 The schema owns the buffer. Each record borrows its linked property and stores
-the length of its subtree in records, including itself. Array elements follow
+a visitor function and the length of its subtree in records, including itself.
+Collection calls the stored visitor directly. Array elements follow
 their container immediately. Map keys precede values, with the key subtree
 length identifying the split. Either side can be empty. A traversal advances
 by the whole subtree after visiting a field, so nested operations run only
@@ -903,7 +905,7 @@ fence must be released before entering a full drain. During process exit the
 render and RHI executors stay alive for object-owned fences. Finish all worker
 operations on strong owners before object shutdown. The exit flag cannot
 protect an operation that has already read the object address. After class
-and struct defaults are released, terminal exit closes acquisition and clears
+defaults are released, terminal exit closes acquisition and clears
 all native pins. From then on, outstanding owners may only be reset or destroyed.
 Release skips the stored address, which may already be freed. A full collection
 drains object destruction, then a second scan collects newly retired objects.

@@ -121,23 +121,19 @@ namespace Durin::PythonReflection::Private
             }, EPropertyScope::DeclaredOnly);
         return Success;
     }
-    static auto VisitPropertyType(const FProperty& Property, const std::function<bool(DType*)>& Visit) -> bool
+    auto VisitPropertyType(const FProperty& Property, const std::function<bool(DType*)>& Visit) -> bool
     {
         DType* Dependency = nullptr;
-        using K = DurinCodeGen::EPropertyGenFlags;
-        switch (Property.GetKind())
-        {
-        case K::Object: Dependency = Property.GetReferencedClass(); break;
-        case K::Struct: Dependency = static_cast<const FStructProperty&>(Property).GetStruct(); break;
-        case K::Enum: Dependency = static_cast<const FEnumProperty&>(Property).GetEnum(); break;
-        case K::Array: return VisitPropertyType(*static_cast<const FArrayProperty&>(Property).GetInner(), Visit);
-        case K::Map:
-            return VisitPropertyType(*static_cast<const FMapProperty&>(Property).GetKeyProp(), Visit)
-                && VisitPropertyType(*static_cast<const FMapProperty&>(Property).GetValueProp(), Visit);
-        default: break;
-        }
-        if (!Dependency) return true;
-        return Visit(Dependency);
+        if (const auto* Object = CastField<FObjectProperty>(&Property)) Dependency = Object->GetReferencedClass();
+        else if (const auto* Struct = CastField<FStructProperty>(&Property)) Dependency = Struct->GetStruct();
+        else if (const auto* Enum = CastField<FEnumProperty>(&Property)) Dependency = Enum->GetEnum();
+        if (Dependency) return Visit(Dependency);
+
+        bool Success = true;
+        Property.VisitInnerFields([&](FProperty* Child) {
+            if (Success) Success = Child && VisitPropertyType(*Child, Visit);
+        });
+        return Success;
     }
     static auto VisitDependencies(DType* Type, const std::function<bool(DType*)>& Visit) -> bool
     {

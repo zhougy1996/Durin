@@ -352,12 +352,12 @@ namespace Durin
 		}
 		{
 			SerializeBulkField(Record, {FName("Durin::DStaticMesh"),
-				FName("CollisionData"), FArchiveLogicalTypeDescriptor::BulkData()}, *CollisionField, {.Alignment = EditorBulkDataExternalAlignment,
+				FName("CollisionData"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData)}, *CollisionField, {.Alignment = EditorBulkDataExternalAlignment,
 				.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 		}
 		{
 			SerializeBulkField(Record, {FName("Durin::DStaticMesh"),
-				FName("RenderData"), FArchiveLogicalTypeDescriptor::BulkData()}, *RenderField, {.Alignment = EditorBulkDataExternalAlignment,
+				FName("RenderData"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData)}, *RenderField, {.Alignment = EditorBulkDataExternalAlignment,
 				.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 		}
 	}

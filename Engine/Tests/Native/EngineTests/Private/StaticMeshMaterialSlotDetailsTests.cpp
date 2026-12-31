@@ -33,9 +33,14 @@ namespace
 		-> uint32
 	{
 		auto* Slots = static_cast<Durin::FArrayProperty*>(Mesh->GetClass()->FindPropertyByName("MaterialSlots"));
-		const uint64 Index = Slots->Num(Mesh);
-		Slots->Resize(Mesh, Index + 1).value();
-		auto* Slot = static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, Index));
+		const Durin::FScriptArrayHelper View(*Slots, Slots->GetValuePtr(Mesh));
+		const uint64 Index = View.Num();
+		if (View.Resize(Index + 1) != Durin::EContainerOpResult::Success)
+		{
+			ADD_FAILURE() << "Failed to add a material slot";
+			return 0;
+		}
+		auto* Slot = static_cast<Durin::FMeshMaterialSlotDefinition*>(View.GetElement(Index));
 		Slot->Name = Durin::FName(Name);
 		Slot->SourceName = std::string(Name);
 		Slot->SourceMaterialIndex = static_cast<uint32>(Index);

@@ -62,7 +62,7 @@ namespace Durin
 #endif
 		}
 		SerializeBulkField(Record, {FName("Durin::DMaterialInterface"),
-			FName("ProgramData"), FArchiveLogicalTypeDescriptor::BulkData()}, *Data, {.Alignment = EditorBulkDataExternalAlignment,
+			FName("ProgramData"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData)}, *Data, {.Alignment = EditorBulkDataExternalAlignment,
 			.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 	}
 

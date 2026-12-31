@@ -13,20 +13,7 @@ namespace Durin::PythonReflection::Private
     }
     static auto ExposablePropertyType(const FProperty& Property) -> bool
     {
-        using K = DurinCodeGen::EPropertyGenFlags;
-        DType* Type = nullptr;
-        switch (Property.GetKind())
-        {
-        case K::Object: Type = Property.GetReferencedClass(); break;
-        case K::Struct: Type = static_cast<const FStructProperty&>(Property).GetStruct(); break;
-        case K::Enum: Type = static_cast<const FEnumProperty&>(Property).GetEnum(); break;
-        case K::Array: return ExposablePropertyType(*static_cast<const FArrayProperty&>(Property).GetInner());
-        case K::Map:
-            return ExposablePropertyType(*static_cast<const FMapProperty&>(Property).GetKeyProp())
-                && ExposablePropertyType(*static_cast<const FMapProperty&>(Property).GetValueProp());
-        default: break;
-        }
-        return !Type || !IsExcluded(Type);
+        return VisitPropertyType(Property, [](DType* Type) { return !IsExcluded(Type); });
     }
     auto String(PyObject* Value, std::string& Out, const std::string& Path) -> bool
     {
@@ -71,14 +58,14 @@ namespace Durin::PythonReflection::Private
         case K::Array:
         {
             const auto& A = static_cast<const FArrayProperty&>(P);
-            return Containers < 4 && A.HasArrayOps() && A.HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess | EArrayOpsFlags::DefaultGrow | EArrayOpsFlags::Shrink)
+            return Containers < 4 && A.CanGrow()
                 && Supported(*A.GetInner(), Containers + 1, Depth + 1, Visiting);
         }
         case K::Map:
         {
             const auto& M = static_cast<const FMapProperty&>(P);
             const auto Kind = M.GetKeyProp()->GetKind();
-            return Containers < 4 && M.HasMapOps() && M.HasCapability(EMapOpsFlags::Count | EMapOpsFlags::ConstTraversal | EMapOpsFlags::Clear | EMapOpsFlags::Lookup | EMapOpsFlags::Insert)
+            return Containers < 4 && M.CanInsert()
                 && Kind != K::Object && Kind != K::Struct && Kind != K::Array && Kind != K::Map
                 && Supported(*M.GetKeyProp(), Containers + 1, Depth + 1, Visiting) && Supported(*M.GetValueProp(), Containers + 1, Depth + 1, Visiting);
         }
@@ -190,13 +177,13 @@ namespace Durin::PythonReflection::Private
             const auto& O = static_cast<const FObjectProperty&>(P); DObject* Object = nullptr;
             if (Value != Py_None)
             {
-                if (P.GetReferencedClass() == DClass::StaticClass())
+                if (O.GetReferencedClass() == DClass::StaticClass())
                 {
                     Object = Cast<DClass>(NativeType(Value));
                     if (Object && !ModuleAvailable(static_cast<DClass*>(Object))) { Error(Registry->AccessError, Path + ": class module is unavailable"); return false; }
                 }
                 else if (Cast<DClass>(ValueType(Value))) Object = Resolve(reinterpret_cast<FObject*>(Value), C);
-                if (!Object || !Object->IsA(P.GetReferencedClass())) { Error(PyExc_TypeError, Path + ": incompatible native object/class"); return false; }
+                if (!Object || !Object->IsA(O.GetReferencedClass())) { Error(PyExc_TypeError, Path + ": incompatible native object/class"); return false; }
             }
             O.SetObjectPropertyValue(Container, Object, Index); return true;
         }
@@ -219,13 +206,16 @@ namespace Durin::PythonReflection::Private
                 const auto Count = PySequence_Size(Value); const auto& A = static_cast<const FArrayProperty&>(P);
                 if (Count > 65536) { Error(PyExc_ValueError, Path + ": container node limit exceeded"); return false; }
                 if (!B.Charge(Count * A.GetInner()->GetValueSize(), Path, Depth)) return false;
-                if (!A.Resize(Container, Count, Index)) { Error(PyExc_ValueError, Path + ": native array resize rejected"); return false; }
+                const FScriptArrayHelper Array(A, A.GetValuePtr(Container, Index));
+                if (Array.Resize(Count) != EContainerOpResult::Success) { Error(PyExc_ValueError, Path + ": native array resize rejected"); return false; }
                 for (Py_ssize_t I = 0; I < Count; ++I)
-                    if (!Input(*A.GetInner(), A.GetMutableElementPtr(Container, I, Index), PyList_CheckExact(Value) ? PyList_GetItem(Value, I) : PyTuple_GetItem(Value, I), C, B, Path + "[" + std::to_string(I) + "]", Depth + 1)) return false;
+                    if (!Input(*A.GetInner(), Array.GetElement(I), PyList_CheckExact(Value) ? PyList_GetItem(Value, I) : PyTuple_GetItem(Value, I), C, B, Path + "[" + std::to_string(I) + "]", Depth + 1)) return false;
                 return true;
             }
             if (!PyDict_CheckExact(Value)) { Error(PyExc_TypeError, Path + ": expected dict"); return false; }
-            const auto& M = static_cast<const FMapProperty&>(P); M.Clear(Container, Index);
+            const auto& M = static_cast<const FMapProperty&>(P);
+            const FScriptMapHelper Map(M, M.GetValuePtr(Container, Index));
+            Map.Clear();
             Py_ssize_t Pos = 0; PyObject *Key, *Item;
             while (PyDict_Next(Value, &Pos, &Key, &Item))
             {
@@ -233,8 +223,9 @@ namespace Durin::PythonReflection::Private
                 if (!KStorage.DefaultConstruct(M.GetKeyProp()) || !VStorage.DefaultConstruct(M.GetValueProp())) { Error(PyExc_ValueError, Path + ": map storage unavailable"); return false; }
                 if (!Input(*M.GetKeyProp(), KStorage.GetContainer(), Key, C, B, Path + ".key", Depth + 1)
                     || !Input(*M.GetValueProp(), VStorage.GetContainer(), Item, C, B, Path + ".value", Depth + 1)) return false;
-                if (M.Contains(Container, KStorage.GetValue(), Index)) { Error(PyExc_ValueError, Path + ": converted map key collision"); return false; }
-                if (!M.Insert(Container, KStorage.GetValue(), VStorage.GetValue(), Index)) { Error(PyExc_ValueError, Path + ": map insertion rejected"); return false; }
+                const auto Result = Map.Insert(KStorage.GetValue(), VStorage.GetValue());
+                if (Result == EContainerOpResult::DuplicateKey) { Error(PyExc_ValueError, Path + ": converted map key collision"); return false; }
+                if (Result != EContainerOpResult::Success) { Error(PyExc_ValueError, Path + ": map insertion rejected"); return false; }
             }
             return true;
         }
@@ -296,12 +287,14 @@ namespace Durin::PythonReflection::Private
         }
         case K::Array:
         {
-            const auto& A = static_cast<const FArrayProperty&>(P); auto Count = A.Num(Container, Index);
+            const auto& A = static_cast<const FArrayProperty&>(P);
+            const FConstScriptArrayHelper View(A, A.GetValuePtr(Container, Index));
+            auto Count = View.Num();
             if (!B.Charge(Count * A.GetInner()->GetValueSize(), Path, Depth)) return nullptr;
             FPyOwner List(PyList_New(0)); if (!List.Value) return nullptr;
             for (uint64 I = 0; I < Count; ++I)
             {
-                FPyOwner Item(Output(*A.GetInner(), A.GetElementPtr(Container, I, Index), C, B, Path + "[" + std::to_string(I) + "]", Depth + 1));
+                FPyOwner Item(Output(*A.GetInner(), View.GetElement(I), C, B, Path + "[" + std::to_string(I) + "]", Depth + 1));
                 if (!Item.Value || PyList_Append(List.Value, Item.Value) < 0) return nullptr;
             }
             return List.Release();
@@ -310,12 +303,12 @@ namespace Durin::PythonReflection::Private
         {
             const auto& M = static_cast<const FMapProperty&>(P); FPyOwner Dict(PyDict_New()); if (!Dict.Value) return nullptr;
             struct FVisit { const FMapProperty& M; const FEditorScriptCallContext& C; FBudget& B; const std::string& Path; unsigned Depth; PyObject* Dict; bool Success = true; } V{M, C, B, Path, Depth, Dict.Value};
-            const auto Visited = M.VisitEntries(Container, [](void* Context, const void* Key, const void* Value) {
+            const auto Visited = FConstScriptMapHelper(M, M.GetValuePtr(Container, Index)).Visit([](void* Context, const void* Key, const void* Value) {
                 auto& V = *static_cast<FVisit*>(Context);
                 FPyOwner K(Output(*V.M.GetKeyProp(), Key, V.C, V.B, V.Path + ".key", V.Depth + 1));
                 FPyOwner Item(Output(*V.M.GetValueProp(), Value, V.C, V.B, V.Path + ".value", V.Depth + 1));
                 V.Success = K.Value && Item.Value && PyDict_SetItem(V.Dict, K.Value, Item.Value) == 0; return V.Success;
-            }, &V, Index);
+            }, &V);
             if (Visited != EContainerOpResult::Success && V.Success) return Error(PyExc_ValueError, Path + ": native map traversal failed");
             return V.Success ? Dict.Release() : nullptr;
         }

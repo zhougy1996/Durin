@@ -339,7 +339,9 @@ TEST(FReflectedPropertyHandleTests, ArrayRowsUseTypedValidationAndRebuildAfterSt
 	ASSERT_TRUE(Weight);
 	auto Object = Item->GetChildHandle("Object");
 	ASSERT_TRUE(Object);
-	FObjectPropertyEdit Material(Object, *Object->GetProperty());
+	const auto* Reference = CastField<FObjectProperty>(Object->GetProperty());
+	ASSERT_NE(Reference, nullptr);
+	FObjectPropertyEdit Material(Object, *Reference);
 	auto First = std::make_shared<FCollectionPropertyEdit>(Field, Array, Array->GetSize().value(), 0);
 	std::string Error;
 	EXPECT_FALSE(Material.Submit(FObjectKey(Camera.Get()), Error));
@@ -552,10 +554,9 @@ TEST(FReflectedPropertyHandleTests, MapEditsPreserveStableKeyPathsAndStructuralK
 {
 	Durin::FStringProperty KeyProperty(
 		Durin::FFieldVariant(), Durin::FName("Key"), Durin::EObjectFlags::NoFlags, Durin::EPropertyFlags::Edit,
-		1, 0, static_cast<uint16>(sizeof(std::string)), Durin::DurinCodeGen::EPropertyGenFlags::String, nullptr
+		1, 0
 	);
 	auto ValueProperty = MakeValueProperty();
-	SetTestValueLifecycle<std::string>(KeyProperty);
 	auto MapProperty = MakeMapProperty(KeyProperty, *ValueProperty);
 	FMapValueContainer Container{{{"Alpha", 1}, {"Beta", 2}}};
 	FManagedEditObserver Object;

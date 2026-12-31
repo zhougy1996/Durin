@@ -32,7 +32,6 @@ namespace Durin
 		auto ValidateFunctionProperty(const FProperty& Property, std::string Path, uint32 Depth = 0) -> std::optional<FPropertyValidationError>
 		{
 			using E = EPropertyValidationError;
-			using K = DurinCodeGen::EPropertyGenFlags;
 			auto Fail = [&](const char* Reason) -> std::optional<FPropertyValidationError> {
 				return FPropertyValidationError{E::InvalidStorage, Path, Reason};
 			};
@@ -40,29 +39,24 @@ namespace Durin
 			if (Depth > 4) return Fail("function containers exceed the maximum nesting depth of four");
 			if (Property.GetArrayDim() != 1 || Property.HasValueAccessors()) return Fail("function values require one inline native slot without custom accessors");
 			if (Depth && Property.GetOffset() != 0) return Fail("container element/key/value offset must be zero");
-			switch (Property.GetKind())
-			{
-			case K::None: case K::Byte: case K::Blob: case K::BulkData: case K::Count:
+			if (Property.GetClass() == FProperty::StaticClass() || Property.IsA<FByteProperty>()
+				|| Property.IsA<FBlobProperty>() || Property.IsA<FBulkDataProperty>())
 				return Fail("property kind is unsupported in native function parameters");
-			case K::Array:
+			if (const auto* Array = CastField<FArrayProperty>(&Property))
 			{
-				const auto& Array = static_cast<const FArrayProperty&>(Property);
-				if (Depth == 4) return Fail("function containers exceed the maximum nesting depth of four");
-				if (Array.GetInner()->GetKind() == K::Bool) return Fail("std::vector<bool> storage is unsupported in native function parameters");
-				return ValidateFunctionProperty(*Array.GetInner(), Path + ".Inner", Depth + 1);
+				if (Array->GetInner()->IsA<FBoolProperty>()) return Fail("std::vector<bool> storage is unsupported in native function parameters");
+				return ValidateFunctionProperty(*Array->GetInner(), Path + ".Inner", Depth + 1);
 			}
-			case K::Map:
+			if (const auto* Map = CastField<FMapProperty>(&Property))
 			{
-				const auto& Map = static_cast<const FMapProperty&>(Property);
-				if (Depth == 4) return Fail("function containers exceed the maximum nesting depth of four");
-				const auto Kind = Map.GetKeyProp()->GetKind();
-				if (Kind == K::Object || Kind == K::Struct || Kind == K::SoftObject || Kind == K::WeakObject || Kind == K::Array || Kind == K::Map)
+				const auto* Key = Map->GetKeyProp();
+				if (!Key->IsA<FNumericProperty>() && !Key->IsA<FBoolProperty>() && !Key->IsA<FStringProperty>()
+					&& !Key->IsA<FNameProperty>() && !Key->IsA<FGuidProperty>() && !Key->IsA<FEnumProperty>())
 					return FPropertyValidationError{E::InvalidType, Path + ".Key", "native function map keys must use scalar, string, name, GUID or enum storage"};
-				if (auto Error = ValidateFunctionProperty(*Map.GetKeyProp(), Path + ".Key", Depth + 1)) return Error;
-				return ValidateFunctionProperty(*Map.GetValueProp(), Path + ".Value", Depth + 1);
+				if (auto Error = ValidateFunctionProperty(*Key, Path + ".Key", Depth + 1)) return Error;
+				return ValidateFunctionProperty(*Map->GetValueProp(), Path + ".Value", Depth + 1);
 			}
-			default: return {};
-			}
+			return {};
 		}
 	}
 
@@ -203,17 +197,13 @@ namespace Durin
 			if (Default.State != EFunctionDefaultState::Reflected || !Default.Value || !Default.Matches)
 				return Fail(Path, "reflected default requires an immutable typed value");
 			if (Property.HasAnyPropertyFlags(EPropertyFlags::OutParm)) return Fail(Path, "reflected defaults require input parameters");
-			using K = DurinCodeGen::EPropertyGenFlags;
-			switch (Property.GetKind())
+			if (const auto* Object = CastField<FObjectProperty>(&Property))
 			{
-			case K::Bool: case K::Int8: case K::Int16: case K::Int32: case K::Int64:
-			case K::UInt8: case K::UInt16: case K::UInt32: case K::UInt64:
-			case K::Float: case K::Double: case K::String: case K::Enum: break;
-			case K::Object:
-				if (Property.IsObjectPtrWrapper()) return Fail(Path, "object wrapper defaults are native-only");
-				break;
-			default: return Fail(Path, "parameter kind does not support reflected defaults");
+				if (Object->IsObjectPtrWrapper()) return Fail(Path, "object wrapper defaults are native-only");
 			}
+			else if (!Property.IsA<FBoolProperty>() && !Property.IsA<FNumericProperty>()
+				&& !Property.IsA<FStringProperty>() && !Property.IsA<FEnumProperty>())
+				return Fail(Path, "parameter kind does not support reflected defaults");
 			if (!Default.Matches(Property, Default.Value.get())) return Fail(Path, "default native type, enum identity or null object value is invalid");
 		}
 		return true;

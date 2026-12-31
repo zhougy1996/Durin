@@ -58,13 +58,20 @@ namespace Durin::PropertyEditor
 			if constexpr (std::is_same_v<TValue, std::string>) return Property->GetKind() == EPropertyGenFlags::String;
 			if constexpr (std::is_same_v<TValue, FName>) return Property->GetKind() == EPropertyGenFlags::Name;
 			if constexpr (std::is_same_v<TValue, FObjectKey>)
-				return Property->GetKind() == EPropertyGenFlags::Object && Property->GetReferencedClass();
+			{
+				const auto* Object = CastField<FObjectProperty>(Property);
+				return Object && Object->GetReferencedClass();
+			}
 			if constexpr (std::is_same_v<TValue, FSoftObjectPath>)
-				return Property->GetKind() == EPropertyGenFlags::SoftObject && Property->GetReferencedClass()
-					&& static_cast<const FSoftObjectProperty*>(Property)->HasSoftValueAccessors();
+			{
+				const auto* Soft = CastField<FSoftObjectProperty>(Property);
+				return Soft && Soft->GetReferencedClass() && Soft->HasSoftValueAccessors();
+			}
 			if constexpr (std::is_same_v<TValue, FWeakObjectPtr>)
-				return Property->GetKind() == EPropertyGenFlags::WeakObject && Property->GetReferencedClass()
-					&& static_cast<const FWeakObjectProperty*>(Property)->HasWeakValueAccessors();
+			{
+				const auto* Weak = CastField<FWeakObjectProperty>(Property);
+				return Weak && Weak->GetReferencedClass() && Weak->HasWeakValueAccessors();
+			}
 			if constexpr (std::is_same_v<TValue, FPropertyEnumValue>)
 				return Property->GetKind() == EPropertyGenFlags::Enum && static_cast<const FEnumProperty*>(Property)->GetEnum();
 			if (Property->GetKind() != EPropertyGenFlags::Struct) return false;
@@ -153,14 +160,7 @@ namespace Durin::PropertyEditor
 
 	auto SupportsPropertyEditing(const FProperty* Property) -> bool
 	{
-		if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Array)
-		{
-			const auto* Array = static_cast<const FArrayProperty*>(Property);
-			return Array->GetInner() && Array->HasArrayOps()
-				&& Array->HasCapability(EArrayOpsFlags::Count | EArrayOpsFlags::RandomAccess);
-		}
-		if (Property && Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Map)
-			return SupportsMap(*static_cast<const FMapProperty*>(Property));
+		if (CastField<FArrayProperty>(Property) || CastField<FMapProperty>(Property)) return true;
 		if (MatchesValueType<FObjectKey>(Property))
 			return static_cast<const FObjectProperty*>(Property)->HasObjectValueWriter();
 		return (Property && DurinCodeGen::IsNumericKind(Property->GetKind()) && (!Property->HasValueAccessors() || IsVectorAxis(*Property)))
@@ -421,10 +421,11 @@ namespace Durin::PropertyEditor
 		}
 		else if constexpr (std::is_same_v<TValue, FWeakObjectPtr>)
 		{
-			auto* Reference = static_cast<const FWeakObjectProperty*>(Leaf.Property)->GetWeakObjectPtr(Leaf.Container, Leaf.ArrayIndex);
+			const auto* Field = static_cast<const FWeakObjectProperty*>(Leaf.Property);
+			auto* Reference = Field->GetWeakObjectPtr(Leaf.Container, Leaf.ArrayIndex);
 			if (!Reference) return Reject(OutError, "The weak reference is unavailable.");
 			auto* Object = Value.Get();
-			if (!Value.GetKey().IsNull() && (!Object || !Object->IsA(Leaf.Property->GetReferencedClass())))
+			if (!Value.GetKey().IsNull() && (!Object || !Object->IsA(Field->GetReferencedClass())))
 				return Reject(OutError, "The weak target is no longer available or has an incompatible class.");
 			*Reference = Value;
 		}

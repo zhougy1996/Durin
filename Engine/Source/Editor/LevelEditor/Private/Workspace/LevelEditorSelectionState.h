@@ -39,11 +39,11 @@ namespace Durin
 			Super::Serialize(Record);
 			if (Ar.IsTransacting())
 				SerializeSequenceField(Record, {StaticClass()->GetQualifiedName(), "Elements",
-					FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct("FEditorSubElementSelection"))},
+					FPropertyTypeName::Array(FPropertyTypeName::Struct("FEditorSubElementSelection"))},
 					Elements, Elements.max_size(), [](FStructuredArchive::FRecord& Item, auto& Element) {
-						using Type = FArchiveLogicalTypeDescriptor;
-						SerializeField(Item, {"FEditorSubElementSelection", "Kind", Type::Enum("EEditorSubElementKind", false, 8)}, Element.Kind);
-						SerializeField(Item, {"FEditorSubElementSelection", "Index", Type::Scalar(true, 32)}, Element.Index);
+						using Type = FPropertyTypeName;
+						SerializeField(Item, {"FEditorSubElementSelection", "Kind", Type::Enum("EEditorSubElementKind", Durin::EPropertyTypeKind::U8)}, Element.Kind);
+						SerializeField(Item, {"FEditorSubElementSelection", "Index", Type::Scalar<int32>()}, Element.Index);
 					});
 		}
 	};

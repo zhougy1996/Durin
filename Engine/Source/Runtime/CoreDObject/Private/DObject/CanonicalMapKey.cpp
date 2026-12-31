@@ -45,39 +45,27 @@ namespace Durin::ObjectPackage
 			return Result;
 		}
 
-		auto IntegerWidth(EValueKind Kind) -> std::optional<ECanonicalIntegerWidth>
+		auto CanonicalKind(EPropertyTypeKind Kind) -> std::optional<ECanonicalMapKeyKind>
 		{
 			switch (Kind)
 			{
-			case EValueKind::I8: case EValueKind::U8: return ECanonicalIntegerWidth::One;
-			case EValueKind::I16: case EValueKind::U16: return ECanonicalIntegerWidth::Two;
-			case EValueKind::I32: case EValueKind::U32: return ECanonicalIntegerWidth::Four;
-			case EValueKind::I64: case EValueKind::U64: return ECanonicalIntegerWidth::Eight;
-			default: return std::nullopt;
-			}
-		}
-
-		auto CanonicalKind(EValueKind Kind) -> std::optional<ECanonicalMapKeyKind>
-		{
-			switch (Kind)
-			{
-			case EValueKind::Bool: return ECanonicalMapKeyKind::Bool;
-			case EValueKind::I8: return ECanonicalMapKeyKind::I8;
-			case EValueKind::I16: return ECanonicalMapKeyKind::I16;
-			case EValueKind::I32: return ECanonicalMapKeyKind::I32;
-			case EValueKind::I64: return ECanonicalMapKeyKind::I64;
-			case EValueKind::U8: return ECanonicalMapKeyKind::U8;
-			case EValueKind::U16: return ECanonicalMapKeyKind::U16;
-			case EValueKind::U32: return ECanonicalMapKeyKind::U32;
-			case EValueKind::U64: return ECanonicalMapKeyKind::U64;
-			case EValueKind::F32: return ECanonicalMapKeyKind::F32;
-			case EValueKind::F64: return ECanonicalMapKeyKind::F64;
-			case EValueKind::String: return ECanonicalMapKeyKind::String;
-			case EValueKind::Name: return ECanonicalMapKeyKind::Name;
-			case EValueKind::Guid: return ECanonicalMapKeyKind::Guid;
-			case EValueKind::Enum: return ECanonicalMapKeyKind::Enum;
-			case EValueKind::Intrinsic: case EValueKind::Struct: return ECanonicalMapKeyKind::Struct;
-			case EValueKind::Byte: return ECanonicalMapKeyKind::Byte;
+			case EPropertyTypeKind::Bool: return ECanonicalMapKeyKind::Bool;
+			case EPropertyTypeKind::I8: return ECanonicalMapKeyKind::I8;
+			case EPropertyTypeKind::I16: return ECanonicalMapKeyKind::I16;
+			case EPropertyTypeKind::I32: return ECanonicalMapKeyKind::I32;
+			case EPropertyTypeKind::I64: return ECanonicalMapKeyKind::I64;
+			case EPropertyTypeKind::U8: return ECanonicalMapKeyKind::U8;
+			case EPropertyTypeKind::U16: return ECanonicalMapKeyKind::U16;
+			case EPropertyTypeKind::U32: return ECanonicalMapKeyKind::U32;
+			case EPropertyTypeKind::U64: return ECanonicalMapKeyKind::U64;
+			case EPropertyTypeKind::F32: return ECanonicalMapKeyKind::F32;
+			case EPropertyTypeKind::F64: return ECanonicalMapKeyKind::F64;
+			case EPropertyTypeKind::String: return ECanonicalMapKeyKind::String;
+			case EPropertyTypeKind::Name: return ECanonicalMapKeyKind::Name;
+			case EPropertyTypeKind::Guid: return ECanonicalMapKeyKind::Guid;
+			case EPropertyTypeKind::Enum: return ECanonicalMapKeyKind::Enum;
+			case EPropertyTypeKind::Intrinsic: case EPropertyTypeKind::Struct: return ECanonicalMapKeyKind::Struct;
+			case EPropertyTypeKind::Byte: return ECanonicalMapKeyKind::Byte;
 			default: return std::nullopt;
 			}
 		}
@@ -97,7 +85,7 @@ namespace Durin::ObjectPackage
 					std::tuple<uint32, uint64, size_t, size_t>{2, 2, 7, 3}})
 				{
 					Writer.WriteStructField(Ordinal, 0);
-					const auto Child = FPropertyTypeName::TryIntern(EValueKind::Intrinsic, {}, Layout);
+					const auto Child = FPropertyTypeName::TryIntern(EPropertyTypeKind::Intrinsic, {}, Layout);
 					FSerializedValue ChildValue;
 					ChildValue.ComponentBits.assign(
 						Value.ComponentBits.begin() + static_cast<ptrdiff_t>(Offset),
@@ -142,7 +130,7 @@ namespace Durin::ObjectPackage
 				const auto Child = Tag.Type;
 				const auto& ChildValue = Tag.Value;
 				if (Child.IsEmpty()) return At(Fail(ECanonicalMapKeyError::UnsupportedType, Type, Value), Ordinal);
-				if (Child.GetKind() == EValueKind::FixedArray)
+				if (Child.GetKind() == EPropertyTypeKind::FixedArray)
 				{
 					const FContainerLayout Layout(Child);
 					const auto Count = Layout.Count(ChildValue);
@@ -169,50 +157,34 @@ namespace Durin::ObjectPackage
 	auto Private::AppendCanonicalMapKey(FPropertyTypeName Type, const FSerializedValue& Value,
 		FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>
 	{
-		if (Type.GetKind() == EValueKind::Intrinsic) return AppendIntrinsic(Type, Value, Writer);
-		if (Type.GetKind() == EValueKind::Struct) return AppendStruct(Type, Value, Writer);
+		if (Type.GetKind() == EPropertyTypeKind::Intrinsic) return AppendIntrinsic(Type, Value, Writer);
+		if (Type.GetKind() == EPropertyTypeKind::Struct) return AppendStruct(Type, Value, Writer);
 		const auto Tag = CanonicalKind(Type.GetKind());
 		if (!Tag) return Fail(ECanonicalMapKeyError::UnsupportedType, Type, Value);
 		Writer.WriteType(*Tag);
-		switch (Type.GetKind())
+		const auto Storage = Type.GetStorageKind();
+		switch (Storage)
 		{
-		case EValueKind::Bool: Writer.WriteBool(Value.Bool); return {};
-		case EValueKind::I8: case EValueKind::I16: case EValueKind::I32: case EValueKind::I64:
-			if (!Private::SignedFits(Type.GetKind(), Value.Signed))
-				return Fail(ECanonicalMapKeyError::SignedOutOfRange, Type, Value);
-			Writer.WriteSigned(Value.Signed, *IntegerWidth(Type.GetKind())); return {};
-		case EValueKind::U8: case EValueKind::U16: case EValueKind::U32: case EValueKind::U64:
-			if (!Private::UnsignedFits(Type.GetKind(), Value.Unsigned))
-				return Fail(ECanonicalMapKeyError::UnsignedOutOfRange, Type, Value);
-			Writer.WriteUnsigned(Value.Unsigned, *IntegerWidth(Type.GetKind())); return {};
-		case EValueKind::F32: Writer.WriteFloat32Bits(static_cast<uint32>(Value.FloatingBits)); return {};
-		case EValueKind::F64: Writer.WriteFloat64Bits(Value.FloatingBits); return {};
-		case EValueKind::String: Writer.WriteString(Value.Text); return {};
-		case EValueKind::Name: Writer.WriteName(Value.Text, Value.NameNumber); return {};
-		case EValueKind::Guid: Writer.WriteGuid(Value.Guid); return {};
-		case EValueKind::Byte:
+		case EPropertyTypeKind::Bool: Writer.WriteBool(Value.Bool); return {};
+		case EPropertyTypeKind::I8: case EPropertyTypeKind::I16: case EPropertyTypeKind::I32: case EPropertyTypeKind::I64:
+			if (!Private::SignedFits(Storage, Value.Signed))
+				return Fail(Type.GetKind() == EPropertyTypeKind::Enum ? ECanonicalMapKeyError::EnumOutOfRange
+					: ECanonicalMapKeyError::SignedOutOfRange, Type, Value);
+			Writer.WriteSigned(Value.Signed, static_cast<ECanonicalIntegerWidth>(Type.GetScalarWidth())); return {};
+		case EPropertyTypeKind::U8: case EPropertyTypeKind::U16: case EPropertyTypeKind::U32: case EPropertyTypeKind::U64:
+			if (!Private::UnsignedFits(Storage, Value.Unsigned))
+				return Fail(Type.GetKind() == EPropertyTypeKind::Enum ? ECanonicalMapKeyError::EnumOutOfRange
+					: ECanonicalMapKeyError::UnsignedOutOfRange, Type, Value);
+			Writer.WriteUnsigned(Value.Unsigned, static_cast<ECanonicalIntegerWidth>(Type.GetScalarWidth())); return {};
+		case EPropertyTypeKind::F32: Writer.WriteFloat32Bits(static_cast<uint32>(Value.FloatingBits)); return {};
+		case EPropertyTypeKind::F64: Writer.WriteFloat64Bits(Value.FloatingBits); return {};
+		case EPropertyTypeKind::String: Writer.WriteString(Value.Text); return {};
+		case EPropertyTypeKind::Name: Writer.WriteName(Value.Text, Value.NameNumber); return {};
+		case EPropertyTypeKind::Guid: Writer.WriteGuid(Value.Guid); return {};
+		case EPropertyTypeKind::Byte:
 			if (Value.Unsigned > std::numeric_limits<uint8>::max())
 				return Fail(ECanonicalMapKeyError::ByteOutOfRange, Type, Value);
 			Writer.WriteUnsigned(Value.Unsigned, ECanonicalIntegerWidth::One); return {};
-		case EValueKind::Enum:
-		{
-			const EValueKind Storage = static_cast<EValueKind>(Type.GetNumericParameter());
-			const auto Width = IntegerWidth(Storage);
-			if (!Width) return Fail(ECanonicalMapKeyError::InvalidEnumStorage, Type, Value);
-			if (Storage >= EValueKind::I8 && Storage <= EValueKind::I64)
-			{
-				if (!Private::SignedFits(Storage, Value.Signed))
-					return Fail(ECanonicalMapKeyError::EnumOutOfRange, Type, Value);
-				Writer.WriteSigned(Value.Signed, *Width);
-			}
-			else
-			{
-				if (!Private::UnsignedFits(Storage, Value.Unsigned))
-					return Fail(ECanonicalMapKeyError::EnumOutOfRange, Type, Value);
-				Writer.WriteUnsigned(Value.Unsigned, *Width);
-			}
-			return {};
-		}
 		default: return Fail(ECanonicalMapKeyError::UnsupportedType, Type, Value);
 		}
 	}
@@ -310,7 +282,6 @@ namespace Durin::ObjectPackage
 		case ECanonicalMapKeyError::SignedOutOfRange: return "CanonicalMapKeyInvalidValue: signed value is out of range.";
 		case ECanonicalMapKeyError::UnsignedOutOfRange: return "CanonicalMapKeyInvalidValue: unsigned value is out of range.";
 		case ECanonicalMapKeyError::ByteOutOfRange: return "CanonicalMapKeyInvalidValue: byte value is out of range.";
-		case ECanonicalMapKeyError::InvalidEnumStorage: return "CanonicalMapKeyUnsupported: enum storage type is invalid.";
 		case ECanonicalMapKeyError::EnumOutOfRange: return "CanonicalMapKeyInvalidValue: enum value is out of range.";
 		}
 		return {};

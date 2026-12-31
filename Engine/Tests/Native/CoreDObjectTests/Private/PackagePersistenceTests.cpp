@@ -70,7 +70,7 @@ namespace
 			{
 				FArchiveBulkDataValue Bulk{.PayloadId = {1, 2, 3, 4}, .LogicalSize = Payload.GetSize(),
 					.StoredSize = Payload.GetSize(), .ContentHash = FXxHash128::HashBuffer(Payload.GetBytes()), .Buffer = Payload};
-				SerializeBulkField(Record, {FName("DPersistedObject"), FName("Payload"), FArchiveLogicalTypeDescriptor::BulkData()},
+				SerializeBulkField(Record, {FName("DPersistedObject"), FName("Payload"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData)},
 					Bulk, {.ElementSize = 1, .Alignment = 16});
 			}
 		}
@@ -195,6 +195,10 @@ TEST_F(FPackagePersistenceTests, CompletePreservesOnlyReflectedIntentAndCookIgno
 		EXPECT_FALSE(Export.bUseClassDefaults);
 		const auto Value = std::ranges::find(Export.Properties, "Value", &FPropertyTag::FieldName);
 		ASSERT_NE(Value, Export.Properties.end());
+		const auto* Field = Asset->GetClass()->FindPropertyByName("Value");
+		ASSERT_NE(Field, nullptr);
+		EXPECT_EQ(Value->Type, Field->GetTypeName());
+		EXPECT_EQ(Value->Type, FPropertyTypeName::Scalar<int32>());
 		EXPECT_EQ(Value->Value.Signed, 7);
 		EXPECT_EQ(Value->Provenance, Cooking ? EPropertyProvenance::Explicit : EPropertyProvenance::Forced);
 		EXPECT_EQ(FOverridableManager::GetOverriddenProperties(*Asset), Intent);
@@ -208,7 +212,7 @@ TEST_F(FPackagePersistenceTests, NativeFieldTypesAreLocalToEachExport)
 	auto SetPayload = [](DPersistedObject* Object, auto Value) {
 		Object->CaptureHook = [Value](FStructuredArchive::FRecord& Record) mutable {
 			SerializeField(Record, {FName("DPersistedObject"), FName("Data"),
-				FArchiveLogicalTypeDescriptor::Scalar(true, sizeof(Value) * 8)}, Value);
+				FPropertyTypeName::Scalar<decltype(Value)>()}, Value);
 		};
 	};
 	SetPayload(Asset, int32{7});
@@ -221,7 +225,7 @@ TEST_F(FPackagePersistenceTests, NativeFieldTypesAreLocalToEachExport)
 		const auto Tag = std::ranges::find(Export.Properties, "Data", &FPropertyTag::FieldName);
 		ASSERT_NE(Tag, Export.Properties.end());
 		const bool IsChild = Export.ObjectName == "Child";
-		EXPECT_EQ(Tag->Type.GetKind(), IsChild ? EValueKind::I64 : EValueKind::I32);
+		EXPECT_EQ(Tag->Type.GetKind(), IsChild ? EPropertyTypeKind::I64 : EPropertyTypeKind::I32);
 		EXPECT_EQ(Tag->Value.Signed, IsChild ? int64{1} << 40 : 7);
 	}
 }
@@ -279,11 +283,11 @@ TEST_F(FPackagePersistenceTests, WeakUsesResolveAgainstLaterHardImportsByExactPa
 	auto* Target = NewObject<DObject>(Other, "Target", EObjectFlags::Public);
 	auto* Child = NewObject<DObject>(Target, "Child");
 	Asset->CaptureHook = [Target, Child](FStructuredArchive::FRecord& Record) {
-		using Type = FArchiveLogicalTypeDescriptor;
+		using Type = FPropertyTypeName;
 		const FName Group("WeakGroup");
 		SerializeStructField(Record, {FName("DPersistedObject"), Group, Type::Struct(Group, 1)}, [&](auto& Fields) {
 			uint64 Count = 2;
-			const auto WeakType = Type::WeakObject(DObject::StaticClass()->GetQualifiedName());
+			const auto WeakType = Type::Object(DObject::StaticClass()->GetQualifiedName());
 			SerializeArrayField(Fields, {Group, FName("WeakUses"), Type::Array(WeakType)}, Count, 2,
 				[&](auto& Item, uint64 I) {
 					FWeakObjectPtr Weak(I ? Target : Child);
@@ -333,7 +337,7 @@ TEST_F(FPackagePersistenceTests, NestedObjectScopeCannotAppendAnExport)
 
 TEST_F(FPackagePersistenceTests, RejectsInvalidStructuredFieldsAndAllowsRetry)
 {
-	using Type = FArchiveLogicalTypeDescriptor;
+	using Type = FPropertyTypeName;
 	ObjectPackage::FLinkerTables Linker;
 	auto Reject = [&](auto Hook) {
 		Asset->CaptureHook = Hook;
@@ -356,7 +360,7 @@ TEST_F(FPackagePersistenceTests, RejectsInvalidStructuredFieldsAndAllowsRetry)
 		SerializeStructField(Record, {FName("DPersistedObject"), FName("Nested"), Type::Struct(FName("NativeData"), 1)}, Undeclared);
 	});
 	Reject([](FStructuredArchive::FRecord& Record) {
-		SerializeStructField(Record, {FName("DPersistedObject"), FName("Wrong"), Type::Scalar(true, 32)},
+		SerializeStructField(Record, {FName("DPersistedObject"), FName("Wrong"), Type::Scalar<int32>()},
 			[](auto& Nested) { EXPECT_TRUE(Nested.GetArchive().IsError()); });
 	});
 	Asset->CaptureHook = {};
@@ -369,7 +373,7 @@ TEST_F(FPackagePersistenceTests, BoundedByteSlotsPreserveOpaqueFraming)
 	FByteBuffer Payload{std::byte{17}, std::byte{29}};
 	uint64 Limit = Payload.size();
 	Asset->CaptureHook = [&](FStructuredArchive::FRecord& Record) {
-		VisitField(Record, {FName("DPersistedObject"), FName("Blob"), FArchiveLogicalTypeDescriptor::Bytes()},
+		VisitField(Record, {FName("DPersistedObject"), FName("Blob"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::Bytes)},
 			[&](auto& Slot) { Slot.SerializeBytes(Payload, Limit); });
 	};
 	FLinkerTables Linker;
@@ -393,7 +397,7 @@ TEST_F(FPackagePersistenceTests, RejectsDuplicateFields)
 		for (int32 Value : {1, 2})
 		{
 			SerializeField(Record, {FName("DPersistedObject"), FName("Repeated"),
-				FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)}, Value);
+				FPropertyTypeName::Scalar<int32>()}, Value);
 		}
 	};
 	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
@@ -405,7 +409,7 @@ TEST_F(FPackagePersistenceTests, RejectsDuplicateFields)
 TEST_F(FPackagePersistenceTests, NestedNativeFieldsRestoreSiblingsAcrossExports)
 {
 	using namespace ObjectPackage;
-	using Type = FArchiveLogicalTypeDescriptor;
+	using Type = FPropertyTypeName;
 	auto* Child = NewObject<DPersistedObject>(Asset, "Child");
 	auto Install = [](DPersistedObject* Object, int32 Marker) {
 		Object->CaptureHook = [Marker](FStructuredArchive::FRecord& Record) {
@@ -415,7 +419,7 @@ TEST_F(FPackagePersistenceTests, NestedNativeFieldsRestoreSiblingsAcrossExports)
 					SerializeStructField(Node, {Owner, FName("Next"), Type::Struct(Owner, 1)},
 						[&](auto& Child) { Self(Self, Child, Depth - 1); });
 				int32 Value = Marker + Depth;
-				SerializeField(Node, {Owner, FName("Marker"), Type::Scalar(true, 32)}, Value);
+				SerializeField(Node, {Owner, FName("Marker"), Type::Scalar<int32>()}, Value);
 			};
 			Write(Write, Record, 16);
 		};
@@ -450,7 +454,7 @@ TEST_F(FPackagePersistenceTests, CompleteBoundsNestedFieldDepthAndPath)
 			const FName Owner("NativeData");
 			const FName Name(LongPath ? std::string(64, 'A') : std::string("Next"));
 			auto Nest = [&](auto& Self, FStructuredArchive::FRecord& Node, uint32 Depth) -> void {
-				SerializeStructField(Node, {Owner, Name, FArchiveLogicalTypeDescriptor::Struct(Owner, 1)},
+				SerializeStructField(Node, {Owner, Name, FPropertyTypeName::Struct(Owner, 1)},
 					[&](auto& Child) { if (Depth < ArchiveMaxDepth) Self(Self, Child, Depth + 1); });
 			};
 			Nest(Nest, Record, 0);
@@ -465,12 +469,12 @@ TEST_F(FPackagePersistenceTests, CompleteBoundsNestedFieldDepthAndPath)
 
 TEST_F(FPackagePersistenceTests, CompleteRejectsMissingElementsAndOversizedContainers)
 {
-	using Type = FArchiveLogicalTypeDescriptor;
+	using Type = FPropertyTypeName;
 	Options.Mode = EPackageSaveMode::Complete;
 	for (uint64 Count : {uint64(1), ArchiveMaxFields + 1})
 	{
 		Asset->CaptureHook = [Count](FStructuredArchive::FRecord& Record) {
-			VisitField(Record, {FName("DPersistedObject"), FName("Values"), Type::Array(Type::Scalar(true, 32))},
+			VisitField(Record, {FName("DPersistedObject"), FName("Values"), Type::Array(Type::Scalar<int32>())},
 				[&](auto& Slot) {
 					uint64 Size = Count;
 					auto Incomplete = Slot.EnterArray(Size, ArchiveMaxFields);
@@ -1380,7 +1384,7 @@ TEST_F(FPackagePersistenceTests, DeltaEmitsConditionalNativeFieldAbsentFromClass
 	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		int32 Value = 42;
 		SerializeField(Record, {FName("DPersistedObject"), FName("Optional"),
-			FArchiveLogicalTypeDescriptor::Scalar(true, 32)}, Value);
+			FPropertyTypeName::Scalar<int32>()}, Value);
 	};
 	FLinkerTables Linker;
 	ASSERT_TRUE(CapturePackage(Package, Linker, Options.Mode, Options.Capture));
@@ -1401,9 +1405,9 @@ TEST_F(FPackagePersistenceTests, FilteredCaptureMatchesReorderedNativeFieldsByDe
 		return Property->NamePrivate != FName("Reference");
 	};
 	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
-		using Type = FArchiveLogicalTypeDescriptor;
+		using Type = FPropertyTypeName;
 		auto Write = [](FStructuredArchive::FRecord& Node, const char* Owner, const char* Name, int32 Value) {
-			SerializeField(Node, {FName(Owner), FName(Name), Type::Scalar(true, 32)}, Value);
+			SerializeField(Node, {FName(Owner), FName(Name), Type::Scalar<int32>()}, Value);
 		};
 		uint64 Count = 1;
 		SerializeArrayField(Record, {FName("DPersistedObject"), FName("Reference"), Type::Array(Type::Struct(FName("NativeData"), 1))},
@@ -1437,11 +1441,11 @@ TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 	Options.Mode = EPackageSaveMode::Complete;
 	Asset->Payload = FSharedByteBuffer::Take(FByteBuffer(300 * 1024, std::byte{0x5a}));
 	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
-		using Type = FArchiveLogicalTypeDescriptor;
+		using Type = FPropertyTypeName;
 		SerializeStructField(Record, {FName("DPersistedObject"), FName("Data"), Type::Struct(FName("NativeData"), 7)},
 			[](auto& Child) {
 				int16 Mode = -42;
-				SerializeField(Child, {FName("NativeData"), FName("Mode"), Type::Enum(FName("NativeMode"), true, 16)}, Mode);
+				SerializeField(Child, {FName("NativeData"), FName("Mode"), Type::Enum(FName("NativeMode"), EPropertyTypeKind::I16)}, Mode);
 			});
 	};
 	FLinkerTables Captured, Loaded;
@@ -1455,7 +1459,7 @@ TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 	ASSERT_EQ(Data->Value.Properties.size(), 1u);
 	const auto& Mode = Data->Value.Properties.front();
 	EXPECT_EQ(Data->Type.GetNumericParameter(), 7u);
-	EXPECT_EQ(Mode.Type.GetNumericParameter(), uint64(EValueKind::I16));
+	EXPECT_EQ(Mode.Type.GetNumericParameter(), uint64(EPropertyTypeKind::I16));
 	EXPECT_EQ(Mode.Value.Signed, -42);
 }
 
@@ -1567,7 +1571,7 @@ TEST_F(FPackagePersistenceTests, CaptureRejectsInconsistentBulkSizes)
 {
 	Asset->CaptureHook = [](FStructuredArchive::FRecord& Record) {
 		FArchiveBulkDataValue Bulk{.PayloadId = {1, 2, 3, 4}, .LogicalSize = 9, .StoredSize = 8};
-		SerializeBulkField(Record, {FName("DPersistedObject"), FName("BrokenBulk"), FArchiveLogicalTypeDescriptor::BulkData()},
+		SerializeBulkField(Record, {FName("DPersistedObject"), FName("BrokenBulk"), FPropertyTypeName::TryIntern(Durin::EPropertyTypeKind::BulkData)},
 			Bulk, {.ElementSize = 1, .Alignment = 16});
 	};
 	ObjectPackage::FLinkerTables Linker;

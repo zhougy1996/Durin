@@ -131,7 +131,7 @@ namespace Durin::ObjectPackage
 
 		auto WriteField(FMemoryWriter& Writer, FLinkerSave& Frozen, const FPropertyTag& Tag,
 			FMemoryWriter& External, const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
-			bool bDefaults, bool bAllowTypeDefault) -> bool;
+			bool bDefaults) -> bool;
 
 		auto CollectValueNames(FLinkerSave& Frozen, FPropertyTypeName Type, const FSerializedValue& Value,
 			uint32 Depth, FPackageWriterResult* Diagnostic) -> bool
@@ -140,10 +140,10 @@ namespace Durin::ObjectPackage
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::ValueDepth);
 			switch (Type.GetKind())
 			{
-			case EValueKind::Name:
-			case EValueKind::SoftReference:
-				return AddName(Frozen.Names, Value.Text, Diagnostic, "Values", Type.GetKind() == EValueKind::SoftReference);
-			case EValueKind::Struct:
+			case EPropertyTypeKind::Name:
+			case EPropertyTypeKind::SoftReference:
+				return AddName(Frozen.Names, Value.Text, Diagnostic, "Values", Type.GetKind() == EPropertyTypeKind::SoftReference);
+			case EPropertyTypeKind::Struct:
 			{
 				for (const auto& Tag : Value.Properties)
 				{
@@ -152,9 +152,9 @@ namespace Durin::ObjectPackage
 				}
 				break;
 			}
-			case EValueKind::Array:
-			case EValueKind::FixedArray:
-			case EValueKind::Map:
+			case EPropertyTypeKind::Array:
+			case EPropertyTypeKind::FixedArray:
+			case EPropertyTypeKind::Map:
 				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
 					if (!CollectValueNames(Frozen, Type.GetParameters()[Index % Type.GetParameters().size()],
 						Value.Elements[Index], Depth + 1, Diagnostic)) return false;
@@ -167,61 +167,53 @@ namespace Durin::ObjectPackage
 		auto WriteValue(FMemoryWriter& Writer, FLinkerSave& Frozen, FPropertyTypeName Type,
 			const FSerializedValue& Value, FMemoryWriter& External,
 			const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
-			bool bAllowBaseline = false, bool bAllowTypeDefault = false) -> bool
+			bool bAllowBaseline = false) -> bool
 		{
-			if ((Type.GetKind() == EValueKind::Struct && !Value.Elements.empty())
-				|| (Type.GetKind() != EValueKind::Struct && !Value.Properties.empty()))
+			if ((Type.GetKind() == EPropertyTypeKind::Struct && !Value.Elements.empty())
+				|| (Type.GetKind() != EPropertyTypeKind::Struct && !Value.Properties.empty()))
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::StructDescriptor, Path);
-			if (uint8(Value.Baseline) > uint8(EArchiveStructBaseline::TypeDefault)
-				|| (Value.Baseline != EArchiveStructBaseline::Complete && Type.GetKind() != EValueKind::Struct)
-				|| (Value.Baseline == EArchiveStructBaseline::Parent && !bAllowBaseline)
-				|| (Value.Baseline == EArchiveStructBaseline::TypeDefault && !bAllowTypeDefault))
+			if (uint8(Value.Baseline) > uint8(EArchiveStructBaseline::Parent)
+				|| (Value.Baseline != EArchiveStructBaseline::Complete && Type.GetKind() != EPropertyTypeKind::Struct)
+				|| (Value.Baseline == EArchiveStructBaseline::Parent && !bAllowBaseline))
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 					EPackageWriterReason::InvalidStructBaseline, Path);
 			if (Depth > DastMaximumValueDepth)
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 					EPackageWriterReason::ValueDepth, Path);
-			switch (Type.GetKind())
+			const auto Storage = Type.GetStorageKind();
+			switch (Storage)
 			{
-			case EValueKind::Bool: Writer.WriteInteger<uint8>(Value.Bool ? 1 : 0); break;
-			case EValueKind::Guid: Writer.WriteGuid(Value.Guid); break;
-			case EValueKind::F64: Writer.WriteInteger<uint64>(CanonicalFloat64(Value.FloatingBits)); break;
-			case EValueKind::I8: case EValueKind::I16: case EValueKind::I32: case EValueKind::I64:
-				if (!SignedFits(Type.GetKind(), Value.Signed))
+			case EPropertyTypeKind::Bool: Writer.WriteInteger<uint8>(Value.Bool ? 1 : 0); break;
+			case EPropertyTypeKind::Guid: Writer.WriteGuid(Value.Guid); break;
+			case EPropertyTypeKind::F64: Writer.WriteInteger<uint64>(CanonicalFloat64(Value.FloatingBits)); break;
+			case EPropertyTypeKind::I8: case EPropertyTypeKind::I16: case EPropertyTypeKind::I32: case EPropertyTypeKind::I64:
+				if (!SignedFits(Storage, Value.Signed))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::SignedRange, Path);
+						Type.GetKind() == EPropertyTypeKind::Enum ? EPackageWriterReason::EnumRange
+							: EPackageWriterReason::SignedRange, Path);
 				Writer.WriteVarInt(Value.Signed);
 				break;
-			case EValueKind::U8: case EValueKind::U16: case EValueKind::U32: case EValueKind::U64:
-				if (!UnsignedFits(Type.GetKind(), Value.Unsigned))
+			case EPropertyTypeKind::U8: case EPropertyTypeKind::U16: case EPropertyTypeKind::U32: case EPropertyTypeKind::U64:
+				if (!UnsignedFits(Storage, Value.Unsigned))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::UnsignedRange, Path);
+						Type.GetKind() == EPropertyTypeKind::Enum ? EPackageWriterReason::EnumRange
+							: EPackageWriterReason::UnsignedRange, Path);
 				Writer.WriteVarUInt(Value.Unsigned);
 				break;
-			case EValueKind::F32:
+			case EPropertyTypeKind::F32:
 				if (Value.FloatingBits > std::numeric_limits<uint32>::max())
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 						EPackageWriterReason::Float32Width, Path);
 				Writer.WriteInteger<uint32>(CanonicalFloat32(static_cast<uint32>(Value.FloatingBits)));
 				break;
-			case EValueKind::Enum:
-			{
-				const EValueKind Storage = static_cast<EValueKind>(Type.GetNumericParameter());
-				if ((Storage >= EValueKind::I8 && Storage <= EValueKind::I64 && !SignedFits(Storage, Value.Signed))
-					|| (Storage >= EValueKind::U8 && Storage <= EValueKind::U64 && !UnsignedFits(Storage, Value.Unsigned)))
-					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::EnumRange, Path);
-				if (Storage >= EValueKind::I8 && Storage <= EValueKind::I64) Writer.WriteVarInt(Value.Signed);
-				else Writer.WriteVarUInt(Value.Unsigned);
-				break;
-			}
-			case EValueKind::String:
+			case EPropertyTypeKind::Enum: return false; // GetStorageKind resolves enums.
+			case EPropertyTypeKind::String:
 				if (Value.Text.size() > DastMaximumStringBytes || !StringUtils::IsValidUtf8(Value.Text))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 						EPackageWriterReason::InvalidString, Path);
 				Writer.WriteString(Value.Text);
 				break;
-			case EValueKind::SoftReference:
+			case EPropertyTypeKind::SoftReference:
 			{
 				FSoftObjectPath ObjectPath;
 				if (!Value.Text.empty() && !FSoftObjectPath::TryCreate(Value.Text, ObjectPath))
@@ -229,13 +221,13 @@ namespace Durin::ObjectPackage
 				Writer.WriteVarUInt(FindNameId(Frozen, Value.Text));
 				break;
 			}
-			case EValueKind::Name:
+			case EPropertyTypeKind::Name:
 				if (Value.Text.size() >= FName::MaxSize || Value.Text.contains('\0') || Value.NameNumber > INT32_MAX)
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::InvalidString, Path);
 				Writer.WriteVarUInt(FindNameId(Frozen, Value.Text));
 				Writer.WriteVarUInt(Value.NameNumber);
 				break;
-			case EValueKind::HardReference:
+			case EPropertyTypeKind::HardReference:
 			{
 				auto Index = Value.Reference;
 				if (Frozen.Detached && !TranslateIndex(*Frozen.Detached, Value.Reference, Index, Diagnostic, Path)) return false;
@@ -244,7 +236,7 @@ namespace Durin::ObjectPackage
 				Writer.WriteVarInt(Index.ToRaw());
 				break;
 			}
-			case EValueKind::Intrinsic:
+			case EPropertyTypeKind::Intrinsic:
 			{
 				const auto Layout = Type.GetNumericParameter();
 				const uint64 Count = Layout == 1 ? 2 : Layout == 2 ? 3
@@ -259,7 +251,7 @@ namespace Durin::ObjectPackage
 					else Writer.WriteInteger<uint64>(CanonicalFloat64(Bits));
 				break;
 			}
-			case EValueKind::Struct:
+			case EPropertyTypeKind::Struct:
 			{
 				if (Value.Properties.size() > DastMaximumTableEntries)
 					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::TableLimit, Path);
@@ -272,22 +264,22 @@ namespace Durin::ObjectPackage
 					if (!Fields.insert(Tag.FieldName).second)
 						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateStructField, Path);
 					if (!WriteField(Writer, Frozen, Tag, External, Path + "." + Tag.FieldName, Depth + 1,
-						Diagnostic, Value.Baseline != EArchiveStructBaseline::Complete, bAllowTypeDefault)) return false;
+						Diagnostic, Value.Baseline != EArchiveStructBaseline::Complete)) return false;
 				}
 				Writer.WriteVarUInt(0);
 				break;
 			}
-			case EValueKind::FixedArray:
-			case EValueKind::Array:
-			case EValueKind::Map:
+			case EPropertyTypeKind::FixedArray:
+			case EPropertyTypeKind::Array:
+			case EPropertyTypeKind::Map:
 			{
 				const FContainerLayout Layout(Type);
 				const auto Count = Layout.Count(Value);
 				if (!Count)
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::ContainerShape, Path);
-				if (Type.GetKind() == EValueKind::FixedArray && *Count != Type.GetNumericParameter())
+				if (Type.GetKind() == EPropertyTypeKind::FixedArray && *Count != Type.GetNumericParameter())
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::FixedArrayCount, Path);
-				const bool Map = Type.GetKind() == EValueKind::Map;
+				const bool Map = Type.GetKind() == EPropertyTypeKind::Map;
 				if (*Count > DastMaximumContainerElements)
 					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 						Map ? EPackageWriterReason::MapCount : EPackageWriterReason::ArrayLimit, Path);
@@ -318,7 +310,7 @@ namespace Durin::ObjectPackage
 					const size_t Index = Map ? Entries[Position].Index : Position;
 					auto WriteChild = [&](size_t Side, const std::string& ChildPath) {
 						return WriteValue(Writer, Frozen, Types[Side], Layout.At(Value, Index, Side, Scalar),
-							External, ChildPath, Depth + 1, Diagnostic, false, bAllowTypeDefault && (!Map || Side == 1));
+							External, ChildPath, Depth + 1, Diagnostic);
 					};
 					if (Layout.IsPacked())
 					{
@@ -336,18 +328,18 @@ namespace Durin::ObjectPackage
 				}
 				break;
 			}
-			case EValueKind::Bytes:
+			case EPropertyTypeKind::Bytes:
 				if (Value.Bytes.size() > DastMaximumPackageBytes)
 					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
 						EPackageWriterReason::BlobLimit, Path);
 				Writer.WriteVarUInt(Value.Bytes.size()); Writer.WriteBytes(Value.Bytes);
 				break;
-			case EValueKind::Byte:
+			case EPropertyTypeKind::Byte:
 				if (Value.Unsigned > 255) return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
 					EPackageWriterReason::ByteRange, Path);
 				Writer.WriteInteger(static_cast<uint8>(Value.Unsigned));
 				break;
-			case EValueKind::BulkData:
+			case EPropertyTypeKind::BulkData:
 			{
 				if (!Value.bBulkPayloadAvailable)
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidBulkData, EPackageWriterReason::MissingBulkPayload, Path);
@@ -361,7 +353,7 @@ namespace Durin::ObjectPackage
 
 		auto WriteField(FMemoryWriter& Writer, FLinkerSave& Frozen, const FPropertyTag& Tag,
 			FMemoryWriter& External, const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
-			bool bDefaults, bool bAllowTypeDefault) -> bool
+			bool bDefaults) -> bool
 		{
 			if (Tag.Provenance > EPropertyProvenance::Forced)
 				return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::InvalidProvenance, Path);
@@ -369,7 +361,7 @@ namespace Durin::ObjectPackage
 			if (!Frozen.BeginField(Tag, Position)) return false;
 			const bool bInherited = bDefaults && Tag.Provenance != EPropertyProvenance::Forced;
 			if (!WriteValue(Writer, Frozen, Tag.Type, Tag.Value, External, Path, Depth, Diagnostic,
-				bInherited, bAllowTypeDefault && bInherited)) return false;
+				bInherited)) return false;
 			Frozen.EndField(Position);
 			return !Writer.IsError() || Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::PackageLimit);
 		}
@@ -584,7 +576,7 @@ namespace Durin::ObjectPackage
 						if (!Fields.emplace(Tag.DeclaringType, Tag.FieldName).second)
 							return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateProperty, Path);
 						if (!WriteField(Writer, Frozen, Tag, External, Path, 0, Diagnostic,
-							Export.bUseClassDefaults, Export.bUseClassDefaults)) return false;
+							Export.bUseClassDefaults)) return false;
 					}
 				}
 				Writer.WriteVarUInt(0);

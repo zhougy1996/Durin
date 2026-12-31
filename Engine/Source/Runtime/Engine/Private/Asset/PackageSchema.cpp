@@ -7,7 +7,6 @@
 
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/PackageTypeSignature.h"
 #include "Misc/FileHelper.h"
 
 namespace Durin
@@ -18,13 +17,13 @@ namespace Durin
 		std::unordered_set<const FProperty*> CapturedRouteProperties;
 		auto CaptureRoutes = [&](this auto&& Self, FProperty* Property, std::string DeclaringType) -> void {
 			if (!Property || DeclaringType.empty() || !CapturedRouteProperties.insert(Property).second) return;
-			if (const FPropertyDeprecation* Deprecation = Property->GetDeprecation())
+			if (const auto HistoricalName = Property->GetDeprecatedName())
 			{
 				FReflectionDeprecatedPropertyRoute Route{
 					.DeclaringType = DeclaringType,
 					.DeprecatedPropertyName = Property->NamePrivate.ToString(),
-					.StoredName = Deprecation->HistoricalName.ToString(),
-					.Type = PackagePrivate::MakePackageType(*Property)};
+					.StoredName = HistoricalName->ToString(),
+					.Type = Property->GetTypeName()};
 				Result.DeprecatedPropertyRoutes.push_back(std::move(Route));
 			}
 			if (Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct)
@@ -71,11 +70,11 @@ namespace Durin
 			{
 				Declaring->ForEachProperty([&](FProperty* Property) {
 					CaptureRoutes(Property, Declaring->GetQualifiedName().ToString());
-					if (Property->GetDeprecation()) return;
+					if (Property->IsDeprecated()) return;
 					Entry.Fields.push_back({
 						.DeclaringType = Declaring->GetQualifiedName().ToString(),
 						.Name = Property->NamePrivate.ToString(),
-						.Type = PackagePrivate::MakePackageType(*Property)});
+						.Type = Property->GetTypeName()});
 				}, EPropertyScope::DeclaredOnly);
 			}
 			std::ranges::sort(Entry.Ancestry);
@@ -94,7 +93,7 @@ namespace Durin
 
 	auto FReflectionSchemaCatalog::FindDeprecatedPropertyRoute(
 		std::string_view DeclaringType, std::string_view StoredName,
-		ObjectPackage::FPropertyTypeName Type) const
+		FPropertyTypeName Type) const
 		-> const FReflectionDeprecatedPropertyRoute*
 	{
 		if (const FReflectionSchemaClass* Class = FindClass(DeclaringType))

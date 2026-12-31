@@ -49,9 +49,7 @@ namespace Durin
 	{
 		None,
 		DetachedUnmappedReference,
-		ArrayMutableTraversal,
 		ArrayTraversal,
-		MapOperations,
 		MapTransactionalOperations,
 		MapAllocation,
 		MapValueCopy,

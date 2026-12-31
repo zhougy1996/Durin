@@ -98,7 +98,7 @@ namespace Durin::Tests::ObjectState
 		auto Serialize(Durin::FStructuredArchive::FRecord& Record) -> void override
 		{
 			AActor::Serialize(Record);
-			SerializeField(Record, {StaticClass()->GetQualifiedName(), "GeneratedCount", Durin::FArchiveLogicalTypeDescriptor::Scalar(true, 32)}, GeneratedCount);
+			SerializeField(Record, {StaticClass()->GetQualifiedName(), "GeneratedCount", Durin::FPropertyTypeName::Scalar<int32>()}, GeneratedCount);
 		}
 		int32 GeneratedCount = 1;
 		uint32 ConstructionCalls = 0;

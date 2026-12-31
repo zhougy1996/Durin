@@ -434,7 +434,7 @@ namespace Durin
 	auto FDetailLayoutBuilderImpl::ShouldDrawDefaultProperty(const DObject* Object, const FProperty& Property, uint32 ArrayIndex) const -> bool
 	{
 		return !bReplaceDefaultProperties
-			&& !IsCategoryHidden(Property.GetTypedMetadata().Category)
+			&& !IsCategoryHidden(Property.GetMetaData("Category"))
 			&& !IsDefaultPropertySuppressed(Object, Property, ArrayIndex);
 	}
 
@@ -446,7 +446,8 @@ namespace Durin
 	auto FDetailLayoutBuilderImpl::MatchesPropertySearch(const FDetailPropertyRow& Row, std::string_view Keywords) const -> bool
 	{
 		const auto& Property = *Row.Property;
-		const auto& Metadata = Property.GetTypedMetadata();
+		const auto& Category = Property.GetMetaData("Category");
+		const auto& ToolTip = Property.GetMetaData("ToolTip");
 		const bool bTransform = Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
 			&& static_cast<const FStructProperty&>(Property).GetStruct() == Z_Construct_DStruct_FTransform();
 		const std::string_view TransformFields = bTransform ? "Location Rotation Scale" : "";
@@ -459,13 +460,13 @@ namespace Durin
 			Name = FormattedName;
 		}
 		const std::array<std::string_view, 6> Fields{
-			Name, Row.Options.Label, Keywords, Metadata.Category, Metadata.ToolTip, TransformFields};
+			Name, Row.Options.Label, Keywords, Category, ToolTip, TransformFields};
 		if (std::ranges::any_of(Fields, [this](std::string_view Field) { return MatchesSearch(Field); })) return true;
 		if (!SearchText.contains(' ')) return false;
 
 		// Preserve matches across the original space-separated field boundaries without building an owned string.
 		const std::array<std::string_view, 11> SeparatedFields{
-			Name, " ", Row.Options.Label, " ", Keywords, " ", Metadata.Category, " ", Metadata.ToolTip, " ", TransformFields};
+			Name, " ", Row.Options.Label, " ", Keywords, " ", Category, " ", ToolTip, " ", TransformFields};
 		auto Joined = SeparatedFields | std::views::join;
 		return !std::ranges::search(Joined, SearchText, std::ranges::equal_to{},
 			StringUtils::ToLowerAscii, StringUtils::ToLowerAscii).empty();
@@ -484,7 +485,7 @@ namespace Durin
 		if (!Object || bReplaceDefaultProperties) return;
 		Object->GetClass()->ForEachProperty([&](FProperty* Property) {
 			if (!Property || !IsDefaultProperty(*Property, bIncludeTransient)) return;
-			const auto& Category = Property->GetTypedMetadata().Category;
+			const auto& Category = Property->GetMetaData("Category");
 			PropertyEditor::ForEachLayoutIndex(*Property, std::nullopt, [&](uint32 Index) {
 				if (!ShouldDrawDefaultProperty(Object, *Property, Index)) return;
 				const auto* TargetCategory = Category.empty() ? nullptr : &FindOrAddCategory(Category);

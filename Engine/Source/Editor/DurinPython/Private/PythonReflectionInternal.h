@@ -91,6 +91,7 @@ namespace Durin::PythonReflection::Private
     auto ValidName(const std::string& Value) -> bool;
     auto Qualified(DType* Type) -> std::string;
     auto ModuleAvailable(DType* Type) -> bool;
+    auto VisitPropertyType(const FProperty& Property, const std::function<bool(DType*)>& Visit) -> bool;
     auto IsExcluded(DType* Type) -> bool;
     auto Context() -> std::optional<FEditorScriptCallContext>;
     auto NativeType(PyObject* Python) -> DType*;

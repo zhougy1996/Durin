@@ -1,20 +1,19 @@
 # Reflected Struct Operations
 
-Summary: Define struct value capabilities, detached storage, logical identity, type defaults, and hidden-reference collection.
+Summary: Define struct value capabilities, detached storage, logical identity, and hidden-reference collection.
 
 Modules: CoreDObject
 
-Last reviewed: 2026-10-16
+Last reviewed: 2026-12-31
 
 `DSTRUCT()` opts a value type into metadata; it does not promise that generic
 code can construct, copy, compare, serialize, repair, or trace that type. Each
-`DStruct` instead owns one immutable, process-lifetime `FDStructOps` table. The
-table advertises default construction, destruction (including the
-separate trivially-destructible fact), copy construction, copy assignment, zero
-construction, logical identity, runtime Archive serialization,
-post-deserialize repair, hidden-reference collection, and completeness of the
-authored reflected-field representation. `DStruct` exposes matching capability
-queries and never changes the table after registration.
+`DStruct` owns an immutable, process-lifetime `FDStructOps` table. Each
+optional operation is available when its callback is present. The table
+records trivial destruction separately because a missing destructor can
+also mean destruction is unsupported. Authored field completeness is an
+independent schema guarantee. The table is internal to the build and carries
+no serialized version.
 
 Generated structs register `GetDStructOps<T>()`; externally described intrinsic
 structs use the same path. `TDStructOpsTraits<T>` derives safe mechanical
@@ -41,7 +40,7 @@ preflight the operations they require before allocation or mutation. An
 unsupported request returns `DStructOperationUnavailable` with the operation
 and qualified struct name.
 
-## Logical Identity And Type Defaults
+## Logical Identity And Construction
 
 Default struct identity recursively compares every non-`Transient` reflected
 field. Arrays are ordered, maps compare key/value associations rather than
@@ -51,15 +50,11 @@ identical only when sign, exponent, and payload bits match. A declared
 `Identical` callback is authoritative for the complete struct value and is not
 combined with a field walk.
 
-Eligible `DStruct` values also publish one immutable deterministic type default
-during the registration batch. Eligibility requires complete authored fields,
-deterministic default construction and destruction, and no custom Archive
-serializer; unavailable structs retain a stable reason rather than a partial
-value. Publication is atomic, aligned storage is destroyed exactly once, hidden
-strong references are rooted through the struct's collection contract, and
-module teardown releases defaults before their callbacks can unload. Explicit
-Struct values compare against this type default, never against nested memory in
-a containing class default.
+Registration installs operations without constructing a shared instance.
+Callers initialize their own storage through the struct operations. A reflected
+member can inherit its containing object's initialized value during a parent
+patch. Serialized container elements carry complete values as described in
+[default-relative tagged properties](Serialization.md#default-relative-tagged-properties).
 
 `ComparePropertyValues(...)` returns `Identical`, `Different`, or `Unsupported`
 with a stable logical path, kind, and reason. Unsupported operations are not an

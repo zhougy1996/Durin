@@ -66,8 +66,6 @@ namespace Durin
 	COREDOBJECT_API auto ReleaseClassDefaultObjects() -> void;
 	// Releases and drains only defaults owned by classes from one compiled-in module.
 	COREDOBJECT_API auto ReleaseClassDefaultObjectsForModule(FName ModuleName) -> bool;
-	COREDOBJECT_API auto ReleaseDStructDefaults() -> void;
-	COREDOBJECT_API auto ReleaseDStructDefaultsForModule(FName ModuleName) -> void;
 	// Requests collection at a later safe point, including when automatic GC is disabled.
 	// Full-purge intent is sticky; retention flags belong exclusively to execution.
 	COREDOBJECT_API auto RequestGarbageCollection(bool bForcePurge = false) -> void;

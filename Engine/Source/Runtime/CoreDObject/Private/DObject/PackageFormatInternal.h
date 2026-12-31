@@ -48,18 +48,18 @@ namespace Durin::ObjectPackage::Private
 
 	// The high two bits encode the parameter count.
 	inline constexpr uint8 TypeKindMask = 0x3f;
-	static_assert(static_cast<uint8>(EValueKind::BulkData) < TypeKindMask);
+	static_assert(static_cast<uint8>(EPropertyTypeKind::BulkData) < TypeKindMask);
 
-	inline auto HasTypeName(EValueKind Kind) -> bool
+	inline auto HasTypeName(EPropertyTypeKind Kind) -> bool
 	{
-		return Kind == EValueKind::Struct || Kind == EValueKind::Enum
-			|| Kind == EValueKind::HardReference || Kind == EValueKind::SoftReference;
+		return Kind == EPropertyTypeKind::Struct || Kind == EPropertyTypeKind::Enum
+			|| Kind == EPropertyTypeKind::HardReference || Kind == EPropertyTypeKind::SoftReference;
 	}
 
-	inline auto HasTypeNumber(EValueKind Kind) -> bool
+	inline auto HasTypeNumber(EPropertyTypeKind Kind) -> bool
 	{
-		return Kind == EValueKind::Struct || Kind == EValueKind::Enum
-			|| Kind == EValueKind::Intrinsic || Kind == EValueKind::FixedArray;
+		return Kind == EPropertyTypeKind::Struct || Kind == EPropertyTypeKind::Enum
+			|| Kind == EPropertyTypeKind::Intrinsic || Kind == EPropertyTypeKind::FixedArray;
 	}
 
 	inline auto FieldLess(const FPropertyTag& A, const FPropertyTag& B) -> bool
@@ -80,26 +80,26 @@ namespace Durin::ObjectPackage::Private
 		return Result;
 	}
 
-	inline auto SignedFits(EValueKind Kind, int64 Value) -> bool
+	inline auto SignedFits(EPropertyTypeKind Kind, int64 Value) -> bool
 	{
 		switch (Kind)
 		{
-		case EValueKind::I8: return Value >= std::numeric_limits<int8>::min() && Value <= std::numeric_limits<int8>::max();
-		case EValueKind::I16: return Value >= std::numeric_limits<int16>::min() && Value <= std::numeric_limits<int16>::max();
-		case EValueKind::I32: return Value >= std::numeric_limits<int32>::min() && Value <= std::numeric_limits<int32>::max();
-		case EValueKind::I64: return true;
+		case EPropertyTypeKind::I8: return Value >= std::numeric_limits<int8>::min() && Value <= std::numeric_limits<int8>::max();
+		case EPropertyTypeKind::I16: return Value >= std::numeric_limits<int16>::min() && Value <= std::numeric_limits<int16>::max();
+		case EPropertyTypeKind::I32: return Value >= std::numeric_limits<int32>::min() && Value <= std::numeric_limits<int32>::max();
+		case EPropertyTypeKind::I64: return true;
 		default: return false;
 		}
 	}
 
-	inline auto UnsignedFits(EValueKind Kind, uint64 Value) -> bool
+	inline auto UnsignedFits(EPropertyTypeKind Kind, uint64 Value) -> bool
 	{
 		switch (Kind)
 		{
-		case EValueKind::U8: return Value <= std::numeric_limits<uint8>::max();
-		case EValueKind::U16: return Value <= std::numeric_limits<uint16>::max();
-		case EValueKind::U32: return Value <= std::numeric_limits<uint32>::max();
-		case EValueKind::U64: return true;
+		case EPropertyTypeKind::U8: return Value <= std::numeric_limits<uint8>::max();
+		case EPropertyTypeKind::U16: return Value <= std::numeric_limits<uint16>::max();
+		case EPropertyTypeKind::U32: return Value <= std::numeric_limits<uint32>::max();
+		case EPropertyTypeKind::U64: return true;
 		default: return false;
 		}
 	}

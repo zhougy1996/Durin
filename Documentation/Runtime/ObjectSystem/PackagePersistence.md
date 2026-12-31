@@ -92,24 +92,23 @@ provides detached read-back.
 
 CoreDObject interns immutable property types. Each `FPropertyTypeName` is a
 process-local handle with a distinct empty state. Capture, schema inspection
-and loading derive the same identity from the logical field descriptor,
-preserving declared enum signedness, native Struct versions and fixed
-dimensions. Reflected Bool and Byte keep distinct tags at every nesting
+and loading share the [Archive type identity](Serialization.md), including
+enum signedness, native Struct versions and fixed dimensions. Reflected Bool and Byte keep distinct tags at every nesting
 level. A native Boolean with an unsigned eight-bit descriptor uses U8 and
 accepts only zero or one. Struct types identify
 their owner without repeating the members. The pool owns exact UTF-8 qualifiers,
 scalar metadata and ordered child handles. Published entries stay stable.
 
-The [v20 tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
+The [DAST tagged codec](../Assets/Packages/AssetPackages.md#tagged-package-codec)
 writes descriptions inline, with no process-local indices. Both export and
 Struct fields use `FPropertyTag`. Each tag carries its own type, so the reader
 can decode sparse fields directly without a separate schema table.
 
-The logical Archive keeps weak and owning references distinct. Both use the
-same typed object index in v20. The package schema maps either wrapper to
-that representation recursively, including Array elements and Map values.
-The live descriptor selects the wrapper during deserialization. A type-default
-Struct must serialize both kinds explicitly to preserve the saved indices.
+Weak and owning object references share the same typed object index in
+DAST, including Array elements and Map values. The serializer selects the
+reference operation and the live property selects the destination wrapper.
+The serialized type alone never determines whether a reference retains
+its target.
 
 Weak reference results are independent of field order. The
 [asset reference model](../Assets/Packages/AssetPackages.md#reference-model)
@@ -136,7 +135,7 @@ Property diagnostics identify the first differing index.
 Bulk and element-wise transfers must agree on logical values,
 canonical output and rejection behavior.
 
-The DAST v20 codec still emits typed values with variable-length integers,
+The DAST codec still emits typed values with variable-length integers,
 canonical floating-point bits and canonical Map order. The packed memory
 layout is local to the detached linker.
 

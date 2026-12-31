@@ -168,9 +168,9 @@ namespace Durin
 					ReflectedSoft = static_cast<FSoftObjectProperty&>(Property).GetSoftObjectPtr(const_cast<void*>(Container), Index);
 					return;
 				}
-				if (Property.GetKind() == DurinCodeGen::EPropertyGenFlags::WeakObject)
+				if (const auto* Weak = CastField<FWeakObjectProperty>(&Property))
 				{
-					ReflectedWeak = &Property;
+					ReflectedWeak = Weak;
 					return;
 				}
 				if (Property.GetKind() != DurinCodeGen::EPropertyGenFlags::Object) return;
@@ -207,7 +207,7 @@ namespace Durin
 			DPackage* Owner;
 			std::span<const FAssetRenameData> Mappings;
 			FSoftObjectPtr* ReflectedSoft = nullptr;
-			const FProperty* ReflectedWeak = nullptr;
+			const FWeakObjectProperty* ReflectedWeak = nullptr;
 		};
 	}
 

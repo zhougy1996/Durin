@@ -35,13 +35,10 @@ namespace Durin
 			CORE_API auto SerializeByte(std::byte& Value) -> void;
 			CORE_API auto SerializeBlob(FByteBuffer& Value) -> void;
 			CORE_API auto SerializeBulkData(FArchiveBulkDataValue& Value, const FArchiveBulkDataParameters& Parameters) -> void;
-			template<typename PropertyType>
-			auto SerializeBulkProperty(const PropertyType& Property, void* Value) -> void
+			auto SerializeBulkProperty(void* Value, void (&Transfer)(FArchive&, void*)) -> void
 			{
 				if (!CheckActive()) return;
-				auto& Ar = Owner.GetArchive();
-				if (!Property.SerializeBulkDataValue(Ar, Value))
-					Ar.Fail(EArchiveFailureCode::UnsupportedType, "Bulk data property has no semantic Archive operation.");
+				Transfer(Owner.GetArchive(), Value);
 				Finish();
 			}
 

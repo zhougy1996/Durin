@@ -57,7 +57,7 @@ namespace Durin
 			Super::Serialize(Record);
 			if (Ar.GetPurpose() != EArchivePurpose::EditableCopy && Ar.GetPurpose() != EArchivePurpose::Duplicate) return;
 			auto* Value = Peer.Get();
-			SerializeField(Record, {StaticClass()->GetQualifiedName(), "Peer", FArchiveLogicalTypeDescriptor::Object()}, Value);
+			SerializeField(Record, {StaticClass()->GetQualifiedName(), "Peer", FPropertyTypeName::Object()}, Value);
 			if (Ar.IsLoading())
 			{
 				if (RejectRead) Ar.SetError("Rejected test component");

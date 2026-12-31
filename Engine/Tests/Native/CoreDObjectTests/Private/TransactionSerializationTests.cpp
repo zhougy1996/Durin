@@ -44,20 +44,15 @@ namespace
 				Result->SetSuperStructBase(DObject::StaticClass());
 				Result->SetTypeNames("DTransactionStateObject", "", "");
 				auto Make = [&](const char* Name, size_t Offset, EPropertyFlags Flags) {
-					auto* Field = new FNumericProperty(FFieldVariant(Result), Name, EObjectFlags::NoFlags,
-						Flags, 1, static_cast<uint16>(Offset), sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
-					const auto Ops = DurinCodeGen::MakePropertyValueOps<int32>();
-					Field->SetValueLifecycle(Ops.ValueSize, Ops.ValueAlignment, Ops.InitializeValue, Ops.DestroyValue, Ops.CopyConstructValue, Ops.CopyAssignValue);
-					return Field;
+					return new FInt32Property(FFieldVariant(Result), Name, EObjectFlags::NoFlags,
+						Flags, 1, static_cast<uint16>(Offset));
 				};
 				auto* Count = Make("Count", STRUCT_OFFSET_UINT16(DTransactionStateObject, Count), EPropertyFlags::Edit);
 				auto* Session = Make("Session", STRUCT_OFFSET_UINT16(DTransactionStateObject, Session), EPropertyFlags::Transient);
 				auto* Ignored = Make("Ignored", STRUCT_OFFSET_UINT16(DTransactionStateObject, Ignored), EPropertyFlags::NonTransactional);
 				auto* Deprecated = Make("Deprecated", STRUCT_OFFSET_UINT16(DTransactionStateObject, Deprecated), EPropertyFlags::Deprecated);
 				auto* Text = new FStringProperty(FFieldVariant(Result), "Text", EObjectFlags::NoFlags, EPropertyFlags::Edit,
-					1, STRUCT_OFFSET_UINT16(DTransactionStateObject, Text), sizeof(std::string), DurinCodeGen::EPropertyGenFlags::String, nullptr);
-				const auto TextOps = DurinCodeGen::MakePropertyValueOps<std::string>();
-				Text->SetValueLifecycle(TextOps.ValueSize, TextOps.ValueAlignment, TextOps.InitializeValue, TextOps.DestroyValue, TextOps.CopyConstructValue, TextOps.CopyAssignValue);
+					1, STRUCT_OFFSET_UINT16(DTransactionStateObject, Text));
 				Count->SetNext(Session); Session->SetNext(Ignored); Ignored->SetNext(Deprecated); Deprecated->SetNext(Text); Result->SetChildProperties(Count);
 				require(Result->Link());
 				Result->Register(DClass::StaticClass, "", "DTransactionStateObject");
@@ -71,15 +66,14 @@ namespace
 			if (CaptureTrace && Ar.IsSaving()) CaptureTrace->push_back("serialize");
 			DObject::Serialize(Record);
 			{
-				auto Type = FArchiveLogicalTypeDescriptor::Scalar(true, 32);
-				Type.NativeFieldVersion = NativeVersion;
-				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Native", Type}, Native);
+				auto Type = FPropertyTypeName::Scalar<int32>();
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "Native", Type, NativeVersion}, Native);
 			}
 			{
-				SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeHard", FArchiveLogicalTypeDescriptor::Object()}, NativeHard);
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeHard", FPropertyTypeName::Object()}, NativeHard);
 			}
 			{
-				SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeWeak", FArchiveLogicalTypeDescriptor::WeakObject()}, NativeWeak.GetBase());
+				SerializeField(Record, {StaticClass()->GetQualifiedName(), "NativeWeak", FPropertyTypeName::Object()}, NativeWeak.GetBase());
 			}
 			Ar << RawNative;
 		}
