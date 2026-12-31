@@ -75,8 +75,8 @@ namespace Durin
 
 	auto FMonaWidgetRoot::TransferDragTo(FMonaWidgetRoot& Destination, FMonaInput Leaving) -> bool
 	{
-		if (!IsDragDropping() || &Destination.Session != &Session || DefersEdits()
-			|| Destination.DefersEdits()) return false;
+		if (!IsDragDropping() || &Destination.Session != &Session || IsTreeLocked()
+			|| Destination.IsTreeLocked()) return false;
 		if (Leaving.Id != Session.Drag->Event.Pointer.Id) return false;
 		FInputScope Scope(*this, Leaving.Id);
 		if (this == &Destination) return true;
@@ -151,7 +151,7 @@ namespace Durin
 	auto FMonaWidgetRoot::CancelDragDrop() -> void
 	{
 		if (!IsDragDropping()) return;
-		if (DefersEdits())
+		if (IsTreeLocked())
 		{
 			PendingLosses.emplace_back([this, Operation = Session.Drag->Event.Operation] {
 				if (IsDragDropping() && Session.Drag->Event.Operation == Operation) CancelDragDrop();

@@ -91,7 +91,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::PumpActiveTimers(double Now) -> void
 	{
-		if (!bWindowVisible || DefersEdits() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets) return;
+		if (!bWindowVisible || IsTreeLocked() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets) return;
 		const TGuardValue Updating(Driver.bUpdatingWidgets, true);
 		RunTimers(Now, true);
 	}
@@ -163,7 +163,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::TickWidgets() -> void
 	{
-		if (bWindowVisible && !InputDepth && !DefersEdits() && !bFlushing && !Driver.bUpdatingWidgets) Driver.Tick(GetCurrentTime());
+		if (bWindowVisible && !InputDepth && !IsTreeLocked() && !bFlushing && !Driver.bUpdatingWidgets) Driver.Tick(GetCurrentTime());
 	}
 
 	auto FMonaWidgetRoot::FUpdateDriver::Tick(double Now) -> void
@@ -222,7 +222,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
-		if (!bWindowVisible || DefersEdits() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets)
+		if (!bWindowVisible || IsTreeLocked() || InputDepth || bFlushing || Driver.bTicking || Driver.bUpdatingWidgets)
 			return Publisher.CachedElements.Snapshot;
 		return Driver.Update(*this, DeltaSeconds, TimeSeconds ? *TimeSeconds : GetCurrentTime());
 	}

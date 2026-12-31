@@ -173,7 +173,7 @@ namespace Durin::MainFrame
 		Toolbar->AddSlot({.Content = Clear});
 		AddSlot({.Content = Toolbar});
 		List = MNew<MIndexListView>({.ItemHeight = 56, .OnGenerateRow = [Owner = Host](int32 I, const std::shared_ptr<MTableViewBase>&) {
-			return MNew<MActivityRow>({.Owner = Owner, .HistoryIndex = static_cast<size_t>(I)});
+			return MNew<MTableRowBase>({.Content = MNew<MActivityRow>({.Owner = Owner, .HistoryIndex = static_cast<size_t>(I)})});
 		}});
 		AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill()});
 	}
@@ -194,6 +194,6 @@ namespace Durin::MainFrame
 		}
 		else
 			for (const auto& Row : List->GetRealizedRows())
-				static_cast<MActivityRow&>(*Row).RefreshHistory(History);
+				static_cast<MActivityRow&>(*Row->GetContent()).RefreshHistory(History);
 	}
 }

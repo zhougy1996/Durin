@@ -220,7 +220,7 @@ namespace Durin::ContentBrowser::Private
 		if (IsPendingRefresh() || !OnThumbnailWindowChanged) return;
 		const auto& Cards = GetRealizedRows();
 		const size_t Columns = GetNumItemsPerLine();
-		const auto First = Cards.empty() ? 0 : *static_cast<MBrowserCard&>(*Cards.front()).GetIndexInList() / Columns;
+		const auto First = Cards.empty() ? 0 : *Cards.front()->GetIndexInList() / Columns;
 		const size_t Count = GetArrangedGeometry().IsArranged() ? (Cards.size() + Columns - 1) / Columns : 0;
 		if (!Refresh && Columns == RequestedColumns && First == FirstRow && Count == RowCount) return;
 		RequestedColumns = Columns;

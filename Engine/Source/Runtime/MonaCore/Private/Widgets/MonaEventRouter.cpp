@@ -135,7 +135,7 @@ namespace Durin
 
 	auto FMonaEventRouter::Route(FMonaWidgetRoot& Root, FMonaInput Event, std::optional<double> TimeSeconds) -> bool
 	{
-		if (Root.DefersEdits() || Root.bFlushing) return false;
+		if (Root.IsTreeLocked() || Root.bFlushing) return false;
 		if (Event.Type == EMonaInput::Character && (Event.Codepoint > 0x10ffff
 			|| (Event.Codepoint >= 0xd800 && Event.Codepoint <= 0xdfff))) return false;
 		if (Event.Type == EMonaInput::Action && Event.Action == EMonaAction::None && Event.Direction == EMonaNavigation::None) return false;
@@ -398,7 +398,7 @@ namespace Durin
 				{
 					if (auto* Other = Root.Session.CaptureRoot(Id))
 					{
-						if (Other->DefersEdits()) return true;
+						if (Other->IsTreeLocked()) return true;
 						Other->ReleasePointer(Id);
 						if (!Live() || !Captor->Pin() || User.CaptureVersion(Id) != Context.Capture + 1) return true;
 						Path = Root.BuildPath(CaptureTarget, FMonaWidgetRoot::EPathPurpose::Capture);

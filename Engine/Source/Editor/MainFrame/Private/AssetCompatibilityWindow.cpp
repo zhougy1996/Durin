@@ -208,11 +208,11 @@ namespace Durin::MainFrame
 				}
 			}});
 			Left->AddSlot({.Content = ShowAll});
-			List = MNew<MListView<size_t>>({.ItemHeight = 54, .ListItemsSource = &Indices, .OnGenerateRow = [Weak](size_t I, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			List = MNew<MListView<size_t>>({.ItemHeight = 54, .ListItemsSource = &Indices, .OnGenerateRow = [Weak](size_t I, const std::shared_ptr<MTableViewBase>&) {
 				auto V = Weak.lock();
-				if (!V) return MNew<MLabel>({.Text = ""});
+				require(V);
 				const auto& Records = V->Owner.Audit.GetPresentationRecords();
-				if (I >= Records.size()) return MNew<MLabel>({.Text = ""});
+				require(I < Records.size());
 				const auto& R = Records[I];
 				auto Row = MNew<MButton>({.Caption = "", .OnClick = [Weak, Path = R.PackagePath] {
 					if (auto Current = Weak.lock())
@@ -228,7 +228,7 @@ namespace Durin::MainFrame
 					R.Freshness == EAssetCompatibilityFreshness::Current ? "Current" : "Stale",
 					R.Findings.size(), R.CanonicalizationEvidence.size() + R.DeprecatedRouteEvidence.size()), .Role = &FMonaStyles::Status})});
 				Row->SetContent(Text);
-				return Row;
+				return MNew<MTableRowBase>({.Content = Row});
 			}});
 			Left->AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 4, 0, 0}}});
 			Panes->AddSlot({.Content = Left, .Placement = FMonaBoxSize::Fill()});
@@ -290,17 +290,16 @@ namespace Durin::MainFrame
 			Preview->AddSlot({.Content = PlanSummary});
 			auto Warning = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
 			Preview->AddSlot({.Content = Warning});
-			Packages = MNew<MIndexListView>({.ItemHeight = 52, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			Packages = MNew<MIndexListView>({.ItemHeight = 52, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) {
 				auto V = Weak.lock();
-				if (!V || !V->Owner.PreviewMaintenancePlan || size_t(Index) >= V->Owner.PreviewMaintenancePlan->Packages.size())
-					return MNew<MLabel>({.Text = ""});
+				require(V && V->Owner.PreviewMaintenancePlan && size_t(Index) < V->Owner.PreviewMaintenancePlan->Packages.size());
 				const auto& P = V->Owner.PreviewMaintenancePlan->Packages[Index];
 				auto Row = MNew<MVerticalBox>({});
 				Row->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::format("{}  ·  {}", CanonicalResaveStatusName(P.Status), P.PackagePath.ToString())})});
 				Row->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = P.Diagnostics.empty()
 					? std::format("{} identity updates", P.Evidence.size() + P.DeprecatedRouteEvidence.size())
 					: P.Diagnostics.front(), .Role = &FMonaStyles::Status})});
-				return Row;
+				return MNew<MTableRowBase>({.Content = Row});
 			}});
 			Preview->AddSlot({.Content = MNew<MTableView>({.Body = Packages}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 8, 0, 8}}});
 			auto Actions = MNew<MHorizontalBox>({});
@@ -401,6 +400,7 @@ namespace Durin::MainFrame
 		{
 			Owner.ReconcileCatalog();
 			const auto& PlanData = Owner.PreviewMaintenancePlan;
+			if (!PlanData && Packages->ItemCount()) Packages->SetItemCount(0);
 			if (PlanData && PreviewDirty)
 			{
 				Packages->SetItemCount(static_cast<int32>(PlanData->Packages.size()));

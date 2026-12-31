@@ -166,12 +166,12 @@ namespace Durin::MainFrame
         }});
         Header->AddSlot({.Content = View->Copy});
         Root->AddSlot({.Content = Header, .Layout = {.Padding = {10, 4, 10, 6}}});
-        View->List = MNew<MIndexListView>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+        View->List = MNew<MIndexListView>({.ItemHeight = 26, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) {
             auto Current = Weak.lock();
             const auto I = static_cast<size_t>(Index);
-            if (!Current || I >= Current->Lines.size()) return MNew<MLabel>({.Text = ""});
-            return MNew<MEllipsisLabel>({.Text = Current->Lines[I],
-                .Role = I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label});
+            require(Current && I < Current->Lines.size());
+            return MNew<MTableRowBase>({.Content = MNew<MEllipsisLabel>({.Text = Current->Lines[I],
+                .Role = I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label})});
         }});
         Root->AddSlot({.Content = MNew<MTableView>({.Body = View->List}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 10, 10}}});
         View->Bind();

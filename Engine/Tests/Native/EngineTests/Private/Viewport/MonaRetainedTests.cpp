@@ -407,51 +407,6 @@ TEST_F(FMonaRetainedTests, WindowScheduleMergesDeadlinesAndDistinguishesDiscrete
 	EXPECT_TRUE(B.GetWakeSchedule(5).Has(EMonaWakeReason::Sample));
 }
 
-TEST_F(FMonaRetainedTests, VisibilityPrerequisitesRestoreTheSameSnapshotBeforeContent)
-{
-	using namespace Durin;
-	struct MProbe final : MSizeBox
-	{
-		TMonaAttribute<int> Model, Caption;
-		TMonaAttribute<bool> Hidden;
-
-		auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
-		{
-			using F = FMonaAttributeDescriptor;
-			static const F Descriptor(MSizeBox::GetAttributeDescriptor(), {
-				F::Member<&MProbe::Caption>({"Caption", "Hidden"}),
-				F::Member<&MProbe::Hidden>({.Name = "Hidden", .Prerequisite = "Model", .AffectsVisibility = true,
-					.OnChanged = [](MWidget& Owner) {
-						auto& Probe = static_cast<MProbe&>(Owner);
-						Probe.SetCollapsed(Probe.Hidden.Get());
-					}}),
-				F::Member<&MProbe::Model>({"Model"})
-			});
-			return Descriptor;
-		}
-	};
-
-	auto Probe = std::make_shared<MProbe>();
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
-	ASSERT_TRUE(Root.SetContent(Probe));
-	int Captions = 0, Model = -1;
-	Probe->Caption.Assign(*Probe, TAttribute<int>::CreateLambda([&] {
-		++Captions;
-		return Probe->Model.Get();
-	}));
-	Probe->Hidden.Assign(*Probe, TAttribute<bool>::CreateLambda([&] { return Probe->Model.Get() < 0; }));
-	Probe->Model.Assign(*Probe, TAttribute<int>::CreateLambda([&] { return Model; }));
-	Root.Update();
-	EXPECT_TRUE(Probe->IsCollapsed());
-	EXPECT_EQ(Captions, 0);
-	Model = 9;
-	Root.Update();
-	EXPECT_FALSE(Probe->IsCollapsed());
-	EXPECT_EQ(Probe->Caption.Get(), 9);
-	EXPECT_EQ(Captions, 1);
-}
-
 TEST_F(FMonaRetainedTests, WeakAttributeUsesFallbackWhenModelExpires)
 {
 	using namespace Durin;
@@ -476,11 +431,13 @@ TEST_F(FMonaRetainedTests, BindingsFollowVisibleParentsAndCanRestoreTheirOwnVisi
 	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
 	auto Parent = MNew<MSizeBox>({});
 	auto Child = MNew<MBox>({.Size = FVector2f{32, 20}, .Color = 1});
+	Child->SetEnabled(TAttribute<bool>::CreateLambda([] { return false; }));
 	Child->SetCollapsed(TAttribute<bool>::CreateLambda([&] { return Hidden; }));
 	ASSERT_TRUE(Parent->SetContent(Child));
 	ASSERT_TRUE(Root.SetContent(Parent));
 	Root.Update();
 	EXPECT_TRUE(Child->IsCollapsed());
+	EXPECT_TRUE(Child->IsEnabled());
 	Parent->SetCollapsed(true);
 	Hidden = false;
 	Root.Update();
@@ -488,6 +445,7 @@ TEST_F(FMonaRetainedTests, BindingsFollowVisibleParentsAndCanRestoreTheirOwnVisi
 	Parent->SetCollapsed(false);
 	Root.Update();
 	EXPECT_FALSE(Child->IsCollapsed());
+	EXPECT_FALSE(Child->IsEnabled());
 	ASSERT_TRUE(Parent->SetContent(nullptr));
 	Hidden = true;
 	Root.Update();
@@ -678,40 +636,6 @@ namespace
 			return bAccept ? FMonaReply::Handled() : FMonaReply::Unhandled();
 		}
 	};
-}
-
-TEST_F(FMonaRetainedTests, SupersededRealizationYieldsWithoutBlockingSiblingInput)
-{
-	FMonaWidgetRoot Root;
-	auto Row = MNew<MHorizontalBox>({});
-	auto Generate = [](int32, const std::shared_ptr<MTableViewBase>&) {
-		return MNew<MBox>({.Size = {20, 20}, .Color = 1});
-	};
-	std::shared_ptr<MIndexListView> Left;
-	int Remaining = 8;
-	Left = MNew<MIndexListView>({.ItemHeight = 20, .OnGenerateRow = [&](int32 Index, const std::shared_ptr<MTableViewBase>& Owner) {
-		if (Index == 1 && Remaining > 0) Left->SetItemCount(--Remaining + 8);
-		return Generate(Index, Owner);
-	}});
-	auto Right = MNew<MIndexListView>({.ItemHeight = 20, .OnGenerateRow = Generate});
-	ASSERT_TRUE(Left->SetItemCount(8));
-	ASSERT_TRUE(Right->SetItemCount(8));
-	ASSERT_TRUE(Row->AddSlot({.Content = Left, .Placement = FMonaBoxSize::Fill()}));
-	ASSERT_TRUE(Row->AddSlot({.Content = Right, .Placement = FMonaBoxSize::Fill()}));
-	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
-	ASSERT_TRUE(Root.SetContent(Row));
-	Root.Update();
-	ASSERT_TRUE(Left->IsPendingRefresh());
-	EXPECT_TRUE(Root.GetWakeSchedule(0).NeedsUpdate());
-	EXPECT_FALSE(Left->GetVisibleRow(0));
-	EXPECT_EQ(Root.Pick({65, 25}), Right->GetVisibleRow(1));
-	EXPECT_EQ(Right->GetArrangedGeometry().Bounds.Min, FVector2f(60, 0));
-	Remaining = 0;
-	auto Paint = Root.Update();
-	ASSERT_TRUE(Left->GetVisibleRow(1));
-	EXPECT_EQ(Root.Pick({5, 25}), Left->GetVisibleRow(1));
-	EXPECT_FALSE(Root.GetWakeSchedule(0).NeedsUpdate());
-	EXPECT_EQ(Root.Update(), Paint);
 }
 
 TEST_F(FMonaRetainedTests, DecorativeViewportTextPassesThroughBothHitPaths)
@@ -1876,44 +1800,6 @@ TEST_F(FMonaRetainedTests, MeasurementCanScheduleTheNextPassWithoutReenteringLay
 	EXPECT_EQ(Root.Update(), Last);
 }
 
-TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationDirty)
-{
-	struct FDeferredBox final : MBox
-	{
-		mutable std::function<void()> Edit;
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			MBox::OnPaint(Out, Bounds, Clip);
-			if (Edit) std::exchange(Edit, {})();
-		}
-	};
-	FMonaWidgetRoot Root;
-	auto Stack = MNew<MVerticalBox>({});
-	auto A = MNew<FDeferredBox>({.Size = {40, 20}, .Color = 1});
-	auto B = MNew<FMeasureLeaf>({.Size = {40, 20}, .Color = 2});
-	Stack->AddSlot({.Content = A});
-	Root.SetContent(Stack);
-	Root.SetSurface({40, 40}, 1);
-	A->Edit = [&] {
-		EXPECT_TRUE(Stack->AddSlot({.Content = B}));
-		EXPECT_FALSE(B->IsMounted());
-	};
-	EXPECT_EQ(Root.Update()->size(), 1u);
-	A->Edit = [&] { B->Remeasure(); };
-	EXPECT_EQ(Root.Update()->size(), 2u);
-	const auto Next = Root.Update();
-	EXPECT_EQ(Root.Update(), Next);
-
-	A->Edit = [&] { B->Remeasure(); };
-	A->SetColor(3);
-	Root.Update();
-	ASSERT_TRUE(Stack->RemoveChild(B));
-	ASSERT_TRUE(Stack->AddSlot({.Content = B}));
-	Root.Update();
-	const auto Recycled = Root.GetSnapshot();
-	EXPECT_EQ(Root.Update(), Recycled);
-}
-
 TEST_F(FMonaRetainedTests, CleanUpdatesReuseSnapshotsAndEditsPreservePriorPublications)
 {
 	FMonaWidgetRoot Root, Other;
@@ -1951,7 +1837,6 @@ namespace
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		std::vector<EEditEvent> Trace;
 		std::function<void()> OnMove;
-		std::function<void()> OnCancel;
 		float Value = 5;
 
 		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
@@ -2004,7 +1889,6 @@ namespace
 			Value = *Original;
 			Original.reset();
 			Trace.push_back(EEditEvent::Cancel);
-			if (OnCancel) OnCancel();
 		}
 
 	private:
@@ -2191,7 +2075,6 @@ TEST_F(FMonaRetainedTests, CancellationIsTerminalEvenDuringRemovalAndShutdown)
 			Box->OnMove = [&] {
 				EXPECT_TRUE(Tree->RemoveChild(Parent));
 			};
-			Box->OnCancel = [&] { Tree->RemoveChild(Parent); };
 		}
 		ASSERT_TRUE(Root->Dispatch({EMonaInput::Move, {20, 0}}));
 		switch (Stop)
@@ -2214,32 +2097,6 @@ TEST_F(FMonaRetainedTests, CancellationIsTerminalEvenDuringRemovalAndShutdown)
 		EXPECT_EQ(Box->Trace, (std::vector{Begin, Preview, Cancel}));
 		EXPECT_EQ(Other.GetFocus(), Independent);
 		EXPECT_EQ(Other.GetCapture(), Independent);
-	}
-}
-
-TEST_F(FMonaRetainedTests, LossCallbackCannotStealIncomingRootOrChild)
-{
-	struct FSlot final : MCompoundWidget
-	{
-		using MCompoundWidget::ReplaceContent;
-	};
-	for (bool bReplaceRoot : {false, true})
-	{
-		FMonaWidgetRoot Root, Other;
-		auto Slot = std::make_shared<FSlot>();
-		auto Drag = MNew<FDragBox>({.Size = {40, 40}, .Color = 1});
-		auto Incoming = MNew<MBox>({.Size = FVector2f{10, 10}, .Color = 1});
-		ASSERT_TRUE(Slot->ReplaceContent(Drag));
-		ASSERT_TRUE(Root.SetContent(Slot));
-		ASSERT_TRUE(Root.SetSurface({20, 20}, 1));
-		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down}));
-		Drag->OnCancel = [&] { EXPECT_FALSE(Other.SetContent(Incoming)); };
-		if (bReplaceRoot) EXPECT_TRUE(Root.SetContent(Incoming));
-		else EXPECT_TRUE(Slot->ReplaceContent(Incoming));
-		EXPECT_EQ(Root.Pick({1, 1}), Incoming);
-		EXPECT_EQ(Drag->Trace, (std::vector{EEditEvent::Begin, EEditEvent::Cancel}));
-		EXPECT_FALSE(Root.GetFocus());
-		EXPECT_FALSE(Root.GetCapture());
 	}
 }
 
@@ -2271,17 +2128,12 @@ TEST_F(FMonaRetainedTests, RemovedRequesterDoesNotTakeFocus)
 	EXPECT_EQ(Root.Pick({0, 0}), First);
 }
 
-TEST_F(FMonaRetainedTests, HoverRemovalReconcilesBeforeDeliveryAndCaptureCanTransfer)
+TEST_F(FMonaRetainedTests, KeyboardCaptureTransferReconcilesHover)
 {
 	struct FProbe final : MBox
 	{
-		std::function<void()> Enter;
 		int Losses = 0;
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnHoverChanged(bool Inside) -> void override
-		{
-			if (Inside && Enter) Enter();
-		}
 		auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 		{
 			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
@@ -2310,16 +2162,12 @@ TEST_F(FMonaRetainedTests, HoverRemovalReconcilesBeforeDeliveryAndCaptureCanTran
 	auto Layers = MNew<MPanel>({});
 	auto A = MNew<FProbe>({.Size = {40, 40}, .Color = 1});
 	auto B = MNew<FProbe>({.Size = {40, 40}, .Color = 1});
-	auto Overlay = MNew<FProbe>({.Size = {40, 40}, .Color = 1});
 	Layers->AddSlot({.Content = A});
 	Layers->AddSlot({.Content = B});
-	Layers->AddSlot({.Content = Overlay});
 	Root.SetSurface({40, 40}, 1);
 	Root.SetContent(Layers);
-	Overlay->Enter = [&] { Layers->RemoveChild(Overlay); };
 	Root.Dispatch({EMonaInput::Move, {4, 4}});
-	EXPECT_FALSE(Overlay->IsHovered());
-	EXPECT_EQ(Root.Pick({4, 4}), B);
+	ASSERT_TRUE(B->IsHovered());
 	ASSERT_TRUE(Root.SetFocus(A));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
 	ASSERT_TRUE(B->HasCapture());

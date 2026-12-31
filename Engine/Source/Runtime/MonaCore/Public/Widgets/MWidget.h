@@ -8,6 +8,7 @@
 #include "Misc/AssertionMacros.h"
 #include "Rendering/MonaDrawElements.h"
 #include "MonaCoreAPI.h"
+#include "Templates/GuardValue.h"
 #include "Widgets/MonaAttribute.h"
 
 namespace Durin
@@ -533,7 +534,7 @@ namespace Durin
 				if (!Query || Query == &Child) Visit(Child, Bounds);
 			}
 		};
-		// Sent once along the old and new paths during focus dispatch. Defer structural edits.
+		// Keep the tree stable during ownership notifications. Use RequestWidgetUpdate for structural changes.
 		virtual auto OnFocusChanging(const std::shared_ptr<MWidget>& Previous, const std::shared_ptr<MWidget>& Next) -> void {}
 		virtual auto OnHoverChanged(bool Hovered) -> void {}
 		// Checked after arrangement, before routing more events to a captured widget.
@@ -579,9 +580,9 @@ namespace Durin
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
 		MONACORE_API auto CanChange() const -> bool;
-		MONACORE_API auto DeferEdit(std::function<void()> Apply) -> void;
 		MONACORE_API virtual auto GetChildren() const -> const FMonaChildView&;
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
+		// Measure, arrange and paint read the tree. Invalidation can request a later pass.
 		virtual auto ComputeDesiredSize() const -> FVector2f { return {}; }
 		virtual auto OnArrangeChildren(FMonaRect, const FArrangeChild&) const -> void {}
 		// Root changes can occur during tree edits. Schedule structural work for the next update.
@@ -634,21 +635,16 @@ namespace Durin
 		{
 			AssignSource(&Member, std::move(Source), [Apply = std::move(Apply)](T Next, const FMonaAttributeDefinition&) mutable {
 				Apply(std::move(Next));
-			}, {});
+			});
 		}
 
 	private:
 		template<typename T, typename F>
-		auto AssignSource(const void* Member, TAttribute<T> Source, F Apply, FMonaAttributeDefinition Definition) -> void
+		auto AssignSource(const void* Member, TAttribute<T> Source, F Apply, bool AffectsVisibility = false) -> void
 		{
-			if (!CanChange())
-			{
-				DeferEdit([this, Member, Source = std::move(Source), Apply = std::move(Apply), Definition]() mutable {
-					AssignSource(Member, std::move(Source), std::move(Apply), Definition);
-				});
-				return;
-			}
-			if (const auto* Registered = GetAttributeDescriptor().Find(*this, Member)) Definition = *Registered;
+			if (!CanChange()) return;
+			auto Definition = GetAttributeDescriptor().GetDefinition(*this, Member);
+			Definition.AffectsVisibility = AffectsVisibility;
 			InstallSource(Member, std::move(Source), std::move(Apply), Definition);
 		}
 
@@ -662,8 +658,12 @@ namespace Durin
 				return;
 			}
 			BindAttribute(Member, Definition,
-				[Source = std::move(Source), Apply = std::move(Apply)](const FMonaAttributeDefinition& Entry) mutable {
-					Apply(Source.Get(), Entry);
+				[Source = std::move(Source), Apply = std::move(Apply)](const FMonaAttributeDefinition& Entry, bool& Traversing) mutable {
+					auto Read = [&] {
+						const TGuardValue Reading(Traversing, true);
+						return Source.Get();
+					};
+					Apply(Read(), Entry);
 				});
 		}
 
@@ -673,6 +673,7 @@ namespace Durin
 		friend class FMonaInvalidationWidgetList;
 		friend class FMonaInvalidationRoot;
 		friend class MContainerWidget;
+		friend class MCompoundWidget;
 		friend class FMenuStack;
 		friend class FMonaUser;
 		friend class FMonaFocusReturn;
@@ -686,7 +687,7 @@ namespace Durin
 		std::shared_ptr<const FMonaToolTip> ToolTip;
 		std::weak_ptr<FMonaChildSlot> Incoming;
 		template<typename, EMonaInvalidateWidgetReason, bool, typename> friend class TMonaAttribute;
-		using FEvaluate = std::function<void(const FMonaAttributeDefinition&)>;
+		using FEvaluate = std::function<void(const FMonaAttributeDefinition&, bool&)>;
 		struct FAttributeBinding
 		{
 			const void* Member;
@@ -723,8 +724,7 @@ namespace Durin
 	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
 	auto TMonaAttribute<T, Reason, Visibility, Compare>::SetLocal(MWidget& Owner, T Next) -> bool
 	{
-		const auto* Entry = Owner.GetAttributeDescriptor().Find(Owner, this);
-		return Owner.CanChange() && Store(Owner, std::move(Next), Entry ? *Entry : FMonaAttributeDefinition{});
+		return Owner.CanChange() && Store(Owner, std::move(Next), Owner.GetAttributeDescriptor().GetDefinition(Owner, this));
 	}
 
 	template<typename T, EMonaInvalidateWidgetReason Reason, bool Visibility, typename Compare>
@@ -734,7 +734,7 @@ namespace Durin
 		Owner.AssignSource(this, std::move(Source),
 			[this, &Owner, Changed = std::move(Changed)](T Next, const FMonaAttributeDefinition& Definition) mutable {
 				if (Store(Owner, std::move(Next), Definition) && !Definition.OnChanged) Changed(Value);
-			}, {.AffectsVisibility = Visibility});
+			}, Visibility);
 	}
 
 	// Construct runs once under shared ownership, before the widget is published.
@@ -761,15 +761,10 @@ namespace Durin
 		using FSlots = std::vector<std::shared_ptr<FMonaChildSlot>>;
 		FSlots Slots;
 		FMonaChildView View{std::as_const(Slots), {}};
-		enum class EEdit { Append, Replace, Remove };
-		MONACORE_API auto Edit(EEdit Operation, std::shared_ptr<FMonaChildSlot> Slot) -> bool;
 		MONACORE_API auto Attach(FSlots Batch) -> bool;
-		MONACORE_API auto CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool;
-		auto Remove(const std::shared_ptr<MWidget>& Child) -> bool
-		{
-			auto Slot = Child ? Child->Incoming.lock() : nullptr;
-			return Slot && Edit(EEdit::Remove, std::move(Slot));
-		}
+		auto CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool;
+		MONACORE_API auto Remove(const std::shared_ptr<MWidget>& Child) -> bool;
+		auto Detach(FSlots::iterator It) -> void;
 
 	protected:
 		virtual auto OnSlotsChanged() -> void {}
@@ -797,10 +792,7 @@ namespace Durin
 		auto Construct(FArguments Args) -> void { require(ReplaceContent(Args.Content, Args.Layout)); }
 
 	protected:
-		auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool
-		{
-			return Edit(EEdit::Replace, std::make_shared<FMonaChildSlot>(Child, Slot));
-		}
+		MONACORE_API auto ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool;
 	};
 
 	class MFixedPanel : public MContainerWidget
@@ -808,7 +800,7 @@ namespace Durin
 	protected:
 		auto AppendChild(const std::shared_ptr<MWidget>& Child) -> bool
 		{
-			return Edit(EEdit::Append, std::make_shared<FMonaChildSlot>(Child));
+			return Attach({std::make_shared<FMonaChildSlot>(Child)});
 		}
 		auto DetachChild(const std::shared_ptr<MWidget>& Child) -> bool
 		{
@@ -875,11 +867,11 @@ namespace Durin
 
 		auto AddSlot(FSlotArguments Args) -> bool
 		{
-			return Edit(EEdit::Append, std::make_shared<FSlot>(std::move(Args)));
+			return Attach({std::make_shared<FSlot>(std::move(Args))});
 		}
 		auto SetSlot(FSlotArguments Args) -> bool
 		{
-			if (!Args.Content || Args.Content->GetParent().get() != this) return false;
+			if (!CanChange() || !Args.Content || Args.Content->GetParent().get() != this) return false;
 			auto Slot = std::static_pointer_cast<FSlot>(Args.Content->Incoming.lock());
 			if (Args.Binding) SetSettings(Slot, std::move(*Args.Binding));
 			else SetSettings(Slot, FSlotSettings{std::move(Args.Placement), Args.Layout});
@@ -958,18 +950,10 @@ namespace Durin
 		}
 		auto SetSettings(const std::shared_ptr<FSlot>& Slot, TAttribute<FSlotSettings> Settings) -> void
 		{
-			if (!CanChange())
-			{
-				DeferEdit([this, Weak = std::weak_ptr(Slot), Settings = std::move(Settings)]() mutable {
-					if (auto Live = Weak.lock(); Live && Live->Owner.lock().get() == this)
-						SetSettings(Live, std::move(Settings));
-				});
-				return;
-			}
 			InstallSource(Slot.get(), std::move(Settings),
 				[this, Slot](FSlotSettings Sample, const FMonaAttributeDefinition&) {
 					SlotChanged(Slot->Apply(std::move(Sample)));
-				}, {.Name = "Slot", .Order = std::numeric_limits<size_t>::max()});
+				}, {.Order = std::numeric_limits<size_t>::max()});
 		}
 	};
 

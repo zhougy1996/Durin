@@ -241,7 +241,7 @@ namespace Durin::MainFrame
 			}
 		};
 
-		auto ConsoleRow(const FConsoleRecord& Record, const FConsoleDisplayOptions& Display) -> std::shared_ptr<MWidget>
+		auto ConsoleRow(const FConsoleRecord& Record, const FConsoleDisplayOptions& Display) -> std::shared_ptr<MTableRow>
 		{
 			auto Row = MNew<MTableRow>({});
 			if (Record.Type == EConsoleRecordType::Log) Row->SetToolTipText(FormatConsoleMetadata(Record.Log));
@@ -335,11 +335,10 @@ namespace Durin::MainFrame
 			return static_cast<int32>(It - Items.begin());
 		});
 		List = MNew<MListView<uint64>>({.ItemHeight = 24, .ListItemsSource = std::move(Source), .OnGenerateRow =
-			[Weak, WeakView](uint64 Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
-				const auto S = Weak.lock();
-				const auto* Record = S ? FindRecord(*S, Id) : nullptr;
+			[Output = Args.History, WeakView](uint64 Id, const std::shared_ptr<MTableViewBase>&) {
+				const auto* Record = FindRecord(*Output, Id);
 				auto View = WeakView.lock();
-				if (!Record || !View) return MNew<MLabel>({.Text = ""});
+				require(Record && View);
 				return ConsoleRow(*Record, View->Display);
 			}});
 		List->EnableMeasuredRows();
@@ -401,7 +400,7 @@ namespace Durin::MainFrame
 		Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
 		Input->AddSlot({.Content = Count, .Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
 		AddSlot({.Content = Input});
-		Args.History->OnChanged.AddSP(shared_from_this(), &MConsole::RequestWidgetUpdate);
+		Args.History->OnChanged.AddSP(WeakView, &MConsole::OnHistoryChanged);
 		List->SetOnScrolled([WeakView](FMonaTableScrollMetrics Metrics) {
 			if (auto Self = WeakView.lock())
 			{
@@ -495,6 +494,19 @@ namespace Durin::MainFrame
 		if (!Away) return Follow->SetCaption("Follow", Compact);
 		const auto Pending = Items.end() - std::ranges::upper_bound(Items, LastSeen);
 		Follow->SetCaption(Pending ? std::format("{} new", Pending) : "Latest", Compact && !Pending);
+	}
+
+	auto MConsole::OnHistoryChanged() -> void
+	{
+		// Input can realize rows before the next filtered projection.
+		const auto& Records = History.lock()->GetRecords();
+		if (!VisibleRecords.empty() && (Records.empty() || VisibleRecords.front() < Records.front().Id))
+		{
+			const auto End = Records.empty() ? VisibleRecords.end() : std::ranges::lower_bound(VisibleRecords, Records.front().Id);
+			VisibleRecords.erase(VisibleRecords.begin(), End);
+			List->RequestListRefresh();
+		}
+		RequestWidgetUpdate();
 	}
 
 	auto MConsole::OnWidgetUpdate() -> void

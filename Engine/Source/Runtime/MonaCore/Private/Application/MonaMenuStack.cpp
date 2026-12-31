@@ -47,7 +47,7 @@ namespace Durin
 		const auto Id = MenuId ? MenuId : Stack.front()->Id;
 		auto It = std::ranges::find(Stack, Id, &FMenu::Id);
 		if (It == Stack.end()) return false;
-		if (Root->DefersEdits())
+		if (Root->IsTreeLocked())
 		{
 			Root->Pending.emplace_back([this, Id] { Dismiss(Id); });
 			return true;
@@ -292,7 +292,7 @@ namespace Durin
 			if (Menu->Stack && (Version != Root.HostVersion || Live.empty()
 				|| !Attach(Root, Menu, Live.front().Widget, InitialFocus, Parent, Method))) Menu->Retire();
 		};
-		if (Root.DefersEdits()) Root.Pending.emplace_back(std::move(Commit));
+		if (Root.IsTreeLocked()) Root.Pending.emplace_back(std::move(Commit));
 		else Commit();
 		return Menu->Stack ? Menu : nullptr;
 	}
@@ -473,7 +473,7 @@ namespace Durin
 				if (Owner->HostVersion == Version) Run();
 			});
 		};
-		if (Root->DefersEdits()) Root->Pending.emplace_back(std::move(Finish));
+		if (Root->IsTreeLocked()) Root->Pending.emplace_back(std::move(Finish));
 		else
 		{
 			auto* Owner = Root;

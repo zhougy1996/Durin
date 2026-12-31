@@ -285,7 +285,7 @@ update on attachment and release resources on detachment.
 
 ### Inspecting a surface
 
-The [root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) coordinates attachment, deferred edits and surface geometry. Its [driver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaUpdateDriver.cpp) samples mounted widgets. [Arrangement](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaArrangement.cpp) indexes the same proxies used by the [publisher](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaPaintPublisher.cpp). The [router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaEventRouter.cpp) takes a temporary strong path during delivery. Stored paths and scheduled widget work expire on detach, even if the same object immediately returns to the same surface.
+The [root](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) coordinates attachment, input and surface geometry. Its [driver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaUpdateDriver.cpp) samples mounted widgets. [Arrangement](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaArrangement.cpp) indexes the same proxies used by the [publisher](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaPaintPublisher.cpp). The [router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaEventRouter.cpp) takes a temporary strong path during delivery. Stored paths and scheduled widget work expire on detach, even if the same object immediately returns to the same surface.
 
 In non-Shipping builds, call `Inspect(Pixels)` on the application thread outside dispatch and traversal. Like `Pick`, it can resolve pending layout. The leaf-first path includes disabled hits, ancestor geometry, focus, capture, type and optional name. The returned values do not keep widgets alive.
 
@@ -295,15 +295,15 @@ In non-Shipping builds, call `Inspect(Pixels)` on the application thread outside
 
 ### Registered attributes
 
-[TAttribute](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) carries a constant or a sampled getter. Declare the cache and invalidation reason together, for example `TMonaAttribute<std::string, EMonaInvalidateWidgetReason::Layout> Caption`. The member address identifies the binding on each instance. Register metadata once on the declaring type. Use static names, include the base descriptor and refer to prerequisites by name within the same descriptor. The [descriptor resolver](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaAttribute.cpp) checks duplicate names, missing prerequisites and cycles.
+[TAttribute](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) carries a constant or a sampled getter. Declare the cache and invalidation reason together, for example `TMonaAttribute<std::string, EMonaInvalidateWidgetReason::Layout> Caption`. The member address identifies the binding on each instance. Include the base descriptor and register inputs before the attributes that read them. Visibility bindings run first, then ordinary bindings. Each phase follows registration order.
 
 ```cpp
 auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
 {
     using F = FMonaAttributeDescriptor;
     static const F Descriptor(MSizeBox::GetAttributeDescriptor(), {
-        F::Member<&MPreview::Model>({"Model"}),
-        F::Member<&MPreview::Caption>({"Caption", "Model"})
+        F::Member<&MPreview::Model>(),
+        F::Member<&MPreview::Caption>()
     });
     return Descriptor;
 }
@@ -311,7 +311,7 @@ auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
 
 Call `Caption.Assign(*this, Source)` for either kind of getter or a literal. Assigning a literal unregisters the old getter even when the value compares equal. A control can commit a local change with `SetLocal` and retain the binding. Keep draft input outside the committed cache. A comparison policy on the member decides equality. On change, the widget stores the value, invalidates the declared reason and runs the registered callback. Use `None` if a callback updates children through their setters. See [text](../../../Engine/Source/Runtime/Mona/Private/Widgets/MLabel.cpp) and the [Outliner row](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). A registered change callback takes precedence over a per-assignment callback. For numeric drafts and brushes, the custom setter compares the model input and chooses invalidation based on the edit state or size change.
 
-`FMonaWidgetRoot::Update` evaluates parents before children and the visibility dependency chain before ordinary content. A collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. A prerequisite orders evaluation and does not subscribe the dependent to changes. Use a single snapshot for controls that must agree. Widget and slot getters only read model state. Keep binding changes, slot edits and widget tree mutations out of getters. Use change callbacks to update dependent controls or remove children after a value changes.
+`FMonaWidgetRoot::Update` evaluates parents before children. A collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. Use a single snapshot for controls that must agree. Widget and slot getters only read model state. Keep binding changes, slot edits and widget tree mutations out of getters. Use change callbacks to update dependent controls or remove children after a value changes.
 
 Use `TAttribute<T>::CreateLambda` for values read from a model. `Transform` maps a constant once and adapts a getter for each sample, as in [toolbar slot padding](../../../Engine/Source/Runtime/Mona/Public/Widgets/MIconButton.h). Avoid owning a widget from its binding.
 
@@ -325,7 +325,7 @@ Use `PaintSelf` for local visual changes such as hover or capture. Use `Paint` w
 
 Scrolling must update hit targets and clips together. A scroll, refresh or resize can change which rows are visible. Static siblings retain their appearance.
 
-Tree edits, enabled state and collapse requests made during traversal wait for a safe edit boundary. Explicit invalidations raised by traversal callbacks wait for the next layout refresh so a widget can request another measurement without reentering its current pass. Input-only layout can consume measurement while leaving paint pending.
+Tree edits are synchronous. Keep the mounted tree stable during attribute reads, measure, arrange, paint and ownership notifications. Use `RequestWidgetUpdate()` to make structural changes in `OnWidgetUpdate()`. Explicit invalidations raised by traversal callbacks wait for the next layout refresh so a widget can request another measurement without reentering its current pass. Input-only layout can consume measurement while leaving paint pending.
 
 Mounted containers with dynamic children update their child set after arrangement, outside tree traversal. The root repeats layout when those edits invalidate geometry. A fully clipped or collapsed container receives an empty clip even when an ancestor skips its arrangement.
 
@@ -348,7 +348,7 @@ In Mona, mount [`MNew<MTableView>({.Body = List, .Header = Header})`](../../../E
 - Use the original shared node as the item for an object hierarchy. The typed view owns selection, scroll targets and mounted items. A row holds a weak owner and its current position. Use the typed item supplied at generation for domain actions. The tree indexes its own projection. Positions are valid only for the current order.
 - Supply roots through `.TreeItemsSource = &Roots` and append direct children in `OnGetChildren(Item, Out)` for `MTreeView<T>`. The tree owns its visible order. Borrow the projected range from `GetItems()` only until the next publication.
 
-`OnGenerateRow(Item, OwnerTable)` receives the typed item and a shared pointer to the owning `MTableViewBase`. Return a detached widget. Capture the owner weakly in long-lived callbacks. The view retains each surviving visible item's widget and releases rows that leave the viewport. The list removes the item mapping before `ResetRow`. Use the detached row passed to `OnRowReleased` for cleanup.
+`OnGenerateRow(Item, OwnerTable)` receives the typed item and a shared pointer to the owning `MTableViewBase`. Return a non-null, detached `MTableRowBase` or derived row. Keep the source stable during generation and release. Capture the owner weakly in long-lived callbacks. The view retains each surviving visible item's widget and releases rows that leave the viewport. The list removes the item mapping before `ResetRow`. Use the detached row passed to `OnRowReleased` for cleanup.
 
 [MTileView](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTileView.h)
 takes a minimum width and fixed line height, for example
@@ -377,9 +377,9 @@ enclosing scope at the list boundary. The default visits only mounted controls.
 
 Keep item equality stable across sorting and filtering. Use `IndexOfItem` for the current position. A surviving focused item stays at its previous screen position within scroll limits. Preserve focus, drafts and capture for surviving visible items. Removing an item, hiding the list or scrolling a row out cancels ownership before release. Returning an item later does not restore a cancelled interaction.
 
-Update a retained row directly for a value-only change. `RequestListRefresh()` coalesces updates until layout. After selection repair, the generator compares the clipped window to mounted identities. An unchanged reusable window skips binding. A changed window reuses overlapping identities, updates moved indices and initializes only new rows. Capture survives a refresh if the binding, selection and press geometry remain valid. Use `RebuildList()` to discard all bindings on the next layout, including when switching to a different model that reuses equal items. If generation fails, some rows may be absent until a later layout. Published rows still correspond to the current item order. A replacement published during generation supersedes the unfinished binding. If a generation or release callback requests another refresh, the table retires the partial mapping and requests a new realization on the next widget update. Other views can still publish and receive input.
+Update a retained row directly for a value-only change. `RequestListRefresh()` coalesces updates until layout. After selection repair, the generator compares the clipped window to mounted identities. An unchanged reusable window skips binding. A changed window reuses overlapping identities, updates moved indices and initializes only new rows. Capture survives a refresh if the binding, selection and press geometry remain valid. Use `RebuildList()` to discard all bindings on the next layout, including when switching to a different model that reuses equal items.
 
-`GetVisibleRow(index)`, `WidgetFromItem(item)` and `ItemFromWidget(row)` describe mounted direct rows. `GetRealizedRows()` borrows the mounted rows in display order until the next layout or source change. Use it to update visible presentation without scanning all items. A pending refresh revokes the previous mapping and returns an empty span. A released row no longer identifies a mounted item. `RequestScrollIntoView(item)` schedules local scrolling on the next visible layout without assigning focus. It follows the latest order and takes precedence over focus anchoring. Removal, a rebuild or a subsequent manual offset change cancels it. A clipped ancestor may still limit visibility.
+`GetVisibleRow(index)`, `WidgetFromItem(item)` and `ItemFromWidget(row)` describe mounted direct rows. `GetRealizedRows()` borrows the mounted rows in display order until the next layout or source change. Use it to update visible presentation without scanning all items. A pending refresh revokes the previous mapping and returns an empty view. A released row no longer identifies a mounted item. `RequestScrollIntoView(item)` schedules local scrolling on the next visible layout without assigning focus. It follows the latest order and takes precedence over focus anchoring. Removal, a rebuild or a subsequent manual offset change cancels it. A clipped ancestor may still limit visibility.
 
 ### Virtual list selection
 
@@ -439,7 +439,7 @@ The destination owns hierarchy changes. Validate the business target again on re
 
 ### Table rows
 
-A keyed generator can return an [MTableRowBase](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTableRow.cpp) for custom painting or an [MTableRow](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) for the shared table row style. Both take one child through `SetContent`. Keep the row as the direct list child. Existing generators can still return plain widgets.
+Use [MTableRowBase](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTableRow.cpp) for custom painting or [MTableRow](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) for the shared table row style. Both take one child through `SetContent`. For a plain control, return `MNew<MTableRowBase>({.Content = Control})`.
 
 - Override `InitializeRow` to read the published owner, item and index. Sorting a surviving row updates the index without initializing it again. A pending refresh temporarily revokes lookups. When the list releases a bound row, `ResetRow` runs after detachment and before `OnRowReleased`. Clear per-item subscriptions there. The owner reference is weak.
 - Resolve the current binding by item. The table keeps no spare rows. `RebuildList()` releases the mounted rows and generates the visible range again.
@@ -811,7 +811,7 @@ Pointer routing uses the latest arrangement. Captured presses, movement and rele
 
 Input handlers can dispatch another input and change the tree synchronously. Removing a child releases its slot before the call returns. Reattachment starts a new lifetime. A suspended route stops when its host or leaf retires. A nested change of focus or capture can supersede an outer reply. Nested `Pick` and `GetBubblePath` use published geometry and skip retired mounts. They never enter layout recursively.
 
-Traversal and ownership notifications protect live iterators and transitions. Single-child edits, visibility, enablement and widget focus requests can wait for a safe boundary. Check the return value for synchronous operations such as batch attachment, reordering and root focus assignment. Delayed writes expire with the original mount. Each commit consumes a finite batch. Cancellation revokes replies immediately. Loss notifications run after traversal, including when paint hides the host. Ordinary paint edits wait for a later commit. A rejected capture request never produces a capture-loss notification.
+Focus and menu requests can wait until notification ends. Cancellation revokes replies immediately. Loss notifications run after traversal, including when paint hides the host. A rejected capture request never produces a capture-loss notification.
 
 [FMonaUser](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaUser.h) owns the focus path and drag operation. Each physical pointer has a capture path and per-surface hover samples. [Widget paths](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetPath.h) run from leaf to root. A dispatch pins a temporary strong path of `FMonaArrangedWidget` values. Each node snapshots its geometry before callbacks. Weak paths store no geometry. A fresh route resolves geometry again, including drag feedback after scrolling or a surface scale change. Popup pointer paths terminate at the popup root. Focus paths reach the main content or a top-level popup opened with an initial focus target. Removing, disabling or collapsing a subtree revokes its paths before reuse. An interrupted path cannot bubble past a missing node.
 

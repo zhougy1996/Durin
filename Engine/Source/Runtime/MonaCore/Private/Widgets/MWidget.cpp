@@ -71,7 +71,7 @@ namespace Durin
 			// A prior change notification can remove a later binding, including a child slot.
 			if (Snapshot != Attributes && !std::ranges::contains(*Attributes, Entry)) continue;
 			if (IsCollapsed() && !Entry->Definition.AffectsVisibility) return;
-			Entry->Evaluate(Entry->Definition);
+			Entry->Evaluate(Entry->Definition, Root->bTraversing);
 		}
 	}
 
@@ -125,46 +125,33 @@ namespace Durin
 
 	auto MWidget::RefreshStyle() -> void
 	{
-		const auto Mount = MountGeneration;
 		OnStyleChanged();
-		if (Mount != MountGeneration) return;
-		// Style callbacks may change slots before measurement or retire a sibling.
-		std::vector<FMonaWidgetAttachment> Children;
-		for (const auto& Child : GetChildren()) Children.emplace_back(*Child);
-		for (const auto& Entry : Children)
-			if (auto Child = Entry.Pin()) Child->RefreshStyle();
+		for (const auto& Child : GetChildren()) Child->RefreshStyle();
 	}
 
 	auto MWidget::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
 	{
 		using F = FMonaAttributeDescriptor;
 		static const F Descriptor{
-			F::Member<&MWidget::Visibility>({.Name = "Visibility", .AffectsVisibility = true,
-				.OnChanged = [](MWidget& Widget) {
-					if (!Widget.Root) return;
-					auto* Root = Widget.Root;
-					if (!Widget.IsVisible()) Root->LoseOwnership(&Widget);
-					else Root->ReleaseInvisibleCaptures(Widget);
-					Root->FlushEdits();
-				}}),
-			F::Member<&MWidget::EnabledAttribute>({.Name = "Enabled", .Prerequisite = "Visibility",
-				.OnChanged = [](MWidget& Widget) {
-					if (!Widget.Root) return;
-					Widget.Root->QueueSyntheticMoves();
-					if (!Widget.IsEnabled()) Widget.Root->LoseOwnership(&Widget);
-					Widget.Root->FlushEdits();
-				}})
+			F::Member<&MWidget::Visibility>([](MWidget& Widget) {
+				if (!Widget.Root) return;
+				auto* Root = Widget.Root;
+				if (!Widget.IsVisible()) Root->LoseOwnership(&Widget);
+				else Root->ReleaseInvisibleCaptures(Widget);
+				Root->FlushEdits();
+			}),
+			F::Member<&MWidget::EnabledAttribute>([](MWidget& Widget) {
+				if (!Widget.Root) return;
+				Widget.Root->QueueSyntheticMoves();
+				if (!Widget.IsEnabled()) Widget.Root->LoseOwnership(&Widget);
+				Widget.Root->FlushEdits();
+			})
 		};
 		return Descriptor;
 	}
 
 	auto MWidget::SetEnabled(TAttribute<bool> Value) -> void
 	{
-		if (Root && Root->DefersEdits())
-		{
-			DeferEdit([this, Value = std::move(Value)]() mutable { SetEnabled(std::move(Value)); });
-			return;
-		}
 		EnabledAttribute.Assign(*this, std::move(Value));
 	}
 
@@ -222,22 +209,10 @@ namespace Durin
 
 	auto MWidget::SetVisibility(TAttribute<EMonaVisibility> Value) -> void
 	{
-		if (Root && Root->DefersEdits())
-		{
-			DeferEdit([this, Value = std::move(Value)]() mutable { SetVisibility(std::move(Value)); });
-			return;
-		}
 		Visibility.Assign(*this, std::move(Value));
 	}
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
-
-	auto MWidget::DeferEdit(std::function<void()> Apply) -> void
-	{
-		Root->Pending.emplace_back([Mount = FMonaWidgetAttachment(*this), Apply = std::move(Apply)] {
-			if (auto Owner = Mount.Pin()) Apply();
-		});
-	}
 
 	auto MWidget::Invalidate(EMonaInvalidateWidgetReason Reason) -> void
 	{
@@ -284,8 +259,7 @@ namespace Durin
 
 	auto MBox::SetSize(FVector2f Value) -> void
 	{
-		if (!CanChange()) return DeferEdit([this, Value] { SetSize(Value); });
-		if (Value == Size || Value.x < 0 || Value.y < 0
+		if (!CanChange() || Value == Size || Value.x < 0 || Value.y < 0
 			|| !std::isfinite(Value.x) || !std::isfinite(Value.y)) return;
 		Size = Value;
 		Invalidate(EMonaInvalidateWidgetReason::Layout);
@@ -293,8 +267,7 @@ namespace Durin
 
 	auto MBox::SetColor(uint32 Value) -> void
 	{
-		if (!CanChange()) return DeferEdit([this, Value] { SetColor(Value); });
-		if (Value == Color) return;
+		if (!CanChange() || Value == Color) return;
 		Color = Value;
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}

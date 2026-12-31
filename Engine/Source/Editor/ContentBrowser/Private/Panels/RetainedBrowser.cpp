@@ -276,9 +276,9 @@ namespace Durin::ContentBrowser::Private
 			Options->AddSlot({.Content = Bar, .Layout = {.Padding = {0, 4, 6, 4}}});
 			Root->AddSlot({.Content = Navigation});
 
-			Tree = MNew<MTreeView<FFolder>>({.ItemHeight = 26, .TreeItemsSource = &Folders.Roots, .OnGenerateRow = [Weak](FFolder Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
+			Tree = MNew<MTreeView<FFolder>>({.ItemHeight = 26, .TreeItemsSource = &Folders.Roots, .OnGenerateRow = [Weak](FFolder Id, const std::shared_ptr<MTableViewBase>&) {
 				auto V = Weak.lock();
-				if (!V || V->Lifetime.expired() || !Id) return {};
+				require(V && Id);
 				auto Row = MNew<MIconTreeRow>({.Indent = 14});
 				if (Id == V->Folders.FavoritesGroup)
 				{
@@ -293,6 +293,11 @@ namespace Durin::ContentBrowser::Private
 					return Row;
 				}
 				const auto& Path = Id->Path;
+				if (V->Lifetime.expired())
+				{
+					Row->Bind(FBrowserFolderTree::FolderName(Path), &FMonaStyles::Folder, Id->Root);
+					return Row;
+				}
 				const auto Mount = V->Browser.Model.ResolveMountPath(Path);
 				auto Label = Mount ? Mount.VirtualPath : Path;
 				Row->SetToolTipText(Label);
@@ -326,12 +331,10 @@ namespace Durin::ContentBrowser::Private
 				return ContentBrowserQuery::FRowLess{V->Browser.Model.IsSortAscending()}.Find(Rows, Item);
 			});
 			List = MNew<MListView<FBrowserItem>>({.ItemHeight = 24, .ListItemsSource = std::move(Source), .OnGenerateRow =
-				[Weak](FBrowserItem Id, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
-					auto V = Weak.lock();
-					if (!V || V->Lifetime.expired()) return {};
+				[Drag = StartDrag](FBrowserItem Id, const std::shared_ptr<MTableViewBase>&) {
 					auto Row = MNew<MBrowserRow>({});
 					Row->Record = Id;
-					Row->BeginDrag = V->StartDrag;
+					Row->BeginDrag = Drag;
 					return Row;
 				}, .SelectionMode = EMonaSelectionMode::Multi});
 			List->SetControlSpaceSelectionEnabled(false);

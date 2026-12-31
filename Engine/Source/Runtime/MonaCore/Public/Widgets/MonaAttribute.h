@@ -13,40 +13,40 @@ namespace Durin
 
 	class MWidget;
 
-	// Static names and prerequisites belong to the declaring type. Order is compiled once.
 	struct FMonaAttributeDefinition
 	{
-		std::string_view Name;
-		std::string_view Prerequisite;
 		bool AffectsVisibility = false;
 		void (*OnChanged)(MWidget&) = nullptr;
-		const void* (*Address)(const MWidget&) = nullptr;
 		size_t Order = 0;
 	};
 
+	// Visibility bindings run first. Within each phase, register inputs before their consumers.
 	class FMonaAttributeDescriptor
 	{
+		struct FMember
+		{
+			const void* (*Address)(const MWidget&);
+			void (*OnChanged)(MWidget&);
+		};
+
 	public:
-		MONACORE_API explicit FMonaAttributeDescriptor(std::initializer_list<FMonaAttributeDefinition> Definitions);
-		MONACORE_API FMonaAttributeDescriptor(const FMonaAttributeDescriptor& Parent,
-			std::initializer_list<FMonaAttributeDefinition> Definitions);
-		MONACORE_API auto Find(const MWidget& Owner, const void* Member) const -> const FMonaAttributeDefinition*;
+		MONACORE_API explicit FMonaAttributeDescriptor(std::initializer_list<FMember> Members);
+		MONACORE_API FMonaAttributeDescriptor(const FMonaAttributeDescriptor& Parent, std::initializer_list<FMember> Members);
+		MONACORE_API auto GetDefinition(const MWidget& Owner, const void* Member) const -> FMonaAttributeDefinition;
 
 		template<auto Field>
-		static auto Member(FMonaAttributeDefinition Definition) -> FMonaAttributeDefinition
+		static auto Member(void (*OnChanged)(MWidget&) = nullptr) -> FMember
 		{
 			using Owner = decltype(DeclaringClass(Field));
-			Definition.Address = [](const MWidget& Widget) -> const void* {
+			return {[](const MWidget& Widget) -> const void* {
 				return &(static_cast<const Owner&>(Widget).*Field);
-			};
-			return Definition;
+			}, OnChanged};
 		}
 
 	private:
 		template<typename Owner, typename T>
 		static auto DeclaringClass(T Owner::*) -> Owner;
-		auto Resolve() -> void;
-		std::vector<FMonaAttributeDefinition> Entries;
+		std::vector<FMember> Entries;
 	};
 
 	// Getters only read model state. Apply changes in the attribute's change callback.

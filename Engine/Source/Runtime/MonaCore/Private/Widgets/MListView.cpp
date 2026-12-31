@@ -30,11 +30,10 @@ namespace Durin
 		}};
 	}
 
-	auto MListViewBase::GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>
+	auto MListViewBase::GetVisibleRow(int32 Index) const -> std::shared_ptr<MTableRowBase>
 	{
-		if (IsPendingRefresh() || !Bound || Index < First) return {};
-		const auto Slot = static_cast<size_t>(Index - First);
-		return Slot < GetChildren().size() ? GetChildren()[Slot] : nullptr;
+		const auto Rows = GetRealizedRows();
+		return Index >= First && size_t(Index - First) < Rows.size() ? Rows[Index - First] : nullptr;
 	}
 
 	auto MListViewBase::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
@@ -90,15 +89,27 @@ namespace Durin
 		return GetLineOffset(Anchor) + Within;
 	}
 
-	auto MListViewBase::ReleaseRow(std::shared_ptr<MWidget> Row) -> void
+	auto MListViewBase::BindRows() -> void
 	{
-		DetachChild(Row);
-		if (auto* TableRow = dynamic_cast<MTableRowBase*>(Row.get()); TableRow && !TableRow->Owner.expired())
+		Bound = true;
+		const auto Owner = std::static_pointer_cast<MListViewBase>(shared_from_this());
+		int32 Index = First;
+		for (const auto& Child : GetChildren())
 		{
-			TableRow->Owner.reset();
-			TableRow->Index = -1;
-			TableRow->ResetRow();
+			auto& Row = static_cast<MTableRowBase&>(*Child);
+			Row.Index = Index++;
+			if (!Row.Owner.expired()) continue;
+			Row.Owner = Owner;
+			Row.InitializeRow();
 		}
+	}
+
+	auto MListViewBase::ReleaseRow(std::shared_ptr<MTableRowBase> Row) -> void
+	{
+		require(DetachChild(Row));
+		Row->Owner.reset();
+		Row->Index = -1;
+		Row->ResetRow();
 		if (OnRowReleased) OnRowReleased(Row);
 	}
 

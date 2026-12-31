@@ -8,13 +8,14 @@ namespace Durin
 	class MListViewBase;
 	enum class EMonaItemDropZone { AboveItem, OntoItem, BelowItem };
 
-	// Optional direct child of a keyed list. Selection and keyboard focus belong to the list.
+	// Direct child of a list, tree or tile view. Selection and keyboard focus belong to the list.
 	class MTableRowBase : public MCompoundWidget
 	{
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
 		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
+		auto GetContent() const -> std::shared_ptr<MWidget> { return GetChildren().empty() ? nullptr : GetChildren().front(); }
 		MONACORE_API auto GetOwnerList() const -> std::shared_ptr<MListViewBase>;
 		MONACORE_API auto GetIndexInList() const -> std::optional<int32>;
 		MONACORE_API auto IsItemSelected() const -> bool;
@@ -103,11 +104,6 @@ namespace Durin
 		auto IsVerticalScrollOwner() const -> bool final { return true; }
 		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
 		auto HasDynamicChildren() const -> bool final { return true; }
-		auto OnRootChanged() -> void override { bRefreshDeferred = false; }
-		auto OnWidgetUpdate() -> void override
-		{
-			if (std::exchange(bRefreshDeferred, false)) Invalidate(EMonaInvalidateWidgetReason::Arrange);
-		}
 		auto ApplyOffset(float Value) -> bool;
 		friend class MListViewBase;
 		template<typename> friend class TTypedTableView;
@@ -121,7 +117,6 @@ namespace Durin
 		uint64 Generation = 0;
 		uint64 RowInteractionRevision = 0;
 		bool bRefresh = false;
-		bool bRefreshDeferred = false;
 		FOnScrolled OnScrolled;
 	};
 
@@ -130,16 +125,16 @@ namespace Durin
 	class MListViewBase : public MTableViewBase
 	{
 	public:
-		using FRowReleased = std::function<void(const std::shared_ptr<MWidget>&)>;
+		using FRowReleased = std::function<void(const std::shared_ptr<MTableRowBase>&)>;
 		virtual auto ItemCount() const -> int32 = 0;
 		MONACORE_API auto EnableMeasuredRows() -> void;
 		auto SetTabThroughRows(bool Enabled) -> void { bTabThroughRows = Enabled; }
-		auto GetRealizedRows() const -> const FMonaChildView&
+		auto GetRealizedRows() const
 		{
-			if (IsPendingRefresh() || !Bound) return MWidget::GetChildren();
-			return GetChildren();
+			const auto& Children = IsPendingRefresh() || !Bound ? MWidget::GetChildren() : GetChildren();
+			return Children | std::views::transform([](const auto& Child) { return std::static_pointer_cast<MTableRowBase>(Child); });
 		}
-		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MWidget>;
+		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MTableRowBase>;
 		virtual auto ScrollToRow(int32 Index) -> void = 0;
 		// Hosts may reserve Ctrl+Space for an enclosing command scope.
 		auto SetControlSpaceSelectionEnabled(bool Enabled) -> void
@@ -166,7 +161,8 @@ namespace Durin
 		virtual auto UpdateRowHover(const FMonaDragDropEvent&, EMonaItemDropZone, int32, float) -> void {}
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		MONACORE_API auto MeasureRows() -> float;
-		MONACORE_API auto ReleaseRow(std::shared_ptr<MWidget> Row) -> void;
+		MONACORE_API auto BindRows() -> void;
+		MONACORE_API auto ReleaseRow(std::shared_ptr<MTableRowBase> Row) -> void;
 		MONACORE_API auto IsSelectAll(const FMonaKeyEvent& Event) const -> bool;
 		int32 First = 0;
 		int32 ItemsPerLine = 1;
@@ -198,7 +194,8 @@ namespace Durin
 		using Traits = TMonaListTypeTraits<ItemType>;
 		using NullableItemType = typename Traits::NullableType;
 		using FSelectionChanged = std::function<void(NullableItemType, EMonaSelectInfo)>;
-		using FGenerateItem = std::function<std::shared_ptr<MWidget>(ItemType, const std::shared_ptr<MTableViewBase>&)>;
+		// Return a detached row for every item. Keep the source stable during generation and release.
+		using FGenerateItem = std::function<std::shared_ptr<MTableRowBase>(ItemType, const std::shared_ptr<MTableViewBase>&)>;
 		using FOrder = TMonaItemOrder<ItemType>;
 		struct FScrollAnchor
 		{
@@ -216,23 +213,16 @@ namespace Durin
 		{
 			return Selection.Selector ? NullableItemType(*Selection.Selector) : NullableItemType{};
 		}
-		auto WidgetFromItem(const ItemType& Item) const -> std::shared_ptr<MWidget>
+		auto WidgetFromItem(const ItemType& Item) const -> std::shared_ptr<MTableRowBase>
 		{
 			if (!Bound || IsPendingRefresh()) return {};
 			const auto It = std::ranges::find_if(Mounted, [&](const ItemType& Value) { return typename Traits::Equal{}(Value, Item); });
-			return It == Mounted.end() ? nullptr : GetChildren()[It - Mounted.begin()];
+			return It == Mounted.end() ? nullptr : GetRealizedRows()[It - Mounted.begin()];
 		}
-		auto ItemFromWidget(const MWidget& Row) const -> NullableItemType
+		auto ItemFromWidget(const MTableRowBase& Row) const -> NullableItemType
 		{
-			if (!Bound || IsPendingRefresh()) return {};
-			if (auto* TableRow = dynamic_cast<const MTableRowBase*>(&Row))
-			{
-				if (GetVisibleRow(TableRow->Index).get() != &Row) return {};
-				return Mounted[TableRow->Index - First];
-			}
-			const auto It = std::ranges::find(GetChildren(), &Row, &std::shared_ptr<MWidget>::get);
-			if (It == GetChildren().end()) return {};
-			return Mounted[It - GetChildren().begin()];
+			if (GetVisibleRow(Row.Index).get() != &Row) return {};
+			return Mounted[Row.Index - First];
 		}
 		auto CaptureScrollAnchor() const -> FScrollAnchor
 		{
@@ -390,19 +380,11 @@ namespace Durin
 			if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
 			const auto Mode = Selection.GetMode();
 			if (Mode == EMonaSelectionMode::None || !ItemCount()) return FMonaReply::Unhandled();
-			// Only an unhandled hit on a published row reaches the list.
-			const auto Row = std::ranges::find_if(GetChildren(), [](const auto& Child) { return Child->IsHovered(); });
-			if (Row == GetChildren().end())
-			{
-				if (!Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift))
-					ClearSelection(EMonaSelectInfo::MouseClick);
-			}
-			else
-			{
-				const auto Item = ItemFromWidget(**Row);
-				if (!Item || !IsItemSelectable(Unwrap(Item))) return FMonaReply::Unhandled();
-				SelectOnClick(Unwrap(Item), Event.Mods, false);
-			}
+			// Rows handle their own presses. Only empty space clears selection.
+			if (std::ranges::any_of(GetChildren(), [](const auto& Child) { return Child->IsHovered(); }))
+				return FMonaReply::Unhandled();
+			if (!Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift))
+				ClearSelection(EMonaSelectInfo::MouseClick);
 			return FMonaReply::Handled().SetUserFocus(shared_from_this());
 		}
 
@@ -517,9 +499,14 @@ namespace Durin
 		auto PressRow(int32 Index, const FMonaPointerEvent& Event) -> bool override
 		{
 			const auto Item = Mounted[Index - First];
-			const bool Modified = Selection.Mode == EMonaSelectionMode::Multi && Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift);
-			if (!Modified && IsItemSelected(Item)) return false;
-			SelectOnClick(Item, Event.Mods, true);
+			const bool Multi = Selection.Mode == EMonaSelectionMode::Multi;
+			const bool Range = Multi && Event.Has(EKeyModFlags::Shift);
+			const bool Toggle = Multi && Event.Has(EKeyModFlags::Control);
+			if (!Range && !Toggle && IsItemSelected(Item)) return false;
+			auto Operation = EOperation::Replace;
+			if (Range) Operation = EOperation::AddRange;
+			else if (Toggle || Selection.Mode == EMonaSelectionMode::SingleToggle) Operation = EOperation::Toggle;
+			ApplySelection(Operation, Item, EMonaSelectInfo::MouseClick, true);
 			return true;
 		}
 		auto ReleasePress(int32 Index, const FMonaPointerEvent& Event, bool Changed, bool Hovered) -> void override
@@ -556,16 +543,6 @@ namespace Durin
 			return Changed;
 		}
 
-		auto SelectOnClick(ItemType Item, EKeyModFlags Mods, bool DeferSignal) -> bool
-		{
-			const auto Mode = Selection.GetMode();
-			auto Operation = EOperation::Replace;
-			if (Mode == EMonaSelectionMode::Multi && (Mods & EKeyModFlags::Shift) != EKeyModFlags::None) Operation = EOperation::AddRange;
-			else if (Mode == EMonaSelectionMode::SingleToggle
-				|| (Mode == EMonaSelectionMode::Multi && (Mods & EKeyModFlags::Control) != EKeyModFlags::None)) Operation = EOperation::Toggle;
-			return ApplySelection(Operation, Item, EMonaSelectInfo::MouseClick, DeferSignal);
-		}
-
 		auto ResolveListOffset(bool Reset) -> float override
 		{
 			const auto Clip = GetArrangedClip();
@@ -593,19 +570,9 @@ namespace Durin
 
 		auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override
 		{
-			const int32 Count = ItemCount();
-			UpdateRows(static_cast<int32>(std::min<int64>(Count, int64(Begin) * ItemsPerLine)),
-				static_cast<int32>(std::min<int64>(Count, int64(End) * ItemsPerLine)), Reset);
-			if (IsPendingRefresh())
-			{
-				Bound = false;
-				Mounted.clear();
-				while (!GetChildren().empty()) ReleaseRow(GetChildren().back());
-			}
-		}
-
-		auto UpdateRows(int32 Begin, int32 End, bool Reset) -> void
-		{
+			const auto Items = ItemCount();
+			Begin = static_cast<int32>(std::min<int64>(Items, int64(Begin) * ItemsPerLine));
+			End = static_cast<int32>(std::min<int64>(Items, int64(End) * ItemsPerLine));
 			const auto Count = size_t(End - Begin);
 			if (Bound && First == Begin && Mounted.size() == Count)
 			{
@@ -613,8 +580,8 @@ namespace Durin
 				size_t I = 0;
 				for (; I < Count; ++I)
 				{
-					const auto* Row = dynamic_cast<const MTableRowBase*>(GetChildren()[I].get());
-					if (!typename Traits::Equal{}(Mounted[I], Source.ItemAt(Begin + int32(I))) || (Row && !Row->CanReuseRow())) break;
+					const auto& Row = static_cast<const MTableRowBase&>(*GetChildren()[I]);
+					if (!typename Traits::Equal{}(Mounted[I], Source.ItemAt(Begin + int32(I))) || !Row.CanReuseRow()) break;
 				}
 				if (I == Count) return;
 			}
@@ -627,7 +594,7 @@ namespace Durin
 			for (int32 Index = Begin; Index < End; ++Index)
 			{
 				Next.push_back(Source.ItemAt(Index));
-				Slots.emplace(Next.back(), Next.size() - 1);
+				require(Slots.emplace(Next.back(), Next.size() - 1).second);
 			}
 			Bound = false;
 			const auto Owner = std::static_pointer_cast<MTableViewBase>(shared_from_this());
@@ -635,50 +602,26 @@ namespace Durin
 			for (size_t I = GetChildren().size(); I-- > 0;)
 			{
 				const auto It = Mounted.empty() ? Slots.end() : Slots.find(Mounted[I]);
-				const auto* Row = dynamic_cast<const MTableRowBase*>(GetChildren()[I].get());
-				if (It != Slots.end() && (!Row || Row->CanReuseRow()))
-					Ordered[It->second] = GetChildren()[I];
-				else ReleaseRow(GetChildren()[I]);
-				if (IsPendingRefresh()) return;
+				auto Row = std::static_pointer_cast<MTableRowBase>(GetChildren()[I]);
+				if (It != Slots.end() && Row->CanReuseRow())
+					Ordered[It->second] = std::move(Row);
+				else ReleaseRow(std::move(Row));
 			}
-			for (size_t I = 0; I < Ordered.size(); ++I)
+			for (size_t I = 0; I < Count; ++I)
 			{
 				if (Ordered[I]) continue;
 				auto Row = Generate(Next[I], Owner);
-				if (IsPendingRefresh()) return;
-				if (Row && AppendChild(Row))
-				{
-					Ordered[I] = GetChildren().back();
-					continue;
-				}
-				if (IsPendingRefresh()) return;
-				// A failed generator leaves a contiguous prefix, never a hole.
-				for (size_t J = I + 1; J < Ordered.size(); ++J)
-					if (Ordered[J]) ReleaseRow(Ordered[J]);
-				Ordered.resize(I);
-				break;
+				requiref(Row && AppendChild(Row), "Expected a detached table row at index {}", Begin + I);
+				Ordered[I] = std::move(Row);
 			}
-			if (IsPendingRefresh()) return;
-			if (First != Begin || !std::ranges::equal(GetChildren(), Ordered))
+			require(SetChildOrder(std::move(Ordered)));
+			if (First != Begin)
 			{
-				SetChildOrder(std::move(Ordered));
 				First = Begin;
 				Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			}
-			Next.erase(Next.begin() + GetChildren().size(), Next.end());
 			Mounted = std::move(Next);
-			Bound = true;
-			const auto Rows = Mounted.size();
-			for (size_t I = 0; I < Rows && !IsPendingRefresh(); ++I)
-			{
-				auto* Row = dynamic_cast<MTableRowBase*>(GetChildren()[I].get());
-				if (!Row) continue;
-				const bool NewBinding = Row->Owner.expired();
-				if (NewBinding) Row->Owner = std::static_pointer_cast<MListViewBase>(shared_from_this());
-				const int32 Index = First + static_cast<int32>(I);
-				if (Row->Index != Index) Row->Index = Index;
-				if (NewBinding) Row->InitializeRow();
-			}
+			BindRows();
 		}
 	};
 

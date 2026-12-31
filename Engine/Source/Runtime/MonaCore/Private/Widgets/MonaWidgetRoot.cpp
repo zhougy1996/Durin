@@ -87,17 +87,10 @@ namespace Durin
 	{
 		if (Widget == Content) return true;
 		if (Widget && (Widget->Root || Widget->GetParent())) return false;
-		if (DefersEdits())
-		{
-			Pending.emplace_back([this, Widget, Mount = Widget ? Widget->MountGeneration : 0] {
-				if (!Widget || Widget->MountGeneration == Mount) SetContent(Widget);
-			});
-			return true;
-		}
+		if (IsTreeLocked()) return false;
 		{
 			const auto Changing = Notify();
 			++HostVersion;
-			// Reserve the incoming subtree before notifying callbacks on the outgoing tree.
 			if (Widget) Widget->SetRoot(this);
 			LoseOwnership(nullptr);
 			Invalidation.Widgets.Proxies.clear();
@@ -131,7 +124,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::RefreshLayout(bool ServiceReflow) -> void
 	{
-		if (DefersEdits() || bFlushing) return;
+		if (IsTreeLocked() || bFlushing) return;
 		for (const auto& Request : DeferredInvalidations)
 			if (auto Widget = Request.Widget.Pin())
 				Invalidation.Invalidate(Request.Reason, Widget.get());
@@ -139,11 +132,9 @@ namespace Durin
 		if (Style != RequestedStyle())
 		{
 			Style = RequestedStyle();
-			std::vector<FMonaWidgetAttachment> Trees;
-			if (Content) Trees.emplace_back(*Content);
-			for (auto& Menu : MenuEntries()) if (!Menu->bHosted) Trees.emplace_back(*Menu->Content);
-			for (const auto& Entry : Trees)
-				if (auto Tree = Entry.Pin()) Tree->RefreshStyle();
+			const auto Changing = Notify();
+			if (Content) Content->RefreshStyle();
+			for (auto& Menu : MenuEntries()) if (!Menu->bHosted) Menu->Content->RefreshStyle();
 		}
 		if (Invalidation.NeedsLayout() || !Arrangement.Reveals.empty() || (ServiceReflow && Arrangement.bPendingReflow)) Arrangement.Arrange(*this);
 		FlushLosses();
@@ -272,7 +263,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>
 	{
-		if (!InputDepth && !DefersEdits() && !bFlushing)
+		if (!InputDepth && !IsTreeLocked() && !bFlushing)
 		{
 			RefreshLayout();
 			if (Invalidation.NeedsLayout()) return {};
@@ -282,7 +273,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::FlushEdits() -> void
 	{
-		if (bFlushing || DefersEdits()) return;
+		if (bFlushing || IsTreeLocked()) return;
 		const TGuardValue Committing(bFlushing, true);
 		FlushLosses();
 		// Keep the unprocessed entries visible to ownership cancellation. New edits wait for another boundary.
@@ -346,7 +337,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::PointerLeave() -> void
 	{
-		if (DefersEdits())
+		if (IsTreeLocked())
 		{
 			PendingLosses.emplace_back([this, Id = ActiveId] {
 				FInputScope Scope(*this, Id);
@@ -381,7 +372,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::LoseCapture() -> void
 	{
-		if (DefersEdits())
+		if (IsTreeLocked())
 		{
 			PendingLosses.emplace_back([this, Id = ActiveId, Version = Device().CaptureVersion] {
 				FInputScope Scope(*this, Id);
@@ -418,7 +409,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::FlushLosses() -> void
 	{
-		if (DefersEdits() || (!bCancelPending && PendingLosses.empty())) return;
+		if (IsTreeLocked() || (!bCancelPending && PendingLosses.empty())) return;
 		const TGuardValue Committing(bFlushing, true);
 		auto Losses = std::exchange(PendingLosses, {});
 		for (auto& Loss : Losses)
@@ -438,14 +429,14 @@ namespace Durin
 	auto MWidget::RequestFocus() -> void
 	{
 		if (!Root) return;
-		if (Root->DefersEdits()) Root->Pending.emplace_back(FMonaWidgetRoot::FFocusRequest{Root->ActiveId, FMonaWidgetAttachment(*this)});
+		if (Root->IsTreeLocked()) Root->Pending.emplace_back(FMonaWidgetRoot::FFocusRequest{Root->ActiveId, FMonaWidgetAttachment(*this)});
 		else Root->SetFocus(shared_from_this());
 	}
 
 	auto MWidget::ReleaseFocus() -> void
 	{
 		if (!HasFocus()) return;
-		if (Root->DefersEdits())
+		if (Root->IsTreeLocked())
 			Root->Pending.emplace_back([Mount = FMonaWidgetAttachment(*this), Owner = Root, Id = Root->ActiveId, Version = Root->User().FocusVersion] {
 				FMonaWidgetRoot::FInputScope Scope(*Owner, Id);
 				if (Owner->User().FocusVersion == Version && Mount.Pin()) Owner->SetFocus({});
@@ -455,7 +446,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::SetFocus(const std::shared_ptr<MWidget>& Target) -> bool
 	{
-		if (DefersEdits()) return false;
+		if (IsTreeLocked()) return false;
 		const bool Accepted = User().ChangeFocus(*this, Target, EMonaFocusCause::Direct);
 		FlushEdits();
 		return Accepted && Target == GetFocus();

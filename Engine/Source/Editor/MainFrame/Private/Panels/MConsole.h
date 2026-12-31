@@ -39,6 +39,7 @@ namespace Durin::MainFrame
 		EConsoleIssue IssueFilter = EConsoleIssue::None;
 		ELogLevel Minimum = ELogLevel::Debug;
 		auto BuildVisibleItems(const std::deque<FConsoleRecord>& Records) -> std::vector<uint64>;
+		auto OnHistoryChanged() -> void;
 		auto JumpToLatest() -> void;
 		std::shared_ptr<MIconButton> Warnings, Errors, Follow, Clear;
 		std::vector<uint64> VisibleRecords;

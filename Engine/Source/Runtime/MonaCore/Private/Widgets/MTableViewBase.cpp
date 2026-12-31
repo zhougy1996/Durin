@@ -100,7 +100,6 @@ namespace Durin
 
 	auto MTableViewBase::UpdateChildrenAfterLayout() -> void
 	{
-		if (bRefreshDeferred) return;
 		if (bRefresh)
 		{
 			const auto Version = Generation;
@@ -127,14 +126,7 @@ namespace Durin
 		}
 		const float Applied = Offset;
 		RegenerateItems(Begin, End, Reset);
-		if (bRefresh)
-		{
-			// A replacement source superseded this realization. Let sibling views finish this frame.
-			bRefreshDeferred = true;
-			RequestWidgetUpdate();
-			return;
-		}
-		if (Applied != Offset || PublishedOffset == Offset) return;
+		if (bRefresh || Applied != Offset || PublishedOffset == Offset) return;
 		PublishedOffset = Offset;
 		if (auto Callback = OnScrolled) Callback(GetScrollMetrics());
 	}

@@ -99,12 +99,12 @@ namespace Durin::LevelEditor
 			{
 				using F = FMonaAttributeDescriptor;
 				static const F Descriptor(MTreeRow::GetAttributeDescriptor(), {
-					F::Member<&MOutlinerRow::ActorVisible>({.Name = "ActorVisible", .OnChanged = [](MWidget& Owner) {
+					F::Member<&MOutlinerRow::ActorVisible>([](MWidget& Owner) {
 						auto& Row = static_cast<MOutlinerRow&>(Owner);
 						const auto Show = Row.ActorVisible.Get();
 						Row.SetLabelEnabled(Show.value_or(true));
 						Row.Visibility->SetBrush(Show ? EditorIcon(*Show ? EEditorIcon::Visible : EEditorIcon::Hidden) : FMonaBrush{});
-					}})
+					})
 				});
 				return Descriptor;
 			}
@@ -355,10 +355,9 @@ namespace Durin::LevelEditor
 				TMonaItemsSource<FOutlinerItem>([Weak]() -> std::span<const FOutlinerItem> {
 					if (auto Self = Weak.lock()) return Self->Hierarchy.GetRoots();
 					return {};
-				}), .OnGenerateRow = [Weak, &Owner](FOutlinerItem Id, const std::shared_ptr<MTableViewBase>&)
-				-> std::shared_ptr<MWidget> {
+				}), .OnGenerateRow = [Weak, &Owner](FOutlinerItem Id, const std::shared_ptr<MTableViewBase>&) {
 				auto Self = Weak.lock();
-				if (!Self) return {};
+				require(Self);
 				auto Row = MNew<MOutlinerRow>({.OnToggle = [Weak, &Owner](FOutlinerItem Item) {
 					auto View = Weak.lock();
 					auto Set = Owner.Commands.lock();

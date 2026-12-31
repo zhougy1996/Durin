@@ -11,9 +11,10 @@ namespace Durin
 	{
 		auto Weak = WeakView();
 		DetailTree = MNew<MTreeView<std::shared_ptr<FDetailTreeNode>>>({.ItemHeight = 24, .TreeItemsSource = &RootTreeNodes,
-			.OnGenerateRow = [Weak](const auto& Node, const auto& Owner) -> std::shared_ptr<MWidget> {
-				if (auto Self = Weak.lock()) return Self->OnGenerateRowForDetailTree(Node, Owner);
-				return {};
+			.OnGenerateRow = [Weak](const auto& Node, const auto& Owner) {
+				auto Self = Weak.lock();
+				require(Self);
+				return Self->OnGenerateRowForDetailTree(Node, Owner);
 			},
 			.OnGetChildren = [](const auto& Node, auto& Out) { Out = Node->FilteredChildren; },
 			.OnGetParent = [](const auto& Node) { return Node->Parent.lock(); },

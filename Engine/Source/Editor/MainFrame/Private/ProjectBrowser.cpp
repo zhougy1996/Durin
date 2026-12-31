@@ -31,7 +31,7 @@ namespace Durin::MainFrame
 			}
 		};
 
-		auto ProjectRow(const FRecentProjectInfo& Entry) -> std::shared_ptr<MWidget>
+		auto ProjectRow(const FRecentProjectInfo& Entry) -> std::shared_ptr<MTableRow>
 		{
 			auto Row = MNew<MTableRow>({});
 			auto Content = MNew<MHorizontalBox>({});

@@ -20,7 +20,7 @@ namespace Durin
 	{
 		auto* OldRoot = FocusRoot();
 		if (!Next && OldRoot != &Root) return true;
-		if (OldRoot && OldRoot != &Root && OldRoot->DefersEdits()) return false;
+		if (OldRoot && OldRoot != &Root && OldRoot->IsTreeLocked()) return false;
 		auto NextPath = Root.BuildPath(Next, FMonaWidgetRoot::EPathPurpose::Focus);
 		if (Next && NextPath.empty()) return false;
 		auto Previous = Focus.Leaf();
@@ -44,7 +44,8 @@ namespace Durin
 			return FocusVersion == Version && (Cause == EMonaFocusCause::Cancel || Root.HostVersion == Host) && (!Mount || Mount->Pin());
 		};
 		// Slate visits each path root first, including common ancestors on both sides.
-		auto Changing = [&](const FWidgetPath& Path) {
+		auto Changing = [&](FMonaWidgetRoot& Surface, const FWidgetPath& Path) {
+			const auto Notifying = Surface.Notify();
 			for (const auto& Entry : Path | std::views::reverse)
 			{
 				Entry.Widget->OnFocusChanging(Previous, Next);
@@ -55,9 +56,9 @@ namespace Durin
 		if (OldRoot)
 		{
 			FMonaWidgetRoot::FInputScope Scope(*OldRoot, Id);
-			if (!Changing(PreviousPath)) return false;
+			if (!Changing(*OldRoot, PreviousPath)) return false;
 		}
-		if (!Changing(NextPath)) return false;
+		if (!Changing(Root, NextPath)) return false;
 		if (Next && Root.BuildPath(Next, FMonaWidgetRoot::EPathPurpose::Focus).empty()) return false;
 
 		for (auto& [Key, Device] : Pointers)
@@ -70,7 +71,10 @@ namespace Durin
 		{
 			FMonaWidgetRoot::FInputScope Scope(*OldRoot, Id);
 			if (OldRoot != &Root) OldRoot->Invalidation.RequestFullPaint();
-			Previous->OnFocusLost({Cause, Source, Id});
+			{
+				const auto Notifying = OldRoot->Notify();
+				Previous->OnFocusLost({Cause, Source, Id});
+			}
 			if (!Current()) return false;
 			// Subtree retirement already dismissed menus anchored to the removed branch.
 			if (Cause != EMonaFocusCause::Cancel) OldRoot->DismissMenusOnFocusChange(Previous, Next);

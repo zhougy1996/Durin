@@ -141,10 +141,11 @@ namespace Durin
 	private:
 		friend class MWidget;
 		friend class MContainerWidget;
+		friend class MCompoundWidget;
 		friend class FMenuStack;
 		friend class FMonaUser;
 		friend struct FMonaEventRouter;
-		auto DefersEdits() const -> bool { return bTraversing || bNotifying; }
+		auto IsTreeLocked() const -> bool { return bTraversing || bNotifying; }
 		auto Traverse() { return TGuardValue(bTraversing, true); }
 		auto Notify() { return TGuardValue(bNotifying, true); }
 		auto BeginInput() { return TGuardValue(InputDepth, InputDepth + 1); }

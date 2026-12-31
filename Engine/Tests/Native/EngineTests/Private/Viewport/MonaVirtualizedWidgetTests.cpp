@@ -21,7 +21,7 @@ namespace
 		auto List = MNew<MIndexListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, const std::shared_ptr<MTableViewBase>&) {
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(TAttribute<bool>::CreateLambda([Index] { return Index != 1; }));
-			return Button;
+			return MNew<MTableRowBase>({.Content = Button});
 		}});
 		List->SetTabThroughRows(true);
 		List->SetItemCount(4);
@@ -30,23 +30,23 @@ namespace
 		ASSERT_TRUE(Root.SetContent(List));
 		Root.Update();
 		ASSERT_TRUE(List->GetVisibleRow(1));
-		EXPECT_FALSE(List->GetVisibleRow(1)->IsEnabled());
-		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		EXPECT_FALSE(List->GetVisibleRow(1)->GetContent()->IsEnabled());
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)->GetContent()));
 		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
 		ASSERT_TRUE(Root.GetFocus());
-		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(2));
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(2)->GetContent());
 		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Previous));
-		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0));
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0)->GetContent());
 	}
 
 	TEST(MonaVirtualizedWidgetTests, TabCrossesNonFocusablePagesAndExitsAtTheBoundary)
 	{
-		auto List = MNew<MIndexListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, const std::shared_ptr<MTableViewBase>&) -> std::shared_ptr<MWidget> {
-			if (Index == 2) return MNew<MLabel>({.Text = "Read only"});
-			if (Index == 3 || Index == 5) return MNew<MSizeBox>({});
+		auto List = MNew<MIndexListView>({.ItemHeight = 32, .OnGenerateRow = [](int32 Index, const std::shared_ptr<MTableViewBase>&) {
+			if (Index == 2) return MNew<MTableRowBase>({.Content = MNew<MLabel>({.Text = "Read only"})});
+			if (Index == 3 || Index == 5) return MNew<MTableRowBase>({.Content = MNew<MSizeBox>({})});
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(Index != 1);
-			return Button;
+			return MNew<MTableRowBase>({.Content = Button});
 		}});
 		ASSERT_TRUE(List->SetItemCount(6));
 		auto Form = MNew<MVerticalBox>({});
@@ -57,18 +57,18 @@ namespace
 		ASSERT_TRUE(Root.SetSurface({160, 96}, 1));
 		ASSERT_TRUE(Root.SetContent(Form));
 		Root.Update();
-		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)->GetContent()));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 		EXPECT_EQ(Root.GetFocus(), After);
 		List->SetTabThroughRows(true);
-		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)->GetContent()));
 		auto Tab = [&] { return Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}); };
 		ASSERT_TRUE(Tab());
 		ASSERT_TRUE(Root.GetFocus());
-		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(4));
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(4)->GetContent());
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
 		ASSERT_TRUE(Root.GetFocus());
-		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0));
+		EXPECT_EQ(Root.GetFocus(), List->GetVisibleRow(0)->GetContent());
 		ASSERT_TRUE(Tab());
 		ASSERT_TRUE(Tab());
 		EXPECT_EQ(Root.GetFocus(), After);
@@ -82,7 +82,7 @@ namespace
 			if (Index == 2 && Interrupt) std::exchange(Interrupt, {})();
 			auto Button = MNew<MButton>({.Caption = std::to_string(Index)});
 			Button->SetEnabled(Index != 1);
-			return Button;
+			return MNew<MTableRowBase>({.Content = Button});
 		}});
 		List->SetTabThroughRows(true);
 		ASSERT_TRUE(List->SetItemCount(4));
@@ -96,19 +96,10 @@ namespace
 		ASSERT_TRUE(Root.GetCapture());
 		EXPECT_FALSE(Root.Navigate(EMonaNavigation::Next));
 		Root.LoseCapture();
-		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
+		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)->GetContent()));
 		Interrupt = [&] { Root.SetFocus(Other); };
 		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
 		EXPECT_EQ(Root.GetFocus(), Other);
-
-		List->SetScrollOffset(0);
-		Root.Update();
-		ASSERT_TRUE(Root.SetFocus(List->GetVisibleRow(0)));
-		Interrupt = [&] { List->SetItemCount(1); };
-		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
-		Root.Update();
-		EXPECT_FALSE(Root.GetFocus());
-		EXPECT_TRUE(List->GetVisibleRow(0));
 	}
 
 	TEST(MonaVirtualizedWidgetTests, TilesNavigateAndReflowByItemWithoutBuildingTheWholeSource)
@@ -247,7 +238,7 @@ namespace
 			.OnGenerateRow = [&](uint64 Id, const std::shared_ptr<MTableViewBase>&) {
 				auto Caption = Id == 1 ? TAttribute<std::string>::CreateLambda([&] { return Text; })
 					: TAttribute<std::string>(Text);
-				return MNew<MWrappedLabel>({.Text = std::move(Caption)});
+				return MNew<MTableRowBase>({.Content = MNew<MWrappedLabel>({.Text = std::move(Caption)})});
 			}});
 		List->EnableMeasuredRows();
 		FMonaWidgetRoot Root;

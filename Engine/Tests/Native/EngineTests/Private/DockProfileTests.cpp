@@ -144,7 +144,7 @@ namespace Durin::MainFrame
 			EXPECT_EQ(Requests, 1);
 			static const std::vector<uint64> Items{1};
 			auto List = MNew<MListView<uint64>>({.ItemHeight = 24, .ListItemsSource = &Items,
-				.OnGenerateRow = [](uint64, const std::shared_ptr<MTableViewBase>&) { return MNew<MBox>({.Size = FVector2f{24, 24}, .Color = 0xffffffff}); }});
+				.OnGenerateRow = [](uint64, const std::shared_ptr<MTableViewBase>&) { return MNew<MTableRowBase>({}); }});
 			ASSERT_TRUE(List->SetSelectionMode(EMonaSelectionMode::Multi));
 			ASSERT_TRUE(Window->SetContent(List));
 			Root.Update();

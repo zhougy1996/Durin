@@ -119,11 +119,11 @@ namespace Durin
 		{
 			using F = FMonaAttributeDescriptor;
 			static const F Descriptor(MIconButton::GetAttributeDescriptor(), {
-				F::Member<&MEditorTool::State>({.Name = "State", .AffectsVisibility = true}),
-				F::Member<&MEditorTool::Compact>({"Compact", "State"}),
-				F::Member<&MEditorTool::Label>({"Label", "Compact"}),
-				F::Member<&MEditorTool::Chord>({"Chord", "Label"}),
-				F::Member<&MEditorTool::Shortcut>({"Shortcut", "Label"})
+				F::Member<&MEditorTool::State>(),
+				F::Member<&MEditorTool::Compact>(),
+				F::Member<&MEditorTool::Label>(),
+				F::Member<&MEditorTool::Chord>(),
+				F::Member<&MEditorTool::Shortcut>()
 			});
 			return Descriptor;
 		}
@@ -187,7 +187,7 @@ namespace Durin
 		EEditorIcon Icon, CheckedIcon;
 		bool bTabIndicator = false;
 		std::string Hint, CheckedHint;
-		TMonaAttribute<FUIActionState> State;
+		TMonaAttribute<FUIActionState, EMonaInvalidateWidgetReason::None, true> State;
 		TMonaAttribute<bool> Compact;
 		TMonaAttribute<std::string> Label, Shortcut;
 		TMonaAttribute<FInputChord> Chord;

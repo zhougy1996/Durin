@@ -13,13 +13,12 @@ namespace Durin
 	auto MContainerWidget::Attach(FSlots Batch) -> bool
 	{
 		if (Batch.empty()) return true;
-		if (Root && Root->DefersEdits()) return false;
+		if (Root && Root->IsTreeLocked()) return false;
 		std::unordered_set<MWidget*> Seen;
 		for (const auto& Slot : Batch)
 			if (!Slot->IsValid() || !CanAttach(Slot->Content)
 				|| (Batch.size() > 1 && !Seen.insert(Slot->Content.get()).second)) return false;
 
-		// Reserve the complete batch before any root-change callback can adopt a sibling.
 		for (const auto& Slot : Batch)
 		{
 			Slot->Owner = weak_from_this();
@@ -35,56 +34,42 @@ namespace Durin
 		return true;
 	}
 
-	auto MContainerWidget::Edit(EEdit Operation, std::shared_ptr<FMonaChildSlot> Slot) -> bool
+	auto MContainerWidget::Detach(FSlots::iterator It) -> void
 	{
-		if (Operation == EEdit::Replace && !Slot->IsValid()) return false;
-		auto& Child = Slot->Content;
-		const bool TargetsSlot = Operation == EEdit::Remove;
-		if (TargetsSlot && (!Child || Child->GetParent().get() != this)) return false;
-		if (Root && Root->DefersEdits())
-		{
-			const bool Existing = TargetsSlot || (Operation == EEdit::Replace && Child && Child->GetParent().get() == this);
-			if (!Existing && Child && !CanAttach(Child)) return false;
-			auto Expected = Existing ? Child->Incoming : std::weak_ptr<FMonaChildSlot>{};
-			DeferEdit([this, Operation, Slot, Expected, Existing, Mount = Child ? Child->MountGeneration : 0] {
-				if (Slot->Content && Slot->Content->MountGeneration != Mount) return;
-				if (Existing && (Expected.expired() || Expected.lock() != Slot->Content->Incoming.lock())) return;
-				Edit(Operation, Slot);
-			});
-			return true;
-		}
-		if (Operation == EEdit::Append) return Attach({Slot});
-		if (Operation == EEdit::Replace && Child && Child->GetParent().get() == this)
-		{
-			auto Live = Child->Incoming.lock();
-			SlotChanged(Live->ApplyLayout(Slot->Layout));
-			return true;
-		}
+		auto& Slot = *It;
+		if (Root) Root->LoseOwnership(Slot->Content.get());
+		Slot->Content->SetRoot(nullptr);
+		UnbindAttribute(Slot.get());
+		Slot->Owner.reset();
+		Slot->Content->Incoming.reset();
+		Slots.erase(It);
+	}
 
-		// Reserve the replacement before sending capture and focus loss to the outgoing child.
-		if (Operation == EEdit::Replace && Child)
+	auto MContainerWidget::Remove(const std::shared_ptr<MWidget>& Child) -> bool
+	{
+		if ((Root && Root->IsTreeLocked()) || !Child || Child->GetParent().get() != this) return false;
+		Detach(std::ranges::find(Slots, Child->Incoming.lock()));
+		SlotChanged();
+		if (Root) Root->FlushEdits();
+		return true;
+	}
+
+	auto MCompoundWidget::ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Layout) -> bool
+	{
+		if ((Root && Root->IsTreeLocked()) || !Layout.IsValid()) return false;
+		if (Child && Child->GetParent().get() == this)
 		{
-			if (!CanAttach(Child)) return false;
-			Slot->Owner = weak_from_this();
-			Child->Incoming = Slot;
+			SlotChanged(Slots.front()->ApplyLayout(Layout));
+			return true;
 		}
-		auto It = Operation == EEdit::Remove ? std::ranges::find(Slots, Child->Incoming.lock()) : Slots.begin();
-		if (It != Slots.end())
-		{
-			auto Old = (*It)->Content;
-			if (Root) Root->LoseOwnership(Old.get());
-			Old->SetRoot(nullptr);
-			UnbindAttribute(It->get());
-			(*It)->Owner.reset();
-			Old->Incoming.reset();
-			Slots.erase(It);
-		}
-		else if (!Child) return true;
-		if (Operation == EEdit::Replace && Child)
-		{
-			Slots.push_back(Slot);
-			Child->SetRoot(Root);
-		}
+		if (!Child) return Slots.empty() || Remove(Slots.front()->Content);
+		if (!CanAttach(Child)) return false;
+		auto Slot = std::make_shared<FMonaChildSlot>(Child, Layout);
+		Slot->Owner = weak_from_this();
+		Child->Incoming = Slot;
+		if (!Slots.empty()) Detach(Slots.begin());
+		Slots.push_back(Slot);
+		Slot->Content->SetRoot(Root);
 		SlotChanged();
 		if (Root) Root->FlushEdits();
 		return true;
@@ -92,7 +77,7 @@ namespace Durin
 
 	auto MContainerWidget::SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool
 	{
-		if (Root && Root->DefersEdits()) return false;
+		if (Root && Root->IsTreeLocked()) return false;
 		if (std::ranges::equal(View, Order)) return true;
 		if (Slots.size() != Order.size()) return false;
 		std::unordered_set<MWidget*> Seen;
