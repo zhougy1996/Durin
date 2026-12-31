@@ -2902,7 +2902,7 @@ namespace Durin::RHICommandListTest
 					constexpr auto Read = ERHIAccess::ComputeShaderRead;
 					const auto Bytes = FRHITransitionInfo::Whole(Buffer.GetReference(), ERHIAccess::Discard, Read);
 					const auto Texture = FRHITransitionInfo::Whole(Image.GetReference(), ERHIAccess::Discard, Read);
-					auto UseBuffer = [&] { Compute.ValidateAccess({Buffer}, Read); };
+					auto UseBuffer = [&] { Compute.ValidateAccess({Buffer.GetReference()}, Read); };
 					auto UseImage = [&] {
 						Compute.ValidateAccess({Image, Texture.Range}, Read, RHIValidation::EAccessCheck::Binding);
 					};

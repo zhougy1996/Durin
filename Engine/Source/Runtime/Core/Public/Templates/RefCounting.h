@@ -6,6 +6,37 @@
 
 namespace Durin
 {
+	// The last owner destroys the object on the releasing thread.
+	class FRefCountedObject
+	{
+	public:
+		FRefCountedObject() = default;
+		FRefCountedObject(const FRefCountedObject&) = delete;
+		auto operator=(const FRefCountedObject&) -> FRefCountedObject& = delete;
+
+		auto AddRef() const noexcept -> void
+		{
+			References.fetch_add(1, std::memory_order_relaxed);
+		}
+
+		auto Release() const noexcept -> void
+		{
+			if (References.fetch_sub(1, std::memory_order_acq_rel) == 1) delete this;
+		}
+
+	protected:
+		virtual ~FRefCountedObject() = default;
+
+		// A snapshot only. The caller must exclude concurrent acquisition to infer exclusivity.
+		auto HasUniqueReference() const noexcept -> bool
+		{
+			return References.load(std::memory_order_relaxed) == 1;
+		}
+
+	private:
+		mutable std::atomic<uint32> References{0};
+	};
+
 	template<typename ReferencedType>
 	class TRefCountPtr
 	{
@@ -22,22 +53,15 @@ namespace Durin
 		}
 
 		TRefCountPtr(const TRefCountPtr& Copy)
+			: TRefCountPtr(Copy.Reference)
 		{
-			Reference = Copy.Reference;
-			if (Reference)
-			{
-				Reference->AddRef();
-			}
 		}
 
 		template<typename CopyReferencedType>
+			requires std::convertible_to<CopyReferencedType*, ReferencedType*>
 		TRefCountPtr(const TRefCountPtr<CopyReferencedType>& Copy)
+			: TRefCountPtr(Copy.GetReference())
 		{
-			Reference = static_cast<ReferencedType*>(Copy.GetReference());
-			if (Reference)
-			{
-				Reference->AddRef();
-			}
 		}
 
 		TRefCountPtr(TRefCountPtr&& Move) noexcept
@@ -47,9 +71,10 @@ namespace Durin
 		}
 
 		template<typename MoveReferencedType>
-		explicit TRefCountPtr(TRefCountPtr<MoveReferencedType>&& Move) noexcept
+			requires std::convertible_to<MoveReferencedType*, ReferencedType*>
+		TRefCountPtr(TRefCountPtr<MoveReferencedType>&& Move) noexcept
 		{
-			Reference = static_cast<ReferencedType*>(Move.GetReference());
+			Reference = Move.Reference;
 			Move.Reference = nullptr;
 		}
 
@@ -91,6 +116,7 @@ namespace Durin
 		}
 
 		template<typename CopyReferencedType>
+			requires std::convertible_to<CopyReferencedType*, ReferencedType*>
 		FORCEINLINE auto operator=(const TRefCountPtr<CopyReferencedType>& Copy) -> TRefCountPtr&
 		{
 			*this = Copy.GetReference();
@@ -113,6 +139,7 @@ namespace Durin
 		}
 
 		template<typename MoveReferencedType>
+			requires std::convertible_to<MoveReferencedType*, ReferencedType*>
 		auto operator=(TRefCountPtr<MoveReferencedType>&& InMovePtr) noexcept -> TRefCountPtr&
 		{
 			// InMovePtr is a different object, so we don't need to check if this != &InMovePtr. We can directly move the reference and release the old one.
@@ -130,7 +157,11 @@ namespace Durin
 
 		FORCEINLINE auto GetReference() const -> ReferencedType* { return Reference; }
 
-		FORCEINLINE auto GetRefCount() const -> int32 { return Reference->GetRefCount(); }
+		FORCEINLINE auto GetRefCount() const -> int32
+			requires requires (ReferencedType* Ptr) { { Ptr->GetRefCount() } -> std::convertible_to<int32>; }
+		{
+			return Reference ? Reference->GetRefCount() : 0;
+		}
 
 		FORCEINLINE void Swap(TRefCountPtr& InPtr)
 		{

@@ -5,6 +5,7 @@
 #include "RHICapabilities.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
+#include "Templates/RefCounting.h"
 
 namespace Durin
 {
@@ -147,8 +148,11 @@ namespace Durin
 
 	struct FRendererRDGAllocator::FState
 	{
-		struct FPoolEntry
+		struct FPoolEntry : FRefCountedObject
 		{
+			// Only the render thread acquires entries. Workers can only release them.
+			auto IsFree() const -> bool { return HasUniqueReference(); }
+
 			uint64 LastBatch = 0;
 			uint32 LastEnd = 0;
 			uint64 Sequence = 0;
@@ -178,13 +182,13 @@ namespace Durin
 			{
 				std::set<size_t> Physical;
 			};
-			std::vector<std::shared_ptr<FEntry>> Entries;
+			std::vector<TRefCountPtr<FEntry>> Entries;
 			std::unordered_map<Descriptor, FBucket, FDescriptorHash> Buckets;
 
 			auto begin() { return Entries.begin(); }
 			auto end() { return Entries.end(); }
 			auto size() const -> size_t { return Entries.size(); }
-			auto operator[](size_t Index) const -> const std::shared_ptr<FEntry>& { return Entries[Index]; }
+			auto operator[](size_t Index) const -> const TRefCountPtr<FEntry>& { return Entries[Index]; }
 
 			auto clear() -> void
 			{
@@ -212,7 +216,7 @@ namespace Durin
 				if (std::erase_if(Entries, Remove) != 0) RebuildIndices();
 			}
 
-			auto Add(std::shared_ptr<FEntry> Entry) -> void
+			auto Add(TRefCountPtr<FEntry> Entry) -> void
 			{
 				Entries.push_back(std::move(Entry));
 				IndexEntry(Entries.size() - 1);
@@ -230,7 +234,7 @@ namespace Durin
 	{
 		// Workers can drop these references without touching either pool.
 		uint64 Batch;
-		std::vector<std::shared_ptr<const FState::FPoolEntry>> Active;
+		std::vector<TRefCountPtr<const FState::FPoolEntry>> Active;
 	};
 
 	FRendererRDGAllocator::FRendererRDGAllocator()
@@ -368,7 +372,7 @@ namespace Durin
 			size_t TextureIndex = 0, BufferIndex = 0;
 			std::unordered_set<uint64> Evicted;
 			auto SkipBusy = [](auto& Pool, size_t& Index) {
-				while (Index < Pool.size() && Pool[Index].use_count() > 1) ++Index;
+				while (Index < Pool.size() && !Pool[Index]->IsFree()) ++Index;
 			};
 			const auto Target = RetainedPoolBudget - std::min(Bytes, RetainedPoolBudget);
 			while (State->RetainedBytes > Target)
@@ -398,14 +402,14 @@ namespace Durin
 		};
 		auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
 			using FEntry = typename std::remove_reference_t<decltype(Pool)>::FEntry;
-			std::shared_ptr<FEntry> Entry;
+			TRefCountPtr<FEntry> Entry;
 			const auto Bucket = Pool.Buckets.find(Key);
 			if (Bucket != Pool.Buckets.end())
 				for (size_t Index : Bucket->second.Physical)
 				{
 					const auto& Available = Pool[Index];
 					// Only this allocation batch can reuse a live entry across disjoint intervals.
-					if (Available.use_count() > 1 && (Available->LastBatch != Scope.Batch || bAliasable
+					if (!Available->IsFree() && (Available->LastBatch != Scope.Batch || bAliasable
 						|| Available->LastEnd >= Backing.Begin)) continue;
 					Entry = Available;
 					break;
@@ -417,7 +421,7 @@ namespace Durin
 			else
 			{
 				MakeRoom();
-				Entry = std::make_shared<FEntry>();
+				Entry = MakeRefCount<FEntry>();
 				Entry->Key = Key;
 				Entry->Physical = Create();
 				if (!Entry->Physical && bAliasable) return false;
@@ -431,7 +435,7 @@ namespace Durin
 			Entry->LastEnd = Backing.End;
 			Entry->ObservationTag = Request.ObservationTag;
 			Backing.PhysicalAllocationId = Entry->Sequence + 1;
-			Bind(*Entry);
+			Bind(*Entry.GetReference());
 			if (Request.bExtracted)
 			{
 				const auto Id = Backing.PhysicalAllocationId;

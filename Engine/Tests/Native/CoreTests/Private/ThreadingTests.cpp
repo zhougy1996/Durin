@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include "CoreGlobals.h"
 #include "Templates/FunctionWithContext.h"
+#include "Templates/RefCounting.h"
 #include "HAL/PlatformLTS.h"
 #include "Threading/QueuedThreadPool.h"
 #include "Threading/Mutex.h"
@@ -18,6 +19,48 @@ namespace Durin
 {
 	namespace
 	{
+		template<typename T>
+		concept CQueryableReference = requires (const TRefCountPtr<T>& Ptr) { Ptr.GetRefCount(); };
+
+		TEST(RefCounting, TransfersOwnershipAcrossTypesAndReleasesOnLastThread)
+		{
+			struct FObject final : FRefCountedObject
+			{
+				explicit FObject(int& Count) : Destroyed(Count) {}
+				~FObject() override { ++Destroyed; }
+				auto IsUnique() const -> bool { return HasUniqueReference(); }
+				int& Destroyed;
+			};
+			using FBasePtr = TRefCountPtr<const FRefCountedObject>;
+			using FPtr = TRefCountPtr<FObject>;
+			static_assert(!CQueryableReference<FObject>);
+			static_assert(!std::is_constructible_v<FPtr, const TRefCountPtr<FRefCountedObject>&>);
+			static_assert(!std::is_assignable_v<FPtr&, TRefCountPtr<FRefCountedObject>&&>);
+			static_assert(!std::is_constructible_v<FPtr, TRefCountPtr<const FObject>&&>);
+
+			int Destroyed = 0;
+			auto Owner = MakeRefCount<FObject>(Destroyed);
+			EXPECT_TRUE(Owner->IsUnique());
+			FBasePtr Copy = Owner;
+			EXPECT_FALSE(Owner->IsUnique());
+			Copy = nullptr;
+			EXPECT_TRUE(Owner->IsUnique());
+			FBasePtr Moved = std::move(Owner);
+			EXPECT_FALSE(Owner);
+			std::thread([Last = std::move(Moved)]() mutable { Last = nullptr; }).join();
+			EXPECT_EQ(Destroyed, 1);
+		}
+
+		TEST(RefCounting, EmptyQueryablePointerReportsZero)
+		{
+			struct FQueryable final : FRefCountedObject
+			{
+				auto GetRefCount() const -> uint32 { return 1; }
+			};
+			TRefCountPtr<FQueryable> Empty;
+			EXPECT_EQ(Empty.GetRefCount(), 0);
+		}
+
 		class FSignalRunnable final : public FRunnable
 		{
 		public:

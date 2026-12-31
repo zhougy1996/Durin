@@ -19,6 +19,14 @@ this plan's Stage 0 commit: `RendererRDGAllocatorTests` passed on
 extraction, alias fallback, budget pressure and recording references that
 outlive pool release. No GPU execution policy changed.
 
+Stage 0 follow-up at base `b4607bf002` with the intrusive ownership changes:
+the Win64 Debug editor preset built `all`. CoreConcurrencyTests,
+DerivedDataCacheTests, RHICommandListTests, RenderContractTests,
+RendererRDGAllocatorTests and SandboxGameplayTests passed. The RHI target
+passed again after making a test's raw pointer conversion explicit.
+The other five selections had unchanged inputs. Native Metal and timing
+qualification remain open.
+
 ## Goal
 
 Overlap CPU recording and graph disposal with subsequent render work.
@@ -67,6 +75,9 @@ Never wait under a lock or let a worker require the blocked render thread.
 
 - [x] Replace pool borrower pointers and destructor scans with counted
   texture and buffer entries. Keep pool mutation on the render thread.
+- [x] Use Core's thread-safe `FRefCountedObject` and `TRefCountPtr` for pool
+  entries. Restrict the uniqueness check to the render-thread acquisition
+  path and keep recording completion independent of the count.
 - [x] Distinguish graph reservation from RHI references. Permit reuse in
   one batch only for compatible ordered intervals. Protect active entries
   from eviction and remove extracted entries from future lookup.
