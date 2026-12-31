@@ -79,14 +79,12 @@ namespace Durin::ContentBrowser::Private
 			std::function<void(float)> OnZoom;
 		};
 		auto Construct(FArguments Args) -> void;
-		auto RequestListRefresh() -> void override;
 		auto FirstVisibleKey() const -> FContentBrowserItemKey;
 		auto IsCursorVisible() const -> bool;
 		auto ReleaseImages() -> void;
 		std::function<std::shared_ptr<FMonaDragDropOperation>(FBrowserItem)> BeginDrag;
 		auto Hit(FVector2f Point) const -> FBrowserItem;
-		std::function<void()> OnVisibleRowsChanged;
-		auto RequestThumbnails(FContentBrowserThumbnailReferences& References, const FContentBrowserItemRange& Items) -> void;
+		std::function<void(std::span<const FBrowserItem>, size_t, size_t)> OnThumbnailWindowChanged;
 		auto Present(const FContentBrowserThumbnailReferences& References) -> void;
 		auto GetTileLayout() const -> const FBrowserTileLayout& { return Tile; }
 

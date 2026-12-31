@@ -2,17 +2,16 @@
 
 #include "CoreMinimal.h"
 #include "Delegates/Delegate.h"
+#include "Misc/ContentChanges.h"
 
 #include "Thumbnail/AssetThumbnail.h"
 #include "Thumbnail/AssetThumbnailTypes.h"
 #include "AssetRegistry/Catalog.h"
-#include "ContentBrowserItem.h"
+#include "Panels/ContentBrowserQuery.h"
+#include "Assets/SourceImageThumbnailCache.h"
 
 namespace Durin::ContentBrowser::Private
 {
-	class FSourceImageThumbnailCache;
-	class FContentBrowserItemRange;
-
 	// Keeps ordinary-file previews private while asset entries are represented by
 	// lightweight FAssetThumbnail references into the manager-owned shared pool.
 	class FContentBrowserThumbnailReferences
@@ -24,38 +23,28 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserThumbnailReferences(const FContentBrowserThumbnailReferences&) = delete;
 		FContentBrowserThumbnailReferences& operator=(const FContentBrowserThumbnailReferences&) = delete;
 
-		auto BeginFrame() -> void;
-		// Renew only the resources held by the current visible and prefetch rows.
-		auto HasDemand() const -> bool { return !SourcePaths.empty() || !AssetThumbnails.empty(); }
+		auto HasDemand() const -> bool { return bHasDemand; }
 		auto Tick() -> bool;
-		auto RequestRows(const FContentBrowserItemRange& Items, size_t Columns, size_t First, size_t End) -> void;
-		auto Request(const FContentBrowserItem& Item, EAssetThumbnailPriority Priority) -> void;
-		auto Find(const FContentBrowserItemKey& Identity) const -> FAssetThumbnailView;
-		auto EndFrame() -> void;
+		auto UpdateWindow(std::span<const FBrowserItem> Items, size_t FirstVisible, size_t VisibleCount) -> void;
+		auto Find(const FBrowserItem& Item) const -> FAssetThumbnailView;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;
-		auto ApplyContentChanges(const FContentChangeBatch& Changes) -> void;
+		auto ApplyContentChanges(std::span<const FContentChange> Changes) -> void;
 
 	private:
-		std::unique_ptr<FSourceImageThumbnailCache> SourceImages;
-		std::unordered_set<FContentBrowserItemKey, FContentBrowserItemKeyHash> RequestedItems;
-		struct FSourceRequest
-		{
-			std::string Path;
-			uintmax_t Bytes;
-			std::filesystem::file_time_type Time;
-			EAssetThumbnailPriority Priority;
-			FAssetThumbnailView Published;
-		};
-		std::unordered_map<FContentBrowserItemKey, FSourceRequest, FContentBrowserItemKeyHash> SourcePaths;
-		struct FCachedAssetThumbnail
+		struct FEntry
 		{
 			std::unique_ptr<FAssetThumbnail> Thumbnail;
-			std::string AssetPath;
+			std::optional<FSourceImageThumbnailRequest> Source;
 			EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Prefetch;
+			bool bAssetChanged = false;
 			FAssetThumbnailView Published;
 		};
+		static auto Resolve(const FContentBrowserItem& Item, FEntry& Entry) -> void;
+
+		FSourceImageThumbnailCache SourceImages;
+		std::unordered_map<FBrowserItem, FEntry> Relevant;
 		FDelegateHandle AssetQueryChanged;
-		std::unordered_map<FContentBrowserItemKey, FCachedAssetThumbnail, FContentBrowserItemKeyHash> AssetThumbnails;
+		bool bHasDemand = false;
 	};
 } // namespace Durin::ContentBrowser::Private

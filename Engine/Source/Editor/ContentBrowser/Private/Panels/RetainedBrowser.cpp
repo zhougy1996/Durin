@@ -1114,10 +1114,10 @@ namespace Durin::ContentBrowser::Private
 						.OnZoom = [Weak = weak_from_this()](float Delta) {
 							if (auto V = Weak.lock()) V->Zoom(Delta);
 						}});
-					Grid->OnVisibleRowsChanged = [Weak = weak_from_this()] {
+					Grid->OnThumbnailWindowChanged = [Weak = weak_from_this()](std::span<const FBrowserItem> Window, size_t First, size_t Count) {
 						if (auto V = Weak.lock(); V && V->Live() && V->Grid)
 						{
-							V->Grid->RequestThumbnails(*V->Browser.ThumbnailReferences, V->Items);
+							V->Browser.ThumbnailReferences->UpdateWindow(Window, First, Count);
 							V->PresentThumbnails();
 						}
 					};

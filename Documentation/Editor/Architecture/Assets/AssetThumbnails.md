@@ -411,12 +411,36 @@ input is additionally bounded by the maximum object size. All generation uses
 this asynchronous pipeline; tests drain its tasks explicitly when observing
 persistent output. There is no separate synchronous or generated-pixel path.
 
-Interactive stores batch index mutations, publishing after sixteen mutations,
-when the save lane becomes idle, or during teardown. Direct stores retain
-per-write index publication. Corrupt-object removal publishes immediately.
-A crash before a batch flush can lose recent cache entries, requiring safe
-regeneration; authored content is unaffected. Disk-budget accounting maintains
-an incremental byte total, including replacements and removals.
+The [object store](../../../../Engine/Source/Editor/DurinEd/Private/Thumbnail/ThumbnailObjectStore.cpp)
+keeps one least-recently-used list and a hash lookup into its nodes. A hit
+moves the node to the back. Replacing an object updates its byte count and
+recency in place. Budget enforcement removes entries from the front until
+both the byte and entry limits hold. An object larger than the entire budget
+is rejected before writing.
+
+Index schema 3 stores keys and sizes from oldest to newest. Saving walks the
+list once and atomically replaces the snapshot. Loading reconstructs both
+the lookup and the eviction order in that sequence. Earlier schemas start
+cold. Files absent from the current index do not count toward its budget.
+
+The caller schedules file work. The asset cache already owns a serial file
+lane and flushes it when saves become idle. Source images use their existing
+workers. The store starts no additional publisher. A successful read updates
+recency in memory only. Sixteen mutations make a batch eligible for publication.
+Explicit `Flush()` and close also publish pending recency changes.
+
+One publisher serializes the list under the metadata mutex and releases it
+before atomic file replacement. A concurrent mutation belongs to the next
+snapshot. A failed write restores the dirty state. An explicit flush waits
+for an active publisher before capturing outstanding changes. A crash can
+lose changes since the last successful publication.
+
+Object replacement and deletion reserve only the affected key. A read
+completion must match the in-memory generation before promoting or discarding
+an entry. A cancelled read counts as a miss. Budget eviction first detaches
+entries from the index, then checks each key again before deleting its file.
+Closing prevents late callbacks from changing the directory. These guarantees
+cover one store instance. Separate live stores do not coordinate snapshots.
 
 Freshly rendered textures are validated on the game thread before UI publication.
 CPU pixels are independently validated when consumed for cache persistence. Cache failures do not change a display-ready request to failed.
@@ -446,12 +470,11 @@ when Content Browser is closed. Individual consumers do not advance that pool.
 DurinEd asset picker searches return catalog paths without scheduling
 thumbnail work. The view owns any thumbnail requests for those paths.
 
-Content Browser asset cards hold `FAssetThumbnail` references and submit only
-identity, visible/prefetch priority, refresh, and presentation requests. They do
-not choose a renderer or generation path. Navigation, filtering, replacement,
-refresh, panel close, and shutdown deterministically release references.
-Each view frame releases references outside the visible and bounded prefetch
-range, so scrolling does not pin every previously visited card against eviction.
+The Content Browser retains `FAssetThumbnail` references by row in the visible
+and bounded prefetch range. The grid updates that window after layout. Rows
+leaving the window release their references, and retained rows renew shared
+pool priority without another provider lookup. Navigation and panel close
+release the window. Cards consume preview views without choosing a renderer.
 
 Ordinary PNG/JPEG/BMP/TGA files are not assets. Their physical-path decode,
 disk reuse, upload, and view remain in the Content Browser-private

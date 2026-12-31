@@ -1,131 +1,117 @@
 #include "Assets/ContentBrowserThumbnailReferences.h"
-#include "Panels/ContentBrowserQuery.h"
 #include "ContentBrowserItemAttributeHelpers.h"
-#include "Panels/ContentBrowserDataTypes.h"
 #include "Assets/SourceImageThumbnailDecoder.h"
-
-#include "Assets/SourceImageThumbnailCache.h"
-#include "Thumbnail/ThumbnailManager.h"
 
 namespace Durin::ContentBrowser::Private
 {
 	FContentBrowserThumbnailReferences::FContentBrowserThumbnailReferences()
-		: SourceImages(std::make_unique<FSourceImageThumbnailCache>())
 	{
 		AssetQueryChanged = OnAssetQueryChanged().AddLambda([this](const FContentChangeBatch& Changes) {
-			for (auto& [Key, Entry] : AssetThumbnails)
+			for (auto& [Item, Entry] : Relevant)
 			{
+				if (!Entry.Thumbnail) continue;
 				const auto Path = Entry.Thumbnail->GetAssetData().AssetPath.ToString();
 				if (Changes.bFullRefresh || std::ranges::any_of(Changes.Changes, [&](const FContentChange& Change) {
 					return Path == Change.OldAssetPath || Path == Change.NewAssetPath;
 				}))
-					Entry.AssetPath.clear();
+					Entry.bAssetChanged = true;
 			}
 		});
 	}
 
-
-
 	FContentBrowserThumbnailReferences::~FContentBrowserThumbnailReferences()
 	{
 		OnAssetQueryChanged().Remove(AssetQueryChanged);
-		Clear();
 	}
 
-	auto FContentBrowserThumbnailReferences::BeginFrame() -> void
+	auto FContentBrowserThumbnailReferences::Resolve(const FContentBrowserItem& Item, FEntry& Entry) -> void
 	{
-		RequestedItems.clear();
-		FlushAssetQueryChanges();
-		SourceImages->BeginFrame();
-	}
-
-	auto FContentBrowserThumbnailReferences::RequestRows(const FContentBrowserItemRange& Items,
-		size_t Columns, size_t First, size_t End) -> void
-	{
-		if (!Columns || First >= End) return;
-		constexpr size_t PrefetchRows = 2;
-		const auto Begin = First > PrefetchRows ? First - PrefetchRows : 0;
-		const auto Limit = std::min(Items.size(), (End + PrefetchRows) * Columns);
-		for (size_t I = Begin * Columns; I < Limit; ++I)
-			Request(Items[I], I >= First * Columns && I < End * Columns
-				? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch);
-	}
-
-	auto FContentBrowserThumbnailReferences::Request(
-		const FContentBrowserItem& Item, EAssetThumbnailPriority Priority) -> void
-	{
-		const auto& Identity = Item.GetItemKey();
-		if (!Identity.IsValid() || Item.IsFolder()) return;
-		RequestedItems.insert(Identity);
-		if ((!Item.IsFolder() && !Item.IsAsset()))
+		if (Item.IsFolder()) return;
+		if (!Item.IsAsset())
 		{
 			FContentBrowserItemDataAttributeValue Extension, Time;
 			std::string Physical;
 			if (!Item.GetItemAttribute(ContentBrowserItemAttributes::Extension, Extension)
 				|| !Extension.GetValue<std::string>() || !IsSupportedSourceImageExtension(*Extension.GetValue<std::string>())
-				|| !Item.GetItemPhysicalPath(Physical)
+				|| !Item.GetItemPhysicalPath(Physical) || Physical.empty()
 				|| !Item.GetItemAttribute(ContentBrowserItemAttributes::LastWriteTime, Time) || !Time.GetValue<int64>()) return;
 			const auto Bytes = ItemAttributes::TryUnsigned(Item, ContentBrowserItemAttributes::ItemDiskSize);
 			if (!Bytes) return;
 			const auto Stamp = std::filesystem::file_time_type(std::filesystem::file_time_type::duration(*Time.GetValue<int64>()));
-			SourcePaths[Identity] = {Physical, *Bytes, Stamp, Priority};
-			SourceImages->Request({
-				.Identity = Physical, .PhysicalPath = std::move(Physical),
-				.FileSize = *Bytes,
-				.LastWriteTime = Stamp,
-				.Priority = Priority});
+			Entry.Source = FSourceImageThumbnailRequest{std::move(Physical), *Bytes, Stamp};
 			return;
 		}
 		FContentBrowserItemDataAttributeValue Resource;
-		if (!Item.GetItemAttribute(ContentBrowserItemAttributes::AssetPath, Resource) || !Resource.GetValue<std::string>())
-		{
-			AssetThumbnails.erase(Identity); return;
-		}
-		const auto& AssetPath = *Resource.GetValue<std::string>();
-		const auto Cached = AssetThumbnails.find(Identity);
-		if (!AssetPath.empty() && Cached != AssetThumbnails.end() && Cached->second.AssetPath == AssetPath)
-		{
-			Cached->second.Priority = Priority;
-			Cached->second.Thumbnail->AccessTexture(Priority);
-			return;
-		}
 		FTopLevelAssetPath Path;
-		if (!FTopLevelAssetPath::TryCreate(AssetPath, Path))
-		{
-			AssetThumbnails.erase(Identity);
-			return;
-		}
-		const auto Asset = FindAssetExact(Path);
-		if (!Asset)
-		{
-			AssetThumbnails.erase(Identity);
-			return;
-		}
-		auto& Entry = AssetThumbnails[Identity];
-		auto& Thumbnail = Entry.Thumbnail;
-		Entry.Priority = Priority;
-		Entry.AssetPath = AssetPath;
-		if (!Thumbnail) Thumbnail = std::make_unique<FAssetThumbnail>(*Asset.Asset);
-		else Thumbnail->SetAsset(*Asset.Asset);
-		Thumbnail->AccessTexture(Priority);
+		if (!Item.GetItemAttribute(ContentBrowserItemAttributes::AssetPath, Resource) || !Resource.GetValue<std::string>()
+			|| !FTopLevelAssetPath::TryCreate(*Resource.GetValue<std::string>(), Path)) return;
+		if (const auto Asset = FindAssetExact(Path))
+			Entry.Thumbnail = std::make_unique<FAssetThumbnail>(*Asset.Asset);
 	}
 
-	auto FContentBrowserThumbnailReferences::Find(const FContentBrowserItemKey& Identity) const
-		-> FAssetThumbnailView
+	auto FContentBrowserThumbnailReferences::UpdateWindow(std::span<const FBrowserItem> Items,
+		size_t FirstVisible, size_t VisibleCount) -> void
 	{
-		const auto It = AssetThumbnails.find(Identity);
-		if (It != AssetThumbnails.end()) return It->second.Thumbnail->GetView();
-		const auto Source = SourcePaths.find(Identity);
-		if (Source != SourcePaths.end()) return SourceImages->Find(Source->second.Path);
+		const auto PriorityAt = [&](size_t Index) {
+			return Index >= FirstVisible && Index < FirstVisible + VisibleCount
+				? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch;
+		};
+		// A replacement can keep the logical key. Only the immutable row owns this revision.
+		if (Items.size() == Relevant.size())
+		{
+			size_t I = 0;
+			for (; I < Items.size(); ++I)
+			{
+				const auto It = Relevant.find(Items[I]);
+				if (It == Relevant.end() || It->second.Priority != PriorityAt(I)) break;
+			}
+			if (I == Items.size()) return;
+		}
+
+		// Pin only the window across provider calls, including rows with no preview.
+		const std::vector<FBrowserItem> Window(Items.begin(), Items.end());
+		decltype(Relevant) Next;
+		Next.reserve(Window.size());
+		bool SourcesChanged = false;
+		bHasDemand = false;
+		for (size_t I = 0; I < Window.size(); ++I)
+		{
+			const auto& Item = Window[I];
+			const auto Priority = PriorityAt(I);
+			auto Node = Relevant.extract(Item);
+			const bool Added = Node.empty();
+			auto& Entry = Added ? Next[Item] : Next.insert(std::move(Node)).position->second;
+			if (Added) Resolve(*Item, Entry);
+			if (Added || Entry.Priority != Priority)
+			{
+				Entry.Priority = Priority;
+				if (Entry.Thumbnail) Entry.Thumbnail->AccessTexture(Priority);
+				if (Entry.Source)
+				{
+					Entry.Source->Priority = Priority;
+					SourcesChanged = true;
+				}
+			}
+			if (Entry.Thumbnail || Entry.Source) bHasDemand = true;
+		}
+		if (SourcesChanged || std::ranges::any_of(Relevant, [](const auto& Pair) { return Pair.second.Source.has_value(); }))
+		{
+			std::vector<FSourceImageThumbnailRequest> Sources;
+			for (const auto& [Item, Entry] : Next)
+				if (Entry.Source) Sources.push_back(*Entry.Source);
+			SourceImages.SetDemand(Sources);
+		}
+		Relevant = std::move(Next);
+	}
+
+	auto FContentBrowserThumbnailReferences::Find(const FBrowserItem& Item) const -> FAssetThumbnailView
+	{
+		const auto It = Relevant.find(Item);
+		if (It == Relevant.end()) return {};
+		const auto& Entry = It->second;
+		if (Entry.Thumbnail) return Entry.Thumbnail->GetView();
+		if (Entry.Source) return SourceImages.Find(*Entry.Source);
 		return {};
-	}
-
-	auto FContentBrowserThumbnailReferences::EndFrame() -> void
-	{
-		// Only visible cards and the bounded prefetch range pin shared resources.
-		std::erase_if(AssetThumbnails, [&](const auto& Entry) { return !RequestedItems.contains(Entry.first); });
-		std::erase_if(SourcePaths, [&](const auto& Entry) { return !RequestedItems.contains(Entry.first); });
-		SourceImages->EndFrame();
 	}
 
 	auto FContentBrowserThumbnailReferences::Tick() -> bool
@@ -138,58 +124,43 @@ namespace Durin::ContentBrowser::Private
 			Old = std::move(View);
 			Changed = true;
 		};
-		bool Withdrawn = false;
-		for (auto& [Key, Entry] : AssetThumbnails)
+		SourceImages.Tick();
+		bHasDemand = false;
+		for (auto& [Item, Entry] : Relevant)
 		{
-			if (Entry.AssetPath.empty())
+			if (Entry.Thumbnail && std::exchange(Entry.bAssetChanged, false))
 			{
 				const auto Asset = FindAssetExact(Entry.Thumbnail->GetAssetData().AssetPath);
-				if (!Asset)
-				{
-					Withdrawn = true;
-					continue;
-				}
-				Entry.Thumbnail->SetAsset(*Asset.Asset);
-				Entry.AssetPath = Asset.Asset->AssetPath.ToString();
+				if (Asset) Entry.Thumbnail->SetAsset(*Asset.Asset);
+				else Entry.Thumbnail.reset();
 			}
-			Entry.Thumbnail->AccessTexture(Entry.Priority);
-			if (Entry.Priority == EAssetThumbnailPriority::Visible) Publish(Entry.Published, Find(Key));
+			// The shared pool resets scheduling priority each frame.
+			FAssetThumbnailView View;
+			if (Entry.Thumbnail) View = Entry.Thumbnail->AccessTexture(Entry.Priority);
+			else if (Entry.Source && Entry.Priority == EAssetThumbnailPriority::Visible)
+				View = SourceImages.Find(*Entry.Source);
+			if (Entry.Thumbnail || Entry.Source) bHasDemand = true;
+			if (Entry.Priority == EAssetThumbnailPriority::Visible) Publish(Entry.Published, std::move(View));
 		}
-		if (Withdrawn) std::erase_if(AssetThumbnails, [](const auto& Pair) { return Pair.second.AssetPath.empty(); });
-		if (!SourcePaths.empty())
-		{
-			SourceImages->BeginFrame();
-			for (auto& [Key, Request] : SourcePaths)
-			{
-				SourceImages->Request({Request.Path, Request.Path, Request.Bytes, Request.Time, Request.Priority});
-				if (Request.Priority == EAssetThumbnailPriority::Visible) Publish(Request.Published, Find(Key));
-			}
-			SourceImages->EndFrame();
-		}
-		return Changed || Withdrawn;
+		return Changed;
 	}
 
 	auto FContentBrowserThumbnailReferences::CancelPendingRequests() -> void
 	{
-		SourceImages->CancelPendingRequests();
-		// Releasing this panel's references cannot cancel another panel's entries.
-		AssetThumbnails.clear();
-		SourcePaths.clear();
-		RequestedItems.clear();
+		SourceImages.CancelPendingRequests();
+		Relevant.clear();
+		bHasDemand = false;
 	}
 
-	auto FContentBrowserThumbnailReferences::ApplyContentChanges(const FContentChangeBatch& Changes) -> void
+	auto FContentBrowserThumbnailReferences::ApplyContentChanges(std::span<const FContentChange> Changes) -> void
 	{
-		SourceImages->ApplyContentChanges(Changes);
-		if (!AssetThumbnails.empty())
-			GetDefaultThumbnailManager().GetSharedPool().ApplyContentChanges(Changes);
+		SourceImages.ApplyContentChanges(Changes);
 	}
 
 	auto FContentBrowserThumbnailReferences::Clear() -> void
 	{
-		SourceImages->Clear();
-		SourcePaths.clear();
-		AssetThumbnails.clear();
-		RequestedItems.clear();
+		SourceImages.Clear();
+		Relevant.clear();
+		bHasDemand = false;
 	}
 } // namespace Durin::ContentBrowser::Private

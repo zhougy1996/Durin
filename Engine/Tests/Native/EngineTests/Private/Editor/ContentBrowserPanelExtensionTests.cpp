@@ -671,8 +671,8 @@ namespace Durin::ContentBrowser::Private
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), Count);
 		auto Demand = [&] {
-			return std::ranges::count_if(Items, [&](const auto& Item) {
-				return Access::References(Panel).Find(Item.GetItemKey()).State != EAssetThumbnailState::None;
+			return std::ranges::count_if(Items.Rows(), [&](const auto& Item) {
+				return Access::References(Panel).Find(Item).State != EAssetThumbnailState::None;
 			});
 		};
 		Frame();

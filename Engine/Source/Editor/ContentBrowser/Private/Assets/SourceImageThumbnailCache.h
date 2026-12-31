@@ -7,11 +7,12 @@
 
 namespace Durin::ContentBrowser::Private
 {
-	// Supplies source-image renderer input while keeping public lookup keyed by the requesting item.
 	struct FSourceImageThumbnailRequest
 	{
-		std::string_view Identity;
-		std::string_view PhysicalPath;
+		FSourceImageThumbnailRequest(std::string Path, uintmax_t Size, std::filesystem::file_time_type Time);
+
+		std::string PhysicalPath;
+		std::filesystem::path::string_type Key;
 		uintmax_t FileSize = 0;
 		std::filesystem::file_time_type LastWriteTime{};
 		EAssetThumbnailPriority Priority = EAssetThumbnailPriority::Prefetch;
@@ -27,16 +28,12 @@ namespace Durin::ContentBrowser::Private
 		FSourceImageThumbnailCache(const FSourceImageThumbnailCache&) = delete;
 		FSourceImageThumbnailCache& operator=(const FSourceImageThumbnailCache&) = delete;
 
-		auto BeginFrame() -> void;
-		auto Request(const FSourceImageThumbnailRequest& Request) -> void;
-		auto Find(std::string_view Identity) const -> FAssetThumbnailView;
-		auto EndFrame() -> void;
+		auto SetDemand(std::span<const FSourceImageThumbnailRequest> Requests) -> void;
+		auto Tick() -> void;
+		auto Find(const FSourceImageThumbnailRequest& Request) const -> FAssetThumbnailView;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;
-		auto ApplyContentChanges(const FContentChangeBatch& Changes) -> void;
-		auto Invalidate(std::string_view Identity) -> void;
-		auto Shutdown() -> void;
-		auto IsShuttingDown() const -> bool;
+		auto ApplyContentChanges(std::span<const FContentChange> Changes) -> void;
 
 	private:
 		struct FImpl;

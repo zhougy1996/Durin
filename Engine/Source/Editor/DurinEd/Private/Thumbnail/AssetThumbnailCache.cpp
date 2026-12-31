@@ -54,7 +54,6 @@ namespace Durin
 			: Cache(std::make_shared<FCacheState>(std::move(Settings)))
 			, CpuBudgetBytes(InBudget)
 		{
-			Cache->Settings.bBatchIndexWrites = true;
 		}
 
 		std::shared_ptr<FCacheState> Cache;

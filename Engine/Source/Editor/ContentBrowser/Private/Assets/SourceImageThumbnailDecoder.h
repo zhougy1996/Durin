@@ -6,6 +6,8 @@
 
 namespace Durin::ContentBrowser::Private
 {
+	inline constexpr uint64 MaximumSourceImageBytes = 32ull * 1024ull * 1024ull;
+
 	// Carries decoded RGBA thumbnail pixels and their dimensions.
 	struct FDecodedSourceImageThumbnail
 	{
@@ -15,6 +17,6 @@ namespace Durin::ContentBrowser::Private
 	};
 
 	auto IsSupportedSourceImageExtension(std::string_view Extension) -> bool;
-	auto DecodeSourceImageThumbnail(std::string_view FilePath, uint32 MaximumDimension)
+	auto DecodeSourceImageThumbnail(FByteView Encoded, uint32 MaximumDimension)
 		-> std::expected<FDecodedSourceImageThumbnail, std::string>;
 } // namespace Durin::ContentBrowser::Private

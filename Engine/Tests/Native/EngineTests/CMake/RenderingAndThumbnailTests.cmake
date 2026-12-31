@@ -71,7 +71,6 @@ durin_add_native_test(ThumbnailTests
 		Private/AssetThumbnailFixtureTests.cpp
 	PRIVATE_SOURCES
 		${_durin_content_browser_private}/Assets/SourceImageThumbnailCache.cpp
-		${_durin_content_browser_private}/Assets/ContentBrowserThumbnailReferences.cpp
 		${_durin_content_browser_private}/Assets/SourceImageThumbnailDecoder.cpp
 		${_durin_content_browser_private}/Assets/SourceImageThumbnailDiskCache.cpp
 	LIBRARIES
@@ -162,17 +161,11 @@ durin_add_native_test(TextureThumbnailTests
 
 durin_add_native_test(StaticMeshThumbnailTests
 	DOMAINS static-mesh thumbnail
-	MODULES engine content-browser static-mesh-editor durin-ed
-	PRIVATE_SOURCE_OWNER ContentBrowser
+	MODULES engine static-mesh-editor durin-ed
 	TIMEOUT 600
 	SOURCES
 		Private/StaticMeshThumbnailTests/TestEnvironment.cpp
 		Private/StaticMeshThumbnailRendererTests.cpp
-	PRIVATE_SOURCES
-		${_durin_content_browser_private}/Assets/SourceImageThumbnailCache.cpp
-		${_durin_content_browser_private}/Assets/ContentBrowserThumbnailReferences.cpp
-		${_durin_content_browser_private}/Assets/SourceImageThumbnailDecoder.cpp
-		${_durin_content_browser_private}/Assets/SourceImageThumbnailDiskCache.cpp
 	LIBRARIES
 		NativeShaderTestDependencies
 		Core
@@ -182,9 +175,6 @@ durin_add_native_test(StaticMeshThumbnailTests
 		RenderCore
 		Renderer
 		DurinEd
-		ContentBrowser
-		ContentBrowserAssetDataSource
-		ContentBrowserFileDataSource
 		AssetTools
 		MeshBuilder
 		AssetForgeBuiltins
@@ -197,8 +187,6 @@ durin_add_native_test(StaticMeshThumbnailTests
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
-		${_durin_content_browser_private}
-	COMPILE_DEFINITIONS CONTENTBROWSER_EXPORTS
 	EDITOR_ONLY
 )
 

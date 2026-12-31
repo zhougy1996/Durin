@@ -9,9 +9,19 @@ Completed:
 
 ## Current Status
 
-Stage 9 code and Win64 integration checks complete on 2026-12-30. This plan remains active for the Stage 8 macOS and mixed-DPI desktop gates. Run EditorShellDesktopTests on macOS and repeat NativeWindowReselectsArtworkAndGlyphsOnMonitorTransfer with two display scales before archive.
+Stage 9 code and Win64 integration checks complete on 2026-12-30. The thumbnail follow-up has static checks only. This plan remains active for the Stage 8 macOS and mixed-DPI desktop gates. Run EditorShellDesktopTests on macOS and repeat NativeWindowReselectsArtworkAndGlyphsOnMonitorTransfer with two display scales before archive.
 
 ### Stage 9 evidence
+
+2026-12-31 publication follow-up on fa1d4ba5c3. Reviewed UE 5.8 thumbnail sources, filesystem DDC, request ownership and maintenance. Removed the experimental nested publication queue during review. No remaining test required lock-held I/O or inline publication on hits. Checked Engine and Sandbox consumers and the snapshot, replacement, cancellation, eviction and close paths statically. Build and native tests deferred by request.
+
+2026-12-31 object store follow-up on 9cfa5fedbb. Compared UE 5.8 Containers/LruCache.h promotion and least-recent removal. Retired concurrent reopen assertions and the batch switch before changing storage. Reviewed Engine and Sandbox consumers, index load and save, replacement, invalidation and eviction. Schema 3 starts cold without deleting older unindexed objects. Snapshot writes still take linear time under the store mutex. Build and native tests deferred by request.
+
+2026-12-31 disk publication follow-up on 0a8e031aa1. Compared UE 5.8 DerivedDataBuild.cpp and DerivedDataBuildAction.cpp input hashes and versions. Removed two tests that inferred a cache hit from corrupt replacement data with unchanged size and timestamp. Reviewed Engine and Sandbox callers, cancellation during decode, late stores and the default index lifetime. Static checks only. Build and native tests deferred by request.
+
+2026-12-31 source image follow-up on 83a2531e49. Reviewed UE 5.8 FAssetThumbnailPool::RefreshThumbnailsFor for object matching and the local file provider for directory stamps. No remaining tests required the broad invalidation behavior. Migrated the existing failed-decode queue check. Static review covered Engine and Sandbox consumers, path ranges, demand retirement and eviction. Build and native tests deferred by request.
+
+2026-12-31 thumbnail follow-up on acc40dabe2. Compared the grid with UE 5.8 SAssetView.cpp lines 5570–5684. Removed ten direct frame, alias and synthetic cache tests before refactoring. Reviewed call sites across Engine and Sandbox and checked the diff and changed documentation. Build and native tests deferred by request. No runtime or timing claims.
 
 2026-12-31 list realization follow-up on 8a7aa3b862, Win64 Debug DurinEditor. Removed the measured-height retention test and unconditional capture cancellation assertion. Decoupled Outliner selection from enumeration order and spaced independent row gestures outside the double-click interval. A temporary probe with 1,000,000 items and five visible rows observed zero generation or release for an offscreen edit, one replacement for a visible edit, no reinitialization on reorder and five new bindings on explicit rebuild. It exposed premature capture loss before realization. The probe passed after the binding fix and was removed before final verification. MonaCoreBoundaryTests, MonaViewportTests, ViewportTests, ContentBrowserWorkflowTests, EditorShellTests, EditorHostToolTests, EditorShellDesktopTests and EditorGridVulkanTests passed with 743 cases passing and one mixed-DPI transfer skipped. The all build passed including Sandbox. Plain arrays without lookup can still require linear selection repair. Tree projection and explicit selection of all items still visit their input. No macOS run or timing claims.
 
@@ -48,7 +58,7 @@ Searched Engine and Sandbox source and tests plus current documentation. The ent
 | C1–C3, C10–C11, C14, C16–C18, C20–C23, C25 | RefreshLayout runs one arrangement when dirty. FlushEdits consumes its entry count. New work and synthetic hover wait for the next boundary. Input depth allows nested routing. Traversal and notification guards protect live iterators. Losses survive deferral. Pick reads a coherent grid. Keep mount checks across edits, and source generations across row callbacks. Retained tests compare hits, geometry, retirement and independent work. |
 | C4, C12–C13, C15, C19, C24, C26–C30 | FMonaUser owns focus and pointer capture. Focus and capture versions protect separate transitions. Host revocation and same-address remount can occur independently. Scroll owners consume weak reveal requests. Keep menu command completion after dismissal, drag detection across keyboard focus changes, and deferred focus receipt. No failed-capture loss callback or second application capture table. |
 | C5, C31–C36 | Typed widget callbacks and ProcessReply own release, navigation, detection and drag results. Only the router qualifies repeated clicks. Removed the remaining test ingress and synthetic context injection below. Direct loss notifications also reach the game host. |
-| C6, C37–C39 | Table refresh retires rows by identity. No spare pool, synchronous tree replacement or numeric target rebinding. Keep RequestTreeRefresh as in UE STreeView.h 909–911. Typed sources carry items through selection and row realization. See C57–C91. |
+| C6, C37–C39 | Table refresh retires rows by identity. No spare pool, synchronous tree replacement or numeric target rebinding. Keep RequestTreeRefresh as in UE STreeView.h 909–911. Typed sources carry items through selection and row realization. See C57–C111. |
 | C7, C40–C43 | List selection owns gestures, cursor and range. Browser projects only the visible order. Its scroll anchor preserves position. Outliner and Details keep domain identity. No selection intent enum, projection setter or actor count guard remains. |
 | C8, C44–C48 | MNew invokes Construct under shared ownership. Typed slots and member invalidation remain authoritative. Keep topology checks and stale attachment rejection. MDetailValueCell::Create assembles a compound row result. RefreshHeader updates a mounted row. Neither is a second initialization entry point. |
 | C9, C49–C52 | Only FMenuStack selects the chain method. Layout consumes bounds and the application consumes published layers. Live menu IDs protect replacement from delayed native teardown. Keep owner attachment validation at deferred commit. No host-wide failure latch, path equality test or window cache allocation contract remains. |
@@ -276,8 +286,46 @@ These are review findings, not blanket permission to remove lifetime checks. The
 | C89. Ordered selection enumeration | Reading selection sorted by source position. A test treated the first result as the first displayed actor. | Enumerate the set as in SListView.h 1962–1985. Read display order explicitly where required. |
 | C90. Refresh cancels capture | Any request invalidated a press. Geometry checks queried an unpublished mapping before realization. | Remove the unconditional cancellation assertion. Check the bound owner, actual selection changes and press geometry. Detaching a row cancels capture. See STableRow.h 534–602. |
 | C91. Grid and reveal duplication | The grid copied presentation revision policy and the panel scanned for a reveal index only to recover its item. | Decide refresh versus rebuild once in the presenter. Resolve the reveal key from the model and pass the item to the view. |
+| C92. Refresh forces thumbnail requests | Resetting the column count on every list refresh replayed the realized and prefetch ranges. | Compare immutable row identity and priority in the bounded window after realization. |
+| C93. Item keys double as preview revisions | Re-reading attributes for every surviving key hid same-key row replacement. | Resolve only entering rows, retain negative results and promote prefetched entries in place. |
+| C94. Frame renewal and aliases | Ordinary files replayed requests every tick with identical identity and physical path. | Reconcile physical-path demand on image changes. Advance asynchronous work separately and reject stale generations. |
+| C95. Duplicate pool invalidation | Each panel forwarded ordinary file notifications to the shared asset pool. | Keep file invalidation local. The pool consumes the asset catalog journal and the browser maintains per-frame asset priority. |
+| C96. Physical path scan | Each file notification compared both paths against every cached image. | Use one ordered index of platform comparison keys for exact lookups and directory prefix ranges. Keep original paths for reads. |
+| C97. Directory timestamp fan-out | A parent timestamp change invalidated every descendant alongside the actual file update. | Ignore directory metadata changes. Invalidate affected subtrees on structural changes and withdraw obsolete paths without decoding them. |
+| C98. Cache-wide retirement and budgeting | A new demand window or a completed upload could scan and sort all resident images. | Retire the previous window and maintain resident bytes and an ordered eviction index. |
+| C99. Persistent disk bypass | The memory cache blacklisted changed paths indefinitely. Metadata keys let stale workers replace current pixels and separate panels rewrote the same disk index. | Hash and decode one bounded source snapshot. Include generation settings, share the default disk index and cancel retired decodes. Late stores address only the content they read. |
+| C100. Duplicate index order | Every save copied and sorted all keys while a separate counter tracked recency. | Persist keys and sizes in eviction order in schema 3. Rebuild the lookup directly on load. |
+| C101. Repeated victim search | Each eviction scanned the entire index for the oldest access. | Keep stable list nodes and a hash lookup. Move hits to the back and evict from the front. |
+| C102. Split publication rules | Direct stores and invalidations bypassed batching. Tests reopened a second store before the first finished publishing. | Batch changes uniformly and use explicit flush, idle or teardown boundaries. |
+| C103. Over-budget admission | A single oversized object could evict every older object and then itself. | Reject writes above the total budget. Enforce the index count limit during eviction as well as loading. |
+| C104. Index I/O under the metadata lock | Atomic file replacement blocked unrelated reads and writes. | Serialize a consistent snapshot, release the mutex and allow one publisher at a time. Preserve changes made during I/O and restore pending counts on failure. |
+| C105. Competing publication triggers | A hit could publish a global snapshot inside an async read completion. Extra store jobs would duplicate the asset save lane. | Record hits in memory. Publish one snapshot on the existing worker at a mutation threshold or explicit flush. |
+| C106. Unversioned read completion | A late read could promote or discard another generation. Cancellation could delete a valid object. | Validate the captured generation, treat cancellation as a miss and stop late mutations at close. |
+| C107. Deletion under the index lock | Eviction and invalidation blocked all keys while deleting files. A write could race the file removal. | Reserve only the affected key during I/O. Detach victims under the index mutex and recheck before deletion. |
+| C108. Global lookup gate (open) | A known object path still misses without an Index.bin entry. Missing or stale snapshots strand files outside budget accounting. | Separate object discovery from maintenance before removing the index. |
+| C109. Persistent exact disk LRU (open) | Per-root byte limits, immediate victim removal and restart order require global metadata. | Decide the required disk bound before adopting independent maintenance. Keep CPU and GPU budgets separate. |
+| C110. Mutable asset keys (open) | Refresh can delete and rewrite a key while source images use immutable content keys. | Audit explicit refresh, dirty package handling and key inputs before routing asset previews through shared derived data storage. |
+| C111. Instance-local directory ownership (open) | Two stores can load and overwrite independent snapshots for one root. The source image factory holds a separate mutex during first open. | Resolve root lifetime and initialization at the service boundary. Instance-local locking cannot coordinate competing writers. |
 
 **Escalation rule for every stage.** List every additional excessive guard or architecture-constraining contract here as soon as found. Include file and symbol, caller or test enforcing it, blocked design, UE behavior, proposed removal or replacement, remaining risk and stage. Report the evidence, impact and recommendation to the user immediately. Flag decisions before adopting a workaround. Continue independent work. Never retain a second implementation just to unblock a test.
+
+### Thumbnail storage ownership review
+
+UE 5.8 source locations below are relative to Engine/Source.
+
+- Editor/UnrealEd/Private/AssetThumbnail.cpp lines 2380–2428 and 2890–2922 resolve cached and package thumbnails and queue refreshes. The bounded pool can scan for an in-memory victim at lines 2606–2628. That scan does not publish disk recency.
+- Editor/UnrealEd/Private/ThumbnailExternalCache.cpp lines 445–476 and 516–543 build and load a combined cache in batches. This index serves a different lifecycle from a mutable, per-hit disk LRU.
+- Developer/DerivedDataCache/Private/FileSystemCacheStore.cpp lines 1053, 2593–2602 and 2646–2690 reject duplicate active roots, derive paths from keys and publish temporary files. Its maintainer considers age separately at lines 652–709. DerivedDataCacheStoreAsync.cpp lines 145–189 schedule work around the store.
+- Durin's AssetThumbnailCache.cpp already owns the file lane and tries package data before the independent store. AssetThumbnailPool.cpp invalidates disk keys during refresh and can bypass disk for dirty assets. SourceImageThumbnailDiskCache.cpp hashes source bytes. Sharing a disk format does not give these consumers identical invalidation semantics.
+- Durin's DerivedDataCache.h exposes Get, Put and GetChunks. Its [maintenance model](../Runtime/Assets/Build/DerivedDataCacheStorage.md#offline-ownership-and-maintenance) uses offline ownership. A direct switch would lose explicit deletion and the current per-root disk bound. The present change retains those behaviors and does not add a second DDC backend.
+
+Stage 9 call sites and remaining constraints
+
+- C104–C105. FThumbnailObjectStore::FinishRead previously called SaveIndex after 64 changes to recency. FAssetThumbnailCache::PumpCache already schedules file operations and an idle flush. FSourceImageThumbnailCache::LaunchPendingDecodes invokes LoadOrGenerate on workers. Keep those owners. Saving the snapshot still serializes the whole list under the mutex and the publishing worker pays for I/O.
+- C106–C107. LoadAsync used only the key at completion. Store published the file before updating metadata, and MaintainBudget deleted victims under the metadata lock. The current mutable key contract requires a runtime generation and same-key exclusion. Revisit those costs when resolving C110.
+- C108–C109. PrepareRead depends on Index.ByKey. ObjectStoreCleansMissingObjectsAndHonorsDiskBudget and DiskBudgetCleanupStaysInsideThumbnailRoot require budget enforcement. The tests do not require a disk rewrite on every recency change. Removing the index alone would lose eviction and leave files unaccounted for.
+- C110. FAssetThumbnailPool::RefreshThumbnailFor, CancelThumbnail and request preparation invalidate previous or newly computed cache keys. Unlike the UE refresh queue, a Durin refresh can remove persistent data. Audit package fallback, renderer changes and explicit regeneration before removing invalidation.
+- C111. IndexFlushPreservesReplacementAndEvictionAccounting reopens a root after explicit flush with the previous instance idle. It does not establish support for competing writers. FSourceImageThumbnailDiskCache::GetShared shares the default instance but currently holds its factory mutex while constructing the store. Move root ownership and initialization to the selected storage service before adding consumers.
 
 ## Implementation Stages
 
@@ -344,6 +392,17 @@ Stages run in order. Each depends on the preceding exit conditions. Perform the 
 - [ ] Run the macOS desktop gate and repeat monitor transfer on a mixed-DPI desktop before closing the plan.
 
 ### Stage 9: Verify consumers and close the migration
+
+- [x] 2026-12-31 follow-up from fa1d4ba5c3. Implement C104–C107 for index publication, object generation checks and deletion.
+- [ ] Resolve C108–C111 before replacing the custom thumbnail disk index. Identify the required disk budget, invalidation and package fallback behavior for each consumer.
+
+- [x] 2026-12-31 follow-up from 9cfa5fedbb. Implement C100–C103 with a shared persistence policy and direct LRU eviction.
+
+- [x] 2026-12-31 follow-up from 83a2531e49. Implement C96–C98 for source image invalidation, demand retirement and budgeting.
+- [x] 2026-12-31 follow-up from 0a8e031aa1. Resolve C99 at the disk publication boundary with content keys and per-decode cancellation.
+
+- [x] 2026-12-31 follow-up from acc40dabe2. Implement C92–C95 with row-based thumbnail retention and separate source-image scheduling.
+- [ ] Verify the thumbnail follow-up with ContentBrowserWorkflowTests, ThumbnailTests and StaticMeshThumbnailTests when builds resume. Check same-stamp replacement during decode, reuse after reopening the browser and persisted eviction order after a budget reduction. Exercise concurrent flush, same-key replacement and close during reads.
 
 - [x] 2026-12-31 follow-up from 8a7aa3b862. Close C86–C91. Retire historical measurement, selection-order and capture assumptions and reconcile flat views against the visible window.
 

@@ -527,9 +527,12 @@ cursor available for keyboard navigation without pulling the viewport back.
 Explicit reveals and directory scroll resets take priority.
 
 The [request service](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/ContentBrowserThumbnailReferences.cpp)
-assigns visible priority to realized rows and prefetch priority to at most
-two rows on each side. MainFrame advances the shared
-pool once per retained frame.
+retains one entry per immutable browser row in the realized range and up to
+two prefetch rows on either side. The grid passes only this window after
+layout. A list refresh with the same rows and priorities requires no provider
+reads or new requests. A replacement row can have the same item key and still
+needs fresh attributes. A prefetched row entering the viewport keeps its
+preview and gains visible priority. Leaving the window releases its reference.
 
 The tile layout reserves six units between cards and six from the square
 preview to the name slot. Folder, file and asset cards share the same row
@@ -556,20 +559,43 @@ checks generations across eviction and reopen. It withdraws unused pending
 requests before upload and invalidates cached paths on committed changes,
 including same-stamp replacements outside the current view.
 
+The [source image cache](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/SourceImageThumbnailCache.cpp)
+indexes normalized physical paths using the platform comparison rules. It keeps
+the original spelling for file access. A file change looks up its exact key.
+A directory move checks the old and new subtrees using separator-delimited
+prefixes. Directory timestamps alone do not invalidate children because file
+discovery reports child updates separately. A full refresh clears memory demand and resident previews.
+
+Demand changes retire only the previous window. Visible textures stay pinned.
+The cache tracks resident bytes and orders unpinned textures by last demand
+and path so an upload can evict the oldest entries without sorting the cache.
+
 ContentBrowser owns item presentation, ordinary-file image decode/cache, and
-request admission. Cards pass an item and visible/prefetch priority to
-`FContentBrowserThumbnailReferences`. This service checks live renderer
-availability and obtains exact asset and package metadata from AssetRegistry,
-then retains lightweight `FAssetThumbnail` references and submits requests to the
-`DThumbnailManager`-owned shared `FAssetThumbnailPool`. The grid submits demand when the realized range changes. The service renews visible and prefetched resources and signals changed previews. Cards do not select a
+request admission. On entry, `FContentBrowserThumbnailReferences` resolves
+the asset path against AssetRegistry or reads ordinary image metadata.
+The image cache updates physical-path demand only when image membership or
+priority changes. Its tick advances decode and upload work independently.
+The shared asset pool consumes catalog changes and resets scheduling priority
+each frame. The browser renews that priority through retained `FAssetThumbnail`
+references. MainFrame advances the shared pool once per frame. Cards do not select a
 renderer or production path. `DurinEd` owns scheduling, persistence,
 render/readback/upload, preview scenes, reference pinning, texture reuse, and
 budgets. Feature editor modules own their exact-class renderers. Unsupported
 classes keep their ordinary asset icon and create no pool job. Item snapshots
 retain identity, paths, class, display size and modification time; they carry no
 thumbnail identity, source override or package-cache fingerprint. Supported
-ordinary images use their physical identity and existing file display metadata
-through the source-image cache. Operation results do not initialize preview data.
+ordinary images use physical path and display metadata for memory residency.
+A committed file change invalidates that entry even if size and time match.
+
+The [disk cache](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/SourceImageThumbnailDiskCache.cpp)
+shares one default object index across panels. On a memory miss a worker reads
+up to 32 MiB of encoded source data. The disk key includes those bytes, preview
+dimensions and generation settings. A hit saves source decoding and resizing
+but still reads the source. A miss decodes the same bytes used for the key.
+Retiring a request cancels pending publication. A store already in progress
+can finish under its own content key without replacing a newer image. Old
+objects age out under the disk budget. Operation results do not initialize
+preview data.
 
 Refresh, navigation, move, delete, reimport, panel close, and editor shutdown
 cancel obsolete owned requests before rebinding the visible snapshot.

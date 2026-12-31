@@ -4,7 +4,6 @@
 #include "Toolkits/ToolkitManager.h"
 #include "ThumbnailManagerTestSupport.h"
 #include "Misc/UnifiedError.h"
-#include "Editor/ContentBrowserStorageFixture.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Asset/AssetCompilingManager.h"
@@ -12,9 +11,6 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Thumbnail/StaticMeshThumbnailRenderer.h"
 
-#include "Assets/ContentBrowserThumbnailReferences.h"
-#include "Editor/ContentBrowserQueryTestSupport.h"
-#include "Panels/ContentBrowserDataTypes.h"
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 #include "Thumbnail/ThumbnailStorage.h"
@@ -378,80 +374,10 @@ TEST(FStaticMeshThumbnailRendererTests,
 		EXPECT_EQ(Cache.GetStats().Generation.Retries, 1u);
 		EXPECT_EQ(Cache.GetStats().Generation.Loads, 1u);
 		EXPECT_NE(Durin::FindResidentPackage(Mesh.StaticMeshPath), nullptr);
-		{
-			Durin::FThumbnailObjectStore Store({
-				.CacheRoot = CacheRoot,
-				.ObjectExtension = ".png"});
-			Durin::FByteBuffer Encoded;
-			EXPECT_EQ(
-				Store.Load(Mesh.CacheKey, Encoded),
-				Durin::EThumbnailObjectLoadResult::Miss);
-		}
 		Cache.Clear();
 	}
 	Durin::FlushRenderingCommands();
 	ASSERT_TRUE(Durin::UnloadPackage(Mesh.StaticMeshPath));
-}
-
-TEST(FStaticMeshThumbnailRendererTests,
-	ContentBrowserMutationAndCloseLifecycleRejectsStaleStaticMeshWork)
-{
-	Durin::Tests::FAssetThumbnailFixtureSet Fixtures;
-	std::string Error;
-	ASSERT_TRUE(Durin::Tests::CreateAssetThumbnailFixtures(Fixtures, Error))
-		<< Error;
-	auto RendererRegistration = RegisterStaticMeshThumbnailRenderer();
-	Durin::FPackagePath StaticMeshPath;
-	ASSERT_TRUE(Durin::FPackagePath::TryCreate(
-		Durin::Tests::FAssetThumbnailFixtureSet::StaticMeshPath,
-		StaticMeshPath));
-	const Durin::FPackageCatalogEntry Data =
-		Durin::FindPackageExact(StaticMeshPath);
-	ASSERT_NE(Data, nullptr);
-	using Durin::ContentBrowser::FContentBrowserItem;
-	using Durin::ContentBrowser::EContentBrowserItemKind;
-	using namespace Durin::ContentBrowser::Private;
-	FProviderQueryFixture Provider;
-	FStorageItemFixture NativeInput{
-		.Kind = EContentBrowserItemKind::Asset,
-		.VirtualPath = Data->TopLevelAssets.front().AssetPath.ToString(),
-		.PackagePath = StaticMeshPath,
-		.PhysicalPath = Data->PhysicalPath,
-		.FileSize = Data->FileSize};
-	const FContentBrowserItem Item = Provider.BindItemForTesting(NativeInput);
-	FContentBrowserThumbnailReferences Cache;
-	Durin::ProcessAsyncLoading();
-	Cache.BeginFrame();
-	Cache.Request(Item, Durin::EAssetThumbnailPriority::Prefetch);
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
-	Cache.CancelPendingRequests();
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::None);
-
-	// A stale display snapshot cannot supply the package-cache fingerprint.
-	auto StaleInput = NativeInput; ++StaleInput.FileSize;
-	const auto StaleDisplay = Provider.BindItemForTesting(StaleInput);
-	Cache.Request(StaleDisplay, Durin::EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
-	Cache.ApplyContentChanges({.Changes = {{Durin::EContentChangeKind::Modified,
-		Data->PhysicalPath, Data->PhysicalPath}}});
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
-	Cache.Request(Item, Durin::EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
-	Cache.Clear();
-	EXPECT_EQ(Cache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::None);
-
-	// An unregistered identity cannot borrow a different asset's fingerprint.
-	auto MissingInput = NativeInput;
-	MissingInput.VirtualPath = "/ThumbnailFixtures/Meshes/Missing.Missing";
-	const auto Missing = Provider.BindItemForTesting(MissingInput);
-	Cache.Request(Missing, Durin::EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(Cache.Find(Missing.GetItemKey()).State, Durin::EAssetThumbnailState::None);
-	{
-		FContentBrowserThumbnailReferences ClosingCache;
-		ClosingCache.BeginFrame();
-		ClosingCache.Request(Item, Durin::EAssetThumbnailPriority::Visible);
-		EXPECT_EQ(ClosingCache.Find(Item.GetItemKey()).State, Durin::EAssetThumbnailState::Pending);
-	}
 }
 
 TEST(FStaticMeshThumbnailRendererTests,

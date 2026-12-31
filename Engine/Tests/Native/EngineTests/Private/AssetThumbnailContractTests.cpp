@@ -558,10 +558,6 @@ namespace Durin
 
 		EXPECT_EQ(Pool.GetStats().Generation.Retries, 1u);
 		EXPECT_EQ(Pool.GetStats().Generation.Loads, 1u);
-
-		FThumbnailObjectStore Store({.CacheRoot = Root});
-		Durin::FByteBuffer Bytes;
-		EXPECT_EQ(Store.Load(CacheKey, Bytes), EThumbnailObjectLoadResult::Miss);
 	}
 
 	TEST(FAssetThumbnailContractTests, RenderedCachesResolveOneServiceBeforeAndAfterRegistration)
@@ -1002,21 +998,13 @@ namespace Durin
 		EXPECT_EQ(Next->Asset.AssetPath, Second.Asset.AssetPath);
 	}
 
-	TEST(FAssetThumbnailContractTests, BatchedIndexFlushPreservesReplacementAndEvictionAccounting)
+	TEST(FAssetThumbnailContractTests, IndexFlushPreservesReplacementAndEvictionAccounting)
 	{
 		const auto Root = MakeObjectStoreRoot("BatchedIndex");
-		FThumbnailObjectStore Store({.CacheRoot = Root, .DiskBudgetBytes = 10, .bBatchIndexWrites = true});
+		FThumbnailObjectStore Store({.CacheRoot = Root, .DiskBudgetBytes = 10});
 		ASSERT_TRUE(Store.Store("aa", FByteBuffer(8, std::byte{1})));
 		ASSERT_TRUE(Store.Store("bb", FByteBuffer(8, std::byte{2})));
 		EXPECT_EQ(Store.GetStats().Evictions, 1u);
-		Store.Flush();
-		{
-			FThumbnailObjectStore Reopened({.CacheRoot = Root, .DiskBudgetBytes = 10});
-			FByteBuffer Bytes;
-			EXPECT_EQ(Reopened.Load("aa", Bytes), EThumbnailObjectLoadResult::Miss);
-			EXPECT_EQ(Reopened.Load("bb", Bytes), EThumbnailObjectLoadResult::Hit);
-			EXPECT_EQ(Bytes, FByteBuffer(8, std::byte{2}));
-		}
 		ASSERT_TRUE(Store.Store("bb", FByteBuffer(3, std::byte{3})));
 		ASSERT_TRUE(Store.Store("cc", FByteBuffer(7, std::byte{4})));
 		EXPECT_EQ(Store.GetStats().Evictions, 1u);

@@ -207,12 +207,6 @@ namespace Durin::ContentBrowser::Private
 		return Cursor && WidgetFromItem(Cursor);
 	}
 
-	auto MBrowserGrid::RequestListRefresh() -> void
-	{
-		RequestedColumns = 0;
-		MTileView<FBrowserItem>::RequestListRefresh();
-	}
-
 	auto MBrowserGrid::ReleaseImages() -> void
 	{
 		RequestedColumns = 0;
@@ -221,23 +215,22 @@ namespace Durin::ContentBrowser::Private
 
 	auto MBrowserGrid::UpdateChildrenAfterLayout() -> void
 	{
+		const bool Refresh = IsPendingRefresh();
 		MTileView<FBrowserItem>::UpdateChildrenAfterLayout();
+		if (IsPendingRefresh() || !OnThumbnailWindowChanged) return;
 		const auto& Cards = GetRealizedRows();
 		const size_t Columns = GetNumItemsPerLine();
 		const auto First = Cards.empty() ? 0 : *static_cast<MBrowserCard&>(*Cards.front()).GetIndexInList() / Columns;
 		const size_t Count = GetArrangedGeometry().IsArranged() ? (Cards.size() + Columns - 1) / Columns : 0;
-		if (Columns == RequestedColumns && First == FirstRow && Count == RowCount) return;
+		if (!Refresh && Columns == RequestedColumns && First == FirstRow && Count == RowCount) return;
 		RequestedColumns = Columns;
 		FirstRow = First;
 		RowCount = Count;
-		if (OnVisibleRowsChanged) OnVisibleRowsChanged();
-	}
-
-	auto MBrowserGrid::RequestThumbnails(FContentBrowserThumbnailReferences& References, const FContentBrowserItemRange& Items) -> void
-	{
-		References.BeginFrame();
-		References.RequestRows(Items, GetNumItemsPerLine(), FirstRow, FirstRow + RowCount);
-		References.EndFrame();
+		constexpr size_t PrefetchRows = 2;
+		const auto Items = GetItemsSource().GetItems();
+		const size_t Begin = First > PrefetchRows ? (First - PrefetchRows) * Columns : 0;
+		const size_t End = Count ? std::min(Items.size(), (First + Count + PrefetchRows) * Columns) : Begin;
+		OnThumbnailWindowChanged(Items.subspan(Begin, End - Begin), First * Columns - Begin, Count * Columns);
 	}
 
 	auto MBrowserGrid::Present(const FContentBrowserThumbnailReferences& References) -> void
@@ -246,7 +239,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			auto& Card = static_cast<MBrowserCard&>(*Widget);
 			const auto Item = ItemFromWidget(Card);
-			Card.Present(References.Find(Item->GetItemKey()), Card.IsItemSelected(), Item == GetSelectorItem());
+			Card.Present(References.Find(Item), Card.IsItemSelected(), Item == GetSelectorItem());
 		}
 	}
 

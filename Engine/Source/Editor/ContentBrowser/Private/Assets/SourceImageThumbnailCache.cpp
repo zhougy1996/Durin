@@ -1,6 +1,6 @@
 #include "Assets/SourceImageThumbnailCache.h"
 #include "RHITransition.h"
-#include "AssetRegistry/ContentChangeScopes.h"
+#include "Misc/Paths.h"
 
 #include "Assets/SourceImageThumbnailDecoder.h"
 #include "Assets/SourceImageThumbnailDiskCache.h"
@@ -8,24 +8,33 @@
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Thumbnail/ThumbnailStorage.h"
+#include "Tasks/CancellationToken.h"
 #include "Tasks/Task.h"
 
 namespace Durin::ContentBrowser::Private
 {
-	enum class ESourceImageThumbnailState : uint8 { NotRequested, Queued, Loading, Uploading, Ready, Failed };
+	enum class ESourceImageThumbnailState : uint8 { Queued, Loading, Uploading, Ready, Failed };
 
 	namespace
 	{
-		constexpr uint32 ThumbnailMaximumDimension = 256;
 		constexpr uint32 MaximumConcurrentDecodes = 4;
 		constexpr uint32 MaximumUploadsPerFrame = 2;
 		constexpr uint64 ThumbnailMemoryBudget = 64ull * 1024ull * 1024ull;
 
+		using FPathKey = std::filesystem::path::string_type;
+
+		auto SourceKey(const std::string& Path) -> FPathKey
+		{
+			// A removed or renamed path need not exist. Keep the original spelling for I/O.
+			auto Normalized = std::filesystem::path(Path).lexically_normal();
+			if (Normalized.has_relative_path() && Normalized.filename().empty()) Normalized = Normalized.parent_path();
+			return FPaths::MakePathComparisonKey(Normalized.make_preferred()).native();
+		}
+
 		// Transfers decoded pixels from a worker to the game-thread cache.
 		struct FDecodeResult
 		{
-			std::string PhysicalPath;
+			FPathKey Key;
 			uint64 Serial = 0;
 			FDecodedSourceImageThumbnail Thumbnail;
 			std::string Error;
@@ -35,7 +44,7 @@ namespace Durin::ContentBrowser::Private
 		// Transfers an uploaded texture and byte cost into a cache entry.
 		struct FUploadResult
 		{
-			std::string PhysicalPath;
+			FPathKey Key;
 			uint64 Serial = 0;
 			FTextureRHIRef Texture;
 			uint32 Width = 0;
@@ -45,14 +54,18 @@ namespace Durin::ContentBrowser::Private
 		// Keeps worker queues alive independently from the public cache object.
 		struct FAsyncThumbnailState
 		{
-			Tasks::FCancellationToken Cancellation;
 			std::mutex Mutex;
 			std::vector<FUploadResult> UploadedResults;
-			std::shared_ptr<FSourceImageThumbnailDiskCache> DiskCache = std::make_shared<FSourceImageThumbnailDiskCache>();
 			bool bAcceptingResults = true;
 			uint64 FirstAcceptedSerial = 1;
 		};
 	} // namespace
+
+	FSourceImageThumbnailRequest::FSourceImageThumbnailRequest(std::string Path, uintmax_t Size,
+		std::filesystem::file_time_type Time)
+		: PhysicalPath(std::move(Path)), Key(SourceKey(PhysicalPath)), FileSize(Size), LastWriteTime(Time)
+	{
+	}
 
 	// Owns asynchronous thumbnail state and coordinates decode and upload queues.
 	struct FSourceImageThumbnailCache::FImpl
@@ -60,12 +73,21 @@ namespace Durin::ContentBrowser::Private
 		// Owns one thumbnail's state, texture, revision, and recency metadata.
 		struct FEntry
 		{
-			ESourceImageThumbnailState State = ESourceImageThumbnailState::NotRequested;
+			~FEntry() { CancelDecode(); }
+
+			auto CancelDecode() -> void
+			{
+				if (DecodeCancellation) DecodeCancellation->Cancel();
+				DecodeCancellation.reset();
+			}
+
+			std::shared_ptr<Tasks::FCancellationToken> DecodeCancellation;
+			std::string PhysicalPath;
+			ESourceImageThumbnailState State = ESourceImageThumbnailState::Queued;
 			uintmax_t FileSize = 0;
 			std::filesystem::file_time_type LastWriteTime{};
 			uint64 Serial = 0;
-			uint64 LastUsedFrame = 0;
-			uint64 RequestedFrame = 0;
+			uint64 LastDemand = 0;
 			FTextureRHIRef Texture;
 			uint32 Width = 0;
 			uint32 Height = 0;
@@ -73,39 +95,41 @@ namespace Durin::ContentBrowser::Private
 			std::string Error;
 		};
 
-		// Captures the source identity required by one queued decode request.
-		struct FPendingRequest
-		{
-			std::string PhysicalPath;
-			bool bVisible = false;
-		};
-
-		std::unordered_map<std::string, FEntry> Entries;
-		std::unordered_map<std::string, std::string> IdentityToSource;
-		std::vector<FPendingRequest> PendingRequests;
+		std::map<FPathKey, FEntry> Entries;
+		std::vector<FPathKey> Demand;
+		std::deque<FPathKey> PendingRequests;
+		std::set<std::pair<uint64, FPathKey>> Evictable;
+		uint64 ResidentBytes = 0;
 		std::vector<FDecodeResult> PendingUploads;
 		std::shared_ptr<FAsyncThumbnailState> AsyncState = std::make_shared<FAsyncThumbnailState>();
 		std::vector<Tasks::TTask<FDecodeResult>> Decodes;
-		std::unordered_set<std::string> BypassDiskSources;
-		uint64 FrameNumber = 0;
+		std::shared_ptr<FSourceImageThumbnailDiskCache> DiskCache = FSourceImageThumbnailDiskCache::GetShared();
+		uint64 DemandRevision = 0;
 		// Never reuse a generation after Clear, eviction, or rapid close/reopen.
 		uint64 NextSerial = 1;
-		bool bShuttingDown = false;
 
-		auto ResetEntry(FEntry& Entry, uintmax_t FileSize, const std::filesystem::file_time_type& LastWriteTime) -> void
+		auto ReleaseTexture(const FPathKey& Key, FEntry& Entry) -> void
 		{
+			if (!Entry.Texture) return;
+			Evictable.erase({Entry.LastDemand, Key});
+			ResidentBytes -= static_cast<uint64>(Entry.Width) * Entry.Height * 4;
 			Entry.Texture = nullptr;
-			Entry.State = ESourceImageThumbnailState::NotRequested;
+		}
+
+		auto ResetEntry(const FPathKey& Key, FEntry& Entry, uintmax_t FileSize, const std::filesystem::file_time_type& LastWriteTime) -> void
+		{
+			Entry.CancelDecode();
+			ReleaseTexture(Key, Entry);
+			Entry.State = ESourceImageThumbnailState::Queued;
 			Entry.FileSize = FileSize;
 			Entry.LastWriteTime = LastWriteTime;
 			Entry.Serial = NextSerial++;
-			Entry.RequestedFrame = 0;
 			Entry.Width = 0;
 			Entry.Height = 0;
 			Entry.Error.clear();
 		}
 
-		auto DrainUploadResults() -> void
+		auto DrainUploadResults() -> bool
 		{
 			std::vector<FUploadResult> Results;
 			{
@@ -114,7 +138,7 @@ namespace Durin::ContentBrowser::Private
 			}
 			for (FUploadResult& Result : Results)
 			{
-				auto It = Entries.find(Result.PhysicalPath);
+				auto It = Entries.find(Result.Key);
 				if (It == Entries.end() || It->second.Serial != Result.Serial || It->second.State != ESourceImageThumbnailState::Uploading)
 					continue;
 				FEntry& Entry = It->second;
@@ -128,8 +152,10 @@ namespace Durin::ContentBrowser::Private
 				Entry.Width = Result.Width;
 				Entry.Height = Result.Height;
 				Entry.State = ESourceImageThumbnailState::Ready;
-				Entry.LastUsedFrame = FrameNumber;
+				ResidentBytes += static_cast<uint64>(Entry.Width) * Entry.Height * 4;
+				if (!Entry.bVisible) Evictable.emplace(Entry.LastDemand, It->first);
 			}
+			return !Results.empty();
 		}
 
 		auto DrainDecodeResults() -> void
@@ -139,9 +165,10 @@ namespace Durin::ContentBrowser::Private
 				if (!Flight->IsCompleted()) { ++Flight; continue; }
 				auto Result = std::move(Flight->GetResult());
 				Flight = Decodes.erase(Flight);
-				auto It = Entries.find(Result.PhysicalPath);
+				auto It = Entries.find(Result.Key);
 				if (It == Entries.end() || It->second.Serial != Result.Serial || It->second.State != ESourceImageThumbnailState::Loading)
 					continue;
+				It->second.DecodeCancellation.reset();
 				if (!Result.bSucceeded)
 				{
 					It->second.State = ESourceImageThumbnailState::Failed;
@@ -159,17 +186,17 @@ namespace Durin::ContentBrowser::Private
 			{
 				FDecodeResult Result = std::move(PendingUploads.front());
 				PendingUploads.erase(PendingUploads.begin());
-				auto It = Entries.find(Result.PhysicalPath);
+				auto It = Entries.find(Result.Key);
 				if (It == Entries.end() || It->second.Serial != Result.Serial || It->second.State != ESourceImageThumbnailState::Loading)
 					continue;
 				It->second.State = ESourceImageThumbnailState::Uploading;
 				const std::weak_ptr<FAsyncThumbnailState> WeakState = AsyncState;
-				const std::string PhysicalPath = std::move(Result.PhysicalPath);
+				const FPathKey Key = std::move(Result.Key);
 				const uint64 Serial = Result.Serial;
 				const uint32 Width = Result.Thumbnail.Width;
 				const uint32 Height = Result.Thumbnail.Height;
 				auto Pixels = std::make_shared<FByteBuffer>(std::move(Result.Thumbnail.Pixels));
-				ENQUEUE_RENDER_COMMAND(UploadSourceImageThumbnail)([WeakState, PhysicalPath, Serial, Width, Height, Pixels](FRHICommandListImmediate& CommandList) {
+				ENQUEUE_RENDER_COMMAND(UploadSourceImageThumbnail)([WeakState, Key, Serial, Width, Height, Pixels](FRHICommandListImmediate& CommandList) {
 					FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D("SourceImageThumbnail", Width, Height, EPixelFormat::SRGBA8_UNORM);
 					Desc.AddFlags(ETextureCreateFlags::ShaderResource);
 					FTextureRHIRef Texture = GDynamicRHI->RHICreateTexture(CommandList, Desc);
@@ -184,36 +211,36 @@ namespace Durin::ContentBrowser::Private
 					{
 						std::lock_guard Lock(State->Mutex);
 						if (!State->bAcceptingResults || Serial < State->FirstAcceptedSerial) return;
-						State->UploadedResults.push_back({PhysicalPath, Serial, std::move(Texture), Width, Height});
+						State->UploadedResults.push_back({Key, Serial, std::move(Texture), Width, Height});
 					}
 				});
 			}
 		}
 
+		auto Enqueue(const FPathKey& Key, bool Visible) -> void
+		{
+			if (Visible) PendingRequests.push_back(Key);
+			else PendingRequests.push_front(Key);
+		}
+
 		auto LaunchPendingDecodes() -> void
 		{
-			std::ranges::stable_sort(PendingRequests, [](const FPendingRequest& A, const FPendingRequest& B) { return A.bVisible && !B.bVisible; });
-			for (const FPendingRequest& Request : PendingRequests)
+			while (!PendingRequests.empty() && Decodes.size() < MaximumConcurrentDecodes)
 			{
-				if (Decodes.size() >= MaximumConcurrentDecodes) break;
-				auto It = Entries.find(Request.PhysicalPath);
-				if (It == Entries.end() || It->second.State != ESourceImageThumbnailState::Queued) continue;
+				const FPathKey Key = std::move(PendingRequests.back());
+				PendingRequests.pop_back();
+				const auto It = Entries.find(Key);
+				if (It == Entries.end()) continue; // Removed before a decode slot became available.
 				FEntry& Entry = It->second;
 				Entry.State = ESourceImageThumbnailState::Loading;
 				const uint64 Serial = Entry.Serial;
-				const uintmax_t FileSize = Entry.FileSize;
-				const std::filesystem::file_time_type LastWriteTime = Entry.LastWriteTime;
-				const std::string PhysicalPath = Request.PhysicalPath;
-				const std::shared_ptr<FAsyncThumbnailState> State = AsyncState;
-				const std::shared_ptr<FSourceImageThumbnailDiskCache> DiskCache = State->DiskCache;
-				auto Task = Tasks::Launch("DecodeSourceImageThumbnail", [State, DiskCache, PhysicalPath, FileSize, LastWriteTime, Serial, BypassDisk = BypassDiskSources.contains(PhysicalPath)]() {
+				Entry.DecodeCancellation = std::make_shared<Tasks::FCancellationToken>();
+				auto Task = Tasks::Launch("DecodeSourceImageThumbnail", [Cache = DiskCache, Key, Serial,
+					PhysicalPath = Entry.PhysicalPath, Cancellation = Entry.DecodeCancellation]() {
 					FDecodeResult Result;
-					Result.PhysicalPath = PhysicalPath;
+					Result.Key = Key;
 					Result.Serial = Serial;
-					if (State->Cancellation.IsCanceled()) { Result.Error = "Source image thumbnail request canceled."; return Result; }
-					auto Decoded = BypassDisk
-						? DecodeSourceImageThumbnail(PhysicalPath, 256)
-						: DiskCache->LoadOrGenerate(PhysicalPath, FileSize, LastWriteTime);
+					auto Decoded = Cache->LoadOrGenerate(PhysicalPath, *Cancellation);
 					Result.bSucceeded = Decoded.has_value();
 					if (Decoded) Result.Thumbnail = std::move(*Decoded);
 					else Result.Error = std::move(Decoded.error());
@@ -221,27 +248,29 @@ namespace Durin::ContentBrowser::Private
 				});
 				Decodes.push_back(std::move(Task));
 			}
-			std::erase_if(PendingRequests, [&](const FPendingRequest& Request) {
-				const auto Entry = Entries.find(Request.PhysicalPath);
-				return Entry == Entries.end() || Entry->second.State != ESourceImageThumbnailState::Queued;
-			});
 		}
 
 		auto EvictToBudget() -> void
 		{
-			std::vector<FThumbnailBudgetEntry> BudgetEntries;
-			BudgetEntries.reserve(Entries.size());
-			for (const auto& [Path, Entry] : Entries)
+			while (ResidentBytes > ThumbnailMemoryBudget && !Evictable.empty())
 			{
-				BudgetEntries.push_back({
-					.Key = Path,
-					.Bytes = Entry.Texture ? static_cast<uint64>(Entry.Width) * Entry.Height * 4 : 0,
-					.LastUsed = Entry.LastUsedFrame,
-					.bPinned = Entry.bVisible});
+				auto It = Entries.find(Evictable.begin()->second);
+				ReleaseTexture(It->first, It->second);
+				Entries.erase(It);
 			}
-			for (const std::string& Key : SelectThumbnailBudgetEvictions(BudgetEntries, ThumbnailMemoryBudget))
-				if (auto It = Entries.find(Key); It != Entries.end())
-					Entries.erase(It);
+		}
+
+		// Only the previous window can lose demand. Cold entries already participate in eviction.
+		auto RetirePrevious(std::span<const FPathKey> Previous) -> void
+		{
+			for (const auto& Key : Previous)
+			{
+				auto It = Entries.find(Key);
+				if (It == Entries.end() || It->second.LastDemand == DemandRevision) continue;
+				auto& Entry = It->second;
+				if (!Entry.Texture) Entries.erase(It);
+				else if (Entry.bVisible) Evictable.emplace(Entry.LastDemand, Key);
+			}
 		}
 	};
 
@@ -250,177 +279,143 @@ namespace Durin::ContentBrowser::Private
 	{
 	}
 
-
-
 	FSourceImageThumbnailCache::~FSourceImageThumbnailCache()
 	{
-		Shutdown();
-	}
-
-	auto FSourceImageThumbnailCache::BeginFrame() -> void
-	{
-		if (Impl->bShuttingDown) return;
-		++Impl->FrameNumber;
-		for (auto& [Path, Entry] : Impl->Entries) Entry.bVisible = false;
-		Impl->DrainUploadResults();
-		Impl->DrainDecodeResults();
-	}
-
-	auto FSourceImageThumbnailCache::Request(const FSourceImageThumbnailRequest& Request) -> void
-	{
-		if (Impl->bShuttingDown)
 		{
-			DURIN_WARN("Source-image thumbnail request rejected after cache shutdown.");
-			return;
+			std::lock_guard Lock(Impl->AsyncState->Mutex);
+			Impl->AsyncState->bAcceptingResults = false;
+			Impl->AsyncState->UploadedResults.clear();
 		}
-		if (Request.Identity.empty() || Request.PhysicalPath.empty()) return;
-		const std::string Identity(Request.Identity);
-		const std::string Key(Request.PhysicalPath);
-		Impl->IdentityToSource.insert_or_assign(Identity, Key);
+		Impl->Entries.clear();
+		for (const auto& Task : Impl->Decodes) (void)Task.Wait();
+		Impl->Decodes.clear();
+		if (GRenderingThread) FlushRenderingCommands();
+	}
 
-		auto [It, bInserted] = Impl->Entries.try_emplace(Key);
-		FImpl::FEntry& Entry = It->second;
-		if (bInserted || Entry.FileSize != Request.FileSize || Entry.LastWriteTime != Request.LastWriteTime)
-			Impl->ResetEntry(Entry, Request.FileSize, Request.LastWriteTime);
-		const bool bVisible = Request.Priority == EAssetThumbnailPriority::Visible;
-		Entry.bVisible |= bVisible;
-		Entry.LastUsedFrame = Impl->FrameNumber;
-		if (Entry.RequestedFrame == Impl->FrameNumber)
+	auto FSourceImageThumbnailCache::SetDemand(std::span<const FSourceImageThumbnailRequest> Requests) -> void
+	{
+		++Impl->DemandRevision;
+		Impl->PendingRequests.clear();
+		const auto Previous = std::exchange(Impl->Demand, {});
+		Impl->Demand.reserve(Requests.size());
+		for (const auto& Request : Requests)
 		{
-			if (Entry.State == ESourceImageThumbnailState::Queued && bVisible)
+			auto [It, Inserted] = Impl->Entries.try_emplace(Request.Key);
+			auto& Entry = It->second;
+			const bool Visible = Request.Priority == EAssetThumbnailPriority::Visible;
+			if (Entry.LastDemand == Impl->DemandRevision)
 			{
-				const auto Pending = std::ranges::find_if(Impl->PendingRequests,
-					[&](const FImpl::FPendingRequest& PendingRequest) { return PendingRequest.PhysicalPath == Key; });
-				if (Pending != Impl->PendingRequests.end()) Pending->bVisible = true;
+				Entry.bVisible |= Visible;
+				continue;
 			}
-			return;
+			if (Inserted || Entry.FileSize != Request.FileSize || Entry.LastWriteTime != Request.LastWriteTime)
+				Impl->ResetEntry(It->first, Entry, Request.FileSize, Request.LastWriteTime);
+			if (Entry.Texture) Impl->Evictable.erase({Entry.LastDemand, It->first});
+			Entry.PhysicalPath = Request.PhysicalPath;
+			Impl->Demand.push_back(It->first);
+			Entry.LastDemand = Impl->DemandRevision;
+			Entry.bVisible = Visible;
 		}
-		Entry.RequestedFrame = Impl->FrameNumber;
-		if (Entry.State == ESourceImageThumbnailState::NotRequested)
+		Impl->RetirePrevious(Previous);
+		for (const auto& Key : Impl->Demand)
 		{
-			Entry.State = ESourceImageThumbnailState::Queued;
-			Impl->PendingRequests.push_back({Key, bVisible});
+			const auto& Entry = Impl->Entries.at(Key);
+			if (Entry.State == ESourceImageThumbnailState::Queued) Impl->Enqueue(Key, Entry.bVisible);
+			else if (Entry.Texture && !Entry.bVisible) Impl->Evictable.emplace(Entry.LastDemand, Key);
 		}
-		else if (Entry.State == ESourceImageThumbnailState::Queued && bVisible)
-		{
-			auto Pending = std::ranges::find_if(Impl->PendingRequests, [&](const FImpl::FPendingRequest& Request) { return Request.PhysicalPath == Key; });
-			if (Pending != Impl->PendingRequests.end())
-				Pending->bVisible = true;
-			else
-				Impl->PendingRequests.push_back({Key, true});
-		}
-		else if (Entry.State == ESourceImageThumbnailState::Queued)
-		{
-			const auto Pending = std::ranges::find_if(Impl->PendingRequests, [&](const FImpl::FPendingRequest& Request) { return Request.PhysicalPath == Key; });
-			if (Pending == Impl->PendingRequests.end()) Impl->PendingRequests.push_back({Key, false});
-		}
+		std::erase_if(Impl->PendingUploads, [&](const auto& Result) {
+			auto It = Impl->Entries.find(Result.Key);
+			return It == Impl->Entries.end() || It->second.Serial != Result.Serial;
+		});
+		Impl->EvictToBudget();
+		Impl->LaunchPendingDecodes();
 	}
 
-	auto FSourceImageThumbnailCache::Find(std::string_view Identity) const -> FAssetThumbnailView
+	auto FSourceImageThumbnailCache::Find(const FSourceImageThumbnailRequest& Request) const -> FAssetThumbnailView
 	{
-		const auto IdentityIt = Impl->IdentityToSource.find(std::string(Identity));
-		if (IdentityIt == Impl->IdentityToSource.end()) return {};
-		const auto It = Impl->Entries.find(IdentityIt->second);
-		if (It == Impl->Entries.end()) return {};
+		const auto It = Impl->Entries.find(Request.Key);
+		if (It == Impl->Entries.end() || It->second.LastDemand != Impl->DemandRevision) return {};
 		const FImpl::FEntry& Entry = It->second;
 		return {
 			.State = Entry.State == ESourceImageThumbnailState::Ready ? EAssetThumbnailState::Ready
 				: Entry.State == ESourceImageThumbnailState::Failed ? EAssetThumbnailState::Failed
-				: Entry.State == ESourceImageThumbnailState::NotRequested ? EAssetThumbnailState::None : EAssetThumbnailState::Pending,
+				: EAssetThumbnailState::Pending,
 			.Texture = Entry.Texture,
 			.Width = Entry.Width,
 			.Height = Entry.Height,
 			.Diagnostic = Entry.Error};
 	}
 
-	auto FSourceImageThumbnailCache::EndFrame() -> void
+	auto FSourceImageThumbnailCache::Tick() -> void
 	{
-		if (Impl->bShuttingDown) return;
-		// Only the current demand window may launch work. In-flight decodes
-		// finish independently and their generation is checked at publication.
-		std::erase_if(Impl->Entries, [&](const auto& Pair) {
-			return Pair.second.RequestedFrame != Impl->FrameNumber && !Pair.second.Texture;
-		});
-		std::erase_if(Impl->PendingUploads, [&](const auto& Result) {
-			auto It = Impl->Entries.find(Result.PhysicalPath);
-			return It == Impl->Entries.end() || It->second.Serial != Result.Serial;
-		});
+		if (Impl->DrainUploadResults()) Impl->EvictToBudget();
+		Impl->DrainDecodeResults();
 		Impl->SubmitUploads();
 		Impl->LaunchPendingDecodes();
-		Impl->EvictToBudget();
-		std::erase_if(Impl->IdentityToSource, [&](const auto& Pair) { return !Impl->Entries.contains(Pair.second); });
 	}
 
 	auto FSourceImageThumbnailCache::CancelPendingRequests() -> void
 	{
+		++Impl->DemandRevision;
 		Impl->PendingRequests.clear();
 		Impl->PendingUploads.clear();
-		if (Impl->AsyncState)
 		{
 			std::lock_guard Lock(Impl->AsyncState->Mutex);
 			Impl->AsyncState->FirstAcceptedSerial = Impl->NextSerial;
 			Impl->AsyncState->UploadedResults.clear();
 		}
-		std::erase_if(Impl->Entries, [](const auto& Pair) { return !Pair.second.Texture; });
-		std::erase_if(Impl->IdentityToSource, [&](const auto& Pair) { return !Impl->Entries.contains(Pair.second); });
+		Impl->RetirePrevious(Impl->Demand);
+		Impl->Demand.clear();
+		Impl->EvictToBudget();
 	}
 
-	auto FSourceImageThumbnailCache::ApplyContentChanges(const FContentChangeBatch& Changes) -> void
+	auto FSourceImageThumbnailCache::ApplyContentChanges(std::span<const FContentChange> Changes) -> void
 	{
-		// Cached textures can outlive visible rows, even when reimport preserves size and timestamp.
-		std::vector<std::string> Affected;
-		for (const auto& [Identity, Path] : Impl->IdentityToSource)
-			if (Changes.bFullRefresh || std::ranges::any_of(Changes.Changes, [&](const FContentChange& Change) {
-				return ContentChangeScopes::SamePath(Path, Change.OldPhysicalPath)
-					|| ContentChangeScopes::SamePath(Path, Change.NewPhysicalPath)
-					|| (Change.bDirectory && ContentChangeScopes::Within(Path, Change.OldPhysicalPath));
-			})) Affected.push_back(Identity);
-		for (const auto& Identity : Affected) Invalidate(Identity);
-	}
-
-	auto FSourceImageThumbnailCache::Invalidate(std::string_view Identity) -> void
-	{
-		const auto Mapping = Impl->IdentityToSource.find(std::string(Identity));
-		if (Mapping == Impl->IdentityToSource.end()) return;
-		const auto Path = Mapping->second;
-		const auto It = Impl->Entries.find(Path);
-		if (It != Impl->Entries.end())
+		auto Invalidate = [&](auto It, bool Removed) {
+			auto& [Key, Entry] = *It;
+			if (Removed || Entry.LastDemand != Impl->DemandRevision)
+			{
+				Impl->ReleaseTexture(Key, Entry);
+				Impl->Entries.erase(It);
+			}
+			else if (Entry.State != ESourceImageThumbnailState::Queued)
+			{
+				Impl->ResetEntry(Key, Entry, Entry.FileSize, Entry.LastWriteTime);
+				Impl->Enqueue(Key, Entry.bVisible);
+			}
+		};
+		auto InvalidatePath = [&](FPathKey Key, bool Directory, bool Removed) {
+			if (Key.empty()) return;
+			if (!Directory)
+			{
+				if (auto It = Impl->Entries.find(Key); It != Impl->Entries.end()) Invalidate(It, Removed);
+				return;
+			}
+			constexpr auto Separator = std::filesystem::path::preferred_separator;
+			if (Key.back() != Separator) Key += Separator;
+			for (auto It = Impl->Entries.lower_bound(Key); It != Impl->Entries.end() && It->first.starts_with(Key);)
+				Invalidate(It++, Removed);
+		};
+		for (const auto& Change : Changes)
 		{
-			Impl->ResetEntry(It->second, It->second.FileSize, It->second.LastWriteTime);
+			// Discovery reports child changes separately from the directory timestamp.
+			if (Change.bDirectory && Change.Kind == EContentChangeKind::Modified) continue;
+			auto New = SourceKey(Change.NewPhysicalPath);
+			if (!Change.OldPhysicalPath.empty() && Change.OldPhysicalPath != Change.NewPhysicalPath)
+			{
+				auto Old = SourceKey(Change.OldPhysicalPath);
+				if (Old != New) InvalidatePath(std::move(Old), Change.bDirectory,
+					Change.Kind == EContentChangeKind::Removed || Change.Kind == EContentChangeKind::Renamed);
+			}
+			InvalidatePath(std::move(New), Change.bDirectory, false);
 		}
-		// Explicit changes can preserve timestamps. Do not resurrect an old disk result.
-		Impl->BypassDiskSources.insert(Path);
-		std::erase_if(Impl->PendingRequests, [&](const auto& Request) { return Request.PhysicalPath == Path; });
-		std::erase_if(Impl->PendingUploads, [&](const auto& Result) { return Result.PhysicalPath == Path; });
-		Impl->IdentityToSource.erase(Mapping);
 	}
 
 	auto FSourceImageThumbnailCache::Clear() -> void
 	{
 		CancelPendingRequests();
 		Impl->Entries.clear();
-		Impl->IdentityToSource.clear();
-	}
-
-	auto FSourceImageThumbnailCache::Shutdown() -> void
-	{
-		if (Impl->bShuttingDown) return;
-		Impl->bShuttingDown = true;
-		{
-			std::lock_guard Lock(Impl->AsyncState->Mutex);
-			Impl->AsyncState->bAcceptingResults = false;
-			Impl->AsyncState->UploadedResults.clear();
-		}
-		Impl->AsyncState->Cancellation.Cancel();
-		for (const auto& Task : Impl->Decodes) (void)Task.Wait();
-		Impl->Decodes.clear();
-		if (GRenderingThread) FlushRenderingCommands();
-		Clear();
-		Impl->AsyncState.reset();
-	}
-
-	auto FSourceImageThumbnailCache::IsShuttingDown() const -> bool
-	{
-		return Impl->bShuttingDown;
+		Impl->Evictable.clear();
+		Impl->ResidentBytes = 0;
 	}
 } // namespace Durin::ContentBrowser::Private

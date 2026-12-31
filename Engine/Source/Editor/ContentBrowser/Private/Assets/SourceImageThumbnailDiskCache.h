@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/CancellationToken.h"
 
 #include "Assets/SourceImageThumbnailDecoder.h"
 
@@ -10,7 +11,6 @@ namespace Durin::ContentBrowser::Private
 	struct FSourceImageThumbnailDiskCacheSettings
 	{
 		std::filesystem::path CacheRoot;
-		std::filesystem::path SourceIdentityRoot;
 		uint32 MaximumDimension = 256;
 		uint32 GeneratorVersion = 1;
 		uint32 ColorSpacePolicy = 1;
@@ -22,14 +22,14 @@ namespace Durin::ContentBrowser::Private
 	class FSourceImageThumbnailDiskCache
 	{
 	public:
-		explicit FSourceImageThumbnailDiskCache(FSourceImageThumbnailDiskCacheSettings Settings = {});
+		explicit FSourceImageThumbnailDiskCache(FSourceImageThumbnailDiskCacheSettings Settings);
 		~FSourceImageThumbnailDiskCache();
 
 		FSourceImageThumbnailDiskCache(const FSourceImageThumbnailDiskCache&) = delete;
 		FSourceImageThumbnailDiskCache& operator=(const FSourceImageThumbnailDiskCache&) = delete;
 
-		auto LoadOrGenerate(std::string_view PhysicalPath, uintmax_t FileSize,
-			const std::filesystem::file_time_type& LastWriteTime)
+		static auto GetShared() -> std::shared_ptr<FSourceImageThumbnailDiskCache>;
+		auto LoadOrGenerate(std::string_view PhysicalPath, const Tasks::FCancellationToken& Cancellation)
 			-> std::expected<FDecodedSourceImageThumbnail, std::string>;
 
 	private:

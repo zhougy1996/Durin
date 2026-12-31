@@ -8,7 +8,7 @@ namespace Durin::ContentBrowser::Private
 	namespace
 	{
 		// Thumbnail requests run concurrently, so bound the full-resolution intermediate rather than relying on the much larger import limit.
-		constexpr Image::FImageDecodeLimits ThumbnailDecodeLimits{32ull * 1024ull * 1024ull, 16ull * 1024ull * 1024ull};
+		constexpr Image::FImageDecodeLimits ThumbnailDecodeLimits{MaximumSourceImageBytes, 16ull * 1024ull * 1024ull};
 
 	} // namespace
 
@@ -17,7 +17,7 @@ namespace Durin::ContentBrowser::Private
 		return Image::IsSupportedImageExtension(Extension);
 	}
 
-	auto DecodeSourceImageThumbnail(std::string_view FilePath, uint32 MaximumDimension)
+	auto DecodeSourceImageThumbnail(FByteView Encoded, uint32 MaximumDimension)
 		-> std::expected<FDecodedSourceImageThumbnail, std::string>
 	{
 		FDecodedSourceImageThumbnail OutThumbnail;
@@ -26,7 +26,7 @@ namespace Durin::ContentBrowser::Private
 			return std::unexpected("Thumbnail size must be greater than zero.");
 		}
 
-		auto DecodeResult = Image::DecodeImageFromFile(FilePath, ThumbnailDecodeLimits);
+		auto DecodeResult = Image::DecodeImageFromMemory(Encoded, ThumbnailDecodeLimits);
 		if (!DecodeResult) return std::unexpected(Image::ToString(DecodeResult.error()));
 		auto SourceImage = std::move(*DecodeResult);
 

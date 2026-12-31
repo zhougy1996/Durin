@@ -389,8 +389,7 @@ namespace Durin::ContentBrowser::Private
 			RefreshItemsSnapshot();
 			return;
 		}
-		ThumbnailReferences->ApplyContentChanges({.bFullRefresh = true});
-		ThumbnailReferences->CancelPendingRequests();
+		ThumbnailReferences->Clear();
 		const std::string AvailableDirectory =
 			Model.FindNearestAvailableDirectory(Model.GetCurrentPhysicalPath());
 		Model.RefreshMountSnapshot();
@@ -412,7 +411,7 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserPanel::ApplyItemDataUpdates(std::span<const FContentBrowserItemDataUpdate> Updates) -> void
 	{
 		RequestViewUpdate();
-		FContentChangeBatch FileChanges;
+		std::vector<FContentChange> FileChanges;
 		const auto FileSource = DataQuery.FindSourceKey(FName("File"));
 		for (const auto& Update : Updates)
 		{
@@ -429,20 +428,20 @@ namespace Durin::ContentBrowser::Private
 			switch (Update.GetUpdateType())
 			{
 			case EContentBrowserItemUpdateType::Added:
-				FileChanges.Changes.push_back({EContentChangeKind::Added, {}, PhysicalPath, {}, {}, Folder});
+				FileChanges.push_back({EContentChangeKind::Added, {}, PhysicalPath, {}, {}, Folder});
 				break;
 			case EContentBrowserItemUpdateType::Modified:
-				FileChanges.Changes.push_back({EContentChangeKind::Modified, PhysicalPath, PhysicalPath, {}, {}, Folder});
+				FileChanges.push_back({EContentChangeKind::Modified, PhysicalPath, PhysicalPath, {}, {}, Folder});
 				break;
 			case EContentBrowserItemUpdateType::Removed:
-				FileChanges.Changes.push_back({EContentChangeKind::Removed, PhysicalPath, {}, {}, {}, Folder});
+				FileChanges.push_back({EContentChangeKind::Removed, PhysicalPath, {}, {}, {}, Folder});
 				break;
 			case EContentBrowserItemUpdateType::Moved:
-				FileChanges.Changes.push_back({EContentChangeKind::Renamed, Model.VirtualToPhysical(Update.GetPreviousVirtualPath()), PhysicalPath, {}, {}, Folder});
+				FileChanges.push_back({EContentChangeKind::Renamed, Model.VirtualToPhysical(Update.GetPreviousVirtualPath()), PhysicalPath, {}, {}, Folder});
 				break;
 			}
 		}
-		if (!FileChanges.Changes.empty()) ThumbnailReferences->ApplyContentChanges(FileChanges);
+		if (!FileChanges.empty()) ThumbnailReferences->ApplyContentChanges(FileChanges);
 	}
 
 	auto FContentBrowserPanel::RefreshItemsSnapshot() -> void

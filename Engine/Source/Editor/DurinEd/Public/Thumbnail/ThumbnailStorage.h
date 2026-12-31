@@ -16,8 +16,6 @@ namespace Durin
 		uint64 DiskBudgetBytes = 256ull * 1024ull * 1024ull;
 		uint64 MaximumObjectBytes = 16ull * 1024ull * 1024ull;
 		std::string ObjectExtension = ".png";
-		// Interactive workers batch index publication; direct stores remain durable per write.
-		bool bBatchIndexWrites = false;
 	};
 
 	// Reports persistent object reuse and invalid-object cleanup.
@@ -35,7 +33,8 @@ namespace Durin
 		Invalid
 	};
 
-	// Owns a versioned, bounded object store keyed by provider-neutral thumbnail cache keys.
+	// Synchronization covers one store instance. File work runs on the caller's lane.
+	// Only LoadAsync delegates the byte read to the platform file backend.
 	class DURINED_API FThumbnailObjectStore
 	{
 	public:
@@ -50,6 +49,7 @@ namespace Durin
 		auto LoadAsync(std::string Key, std::function<void(EThumbnailObjectLoadResult, FSharedByteBuffer)> Complete) -> void;
 		auto Store(std::string_view Key, FByteView Bytes) -> bool;
 		auto Invalidate(std::string_view Key) -> void;
+		// Call on the owner's file lane. Publish all changes committed before this call.
 		auto Flush() -> void;
 		auto GetStats() const -> FThumbnailObjectStoreStats;
 

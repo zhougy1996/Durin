@@ -3,9 +3,8 @@
 #include "Hash/XxHash.h"
 #include "Image/ImageDecoder.h"
 #include "Image/ImageEncoder.h"
-#include "Serialization/MemoryArchive.h"
-#include "Misc/FileTime.h"
-#include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
+#include "Misc/FilePath.h"
 #include "Thumbnail/ThumbnailStorage.h"
 
 namespace Durin::ContentBrowser::Private
@@ -14,41 +13,16 @@ namespace Durin::ContentBrowser::Private
 	{
 		constexpr uint64 MaximumEncodedObjectBytes = 16ull * 1024ull * 1024ull;
 
-		// Captures source-specific inputs used to derive a provider-neutral object key.
-		struct FSourceCacheKeyData
+		auto MakeKey(FByteView Source, const FSourceImageThumbnailDiskCacheSettings& Settings) -> std::string
 		{
-			std::string Key;
-			std::string SourceIdentity;
-			uint64 SourceSize = 0;
-			int64 SourceTimeTicks = 0;
-			uint32 MaximumDimension = 0;
-			uint32 GeneratorVersion = 0;
-			uint32 ColorSpacePolicy = 0;
-			uint32 OutputEncodingVersion = 0;
-		};
-
-		auto IsContainedBy(const std::filesystem::path& Root, const std::filesystem::path& Candidate) -> bool
-		{
-			const std::filesystem::path Relative = Candidate.lexically_normal().lexically_relative(Root.lexically_normal());
-			if (Relative.empty() || Relative.is_absolute()) return false;
-			for (const auto& Part : Relative)
-				if (Part == "..") return false;
-			return true;
-		}
-
-		auto NormalizeSourceIdentity(const std::filesystem::path& PhysicalPath, const std::filesystem::path& OverrideRoot) -> std::string
-		{
-			std::error_code Error;
-			const std::filesystem::path Absolute = std::filesystem::weakly_canonical(PhysicalPath, Error);
-			if (Error) return {};
-			if (!OverrideRoot.empty())
-			{
-				const std::filesystem::path Root = std::filesystem::weakly_canonical(OverrideRoot, Error);
-				if (!Error && IsContainedBy(Root, Absolute))
-					return std::string("$Test/") + Absolute.lexically_relative(Root).generic_string();
-				return {};
-			}
-			return Absolute.generic_string();
+			FXxHash128Builder Hash;
+			Hash.Update("SourceImageThumbnail");
+			Hash.UpdateValue(Settings.MaximumDimension);
+			Hash.UpdateValue(Settings.GeneratorVersion);
+			Hash.UpdateValue(Settings.ColorSpacePolicy);
+			Hash.UpdateValue(Settings.OutputEncodingVersion);
+			Hash.Update(Source);
+			return Hash.Finalize().ToString();
 		}
 
 		auto DecodeCachedPng(FByteView Bytes, uint32 MaximumDimension,
@@ -66,20 +40,6 @@ namespace Durin::ContentBrowser::Private
 			OutThumbnail.Height = Image.Height;
 			OutThumbnail.Pixels = std::move(Image.Pixels);
 			return true;
-		}
-
-		auto MakeKey(const FSourceCacheKeyData& Entry) -> std::string
-		{
-			FByteBuffer WriterStorage;
-			FMemoryWriter Writer(WriterStorage);
-			Writer.WriteString(Entry.SourceIdentity);
-			Writer.WriteInteger<uint64>(Entry.SourceSize);
-			Writer.WriteInteger<int64>(Entry.SourceTimeTicks);
-			Writer.WriteInteger<uint32>(Entry.MaximumDimension);
-			Writer.WriteInteger<uint32>(Entry.GeneratorVersion);
-			Writer.WriteInteger<uint32>(Entry.ColorSpacePolicy);
-			Writer.WriteInteger<uint32>(Entry.OutputEncodingVersion);
-			return FXxHash128::HashBuffer(WriterStorage).ToString();
 		}
 	} // namespace
 
@@ -108,56 +68,46 @@ namespace Durin::ContentBrowser::Private
 
 	FSourceImageThumbnailDiskCache::~FSourceImageThumbnailDiskCache() = default;
 
-	auto FSourceImageThumbnailDiskCache::LoadOrGenerate(std::string_view PhysicalPath, uintmax_t FileSize,
-		const std::filesystem::file_time_type& LastWriteTime)
+	auto FSourceImageThumbnailDiskCache::GetShared() -> std::shared_ptr<FSourceImageThumbnailDiskCache>
+	{
+		// Browser panels share one index for the default cache directory.
+		static std::mutex Mutex;
+		static std::weak_ptr<FSourceImageThumbnailDiskCache> Shared;
+		std::lock_guard Lock(Mutex);
+		if (auto Cache = Shared.lock()) return Cache;
+		auto Cache = std::make_shared<FSourceImageThumbnailDiskCache>(FSourceImageThumbnailDiskCacheSettings{});
+		Shared = Cache;
+		return Cache;
+	}
+
+	auto FSourceImageThumbnailDiskCache::LoadOrGenerate(std::string_view PhysicalPath,
+		const Tasks::FCancellationToken& Cancellation)
 		-> std::expected<FDecodedSourceImageThumbnail, std::string>
 	{
-		FDecodedSourceImageThumbnail OutThumbnail;
-		std::error_code SourceError;
-		const std::filesystem::path SourcePath(PhysicalPath);
-		const uintmax_t CurrentFileSize = std::filesystem::file_size(SourcePath, SourceError);
-		if (SourceError)
+		if (Cancellation.IsCanceled()) return std::unexpected("Thumbnail request canceled.");
+
+		// Hash and decode the same bounded snapshot. An older worker can only write its own content key.
+		auto Source = FFileHelper::LoadFileToArray(FFilePath(PhysicalPath), {.MaximumBytes = MaximumSourceImageBytes});
+		if (!Source) return std::unexpected(Source.error().GetMessage());
+		const auto& Settings = Impl->Settings;
+		const auto Key = MakeKey(*Source, Settings);
+		FByteBuffer Encoded;
+		if (Impl->ObjectStore.Load(Key, Encoded) == EThumbnailObjectLoadResult::Hit)
 		{
-			return std::unexpected("The source image no longer exists.");
-		}
-		const std::filesystem::file_time_type CurrentLastWriteTime = std::filesystem::last_write_time(SourcePath, SourceError);
-		if (SourceError)
-		{
-			return std::unexpected("Unable to read the source image timestamp.");
-		}
-		const bool bFingerprintChanged = CurrentFileSize != FileSize || CurrentLastWriteTime != LastWriteTime;
-		const uintmax_t EffectiveFileSize = bFingerprintChanged ? CurrentFileSize : FileSize;
-		const std::filesystem::file_time_type& EffectiveLastWriteTime = bFingerprintChanged ? CurrentLastWriteTime : LastWriteTime;
-		FSourceCacheKeyData Desired{
-			.SourceIdentity = NormalizeSourceIdentity(std::filesystem::path(PhysicalPath), Impl->Settings.SourceIdentityRoot),
-			.SourceSize = static_cast<uint64>(EffectiveFileSize),
-			.SourceTimeTicks = FileTime::ToStableTicks(EffectiveLastWriteTime),
-			.MaximumDimension = Impl->Settings.MaximumDimension,
-			.GeneratorVersion = Impl->Settings.GeneratorVersion,
-			.ColorSpacePolicy = Impl->Settings.ColorSpacePolicy,
-			.OutputEncodingVersion = Impl->Settings.OutputEncodingVersion,
-		};
-		Desired.Key = MakeKey(Desired);
-		if (!Desired.SourceIdentity.empty())
-		{
-			FByteBuffer EncodedBytes;
-			if (Impl->ObjectStore.Load(Desired.Key, EncodedBytes) == EThumbnailObjectLoadResult::Hit)
-			{
-				if (DecodeCachedPng(EncodedBytes, Impl->Settings.MaximumDimension, OutThumbnail))
-					return OutThumbnail;
-				Impl->ObjectStore.Invalidate(Desired.Key);
-			}
+			FDecodedSourceImageThumbnail Cached;
+			if (DecodeCachedPng(Encoded, Settings.MaximumDimension, Cached)) return Cached;
 		}
 
-		auto Decoded = DecodeSourceImageThumbnail(PhysicalPath, Impl->Settings.MaximumDimension);
-		if (!Decoded) return std::unexpected(std::move(Decoded.error()));
-		OutThumbnail = std::move(*Decoded);
-		if (Desired.SourceIdentity.empty()) return OutThumbnail;
+		if (Cancellation.IsCanceled()) return std::unexpected("Thumbnail request canceled.");
+		auto Decoded = DecodeSourceImageThumbnail(*Source, Settings.MaximumDimension);
+		if (!Decoded) return Decoded;
+		if (Cancellation.IsCanceled()) return std::unexpected("Thumbnail request canceled.");
 
-		FByteBuffer EncodedBytes;
-		if (!Image::EncodeRgba8Png(
-				OutThumbnail.Pixels, OutThumbnail.Width, OutThumbnail.Height, EncodedBytes)) return OutThumbnail;
-		Impl->ObjectStore.Store(Desired.Key, EncodedBytes);
-		return OutThumbnail;
+		// A successful store also replaces a corrupt object without deleting a concurrent repair.
+		Encoded.clear();
+		if (Image::EncodeRgba8Png(Decoded->Pixels, Decoded->Width, Decoded->Height, Encoded)
+			&& !Cancellation.IsCanceled())
+			Impl->ObjectStore.Store(Key, Encoded);
+		return Decoded;
 	}
 } // namespace Durin::ContentBrowser::Private

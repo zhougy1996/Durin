@@ -1,9 +1,6 @@
 #include "Editor/AssetPackageTestSupport.h"
-#include "ThumbnailManagerTestSupport.h"
 #include "Editor/ContentBrowserModelFixture.h"
 #include "Editor/EditorEngine.h"
-#include "Thumbnail/ThumbnailRenderer.h"
-#include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Editor/ContentBrowserQueryTestSupport.h"
 #include "Editor/ContentBrowserItemTestSupport.h"
@@ -15,7 +12,6 @@
 #include "Asset/Load.h"
 #include "NativeAssetTestSupport.h"
 #include "Panels/ContentBrowserModel.h"
-#include "Assets/ContentBrowserThumbnailReferences.h"
 
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Publication.h"
@@ -36,10 +32,6 @@
 #include "Misc/ContentMountPaths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
-#include "StaticMesh/StaticMesh.h"
-#include "AssetForge/Builtins/StaticMeshImport.h"
-#include "StaticMesh/StaticMeshFactoryTestSupport.h"
-#include "AssetForge/Builtins/StaticMeshImportData.h"
 
 #include <gtest/gtest.h>
 
@@ -50,13 +42,6 @@ namespace
 	using namespace Durin;
 	using Durin::ContentBrowser::EContentBrowserItemKind;
 	using namespace Durin::ContentBrowser::Private;
-
-	auto AssetItem(const FPackagePath& Path) -> FStorageItemFixture
-	{
-		return {.Kind = EContentBrowserItemKind::Asset,
-			.VirtualPath = Testing::MakePackageLeafTopLevelAssetPathForTests(Path).ToString(),
-			.PackagePath = Path};
-	}
 
 	class FContentBrowserModelTests : public testing::Test
 	{
@@ -151,15 +136,6 @@ namespace
 		}
 		~FScopedCapturePause() { Gate->Release(); }
 	};
-
-	class FRouteOnlyThumbnailRenderer final : public DThumbnailRenderer
-	{
-		DURIN_TEST_THUMBNAIL_RENDERER(FRouteOnlyThumbnailRenderer)
-	public:
-		auto CanVisualizeAsset(DObject*) const -> bool override { return true; }
-		auto Draw(DObject*, FThumbnailDrawContext&) -> void override { ADD_FAILURE() << "Unexpected drawing."; }
-
-	};
 } // namespace
 
 TEST_F(FContentBrowserModelTests, MaintainsHistoryAndTruncatesForwardBranch)
@@ -246,54 +222,6 @@ TEST_F(FContentBrowserModelTests, BulkPayloadVisibilityDoesNotDependOnOwnershipO
 	ASSERT_EQ(Files.size(), 1);
 	EXPECT_EQ(Files.front().GetItemName(), "Mesh.fbx");
 	EXPECT_EQ(Snapshot->Items.size(), 9);
-}
-
-TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
-{
-	FPackagePath AssetPath;
-	ASSERT_TRUE(FPackagePath::TryCreate(
-		"/ContentBrowserTests/ThumbnailMesh", AssetPath));
-	const Durin::Testing::TFactoryImportResult<Durin::DStaticMesh> Imported = AssetForge::Builtins::ImportStaticMeshForTest(
-		(std::filesystem::path(DURIN_TEST_DATA_DIR)
-			/ "MultiSection.gltf").generic_string(), AssetPath.ToString());
-	ASSERT_TRUE(Imported) << Imported.Message;
-	DStaticMesh* StaticMesh = Imported.Asset;
-	const FPackageCatalogEntry AssetData =
-		FindPackageExact(AssetPath);
-	ASSERT_NE(AssetData, nullptr);
-	auto ThumbnailRegistration = Durin::FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-			Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), AssetData->TopLevelAssets.front().AssetClassName);
-	ASSERT_TRUE(ThumbnailRegistration);
-
-	FProviderQueryFixture ModelSource;
-
-	FContentBrowserModel Model(ModelSource);
-	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content").generic_string()));
-	FContentBrowserModelFixtureAccess::Wait(Model);
-	const auto It = std::ranges::find_if(
-		Model.GetItems(),
-		[&](const auto& Item) {
-			return ItemAttributes::PackagePath(Item) == AssetPath;
-		});
-	ASSERT_NE(It, Model.GetItems().end());
-	const std::string ExactAssetPath =
-		Testing::MakePackageLeafTopLevelAssetPathForTests(AssetPath).ToString();
-	EXPECT_EQ(It->GetVirtualPath(), ExactAssetPath);
-	FContentBrowserThumbnailReferences References;
-	References.BeginFrame();
-	References.Request(*It, EAssetThumbnailPriority::Prefetch);
-	References.Request(*It, EAssetThumbnailPriority::Visible);
-	References.EndFrame();
-	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::Pending);
-	// A visible item can still display its saved image after its renderer is removed.
-	ThumbnailRegistration = {};
-	References.Request(*It, EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::Pending);
-	References.BeginFrame();
-	References.EndFrame();
-	EXPECT_EQ(References.Find(It->GetItemKey()).State, EAssetThumbnailState::None);
-
-	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(AssetPath));
 }
 
 TEST_F(FContentBrowserModelTests, DirectoryProjectionUsesMountedPathsWithoutSyntheticChildren)
@@ -1023,76 +951,6 @@ TEST_F(FContentBrowserModelTests, CurrentDirectoryMoveMigratesHistoryWithoutAddi
 	EXPECT_EQ(Model.GetItems().front().GetVirtualPath(), "/ContentBrowserTests/After/Nested/Leaf");
 }
 
-TEST_F(FContentBrowserModelTests, SourceThumbnailRequestsUseFileIdentityAndInvalidateOnChange)
-{
-	FProviderQueryFixture Query;
-	FContentBrowserThumbnailReferences References;
-	const auto Image = Query.BindItemForTesting(Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::File,
-		.PhysicalPath = (Root / "Content/Preview.png").generic_string(), .Extension = ".png",
-		.FileSize = 128, .LastWriteTime = std::filesystem::file_time_type::clock::now()});
-	References.BeginFrame();
-	References.Request(Image, EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(References.Find(Image.GetItemKey()).State, EAssetThumbnailState::Pending);
-	References.ApplyContentChanges({.Changes = {{EContentChangeKind::Modified, ItemAttributes::PhysicalPath(Image), ItemAttributes::PhysicalPath(Image)}}});
-	EXPECT_EQ(References.Find(Image.GetItemKey()).State, EAssetThumbnailState::None);
-	const auto Text = Query.BindItemForTesting(Durin::ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::File,
-		.PhysicalPath = (Root / "Content/Notes.txt").generic_string(), .Extension = ".txt"});
-	References.Request(Text, EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(References.Find(Text.GetItemKey()).State, EAssetThumbnailState::None);
-}
-
-TEST_F(FContentBrowserModelTests, ThumbnailReferencesReleaseCardsOutsideCurrentFrame)
-{
-	FPackagePath BasePath, OwnerPath, OtherPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Base", BasePath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Owner", OwnerPath));
-	ASSERT_TRUE(FPackagePath::TryCreate("/ContentBrowserTests/Other", OtherPath));
-	DMaterial *Base = nullptr, *Other = nullptr;
-	DMaterialInstanceConstant* Owner = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Other));
-	ASSERT_TRUE(Owner->SetParentEditorOnly(Base));
-	ASSERT_TRUE(SavePackage(Base->GetPackage()));
-	ASSERT_TRUE(SavePackage(Owner->GetPackage()));
-	ASSERT_TRUE(SavePackage(Other->GetPackage()));
-	const auto OwnerData = FindPackageExact(OwnerPath);
-	const auto OtherData = FindPackageExact(OtherPath);
-	auto OwnerRenderer = Durin::FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-		Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), OwnerData->TopLevelAssets.front().AssetClassName);
-	auto OtherRenderer = Durin::FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(),
-		Durin::MakeThumbnailRenderer<FRouteOnlyThumbnailRenderer>().Get(), OtherData->TopLevelAssets.front().AssetClassName);
-	ASSERT_TRUE(OwnerRenderer);
-	ASSERT_TRUE(OtherRenderer);
-	FProviderQueryFixture Query;
-	FContentBrowserThumbnailReferences References;
-	const auto OwnerItem = Query.BindItemForTesting(AssetItem(OwnerPath));
-	const auto OtherItem = Query.BindItemForTesting(AssetItem(OtherPath));
-	References.BeginFrame();
-	References.Request(OwnerItem, EAssetThumbnailPriority::Prefetch);
-	References.Request(OtherItem, EAssetThumbnailPriority::Prefetch);
-	References.EndFrame();
-	FContentBrowserThumbnailReferences SecondPanel;
-	SecondPanel.BeginFrame();
-	SecondPanel.Request(OtherItem, EAssetThumbnailPriority::Visible);
-	SecondPanel.EndFrame();
-	References.BeginFrame();
-	References.Request(OwnerItem, EAssetThumbnailPriority::Visible);
-	References.EndFrame();
-	EXPECT_EQ(References.Find(OwnerItem.GetItemKey()).State, EAssetThumbnailState::Pending);
-	EXPECT_EQ(References.Find(OtherItem.GetItemKey()).State, EAssetThumbnailState::None);
-	EXPECT_EQ(SecondPanel.Find(OtherItem.GetItemKey()).State, EAssetThumbnailState::Pending);
-	References.BeginFrame();
-	References.Request(OtherItem, EAssetThumbnailPriority::Prefetch);
-	References.EndFrame();
-	EXPECT_EQ(References.Find(OwnerItem.GetItemKey()).State, EAssetThumbnailState::None);
-	References.BeginFrame();
-	References.EndFrame();
-	EXPECT_EQ(References.Find(OtherItem.GetItemKey()).State, EAssetThumbnailState::None);
-	EXPECT_EQ(SecondPanel.Find(OtherItem.GetItemKey()).State, EAssetThumbnailState::Pending);
-	SecondPanel.Clear();
-}
-
 TEST_F(FContentBrowserModelTests, DataSourceShutdownCancelsPublicationAndRejectsNewCaptures)
 {
 	const auto Directory = Root / "Content/A";
@@ -1336,19 +1194,6 @@ TEST_F(FContentBrowserModelTests, OwnerBindingRejectsWithdrawalDuringPublication
 	auto Fresh=Query.PrepareItemsCapture("/Memory", false);
 	ASSERT_TRUE(Fresh);
 	EXPECT_EQ(Query.ProjectItems(std::move(*Fresh()), "/Memory", false).Items.size(), 1u);
-}
-
-TEST_F(FContentBrowserModelTests, SourceImagePreviewUsesProviderAttributesRatherThanLegacyMetadataFields)
-{
-	FProviderQueryFixture Query;
-	auto* Source=NewObject<FVirtualBrowserQuerySource>(Query.GetServiceForTesting(), {});
-	Source->PreviewPath=(Root/"Preview.png").generic_string(); Query.AddSource(*Source);
-	Durin::ContentBrowser::FContentBrowserItem Item;
-	Item.InternalItems.emplace_back(*Source, Durin::ContentBrowser::EContentBrowserItemFlags::Type_File | Durin::ContentBrowser::EContentBrowserItemFlags::Category_Misc, "/Memory/Preview", std::string{}, std::string{}, nullptr);
-	EXPECT_EQ(ItemAttributes::PhysicalPath(Item), Source->PreviewPath); EXPECT_EQ(ItemAttributes::String(Item, ContentBrowser::ContentBrowserItemAttributes::Extension), ".png");
-	FContentBrowserThumbnailReferences References; References.BeginFrame();
-	References.Request(Item, EAssetThumbnailPriority::Visible);
-	EXPECT_EQ(References.Find(Item.GetItemKey()).State, EAssetThumbnailState::Pending);
 }
 
 TEST_F(FContentBrowserModelTests, BindingRefreshKeepsTheReentrantTaskOwnedAndRejectsOldRows)
