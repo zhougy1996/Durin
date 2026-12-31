@@ -18,13 +18,6 @@ namespace Durin
 
 	enum class ECbFieldError : uint8 { None, TypeError, RangeError };
 
-	// Structural limits for TryLoad. The caller bounds the input buffer.
-	struct FCbLimits
-	{
-		uint32 MaximumDepth = 32;
-		uint32 MaximumFields = 4096;
-	};
-
 	struct FCbObjectId
 	{
 		std::array<uint8, 12> Bytes{};
@@ -43,7 +36,7 @@ namespace Durin
 	{
 	public:
 		FCbField() = default;
-		CORE_API static auto TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits = {})
+		CORE_API static auto TryLoad(FSharedByteBuffer Bytes)
 			-> std::expected<FCbField, std::string>;
 		auto IsValid() const -> bool { return !Bytes.IsEmpty(); }
 		auto GetType() const -> ECbFieldType { return IsValid() ? static_cast<ECbFieldType>(uint8(Bytes[0])) : ECbFieldType::Null; }
@@ -68,7 +61,7 @@ namespace Durin
 	{
 	public:
 		FCbObject() = default;
-		CORE_API static auto TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits = {})
+		CORE_API static auto TryLoad(FSharedByteBuffer Bytes)
 			-> std::expected<FCbObject, std::string>;
 		auto IsValid() const -> bool { return Field.IsValid(); }
 		CORE_API auto GetView() const & -> FCbObjectView;
@@ -87,7 +80,7 @@ namespace Durin
 	{
 	public:
 		FCbArray() = default;
-		CORE_API static auto TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits = {})
+		CORE_API static auto TryLoad(FSharedByteBuffer Bytes)
 			-> std::expected<FCbArray, std::string>;
 		auto IsValid() const -> bool { return Field.IsValid(); }
 		CORE_API auto GetView() const & -> FCbArrayView;

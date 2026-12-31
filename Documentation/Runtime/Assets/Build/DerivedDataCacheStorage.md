@@ -53,8 +53,9 @@ into the manifest CB buffer in a fixed schema order. It preserves the
 producer's field order inside `Meta`. The file writer caps
 the CB body at 8 MiB. Storage enforces the same file limit on read before
 decoding the body. Names, strings and binary payloads share this space.
-The reader validates the structure of the entire body once, including
-`Meta`, with a maximum depth of 40 and a field count limit of 700,000.
+Core validates the entire body, including `Meta`, in one `TryLoad` call.
+The same recursion guard applies to all Compact Binary inputs. Container
+counts must match the fields encoded within their byte ranges.
 Descriptor traversal and hash reads borrow the manifest bytes. The cache
 retains `Meta` as an owning `FCbObject` sharing the manifest allocation,
 rejecting a missing or non-object field. `FCacheRecord::GetMeta()` returns a

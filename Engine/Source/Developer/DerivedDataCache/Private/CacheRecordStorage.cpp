@@ -85,7 +85,7 @@ namespace Durin::DerivedData::Private
 		if (!Trailer.ReadHash128(Hash) || Hash != FXxHash128::HashBuffer(Bytes.GetBytes().first(BodySize))) return Corrupt();
 		FMemoryReader Header(Bytes.GetBytes().first(16));
 		if (!ReadAndValidateBinaryHeader(Header, 0x4d424444, 3, 0)) return Corrupt();
-		auto Object = FCbObject::TryLoad(Bytes.MakeView(16, BodySize - 16), ManifestReadLimits);
+		auto Object = FCbObject::TryLoad(Bytes.MakeView(16, BodySize - 16));
 		if (!Object) return Corrupt();
 		static constexpr std::string_view RootNames[]{"Bucket", "Key", "Meta", "Values"};
 		auto [Bucket, Key, Meta, ValuesField] = ReadRecordFields(Object->GetView(), RootNames);

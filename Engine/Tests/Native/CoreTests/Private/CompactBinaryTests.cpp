@@ -24,7 +24,6 @@ TEST(FCompactBinaryTests, OwnedChildrenShareValidatedStorageAfterRootRelease)
 {
 	FCbObject Child;
 	{
-		const FCbLimits Limits{.MaximumFields = 10000};
 		FCbWriter Root;
 		Root.BeginObject("Child");
 		Root.BeginArray("Items");
@@ -32,8 +31,7 @@ TEST(FCompactBinaryTests, OwnedChildrenShareValidatedStorageAfterRootRelease)
 		Root.EndArray();
 		Root.EndObject();
 		const auto Encoded = Root.SaveObject().GetBytes();
-		EXPECT_FALSE(FCbObject::TryLoad(Encoded));
-		const auto Loaded = FCbObject::TryLoad(Encoded, Limits);
+		const auto Loaded = FCbObject::TryLoad(Encoded);
 		ASSERT_TRUE(Loaded);
 		Child = Loaded->Find("Child").AsObject();
 		ASSERT_TRUE(Child.IsValid());
@@ -223,7 +221,7 @@ TEST(FCompactBinaryTests, BorrowedAndOwnedBinaryUseTheSamePayload)
 	EXPECT_TRUE(std::ranges::equal(Payload.GetBytes(), Bytes({4, 5, 6}).GetBytes()));
 }
 
-TEST(FCompactBinaryTests, NestedObjectsAreEncodedIndependentlyOfReaderLimits)
+TEST(FCompactBinaryTests, ImportedAndInlineObjectsHaveTheSameEncoding)
 {
 	FCbWriter Writer;
 	Writer.AddString("text", "S");
@@ -238,9 +236,15 @@ TEST(FCompactBinaryTests, NestedObjectsAreEncodedIndependentlyOfReaderLimits)
 	const auto Direct = Writer.SaveObject();
 	const auto Encoded = Imported.GetBytes();
 	EXPECT_TRUE(std::ranges::equal(Direct.GetBytes().GetBytes(), Encoded.GetBytes()));
-	EXPECT_TRUE(FCbObject::TryLoad(Encoded, {.MaximumDepth = 2, .MaximumFields = 4}));
-	EXPECT_FALSE(FCbObject::TryLoad(Encoded, {.MaximumDepth = 1}));
-	EXPECT_FALSE(FCbObject::TryLoad(Encoded, {.MaximumFields = 3}));
+}
+
+TEST(FCompactBinaryTests, RejectsExcessiveNestingOnLoad)
+{
+	FCbWriter Writer;
+	constexpr uint32 Levels = 1024;
+	for (uint32 I = 0; I < Levels; ++I) Writer.BeginArray();
+	for (uint32 I = 0; I < Levels; ++I) Writer.EndArray();
+	EXPECT_FALSE(FCbArray::TryLoad(Writer.SaveArray().GetBytes()));
 }
 
 TEST(FCompactBinaryTests, VariableLengthFieldsUseTheSuppliedBuffer)
@@ -275,6 +279,9 @@ TEST(FCompactBinaryTests, RejectsMalformedFieldsOnLoad)
 	FByteBuffer Uncounted(Array.begin(), Array.end());
 	Uncounted[13] = std::byte{}; // The declared zero elements leave trailing data inside the array.
 	EXPECT_FALSE(FCbArray::TryLoad(FSharedByteBuffer::Take(std::move(Uncounted))));
+	FByteBuffer Overcounted(Array.begin(), Array.end());
+	std::fill_n(Overcounted.begin() + 13, sizeof(uint32), std::byte{0xff});
+	EXPECT_FALSE(FCbArray::TryLoad(FSharedByteBuffer::Take(std::move(Overcounted))));
 	FByteBuffer Trailing(Array.begin(), Array.end());
 	Trailing.push_back(std::byte{});
 	EXPECT_FALSE(FCbArray::TryLoad(FSharedByteBuffer::Take(std::move(Trailing))));

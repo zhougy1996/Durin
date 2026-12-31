@@ -217,7 +217,6 @@ TEST(FDerivedDataBuildOutputTests, InvalidDiagnosticTextFailsCacheConversion)
 
 TEST(FDerivedDataBuildOutputTests, ProductLimitsApplyAcrossCacheRoundTrip)
 {
-	// The nested message table also exceeds the standalone CB default of 4096 fields.
 	const FBuildOutputLimits Limits{.MaximumMessages = 1500};
 	FBuildOutputBuilder Builder("Fixture.Output", 1, Limits);
 	for (uint32 Index = 0; Index < Limits.MaximumMessages; ++Index)

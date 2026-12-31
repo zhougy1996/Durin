@@ -96,10 +96,13 @@ require a deterministic write order.
 bytes. Keep an owner alive while using them, including any string or binary
 views returned from fields. Loading validates the entire region before
 publishing a view. The caller sets any byte budget before reading or
-allocating the input. `FCbLimits` bounds recursion depth and field count.
-`TryLoad` checks each name and payload against the remaining bytes in its
-enclosing range before taking a view. It checks field types, scalar widths,
-container counts and exact consumption of each range.
+allocating the input. Core bounds recursive validation internally to protect
+the stack. All `TryLoad` entry points use the same limit, currently 40 levels
+below the root. They check field types, scalar widths and each name and
+payload against the enclosing byte range. Each child needs at least a
+13-byte header. The declared child count must fit the container, and reading
+that many fields must consume the range exactly. There is no global field
+quota.
 It skips name and string bytes without decoding them and accepts all
 floating-point bit patterns, including infinities and NaNs.
 Iteration exposes every field in wire order and
@@ -116,7 +119,7 @@ writer preserve embedded nulls and do not validate UTF-8. Schemas that
 require UTF-8, null-free text or finite numbers check those constraints
 when interpreting the corresponding fields. Writer assertions check naming
 and container structure. The writer copies existing payloads without scanning
-descendants. `FCbLimits` applies only when loading bytes.
+descendants. The depth check applies only when loading bytes.
 
 Use `TryLoad` for external bytes. For local traversal, use `GetView()` on a
 live owner and read fields through `AsObjectView()`, `AsArrayView()` or

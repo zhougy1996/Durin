@@ -6,6 +6,8 @@ namespace Durin
 {
 	namespace
 	{
+		// Bound validation stack use for untrusted input. The root is at depth zero.
+		constexpr uint32 MaximumValidationDepth = 40;
 		constexpr uint64 HeaderSize = 13; // type, name bytes, payload bytes
 		constexpr size_t ContainerSize = HeaderSize + sizeof(uint32);
 		struct FParts { ECbFieldType Type{}; uint32 NameSize = 0; uint64 PayloadSize = 0; uint64 PayloadOffset = 0; };
@@ -27,11 +29,9 @@ namespace Durin
 		}
 
 		// Consume one field. The caller checks that the root or container has no trailing bytes.
-		auto ValidateField(FByteView& Input, const FCbLimits& Limits, uint32 Depth,
-			uint32& FieldCount) -> bool
+		auto ValidateField(FByteView& Input, uint32 RemainingDepth) -> bool
 		{
-			if (Input.size() < HeaderSize || Depth > Limits.MaximumDepth || FieldCount >= Limits.MaximumFields) return false;
-			++FieldCount;
+			if (Input.size() < HeaderSize) return false;
 			const auto P = ReadHeader(Input);
 			if (P.Type > ECbFieldType::Object || P.PayloadOffset > Input.size()
 				|| P.PayloadSize > Input.size() - P.PayloadOffset) return false;
@@ -47,13 +47,13 @@ namespace Durin
 			case ECbFieldType::ObjectId: return Payload.size() == 12;
 			case ECbFieldType::Array: case ECbFieldType::Object:
 			{
-				if (Payload.size() < 4) return false;
+				if (Payload.size() < sizeof(uint32)) return false;
 				const auto Count = ReadScalar<uint32>(Payload);
-				if (Count > Limits.MaximumFields - FieldCount) return false;
 				auto Children = Payload.subspan(sizeof(uint32));
+				if ((Count && !RemainingDepth) || uint64(Count) * HeaderSize > Children.size()) return false;
 				for (uint32 I = 0; I < Count; ++I)
 				{
-					if (!ValidateField(Children, Limits, Depth + 1, FieldCount)) return false;
+					if (!ValidateField(Children, RemainingDepth - 1)) return false;
 				}
 				return Children.empty();
 			}
@@ -100,23 +100,22 @@ namespace Durin
 		return *this;
 	}
 
-	auto FCbField::TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits) -> std::expected<FCbField, std::string>
+	auto FCbField::TryLoad(FSharedByteBuffer Bytes) -> std::expected<FCbField, std::string>
 	{
-		uint32 Count = 0;
 		auto Input = Bytes.GetBytes();
-		if (!ValidateField(Input, Limits, 0, Count) || !Input.empty())
-			return std::unexpected("Compact Binary field is malformed or exceeds read limits.");
+		if (!ValidateField(Input, MaximumValidationDepth) || !Input.empty())
+			return std::unexpected("Compact Binary field is malformed or exceeds the maximum depth.");
 		return FCbField(std::move(Bytes));
 	}
-	auto FCbObject::TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits) -> std::expected<FCbObject, std::string>
+	auto FCbObject::TryLoad(FSharedByteBuffer Bytes) -> std::expected<FCbObject, std::string>
 	{
-		auto Field = FCbField::TryLoad(std::move(Bytes), Limits);
+		auto Field = FCbField::TryLoad(std::move(Bytes));
 		if (!Field || Field->GetType() != ECbFieldType::Object) return std::unexpected("Compact Binary value is not an object.");
 		return FCbObject(std::move(*Field));
 	}
-	auto FCbArray::TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits) -> std::expected<FCbArray, std::string>
+	auto FCbArray::TryLoad(FSharedByteBuffer Bytes) -> std::expected<FCbArray, std::string>
 	{
-		auto Field = FCbField::TryLoad(std::move(Bytes), Limits);
+		auto Field = FCbField::TryLoad(std::move(Bytes));
 		if (!Field || Field->GetType() != ECbFieldType::Array) return std::unexpected("Compact Binary value is not an array.");
 		return FCbArray(std::move(*Field));
 	}

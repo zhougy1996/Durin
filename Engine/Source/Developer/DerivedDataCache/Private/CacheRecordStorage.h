@@ -17,7 +17,6 @@ namespace Durin::DerivedData::Private
 	inline constexpr std::string_view CacheRecordNamespace = "records/v5";
 	// 8 MiB compact binary body plus the header and checksum.
 	inline constexpr uint64 MaximumManifestFileBytes = 8ull * 1024 * 1024 + 32;
-	inline constexpr FCbLimits ManifestReadLimits{.MaximumDepth = 40, .MaximumFields = 700000};
 	DERIVEDDATACACHE_API auto EncodeCacheManifest(const FCacheRecord& Record) -> std::expected<FSharedByteBuffer, FCacheError>;
 	DERIVEDDATACACHE_API auto DecodeCacheManifest(const FCacheKey& Key, FSharedByteBuffer Bytes) -> std::expected<FCacheRecord, FCacheError>;
 } // namespace Durin::DerivedData::Private
