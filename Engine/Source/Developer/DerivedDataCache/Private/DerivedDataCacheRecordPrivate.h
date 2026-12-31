@@ -6,8 +6,23 @@
 
 namespace Durin::DerivedData::Private
 {
-	// Use the same CB bounds for the record and its nested metadata.
-	inline constexpr FCbLimits RecordCbLimits{.MaximumEncodedBytes = 8ull * 1024 * 1024, .MaximumDepth = 40, .MaximumFields = 700000};
+	// Match Find() in one pass. Each schema supplies a fixed list of names.
+	template<size_t N>
+	auto ReadRecordFields(FCbObjectView Object, const std::string_view (&Names)[N]) -> std::array<FCbFieldView, N>
+	{
+		std::array<FCbFieldView, N> Fields{};
+		for (auto Field : Object)
+		{
+			const auto Name = Field.GetName();
+			for (size_t I = 0; I < N; ++I)
+			{
+				if (Name != Names[I]) continue;
+				if (!Fields[I].IsValid()) Fields[I] = Field;
+				break;
+			}
+		}
+		return Fields;
+	}
 
 	inline auto AddValue(std::vector<FValueWithId>& Values, FValueId Id, FValue Value) -> bool
 	{

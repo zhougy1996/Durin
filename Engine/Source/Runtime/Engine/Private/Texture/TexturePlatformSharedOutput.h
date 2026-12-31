@@ -79,8 +79,7 @@ namespace Durin::TexturePrivate
 				Output.AddValue(TexturePlatformValueId(true, Face, Index), Mip.Pixels);
 			}
 		if (Metadata.IsError()) return "Cube output metadata exceeds its bound.";
-		auto Meta = DerivedData::MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataBuffer)));
-		if (!Meta || !Output.AddMeta(DerivedData::FValueId::FromName("Metadata"), std::move(*Meta))) return "Cube output metadata is invalid.";
+		if (!Output.AddMeta(DerivedData::FValueId::FromName("Metadata"), DerivedData::MakeBuildMetadata(MetadataBuffer))) return "Cube output metadata is invalid.";
 		return {};
 	}
 
@@ -102,8 +101,7 @@ namespace Durin::TexturePrivate
 			Output.AddValue(TexturePlatformValueId(false, 0, Index), Mip.Voxels);
 		}
 		if (Metadata.IsError()) return "Volume output metadata exceeds its bound.";
-		auto Meta = DerivedData::MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
-		if (!Meta || !Output.AddMeta(DerivedData::FValueId::FromName("Metadata"), std::move(*Meta))) return "Volume output metadata is invalid.";
+		if (!Output.AddMeta(DerivedData::FValueId::FromName("Metadata"), DerivedData::MakeBuildMetadata(MetadataStorage))) return "Volume output metadata is invalid.";
 		return {};
 	}
 

@@ -91,7 +91,7 @@ namespace
 		FBuildOutputBuilder Builder("Fixture.Output", 1);
 		uint32 Index = 0;
 		for (const auto& Block : Blocks) Builder.AddValue(FValueId::FromName("Block").MakeIndexed(Index++), Block);
-		Builder.AddMeta(FValueId::FromName("Metadata"), MakeBuildMetadata(FSharedByteBuffer::Take(Bytes({7, 8}))).value());
+		Builder.AddMeta(FValueId::FromName("Metadata"), MakeBuildMetadata(Bytes({7, 8})));
 		Builder.AddMessage(EBuildMessageSeverity::Warning, "fixture warning");
 		return std::move(Builder).Build().value().Save(Key).value();
 	}
@@ -1448,10 +1448,10 @@ TEST(FGenericCacheRecordTests, StorageRoundTripsOpaqueMetadataWithoutBuildSchema
 	FScopedCacheDirectory Directory("OpaqueCacheRecord");
 	const auto Key = MakeKey(FCacheBucket::FromString("Opaque"), 'f');
 	FCbWriter Meta;
-	Meta.AddString("arbitrary producer data", "Purpose");
 	Meta.AddUInt64(7, "UserVersion");
+	Meta.AddString("arbitrary producer data", "Purpose");
 	FCacheRecordBuilder Builder(Key);
-	ASSERT_TRUE(Builder.SetMeta(Meta.SaveObject().value()));
+	ASSERT_TRUE(Builder.SetMeta(Meta.SaveObject()));
 	const FValue Value(FSharedByteBuffer::Take(Bytes({4, 2})));
 	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("OpaqueValue"), Value));
 	auto Record = std::move(Builder).Build();
@@ -1459,8 +1459,11 @@ TEST(FGenericCacheRecordTests, StorageRoundTripsOpaqueMetadataWithoutBuildSchema
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = *Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	auto Loaded = GetCacheBackend().Get({.Key = Key});
 	ASSERT_TRUE(Loaded && *Loaded);
-	EXPECT_EQ((**Loaded).GetMeta().GetView().Find("Purpose").AsString(), "arbitrary producer data");
-	EXPECT_EQ((**Loaded).GetMeta().GetView().Find("UserVersion").AsUInt64(), 7u);
+	const auto Fields = (**Loaded).GetMeta().GetView();
+	ASSERT_EQ(Fields.Num(), 2u);
+	EXPECT_EQ((*Fields.begin()).GetName(), "UserVersion");
+	EXPECT_EQ(Fields.Find("Purpose").AsString(), "arbitrary producer data");
+	EXPECT_EQ(Fields.Find("UserVersion").AsUInt64(), 7u);
 	ASSERT_EQ((**Loaded).GetValues().size(), 1u);
 	EXPECT_EQ((**Loaded).GetValues()[0].Value.GetRawHash(), Value.GetRawHash());
 	EXPECT_FALSE(Durin::DerivedData::FBuildOutput::Load(**Loaded));
@@ -1471,7 +1474,7 @@ TEST(FGenericCacheRecordTests, BuilderValidatesGenericValuesAndRetainsMetadataWh
 	const auto Key = MakeKey(FCacheBucket::FromString("Opaque"), 'a');
 	FCbWriter Meta;
 	Meta.AddUInt64(42, "Meaning");
-	const auto Object = Meta.SaveObject().value();
+	const auto Object = Meta.SaveObject();
 	FCacheRecordBuilder Builder(Key);
 	ASSERT_TRUE(Builder.SetMeta(Object));
 	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("A"), FValue(FSharedByteBuffer::Take(Bytes({1})))));

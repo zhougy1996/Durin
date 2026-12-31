@@ -245,8 +245,8 @@ namespace
 		{
 			using namespace Durin::DerivedData;
 			FBuildOutputBuilder Builder(std::move(Schema), SchemaVersion);
-			auto Object = StructuredMetadata.IsValid() ? std::expected<Durin::FCbObject, std::string>(StructuredMetadata) : MakeBuildMetadata(Metadata);
-			if (!Object || !Builder.AddMeta(FValueId::FromName("Metadata"), std::move(*Object)))
+			auto Object = StructuredMetadata.IsValid() ? StructuredMetadata : MakeBuildMetadata(Metadata.GetBytes());
+			if (!Builder.AddMeta(FValueId::FromName("Metadata"), std::move(Object)))
 				return std::unexpected("Invalid test metadata.");
 			for (auto& [Id, Data] : Values) if (!Builder.AddValue(Id, std::move(Data)))
 				return std::unexpected("Invalid test value.");
@@ -797,25 +797,31 @@ TEST(FTextureDerivedDataTests, SharedOutputRejectsMalformedLayoutWithoutAssembly
 		case 3: Data.Values[0].second = FSharedByteBuffer::Take(FByteBuffer(1)); break;
 		default:
 		{
-			FCbWriter Metadata, Mips; const auto Original = Data.StructuredMetadata.GetView();
-			const auto OriginalMips = Original.Find("Mips").AsArray().GetFields();
-			for (uint32 Index = 0; Index < (Case == 7 ? MaximumTextureMipCount + 1 : OriginalMips.size()); ++Index)
+			FCbWriter Metadata;
+			const auto Original = Data.StructuredMetadata.GetView();
+			Metadata.BeginArray("Mips");
+			const auto OriginalMips = Original.Find("Mips").AsArrayView();
+			const auto Count = Case == 7 ? MaximumTextureMipCount + 1 : OriginalMips.Num();
+			auto SourceMip = OriginalMips.begin();
+			for (uint32 Index = 0; Index < Count; ++Index)
 			{
-				FCbWriter Mip;
-				for (const auto& Field : OriginalMips[Index % OriginalMips.size()].AsObject().GetFields())
+				if (SourceMip == OriginalMips.end()) SourceMip = OriginalMips.begin();
+				Metadata.BeginObject();
+				for (auto Field : (*SourceMip).AsObjectView())
 				{
-					auto Value = *Field.AsUInt64();
+					auto Value = Field.AsUInt64();
 					if (Index == 0 && Case == 4 && Field.GetName() == "Width") Value = MaximumTexture2DDimension + 1;
 					if (Index == 0 && Case == 5 && Field.GetName() == "RowPitch") Value = 1;
-					Mip.AddUInt64(Value, std::string(Field.GetName()));
+					Metadata.AddUInt64(Value, Field.GetName());
 				}
-				Mips.AddObject(Mip.SaveObject().value());
+				Metadata.EndObject();
+				++SourceMip;
 			}
-			for (const auto& Field : Original.GetFields())
-				if (Field.GetName() != "Mips") Metadata.AddUInt64(*Field.AsUInt64(), std::string(Field.GetName()));
-			Metadata.AddArray(Mips.SaveArray().value(), "Mips");
+			Metadata.EndArray();
+			for (auto Field : Original)
+				if (Field.GetName() != "Mips") Metadata.AddUInt64(Field.AsUInt64(), Field.GetName());
 			if (Case == 6) Metadata.AddNull("Unexpected");
-			Data.StructuredMetadata = Metadata.SaveObject().value();
+			Data.StructuredMetadata = Metadata.SaveObject();
 		}
 		}
 		auto Invalid = std::move(Data).Build();

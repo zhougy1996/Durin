@@ -32,19 +32,17 @@ namespace Durin::DerivedData
 		auto Data = std::move(State);
 		if (!Data || !Data->Key.IsValid())
 			return std::unexpected(FCacheError{ECacheError::InvalidRequest, "Cache record builder is invalid or consumed."});
-		if (!Data->Meta.IsValid())
-		{
-			FCbWriter Meta;
-			auto Empty = Meta.SaveObject();
-			if (!Empty) return std::unexpected(FCacheError{ECacheError::InvalidRequest, Empty.error()});
-			Data->Meta = std::move(*Empty);
-		}
+		if (!Data->Meta.IsValid()) Data->Meta = FCbWriter{}.SaveObject();
 		FCacheRecord Record;
 		Record.State = std::move(Data);
 		return Record;
 	}
 	auto FCacheRecord::GetKey() const -> FCacheKey { return State ? State->Key : FCacheKey{}; }
-	auto FCacheRecord::GetMeta() const -> FCbObject { return State ? State->Meta : FCbObject{}; }
+	auto FCacheRecord::GetMeta() const -> const FCbObject&
+	{
+		static const FCbObject Empty;
+		return State ? State->Meta : Empty;
+	}
 	auto FCacheRecord::GetValues() const -> std::span<const FValueWithId> { return State ? std::span(State->Values) : std::span<const FValueWithId>{}; }
 	auto FCacheRecord::FindValue(FValueId Id) const -> const FValue*
 	{

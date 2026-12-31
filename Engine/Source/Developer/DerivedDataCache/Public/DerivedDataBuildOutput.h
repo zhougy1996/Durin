@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Containers/ContainersFwd.h"
 #include "DerivedDataCacheRecord.h"
 #include "Serialization/CompactBinary.h"
 
@@ -18,7 +19,7 @@ namespace Durin::DerivedData
 		std::string Text;
 	};
 	struct FBuildOutputMeta { FValueId Id; FCbObject Object; };
-	DERIVEDDATACACHE_API auto MakeBuildMetadata(FSharedByteBuffer Payload) -> std::expected<FCbObject, std::string>;
+	DERIVEDDATACACHE_API auto MakeBuildMetadata(FByteView Payload) -> FCbObject;
 	DERIVEDDATACACHE_API auto GetBuildMetadataPayload(const FBuildOutput& Output,
 		FValueId Id = FValueId::FromName("Metadata")) -> FSharedByteBuffer;
 
@@ -57,7 +58,7 @@ namespace Durin::DerivedData
 		DERIVEDDATACACHE_API auto GetMessages() const -> std::span<const FBuildOutputMessage>;
 		DERIVEDDATACACHE_API auto GetLogs() const -> std::span<const FBuildOutputLog>;
 		DERIVEDDATACACHE_API auto FindValue(FValueId Id) const -> const FValue*;
-		DERIVEDDATACACHE_API auto FindMeta(FValueId Id) const -> FCbObjectView;
+		DERIVEDDATACACHE_API auto FindMeta(FValueId Id) const -> const FCbObject*;
 	private:
 		friend class FBuildOutputBuilder;
 		struct FState;

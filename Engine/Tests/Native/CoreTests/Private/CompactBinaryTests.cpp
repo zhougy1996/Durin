@@ -6,6 +6,11 @@ namespace
 {
 	using namespace Durin;
 
+	static_assert(std::is_trivially_copyable_v<FCbFieldView>);
+	static_assert(std::is_trivially_copyable_v<FCbObjectView>);
+	static_assert(std::is_trivially_copyable_v<FCbArrayView>);
+	static_assert(std::is_trivially_copyable_v<FCbFieldViewIterator>);
+
 	auto Bytes(std::initializer_list<uint8> Values) -> FSharedByteBuffer
 	{
 		FByteBuffer Buffer;
@@ -15,110 +20,295 @@ namespace
 	}
 }
 
-TEST(FCompactBinaryTests, ChildViewsPreserveValidatedCustomLimitsAndStorage)
+TEST(FCompactBinaryTests, OwnedChildrenShareValidatedStorageAfterRootRelease)
 {
-	FCbLimits Limits{.MaximumFields = 10000}; FCbWriter Items(Limits);
-	for (uint32 Index = 0; Index < 5000; ++Index) ASSERT_TRUE(Items.AddUInt64(Index));
-	auto Array = Items.SaveArray(); ASSERT_TRUE(Array); FCbWriter Root(Limits); ASSERT_TRUE(Root.AddArray(*Array, "Items"));
-	auto Object = Root.SaveObject(); ASSERT_TRUE(Object);
-	EXPECT_FALSE(FCbObject::TryLoad(Object->GetBytes()));
-	auto Loaded = FCbObject::TryLoad(Object->GetBytes(), Limits); ASSERT_TRUE(Loaded);
-	const auto Child = Loaded->GetView().Find("Items").AsArray(); ASSERT_TRUE(Child.IsValid()); EXPECT_EQ(Child.Num(), 5000u);
-	const auto Fields = Child.GetFields(); ASSERT_EQ(Fields.size(), 5000u); EXPECT_EQ(Fields.back().AsUInt64(), 4999u);
-	EXPECT_TRUE(Fields.back().GetBytes().SharesStorageWith(Loaded->GetBytes()));
+	FCbObject Child;
+	{
+		const FCbLimits Limits{.MaximumFields = 10000};
+		FCbWriter Root;
+		Root.BeginObject("Child");
+		Root.BeginArray("Items");
+		for (uint32 Index = 0; Index < 5000; ++Index) Root.AddUInt64(Index);
+		Root.EndArray();
+		Root.EndObject();
+		const auto Encoded = Root.SaveObject().GetBytes();
+		EXPECT_FALSE(FCbObject::TryLoad(Encoded));
+		const auto Loaded = FCbObject::TryLoad(Encoded, Limits);
+		ASSERT_TRUE(Loaded);
+		Child = Loaded->Find("Child").AsObject();
+		ASSERT_TRUE(Child.IsValid());
+		EXPECT_TRUE(Child.GetBytes().SharesStorageWith(Encoded));
+	}
+	auto Field = Child.GetView().Find("Items");
+	EXPECT_FALSE(Field.AsObjectView().IsValid());
+	EXPECT_EQ(Field.GetError(), ECbFieldError::TypeError);
+	const auto Array = Child.Find("Items").AsArray();
+	ASSERT_TRUE(Array.IsValid());
+	EXPECT_TRUE(Array.GetBytes().SharesStorageWith(Child.GetBytes()));
+	const auto Values = Field.AsArrayView();
+	EXPECT_FALSE(Field.HasError());
+	ASSERT_EQ(Values.Num(), 5000u);
+	EXPECT_EQ(Values.At(4999).AsUInt64(), 4999u);
+	EXPECT_FALSE(Values.At(5000).IsValid());
+	uint32 Index = 0;
+	for (auto Item : Values)
+	{
+		ASSERT_EQ(Item.AsUInt64(), Index);
+		++Index;
+	}
+	EXPECT_EQ(Index, Values.Num());
+	EXPECT_EQ(Values.At(0).GetBytes().data(), Array.At(0).GetBytes().data());
 }
 
-TEST(FCompactBinaryTests, CanonicalObjectHasGoldenLittleEndianBytes)
+TEST(FCompactBinaryTests, EmptyContainersHaveNoFields)
 {
 	FCbWriter Writer;
-	ASSERT_TRUE(Writer.AddBool(true, "a"));
+	Writer.BeginArray("Items");
+	Writer.EndArray();
+	const auto Object = Writer.SaveObject();
+	const auto Root = Object.GetView();
+	const auto Items = Root.Find("Items").AsArrayView();
+	ASSERT_TRUE(Items.IsValid());
+	EXPECT_EQ(Items.Num(), 0u);
+	EXPECT_TRUE(Items.begin() == Items.end());
+	EXPECT_FALSE(Items.At(0).IsValid());
+	const auto Missing = Root.Find("Missing").AsObjectView();
+	EXPECT_EQ(Missing.Num(), 0u);
+	EXPECT_FALSE(Missing.Find("Name").IsValid());
+}
+
+TEST(FCompactBinaryTests, ObjectHasGoldenLittleEndianBytes)
+{
+	FCbWriter Writer;
+	Writer.AddBool(true, "a");
 	auto Object = Writer.SaveObject();
-	ASSERT_TRUE(Object);
 	const auto Expected = Bytes({
 		0x0a, 0, 0, 0, 0, 0x13, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 0, 0,
 		0x01, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 'a', 1});
-	EXPECT_TRUE(std::ranges::equal(Object->GetBytes().GetBytes(), Expected.GetBytes()));
+	EXPECT_TRUE(std::ranges::equal(Object.GetBytes().GetBytes(), Expected.GetBytes()));
+	EXPECT_EQ(Object.GetView().Find("a").AsBool(), true);
 }
 
-TEST(FCompactBinaryTests, RoundTripsAllKindsAndCanonicalizesObjectOrder)
+TEST(FCompactBinaryTests, RoundTripsAllKindsInInsertionOrder)
 {
 	FCbWriter ArrayWriter;
-	ASSERT_TRUE(ArrayWriter.AddNull());
-	ASSERT_TRUE(ArrayWriter.AddString("item"));
+	ArrayWriter.AddNull();
+	ArrayWriter.AddString("item");
 	auto Array = ArrayWriter.SaveArray();
-	ASSERT_TRUE(Array);
 
 	FCbObjectId Id{};
 	Id.Bytes[11] = 7;
 	FCbWriter Writer;
-	ASSERT_TRUE(Writer.AddArray(*Array, "z"));
-	ASSERT_TRUE(Writer.AddUInt64(42, "u"));
-	ASSERT_TRUE(Writer.AddInt64(-42, "i"));
-	ASSERT_TRUE(Writer.AddFloat32(1.25f, "f32"));
-	ASSERT_TRUE(Writer.AddFloat64(2.5, "f64"));
-	ASSERT_TRUE(Writer.AddBinary(Bytes({1, 2, 3}), "bin"));
-	ASSERT_TRUE(Writer.AddObjectId(Id, "id"));
+	Writer.AddArray(Array.GetView(), "z");
+	Writer.AddUInt64(42, "u");
+	Writer.AddInt64(-42, "i");
+	Writer.AddFloat32(1.25f, "f32");
+	Writer.AddFloat64(2.5, "f64");
+	Writer.AddBinary(Bytes({1, 2, 3}).GetBytes(), "bin");
+	Writer.AddObjectId(Id, "id");
 	auto Object = Writer.SaveObject();
-	ASSERT_TRUE(Object);
 
-	auto Loaded = FCbObject::TryLoad(Object->GetBytes());
+	auto Loaded = FCbObject::TryLoad(Object.GetBytes());
 	ASSERT_TRUE(Loaded);
 	const auto View = Loaded->GetView();
 	EXPECT_EQ(View.Num(), 7u);
-	EXPECT_EQ(View.Find("u").AsUInt64(), 42u);
+	auto Unsigned = View.Find("u");
+	EXPECT_EQ(Unsigned.GetName(), "u");
+	EXPECT_EQ(Unsigned.AsInt64(-1), 42);
+	EXPECT_EQ(Unsigned.AsDouble(), 42.0);
+	EXPECT_EQ(Unsigned.AsUInt64(7), 42u);
 	EXPECT_EQ(View.Find("i").AsInt64(), -42);
-	EXPECT_EQ(View.Find("f32").AsFloat32(), 1.25f);
-	EXPECT_EQ(View.Find("f64").AsFloat64(), 2.5);
+	EXPECT_EQ(View.Find("f32").AsFloat(), 1.25f);
+	EXPECT_EQ(View.Find("f64").AsDouble(), 2.5);
 	EXPECT_EQ(View.Find("id").AsObjectId(), Id);
-	EXPECT_EQ(View.Find("z").AsArray().At(1).AsString(), "item");
-	const auto Fields = View.GetFields();
-	for (size_t Index = 1; Index < Fields.size(); ++Index)
-		EXPECT_LT(Fields[Index - 1].GetName(), Fields[Index].GetName());
+	EXPECT_EQ(View.Find("z").AsArrayView().At(1).AsString(), "item");
+	EXPECT_FALSE(View.Find("missing").IsValid());
+	EXPECT_FALSE(View.Find("zz").IsValid());
+	constexpr std::array<std::string_view, 7> Names{"z", "u", "i", "f32", "f64", "bin", "id"};
+	EXPECT_TRUE(std::ranges::equal(View, Names, {}, &FCbFieldView::GetName));
 }
 
-TEST(FCompactBinaryTests, ViewsRetainOwnedStorage)
+TEST(FCompactBinaryTests, NumericReadsReportOnlyTheLastConversion)
 {
-	std::optional<FSharedByteBuffer> Payload;
+	FCbWriter Writer;
+	Writer.AddInt64(-1, "negative");
+	Writer.AddInt64(255, "byte");
+	Writer.AddUInt64(UINT64_MAX, "max");
+	Writer.AddInt64(INT64_MIN, "min");
+	Writer.AddFloat32(1.25f, "single");
+	Writer.AddFloat64(2.5, "double");
+	const auto Object = Writer.SaveObject();
+	const auto View = Object.GetView();
+
+	auto Byte = View.Find("byte");
+	EXPECT_EQ(Byte.AsInt8(7), 7);
+	EXPECT_EQ(Byte.GetError(), ECbFieldError::RangeError);
+	EXPECT_EQ(Byte.AsUInt8(), 255);
+	EXPECT_FALSE(Byte.HasError());
+	auto Negative = View.Find("negative");
+	EXPECT_EQ(Negative.AsUInt64(9), 9u);
+	EXPECT_EQ(Negative.GetError(), ECbFieldError::RangeError);
+	auto Max = View.Find("max");
+	EXPECT_EQ(Max.AsInt64(-1), -1);
+	EXPECT_EQ(Max.GetError(), ECbFieldError::RangeError);
+	EXPECT_EQ(Max.AsUInt64(), UINT64_MAX);
+	EXPECT_EQ(View.Find("min").AsDouble(1), 1.0);
+
+	EXPECT_EQ(View.Find("single").AsDouble(), 1.25);
+	auto Double = View.Find("double");
+	EXPECT_EQ(Double.AsFloat(3), 3.0f);
+	EXPECT_EQ(Double.GetError(), ECbFieldError::RangeError);
+	EXPECT_EQ(Double.AsInt32(5), 5);
+	EXPECT_EQ(Double.GetError(), ECbFieldError::TypeError);
+	EXPECT_EQ(Double.AsDouble(), 2.5);
+	EXPECT_FALSE(Double.HasError());
+}
+
+TEST(FCompactBinaryTests, IntegerToFloatUsesMantissaWidth)
+{
+	constexpr int64 SingleLimit = int64{1} << 24;
+	constexpr uint64 DoubleLimit = uint64{1} << 53;
+	FCbWriter Writer;
+	Writer.AddInt64(1 - SingleLimit);
+	Writer.AddInt64(-SingleLimit);
+	Writer.AddUInt64(DoubleLimit - 1);
+	Writer.AddUInt64(DoubleLimit);
+	const auto Array = Writer.SaveArray();
+	const auto View = Array.GetView();
+	EXPECT_EQ(View.At(0).AsFloat(), float(1 - SingleLimit));
+	EXPECT_EQ(View.At(1).AsFloat(1), 1.0f);
+	EXPECT_EQ(View.At(2).AsDouble(), double(DoubleLimit - 1));
+	auto Outside = View.At(3);
+	EXPECT_EQ(Outside.AsDouble(1), 1.0);
+	EXPECT_EQ(Outside.GetError(), ECbFieldError::RangeError);
+}
+
+TEST(FCompactBinaryTests, EmptyPayloadsRemainDistinctFromMissingFields)
+{
+	FCbWriter Writer;
+	Writer.AddString("", "Text");
+	Writer.AddBinary({}, "Data");
+	Writer.AddNull("Null");
+	const auto Object = Writer.SaveObject();
+	const auto View = Object.GetView();
+	const auto Fallback = Bytes({1});
+	EXPECT_EQ(View.Find("Text").AsString("missing"), "");
+	EXPECT_EQ(View.Find("Missing").AsString("missing"), "missing");
+	EXPECT_TRUE(View.Find("Data").AsBinaryView(Fallback.GetBytes()).empty());
+	EXPECT_EQ(View.Find("Null").AsBinaryView(Fallback.GetBytes()).data(), Fallback.data());
+	const auto Null = View.Find("Null");
+	ASSERT_TRUE(Null.IsValid());
+	EXPECT_EQ(Null.GetType(), ECbFieldType::Null);
+	EXPECT_EQ(Null.GetName(), "Null");
+	EXPECT_TRUE(FCbField::TryLoad(Object.Find("Null").GetBytes()));
+	EXPECT_FALSE(View.Find("Missing").IsValid());
+}
+
+TEST(FCompactBinaryTests, BorrowedAndOwnedBinaryUseTheSamePayload)
+{
+	FSharedByteBuffer Payload;
 	{
 		FCbWriter Writer;
-		ASSERT_TRUE(Writer.AddBinary(Bytes({4, 5, 6}), "payload"));
-		auto Object = Writer.SaveObject();
-		ASSERT_TRUE(Object);
-		const auto Owner = Object->GetBytes();
-		Payload = Object->GetView().Find("payload").AsBinary();
-		ASSERT_TRUE(Payload);
-		EXPECT_TRUE(Payload->SharesStorageWith(Owner));
+		Writer.AddBinary(Bytes({4, 5, 6}).GetBytes(), "payload");
+		const auto Object = Writer.SaveObject();
+		auto Field = Object.GetView().Find("payload");
+		const auto Borrowed = Field.AsBinaryView();
+		ASSERT_EQ(Borrowed.size(), 3u);
+		Payload = Object.Find("payload").AsBinary();
+		EXPECT_EQ(Payload.data(), Borrowed.data());
+		EXPECT_TRUE(Payload.SharesStorageWith(Object.GetBytes()));
+		EXPECT_FALSE(FCbField::MakeView(Field, Payload).IsValid());
 	}
-	ASSERT_TRUE(Payload);
-	EXPECT_TRUE(std::ranges::equal(Payload->GetBytes(), Bytes({4, 5, 6}).GetBytes()));
+	EXPECT_TRUE(std::ranges::equal(Payload.GetBytes(), Bytes({4, 5, 6}).GetBytes()));
 }
 
-TEST(FCompactBinaryTests, RejectsMalformedNonCanonicalAndBoundedData)
+TEST(FCompactBinaryTests, NestedObjectsAreEncodedIndependentlyOfReaderLimits)
 {
+	FCbWriter Writer;
+	Writer.AddString("text", "S");
+	Writer.AddBinary(Bytes({1, 2, 3}).GetBytes(), "V");
+	const auto Child = Writer.SaveObject();
+	Writer.AddObject(Child.GetView(), "M");
+	const auto Imported = Writer.SaveObject();
+	Writer.BeginObject("M");
+	Writer.AddString("text", "S");
+	Writer.AddBinary(Bytes({1, 2, 3}).GetBytes(), "V");
+	Writer.EndObject();
+	const auto Direct = Writer.SaveObject();
+	const auto Encoded = Imported.GetBytes();
+	EXPECT_TRUE(std::ranges::equal(Direct.GetBytes().GetBytes(), Encoded.GetBytes()));
+	EXPECT_TRUE(FCbObject::TryLoad(Encoded, {.MaximumDepth = 2, .MaximumFields = 4}));
+	EXPECT_FALSE(FCbObject::TryLoad(Encoded, {.MaximumDepth = 1}));
+	EXPECT_FALSE(FCbObject::TryLoad(Encoded, {.MaximumFields = 3}));
+}
+
+TEST(FCompactBinaryTests, VariableLengthFieldsUseTheSuppliedBuffer)
+{
+	const std::string Data(4 * 1024 * 1024 + 1, 'x');
+	const auto Text = std::string_view(Data).substr(0, 1024 * 1024 + 1);
+	FCbWriter Writer;
+	Writer.AddString(Text, Text);
+	Writer.AddBinary(std::as_bytes(std::span(Data)), "Data");
+	const auto Loaded = FCbObject::TryLoad(Writer.SaveObject().GetBytes());
+	ASSERT_TRUE(Loaded);
+	const auto View = Loaded->GetView();
+	EXPECT_EQ(View.Find(Text).AsString().size(), Text.size());
+	EXPECT_EQ(View.Find("Data").AsBinaryView().size(), Data.size());
+}
+
+TEST(FCompactBinaryTests, RejectsMalformedFieldsOnLoad)
+{
+	EXPECT_FALSE(FCbField::TryLoad({}));
 	EXPECT_FALSE(FCbField::TryLoad(Bytes({0x0a})));
-	FCbWriter InvalidUtf8;
-	EXPECT_FALSE(InvalidUtf8.AddString(std::string("\xed\xa0\x80", 3), "x"));
-	EXPECT_FALSE(InvalidUtf8.SaveObject());
-	FCbWriter InvalidFloat;
-	EXPECT_FALSE(InvalidFloat.AddFloat64(std::numeric_limits<double>::infinity(), "x"));
-	EXPECT_FALSE(InvalidFloat.SaveObject());
+	// Neither the name nor the payload may extend beyond the enclosing field.
+	EXPECT_FALSE(FCbField::TryLoad(Bytes({uint8(ECbFieldType::String), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})));
+	EXPECT_FALSE(FCbField::TryLoad(Bytes({uint8(ECbFieldType::Binary), 0, 0, 0, 0,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})));
+	FCbWriter Number;
+	Number.AddFloat64(1.0);
+	const auto Array = Number.SaveArray().GetBytes();
+	FByteBuffer WrongWidth(Array.begin(), Array.end());
+	// The array header and count occupy 17 bytes. The child still carries eight bytes.
+	WrongWidth[17] = std::byte(ECbFieldType::Float32);
+	EXPECT_FALSE(FCbArray::TryLoad(FSharedByteBuffer::Take(std::move(WrongWidth))));
+	FByteBuffer Uncounted(Array.begin(), Array.end());
+	Uncounted[13] = std::byte{}; // The declared zero elements leave trailing data inside the array.
+	EXPECT_FALSE(FCbArray::TryLoad(FSharedByteBuffer::Take(std::move(Uncounted))));
+	FByteBuffer Trailing(Array.begin(), Array.end());
+	Trailing.push_back(std::byte{});
+	EXPECT_FALSE(FCbArray::TryLoad(FSharedByteBuffer::Take(std::move(Trailing))));
+}
 
-	FCbWriter Duplicate;
-	ASSERT_TRUE(Duplicate.AddBool(true, "a"));
-	ASSERT_TRUE(Duplicate.AddBool(false, "a"));
-	EXPECT_FALSE(Duplicate.SaveObject());
+TEST(FCompactBinaryTests, RoundTripsLengthDelimitedBytesAndNonFiniteFloats)
+{
+	constexpr std::string_view Name{"x\0\xff", 3};
+	constexpr std::string_view Text{"\xff\0y", 3};
+	FCbWriter Writer;
+	Writer.AddString(Text, Name);
+	Writer.AddFloat32(std::numeric_limits<float>::infinity(), "Infinity");
+	Writer.AddFloat64(std::numeric_limits<double>::quiet_NaN(), "NaN");
+	const auto Encoded = Writer.SaveObject().GetBytes();
+	const auto Loaded = FCbObject::TryLoad(Encoded);
+	ASSERT_TRUE(Loaded);
+	const auto View = Loaded->GetView();
+	EXPECT_EQ(View.Find(Name).AsString(), Text);
+	EXPECT_EQ(View.Find("Infinity").AsFloat(), std::numeric_limits<float>::infinity());
+	EXPECT_TRUE(std::isnan(View.Find("NaN").AsDouble()));
+}
 
-	FCbWriter NamedArray;
-	ASSERT_TRUE(NamedArray.AddBool(true, "named"));
-	EXPECT_FALSE(NamedArray.SaveArray());
-
-	FCbWriter Limited({.MaximumEncodedBytes = 64, .MaximumDepth = 2,
-		.MaximumFields = 1, .MaximumStringBytes = 3, .MaximumBinaryBytes = 2});
-	EXPECT_FALSE(Limited.AddString("four", "x"));
-	EXPECT_FALSE(Limited.SaveObject());
-
-	FCbWriter PayloadLimited({.MaximumEncodedBytes = 64, .MaximumDepth = 2,
-		.MaximumFields = 2, .MaximumStringBytes = 8, .MaximumBinaryBytes = 2});
-	EXPECT_FALSE(PayloadLimited.AddBinary(Bytes({1, 2, 3}), "x"));
+TEST(FCompactBinaryTests, LookupReturnsTheFirstMatchAndIterationRetainsAllFields)
+{
+	FCbWriter Writer;
+	Writer.AddBool(true, "a");
+	Writer.AddNull("b");
+	const auto Encoded = Writer.SaveObject().GetBytes();
+	FByteBuffer Bytes(Encoded.begin(), Encoded.end());
+	Bytes.back() = std::byte{'a'}; // The final null field ends with its name.
+	const auto Loaded = FCbObject::TryLoad(FSharedByteBuffer::Take(std::move(Bytes)));
+	ASSERT_TRUE(Loaded);
+	const auto View = Loaded->GetView();
+	EXPECT_TRUE(View.Find("a").AsBool());
+	constexpr std::array Types{ECbFieldType::Bool, ECbFieldType::Null};
+	EXPECT_TRUE(std::ranges::equal(View, Types, {}, &FCbFieldView::GetType));
 }

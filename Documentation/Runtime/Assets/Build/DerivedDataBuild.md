@@ -137,15 +137,29 @@ preserves its residency, hash, and size. Buffer overloads compute the hash once.
 Persisted decode compares that hash with the value descriptor. `FBuildOutput` records logical byte counts when frozen.
 `CheckLimits` compares counts and sizes without walking the tables again.
 Every value descriptor contributes its raw size, including repeated content
-and unrequested references. Metadata uses canonical unnamed CB object sizes.
+and unrequested references. Metadata uses unnamed CB object sizes.
 Cache Put requires all values to be resident.
-Metadata is keyed by `FValueId` and stored as owned bounded
-Compact Binary objects.
-Assembly metadata is deterministic and persisted. `AddObservation` records
+Metadata is keyed by `FValueId`. `MakeBuildMetadata` copies a byte view into
+an immutable CB object. Build requires UTF-8 without embedded nulls for
+cached message text, log text and log categories. `FBuildOutput::Save`
+rejects invalid UTF-8 and `FBuildOutput::Load` treats malformed diagnostics
+as corrupt. Producer-specific metadata retains its own text and numeric
+rules. When reading shader compiler diagnostics from metadata, ShaderBuild
+uses an empty string for a field containing invalid UTF-8 or embedded nulls.
+Diagnostics and metadata entries share one CB object with nested arrays. Each diagnostic requires a string `Text`
+that may be empty and a `Severity` in the corresponding enum range. Zero
+denotes a note for messages and display level for logs.
+On a cache hit, `FBuildOutput::Load` checks
+the Build schema and metadata IDs, then retains each nested `Object` directly
+from the validated Compact Binary storage. The objects remain valid after
+the cache record is released. `FindMeta` returns a pointer borrowed from the
+output, or null if absent. `GetBuildMetadataPayload` returns a shared binary
+buffer that can outlive the output.
+Producers write assembly metadata fields in deterministic order for persistence. `AddObservation` records
 optional bounded CB measurements in a separate table returned by
 `GetObservations`; they do not enter cache records, manifests, action identity,
 or warm output assembly. IDs use a separate key space, with at most 128 objects
-and 1 MiB of canonical CB bytes by default; output total-byte limits still apply.
+and 1 MiB of unnamed CB object bytes by default; output total-byte limits still apply.
 Transient diagnostic logs retain their separate non-cacheable contract.
 Texture2D metadata exposes `Platform`, `Profile`, stable `Format`, and a `Mips`
 array of `Width`, `Height`, `RowPitch`, and raw `Size`. Full and selected mip
@@ -228,7 +242,11 @@ back; their internal reason is not returned as completion data.
 
 `FBuildOutput::Save` creates a keyed record with shared immutable values.
 `FBuildOutput::Load` reads its build format marker, output schema and version,
-metadata and diagnostics. Only Build interprets these fields. Explicit conversion
+metadata and diagnostics. It visits each object once, matching fields by
+name in any order. The first occurrence wins, as in `Find()`. Unknown fields
+in the root, metadata entries and diagnostics are ignored. Both arrays are
+required even when empty. A diagnostic with a `Category` must be a valid
+log. Only Build interprets these fields. Explicit conversion
 can carry messages and logs. Observations stay local. The session skips automatic
 storage for errors and logs, and preserves local success when saving or storing fails.
 
@@ -237,7 +255,7 @@ Full and selective queries use the same `FBuildOutput`. The synchronous
 only their hash and size. Callers use `HasData()` to distinguish those references
 from resident empty buffers.
 
-The [cache storage contract](DerivedDataCacheStorage.md) owns the canonical CB
+The [cache storage contract](DerivedDataCacheStorage.md) owns the CB
 manifest, versioned attachment identities, full/metadata/selected queries,
 format bounds, integrity checks on reads, and atomic publication.
 Build sessions retain complete-output validation and local-result preservation.

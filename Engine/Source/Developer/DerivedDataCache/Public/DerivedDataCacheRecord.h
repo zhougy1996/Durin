@@ -11,7 +11,7 @@ namespace Durin::DerivedData
 		FCacheRecord() = default;
 		auto IsValid() const -> bool { return State != nullptr; }
 		DERIVEDDATACACHE_API auto GetKey() const -> FCacheKey;
-		DERIVEDDATACACHE_API auto GetMeta() const -> FCbObject;
+		DERIVEDDATACACHE_API auto GetMeta() const -> const FCbObject&;
 		DERIVEDDATACACHE_API auto GetValues() const -> std::span<const FValueWithId>;
 		DERIVEDDATACACHE_API auto FindValue(FValueId Id) const -> const FValue*;
 		DERIVEDDATACACHE_API auto RemoveValueData() const -> FCacheRecord;

@@ -201,8 +201,7 @@ namespace Durin::StaticMeshPrivate
 			Output.AddValue(StreamId(Index, 5 + MaxStaticMeshUVChannels), FSharedByteBuffer::Take(std::move(SectionsStorage)));
 		}
 		if (Metadata.IsError()) return "StaticMesh output metadata exceeds its bound.";
-		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
-		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return "StaticMesh metadata is invalid.";
+		if (!Output.AddMeta(FValueId::FromName("Metadata"), MakeBuildMetadata(MetadataStorage))) return "StaticMesh metadata is invalid.";
 		return {};
 	}
 

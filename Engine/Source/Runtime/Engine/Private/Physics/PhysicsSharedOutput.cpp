@@ -120,8 +120,7 @@ namespace Durin::PhysicsPrivate
 			}
 		}
 		if (Metadata.IsError()) return "Collision metadata exceeds its bound.";
-		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
-		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return "Collision metadata is invalid.";
+		if (!Output.AddMeta(FValueId::FromName("Metadata"), MakeBuildMetadata(MetadataStorage))) return "Collision metadata is invalid.";
 		return {};
 	}
 

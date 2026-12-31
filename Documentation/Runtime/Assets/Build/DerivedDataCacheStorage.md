@@ -36,14 +36,29 @@ quotas on the value table.
 Persistent requests use `records/v5/<bucket>/<prefix>/<action-hash>.bin` manifests
 and `values/v1/Content/<prefix>/<raw-hash>.bin` content blobs. Values share storage
 across records and buckets. Private `CacheRecordStorage.h` owns `DDBM` schema 3:
-a canonical CB object inside a 16-byte binary header and XXH3-128 trailer. The
-object has exactly `Bucket`, binary `Key`, opaque object `Meta`, and `Values`.
-Each value contains object-ID `Id`, unsigned `RawSize`, and `Attachment`; its
-attachment contains `Version=1`, `Algorithm="xxh3-128"`, `Namespace="values/v1"`,
+a CB object inside a 16-byte binary header and XXH3-128 trailer. The
+object requires `Bucket`, binary `Key`, opaque object `Meta`, and `Values`.
+After CB validation, the decoder visits each manifest, value descriptor and
+attachment once. It matches names in any order and ignores unknown fields.
+The first occurrence of each known name supplies its value. All fields count
+toward read limits.
+Each value contains object-ID `Id`, `RawSize` and `Attachment`.
+`RawSize` requires a nonnegative integer, including zero for an empty blob.
+Either integer encoding is valid. The attachment
+contains `Version=1`, `Algorithm="xxh3-128"`, `Namespace="values/v1"`,
 and a binary 16-byte raw-content hash. Before reading blobs the cache checks
 the manifest schema, attachment identities and strict value ID ordering.
-`Meta` shares the manifest's 8 MiB CB allowance, depth 40 and 700,000 fields.
-The cache never interprets fields inside `Meta`.
+The encoder writes the value array, descriptors and attachments directly
+into the manifest CB buffer in a fixed schema order. It preserves the
+producer's field order inside `Meta`. The file writer caps
+the CB body at 8 MiB. Storage enforces the same file limit on read before
+decoding the body. Names, strings and binary payloads share this space.
+The reader validates the structure of the entire body once, including
+`Meta`, with a maximum depth of 40 and a field count limit of 700,000.
+Descriptor traversal and hash reads borrow the manifest bytes. The cache
+retains `Meta` as an owning `FCbObject` sharing the manifest allocation,
+rejecting a missing or non-object field. `FCacheRecord::GetMeta()` returns a
+reference tied to the record. The cache never interprets fields inside `Meta`.
 Full-record Get resolves and validates every value; missing required blobs follow
 the normal build fallback path. Older record namespaces, including `records/v4`,
 are cold misses without migration or deletion; value blobs remain reusable.

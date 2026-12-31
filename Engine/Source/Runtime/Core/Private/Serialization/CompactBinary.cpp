@@ -1,5 +1,5 @@
 #include "Serialization/CompactBinary.h"
-#include "Misc/StringConvert.h"
+#include "Misc/AssertionMacros.h"
 #include "Serialization/BinaryEncoding.h"
 
 namespace Durin
@@ -7,6 +7,7 @@ namespace Durin
 	namespace
 	{
 		constexpr uint64 HeaderSize = 13; // type, name bytes, payload bytes
+		constexpr size_t ContainerSize = HeaderSize + sizeof(uint32);
 		struct FParts { ECbFieldType Type{}; uint32 NameSize = 0; uint64 PayloadSize = 0; uint64 PayloadOffset = 0; };
 
 		template<typename T> auto Append(FByteBuffer& Out, T Value) -> void
@@ -14,187 +15,320 @@ namespace Durin
 			const auto Encoded = EncodeBinaryInteger(Value);
 			Out.insert(Out.end(), Encoded.begin(), Encoded.end());
 		}
-		auto Parse(FByteView Bytes, FParts& Out) -> bool
+		auto ReadHeader(FByteView Bytes) -> FParts
 		{
-			if (Bytes.size() < HeaderSize) return false;
-			Out.Type = static_cast<ECbFieldType>(uint8(Bytes[0]));
-			if (Out.Type > ECbFieldType::Object) return false;
-			Out.NameSize = DecodeBinaryInteger<uint32>(Bytes.subspan<1, 4>());
-			Out.PayloadSize = DecodeBinaryInteger<uint64>(Bytes.subspan<5, 8>());
-			Out.PayloadOffset = HeaderSize + Out.NameSize;
-			return Out.PayloadOffset <= Bytes.size() && Out.PayloadSize == Bytes.size() - Out.PayloadOffset;
+			const uint32 NameSize = DecodeBinaryInteger<uint32>(Bytes.subspan<1, 4>());
+			return {static_cast<ECbFieldType>(uint8(Bytes[0])), NameSize,
+				DecodeBinaryInteger<uint64>(Bytes.subspan<5, 8>()), HeaderSize + NameSize};
 		}
-		template<typename T> auto IsFiniteFloat(FByteView Payload) -> bool
+		template<typename T> auto ReadScalar(FByteView Payload) -> T
 		{
-			T Bits{}; std::memcpy(&Bits, Payload.data(), sizeof(T));
-			if constexpr (std::endian::native == std::endian::big) Bits = std::byteswap(Bits);
-			if constexpr (sizeof(T) == 4) return std::isfinite(std::bit_cast<float>(Bits));
-			else return std::isfinite(std::bit_cast<double>(Bits));
+			return DecodeBinaryInteger<T>(Payload.first<sizeof(T)>());
 		}
-		auto ValidateField(FByteView Bytes, const FCbLimits& Limits, uint32 Depth,
-			uint32& FieldCount, bool RequireName, bool ForbidName) -> bool
+
+		// Consume one field. The caller checks that the root or container has no trailing bytes.
+		auto ValidateField(FByteView& Input, const FCbLimits& Limits, uint32 Depth,
+			uint32& FieldCount) -> bool
 		{
-			FParts P;
-			if (!Parse(Bytes, P) || Depth > Limits.MaximumDepth || ++FieldCount > Limits.MaximumFields) return false;
-			const auto Name = std::string_view(reinterpret_cast<const char*>(Bytes.data() + HeaderSize), P.NameSize);
-			if ((RequireName && Name.empty()) || (ForbidName && !Name.empty()) || Name.size() > Limits.MaximumStringBytes || !StringUtils::IsValidUtf8WithoutNulls(Name)) return false;
-			const auto Payload = Bytes.subspan(P.PayloadOffset, P.PayloadSize);
+			if (Input.size() < HeaderSize || Depth > Limits.MaximumDepth || FieldCount >= Limits.MaximumFields) return false;
+			++FieldCount;
+			const auto P = ReadHeader(Input);
+			if (P.Type > ECbFieldType::Object || P.PayloadOffset > Input.size()
+				|| P.PayloadSize > Input.size() - P.PayloadOffset) return false;
+			const auto Payload = Input.subspan(P.PayloadOffset, P.PayloadSize);
+			Input = Input.subspan(P.PayloadOffset + P.PayloadSize);
 			switch (P.Type)
 			{
 			case ECbFieldType::Null: return Payload.empty();
 			case ECbFieldType::Bool: return Payload.size() == 1 && uint8(Payload[0]) <= 1;
-			case ECbFieldType::Int64: case ECbFieldType::UInt64: return Payload.size() == 8;
-			case ECbFieldType::Float32: return Payload.size() == 4 && IsFiniteFloat<uint32>(Payload);
-			case ECbFieldType::Float64: return Payload.size() == 8 && IsFiniteFloat<uint64>(Payload);
-			case ECbFieldType::String: return Payload.size() <= Limits.MaximumStringBytes
-				&& StringUtils::IsValidUtf8WithoutNulls({reinterpret_cast<const char*>(Payload.data()), Payload.size()});
-			case ECbFieldType::Binary: return Payload.size() <= Limits.MaximumBinaryBytes;
+			case ECbFieldType::Float32: return Payload.size() == 4;
+			case ECbFieldType::Int64: case ECbFieldType::UInt64: case ECbFieldType::Float64: return Payload.size() == 8;
+			case ECbFieldType::String: case ECbFieldType::Binary: return true;
 			case ECbFieldType::ObjectId: return Payload.size() == 12;
 			case ECbFieldType::Array: case ECbFieldType::Object:
 			{
 				if (Payload.size() < 4) return false;
-				uint32 Count; std::memcpy(&Count, Payload.data(), 4);
-				if constexpr (std::endian::native == std::endian::big) Count = std::byteswap(Count);
-				if (Count > Limits.MaximumFields) return false;
-				uint64 Offset = 4; std::string_view Previous;
+				const auto Count = ReadScalar<uint32>(Payload);
+				if (Count > Limits.MaximumFields - FieldCount) return false;
+				auto Children = Payload.subspan(sizeof(uint32));
 				for (uint32 I = 0; I < Count; ++I)
 				{
-					if (Offset > Payload.size() || Payload.size() - Offset < HeaderSize) return false;
-					FParts Child; if (!Parse(Payload.subspan(Offset), Child))
-					{
-						// Parse requires an exact region; determine it from the header first.
-						FByteView Tail = Payload.subspan(Offset);
-						std::memcpy(&Child.NameSize, Tail.data() + 1, 4); std::memcpy(&Child.PayloadSize, Tail.data() + 5, 8);
-						if constexpr (std::endian::native == std::endian::big) { Child.NameSize = std::byteswap(Child.NameSize); Child.PayloadSize = std::byteswap(Child.PayloadSize); }
-					}
-					const uint64 Size = HeaderSize + Child.NameSize + Child.PayloadSize;
-					if (Size > Payload.size() - Offset) return false;
-					const auto ChildBytes = Payload.subspan(Offset, Size);
-					if (!ValidateField(ChildBytes, Limits, Depth + 1, FieldCount,
-						P.Type == ECbFieldType::Object, P.Type == ECbFieldType::Array)) return false;
-					if (P.Type == ECbFieldType::Object)
-					{
-						FParts CP; Parse(ChildBytes, CP);
-						const std::string_view Current(reinterpret_cast<const char*>(ChildBytes.data() + HeaderSize), CP.NameSize);
-						if (!Previous.empty() && Previous >= Current) return false;
-						Previous = Current;
-					}
-					Offset += Size;
+					if (!ValidateField(Children, Limits, Depth + 1, FieldCount)) return false;
 				}
-				return Offset == Payload.size();
+				return Children.empty();
 			}
 			}
 			return false;
 		}
 	}
-	auto FCbFieldView::GetChildren() const -> std::vector<FCbFieldView>
+
+	FCbFieldView::FCbFieldView(FByteView Fields)
 	{
-		std::vector<FCbFieldView> Result;
-		FParts P; if (!Parse(Bytes.GetBytes(), P) || P.PayloadSize < 4) return Result;
-		const auto Payload = Bytes.MakeView(P.PayloadOffset, P.PayloadSize);
-		uint32 Count; std::memcpy(&Count, Payload.data(), 4);
-		if constexpr (std::endian::native == std::endian::big) Count = std::byteswap(Count);
-		uint64 Offset = 4; Result.reserve(Count);
-		for (uint32 I = 0; I < Count; ++I)
-		{
-			FByteView Tail = Payload.GetBytes().subspan(Offset); FParts C{};
-			std::memcpy(&C.NameSize, Tail.data() + 1, 4); std::memcpy(&C.PayloadSize, Tail.data() + 5, 8);
-			if constexpr (std::endian::native == std::endian::big) { C.NameSize = std::byteswap(C.NameSize); C.PayloadSize = std::byteswap(C.PayloadSize); }
-			const uint64 Size = HeaderSize + C.NameSize + C.PayloadSize;
-			// The immutable parent was validated with its caller's limits. Do not
-			// reload children with narrower default limits or revalidate subtrees.
-			Result.push_back(FCbFieldView(Payload.MakeView(Offset, Size))); Offset += Size;
-		}
-		return Result;
+		if (Fields.empty()) return;
+		const auto Header = ReadHeader(Fields);
+		Type = Header.Type;
+		NameSize = Header.NameSize;
+		Payload = Fields.subspan(Header.PayloadOffset, Header.PayloadSize);
+	}
+
+	auto FCbFieldView::GetBytes() const -> FByteView
+	{
+		if (!IsValid()) return {};
+		const size_t Prefix = HeaderSize + NameSize;
+		return {Payload.data() - Prefix, Prefix + Payload.size()};
+	}
+
+	auto FCbFieldView::GetChildCount() const -> uint32
+	{
+		return IsValid() ? ReadScalar<uint32>(Payload) : 0;
+	}
+
+	auto FCbFieldView::IterateChildren() const -> FCbFieldViewIterator
+	{
+		return IsValid() ? FCbFieldViewIterator(Payload.subspan(sizeof(uint32))) : FCbFieldViewIterator{};
+	}
+
+	FCbFieldViewIterator::FCbFieldViewIterator(FByteView Fields)
+		: Current(Fields), End(Fields.data() + Fields.size())
+	{
+	}
+
+	auto FCbFieldViewIterator::operator++() -> FCbFieldViewIterator&
+	{
+		const auto Next = Current.Payload.data() + Current.Payload.size();
+		Current = FCbFieldView(FByteView(Next, End));
+		return *this;
 	}
 
 	auto FCbField::TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits) -> std::expected<FCbField, std::string>
 	{
-		if (Bytes.IsEmpty() || Bytes.GetSize() > Limits.MaximumEncodedBytes) return std::unexpected("Compact Binary byte limit exceeded.");
 		uint32 Count = 0;
-		if (!ValidateField(Bytes.GetBytes(), Limits, 0, Count, false, false)) return std::unexpected("Compact Binary field is malformed or non-canonical.");
+		auto Input = Bytes.GetBytes();
+		if (!ValidateField(Input, Limits, 0, Count) || !Input.empty())
+			return std::unexpected("Compact Binary field is malformed or exceeds read limits.");
 		return FCbField(std::move(Bytes));
 	}
 	auto FCbObject::TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits) -> std::expected<FCbObject, std::string>
 	{
 		auto Field = FCbField::TryLoad(std::move(Bytes), Limits);
-		if (!Field || Field->GetView().GetType() != ECbFieldType::Object) return std::unexpected("Compact Binary value is not an object.");
+		if (!Field || Field->GetType() != ECbFieldType::Object) return std::unexpected("Compact Binary value is not an object.");
 		return FCbObject(std::move(*Field));
 	}
 	auto FCbArray::TryLoad(FSharedByteBuffer Bytes, FCbLimits Limits) -> std::expected<FCbArray, std::string>
 	{
 		auto Field = FCbField::TryLoad(std::move(Bytes), Limits);
-		if (!Field || Field->GetView().GetType() != ECbFieldType::Array) return std::unexpected("Compact Binary value is not an array.");
+		if (!Field || Field->GetType() != ECbFieldType::Array) return std::unexpected("Compact Binary value is not an array.");
 		return FCbArray(std::move(*Field));
 	}
-	auto FCbField::GetView() const -> FCbFieldView { return FCbFieldView(Bytes); }
-	auto FCbObject::GetView() const -> FCbObjectView { return FCbObjectView(Field.GetView()); }
-	auto FCbArray::GetView() const -> FCbArrayView { return FCbArrayView(Field.GetView()); }
-	auto FCbFieldView::GetType() const -> ECbFieldType { FParts P; return Parse(Bytes.GetBytes(), P) ? P.Type : ECbFieldType::Null; }
-	auto FCbFieldView::GetName() const -> std::string_view { FParts P; return Parse(Bytes.GetBytes(), P) ? std::string_view(reinterpret_cast<const char*>(Bytes.data() + HeaderSize), P.NameSize) : std::string_view{}; }
-	template<typename T> static auto Scalar(const FSharedByteBuffer& Bytes, ECbFieldType Type) -> std::optional<T>
-	{
-		FParts P; if (!Parse(Bytes.GetBytes(), P) || P.Type != Type || P.PayloadSize != sizeof(T)) return {};
-		T V; std::memcpy(&V, Bytes.data() + P.PayloadOffset, sizeof(T));
-		if constexpr (std::endian::native == std::endian::big && std::is_integral_v<T>) V = std::byteswap(V);
-		return V;
-	}
-	auto FCbFieldView::AsBool() const -> std::optional<bool> { auto V = Scalar<uint8>(Bytes, ECbFieldType::Bool); return V ? std::optional<bool>(*V != 0) : std::nullopt; }
-	auto FCbFieldView::AsInt64() const -> std::optional<int64> { return Scalar<int64>(Bytes, ECbFieldType::Int64); }
-	auto FCbFieldView::AsUInt64() const -> std::optional<uint64> { return Scalar<uint64>(Bytes, ECbFieldType::UInt64); }
-	auto FCbFieldView::AsFloat32() const -> std::optional<float> { auto V = Scalar<uint32>(Bytes, ECbFieldType::Float32); return V ? std::optional<float>(std::bit_cast<float>(*V)) : std::nullopt; }
-	auto FCbFieldView::AsFloat64() const -> std::optional<double> { auto V = Scalar<uint64>(Bytes, ECbFieldType::Float64); return V ? std::optional<double>(std::bit_cast<double>(*V)) : std::nullopt; }
-	auto FCbFieldView::AsString() const -> std::optional<std::string_view> { FParts P; if (!Parse(Bytes.GetBytes(), P) || P.Type != ECbFieldType::String) return {}; return std::string_view(reinterpret_cast<const char*>(Bytes.data() + P.PayloadOffset), P.PayloadSize); }
-	auto FCbFieldView::AsBinary() const -> std::optional<FSharedByteBuffer> { FParts P; if (!Parse(Bytes.GetBytes(), P) || P.Type != ECbFieldType::Binary) return {}; return Bytes.MakeView(P.PayloadOffset, P.PayloadSize); }
-	auto FCbFieldView::AsObjectId() const -> std::optional<FCbObjectId> { FParts P; if (!Parse(Bytes.GetBytes(), P) || P.Type != ECbFieldType::ObjectId) return {}; FCbObjectId V; std::memcpy(V.Bytes.data(), Bytes.data() + P.PayloadOffset, 12); return V; }
-	auto FCbFieldView::AsObject() const -> FCbObjectView { return GetType() == ECbFieldType::Object ? FCbObjectView(*this) : FCbObjectView{}; }
-	auto FCbFieldView::AsArray() const -> FCbArrayView { return GetType() == ECbFieldType::Array ? FCbArrayView(*this) : FCbArrayView{}; }
-	auto FCbObjectView::GetFields() const -> std::vector<FCbFieldView> { return IsValid() ? Field.GetChildren() : std::vector<FCbFieldView>{}; }
-	auto FCbArrayView::GetFields() const -> std::vector<FCbFieldView> { return IsValid() ? Field.GetChildren() : std::vector<FCbFieldView>{}; }
-	auto FCbObjectView::Num() const -> uint32 { return static_cast<uint32>(GetFields().size()); }
-	auto FCbArrayView::Num() const -> uint32 { return static_cast<uint32>(GetFields().size()); }
-	auto FCbObjectView::Find(std::string_view Name) const -> FCbFieldView { auto Fields = GetFields(); const auto It = std::ranges::lower_bound(Fields, Name, {}, &FCbFieldView::GetName); return It != Fields.end() && It->GetName() == Name ? *It : FCbFieldView{}; }
-	auto FCbArrayView::At(uint32 Index) const -> FCbFieldView { auto Fields = GetFields(); return Index < Fields.size() ? Fields[Index] : FCbFieldView{}; }
+	auto FCbField::GetView() const & -> FCbFieldView { return FCbFieldView(Bytes.GetBytes()); }
+	auto FCbObject::GetView() const & -> FCbObjectView { return FCbObjectView(Field.GetView()); }
+	auto FCbArray::GetView() const & -> FCbArrayView { return FCbArrayView(Field.GetView()); }
 
-	auto FCbWriter::Add(ECbFieldType Type, FByteView Payload, std::string Name) -> bool
+	auto FCbField::MakeView(FCbFieldView View, const FSharedByteBuffer& Outer) -> FCbField
 	{
-		if (!Error.empty()) return false;
-		if (Entries.size() >= Limits.MaximumFields || Name.size() > Limits.MaximumStringBytes
-			|| !StringUtils::IsValidUtf8WithoutNulls(Name) || Payload.size() > Limits.MaximumEncodedBytes)
-		{ Error = "Compact Binary writer limit exceeded."; return false; }
-		FEntry Entry{std::move(Name), {}}; Entry.Bytes.reserve(HeaderSize + Entry.Name.size() + Payload.size());
-		Entry.Bytes.push_back(std::byte(Type)); Append(Entry.Bytes, uint32(Entry.Name.size())); Append(Entry.Bytes, uint64(Payload.size()));
-		Entry.Bytes.insert(Entry.Bytes.end(), std::as_bytes(std::span(Entry.Name)).begin(), std::as_bytes(std::span(Entry.Name)).end());
-		Entry.Bytes.insert(Entry.Bytes.end(), Payload.begin(), Payload.end()); Entries.push_back(std::move(Entry)); return true;
+		if (!View.IsValid()) return {};
+		const auto Range = View.GetBytes();
+		// MakeView bounds the subrange, including views from an unrelated owner.
+		const auto Offset = reinterpret_cast<uintptr_t>(Range.data()) - reinterpret_cast<uintptr_t>(Outer.data());
+		return FCbField(Outer.MakeView(Offset, Range.size()));
 	}
-	auto FCbWriter::AddNull(std::string N) -> bool { return Add(ECbFieldType::Null, {}, std::move(N)); }
-	auto FCbWriter::AddBool(bool V, std::string N) -> bool { const uint8 X = V; return Add(ECbFieldType::Bool, std::as_bytes(std::span(&X, 1)), std::move(N)); }
-	auto FCbWriter::AddInt64(int64 V, std::string N) -> bool { const auto X = EncodeBinaryInteger(V); return Add(ECbFieldType::Int64, X, std::move(N)); }
-	auto FCbWriter::AddUInt64(uint64 V, std::string N) -> bool { const auto X = EncodeBinaryInteger(V); return Add(ECbFieldType::UInt64, X, std::move(N)); }
-	auto FCbWriter::AddFloat32(float V, std::string N) -> bool { if (!std::isfinite(V)) { Error = "Compact Binary floats must be finite."; return false; } const auto X = EncodeBinaryInteger(std::bit_cast<uint32>(V)); return Add(ECbFieldType::Float32, X, std::move(N)); }
-	auto FCbWriter::AddFloat64(double V, std::string N) -> bool { if (!std::isfinite(V)) { Error = "Compact Binary floats must be finite."; return false; } const auto X = EncodeBinaryInteger(std::bit_cast<uint64>(V)); return Add(ECbFieldType::Float64, X, std::move(N)); }
-	auto FCbWriter::AddString(std::string V, std::string N) -> bool { if (V.size() > Limits.MaximumStringBytes || !StringUtils::IsValidUtf8WithoutNulls(V)) { Error = "Compact Binary string is invalid or exceeds its limit."; return false; } return Add(ECbFieldType::String, std::as_bytes(std::span(V)), std::move(N)); }
-	auto FCbWriter::AddBinary(FSharedByteBuffer V, std::string N) -> bool { if (V.GetSize() > Limits.MaximumBinaryBytes) { Error = "Compact Binary binary limit exceeded."; return false; } return Add(ECbFieldType::Binary, V.GetBytes(), std::move(N)); }
-	auto FCbWriter::AddObjectId(FCbObjectId V, std::string N) -> bool { return Add(ECbFieldType::ObjectId, std::as_bytes(std::span(V.Bytes)), std::move(N)); }
-	auto FCbWriter::AddObject(FCbObject V, std::string N) -> bool { FParts P; if (!Parse(V.GetBytes().GetBytes(), P) || P.Type != ECbFieldType::Object) return false; return Add(P.Type, V.GetBytes().GetBytes().subspan(P.PayloadOffset), std::move(N)); }
-	auto FCbWriter::AddArray(FCbArray V, std::string N) -> bool { FParts P; if (!Parse(V.GetBytes().GetBytes(), P) || P.Type != ECbFieldType::Array) return false; return Add(P.Type, V.GetBytes().GetBytes().subspan(P.PayloadOffset), std::move(N)); }
-	auto FCbWriter::Save(bool Object) -> std::expected<FCbField, std::string>
+	auto FCbObject::Find(std::string_view Name) const -> FCbField { return FCbField::MakeView(GetView().Find(Name), GetBytes()); }
+	auto FCbArray::At(uint32 Index) const -> FCbField { return FCbField::MakeView(GetView().At(Index), GetBytes()); }
+	auto FCbField::AsObject() const & -> FCbObject { return FCbField(*this).AsObject(); }
+	auto FCbField::AsObject() && -> FCbObject
 	{
-		if (!Error.empty()) return std::unexpected(Error);
-		if (Object)
+		return GetType() == ECbFieldType::Object ? FCbObject(std::move(*this)) : FCbObject{};
+	}
+	auto FCbField::AsArray() const & -> FCbArray { return FCbField(*this).AsArray(); }
+	auto FCbField::AsArray() && -> FCbArray
+	{
+		return GetType() == ECbFieldType::Array ? FCbArray(std::move(*this)) : FCbArray{};
+	}
+	auto FCbField::AsBinary() const -> FSharedByteBuffer
+	{
+		auto Field = GetView();
+		const auto Payload = Field.AsBinaryView();
+		if (Field.HasError()) return {};
+		return Bytes.MakeView(Bytes.size() - Payload.size(), Payload.size());
+	}
+
+	auto FCbFieldView::CheckType(ECbFieldType Expected) -> bool
+	{
+		Error = Type == Expected ? ECbFieldError::None : ECbFieldError::TypeError;
+		return !HasError();
+	}
+
+	auto FCbFieldView::AsBool(bool Default) -> bool
+	{
+		return CheckType(ECbFieldType::Bool) ? Payload.front() != std::byte{} : Default;
+	}
+
+	template<typename T>
+	auto FCbFieldView::AsNumber(T Default) -> T
+	{
+		Error = ECbFieldError::None;
+		auto FromInteger = [&](auto Value) -> T
 		{
-			for (const auto& E : Entries) if (E.Name.empty()) return std::unexpected("Compact Binary object fields require names.");
-			std::ranges::sort(Entries, {}, &FCbWriter::FEntry::Name);
-			for (size_t I = 1; I < Entries.size(); ++I) if (Entries[I - 1].Name == Entries[I].Name) return std::unexpected("Compact Binary object field names must be unique.");
+			if constexpr (std::is_integral_v<T>)
+			{
+				if (std::in_range<T>(Value)) return static_cast<T>(Value);
+			}
+			else
+			{
+				// Compact Binary admits integer magnitudes strictly below 2^precision.
+				constexpr int64 Limit = int64{1} << std::numeric_limits<T>::digits;
+				if (std::cmp_greater(Value, -Limit) && std::cmp_less(Value, Limit)) return static_cast<T>(Value);
+			}
+			Error = ECbFieldError::RangeError;
+			return Default;
+		};
+		if (Type == ECbFieldType::Int64) return FromInteger(ReadScalar<int64>(Payload));
+		if (Type == ECbFieldType::UInt64) return FromInteger(ReadScalar<uint64>(Payload));
+		if constexpr (std::is_floating_point_v<T>)
+		{
+			if (Type == ECbFieldType::Float32) return std::bit_cast<float>(ReadScalar<uint32>(Payload));
+			if (Type == ECbFieldType::Float64)
+			{
+				if constexpr (std::is_same_v<T, double>) return std::bit_cast<double>(ReadScalar<uint64>(Payload));
+				else
+				{
+					Error = ECbFieldError::RangeError;
+					return Default;
+				}
+			}
 		}
-		else for (const auto& E : Entries) if (!E.Name.empty()) return std::unexpected("Compact Binary array fields cannot have names.");
-		FByteBuffer Payload; Append(Payload, uint32(Entries.size()));
-		for (const auto& E : Entries) Payload.insert(Payload.end(), E.Bytes.begin(), E.Bytes.end());
-		FByteBuffer Bytes; Bytes.push_back(std::byte(Object ? ECbFieldType::Object : ECbFieldType::Array)); Append(Bytes, uint32(0)); Append(Bytes, uint64(Payload.size())); Bytes.insert(Bytes.end(), Payload.begin(), Payload.end());
-		if (Bytes.size() > Limits.MaximumEncodedBytes) return std::unexpected("Compact Binary encoded byte limit exceeded.");
-		auto Loaded = FCbField::TryLoad(FSharedByteBuffer::Take(std::move(Bytes)), Limits);
-		if (!Loaded) return std::unexpected(std::move(Loaded.error())); return Loaded;
+		Error = ECbFieldError::TypeError;
+		return Default;
 	}
-	auto FCbWriter::SaveObject() -> std::expected<FCbObject, std::string> { auto F = Save(true); if (!F) return std::unexpected(std::move(F.error())); return FCbObject(std::move(*F)); }
-	auto FCbWriter::SaveArray() -> std::expected<FCbArray, std::string> { auto F = Save(false); if (!F) return std::unexpected(std::move(F.error())); return FCbArray(std::move(*F)); }
+
+	auto FCbFieldView::AsInt8(int8 Default) -> int8 { return AsNumber(Default); }
+	auto FCbFieldView::AsInt16(int16 Default) -> int16 { return AsNumber(Default); }
+	auto FCbFieldView::AsInt32(int32 Default) -> int32 { return AsNumber(Default); }
+	auto FCbFieldView::AsInt64(int64 Default) -> int64 { return AsNumber(Default); }
+	auto FCbFieldView::AsUInt8(uint8 Default) -> uint8 { return AsNumber(Default); }
+	auto FCbFieldView::AsUInt16(uint16 Default) -> uint16 { return AsNumber(Default); }
+	auto FCbFieldView::AsUInt32(uint32 Default) -> uint32 { return AsNumber(Default); }
+	auto FCbFieldView::AsUInt64(uint64 Default) -> uint64 { return AsNumber(Default); }
+	auto FCbFieldView::AsFloat(float Default) -> float { return AsNumber(Default); }
+	auto FCbFieldView::AsDouble(double Default) -> double { return AsNumber(Default); }
+
+	auto FCbFieldView::AsString(std::string_view Default) -> std::string_view
+	{
+		return CheckType(ECbFieldType::String) ? std::string_view(reinterpret_cast<const char*>(Payload.data()), Payload.size()) : Default;
+	}
+	auto FCbFieldView::AsBinaryView(FByteView Default) -> FByteView
+	{
+		return CheckType(ECbFieldType::Binary) ? Payload : Default;
+	}
+	auto FCbFieldView::AsObjectId(const FCbObjectId& Default) -> FCbObjectId
+	{
+		if (!CheckType(ECbFieldType::ObjectId)) return Default;
+		FCbObjectId Id;
+		std::memcpy(Id.Bytes.data(), Payload.data(), Id.Bytes.size());
+		return Id;
+	}
+	auto FCbFieldView::AsObjectView() -> FCbObjectView { return CheckType(ECbFieldType::Object) ? FCbObjectView(*this) : FCbObjectView{}; }
+	auto FCbFieldView::AsArrayView() -> FCbArrayView { return CheckType(ECbFieldType::Array) ? FCbArrayView(*this) : FCbArrayView{}; }
+	auto FCbObjectView::begin() const -> FCbFieldViewIterator { return Field.IterateChildren(); }
+	auto FCbArrayView::begin() const -> FCbFieldViewIterator { return Field.IterateChildren(); }
+	auto FCbObjectView::Num() const -> uint32 { return Field.GetChildCount(); }
+	auto FCbArrayView::Num() const -> uint32 { return Field.GetChildCount(); }
+	auto FCbObjectView::Find(std::string_view Name) const -> FCbFieldView
+	{
+		for (const auto Item : *this)
+			if (Item.GetName() == Name) return Item;
+		return {};
+	}
+	auto FCbArrayView::At(uint32 Index) const -> FCbFieldView
+	{
+		if (Index >= Num()) return {};
+		auto It = begin();
+		for (; Index; --Index) ++It;
+		return *It;
+	}
+
+	auto FCbWriter::Add(ECbFieldType Type, FByteView Payload, std::string_view Name) -> void
+	{
+		require(Current.Count < UINT32_MAX && Name.size() <= UINT32_MAX);
+		const bool Named = !Name.empty();
+		check(!Current.Count || Current.Named == Named);
+		if (Data.empty())
+		{
+			Data.reserve(ContainerSize + HeaderSize + Name.size() + Payload.size());
+			Data.resize(ContainerSize);
+		}
+		Current.Named = Named;
+		++Current.Count;
+		Data.push_back(std::byte(Type));
+		Append(Data, uint32(Name.size()));
+		Append(Data, uint64(Payload.size()));
+		const auto NameBytes = std::as_bytes(std::span(Name));
+		Data.insert(Data.end(), NameBytes.begin(), NameBytes.end());
+		Data.insert(Data.end(), Payload.begin(), Payload.end());
+	}
+	auto FCbWriter::AddNull(std::string_view N) -> void { Add(ECbFieldType::Null, {}, N); }
+	auto FCbWriter::AddBool(bool V, std::string_view N) -> void { const uint8 X = V; Add(ECbFieldType::Bool, std::as_bytes(std::span(&X, 1)), N); }
+	auto FCbWriter::AddInt64(int64 V, std::string_view N) -> void { const auto X = EncodeBinaryInteger(V); Add(ECbFieldType::Int64, X, N); }
+	auto FCbWriter::AddUInt64(uint64 V, std::string_view N) -> void { const auto X = EncodeBinaryInteger(V); Add(ECbFieldType::UInt64, X, N); }
+	auto FCbWriter::AddFloat32(float V, std::string_view N) -> void { const auto X = EncodeBinaryInteger(std::bit_cast<uint32>(V)); Add(ECbFieldType::Float32, X, N); }
+	auto FCbWriter::AddFloat64(double V, std::string_view N) -> void { const auto X = EncodeBinaryInteger(std::bit_cast<uint64>(V)); Add(ECbFieldType::Float64, X, N); }
+	auto FCbWriter::AddString(std::string_view Value, std::string_view Name) -> void
+	{
+		Add(ECbFieldType::String, std::as_bytes(std::span(Value)), Name);
+	}
+	auto FCbWriter::AddBinary(FByteView Value, std::string_view Name) -> void { Add(ECbFieldType::Binary, Value, Name); }
+	auto FCbWriter::AddObjectId(FCbObjectId V, std::string_view N) -> void { Add(ECbFieldType::ObjectId, std::as_bytes(std::span(V.Bytes)), N); }
+
+	auto FCbWriter::AddContainer(const FCbFieldView& Field, std::string_view Name) -> void
+	{
+		require(Field.IsValid());
+		Add(Field.Type, Field.Payload, Name);
+	}
+
+	auto FCbWriter::AddObject(FCbObjectView Value, std::string_view Name) -> void { AddContainer(Value.Field, Name); }
+	auto FCbWriter::AddArray(FCbArrayView Value, std::string_view Name) -> void { AddContainer(Value.Field, Name); }
+
+	auto FCbWriter::Begin(ECbFieldType Type, std::string_view Name) -> void
+	{
+		const size_t Header = Data.empty() ? ContainerSize : Data.size();
+		Add(Type, EncodeBinaryInteger(uint32(0)), Name);
+		Parents.push_back(Current);
+		Current = {.Header = Header};
+	}
+
+	auto FCbWriter::Finish(ECbFieldType Type) -> void
+	{
+		check(!Current.Count || Current.Named == (Type == ECbFieldType::Object));
+		auto Field = FMutableByteView(Data).subspan(Current.Header);
+		const auto Offset = ReadHeader(Field).PayloadOffset;
+		Field[0] = std::byte(Type);
+		std::ranges::copy(EncodeBinaryInteger(uint64(Field.size() - Offset)), Field.begin() + 5);
+		std::ranges::copy(EncodeBinaryInteger(Current.Count), Field.begin() + Offset);
+	}
+
+	auto FCbWriter::End(ECbFieldType Type) -> void
+	{
+		require(!Parents.empty());
+		check(Data[Current.Header] == std::byte(Type));
+		Finish(Type);
+		Current = Parents.back();
+		Parents.pop_back();
+	}
+
+	auto FCbWriter::BeginObject(std::string_view Name) -> void { Begin(ECbFieldType::Object, Name); }
+	auto FCbWriter::EndObject() -> void { End(ECbFieldType::Object); }
+	auto FCbWriter::BeginArray(std::string_view Name) -> void { Begin(ECbFieldType::Array, Name); }
+	auto FCbWriter::EndArray() -> void { End(ECbFieldType::Array); }
+
+	auto FCbWriter::Save(ECbFieldType Type) -> FCbField
+	{
+		require(Parents.empty());
+		if (Data.empty()) Data.resize(ContainerSize);
+		Finish(Type);
+		Current = {};
+		return FCbField(FSharedByteBuffer::Take(std::move(Data)));
+	}
+
+	auto FCbWriter::SaveObject() -> FCbObject { return FCbObject(Save(ECbFieldType::Object)); }
+	auto FCbWriter::SaveArray() -> FCbArray { return FCbArray(Save(ECbFieldType::Array)); }
 }

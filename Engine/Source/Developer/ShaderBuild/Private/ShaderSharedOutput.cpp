@@ -3,6 +3,7 @@
 #include "ShaderSharedOutput.h"
 #include "ShaderBuildSession.h"
 #include "Shader/ShaderCompiledOutput.h"
+#include "Misc/StringConvert.h"
 #include "Serialization/MemoryArchive.h"
 #include "Serialization/CompactBinary.h"
 
@@ -10,35 +11,50 @@ namespace Durin::ShaderSharedOutput
 {
 	namespace
 	{
-		auto WriteDiagnostic(const FShaderCompilerError& Error) -> std::expected<FCbObject, std::string>
+		auto WriteDiagnostic(const FShaderCompilerError& Error) -> FCbObject
 		{
 			FCbWriter Writer;
-			Writer.AddString(Error.StrippedErrorMessage.substr(0, ShaderBuildDiagnosticMaxBytes), "Message");
-			Writer.AddString(Error.ErrorVirtualFilePath.substr(0, ShaderBuildDiagnosticMaxBytes), "Path"); Writer.AddString(Error.ErrorLineString.substr(0, ShaderBuildDiagnosticMaxBytes), "Line");
-			Writer.AddString(Error.HighlightedLine.substr(0, ShaderBuildDiagnosticMaxBytes), "Source"); Writer.AddString(Error.HighlightedLineMarker.substr(0, ShaderBuildDiagnosticMaxBytes), "Marker");
+			const std::pair<std::string_view, std::string_view> Fields[] = {
+				{"Line", Error.ErrorLineString}, {"Marker", Error.HighlightedLineMarker},
+				{"Message", Error.StrippedErrorMessage}, {"Path", Error.ErrorVirtualFilePath},
+				{"Source", Error.HighlightedLine}};
+			for (const auto& [Name, Text] : Fields)
+			{
+				const auto Value = Text.substr(0, ShaderBuildDiagnosticMaxBytes);
+				if (!StringUtils::IsValidUtf8WithoutNulls(Value)) return {};
+				Writer.AddString(Value, Name);
+			}
 			return Writer.SaveObject();
 		}
 	}
 	auto SaveErrors(DerivedData::FBuildContext& Context, std::span<const FShaderCompilerError> Errors) -> void
 	{
 		for (size_t Index = 0; Index < std::min(Errors.size(), ShaderCompilerMaxDiagnostics); ++Index) {
-			if (auto Object = WriteDiagnostic(Errors[Index])) Context.AddObservation(DerivedData::FValueId::FromName(std::format("ShaderError.{}", Index)), std::move(*Object));
+			if (auto Object = WriteDiagnostic(Errors[Index]); Object.IsValid())
+				Context.AddObservation(DerivedData::FValueId::FromName(std::format("ShaderError.{}", Index)), std::move(Object));
 		}
 		Context.FailExecution("Shader build failed.");
 	}
 	auto ReadErrors(const DerivedData::FBuildOutput& Output) -> std::vector<FShaderCompilerError>
 	{
 		std::vector<FShaderCompilerError> Errors;
-		const auto& Diagnostics = Output.GetObservations().empty() ? Output.GetMetadata() : Output.GetObservations();
+		const bool FromMetadata = Output.GetObservations().empty();
+		const auto& Diagnostics = FromMetadata ? Output.GetMetadata() : Output.GetObservations();
 		for (size_t Index = 0; Index < ShaderCompilerMaxDiagnostics; ++Index) {
 			const auto Found = std::ranges::find(Diagnostics, DerivedData::FValueId::FromName(std::format("ShaderError.{}", Index)), &DerivedData::FBuildOutputMeta::Id);
 			if (Found == Diagnostics.end()) break;
 			const auto Object = Found->Object.GetView();
-			FShaderCompilerError Error{std::string(Object.Find("Message").AsString().value_or(""))};
-			Error.ErrorVirtualFilePath = Object.Find("Path").AsString().value_or("");
-			Error.ErrorLineString = Object.Find("Line").AsString().value_or("");
-			Error.HighlightedLine = Object.Find("Source").AsString().value_or("");
-			Error.HighlightedLineMarker = Object.Find("Marker").AsString().value_or("");
+			auto ReadText = [&](std::string_view Name) -> std::string_view
+			{
+				const auto Text = Object.Find(Name).AsString();
+				if (FromMetadata && !StringUtils::IsValidUtf8WithoutNulls(Text)) return {};
+				return Text;
+			};
+			FShaderCompilerError Error{std::string(ReadText("Message"))};
+			Error.ErrorVirtualFilePath = ReadText("Path");
+			Error.ErrorLineString = ReadText("Line");
+			Error.HighlightedLine = ReadText("Source");
+			Error.HighlightedLineMarker = ReadText("Marker");
 			Errors.push_back(std::move(Error));
 		}
 		return Errors;
@@ -161,17 +177,16 @@ namespace Durin::ShaderSharedOutput
 		}
 		if (Context.IsCanceled()) return;
 		if (Metadata.IsError()) return Fail("Shader payload exceeds its DDC value limit.");
-		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(std::move(MetadataStorage)));
-		if (!Meta) return Fail("Shader payload exceeds its DDC value limit.");
-		uint64 MetadataBytes = Meta->GetBytes().GetSize();
+		auto Meta = MakeBuildMetadata(MetadataStorage);
+		uint64 MetadataBytes = Meta.GetBytes().GetSize();
 		std::vector<FCbObject> Diagnostics;
 		const auto Count = std::min(Product.Errors.size(), ShaderCompilerMaxDiagnostics);
 		Diagnostics.reserve(Count);
 		for (size_t Index = 0; Index < Count; ++Index) {
 			auto Diagnostic = WriteDiagnostic(Product.Errors[Index]);
-			if (!Diagnostic) return Fail("Shader diagnostic metadata exceeds its byte limit.");
-			MetadataBytes += Diagnostic->GetBytes().GetSize();
-			Diagnostics.push_back(std::move(*Diagnostic));
+			if (!Diagnostic.IsValid()) return Fail("Shader diagnostic contains invalid UTF-8.");
+			MetadataBytes += Diagnostic.GetBytes().GetSize();
+			Diagnostics.push_back(std::move(Diagnostic));
 		}
 		if (MetadataBytes > FBuildOutputLimits{}.MaximumMetadataBytes || MetadataBytes > ShaderCompiledOutput::MaximumValueBytes - DataBytes)
 			return Fail("Shader payload exceeds its DDC value limit.");
@@ -181,7 +196,7 @@ namespace Durin::ShaderSharedOutput
 				|| !Context.AddValue(ValueId(uint32(Index), true), std::move(Descriptors[Index])))
 				return Fail("Shader payload exceeds its DDC value limit.");
 		}
-		if (!Context.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta)))
+		if (!Context.AddMeta(FValueId::FromName("Metadata"), std::move(Meta)))
 			return Fail("Shader payload exceeds its DDC value limit.");
 		for (size_t Index = 0; Index < Diagnostics.size(); ++Index) {
 			if (!Context.AddMeta(FValueId::FromName(std::format("ShaderError.{}", Index)), std::move(Diagnostics[Index])))

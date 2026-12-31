@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "DerivedDataCacheRecord.h"
-#include "DerivedDataCacheRecordPrivate.h"
+#include "Serialization/CompactBinary.h"
 namespace Durin::DerivedData::Private
 {
 	// Wire identity/versioning belongs to the local storage implementation.
@@ -16,7 +16,8 @@ namespace Durin::DerivedData::Private
 	inline auto BlobIdentity(const FValue& Value) -> FCacheBlobIdentity { return {Value.GetRawHash()}; }
 	inline constexpr std::string_view CacheRecordNamespace = "records/v5";
 	// 8 MiB compact binary body plus the header and checksum.
-	inline constexpr uint64 MaximumManifestFileBytes = RecordCbLimits.MaximumEncodedBytes + 32;
+	inline constexpr uint64 MaximumManifestFileBytes = 8ull * 1024 * 1024 + 32;
+	inline constexpr FCbLimits ManifestReadLimits{.MaximumDepth = 40, .MaximumFields = 700000};
 	DERIVEDDATACACHE_API auto EncodeCacheManifest(const FCacheRecord& Record) -> std::expected<FSharedByteBuffer, FCacheError>;
 	DERIVEDDATACACHE_API auto DecodeCacheManifest(const FCacheKey& Key, FSharedByteBuffer Bytes) -> std::expected<FCacheRecord, FCacheError>;
 } // namespace Durin::DerivedData::Private

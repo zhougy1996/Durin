@@ -1134,8 +1134,7 @@ namespace
 			DerivedData::FBuildOutputBuilder Builder(std::move(Schema), SchemaVersion);
 			if (!Metadata.IsEmpty())
 			{
-				auto Object = DerivedData::MakeBuildMetadata(Metadata);
-				if (!Object || !Builder.AddMeta(DerivedData::FValueId::FromName("Metadata"), std::move(*Object)))
+				if (!Builder.AddMeta(DerivedData::FValueId::FromName("Metadata"), DerivedData::MakeBuildMetadata(Metadata.GetBytes())))
 					return std::unexpected("Invalid test metadata.");
 			}
 			for (auto& [Id, Data] : Values) if (!Builder.AddValue(Id, std::move(Data)))

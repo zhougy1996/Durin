@@ -4,7 +4,7 @@ Summary: Define canonical byte archives, object-aware logical serialization, dup
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 ## Archive And Object Serialization
 
@@ -85,17 +85,70 @@ underlying `FArchive`. A plain byte archive rejects each operation with
 It is local and makes no Unreal Compact Binary wire- or source-compatibility
 claim. A field encodes a type byte, little-endian uint32 name length,
 little-endian uint64 payload length, then exact name and payload bytes. The
-supported kinds are null, bool, signed/unsigned 64-bit integer, finite 32/64-bit
-float, UTF-8 string, binary, 12-byte object ID, array, and object. Arrays
-preserve insertion order and forbid names; objects require unique names and
-encode them in ascending byte order.
+supported kinds are null, bool, signed/unsigned 64-bit integer, 32/64-bit
+float, length-delimited string, binary, 12-byte object ID, array, and object.
+Arrays and objects preserve insertion order. Producers leave array elements
+unnamed and supply unique, non-empty object field names. Stable bytes
+require a deterministic write order.
 
-`FCbField`, `FCbObject`, and `FCbArray` own shared immutable bytes. Their views,
-including nested binary views, retain that storage. Loading validates the whole
-region before publishing a view. `FCbLimits` bounds encoded bytes, depth, field
-count, strings, and binary payloads. Malformed, trailing, duplicate,
-non-canonical, invalid UTF-8, non-finite, or over-limit values are rejected.
-`FCbWriter` is the sole construction surface and freezes on save.
+`FCbField`, `FCbObject` and `FCbArray` hold shared immutable storage.
+`FCbFieldView`, `FCbObjectView`, `FCbArrayView` and their iterators borrow
+bytes. Keep an owner alive while using them, including any string or binary
+views returned from fields. Loading validates the entire region before
+publishing a view. The caller sets any byte budget before reading or
+allocating the input. `FCbLimits` bounds recursion depth and field count.
+`TryLoad` checks each name and payload against the remaining bytes in its
+enclosing range before taking a view. It checks field types, scalar widths,
+container counts and exact consumption of each range.
+It skips name and string bytes without decoding them and accepts all
+floating-point bit patterns, including infinities and NaNs.
+Iteration exposes every field in wire order and
+`Find()` returns the first match, even if its value is null.
+
+`FCbWriter` writes trusted values into one buffer. Field writes and container
+operations return `void`. Match `BeginObject` with `EndObject` and `BeginArray`
+with `EndArray`. Closing a container fills in its payload length and field
+count. `SaveObject` and `SaveArray` return the immutable value directly,
+transfer the buffer and start a fresh root.
+
+Names and strings are byte views with explicit lengths. The reader and
+writer preserve embedded nulls and do not validate UTF-8. Schemas that
+require UTF-8, null-free text or finite numbers check those constraints
+when interpreting the corresponding fields. Writer assertions check naming
+and container structure. The writer copies existing payloads without scanning
+descendants. `FCbLimits` applies only when loading bytes.
+
+Use `TryLoad` for external bytes. For local traversal, use `GetView()` on a
+live owner and read fields through `AsObjectView()`, `AsArrayView()` or
+`AsBinaryView()`. Each field view stores the decoded type, name length and
+payload range. Read fields by value (`for (auto Field : ObjectView)`).
+Each non-const `As*` call updates only that view's `GetError()`. Success
+clears the previous error. A missing field or incompatible type reports
+`TypeError`. An out-of-range conversion reports `RangeError`. Scalar reads
+return the supplied default on failure, or zero, false, an empty view or
+a zero object ID when omitted. Check `HasError()` immediately after a read
+when the default is also a legal value. Empty strings and binary payloads
+are valid. Lookup and iteration do not acquire a reference.
+
+`AsInt8` through `AsInt64` and `AsUInt8` through `AsUInt64` accept either
+integer encoding when the value fits. `AsFloat()` and `AsDouble()` accept
+integer magnitudes below 2^24 and 2^53 respectively. `AsDouble()` widens
+Float32. Reading Float64 as a float reports `RangeError`. Reading a floating
+point field as an integer reports `TypeError`.
+
+To keep a child, call `Find()` on an owning object or `At()` on an owning
+array. The resulting `FCbField` shares the allocation. Its `AsObject()`,
+`AsArray()` and `AsBinary()` results can outlive the parent. For a field
+found during nested traversal, `FCbField::MakeView` pairs the validated
+field range with its enclosing shared buffer without copying or reparsing.
+
+Iterate object and array views directly with a range-based loop. The iterator
+decodes the next header when it advances and returns the current view on
+dereference. `Num()` reads the stored count in constant time. `Find()` scans
+in insertion order until an exact, case-sensitive match or the end of the
+object. `At()` rejects out-of-range indices and scans to the requested
+element. Prefer one traversal for sequential access. None of these operations
+allocates a field table.
 
 ### Persistent value serialization
 
