@@ -181,6 +181,7 @@ namespace Durin
 		PHYSICSCORE_API auto GetRetainedBytes() const -> uint64;
 
 	private:
+		friend class FCollisionGeometry;
 		explicit FCollisionGeometryRef(std::shared_ptr<const FCollisionGeometry> InPayload)
 			: Payload(std::move(InPayload))
 		{}

@@ -37,6 +37,13 @@ namespace Durin
 		std::variant<FCooked, FAggregate> Data;
 		uint64 Identity = 0;
 		uint64 RetainedBytes = 0;
+
+		static auto GetCookedBlocks(const FCollisionGeometryRef& Geometry) -> const FCollisionCookedBlocks*
+		{
+			const auto& Payload = Geometry.Payload;
+			const auto* Cooked = Payload ? std::get_if<FCooked>(&Payload->Data) : nullptr;
+			return Cooked ? Cooked->get() : nullptr;
+		}
 	};
 
 	static_assert(std::endian::native == std::endian::little);
@@ -98,12 +105,6 @@ namespace Durin
 		auto GetAggregate(const FCollisionGeometry* Payload) -> const FCollisionGeometry::FAggregate*
 		{
 			return Payload ? std::get_if<FCollisionGeometry::FAggregate>(&Payload->Data) : nullptr;
-		}
-
-		auto GetCookedBlocks(const FCollisionGeometry* Payload) -> const FCollisionCookedBlocks*
-		{
-			const auto* Cooked = Payload ? std::get_if<FCollisionGeometry::FCooked>(&Payload->Data) : nullptr;
-			return Cooked ? Cooked->get() : nullptr;
 		}
 
 		template<typename T>
@@ -1099,7 +1100,7 @@ namespace Durin
 
 	auto FCollisionGeometryRef::GetKind() const -> ECollisionGeometryKind
 	{
-		if (const auto* Blocks = GetCookedBlocks(Payload.get())) return Blocks->Kind;
+		if (const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this)) return Blocks->Kind;
 		const auto* Aggregate = GetAggregate(Payload.get());
 		return Aggregate && (Aggregate->Children.size() > 1 || Aggregate->Children.front().Geometry)
 			? ECollisionGeometryKind::Compound : ECollisionGeometryKind::Primitive;
@@ -1124,25 +1125,25 @@ namespace Durin
 
 	auto FCollisionGeometryRef::GetVertexCount() const -> uint32
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? static_cast<uint32>(Blocks->Vertices.size() / sizeof(FVector3)) : 0;
 	}
 
 	auto FCollisionGeometryRef::GetVertex(uint32 Index) const -> const FVector3*
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? GetElement<FVector3>(Blocks->Vertices, Index) : nullptr;
 	}
 
 	auto FCollisionGeometryRef::GetTriangleCount() const -> uint32
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? static_cast<uint32>(Blocks->Triangles.size() / sizeof(FCollisionGeometryTriangle)) : 0;
 	}
 
 	auto FCollisionGeometryRef::GetTriangle(uint32 Index) const -> const FCollisionGeometryTriangle*
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? GetElement<FCollisionGeometryTriangle>(Blocks->Triangles, Index) : nullptr;
 	}
 
@@ -1150,7 +1151,7 @@ namespace Durin
 		uint32 Index, FVector3& OutFirst, FVector3& OutSecond, FVector3& OutThird,
 		uint32* OutSourceOrdinal) const -> bool
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		const auto* Triangle = Blocks ? GetElement<FCollisionGeometryTriangle>(Blocks->Triangles, Index) : nullptr;
 		if (!Triangle) return false;
 		const auto Vertices = *Blocks->Vertices.GetNativeView<FVector3>();
@@ -1163,25 +1164,25 @@ namespace Durin
 
 	auto FCollisionGeometryRef::GetNodeCount() const -> uint32
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? static_cast<uint32>(Blocks->Nodes.size() / sizeof(FCollisionGeometryNode)) : 0;
 	}
 
 	auto FCollisionGeometryRef::GetNode(uint32 Index) const -> const FCollisionGeometryNode*
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? GetElement<FCollisionGeometryNode>(Blocks->Nodes, Index) : nullptr;
 	}
 
 	auto FCollisionGeometryRef::GetLeafTriangleCount() const -> uint32
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		return Blocks ? static_cast<uint32>(Blocks->LeafTriangles.size() / sizeof(uint32)) : 0;
 	}
 
 	auto FCollisionGeometryRef::GetLeafTriangle(uint32 Index) const -> uint32
 	{
-		const auto* Blocks = GetCookedBlocks(Payload.get());
+		const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this);
 		const auto* Triangle = Blocks ? GetElement<uint32>(Blocks->LeafTriangles, Index) : nullptr;
 		return Triangle ? *Triangle : std::numeric_limits<uint32>::max();
 	}
@@ -1189,7 +1190,7 @@ namespace Durin
 	auto FCollisionGeometryRef::GetLocalBounds(FVector3& OutMin, FVector3& OutMax) const -> bool
 	{
 		if (!Payload) return false;
-		if (const auto* Blocks = GetCookedBlocks(Payload.get()))
+		if (const auto* Blocks = FCollisionGeometry::GetCookedBlocks(*this))
 		{
 			OutMin = Blocks->LocalMin;
 			OutMax = Blocks->LocalMax;
@@ -1777,27 +1778,20 @@ namespace Durin::CollisionGeometry
 			return false;
 		}
 
-		auto TransformFeatureVertex(
-			const FCollisionGeometryRef& Geometry, uint32 Index, const FTransform& Transform,
-			FVector3& OutVertex) -> bool
-		{
-			const FVector3* Vertex = Geometry.GetVertex(Index);
-			if (!Vertex || !IsValidPhysicsTransform(Transform)) return false;
-			OutVertex = Transform.Translation + Math::RotateVector(
-				NormalizedRotation(Transform.Rotation), Transform.Scale3D * *Vertex);
-			return Math::IsFinite(OutVertex);
-		}
-
 		auto GetWorldTriangle(
 			const FCollisionGeometryRef& Geometry, uint32 Index, const FTransform& Transform,
 			FVector3& OutA, FVector3& OutB, FVector3& OutC, uint32& OutOrdinal) -> bool
 		{
-			const FCollisionGeometryTriangle* Triangle = Geometry.GetTriangle(Index);
-			if (!Triangle) return false;
-			OutOrdinal = Triangle->SourceOrdinal;
-			return TransformFeatureVertex(Geometry, Triangle->First, Transform, OutA)
-				&& TransformFeatureVertex(Geometry, Triangle->Second, Transform, OutB)
-				&& TransformFeatureVertex(Geometry, Triangle->Third, Transform, OutC);
+			if (!IsValidPhysicsTransform(Transform)
+				|| !Geometry.GetTriangleVertices(Index, OutA, OutB, OutC, &OutOrdinal)) return false;
+			const FQuat Rotation = NormalizedRotation(Transform.Rotation);
+			auto ToWorld = [&](const FVector3& Vertex) {
+				return Transform.Translation + Math::RotateVector(Rotation, Transform.Scale3D * Vertex);
+			};
+			OutA = ToWorld(OutA);
+			OutB = ToWorld(OutB);
+			OutC = ToWorld(OutC);
+			return Math::IsFinite(OutA) && Math::IsFinite(OutB) && Math::IsFinite(OutC);
 		}
 
 		auto ClosestPointOnTriangle(
@@ -2065,20 +2059,40 @@ namespace Durin::CollisionGeometry
 		{
 			if (!IsValidPhysicsTransform(TargetTransform)) return false;
 			const FQuat InverseRotation = Math::Inverse(NormalizedRotation(TargetTransform.Rotation));
+			const FVector3 Minimum = WorldMinimum - TargetTransform.Translation;
+			const FVector3 Maximum = WorldMaximum - TargetTransform.Translation;
 			OutMinimum = FVector3(std::numeric_limits<double>::max());
 			OutMaximum = FVector3(-std::numeric_limits<double>::max());
 			for (uint32 Corner = 0; Corner < 8; ++Corner)
 			{
-				const FVector3 World{
-					(Corner & 1) ? WorldMaximum.x : WorldMinimum.x,
-					(Corner & 2) ? WorldMaximum.y : WorldMinimum.y,
-					(Corner & 4) ? WorldMaximum.z : WorldMinimum.z};
-				const FVector3 Local = Math::RotateVector(
-					InverseRotation, World - TargetTransform.Translation) / TargetTransform.Scale3D;
+				const FVector3 Relative{
+					(Corner & 1) ? Maximum.x : Minimum.x,
+					(Corner & 2) ? Maximum.y : Minimum.y,
+					(Corner & 4) ? Maximum.z : Minimum.z};
+				const FVector3 Local = Math::RotateVector(InverseRotation, Relative);
 				OutMinimum = Math::Min(OutMinimum, Local);
 				OutMaximum = Math::Max(OutMaximum, Local);
 			}
+			// Physics scales are positive, so taking extrema commutes with division.
+			OutMinimum /= TargetTransform.Scale3D;
+			OutMaximum /= TargetTransform.Scale3D;
 			return Math::IsFinite(OutMinimum) && Math::IsFinite(OutMaximum);
+		}
+
+		struct FBvhView
+		{
+			std::span<const FCollisionGeometryNode> Nodes;
+			std::span<const uint32> LeafTriangles;
+		};
+
+		auto GetBvh(const FCollisionGeometryRef& Target) -> FBvhView
+		{
+			const auto* Blocks = FCollisionGeometry::GetCookedBlocks(Target);
+			if (!Blocks || Blocks->Nodes.IsEmpty()) return {};
+			// Construction and cache admission validate the tree before publication.
+			// Borrow both native arrays once for the lifetime of this traversal.
+			return {*Blocks->Nodes.GetNativeView<FCollisionGeometryNode>(),
+				*Blocks->LeafTriangles.GetNativeView<uint32>()};
 		}
 
 		template<typename TVisitor>
@@ -2088,32 +2102,29 @@ namespace Durin::CollisionGeometry
 			const FVector3& QueryMaximum,
 			TVisitor&& Visitor) -> bool
 		{
-			if (Target.GetNodeCount() == 0) return false;
-			std::array<uint32, 128> Stack{};
+			const auto [Nodes, Leaves] = GetBvh(Target);
+			if (Nodes.empty()) return false;
+			std::array<uint32, 128> Stack;
 			uint32 StackCount = 1;
 			Stack[0] = 0;
 			while (StackCount > 0)
 			{
-				const FCollisionGeometryNode* Node = Target.GetNode(Stack[--StackCount]);
-				if (!Node) return false;
-				if (Node->Maximum.x < QueryMinimum.x || Node->Minimum.x > QueryMaximum.x
-					|| Node->Maximum.y < QueryMinimum.y || Node->Minimum.y > QueryMaximum.y
-					|| Node->Maximum.z < QueryMinimum.z || Node->Minimum.z > QueryMaximum.z) continue;
-				if (Node->IsLeaf())
+				const auto& Node = Nodes[Stack[--StackCount]];
+				if (Node.Maximum.x < QueryMinimum.x || Node.Minimum.x > QueryMaximum.x
+					|| Node.Maximum.y < QueryMinimum.y || Node.Minimum.y > QueryMaximum.y
+					|| Node.Maximum.z < QueryMinimum.z || Node.Minimum.z > QueryMaximum.z) continue;
+				if (Node.IsLeaf())
 				{
-							for (uint32 Offset = 0; Offset < Node->GetLeafCount(); ++Offset)
-					{
-						const uint32 Triangle = Target.GetLeafTriangle(Node->First + Offset);
-						if (Triangle == std::numeric_limits<uint32>::max() || !Visitor(Triangle)) return false;
-					}
+					for (const uint32 Triangle : Leaves.subspan(Node.First, Node.GetLeafCount()))
+						if (!Visitor(Triangle)) return false;
 					continue;
 				}
 				if (StackCount + 2 > Stack.size())
 				{
 					return false;
 				}
-				Stack[StackCount++] = Node->CountOrSecond;
-				Stack[StackCount++] = Node->First;
+				Stack[StackCount++] = Node.CountOrSecond;
+				Stack[StackCount++] = Node.First;
 			}
 			return true;
 		}
@@ -2257,7 +2268,8 @@ namespace Durin::CollisionGeometry
 					if (!TestTriangle(Index)) return ECollisionQueryStatus::Invalid;
 				return bFound ? ECollisionQueryStatus::Hit : ECollisionQueryStatus::Miss;
 			};
-			if (!Target.GetNodeCount()) return ScanTriangles();
+			const auto [Nodes, Leaves] = GetBvh(Target);
+			if (Nodes.empty()) return ScanTriangles();
 
 			const FQuat InverseRotation = Math::Inverse(NormalizedRotation(TargetTransform.Rotation));
 			const FVector3 LocalStart = Math::RotateVector(
@@ -2286,37 +2298,27 @@ namespace Durin::CollisionGeometry
 				OutNear = Near;
 				return Far >= 0.0 && Near <= 1.0;
 			};
-			struct FStackEntry { uint32 Node = 0; double Near = 0.0; };
-			std::array<FStackEntry, 128> Stack{};
-			uint32 StackCount = 0;
-			const FCollisionGeometryNode* Root = Target.GetNode(0);
 			double RootNear = 0.0;
-			if (!Root) return ECollisionQueryStatus::Invalid;
-			if (!NodeInterval(*Root, RootNear))
-			{
-				return ECollisionQueryStatus::Miss;
-			}
-			Stack[StackCount++] = {0, RootNear};
+			if (!NodeInterval(Nodes.front(), RootNear)) return ECollisionQueryStatus::Miss;
+			struct FStackEntry { uint32 Node; double Near; };
+			std::array<FStackEntry, 128> Stack;
+			uint32 StackCount = 1;
+			Stack[0] = {0, RootNear};
 			while (StackCount > 0)
 			{
 				const FStackEntry Entry = Stack[--StackCount];
 				if (bFound && Entry.Near > OutHit.Time) continue;
-				const FCollisionGeometryNode* Node = Target.GetNode(Entry.Node);
-				if (!Node) return ECollisionQueryStatus::Invalid;
-				if (Node->IsLeaf())
+				const auto& Node = Nodes[Entry.Node];
+				if (Node.IsLeaf())
 				{
-					for (uint32 Offset = 0; Offset < Node->GetLeafCount(); ++Offset)
-							if (!TestTriangle(Target.GetLeafTriangle(Node->First + Offset)))
-								return ECollisionQueryStatus::Invalid;
+					for (const uint32 Triangle : Leaves.subspan(Node.First, Node.GetLeafCount()))
+						if (!TestTriangle(Triangle)) return ECollisionQueryStatus::Invalid;
 					continue;
 				}
-				const FCollisionGeometryNode* Left = Target.GetNode(Node->First);
-				const FCollisionGeometryNode* Right = Target.GetNode(Node->CountOrSecond);
-				if (!Left || !Right) return ECollisionQueryStatus::Invalid;
 				double LeftNear = 0.0;
 				double RightNear = 0.0;
-				const bool bLeft = NodeInterval(*Left, LeftNear) && (!bFound || LeftNear <= OutHit.Time);
-				const bool bRight = NodeInterval(*Right, RightNear) && (!bFound || RightNear <= OutHit.Time);
+				const bool bLeft = NodeInterval(Nodes[Node.First], LeftNear) && (!bFound || LeftNear <= OutHit.Time);
+				const bool bRight = NodeInterval(Nodes[Node.CountOrSecond], RightNear) && (!bFound || RightNear <= OutHit.Time);
 				if (StackCount + static_cast<uint32>(bLeft) + static_cast<uint32>(bRight) > Stack.size())
 				{
 					return ScanTriangles();
@@ -2325,17 +2327,17 @@ namespace Durin::CollisionGeometry
 				{
 					if (LeftNear <= RightNear)
 					{
-						Stack[StackCount++] = {Node->CountOrSecond, RightNear};
-						Stack[StackCount++] = {Node->First, LeftNear};
+						Stack[StackCount++] = {Node.CountOrSecond, RightNear};
+						Stack[StackCount++] = {Node.First, LeftNear};
 					}
 					else
 					{
-						Stack[StackCount++] = {Node->First, LeftNear};
-						Stack[StackCount++] = {Node->CountOrSecond, RightNear};
+						Stack[StackCount++] = {Node.First, LeftNear};
+						Stack[StackCount++] = {Node.CountOrSecond, RightNear};
 					}
 				}
-				else if (bLeft) Stack[StackCount++] = {Node->First, LeftNear};
-				else if (bRight) Stack[StackCount++] = {Node->CountOrSecond, RightNear};
+				else if (bLeft) Stack[StackCount++] = {Node.First, LeftNear};
+				else if (bRight) Stack[StackCount++] = {Node.CountOrSecond, RightNear};
 			}
 			return bFound ? ECollisionQueryStatus::Hit : ECollisionQueryStatus::Miss;
 		}
@@ -2639,13 +2641,15 @@ namespace Durin::CollisionGeometry
 			-> FConvexProjectionData
 		{
 			FConvexProjectionData Data;
-			Data.Vertices.reserve(Hull.GetVertexCount());
+			const auto* Blocks = FCollisionGeometry::GetCookedBlocks(Hull);
+			const auto Vertices = *Blocks->Vertices.GetNativeView<FVector3>();
+			const auto Triangles = *Blocks->Triangles.GetNativeView<FCollisionGeometryTriangle>();
+			Data.Vertices.reserve(Vertices.size());
 			const FQuat Rotation = NormalizedRotation(Transform.Rotation);
-			for (uint32 Index = 0; Index < Hull.GetVertexCount(); ++Index)
-				Data.Vertices.push_back(Transform.Translation + Math::RotateVector(Rotation, Transform.Scale3D * *Hull.GetVertex(Index)));
-			for (uint32 Index = 0; Index < Hull.GetTriangleCount(); ++Index)
+			for (const auto& Vertex : Vertices)
+				Data.Vertices.push_back(Transform.Translation + Math::RotateVector(Rotation, Transform.Scale3D * Vertex));
+			for (const auto& Face : Triangles)
 			{
-				const auto& Face = *Hull.GetTriangle(Index);
 				const FVector3 AB = Data.Vertices[Face.Second] - Data.Vertices[Face.First];
 				const FVector3 BC = Data.Vertices[Face.Third] - Data.Vertices[Face.Second];
 				AddAxis(Data.FaceNormals, Math::Cross(AB, BC));
