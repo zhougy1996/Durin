@@ -8,26 +8,6 @@ namespace Durin
 {
 	namespace
 	{
-		auto InferShaderParameterResourceShape(std::string_view Type, ERHIBindingType Kind) -> EShaderResourceShape
-		{
-			using S = EShaderResourceShape;
-			if (IsTexelBufferBinding(Kind)) return S::Unknown;
-			if (IsBufferBinding(Kind)) return S::Buffer;
-			if (Kind != ERHIBindingType::Texture && Kind != ERHIBindingType::StorageImage) return S::Unknown;
-			if (Type.starts_with("RW")) Type.remove_prefix(2);
-			if (Type.starts_with("TextureCubeArray")) return S::TextureCubeArray;
-			if (Type.starts_with("TextureCube")) return S::TextureCube;
-			if (Type.starts_with("Texture2DMSArray")) return S::Texture2DMSArray;
-			if (Type.starts_with("Texture2DMS")) return S::Texture2DMS;
-			if (Type.starts_with("Texture2DArray")) return S::Texture2DArray;
-			if (Type.starts_with("Texture1DArray")) return S::Texture1DArray;
-			if (Type.starts_with("Texture2D")) return S::Texture2D;
-			if (Type.starts_with("Texture1D")) return S::Texture1D;
-			if (Type.starts_with("Texture3D")) return S::Texture3D;
-			if (Type.starts_with("Buffer")) return S::Buffer;
-			return S::Unknown;
-		}
-
 		auto ResourceStride(EShaderParameterType Type) -> size_t
 		{
 			return Type == EShaderParameterType::UniformBuffer ? sizeof(FRHIUniformBufferRange) : sizeof(void*);
@@ -67,7 +47,7 @@ namespace Durin
 		Layout.Fields.reserve(Declarations.size());
 		Layout.Traversal.reserve(Declarations.size());
 		FXxHash128Builder Hash;
-		Hash.UpdateValue(uint32{6});
+		Hash.UpdateValue(uint32{7});
 		Hash.UpdateValue(static_cast<uint32>(Declarations.size()));
 		for (auto& [Name, Member, Offset] : Declarations)
 		{
@@ -92,7 +72,6 @@ namespace Durin
 						|| (Binding == ERHIBindingType::UniformBuffer ? Index != INDEX_NONE_U32 : Index >= 65536)))
 				return std::unexpected("Invalid static uniform member " + Name);
 
-			const std::string_view ShaderType = Member->ShaderType ? Member->ShaderType : "";
 			auto& Field = Layout.Fields.emplace_back();
 			Field.ShaderName = std::move(Name);
 			Field.Type = Type;
@@ -100,7 +79,6 @@ namespace Durin
 			Field.ValueSize = bValue ? Member->Size : 0;
 			Field.bOptional = Member->bOptional;
 			Field.StaticUniform = Member->StaticUniform;
-			Field.ResourceShape = InferShaderParameterResourceShape(ShaderType, Binding);
 			Field.ConstantBufferSize = Member->ConstantBufferSize;
 			if (!Member->ConstantMembers.empty() || Field.ConstantBufferSize)
 			{
@@ -125,11 +103,8 @@ namespace Durin
 			Hash.UpdateValue(static_cast<uint8>(Field.bOptional));
 			Hash.UpdateValue(static_cast<uint8>(Slot));
 			Hash.UpdateValue(Index);
-			Hash.UpdateValue(static_cast<uint8>(Field.ResourceShape));
 			Hash.UpdateValue(Field.ConstantBufferSize);
 			Hash.UpdateValue(Field.ConstantLayoutHash);
-			Hash.UpdateValue(static_cast<uint32>(ShaderType.size()));
-			Hash.Update(ShaderType);
 		}
 		Layout.Identity = Hash.Finalize();
 		std::ranges::sort(Layout.Traversal, {}, &FRegisteredShaderParameters::FHostMember::Offset);

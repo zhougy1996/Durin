@@ -22,8 +22,8 @@ namespace Durin
 	{
 	public:
 		BEGIN_NAMED_SHADER_PARAMETERS("FWaterSnapshotParameters")
-			RDG_SHADER_TEXTURE_SRV(SceneColor, "Texture2D")
-			RDG_SHADER_TEXTURE_SRV(WaterSnapshotDepth, "Texture2D")
+			RDG_SHADER_TEXTURE_SRV(SceneColor)
+			RDG_SHADER_TEXTURE_SRV(WaterSnapshotDepth)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FWaterSnapshotFragmentShader, FGlobalShader, "/Engine/PostProcess",
@@ -35,11 +35,11 @@ namespace Durin
 	{
 	public:
 		BEGIN_NAMED_SHADER_PARAMETERS("FWaterReflectionParameters")
-			RDG_SHADER_TEXTURE_SRV(WaterReflectionDepth, "Texture2D")
-			RDG_SHADER_TEXTURE_SRV(WaterReflectionNormalRoughness, "Texture2D")
-			RDG_SHADER_TEXTURE_SRV(WaterReflectionSpecularF0, "Texture2D")
-			RDG_SHADER_TEXTURE_SRV(WaterReflectionEnvironment, "TextureCube")
-			RDG_SHADER_TEXTURE_SRV(WaterReflectionBrdfLut, "Texture2D")
+			RDG_SHADER_TEXTURE_SRV(WaterReflectionDepth)
+			RDG_SHADER_TEXTURE_SRV(WaterReflectionNormalRoughness)
+			RDG_SHADER_TEXTURE_SRV(WaterReflectionSpecularF0)
+			RDG_SHADER_TEXTURE_SRV(WaterReflectionEnvironment)
+			RDG_SHADER_TEXTURE_SRV(WaterReflectionBrdfLut)
 			SHADER_PARAMETER_SAMPLER(WaterReflectionSampler)
 			SHADER_PARAMETER_UNIFORM_BUFFER(WaterReflectionView)
 			SHADER_PARAMETER_UNIFORM_BUFFER(WaterReflectionLighting)

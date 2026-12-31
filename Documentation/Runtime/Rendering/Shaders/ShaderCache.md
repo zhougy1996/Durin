@@ -235,9 +235,11 @@ The coordinator publishes the resulting buffer alongside package outputs.
 physical interfaces and code hashes. Each `CodeHash` addresses one binary
 across all maps. Different interfaces can share code and still occupy distinct
 slots. New registrations compare same-hash contents and reject conflicts.
-Registered parameter signature v6 hashes fields in emitted name order. It
-covers emitted names, logical and declared shader types, extents, optionality,
-resource shapes, static assignments, constant buffer sizes and layout hashes.
+Registered parameter signature v7 hashes fields in emitted name order. It
+covers emitted names, logical parameter types, extents, optionality, static
+assignments, constant buffer sizes and layout hashes. Source spelling belongs
+to the source fingerprint. Reflected resource shapes belong to the physical
+shader layout.
 
 Library admission verifies the directory digest, bounds and required requests.
 The first load of a resource validates its metadata and code references.

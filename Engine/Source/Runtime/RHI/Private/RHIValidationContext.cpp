@@ -212,7 +212,7 @@ namespace Durin
 				if (!Writes)
 				{
 					RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
-					RHI_VALIDATION_CHECKF(Declaration->Shape == EShaderResourceShape::Unknown || TextureBindingShape(*Texture, Desc) == Declaration->Shape,
+					RHI_VALIDATION_CHECKF(TextureBindingShape(*Texture, Desc) == Declaration->Shape,
 						"Texture shape mismatch set={} binding={}", P.SetIndex, P.BindingIndex);
 				}
 				else if (!Sampled) Writes->Resources.Push({Texture, Desc.Range});
@@ -245,7 +245,7 @@ namespace Durin
 			if (!Writes)
 			{
 				RHI_VALIDATION_CHECK(ValidateBufferViewDesc(Buffer, Range));
-				RHI_VALIDATION_CHECKF(Uniform || Declaration->Shape == EShaderResourceShape::Unknown || BufferBindingShape(Range) == Declaration->Shape,
+				RHI_VALIDATION_CHECKF(Uniform || BufferBindingShape(Range) == Declaration->Shape,
 					"Buffer shape mismatch set={} binding={}", P.SetIndex, P.BindingIndex);
 				if (Uniform)
 				{
@@ -448,12 +448,10 @@ namespace Durin
 				if (const auto* Shared = Other ? FindBinding(*Other, Parameter) : nullptr)
 				{
 					RHI_VALIDATION_CHECK(Shared->Type == Match->Type && Shared->ArraySize == Match->ArraySize);
-					RHI_VALIDATION_CHECK(Match->Shape == EShaderResourceShape::Unknown
-						|| Shared->Shape == EShaderResourceShape::Unknown || Shared->Shape == Match->Shape);
+					RHI_VALIDATION_CHECK(Shared->Shape == Match->Shape);
 					RHI_VALIDATION_CHECKF(!Match->MinimumSize || !Shared->MinimumSize || Match->LayoutHash == Shared->LayoutHash,
 						"Shared uniform layout mismatch set={} binding={}", Parameter.SetIndex, Parameter.BindingIndex);
-					if ((Match->Shape == EShaderResourceShape::Unknown && Shared->Shape != EShaderResourceShape::Unknown)
-						|| (!Match->MinimumSize && Shared->MinimumSize)) Match = Shared;
+					if (!Match->MinimumSize && Shared->MinimumSize) Match = Shared;
 				}
 				CheckParameter(Parameter, IsCompute, nullptr, Match);
 			}

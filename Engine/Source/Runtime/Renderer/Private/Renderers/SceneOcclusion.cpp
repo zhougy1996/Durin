@@ -28,7 +28,7 @@ namespace Durin
 		{
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("SceneOcclusion.Reduce")
-				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(SceneDepth)
 				RDG_SHADER_STORAGE_BUFFER_UAV(DepthTiles, true)
 			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FHZBReduceDepthCS, FGlobalShader, "/Engine/SceneOcclusion", EShaderFrequency::Compute, "ReduceDepth");

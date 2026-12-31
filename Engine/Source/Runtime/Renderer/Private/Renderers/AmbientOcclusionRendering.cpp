@@ -51,22 +51,22 @@ namespace Durin
 
 		#define DURIN_GTAO_RAW_PARAMETERS(ShaderType) \
 			BEGIN_NAMED_SHADER_PARAMETERS(#ShaderType) \
-				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D") \
-				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D") \
-				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals) \
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface) \
+				RDG_SHADER_TEXTURE_SRV(SceneDepth) \
 				SHADER_PARAMETER_UNIFORM_BUFFER(View) \
-				RDG_SHADER_TEXTURE_SRV(RawSelector, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(RawSelector) \
 				RENDER_TARGET_BINDING_SLOTS() \
 			END_SHADER_PARAMETERS()
 
 		#define DURIN_GTAO_FILTER_PARAMETERS(ShaderType) \
 			BEGIN_NAMED_SHADER_PARAMETERS(#ShaderType) \
-				RDG_SHADER_TEXTURE_SRV(FilterInputVisibility, "Texture2D") \
-				RDG_SHADER_TEXTURE_SRV(FilterGBufferNormals, "Texture2D") \
-				RDG_SHADER_TEXTURE_SRV(FilterGBufferSurface, "Texture2D") \
-				RDG_SHADER_TEXTURE_SRV(FilterSceneDepth, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(FilterInputVisibility) \
+				RDG_SHADER_TEXTURE_SRV(FilterGBufferNormals) \
+				RDG_SHADER_TEXTURE_SRV(FilterGBufferSurface) \
+				RDG_SHADER_TEXTURE_SRV(FilterSceneDepth) \
 				SHADER_PARAMETER_UNIFORM_BUFFER(Filter) \
-				RDG_SHADER_TEXTURE_SRV(FilterSelector, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(FilterSelector) \
 				RENDER_TARGET_BINDING_SLOTS() \
 			END_SHADER_PARAMETERS()
 

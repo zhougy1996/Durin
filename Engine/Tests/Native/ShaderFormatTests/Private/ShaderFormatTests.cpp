@@ -27,7 +27,7 @@ namespace Durin
 		Shader.BinaryEntryPoint = "fragment_entry_not_in_bytes";
 		Shader.Code = FSharedByteBuffer::Copy(Bytes);
 		Shader.Descriptors.push_back({.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 2, .BindingIndex = 31, .Type = ERHIBindingType::Texture, .ArraySize = 2});
+			.SetIndex = 2, .BindingIndex = 31, .Type = ERHIBindingType::Texture, .ArraySize = 2, .ResourceShape = EShaderResourceShape::Texture2D});
 		const auto Bindings = Shader.Descriptors;
 		const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Bindings);
 		ASSERT_TRUE(Map);
@@ -72,7 +72,7 @@ namespace Durin
 		for (const auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute})
 		{
 			std::vector<FShaderDescriptor> Bindings{
-				{EShaderStageFlags::None, 7, 65000, ERHIBindingType::Texture, 2},
+				{EShaderStageFlags::None, 7, 65000, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D},
 				{EShaderStageFlags::None, 0, 99, ERHIBindingType::UniformBuffer},
 				{EShaderStageFlags::None, 7, 65535, ERHIBindingType::Sampler, 2}};
 			const auto Map = ShaderFormat::BuildMetalBindingMap(Frequency, Bindings);
@@ -201,7 +201,7 @@ namespace Durin
 		Value.BinaryEntryPoint = "main"; Value.Frequency = EShaderFrequency::Fragment;
 		Value.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
 
-		Value.Descriptors.push_back({EShaderStageFlags::Fragment, 0, 65000, ERHIBindingType::Texture, 2});
+		Value.Descriptors.push_back({EShaderStageFlags::Fragment, 0, 65000, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D});
 		ASSERT_TRUE(ShaderFormat::FinalizeShaderCode(Value));
 		const auto Reject = [&](const auto& Mutate) {
 			auto Invalid = Value; Mutate(Invalid.Descriptors);

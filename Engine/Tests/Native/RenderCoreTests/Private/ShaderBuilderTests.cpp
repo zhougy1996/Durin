@@ -323,7 +323,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		auto Cache = std::make_shared<FCache>();
 		Builder = std::make_unique<FShaderBuilder>(Cache);
 		FShaderParameterMemberMetadata Member{.Name = "Input", .Size = sizeof(void*),
-			.Type = EShaderParameterType::Texture, .ShaderType = "Texture2D"};
+			.Type = EShaderParameterType::Texture};
 		const FShaderParametersMetadata Metadata{.StructSize = 32, .Members = std::span(&Member, 1)};
 		auto Options = MakeCompileOptions();
 		Options.Macros = {{"TEST_FIRST", "1"}, {"TEST_SECOND", "2"}};

@@ -56,10 +56,10 @@ namespace Durin
 		{
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("FContactShadowGraphicsPassParameters")
-				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
-				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
-				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
-				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferMaterial)
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals)
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface)
+				RDG_SHADER_TEXTURE_SRV(SceneDepth)
 				SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
 				RENDER_TARGET_BINDING_SLOTS()
 			END_SHADER_PARAMETERS()
@@ -72,12 +72,12 @@ namespace Durin
 		{
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("FContactShadowComputePassParameters")
-				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
-				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
-				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
-				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferMaterial)
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals)
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface)
+				RDG_SHADER_TEXTURE_SRV(SceneDepth)
 				SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform)
-				RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, "RWTexture2D", true)
+				RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, true)
 			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityComputeShader, FGlobalShader,
 				"/Engine/ContactShadow", EShaderFrequency::Compute,

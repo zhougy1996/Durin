@@ -40,7 +40,7 @@ namespace Durin
 	{
 	public:
 		BEGIN_NAMED_SHADER_PARAMETERS("FVisualizeBufferParameters")
-			RDG_SHADER_TEXTURE_SRV(TileInput, "Texture2D")
+			RDG_SHADER_TEXTURE_SRV(TileInput)
 			SHADER_PARAMETER_SAMPLER(TileSampler)
 			SHADER_PARAMETER_UNIFORM_BUFFER(Tile)
 			RENDER_TARGET_BINDING_SLOTS()

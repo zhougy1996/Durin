@@ -335,7 +335,7 @@ namespace Durin
 		{
 			using FShader::FShader;
 			BEGIN_NAMED_SHADER_PARAMETERS("FComposedTextureArrayParameters")
-				RDG_SHADER_TEXTURE_SRV_ARRAY(Textures, 2, "")
+				RDG_SHADER_TEXTURE_SRV_ARRAY(Textures, 2)
 			END_SHADER_PARAMETERS()
 		};
 		using FComposedTextureArrayParameters = FTextureArrayShader::FParameters;
@@ -360,7 +360,7 @@ namespace Durin
 			{
 				const std::array Entries{&Type};
 				FTestShaderParameters Fixture;
-				Fixture.push_back({.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2});
+				Fixture.push_back({.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2, .ResourceShape = EShaderResourceShape::Texture2D});
 				auto Result = Map.Initialize(Entries,
 					{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 				require(Result.has_value());
@@ -372,11 +372,11 @@ namespace Durin
 		{
 			using FShader::FShader;
 			BEGIN_NAMED_SHADER_PARAMETERS("Prune")
-				RDG_SHADER_TEXTURE_SRV(FirstInput, "")
+				RDG_SHADER_TEXTURE_SRV(FirstInput)
 				SHADER_PARAMETER_SAMPLER(InputSampler)
 				RDG_SHADER_STORAGE_BUFFER_SRV(InputBuffer)
 				SHADER_PARAMETER_STRUCT_INCLUDE(FTextureArrayShader, Nested)
-				RDG_SHADER_TEXTURE_SRV(SecondInput, "")
+				RDG_SHADER_TEXTURE_SRV(SecondInput)
 			END_SHADER_PARAMETERS()
 		};
 
@@ -1989,7 +1989,7 @@ namespace Durin
 		const std::array Entries{&Type};
 		FTestShaderParameters Fixture;
 		Fixture.push_back({.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
-			.Type = ERHIBindingType::Texture, .ArraySize = 1});
+			.Type = ERHIBindingType::Texture, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D});
 		EXPECT_FALSE(Map.Initialize(Entries,
 			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget));
 	}
@@ -2023,10 +2023,10 @@ namespace Durin
 		FShaderMapBase Map;
 		const std::array Entries{&Shader};
 		FTestShaderParameters Fixture;
-		Fixture.push_back({.Name = "SecondInput", .Type = ERHIBindingType::Texture});
+		Fixture.push_back({.Name = "SecondInput", .Type = ERHIBindingType::Texture, .ResourceShape = EShaderResourceShape::Texture2D});
 		Fixture.push_back({.Name = "InputBuffer", .BindingIndex = 1, .Type = ERHIBindingType::BufferSRV,
 			.ResourceShape = EShaderResourceShape::Buffer});
-		Fixture.push_back({.Name = "FirstInput", .BindingIndex = 2, .Type = ERHIBindingType::Texture});
+		Fixture.push_back({.Name = "FirstInput", .BindingIndex = 2, .Type = ERHIBindingType::Texture, .ResourceShape = EShaderResourceShape::Texture2D});
 		Fixture.push_back({.Name = "InputSampler", .BindingIndex = 3, .Type = ERHIBindingType::Sampler});
 		auto Result = Map.Initialize(Entries,
 			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);

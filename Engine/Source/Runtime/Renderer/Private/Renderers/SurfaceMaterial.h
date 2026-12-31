@@ -16,7 +16,7 @@
 #include "Shader/MaterialShader.h"
 
 #define DURIN_STATIC_MATERIAL_PARAMETER(Uniform, MemberName, SlangType, BindingType, Optional) \
-	PRIVATE_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional, \
+	PRIVATE_MATERIAL_PARAMETER(MemberName, BindingType, Optional, \
 		Member.StaticUniform = ::Durin::MakeStaticUniformMember<Uniform, offsetof(Uniform, MemberName), ::Durin::ERHIBindingType::BindingType>();)
 
 namespace Durin

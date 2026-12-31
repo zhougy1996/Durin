@@ -2616,7 +2616,8 @@ namespace Durin::RHICommandListTest
 	static auto MakeBindingShader(EShaderFrequency Frequency, ERHIBindingType Type, uint32 Slot = 0, uint32 Count = 1)
 	{
 		const auto Stage = Frequency == EShaderFrequency::Compute ? EShaderStageFlags::Compute : EShaderStageFlags::Fragment;
-		return MakeParameterShader(Frequency, {{"Resource", Stage, 0, Slot, Type, Count}});
+		const auto Shape = IsBufferBinding(Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Unknown;
+		return MakeParameterShader(Frequency, {{"Resource", Stage, 0, Slot, Type, Count, Shape}});
 	}
 
 	TEST(FRHICommandListTests, RepeatedBindingsOwnArenaSnapshots)

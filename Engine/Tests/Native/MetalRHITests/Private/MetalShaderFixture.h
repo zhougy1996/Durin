@@ -43,7 +43,9 @@ namespace Durin
 		for (const auto& Binding : Fixture.Bindings)
 		{
 			if (Binding.SetIndex > 65535) continue;
-			Value.Descriptors.push_back({Stage, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count});
+			const auto Shape = Binding.Type == ERHIBindingType::Texture ? EShaderResourceShape::Texture2D
+				: IsBufferBinding(Binding.Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Unknown;
+			Value.Descriptors.push_back({Stage, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count, Shape});
 		}
 		return ShaderFormat::FinalizeShaderCode(std::move(Value));
 	}

@@ -53,11 +53,28 @@ namespace Durin
 		Last = TexelFloat
 	};
 
-	// Physical shader descriptors must carry a numeric class for each texel descriptor.
+	// Texture1D and Texture1DArray retain their wire values but have no RHI view dimension.
 	constexpr auto IsValidDescriptorShape(ERHIBindingType Type, uint32 Shape) -> bool
 	{
-		return Shape <= uint32(EShaderResourceShape::Last)
-			&& IsTexelBufferBinding(Type) == (Shape >= uint32(EShaderResourceShape::TexelUInt));
+		using S = EShaderResourceShape;
+		switch (Type)
+		{
+		case ERHIBindingType::UniformBuffer:
+		case ERHIBindingType::Sampler:
+			return Shape == uint32(S::Unknown);
+		case ERHIBindingType::Texture:
+			return Shape >= uint32(S::Texture2D) && Shape <= uint32(S::Texture2DMSArray);
+		case ERHIBindingType::StorageImage:
+			return Shape == uint32(S::Texture2D) || Shape == uint32(S::Texture2DArray) || Shape == uint32(S::Texture3D);
+		case ERHIBindingType::BufferSRV:
+		case ERHIBindingType::BufferUAV:
+			return Shape == uint32(S::Buffer);
+		case ERHIBindingType::TexelBufferSRV:
+		case ERHIBindingType::TexelBufferUAV:
+			return Shape >= uint32(S::TexelUInt) && Shape <= uint32(S::TexelFloat);
+		default:
+			return false;
+		}
 	}
 
 	// Compiler offsets within a constant buffer, independent of C++ parameter storage.

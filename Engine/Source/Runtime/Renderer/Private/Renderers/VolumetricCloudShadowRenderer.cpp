@@ -32,9 +32,9 @@ namespace Durin
 				"/Engine/VolumetricCloudShadow", EShaderFrequency::Vertex, "VertexMain");
 		};
 		#define DURIN_CLOUD_SHADOW_INPUTS \
-			RDG_SHADER_TEXTURE_SRV(BaseDensity, "Texture3D") \
-			RDG_SHADER_TEXTURE_SRV(DetailDensity, "Texture3D") \
-			RDG_SHADER_TEXTURE_SRV(WeatherTexture, "Texture2D") \
+			RDG_SHADER_TEXTURE_SRV(BaseDensity) \
+			RDG_SHADER_TEXTURE_SRV(DetailDensity) \
+			RDG_SHADER_TEXTURE_SRV(WeatherTexture) \
 			SHADER_PARAMETER_SAMPLER(DensitySampler)
 
 		class FCloudShadowFragmentShader final : public FGlobalShader
@@ -55,7 +55,7 @@ namespace Durin
 			BEGIN_NAMED_SHADER_PARAMETERS("FCloudShadowComputeParameters")
 				DURIN_CLOUD_SHADOW_INPUTS
 				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
-				RDG_SHADER_TEXTURE_UAV(CloudVisibilityOutput, "RWTexture2D", true)
+				RDG_SHADER_TEXTURE_UAV(CloudVisibilityOutput, true)
 			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudShadowComputeShader, FGlobalShader,
 				"/Engine/VolumetricCloudShadow", EShaderFrequency::Compute,

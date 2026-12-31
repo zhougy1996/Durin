@@ -74,7 +74,7 @@ namespace Durin
 			SHADER_PARAMETER_UNIFORM_BUFFER(Deferred)
 			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
 			SHADER_PARAMETER_UNIFORM_BUFFER(ReflectionEnvironment)
-			RDG_SHADER_TEXTURE_SRV(ReflectionCubes, "TextureCubeArray<float4>")
+			RDG_SHADER_TEXTURE_SRV(ReflectionCubes)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_SHADER_PARAMETERS()
 		DURIN_DECLARE_GLOBAL_SHADER(FDeferredReflectionPS, FGlobalShader, "/Engine/DeferredReflectionLighting",

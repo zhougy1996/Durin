@@ -64,10 +64,10 @@ namespace Durin
         {
         public:
             BEGIN_NAMED_SHADER_PARAMETERS("SkyLightingPass")
-                RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
+                RDG_SHADER_TEXTURE_SRV(Source)
                 SHADER_PARAMETER_SAMPLER(SourceSampler)
                 SHADER_PARAMETER_UNIFORM_BUFFER(Params)
-                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", true)
+                RDG_SHADER_TEXTURE_UAV(Output, true)
             END_SHADER_PARAMETERS()
             DURIN_DECLARE_GLOBAL_SHADER(FSkyLightingShader, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "ComputeMain");
         };
@@ -76,7 +76,7 @@ namespace Durin
         {
         public:
             BEGIN_NAMED_SHADER_PARAMETERS("Environment.IntegrateBrdf")
-                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", true)
+                RDG_SHADER_TEXTURE_UAV(Output, true)
             END_SHADER_PARAMETERS()
             DURIN_DECLARE_GLOBAL_SHADER(FIntegrateEnvironmentBrdf, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "IntegrateBrdf");
         };
@@ -86,7 +86,7 @@ namespace Durin
         {
         public:
             BEGIN_NAMED_SHADER_PARAMETERS("Sky.ProjectSH")
-                RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
+                RDG_SHADER_TEXTURE_SRV(Source)
                 SHADER_PARAMETER_SAMPLER(SourceSampler)
                 RDG_SHADER_STORAGE_BUFFER_UAV(OutSkySH, true)
             END_SHADER_PARAMETERS()

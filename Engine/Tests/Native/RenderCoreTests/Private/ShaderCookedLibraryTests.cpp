@@ -113,7 +113,7 @@ namespace Durin
 	TEST(FShaderRuntimeInventoryTests, RegisteredSignaturesRejectStaleRequestsAndIgnoreHostRelocation)
 	{
 		FShaderParameterMemberMetadata Member{.Name = "Input", .Size = sizeof(void*),
-			.Type = EShaderParameterType::Texture, .bOptional = true, .ShaderType = "Texture2D"};
+			.Type = EShaderParameterType::Texture, .bOptional = true};
 		const FShaderParametersMetadata Metadata{.StructSize = 32, .Members = std::span(&Member, 1)};
 		FShaderRuntimeRequest Original;
 		FXxHash128 OriginalKey;
@@ -146,9 +146,6 @@ namespace Durin
 		Member.Offset = 16;
 		Register(false, true);
 		Member.Type = EShaderParameterType::GraphTexture;
-		Register(false, false);
-		Member.Type = EShaderParameterType::Texture;
-		Member.ShaderType = "TextureCube";
 		Register(false, false);
 	}
 

@@ -49,7 +49,6 @@ namespace Durin
 			PRIVATE_RDG_FIELD() \
 			{ \
 				auto Member = RDG_MEMBER(FParameters, Name); \
-				Member.ShaderType = #SlangType; \
 				Member.bOptional = Optional; \
 				return Member; \
 			}

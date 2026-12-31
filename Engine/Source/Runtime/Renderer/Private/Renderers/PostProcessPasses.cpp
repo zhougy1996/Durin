@@ -32,8 +32,8 @@ namespace Durin
 	{
 	public:
 		BEGIN_NAMED_SHADER_PARAMETERS("DisplayMapping")
-			RDG_SHADER_TEXTURE_SRV(SceneColor, "Texture2D<float4>")
-			RDG_SHADER_TEXTURE_SRV(Bloom, "Texture2D<float4>")
+			RDG_SHADER_TEXTURE_SRV(SceneColor)
+			RDG_SHADER_TEXTURE_SRV(Bloom)
 			SHADER_PARAMETER_SAMPLER(SceneColorSampler)
 			SHADER_PARAMETER_UNIFORM_BUFFER(View)
 			RENDER_TARGET_BINDING_SLOTS()
@@ -72,8 +72,8 @@ namespace Durin
 	{
 	public:
 		BEGIN_NAMED_SHADER_PARAMETERS("FBloomPassParameters")
-			RDG_SHADER_TEXTURE_SRV(BloomSource, "Texture2D")
-			RDG_SHADER_TEXTURE_SRV(BloomDetail, "Texture2D")
+			RDG_SHADER_TEXTURE_SRV(BloomSource)
+			RDG_SHADER_TEXTURE_SRV(BloomDetail)
 			SHADER_PARAMETER_SAMPLER(SceneColorSampler)
 			SHADER_PARAMETER_UNIFORM_BUFFER(BloomPass)
 			RENDER_TARGET_BINDING_SLOTS()

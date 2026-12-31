@@ -36,10 +36,10 @@ namespace Durin
 		struct FCloudSpatialInputs
 		{
 			BEGIN_NAMED_SHADER_PARAMETERS("CloudSpatialInputs")
-				RDG_SHADER_TEXTURE_SRV(BaseDensity, "")
-				RDG_SHADER_TEXTURE_SRV(DetailDensity, "")
-				RDG_SHADER_TEXTURE_SRV(WeatherTexture, "")
-				RDG_SHADER_TEXTURE_SRV(SceneDepth, "")
+				RDG_SHADER_TEXTURE_SRV(BaseDensity)
+				RDG_SHADER_TEXTURE_SRV(DetailDensity)
+				RDG_SHADER_TEXTURE_SRV(WeatherTexture)
+				RDG_SHADER_TEXTURE_SRV(SceneDepth)
 				SHADER_PARAMETER_SAMPLER(DensitySampler)
 				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
 			END_SHADER_PARAMETERS()
@@ -60,7 +60,7 @@ namespace Durin
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("CloudSpatialCompute")
 				SHADER_PARAMETER_STRUCT_INCLUDE(FCloudSpatialInputs, Inputs)
-				RDG_SHADER_TEXTURE_UAV(CloudOutput, "", true)
+				RDG_SHADER_TEXTURE_UAV(CloudOutput, true)
 			END_SHADER_PARAMETERS()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudComputeShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Compute, "CloudComputeMain");
 		};
@@ -81,8 +81,8 @@ namespace Durin
 		{
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("FCloudTemporalPassParameters")
-				RDG_SHADER_TEXTURE_SRV(CurrentCloud, "")
-				RDG_SHADER_TEXTURE_SRV(PreviousCloud, "")
+				RDG_SHADER_TEXTURE_SRV(CurrentCloud)
+				RDG_SHADER_TEXTURE_SRV(PreviousCloud)
 				SHADER_PARAMETER_SAMPLER(HistorySampler)
 				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
 				RENDER_TARGET_BINDING_SLOTS()
@@ -94,10 +94,10 @@ namespace Durin
 		{
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("FVolumetricCloudCompositePassParameters")
-				RDG_SHADER_TEXTURE_SRV(SceneColorTexture, "")
-				RDG_SHADER_TEXTURE_SRV(CloudTexture, "")
-				RDG_SHADER_TEXTURE_SRV(SceneDepthTexture, "")
-				RDG_SHADER_TEXTURE_SRV(DebugTexture, "")
+				RDG_SHADER_TEXTURE_SRV(SceneColorTexture)
+				RDG_SHADER_TEXTURE_SRV(CloudTexture)
+				RDG_SHADER_TEXTURE_SRV(SceneDepthTexture)
+				RDG_SHADER_TEXTURE_SRV(DebugTexture)
 				SHADER_PARAMETER_UNIFORM_BUFFER(Params)
 				RENDER_TARGET_BINDING_SLOTS()
 			END_SHADER_PARAMETERS()

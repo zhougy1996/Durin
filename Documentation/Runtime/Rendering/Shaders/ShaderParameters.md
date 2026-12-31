@@ -59,10 +59,9 @@ Metadata and referenced member storage must remain immutable and outlive users.
 
 Each `FShaderType` and each vertex factory frequency derives one
 `FRegisteredShaderParameters` from its metadata at registration. Registration sorts
-fields by emitted `ShaderName` and computes each resource shape and constant
-layout hash once. Fields retain the binding data and omit source type strings
-and constant member lists. Signature version 6 includes the declared shader
-type and distinguishes graph references from direct resources even when their
+fields by emitted `ShaderName` and computes constant layout hashes once.
+Signature version 7 excludes source type strings and physical resource shapes.
+It distinguishes graph references from direct resources even when their
 physical descriptor types and optionality coincide. Host metadata uses
 `EShaderParameterType` for descriptors, values, nested structures and pass-only
 fields. Only shader leaves contribute to the Cook signature. The target
@@ -84,7 +83,7 @@ together. A failed replacement leaves the published domains intact.
 `FShaderMapBase::SaveArchive` returns detached resource code and writes its hash alongside the finalized logical domains.
 Editor shader instances keep the portable bindings needed for Cook.
 `LoadArchive` resolves registered keys directly into the destination builder. Map construction validates the target, frequency, entry, physical
-addresses, static assignments, declared shapes and constant layouts before
+addresses, static assignments, generated material texture dimensions and constant layouts before
 publishing the completed lookup domains. The owner decides how to handle
 a rejected candidate. See [cooked library storage](ShaderCache.md).
 
@@ -182,7 +181,14 @@ when binding a writable view.
 `SHADER_PARAMETER_TEXTURE_VIEW` selects a texture SRV. Storage images take
 an explicit UAV. Command recording resolves uniform resource-table members
 and retains the selected resources and views until replay. RHI validation
-checks the declared role, shape and array extent. The former buffer wire
+checks the role, reflected shape and array extent. Slang reflection supplies
+physical resource shapes. Sampled textures require a supported view dimension.
+Storage images require single-sample 2D, 2D array or 3D views. Ordinary buffer
+descriptors require `Buffer` and
+texel buffers require a numeric class. Only samplers and uniform buffers
+use `Unknown`. RDG texture macros specify the member, array count for arrays
+and discard flag for UAVs. Generated material textures also check the
+dimension from the material render layout against reflection. The former buffer wire
 value 4 is invalid.
 
 ## Render Graph Composed Submission

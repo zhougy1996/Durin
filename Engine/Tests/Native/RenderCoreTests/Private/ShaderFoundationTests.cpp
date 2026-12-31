@@ -36,7 +36,7 @@ namespace Durin
         const std::array Constants{FShaderConstantMember{"Color", 0, 16}};
         const std::array Members{
             FShaderParameterMemberMetadata{.Name = "Input", .Offset = 0, .Size = 8,
-                .Type = EShaderParameterType::Texture, .ShaderType = "Texture2D"},
+                .Type = EShaderParameterType::Texture},
             FShaderParameterMemberMetadata{.Name = "Params", .Offset = 8, .Size = sizeof(FRHIUniformBufferRange),
                 .Type = EShaderParameterType::UniformBuffer, .ConstantBufferSize = 16, .ConstantMembers = Constants},
             FShaderParameterMemberMetadata{.Name = "Unused", .Offset = 8 + sizeof(FRHIUniformBufferRange), .Size = 8,
@@ -72,10 +72,7 @@ namespace Durin
         };
         ASSERT_TRUE(Restore(Fixture));
         auto Invalid = Fixture;
-        Invalid[0].ResourceShape = EShaderResourceShape::TextureCube;
-        EXPECT_FALSE(Initialize(Invalid));
-        EXPECT_FALSE(Restore(Invalid));
-        Invalid = Fixture; Invalid[1].LayoutHash ^= 1;
+        Invalid[1].LayoutHash ^= 1;
         EXPECT_FALSE(Initialize(Invalid));
         EXPECT_FALSE(Restore(Invalid));
         Invalid = Fixture; Invalid[1].StaticUniform.Slot = ERHIUniformBufferStaticSlot::Scene;
@@ -344,8 +341,8 @@ namespace Durin
 		{
 		public:
 			BEGIN_NAMED_SHADER_PARAMETERS("GraphFixture")
-				RDG_SHADER_TEXTURE_SRV(SampledInput, "")
-				RDG_SHADER_TEXTURE_UAV(OutputImage, "", true)
+				RDG_SHADER_TEXTURE_SRV(SampledInput)
+				RDG_SHADER_TEXTURE_UAV(OutputImage, true)
 				RDG_SHADER_STORAGE_BUFFER_SRV(DataBuffer)
 				SHADER_PARAMETER_SAMPLER(InputSampler)
 			END_SHADER_PARAMETERS()
@@ -592,7 +589,7 @@ namespace Durin
 		Fixture = {
 			{.Name = "OutputImage", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 1,
-				.Type = ERHIBindingType::StorageImage, .ArraySize = 1},
+				.Type = ERHIBindingType::StorageImage, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D},
 			{.Name = "DataBuffer", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 2,
 				.Type = ERHIBindingType::BufferSRV, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Buffer},
@@ -615,7 +612,7 @@ namespace Durin
 		Source.Code = MakeCode(7);
 		Source.Frequency = EShaderFrequency::Fragment;
 		Source.Descriptors = {
-			{EShaderStageFlags::Fragment, 3, 7, ERHIBindingType::Texture, 2},
+			{EShaderStageFlags::Fragment, 3, 7, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D},
 			{EShaderStageFlags::Fragment, 0, 2, ERHIBindingType::Sampler, 1}};
 		auto First = ShaderFormat::FinalizeShaderCode(Source);
 		auto Reordered = Source;
@@ -662,7 +659,7 @@ namespace Durin
 		Fixture.push_back({
 			.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::Texture,
-			.ArraySize = 2});
+			.ArraySize = 2, .ResourceShape = EShaderResourceShape::Texture2D});
 		Fixture.push_back({
 			.Name = "Samplers", .StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0, .BindingIndex = 2, .Type = ERHIBindingType::Sampler,
@@ -804,7 +801,7 @@ namespace Durin
 			.SetIndex = 0,
 			.BindingIndex = 3,
 			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
+			.ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D
 		});
 
 		FShaderCompilerResult Output;
@@ -837,7 +834,7 @@ namespace Durin
 			.SetIndex = 0,
 			.BindingIndex = 2,
 			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
+			.ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D
 		});
 
 		FShaderCompilerResult Output;
@@ -1115,7 +1112,7 @@ namespace Durin
 			.SetIndex = 1,
 			.BindingIndex = 7,
 			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
+			.ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D
 		});
 
 		FShaderCompilerResult Output;
@@ -1176,7 +1173,7 @@ namespace Durin
 			.SetIndex = 0,
 			.BindingIndex = 4,
 			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
+			.ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D
 		});
 		Fixture.push_back({
 			.Name = "FontSampler",

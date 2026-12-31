@@ -14,24 +14,22 @@
 		return RDG_MEMBER(FParameters, MemberName); \
 	}
 
-#define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
+#define RDG_SHADER_TEXTURE_SRV(MemberName) \
 	FRDGTextureSRVRef MemberName = nullptr; \
-	PRIVATE_RDG_SHADER_TEXTURE(MemberName, SlangType, false)
+	PRIVATE_RDG_SHADER_TEXTURE(MemberName, false)
 
-#define RDG_SHADER_TEXTURE_SRV_ARRAY(MemberName, Count, SlangType) \
+#define RDG_SHADER_TEXTURE_SRV_ARRAY(MemberName, Count) \
 	std::array<FRDGTextureSRVRef, Count> MemberName{}; \
-	PRIVATE_RDG_SHADER_TEXTURE(MemberName, SlangType, false)
+	PRIVATE_RDG_SHADER_TEXTURE(MemberName, false)
 
-#define RDG_SHADER_TEXTURE_UAV(MemberName, SlangType, Discard) \
+#define RDG_SHADER_TEXTURE_UAV(MemberName, Discard) \
 	FRDGTextureUAVRef MemberName = nullptr; \
-	PRIVATE_RDG_SHADER_TEXTURE(MemberName, SlangType, Discard)
+	PRIVATE_RDG_SHADER_TEXTURE(MemberName, Discard)
 
-#define PRIVATE_RDG_SHADER_TEXTURE(MemberName, SlangType, Discard) \
+#define PRIVATE_RDG_SHADER_TEXTURE(MemberName, Discard) \
 	PRIVATE_RDG_FIELD() \
 	{ \
-		auto Field = RDG_MEMBER(FParameters, MemberName, ERHIAccess::None, Discard); \
-		Field.ShaderType = SlangType; \
-		return Field; \
+		return RDG_MEMBER(FParameters, MemberName, ERHIAccess::None, Discard); \
 	}
 
 #define RDG_SHADER_STORAGE_BUFFER_SRV(MemberName) \

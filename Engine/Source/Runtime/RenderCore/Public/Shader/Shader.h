@@ -326,15 +326,14 @@ namespace Durin
 		}
 
 	#define DURIN_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional) \
-		PRIVATE_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional)
+		PRIVATE_MATERIAL_PARAMETER(MemberName, BindingType, Optional)
 
-	#define PRIVATE_MATERIAL_PARAMETER(MemberName, SlangType, BindingType, Optional, ...) \
+	#define PRIVATE_MATERIAL_PARAMETER(MemberName, BindingType, Optional, ...) \
 		typename TShaderParameterCppType<ERHIBindingType::BindingType>::Type MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
 			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::BindingType, decltype(FParameters::MemberName), Optional>( \
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
-			Member.ShaderType = #SlangType; \
 			__VA_ARGS__ \
 			return Member; \
 		}

@@ -305,21 +305,25 @@ namespace Durin
 							return std::unexpected(std::format("Unsupported buffer access for '{}'", BindingName));
 						Binding.ResourceShape = EShaderResourceShape::Buffer;
 					}
-                    if ((Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage) && Leaf) {
-                        using S = EShaderResourceShape;
-                        switch (Leaf->getResourceShape()) {
-                        case SLANG_TEXTURE_1D: Binding.ResourceShape = S::Texture1D; break;
-                        case SLANG_TEXTURE_1D_ARRAY: Binding.ResourceShape = S::Texture1DArray; break;
-                        case SLANG_TEXTURE_2D: Binding.ResourceShape = S::Texture2D; break;
-                        case SLANG_TEXTURE_2D_ARRAY: Binding.ResourceShape = S::Texture2DArray; break;
-                        case SLANG_TEXTURE_3D: Binding.ResourceShape = S::Texture3D; break;
-                        case SLANG_TEXTURE_CUBE: Binding.ResourceShape = S::TextureCube; break;
-                        case SLANG_TEXTURE_CUBE_ARRAY: Binding.ResourceShape = S::TextureCubeArray; break;
-                        case SLANG_TEXTURE_2D_MULTISAMPLE: Binding.ResourceShape = S::Texture2DMS; break;
-                        case SLANG_TEXTURE_2D_MULTISAMPLE_ARRAY: Binding.ResourceShape = S::Texture2DMSArray; break;
-                        default: break;
-                        }
-                    }
+					else if (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
+					{
+						if (!Leaf) return std::unexpected(std::format("Missing texture layout for '{}'", BindingName));
+						using S = EShaderResourceShape;
+						switch (Leaf->getResourceShape())
+						{
+						case SLANG_TEXTURE_2D: Binding.ResourceShape = S::Texture2D; break;
+						case SLANG_TEXTURE_2D_ARRAY: Binding.ResourceShape = S::Texture2DArray; break;
+						case SLANG_TEXTURE_3D: Binding.ResourceShape = S::Texture3D; break;
+						case SLANG_TEXTURE_CUBE: Binding.ResourceShape = S::TextureCube; break;
+						case SLANG_TEXTURE_CUBE_ARRAY: Binding.ResourceShape = S::TextureCubeArray; break;
+						case SLANG_TEXTURE_2D_MULTISAMPLE: Binding.ResourceShape = S::Texture2DMS; break;
+						case SLANG_TEXTURE_2D_MULTISAMPLE_ARRAY: Binding.ResourceShape = S::Texture2DMSArray; break;
+						default: break;
+						}
+						if (!IsValidDescriptorShape(Binding.Type, uint32(Binding.ResourceShape)))
+							return std::unexpected(std::format("Unsupported texture shape {} for '{}'",
+								uint32(Leaf->getResourceShape()), BindingName));
+					}
                     if (Binding.Type == ERHIBindingType::UniformBuffer && Leaf) {
                         auto* Data = Leaf;
                         if (Leaf->getKind() == slang::TypeReflection::Kind::ConstantBuffer || Leaf->getKind() == slang::TypeReflection::Kind::ParameterBlock)

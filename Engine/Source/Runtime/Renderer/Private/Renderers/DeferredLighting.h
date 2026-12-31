@@ -29,11 +29,11 @@ namespace Durin
 	struct FDeferredGBufferShaderParameters
 	{
 		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredGBufferParameters")
-			RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D<float4>")
-			RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D<float4>")
-			RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D<float4>")
-			RDG_SHADER_TEXTURE_SRV(GBufferModelData, "Texture2D<float4>")
-			RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D<float>")
+			RDG_SHADER_TEXTURE_SRV(GBufferMaterial)
+			RDG_SHADER_TEXTURE_SRV(GBufferNormals)
+			RDG_SHADER_TEXTURE_SRV(GBufferSurface)
+			RDG_SHADER_TEXTURE_SRV(GBufferModelData)
+			RDG_SHADER_TEXTURE_SRV(SceneDepth)
 			auto IsComplete() const -> bool
 			{
 				return GBufferMaterial && GBufferNormals && GBufferSurface && GBufferModelData && SceneDepth;
@@ -46,8 +46,8 @@ namespace Durin
 	{
 		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredEnvironmentParameters")
 			RDG_SHADER_STORAGE_BUFFER_SRV(SkyIrradianceSH)
-			RDG_SHADER_TEXTURE_SRV(EnvironmentPrefiltered, "TextureCube<float4>")
-			RDG_SHADER_TEXTURE_SRV(EnvironmentBrdfLut, "Texture2D<float4>")
+			RDG_SHADER_TEXTURE_SRV(EnvironmentPrefiltered)
+			RDG_SHADER_TEXTURE_SRV(EnvironmentBrdfLut)
 			SHADER_PARAMETER_SAMPLER(EnvironmentSampler)
 		END_SHADER_PARAMETERS()
 	};
@@ -56,7 +56,7 @@ namespace Durin
 	struct FDeferredShadowShaderParameters
 	{
 		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredShadowParameters")
-			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture, "Texture2D<float>")
+			RDG_SHADER_TEXTURE_SRV(DirectionalShadowTexture)
 			SHADER_PARAMETER_SAMPLER(DirectionalShadowSampler)
 		END_SHADER_PARAMETERS()
 	};
@@ -65,8 +65,8 @@ namespace Durin
 	struct FDeferredVisibilityShaderParameters
 	{
 		BEGIN_NAMED_SHADER_PARAMETERS("FDeferredVisibilityParameters")
-			RDG_SHADER_TEXTURE_SRV(ContactVisibility, "Texture2D<float>")
-			RDG_SHADER_TEXTURE_SRV(VolumetricCloudVisibility, "Texture2D<float4>")
+			RDG_SHADER_TEXTURE_SRV(ContactVisibility)
+			RDG_SHADER_TEXTURE_SRV(VolumetricCloudVisibility)
 		END_SHADER_PARAMETERS()
 	};
 
@@ -83,7 +83,7 @@ namespace Durin
 			SHADER_PARAMETER_UNIFORM_BUFFER(Lighting)
 			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
 			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
-			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
+			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved)
 			bool bAmbientOcclusionEnabled = false;
 			SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredEnvironmentShaderParameters, Environment)
 		END_SHADER_PARAMETERS()

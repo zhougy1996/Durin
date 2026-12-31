@@ -82,7 +82,6 @@ namespace Durin
 		bool bOptional = false;
 		// Nested metadata uses Offset relative to the containing structure.
 		const FShaderParametersMetadata* StructMetadata = nullptr;
-		const char* ShaderType = nullptr;
 		FShaderStaticUniformMember StaticUniform;
 		uint32 ConstantBufferSize = 0;
 		std::span<const FShaderConstantMember> ConstantMembers;

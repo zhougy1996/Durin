@@ -56,7 +56,7 @@ namespace Durin
 			BEGIN_SHADER_PARAMETERS()
 #include "Renderers/MeshViewParameters.inl"
 #define MATERIAL_PARAMETER(Name, Type, Binding, Optional) \
-	PRIVATE_MATERIAL_PARAMETER(Name, Type, Binding, Optional, \
+	PRIVATE_MATERIAL_PARAMETER(Name, Binding, Optional, \
 	Member.StaticUniform.Slot = FHitProxyUniform::StaticSlot; \
 	Member.ConstantBufferSize = sizeof(FHitProxyUniform); \
 	Member.ConstantMembers = FHitProxyUniform::GetShaderConstantMembers();)
