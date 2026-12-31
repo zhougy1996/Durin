@@ -35,7 +35,6 @@ namespace Durin
 		struct FGCReferenceBuilder;
 	}
 	enum class EPropertyIdentityResult : uint8;
-	enum class EPropertyTypeMatch : uint8 { Native, Snapshot };
 	// Describes a field's storage, flags and value lifecycle.
 	class FProperty : public FField
 	{
@@ -103,7 +102,9 @@ namespace Durin
 		// Transfer one selected value. Field policy and fixed-array framing belong to the archive.
 		auto SerializeItem(Private::FPropertyItem Item) -> void;
 		COREDOBJECT_API auto GetTypeName() const -> FPropertyTypeName;
-		auto SameType(const FProperty* Other, EPropertyTypeMatch Match) const -> bool;
+		// Native type identity excludes the field's location, fixed-array extent and stride.
+		virtual COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool;
+		virtual COREDOBJECT_API auto CanSerializeFromTypeName(FPropertyTypeName Stored) const -> bool;
 		virtual COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult;
 		virtual COREDOBJECT_API auto VisitInnerFields(const std::function<void(FProperty*)>& Visitor) const -> void {}
 		virtual COREDOBJECT_API auto ValidateBounds(const FPropertyNumericMetadata& Metadata, const void* Value) const
@@ -140,7 +141,6 @@ namespace Durin
 		virtual COREDOBJECT_API auto BuildTypeName() const -> FPropertyTypeName;
 		friend struct Private::FGCReferenceBuilder;
 		virtual COREDOBJECT_API auto EmitReferenceInfo(Private::FGCReferenceBuilder&) -> void {}
-		virtual auto SameTypeDetails(const FProperty&, EPropertyTypeMatch) const -> bool { return true; }
 		virtual COREDOBJECT_API auto SerializeValue(Private::FPropertyItem& Item) -> void;
 		auto GetValueOps() const -> const FValueOps&;
 		EPropertyFlags PropertyFlags = EPropertyFlags::None;
@@ -154,10 +154,6 @@ namespace Durin
 		void* (*MutableValueAccessor)(void*, uint32) = nullptr;
 		const void* (*ConstValueAccessor)(const void*, uint32) = nullptr;
 	};
-
-	// Strict native type identity, independent of field names, offsets and metadata.
-	// Unlike snapshot compatibility, referenced descriptors must have the same identity.
-	COREDOBJECT_API auto ArePropertyTypesSame(const FProperty* A, const FProperty* B) -> bool;
 
 	// Owns one fully constructed reflected value in aligned detached storage.
 	// Struct lifetimes and copy modes are always dispatched through FDStructOps.

@@ -55,23 +55,12 @@ Merely storing a persistent reference has no retention effect.
 `AddReferencedObjects(FReferenceCollector&)` reports retained root/cached identities only when
 a reachable managed owner explicitly enumerates the reference. While enumerating pending and retained records, the undo buffer disables reference elimination on the collector. A reported allocation can survive GC with its garbage flag set. Ordinary resolution continues to reject it. Removing the last retaining entry permits collection on the next sweep.
 
-## Retention-Neutral Property Payload
+## Property snapshots and history
 
-`FPropertyValueSnapshotPayload` is the shared property snapshot wire payload.
-It owns encoded bytes plus a deduplicated table of exact handles for hard object
-references. Weak references remain generation handles encoded in the bytes;
-soft references remain asset paths. The payload never calls `AddToRoot`.
-
-`FPropertyValueSnapshot` remains a general detached-value adapter for callers
-outside transaction history. Domain commands use the root-free property payload
-with collector traversal. Whole-object records use serialized object payloads.
-
-Payload restore validates the requested reflected property shape and resolves
-every hard handle. External hard references must resolve to live objects when loaded. A stale generation or a physically removed target fails validation. Weak references decode
-their original handle and naturally remain invalid when the target is gone.
-Weak-reference byte offsets accompany the payload for explicit replacement; they
-never become hard edges. `CreateReplacement` prepares independent hard tables and
-weak slots through the checked map, without scanning arbitrary bytes.
+Detached edits use [property snapshots](../../../Runtime/ObjectSystem/Serialization.md).
+A snapshot keeps its hard references alive for its own lifetime. Whole-object
+history uses `FSerializedObject` and enumerates its own reference slots through
+the transaction collector.
 
 ## Transaction Snapshot Filtering
 
@@ -159,13 +148,9 @@ The selected record supplies the completion annotation. An empty annotation invo
 capture authored fields. Actor completion uses normal Level activation after reconstruction. See
 [native construction](../../../Runtime/World/NativeConstruction.md#transaction-reconstruction).
 
-Each retained payload enumerates its exact hard edges through the enclosing
-record's collector callback. Whole-object captures retain weak-field targets in their
-object table. Detached property payloads retain only hard targets. Removing
-records removes those hard edges without manual per-record roots. Material graph
-commands own property payloads for their structural/domain operations and use
-CoreDObject property capture/restore directly; they do not use a parallel generic
-transaction snapshot abstraction.
+Each retained record enumerates its reference slots through the enclosing
+collector callback. Whole-object captures retain weak-field targets in their
+object table. Removing records releases those edges.
 
 ## Array Edits
 

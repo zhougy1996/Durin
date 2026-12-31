@@ -97,6 +97,9 @@ namespace Durin
 			return !IsEmpty() && GetKind() >= EPropertyTypeKind::I8 && GetKind() <= EPropertyTypeKind::F64;
 		}
 		COREDOBJECT_API auto GetScalarWidth() const -> uint8;
+		// Directional compatibility for native fields and detached schema catalogs.
+		COREDOBJECT_API auto CanSerializeFrom(FPropertyTypeName Stored) const -> bool;
+		static COREDOBJECT_API auto IntrinsicName(uint64 Layout) -> std::string_view;
 
 		COREDOBJECT_API auto operator<=>(FPropertyTypeName Other) const -> std::strong_ordering;
 		auto IsEmpty() const -> bool { return Index == 0; }

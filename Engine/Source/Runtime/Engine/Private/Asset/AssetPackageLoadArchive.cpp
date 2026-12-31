@@ -302,7 +302,7 @@ namespace Durin::AssetPrivate
 			auto EnterIntrinsicField(FArchive& Ar, const FArchiveFieldView& Field) -> bool
 			{
 				auto& Parent = Scopes.back();
-				if (Field.DeclaringType.HasNumber() || Field.DeclaringType.GetPlainNameView() != LinkerSchema::IntrinsicName(Parent.Layout))
+				if (Field.DeclaringType.HasNumber() || Field.DeclaringType.GetPlainNameView() != FPropertyTypeName::IntrinsicName(Parent.Layout))
 				{ Ar.Fail(EArchiveFailureCode::InvalidData, "Intrinsic field has an incompatible owner."); return false; }
 				const std::array<std::string_view, 4> Lower{"x", "y", "z", "w"};
 				const std::array<std::string_view, 4> Color{"R", "G", "B", "A"};
@@ -573,7 +573,7 @@ namespace Durin::AssetPrivate
 				const auto Binding = Tag.Schema->Binding;
 				const auto Route = Binding.Route;
 				if (Binding.Property != Property || (Route == ERoute::Native) != (Field.Native != nullptr)
-					|| (Field.Native && !LinkerSchema::MatchesType(Field.Native->Type, Tag.Schema->Type)))
+					|| (Field.Native && !Field.Native->Type.CanSerializeFrom(Tag.Schema->Type)))
 				{
 					FailLoad(EArchiveFailureCode::MalformedSerializer,
 						UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Incompatible named field."});

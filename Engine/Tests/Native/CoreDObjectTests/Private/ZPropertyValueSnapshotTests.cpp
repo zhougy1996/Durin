@@ -7,6 +7,8 @@
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
+#include "DObject/FunctionParameters.h"
+#include "DObject/WeakObjectPtr.h"
 #include "DObject/MathStructs.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectLifecycle.h"
@@ -258,6 +260,22 @@ namespace
 		EXPECT_EQ(SnapshotResult.error().Code, Durin::EPropertySnapshotError::IncompatibleType);
 	}
 
+	TEST(FPropertyValueSnapshotTests, RestoresAcrossStridesButRejectsDifferentFixedArrayExtents)
+	{
+		using namespace Durin;
+		const FInt32Property Pair({}, "Pair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0);
+		const FInt32Property Padded({}, "Padded", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0, 2 * sizeof(int32));
+		const FInt32Property Triple({}, "Triple", EObjectFlags::NoFlags, EPropertyFlags::None, 3, 0);
+		const int32 Source[] = {1, 2};
+		int32 Target[] = {0, 0, 0, 0};
+		FPropertyValueSnapshot Snapshot;
+		ASSERT_TRUE(CapturePropertyValue(&Pair, Source, 1, Snapshot));
+		ASSERT_TRUE(RestorePropertyValue(&Padded, Target, 1, Snapshot));
+		EXPECT_EQ(Target[2], 2);
+		EXPECT_FALSE(RestorePropertyValue(&Triple, Target, 1, Snapshot));
+		EXPECT_EQ(Target[1], 0);
+	}
+
 	TEST(FPropertyValueSnapshotTests, RestoresDirectNestedAndArrayGuidValuesByteForByte)
 	{
 		std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
@@ -445,48 +463,32 @@ namespace
 		EXPECT_EQ(Owner.References[2].Get(), First);
 
 		Owner.References.clear();
+		Durin::MarkAsGarbage(First);
+		SnapshotResult = Durin::RestorePropertyValue(&ReferencesProperty, &Owner, 0, SnapshotCopy);
+		ASSERT_FALSE(SnapshotResult);
+		EXPECT_EQ(SnapshotResult.error().Code, Durin::EPropertySnapshotError::UnresolvedReference);
+		EXPECT_TRUE(Owner.References.empty());
 		SnapshotCopy = {};
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(FirstKey), nullptr);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(SecondKey), nullptr);
 	}
 
-	TEST(FPropertyValueSnapshotTests, RetentionNeutralPayloadDoesNotRootHardReferences)
+	TEST(FPropertyValueSnapshotTests, RestoreRejectsInterchangingWeakKeysAndStrongReferenceIndices)
 	{
-		std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
+		using namespace Durin;
 		EnsureSnapshotTestsInitialized();
-		struct FObjectOwner
-		{
-			Durin::TObjectPtr<Durin::DObject> Value;
-		};
-		Durin::FObjectProperty Property(
-			Durin::FFieldVariant(), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FObjectOwner, Value)),
-			static_cast<uint16>(sizeof(Durin::TObjectPtr<Durin::DObject>)),
-			Durin::DObject::StaticClass(), true,
-			[](const void* Value) -> Durin::DObject* {
-				return static_cast<const Durin::TObjectPtr<Durin::DObject>*>(Value)->Get();
-			},
-			[](void* Value, Durin::DObject* Object) {
-				*static_cast<Durin::TObjectPtr<Durin::DObject>*>(Value) = Object;
-			});
-
-		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>();
-		const Durin::FObjectKey Handle = Durin::FObjectKey(Referenced);
-		FObjectOwner Owner{Referenced};
-		Durin::FPropertyValueSnapshotPayload Payload;
-		std::string Error;
-		ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValuePayload(&Property, &Owner, 0, Payload))) << Durin::ToString(SnapshotResult.error());
-		ASSERT_EQ(Payload.GetReferencedObjectKeys().size(), 1u);
-		EXPECT_EQ(Payload.GetReferencedObjectKeys().front(), Handle);
-
-		Owner.Value = nullptr;
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(Handle.ResolveObjectPtr(), nullptr);
-		EXPECT_FALSE((SnapshotResult = Durin::RestorePropertyValuePayload(&Property, &Owner, 0, Payload)));
-		EXPECT_EQ(SnapshotResult.error().Code, Durin::EPropertySnapshotError::UnresolvedReference);
-		EXPECT_EQ(SnapshotResult.error().ActualCount, 1u);
-		EXPECT_EQ(SnapshotResult.error().ExpectedCount, 1u);
+		const auto Hard = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr),
+			DurinCodeGen::TNativePropertyParams<TObjectPtr<DObject>>("Hard", 0).Params);
+		const auto Weak = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr),
+			DurinCodeGen::TNativePropertyParams<TWeakObjectPtr<DObject>>("Weak", 0).Params);
+		TObjectPtr<DObject> Object;
+		TWeakObjectPtr<DObject> Handle;
+		FPropertyValueSnapshot Snapshot;
+		ASSERT_TRUE(CapturePropertyValue(Hard.get(), &Object, 0, Snapshot));
+		EXPECT_FALSE(RestorePropertyValue(Weak.get(), &Handle, 0, Snapshot));
+		ASSERT_TRUE(CapturePropertyValue(Weak.get(), &Handle, 0, Snapshot));
+		EXPECT_FALSE(RestorePropertyValue(Hard.get(), &Object, 0, Snapshot));
 	}
 
 	TEST(FReflectedStructConsumerTests, ManagedStoragePairsLifetimesAndSeparatesCopyModes)
@@ -554,9 +556,13 @@ TEST(FReflectedStructConsumerTests, UnavailableConstructionLeavesNestedArrayUnch
 
 		const Durin::FScriptArrayHelper View(Array, &Values);
 		EXPECT_EQ(View.Resize(2), Durin::EContainerOpResult::Unsupported);
-		EXPECT_EQ(Values.size(), 1u);
+		ASSERT_EQ(Values.size(), 1u);
 		EXPECT_EQ(Values[0].Value, 7);
-		EXPECT_EQ(View.Resize(0), Durin::EContainerOpResult::Success);
+
+		Durin::FPropertyValueSnapshot Empty;
+		const std::vector<FNoDefault> Source;
+		ASSERT_TRUE(Durin::CapturePropertyValue(&Array, &Source, 0, Empty));
+		ASSERT_TRUE(Durin::RestorePropertyValue(&Array, &Values, 0, Empty));
 		EXPECT_TRUE(Values.empty());
 
 		Durin::FReflectedValueStorage Storage;
@@ -1118,9 +1124,6 @@ TEST(FReflectedStructConsumerTests, UnavailableConstructionLeavesNestedArrayUnch
 		ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValue(&Property, Values, 1, Snapshot))) << Durin::ToString(SnapshotResult.error());
 		ASSERT_EQ(Snapshot.GetReferencedObjects().size(), 1u);
 		EXPECT_EQ(Snapshot.GetReferencedObjects()[0], Referenced);
-		Durin::FPropertyValueSnapshotPayload Transaction;
-		ASSERT_TRUE(Durin::CapturePropertyValuePayload(&Property, Values, 1, Transaction, true));
-		EXPECT_TRUE(Transaction.GetReferencedObjectKeys().empty());
 		Values[0].clear();
 		Values[1].clear();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -1239,26 +1242,26 @@ TEST(FPropertyValueSnapshotTests, TypedSnapshotValidationOwnsContextAndPreserves
 		FInt32Property Property({}, "TemporarySnapshot", EObjectFlags::NoFlags,
 			EPropertyFlags::None, 1, 0);
 		int32 Value = 42;
-		FPropertyValueSnapshotPayload Payload;
-		ASSERT_TRUE(CapturePropertyValuePayload(&Property, &Value, 0, Payload));
-		const auto Bytes = Payload.GetBytes();
-		Saved = CapturePropertyValuePayload(&Property, &Value, 7, Payload);
+		FPropertyValueSnapshot Snapshot;
+		ASSERT_TRUE(CapturePropertyValue(&Property, &Value, 0, Snapshot));
+		const auto Bytes = Snapshot.GetBytes();
+		Saved = CapturePropertyValue(&Property, &Value, 7, Snapshot);
 		EXPECT_EQ(Saved.error().Code, EPropertySnapshotError::InvalidArrayIndex);
 		EXPECT_EQ(Saved.error().Operation, EPropertySnapshotOperation::Capture);
-		EXPECT_EQ(Payload.GetBytes(), Bytes);
-		EXPECT_EQ(CapturePropertyValuePayload(nullptr, &Value, 0, Payload).error().Code,
+		EXPECT_EQ(Snapshot.GetBytes(), Bytes);
+		EXPECT_EQ(CapturePropertyValue(nullptr, &Value, 0, Snapshot).error().Code,
 			EPropertySnapshotError::NullProperty);
-		EXPECT_EQ(CapturePropertyValuePayload(&Property, nullptr, 0, Payload).error().Code,
+		EXPECT_EQ(CapturePropertyValue(&Property, nullptr, 0, Snapshot).error().Code,
 			EPropertySnapshotError::NullContainer);
 		Value = 91;
-		const auto Restore = RestorePropertyValuePayload(&Property, &Value, 3, Payload);
+		const auto Restore = RestorePropertyValue(&Property, &Value, 3, Snapshot);
 		EXPECT_EQ(Restore.error().Code, EPropertySnapshotError::InvalidArrayIndex);
 		EXPECT_EQ(Restore.error().Operation, EPropertySnapshotOperation::Restore);
 		EXPECT_EQ(Value, 91);
-		EXPECT_EQ(Payload.GetBytes(), Bytes);
+		EXPECT_EQ(Snapshot.GetBytes(), Bytes);
 		// A malformed payload retains a distinct trailing-byte cause.
-		const_cast<FByteBuffer&>(Payload.GetBytes()).push_back(std::byte{0});
-		const auto Trailing = RestorePropertyValuePayload(&Property, &Value, 0, Payload);
+		const_cast<FByteBuffer&>(Snapshot.GetBytes()).push_back(std::byte{0});
+		const auto Trailing = RestorePropertyValue(&Property, &Value, 0, Snapshot);
 		ASSERT_FALSE(Trailing);
 		EXPECT_EQ(Trailing.error().Code, EPropertySnapshotError::TrailingBytes);
 		EXPECT_EQ(Trailing.error().ArchiveCode, EArchiveFailureCode::TrailingData);
@@ -1292,34 +1295,13 @@ TEST(FPropertyValueSnapshotTests, SnapshotReportsUnavailableMapValueConstruction
 	Map.SetValueProp(&Value);
 	M Source;
 	Source.try_emplace(3, 37);
-	FPropertyValueSnapshotPayload Payload;
-	ASSERT_TRUE(CapturePropertyValuePayload(&Map, &Source, 0, Payload));
+	FPropertyValueSnapshot Snapshot;
+	ASSERT_TRUE(CapturePropertyValue(&Map, &Source, 0, Snapshot));
 	M Destination;
-	const auto Result = RestorePropertyValuePayload(&Map, &Destination, 0, Payload);
+	const auto Result = RestorePropertyValue(&Map, &Destination, 0, Snapshot);
 	ASSERT_FALSE(Result);
 	EXPECT_EQ(Result.error().Code, EPropertySnapshotError::ArchiveFailure);
 	EXPECT_EQ(Result.error().ArchiveCode, EArchiveFailureCode::UnsupportedOperation);
-}
-
-TEST(FPropertyValueSnapshotTests, SnapshotRejectsInvalidMapKey)
-{
-	using namespace Durin;
-	using M = std::unordered_map<int32, int32>;
-	FMapProperty Map({}, "UnsupportedKeyMap", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0,
-		sizeof(M), ResolveMapBinding<M>());
-	FEnumProperty Key(FFieldVariant(&Map), "UnknownKeyEnum", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0, sizeof(int32), nullptr);
-	FInt32Property Value(FFieldVariant(&Map), "Value", EObjectFlags::NoFlags,
-		EPropertyFlags::None, 1, 0);
-	Map.SetKeyProp(&Key);
-	Map.SetValueProp(&Value);
-	M Input;
-	FPropertyValueSnapshotPayload Payload;
-	const auto Result = CapturePropertyValuePayload(&Map, &Input, 0, Payload);
-	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.error().Code, EPropertySnapshotError::InvalidMapKey);
-	EXPECT_EQ(Result.error().PropertyName, "UnsupportedKeyMap");
-	EXPECT_FALSE(Payload.IsValid());
 }
 
 TEST(FPropertyValueSnapshotTests, SaveOverrideCopyFailureDoesNotPublishEntry)

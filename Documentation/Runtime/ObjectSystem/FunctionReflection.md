@@ -253,10 +253,9 @@ and retain caller-managed lifetime; generated trees use shared ownership.
 layouts independently of function admission. Parameter buffers require a linked
 function layout. Callers normally obtain functions through linked class lookup.
 
-`ArePropertyTypesSame` provides strict recursive native property type identity,
-including referenced descriptors and object pointer storage. Field names and
-offsets do not participate. Snapshot compatibility retains its separate
-name-based rules for restoring values across descriptor recreation.
+Function signatures compare parameter roles and use `FProperty::SameType` for
+native type identity, including referenced descriptors and object pointer
+storage. Linking checks parameter layout separately.
 
 Owned buffers are game-thread scopes and register their initialized slots with
 the GC root pass until destruction. Raw object and `TObjectPtr` function slots

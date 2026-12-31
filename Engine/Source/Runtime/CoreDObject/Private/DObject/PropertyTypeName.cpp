@@ -141,6 +141,40 @@ namespace Durin
 		return TypeTable().ResolveByIndex(Index).Kind;
 	}
 
+	auto FPropertyTypeName::IntrinsicName(uint64 Layout) -> std::string_view
+	{
+		switch (Layout)
+		{
+		case 1: return "Durin::FVector2"; case 2: return "Durin::FVector3";
+		case 3: return "Durin::FVector4"; case 4: return "Durin::FQuat";
+		case 5: return "Durin::FTransform"; case 6: return "Durin::FLinearColor";
+		default: return {};
+		}
+	}
+
+	auto FPropertyTypeName::CanSerializeFrom(FPropertyTypeName Stored) const -> bool
+	{
+		using K = EPropertyTypeKind;
+		if (IsEmpty() || Stored.IsEmpty()) return false;
+		if (*this == Stored) return true;
+		const auto Kind = GetKind();
+		if (Kind != Stored.GetKind())
+			return Kind == K::Struct && Stored.GetKind() == K::Intrinsic && GetNumericParameter() == 0
+				&& GetQualifiedName() == IntrinsicName(Stored.GetNumericParameter());
+
+		if (Kind == K::HardReference || Kind == K::SoftReference)
+		{
+			auto IsRoot = [](std::string_view Name) { return Name.empty() || Name == "DObject"; };
+			return IsRoot(GetQualifiedName()) && IsRoot(Stored.GetQualifiedName());
+		}
+
+		// Only containers can differ solely because a child uses another encoding.
+		if (!GetParameterCount() || GetNumericParameter() != Stored.GetNumericParameter()) return false;
+		for (int32 I = 0; I < GetParameterCount(); ++I)
+			if (!GetParameter(I).CanSerializeFrom(Stored.GetParameter(I))) return false;
+		return true;
+	}
+
 	auto FPropertyTypeName::GetScalarWidth() const -> uint8
 	{
 		using K = EPropertyTypeKind;

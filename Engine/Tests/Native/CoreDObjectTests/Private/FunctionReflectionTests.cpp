@@ -1389,18 +1389,13 @@ TEST(DFunctionReflectionTests, SharedPropertyTypeIdentityIgnoresFieldNamesAndOff
 	const auto First = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr), DurinCodeGen::TNativePropertyParams<std::vector<int32>>("First", 0).Params);
 	const auto Renamed = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr), DurinCodeGen::TNativePropertyParams<std::vector<int32>>("Renamed", 16).Params);
 	const auto Different = DurinCodeGen::ConstructProperty(FFieldVariant(nullptr), DurinCodeGen::TNativePropertyParams<std::vector<float>>("First", 0).Params);
-	EXPECT_TRUE(ArePropertyTypesSame(First.get(), Renamed.get()));
-	EXPECT_FALSE(ArePropertyTypesSame(First.get(), Different.get()));
-	EXPECT_FALSE(ArePropertyTypesSame(First.get(), nullptr));
-	EXPECT_FALSE(ArePropertyTypesSame(nullptr, nullptr));
+	EXPECT_TRUE(First->SameType(Renamed.get()));
+	EXPECT_FALSE(First->SameType(Different.get()));
+}
 
-	const FInt32Property Pair({}, "Pair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0);
-	const FInt32Property RenamedPair({}, "RenamedPair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 16);
-	const FInt32Property Triple({}, "Triple", EObjectFlags::NoFlags, EPropertyFlags::None, 3, 0);
+TEST(DFunctionReflectionTests, FixedArrayComparisonUsesStrideWithoutComparingPadding)
+{
 	const FInt32Property PaddedPair({}, "PaddedPair", EObjectFlags::NoFlags, EPropertyFlags::None, 2, 0, 2 * sizeof(int32));
-	EXPECT_TRUE(ArePropertyTypesSame(&Pair, &RenamedPair));
-	EXPECT_FALSE(ArePropertyTypesSame(&Pair, &Triple));
-	EXPECT_FALSE(ArePropertyTypesSame(&Pair, &PaddedPair));
 	const int32 Left[] = {1, 0, 2, 0};
 	const int32 Right[] = {1, 0, 2, 99};
 	EXPECT_TRUE(ArePropertyValuesIdentical(&PaddedPair, Left, 1, Right, 1));

@@ -13,9 +13,7 @@
 #include "DObject/ObjectKey.h"
 #include "DObject/OverridableManager.h"
 #include "DObject/ObjectLifecycle.h"
-#include "DObject/ObjectGraphReplacement.h"
 #include "DObject/SoftObjectPtr.h"
-#include "DObject/TransactionObjectReference.h"
 #include "GCReferenceSchema.h"
 
 namespace Durin
@@ -112,96 +110,6 @@ namespace Durin
 		Archive << ObjectIndex << ObjectSerialNumber;
 	}
 
-	auto FPropertyValueSnapshotPayload::TryGetAllocatedSize(size_t& OutBytes) const -> bool
-	{
-		const size_t ByteCapacity = Bytes.capacity();
-		if (ReferencedObjectKeys.capacity() > std::numeric_limits<size_t>::max()
-			/ sizeof(FObjectKey)) return false;
-		const size_t HandleBytes = ReferencedObjectKeys.capacity() * sizeof(FObjectKey);
-		if (ByteCapacity > std::numeric_limits<size_t>::max() - HandleBytes) return false;
-		OutBytes = ByteCapacity + HandleBytes;
-		if (WeakReferenceOffsets.capacity() > (std::numeric_limits<size_t>::max() - OutBytes) / sizeof(size_t)) return false;
-		OutBytes += WeakReferenceOffsets.capacity() * sizeof(size_t);
-		return true;
-	}
-
-	auto FPropertyValueSnapshotPayload::WithResolvedReferences(std::span<const FPersistentObjectRef> References) const
-		-> std::expected<FPropertyValueSnapshotPayload, std::string>
-	{
-		if (References.size() != ReferencedObjectKeys.size()) return std::unexpected("Snapshot reference table shape changed.");
-		auto Result = *this;
-		for (size_t Index = 0; Index < References.size(); ++Index)
-		{
-			auto* Object = References[Index].Resolve();
-			if (!Object) return std::unexpected("Snapshot transaction reference is unavailable.");
-			Result.ReferencedObjectKeys[Index] = FObjectKey(Object);
-		}
-		return Result;
-	}
-
-	auto FPropertyValueSnapshotPayload::HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool
-	{
-		for (auto Key : ReferencedObjectKeys) if (Map.Find(Key.ResolveObjectPtr())) return true;
-		for (size_t Offset : WeakReferenceOffsets)
-		{
-			if (Offset > Bytes.size() || sizeof(uint64) > Bytes.size() - Offset) return true;
-			FObjectMemoryReader Reader(FByteView(Bytes).subspan(Offset, sizeof(uint64)));
-			FObjectKey Key; Key.SerializeForSnapshot(Reader);
-			if (Reader.IsError() || Map.Find(Key.ResolveObjectPtr())) return true;
-		}
-		return false;
-	}
-
-	auto FPropertyValueSnapshotPayload::CreateReplacement(const FObjectReplacementMap& Map) const
-		-> std::expected<FPropertyValueSnapshotPayload, std::string>
-	{
-		auto Result = *this;
-		for (auto& Key : Result.ReferencedObjectKeys)
-		{
-			auto Mapped = Map.RemapObjectKey(Key);
-			if (!Mapped) return std::unexpected(ToString(Mapped.error()));
-			Key = *Mapped;
-		}
-		for (size_t Offset : WeakReferenceOffsets)
-		{
-			if (Offset > Bytes.size() || sizeof(uint64) > Bytes.size() - Offset) return std::unexpected("Invalid weak snapshot reference slot.");
-			FObjectMemoryReader Reader(FByteView(Bytes).subspan(Offset, sizeof(uint64)));
-			FObjectKey Key; Key.SerializeForSnapshot(Reader);
-			if (Reader.IsError()) return std::unexpected("Invalid weak snapshot reference.");
-			auto Mapped = Map.RemapObjectKey(Key, true);
-			if (!Mapped) return std::unexpected(ToString(Mapped.error()));
-			FByteBuffer Encoded;
-			FObjectMemoryWriter Writer(Encoded); Mapped->SerializeForSnapshot(Writer);
-			if (Writer.IsError() || Encoded.size() != sizeof(uint64)) return std::unexpected("Invalid weak snapshot replacement.");
-			std::copy(Encoded.begin(), Encoded.end(), Result.Bytes.begin() + Offset);
-		}
-		return Result;
-	}
-
-	auto FPropertyValueSnapshotPayload::operator==(
-		const FPropertyValueSnapshotPayload& Other) const -> bool
-	{
-		if (this == &Other) return true;
-		if (Property != Other.Property || bTransacting != Other.bTransacting) return false;
-		if (!Property) return true;
-		// A direct weak snapshot stores the exact key. Clearing an expired key changes
-		// that identity even though both values resolve to null in object comparisons.
-		if (Property->IsA<FWeakObjectProperty>()) return Bytes == Other.Bytes;
-
-		FReflectedValueStorage Left;
-		FReflectedValueStorage Right;
-		if (Left.DefaultConstruct(Property, 0)
-			&& Right.DefaultConstruct(Property, 0)
-			&& RestorePropertyValuePayload(Property, Left.GetContainer(), 0, *this)
-			&& RestorePropertyValuePayload(Property, Right.GetContainer(), 0, Other))
-		{
-			return ArePropertyValuesIdentical(
-				Property, Left.GetContainer(), 0, Right.GetContainer(), 0);
-		}
-		return Bytes == Other.Bytes
-			&& ReferencedObjectKeys == Other.ReferencedObjectKeys;
-	}
-
 	namespace
 	{
 		constexpr uint64 MaximumSoftObjectPathBytes = 1024 * 1024;
@@ -237,6 +145,11 @@ namespace Durin
 		if (!LinkedType.IsEmpty()) return LinkedType;
 		const auto Type = BuildTypeName();
 		return GetArrayDim() > 1 ? FPropertyTypeName::FixedArray(Type, GetArrayDim()) : Type;
+	}
+
+	auto FProperty::CanSerializeFromTypeName(FPropertyTypeName Stored) const -> bool
+	{
+		return GetTypeName().CanSerializeFrom(Stored);
 	}
 
 	auto FProperty::BuildTypeName() const -> FPropertyTypeName
@@ -393,82 +306,6 @@ namespace Durin
 				if (Tagged && Tagged->VisitStoredProperties(Transfer)) return;
 			}
 			Type.ForEachProperty(Transfer, Scope);
-		}
-	}
-
-	namespace
-	{
-		auto SnapshotFailure(EPropertySnapshotError Code, const FProperty* Property,
-			uint32 ArrayIndex = 0, EPropertySnapshotOperation Operation = EPropertySnapshotOperation::Capture)
-			-> std::expected<void, FPropertySnapshotError>
-		{
-			FPropertySnapshotError Error;
-			Error.Code = Code;
-			Error.Operation = Operation;
-			Error.ArrayIndex = ArrayIndex;
-			if (Property)
-			{
-				Error.PropertyName = Property->NamePrivate.ToString();
-				Error.ActualKind = Property->GetKind();
-				Error.ArrayDim = Property->GetArrayDim();
-				Error.PropertyRoute.push_back(Error.PropertyName);
-			}
-			return std::unexpected(std::move(Error));
-		}
-
-		auto ValidateSnapshotProperty(const FProperty* Property, bool bTransacting = false) -> std::expected<void, FPropertySnapshotError>
-		{
-			if (!Property)
-			{
-				return SnapshotFailure(EPropertySnapshotError::NullProperty, Property);
-			}
-
-			if (Property->GetClass() == FProperty::StaticClass())
-				return SnapshotFailure(EPropertySnapshotError::UnsupportedKind, Property);
-			if (const auto* StructProperty = CastField<FStructProperty>(Property))
-			{
-				if (!StructProperty->GetStruct())
-				{
-					return SnapshotFailure(EPropertySnapshotError::MissingStruct, Property);
-				}
-				std::expected<void, FPropertySnapshotError> Result;
-				StructProperty->GetStruct()->ForEachProperty([&](FProperty* Field) {
-					if (Result && Field && (bTransacting
-						? !Field->HasAnyPropertyFlags(EPropertyFlags::NonTransactional | EPropertyFlags::Deprecated)
-						: !Field->HasAnyPropertyFlags(EPropertyFlags::Transient)))
-					{
-						Result = ValidateSnapshotProperty(Field, bTransacting);
-						if (!Result) Result.error().PropertyRoute.insert(Result.error().PropertyRoute.begin(), Property->NamePrivate.ToString());
-					}
-				}, EPropertyScope::DeclaredOnly);
-				return Result;
-			}
-			if (const auto* ArrayProperty = CastField<FArrayProperty>(Property))
-			{
-				if (!ArrayProperty->GetInner() || !ArrayProperty->CanSerializeSnapshot(bTransacting))
-				{
-					return SnapshotFailure(EPropertySnapshotError::UnsupportedContainerSnapshot, Property);
-				}
-			}
-			else if (const auto* MapProperty = CastField<FMapProperty>(Property))
-			{
-				if (!MapProperty->GetKeyProp() || !MapProperty->GetValueProp() || !MapProperty->CanSerializeSnapshot(bTransacting))
-				{
-					return SnapshotFailure(EPropertySnapshotError::UnsupportedContainerSnapshot, Property);
-				}
-				if (const auto Result = ValidateCanonicalMapKeyProperty(MapProperty->GetKeyProp()); !Result)
-				{
-					auto Failure = SnapshotFailure(EPropertySnapshotError::InvalidMapKey, Property);
-					Failure.error().Cause = Result.error();
-					return Failure;
-				}
-			}
-			std::expected<void, FPropertySnapshotError> Result;
-			Property->VisitInnerFields([&](FProperty* Child) {
-				if (Result) Result = ValidateSnapshotProperty(Child, bTransacting);
-			});
-			if (!Result) Result.error().PropertyRoute.insert(Result.error().PropertyRoute.begin(), Property->NamePrivate.ToString());
-			return Result;
 		}
 	}
 
@@ -883,13 +720,15 @@ namespace Durin
 	}
 
 	FPropertyValueSnapshot::FPropertyValueSnapshot(FPropertyValueSnapshot&& Other) noexcept
-		: Payload(std::exchange(Other.Payload, {}))
-		, StrongReferences(std::move(Other.StrongReferences)) {}
+		: Property(std::exchange(Other.Property, nullptr)), Bytes(std::move(Other.Bytes))
+		, WeakReferenceOffsets(std::move(Other.WeakReferenceOffsets)), StrongReferences(std::move(Other.StrongReferences)) {}
 
 	auto FPropertyValueSnapshot::operator=(FPropertyValueSnapshot&& Other) noexcept -> FPropertyValueSnapshot&
 	{
 		if (this == &Other) return *this;
-		Payload = std::exchange(Other.Payload, {});
+		Property = std::exchange(Other.Property, nullptr);
+		Bytes = std::move(Other.Bytes);
+		WeakReferenceOffsets = std::move(Other.WeakReferenceOffsets);
 		StrongReferences = std::move(Other.StrongReferences);
 		return *this;
 	}
@@ -897,10 +736,9 @@ namespace Durin
 	auto FPropertyValueSnapshot::operator==(const FPropertyValueSnapshot& Other) const -> bool
 	{
 		if (this == &Other) return true;
-		const FProperty* Property = Payload.GetProperty();
-		if (Property != Other.Payload.GetProperty()) return false;
+		if (Property != Other.Property) return false;
 		if (!Property) return true;
-		if (Property->IsA<FWeakObjectProperty>()) return Payload == Other.Payload;
+		if (Property->IsA<FWeakObjectProperty>()) return Bytes == Other.Bytes;
 
 		FReflectedValueStorage Left;
 		FReflectedValueStorage Right;
@@ -912,17 +750,25 @@ namespace Durin
 			return ArePropertyValuesIdentical(
 				Property, Left.GetContainer(), 0, Right.GetContainer(), 0);
 		}
-		return Payload.GetBytes() == Other.Payload.GetBytes()
-			&& std::ranges::equal(StrongReferences, Other.StrongReferences, {},
-				&TStrongObjectPtr<DObject>::Get, &TStrongObjectPtr<DObject>::Get);
+		return Bytes == Other.Bytes && StrongReferences == Other.StrongReferences;
 	}
 
-	auto ArePropertySnapshotTypesCompatible(
-		const FProperty* CapturedProperty,
-		const FProperty* CandidateProperty
-	) -> bool
+
+	static auto SnapshotFailure(EPropertySnapshotError Code, const FProperty* Property,
+		uint32 ArrayIndex, EPropertySnapshotOperation Operation)
+		-> std::expected<void, FPropertySnapshotError>
 	{
-		return CapturedProperty && CapturedProperty->SameType(CandidateProperty, EPropertyTypeMatch::Snapshot);
+		FPropertySnapshotError Error;
+		Error.Code = Code;
+		Error.Operation = Operation;
+		Error.ArrayIndex = ArrayIndex;
+		if (Property)
+		{
+			Error.PropertyName = Property->NamePrivate.ToString();
+			Error.ActualKind = Property->GetKind();
+			Error.ArrayDim = Property->GetArrayDim();
+		}
+		return std::unexpected(std::move(Error));
 	}
 
 	static auto SnapshotArchiveFailure(const FObjectArchive& Archive, const FProperty* Property,
@@ -940,15 +786,11 @@ namespace Durin
 		return Result;
 	}
 
-	auto ValidatePropertyValueSnapshotType(const FProperty* Property, bool bTransacting) -> std::expected<void, FPropertySnapshotError>
-	{ return ValidateSnapshotProperty(Property, bTransacting); }
-
-	auto CapturePropertyValuePayload(
+	auto CapturePropertyValue(
 		const FProperty* Property,
 		const void* Container,
 		uint32 ArrayIndex,
-		FPropertyValueSnapshotPayload& OutPayload,
-		bool bTransacting
+		FPropertyValueSnapshot& OutSnapshot
 	) -> std::expected<void, FPropertySnapshotError>
 	{
 		constexpr auto Operation = EPropertySnapshotOperation::Capture;
@@ -956,11 +798,7 @@ namespace Durin
 		{
 			return SnapshotFailure(EPropertySnapshotError::NullContainer, Property, ArrayIndex, Operation);
 		}
-		if (auto Result = ValidateSnapshotProperty(Property, bTransacting); !Result)
-		{
-			Result.error().Operation = Operation;
-			return Result;
-		}
+		if (!Property) return SnapshotFailure(EPropertySnapshotError::NullProperty, Property, ArrayIndex, Operation);
 		if (ArrayIndex >= Property->GetArrayDim())
 		{
 			return SnapshotFailure(EPropertySnapshotError::InvalidArrayIndex, Property, ArrayIndex, Operation);
@@ -969,27 +807,13 @@ namespace Durin
 		class FSnapshotWriter final : public FObjectMemoryWriter, private FReferenceCollector
 		{
 		public:
-			explicit FSnapshotWriter(FPropertyValueSnapshotPayload& Payload)
-				: FObjectMemoryWriter(Payload.Bytes, Payload.bTransacting ? EArchivePurpose::Transaction : EArchivePurpose::PropertySnapshot)
-				, References(Payload.ReferencedObjectKeys)
-				, WeakOffsets(Payload.WeakReferenceOffsets) {}
+			explicit FSnapshotWriter(FPropertyValueSnapshot& Snapshot)
+				: FObjectMemoryWriter(Snapshot.Bytes, EArchivePurpose::PropertySnapshot)
+				, References(Snapshot.StrongReferences)
+				, WeakOffsets(Snapshot.WeakReferenceOffsets) {}
 			auto SerializeObjectReference(DObject*& Object) -> void override
 			{
-				uint64 Id = 0;
-				if (Object)
-				{
-					const FObjectKey Handle = FObjectKey(Object);
-					auto It = std::find(References.begin(), References.end(), Handle);
-					if (It == References.end())
-					{
-						References.push_back(Handle);
-						Id = static_cast<uint64>(References.size());
-					}
-					else
-					{
-						Id = static_cast<uint64>(std::distance(References.begin(), It)) + 1;
-					}
-				}
+				uint64 Id = ReferenceId(Object);
 				*this << Id;
 			}
 			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
@@ -998,16 +822,10 @@ namespace Durin
 				FObjectKey Handle = Value.GetKey();
 				Handle.SerializeForSnapshot(*this);
 			}
-			auto AppendStructReferences() -> void
-			{
-				// Serialized IDs are positional. Append GC-only references after all IDs are assigned.
-				for (FObjectKey Key : StructReferences)
-					if (!std::ranges::contains(References, Key)) References.push_back(Key);
-			}
 		private:
 			auto OnReflectedPropertyValue(FProperty& Field, const void* Storage, uint32 Index) -> void override
 			{
-				if (IsTransacting() || !Field.IsA<FStructProperty>()) return;
+				if (!Field.IsA<FStructProperty>()) return;
 				// The outermost struct's schema already covers nested fields, including
 				// omitted members and native references invisible to serialization.
 				for (const auto& Segment : GetSerializedPropertyChain().GetSegments())
@@ -1015,20 +833,24 @@ namespace Durin
 				auto* Struct = static_cast<FStructProperty&>(Field).GetStruct();
 				Private::FGCReferenceSchemaRegistry::Visit(Struct, Field.GetValuePtr(const_cast<void*>(Storage), Index), *this);
 			}
-			auto AddReferencedObject(DObject*& Object) -> void override
+			auto AddReferencedObject(DObject*& Object) -> void override { ReferenceId(Object); }
+
+			auto ReferenceId(DObject* Object) -> uint64
 			{
-				const FObjectKey Key(Object);
-				if (!Key.IsNull() && !std::ranges::contains(StructReferences, Key)) StructReferences.push_back(Key);
+				if (!Object) return 0;
+				auto It = std::ranges::find(References, Object, &TStrongObjectPtr<DObject>::Get);
+				if (It != References.end()) return static_cast<uint64>(It - References.begin()) + 1;
+				if (!References.emplace_back(Object))
+					Fail(EArchiveFailureCode::InvalidObjectReference, "Cannot retain a property snapshot reference.");
+				return References.size();
 			}
-			std::vector<FObjectKey> StructReferences;
-			std::vector<FObjectKey>& References;
+			std::vector<TStrongObjectPtr<DObject>>& References;
 			std::vector<size_t>& WeakOffsets;
 		};
 
-		FPropertyValueSnapshotPayload Payload;
-		Payload.Property = Property;
-		Payload.bTransacting = bTransacting;
-		FSnapshotWriter Writer(Payload);
+		FPropertyValueSnapshot Snapshot;
+		Snapshot.Property = Property;
+		FSnapshotWriter Writer(Snapshot);
 		FBinaryArchiveFormatter Formatter(Writer);
 		FStructuredArchive Structured(Formatter);
 		const_cast<FProperty*>(Property)->SerializeItem({Writer, Structured.Open(), const_cast<void*>(Container), ArrayIndex, true});
@@ -1036,16 +858,15 @@ namespace Durin
 		{
 			return SnapshotArchiveFailure(Writer, Property, ArrayIndex, Operation);
 		}
-		Writer.AppendStructReferences();
-		OutPayload = std::move(Payload);
+		OutSnapshot = std::move(Snapshot);
 		return {};
 	}
 
-	auto RestorePropertyValuePayload(
+	auto RestorePropertyValue(
 		const FProperty* Property,
 		void* Container,
 		uint32 ArrayIndex,
-		const FPropertyValueSnapshotPayload& Payload,
+		const FPropertyValueSnapshot& Snapshot,
 		bool bPreserveOmittedFields
 	) -> std::expected<void, FPropertySnapshotError>
 	{
@@ -1054,18 +875,16 @@ namespace Durin
 		{
 			return SnapshotFailure(EPropertySnapshotError::NullContainer, Property, ArrayIndex, Operation);
 		}
-		if (auto Result = ValidateSnapshotProperty(Property, Payload.bTransacting); !Result)
-		{
-			Result.error().Operation = Operation;
-			return Result;
-		}
-		if (!ArePropertySnapshotTypesCompatible(Payload.Property, Property))
+		if (!Property) return SnapshotFailure(EPropertySnapshotError::NullProperty, Property, ArrayIndex, Operation);
+		// A snapshot can always target its original property, including raw pointers without a package type.
+		if (!Snapshot.Property || (Snapshot.Property != Property
+			&& !Property->CanSerializeFromTypeName(Snapshot.Property->GetTypeName())))
 		{
 			auto Result = SnapshotFailure(EPropertySnapshotError::IncompatibleType, Property, ArrayIndex, Operation);
-			if (Payload.Property)
+			if (Snapshot.Property)
 			{
-				Result.error().ExpectedPropertyName = Payload.Property->NamePrivate.ToString();
-				Result.error().ExpectedKind = Payload.Property->GetKind();
+				Result.error().ExpectedPropertyName = Snapshot.Property->NamePrivate.ToString();
+				Result.error().ExpectedKind = Snapshot.Property->GetKind();
 			}
 			return Result;
 		}
@@ -1077,14 +896,16 @@ namespace Durin
 		class FSnapshotReader final : public FObjectMemoryReader
 		{
 		public:
-			FSnapshotReader(const FByteBuffer& InBytes, const std::vector<FObjectKey>& InReferences, bool bTransacting, bool bInPreserveOmitted)
-				: FObjectMemoryReader(InBytes, bTransacting ? EArchivePurpose::Transaction : EArchivePurpose::PropertySnapshot), References(InReferences), bPreserveOmitted(bInPreserveOmitted) {}
+			FSnapshotReader(const FPropertyValueSnapshot& Source, bool bInPreserveOmitted)
+				: FObjectMemoryReader(Source.Bytes, EArchivePurpose::PropertySnapshot)
+				, References(Source.StrongReferences), WeakOffsets(Source.WeakReferenceOffsets), bPreserveOmitted(bInPreserveOmitted) {}
 			auto GetStructBaseline() -> EArchiveStructBaseline override
-			{ return IsTransacting() || bPreserveOmitted ? EArchiveStructBaseline::Parent : EArchiveStructBaseline::Complete; }
-			auto PreservesContainerParentValues() const -> bool override { return IsTransacting() || bPreserveOmitted; }
+			{ return bPreserveOmitted ? EArchiveStructBaseline::Parent : EArchiveStructBaseline::Complete; }
+			auto PreservesContainerParentValues() const -> bool override { return bPreserveOmitted; }
 
 			auto SerializeObjectReference(DObject*& Object) -> void override
 			{
+				if (!CheckReferenceEncoding(false)) return;
 				uint64 Id = 0;
 				*this << Id;
 				if (IsError()) return;
@@ -1095,13 +916,8 @@ namespace Durin
 					Fail(EArchiveFailureCode::InvalidObjectReference, "Invalid property snapshot reference identifier.");
 					return;
 				}
-				Object = nullptr;
-				if (Id != 0)
-				{
-					const FObjectKey Key = References[static_cast<size_t>(Id - 1)];
-					Object = Key.ResolveObjectPtr();
-				}
-				if (Id != 0 && !Object)
+				Object = Id ? References[static_cast<size_t>(Id - 1)].Get() : nullptr;
+				if (Id && !Durin::IsValid(Object))
 				{
 					SnapshotCode = EPropertySnapshotError::UnresolvedReference;
 					ReferenceIndex = Id;
@@ -1110,6 +926,7 @@ namespace Durin
 			}
 			auto SerializeWeakObjectReference(FWeakObjectPtr& Value) -> void override
 			{
+				if (!CheckReferenceEncoding(true)) return;
 				FObjectKey Handle;
 				Handle.SerializeForSnapshot(*this);
 				if (!IsError()) Value.SetKey(Handle);
@@ -1117,11 +934,24 @@ namespace Durin
 			EPropertySnapshotError SnapshotCode = EPropertySnapshotError::ArchiveFailure;
 			uint64 ReferenceIndex = 0;
 		private:
-			const std::vector<FObjectKey>& References;
+			// Packages share one object tag. Snapshots encode weak keys inline and strong references as indices.
+			auto CheckReferenceEncoding(bool bWeak) -> bool
+			{
+				if (bWeak != (!WeakOffsets.empty() && WeakOffsets.front() == Tell()))
+				{
+					SnapshotCode = EPropertySnapshotError::IncompatibleType;
+					Fail(EArchiveFailureCode::InvalidObjectReference, "Property snapshot reference encoding mismatch.");
+					return false;
+				}
+				if (bWeak) WeakOffsets = WeakOffsets.subspan(1);
+				return true;
+			}
+			const std::vector<TStrongObjectPtr<DObject>>& References;
+			std::span<const size_t> WeakOffsets;
 			bool bPreserveOmitted;
 		};
 
-		FSnapshotReader Reader(Payload.Bytes, Payload.ReferencedObjectKeys, Payload.bTransacting, bPreserveOmittedFields);
+		FSnapshotReader Reader(Snapshot, bPreserveOmittedFields);
 		SerializeReflectedPropertyValue(
 			Reader, *const_cast<FProperty*>(Property), Container, ArrayIndex, true);
 		if (!Reader.IsError() && Reader.GetRemainingPayloadBytes() != 0)
@@ -1136,39 +966,8 @@ namespace Durin
 			? Reader.GetRemainingPayloadBytes() : Reader.ReferenceIndex;
 		Result.error().ExpectedCount = (Reader.SnapshotCode == EPropertySnapshotError::InvalidReferenceIndex
 			|| Reader.SnapshotCode == EPropertySnapshotError::UnresolvedReference)
-			? Payload.ReferencedObjectKeys.size() : 0;
+			? Snapshot.StrongReferences.size() : 0;
 		return Result;
-	}
-
-	auto CapturePropertyValue(
-		const FProperty* Property,
-		const void* Container,
-		uint32 ArrayIndex,
-		FPropertyValueSnapshot& OutSnapshot
-	) -> std::expected<void, FPropertySnapshotError>
-	{
-		FPropertyValueSnapshot Snapshot;
-		if (auto Result = CapturePropertyValuePayload(
-			Property, Container, ArrayIndex, Snapshot.Payload); !Result) return Result;
-		Snapshot.StrongReferences.reserve(Snapshot.Payload.GetReferencedObjectKeys().size());
-		for (FObjectKey Handle : Snapshot.Payload.GetReferencedObjectKeys())
-		{
-			if (DObject* Object = Handle.ResolveObjectPtr())
-				Snapshot.StrongReferences.emplace_back(Object);
-		}
-		OutSnapshot = std::move(Snapshot);
-		return {};
-	}
-
-	auto RestorePropertyValue(
-		const FProperty* Property,
-		void* Container,
-		uint32 ArrayIndex,
-		const FPropertyValueSnapshot& Snapshot
-	) -> std::expected<void, FPropertySnapshotError>
-	{
-		return RestorePropertyValuePayload(
-			Property, Container, ArrayIndex, Snapshot.Payload);
 	}
 
 	auto ToString(const FPropertySnapshotError& Error) -> std::string
@@ -1184,9 +983,6 @@ namespace Durin
 		switch (Error.Code)
 		{
 		case EPropertySnapshotError::NullProperty: return "Cannot snapshot a null property.";
-		case EPropertySnapshotError::MissingStruct: return "Cannot snapshot a struct property without reflected fields.";
-		case EPropertySnapshotError::UnsupportedContainerSnapshot: return "Cannot stage and restore this container snapshot.";
-		case EPropertySnapshotError::UnsupportedKind: return "The reflected property kind does not support value snapshots.";
 		case EPropertySnapshotError::None: return {};
 		case EPropertySnapshotError::NullContainer: return Error.Operation == EPropertySnapshotOperation::Capture
 			? "Cannot snapshot a property from a null container." : "Cannot restore a property into a null container.";
@@ -1196,7 +992,6 @@ namespace Durin
 		case EPropertySnapshotError::InvalidReferenceIndex: return "Invalid property snapshot reference identifier.";
 		case EPropertySnapshotError::UnresolvedReference: return "Property snapshot hard reference no longer resolves.";
 		case EPropertySnapshotError::TrailingBytes: return "Property snapshot has trailing bytes.";
-		case EPropertySnapshotError::InvalidMapKey: return "Property snapshot Map key is unsupported.";
 		case EPropertySnapshotError::ArchiveFailure:
 			return std::format("Property snapshot Archive failure {} at '{}'.",
 				Error.ArchiveCode ? static_cast<uint32>(*Error.ArchiveCode) : 0, Error.ArchivePath);

@@ -17,13 +17,6 @@ namespace Durin
 
 	namespace
 	{
-		auto CompatibleCaptures(const FDiffableObject& A, const FDiffableObject& B) -> bool
-		{
-			return A.SerializedObject && B.SerializedObject && A.SerializationContext && B.SerializationContext
-				&& A.ObjectInfo.Target == B.ObjectInfo.Target && A.ObjectInfo.Class == B.ObjectInfo.Class
-				&& A.SerializationContext->IsCompatibleWith(*B.SerializationContext);
-		}
-
 		auto FindField(const FDiffableObject& State, const FSerializedTaggedData& Field)
 		{
 			return std::ranges::find_if(State.SerializedTaggedData, [&](const auto& Other) {
@@ -106,8 +99,9 @@ namespace Durin
 			return std::unexpected("Transaction object diff requires compatible observations.");
 		if (MatchedInstance && After.Class.Get() != MatchedInstance->GetClass())
 			return std::unexpected("Annotation component diff requires a matching live class.");
-		if (!MatchedInstance && (Before.Target != After.Target || (!bResurrection && !CompatibleCaptures(OldObject, NewObject))))
-			return std::unexpected("Transaction object diff requires the same compatible target and schema.");
+		if (!MatchedInstance && (Before.Target != After.Target
+			|| (!bResurrection && !OldObject.SerializationContext->IsCompatibleWith(*NewObject.SerializationContext))))
+			return std::unexpected("Transaction object diff requires the same target and matching fields and versions.");
 		FTransactionObjectChange Change(Before.Identity, Before.OriginalFlags);
 		Change.bHasPendingKillChange = Before.bIsPendingKill != After.bIsPendingKill;
 		Change.bNameChanged = Before.Identity.OriginalName != After.Identity.OriginalName;

@@ -55,17 +55,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 		return G::None;
 	}
 
-	auto IntrinsicName(uint64 Layout) -> std::string_view
-	{
-		switch (Layout)
-		{
-		case 1: return "Durin::FVector2"; case 2: return "Durin::FVector3";
-		case 3: return "Durin::FVector4"; case 4: return "Durin::FQuat";
-		case 5: return "Durin::FTransform"; case 6: return "Durin::FLinearColor";
-		default: return {};
-		}
-	}
-
 	auto TypeSignature(FPropertyTypeName Type) -> std::string
 	{
 		if (Type.IsEmpty()) return "Invalid";
@@ -83,7 +72,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 		case EPropertyTypeKind::Enum:
 			return std::format("Enum:{}:{}", Type.GetQualifiedName(), Type.GetScalarWidth());
 		case EPropertyTypeKind::Struct: return std::format("Struct<{}>", Type.GetQualifiedName());
-		case EPropertyTypeKind::Intrinsic: return std::format("Struct<{}>", IntrinsicName(Type.GetNumericParameter()));
+		case EPropertyTypeKind::Intrinsic: return std::format("Struct<{}>", FPropertyTypeName::IntrinsicName(Type.GetNumericParameter()));
 		case EPropertyTypeKind::String: return std::format("{}:v1", uint32(G::String));
 		case EPropertyTypeKind::Name: return std::format("{}:v1", uint32(G::Name));
 		case EPropertyTypeKind::Guid: return std::format("{}:v1", uint32(G::Guid));
@@ -101,42 +90,12 @@ namespace Durin::AssetPrivate::LinkerSchema
 		}
 	}
 
-	auto MatchesType(FType Expected, FType Stored) -> bool
-	{
-		if (Expected.IsEmpty() || Stored.IsEmpty()) return false;
-		if (Expected == Stored) return true;
-		const K Kind = Expected.GetKind();
-		const K Actual = Stored.GetKind();
-		if (Kind != Actual)
-		{
-			if (Kind == K::Struct && Actual == K::Intrinsic && Expected.GetNumericParameter() == 0)
-				return Expected.GetQualifiedName() == IntrinsicName(Stored.GetNumericParameter());
-			return false;
-		}
-		switch (Kind)
-		{
-		case K::FixedArray:
-			if (Expected.GetNumericParameter() != Stored.GetNumericParameter()) return false;
-			[[fallthrough]];
-		case K::Array: case K::Map:
-		{
-			for (int32 I = 0; I < Expected.GetParameterCount(); ++I)
-				if (!MatchesType(Expected.GetParameter(I), Stored.GetParameter(I))) return false;
-			return true;
-		}
-		case K::HardReference: case K::SoftReference:
-			return (Expected.GetQualifiedName().empty() || Expected.GetQualifiedName() == "DObject")
-				&& (Stored.GetQualifiedName().empty() || Stored.GetQualifiedName() == "DObject");
-		default: return false;
-		}
-	}
-
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding
 	{
 		if (Tag.bNative) return {EPropertyLoadRoute::Native};
 		if (!Owner) return {};
 		FProperty* Current = Owner->FindPropertyByName(FName(Tag.FieldName), EPropertyScope::DeclaredOnly);
-		if (Current && !Current->IsDeprecated() && MatchesType(Current->GetTypeName(), Tag.Type))
+		if (Current && !Current->IsDeprecated() && Current->CanSerializeFromTypeName(Tag.Type))
 			return {EPropertyLoadRoute::Current, Current};
 		FProperty* Match = nullptr;
 		bool bAmbiguous = false;
@@ -145,7 +104,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 			const auto HistoricalName = Property->GetDeprecatedName();
 			if (!HistoricalName || !MatchesName(*HistoricalName, Tag.FieldName)) return;
 			bHistoricalIdentity = true;
-			if (!MatchesType(Property->GetTypeName(), Tag.Type)) return;
+			if (!Property->CanSerializeFromTypeName(Tag.Type)) return;
 			if (Match) bAmbiguous = true;
 			else Match = Property;
 		}, EPropertyScope::DeclaredOnly);

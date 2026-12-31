@@ -381,14 +381,14 @@ namespace Durin::PropertyEditor
 			return true;
 		}
 		// Start from the live root, so a reset never replaces sibling values.
-		FPropertyValueSnapshotPayload Payload;
-		if (auto Result = CapturePropertyValuePayload(Field, Default->Container, Default->Index, Payload); !Result)
+		FPropertyValueSnapshot Snapshot;
+		if (auto Result = CapturePropertyValue(Field, Default->Container, Default->Index, Snapshot); !Result)
 			return std::unexpected(ToString(Result.error()));
 		FPropertyValueDraft Draft(Target);
 		FResolvedPropertyValue Leaf;
 		if (auto Result = Draft.Resolve(Target, Leaf.Property, Leaf.Container, Leaf.ArrayIndex); !Result)
 			return std::unexpected(FormatPropertyValueDraftError(Result.error()));
-		if (auto Result = RestorePropertyValuePayload(Field, Leaf.Container, Leaf.ArrayIndex, Payload); !Result)
+		if (auto Result = RestorePropertyValue(Field, Leaf.Container, Leaf.ArrayIndex, Snapshot); !Result)
 			return std::unexpected(ToString(Result.error()));
 		const auto Result = SetValueFromDraft(Draft, EPropertyValueSetFlags::DefaultFlags);
 		if (!Result) return std::unexpected(GetLastError());
@@ -834,9 +834,9 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
-		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) -> std::expected<bool, std::string> {
-			if (Value.GetPayload() == Before) return false;
-			FPropertyValueDraft Draft(Target, &Value.GetPayload());
+		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshot& Before) -> std::expected<bool, std::string> {
+			if (Value == Before) return false;
+			FPropertyValueDraft Draft(Target, &Value);
 			return WriteDraft(Target, Draft, Flags, Before);
 		});
 	}
@@ -844,7 +844,7 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 		-> std::expected<bool, EPropertyWriteFailure>
 	{
-		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before) {
+		return PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshot& Before) {
 			return WriteDraft(Target, Draft, Flags, Before);
 		}, !Draft.IsCoordinateDraft());
 	}
@@ -885,10 +885,10 @@ namespace Durin::PropertyEditor
 			return Fail(EPropertyWriteFailure::Access, "The property edit is unavailable.");
 		if (!IsEditablePath(Target))
 			return Fail(EPropertyWriteFailure::Access, "The property is no longer editable.");
-		FPropertyValueSnapshotPayload Before;
+		FPropertyValueSnapshot Before;
 		if (bCaptureSnapshot)
 		{
-			if (auto Capture = CapturePropertyValuePayload(Target.SnapshotProperty, Target.SnapshotContainer,
+			if (auto Capture = CapturePropertyValue(Target.SnapshotProperty, Target.SnapshotContainer,
 				Target.SnapshotArrayIndex, Before); !Capture)
 				return Fail(EPropertyWriteFailure::Value, ToString(Capture.error()));
 		}
@@ -918,7 +918,7 @@ namespace Durin::PropertyEditor
 		const auto Node = GetPropertyNode();
 		const bool Coordinates = !Pending && std::is_same_v<TValue, double> && Node && Node->GetObject()
 			&& FPropertyValueDraft::SupportsCoordinateDraft(Node->GetPath());
-		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshotPayload& Before)
+		auto Result = PublishValue(Flags, [&](const FPropertyEditTarget& Target, FPropertyValueSnapshot& Before)
 			-> std::expected<bool, std::string> {
 			// Copy the live root on every preview to preserve edits to sibling fields.
 			std::optional<FPropertyValueDraft> Draft;
@@ -935,7 +935,7 @@ namespace Durin::PropertyEditor
 				});
 			};
 			if (auto Ready = Draft->Prepare(Target, Proposed, Prepare); !Ready) return std::unexpected(Ready.error());
-			if (!Coordinates && Proposed.GetPayload() == Before)
+			if (!Coordinates && Proposed == Before)
 			{
 				// A nested editor field can be omitted from snapshots. Its owner still needs
 				// the proposal to translate a changed leaf into the authored representation.

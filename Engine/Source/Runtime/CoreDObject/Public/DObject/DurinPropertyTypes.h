@@ -69,6 +69,7 @@ namespace Durin
 	class FEnumProperty final : public FProperty
 	{
 	public:
+		COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool override;
 		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
 		COREDOBJECT_API FEnumProperty(
 			FFieldVariant InOwner,
@@ -100,7 +101,6 @@ namespace Durin
 
 	private:
 		COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult override;
-		COREDOBJECT_API auto SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool override;
 		COREDOBJECT_API auto BuildTypeName() const -> FPropertyTypeName override;
 		COREDOBJECT_API auto SerializeValue(Private::FPropertyItem& Item) -> void override;
 
@@ -111,6 +111,7 @@ namespace Durin
 	class FObjectPropertyBase : public FProperty
 	{
 	public:
+		COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool override;
 		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
 		auto GetReferencedClass() const -> DClass* { return ReferencedClass; }
 
@@ -120,7 +121,6 @@ namespace Durin
 			const FStorageOps* InStorageOps)
 			: FProperty(InOwner, InName, InFlags, InPropertyFlags, Dim, InOffset, Stride, InClass, InStorageOps)
 			, ReferencedClass(InReferencedClass) {}
-		COREDOBJECT_API auto SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool override;
 		auto SerializeValue(Private::FPropertyItem& Item) -> void override = 0;
 
 	private:
@@ -130,6 +130,7 @@ namespace Durin
 	class FObjectProperty final : public FObjectPropertyBase
 	{
 	public:
+		COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool override;
 		using FReadObjectValue = DurinCodeGen::FObjectPropertyParams::FReadObjectValue;
 		using FWriteObjectValue = DurinCodeGen::FObjectPropertyParams::FWriteObjectValue;
 
@@ -154,7 +155,6 @@ namespace Durin
 		auto HasObjectValueWriter() const -> bool { return WriteObjectValue != nullptr; }
 
 	private:
-		COREDOBJECT_API auto SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool override;
 		COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult override;
 		COREDOBJECT_API auto EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void override;
 		COREDOBJECT_API auto BuildTypeName() const -> FPropertyTypeName override;
@@ -231,6 +231,7 @@ namespace Durin
 	class FStructProperty final : public FProperty
 	{
 	public:
+		COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool override;
 		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
 		COREDOBJECT_API FStructProperty(
 			FFieldVariant InOwner,
@@ -246,7 +247,6 @@ namespace Durin
 
 	private:
 		COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult override;
-		COREDOBJECT_API auto SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool override;
 		COREDOBJECT_API auto EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void override;
 		COREDOBJECT_API auto ValidateBounds(const FPropertyNumericMetadata& Metadata, const void* Value) const
 			-> std::expected<void, FPropertyEditValueError> override;
@@ -260,6 +260,7 @@ namespace Durin
 	class FArrayProperty final : public FProperty
 	{
 	public:
+		COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool override;
 		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
 		COREDOBJECT_API FArrayProperty(
 			FFieldVariant InOwner,
@@ -276,14 +277,9 @@ namespace Durin
 		auto GetInner() const -> FProperty* { return Inner; }
 		auto CanGrow() const -> bool { return Binding().Grow != nullptr; }
 		auto CanCommit() const -> bool { return Binding().Commit != nullptr; }
-		auto CanSerializeSnapshot(bool bPreserveParent) const -> bool
-		{
-			return CanGrow() && CanCommit() && (!bPreserveParent || CanCopyConstructValue());
-		}
 
 	private:
 		COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult override;
-		COREDOBJECT_API auto SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool override;
 		COREDOBJECT_API auto EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void override;
 		COREDOBJECT_API auto VisitInnerFields(const std::function<void(FProperty*)>& Visitor) const -> void override;
 		COREDOBJECT_API auto BuildTypeName() const -> FPropertyTypeName override;
@@ -298,6 +294,7 @@ namespace Durin
 	class FMapProperty final : public FProperty
 	{
 	public:
+		COREDOBJECT_API auto SameType(const FProperty* Other) const -> bool override;
 		static COREDOBJECT_API auto StaticClass() -> const FFieldClass*;
 		COREDOBJECT_API FMapProperty(
 			FFieldVariant InOwner,
@@ -316,11 +313,9 @@ namespace Durin
 		auto GetValueProp() const -> FProperty* { return ValueProp; }
 		auto CanInsert() const -> bool { return Binding().InsertCopy != nullptr; }
 		auto CanCommit() const -> bool { return Binding().Commit != nullptr; }
-		auto CanSerializeSnapshot(bool) const -> bool { return CanInsert() && CanCommit(); }
 
 	private:
 		COREDOBJECT_API auto CompareValue(const Private::FPropertyComparison& Pair) const -> EPropertyIdentityResult override;
-		COREDOBJECT_API auto SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool override;
 		COREDOBJECT_API auto EmitReferenceInfo(Private::FGCReferenceBuilder& Builder) -> void override;
 		COREDOBJECT_API auto VisitInnerFields(const std::function<void(FProperty*)>& Visitor) const -> void override;
 		COREDOBJECT_API auto BuildTypeName() const -> FPropertyTypeName override;

@@ -8,7 +8,6 @@
 #include "DObject/AuthoredOverridePath.h"
 #include "DObjectFwd.h"
 #include "DObject/ObjectMacros.h"
-#include "DObject/ObjectKey.h"
 #include "DObject/OverriddenPropertyRestore.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Serialization/Archive.h"
@@ -17,10 +16,6 @@
 namespace Durin
 {
 	class FProperty;
-	class FObjectReplacementMap;
-	class FPersistentObjectRef;
-	class FPropertyValueSnapshotPayload;
-	class FPropertyValueSnapshot;
 
 	inline constexpr uint32 ArchiveMaxDepth = PropertyTypeMaxDepth;
 	inline constexpr uint64 ArchiveMaxFields = 1'000'000;
@@ -357,43 +352,7 @@ namespace Durin
 		uint64 Offset = 0;
 	};
 
-	// Owns property-snapshot bytes and exact hard-reference identities without retaining them.
-	class FPropertyValueSnapshotPayload
-	{
-	public:
-		FPropertyValueSnapshotPayload() = default;
-		auto IsValid() const -> bool { return Property != nullptr; }
-		auto GetProperty() const -> const FProperty* { return Property; }
-		auto IsTransacting() const -> bool { return bTransacting; }
-		auto GetBytes() const -> const FByteBuffer& { return Bytes; }
-		auto GetReferencedObjectKeys() const -> const std::vector<FObjectKey>&
-		{
-			return ReferencedObjectKeys;
-		}
-		COREDOBJECT_API auto operator==(const FPropertyValueSnapshotPayload& Other) const -> bool;
-		// Reports only capacity owned by the payload, excluding referenced managed objects.
-		COREDOBJECT_API auto TryGetAllocatedSize(size_t& OutBytes) const -> bool;
-		COREDOBJECT_API auto HasReplacementReferences(const FObjectReplacementMap& Map) const -> bool;
-		COREDOBJECT_API auto CreateReplacement(const FObjectReplacementMap& Map) const
-			-> std::expected<FPropertyValueSnapshotPayload, std::string>;
-		// Materialize caller-owned transaction references as a temporary exact
-		// table for the shared decoder. No roots or additional ownership are acquired.
-		COREDOBJECT_API auto WithResolvedReferences(std::span<const FPersistentObjectRef> References) const
-			-> std::expected<FPropertyValueSnapshotPayload, std::string>;
-
-	private:
-		const FProperty* Property = nullptr;
-		bool bTransacting = false;
-		FByteBuffer Bytes;
-		std::vector<FObjectKey> ReferencedObjectKeys;
-		std::vector<size_t> WeakReferenceOffsets;
-		friend COREDOBJECT_API auto CapturePropertyValuePayload(
-			const FProperty*, const void*, uint32, FPropertyValueSnapshotPayload&, bool) -> std::expected<void, FPropertySnapshotError>;
-		friend COREDOBJECT_API auto RestorePropertyValuePayload(
-			const FProperty*, void*, uint32, const FPropertyValueSnapshotPayload&, bool) -> std::expected<void, FPropertySnapshotError>;
-	};
-
-	// Owns the hard references needed to restore a captured property value.
+	// Detached value. The descriptor is borrowed. Hard references are pinned for the snapshot lifetime.
 	class FPropertyValueSnapshot
 	{
 	public:
@@ -402,33 +361,26 @@ namespace Durin
 		COREDOBJECT_API auto operator=(const FPropertyValueSnapshot& Other) -> FPropertyValueSnapshot&;
 		COREDOBJECT_API FPropertyValueSnapshot(FPropertyValueSnapshot&& Other) noexcept;
 		COREDOBJECT_API auto operator=(FPropertyValueSnapshot&& Other) noexcept -> FPropertyValueSnapshot&;
-		auto IsValid() const -> bool { return Payload.IsValid(); }
-		auto GetProperty() const -> const FProperty* { return Payload.GetProperty(); }
-		auto GetBytes() const -> const FByteBuffer& { return Payload.GetBytes(); }
+		auto IsValid() const -> bool { return Property != nullptr; }
+		auto GetProperty() const -> const FProperty* { return Property; }
+		auto GetBytes() const -> const FByteBuffer& { return Bytes; }
 		auto GetReferencedObjects() const
 		{
 			return StrongReferences | std::views::transform(&TStrongObjectPtr<DObject>::Get);
 		}
-		auto GetPayload() const -> const FPropertyValueSnapshotPayload& { return Payload; }
 		COREDOBJECT_API auto operator==(const FPropertyValueSnapshot& Other) const -> bool;
 	private:
-		FPropertyValueSnapshotPayload Payload;
+		const FProperty* Property = nullptr;
+		FByteBuffer Bytes;
+		std::vector<size_t> WeakReferenceOffsets;
 		std::vector<TStrongObjectPtr<DObject>> StrongReferences;
 		friend COREDOBJECT_API auto CapturePropertyValue(const FProperty*, const void*, uint32, FPropertyValueSnapshot&) -> std::expected<void, FPropertySnapshotError>;
-		friend COREDOBJECT_API auto RestorePropertyValue(const FProperty*, void*, uint32, const FPropertyValueSnapshot&) -> std::expected<void, FPropertySnapshotError>;
+		friend COREDOBJECT_API auto RestorePropertyValue(const FProperty*, void*, uint32, const FPropertyValueSnapshot&, bool) -> std::expected<void, FPropertySnapshotError>;
 	};
 
-	COREDOBJECT_API auto CapturePropertyValuePayload(const FProperty* Property, const void* Container, uint32 ArrayIndex, FPropertyValueSnapshotPayload& OutPayload, bool bTransacting = false) -> std::expected<void, FPropertySnapshotError>;
-	// Schema-only preflight also admits an insertion into an empty array without
-	// constructing or capturing a representative element.
-	COREDOBJECT_API auto ValidatePropertyValueSnapshotType(const FProperty* Property, bool bTransacting = false)
-		-> std::expected<void, FPropertySnapshotError>;
-	// Explicit parent projection preserves omitted fields in already initialized storage.
-	COREDOBJECT_API auto RestorePropertyValuePayload(const FProperty* Property, void* Container, uint32 ArrayIndex, const FPropertyValueSnapshotPayload& Payload, bool bPreserveOmittedFields = false) -> std::expected<void, FPropertySnapshotError>;
-	COREDOBJECT_API auto ArePropertySnapshotTypesCompatible(
-		const FProperty* CapturedProperty, const FProperty* CandidateProperty) -> bool;
 	COREDOBJECT_API auto CapturePropertyValue(const FProperty* Property, const void* Container, uint32 ArrayIndex, FPropertyValueSnapshot& OutSnapshot) -> std::expected<void, FPropertySnapshotError>;
-	COREDOBJECT_API auto RestorePropertyValue(const FProperty* Property, void* Container, uint32 ArrayIndex, const FPropertyValueSnapshot& Snapshot) -> std::expected<void, FPropertySnapshotError>;
+	// Parent projection preserves omitted fields in already initialized storage.
+	COREDOBJECT_API auto RestorePropertyValue(const FProperty* Property, void* Container, uint32 ArrayIndex, const FPropertyValueSnapshot& Snapshot, bool bPreserveOmittedFields = false) -> std::expected<void, FPropertySnapshotError>;
 	COREDOBJECT_API auto SerializeReflectedPropertyValue(FObjectArchive& Ar, FProperty& Property, void* Container, uint32 ArrayIndex = 0, bool bIncludeRawObjectReferences = false) -> void;
 	COREDOBJECT_API auto SerializeDObjectProperties(FStructuredArchive::FRecord& Record, DObject& Object) -> void;
 	enum class EObjectGraphError : uint8

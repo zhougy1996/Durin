@@ -61,7 +61,7 @@ namespace Durin
 
 	enum class EPropertySnapshotError : uint8
 	{
-		None, NullProperty, NullContainer, MissingStruct, UnsupportedContainerSnapshot, UnsupportedKind, InvalidMapKey, InvalidArrayIndex,
+		None, NullProperty, NullContainer, InvalidArrayIndex,
 		IncompatibleType, ArchiveFailure, InvalidReferenceIndex, UnresolvedReference, TrailingBytes,
 	};
 	enum class EPropertySnapshotOperation : uint8 { Capture, Restore };
@@ -74,7 +74,6 @@ namespace Durin
 		DurinCodeGen::EPropertyGenFlags ExpectedKind = DurinCodeGen::EPropertyGenFlags::None;
 		DurinCodeGen::EPropertyGenFlags ActualKind = DurinCodeGen::EPropertyGenFlags::None;
 		std::string ArchivePath;
-		std::vector<std::string> PropertyRoute;
 		uint32 ArrayIndex = 0;
 		uint32 ArrayDim = 0;
 		uint64 ActualCount = 0;

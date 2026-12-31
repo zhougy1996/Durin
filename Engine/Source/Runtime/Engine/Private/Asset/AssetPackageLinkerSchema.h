@@ -21,7 +21,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	// One compatibility rule shared by linker admission and the load Archive.
 	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
-	auto MatchesType(FPropertyTypeName Expected, FPropertyTypeName Stored) -> bool;
 	auto TypeKind(FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
 
 	struct FBoundTag
@@ -99,6 +98,4 @@ namespace Durin::AssetPrivate::LinkerSchema
 		return FPropertyTypeName::TryIntern(Type.GetKind(), Name,
 			Type.GetNumericParameter(), Changed.empty() ? Parameters : std::span<const FPropertyTypeName>(Changed));
 	}
-
-	auto IntrinsicName(uint64 Layout) -> std::string_view;
 }

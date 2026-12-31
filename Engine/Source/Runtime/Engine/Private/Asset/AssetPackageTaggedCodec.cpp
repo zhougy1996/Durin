@@ -266,7 +266,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 						&& (Route.StoredName == FieldName || Route.DeprecatedPropertyName == FieldName); });
 				const bool bRemoved = !Expected && !bKnownHistoricalName
 					&& !Alias && bKnownOwner;
-				if (!Expected || !LinkerSchema::MatchesType(Expected->Type, CanonicalType))
+				if (!Expected || !Expected->Type.CanSerializeFrom(CanonicalType))
 				{
 					if (!bRemoved && Record.Status == EPackageSchemaStatus::Compatible)
 						Record.Status = EPackageSchemaStatus::Incompatible;

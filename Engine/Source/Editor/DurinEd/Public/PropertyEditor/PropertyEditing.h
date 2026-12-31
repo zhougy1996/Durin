@@ -36,7 +36,7 @@ namespace Durin
 		EPropertyPathSelector Selector = EPropertyPathSelector::None;
 		uint64 Index = 0;
 		FByteBuffer MapKeyData;
-		FPropertyValueSnapshotPayload MapKey;
+		FPropertyValueSnapshot MapKey;
 	};
 
 	enum class EPropertyEditPathError : uint8
@@ -52,7 +52,7 @@ namespace Durin
 		EPropertyPathSelector Selector = EPropertyPathSelector::None;
 		uint64 Index = 0;
 		FByteBuffer KeyData;
-		FPropertyValueSnapshotPayload MapKey;
+		FPropertyValueSnapshot MapKey;
 	};
 	struct FPropertyEditPathError
 	{
@@ -129,10 +129,7 @@ namespace Durin
 		}
 		DURINED_API auto ForMapEntry(const FProperty* EntryProperty, FByteBuffer SerializedKey) const -> FPropertyEditTarget;
 		DURINED_API auto ForMapEntry(const FProperty* EntryProperty,
-			FPropertyValueSnapshotPayload KeySnapshot,
-			FByteBuffer SerializedKey) const -> FPropertyEditTarget;
-		DURINED_API auto ForMapEntry(const FProperty* EntryProperty,
-			const FPropertyValueSnapshot& KeySnapshot,
+			FPropertyValueSnapshot KeySnapshot,
 			FByteBuffer SerializedKey) const -> FPropertyEditTarget;
 
 		// Includes storage identity and key values for same-target mutation recursion protection.

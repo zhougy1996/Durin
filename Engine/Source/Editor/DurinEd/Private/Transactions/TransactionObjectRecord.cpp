@@ -82,7 +82,6 @@ namespace Durin
 		if (!Object) throw std::runtime_error("Transaction final capture target is unavailable.");
 		auto State = Capture(*Object, &*SerializedObject);
 		if (!State) throw std::runtime_error(State.error());
-		if (!SerializedObject->HasSameSchema(*State)) throw std::runtime_error("Transaction field schema changed during recording.");
 		auto Diff = DiffUtil::GenerateObjectDiff(SerializedObject->Observation, State->Observation);
 		if (!Diff) throw std::runtime_error(Diff.error());
 		auto& Change = *Diff;

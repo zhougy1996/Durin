@@ -29,12 +29,13 @@ for a checked downcast. Each class records its immediate parent. `GetKind()`
 reads the class's compact tag for format mappings, diagnostics and filters.
 Properties have no per-instance kind or cast mask.
 
-Concrete properties implement value comparison, edit bounds, logical archive
-types and serialization through `CompareValue`, `ValidateBounds`, `GetLogicalType`
-and `SerializeValue`. Scalar comparisons use the native value size. The stride
-locates the next element and may include padding. `SameType` checks the field
-class and layout before calling `SameTypeDetails`. Native matching requires the
-same referenced type object. Snapshots can match reloaded types by qualified name.
+Concrete properties implement `CompareValue`, `ValidateBounds`, `BuildTypeName`
+and `SerializeValue`. Linked fields cache the result of `GetTypeName()`.
+Scalar comparisons use the native value size. The stride locates the next
+element and may include padding. `SameType` compares field classes. Subclasses
+compare referenced descriptors, object storage and nested property types.
+`CanSerializeFromTypeName` checks the stored encoding against the destination
+type, including fixed-array extent and ordered container parameters.
 
 `VisitInnerFields` enumerates direct container descriptors in order (array
 element, or map key then value). Callers decide whether to descend into a

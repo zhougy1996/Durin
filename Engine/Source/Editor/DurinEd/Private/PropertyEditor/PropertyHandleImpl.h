@@ -115,7 +115,7 @@ namespace Durin::PropertyEditor
 		template<typename, typename> friend class FPropertyHandleContainer;
 		struct FPendingWrite
 		{
-			FPropertyValueSnapshotPayload Before, Normalized;
+			FPropertyValueSnapshot Before, Normalized;
 			std::optional<FPropertyValueSnapshot> RenamedKey;
 			bool PreserveOmitted = false;
 			bool Changed = false;
@@ -124,8 +124,8 @@ namespace Durin::PropertyEditor
 		auto FollowRename(const FPropertyValueSnapshot& Key) -> void;
 		auto WriteSelection(EPropertyValueSetFlags::Type Flags,
 			const std::function<std::expected<bool, std::string>(IPropertyHandle&)>& Prepare) -> std::expected<bool, std::string>;
-		auto ApplyNormalized(const FPropertyEditTarget& Target, const FPropertyValueSnapshotPayload& Normalized,
-			bool PreserveOmitted, FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>;
+		auto ApplyNormalized(const FPropertyEditTarget& Target, const FPropertyValueSnapshot& Normalized,
+			bool PreserveOmitted, const FPropertyValueSnapshot& LiveValue) -> std::expected<bool, std::string>;
 		auto SetValueFromDraft(FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags)
 			-> std::expected<bool, EPropertyWriteFailure> override;
 		template<typename TWrite>
@@ -135,7 +135,7 @@ namespace Durin::PropertyEditor
 		auto PublishSingle(EPropertyValueSetFlags::Type Flags, TWrite&& Write, bool bCaptureSnapshot)
 			-> std::expected<bool, EPropertyWriteFailure>;
 		auto WriteDraft(const FPropertyEditTarget& WriteTarget, FPropertyValueDraft& Draft, EPropertyValueSetFlags::Type Flags,
-			FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>;
+			FPropertyValueSnapshot& LiveValue) -> std::expected<bool, std::string>;
 		auto NotifyValueSet(const FPropertyEditTarget& Target, EPropertyValueSetFlags::Type Flags, bool bChanged) -> void;
 	protected:
 		auto FinishInteractiveChange() -> void override;

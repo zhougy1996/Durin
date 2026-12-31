@@ -303,7 +303,7 @@ TEST(FTransactionSerializationTests, WeakReplayDistinguishesRegisteredGarbageFro
 	}
 }
 
-TEST(FTransactionSerializationTests, LoadingRejectsIncompatibleNativeSchemaAndExpiredHardReference)
+TEST(FTransactionSerializationTests, LoadingRejectsChangedNativeVersionAndExpiredHardReference)
 {
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	TStrongObjectPtr<DObject> Reference(NewObject<DObject>());
@@ -311,6 +311,7 @@ TEST(FTransactionSerializationTests, LoadingRejectsIncompatibleNativeSchemaAndEx
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Object->Count = 8; Object->Native = 9; Object->NativeVersion = 2;
 	EXPECT_THROW(LoadSerializedObject(*Object, *State), std::runtime_error);
+	EXPECT_EQ(Object->Native, 9);
 	Object->NativeVersion = 1;
 	MarkAsGarbage(Reference.Get());
 	Object->NativeHard = Object.Get();
@@ -368,7 +369,7 @@ TEST(FTransactionDiffTests, ResurrectionWithoutAClassDefaultReportsLiveData)
 	EXPECT_FALSE(std::ranges::contains(Change->ChangedProperties, FName("Ignored")));
 }
 
-TEST(FTransactionDiffTests, DiffRejectsIncompatibleTargetsAndNativeSchemas)
+TEST(FTransactionDiffTests, DiffRejectsDifferentTargetsAndNativeVersions)
 {
 	TStrongObjectPtr<DTransactionStateObject> Object(NewObject<DTransactionStateObject>());
 	TStrongObjectPtr<DTransactionStateObject> Other(NewObject<DTransactionStateObject>());

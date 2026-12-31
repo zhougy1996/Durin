@@ -94,15 +94,11 @@ cache, and render reactions.
 ## Property Snapshots
 
 Edits capture one stable object-owned property root, normally the top-level
-member. Nested Array/Map operations may invalidate leaf addresses but cannot
-invalidate the member payload used by history. Capture or restore fails on an
-unsupported or incompatible property shape.
-
-Sessions and records use `FPropertyValueSnapshotPayload`. Encoding, exact hard
-handles, soft/weak semantics, and collector retention follow
-[Transaction records](../Transactions/TransactionRecords.md#retention-neutral-property-payload).
-The detached `FPropertyValueSnapshot` adapter is available outside history;
-committed property records use collector enumeration rather than manual roots.
+member. Array and Map changes can invalidate leaf addresses. A detached
+`FPropertyValueSnapshot` keeps the root value and its hard references alive
+for validation and publication. Drafts, map keys and rollback use the same
+capture and restore functions. Committed edits use
+[whole-object transaction records](../Transactions/TransactionRecords.md#whole-object-records).
 
 ## Property Node Lifetime
 

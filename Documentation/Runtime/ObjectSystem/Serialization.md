@@ -654,26 +654,22 @@ No diagnostic-output overload remains. Copy failure context survives detached
 storage cleanup; failed attempts to construct into live storage preserve its
 value. Pending Archive and editor contracts format explicitly at their adapters.
 
-Ordinary property snapshots record serialized hard references as the writer
-assigns object IDs. For each outermost struct value encountered, including
-array elements and map entries, the writer also visits the struct's linked
-member schema and native collector. This covers references omitted by the
-serializer. The writer appends missing keys after serialization to preserve
-the IDs in the byte stream. Snapshot capture needs no temporary GC schema
-for the selected property.
+`FPropertyValueSnapshot` owns the encoded value, weak-reference offsets and
+one deduplicated table of strong references. Serialized hard references are
+one-based indices into this table. Zero means null. The outermost Struct's
+linked reference schema and native collector contribute to the same table,
+including references omitted by serialization. Weak references store exact
+generation keys inline. Soft references store asset paths. The snapshot borrows
+its property descriptor, which must outlive the snapshot.
 
-Transaction snapshot capture opts into `EArchivePurpose::Transaction` through
-`CapturePropertyValuePayload(..., true)`. The payload preserves that mode during
-restore, and `FArchive::IsTransacting()` exposes it to serializers. Reflected
-transaction fields include Transient and exclude NonTransactional/Deprecated;
-ordinary snapshots retain their existing policy. Struct restore seeds omitted
-transaction fields from their current values. Hard-reference tables include the
-serialized transaction fields, so excluded fields do not acquire history retention.
+`CapturePropertyValue` and `RestorePropertyValue` use the PropertySnapshot
+archive purpose. Transactions use a separate object archive with their own
+field filtering and collector-managed reference table.
 
-`FTransactionObjectState` uses a nonpersistent object Archive and invokes virtual
-`DObject::Serialize`, including named native fields, rather than expanding Modify
-into independent reflected records. It owns canonical bytes, field ranges and
-schema/version evidence and a single object table for hard and weak fields.
+Whole-object transaction capture invokes virtual `DObject::Serialize`,
+including named native fields. The observation records canonical bytes, field
+ranges, field descriptors, versions and a single object table for hard and weak
+fields.
 Weak fields capture the registered generation and load an unresolved target as null.
 Soft references remain paths. Collector traversal is
 explicit and creates no per-snapshot roots. Direct construction-owned generated
@@ -689,16 +685,12 @@ restoration maintains the Outer index and direct package export registration.
 The [transaction contract](Transactions.md) covers lifecycle changes, occupied
 historical names, package dirty checkpoints and replay faults.
 
-Focused-to-object promotion supplies earlier member values as detached save
-overrides; it never edits the live object to manufacture a before snapshot.
-`RestorePropertyValuePayload(..., true)` explicitly overlays a saved projection
-onto initialized parent storage when omitted fields must survive promotion.
-Ordinary snapshot callers keep the default complete baseline. Transaction parent
-baselines preserve matching Array elements and Map values before loading selected
-Struct fields. Transaction capture rejects container shapes that cannot restore
-the selected fields while preserving omitted values. Checking whether to
-preserve parent elements must not consume a Struct baseline marker. Package
-readers consume that marker only at the corresponding Struct boundary.
+`RestorePropertyValue(..., true)` overlays a saved projection onto initialized
+parent storage so omitted fields survive publication. Ordinary restores use
+the complete baseline. Parent baselines preserve matching Array elements and
+Map values before loading selected Struct fields. Checking whether to preserve
+parent elements must not consume a Struct baseline marker. Package readers
+consume that marker only at the corresponding Struct boundary.
 
 Property snapshot capture/restore APIs return `std::expected<void, FPropertySnapshotError>`, with
 owned validation context, operation and array indices, exact reference-table
@@ -709,9 +701,16 @@ causes at presentation boundaries. The legacy Archive string adapter remains
 available to consumers requiring text. Shared property error records live in
 `DObject/PropertyDiagnostic.h`.
 
-Capture publishes its payload only on success. `RestorePropertyValue` and
-`RestorePropertyValuePayload` validate the target and snapshot type before
-decoding into the supplied storage. Unresolved hard references fail restoration.
+Capture publishes its payload only on success. Each property serializes the
+values it encounters without a preliminary traversal of the property tree.
+Capture can succeed even when a later restore needs an unavailable operation,
+such as growing an array of elements without a default constructor.
+Restore accepts the original property directly. For a different property it
+requires `CanSerializeFromTypeName` to accept the captured type. Properties
+without a serialized type name, including raw object pointers, require the
+original descriptor. Weak keys use inline storage while hard references use
+indices. The reader checks the captured weak offsets before decoding either
+representation. Unresolved hard references fail restoration.
 Even a complete decode can fail the final trailing-byte check after writing
 the target. A caller that needs the old value must isolate the read or provide
 its own recovery.

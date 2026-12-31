@@ -6329,12 +6329,12 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		Owner.Direct = Original;
 		std::expected<void, FPropertySnapshotError> Result;
 		{
-			FPropertyValueSnapshotPayload Payload;
-			ASSERT_TRUE(CapturePropertyValuePayload(Property, &Owner, 0, Payload));
-			auto& Bytes = const_cast<FByteBuffer&>(Payload.GetBytes());
+			FPropertyValueSnapshot Snapshot;
+			ASSERT_TRUE(CapturePropertyValue(Property, &Owner, 0, Snapshot));
+			auto& Bytes = const_cast<FByteBuffer&>(Snapshot.GetBytes());
 			ASSERT_GT(Bytes.size(), sizeof(uint8) + sizeof(uint64));
 			Bytes[sizeof(uint8) + sizeof(uint64)] = std::byte{'x'};
-			Result = RestorePropertyValuePayload(Property, &Owner, 0, Payload);
+			Result = RestorePropertyValue(Property, &Owner, 0, Snapshot);
 		}
 		EXPECT_FALSE(Result);
 		EXPECT_EQ(Result.error().Code, EPropertySnapshotError::ArchiveFailure);
@@ -6545,7 +6545,6 @@ TEST(FCoreDObjectReflectionTests, SoftObjectArchiveRetainsPathCauseAndFirstFailu
 		ASSERT_TRUE(Durin::CapturePropertyValue(Direct, &NullOwner, 0, Empty));
 		EXPECT_EQ(Snapshot, Expired);
 		EXPECT_NE(Expired, Empty);
-		EXPECT_NE(Expired.GetPayload(), Empty.GetPayload());
 	}
 
 	TEST(FCoreDObjectReflectionTests, WeakObjectPropertySchemaIgnoresDirectArrayAndMapTargets)

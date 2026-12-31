@@ -13,13 +13,12 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Transactions/Transaction.h"
 #include "DObject/TransactionDiff.h"
-#include "DObject/Archive.h"
 #include "DObject/PropertyChange.h"
 #include "DObject/TransactionObjectEvent.h"
 
 #include "Transactor.gen.h"
 
-namespace Durin { class DTransactor; class DTransBuffer; class DEditorEngine; }
+namespace Durin { class DTransactor; class DTransBuffer; class DEditorEngine; class FObjectReplacementMap; }
 
 namespace Durin
 {

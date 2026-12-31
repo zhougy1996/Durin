@@ -98,12 +98,12 @@ namespace Durin
 	{
 		if (const FReflectionSchemaClass* Class = FindClass(DeclaringType))
 			if (const FReflectionSchemaField* Field = FindField(*Class, DeclaringType, StoredName);
-				Field && AssetPrivate::LinkerSchema::MatchesType(Field->Type, Type)) return nullptr;
+				Field && Field->Type.CanSerializeFrom(Type)) return nullptr;
 		const FReflectionDeprecatedPropertyRoute* Match = nullptr;
 		for (const FReflectionDeprecatedPropertyRoute& Route : DeprecatedPropertyRoutes)
 		{
 			if (Route.DeclaringType != DeclaringType || Route.StoredName != StoredName
-				|| !AssetPrivate::LinkerSchema::MatchesType(Route.Type, Type)) continue;
+				|| !Route.Type.CanSerializeFrom(Type)) continue;
 			if (Match) return nullptr;
 			Match = &Route;
 		}

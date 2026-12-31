@@ -14,58 +14,43 @@
 
 namespace Durin
 {
-	auto ArePropertyTypesSame(const FProperty* A, const FProperty* B) -> bool
+	auto FProperty::SameType(const FProperty* Other) const -> bool
 	{
-		return A && A->SameType(B, EPropertyTypeMatch::Native);
+		return Other && GetClass() == Other->GetClass();
 	}
 
-	auto FProperty::SameType(const FProperty* Other, EPropertyTypeMatch Match) const -> bool
+	auto FObjectPropertyBase::SameType(const FProperty* Other) const -> bool
 	{
-		if (!Other || GetClass() != Other->GetClass() || GetArrayDim() != Other->GetArrayDim()) return false;
-		if (Match == EPropertyTypeMatch::Snapshot && this == Other) return true;
-		if ((Match == EPropertyTypeMatch::Snapshot || GetArrayDim() > 1) && GetElementSize() != Other->GetElementSize()) return false;
-		if (Match == EPropertyTypeMatch::Native && (GetValueSize() != Other->GetValueSize()
-			|| GetValueAlignment() != Other->GetValueAlignment())) return false;
-		return SameTypeDetails(*Other, Match);
+		return FProperty::SameType(Other)
+			&& ReferencedClass == static_cast<const FObjectPropertyBase*>(Other)->GetReferencedClass();
 	}
 
-	auto FObjectPropertyBase::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	auto FObjectProperty::SameType(const FProperty* Other) const -> bool
 	{
-		const auto* Type = static_cast<const FObjectPropertyBase&>(Other).GetReferencedClass();
-		if (Match == EPropertyTypeMatch::Native) return ReferencedClass == Type;
-		auto Name = [](const DClass* Class) { return Class ? Class->GetQualifiedName() : FName(); };
-		return Name(ReferencedClass) == Name(Type);
+		return FObjectPropertyBase::SameType(Other)
+			&& bIsObjectPtrWrapper == static_cast<const FObjectProperty*>(Other)->IsObjectPtrWrapper();
 	}
 
-	auto FObjectProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	auto FEnumProperty::SameType(const FProperty* Other) const -> bool
 	{
-		return FObjectPropertyBase::SameTypeDetails(Other, Match)
-			&& (Match == EPropertyTypeMatch::Snapshot || bIsObjectPtrWrapper == static_cast<const FObjectProperty&>(Other).IsObjectPtrWrapper());
+		return FProperty::SameType(Other) && GetEnum() == static_cast<const FEnumProperty*>(Other)->GetEnum();
 	}
 
-	auto FEnumProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	auto FStructProperty::SameType(const FProperty* Other) const -> bool
 	{
-		const auto* Type = static_cast<const FEnumProperty&>(Other).GetEnum();
-		if (Match == EPropertyTypeMatch::Native) return GetEnum() == Type;
-		return GetEnum() && Type && GetEnum()->GetQualifiedName() == Type->GetQualifiedName();
+		return FProperty::SameType(Other) && GetStruct() == static_cast<const FStructProperty*>(Other)->GetStruct();
 	}
 
-	auto FStructProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	auto FArrayProperty::SameType(const FProperty* Other) const -> bool
 	{
-		const auto* Type = static_cast<const FStructProperty&>(Other).GetStruct();
-		if (Match == EPropertyTypeMatch::Native) return GetStruct() == Type;
-		return GetStruct() && Type && GetStruct()->GetQualifiedName() == Type->GetQualifiedName();
+		return FProperty::SameType(Other) && Inner && Inner->SameType(static_cast<const FArrayProperty*>(Other)->GetInner());
 	}
 
-	auto FArrayProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
+	auto FMapProperty::SameType(const FProperty* Other) const -> bool
 	{
-		return Inner && Inner->SameType(static_cast<const FArrayProperty&>(Other).GetInner(), Match);
-	}
-
-	auto FMapProperty::SameTypeDetails(const FProperty& Other, EPropertyTypeMatch Match) const -> bool
-	{
-		const auto& Map = static_cast<const FMapProperty&>(Other);
-		return KeyProp && ValueProp && KeyProp->SameType(Map.GetKeyProp(), Match) && ValueProp->SameType(Map.GetValueProp(), Match);
+		if (!FProperty::SameType(Other) || !KeyProp || !ValueProp) return false;
+		const auto* Map = static_cast<const FMapProperty*>(Other);
+		return KeyProp->SameType(Map->GetKeyProp()) && ValueProp->SameType(Map->GetValueProp());
 	}
 
 	auto FProperty::GetDeprecatedName() const -> std::optional<FName>

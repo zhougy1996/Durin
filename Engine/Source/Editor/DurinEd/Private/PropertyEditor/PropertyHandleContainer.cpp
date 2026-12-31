@@ -160,7 +160,7 @@ namespace Durin::PropertyEditor
 				{
 					auto& Segment = Target.Path.back();
 					Segment.Selector = EPropertyPathSelector::MapKey;
-					Segment.MapKey = Key->GetPayload();
+					Segment.MapKey = *Key;
 					Segment.MapKeyData = SerializeMapPathKey(*Key);
 				}
 				Targets.push_back(MakePropertyHandle(std::move(Target)));

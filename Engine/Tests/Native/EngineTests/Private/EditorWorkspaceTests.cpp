@@ -19,7 +19,6 @@
 #include "Asset/AssetPicker.h"
 #include "Asset/Load.h"
 #include "Editor/EditorEngine.h"
-#include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"
 #include "Toolkits/AssetEditorSession.h"
@@ -57,7 +56,6 @@ namespace
 
 TEST(FEditorTransactorOwnershipTests, OwnsTransientBufferAndClearsOpenHistoryOnShutdown)
 {
-	std::expected<void, Durin::FPropertySnapshotError> SnapshotResult;
 	Durin::Testing::InitializeAssetSystemForTests();
 	auto* Editor = Durin::NewObject<Durin::DEditorEngine>();
 	ASSERT_NE(Editor, nullptr);
@@ -84,11 +82,6 @@ TEST(FEditorTransactorOwnershipTests, OwnsTransientBufferAndClearsOpenHistoryOnS
 	const auto Scope = Buffer->Begin("test", "Open during shutdown");
 	ASSERT_GE(Scope, 0);
 	Buffer->SetPrimaryUndoObject(Editor);
-	const Durin::FPropertyEditTarget Target =
-		Durin::FPropertyEditTarget::ForMember(Editor, TransProperty);
-	Durin::FPropertyValueSnapshotPayload Snapshot;
-	std::string Error;
-	ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValuePayload(TransProperty, Editor, 0, Snapshot))) << Durin::ToString(SnapshotResult.error());
 	Editor->SetFlags(Durin::EObjectFlags::Transactional);
 	ASSERT_TRUE(Editor->Modify(false));
 	Editor->BeginDestroy();

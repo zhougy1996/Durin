@@ -219,10 +219,10 @@ namespace Durin
 		{
 			const auto* A = ParameterProperties[Index];
 			const auto* B = Other.ParameterProperties[Index];
-			if ((A->GetPropertyFlags() & Roles) != (B->GetPropertyFlags() & Roles) || !ArePropertyTypesSame(A, B))
+			if ((A->GetPropertyFlags() & Roles) != (B->GetPropertyFlags() & Roles) || !A->SameType(B))
 				return false;
 		}
-		return ReturnProperty ? Other.ReturnProperty && ArePropertyTypesSame(ReturnProperty, Other.ReturnProperty)
+		return ReturnProperty ? ReturnProperty->SameType(Other.ReturnProperty)
 			: !Other.ReturnProperty;
 	}
 

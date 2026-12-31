@@ -18,6 +18,7 @@
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
 #include "../../../../Source/Runtime/Engine/Private/Asset/CookMemoryBudget.h"
+#include "../../../../Source/Runtime/Engine/Private/Asset/CookOutputInternal.h"
 #include "../../../../Source/Runtime/Engine/Private/Asset/CookDependencyDiscovery.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
@@ -532,7 +533,7 @@ TEST(FCookStateTests, IsCanonicalVersionedAndRejectsCorruption)
 	ASSERT_EQ(Decoded.Entries.size(), 2u);
 	EXPECT_EQ(Decoded.Entries[0].VirtualPackagePath, "/Game/A");
 	EXPECT_EQ(Decoded.Entries[0].BuildDependencies, State.Entries[1].BuildDependencies);
-	EXPECT_EQ(First[4], std::byte{9});
+	EXPECT_EQ(First[4], std::byte{AssetPrivate::CookStateVersion});
 	EXPECT_FALSE(DecodeCookState(First, FXxHash128{1, 3}, Decoded));
 	EXPECT_TRUE(Decoded.Entries.empty());
 	for (size_t Size = 0; Size < First.size(); ++Size)
@@ -542,7 +543,7 @@ TEST(FCookStateTests, IsCanonicalVersionedAndRejectsCorruption)
 	}
 	auto Trailing = First; Trailing.push_back(std::byte{0});
 	EXPECT_FALSE(DecodeCookState(Trailing, FXxHash128{1, 2}, Decoded));
-	First[4] = std::byte{8};
+	First[4] = std::byte{AssetPrivate::CookStateVersion - 1};
 	EXPECT_FALSE(DecodeCookState(First, FXxHash128{1, 2}, Decoded));
 }
 

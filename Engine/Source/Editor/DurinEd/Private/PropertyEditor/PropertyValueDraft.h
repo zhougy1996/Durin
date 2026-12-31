@@ -22,7 +22,7 @@ namespace Durin
 		static auto SupportsCoordinateDraft(const FPropertyEditTarget& Target) -> bool;
 		auto IsCoordinateDraft() const -> bool { return bCoordinates; }
 
-		explicit FPropertyValueDraft(const FPropertyEditTarget& Target, const FPropertyValueSnapshotPayload* InitialValue = nullptr)
+		explicit FPropertyValueDraft(const FPropertyEditTarget& Target, const FPropertyValueSnapshot* InitialValue = nullptr)
 			: Property(Target.SnapshotProperty), ArrayIndex(Target.SnapshotArrayIndex)
 		{
 			Context.Root = Property ? Property->NamePrivate.ToString() : std::string{};
@@ -39,10 +39,10 @@ namespace Durin
 				InitializationError = Reject(EPropertyValueDraftError::Lifecycle).error();
 			if (!IsValid()) return;
 
-			FPropertyValueSnapshotPayload Current;
+			FPropertyValueSnapshot Current;
 			if (!InitialValue)
 			{
-				if (const auto Result = CapturePropertyValuePayload(Property, Target.SnapshotContainer, ArrayIndex, Current); !Result)
+				if (const auto Result = CapturePropertyValue(Property, Target.SnapshotContainer, ArrayIndex, Current); !Result)
 				{
 					InitializationError = SnapshotFailure(EPropertyValueDraftError::Capture, Result.error()).error();
 					return;
@@ -73,10 +73,10 @@ namespace Durin
 		auto GetRootContainer() const -> void* { return Memory; }
 		auto GetRootArrayIndex() const -> uint32 { return ArrayIndex; }
 
-		auto Restore(const FPropertyValueSnapshotPayload& Snapshot) -> std::expected<void, FPropertyValueDraftError>
+		auto Restore(const FPropertyValueSnapshot& Snapshot) -> std::expected<void, FPropertyValueDraftError>
 		{
 			if (!IsValid()) return std::unexpected(InitializationError);
-			const auto Result = RestorePropertyValuePayload(Property, Memory, ArrayIndex, Snapshot);
+			const auto Result = RestorePropertyValue(Property, Memory, ArrayIndex, Snapshot);
 			if (!Result) return SnapshotFailure(EPropertyValueDraftError::Restore, Result.error());
 			return {};
 		}
@@ -122,14 +122,6 @@ namespace Durin
 			if (IsCoordinateDraft()) return {};
 			if (auto Result = Capture(References); !Result)
 				return std::unexpected(FormatPropertyValueDraftError(Result.error()));
-			return {};
-		}
-
-		auto Capture(FPropertyValueSnapshotPayload& OutSnapshot) const -> std::expected<void, FPropertyValueDraftError>
-		{
-			if (!IsValid()) return std::unexpected(InitializationError);
-			const auto Result = CapturePropertyValuePayload(Property, Memory, ArrayIndex, OutSnapshot);
-			if (!Result) return SnapshotFailure(EPropertyValueDraftError::Capture, Result.error());
 			return {};
 		}
 

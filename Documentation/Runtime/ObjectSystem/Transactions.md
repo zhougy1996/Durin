@@ -107,10 +107,13 @@ Editor object records and domain commands use this same runtime identity.
 `FSerializedObjectInfo` composes capture-time `FTransactionObjectId`, persistent
 target/class/Outer/package references and supported flags. The ID owns original
 Name and path text without mixing identity with change flags.
-`FTransactionSerializationContext` owns schema, versions, frozen field
-exclusions and archive-recorded reference offsets. Its schema compares the
-reflected layout and ordered field descriptors, including native field versions
-and interned property types. Type handles stay in the in-memory context.
+`FTransactionSerializationContext` owns the ordered descriptors of the top-level
+fields actually serialized, versions, frozen field exclusions and archive-recorded
+reference offsets. Replay checks each descriptor before reading its value and
+requires all descriptors and payload bytes to be consumed. The descriptors
+include native field versions and interned property types. Type handles stay
+in memory. Transactions do not walk the reflected class separately or detect
+changes inside a same-named Struct with an unchanged type version.
 Capture uses `FObjectArchive`, includes reflected and native
 serialized fields, and records soft references as paths. A weak field resolves its exact generation
 against the object registry at capture, including objects marked garbage. A destroyed
@@ -216,7 +219,7 @@ writes replacement objects into those slots. An exact persistent reference recor
 the new object key; logical references retain their subobject resolution rules.
 Actor annotations visit their cached component and attachment slots in place. The editor owns history fixup for ordinary replacement and the batch reset for [instance replacement and package reload](../../Editor/Architecture/Transactions/TransactionRecords.md#controlled-reinstancing).
 
-Ordinary diffing requires the same exact target, class and compatible transfer schema. It
+Ordinary diffing requires the same exact target, class and matching field descriptors and versions. It
 reports actual changed reflected member names and compares the remaining native
 stream, including unnamed bytes. Reflected lengths may change without inventing
 native changes; overlapping or out-of-bounds ranges fail. Full diff compares Name,
