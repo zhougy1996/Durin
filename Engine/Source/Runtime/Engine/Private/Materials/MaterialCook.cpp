@@ -2,6 +2,7 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "Shader/Shader.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MaterialParameters.h"
 #include "Materials/MaterialShared.h"
 #include "Texture/Texture.h"
@@ -21,7 +22,7 @@
 
 namespace Durin
 {
-	auto DMaterialInterface::BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void
+	auto DMaterialInterface::BeginMaterialCookPreparation(FCookedPlatformData& Preparation, const FMaterialShaderMapSource& Source) -> void
 	{
 		const auto Target = Preparation.GetPlatform();
 		if (!Target) { Preparation.Result = {EObjectCookError::InvalidInput, "Material Cook target or configuration is unsupported."}; return; }
@@ -104,7 +105,7 @@ namespace Durin
 		{
 			if (Preparation.CheckCancellation()) return;
 			const FMaterialCompilationConfiguration Configuration{Level, Quality, Backend};
-			auto Built = ResolveMaterialShaderMapInputs(*this, Configuration, ShaderTarget);
+			auto Built = Source.BuildInputs(Configuration, ShaderTarget);
 			if (!Built)
 			{
 				Preparation.Result = {EObjectCookError::Preparation, Built.error()};
@@ -112,7 +113,7 @@ namespace Durin
 				return;
 			}
 			auto& Resource = Work->Resources.emplace_back(std::make_shared<FMaterialResource>(Configuration));
-			if (!Resource->BeginCompileShaderMap(*this, std::move(*Built)))
+			if (!Resource->BeginCompileShaderMap(*this, *Source.Chain.Root, std::move(*Built)))
 			{
 				Preparation.Result = {EObjectCookError::Preparation,
 					FormatMaterialProgramDiagnostics(Resource->GetResourceDiagnostics(), "Material Cook submission failed.")};
@@ -123,12 +124,10 @@ namespace Durin
 
 		struct FOwnerStamp { FObjectKey Owner; uint64 Authored; };
 		std::vector<FOwnerStamp> Owners;
-		for (const DMaterialInterface* Owner = this; Owner; Owner = Owner->GetParent()) {
-			const auto Revision = Owner->GetMaterialContentRevision();
-			Owners.push_back({FObjectKey(Owner), Revision});
-		}
-		const auto* Base = Cast<DMaterial>(Owners.back().Owner.ResolveObjectPtr());
-		check(Base);
+		for (const auto* Instance : Source.Chain.Instances())
+			Owners.push_back({FObjectKey(Instance), Instance->GetMaterialContentRevision()});
+		const auto* Base = Source.Chain.Root;
+		Owners.push_back({FObjectKey(Base), Base->GetMaterialContentRevision()});
 		Preparation.ValidatePreparedInputs = [Summary = Base->GetCachedExpressionData(), Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
 			if (ShaderRevision != GetShaderReloadGeneration()) return false;
 			const auto* Root = Cast<DMaterial>(Owners.back().Owner.ResolveObjectPtr());
@@ -147,7 +146,9 @@ namespace Durin
 	{
 		Super::OnCookEvent(Event, Context);
 		if (Event != ECookEvent::PlatformCookDependencies || !Context.bCooking || !Context.Result
-			|| ResolveShaderResourceOwner() != this || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+			|| GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		const FMaterialShaderMapSource Source(*this);
+		if (!Source.Properties || Source.Properties->ShaderOwner != this) return;
 		const auto Platform = ParseTargetPlatform(Context.Target.Platform);
 		const auto* Target = Platform ? ResolveTargetPlatform(*Platform) : nullptr;
 		if (!Target)
@@ -170,7 +171,7 @@ namespace Durin
 		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
 			if (Context.CheckCancellation()) return;
-			const auto Built = ResolveMaterialShaderMapInputs(*this, {Level, Quality}, Target->GetCookedShaderTarget());
+			const auto Built = Source.BuildInputs({Level, Quality}, Target->GetCookedShaderTarget());
 			if (!Built)
 			{
 				Context.Result = {EObjectCookError::Preparation, Built.error()};
@@ -200,11 +201,14 @@ namespace Durin
 		Super::BeginCacheForCookedPlatformData(TargetPlatform);
 		FCookedPlatformData::Begin(*this, TargetPlatform, [this](FCookedPlatformData& Context) {
 			if (IsDynamicInstance()) return;
-			if (ResolveShaderResourceOwner() != this)
+			const FMaterialShaderMapSource Source(*this);
+			if (!Source.Properties)
 			{
-				FResolvedMaterialProperties Properties;
-				if (auto Valid = ResolveMaterialProperties(*this, Properties); !Valid)
-					Context.Result = {EObjectCookError::InvalidInput, Valid.error()};
+				Context.Result = {EObjectCookError::InvalidInput, Source.Properties.error()};
+				return;
+			}
+			if (Source.Properties->ShaderOwner != this)
+			{
 				Context.ValidatePreparedInputs = [this] {
 					const auto* Owner = ResolveShaderResourceOwner();
 					return Owner && Owner != this;
@@ -213,7 +217,7 @@ namespace Durin
 			}
 			if (!GetAssetRuntimeConfiguration().RequiresCookedPayload())
 			{
-				BeginMaterialCookPreparation(Context);
+				BeginMaterialCookPreparation(Context, Source);
 				return;
 			}
 			if (GetAssetRuntimeConfiguration().GetCookTargetPlatform() != Context.GetTargetPlatform() || !CookedProgramData.HasData())

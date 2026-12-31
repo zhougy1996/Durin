@@ -69,8 +69,9 @@ namespace Durin
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
 			if (IsValid(Owner))
 			{
-				if (Owner->HasUnsubmittedEdits())
-					Owner->RescheduleMaterialEdit();
+				if (!Owner->HasUnsubmittedEdits()) continue;
+				const auto Resolved = ResolveMaterialProperties(*Owner);
+				Owner->RescheduleMaterialEdit(Resolved ? &*Resolved : nullptr);
 			}
 	}
 

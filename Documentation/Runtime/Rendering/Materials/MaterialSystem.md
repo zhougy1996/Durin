@@ -491,7 +491,13 @@ request.
 
 Creating an empty material leaves shader preparation unrequested. Editing follows
 the selected compile mode. Explicit preparation, Cook and drawing all select the nearest
-static permutation owner on a valid chain. A base material owns its program.
+static permutation owner on a valid chain. A query gathers instances from the
+leaf to the root, then applies property overrides from the root down. The
+result includes the root, effective properties, canonical shader properties
+and shader owner. Only the editor requests per-field source keys. A cutoff
+set on an opaque parent still applies if a child enables masking.
+
+A base material owns its program.
 An enabled static switch override or a change to canonical shader properties
 selects the instance instead. Depth-only and parameter-only children share
 the owner's resource and diagnostics for each configuration. They

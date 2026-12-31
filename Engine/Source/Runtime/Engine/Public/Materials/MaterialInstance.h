@@ -68,7 +68,6 @@ namespace Durin
 #endif
 
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
-		ENGINE_API auto GetStaticProperties() const -> const FMaterialStaticProperties& override;
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata> override;
 		ENGINE_API auto GetLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool;
 		auto HasLocalParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) const -> bool
@@ -164,8 +163,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialInstanceEditorOnlyData::StaticClass(); }
 #endif
-
-		mutable FMaterialStaticProperties ResolvedStaticProperties;
 	};
 
 	// Persistent asset class for authored overrides.

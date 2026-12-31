@@ -16,6 +16,7 @@ namespace Durin
 	struct FMaterialShaders;
 #if DURIN_WITH_EDITOR
 	struct FMaterialShaderMapId;
+	class DMaterial;
 	struct FMaterialShaderMapInputs;
 #endif
 
@@ -72,7 +73,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		auto BeginRequest(DMaterialInterface& Owner) -> void;
 		auto CacheAuthoredShaders(DMaterialInterface& Owner) -> bool;
-		auto BeginCompileShaderMap(DMaterialInterface& Source, FMaterialShaderMapInputs Inputs) -> bool;
+		auto BeginCompileShaderMap(DMaterialInterface& Source, const DMaterial& Base, FMaterialShaderMapInputs Inputs) -> bool;
 #endif
 		auto LoadCookedShaders(DMaterialInterface& Owner) -> bool;
 		static void PropagateShaderChanges(const std::unordered_set<DMaterialInterface*>& Owners);

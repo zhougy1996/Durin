@@ -1,4 +1,5 @@
 #include "Materials/MaterialInterface.h"
+#include "MaterialInheritanceChain.h"
 #include "Materials/MaterialShared.h"
 #if DURIN_WITH_EDITOR
 #include "MaterialEditCompileQueue.h"
@@ -68,8 +69,6 @@ namespace Durin
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
-
-		const FMaterialStaticProperties GDefaultMaterialStaticProperties;
 
 #if DURIN_WITH_EDITOR
 		template <typename Predicate>
@@ -190,7 +189,8 @@ namespace Durin
 			if (auto* Material = Cast<DMaterialInterface>(Handle.ResolveObjectPtr()))
 			{
 				Material->CompilationState.AdvanceAuthoredRevision();
-				Material->ScheduleMaterialEdit();
+				const auto Resolved = ResolveMaterialProperties(*Material);
+				Material->ScheduleMaterialEdit(Resolved ? &*Resolved : nullptr);
 				Changed.push_back(Material);
 			}
 		if (!Changed.empty())
@@ -201,58 +201,61 @@ namespace Durin
 #endif
 	}
 
-	// Walk to a valid base before accepting any override. The depth bound also stops cycles.
-	struct FMaterialParentChain
+	FMaterialInheritanceChain::FMaterialInheritanceChain(const DMaterialInterface& Material)
 	{
-		std::array<const DMaterialInstance*, MaterialMaximumParentDepth - 1> Instances;
-		size_t Count = 0;
-
-		auto Gather(const DMaterialInterface* Current) -> const DMaterial*
+		const auto* Current = &Material;
+		while (IsValid(Current))
 		{
-			while (IsValid(Current))
-			{
-				if (const auto* Base = Cast<DMaterial>(Current)) return Base;
-				const auto* Instance = Cast<DMaterialInstance>(Current);
-				if (!Instance || Count == Instances.size()) break;
-				Instances[Count++] = Instance;
-				Current = Instance->GetParent();
-			}
-			return nullptr;
+			Root = Cast<DMaterial>(Current);
+			if (Root) return;
+			const auto* Instance = Cast<DMaterialInstance>(Current);
+			if (!Instance || Count == Parents.size()) return;
+			Parents[Count++] = Instance;
+			Current = Instance->GetParent();
 		}
-	};
+	}
 
-	auto ResolveMaterialProperties(const DMaterialInterface& Material,
-		FResolvedMaterialProperties& OutProperties) -> std::expected<void, std::string>
+	auto FMaterialInheritanceChain::ResolveProperties(FMaterialPropertySources* Sources) const
+		-> std::expected<FResolvedMaterialProperties, std::string>
 	{
-		CheckMaterialQueryThread();
-		FMaterialParentChain Chain;
-		const auto* Root = Chain.Gather(&Material);
 		if (!Root)
 		{
-			if (Chain.Count == Chain.Instances.size())
+			if (Count == Parents.size())
 				return std::unexpected("Material parent chain exceeds 64 owners or contains a cycle.");
 			return std::unexpected("Material parent chain has no valid root material.");
 		}
-		FResolvedMaterialProperties Result;
-		Result.Root = FObjectKey(const_cast<DMaterial*>(Root));
-		Result.Properties = Root->GetStaticProperties();
-		if (const auto Validation = ValidateMaterialStaticProperties(Result.Properties); !Validation) return Validation;
-		Result.Sources.fill(Result.Root);
-		while (Chain.Count)
+		FResolvedMaterialProperties Result{Root, Root, Root->GetStaticProperties(), {}};
+		if (auto Valid = ValidateMaterialStaticProperties(Result.Properties); !Valid) return std::unexpected(Valid.error());
+		Result.ShaderProperties = CanonicalizeMaterialShaderProperties(Result.Properties);
+		if (Sources) Sources->fill(FObjectKey(Root));
+		for (size_t Index = Count; Index > 0; --Index)
 		{
-			const auto* Instance = Chain.Instances[--Chain.Count];
+			const auto* Instance = Parents[Index - 1];
+			if (Instance->IsDynamicInstance()) continue;
+			if (!Instance->GetStaticBoolOverrides().empty()) Result.ShaderOwner = Instance;
 			const auto& Overrides = Instance->GetPropertyOverrides();
-			if (const auto Validation = ValidateMaterialStaticProperties(Overrides.Values); !Validation) return Validation;
+			if (!Overrides.HasAnyOverride()) continue;
+			if (auto Valid = ValidateMaterialStaticProperties(Overrides.Values); !Valid) return std::unexpected(Valid.error());
+			// Keep inactive values intact. A child can enable masking after a parent sets its cutoff.
 			Overrides.ApplyTo(Result.Properties);
+			const auto ShaderProperties = CanonicalizeMaterialShaderProperties(Result.Properties);
+			if (ShaderProperties != Result.ShaderProperties) Result.ShaderOwner = Instance;
+			Result.ShaderProperties = ShaderProperties;
+			if (!Sources) continue;
 			const std::array Enabled{Overrides.bOverrideBlendMode, Overrides.bOverrideShadingModel,
 				Overrides.bOverrideOpacityMaskThreshold, Overrides.bOverrideTwoSided,
 				Overrides.bOverrideDepthWritePolicy};
-			for (size_t Index = 0; Index < Enabled.size(); ++Index)
-				if (Enabled[Index]) Result.Sources[Index] = FObjectKey(const_cast<DMaterialInstance*>(Instance));
+			for (size_t Field = 0; Field < Enabled.size(); ++Field)
+				if (Enabled[Field]) (*Sources)[Field] = FObjectKey(Instance);
 		}
-		Result.ShaderProperties = CanonicalizeMaterialShaderProperties(Result.Properties);
-		OutProperties = Result;
-		return {};
+		return Result;
+	}
+
+	auto ResolveMaterialProperties(const DMaterialInterface& Material, FMaterialPropertySources* Sources)
+		-> std::expected<FResolvedMaterialProperties, std::string>
+	{
+		CheckMaterialQueryThread();
+		return FMaterialInheritanceChain(Material).ResolveProperties(Sources);
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -281,21 +284,19 @@ namespace Durin
 	void DMaterialInterface::RefreshEliminatedReferences(std::span<DObject* const> Owners)
 	{
 		// Public discovery excludes private graphs and garbage retained by undo.
-		std::unordered_set<DMaterialInterface*> Changed;
+		std::unordered_set<const DMaterialInterface*> Changed;
 		for (auto* Object : Owners)
 			if (auto* Material = Cast<DMaterialInterface>(Object)) Changed.insert(Material);
 		if (Changed.empty()) return;
-		std::unordered_set<DMaterialInterface*> Visited;
 		std::vector<DMaterialInterface*> Broken;
 		for (auto* Owner : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::IncludeUnpublished))
 		{
 			if (!Owner->RenderProxy || !Owner->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
 				|| Owner->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed)) continue;
-			Visited.clear();
-			auto* Node = Owner;
-			while (Node && !Changed.contains(Node) && Visited.insert(Node).second) Node = Node->GetParent();
-			if (!Changed.contains(Node)) continue;
-			if (Owner->ResolveShaderResourceOwner()) Owner->RebindProxyParameters();
+			const FMaterialInheritanceChain Chain(*Owner);
+			if (!Changed.contains(Chain.Root) && !std::ranges::any_of(Chain.Instances(),
+				[&](const auto* Instance) { return Changed.contains(Instance); })) continue;
+			if (Chain.Root) Owner->RenderProxy->RebindParameters(Owner->CaptureProxyParameters(true));
 			else Broken.push_back(Owner);
 		}
 		RefreshRenderProxies(Broken);
@@ -352,19 +353,19 @@ namespace Durin
 		return CompilationState.AuthoredRevision;
 	}
 
-	auto DMaterialInterface::ScheduleMaterialEdit() -> void
+	auto DMaterialInterface::ScheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void
 	{
 		CheckMaterialQueryThread();
 		if (IsDynamicInstance()) return;
 		for (const auto& Resource : MaterialResources) Resource->InvalidateShaders();
-		RescheduleMaterialEdit();
+		RescheduleMaterialEdit(Resolved);
 	}
 
-	auto DMaterialInterface::RescheduleMaterialEdit() -> void
+	auto DMaterialInterface::RescheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void
 	{
 		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		CompilationState.LastObservedShaderProperties = CanonicalizeMaterialShaderProperties(GetStaticProperties());
-		const auto* Base = GetMaterial();
+		CompilationState.LastObservedShaderProperties = Resolved ? Resolved->ShaderProperties : FMaterialStaticProperties{};
+		const auto* Base = Resolved ? Resolved->Root : nullptr;
 		const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
 		if (Mode == EMaterialEditCompileMode::Immediate)
 		{
@@ -411,7 +412,8 @@ namespace Durin
 	{
 		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		auto& State = CompilationState;
-		if (const auto* Source = ResolveShaderResourceOwner(); Source && Source != this)
+		const auto Resolved = ResolveMaterialProperties(*this);
+		if (Resolved && Resolved->ShaderOwner != this)
 		{
 			const bool WasLocal = !MaterialResources.empty() || State.LastObservedShaderProperties.has_value();
 			if (WasLocal)
@@ -423,9 +425,9 @@ namespace Durin
 			State.SubmittedRevision = State.AuthoredRevision;
 			return;
 		}
-		if (OnlyIfShaderChanged && CanonicalizeMaterialShaderProperties(GetStaticProperties()) == State.LastObservedShaderProperties) return;
+		if (OnlyIfShaderChanged && Resolved && Resolved->ShaderProperties == State.LastObservedShaderProperties) return;
 		State.AdvanceAuthoredRevision();
-		ScheduleMaterialEdit();
+		ScheduleMaterialEdit(Resolved ? &*Resolved : nullptr);
 	}
 
 #endif
@@ -486,8 +488,7 @@ namespace Durin
 
 	auto DMaterialInterface::GetMaterial() const -> const DMaterial*
 	{
-		FMaterialParentChain Chain;
-		return Chain.Gather(this);
+		return FMaterialInheritanceChain(*this).Root;
 	}
 
 	auto DMaterialInterface::GetParent() const -> DMaterialInterface*
@@ -497,23 +498,8 @@ namespace Durin
 
 	auto DMaterialInterface::ResolveShaderResourceOwner() const -> const DMaterialInterface*
 	{
-		FMaterialParentChain Chain;
-		const auto* Root = Chain.Gather(this);
-		if (!Root) return nullptr;
-		auto Properties = Root->GetStaticProperties();
-		const DMaterialInterface* Owner = Root;
-		while (Chain.Count)
-		{
-			const auto* Instance = Chain.Instances[--Chain.Count];
-			if (Instance->IsDynamicInstance()) continue;
-			const auto& Overrides = Instance->GetPropertyOverrides();
-			if (!Instance->GetStaticBoolOverrides().empty()) Owner = Instance;
-			if (!Overrides.HasAnyOverride()) continue;
-			const auto Parent = CanonicalizeMaterialShaderProperties(Properties);
-			Overrides.ApplyTo(Properties);
-			if (CanonicalizeMaterialShaderProperties(Properties) != Parent) Owner = Instance;
-		}
-		return Owner;
+		const auto Resolved = FMaterialInheritanceChain(*this).ResolveProperties();
+		return Resolved ? Resolved->ShaderOwner : nullptr;
 	}
 
 	auto DMaterialInterface::ResolveShaderResourceOwner() -> DMaterialInterface*
@@ -521,9 +507,10 @@ namespace Durin
 		return const_cast<DMaterialInterface*>(std::as_const(*this).ResolveShaderResourceOwner());
 	}
 
-	auto DMaterialInterface::GetStaticProperties() const -> const FMaterialStaticProperties&
+	auto DMaterialInterface::GetStaticProperties() const -> FMaterialStaticProperties
 	{
-		return GDefaultMaterialStaticProperties;
+		const auto Resolved = ResolveMaterialProperties(*this);
+		return Resolved ? Resolved->Properties : FMaterialStaticProperties{};
 	}
 
 #if DURIN_WITH_EDITOR
@@ -539,21 +526,23 @@ namespace Durin
 	{
 		CheckMaterialQueryThread();
 		OutTextures.clear();
+		const FMaterialInheritanceChain Chain(*this);
+		const auto Properties = Chain.ResolveProperties();
+		if (!Properties) return;
 		const auto Gather = [&](const FMaterialShaderMap* Program) {
 			if (!Program) return;
 			for (const auto& TextureParameter : Program->GetUniformExpressionSet().TextureParameters)
 			{
-				FMaterialParameterMetadata Resolved;
 				const auto* Name = TextureParameter.Id.GetName();
-				if (!Name || !ResolveParameterValueByInfo(EMaterialParameterType::Texture, {.Name = *Name}, Resolved)) continue;
-				auto* Texture = Resolved.Value.GetTexture().Texture.Get();
+				if (!Name) continue;
+				const auto* Definition = Chain.Root->FindParameterDefinition(EMaterialParameterType::Texture, FName(*Name));
+				if (!Definition) continue;
+				auto* Texture = Chain.ResolveParameter(*Definition).Value.GetTexture().Texture.Get();
 				if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
 			}
 		};
-		const auto* Owner = ResolveShaderResourceOwner();
-		if (!Owner) return;
 		const auto Active = GetRenderingConfiguration();
-		for (const auto& Resource : Owner->MaterialResources)
+		for (const auto& Resource : Properties->ShaderOwner->MaterialResources)
 			if (Resource->Configuration.MatchesBackendAndQuality(Active))
 				Gather(Resource->GetGameThreadShaderMap().get());
 	}
@@ -589,25 +578,23 @@ namespace Durin
 		{
 			auto* Owner = Cast<DMaterialInstance>(Material);
 			if (!IsValid(Owner)) continue;
-			FResolvedMaterialProperties Resolved;
-			const auto Error = ResolveMaterialProperties(*Owner, Resolved);
-			if (Error) continue;
+			const auto Resolved = ResolveMaterialProperties(*Owner);
+			if (Resolved) continue;
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owner);
 			for (const auto& Resource : Owner->MaterialResources)
-				Resource->RejectShaderMap(Error.error());
+				Resource->RejectShaderMap(Resolved.error());
 			Broken.push_back(Owner);
 		}
 		FMaterialUpdateContext::Refresh(Broken);
 		Super::BeginDestroy();
 	}
 
-	auto DMaterialInterface::CaptureProxyParameters() const -> FMaterialProxyParameters
+	auto DMaterialInterface::CaptureProxyParameters(bool HasRoot) const -> FMaterialProxyParameters
 	{
 		FMaterialProxyParameters State;
 		if (const auto* Instance = Cast<DMaterialInstance>(this))
 		{
-			// Gather validates the entire chain before creating any ancestor proxies.
-			if (GetMaterial())
+			if (HasRoot)
 				if (auto* Parent = Instance->GetParent()->GetRenderProxy()) State.Parent = Parent->Parameters;
 			Instance->VisitLocalParameterOverrides([&](const FMaterialParameterInfo& Info, const FGuid&, const FMaterialParameterValue& Value) {
 				if (!Info.IsGlobal()) return;
@@ -626,11 +613,6 @@ namespace Durin
 		if (RenderProxy && IsRenderingThreadRunning()) RenderProxy->RefreshTextureBindings();
 	}
 
-	void DMaterialInterface::RebindProxyParameters() const
-	{
-		if (RenderProxy) RenderProxy->RebindParameters(CaptureProxyParameters());
-	}
-
 #if DURIN_WITH_EDITOR
 	void DMaterialInterface::RebindMaterialParameters()
 	{
@@ -638,7 +620,7 @@ namespace Durin
 		const auto Dependents = Context.GetMaterialsAffectedByMaterial(this);
 		const auto Rebind = [](DMaterialInterface& Owner) {
 			if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
-			Owner.RebindProxyParameters();
+			if (Owner.RenderProxy) Owner.RenderProxy->RebindParameters(Owner.CaptureProxyParameters(Owner.GetMaterial() != nullptr));
 		};
 		Rebind(*this);
 		for (auto* Owner : Dependents)
@@ -657,6 +639,6 @@ namespace Durin
 				if (Owner != this && Owner->RenderProxy) Proxies.push_back(Owner->RenderProxy.get());
 		}
 		if (Key) RenderProxy->UpdateParameter(*Key, Value, std::move(Proxies));
-		else RenderProxy->RebindParameters(CaptureProxyParameters(), std::move(Proxies));
+		else RenderProxy->RebindParameters(CaptureProxyParameters(GetMaterial() != nullptr), std::move(Proxies));
 	}
 }

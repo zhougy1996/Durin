@@ -86,15 +86,13 @@ namespace Durin
 		return {.Digest = FXxHash128::HashBuffer(KeyStorage)};
 	}
 
-	auto ResolveMaterialShaderMapInputs(const DMaterialInterface& Material, const FMaterialCompilationConfiguration& Configuration,
-		std::optional<FShaderTargetIdentity> CookTarget) -> std::expected<FMaterialShaderMapInputs, std::string>
+	auto FMaterialShaderMapSource::BuildInputs(const FMaterialCompilationConfiguration& Configuration,
+		std::optional<FShaderTargetIdentity> CookTarget) const -> std::expected<FMaterialShaderMapInputs, std::string>
 	{
+		if (!Properties) return std::unexpected(Properties.error());
 		MaterialReload::Discover();
-		FResolvedMaterialProperties MaterialProperties;
-		if (auto Result = ResolveMaterialProperties(Material, MaterialProperties); !Result) return std::unexpected(Result.error());
-		const auto* BaseMaterial = Cast<DMaterial>(MaterialProperties.Root.ResolveObjectPtr());
-		if (!BaseMaterial) return std::unexpected("Material compiler root is unavailable.");
-		if (auto Valid = ValidateMaterialConfiguration(BaseMaterial->GetDomain(), MaterialProperties.Properties); !Valid)
+		const auto* BaseMaterial = Properties->Root;
+		if (auto Valid = ValidateMaterialConfiguration(BaseMaterial->GetDomain(), Properties->Properties); !Valid)
 			return std::unexpected(Valid.error());
 		FMaterialShaderMapInputs Inputs;
 		auto* ShaderBuild = IShaderBuildModule::Get();
@@ -117,7 +115,7 @@ namespace Durin
 		if (!Producer) return std::unexpected(Producer.error());
 		CompilerIdentity += ";producer=" + *Producer;
 		Inputs.Selection = {SelectedTarget, Configuration.Quality, Configuration.FeatureLevel, !CookTarget};
-		Inputs.Layout = AcquireMaterialShaderMapLayout(MaterialProperties.ShaderProperties, Inputs.Selection, BaseMaterial->GetDomain());
+		Inputs.Layout = AcquireMaterialShaderMapLayout(Properties->ShaderProperties, Inputs.Selection, BaseMaterial->GetDomain());
 		const auto& Options = Inputs.Layout->ManifestOptions;
 		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
 		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
@@ -145,9 +143,7 @@ namespace Durin
 		for (const auto& Parameter : Summary->Parameters)
 		{
 			if (Parameter.GetType() != EMaterialParameterType::StaticSwitch) continue;
-			FMaterialParameterMetadata Effective;
-			if (!Material.ResolveParameterValueByInfo(Parameter.GetType(), Parameter.GetParameterInfo(), Effective))
-				return std::unexpected("Cannot resolve static switch " + Parameter.Name.ToString());
+			const auto Effective = Chain.ResolveParameter(Parameter);
 			Inputs.StaticBools.emplace(StringUtils::FoldAscii(Parameter.Name.ToString()), Effective.Value.GetStaticSwitch());
 		}
 		std::ranges::sort(Inputs.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);

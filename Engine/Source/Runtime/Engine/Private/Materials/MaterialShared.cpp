@@ -127,11 +127,11 @@ namespace Durin
 
 	static auto MatchesCookedMaterial(const FMaterialShaderMap& Map, const DMaterialInterface& Owner) -> bool
 	{
-		FResolvedMaterialProperties Resolved;
-		if (!ResolveMaterialProperties(Owner, Resolved)) return false;
-		const auto* Root = Cast<DMaterial>(Resolved.Root.ResolveObjectPtr());
+		const auto Resolved = ResolveMaterialProperties(Owner);
+		if (!Resolved) return false;
+		const auto* Root = Resolved->Root;
 		const auto& Output = Map.GetCompilationOutput();
-		if (!Root || Root->GetDomain() != Output.Domain || Resolved.ShaderProperties != Output.StaticProperties) return false;
+		if (Root->GetDomain() != Output.Domain || Resolved->ShaderProperties != Output.StaticProperties) return false;
 		const auto& Uniforms = Map.GetUniformExpressionSet();
 		bool Compatible = true;
 		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
@@ -279,7 +279,8 @@ namespace Durin
 
 	auto FMaterial::CacheAuthoredShaders(DMaterialInterface& Owner) -> bool
 	{
-		auto Built = ResolveMaterialShaderMapInputs(Owner, Configuration);
+		const FMaterialShaderMapSource Source(Owner);
+		auto Built = Source.BuildInputs(Configuration);
 		if (!Built)
 		{
 			BeginRequest(Owner);
@@ -298,7 +299,7 @@ namespace Durin
 			return true;
 		}
 		BeginRequest(Owner);
-		return BeginCompileShaderMap(Owner, std::move(*Built));
+		return BeginCompileShaderMap(Owner, *Source.Chain.Root, std::move(*Built));
 	}
 
 	auto FMaterial::BeginRequest(DMaterialInterface& Material) -> void
@@ -309,7 +310,7 @@ namespace Durin
 		Diagnostics.clear();
 	}
 
-	auto FMaterial::BeginCompileShaderMap(DMaterialInterface& Source, FMaterialShaderMapInputs Inputs) -> bool
+	auto FMaterial::BeginCompileShaderMap(DMaterialInterface& Source, const DMaterial& Base, FMaterialShaderMapInputs Inputs) -> bool
 	{
 		CheckMaterialCompileGameThread();
 		auto& Manager = FShaderCompilingManager::Get();
@@ -318,11 +319,9 @@ namespace Durin
 			ClearShaderMap();
 			return false;
 		};
-		const auto* Base = Source.GetMaterial();
-		if (!Base) return Fail("Material has no typed expression owner.");
 		if (!Manager.Accepting) return Fail("Shader compilation manager is stopped.");
 		const auto Id = Inputs.Id;
-		if (auto Map = Manager.FindOrBeginShaderMap(shared_from_this(), *Base, std::move(Inputs)))
+		if (auto Map = Manager.FindOrBeginShaderMap(shared_from_this(), Base, std::move(Inputs)))
 		{
 			return InstallCompiledShaderMap(bForCooking ? nullptr : &Source, std::move(Map), Id);
 		}

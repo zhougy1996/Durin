@@ -82,16 +82,16 @@ namespace Durin
 	}
 
 	static auto FindExistingBlendablePostProcessNode(FSceneView& View, const DMaterialInterface& Source,
-		const DMaterial& Base) -> DMaterialInstanceDynamic*
+		const FResolvedMaterialProperties& Resolved) -> DMaterialInstanceDynamic*
 	{
-		const auto& Properties = Source.GetStaticProperties();
+		const auto& Properties = Resolved.Properties;
 		const auto Program = Source.GetGameThreadShaderMap(View.GetFeatureLevel());
 		for (const auto& Node : View.Settings.PostProcess.Materials)
 		{
 			if (!Node.bIsBlendable || Node.Location != Properties.BlendableLocation ||
 				Node.Priority != Properties.BlendablePriority) continue;
 			auto* MID = Cast<DMaterialInstanceDynamic>(Node.GetMaterial_GameThread());
-			if (!MID || MID->GetMaterial() != &Base) continue;
+			if (!MID || MID->GetMaterial() != Resolved.Root) continue;
 			const auto Existing = MID->GetGameThreadShaderMap(View.GetFeatureLevel());
 			if (FMaterialShaderMap::CanBlendPostProcessPrograms(Program.get(), Existing.get()))
 				return MID;
@@ -101,9 +101,11 @@ namespace Durin
 
 	auto DMaterialInterface::OverrideBlendableSettings(FSceneView& View, float Weight) -> void
 	{
-		const auto* Base = GetMaterial();
-		if (!(Weight > 0.f) || !Base || Base->GetDomain() != EMaterialDomain::PostProcess) return;
-		const auto& Properties = GetStaticProperties();
+		if (!(Weight > 0.f)) return;
+		const auto Resolved = ResolveMaterialProperties(*this);
+		if (!Resolved || Resolved->Root->GetDomain() != EMaterialDomain::PostProcess) return;
+		const auto* Base = Resolved->Root;
+		const auto& Properties = Resolved->Properties;
 		const auto Append = [&](DMaterialInterface& Material, bool bBlendable) {
 			FPostProcessMaterialNode Node(Material);
 			if (!Node.GetMaterial_GameThread()) return false;
@@ -117,7 +119,7 @@ namespace Durin
 		if (View.bApplyingPostProcessing && View.State)
 		{
 			if (Properties.bIsBlendable)
-				if (auto* Dest = FindExistingBlendablePostProcessNode(View, *this, *Base))
+				if (auto* Dest = FindExistingBlendablePostProcessNode(View, *this, *Resolved))
 				{
 					if (this == Base || Dest->InterpolateMaterialInstanceParams(*Dest, *this, Weight)) return;
 					// The previous result remains valid. Preserve this source as a separate draw.

@@ -1,5 +1,6 @@
 #include "Profiling/Profiling.h"
 #include "MaterialParameterValidation.h"
+#include "MaterialInheritanceChain.h"
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
@@ -37,14 +38,9 @@ namespace Durin
 			const DMaterialInterface* CandidateParent
 		) -> bool
 		{
-			std::unordered_set<const DMaterialInterface*> Visited;
-			for (const DMaterialInterface* Candidate = CandidateParent;
-				Candidate != nullptr;
-				Candidate = Candidate->GetParent())
-			{
-				if (Candidate == Instance || !Visited.insert(Candidate).second
-					|| Visited.size() >= MaterialMaximumParentDepth) return true;
-			}
+			uint32 Depth = 1;
+			for (auto* Candidate = CandidateParent; Candidate; Candidate = Candidate->GetParent())
+				if (Candidate == Instance || ++Depth > MaterialMaximumParentDepth) return true;
 			return false;
 		}
 	}
@@ -70,11 +66,8 @@ namespace Durin
 		-> DMaterialInstanceDynamic*
 	{
 		if (!IsValid(InParent) || InParent->IsDynamicInstance()) return nullptr;
-		FResolvedMaterialProperties Resolved;
-		if (!ResolveMaterialProperties(*InParent, Resolved)) return nullptr;
-		uint32 Depth = 1;
-		for (auto* Node = InParent; Node; Node = Node->GetParent())
-			if (++Depth > MaterialMaximumParentDepth) return nullptr;
+		const FMaterialInheritanceChain Chain(*InParent);
+		if (Chain.Instances().size() + 2 > MaterialMaximumParentDepth || !Chain.ResolveProperties()) return nullptr;
 		auto* Instance = NewObject<DMaterialInstanceDynamic>(Outer ? Outer : GetTransientPackage(), Name);
 		Instance->Parent = InParent;
 		return Instance;
@@ -280,14 +273,6 @@ namespace Durin
 		return Parent.Get();
 	}
 
-	auto DMaterialInstance::GetStaticProperties() const -> const FMaterialStaticProperties&
-	{
-		FResolvedMaterialProperties Resolved;
-		ResolvedStaticProperties = ResolveMaterialProperties(*this, Resolved)
-			? Resolved.Properties : FMaterialStaticProperties{};
-		return ResolvedStaticProperties;
-	}
-
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialInstance::RefreshStaticSwitchCompileInputs() -> bool
 	{
@@ -334,10 +319,7 @@ namespace Durin
 
 	auto DMaterialInstance::GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata>
 	{
-		FResolvedMaterialProperties Resolved;
-		const auto Error = ResolveMaterialProperties(*this, Resolved);
-		if (!Error) return {};
-		auto* Root = Cast<DMaterialInterface>(Resolved.Root.ResolveObjectPtr());
+		const auto* Root = GetMaterial();
 		return Root ? Root->GetParameterDefinitions() : std::span<const FMaterialParameterMetadata>{};
 	}
 
@@ -427,27 +409,29 @@ namespace Durin
 
 	auto DMaterialInstance::ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool
 	{
-		const auto* Definition = FindParameterDefinitionByInfo(Type, Info);
+		const FMaterialInheritanceChain Chain(*this);
+		if (!Chain.Root) return false;
+		const auto* Definition = Chain.Root->FindParameterDefinitionByInfo(Type, Info);
 		if (!Definition) return false;
-		// Property resolution already bounded and validated this chain. Walk it
-		// once instead of recursively repeating declaration lookup at every layer.
-		const DMaterialInterface* Owner = this;
-		for (uint32 Depth = 0; Owner && Depth < MaterialMaximumParentDepth; ++Depth)
+		OutParameter = Chain.ResolveParameter(*Definition);
+		return true;
+	}
+
+	auto FMaterialInheritanceChain::ResolveParameter(const FMaterialParameterMetadata& Definition) const -> FMaterialParameterMetadata
+	{
+		auto Result = Definition;
+		Result.Source = const_cast<DMaterial*>(Root);
+		for (const auto* Instance : Instances())
 		{
-			const auto* Instance = Cast<DMaterialInstance>(Owner);
-			if (!Instance) return Owner->ResolveParameterValueByInfo(Type, Info, OutParameter);
-			FMaterialParameterValue LocalValue;
-			if (Instance->GetLocalParameterValueByInfo(Type, Info, LocalValue) && LocalValue.HasSameType(Definition->Value))
-			{
-				OutParameter = *Definition;
-				OutParameter.Value = std::move(LocalValue);
-				OutParameter.Source = const_cast<DMaterialInstance*>(Instance);
-				OutParameter.bHasLocalOverride = Instance == this;
-				return true;
-			}
-			Owner = Instance->GetParent();
+			FMaterialParameterValue Value;
+			if (!Instance->GetLocalParameterValueByInfo(Definition.GetType(), Definition.GetParameterInfo(), Value)
+				|| !Value.HasSameType(Definition.Value)) continue;
+			Result.Value = std::move(Value);
+			Result.Source = const_cast<DMaterialInstance*>(Instance);
+			Result.bHasLocalOverride = Instance == Instances().front();
+			break;
 		}
-		return false;
+		return Result;
 	}
 
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
@@ -535,7 +519,9 @@ namespace Durin
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const auto* Base = GetMaterial();
-		if (!Base || SourceA.GetMaterial() != Base || SourceB.GetMaterial() != Base ||
+		const FMaterialInheritanceChain ChainA(SourceA);
+		const FMaterialInheritanceChain ChainB(SourceB);
+		if (!Base || ChainA.Root != Base || ChainB.Root != Base ||
 			!(Alpha >= 0.f && Alpha <= 1.f)) return false;
 
 		// A rejected post-process source must leave the accumulated blend intact.
@@ -545,15 +531,12 @@ namespace Durin
 			if (!IsDynamicMaterialParameterType(Definition.GetType())) continue;
 			const auto Info = Definition.GetParameterInfo();
 			if (Definition.GetType() == EMaterialParameterType::Texture) continue;
-			const auto Read = [&](const DMaterialInterface& Source, FMaterialParameterMetadata& Result) {
-				return Source.ResolveParameterValueByInfo(Definition.GetType(), Info, Result) && Result.Value.HasSameType(Definition.Value) &&
-					Private::IsFiniteMaterialParameterValue(Result.Value);
-			};
-			FMaterialParameterMetadata A, B;
-			if (!Read(SourceA, A)) return false;
+			auto A = ChainA.ResolveParameter(Definition);
+			if (!Private::IsFiniteMaterialParameterValue(A.Value)) return false;
 			if (&SourceA != &SourceB)
 			{
-				if (!Read(SourceB, B)) return false;
+				const auto B = ChainB.ResolveParameter(Definition);
+				if (!Private::IsFiniteMaterialParameterValue(B.Value)) return false;
 				if (Definition.GetType() == EMaterialParameterType::Scalar)
 					A.Value.GetScalar() = std::lerp(A.Value.GetScalar(), B.Value.GetScalar(), Alpha);
 				else if (Definition.GetType() == EMaterialParameterType::Vector4)

@@ -201,7 +201,7 @@ namespace Durin::MaterialEditor
 			FObjectKey Parent;
 			FMaterialPropertyOverrides Overrides;
 			FMaterialStaticProperties Properties;
-			std::array<FObjectKey, 5> Sources;
+			FMaterialPropertySources Sources;
 			std::string Error;
 			auto operator==(const FRendering&) const -> bool = default;
 		};
@@ -361,10 +361,11 @@ namespace Durin::MaterialEditor
 			if (Changed) Model = std::make_shared<FMaterialParameterPanelModel>(Instance);
 			else Model->Refresh();
 
-			FResolvedMaterialProperties Resolved;
-			auto Result = ResolveMaterialProperties(*Instance, Resolved);
-			FRendering Next{FObjectKey(Instance->GetParent()), Instance->GetPropertyOverrides(), Resolved.Properties,
-				Resolved.Sources, Result ? std::string{} : Result.error()};
+			FRendering Next{FObjectKey(Instance->GetParent()), Instance->GetPropertyOverrides(), {}, {}, {}};
+			if (const auto Resolved = ResolveMaterialProperties(*Instance, &Next.Sources))
+				Next.Properties = Resolved->Properties;
+			else
+				Next.Error = Resolved.error();
 			if (Changed || Rendering != Next)
 			{
 				Rendering = std::move(Next);

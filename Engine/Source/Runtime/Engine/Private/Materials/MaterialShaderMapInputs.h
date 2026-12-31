@@ -4,6 +4,7 @@
 
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialShaderMap.h"
+#include "MaterialInheritanceChain.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 
 namespace Durin
@@ -20,8 +21,19 @@ namespace Durin
 		std::vector<FMaterialCompilerDependency> Dependencies;
 	};
 
-	auto ResolveMaterialShaderMapInputs(const DMaterialInterface& Material, const FMaterialCompilationConfiguration& Configuration,
-		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapInputs, std::string>;
+	// Shared by all configurations of a single compile or cook request.
+	struct FMaterialShaderMapSource
+	{
+		explicit FMaterialShaderMapSource(const DMaterialInterface& Material)
+			: Chain(Material), Properties(Chain.ResolveProperties()) {}
+
+		auto BuildInputs(const FMaterialCompilationConfiguration& Configuration,
+			std::optional<FShaderTargetIdentity> CookTarget = {}) const -> std::expected<FMaterialShaderMapInputs, std::string>;
+
+		FMaterialInheritanceChain Chain;
+		std::expected<FResolvedMaterialProperties, std::string> Properties;
+	};
+
 	auto ResolveMaterialCollection(const DMaterialInterface& Material, const FMaterialParameterCollectionLayout& Schema)
 		-> std::expected<FMaterialParameterCollectionLayout, std::string>;
 }

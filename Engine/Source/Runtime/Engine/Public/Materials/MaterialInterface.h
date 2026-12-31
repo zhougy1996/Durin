@@ -25,6 +25,7 @@ namespace Durin
 {
 #if DURIN_WITH_EDITOR
 	struct FCookedPlatformData;
+	struct FMaterialShaderMapSource;
 	class DMaterialFunctionInterface;
 	enum class EMaterialFunctionChange : uint8;
 #endif
@@ -39,18 +40,19 @@ namespace Durin
 	class FMaterialUpdateContext;
 	class DMaterialInstance;
 	class DAssetImportData;
-	// GameThread resolution reports source owners without retaining their lifetimes.
+	// Borrowed for the current query. Only the editor needs persistent property source keys.
 	struct FResolvedMaterialProperties
 	{
-		FObjectKey Root;
+		const DMaterial* Root;
+		const DMaterialInterface* ShaderOwner;
 		FMaterialStaticProperties Properties;
 		FMaterialStaticProperties ShaderProperties;
-		// Blend, shading, cutoff, culling, depth, in that order.
-		std::array<FObjectKey, 5> Sources{};
 	};
 
+	// Blend, shading, cutoff, culling, depth, in that order.
+	using FMaterialPropertySources = std::array<FObjectKey, 5>;
 	[[nodiscard]] ENGINE_API auto ResolveMaterialProperties(const DMaterialInterface& Material,
-		FResolvedMaterialProperties& OutProperties) -> std::expected<void, std::string>;
+		FMaterialPropertySources* Sources = nullptr) -> std::expected<FResolvedMaterialProperties, std::string>;
 
 	DCLASS()
 	class DMaterialInterfaceEditorOnlyData : public DObject
@@ -98,7 +100,7 @@ namespace Durin
 		ENGINE_API virtual auto GetParent() const -> DMaterialInterface*;
 		ENGINE_API auto OverrideBlendableSettings(FSceneView& View, float Weight) -> void;
 		ENGINE_API auto GetMaterial() const -> const DMaterial*;
-		ENGINE_API virtual auto GetStaticProperties() const -> const FMaterialStaticProperties&;
+		ENGINE_API virtual auto GetStaticProperties() const -> FMaterialStaticProperties;
 		// Returns the accepted program without initiating loading or compilation.
 		ENGINE_API auto GetGameThreadShaderMap() const
 			-> std::shared_ptr<const FMaterialShaderMap>;
@@ -184,14 +186,13 @@ namespace Durin
 		void UpdateMaterialParameters(std::optional<FMaterialParameterKey> Key = {}, const FMaterialParameterValue* Value = nullptr);
 
 	private:
-		auto CaptureProxyParameters() const -> FMaterialProxyParameters;
+		auto CaptureProxyParameters(bool HasRoot) const -> FMaterialProxyParameters;
 		friend ENGINE_API auto SetMaterialQualityLevel(EMaterialQualityLevel Quality) -> bool;
 		static void RefreshRenderProxies(std::span<const DMaterialInterface* const> Materials);
-		void RebindProxyParameters() const;
 		auto ReleaseCompilationResources() -> void;
 #if DURIN_WITH_EDITOR
 		auto ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource, EMaterialShaderReloadScope Scope) -> void;
-		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void;
+		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation, const FMaterialShaderMapSource& Source) -> void;
 
 		friend class FShaderCompilingManager;
 		auto UnscheduleMaterialEdit() -> void;
@@ -209,8 +210,8 @@ namespace Durin
 		friend struct FMaterial;
 #if DURIN_WITH_EDITOR
 		friend ENGINE_API auto RequestMaterialRecompile(DMaterialInterface& Material) -> bool;
-		auto ScheduleMaterialEdit() -> void;
-		auto RescheduleMaterialEdit() -> void;
+		auto ScheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void;
+		auto RescheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void;
 #endif
 		// Cooked materials have no editor expression graph to retain collection assets.
 		DPROPERTY(Transient)
@@ -221,7 +222,6 @@ namespace Durin
 		DPROPERTY(EditorOnly)
 		TObjectPtr<DAssetImportData> AssetImportData;
 #endif
-		auto FindMaterialResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
 
 		mutable FMaterialRenderProxyOwner RenderProxy;
 		static void RefreshEliminatedReferences(std::span<DObject* const> Owners);
