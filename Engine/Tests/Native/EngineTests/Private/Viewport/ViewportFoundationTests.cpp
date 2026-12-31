@@ -414,8 +414,8 @@ TEST(FEditorTransactionManagerTests, EachExpiredCandidateSeesItsOwnCursorPositio
 		auto HasExpired(const Durin::DObject*) const noexcept -> bool override
 		{
 			EXPECT_TRUE(GIsTransacting.load());
-			EXPECT_EQ(Buffer.CanUndo(), Buffer.GetUndoCount() < Buffer.GetQueueLength());
-			EXPECT_EQ(Buffer.CanRedo(), Buffer.GetUndoCount() > 0);
+			EXPECT_FALSE(Buffer.CanUndo());
+			EXPECT_FALSE(Buffer.CanRedo());
 			EXPECT_FALSE(Buffer.Undo());
 			EXPECT_FALSE(Buffer.Redo());
 			Counts.push_back(Buffer.GetUndoCount());

@@ -9,29 +9,20 @@
 #include "DObject/Package.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunctionValidation.h"
-#include "Templates/GuardValue.h"
+#include "Materials/MaterialGraphChanges.h"
 
 namespace Durin::MaterialEditor
 {
 	FMaterialFunctionEditingSession::FMaterialFunctionEditingSession() = default;
 
-	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession()
-	{
-		if (Working && WorkingChangeHandle.IsValid()) Working->GetGraphChanges().Unsubscribe(WorkingChangeHandle);
-	}
-
-	auto FMaterialFunctionEditingSession::RefreshSourceRevision() -> void
-	{
-		if (auto* Original = GetSource(); Original && Original->GetPackage())
-			SourceRevision = ReadSourceRevision(*Original);
-	}
+	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession() = default;
 
 	auto FMaterialFunctionEditingSession::Initialize(DMaterialFunction& Original,
 		std::string& Error) -> bool
 	{
-		if (!Original.GetPackage()) { Error = "A function document requires a source package."; return false; }
+		if (Working || !Original.GetPackage()) { Error = "A function document requires a source package."; return false; }
 		Source.Reset(&Original);
-		RefreshSourceRevision();
+		SourceWatch = std::make_unique<FMaterialEditWatch>(Original);
 		auto Package = CreateWorkingPackage(*Original.GetPackage(), "__FunctionEditorPreview");
 		if (!Package) { Error = std::move(Package.error()); return false; }
 		WorkingPackage = std::move(*Package);
@@ -42,70 +33,30 @@ namespace Durin::MaterialEditor
 		Working->ClearFlags(EObjectFlags::Standalone | EObjectFlags::Public);
 		Working->SetFlags(EObjectFlags::Transient | EObjectFlags::Transactional);
 		Graph.Reset(DMaterialGraph::Create(*Working));
-		WorkingPackage->ClearDirty();
-		WorkingChangeHandle = Working->GetGraphChanges().Subscribe([this](EMaterialGraphChange Change) {
-			if (!PendingChange || Change == EMaterialGraphChange::Graph) PendingChange = Change;
-		});
+		ObserveDraft();
 		return true;
-	}
-
-	auto FMaterialFunctionEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
-	{
-		if (!IsValid(Working.Get()) || bPublishing || HasUnappliedChanges()) return std::nullopt;
-		return Working->GetGraphChanges().GetEditRevision();
-	}
-
-	auto FMaterialFunctionEditingSession::ReadSourceRevision(DMaterialFunction& Asset) -> std::pair<uint64, uint64>
-	{
-		return {Asset.GetFunctionRevision(), Asset.GetGraphChanges().GetEditRevision()};
-	}
-
-	auto FMaterialFunctionEditingSession::ReplaceReloadedSource(TStrongObjectPtr<DMaterialFunction> Replacement,
-		std::pair<uint64, uint64> Revision) noexcept -> void
-	{
-		Source = std::move(Replacement);
-		SourceRevision = Revision;
 	}
 
 	auto FMaterialFunctionEditingSession::Publish(std::string& Error) -> bool
 	{
-		if (bPublishing) { Error = "Function publication is in progress."; return false; }
-		const TStrongObjectPtr<DMaterialFunction> Original(Source.Get());
-		if (!Original || !Original->GetPackage() || !Function())
-		{ Error = "The source function is no longer available."; return false; }
-		if (!PendingChange)
-		{
-			WorkingPackage->ClearDirty();
+		return ApplyDraft(Error, [&](EMaterialGraphChange Change) {
+			if (Change == EMaterialGraphChange::Layout)
+			{
+				if (!Source->SetFunctionPresentation(Working->GetFunctionPresentation()))
+				{ Error = "The function layout could not be applied to the source."; return false; }
+			}
+			else
+			{
+				std::vector<DMaterialFunctionInterface*> Roots;
+				for (const auto& Dependency : Working->GetFunctionDependencies()) Roots.push_back(Dependency.Get());
+				if (!ValidateMaterialFunctionDependencies(Roots, Source->GetObjectPath()))
+				{ Error = "Apply requires valid, non-recursive function dependencies."; return false; }
+				std::vector<DMaterialExpression*> Expressions;
+				for (const auto& Expression : Working->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
+				if (!Source->SetFunctionExpressions(Expressions))
+				{ Error = "The function changes could not be applied to the source."; return false; }
+			}
 			return true;
-		}
-		if (SourceRevision != ReadSourceRevision(*Original))
-		{ Error = "The source function changed outside this document. Discard or reopen before applying."; return false; }
-		const auto DraftRevision = Working->GetGraphChanges().GetEditRevision();
-		const TGuardValue Publishing(bPublishing, true);
-		if (PendingChange == EMaterialGraphChange::Layout)
-		{
-			if (!Original->SetFunctionPresentation(Working->GetFunctionPresentation()))
-			{ Error = "The function layout could not be applied to the source."; return false; }
-		}
-		else
-		{
-			std::vector<DMaterialFunctionInterface*> Roots;
-			for (const auto& Dependency : Working->GetFunctionDependencies()) Roots.push_back(Dependency.Get());
-			if (!ValidateMaterialFunctionDependencies(Roots, Original->GetObjectPath()))
-			{ Error = "Apply requires valid, non-recursive function dependencies."; return false; }
-			std::vector<DMaterialExpression*> Expressions;
-			for (const auto& Expression : Working->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
-			if (!Original->SetFunctionExpressions(Expressions))
-			{ Error = "The function changes could not be applied to the source."; return false; }
-		}
-		Original->GetPackage()->MarkDirty();
-		// Notification listeners may edit the draft; those newer edits remain unpublished.
-		if (Working->GetGraphChanges().GetEditRevision() == DraftRevision)
-		{
-			PendingChange.reset();
-			WorkingPackage->ClearDirty();
-		}
-		RefreshSourceRevision();
-		return true;
+		});
 	}
 }

@@ -10,7 +10,7 @@
 #include "ComponentElementSelection.h"
 #include "Components/SplineComponent.h"
 #include "Components/ShapeComponent.h"
-#include "Viewport/TransformProxy.h"
+#include "Workspace/LevelEditorSelectionState.h"
 #include "EditorModeManager.h"
 #include "FileHelpers.h"
 #include "Tools/EditorScriptCall.h"
@@ -77,6 +77,7 @@
 #include "Asset/Load.h"
 #include "../World/MapChangeTestAccess.h"
 #include "Asset/Redirector.h"
+#include "DObject/DObjectGlobals.h"
 #include "DObject/Package.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
@@ -144,29 +145,22 @@ namespace
 		auto* History = Host->GetTransactor();
 		TStrongObjectPtr<DObject> Other(NewObject<DObject>());
 		Other->SetFlags(EObjectFlags::Transactional);
-		ASSERT_GE(History->Begin("test", "Before Gizmo"), 0);
+		ASSERT_GE(History->Begin("test", "Before Selection"), 0);
 		ASSERT_TRUE(Other->Modify());
-		ASSERT_TRUE(Other->Rename("BeforeGizmo"));
+		ASSERT_TRUE(Other->Rename("BeforeSelection"));
 		History->End();
 		History->SetUndoBarrier();
-		TStrongObjectPtr<DSceneComponent> Component(NewObject<DSceneComponent>());
-		TWeakObjectPtr<DTransformProxy> Proxy(NewObject<DTransformProxy>());
-		Proxy.Get()->AddComponent(Component.Get());
-		ASSERT_GE(History->Begin("test", "Gizmo"), 0);
+		TWeakObjectPtr<DLevelEditorSelectionState> Selection(NewObject<DLevelEditorSelectionState>(
+			GetTransientPackage(), NAME_None, EObjectFlags::Transactional | EObjectFlags::Transient));
+		ASSERT_GE(History->Begin("test", "Select spline point"), 0);
 		EXPECT_FALSE(LevelEditor.CanShutdownModule());
-		{
-			FTransformProxyChangeSource Source(Proxy.Get(), History->GetHistoryId());
-			Source.BeginChange();
-			auto Frame = Proxy.Get()->GetTransform();
-			Frame.Translation.x = 25;
-			Proxy.Get()->SetTransform(Frame);
-			GUndo->StoreUndo(Proxy.Get(), Source.EndChange());
-		}
+		ASSERT_TRUE(Selection.Get()->Modify(false));
+		Selection.Get()->Elements.push_back({Durin::LevelEditor::EEditorSubElementKind::Point, 1});
 		History->End();
-		const auto GizmoId = History->GetUndoContext().TransactionId;
+		const auto SelectionId = History->GetUndoContext().TransactionId;
 		ASSERT_TRUE(History->Undo());
 		CollectGarbage(EObjectFlags::Standalone);
-		ASSERT_TRUE(Proxy.IsValid());
+		ASSERT_TRUE(Selection.IsValid());
 		ASSERT_TRUE(LevelEditor.CanShutdownModule());
 
 		int Broadcasts = 0;
@@ -179,12 +173,12 @@ namespace
 			EXPECT_EQ(History->GetQueueLength(), 2u);
 			EXPECT_EQ(History->GetUndoCount(), 1u);
 			EXPECT_EQ(History->GetCurrentUndoBarrier(), 1);
-			EXPECT_EQ(History->GetRedoContext().TransactionId, GizmoId);
+			EXPECT_EQ(History->GetRedoContext().TransactionId, SelectionId);
 		}
 		ASSERT_TRUE(History->Redo());
-		EXPECT_EQ(Component->GetWorldTransform().Translation.x, 25);
+		ASSERT_EQ(Selection.Get()->Elements.size(), 1u);
 		ASSERT_TRUE(History->Undo());
-		EXPECT_EQ(Component->GetWorldTransform().Translation.x, 0);
+		EXPECT_TRUE(Selection.Get()->Elements.empty());
 		Broadcasts = 0;
 		if (bExitEditor)
 		{
@@ -193,7 +187,7 @@ namespace
 			MarkObjectHierarchyAsGarbage(Host.Get());
 			Host.Reset();
 			CollectGarbage(EObjectFlags::Standalone);
-			EXPECT_FALSE(Proxy.IsValid());
+			EXPECT_FALSE(Selection.IsValid());
 			ASSERT_TRUE(Modules.UnloadModule("LevelEditor", true));
 			EXPECT_EQ(Broadcasts, 0);
 		}
@@ -209,17 +203,17 @@ namespace
 			Host->PreExit();
 		}
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_FALSE(Proxy.IsValid());
+		EXPECT_FALSE(Selection.IsValid());
 	}
 
-	TEST(FEditorModuleStopDeathTest, StandaloneLevelEditorStopReleasesGizmoHistory)
+	TEST(FEditorModuleStopDeathTest, StandaloneLevelEditorStopReleasesSelectionHistory)
 	{
 		GTEST_FLAG_SET(death_test_style, "threadsafe");
 		EXPECT_EXIT({ CheckModuleStopHistory(false); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
 			testing::ExitedWithCode(0), "");
 	}
 
-	TEST(FEditorModuleStopDeathTest, EditorExitReleasesGizmoHistoryBeforeModulesStop)
+	TEST(FEditorModuleStopDeathTest, EditorExitReleasesSelectionHistoryBeforeModulesStop)
 	{
 		GTEST_FLAG_SET(death_test_style, "threadsafe");
 		EXPECT_EXIT({ CheckModuleStopHistory(true); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
@@ -1698,7 +1692,7 @@ namespace
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	}
 
-	TEST_F(FLevelMapLifecycleTests, SelectModeUsesTheOpenEditorsSplineSelectionAndGizmoTargets)
+	TEST_F(FLevelMapLifecycleTests, SelectModeUsesTheOpenEditorsSplineSelection)
 	{
 		using namespace Durin::LevelEditor;
 		auto Editor = Module->FindLevelEditor(*Editors);
@@ -1717,7 +1711,7 @@ namespace
 		auto* Elements = Editor->GetMutableElementSelection();
 		ASSERT_NE(Elements, nullptr);
 		Elements->Select(Spline, {EEditorSubElementKind::Point, 0});
-		EXPECT_EQ(Modes.GetActiveMode()->GetGizmoTargets(*Editor).Targets.size(), 1u);
+		EXPECT_EQ(Elements->GetElements().size(), 1u);
 		EXPECT_EQ(Modes.GetActiveModeId(), "Select");
 	}
 

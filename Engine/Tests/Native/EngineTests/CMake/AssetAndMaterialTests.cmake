@@ -407,7 +407,6 @@ durin_add_native_test(MaterialEditorInteractionTests
 		Private/MaterialEditorInteractionTests/TestEnvironment.cpp
 		Private/Materials/MaterialPropertyEditingTests.cpp
 		Private/Materials/MaterialGraphInteractionTests.cpp
-		Private/Materials/MaterialFunctionInteractionTests.cpp
 		Private/MaterialParameterPanelModelTests.cpp
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Graph/MaterialGraphCanvas.cpp

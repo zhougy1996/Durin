@@ -151,7 +151,7 @@ namespace Durin::LevelEditor
 	class FLevelEditorViewportClient::FOverlayExtension final : public ISceneViewExtension
 	{
 	public:
-		explicit FOverlayExtension(const FLevelEditorViewportClient& InClient) : Client(&InClient) {}
+		explicit FOverlayExtension(FLevelEditorViewportClient& InClient) : Client(&InClient) {}
 
 		auto IsActiveThisFrame(const FSceneViewExtensionContext& Context) const -> bool override
 		{
@@ -165,48 +165,42 @@ namespace Durin::LevelEditor
 			if (Client) Client->AppendEditorOverlays(View);
 		}
 
-		const FLevelEditorViewportClient* Client;
+		FLevelEditorViewportClient* Client;
 	};
 
 	FLevelEditorViewportClient::FLevelEditorViewportClient()
 		: PickingService(std::make_unique<FViewportPickingService>([this] { VisualizationLevel = nullptr; }))
 	{
-		TransformGizmo.Reset(NewObject<DCombinedTransformGizmo>());
-		TransformGizmo->Setup();
 		OverlayExtension = FSceneViewExtensions::NewExtension<FOverlayExtension>(*this);
-	}
-
-	void FLevelEditorViewportClient::EndModeTransform(const DEdMode& Mode, const ILevelEditor& Editor, bool bDeactivating)
-	{
-		if (!TransformGizmo->IsDragging()) return;
-		if (bDeactivating) TransformGizmo->CancelUpdate();
-		else TransformGizmo->EndDrag(Mode.GetGizmoTargets(Editor));
-		if (TransformGizmo->IsDragging()) throw std::runtime_error("Unable to end the transform gesture.");
 	}
 
 	FLevelEditorViewportClient::~FLevelEditorViewportClient()
 	{
+		EndModeTransform(true);
 		CancelBufferCapture();
 		OverlayExtension->Client = nullptr;
 		FSceneViewExtensions::UnregisterExtension(OverlayExtension);
-		TransformGizmo->Shutdown();
 	}
+
 	auto FLevelEditorViewportClient::BindCommands(const std::shared_ptr<const FLevelEditorCommands>& InCommands) -> void
 	{
 		Commands = InCommands;
 		GizmoActions.reset();
 		if (!InCommands) return;
 		GizmoActions = std::make_shared<FUICommandList>();
-		const TWeakObjectPtr<DCombinedTransformGizmo> Target(TransformGizmo.Get());
+		const auto Target = [Weak = std::weak_ptr(OverlayExtension)]() -> FTransformGizmo* {
+			const auto Host = Weak.lock();
+			return Host && Host->Client ? &Host->Client->GetTransformGizmo() : nullptr;
+		};
 		auto Bind = [&](const std::shared_ptr<const FUICommandInfo>& Command, ETransformGizmoMode Mode) {
 			GizmoActions->MapAction(Command, {
-				.Execute = [Target, Mode] { if (auto* Gizmo = Target.Get()) Gizmo->SetMode(Mode); },
+				.Execute = [Target, Mode] { if (auto* Gizmo = Target()) Gizmo->SetMode(Mode); },
 				.CanExecute = [Target] {
-					auto* Gizmo = Target.Get();
+					auto* Gizmo = Target();
 					return !GUndo && Gizmo && !Gizmo->IsDragging();
 				},
 				.IsChecked = [Target, Mode] {
-					auto* Gizmo = Target.Get();
+					auto* Gizmo = Target();
 					return Gizmo && Gizmo->GetMode() == Mode;
 				}});
 		};
@@ -397,7 +391,7 @@ namespace Durin::LevelEditor
 		AppendSelectionBounds(View);
 		if (bShowPartitionPreview) PartitionPreview.Draw(View);
 		Visualizations.AppendToView(View, HoveredVisualization.Actor ? &HoveredVisualization : nullptr);
-		TransformGizmo->AppendOverlayPrimitives(View);
+		TransformGizmo.AppendOverlayPrimitives(View);
 	}
 
 	auto FLevelEditorViewportClient::CollectVisualizations(DLevel* Level, const FSceneView& View) const -> void
@@ -609,7 +603,7 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::Update(DLevel* Level, AActor* SelectedActor, const FLevelEditorViewportInput& Input) -> void
 	{
 		if (Level != CurrentLevel) InitializeForLevel(Level);
-		if (!Input.bFocused)
+		if (!Input.bFocused || TransformGizmo.IsDragging())
 		{
 			ResetNavigation();
 			return;
@@ -617,7 +611,7 @@ namespace Durin::LevelEditor
 
 		// The image received the press. A fast drag can leave its bounds before the first sample.
 		if (Input.bRightMousePressed) bRightMouseNavigation = true;
-		if (Input.bLeftMousePressed && Input.bHovered && Input.bAlt && !TransformGizmo->IsDragging()) bOrbitNavigation = true;
+		if (Input.bLeftMousePressed && Input.bHovered && Input.bAlt) bOrbitNavigation = true;
 		if (Input.bMiddleMousePressed && Input.bHovered) bPanNavigation = true;
 		if (!Input.bRightMouseDown) bRightMouseNavigation = false;
 		bFlyNavigation = bRightMouseNavigation && !Input.bAlt;

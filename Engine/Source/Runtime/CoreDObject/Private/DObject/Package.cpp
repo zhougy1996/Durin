@@ -347,17 +347,30 @@ namespace Durin
 		if (!IsAssetPackage()) return;
 		const bool bChanged = bDirty != bNewDirty;
 		UpdateDirtyState(bNewDirty);
-		if (!bChanged) return;
-		if (!bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
+		if (bChanged && !bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
 
 	auto DPackage::UpdateDirtyState(bool bNewDirty) -> void
 	{
-		if (bDirty != bNewDirty && GUndo && !GIsTransacting && !bGraphPrivate && !IsPlayInEditor() && !HasAnyObjectFlags(EObjectFlags::Transient))
+		if (bDirty != bNewDirty && GUndo && !bGraphPrivate && !IsPlayInEditor() && !HasAnyObjectFlags(EObjectFlags::Transient))
 		{
 			SetFlags(EObjectFlags::Transactional);
 			GUndo->SaveObject(this);
 		}
+		WriteDirtyFlag(bNewDirty);
+	}
+
+	auto DPackage::RestoreDirtyFlag(bool bNewDirty) -> void
+	{
+		if (!IsAssetPackage()) return;
+		// A restored dirty package may have changed contents even if the bit stays set.
+		const bool bNotify = bDirty || bNewDirty;
+		WriteDirtyFlag(bNewDirty);
+		if (bNotify && !bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
+	}
+
+	auto DPackage::WriteDirtyFlag(bool bNewDirty) -> void
+	{
 		// Repeated edits and transaction replay can change content without toggling Dirty.
 		++ModificationRevision;
 		bDirty = bNewDirty;

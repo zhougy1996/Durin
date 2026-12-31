@@ -907,7 +907,7 @@ TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNull
 	EXPECT_EQ(Resolved.Value.GetTexture().Texture.Get(), Replacement);
 }
 
-TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossReload)
+TEST_F(FAssetPackageReloadTests, ReloadRestoresSavedFunctionDefaultAndCallerShaderKey)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -923,9 +923,6 @@ TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossR
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
 	ASSERT_TRUE(Root->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call}, Outputs));
-	ASSERT_TRUE(RequestMaterialRecompile(*Root));
-	const auto Map = Root->GetGameThreadShaderMap();
-	ASSERT_TRUE(Map);
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	const auto SetWeight = [&](float Value) {
@@ -933,15 +930,20 @@ TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossR
 			EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty);
 	};
 	ASSERT_TRUE(SetWeight(.5f));
+	ASSERT_TRUE(RequestMaterialRecompile(*Root));
+	const auto SavedMap = Root->GetGameThreadShaderMap();
+	ASSERT_TRUE(SavedMap);
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(SetWeight(.75f));
-	EXPECT_EQ(Root->GetGameThreadShaderMap(), Map);
+	ASSERT_TRUE(RequestMaterialRecompile(*Root));
+	ASSERT_TRUE(Root->GetGameThreadShaderMap());
+	EXPECT_NE(Root->GetGameThreadShaderMap()->GetShaderMapId(), SavedMap->GetShaderMapId());
 	auto Reload = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Reload.Wait();
 	ASSERT_TRUE(Result) << (Result.Diagnostics.empty() ? "" : FormatPackageReloadDiagnostic(Result.Diagnostics.front()));
 	ASSERT_TRUE(RequestMaterialRecompile(*Root));
 	ASSERT_TRUE(Root->GetGameThreadShaderMap());
-	EXPECT_EQ(Root->GetGameThreadShaderMap()->GetShaderMapId(), Map->GetShaderMapId());
+	EXPECT_EQ(Root->GetGameThreadShaderMap()->GetShaderMapId(), SavedMap->GetShaderMapId());
 	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);
 	EXPECT_FLOAT_EQ(Root->GetParameterDefinitions().front().Value.GetScalar(), .5f);
 }

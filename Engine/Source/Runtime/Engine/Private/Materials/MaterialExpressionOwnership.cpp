@@ -6,13 +6,12 @@
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
+#include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/Property.h"
-#include "DObject/TransactionObjectEvent.h"
 
 #include "DObject/Archive.h"
 #include "DObject/DObjectArray.h"
@@ -109,51 +108,25 @@ namespace Durin
 
 	auto DMaterialEditorOnlyData::PostEditUndo() -> void
 	{
-		if (auto* Material = Cast<DMaterial>(GetOuter())) RestoreExpressionOwnership(*Material);
-	}
-
-	auto DMaterialEditorOnlyData::PostTransacted(const FTransactionObjectEvent& Event) -> void
-	{
-		if (Event.Type != ETransactionObjectEventType::UndoRedo || Event.Change.ChangedProperties.empty()) return;
-		if (auto* Material = Cast<DMaterial>(GetOuter())) FMaterialExpressionEditing::Publish(*Material, Event.OperationId);
+		if (auto* Material = Cast<DMaterial>(GetOuter()))
+		{
+			RestoreExpressionOwnership(*Material);
+			FMaterialExpressionEditing::Publish(*Material);
+		}
 	}
 
 	auto DMaterialFunctionEditorOnlyData::PostEditUndo() -> void
 	{
-		if (auto* Function = Cast<DMaterialFunction>(GetOuter())) RestoreExpressionOwnership(*Function);
+		if (auto* Function = Cast<DMaterialFunction>(GetOuter()))
+		{
+			RestoreExpressionOwnership(*Function);
+			FMaterialExpressionEditing::Publish(*Function);
+		}
 	}
 
-	auto DMaterial::PostTransacted(const FTransactionObjectEvent& Event) -> void
+	auto DMaterial::PostEditUndo() -> void
 	{
-		if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
-		if (std::ranges::any_of(Event.Change.ChangedProperties, [](FName Name) {
-			return Name == "Domain" || Name == "StaticProperties" || Name == "bUseMaterialAttributes";
-		}))
-			FMaterialExpressionEditing::Publish(*this, Event.OperationId);
-		else if (std::ranges::any_of(Event.Change.ChangedProperties, [](FName Name) { return Name == "EditorX" || Name == "EditorY"; }))
-			GraphChanges.Publish(EMaterialGraphChange::Layout);
-	}
-
-	auto DMaterialFunctionEditorOnlyData::PostTransacted(const FTransactionObjectEvent& Event) -> void
-	{
-		if (Event.Type != ETransactionObjectEventType::UndoRedo) return;
-		if (auto* Function = Cast<DMaterialFunction>(GetOuter());
-			Function && std::ranges::contains(Event.Change.ChangedProperties, FName("ExpressionCollection")))
-			FMaterialExpressionEditing::Publish(*Function, Event.OperationId);
-	}
-
-	auto DMaterialExpression::PostTransacted(const FTransactionObjectEvent& Event) -> void
-	{
-		if (Event.Type != ETransactionObjectEventType::UndoRedo || IsGarbage()) return;
-		auto* Owner = GetOuter();
-		if (!Cast<DMaterial>(Owner) && !Cast<DMaterialFunction>(Owner)) return;
-		const auto& Properties = Event.Change.ChangedProperties;
-		if (Properties.size() == 1 && Properties.front() == FName("EditorLayout"))
-			GetMaterialGraphChangeSource(*Owner).Publish(EMaterialGraphChange::Layout);
-		else if (Properties.size() == 1 && Properties.front() == "DefaultValue" && Cast<DMaterialExpressionParameter>(this))
-			PostEditChangeProperty({.MemberProperty = GetClass()->FindPropertyByName("DefaultValue")});
-		else
-			FMaterialExpressionEditing::Publish(*Owner, Event.OperationId);
+		if (IsValid(this) && GetEditorOnlyData()) FMaterialExpressionEditing::Publish(*this);
 	}
 
 	auto FMaterialExpressionEditing::GetCollectionOwner(DObject& Asset) -> DObject&
@@ -222,19 +195,11 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialExpressionEditing::Publish(DObject& Owner, uint64 OperationId) -> void
+	auto FMaterialExpressionEditing::Publish(DObject& Owner) -> void
 	{
-		// Native replay reports every changed expression. Recompute the settled
-		// owner's signature, revisions and previews once for this operation.
-		if (OperationId)
-		{
-			auto* Material = Cast<DMaterial>(&Owner);
-			auto& Published = Material ? Material->LastGraphReplayOperation : Cast<DMaterialFunction>(&Owner)->LastGraphReplayOperation;
-			if (std::exchange(Published, OperationId) == OperationId) return;
-		}
 		FPropertyChangedEvent Event;
 		Event.MemberProperty = GetCollectionOwner(Owner).GetClass()->FindPropertyByName("ExpressionCollection");
-		Owner.MarkPackageDirty();
+		if (Cast<DMaterial>(&Owner)) Owner.MarkPackageDirty();
 		Owner.PostEditChangeProperty(Event);
 	}
 }

@@ -1,6 +1,7 @@
 #include "../StaticMesh/DebugTriangle.h"
 #include "LevelEditorModeTestHost.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
+#include "Framework/Commands/UICommandList.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorCommands.h"
 
@@ -245,6 +246,15 @@ TEST(FViewportPickingContractTests, ViewportCommandScopesRespectGizmoAndPlayOwne
 	Context.SynchronizeWorld(Fixture.World);
 	auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr);
 	Fixture.Client.BindCommands(Commands);
+	std::shared_ptr<const FUICommandList> RetainedActions;
+	{
+		FLevelEditorViewportClient Temporary;
+		Temporary.BindCommands(Commands);
+		RetainedActions = Temporary.GetGizmoActions().lock();
+		ASSERT_TRUE(RetainedActions);
+		EXPECT_TRUE(RetainedActions->CanExecuteAction(Commands->Rotate));
+	}
+	EXPECT_FALSE(RetainedActions->TryExecuteAction(Commands->Rotate));
 	auto& Registry = Commands->Bindings;
 	EXPECT_EQ(Registry.ResolveChord("ComponentVisualizer", {EKey::Delete}), Commands->DeleteSelection);
 	EXPECT_EQ(Registry.ResolveChord("Viewport", {EKey::F5}), Commands->Play.Toggle);
@@ -371,7 +381,7 @@ TEST(FViewportPickingContractTests, SelectModeAppliesCtrlIntentWithinInputEvent)
 	Durin::LevelEditor::FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
-	Input.bRequestSelection = true;
+	Input.bHovered = Input.bLeftMousePressed = Input.bLeftMouseDown = true;
 	Input.bCtrl = true;
 	Input.MousePosition = {400.0f, 300.0f};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
@@ -395,7 +405,7 @@ TEST(FViewportPickingContractTests, ViewportClickUpdatesPrimarySelection)
 	FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	FLevelEditorViewportInput Input;
-	Input.bRequestSelection = true;
+	Input.bHovered = Input.bLeftMousePressed = Input.bLeftMouseDown = true;
 	Input.MousePosition = {400.0f, 300.0f};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);

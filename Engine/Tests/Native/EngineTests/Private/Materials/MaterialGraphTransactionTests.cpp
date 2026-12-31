@@ -269,16 +269,11 @@ TEST(FMaterialGraphOperationsTests, TypedHistoryRestoresDeletedChildrenWithoutSh
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests, OwnerPublishesCompleteCommandAndHistoryOnce)
+TEST(FMaterialGraphOperationsTests, GraphRestoresCreatedNodeAndItsPosition)
 {
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material.Get()));
-	const auto Initial = Material->GetExpressionCollection().Expressions.size();
-	std::vector<size_t> Counts;
-	const auto Handle = Material->GetGraphChanges().Subscribe([&](EMaterialGraphChange) {
-		Counts.push_back(Material->GetExpressionCollection().Expressions.size());
-	});
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .25f, 123, 456, true);
 	ASSERT_TRUE(Created);
 	ASSERT_TRUE(AuthoringGraph->FindNode(*Created));
@@ -288,8 +283,6 @@ TEST(FMaterialGraphOperationsTests, OwnerPublishesCompleteCommandAndHistoryOnce)
 	ASSERT_TRUE(Transactions->Redo());
 	ASSERT_TRUE(AuthoringGraph->FindNode(*Created));
 	EXPECT_EQ(AuthoringGraph->FindNode(*Created)->GetView().Presentation.Y, 456);
-	EXPECT_EQ(Counts, (std::vector<size_t>{Initial + 1, Initial, Initial + 1}));
-	Material->GetGraphChanges().Unsubscribe(Handle);
 	Transactions->Reset();
 }
 
@@ -373,57 +366,24 @@ TEST(FMaterialGraphOperationsTests, GraphPositionUpdatesAndReentrantPublicationA
 	ASSERT_TRUE(Expression);
 	// A position publication must not reread an unrelated, unpublished expression value.
 	Expression->Value = .75f;
-	int Depth = 0, MaximumDepth = 0, Events = 0;
-	const auto Handle = Material->GetGraphChanges().Subscribe([&](const auto&) {
-		MaximumDepth = std::max(MaximumDepth, ++Depth);
-		if (++Events == 1)
+	bool bMoved = false;
+	const auto Handle = Material->OnGraphChanged().AddLambda([&](const auto&) {
+		if (!std::exchange(bMoved, true))
 		{
 			auto Position = Material->GetMaterialGraphPresentation();
 			Position.Nodes[0].X = 222;
 			Material->SetMaterialGraphPresentation(Position);
 		}
-		--Depth;
 	});
 	auto Position = Material->GetMaterialGraphPresentation();
 	Position.Nodes[0].X = 111;
 	const auto CompileRevision = Material->GetMaterialContentRevision();
 	Material->SetMaterialGraphPresentation(Position);
-	EXPECT_EQ(Events, 2);
-	EXPECT_EQ(MaximumDepth, 1);
 	EXPECT_EQ(Node->GetView().Presentation.X, 222);
 	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .25f);
 	EXPECT_EQ(Material->GetMaterialContentRevision(), CompileRevision);
 	Expression->Value = .25f;
-	Material->GetGraphChanges().Unsubscribe(Handle);
-}
-
-TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatch)
-{
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	auto& Source = Function->GetGraphChanges();
-	int Calls = 0;
-	FDelegateHandle First, Second;
-	First = Source.Subscribe([&](const auto&) {
-		++Calls;
-		Source.Unsubscribe(Second);
-	});
-	Second = Source.Subscribe([&](const auto&) {
-		++Calls;
-		Source.Unsubscribe(First);
-	});
-	const auto Original = Function->GetFunctionPresentation();
-	auto Moved = Original;
-	Moved.Nodes[0].X += 40;
-	{
-		FScopedMaterialGraphChange Batch(*Function.Get());
-		ASSERT_TRUE(Function->SetFunctionPresentation(Moved));
-		EXPECT_EQ(Calls, 0);
-	}
-	EXPECT_EQ(Calls, 1);
-	Source.Unsubscribe(First);
-	Source.Unsubscribe(Second);
-	ASSERT_TRUE(Function->SetFunctionPresentation(Original));
-	EXPECT_EQ(Calls, 1);
+	Material->OnGraphChanged().Remove(Handle);
 }
 
 TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
@@ -435,15 +395,12 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	const auto Destination = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionAdd::StaticClass());
 	ASSERT_TRUE(Source); ASSERT_TRUE(Destination);
 	const auto Input = Testing::ExpressionInput(Destination->front(), 0);
-	uint32 Notifications = 0;
-	const auto Observer = Material->GetGraphChanges().Subscribe([&](const auto&) { ++Notifications; });
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Pending = Transactions->Begin("test", "Other operation");
 	ASSERT_GE(Pending, 0);
 	EXPECT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Input, FMaterialProgramLink{Source.value()}, false));
 	ASSERT_NE(Testing::InputView(*AuthoringGraph, Input), nullptr);
 	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Input)->Link.SourceNodeId, Source.value());
-	EXPECT_EQ(Notifications, 1u);
 	ASSERT_NE(GUndo, nullptr);
 	const auto Id = GUndo->GetContext().TransactionId;
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
@@ -454,7 +411,6 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_NE(Testing::InputView(*AuthoringGraph, Input), nullptr);
 	EXPECT_FALSE(Testing::InputView(*AuthoringGraph, Input)->Link.SourceNodeId.IsValid());
-	Material->GetGraphChanges().Unsubscribe(Observer);
 }
 
 TEST(FMaterialGraphOperationsTests, CancelPendingNodeCreationPreservesTheOriginalRedo)

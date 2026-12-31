@@ -12,52 +12,11 @@
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Editor/EditorEngine.h"
-#include "Transactions/Transaction.h"
-#include "Transactions/Transactor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 
 namespace Durin::MaterialEditor
 {
-	auto FMaterialEditor::RegisterUndo() -> void
-	{
-		if (UndoHandle.IsValid() || !EditorSession.GetEditor()) return;
-		auto* Transactions = EditorSession.GetEditor()->GetTransactor();
-		const auto Listener = [Weak = weak_from_this()](const FTransactionContext& Context, bool bSucceeded) {
-			if (auto Owner = std::dynamic_pointer_cast<FMaterialEditor>(Weak.lock()); bSucceeded && Owner && Owner->IsEditorOpen())
-				Owner->HandleTransaction(Context);
-		};
-		UndoHandle = Transactions->OnUndo().AddLambda(Listener);
-		RedoHandle = Transactions->OnRedo().AddLambda(Listener);
-	}
-
-	auto FMaterialEditor::UnregisterUndo() -> void
-	{
-		if (UndoHandle.IsValid() && EditorSession.GetEditor())
-		{
-			auto* Transactions = EditorSession.GetEditor()->GetTransactor();
-			Transactions->OnUndo().Remove(UndoHandle);
-			Transactions->OnRedo().Remove(RedoHandle);
-		}
-		UndoHandle.Reset();
-		RedoHandle.Reset();
-	}
-
-	auto FMaterialEditor::HandleTransaction(const FTransactionContext& Context) -> void
-	{
-		auto* Transactions = EditorSession.GetEditor()->GetTransactor();
-		const auto Index = Transactions->FindTransactionIndex(Context.TransactionId);
-		if (Index == INDEX_NONE) return;
-		const auto* Entry = Transactions->GetTransaction(Index);
-		const auto* Working = GetWorkingObject();
-		if (!Working || !Entry || !std::ranges::contains(Entry->GetAffectedPackages(), Working->GetPackage())) return;
-
-		std::visit([](auto Draft) {
-			if (Draft->Graph) Draft->Graph->LinkGraphNodesFromMaterial();
-		}, ActiveSession);
-	}
-
 	auto FMaterialEditor::ResetFunctionSession(DMaterialFunction& Source) -> bool
 	{
 		const auto Previous = GetFunctionSession();

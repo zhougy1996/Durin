@@ -58,8 +58,9 @@ A function terminal owns its `FMaterialFunctionPort` definition.
 Port editing keeps the GUID across rename and reorder. Creating a port creates
 its terminal in the same edit. Function-call pins follow the live signature,
 and call bindings use port GUIDs so compatible wires survive interface changes.
-Connecting a newly used function output adds its call binding with the same
-edit. Explicit replacement with a different callee matches compatible ports by
+Every function publication refreshes direct calls against the current ports.
+A call rewrites stored inputs and output indices only when its bindings change.
+Connecting a newly used function output adds its binding in the same edit. Explicit replacement with a different callee matches compatible ports by
 name.
 
 A call may be inserted before its required inputs are connected. Editing
@@ -210,12 +211,11 @@ and previews to show.
 
 ## Change observation
 
-`DMaterial` and `DMaterialFunction` publish owning-thread changes via
-`FMaterialGraphChangeSource`. The mutation reports `Layout` for presentation
-edits and `Graph` for everything else. `FScopedMaterialGraphChange` batches
-notifications until the outer scope exits. A graph edit takes precedence over
-layout. Reentrant publications wait for the current dispatch to finish.
-A batch can notify even if its final values match its starting values.
+`DMaterial` and `DMaterialFunction` broadcast `OnGraphChanged` synchronously
+on the owning thread. Direct presentation edits report `Layout`. Other edits
+report `Graph`. A listener may trigger another edit before the outer broadcast
+returns. Read the current owner state and resolve handles again after a callback.
+The canvas defers visual work until repaint.
 
 `DMaterialGraph` reads the owner's current expressions and root inputs. A graph
 edit rebuilds all node views and pins, then restores links. Node GUIDs and
@@ -246,8 +246,11 @@ caller has no editor transactor. Inspection and copy leave history unchanged.
   detached expressions before recording. Record the asset's ordered collection,
   changed expressions, and children being retired. Native object history owns
   those records and retains the required participants across GC.
-- **Replay.** Restore recorded members and liveness before notifying graph
-  observers. Replay targets the recorded objects even if a later insertion uses
+- **Replay.** History loads all records before calling `PostEditUndo` on the
+  affected objects. Collection owners restore expression ownership. Restored
+  expressions use the ordinary property change path. Several objects can
+  refresh the same graph, including during direct rollback with `GUndo->Apply()`.
+  Replay targets the recorded objects even if a later insertion uses
   the same node GUID. An unrecorded lifetime change can make a replay target
   unavailable. See [structural history](../Transactions/Transactors.md#structural-history-and-barriers)
   and [exact participant identity](../Transactions/TransactionRecords.md#exact-participant-identity).
@@ -264,13 +267,14 @@ for temporary overrides and release behavior.
 
 The parameter list and selected node details use the same expression edit.
 Value edits on the working material use `MaterialEditing::SetParameterDefault`.
-Function edits update matching expressions in the function draft. The graph publishes
-the settled edit once. Value-only edits, undo and redo require no shader
-compilation. Metadata changes still use the expression command.
+Function edits update matching expressions in the function draft. Direct
+dynamic parameter edits on a base material refresh bindings. Undo and Redo
+can rebuild the graph and request shaders even for layout or value edits.
+Metadata changes use the expression command.
 
-During a move the canvas keeps the selected starting positions and semantic
-revision. Release submits the new positions once through `MoveSelection()`.
-Escape, capture loss or a changed semantic revision discards the draft.
+During a move the canvas keeps the selected starting positions. Release submits
+the new positions once through `MoveSelection()`. Escape, capture loss or a
+graph rebuild discards the move immediately.
 See [canvas interaction](MaterialGraphCanvas.md#canvas-and-diagnostics)
 for input handling.
 
@@ -328,7 +332,8 @@ the owner untouched.
 
 `MoveSelection` accepts node addresses and coordinates. A material root address
 resolves against the receiving graph. A no-op
-position command creates no history. Layout preserves expression membership,
+position command creates no history. A presentation write can also set the
+root position before listeners read the layout. Layout preserves expression membership,
 links and labels. Opening or framing a graph uses displayed
 fallback positions where needed. Only explicit presentation edits persist
 positions. Fresh materials start with an empty body and a material root
@@ -382,5 +387,7 @@ with the asset import workflow.
 
 Use `MaterialCompilerTests` for function expansion, expression evaluation and
 compilation diagnostics. Its `FMaterialFunctionCompilerTests` suite exercises
-function calls that require a compiled material.
+function calls that require a compiled material. `MaterialEditingSessionTests`
+covers preview output selection and recompilation after nested function edits
+and history replay.
 Select the affected target using the [native test workflow](../../../Agents/Testing.md#select-validation).

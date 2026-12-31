@@ -88,7 +88,7 @@ separate from the system clipboard.
 
 ## Transform Gizmo
 
-Selecting one or more Actors displays a native 3D transform gizmo at the selection pivot. The pivot is the average world position of the selected Actor root components.
+Selecting Actors displays a 3D transform gizmo at the average world position of the visible selection roots. Selected descendants follow their selected ancestor.
 
 | Input | Action |
 | --- | --- |
@@ -97,8 +97,13 @@ Selecting one or more Actors displays a native 3D transform gizmo at the selecti
 | `R` | Scale gizmo |
 | Left-drag a handle | Apply the selected transform |
 | `Ctrl` while dragging | Temporarily enable snapping |
-| `Esc` while dragging | Cancel and restore the starting transforms |
+| `Esc` while dragging | Cancel the drag and revert recorded transforms |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo the completed drag |
+
+Drag inside a translation square to move along two axes. Turn the camera
+if the square appears edge-on. Drag the center scale box up or down for
+uniform scaling. While dragging a handle, wheel and mouse navigation stay
+paused through the release or cancellation.
 
 Use the viewport toolbar to switch between World and Local axes. Left-click the
 Snap button to toggle snapping; right-click it, or choose Snap Settings in the
@@ -112,8 +117,9 @@ For multiple selected Actors, translation affects the group uniformly while rota
 
 Spline mode displays the selected component's curve, control points as solid
 box markers, and smaller box markers for manual tangent handles. Marker size and
-click targets remain stable on screen as the camera moves. Topology changes, including replay of structural edits, clear the old point
-selection. Insertion and duplication select the newly created point.
+click targets remain stable on screen as the camera moves. Insertion and
+duplication select the new point. Undo and Redo restore the recorded curve
+and point selection together.
 
 | Input | Action |
 | --- | --- |
@@ -128,12 +134,12 @@ selection. Insertion and duplication select the newly created point.
 | `Delete` | Delete the selected points |
 | `Ctrl+D` | Duplicate the primary selected point |
 | `Insert` | Append a point |
-| `Esc` during a drag | Cancel and restore the starting values |
+| `Esc` during a drag | Cancel the drag and revert recorded edits |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo the completed edit |
 
-Point multi-selection exposes one transform target per selected point.
-Tangent editing exposes a translation target for the selected handle. The
-viewport shows sampled Up and Right axes on segments adjoining selected points.
+Selected points share a pivot at their average position. The last selected
+point sets the local axes. A selected tangent handle supports translation.
+The viewport shows sampled Up and Right axes on segments adjoining selected points.
 Their orientation and cross-section size come from the runtime rotation and
 scale curves. World/Local axes and temporary
 Ctrl snapping use the same toolbar settings and gizmo behavior as Actor

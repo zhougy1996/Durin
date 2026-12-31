@@ -15,7 +15,7 @@
 #include "Profiling/Profiling.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Transactions/Transactor.h"
-#include "Viewport/CombinedTransformGizmo.h"
+#include "Viewport/TransformGizmo.h"
 #include "Workspace/LevelEditorContext.h"
 
 namespace Durin::LevelEditor
@@ -340,9 +340,8 @@ namespace Durin::LevelEditor
 	{
 		const auto* Editor = Context ? EditorOwner.Get() : nullptr;
 		if (!Editor || !SceneViewportPanel || !Editor->GetCapabilities().bEditWorld || !GetEditorLevel()) return false;
-		const auto* Gizmo = SceneViewportPanel->GetTransformGizmo();
 		const auto* Transactions = Editor->GetTransactor();
-		return !(Gizmo && Gizmo->IsDragging()) && (!Transactions || (Transactions->CanTransact() && !Transactions->IsActive()));
+		return !SceneViewportPanel->GetTransformGizmo().IsDragging() && (!Transactions || (Transactions->CanTransact() && !Transactions->IsActive()));
 	}
 
 	auto FLevelEditorToolkit::SaveCurrentLevel() -> bool

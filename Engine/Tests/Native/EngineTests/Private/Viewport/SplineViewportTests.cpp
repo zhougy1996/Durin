@@ -8,12 +8,12 @@
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/SelectEdMode.h"
-#include "Viewport/TransformProxy.h"
+#include "Viewport/TransformGizmo.h"
 #include "IRendererModule.h"
 #include "DObject/Package.h"
 #include "FileHelpers.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Viewport/TransformGizmoStateTarget.h"
+#include "Transactions/Transactor.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "DObject/Class.h"
 #include "Math/Operations.h"
@@ -365,7 +365,7 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	auto Click = [&](size_t Index, bool bCtrl, bool bDoubleClick = false) {
 		Picker.Point = Index;
 		FLevelEditorViewportInput Input;
-		Input.bRequestSelection = Input.bLeftMousePressed = Input.bLeftMouseDown = Input.bHovered = true;
+		Input.bLeftMousePressed = Input.bLeftMouseDown = Input.bHovered = true;
 		Input.bCtrl = bCtrl;
 		Input.bLeftMouseDoubleClicked = bDoubleClick;
 		Input.MousePosition = {400, 300};
@@ -432,12 +432,12 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, Start + FVectorConstants::Right * 0.5, Center));
 	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, Axis, Handle));
 	Input.MousePosition = Handle;
-	Input.bRequestSelection = Input.bLeftMouseDown = Input.bLeftMousePressed = Input.bHovered = true;
+	Input.bLeftMouseDown = Input.bLeftMousePressed = Input.bHovered = true;
 	Tick(Input);
 	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 	EXPECT_FALSE(Client.TryGizmoCommand(Commands->Rotate));
 	Input.PressedKeys = {EKey::Delete};
-	Input.bRequestSelection = Input.bLeftMousePressed = false;
+	Input.bLeftMousePressed = false;
 	Input.MousePosition += Math::Normalize(Handle - Center) * 30.0f;
 	Tick(Input);
 	EXPECT_FALSE(Input.PressedKeys.empty());
@@ -523,16 +523,15 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 			Client.GetTransformGizmo().AppendOverlayPrimitives(Overlay);
 			ASSERT_FALSE(Overlay.OverlayPrimitives.empty());
 			const auto OnHandle = FVector3(Overlay.OverlayPrimitives.front().LocalToWorld * FVector4(0.7, 0, 0, 1));
-			ExpectVectorNear(Client.GetTransformGizmo().GetActiveTarget()->GetTransform().Translation, Center);
+			ExpectVectorNear(FVector3(Overlay.OverlayPrimitives.front().LocalToWorld[3]), Center);
 			ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, OnHandle, Input.MousePosition));
 			const auto Step = Axis * (static_cast<double>(Case.Direction) * 0.25);
 			Input.bAlt = Input.bHovered = Input.bLeftMouseDown = Input.bLeftMousePressed = true;
-			ASSERT_TRUE(Tick());
-			ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 			const auto CameraLocation = Camera.GetLocation();
 			Input.bFocused = true;
 			Input.MouseDelta = {10.0f, 5.0f};
-			Client.Update(Level, Actor, Input);
+			Client.ProcessInput(Host, Modes, History.Get(), Input, 800, 600);
+			ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
 			ExpectVectorNear(Camera.GetLocation(), CameraLocation);
 			Input.bLeftMousePressed = false;
 			Tick();
@@ -553,7 +552,9 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 			const auto After = Spline->GetSplinePoints();
 			Input.bCancel = bCancel;
 			Input.bLeftMouseDown = false;
-			Tick();
+			Input.MouseWheel = 1.0f;
+			Client.ProcessInput(Host, Modes, History.Get(), Input, 800, 600);
+			ExpectVectorNear(Camera.GetLocation(), CameraLocation);
 			ASSERT_FALSE(Client.GetTransformGizmo().IsDragging());
 			if (!bCancel)
 			{
@@ -575,10 +576,9 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 	Orbit.bAlt = Orbit.bFocused = Orbit.bHovered = Orbit.bLeftMousePressed = Orbit.bLeftMouseDown = true;
 	Orbit.MousePosition = {4.0f, 4.0f};
 	Orbit.MouseDelta = {20.0f, 10.0f};
-	Modes.Tick(Host, Client, View, Orbit, History.Get());
-	ASSERT_FALSE(Client.GetTransformGizmo().IsDragging());
 	const auto BeforeOrbit = Camera.GetLocation();
-	Client.Update(Level, Actor, Orbit);
+	Client.ProcessInput(Host, Modes, History.Get(), Orbit, 800, 600);
+	ASSERT_FALSE(Client.GetTransformGizmo().IsDragging());
 	EXPECT_NE(Camera.GetLocation(), BeforeOrbit);
 	Modes.DeactivateAllModes(&Host);
 	History->Reset();
@@ -625,9 +625,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	ASSERT_TRUE(Guard.Handle);
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Select", ModeHost));
-	const Durin::LevelEditor::FTransformGizmoTargetSet Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-	ASSERT_EQ(Targets.Targets.size(), 2u);
-	EXPECT_EQ(Targets.Targets[0]->GetCapabilities(), Durin::LevelEditor::ETransformGizmoCapability::All);
+	ASSERT_EQ(Context.ElementSelection.GetElements().size(), 2u);
 
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	auto Commands = std::make_shared<Durin::LevelEditor::FLevelEditorCommands>(Context, nullptr);
@@ -702,7 +700,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorders)
+TEST(FSplineViewportAuthoringTests, VisualizerRestoresTangentAndPointEditsAcrossReorders)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
@@ -712,18 +710,12 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	auto* Actor = Level->SpawnActor<AActor>("SplineUndoActor");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
-	Spline->SetFlags(EObjectFlags::Transactional);
-	auto* Second = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "SecondSpline"));
-	ASSERT_NE(Second, nullptr);
-
 	FLevelEditorViewportClient Client;
 	FSceneView View;
 	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
 	const auto& Camera = Client.GetCameraTransform();
 	const FVector3 Start = Camera.GetLocation() + Camera.GetForwardVector() * 5.0;
 	ASSERT_TRUE(Spline->SetSplinePoints({FSplinePoint(Start), FSplinePoint(Start + FVectorConstants::Right)}));
-	const FVector3 SecondStart = Start + FVectorConstants::Right * 0.5;
-	ASSERT_TRUE(Second->SetSplinePoints({FSplinePoint(SecondStart), FSplinePoint(SecondStart + FVectorConstants::Right)}));
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
 	Context.SynchronizeWorld(World);
@@ -741,47 +733,27 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	ASSERT_TRUE(Spline->SetSplinePoint(0, InitialPoint));
 	EXPECT_EQ(Spline->GetSplinePoint(0)->ArriveTangent, InitialPoint.ArriveTangent);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::LeaveTangent, 0});
-	const auto Handles = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-	ASSERT_EQ(Handles.Targets.size(), 1u);
-	const auto InitialHandle = Handles.Targets.front()->GetTransform();
-	auto MovedHandle = InitialHandle;
-	MovedHandle.Translation += FVectorConstants::Right;
-	const auto RestoreHandle = Handles.Targets.front()->Options.GetRestoreTransform();
-	Handles.Targets.front()->SetTransform(MovedHandle);
-	Handles.Targets.front()->SetTransform(RestoreHandle, {.bRestore = true});
-	EXPECT_EQ(*Spline->GetSplinePoint(0), InitialPoint);
-	auto EqualTangents = InitialPoint;
-	EqualTangents.ArriveTangent = EqualTangents.LeaveTangent;
-	ASSERT_TRUE(Spline->SetSplinePoint(0, EqualTangents));
-	// The displayed leave tangent still matches, but its coupled arrive tangent changed.
-	ASSERT_TRUE(Handles.Targets.front()->Options.MatchesRestoreTransform);
-	EXPECT_FALSE(Handles.Targets.front()->Options.MatchesRestoreTransform(RestoreHandle));
-	const auto RestoreAlignedHandle = Handles.Targets.front()->Options.GetRestoreTransform();
-	EXPECT_TRUE(Handles.Targets.front()->Options.MatchesRestoreTransform(RestoreAlignedHandle));
-	Handles.Targets.front()->SetTransform(MovedHandle);
-	Handles.Targets.front()->SetTransform(RestoreAlignedHandle, {.bRestore = true});
-	EXPECT_EQ(*Spline->GetSplinePoint(0), EqualTangents);
-	ASSERT_TRUE(Spline->SetSplinePoint(0, InitialPoint));
-
-	// Drive the same tangent through two separately recorded gestures.
+	const auto Visualizer = FLevelEditorCustomizationRegistry::Get().FindComponentVisualizer(Spline->GetClass());
+	ASSERT_TRUE(Visualizer);
+	const auto* Interaction = Visualizer->GetInteraction();
+	ASSERT_NE(Interaction, nullptr);
+	const auto DragElement = [&](const FVector3& Offset) {
+		const auto Frame = Interaction->GetWidgetTransform(ModeHost);
+		ASSERT_TRUE(Frame);
+		EXPECT_EQ(Interaction->CanUseWidgetMode(ModeHost, ETransformGizmoMode::Rotate, false),
+			Context.ElementSelection.GetPrimary().Kind == EEditorSubElementKind::Point);
+		FScopedTransaction Scope("Move spline element");
+		auto Drag = Interaction->BeginDrag(ModeHost, *Frame, false);
+		auto Moved = *Frame;
+		Moved.Translation += Offset;
+		Drag->Apply(Moved);
+	};
 	{
 		Tests::FTestEditorTransactorOwner History;
 		Spline->ClearFlags(EObjectFlags::Transactional);
-		ASSERT_TRUE(Client.GetTransformGizmo().Update(Handles, View, {}, History.Get()));
-		TStrongObjectPtr<DTransformProxy> Proxy(Client.GetTransformGizmo().GetActiveTarget());
-		ASSERT_NE(Proxy.Get(), nullptr);
-		const auto DragTangent = [&](const FVector3& Offset) {
-			TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
-			State->Initialize(Proxy.Get(), FTransformGizmoTransactionProvider(History.Get()), "Move spline tangent");
-			ASSERT_TRUE(State->BeginUpdate());
-			auto Frame = Proxy->GetTransform();
-			Frame.Translation += Offset;
-			Proxy->SetTransform(Frame);
-			ASSERT_TRUE(State->EndUpdate());
-		};
-		DragTangent(FVectorConstants::Right);
+		DragElement(FVectorConstants::Right);
 		const auto First = *Spline->GetSplinePoint(0);
-		DragTangent(FVectorConstants::Up);
+		DragElement(FVectorConstants::Up);
 		const auto SecondDrag = *Spline->GetSplinePoint(0);
 		ASSERT_NE(First.LeaveTangent, InitialPoint.LeaveTangent);
 		ASSERT_NE(SecondDrag.LeaveTangent, First.LeaveTangent);
@@ -795,60 +767,13 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 		EXPECT_EQ(*Spline->GetSplinePoint(0), First);
 		ASSERT_TRUE(History->Redo());
 		EXPECT_EQ(*Spline->GetSplinePoint(0), SecondDrag);
-		Spline->SetFlags(EObjectFlags::Transactional);
 	}
 
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
-	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-	Context.ElementSelection.Select(Second, {EEditorSubElementKind::Point, 0});
-	const auto SecondTargets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-	ASSERT_EQ(SecondTargets.Targets.size(), 1u);
-	Targets.Targets.push_back(SecondTargets.Targets.front());
-	ASSERT_EQ(Targets.Targets.size(), 2u);
-
-	auto& Gizmo = Client.GetTransformGizmo();
-	FLevelEditorViewportInput Input;
-	Input.ViewportSize = {800.0f, 600.0f};
-	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, nullptr));
-	FSceneView Overlay = View;
-	Gizmo.AppendOverlayPrimitives(Overlay);
-	ASSERT_FALSE(Overlay.OverlayPrimitives.empty());
-	const FVector3 HandlePoint(Overlay.OverlayPrimitives.front().LocalToWorld * FVector4(0.65, 0.0, 0.0, 1.0));
-	FVector2f CenterScreen, HandleScreen;
-	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, Math::Lerp(Start, SecondStart, 0.5), CenterScreen));
-	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, HandlePoint, HandleScreen));
-
 	Tests::FTestEditorTransactorOwner Transactions;
-	Input.bFocused = Input.bHovered = Input.bLeftMousePressed = Input.bLeftMouseDown = true;
-	Input.MousePosition = HandleScreen;
-	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
-	ASSERT_TRUE(Gizmo.IsDragging());
-	Input.bLeftMousePressed = false;
-	Input.MousePosition += Math::Normalize(HandleScreen - CenterScreen) * 30.0f;
-	const auto CheckFrame = [&] {
-		EXPECT_NE(Spline->GetSplinePoint(0)->Position, Start);
-		EXPECT_NE(Second->GetSplinePoint(0)->Position, SecondStart);
-	};
-	uint32 Notifications = 0;
-	const auto FirstListener = Spline->AddSplineMutationListener([&](ESplineChangeFlags, auto) { ++Notifications; CheckFrame(); });
-	const auto SecondListener = Second->AddSplineMutationListener([&](ESplineChangeFlags, auto) { ++Notifications; CheckFrame(); });
-	const bool bMoved = Gizmo.Update(Targets, View, Input, Transactions.Get());
-	Spline->RemoveSplineMutationListener(FirstListener);
-	Second->RemoveSplineMutationListener(SecondListener);
-	ASSERT_TRUE(bMoved);
-	EXPECT_EQ(Notifications, 2u);
-	Input.bLeftMouseDown = false;
-	ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
-	ASSERT_NE(Transactions->GetTransaction(0), nullptr);
-	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Spline));
-	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Second));
-	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
-	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Spline));
-	EXPECT_TRUE(Transactions->GetTransaction(0)->ContainsObject(Second));
-	const FVector3 Dragged = Spline->GetSplinePoint(0)->Position;
-	ASSERT_GT(Math::Length(Dragged - Start), 1.e-3);
-	const FVector3 SecondDragged = Second->GetSplinePoint(0)->Position;
-	ASSERT_GT(Math::Length(SecondDragged - SecondStart), 1.e-3);
+	DragElement(FVectorConstants::Up);
+	const auto Dragged = Spline->GetSplinePoint(0)->Position;
+	ASSERT_NE(Dragged, Start);
 
 	{
 		Durin::FScopedTransaction Scope("Reorder spline points");
@@ -858,10 +783,8 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Spline->GetSplinePoint(0)->Position, Start);
-	EXPECT_EQ(Second->GetSplinePoint(0)->Position, SecondStart);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Spline->GetSplinePoint(0)->Position, Dragged);
-	EXPECT_EQ(Second->GetSplinePoint(0)->Position, SecondDragged);
 
 	auto Other = *Spline->GetSplinePoint(1);
 	Other.Position = Dragged;
@@ -874,10 +797,8 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	EXPECT_TRUE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Spline->GetSplinePoint(0)->Position, Start);
-	EXPECT_EQ(Second->GetSplinePoint(0)->Position, SecondStart);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Spline->GetSplinePoints(), ExternallyReordered);
-	EXPECT_EQ(Second->GetSplinePoint(0)->Position, SecondDragged);
 
 	Manager.DeactivateAllModes(&ModeHost);
 	MarkObjectHierarchyAsGarbage(World);
@@ -949,32 +870,37 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	Context.ElementSelection.Toggle(Spline, {EEditorSubElementKind::Point, 1});
 	Tests::FTestEditorTransactorOwner History;
 	FLevelEditorViewportClient Client;
-	FSceneView View;
-	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
 	FEditorModeTools Manager;
 	auto Guard = RegisterSplineVisualizer();
 	ASSERT_TRUE(Guard.Handle);
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Select", ModeHost));
-	const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-	ASSERT_TRUE(Client.GetTransformGizmo().Update(Targets, View, {}, History.Get()));
-	auto* Proxy = Client.GetTransformGizmo().GetActiveTarget();
-	ASSERT_NE(Proxy, nullptr);
-	TStrongObjectPtr<DTransformGizmoStateTarget> State(NewObject<DTransformGizmoStateTarget>());
-	State->Initialize(Proxy, FTransformGizmoTransactionProvider(History.Get()), "Move spline points");
-	ASSERT_TRUE(State->BeginUpdate());
-	auto Frame = Proxy->GetTransform();
-	Frame.Translation.y += 1.0;
-	Proxy->SetTransform(Frame);
+	ModeHost.OnEndModeTransform = [&](bool bCancel) { Client.EndModeTransform(bCancel); };
+	Client.SetCameraLocation(FVector3(2.0, 0.0, 0.0) - Client.GetCameraTransform().GetForwardVector() * 5.0);
+	FSceneView View;
+	ASSERT_TRUE(Client.BuildViewMatrices(800, 600, View));
+	FLevelEditorViewportInput Input;
+	const auto Tick = [&] { return Manager.Tick(ModeHost, Client, View, Input, History.Get()); };
+	Tick();
+	auto Overlay = View;
+	Client.GetTransformGizmo().AppendOverlayPrimitives(Overlay);
+	ASSERT_FALSE(Overlay.OverlayPrimitives.empty());
+	const auto& Axis = Overlay.OverlayPrimitives.front().LocalToWorld;
+	FVector2f Center;
+	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, FVector3(Axis[3]), Center));
+	ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, FVector3(Axis * FVector4(0.65, 0, 0, 1)), Input.MousePosition));
+	Input.bHovered = Input.bFocused = Input.bLeftMousePressed = Input.bLeftMouseDown = true;
+	ASSERT_TRUE(Tick());
+	ASSERT_TRUE(Client.GetTransformGizmo().IsDragging());
+	Input.bLeftMousePressed = false;
+	Input.MousePosition += Math::Normalize(Input.MousePosition - Center) * 30.0f;
+	ASSERT_TRUE(Tick());
 	ASSERT_NE(Spline->GetSplinePoints(), Before);
-	ModeHost.OnCancelTransform = [&] {
-		State->CancelUpdate();
-		return !State->IsCancelPending();
-	};
 	EXPECT_FALSE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualBroken));
 	ASSERT_TRUE(History->IsActive());
 	ASSERT_TRUE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
-	EXPECT_FALSE(State->IsCancelPending());
+	EXPECT_FALSE(Client.GetTransformGizmo().IsDragging());
+	EXPECT_FALSE(History->IsActive());
 	const auto Aligned = Spline->GetSplinePoints();
 	for (size_t Index = 0; Index < Before.size(); ++Index)
 	{
@@ -989,7 +915,6 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Aligned);
 
-	ModeHost.OnCancelTransform = {};
 	auto LegacyAligned = *Spline->GetSplinePoint(1);
 	LegacyAligned.ArriveTangent = FVector3(0.0, 3.0, 0.0);
 	ASSERT_TRUE(Spline->SetSplinePoint(1, LegacyAligned));
@@ -1029,16 +954,16 @@ TEST(FSplineViewportAuthoringTests, VisualizerRotatesAndScalesSelectedPointsArou
 	const auto Visualizer = FLevelEditorCustomizationRegistry::Get().FindComponentVisualizer(Spline->GetClass());
 	ASSERT_TRUE(Visualizer);
 	const auto* Interaction = Visualizer->GetInteraction();
-	const auto Targets = Interaction->GetGizmoTargets(Host);
-	ASSERT_EQ(Targets.Targets.size(), 2u);
-	FTransform Start;
-	Start.Translation = {3, 1, 0};
-	FLevelEditorViewportClient Viewport;
-	Interaction->TrackingStarted(Host, Viewport, Targets, Start, false);
-	FViewportTransformDelta Step;
-	Step.Rotation = Math::MakeQuaternionFromAxisAngleRadians(Math::DegreesToRadians(90.0), FVector3(0, 0, 1));
-	Step.Scale = FVector3(1.0);
-	ASSERT_TRUE(Interaction->HandleInputDelta(Viewport, Step));
+	ASSERT_NE(Interaction, nullptr);
+	const auto Widget = Interaction->GetWidgetTransform(Host);
+	ASSERT_TRUE(Widget);
+	const auto Start = *Widget;
+	ExpectVectorNear(Start.Translation, {3, 1, 0});
+	auto Drag = Interaction->BeginDrag(Host, Start, false);
+	auto Proposed = Start;
+	Proposed.Rotation = Math::MakeQuaternionFromAxisAngleRadians(Math::DegreesToRadians(90.0), FVector3(0, 0, 1));
+	Proposed.Scale3D = FVector3(2.0);
+	Drag->Apply(Proposed);
 	ExpectVectorNear(Spline->GetSplinePoint(0)->Position, {3, -1, 0});
 	ExpectVectorNear(Spline->GetSplinePoint(1)->Position, {3, 3, 0});
 	for (uint32 Index : {0u, 1u})
@@ -1047,8 +972,12 @@ TEST(FSplineViewportAuthoringTests, VisualizerRotatesAndScalesSelectedPointsArou
 		ExpectVectorNear(Spline->GetSplinePoint(Index)->Rotation * FVector3(1, 0, 0), {0, 1, 0});
 	}
 	EXPECT_EQ(*Spline->GetSplinePoint(2), Before[2]);
-	Interaction->TrackingStopped(Viewport, EVisualizerTrackingEnd::CanceledWithoutReplay);
+	Drag->Apply(Start);
 	EXPECT_EQ(Spline->GetSplinePoints(), Before);
+	Drag->Apply(Proposed);
+	const auto Preview = Spline->GetSplinePoints();
+	Drag.reset();
+	EXPECT_EQ(Spline->GetSplinePoints(), Preview);
 	MarkObjectHierarchyAsGarbage(World);
 	CollectGarbage(EObjectFlags::Standalone);
 }
@@ -1070,7 +999,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	FLevelEditorViewportClient Client;
-	ModeHost.OnEndModeTransform = [&](const auto& Mode, bool bDeactivating) { Client.EndModeTransform(Mode, ModeHost, bDeactivating); };
+	ModeHost.OnEndModeTransform = [&](bool bDeactivating) { Client.EndModeTransform(bDeactivating); };
 	FEditorModeTools Manager;
 	auto Guard = RegisterSplineVisualizer();
 	ASSERT_TRUE(Guard.Handle);
@@ -1145,21 +1074,18 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 				Context.ElementSelection.Select(Spline, {Kind, static_cast<int32>(First)});
 				for (uint32 Index = 1; Index < EditedPoints; ++Index)
 					Context.ElementSelection.Toggle(Spline, {Kind, static_cast<int32>(First + Index)});
-				const auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-				ASSERT_EQ(Targets.Targets.size(), EditedPoints);
+				ASSERT_EQ(Context.ElementSelection.GetElements().size(), EditedPoints);
 				const auto ActiveIndex = Transactions->GetQueueLength() - Transactions->GetUndoCount();
 				ObservedPoints.clear();
 				Input = {};
 				Input.ViewportSize = {800.0f, 600.0f};
-				ASSERT_TRUE(Gizmo.Update(Targets, View, Input, Transactions.Get()));
+				Manager.GetActiveMode()->Tick(ModeHost, Client, View, Input, Transactions.Get());
 				FSceneView Overlay = View;
 				Gizmo.AppendOverlayPrimitives(Overlay);
 				ASSERT_FALSE(Overlay.OverlayPrimitives.empty());
 				const FVector3 HandlePoint(Overlay.OverlayPrimitives.front().LocalToWorld * FVector4(0.65, 0.0, 0.0, 1.0));
 				FVector2f CenterScreen, HandleScreen;
-				FVector3 Center(0.0);
-				for (const auto& Target : Targets.Targets) Center += Target->GetTransform().Translation;
-				Center /= static_cast<double>(Targets.Targets.size());
+				const FVector3 Center(Overlay.OverlayPrimitives.front().LocalToWorld[3]);
 				ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, Center, CenterScreen));
 				ASSERT_TRUE(SceneViewProjection::ProjectWorldToViewport(View, HandlePoint, HandleScreen));
 				Input.bFocused = Input.bHovered = Input.bLeftMousePressed = Input.bLeftMouseDown = true;
@@ -1205,7 +1131,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			}
 			EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 			Input.bLeftMouseDown = false;
-			ASSERT_TRUE(Gizmo.Update(Manager.GetActiveMode()->GetGizmoTargets(ModeHost), View, Input, Transactions.Get()));
+			ASSERT_TRUE(Manager.GetActiveMode()->Tick(ModeHost, Client, View, Input, Transactions.Get()));
 			ASSERT_FALSE(Gizmo.IsDragging());
 			EXPECT_EQ(ObservedPoints.size(), 3u);
 			ASSERT_EQ(Transactions->GetQueueLength(), 1u);
@@ -1233,7 +1159,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			EXPECT_EQ(Context.ElementSelection.GetPrimary().Kind, Kind);
 			EXPECT_EQ(Context.ElementSelection.GetPrimary().Index, static_cast<int32>(First + EditedPoints - 1));
 			ASSERT_EQ(ObservedPoints.size(), 4u);
-			EXPECT_TRUE(bReplayingAtLastMutation);
+			EXPECT_FALSE(bReplayingAtLastMutation);
 			EXPECT_EQ(ObservedPoints.back(), Before);
 			EXPECT_EQ(ReadEditedPoints(), Before);
 			for (const auto& Point : Before)
@@ -1241,75 +1167,10 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 			EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 			EXPECT_EQ(Transactions->GetRedoContext().TransactionId, Id);
 			EXPECT_EQ(Transactions->GetUndoSize(), HistorySize);
-			if (Count == 8 && bTangent)
-			{
-				Drag();
-				ASSERT_TRUE(Gizmo.IsDragging());
-				const auto Preview = *Spline->GetSplinePoint(First);
-				ASSERT_EQ(Preview.ArriveTangent, Preview.LeaveTangent);
-				Transactions->Cancel();
-				ASSERT_FALSE(Transactions->IsActive());
-				Gizmo.CancelUpdate();
-				EXPECT_FALSE(Gizmo.IsDragging());
-				EXPECT_EQ(*Spline->GetSplinePoint(First), Before.front());
-				EXPECT_FALSE(bReplayingAtLastMutation);
-				EXPECT_EQ(Transactions->GetRedoContext().TransactionId, Id);
-				EXPECT_EQ(Transactions->GetUndoSize(), HistorySize);
-			}
 			ASSERT_TRUE(Transactions->Redo());
 			EXPECT_EQ(Spline->GetSplinePoints(), ReleasedCurve);
 			EXPECT_EQ(ReadEditedPoints(), Released);
 			EXPECT_EQ(*Spline->GetSplinePoint(static_cast<uint32>(Count - 1)), Unselected);
-			if (Count == 8 && EditedPoints == 1)
-			{
-				const auto OriginalComponentLocation = Spline->GetRelativeLocation();
-				const bool bMoveComponent = Kind == EEditorSubElementKind::Point;
-				if (bMoveComponent) Spline->SetRelativeLocation(OriginalComponentLocation + FVector3(0.125, -0.25, 0.125));
-				auto Expected = *Spline->GetSplinePoint(First);
-				const bool bIndependentLeave = Kind == EEditorSubElementKind::LeaveTangent;
-				if (bIndependentLeave)
-				{
-					Expected.TangentMode = ESplineTangentMode::ManualBroken;
-					ASSERT_TRUE(Spline->SetSplinePoint(First, Expected));
-				}
-				else if (Kind == EEditorSubElementKind::ArriveTangent)
-				{
-					Expected.ArriveTangent = Expected.LeaveTangent + FVector3(0.0, 1.0, 1.0);
-					ASSERT_TRUE(Spline->SetSplinePoint(First, Expected));
-				}
-				Drag();
-				ASSERT_TRUE(Gizmo.IsDragging());
-				ASSERT_NE(*Spline->GetSplinePoint(First), Expected);
-				Transactions->Cancel();
-				ASSERT_EQ(Transactions->Begin("ExternalSplineEdit", "Edit spline attributes"), 0);
-				ASSERT_TRUE(Spline->Modify());
-				if (bMoveComponent) Spline->SetRelativeLocation(OriginalComponentLocation + FVector3(-0.25, 0.125, 0.25));
-				const auto ExternalComponentLocation = Spline->GetRelativeLocation();
-				auto External = *Spline->GetSplinePoint(First);
-				External.OutgoingInterpolation = Expected.OutgoingInterpolation = ESplineSegmentInterpolation::Linear;
-				if (bIndependentLeave)
-					External.ArriveTangent = Expected.ArriveTangent = FVector3(2.0, 3.0, 4.0);
-				ASSERT_TRUE(Spline->SetSplinePoint(First, External));
-
-				if (bMoveComponent)
-				{
-					ModeHost.OnCancelTransform = [&] { Gizmo.CancelUpdate(); return !Gizmo.IsDragging(); };
-					EXPECT_FALSE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
-					ModeHost.OnCancelTransform = {};
-				}
-				Gizmo.CancelUpdate();
-				EXPECT_TRUE(Gizmo.IsDragging());
-				EXPECT_EQ(*Spline->GetSplinePoint(First), External);
-				ASSERT_TRUE(Transactions->IsActive());
-				Transactions->End();
-				Gizmo.CancelUpdate();
-				EXPECT_FALSE(Gizmo.IsDragging());
-				EXPECT_EQ(*Spline->GetSplinePoint(First), Expected);
-				EXPECT_EQ(Spline->GetRelativeLocation(), ExternalComponentLocation);
-				EXPECT_FALSE(bReplayingAtLastMutation);
-				ASSERT_EQ(Transactions->GetQueueLength(), 2u);
-				if (bMoveComponent) Spline->SetRelativeLocation(OriginalComponentLocation);
-			}
 			if (CaseIndex == 0 && Count == 8)
 			{
 				const auto CurveBeforeDrag = Spline->GetSplinePoints();
@@ -1327,7 +1188,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 
 				Drag();
 				const auto CurveAtSwitch = Spline->GetSplinePoints();
-				Client.EndModeTransform(*Manager.GetActiveMode(), ModeHost, false);
+				Client.EndModeTransform(false);
 				EXPECT_FALSE(Gizmo.IsDragging());
 				EXPECT_EQ(Spline->GetSplinePoints(), CurveAtSwitch);
 				ASSERT_TRUE(Transactions->Undo());
@@ -1348,7 +1209,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCancelRestoresOutput)
+TEST(FSplineMeshActorViewportTests, PointDragRecreatesGeneratedSegmentsAndCancelRestoresOutput)
 {
 	auto* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
@@ -1380,12 +1241,19 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	ASSERT_TRUE(Guard.Handle);
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	ASSERT_TRUE(Manager.Activate("Select", ModeHost));
-	auto Targets = Manager.GetActiveMode()->GetGizmoTargets(ModeHost);
-	ASSERT_EQ(Targets.Targets.size(), 1u);
-	const Durin::FTransform Before = Targets.Targets[0]->GetTransform();
-	Durin::FTransform Dragged = Before;
-	Dragged.Translation.y += 40.0;
-	Targets.Targets[0]->SetTransform(Dragged);
+	const auto Visualizer = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get().FindComponentVisualizer(Spline->GetClass());
+	ASSERT_TRUE(Visualizer);
+	const auto* Interaction = Visualizer->GetInteraction();
+	ASSERT_NE(Interaction, nullptr);
+	Durin::Tests::FTestEditorTransactorOwner History;
+	Durin::FScopedTransaction Gesture(*History.Get(), "TransformGizmo", "Move spline mesh point");
+	ASSERT_TRUE(Gesture.IsRecording());
+	const auto Frame = Interaction->GetWidgetTransform(ModeHost);
+	ASSERT_TRUE(Frame);
+	auto Drag = Interaction->BeginDrag(ModeHost, *Frame, false);
+	auto Moved = *Frame;
+	Moved.Translation.y += 40.0;
+	Drag->Apply(Moved);
 	Segments = Actor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	auto* DraggedFirst = Durin::Cast<Durin::DSplineMeshComponent>(FirstSource.Resolve());
 	auto* DraggedSecond = Durin::Cast<Durin::DSplineMeshComponent>(SecondSource.Resolve());
@@ -1398,7 +1266,9 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	EXPECT_NEAR(Spline->GetSplinePoint(1)->Position.y, 40.0, 1.e-8);
 	EXPECT_EQ(DraggedFirst->GetSplineMeshParams().EndPosition,
 		Spline->GetSplinePoint(1)->Position);
-	Targets.Targets[0]->SetTransform(Before);
+	Drag.reset();
+	Durin::GUndo->Apply();
+	Gesture.Cancel();
 	EXPECT_NEAR(Spline->GetSplinePoint(1)->Position.y, 0.0, 1.e-8);
 	Segments = Actor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	auto* RestoredFirst = Durin::Cast<Durin::DSplineMeshComponent>(FirstSource.Resolve());

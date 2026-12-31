@@ -402,7 +402,7 @@ Each level editor viewport client registers an overlay extension for its own
 viewport. At game-thread view setup it collects component visualizations, collision
 debug geometry, selection bounds and gizmo primitives before sealing. Play cameras
 and unrelated viewports skip this extension. Standalone camera queries without a
-viewport collect overlays directly. Input uses the camera after navigation and the current panel extent. Hover and click reuse the visualization collector when its level, view-projection matrix and pixel rectangle match the input view. A camera move or resize rebuilds view-dependent hit geometry on demand. An active gizmo drag keeps its initial target and constraint and projects each new cursor position through the current input view.
+viewport collect overlays directly. Input uses the current panel extent. The viewport client routes left presses and captured drags before navigation. Ordinary hover uses the camera after navigation. Hover and click reuse the visualization collector when its level, view-projection matrix and pixel rectangle match the input view. A camera move or resize rebuilds view-dependent hit geometry on demand. An active gizmo drag keeps its initial target and constraint and projects each new cursor position through the current input view.
 
 ### Viewport Rendering Statistics
 

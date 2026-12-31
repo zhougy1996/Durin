@@ -32,7 +32,6 @@ namespace Durin::LevelEditor
 		bool bMoveDown = false;
 		bool bMoveUp = false;
 		bool bFocusSelection = false;
-		bool bRequestSelection = false;
 		bool bCancel = false;
 		std::vector<EKey> PressedKeys;
 		FVector2f MousePosition{0.0f};

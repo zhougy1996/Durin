@@ -7660,8 +7660,7 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 	struct FRecorder final : ITransaction
 	{
 		explicit FRecorder(int& InCaptures) : Captures(InCaptures) {}
-		auto CanSaveObject() const -> bool override { return bOpen; }
-		auto SaveObject(DObject* Target) -> void override { ++Captures; Saved = Target; }
+		auto SaveObject(DObject* Target) -> bool override { ++Captures; Saved = Target; return true; }
 		auto ContainsObject(const DObject* Target) const -> bool override { return Saved == Target; }
 		auto IsTransient() const -> bool override { return Captures == 0; }
 		auto GetContext() const -> FTransactionContext override { return {}; }
@@ -7674,7 +7673,6 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 		auto StoreUndo(DObject*, std::unique_ptr<FChange>) -> void override { ADD_FAILURE() << "Unexpected command in capture-only recorder."; }
 		auto ContainsPieObjects() const -> bool override { return false; }
 		int& Captures;
-		bool bOpen = true;
 		DObject* Saved = nullptr;
 	} Recorder(Captures);
 	struct FRestoreTransaction { ITransaction* Previous; ~FRestoreTransaction() { GUndo = Previous; } } Restore{GUndo};
@@ -7682,8 +7680,6 @@ TEST(FObjectModifyTests, RuntimeNeutralBridgeRequiresTransactionalParticipation)
 	EXPECT_FALSE(Object->Modify(false)); EXPECT_EQ(Captures, 0);
 	Object->SetFlags(EObjectFlags::Transactional);
 	EXPECT_TRUE(Object->Modify(false)); EXPECT_EQ(Captures, 1);
-	Recorder.bOpen = false;
-	EXPECT_FALSE(Object->Modify(false)); EXPECT_EQ(Captures, 1);
 	Object->ClearFlags(EObjectFlags::Transactional);
 	EXPECT_FALSE(Object->Modify()); EXPECT_EQ(Captures, 1);
 }

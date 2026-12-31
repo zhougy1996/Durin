@@ -52,11 +52,10 @@ namespace Durin::MaterialEditor
 			Frame();
 		}
 		RefreshPreviews();
-		if (Revision != C->Revision)
+		if (std::exchange(C->bNeedsRepaint, false))
 		{
-			if (auto Active = Menu.lock()) Active->Dismiss();
-			Revision = C->Revision;
-			C->ResetInteraction();
+			if (!C->MenuSelection)
+				if (auto Active = Menu.lock()) Active->Dismiss();
 			Repaint();
 		}
 	}
@@ -93,16 +92,17 @@ namespace Durin::MaterialEditor
 		auto C = Canvas.lock();
 		if (!C || !Commands || (Create && ReadOnly)) return;
 		auto& Graph = *C->EditorGraph;
-		Revision = C->Revision;
+		C->MenuSelection = std::make_shared<const FGraphSelectionManager>(C->SelectionManager);
 		std::optional<FCanvas::FPinHandle> Handle;
 		if (Pin) Handle.emplace(*Pin);
 		auto Resolve = [Weak = std::weak_ptr(std::static_pointer_cast<MMaterialGraph>(shared_from_this())),
-			Handle, Version = C->Revision, Selection = std::make_shared<const FGraphSelectionManager>(C->SelectionManager)]
+			Handle, Selection = std::weak_ptr(C->MenuSelection)]
 			() -> std::shared_ptr<FCanvas> {
 			auto View = Weak.lock();
 			if (!View || !View->IsMounted()) return {};
 			auto Current = View->Canvas.lock();
-			if (!Current || Current->Revision != Version || Current->SelectionManager != *Selection) return {};
+			auto Selected = Selection.lock();
+			if (!Current || !Selected || Current->SelectionManager != *Selected) return {};
 			if (Handle && !Handle->Resolve(*Current->EditorGraph)) return {};
 			return Current;
 		};

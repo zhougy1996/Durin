@@ -106,6 +106,9 @@ no query context or borrowed query results.
 
 ## Validation
 
-Function and parameter collection dependency queries filter live
+Function edits find candidate graph owners through live
+`DMaterialExpressionFunctionCall` objects. Check membership in the current
+expression collection before changing bindings because history can retain
+detached calls. Function and parameter collection dependency queries filter live
 `DMaterialInterface` instances, including derived types, by the dependency
 predicate.

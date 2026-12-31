@@ -3,9 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "LevelEditorAPI.h"
-#include "Math/MathFwd.h"
+#include "Math/Transform.h"
 #include "Viewport/EditorVisualization.h"
-#include "Viewport/ViewportTransformDelta.h"
 
 namespace Durin
 {
@@ -14,17 +13,24 @@ namespace Durin
 	class DClass;
 	class DLevel;
 	class DObject;
-	class FViewportClient;
 }
 
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
-	struct FTransformGizmoTargetSet;
+	enum class ETransformGizmoMode : uint8;
 	struct FLevelEditorViewportInput;
 
 	enum class EVisualizerCommand : uint8 { Insert, Duplicate, Delete };
-	enum class EVisualizerTrackingEnd : uint8 { Committed, CanceledWithReplay, CanceledWithoutReplay };
+
+	// One viewport owns the drag. Apply receives the absolute snapped widget frame.
+	class IComponentVisualizerDrag
+	{
+	public:
+		virtual ~IComponentVisualizerDrag() = default;
+		virtual bool IsValid() const = 0;
+		virtual void Apply(const FTransform& Frame) = 0;
+	};
 
 	// Optional editing behavior for picked component elements. Selection belongs to the editor.
 	class IComponentVisualizerInteraction
@@ -33,16 +39,12 @@ namespace Durin::LevelEditor
 		virtual ~IComponentVisualizerInteraction() = default;
 		virtual auto HandleElementClick(ILevelEditor& Editor, DActorComponent& Component,
 			const FEditorSubElementSelection& Element, const FSceneView& View, const FLevelEditorViewportInput& Input) const -> void = 0;
-		virtual auto GetGizmoTargets(const ILevelEditor& Editor) const -> FTransformGizmoTargetSet = 0;
+		virtual std::optional<FTransform> GetWidgetTransform(const ILevelEditor& Editor) const = 0;
+		virtual bool CanUseWidgetMode(const ILevelEditor&, ETransformGizmoMode, bool bAlt) const { return !bAlt; }
 		// Return true when the component owns the command, including edits disallowed by its selection rules.
 		virtual auto HandleCommand(ILevelEditor&, EVisualizerCommand) const -> bool { return false; }
-		// Called once inside the gesture transaction, before the first delta.
-		virtual void TrackingStarted(ILevelEditor&, const FViewportClient&, const FTransformGizmoTargetSet&,
-			const FTransform& Initial, bool bAlt) const {}
-		virtual bool MatchesTrackingSelection(const FViewportClient&, const FTransformGizmoTargetSet&, bool bMatchesProxy) const { return bMatchesProxy; }
-		// Consume this step, or adjust it and return false for the default gizmo write.
-		virtual bool HandleInputDelta(const FViewportClient&, FViewportTransformDelta& Delta) const { return false; }
-		virtual void TrackingStopped(const FViewportClient&, EVisualizerTrackingEnd) const {}
+		virtual std::unique_ptr<IComponentVisualizerDrag> BeginDrag(ILevelEditor& Editor,
+			const FTransform& Initial, bool bAlt) const = 0;
 	};
 
 	// Defines a component-specific producer of editor viewport overlays.

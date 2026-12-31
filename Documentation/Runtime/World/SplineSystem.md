@@ -56,8 +56,9 @@ Modules: Engine, LevelEditor
 ## Level Editor Authoring
 
 The viewport and Details edit persistent points through the component mutation
-API and transactions. Selection and live transform targets address points by
-index. Insert and append select the new point. Duplicate selects the copies.
+API and transactions. The visualizer addresses points by index and places the
+shared widget at their average position. Insert and append select the new
+point. Duplicate selects the copies.
 Delete selects the point before the lowest deleted index, or the new first point,
 and requires at least one point to survive. Undo and redo restore the curve and
 its ordered selection together, including the last selected element.
@@ -68,9 +69,9 @@ A changed gizmo frame writes all selected points through `SetSplinePoint` with
 deferred updates, then rebuilds the evaluation and notifies
 `AddSplineMutationListener` subscribers once per changed spline. Each callback
 can read the frame's complete point values and its spline's matching
-evaluation. Canceling a drag publishes the restored points together.
-Both tangent vectors of an aligned point belong to the same element. Canceling
-restores the original affected points and discards the pending history.
+evaluation. Canceling a recorded drag restores the component through the
+transaction, including both tangents of an aligned point. An insertion also
+records the selection. Without the recording, ending tracking leaves edits in place.
 Undo and redo restore the captured component state across an unrecorded
 reorder. History size grows with the complete spline data.
 Editable keys use the runtime validation rules. The Up/Right overlay samples

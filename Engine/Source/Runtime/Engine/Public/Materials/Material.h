@@ -21,6 +21,7 @@
 namespace Durin
 {
 	class DTexture;
+	class DMaterialFunctionInterface;
 	class DMaterialFunction;
 	class IObjectReplacementParticipant;
 	struct FMaterialCachedExpressionData;
@@ -40,7 +41,6 @@ namespace Durin
 		ENGINE_API explicit DMaterialEditorOnlyData(const FObjectInitializer& Initializer);
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PostEditUndo() -> void override;
-		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
 	private:
 		friend class DMaterial;
 		friend struct FMaterialExpressionEditing;
@@ -95,7 +95,7 @@ namespace Durin
 
 		ENGINE_API auto GetParameterDefinitions() const -> std::span<const FMaterialParameterMetadata> override;
 #if DURIN_WITH_EDITORONLY_DATA
-		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
+		ENGINE_API auto PostEditUndo() -> void override;
 		auto GetEditorOnlyData() -> DMaterialEditorOnlyData* override { return Cast<DMaterialEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetEditorOnlyData() const -> const DMaterialEditorOnlyData* override { return Cast<DMaterialEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetExpressionCollection() const -> const FMaterialExpressionCollection&
@@ -131,7 +131,7 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetMaterialGraphPresentation() const -> FMaterialGraphPresentation;
 		ENGINE_API auto SetMaterialGraphPresentation(
-			FMaterialGraphPresentation InPresentation) -> void;
+			const FMaterialGraphPresentation& InPresentation, std::optional<std::pair<int32, int32>> RootPosition = {}) -> void;
 #endif
 		ENGINE_API auto ResolveParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info, FMaterialParameterMetadata& OutParameter) const -> bool override;
 		auto GetStaticProperties() const -> FMaterialStaticProperties override { return StaticProperties; }
@@ -153,7 +153,7 @@ namespace Durin
 			const FPropertyChangedEvent& Event) -> void override;
 
 		ENGINE_API auto SetParameterValueEditorOnly(const FName& ParameterName, const FMaterialParameterMetadata& Meta) -> bool;
-		auto GetGraphChanges() -> FMaterialGraphChangeSource& { return GraphChanges; }
+		auto OnGraphChanged() -> FOnMaterialGraphChanged& { return GraphChanged; }
 		// Transient preview configuration. The working function retains its expressions.
 		ENGINE_API auto SetFunctionPreview(DMaterialFunction& Function, FGuid Output) -> std::expected<void, std::string>;
 		ENGINE_API auto GetFunctionPreviewSource() const -> DMaterialFunction*;
@@ -166,15 +166,14 @@ namespace Durin
 		FGuid StateId;
 		friend class FMaterialReferenceReplacementParticipant;
 #if DURIN_WITH_EDITOR
-		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, EMaterialFunctionChange) -> void;
+		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&) -> void;
 #endif
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialEditorOnlyData::StaticClass(); }
 		auto RebuildCachedExpressionData() const -> std::shared_ptr<FMaterialCachedExpressionData>;
 		TWeakObjectPtr<DMaterialFunction> FunctionPreviewSource;
 		FGuid FunctionPreviewOutput;
-		FMaterialGraphChangeSource GraphChanges;
-		uint64 LastGraphReplayOperation = 0;
+		FOnMaterialGraphChanged GraphChanged;
 		// The last published configuration survives reflected transaction loads.
 		FMaterialConfiguration PublishedConfiguration;
 		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;

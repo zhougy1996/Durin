@@ -26,8 +26,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	struct FCookedPlatformData;
 	struct FMaterialShaderMapSource;
-	class DMaterialFunctionInterface;
-	enum class EMaterialFunctionChange : uint8;
 #endif
 	struct FSceneView;
 	class FSceneInterface;
@@ -69,9 +67,6 @@ namespace Durin
 	{
 		GENERATED_BODY()
 		friend class DMaterial;
-#if DURIN_WITH_EDITOR
-		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, EMaterialFunctionChange) -> void;
-#endif
 		friend ENGINE_API auto NotifyMaterialParameterCollectionChanged(
 			DMaterialParameterCollection& Collection, bool bSchemaChanged) -> void;
 	public:

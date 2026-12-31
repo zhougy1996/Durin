@@ -92,16 +92,14 @@ namespace Durin::LevelEditor
 		FYamlNodeRef GizmoNode = Root.AddMap("TransformGizmo");
 		if (SceneViewportPanel)
 		{
-			if (const DCombinedTransformGizmo* Gizmo = SceneViewportPanel->GetTransformGizmo())
-			{
-				const FTransformGizmoSnapSettings& Settings = Gizmo->GetSnapSettings();
-				GizmoNode.SetChildValue("Mode", static_cast<int64>(Gizmo->GetMode()));
-				GizmoNode.SetChildValue("Space", static_cast<int64>(Gizmo->GetSpace()));
-				GizmoNode.SetChildValue("SnapEnabled", Settings.bEnabled);
-				GizmoNode.SetChildValue("TranslationSnap", static_cast<double>(Settings.Translation));
-				GizmoNode.SetChildValue("RotationSnap", static_cast<double>(Settings.RotationDegrees));
-				GizmoNode.SetChildValue("ScaleSnap", static_cast<double>(Settings.Scale));
-			}
+			const auto& Gizmo = SceneViewportPanel->GetTransformGizmo();
+			const FTransformGizmoSnapSettings& Settings = Gizmo.GetSnapSettings();
+			GizmoNode.SetChildValue("Mode", static_cast<int64>(Gizmo.GetMode()));
+			GizmoNode.SetChildValue("Space", static_cast<int64>(Gizmo.GetSpace()));
+			GizmoNode.SetChildValue("SnapEnabled", Settings.bEnabled);
+			GizmoNode.SetChildValue("TranslationSnap", static_cast<double>(Settings.Translation));
+			GizmoNode.SetChildValue("RotationSnap", static_cast<double>(Settings.RotationDegrees));
+			GizmoNode.SetChildValue("ScaleSnap", static_cast<double>(Settings.Scale));
 		}
 		else
 		{
@@ -137,12 +135,10 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorWorkspaceSettings::ApplyTo(FSceneViewportPanel& SceneViewportPanel) const -> void
 	{
-		if (DCombinedTransformGizmo* Gizmo = SceneViewportPanel.GetTransformGizmo())
-		{
-			Gizmo->SetMode(static_cast<ETransformGizmoMode>(std::min<uint8>(GizmoMode, 2)));
-			Gizmo->SetSpace(static_cast<ETransformGizmoSpace>(std::min<uint8>(GizmoSpace, 2)));
-			Gizmo->GetSnapSettings() = {bGizmoSnapEnabled, GizmoTranslationSnap, GizmoRotationSnap, GizmoScaleSnap};
-		}
+		auto& Gizmo = SceneViewportPanel.GetTransformGizmo();
+		Gizmo.SetMode(static_cast<ETransformGizmoMode>(std::min<uint8>(GizmoMode, 2)));
+		Gizmo.SetSpace(static_cast<ETransformGizmoSpace>(std::min<uint8>(GizmoSpace, 2)));
+		Gizmo.GetSnapSettings() = {bGizmoSnapEnabled, GizmoTranslationSnap, GizmoRotationSnap, GizmoScaleSnap};
 		SceneViewportPanel.SetOcclusionCullingEnabled(bEnableOcclusionCulling);
 		SceneViewportPanel.SetGridVisible(bShowWorldGrid);
 		SceneViewportPanel.SetStatisticsVisible(bShowViewportStatistics);

@@ -1315,8 +1315,7 @@ int main(int ArgC, char** ArgV)
 		if (!Material->SetMaterialExpressions(Expressions, std::move(Outputs)) || !RequestMaterialRecompile(*Material)) return 1;
 		FMaterialGraphPresentation Layout;
 		for (uint32 I=0; I<4; ++I) Layout.Nodes.push_back({Nodes[I]->Id, 0, int32(I)*240});
-		Material->SetRootPosition(600, 240);
-		Material->SetMaterialGraphPresentation(std::move(Layout));
+		Material->SetMaterialGraphPresentation(Layout, std::pair{600, 240});
 		FByteBuffer Bytes; if (!SerializeAssetPackageBytes(Material->GetPackage(), Bytes)) return 1;
 		if (!FFileHelper::SaveArrayToFileAtomically(Bytes, *File)) return 1;
 		std::cout << "Recreated current-format rust material; logical path and texture references retained.\n";

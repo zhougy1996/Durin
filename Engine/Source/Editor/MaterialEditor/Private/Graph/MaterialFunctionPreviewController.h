@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
-#include "MaterialFunctionPreview.h"
+#include "MaterialGraphOperations.h"
+#include "Materials/MaterialFunction.h"
 
 namespace Durin::MaterialEditor
 {
@@ -30,11 +31,12 @@ namespace Durin::MaterialEditor
 		auto ReconcileOutput(const FMaterialFunctionSignature& Signature) -> void;
 		auto HasConfiguredOutput() const -> bool { return Configuration && static_cast<bool>(*Configuration); }
 
-		TWeakObjectPtr<DMaterialFunction> Working;
+		struct FRefresh;
+		std::shared_ptr<FRefresh> State;
+		FDelegateHandle FunctionChanged;
 		TStrongObjectPtr<DPackage> PreviewPackage;
 		TStrongObjectPtr<DMaterial> Material;
 		std::shared_ptr<FMaterialPreview> Viewport;
-		FMaterialFunctionPreviewInvalidation Invalidation;
 		FGuid Output;
 		std::optional<FMaterialGraphCommandResult> Configuration;
 	};

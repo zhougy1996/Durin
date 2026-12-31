@@ -50,7 +50,7 @@ namespace Durin
 		auto operator==(const FTransactionPackageRecord&) const -> bool = default;
 	};
 
-	// Owns one immutable candidate or retained transaction and all of its record data.
+	// Owns the records of a pending edit or retained history entry.
 	class FTransaction : public ITransaction
 	{
 		friend class ::Durin::DTransBuffer;
@@ -123,8 +123,7 @@ namespace Durin
 		DURINED_API auto StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void override;
 		DURINED_API auto ContainsPieObjects() const -> bool override;
 		DURINED_API auto IsTransient() const -> bool override;
-		auto CanSaveObject() const -> bool override { return !GIsTransacting && !bFinalized; }
-		DURINED_API auto SaveObject(DObject* Object) -> void override;
+		DURINED_API auto SaveObject(DObject* Object) -> bool override;
 		DURINED_API auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void override;
 		DURINED_API auto ContainsObject(const DObject* Object) const -> bool override;
 		DURINED_API auto Finalize() -> void override;
@@ -276,10 +275,11 @@ namespace Durin
 	private:
 		friend class FTransactionReloadGuard;
 
-		auto CanWriteHistory() const -> bool
+		auto CanInspectHistory() const -> bool
 		{
-			return !GIsTransacting && !bHistoryReadOnly && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed);
+			return !GIsTransacting && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed);
 		}
+		auto CanWriteHistory() const -> bool { return CanInspectHistory() && !bHistoryReadOnly; }
 		auto NotifyUndoBufferChanged() -> void;
 		auto GetRecordingTransaction() const -> FTransaction*
 		{
@@ -291,9 +291,8 @@ namespace Durin
 			return Recording && Recording->GetId() == Id;
 		}
 		auto IsHistoryIdle() const -> bool { return CanWriteHistory() && !IsActive() && !GetRecordingTransaction(); }
-		auto CanAccessReplayHistory() const -> bool { return CanWriteHistory() && !IsActive() && !GUndo; }
-		auto CanInspectReplayHistory() const -> bool
-		{ return !CurrentTransaction && !GUndo && !IsActive() && !bTraversingHistory && !HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed); }
+		auto CanInspectReplayHistory() const -> bool { return CanInspectHistory() && !IsActive() && !GUndo; }
+		auto CanAccessReplayHistory() const -> bool { return CanInspectReplayHistory() && !bHistoryReadOnly; }
 		auto ReleaseRecording() -> void;
 		auto RestorePreviousHistory() -> void;
 		auto ClearHistory(std::string Reason) -> void;
@@ -312,7 +311,6 @@ namespace Durin
 		FTransactionId NextTransactionId = 1;
 		int32 ActiveCount = 0;
 		std::string ResetReason;
-		FTransaction* CurrentTransaction = nullptr; // Active Undo/Redo operation.
 		std::vector<std::unique_ptr<FTransaction>> RemovedTransactions;
 		size_t PreviousUndoCount = 0;
 		std::vector<size_t> PreviousUndoBarriers;

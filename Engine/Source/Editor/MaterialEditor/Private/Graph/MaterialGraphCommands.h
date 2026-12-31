@@ -9,6 +9,7 @@
 #include "MaterialGraphEditInternals.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "Transactions/Transactor.h"
 
 namespace Durin { class DMaterialParameterCollection; }
 
@@ -59,8 +60,15 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	auto CollectCallOutputEdits(FProposedCallOutputs& Outputs, std::vector<DObject*>& Objects) -> void;
 	auto WriteCallOutputs(FProposedCallOutputs& Outputs) -> void;
 
-	auto RecordGraphEdit(DObject& Owner, bool bShouldTransact, std::string Description,
-		std::span<DObject* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult;
+	inline auto RecordGraphEdit(DObject& Owner, bool bShouldTransact, std::string_view Description,
+		const auto& Objects, auto&& Apply) -> FMaterialGraphCommandResult
+	{
+		FScopedTransaction Transaction("MaterialGraph", Description, &Owner, bShouldTransact);
+		if (!ModifyGraphObjects(Owner, Objects)) return RejectCommand("An edited graph object is unavailable.");
+		Apply();
+		FMaterialExpressionEditing::Publish(Owner);
+		return {};
+	}
 
 	// Asset writes use the owning expression and its numeric slot or function port.
 	using FExpressionInputKey = std::variant<uint32, FGuid>;
@@ -73,11 +81,8 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	MATERIALEDITOR_API auto SetInputConstantEnabled(DMaterial* Material, EMaterialProperty Property,
 		bool Enabled, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	auto GetExpressionInputKey(const FMaterialGraphPinView& Input) -> FExpressionInputKey;
-	// The command supplies one synchronous mutation after all affected objects have been recorded.
-	auto EditExpressions(DObject& Owner, bool bShouldTransact, std::string Description,
-		std::span<DMaterialExpression* const> Objects, const std::function<void()>& Apply) -> FMaterialGraphCommandResult;
 	MATERIALEDITOR_API auto EditExpressionInputs(DObject& Owner, bool bShouldTransact, std::string Description,
-		std::vector<DMaterialExpression*> Objects, const std::function<void()>& Apply,
+		std::vector<DObject*> Objects, const std::function<void()>& Apply,
 		const FProposedLinks& Links = {},
 		FProposedCallOutputs CallOutputs = {}) -> FMaterialGraphCommandResult;
 	auto ValidateProposedGraph(DObject& Owner, const FMaterialExpressionCollection& Collection,

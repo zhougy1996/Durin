@@ -123,7 +123,8 @@ namespace Durin::LevelEditor
 			const auto* Point = Spline.GetSplinePoint(Index);
 			return Point && NeedsTangentModeEdit(*Point, Mode);
 		})) return false;
-		if (!Editor.CancelViewportTransform() || GUndo) return false;
+		Editor.EndModeTransform(/*bCancel=*/true);
+		if (GUndo) return false;
 		const auto* Selection = Editor.GetSelectionSet();
 		auto* Elements = Editor.GetMutableElementSelection();
 		if (!Selection || Selection->GetSelectedComponent() != &Spline || !Elements) return false;

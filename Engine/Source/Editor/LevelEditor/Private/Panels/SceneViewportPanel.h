@@ -4,7 +4,7 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Editor/PlayWorldCommands.h"
 
-#include "Viewport/CombinedTransformGizmo.h"
+#include "Viewport/TransformGizmo.h"
 #include "EditorModeManager.h"
 #include "Widgets/MWidget.h"
 #include "Console/ConsoleCommand.h"
@@ -40,8 +40,7 @@ namespace Durin::LevelEditor
 		FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context,
 			const std::shared_ptr<const FLevelEditorCommands>& InCommands, std::function<bool()> FinishEdits);
 		auto ActivateEditMode(std::string_view Id) -> bool;
-		void EndModeTransform(const DEdMode& Mode, bool bDeactivating);
-		auto CancelTransform() -> bool;
+		void EndModeTransform(bool bCancel);
 		auto GetPlayCommands() -> FPlayWorldCommands& { return PlayCommands; }
 		~FSceneViewportPanel();
 
@@ -52,8 +51,8 @@ namespace Durin::LevelEditor
 		auto CaptureCameraState(DLevel* Level, FLevelViewportCameraState& OutState) const -> bool;
 		auto RestoreCameraState(DLevel* Level, const FLevelViewportCameraState* State) -> void;
 		auto PrepareForLevelChange(std::string& Error) -> bool;
-		auto GetTransformGizmo() -> DCombinedTransformGizmo*;
-		auto GetTransformGizmo() const -> const DCombinedTransformGizmo*;
+		auto GetTransformGizmo() -> FTransformGizmo&;
+		auto GetTransformGizmo() const -> const FTransformGizmo&;
 		auto GetEditModeManager() -> FEditorModeTools& { return EditModeManager; }
 		auto IsOcclusionCullingEnabled() const -> bool;
 		auto SetOcclusionCullingEnabled(bool bEnabled) -> void;

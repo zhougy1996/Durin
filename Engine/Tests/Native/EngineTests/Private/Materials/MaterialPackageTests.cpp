@@ -151,12 +151,13 @@ TEST(FMaterialPackageTests, LoadingCallerRebuildsSchemaFromExternalFunction)
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(BasePath, Base));
 		ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .125f));
-		SavedState = Function->GetStateId();
+		const auto InitialState = Function->GetStateId();
 		auto* Stored = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 		ASSERT_TRUE(Stored);
 		ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.375f)},
 			EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
-		EXPECT_EQ(Function->GetStateId(), SavedState);
+		SavedState = Function->GetStateId();
+		EXPECT_NE(SavedState, InitialState);
 		ASSERT_TRUE(SavePackage(Function->GetPackage()));
 		auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
 		ASSERT_TRUE(Call->SetMaterialFunction(Function));

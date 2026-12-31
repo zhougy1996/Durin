@@ -8,11 +8,7 @@ namespace Durin::AssetForge::Builtins
 		std::vector<DMaterialExpression*> Nodes;
 		for (const auto& Expression : Expressions) Nodes.push_back(Expression.Get());
 		auto Result = Material.SetMaterialExpressions(Nodes, Outputs);
-		if (Result)
-		{
-			Material.SetRootPosition(OutputPosition.first, OutputPosition.second);
-			Material.SetMaterialGraphPresentation(Presentation);
-		}
+		if (Result) Material.SetMaterialGraphPresentation(Presentation, OutputPosition);
 		return Result;
 	}
 }

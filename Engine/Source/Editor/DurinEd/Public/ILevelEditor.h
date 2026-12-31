@@ -13,7 +13,6 @@ namespace Durin::LevelEditor
 {
 	class FLevelEditorSelectionSet;
 	class FComponentElementSelection;
-	class DEdMode;
 
 	class ILevelEditor
 	{
@@ -29,8 +28,7 @@ namespace Durin::LevelEditor
 		virtual auto GetAssetEditorSubsystem() const -> DAssetEditorSubsystem* = 0;
 		virtual auto GetActorEditor() const -> DEditorActorSubsystem* = 0;
 		virtual auto ActivateViewportEditMode(std::string_view Id) -> bool = 0;
-		virtual void EndModeTransform(const DEdMode& Mode, bool bDeactivating) = 0;
-		virtual auto CancelViewportTransform() -> bool = 0;
+		virtual void EndModeTransform(bool bCancel) = 0;
 		virtual auto ReportEditError(std::string Message) -> void = 0;
 	};
 }

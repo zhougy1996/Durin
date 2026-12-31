@@ -501,6 +501,8 @@ TEST_F(FMaterialSceneTests, SharedFunctionDefaultUpdatesInheritedUniformsAndPres
 	ASSERT_TRUE(Weight);
 	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.5f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*First);
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Second);
 	ASSERT_NO_FATAL_FAILURE(Read(*First, After));
 	EXPECT_FALSE(std::ranges::equal(After.GetUniformPayload(), Retained));
 	EXPECT_TRUE(std::ranges::equal(Before.GetUniformPayload(), Retained));

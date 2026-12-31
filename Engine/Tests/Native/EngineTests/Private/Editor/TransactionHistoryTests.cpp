@@ -694,7 +694,8 @@ TEST(FTransBufferTests, UndoWithoutRedoRetiresCommandsUnderGuard)
 		EXPECT_TRUE(GIsTransacting.load());
 		EXPECT_EQ(Buffer->GetQueueLength(), 1u);
 		EXPECT_EQ(Buffer->GetUndoCount(), 0u);
-		EXPECT_EQ(Buffer->GetUndoContext().TransactionId, Id);
+		EXPECT_FALSE(Buffer->CanUndo());
+		EXPECT_EQ(Buffer->GetUndoContext().TransactionId, 0u);
 		EXPECT_FALSE(Buffer->Undo());
 		EXPECT_FALSE(Buffer->CanTransact());
 		Buffer->Reset(); EXPECT_FALSE(Buffer->CanTransact());
@@ -1732,6 +1733,28 @@ TEST(FTransBufferTests, DirtyTransitionRecordsPackageBeforeObjectAndPreservesSav
 	EXPECT_FALSE(Package->IsDirty());
 }
 
+TEST(FTransBufferTests, ApplyBeforeCancelRestoresDirtyCheckpointWithoutRecordingThePackage)
+{
+	using namespace Durin;
+	Tests::FTestTransactorOwner Buffer;
+	(void)MakeSoftPath();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TransactionTests/CancelCheckpoint", Path));
+	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+	TStrongObjectPtr<DTransactionRecordParticipant> Target(NewObject<DTransactionRecordParticipant>(Package.Get(), "Target"));
+	Package->MarkDirty();
+	Tests::FBufferRecording Scope(Buffer.Get(), {.Description = "Preview"});
+	ASSERT_TRUE(Target->Modify(false));
+	Target->Value = 7;
+	Package->ClearDirty();
+	GUndo->Apply();
+	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_FALSE(GUndo->ContainsObject(Package.Get()));
+	Scope.Cancel();
+	EXPECT_EQ(Target->Value, 0);
+	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
+}
+
 TEST(FTransBufferTests, UndoRestoresPackageMarkedBeforeAnEditInAnotherPackage)
 {
 	using namespace Durin;
@@ -2146,23 +2169,20 @@ TEST(FTransBufferTests, NoOpAndCanceledRecordingPreserveRedoBranch)
 	ASSERT_EQ(Buffer->Begin("test", "Restored then canceled"), 0);
 	ASSERT_TRUE(Target->Modify());
 	Target->Value = 9;
-	TStrongObjectPtr<DTransactionRecordParticipant> Other(NewObject<DTransactionRecordParticipant>());
 	int CommandValue = 1;
 	auto Command = std::make_unique<FTestCustomChange>(CommandValue, 0, 1);
-	int ReplayCalls = 0;
+	const auto Operation = GUndo->GetContext().OperationId;
 	Command->ReplayProbe = [&] {
-		++ReplayCalls;
-		EXPECT_TRUE(GIsTransacting);
-		EXPECT_FALSE(Other->Modify(false));
-		EXPECT_FALSE(GUndo->ContainsObject(Other.Get()));
-		EXPECT_THROW(GUndo->StoreUndo(Other.Get(), std::make_unique<FManagementProbeChange>()), std::runtime_error);
-		EXPECT_FALSE(GUndo->EndOperation());
+		EXPECT_FALSE(GIsTransacting);
+		ASSERT_NE(GUndo, nullptr);
+		EXPECT_EQ(GUndo->GetContext().OperationId, Operation);
 	};
+	const auto Undo = Buffer->OnUndo().AddLambda([](const auto&, bool) { ADD_FAILURE() << "Cancel published Undo"; });
 	GUndo->StoreUndo(Target.Get(), std::move(Command));
 	GUndo->Apply();
-	EXPECT_EQ(ReplayCalls, 1);
-	EXPECT_FALSE(GIsTransacting);
 	Buffer->Cancel();
+	Buffer->OnUndo().Remove(Undo);
+	EXPECT_EQ(CommandValue, 0);
 	EXPECT_EQ(Target->Value, 3);
 	EXPECT_EQ(GUndo, nullptr);
 	EXPECT_EQ(Buffer->GetRedoContext().TransactionId, RedoId);

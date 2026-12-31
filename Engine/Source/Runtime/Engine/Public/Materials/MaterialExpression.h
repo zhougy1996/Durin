@@ -162,8 +162,6 @@ namespace Durin
 		virtual auto GetEditableName() const -> std::string { return {}; }
 		// Changes authored name only. The editor owns validation, transactions and publication.
 		virtual auto SetEditableName(std::string NewName) -> void {}
-		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
-		auto PostEditUndo() -> void override {}
 		virtual auto GetAuthoredInputCount() const -> uint32 { return static_cast<uint32>(FixedInputs.size()); }
 
 		// Native plugin function body, resolved on the game thread during capture.

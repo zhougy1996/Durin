@@ -173,8 +173,6 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto RemoveNodes(std::span<const FGuid> NodeIds,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto RebuildGraph() -> void;
-		// Relinks the already allocated pins without changing their addresses.
-		MATERIALEDITOR_API auto LinkGraphNodesFromMaterial() -> void;
 	private:
 		friend class DMaterialGraphNode;
 		friend struct FMaterialGraphCreationAction;

@@ -21,7 +21,7 @@ Reflected DEdMode subclasses
             v
 FSceneViewportPanel (one workspace viewport)
   uses host-owned FEditorModeTools
-  owns FLevelEditorViewportClient and DCombinedTransformGizmo
+  owns FLevelEditorViewportClient with its FTransformGizmo value
   owns FViewportPickingService through its viewport client
             |
             +--> active DEdMode instance
@@ -297,22 +297,24 @@ shutdown uses the same forced-exit path. Document/world replacement and PIE
 read-only transitions therefore cannot retain a contextual tool from the prior
 editable document.
 
-An edit mode must cancel active manipulation during forced exit before it
-releases transient selection or targets. Active mode identity is workspace
+The viewport cancels active manipulation before forced mode exit releases
+the selection or targets. Active mode identity is workspace
 state only and is never serialized into a level. A new document and a return
 from read-only/PIE synchronize to Select unless a valid mode is explicitly
 activated again.
 
 ## Input Arbitration
 
-The Scene Viewport resolves input in this order:
+`FLevelEditorViewportClient::ProcessInput` gives the active mode first use of
+a left press. Select checks component elements first for initial selection,
+Ctrl selection and double clicks. A handle can then claim the press before
+ordinary scene selection. An unclaimed Alt press starts camera orbit.
 
-1. shared camera navigation and viewport focus;
-2. the active mode's transform gizmo and domain interaction; and
-3. Select-mode Actor/component picking when Select is active.
-
-Toolbar and popup interaction does not become scene selection. A hovered or
-dragged gizmo consumes the relevant pointer input. Text entry and open popups
+The captured drag owns motion, release and cancellation, including simultaneous
+wheel and other mouse button input. Navigation resumes on a later sample.
+With no press or drag, navigation runs before hover so the hit test uses the
+updated camera. Hover alone never captures input. Buffer inspection and context
+menus consume their own clicks in the panel. Text entry and open popups
 suppress workspace and viewport shortcuts.
 
 The [workspace command set](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorCommands.h)
@@ -338,104 +340,57 @@ not replace the established fly, orbit, pan, dolly, or focus path.
 
 ## Transform Gizmo Targets
 
-The viewport sets up and shuts down its `DCombinedTransformGizmo` through the
-`DInteractiveGizmo` lifecycle. The base registers input behaviors and ranks
-hits. The combined gizmo assembles axis, plane, angle and uniform-scale handles
-for the selected mode. Each handle supplies its overlay geometry, hit test and
-drag parameter. The viewport processes mode shortcuts. Edit modes supply the
-targets, and tools can bind an existing selection proxy through
-`SetActiveTarget()`. The selection mode registers Actor roots with `AddComponent()` and enables component snapshots. Spline
-points and tangent handles register with `AddComponentCustom()`, supplying
-a transform getter, a boolean setter and element-specific history checks.
-The bound component owns the transaction snapshot. A failed setter requests
-restoration of the whole drag.
+`FLevelEditorViewportClient` owns the transform transaction and the current
+edit. Its `FTransformGizmo` value shares one projected frame between drawing
+and independent geometric picking. Translation squares use bounded ray
+intersections and reject edge-on planes. The center scale box takes priority
+over axes and uses vertical cursor displacement. Axes and rotation rings use
+screen distance and require a valid drag plane. The accepted hit supplies
+the constraint and start point directly. A press freezes the constraint frame
+while the displayed pivot follows the snapped transform.
 
-The gizmo binds a `DTransformProxy` to the selection and fixes each target's
-transform relative to its shared frame. On press it reuses the proxy while the
-frame still reproduces the live transforms. A new selection or a changed
-relative transform (for example after clamping) gets a new proxy. Cancellation
-reconstructs starting world transforms from the starting frame and the proxy's
-relative transforms. A target keeps a separate world transform only when the
-mapping cannot reproduce its exact starting value. Spline setters write the
-owning component's transactional `SplineCurve`. If a recording is lost, the proxy
-restores the point's local transform or the handle's authored tangent through
-its regular start transform storage. It retains an exact local override when
-the world transform cannot supply that value directly. Switching to Manual
-Aligned first cancels any active drag, then copies Leave into Arrive in a
-separate mode-switch transaction. Selecting Manual Aligned again applies the
-same edit to an existing unequal pair. Loading leaves authored tangents and
-curve evaluation intact. Equal tangents restore from one starting value.
-For an older unequal pair, the Spline editor's tangent binding retains the
-opposite value for restoration. A mode change requires the drag to finish restoring
-and other recordings to close.
-The fallback preserves fields the gesture did not write and
-uses the original local values even if another transaction moved the component.
+### Editor selection
 
-`DTransformGizmoStateTarget::BeginUpdate()` opens the gesture through
-`FTransformGizmoTransactionProvider::BeginUndoTransaction()`. A component
-visualizer receives `TrackingStarted()` inside this scope. Each nonzero snapped
-delta goes to `HandleInputDelta()` once. Returning true consumes the delta.
-Returning false passes the possibly adjusted delta to the proxy. The first
-proxy write starts its edit sequence. If a consumed step moved or replaced the
-targets, the next proxy write binds to their current transforms. All writes
-share the gesture transaction. The provider checks that its
-recording still belongs to the gesture. `FTransformProxyChangeSource`
-starts and ends the proxy sequence when the gesture needs a proxy command.
-The change source retains the initial frame at the start.
-Each preview write calls `Modify()` when the
-binding enables it. Actor roots and spline targets replay their component snapshots.
+`UpdateTransform` reads the workspace selection while idle. Actor handles use
+the mean position of visible selection roots and the primary Actor's
+orientation. Parent space follows its attachment parent. Scale uses local
+axes. On press the viewport captures independent roots relative to the widget.
+A selected descendant follows its parent. The drag keeps its captured roots
+until release. The viewport checks the root before writing and calls `Modify()`
+to record component state.
 
-On release, `EndUpdate()` closes the edit sequence. Pivot edits and selections
-with command-backed targets record a proxy change with both frames. For an
-ordinary drag, the command follows the object snapshots. During visualizer
-tracking, a proxy command enters the transaction at its first write, before
-another input callback can add edits. On Undo it captures the live target
-values at that point in the replay order for Redo.
-The command drives its original bindings with the recorded frame on
-Undo and Redo, even after a selection change. While that selection is active,
-replay also restores the command's proxy as the handle target. Changing
-selection detaches the old proxies from the viewport. Replacing the proxy, a
-bound component or its bound root owner expires the gesture command because
-its setters capture the original binding. Undo and Redo skip those setters
-even while the old objects are alive. Valid object snapshots in the same
-transaction still replay. This expiry preserves the history cursor and barriers.
-The document controller owns save admission for both commands and direct calls:
-saving and save-producing rename require an idle transactor and no active gesture
-or unfinished restore.
-The gizmo validates the selection around each call to the proxy's `SetTransform()`.
-Custom setters return `void`. Switching modes ends an established drag like releasing the mouse. Target invalidation, mode deactivation during level unload, and failed writes cancel the gesture.
-Transaction admission, change submission and recording ownership checks return
-explicit results. The gizmo uses the cancellation path if the transaction is
-rejected or a callback interrupts the gesture before commit. Exceptions from
-editor callbacks are handled where the gesture invokes those callbacks.
-An Actor drag with no writes leaves history unchanged. An empty command-backed drag records one proxy command and leaves the scene
-package's dirty flag unchanged. A spline drag with no state changes leaves no
-history entry.
-A fully clamped write still marks its package dirty. Cancel restores transforms. Applying a recorded drag also exchanges its package dirty checkpoints. History-free previews and discarded
-PIE recordings also mark the asset package on each preview write. Target capability masks prevent unsupported operations before mutation.
+A component visualizer supplies `GetWidgetTransform` and `CanUseWidgetMode`.
+On press it creates a drag owned by that viewport. The drag receives the
+absolute snapped frame when it changes and owns all component edits. Releasing
+the drag frees its local state.
 
-On Escape, the Gizmo transaction provider applies its pending transaction and then
-cancels the owning scope. Plain transaction cancellation only discards the recording. This leaves the Undo/Redo cursor and the existing Redo entries
-in place. Cancellation replays the records already in the transaction and
-discards any staged proxy change. Gesture snapshots restore surviving targets
-whose values remain unrestored after replay. Bindings compare the current authored value with the value saved at gesture start.
-Aligned spline tangent handles include the opposite tangent in that comparison.
-The gesture also restores history-free previews and surviving targets when its
-recording was lost or its bindings became invalid. The fallback waits for
-any other recorder to release `GUndo` before writing initial values.
-A busy gizmo declines new capture. If shutdown occurs after the gesture
-lost its recording and restoration is still blocked, the viewport releases
-capture with a warning. The last preview remains in place. No restore is
-written into the replacement recording or retried through a destroyed viewport.
+Spline point selection uses the arithmetic mean of the selected point positions
+and the last selected point's orientation. Points support translation, rotation
+and scale. A tangent exposes translation at its handle. `FSplineDrag` captures
+authored local values so returning to the origin avoids world-space rounding.
+It records the component and batches point writes before updating the spline.
+Alt-translation of a single point can insert a point inside the transaction.
+Moving an aligned handle changes both tangents. Selecting Manual Aligned
+cancels the drag and copies Leave into Arrive in a separate transaction, even
+for an existing unequal pair. The selected-point overlay samples incident
+segments and draws Up and Right lines outside the hit-test pass.
 
-The Actor adapter preserves translation, rotation, scale, shared-pivot,
-hierarchy filtering, local/world axes, snapping, Undo/Redo, and dirty-state
-behavior. Spline adapters convert between component-local and world coordinates
-and resolve live edits by index in the current topology. A tangent selection exposes one
-translation target. A point multi-selection exposes one translation, rotation,
-and scale target per selected point. The selected-point overlay samples the
-runtime transform on incident segments and draws Up and Right lines outside the
-hit-test pass.
+### Gesture lifetime
+
+The viewport starts one `FScopedTransaction` on press when history is available.
+A busy transactor blocks capture. Release and normal mode switches commit.
+Escape, forced mode exit, invalid targets and failed writes stop
+the drag. Before unloading a level, the panel verifies that mode deactivation
+ended the gesture.
+
+Cancellation applies the viewport's own recording before discarding it.
+Recorded objects and package checkpoints are restored and Redo is preserved.
+Unrecorded previews remain in place. Edit callbacks must leave transaction
+control to the viewport. An expired scope cannot apply a replacement recording.
+
+An empty drag leaves history and package state unchanged. The document
+controller requires an idle transactor and no active gesture for saves and
+save-producing renames.
 
 ## Asset Placement
 
@@ -515,7 +470,7 @@ rejected initial commands retire without reserving names for later edits.
 ## Built-In Modes
 
 `Select` is always available. It owns Actor picking, Ctrl toggling, component
-visualization selection, and Actor transform targets.
+visualization selection, and Actor manipulation.
 It routes Actor copy, paste, duplicate and delete shortcuts through the
 structure command boundary. Domain modes retain their own shortcuts.
 
@@ -523,7 +478,7 @@ structure command boundary. Domain modes retain their own shortcuts.
 `DSplineComponent`. It seeds the first point when entered without a point
 selection, owns point/tangent/segment hits, Ctrl point multi-selection, blank
 click clearing, selected-target focus, structural point shortcuts, segment
-insertion, and spline translation targets. Structural actions and continuous
+insertion, and spline widget interaction. Structural actions and continuous
 transforms both record complete spline component state.
 
 ## Registration Contract
@@ -543,11 +498,11 @@ priority, target invalidation, cancellation, and provider shutdown.
 ```text
 Engine/Source/Editor/LevelEditor/Public/LevelEditorSelection.h
 Engine/Source/Editor/DurinEd/Public/EditorModeManager.h
-Engine/Source/Editor/LevelEditor/Public/LevelEditorTransformTargets.h
+Engine/Source/Editor/LevelEditor/Private/Customizations/SplineComponentVisualizer.cpp
 Engine/Source/Editor/LevelEditor/Public/LevelEditorViewportPicking.h
 Engine/Source/Editor/LevelEditor/Private/Viewport/LevelEditorViewportEditing.cpp
 Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportPickingService.cpp
-Engine/Source/Editor/LevelEditor/Private/Viewport/CombinedTransformGizmo.cpp
+Engine/Source/Editor/LevelEditor/Private/Viewport/TransformGizmo.cpp
 Engine/Source/Editor/LevelEditor/Private/Workspace/LevelEditorContext.h
 Engine/Source/Editor/LevelEditor/Private/Panels/SceneViewportPanel.cpp
 ```

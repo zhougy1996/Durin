@@ -288,8 +288,7 @@ namespace Durin::LevelEditor
 			[this, Playing] { return Playing() && !Context->GetSelectedActors().empty(); }});
 		Map("ApplyAll", "Apply All Runtime Changes", {[this] { ApplyPlayChanges(false); }, Playing});
 		Play.Bind(GetHistoryCommands().Actions, [this] {
-			const auto* Gizmo = SceneViewportPanel->GetTransformGizmo();
-			return !Gizmo || !Gizmo->IsDragging();
+			return !SceneViewportPanel->GetTransformGizmo().IsDragging();
 		});
 		ActivateCurrentLevel();
 	}
@@ -304,14 +303,9 @@ namespace Durin::LevelEditor
 		return SceneViewportPanel && SceneViewportPanel->ActivateEditMode(Id);
 	}
 
-	void FLevelEditorToolkit::EndModeTransform(const DEdMode& Mode, bool bDeactivating)
+	void FLevelEditorToolkit::EndModeTransform(bool bCancel)
 	{
-		if (SceneViewportPanel) SceneViewportPanel->EndModeTransform(Mode, bDeactivating);
-	}
-
-	auto FLevelEditorToolkit::CancelViewportTransform() -> bool
-	{
-		return !SceneViewportPanel || SceneViewportPanel->CancelTransform();
+		if (SceneViewportPanel) SceneViewportPanel->EndModeTransform(bCancel);
 	}
 
 	auto FLevelEditorToolkit::RequestDeactivate() -> bool
@@ -394,13 +388,13 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::OnCanUndo() const -> bool
 	{
-		const bool bDragging = SceneViewportPanel && SceneViewportPanel->GetTransformGizmo() && SceneViewportPanel->GetTransformGizmo()->IsDragging();
+		const bool bDragging = SceneViewportPanel && SceneViewportPanel->GetTransformGizmo().IsDragging();
 		return Context->EditorHost && Context->EditorHost->GetCapabilities().bEditWorld && !bDragging && Context->EditorHost->GetTransactor()->CanUndo();
 	}
 
 	auto FLevelEditorToolkit::OnCanRedo() const -> bool
 	{
-		const bool bDragging = SceneViewportPanel && SceneViewportPanel->GetTransformGizmo() && SceneViewportPanel->GetTransformGizmo()->IsDragging();
+		const bool bDragging = SceneViewportPanel && SceneViewportPanel->GetTransformGizmo().IsDragging();
 		return Context->EditorHost && Context->EditorHost->GetCapabilities().bEditWorld && !bDragging && Context->EditorHost->GetTransactor()->CanRedo();
 	}
 

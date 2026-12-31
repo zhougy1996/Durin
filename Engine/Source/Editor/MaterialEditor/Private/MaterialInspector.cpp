@@ -71,7 +71,6 @@ namespace Durin::MaterialEditor
 	{
 		struct FSelection
 		{
-			uint64 Revision;
 			std::optional<FGuid> Node;
 			bool Root;
 			FGuid Output;
@@ -98,7 +97,7 @@ namespace Durin::MaterialEditor
 			if (!Editor || !Editor->IsEditorOpen() || !Canvas || Editor->MountedCanvas.lock() != Canvas
 				|| !Editor->GetWorkingObject() || Canvas->EditorGraph->GetMaterialOrFunction() != Editor->GetWorkingObject()) return {};
 			auto* Node = Canvas->ResolveSingleSelectedNode();
-			return FSelection{Canvas->Revision, Node ? std::optional(Node->GetView().Node.Id) : std::nullopt,
+			return FSelection{Node ? std::optional(Node->GetView().Node.Id) : std::nullopt,
 				Canvas->IsMaterialRootSelected(), Editor->IsFunctionEditor() ? Editor->GetFunctionSession()->Preview.GetOutput() : FGuid{}};
 		}
 
@@ -242,6 +241,13 @@ namespace Durin::MaterialEditor
 			Owner = Host;
 			const auto Weak = Owner;
 			View = Canvas;
+			Canvas->InvalidateInspector = [Inspector = std::weak_ptr(std::static_pointer_cast<MInspector>(shared_from_this()))] {
+				if (auto Self = Inspector.lock())
+				{
+					Self->Previous.reset();
+					Self->Selection.SetLocal(*Self, {});
+				}
+			};
 			SetEnabled(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return E && !E->IsReadOnly(); }));
 			if (Host->IsFunctionEditor()) AddSlot({.Content = Output});
 			AddSlot({.Content = Details});
@@ -254,7 +260,7 @@ namespace Durin::MaterialEditor
 					auto Editor = Owner.lock();
 					auto Active = View.lock();
 					if (!Next || !Editor || !Active) return;
-					const bool Changed = !Previous || Previous->Revision != Next->Revision;
+					const bool Changed = !Previous;
 					if (Editor->IsFunctionEditor() && (Changed || Previous->Output != Next->Output))
 						RefreshOutput(*Editor);
 					if (Changed || Previous->Node != Next->Node || Previous->Root != Next->Root)

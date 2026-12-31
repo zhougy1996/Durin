@@ -39,7 +39,9 @@ Diagnostics with a location can frame a node or open the referenced function.
 After a graph edit the canvas resolves the selection against the rebuilt graph,
 drops missing nodes and rebuilds cached geometry on demand. A layout edit updates
 positions while preserving the pin layout. Drag feedback stays on the canvas
-until the move commits.
+until the move commits or the graph rebuilds. Synchronization invalidates
+open menu actions immediately and requests a repaint. Menu commands also
+resolve the current selection and pin before executing.
 
 - Right-click empty space to search at the pointer or use Add node for the
   viewport center. The menu focuses search, ranks matches and remembers recent
@@ -67,7 +69,8 @@ until the move commits.
 
 [Node details](../../../../Engine/Source/Editor/MaterialEditor/Private/Widgets/MaterialNodeDetails.cpp)
 builds controls from the selected expression. The document checks the working
-copy, current selection and graph revision before submitting a command. Edits
+copy and current selection before submitting a command. Graph synchronization
+invalidates the section until the inspector refreshes its selection. Edits
 run on a detached expression and commit through the graph's replacement path.
 A change to a shared parameter definition is distinct from changing the binding
 on one node.

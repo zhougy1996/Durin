@@ -17,7 +17,6 @@ namespace Durin::LevelEditor
 		bool CanActivate(const ILevelEditor& Editor) const override;
 		auto Tick(ILevelEditor& Host, FLevelEditorViewportClient& Client, const FSceneView& View,
 			FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool override;
-		auto GetGizmoTargets(const ILevelEditor& Host) const -> FTransformGizmoTargetSet override;
 
 	private:
 		static auto ApplyResult(ILevelEditor& Host, const FViewportPickResult& Result, bool bCtrl) -> bool;

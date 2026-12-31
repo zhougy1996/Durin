@@ -2,13 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
-namespace Durin { class DEditorEngine; }
 
 #include "Framework/Commands/UICommandList.h"
 #include "Client/ViewportClient.h"
 #include "BufferVisualizationCapture.h"
 #include "SceneViewProjection.h"
-#include "Viewport/CombinedTransformGizmo.h"
+#include "Viewport/TransformGizmo.h"
+#include "Viewport/LevelEditorViewportInput.h"
 #include "Viewport/ViewportCameraTransform.h"
 #include "LevelEditorCustomizations.h"
 #include "LevelEditorViewportPicking.h"
@@ -16,6 +16,10 @@ namespace Durin { class DEditorEngine; }
 
 namespace Durin
 {
+	class DEditorEngine;
+	class DSceneComponent;
+	class DTransactor;
+	class FScopedTransaction;
 	class AActor;
 	class DActorComponent;
 	class DLevel;
@@ -23,9 +27,8 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	class FEditorModeTools;
 	struct FLevelEditorCommands;
-	class ILevelEditor;
-	class DEdMode;
 	class FViewportPickingService;
 
 	// Builds the editor scene view and coordinates navigation, picking, and gizmos.
@@ -52,6 +55,8 @@ namespace Durin::LevelEditor
 		auto CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool override;
 		// Matches the renderer's minimum-size and ceiling policy for logical widget extents.
 		static auto ResolveViewportExtent(const FVector2f& ViewportSize, uint32& OutWidth, uint32& OutHeight) -> bool;
+		void ProcessInput(ILevelEditor& Host, FEditorModeTools& Modes, DTransactor* Transactions,
+			FLevelEditorViewportInput& Input, uint32 Width, uint32 Height);
 		auto Update(DLevel* Level, AActor* SelectedActor, const FLevelEditorViewportInput& Input) -> void;
 		bool ChangeBufferVisualizationMode(FName Name);
 		bool IsBufferVisualizationModeSelected(FName Name) const;
@@ -84,9 +89,12 @@ namespace Durin::LevelEditor
 		auto SetSelectedComponent(DActorComponent* Component, const std::vector<FEditorSubElementSelection>& Elements) -> void;
 		auto FocusActor(const AActor* Actor) -> void;
 		auto FocusLocation(const FVector3& WorldLocation) -> void;
-		void EndModeTransform(const DEdMode& Mode, const ILevelEditor& Editor, bool bDeactivating);
-		auto GetTransformGizmo() -> DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
-		auto GetTransformGizmo() const -> const DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
+		// Returns whether this sample was consumed. Hover alone does not capture input.
+		bool UpdateTransform(ILevelEditor& Editor, const FSceneView& View, const FLevelEditorViewportInput& Input,
+			DTransactor* Transactions, const IComponentVisualizerInteraction* Interaction = nullptr);
+		void EndModeTransform(bool bCancel);
+		auto GetTransformGizmo() -> FTransformGizmo& { return TransformGizmo; }
+		auto GetTransformGizmo() const -> const FTransformGizmo& { return TransformGizmo; }
 		auto IsGPUInstanceCullingEnabled() const -> bool { return bGPUInstanceCulling; }
 		auto SetGPUInstanceCullingEnabled(bool bEnabled) -> void { bGPUInstanceCulling = bEnabled; }
 		bool bShowPartitionPreview = false;
@@ -105,6 +113,20 @@ namespace Durin::LevelEditor
 		auto ResetViewDistances() -> void;
 
 	private:
+		struct FActorTransform
+		{
+			TWeakObjectPtr<DSceneComponent> Root;
+			FTransform Relative;
+		};
+		std::vector<FActorTransform> DraggedActors;
+		std::unique_ptr<IComponentVisualizerDrag> VisualizerDrag;
+		std::unique_ptr<FScopedTransaction> TransformTransaction;
+		bool bUpdatingTransform = false;
+		void FinishTransform(bool bCancel);
+		bool ApplyActorTransform();
+		bool UpdateTransformHandles(ILevelEditor& Editor, const FSceneView& View, const FLevelEditorViewportInput& Input,
+			DTransactor* Transactions, const IComponentVisualizerInteraction* Interaction);
+
 		std::weak_ptr<const FLevelEditorCommands> Commands;
 		std::shared_ptr<FUICommandList> GizmoActions;
 		std::shared_ptr<FBufferVisualizationCapture> PendingCapture;
@@ -144,7 +166,7 @@ namespace Durin::LevelEditor
 		bool bFlyNavigation = false;
 		bool bOrbitNavigation = false;
 		bool bPanNavigation = false;
-		TStrongObjectPtr<DCombinedTransformGizmo> TransformGizmo;
+		FTransformGizmo TransformGizmo;
 		mutable FEditorVisualizationCollector Visualizations;
 		mutable TWeakObjectPtr<DLevel> VisualizationLevel;
 		mutable FSceneViewRect VisualizationRect{};

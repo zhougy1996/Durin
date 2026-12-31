@@ -18,7 +18,7 @@ namespace Durin::LevelEditor
 
 	void FEditorModeTools::ExitActiveMode(ILevelEditor& Editor, bool bDeactivating)
 	{
-		Editor.EndModeTransform(*ActiveMode, bDeactivating);
+		Editor.EndModeTransform(bDeactivating);
 		ActiveMode->Exit(Editor, bDeactivating);
 	}
 

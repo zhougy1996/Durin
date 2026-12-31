@@ -57,8 +57,7 @@ namespace Durin::LevelEditor
 		auto GetAssetEditorSubsystem() const -> DAssetEditorSubsystem* override;
 		auto GetActorEditor() const -> DEditorActorSubsystem* override;
 		auto ActivateViewportEditMode(std::string_view Id) -> bool override;
-		void EndModeTransform(const DEdMode& Mode, bool bDeactivating) override;
-		auto CancelViewportTransform() -> bool override;
+		void EndModeTransform(bool bCancel) override;
 		auto ReportEditError(std::string Message) -> void override { SetError(std::move(Message)); }
 		LEVELEDITOR_API auto Construct() -> void;
 		LEVELEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;

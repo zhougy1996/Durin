@@ -293,7 +293,6 @@ TEST(FMaterialRenderRepresentationTests, FunctionDefaultsRespectQualitySpecificI
 	Quality->Low = {Graph.Parameter("Coarse")};
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Quality};
 	ASSERT_TRUE(Graph.ApplyTo(*Root));
-	const auto Original = Root->GetGameThreadShaderMap();
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.625f)},
@@ -301,7 +300,6 @@ TEST(FMaterialRenderRepresentationTests, FunctionDefaultsRespectQualitySpecificI
 	float Value = 0;
 	ASSERT_TRUE(Root->GetScalarParameterValue("Weight", Value));
 	EXPECT_FLOAT_EQ(Value, .625f);
-	EXPECT_EQ(Root->GetGameThreadShaderMap(), Original);
 	const auto High = Testing::CompileForRendering(*Root, EMaterialQualityLevel::High);
 	const auto Low = Testing::CompileForRendering(*Root, EMaterialQualityLevel::Low);
 	ASSERT_TRUE(High && Low);

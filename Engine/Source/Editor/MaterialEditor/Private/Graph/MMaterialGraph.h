@@ -62,6 +62,5 @@ namespace Durin::MaterialEditor
 		bool ReadOnly;
 		bool Panning = false;
 		FVector2f Pointer{};
-		uint64 Revision = 0;
 	};
 }

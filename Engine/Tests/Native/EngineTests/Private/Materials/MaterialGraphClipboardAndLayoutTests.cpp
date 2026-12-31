@@ -221,7 +221,6 @@ TEST(FMaterialGraphOperationsTests, TypedLayoutIncludesCallAndSurfaceDependencie
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Layout);
-	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	Transactions->Reset();
 	MarkAsGarbage(Material); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -788,9 +787,10 @@ TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreserve
 	auto Original = Function->GetFunctionPresentation();
 	Original.Nodes.front().DisplayName = "Keep label";
 	ASSERT_TRUE(Function->SetFunctionPresentation(Original));
-	const auto Revision = Function->GetFunctionRevision();
+	const auto StateId = Function->GetStateId();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	ASSERT_TRUE(AuthoringGraph->Layout({}));
+	EXPECT_EQ(Function->GetStateId(), StateId);
 	const auto Arranged = Function->GetFunctionPresentation();
 	const auto HistoryLength = Transactions->GetQueueLength();
 	ASSERT_TRUE(AuthoringGraph->Layout({}));
@@ -798,5 +798,4 @@ TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreserve
 	EXPECT_EQ(Function->GetFunctionPresentation(), Arranged);
 	ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Function->GetFunctionPresentation(), Original);
 	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(Function->GetFunctionPresentation(), Arranged);
-	EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 }

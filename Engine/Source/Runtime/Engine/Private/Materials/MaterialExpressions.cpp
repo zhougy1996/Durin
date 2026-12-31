@@ -468,7 +468,7 @@ namespace Durin
 		{
 			if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("EditorLayout"))
 			{
-				GetMaterialGraphChangeSource(*Owner).Publish(EMaterialGraphChange::Layout);
+				GetMaterialGraphChanged(*Owner).Broadcast(EMaterialGraphChange::Layout);
 				return;
 			}
 			if (auto* Material = Cast<DMaterial>(Owner); Material && Event.MemberProperty && Event.MemberProperty->NamePrivate == "DefaultValue")

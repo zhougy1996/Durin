@@ -7,6 +7,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialGraphChanges.h"
 #include "MaterialCachedData.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Logging/LogMacros.h"
@@ -45,6 +46,14 @@ namespace Durin
 	{}
 
 #if DURIN_WITH_EDITORONLY_DATA
+	auto GetMaterialGraphChanged(DObject& Owner) -> FOnMaterialGraphChanged&
+	{
+		if (auto* Material = Cast<DMaterial>(&Owner)) return Material->OnGraphChanged();
+		auto* Function = Cast<DMaterialFunction>(&Owner);
+		check(Function);
+		return Function->OnGraphChanged();
+	}
+
 	auto DMaterial::AdvanceAuthoredRevision() -> void
 	{
 		StateId = FGuid::NewGuid();
@@ -68,12 +77,13 @@ namespace Durin
 	}
 
 	auto DMaterial::SetMaterialGraphPresentation(
-		FMaterialGraphPresentation InPresentation) -> void
+		const FMaterialGraphPresentation& InPresentation, std::optional<std::pair<int32, int32>> RootPosition) -> void
 	{
-		if (!Private::ApplyExpressionLayout(GetExpressionCollection(), InPresentation))
-			return;
+		const bool bMoved = Private::ApplyExpressionLayout(GetExpressionCollection(), InPresentation);
+		if (!bMoved && (!RootPosition || *RootPosition == GetRootPosition())) return;
+		if (RootPosition) std::tie(EditorX, EditorY) = *RootPosition;
 		MarkPackageDirty();
-		GraphChanges.Publish(EMaterialGraphChange::Layout);
+		GraphChanged.Broadcast(EMaterialGraphChange::Layout);
 	}
 #endif
 
@@ -122,7 +132,7 @@ namespace Durin
 				.RefreshBindings = bDomainChanged || bGraphChanged}.Update(*this);
 		else if (bGraphChanged)
 			RebindMaterialParameters();
-		GraphChanges.Publish();
+		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 	}
 
 	auto DMaterial::SetStaticProperties(const FMaterialStaticProperties& Properties) -> std::expected<void, std::string>
@@ -196,7 +206,7 @@ namespace Durin
 		else
 		{
 			UpdateMaterialParameters(Entry->GetKey(), &Entry->Value);
-			GraphChanges.Publish();
+			GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 		}
 		NotifyObjectPropertyChanged(*this, {});
 		return {};
@@ -364,7 +374,7 @@ namespace Durin
 		if (CachedExpressionData->Error) return;
 		// The editor submits the first preview after the working graph is ready.
 		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
-		GraphChanges.Publish();
+		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 #else
 		DURIN_ERROR("PostLoad '{}': authored materials require editor-only data support.", GetObjectPath());
 #endif
@@ -381,16 +391,15 @@ namespace Durin
 		if (!bGraphChanged && !bConfigurationChanged)
 		{
 			Super::PostEditChangeProperty(Event);
-			if (Event.MemberProperty) GraphChanges.Publish();
+			if (Event.MemberProperty) GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 			return;
 		}
-		// Object replay restores every participant before PostTransacted publishes the edit.
+		// PostEditUndo refreshes the graph after all transaction records have loaded.
 		if (Event.Origin == EPropertyChangeOrigin::Undo || Event.Origin == EPropertyChangeOrigin::Redo) return;
 		DObject::PostEditChangeProperty(Event);
 		// Property handles send a final notification even when release does not change the value.
 		const bool bInteractive = (Event.ChangeType & EPropertyChangeType::Interactive) != 0;
 		if (bInteractive && bConfigurationChanged) return;
-		const auto Previous = PublishedConfiguration;
 		if (bGraphChanged)
 		{
 			auto Data = RebuildCachedExpressionData();
@@ -398,7 +407,7 @@ namespace Durin
 				CachedExpressionData->Parameters = std::move(Data->Parameters);
 			else CachedExpressionData = std::move(Data);
 		}
-		PublishMaterialEdit(Previous, bGraphChanged, bInteractive || bParameterDefault);
+		PublishMaterialEdit(PublishedConfiguration, bGraphChanged, bInteractive || bParameterDefault);
 	}
 #endif
 }

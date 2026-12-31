@@ -8,7 +8,7 @@
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"
-#include "MaterialExpressionOwnership.h"
+#include "MaterialCachedData.h"
 #include "Texture/Texture.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -96,69 +96,58 @@ namespace Durin
 		return Event;
 	}
 
-	auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, EMaterialFunctionChange Change) -> void
+	auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function) -> void
 	{
 		CheckMaterialQueryThread();
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		std::unordered_set<FObjectKey> Published;
-		if (Change == EMaterialFunctionChange::Signature)
+
+		// An outer can also own detached expressions retained by history or a pending edit.
+		std::unordered_set<DObject*> Callers;
+		for (auto* Call : GDObjectArray.GetObjectsOfClass<DMaterialExpressionFunctionCall>(EObjectQueryScope::LiveOnly))
+			if (Call->Function.Get() == &Function)
+				if (auto* Owner = Call->GetOuter(); IsValid(Owner) && (Cast<DMaterial>(Owner) || Cast<DMaterialFunction>(Owner)))
+					Callers.insert(Owner);
+
+		// Finish all remaps before a dependent can submit a shader map that includes a wrapper.
+		std::vector<FObjectKey> Wrappers;
+		std::unordered_set<FObjectKey> Remapped;
+		for (auto* Owner : Callers)
 		{
-			std::vector<TWeakObjectPtr<DObject>> ChangedOwners;
-			// Record wrapper identities before a direct material caller can submit a new map.
-			auto Owners = GDObjectArray.GetObjectsOfClass(DMaterialFunction::StaticClass(), EObjectQueryScope::LiveOnly);
-			Owners.append_range(GDObjectArray.GetObjectsOfClass<DMaterial>(EObjectQueryScope::LiveOnly));
-			for (auto* Object : Owners)
+			bool Changed = false;
+			for (const auto& Expression : FMaterialExpressionEditing::GetExpressions(*Owner))
+				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()); Call && Call->Function.Get() == &Function)
+					Changed |= Call->RefreshFunctionBindings();
+			if (!Changed) continue;
+			if (auto* Wrapper = Cast<DMaterialFunction>(Owner))
 			{
-				bool Changed = false;
-				for (const auto& Expression : FMaterialExpressionEditing::GetExpressions(*Object))
-					if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()); Call && Call->Function.Get() == &Function)
-						Changed |= Call->RefreshFunctionBindings();
-				if (Changed) ChangedOwners.emplace_back(Object);
+				Wrapper->UpdateFunction();
+				Wrappers.emplace_back(Wrapper);
 			}
-			for (auto& Owner : ChangedOwners)
-			{
-				if (!Owner.IsValid()) continue;
-				if (auto* Wrapper = Cast<DMaterialFunction>(Owner.Get()))
-				{
-					// Remapping call bindings cannot change the wrapper's ports. The walk below
-					// already covers its callers, including diamonds through other wrappers.
-					Wrapper->RecordBodyChange();
-					Wrapper->MarkPackageDirty();
-					Wrapper->GetGraphChanges().Publish();
-				}
-				else
-				{
-					Published.emplace(Owner.Get());
-					FMaterialExpressionEditing::Publish(*Owner.Get());
-				}
-			}
+			else Remapped.emplace(Owner);
 		}
+
+		const FObjectKey Dependency(&Function);
 		const auto Roots = QueryLoadedMaterialHandles([&](const DMaterialInterface* Material) {
 			const auto* Root = Cast<DMaterial>(Material);
-			return Root && !Published.contains(FObjectKey(Root))
-				&& std::ranges::contains(Root->CachedExpressionData->Functions, FObjectKey(&Function), &FMaterialCachedExpressionData::FFunction::Owner);
+			return Root && (Remapped.contains(FObjectKey(Root))
+				|| std::ranges::contains(Root->CachedExpressionData->Functions, Dependency, &FMaterialCachedExpressionData::FFunction::Owner));
 		});
+		for (const auto Key : Wrappers)
+			if (auto* Wrapper = Cast<DMaterialFunction>(Key.ResolveObjectPtr()))
+			{
+				Wrapper->MarkPackageDirty();
+				Wrapper->OnGraphChanged().Broadcast(EMaterialGraphChange::Graph);
+			}
 		for (const auto Key : Roots)
 		{
 			auto* Root = Cast<DMaterial>(Key.ResolveObjectPtr());
 			if (!Root) continue;
-			auto Data = Root->RebuildCachedExpressionData();
-			if (Change == EMaterialFunctionChange::Parameters && !Data->Error
-				&& !Root->CachedExpressionData->Error && Root->CachedExpressionData->IsCurrent())
+			if (Remapped.contains(Key))
 			{
-				// Presentation and uniform value changes do not require shader recompilation.
-				auto& Parameters = Data->Parameters;
-				if (Parameters == Root->CachedExpressionData->Parameters) continue;
-				const bool ValuesChanged = std::ranges::any_of(Parameters, [&](const auto& Definition) {
-					const auto* Old = Root->FindParameterDefinition(Definition.GetType(), Definition.Name);
-					return !Old || Old->Value != Definition.Value;
-				});
-				Root->CachedExpressionData->Parameters = std::move(Parameters);
-				if (ValuesChanged) Root->UpdateMaterialParameters();
+				FMaterialExpressionEditing::Publish(*Root);
 				continue;
 			}
-			Root->CachedExpressionData = std::move(Data);
-			// The function's StateId already changes the key. Preserve the caller's own identity.
+			Root->CachedExpressionData = Root->RebuildCachedExpressionData();
 			FMaterialUpdateContext{.Recompile = true, .RefreshBindings = true}.Update(*Root);
 		}
 		GetMaterialFunctionChangedEvent().Broadcast(Function);

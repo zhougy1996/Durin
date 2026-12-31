@@ -176,7 +176,7 @@ The toolkit updates [Details](../PropertyEditing/PropertyDetailsViews.md#mona-vi
 
 Direct setters such as viewport gizmo writes can bypass property notifications.
 [Retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) update controls silently. Readable locked fields use passive labels. Changes in availability or permission replace the displayed rows while preserving the property maps.
-Moving a parent alone leaves the child's relative coordinates unchanged. Gizmo history restores world transforms, so replay after a parent move can change the relative coordinates shown by Details.
+Moving a parent alone leaves the child's relative coordinates unchanged. Actor gizmo history restores the recorded root component state. The attachment determines its resulting world transform.
 
 ## Actor And Component Targets
 

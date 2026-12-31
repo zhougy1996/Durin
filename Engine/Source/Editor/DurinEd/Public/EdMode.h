@@ -2,7 +2,6 @@
 
 #include "DurinEdAPI.h"
 #include "DObject/Object.h"
-#include "Viewport/TransformGizmoTypes.h"
 #include "SceneView.h"
 #include "EdMode.gen.h"
 
@@ -34,7 +33,6 @@ namespace Durin::LevelEditor
 		virtual auto Enter(ILevelEditor&) -> void {}
 		virtual auto Exit(ILevelEditor&, bool) -> void {}
 		virtual auto Tick(ILevelEditor&, FLevelEditorViewportClient&, const FSceneView&, FLevelEditorViewportInput&, DTransactor*) -> bool = 0;
-		virtual auto GetGizmoTargets(const ILevelEditor&) const -> FTransformGizmoTargetSet { return {}; }
 		// Defers self-requested mode switches until Tick has returned to the manager.
 		virtual auto ShouldExit() const -> bool { return false; }
 	protected:

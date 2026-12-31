@@ -23,7 +23,7 @@ namespace Durin::LevelEditor
 			Values.bOcclusionCulling = Panel.IsOcclusionCullingEnabled();
 			Values.bGrid = Panel.IsGridVisible();
 			Values.bStatistics = Panel.IsStatisticsVisible();
-			if (const auto* Gizmo = Panel.GetTransformGizmo()) Values.Snap = Gizmo->GetSnapSettings();
+			Values.Snap = Panel.GetTransformGizmo().GetSnapSettings();
 			return Values;
 		}
 
@@ -33,7 +33,7 @@ namespace Durin::LevelEditor
 			Panel.SetOcclusionCullingEnabled(Values.bOcclusionCulling);
 			Panel.SetGridVisible(Values.bGrid);
 			Panel.SetStatisticsVisible(Values.bStatistics);
-			if (auto* Gizmo = Panel.GetTransformGizmo()) Gizmo->GetSnapSettings() = Values.Snap;
+			Panel.GetTransformGizmo().GetSnapSettings() = Values.Snap;
 		}
 	}
 

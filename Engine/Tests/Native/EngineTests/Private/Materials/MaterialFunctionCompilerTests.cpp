@@ -360,7 +360,7 @@ TEST(FMaterialFunctionCompilerTests, ExpandedBoundsApplyAfterPruningWithoutRaisi
 	MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDeclarationChanges)
+TEST(FMaterialFunctionCompilerTests, NestedFunctionEditsRefreshDefaultsAndShaderDependencies)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -386,30 +386,27 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call.Get()};
 	ASSERT_TRUE(ApplyAndCompile(*Material, std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
 	const auto Map = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(Map);
 	const auto State = Leaf->GetStateId();
-	const auto Revision = Material->GetMaterialContentRevision();
 	Weight->DefaultValue = .25f;
 	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
+	EXPECT_NE(Leaf->GetStateId(), State);
+	const auto DefaultState = Leaf->GetStateId();
 	Weight->Metadata.DisplayName = "New display name";
 	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
+	EXPECT_NE(Leaf->GetStateId(), DefaultState);
 	EXPECT_EQ(Material->GetParameterDefinitions().front().DisplayName, Weight->Metadata.DisplayName);
 	auto* Stored = Cast<DMaterialExpressionScalarParameter>(Leaf->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Stored);
 	ASSERT_TRUE(Stored->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.5f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
 	EXPECT_FLOAT_EQ(Material->GetParameterDefinitions().front().Value.GetScalar(), .5f);
-	EXPECT_EQ(Leaf->GetStateId(), State);
-	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
-	EXPECT_EQ(Material->GetGameThreadShaderMap(), Map);
-
-	Weight->Metadata.Name = "Renamed";
-	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
-	EXPECT_NE(Leaf->GetStateId(), State);
-	ASSERT_TRUE(RequestMaterialRecompile(*Material));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	const auto Replacement = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement->GetShaderMapId(), Map->GetShaderMapId());
+	EXPECT_TRUE(Replacement->FindParameterInput(EMaterialParameterType::Scalar, {.Name = "Weight"}));
 }
 
 TEST(FMaterialFunctionCompilerTests, InstanceSwitchSelectsTheFunctionBranchByTypedName)

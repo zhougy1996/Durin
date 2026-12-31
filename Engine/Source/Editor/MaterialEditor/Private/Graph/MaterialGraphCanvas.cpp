@@ -10,11 +10,6 @@ namespace Durin::MaterialEditor
 	{
 		std::optional<FMaterialGraphClipboardPayload> GraphClipboard;
 
-		auto GraphSemanticRevision(const DObject& Owner) -> uint64
-		{
-			if (const auto* Material = Cast<DMaterial>(&Owner)) return Material->GetMaterialContentRevision();
-			return Cast<DMaterialFunction>(&Owner)->GetFunctionRevision();
-		}
 		constexpr float PinExpansionHeight = 20.0f;
 		auto Contains(const FVector2f& Minimum, const FVector2f& Maximum,
 			const FVector2f& Point) -> bool
@@ -38,8 +33,11 @@ namespace Durin::MaterialEditor
 	{
 		if (const auto* Root = Graph.GetRootNode()) OutputNodeId = Root->GetView().Node.Id;
 		GraphSynchronizedHandle = Graph.Synchronized.AddLambda([this](EMaterialGraphChange Change) {
-			++Revision;
+			bNeedsRepaint = true;
+			MenuSelection.reset();
+			if (InvalidateInspector) InvalidateInspector();
 			if (Change == EMaterialGraphChange::Layout) return;
+			if (std::holds_alternative<FMovingInteraction>(Interaction)) ResetInteraction();
 			bVisualGraphTopologyStale = true;
 			SelectionManager.RemoveIf([&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
 		});
@@ -119,8 +117,6 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::UpdateGraphGeometry() -> FVisualGraph&
 	{
-		if (const auto* Moving = std::get_if<FMovingInteraction>(&Interaction);
-			Moving && Moving->SemanticRevision != GraphSemanticRevision(*EditorGraph->GetMaterialOrFunction())) ResetInteraction();
 		FVisualGraph& Result = CachedVisualGraph;
 		if (bVisualGraphTopologyStale)
 		{
@@ -410,7 +406,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::BeginMove(FVector2f Mouse) -> void
 	{
-		FMovingInteraction Move{.StartMouse = Mouse, .SemanticRevision = GraphSemanticRevision(*EditorGraph->GetMaterialOrFunction())};
+		FMovingInteraction Move{.StartMouse = Mouse};
 		for (const auto& Node : CachedVisualGraph.Nodes)
 			if (IsNodeSelected(Node.View->Node.Id))
 				Move.StartPositions.push_back({SelectionKey(Node.View->Node.Id), Node.View->Presentation.X, Node.View->Presentation.Y});

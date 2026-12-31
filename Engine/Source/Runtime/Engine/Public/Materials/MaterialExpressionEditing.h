@@ -23,7 +23,7 @@ class DMaterial;
 		ENGINE_API static auto ValidateStorage(const DObject& Owner, const FMaterialExpressionCollection& Collection,
 			const FMaterialParameterMetadata* SharedParameter = nullptr) -> FMaterialProgramValidationResult;
 		ENGINE_API static auto AdoptNewExpressions(DObject& Owner) -> void;
-		ENGINE_API static auto Publish(DObject& Owner, uint64 OperationId = 0) -> void;
+		ENGINE_API static auto Publish(DObject& Owner) -> void;
 	};
 #endif
 }

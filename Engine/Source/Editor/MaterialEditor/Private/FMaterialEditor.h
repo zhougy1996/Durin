@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "MaterialEditorUI.h"
 #include "Widgets/MControls.h"
-#include "Delegates/Delegate.h"
 
 #include "Toolkits/MonaAssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"
@@ -18,7 +17,6 @@ namespace Durin
 	class DMaterial;
 	class DMaterialInstance;
 	class DMaterialFunction;
-	struct FTransactionContext;
 }
 
 namespace Durin::MaterialEditor
@@ -103,9 +101,6 @@ namespace Durin::MaterialEditor
 		auto CaptureCanvasViewport() -> void;
 
 		auto ResetFunctionSession(DMaterialFunction& Source) -> bool;
-		auto RegisterUndo() -> void;
-		auto UnregisterUndo() -> void;
-		auto HandleTransaction(const FTransactionContext& Context) -> void;
 		using FMaterialSessionPtr = std::shared_ptr<FMaterialEditingSession>;
 		using FFunctionSessionPtr = std::shared_ptr<FMaterialFunctionEditingSession>;
 		// The factory fixes the alternative. A null pointer means there is no open draft.
@@ -114,8 +109,6 @@ namespace Durin::MaterialEditor
 		auto GetMaterialSession() const -> const FMaterialSessionPtr& { return std::get<FMaterialSessionPtr>(ActiveSession); }
 		auto GetFunctionSession() const -> const FFunctionSessionPtr& { return std::get<FFunctionSessionPtr>(ActiveSession); }
 		auto GetWorkingObject() const -> DObject*;
-		FDelegateHandle UndoHandle;
-		FDelegateHandle RedoHandle;
 
 		FAssetEditorSession EditorSession;
 		std::unique_ptr<FMaterialEditorProfileSettings> ProfileSettings;

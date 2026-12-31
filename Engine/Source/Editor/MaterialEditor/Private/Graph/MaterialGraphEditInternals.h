@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CoreGlobals.h"
 #include "Materials/Material.h"
 
 #include "MaterialGraphOperations.h"
@@ -29,10 +30,19 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		return false;
 	}
 
-	// Configuration publishes its own change and may reject the write.
-	auto RecordGraphObjects(DObject& Owner, bool bShouldTransact, std::string_view Description,
-		std::span<DObject* const> Objects, bool bBatchGraphChanges,
-		const std::function<FMaterialGraphCommandResult()>& Apply) -> FMaterialGraphCommandResult;
+	// Beginning a transaction can run editor callbacks. Check the targets before writing.
+	inline auto ModifyGraphObjects(DObject& Owner, const auto& Objects) -> bool
+	{
+		if (!CanApplyEditorEdit() || !IsValid(&Owner)
+			|| std::ranges::any_of(Objects, [](const auto* Object) { return !IsValid(Object); })) return false;
+		if (GUndo)
+			for (auto* Object : Objects)
+			{
+				Object->SetFlags(EObjectFlags::Transactional);
+				Object->Modify(false);
+			}
+		return true;
+	}
 
 	inline auto ReadGraphPresentation(const DObject& Owner) -> FMaterialGraphPresentation
 	{

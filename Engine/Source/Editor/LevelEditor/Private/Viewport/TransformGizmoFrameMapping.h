@@ -17,33 +17,20 @@ namespace Durin::LevelEditor
 	{
 		FTransform Basis;
 		std::optional<FMatrix> Scale;
-		const FTransform& Reference;
-		FVector3 ScaleRatio{1.0};
-		bool bRotatePerObject;
 
-		FFrameMapping(const FTransform& Frame, const FTransform& Reference, bool bRotatePerObject)
-			: Basis(Frame), Reference(Reference), bRotatePerObject(bRotatePerObject)
+		FFrameMapping(const FTransform& Frame, const FTransform& Reference)
+			: Basis(Frame)
 		{
 			Basis.Scale3D = FVector3(1.0);
 			if (Frame.Scale3D != Reference.Scale3D)
-			{
-				ScaleRatio = Frame.Scale3D / Reference.Scale3D;
-				if (!bRotatePerObject) Scale = Math::ScaleMatrix(ScaleRatio);
-			}
+				Scale = Math::ScaleMatrix(Frame.Scale3D / Reference.Scale3D);
 		}
 
 		bool ToWorld(const FTransform& Relative, FTransform& World) const
 		{
 			auto Local = Relative;
 			if (Scale && !TryMakeTransformFromMatrix(*Scale * Relative.ToMatrix(), Local)) return false;
-			if (bRotatePerObject)
-			{
-				World = Local;
-				World.Translation = Basis.Translation + Reference.Rotation * Relative.Translation;
-				World.Rotation = Basis.Rotation * Relative.Rotation;
-				World.Scale3D *= ScaleRatio;
-			}
-			else World = FTransform::Combine(Basis, Local);
+			World = FTransform::Combine(Basis, Local);
 			return true;
 		}
 	};

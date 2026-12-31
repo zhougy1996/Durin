@@ -20,7 +20,6 @@ namespace Durin
 			return false;
 		}
 		Material.SetRootPosition(1280, 0);
-		Material.SetMaterialGraphPresentation({});
 		if (RequestMaterialRecompile(Material))
 		{
 			(void)FAssetCompilingManager::Get().FinishCompilationForObject(Material);

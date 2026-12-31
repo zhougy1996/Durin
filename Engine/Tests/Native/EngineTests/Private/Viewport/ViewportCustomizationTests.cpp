@@ -7,7 +7,6 @@
 #include "LevelDetailCustomization.h"
 #include "SceneViewExtension.h"
 #include "Viewport/SelectEdMode.h"
-#include "Viewport/TransformProxy.h"
 #include "IRendererModule.h"
 #include "DObject/Package.h"
 #include "Engine/World.h"

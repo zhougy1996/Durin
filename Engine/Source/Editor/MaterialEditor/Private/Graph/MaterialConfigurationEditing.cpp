@@ -1,5 +1,6 @@
 #include "MaterialEditingOperations.h"
 #include "MaterialGraphCommands.h"
+#include "Transactions/Transactor.h"
 
 namespace Durin::MaterialEditor::MaterialEditing
 {
@@ -14,12 +15,12 @@ namespace Durin::MaterialEditor::MaterialEditing
 		if (Before.Domain == Configuration.Domain && Before.Properties == Configuration.Properties)
 			return {.Status = EMaterialGraphCommandStatus::NoChange};
 		const std::array<DObject*, 1> Objects{&Material};
-		return RecordGraphObjects(Material, bShouldTransact, "Change Material Configuration", Objects, /*bBatchGraphChanges=*/false, [&]() -> FMaterialGraphCommandResult {
-			const auto Result = Material.SetMaterialConfiguration(Configuration);
-			if (!Result) return RejectCommand("The material configuration was rejected.", Result.Diagnostics);
-			return {.Status = Before.Domain == Material.GetDomain() && Before.Properties == Material.GetStaticProperties()
-				? EMaterialGraphCommandStatus::NoChange : EMaterialGraphCommandStatus::Succeeded};
-		});
+		FScopedTransaction Transaction("MaterialGraph", "Change Material Configuration", &Material, bShouldTransact);
+		if (!ModifyGraphObjects(Material, Objects)) return RejectCommand("The material is unavailable.");
+		const auto Result = Material.SetMaterialConfiguration(Configuration);
+		if (!Result) return RejectCommand("The material configuration was rejected.", Result.Diagnostics);
+		return {.Status = Before.Domain == Material.GetDomain() && Before.Properties == Material.GetStaticProperties()
+			? EMaterialGraphCommandStatus::NoChange : EMaterialGraphCommandStatus::Succeeded};
 	}
 
 	auto SetUseMaterialAttributes(DMaterial& Material, bool bEnabled, bool bShouldTransact) -> FMaterialGraphCommandResult

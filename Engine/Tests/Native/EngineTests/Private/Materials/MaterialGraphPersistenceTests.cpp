@@ -205,13 +205,7 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 				FMaterialGraphNodePosition{Scalar, 300, 160}};
 			const auto Move = [&] {
 				const auto Revision = Material->GetMaterialContentRevision();
-				std::vector<EMaterialGraphChange> Changes;
-				const auto Handle = Material->GetGraphChanges().Subscribe([&](const auto& Change) { Changes.push_back(Change); });
-				const bool Moved = Graph->MoveSelection(Moves);
-				Material->GetGraphChanges().Unsubscribe(Handle);
-				ASSERT_TRUE(Moved);
-				ASSERT_EQ(Changes.size(), 1u);
-				EXPECT_EQ(Changes.front(), EMaterialGraphChange::Layout);
+				ASSERT_TRUE(Graph->MoveSelection(Moves));
 				EXPECT_EQ(Graph->GetRootNode()->GetView().Presentation.X, 600);
 				EXPECT_EQ(Graph->FindNode(Scalar)->GetView().Presentation.Y, 160);
 				EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);

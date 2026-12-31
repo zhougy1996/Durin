@@ -255,12 +255,10 @@ TEST_F(FMaterialEditingSessionTests, RebuildRestoresTextureChannelsAndSparseMate
 		CheckRoot(Metallic, *Sample, Green, 2);
 		CheckRoot(Roughness, *Get, static_cast<int32>(Roughness), 1);
 	}
-	const auto* OldOutput = Graph->FindNode(Sample->Id)->GetOutputPin(2);
 	Root.Get(Metallic).Connection.Connect(static_cast<int32>(EMaterialSampleOutput::A), Sample);
 	FMaterialExpressionEditing::SetRootInputs(*Source, Root);
-	Graph->LinkGraphNodesFromMaterial();
-	EXPECT_EQ(OldOutput, Graph->FindNode(Sample->Id)->GetOutputPin(2));
-	ASSERT_EQ(OldOutput->LinkedTo.size(), 1u);
+	Graph->RebuildGraph();
+	ASSERT_EQ(Graph->FindNode(Sample->Id)->GetOutputPin(2)->LinkedTo.size(), 1u);
 	CheckRoot(Metallic, *Sample, static_cast<int32>(EMaterialSampleOutput::A), 1);
 	Root.bUseMaterialAttributes = true;
 	FMaterialExpressionEditing::SetRootInputs(*Source, Root);
@@ -312,7 +310,7 @@ TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksOutputsByObjectIdentity
 	Foreign->Id = Call->Id;
 	ASSERT_TRUE(Foreign->SetMaterialFunction(Callee.Get()));
 	Result->Source.Connect(0, Foreign);
-	Graph->LinkGraphNodesFromMaterial();
+	Graph->RebuildGraph();
 	EXPECT_TRUE(TerminalPin()->LinkedTo.empty());
 	EXPECT_TRUE(CallPin()->LinkedTo.empty());
 	EXPECT_FALSE(Graph->FindNode(Result->Id)->GetView().Inputs.front().Link.SourceNodeId.IsValid());
@@ -718,15 +716,23 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndMater
 	const auto DraftRevision = Draft->GetMaterialContentRevision();
 	const FMaterialGraphPresentation Layout{.Nodes = {{Id, 120, -70, "Parameter label"}}};
 	Draft->SetMaterialGraphPresentation(Layout);
+	Draft->SetRootPosition(670, 240);
 	EXPECT_EQ(Session.GetDraftChange(), EMaterialGraphChange::Layout);
 	EXPECT_NE(Source->GetMaterialGraphPresentation(), Layout);
 	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
 	EXPECT_EQ(Source->GetMaterialGraphPresentation(), Layout);
+	EXPECT_EQ(SourceGraph->GetRootNode()->GetView().Presentation.X, 670);
+	EXPECT_EQ(Source->GetRootPosition(), Draft->GetRootPosition());
 	EXPECT_EQ(Source->GetMaterialContentRevision(), SourceRevision);
 	EXPECT_EQ(Draft->GetMaterialContentRevision(), DraftRevision);
 	EXPECT_EQ(Session.GetDraftChange(), std::nullopt);
+
+	Source->SetRootPosition(800, 360);
+	Draft->SetRootPosition(710, 280);
+	EXPECT_FALSE(Session.Apply(Error));
+	EXPECT_EQ(Source->GetRootPosition(), (std::pair{800, 360}));
 }
 
 TEST_F(FMaterialEditingSessionTests, ExternalSourceChangeRejectsApplyWithoutOverwritingEitherSide)
@@ -786,14 +792,17 @@ TEST_F(FMaterialEditingSessionTests, ApplyPreservesDraftEditsMadeDuringSourcePub
 	auto* Draft = Session.GetWorkingMaterial();
 	Edit(*Draft, 0.31f);
 	bool bEditedDuringApply = false;
-	auto& Changes = Source->GetGraphChanges();
-	const auto Handle = Changes.Subscribe([&](EMaterialGraphChange) {
-		if (!std::exchange(bEditedDuringApply, true)) Edit(*Draft, 0.72f);
+	auto& Changes = Source->OnGraphChanged();
+	const auto Handle = Changes.AddLambda([&](EMaterialGraphChange) {
+		if (std::exchange(bEditedDuringApply, true)) return;
+		Source->SetRootPosition(120, 80);
+		Edit(*Draft, 0.72f);
 	});
 	const bool bApplied = Session.Apply(Error);
-	Changes.Unsubscribe(Handle);
+	Changes.Remove(Handle);
 	ASSERT_TRUE(bApplied) << Error;
 	EXPECT_TRUE(bEditedDuringApply);
+	EXPECT_EQ(Source->GetRootPosition(), (std::pair{120, 80}));
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.31f);
 	EXPECT_FLOAT_EQ(Draft->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.72f);
@@ -879,13 +888,12 @@ TEST_F(FMaterialEditingSessionTests, ClosingReleasesDraftOwnershipAndPreservesRe
 		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		auto* Draft = Session.GetWorkingMaterial();
 		RetiredDraft = Draft;
-		const auto BeforeEdit = Session.GetReloadableDraftRevision();
-		ASSERT_TRUE(BeforeEdit);
+		ASSERT_TRUE(Session.CanReload());
 		const auto Pin = EMaterialProperty::MP_Roughness;
 		ASSERT_TRUE(Session.Graph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*Session.Graph, Pin), {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float, .Literal = {.X = 0.21f}}));
-		EXPECT_FALSE(Session.GetReloadableDraftRevision());
+		EXPECT_FALSE(Session.CanReload());
 		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_FALSE(Session.GetReloadableDraftRevision());
+		EXPECT_FALSE(Session.CanReload());
 		ASSERT_TRUE(Transactions->Redo());
 		EXPECT_TRUE(Session.HasUnappliedChanges());
 		ASSERT_TRUE(Session.Apply(Error)) << Error;

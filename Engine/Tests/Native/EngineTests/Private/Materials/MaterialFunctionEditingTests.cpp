@@ -71,7 +71,7 @@ TEST(FMaterialFunctionEditingTests, PasteRejectsRecursiveDependenciesWithoutPubl
 	const auto Signature = Function->GetFunctionSignature();
 	Tests::FTestEditorTransactorOwner Transactions;
 	int Notifications = 0;
-	const auto Observer = Function->GetGraphChanges().Subscribe([&](EMaterialGraphChange) { ++Notifications; });
+	const auto Observer = Function->OnGraphChanged().AddLambda([&](EMaterialGraphChange) { ++Notifications; });
 	for (const auto* Payload : {&DirectPayload.value(), &IndirectPayload.value()})
 	{
 		const auto Rejected = AuthoringGraph->Paste(*Payload, 100, 200);
@@ -82,7 +82,7 @@ TEST(FMaterialFunctionEditingTests, PasteRejectsRecursiveDependenciesWithoutPubl
 		EXPECT_EQ(Notifications, 0);
 		EXPECT_FALSE(Transactions->Undo());
 	}
-	Function->GetGraphChanges().Unsubscribe(Observer);
+	Function->OnGraphChanged().Remove(Observer);
 }
 
 TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditable)

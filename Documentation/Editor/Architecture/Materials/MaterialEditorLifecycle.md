@@ -90,26 +90,29 @@ obsolete maps immediately. A preview may use fallback until compilation succeeds
 **Apply** publishes a structurally valid graph without submitting or waiting for
 an ordinary preview. The editor asks before applying a preview with known compile
 errors. The engine default material must compile a complete fallback surface for the active configuration before replacement.
-Apply checks the source material's authored publication revision for conflicts.
-Package relocation and edits to sibling assets leave that revision unchanged.
+`TMaterialDraft` observes the source graph from the time the session opens. An external
+graph or layout edit blocks Apply until the user discards or reopens the draft.
+A successful Apply accepts the source state at the end of the write, including
+synchronous source changes made by listeners. Other documents keep their own
+conflict flags. Relocation and sibling asset edits leave the subscription intact.
 Publication updates the existing source through material mutation boundaries and
 submits its changed root and loaded dependent variants together. Scene references
 keep their identity. A failed source compilation leaves diagnostics and uses fallback.
 Apply does not save the package to disk. Layout-only Apply copies positions and
 labels onto the current source expressions and preserves their identity. It does
-not request a compile or advance the material or function semantic revision.
+not request a compile or change the shader dependency ID.
 
 Both sessions track edits since opening or applying the draft. A graph edit
 keeps the entire draft pending even if later edits only change layout. Undo
 and Redo count as edits, including when they restore the applied values or a
-clean package flag. Apply clears pending changes only if the draft stayed at
-the revision being published. Source conflict checks use the live asset's
-revision independently. Material and
+clean package flag. Apply clears pending changes only if the working graph
+stayed unchanged during publication. A listener that edits the draft leaves
+it pending for the next Apply. Material and
 function working copies preserve their stored function call bindings. Duplication
 validates the complete authored graph before `PostLoad` restores derived state.
 Ordinary asset loading still submits its
 initial compilation from `PostLoad`.
-A domain-only change also advances the source revision when published.
+A domain-only edit also publishes a source graph change.
 Apply validates domain/model/blend admission, copies the current
 graph, configuration and root position before notifying source observers, and
 compiles the resulting source generation. Save then persists that source. Reopening reconstructs
@@ -199,12 +202,14 @@ directly from the working function's expressions. Preview configuration checks
 the selected port. Compilation reports missing calls reached from that output,
 so an unfinished call on a separate output can remain in the draft.
 The function owns its expressions throughout capture, and workers consume the
-detached compiler input. Structural edits and output changes cancel obsolete
-preview requests. Function parameter defaults and display metadata refresh
-a configured preview without requesting a new shader map. Closing the document retires the preview and cancels its work.
+detached compiler input. The controller coalesces output changes and edits to the working function
+or its dependencies, including parameter defaults and display metadata.
+It cancels obsolete preview work and reconfigures the selected output before
+requesting compilation. Layout edits and unrelated functions leave the preview
+alone. Closing the document retires the preview and cancels its work.
 
-Function Apply checks source function and graph revisions for external
-conflicts. Layout-only Apply updates presentation through the layout setter.
+Function Apply uses the same source subscription as material Apply.
+Layout-only Apply updates presentation through the layout setter.
 Semantic Apply validates the prospective dependency closure, including recursion
 through the original source identity, then publishes expressions and their
 presentation through the expression setter. Semantic publication preserves
@@ -224,9 +229,9 @@ synchronous; shader compilation stays on the derived transient preview material
 and consuming materials. Compiler worker snapshots remain independent of this
 editor session state.
 
-The material toolkit handles successful history events for its working package.
-It relinks existing graph pins after the owner and
-expression callbacks have restored membership and published authored changes.
+Undo and Redo use the same graph subscriptions as direct edits. Object
+callbacks refresh derived data even when no toolkit is open. History can
+trigger multiple refreshes and leave a full graph edit pending.
 Dependent graphs receive function changes through their existing subscriptions.
 See [graph transactions](MaterialGraphOperations.md#transactions-and-gestures)
 for command recording and gesture completion.
@@ -251,17 +256,18 @@ package changes. Dirty packages open a synchronous
 [Mona modal window](../../../Runtime/Application/MonaWidgets.md#synchronous-modal-windows)
 focused on Cancel. The toolbar action checks approval before returning.
 No workspace tick holds a pending reload. Approval requires the same open, writable toolkit, active session, source and package
-identities, package path and unchanged source and draft revisions. Clean
-packages reload directly. Both sessions expose the same reload operations for checking a
-clean, idle draft and accepting a replacement source. The participant validates
-the captured draft and replacement revisions before committing. The Toolkit
-rebuilds the draft against the committed replacement.
-Relocation preserves the draft and remaps its resource identity and source token.
+identities and package path. Temporary subscriptions detect source or draft
+edits during confirmation. Clean packages reload directly. The reload participant
+requires a clean, idle draft and observes both the draft and incoming source
+until commit. It transfers the incoming subscription with the replacement.
+The Toolkit rebuilds the draft against the committed replacement.
+Relocation preserves the draft and its subscription to the same source object.
 
 Publication and drawing keep the session alive across synchronous callbacks, and
-publication also retains its source. A single scoped publication guard rejects
-reentrant Apply, Discard, normal close and toolkit history commands. Forced Toolkit
-close releases the session, unregisters history notifications and retires
+publication also retains its source. The toolkit blocks conflicting commands
+during confirmation and Apply. The draft rejects recursive writes and reload
+while applying changes. Forced Toolkit
+close releases the session and retires
 preview presentation immediately. An executing callback can finish safely but
 cannot perform a late Save or resume rendering a retired session. The session releases its working copy and package. Closing or rebuilding a draft
 preserves the global history, cursor and Undo barriers. History references keep
@@ -282,8 +288,8 @@ runtime-only. Persistence and the intentional removal of old layout namespaces
 follow [asset editor layout profiles](../Framework/AssetEditors.md#native-panels-and-layout-profiles).
 
 The asset editor subsystem observes Engine relocation and notifies the owning
-Toolkit. Material Toolkit callbacks update stored viewport keys and source
-revision state, and presentation reads the current source name.
+Toolkit. Material Toolkit callbacks update stored viewport keys. Presentation
+reads the current source name.
 A module-scoped observer separately updates stored profile viewport records and
 unregisters when the module retires. There is no local
 asset catalog mirror. Deletion is observed through the existing object handle;

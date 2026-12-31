@@ -201,7 +201,7 @@ the scene map. Persistent mesh commands borrow the buffers from their owners.
 | Change | Effect |
 | --- | --- |
 | Selected expression behavior, function dependency, effective static switch, domain, blend, shading model, two-sidedness, or masked threshold | Invalidate affected resources and prepare a new shader map through the compile lifecycle |
-| Direct parameter value edit, compatible instance override, sampler, or texture value | Refresh values against the accepted layout and publish through the stable proxy |
+| Direct base material parameter value edit, compatible instance override, sampler, or texture value | Refresh values against the accepted layout and publish through the stable proxy |
 | Depth-write policy | Update effective pipeline properties while retaining a compatible shader map |
 | Collection schema or collection values | Recompile for a changed schema, or refresh world bindings for value-only changes |
 | Node positions, labels, or canvas state | Update editor presentation outside the compiler input |
@@ -257,22 +257,22 @@ parameters contributed by functions.
 A function publishes independently of loaded callers. Each affected material
 refreshes its own cache. A conflict clears stale definitions and fails
 compilation and Cook for that caller until repaired. Other callers continue
-updating. A function body publication advances the editor revision. Engine compares
-the reflected structure with the previous publication, using node IDs for
-internal links. This transient comparison excludes layout, parameter values
-and display metadata. Declaration identity, name, type, texture dimension,
-usage and sampling operations remain structural. A structural change rotates
-the persisted function state ID and retires obsolete compilation requests.
-Signature changes also remap call bindings before dependent compilation.
+updating. Every committed function body edit invalidates the cached signature
+and assigns a new `StateId`. This ID identifies the function in shader dependencies.
+This includes default values, display metadata and whole-body replacements.
+Direct layout commands preserve the ID. Undo and Redo can refresh the full
+function body when a recorded expression is restored. Loading restores the saved ID. Asset
+relocation and reload notify dependents without assigning a new function ID.
 
-For value changes Engine recomputes each affected base schema once, then
-sends changed defaults through the base proxy. Descendants keep local
-overrides and invalidate their uniform caches. Presentation changes refresh
-editor rows without writing proxy values. An active preview follows
-the same update path as a material caller.
+Engine finds direct callers through live function-call expressions and refreshes
+bindings in each owner's current collection. It updates wrapper IDs before
+submitting dependent shaders. Only changed bindings require an authored edit
+to the caller. The cached function list identifies transitive material callers,
+including previews. Each affected material rebuilds its expression cache and
+invalidates its shaders and instance bindings. The shader map key includes
+the dependency hash of referenced function IDs and collection layouts.
+Instance overrides keep precedence over inherited defaults.
 
-Loading an authored caller and propagating a signature change refresh its
-bindings without requiring ShaderBuild. The owner publishes the batched edit.
 Explicitly replacing the function on an owned call publishes the change
 through the call itself.
 

@@ -14,6 +14,7 @@
 #include "Asset/Asset.h"
 
 #include "Graph/MaterialGraphValueTypes.h"
+#include "Transactions/Transactor.h"
 
 namespace Durin::MaterialEditor
 {
@@ -161,12 +162,12 @@ namespace Durin::MaterialEditor
 		if (Definition->Value == Value) return {.Status = EMaterialGraphCommandStatus::NoChange};
 
 		// The material records every declaring expression and publishes a value-only change.
-		return RecordGraphObjects(Material, bShouldTransact, "Edit Parameter Default", {}, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
-			const auto* Current = Material.FindParameterDefinition(Id);
-			if (!Current || !Material.SetParameterValueEditorOnly(Current->Name, FMaterialParameterMetadata{.Value = Value}))
-				return RejectCommand("The material parameter default was rejected.");
-			return {};
-		});
+		FScopedTransaction Transaction("MaterialGraph", "Edit Parameter Default", &Material, bShouldTransact);
+		if (!CanApplyEditorEdit() || !IsValid(&Material)) return RejectCommand("The material is unavailable.");
+		const auto* Current = Material.FindParameterDefinition(Id);
+		if (!Current || !Material.SetParameterValueEditorOnly(Current->Name, FMaterialParameterMetadata{.Value = Value}))
+			return RejectCommand("The material parameter default was rejected.");
+		return {};
 	}
 
 	auto MaterialEditing::RenameParameter(DObject& Owner, const FGuid& ParameterId, FName Name, bool bShouldTransact)
@@ -188,7 +189,7 @@ namespace Durin::MaterialEditor
 		for (const auto& Expression : Candidate.Expressions)
 			if (auto* Peer = Cast<DMaterialExpressionParameter>(Expression.Get()); Peer && Peer->Metadata.Id == ParameterId)
 				Peers.push_back(Peer);
-		return EditExpressions(Owner, bShouldTransact, "Rename Parameter", Peers, [&] {
+		return RecordGraphEdit(Owner, bShouldTransact, "Rename Parameter", Peers, [&] {
 			for (auto* Peer : Peers)
 			{
 				auto& Metadata = Cast<DMaterialExpressionParameter>(Peer)->Metadata;

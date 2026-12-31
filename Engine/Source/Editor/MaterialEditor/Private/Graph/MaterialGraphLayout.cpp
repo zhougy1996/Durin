@@ -3,9 +3,11 @@
 #include "Graph/MaterialGraphInteraction.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialGraphChanges.h"
 #include "MaterialGraph.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "MaterialGraphNodeDisplay.h"
+#include "Transactions/Transactor.h"
 
 namespace Durin::MaterialEditor
 {
@@ -72,23 +74,21 @@ namespace Durin::MaterialEditor
 		std::vector<DObject*> Objects;
 		if (RootPosition) Objects.push_back(Material);
 		for (const auto& Change : Changes) Objects.push_back(Change.first);
-		const auto Result = RecordGraphObjects(Asset, bShouldTransact, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
-			for (const auto& [Expression, Position] : Changes)
-			{
-				auto& Layout = Expression->EditorLayout;
-				Layout.bAuthored = true;
-				Layout.X = Position->X;
-				Layout.Y = Position->Y;
-			}
-			if (RootPosition) Material->SetRootPosition(RootPosition->X, RootPosition->Y);
-			else
-			{
-				Asset.MarkPackageDirty();
-				GetMaterialGraphChangeSource(Asset).Publish(EMaterialGraphChange::Layout);
-			}
-			return {};
-		});
-		if (!Result) return FailWithError(OutError, Result.Message);
+		FScopedTransaction Transaction("MaterialGraph", Description, &Asset, bShouldTransact);
+		if (!ModifyGraphObjects(Asset, Objects)) return FailWithError(OutError, "An edited graph object is unavailable.");
+		for (const auto& [Expression, Position] : Changes)
+		{
+			auto& Layout = Expression->EditorLayout;
+			Layout.bAuthored = true;
+			Layout.X = Position->X;
+			Layout.Y = Position->Y;
+		}
+		if (RootPosition) Material->SetRootPosition(RootPosition->X, RootPosition->Y);
+		else
+		{
+			Asset.MarkPackageDirty();
+			GetMaterialGraphChanged(Asset).Broadcast(EMaterialGraphChange::Layout);
+		}
 		return true;
 	}
 

@@ -9,9 +9,9 @@
 
 namespace Durin::MaterialEditor
 {
-	struct FMaterialFunctionPreviewInvalidation::FState
+	struct FMaterialFunctionPreviewController::FRefresh
 	{
-		TWeakObjectPtr<DMaterialFunctionInterface> Function;
+		TWeakObjectPtr<DMaterialFunction> Working;
 		TWeakObjectPtr<DMaterial> Preview;
 		bool bRequested = true;
 
@@ -20,67 +20,26 @@ namespace Durin::MaterialEditor
 			bRequested = true;
 			if (auto* Material = Preview.Get()) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Material);
 		}
-	};
 
-	FMaterialFunctionPreviewInvalidation::FMaterialFunctionPreviewInvalidation()
-		: State(std::make_shared<FState>())
-	{
-		Handle = GetMaterialFunctionChangedEvent().AddLambda(
-			[Weak = std::weak_ptr<FState>(State)](const DMaterialFunctionInterface& Changed) {
-				const auto Current = Weak.lock();
-				if (!Current || Current->bRequested) return;
-				// Engine has already updated a configured preview's inherited defaults.
-				// Only a pending graph edit needs a fresh output configuration.
-				if (const auto* Preview = Current->Preview.Get(); Preview && Preview->GetFunctionPreviewSource()
-					&& Preview->GetFunctionPreviewSource() == Current->Function.Get()
-					&& (Preview->HasPendingCompilation() || Preview->GetGameThreadShaderMap())) return;
-				std::vector<DMaterialFunctionInterface*> Pending{Current->Function.Get()};
-				std::unordered_set<DMaterialFunctionInterface*> Visited;
-				while (!Pending.empty())
+		void OnFunctionChanged(const DMaterialFunctionInterface& Changed)
+		{
+			if (bRequested) return;
+			std::vector<DMaterialFunctionInterface*> Pending{Working.Get()};
+			std::unordered_set<DMaterialFunctionInterface*> Visited;
+			while (!Pending.empty())
+			{
+				auto* Function = Pending.back();
+				Pending.pop_back();
+				if (!IsValid(Function) || !Visited.insert(Function).second) continue;
+				if (Function == &Changed || Visited.size() > MaterialFunctionMaxDependencies)
 				{
-					auto* Function = Pending.back();
-					Pending.pop_back();
-					if (!IsValid(Function) || !Visited.insert(Function).second) continue;
-					// Conservative recovery for malformed excessive dependency closures.
-					if (Function == &Changed || Visited.size() > MaterialFunctionMaxDependencies)
-					{
-						Current->RequestRefresh();
-						return;
-					}
-					for (const auto& Dependency : Function->GetFunctionDependencies()) Pending.push_back(Dependency.Get());
+					RequestRefresh();
+					return;
 				}
-			});
-	}
-
-	FMaterialFunctionPreviewInvalidation::~FMaterialFunctionPreviewInvalidation()
-	{
-		GetMaterialFunctionChangedEvent().Remove(Handle);
-	}
-
-	auto FMaterialFunctionPreviewInvalidation::SetFunction(DMaterialFunctionInterface* Function, DMaterial* Preview) -> void
-	{
-		if (State->Function.Get() == Function && State->Preview.Get() == Preview) return;
-		RequestRefresh();
-		State->Function = Function;
-		State->Preview = Preview;
-	}
-
-	auto FMaterialFunctionPreviewInvalidation::RequestRefresh() -> void { State->RequestRefresh(); }
-	auto FMaterialFunctionPreviewInvalidation::ConsumeRefreshRequest() -> bool
-	{
-		return std::exchange(State->bRequested, false);
-	}
-
-	auto BuildMaterialFunctionPreview(DMaterialFunctionInterface& Function,
-		const FGuid& OutputId, DMaterial& Preview) -> FMaterialGraphCommandResult
-	{
-		using namespace GraphEditInternals;
-		auto* Working = Cast<DMaterialFunction>(&Function);
-		if (!Working) return RejectCommand("The preview function has no editable expression graph.");
-		if (const auto Configured = Preview.SetFunctionPreview(*Working, OutputId); !Configured)
-			return RejectCommand(Configured.error());
-		return {};
-	}
+				for (const auto& Dependency : Function->GetFunctionDependencies()) Pending.push_back(Dependency.Get());
+			}
+		}
+	};
 
 	FMaterialFunctionPreviewController::~FMaterialFunctionPreviewController()
 	{
@@ -97,15 +56,17 @@ namespace Durin::MaterialEditor
 		PreviewPackage = std::move(*Package);
 		Material.Reset(NewObject<DMaterial>(DMaterial::StaticClass(), PreviewPackage.Get(), "Preview", EObjectFlags::Transient));
 		Viewport = std::make_shared<FMaterialPreview>(WindowId);
-		Working = &Function;
-		Invalidation.SetFunction(&Function, Material.Get());
+		State = std::make_shared<FRefresh>();
+		State->Working = &Function;
+		State->Preview = Material.Get();
+		FunctionChanged = GetMaterialFunctionChangedEvent().AddSP(State, &FRefresh::OnFunctionChanged);
 		ReconcileOutput(Function.GetFunctionSignature());
 		return {};
 	}
 
 	auto FMaterialFunctionPreviewController::SelectOutput(const FGuid& Id) -> bool
 	{
-		const auto* Function = Working.Get();
+		const auto* Function = State ? State->Working.Get() : nullptr;
 		if (!Function || !std::ranges::contains(Function->GetFunctionSignature().Outputs, Id, &FMaterialFunctionPort::Id)) return false;
 		if (Output != Id)
 		{
@@ -127,31 +88,36 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialFunctionPreviewController::RequestRefresh() -> void
 	{
-		if (!Working.IsValid()) return;
+		if (!State) return;
 		Configuration.reset();
-		Invalidation.RequestRefresh();
+		State->RequestRefresh();
 	}
 
 	auto FMaterialFunctionPreviewController::Refresh() -> void
 	{
-		if (Invalidation.ConsumeRefreshRequest())
+		if (!State || !std::exchange(State->bRequested, false)) return;
+		const TStrongObjectPtr<DMaterialFunction> Function(State->Working.Get());
+		if (!Function) return;
+		ReconcileOutput(Function->GetFunctionSignature());
+		if (!Output.IsValid()) return;
+		const auto Selected = Output;
+		auto Result = Material->SetFunctionPreview(*Function, Selected);
+		if (!State || State->bRequested || Output != Selected) return;
+		if (!Result)
 		{
-			const TStrongObjectPtr<DMaterialFunction> Function(Working.Get());
-			if (!Function) return;
-			ReconcileOutput(Function->GetFunctionSignature());
-			if (!Output.IsValid()) return;
-			const auto Selected = Output;
-			auto Result = BuildMaterialFunctionPreview(*Function, Selected, *Material);
-			if (Working.Get() != Function.Get() || Output != Selected) return;
-			Configuration = std::move(Result);
-			if (HasConfiguredOutput()) RequestMaterialRecompile(*Material);
+			Configuration = GraphEditInternals::RejectCommand(std::move(Result.error()));
+			return;
 		}
+		Configuration.emplace();
+		RequestMaterialRecompile(*Material);
 	}
 
 	auto FMaterialFunctionPreviewController::Retire() -> void
 	{
-		Invalidation.SetFunction(nullptr);
-		Working.Reset();
+		if (!State) return;
+		GetMaterialFunctionChangedEvent().Remove(FunctionChanged);
+		State.reset();
+		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Material);
 		Output = {};
 		Configuration.reset();
 		if (auto Retired = std::exchange(Viewport, {})) Retired->SetVisible(false);

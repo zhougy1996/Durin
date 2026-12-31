@@ -7,7 +7,6 @@
 #include "Components/CameraComponent.h"
 #include "AssetRegistry/Catalog.h"
 #include "Editor/EditorEngine.h"
-#include "Transactions/Transaction.h"
 #include "Engine/Engine.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -36,13 +35,6 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto ShouldRouteCancelToEditor(FLevelEditorViewportClient& Client) -> bool
-		{
-			if (Client.GetTransformGizmo().IsDragging() || !Client.IsCapturingBuffers()) return true;
-			Client.CancelBufferCapture();
-			return false;
-		}
-
 		auto TryParseFloat(std::string_view Text, float& OutValue) -> bool
 		{
 			const auto [End, Error] = std::from_chars(Text.data(), Text.data() + Text.size(), OutValue);
@@ -87,19 +79,9 @@ namespace Durin::LevelEditor
 		return EditModeManager.Activate(Id, LevelEditor);
 	}
 
-	void FSceneViewportPanel::EndModeTransform(const DEdMode& Mode, bool bDeactivating)
+	void FSceneViewportPanel::EndModeTransform(bool bCancel)
 	{
-		ViewportClient->EndModeTransform(Mode, LevelEditor, bDeactivating);
-	}
-
-	auto FSceneViewportPanel::CancelTransform() -> bool
-	{
-		if (auto* Gizmo = GetTransformGizmo())
-		{
-			Gizmo->CancelUpdate();
-			return !Gizmo->IsDragging();
-		}
-		return true;
+		if (ViewportClient) ViewportClient->EndModeTransform(bCancel);
 	}
 
 	auto FSceneViewportPanel::PreparePlayRequest(
@@ -250,13 +232,11 @@ namespace Durin::LevelEditor
 		catch (const std::exception& Exception) { Error = Exception.what(); return false; }
 		if (ViewportClient)
 		{
-			ViewportClient->GetTransformGizmo().CancelUpdate();
 			if (ViewportClient->GetTransformGizmo().IsDragging())
 			{
-				Error = "Unable to restore the transform gesture before changing levels.";
+				Error = "The transform gesture is still active.";
 				return false;
 			}
-			ViewportClient->GetTransformGizmo().SetActiveTarget(nullptr);
 			ViewportClient->SetSelectedActors({}, nullptr);
 			ViewportClient->SetSelectedComponent(nullptr, {});
 		}
@@ -283,14 +263,14 @@ namespace Durin::LevelEditor
 		ViewportClient->UpdatePartitionPreview();
 	}
 
-	auto FSceneViewportPanel::GetTransformGizmo() -> DCombinedTransformGizmo*
+	auto FSceneViewportPanel::GetTransformGizmo() -> FTransformGizmo&
 	{
-		return ViewportClient ? &ViewportClient->GetTransformGizmo() : nullptr;
+		return ViewportClient->GetTransformGizmo();
 	}
 
-	auto FSceneViewportPanel::GetTransformGizmo() const -> const DCombinedTransformGizmo*
+	auto FSceneViewportPanel::GetTransformGizmo() const -> const FTransformGizmo&
 	{
-		return ViewportClient ? &ViewportClient->GetTransformGizmo() : nullptr;
+		return ViewportClient->GetTransformGizmo();
 	}
 
 	auto FSceneViewportPanel::IsOcclusionCullingEnabled() const -> bool
@@ -421,7 +401,7 @@ namespace Durin::LevelEditor
 			Pane->SetCamera({}, 0);
 			Pane->GetBuffers().SetCollapsed(true);
 			ViewportWidget->SetPlayState(MLevelViewport::EPlayState::Editing);
-			if (DisplayWindow) CancelTransform();
+			if (DisplayWindow) EndModeTransform(/*bCancel=*/true);
 			DisplayWindow.reset();
 			ViewportWidget->Reset();
 			ViewportClient->ResetNavigation();
@@ -436,7 +416,7 @@ namespace Durin::LevelEditor
 			DisplayWindow = Window;
 			InvalidatePresentation();
 			ViewportClient->ResetNavigation();
-			CancelTransform();
+			EndModeTransform(/*bCancel=*/true);
 			DURIN_INFO("Level display mounted at scale {}.", Window->GetWindowGeometryInScreen().Scale);
 		}
 		FinalizeViewportFrame(Context);
@@ -469,18 +449,6 @@ namespace Durin::LevelEditor
 			return;
 		}
 		if (Input.ViewportSize.x <= 0 || Input.ViewportSize.y <= 0) return;
-		if (auto Commands = ViewportClient->GetCommands())
-		{
-			auto Pressed = [&](const std::shared_ptr<const FUICommandInfo>& Command) {
-				return Command->ActiveChord.Mods == Input.GetKeyModifiers()
-					&& std::ranges::contains(Input.PressedKeys, Command->ActiveChord.Key);
-			};
-			// Focus loss also resets navigation. Only an explicit command cancels a capture.
-			Input.bCancel |= Pressed(Commands->Cancel) && ShouldRouteCancelToEditor(*ViewportClient);
-			if (Input.bFocused && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !GUndo)
-				Input.bFocusSelection = Pressed(Commands->FocusSelection);
-			else Input.PressedKeys.clear();
-		}
 		ApplyInput(Context, std::move(Input));
 	}
 
@@ -507,23 +475,13 @@ namespace Durin::LevelEditor
 	{
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
 		const auto MenuPoint = ViewportWidget->TakeContextClick();
-		// Let the handle claim an Alt press before camera navigation starts orbiting.
 		const bool bOverview = ViewportClient->IsBufferVisualizationModeSelected({});
-		const bool bInspect = ViewportClient->GetViewSettings().bVisualizeBuffer && Input.bCtrl && Input.bLeftMousePressed
-			&& Input.bHovered && !Input.bAlt && !Input.bWantTextInput;
-		if (bInspect) Input.bLeftMousePressed = false;
-		const bool bRouteAltPress = !bOverview && Input.bAlt && Input.bLeftMousePressed;
-		// Select mode frames component targets. Do not frame their owning Actor first.
-		auto* ActorToFrame = Context.ElementSelection.GetElements().empty() ? Context.GetPrimarySelectedActor() : nullptr;
-		if (!bRouteAltPress) ViewportClient->Update(Context.GetLevel(), ActorToFrame, Input);
-		if (Input.bFocusSelection && !Input.bWantTextInput
-			&& Context.GetPrimarySelectedActor() != nullptr && SceneViewport)
-			SceneViewport->RequestHistoryReset();
+		const bool bCaptured = ViewportClient->GetTransformGizmo().IsDragging();
+		const bool bInspect = !bCaptured && ViewportClient->GetViewSettings().bVisualizeBuffer && Input.bCtrl
+			&& Input.bLeftMousePressed && Input.bHovered && !Input.bAlt && !Input.bWantTextInput;
 		uint32 ViewWidth = 0;
 		uint32 ViewHeight = 0;
-		FSceneView SceneView;
-		if (!FLevelEditorViewportClient::ResolveViewportExtent(Input.ViewportSize, ViewWidth, ViewHeight)
-			|| !ViewportClient->BuildViewMatrices(ViewWidth, ViewHeight, SceneView)) return;
+		if (!FLevelEditorViewportClient::ResolveViewportExtent(Input.ViewportSize, ViewWidth, ViewHeight)) return;
 		ViewportClient->UpdateBufferCapture(ViewWidth, ViewHeight);
 		const FSceneViewRect Display{0, 0, ViewWidth, ViewHeight};
 		const FVector2f Position{Input.MousePosition.x * ViewWidth / Input.ViewportSize.x,
@@ -541,42 +499,32 @@ namespace Durin::LevelEditor
 					if (Slots[I].IsNone()) continue;
 					const auto Tile = GetBufferVisualizationTileRect({0, 0, ViewWidth, ViewHeight}, I);
 					const auto Label = Pane->GetBuffers().LabelHeight(I);
-					if (auto Pixel = GetBufferVisualizationPixel(Tile, SceneView.ViewRect, Mouse, 2, Label <= Tile.Height ? Label : 0))
+					if (auto Pixel = GetBufferVisualizationPixel(Tile, Display, Mouse, 2, Label <= Tile.Height ? Label : 0))
 						ViewportClient->InspectBuffer(Slots[I], *Pixel);
 				}
 			}
-			else if (auto Pixel = GetBufferVisualizationPixel(SceneView.ViewRect, SceneView.ViewRect, Mouse))
+			else if (auto Pixel = GetBufferVisualizationPixel(Display, Display, Mouse))
 				ViewportClient->InspectBuffer(Settings.CurrentBufferVisualizationMode, *Pixel);
-		}
-		if (bOverview)
-		{
-			if (!Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
-				ViewportClient->ChangeBufferVisualizationMode(Hovered);
 			return;
 		}
-		if (MenuPoint && Input.bFocused && !ViewportClient->GetTransformGizmo().IsDragging())
+		if (!bCaptured && !bOverview && MenuPoint && Input.bFocused)
 		{
+			FSceneView SceneView;
+			if (!ViewportClient->BuildViewMatrices(ViewWidth, ViewHeight, SceneView)) return;
 			const auto Geometry = ViewportWidget->GetArrangedGeometry();
 			const auto Pixel = Geometry.SurfaceToPixels(Geometry.SurfaceToLocal(*MenuPoint));
 			Pane->ContextMenu.Open(Context, ViewportClient->GetCommands(), ViewportWidget, *MenuPoint,
 				ViewportClient->PickViewport(Context.GetLevel(), SceneView, Pixel));
 			return;
 		}
-		if (!ViewportClient->GetTransformGizmo().IsDragging() && Input.bHovered)
-			ViewportClient->UpdateHoveredVisualizationWithView(Context.GetLevel(), SceneView, Input.MousePosition);
-		else if (!Input.bHovered)
-			ViewportClient->UpdateHoveredVisualization(nullptr, {}, {});
-		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput;
-		EditModeManager.Tick(LevelEditor, *ViewportClient, SceneView, Input, Transactions);
-		if (bRouteAltPress) ViewportClient->Update(Context.GetLevel(), nullptr, Input);
-		if (ViewportClient->GetTransformGizmo().IsDragging())
+		ViewportClient->ProcessInput(LevelEditor, EditModeManager, Transactions, Input, ViewWidth, ViewHeight);
+		if (!bCaptured && Input.bFocusSelection && !Input.bWantTextInput && Context.GetPrimarySelectedActor() && SceneViewport)
+			SceneViewport->RequestHistoryReset();
+		if (bOverview)
 		{
-			Input.bLeftMousePressed = false;
-			Input.bMiddleMousePressed = false;
-			Input.bRightMousePressed = false;
-			Input.bMiddleMouseDown = false;
-			Input.bRightMouseDown = false;
-			Input.MouseWheel = 0.0f;
+			if (!bCaptured && !Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
+				ViewportClient->ChangeBufferVisualizationMode(Hovered);
+			return;
 		}
 		ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
 		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.ElementSelection.GetElements());

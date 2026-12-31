@@ -4,7 +4,7 @@ Summary: Define UE-shaped native recording, synchronous Undo/Redo, package dirty
 
 Modules: Core, CoreDObject, Engine, DurinEd
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-31
 
 ## Service Ownership
 
@@ -48,9 +48,12 @@ returning. Those edits join the outer entry. A nested End returns its previous d
 After listeners return, End decrements the depth and finalizes the current recording
 at zero. Listener exceptions follow the recording failure contract.
 
-`Cancel(StartIndex)` cancels the entire recording, including from an inner
-scope. Applied edits remain. The start index is a nesting depth. The baseline
-for these semantics is [UE 5.8.0, CL 53629095](../../../Plans/Archive/2026-10/UE58TransactionArchitecture.md#reference-identity-and-reproduction).
+`Cancel(StartIndex)` discards the entire recording, even from an inner scope.
+It leaves edits applied. To revert recorded edits first, the owner calls
+`GUndo->Apply()` and then cancels its scope. This uses the live recording and
+operation ID. Object hooks run, but no history operation starts or moves the cursor.
+Apply callbacks must leave the recording and its lifetime alone.
+See [UE 5.8.0, CL 53629095](../../../Plans/Archive/2026-10/UE58TransactionArchitecture.md#reference-identity-and-reproduction).
 
 A scoped recording keeps its Begin index, transactor identity, and operation ID
 until Cancel or destruction. A disabled scope leaves the enclosing recording
@@ -174,10 +177,9 @@ Undo and Redo share the same replay admission check: the buffer must be idle,
 GUndo must be clear, and the host must permit replay. The requested direction
 selects the history head and completion delegate. Object events use UndoRedo in either direction. Both directions
 guard the buffer against reentrant edits and replay. Cleanup publishes the surviving queue, cursor and remapped barriers before
-destroying removed transactions. Destructors can inspect entries by index or ID
-and read the adjacent Undo/Redo contexts. Attempts to change history or replay
-from a destructor are rejected at the buffer. Destructors may inspect the
-surviving history and must leave the retiring transaction alone.
+destroying removed transactions. Destructors can inspect surviving entries by
+index or ID. They must leave the retiring transaction alone. The buffer rejects
+history changes and nested replay during destruction.
 
 Budget measurement can call custom change code. A traversal scope protects the
 history queue until measurement finishes. Object replacement starts with idle
@@ -193,11 +195,10 @@ while `Begin`, replay and `Reset` are blocked. In
 `PostCommit()` the participant clears history, notifies queue observers, then
 releases its scope. A batch that stops before publication preserves history.
 
-Throughout replay, `GIsTransacting` prevents new edits, history mutations and
-nested replay, including during expiry checks and Redo suffix removal. Between
-applied entries, queries can inspect availability at the physical cursor.
-While an entry is being applied or its delegates are running, `CurrentTransaction`
-disables both directions.
+`DTransBuffer` owns `GIsTransacting` throughout Undo/Redo, including expiry checks,
+completion delegates and Redo suffix removal. During this interval `CanUndo` and
+`CanRedo` return false and checked contexts are empty. The physical cursor remains
+observable through `GetUndoCount` and `GetUndoContext(false)`.
 
 Reset cancels the complete active recording and purges history, barriers and per-entry package records without reverting applied edits or clearing package
 dirty flags. Its destructors see an empty queue, cleared barriers and the new reset reason.
@@ -258,7 +259,8 @@ during finalization terminate with the transaction ID, phase and original cause.
 first encounter in replay order and selects the last visited record for each
 object. After all loads, each object's PostEditUndo immediately precedes its
 UndoRedo notifications. Both finalization and replay visit components first,
-preserving encounter order within each group. Events carry the
+preserving encounter order within each group. The transaction calls object
+hooks directly. History completion follows the object callbacks. Events carry the
 transaction ID, live operation ID, recorded delta, original identity and
 current annotation. The primary event has source `TransactionRecord`. An annotation
 can report changes for additional objects at Snapshot, Finalized and UndoRedo.
@@ -277,8 +279,7 @@ produce no serialized object event. A failed record stops further record applica
 During baseline and snapshot capture, serializers, annotation factories and
 snapshot observers must leave object edits and transaction operations to the
 caller. Call `Modify()` for dependent objects from the editing operation,
-outside capture. Later saves reuse the recorded baseline. Finalization and
-replay close record admission. The last state notification that admits additional records is
+outside capture. Later saves reuse the recorded baseline. The last state notification that admits additional records is
 `PreTransactionFinalized`. Finalize closes admission before capturing terminal
 state. During `TransactionFinalized`, listeners can inspect the published recorder.
 `Modify` returns false even for existing records, `SnapshotObject` skips capture,
@@ -324,11 +325,8 @@ completion hook can read the restored fields of other participants. Their own
 completion hooks may still be pending. See
 [reflected property editing](../PropertyEditing/ReflectedPropertyEditing.md#object-notification-contract).
 
-The buffer and the Gizmo cancellation provider both call `FTransaction::Apply()`.
-Replay callbacks keep replay and operation changes outside the callback.
-`GIsTransacting` blocks new records and snapshots during both history replay
-and direct Apply on an active recording.
-The buffer owns the operation ID and skips expired entries before publishing
+`FTransaction::Apply()` restores records without changing global transaction state.
+History replay opens a new operation and skips expired entries before publishing
 `UndoRedoStarted`. Apply uses the entry's own direction, starting with Undo.
 It exchanges package dirty checkpoints, finalizes any unfinished records and
 applies their recorded lifecycle transitions. It captures all whole-object
@@ -346,10 +344,7 @@ publishes the live inverse for the opposite direction. Undo(false) discards the 
 Subscribe before editing. Recording observers use `OnTransactionStateChanged`.
 Replay observers bind to `OnUndo` or `OnRedo` and receive the transaction
 context and success flag synchronously. On success, the cursor has moved and
-the operation ID is live. The buffer sets `CurrentTransaction` before beginning
-the replay operation and clears it after ending the operation. Throughout this
-interval, including the completion delegates, `CanUndo()` and `CanRedo()` return
-false. Observers can look up the replayed entry with `FindTransactionIndex` and
+the operation ID is live. Observers can look up the replayed entry with `FindTransactionIndex` and
 `GetTransaction` using the ID in their event context. `UndoRedoStarted` precedes application and
 `UndoRedoFinalized` follows the directional delegate. An unavailable head or exhaustion of expired entries reports false with an empty context. A
 reentrant request during notification returns false without a nested broadcast.
@@ -383,8 +378,9 @@ continue to notify observers when the package is already dirty.
 During buffer Undo/Redo, `GIsTransacting` suppresses `DObject::MarkPackageDirty()`
 through expiry checks, object callbacks and successful completion notifications.
 Outside replay, a transient object or transient Outer cannot dirty its package through this entry point. Ordinary component removal leaves callback edits free to mark other packages dirty.
-Apply updates recorded packages directly before object callbacks. It restores the
-captured dirty bit if the save count still matches. Crossing a persistent save
+Apply uses `RestoreDirtyFlag` before object callbacks, bypassing package capture
+even while `GUndo` is live. Direct Apply leaves normal dirty notifications enabled.
+The checkpoint restores the captured dirty bit if the save count still matches. Crossing a persistent save
 keeps the package dirty. The bit and count at the start of Apply become the
 checkpoint for the opposite direction. A save performed by a completion callback
 takes effect immediately and advances the fence for the next application.
@@ -439,7 +435,7 @@ garbage flag still controls ordinary access. Whole-object snapshots also retain 
 Cancellation, branch replacement, eviction, Reset, destruction,
 and editor shutdown erase the corresponding record data and collector edges.
 Stopping LevelEditor while the editor is running resets the whole buffer and releases
-Gizmo commands before its services retire. Active recording or replay blocks the stop.
+retained selection records before its services retire. Active recording or replay blocks the stop.
 Normal editor exit releases history through buffer destruction. Stopping MaterialEditor,
 AssetTools or MainFrame preserves both history branches and Undo barriers.
 

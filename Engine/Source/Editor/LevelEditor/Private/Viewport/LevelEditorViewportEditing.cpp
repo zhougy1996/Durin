@@ -1,11 +1,14 @@
 #include "Viewport/SelectEdMode.h"
-#include "Actors/ActorHierarchyQuery.h"
 
+#include "EditorModeManager.h"
+#include "Actors/ActorHierarchyQuery.h"
+#include "Components/SceneComponent.h"
+#include "Templates/GuardValue.h"
+#include "Viewport/TransformGizmoFrameMapping.h"
 #include "Transactions/Transactor.h"
 #include "Transactions/Transaction.h"
 #include "Viewport/LevelEditorViewportClient.h"
-#include "Viewport/CombinedTransformGizmo.h"
-#include "LevelEditorTransformTargets.h"
+#include "Viewport/TransformGizmo.h"
 #include "ILevelEditor.h"
 #include "ComponentElementSelection.h"
 #include "Workspace/LevelEditorContext.h"
@@ -64,29 +67,215 @@ namespace Durin::LevelEditor
 			}
 			return false;
 		}
+
+		auto GetActorWidget(const ILevelEditor& Editor, FTransform& Frame, FQuat& ParentRotation) -> std::vector<AActor*>
+		{
+			const auto* Selection = Editor.GetSelectionSet();
+			if (!Selection) return {};
+			std::vector<AActor*> Selected;
+			for (const auto& Actor : Selection->GetSelectedActors())
+				if (Actor) Selected.push_back(Actor.Get());
+			auto Roots = ActorHierarchy::SelectionRoots(Selected);
+			std::erase_if(Roots, [](const auto* Actor) { return Actor->IsHidden() || !Actor->GetRootComponent(); });
+			if (Roots.empty()) return {};
+			for (const auto* Actor : Roots) Frame.Translation += Actor->GetRootComponent()->GetWorldTransform().Translation;
+			Frame.Translation /= static_cast<double>(Roots.size());
+			auto* Primary = Selection->GetPrimarySelectedActor();
+			if (!Primary || Primary->IsHidden() || !Primary->GetRootComponent()) Primary = Roots.front();
+			Frame.Rotation = Primary->GetRootComponent()->GetWorldRotation();
+			if (auto* Parent = Primary->GetRootComponent()->GetAttachParent()) ParentRotation = Parent->GetWorldRotation();
+			return Roots;
+		}
 	}
 
-	auto MakeActorTransformGizmoTargets(const FLevelEditorSelectionSet& Selection) -> FTransformGizmoTargetSet
+	void FLevelEditorViewportClient::FinishTransform(bool bCancel)
 	{
-		FTransformGizmoTargetSet Result;
-		Result.CollectionLabel = "Actors";
-		std::vector<AActor*> Selected;
-		for (const auto& Actor : Selection.GetSelectedActors())
-			if (Actor) Selected.push_back(Actor.Get());
-		for (auto* Actor : ActorHierarchy::SelectionRoots(Selected))
-			if (!Actor->IsHidden() && Actor->GetRootComponent())
-				Result.AddComponent(Actor->GetRootComponent(), {.bRecordComponentState = true});
-		return Result;
+		auto& Gizmo = GetTransformGizmo();
+		if (!Gizmo.IsDragging()) return;
+		if (!bCancel && std::ranges::any_of(DraggedActors, [](const auto& Entry) { return !Entry.Root.IsValid(); }))
+			bCancel = true;
+		Gizmo.EndDrag(bCancel);
+		VisualizerDrag.reset();
+		DraggedActors.clear();
+		if (bCancel && TransformTransaction && TransformTransaction->IsRecording())
+		{
+			GUndo->Apply();
+			TransformTransaction->Cancel();
+		}
+		TransformTransaction.reset();
+	}
+
+	void FLevelEditorViewportClient::EndModeTransform(bool bCancel)
+	{
+		if (bUpdatingTransform) return;
+		const TGuardValue Guard(bUpdatingTransform, true);
+		FinishTransform(bCancel);
+	}
+
+	bool FLevelEditorViewportClient::ApplyActorTransform()
+	{
+		const auto& Gizmo = GetTransformGizmo();
+		const FFrameMapping Mapping(Gizmo.GetDragFrame(), Gizmo.GetDragStart());
+		for (const auto& Entry : DraggedActors)
+		{
+			auto* Root = Entry.Root.Get();
+			auto* Owner = Root ? Root->GetOwner() : nullptr;
+			if (!Owner || Owner->GetRootComponent() != Root) return false;
+			FTransform World;
+			if (!Mapping.ToWorld(Entry.Relative, World)) return false;
+			if (SameTransform(World, Root->GetWorldTransform())) continue;
+			if (TransformTransaction && !Root->IsTemplateObject()) Root->SetFlags(EObjectFlags::Transactional);
+			if (!Root->Modify() && TransformTransaction) return false;
+			if (!Entry.Root.IsValid()) return false;
+			Root->SetWorldTransform(World);
+		}
+		return true;
+	}
+
+	bool FLevelEditorViewportClient::UpdateTransformHandles(ILevelEditor& Editor, const FSceneView& View,
+		const FLevelEditorViewportInput& Input, DTransactor* Transactions, const IComponentVisualizerInteraction* Interaction)
+	{
+		auto& Gizmo = GetTransformGizmo();
+		Gizmo.HideHandles();
+		if (Editor.IsReadOnly()) return false;
+		FTransform Frame;
+		FQuat ParentRotation = FQuatConstants::Identity;
+		std::vector<AActor*> Roots;
+		if (Interaction)
+		{
+			if (!Interaction->CanUseWidgetMode(Editor, Gizmo.GetMode(), false)) return false;
+			const auto Widget = Interaction->GetWidgetTransform(Editor);
+			if (!Widget) return false;
+			Frame = *Widget;
+		}
+		else
+		{
+			Roots = GetActorWidget(Editor, Frame, ParentRotation);
+			if (Roots.empty()) return false;
+		}
+
+		Gizmo.SetFrame(View, Frame, ParentRotation);
+		if (!Input.bHovered || Input.bCancel || Input.bWantTextInput || GUndo
+			|| (Transactions && ResolveEditorTransactor(true).value_or(nullptr) != Transactions)) return false;
+		const auto Hit = Gizmo.HitTest(View, Input.MousePosition);
+		if (!Hit) return false;
+		Gizmo.Hovered = Hit->Handle;
+		if (!Input.bLeftMousePressed) return false;
+		if (Input.bAlt && (!Interaction || !Transactions || !Interaction->CanUseWidgetMode(Editor, Gizmo.GetMode(), true))) return false;
+		Gizmo.Active = FTransformGizmo::FDrag{*Hit, Frame, Frame};
+
+		const auto Mode = Gizmo.GetMode();
+		std::string Action = Mode == ETransformGizmoMode::Translate ? "Translate" : Mode == ETransformGizmoMode::Rotate ? "Rotate" : "Scale";
+		if (!Interaction)
+		{
+			Action += Roots.size() == 1 ? std::format(" '{}'", Roots.front()->GetActorLabel()) : std::format(" {} Actors", Roots.size());
+			for (auto* Actor : Roots)
+			{
+				auto* Root = Actor->GetRootComponent();
+				DraggedActors.push_back({TWeakObjectPtr<DSceneComponent>(Root), FTransform::MakeRelative(Root->GetWorldTransform(), Frame)});
+			}
+		}
+		if (Transactions)
+		{
+			TransformTransaction = std::make_unique<FScopedTransaction>(*Transactions, "TransformGizmo", Action);
+			if (!TransformTransaction->IsRecording()) throw std::runtime_error("Unable to start a transform transaction.");
+		}
+		if (Interaction)
+		{
+			VisualizerDrag = Interaction->BeginDrag(Editor, Frame, Input.bAlt);
+			if (!VisualizerDrag) throw std::runtime_error("Unable to begin the component transform.");
+		}
+		return true;
+	}
+
+	bool FLevelEditorViewportClient::UpdateTransform(ILevelEditor& Editor, const FSceneView& View,
+		const FLevelEditorViewportInput& Input, DTransactor* Transactions, const IComponentVisualizerInteraction* Interaction)
+	{
+		if (bUpdatingTransform) return true;
+		const TGuardValue Guard(bUpdatingTransform, true);
+		auto& Gizmo = GetTransformGizmo();
+		try
+		{
+			if (Gizmo.IsDragging())
+			{
+				if (Input.bCancel || Editor.IsReadOnly() || (VisualizerDrag && !VisualizerDrag->IsValid())
+					|| (TransformTransaction ? !TransformTransaction->IsRecording() : GUndo != nullptr))
+				{
+					FinishTransform(true);
+					return true;
+				}
+				if (Input.bLeftMouseDown)
+				{
+					if (!Gizmo.Drag(View, Input.MousePosition, Input.bCtrl)) return true;
+					if (VisualizerDrag) VisualizerDrag->Apply(Gizmo.GetDragFrame());
+					else if (!ApplyActorTransform()) throw std::runtime_error("Unable to transform the selected Actors.");
+					return true;
+				}
+				FinishTransform(false);
+				return true;
+			}
+			return UpdateTransformHandles(Editor, View, Input, Transactions, Interaction);
+		}
+		catch (const std::exception& Error)
+		{
+			FinishTransform(true);
+			Editor.ReportEditError(Error.what());
+			return true;
+		}
+	}
+
+	void FLevelEditorViewportClient::ProcessInput(ILevelEditor& Host, FEditorModeTools& Modes, DTransactor* Transactions,
+		FLevelEditorViewportInput& Input, uint32 Width, uint32 Height)
+	{
+		auto* Level = Host.GetLevel();
+		if (Level != CurrentLevel) InitializeForLevel(Level);
+		const bool bCaptured = TransformGizmo.IsDragging();
+		if (const auto Bindings = GetCommands())
+		{
+			const auto Pressed = [&](const std::shared_ptr<const FUICommandInfo>& Command) {
+				return Command->ActiveChord.Mods == Input.GetKeyModifiers()
+					&& std::ranges::contains(Input.PressedKeys, Command->ActiveChord.Key);
+			};
+			if (Pressed(Bindings->Cancel))
+			{
+				if (!bCaptured && IsCapturingBuffers()) CancelBufferCapture();
+				else Input.bCancel = true;
+			}
+			if (Input.bFocused && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !GUndo)
+				Input.bFocusSelection = Pressed(Bindings->FocusSelection);
+			else Input.PressedKeys.clear();
+		}
+		const bool bOverview = IsBufferVisualizationModeSelected({});
+		const auto Dispatch = [&] {
+			FSceneView View;
+			if (!BuildViewMatrices(Width, Height, View)) return false;
+			if (!bCaptured && Input.bHovered) UpdateHoveredVisualizationWithView(Level, View, Input.MousePosition);
+			else if (!Input.bHovered) UpdateHoveredVisualization(nullptr, {}, {});
+			return Modes.Tick(Host, *this, View, Input, Transactions);
+		};
+
+		// A captured release belongs to the drag even after Tick ends it.
+		const bool bPointerFirst = bCaptured || (!bOverview && Input.bLeftMousePressed);
+		if (bPointerFirst && (Dispatch() || bCaptured))
+		{
+			ResetNavigation();
+			return;
+		}
+		const auto* Elements = Host.GetElementSelection();
+		const auto* Selection = Host.GetSelectionSet();
+		auto* Actor = Selection && (!Elements || Elements->GetElements().empty()) ? Selection->GetPrimarySelectedActor() : nullptr;
+		Update(Level, Actor, Input);
+		if (!bOverview && !bPointerFirst) Dispatch();
 	}
 
 	auto DSelectEdMode::Tick(ILevelEditor& Host, FLevelEditorViewportClient& Client, const FSceneView& View,
 		FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
 	{
+		if (Client.GetTransformGizmo().IsDragging()) return Client.UpdateTransform(Host, View, Input, Transactions);
 		auto* Selection = Host.GetMutableSelectionSet();
 		if (!Selection) return false;
 		const auto Visualizer = SelectedElementVisualizer(Host);
-		auto& Gizmo = Client.GetTransformGizmo();
-		if (!Input.bWantTextInput && !Host.IsReadOnly() && !Gizmo.IsDragging() && !GUndo)
+		if (!Input.bWantTextInput && !Host.IsReadOnly() && !GUndo)
 		{
 			if (Visualizer && Input.bCancel)
 			{
@@ -109,33 +298,21 @@ namespace Durin::LevelEditor
 		// An actor pivot can overlap its first control point. Give that initial pick
 		// (and Ctrl multi-selection) priority over starting a gizmo drag.
 		std::optional<FViewportPickResult> Pick;
-		if (Input.bRequestSelection && !Host.IsReadOnly() && !Gizmo.IsDragging() && (!Visualizer || Input.bCtrl || Input.bLeftMouseDoubleClicked))
+		const bool bPick = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt
+			&& !Input.bCancel && !Input.bWantTextInput && !Host.IsReadOnly();
+		if (bPick && (!Visualizer || Input.bCtrl || Input.bLeftMouseDoubleClicked))
 		{
 			Pick = Client.PickViewport(Host.GetLevel(), View, Input.MousePosition);
 			if (SelectVisualizerElement(Host, *Pick, View, Input)) return true;
 		}
-		const auto Targets = Visualizer && !Host.IsReadOnly()
-			? Visualizer->GetInteraction()->GetGizmoTargets(Host) : MakeActorTransformGizmoTargets(*Selection);
-		const bool bWasDragging = Gizmo.IsDragging();
-		std::shared_ptr<const IComponentVisualizerInteraction> Interaction;
-		if (Visualizer && !Host.IsReadOnly())
-			Interaction = {Visualizer, Visualizer->GetInteraction()};
-		if (!Gizmo.Update(Targets, View, Input, Transactions, std::move(Interaction), &Host, &Client))
-			Host.ReportEditError("Unable to apply or restore the transform gesture.");
-		if (Visualizer && !Gizmo.IsDragging() && Input.bFocusSelection && !Input.bWantTextInput && !Host.IsReadOnly())
+		const auto* Interaction = Visualizer && !Host.IsReadOnly() ? Visualizer->GetInteraction() : nullptr;
+		if (Client.UpdateTransform(Host, View, Input, Transactions, Interaction)) return true;
+		if (Interaction && Input.bFocusSelection && !Input.bWantTextInput)
 		{
-			FVector3 Center(0.0);
-			uint32 Count = 0;
-			for (const auto& Target : Targets.Targets)
-				if (Target && Target->IsValid()) { Center += Target->GetTransform().Translation; ++Count; }
-			if (Count) Client.FocusLocation(Center / static_cast<double>(Count));
+			if (const auto Frame = Interaction->GetWidgetTransform(Host)) Client.FocusLocation(Frame->Translation);
 			return true;
 		}
-		if (Gizmo.IsHovered() || Gizmo.IsDragging() || (bWasDragging && Input.bCancel))
-		{
-			return true;
-		}
-		if (!Input.bRequestSelection) return false;
+		if (!bPick) return false;
 		if (!Pick)
 		{
 			Pick = Client.PickViewport(Host.GetLevel(), View, Input.MousePosition);
@@ -143,14 +320,6 @@ namespace Durin::LevelEditor
 		}
 		ApplyResult(Host, *Pick, Input.bCtrl);
 		return true;
-	}
-
-	auto DSelectEdMode::GetGizmoTargets(const ILevelEditor& Host) const -> FTransformGizmoTargetSet
-	{
-		if (!Host.IsReadOnly())
-			if (const auto Visualizer = SelectedElementVisualizer(Host)) return Visualizer->GetInteraction()->GetGizmoTargets(Host);
-		const auto* Selection = Host.GetSelectionSet();
-		return Selection ? MakeActorTransformGizmoTargets(*Selection) : FTransformGizmoTargetSet{};
 	}
 
 	auto DSelectEdMode::ApplyResult(ILevelEditor& Host, const FViewportPickResult& Result, bool bCtrl) -> bool

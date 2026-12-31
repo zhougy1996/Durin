@@ -117,6 +117,8 @@ namespace Durin
 		COREDOBJECT_API auto MarkAsPublished() -> void;
 		COREDOBJECT_API auto MarkDirty() -> void;
 		COREDOBJECT_API auto SetDirtyFlag(bool bNewDirty) -> void;
+		// Restore a transaction checkpoint without recording another package edit.
+		COREDOBJECT_API auto RestoreDirtyFlag(bool bNewDirty) -> void;
 		// Clear after saving without enrolling the package in an active transaction.
 		COREDOBJECT_API auto ClearDirty() -> void;
 		auto SetCanonicalResaveRecommended(bool bRecommended) -> void
@@ -126,6 +128,7 @@ namespace Durin
 
 	private:
 		auto UpdateDirtyState(bool bNewDirty) -> void;
+		auto WriteDirtyFlag(bool bNewDirty) -> void;
 		auto RenameRoot(FName Name) -> bool;
 		auto CanPublishRootName(const DPackage* Previous) const -> bool;
 #if DURIN_WITH_EDITORONLY_DATA

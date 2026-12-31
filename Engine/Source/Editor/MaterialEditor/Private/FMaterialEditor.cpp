@@ -12,6 +12,7 @@
 #include "Widgets/MaterialParameterPreview.h"
 #include "Widgets/MaterialEditingSession.h"
 #include "MaterialFunctionEditingSession.h"
+#include "MaterialDraft.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Settings/MaterialEditorProfileSettings.h"
@@ -35,15 +36,12 @@ namespace Durin::MaterialEditor
 	template<class Session, class Asset>
 	class FMaterialEditorReloadParticipant final : public IObjectReplacementParticipant
 	{
-		using FSourceRevision = decltype(Session::ReadSourceRevision(std::declval<Asset&>()));
-
 		std::shared_ptr<FMaterialEditor> Owner;
 		const std::shared_ptr<Session>& ActiveSession;
 		std::shared_ptr<Session> PreparedSession;
 		FObjectKey Previous;
 		TStrongObjectPtr<Asset> Replacement;
-		uint64 DraftRevision = 0;
-		FSourceRevision ReplacementRevision{};
+		std::unique_ptr<FMaterialEditWatch> DraftWatch, ReplacementWatch;
 		bool bCommitted = false;
 	public:
 		FMaterialEditorReloadParticipant(std::shared_ptr<FMaterialEditor> InOwner, const std::shared_ptr<Session>& InActiveSession)
@@ -59,15 +57,14 @@ namespace Durin::MaterialEditor
 			if (!Owner->RequestDeactivate() || !Owner->IsEditorOpen()
 				|| Draft != ActiveSession || Draft->GetSource() != Entry->Previous)
 				return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Busy});
-			const auto Revision = Draft->GetReloadableDraftRevision();
-			if (!Revision) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Busy});
+			if (!Draft->CanReload()) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Busy});
 			auto* NewSource = Cast<Asset>(Entry->Replacement);
 			if (!NewSource) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::UnmappedReference});
 			PreparedSession = Draft;
 			Previous = FObjectKey(Entry->Previous);
 			Replacement.Reset(NewSource);
-			DraftRevision = *Revision;
-			ReplacementRevision = Session::ReadSourceRevision(*Replacement);
+			DraftWatch = std::make_unique<FMaterialEditWatch>(*Draft->GetWorkingObject());
+			ReplacementWatch = std::make_unique<FMaterialEditWatch>(*Replacement);
 			return {};
 		}
 		auto Validate() const -> bool override
@@ -75,19 +72,20 @@ namespace Durin::MaterialEditor
 			return Owner->IsEditorOpen()
 				&& (!PreparedSession || (Replacement && ActiveSession == PreparedSession
 					&& FObjectKey(PreparedSession->GetSource()) == Previous
-					&& PreparedSession->GetReloadableDraftRevision() == DraftRevision
-					&& Session::ReadSourceRevision(*Replacement) == ReplacementRevision));
+					&& PreparedSession->CanReload() && !DraftWatch->HasChanged() && !ReplacementWatch->HasChanged()));
 		}
 		auto CoversNativeReferences(const DObject&) const -> bool override { return false; }
 		auto GetStrongReferenceCount(const DObject& Object) const -> uint32 override
 		{ return PreparedSession && FObjectKey(&Object) == Previous ? 1 : 0; }
 		auto Commit() noexcept -> void override
 		{
-			if (PreparedSession) PreparedSession->ReplaceReloadedSource(std::move(Replacement), ReplacementRevision);
+			if (PreparedSession) PreparedSession->ReplaceReloadedSource(std::move(Replacement), std::move(ReplacementWatch));
 			bCommitted = true;
 		}
 		auto Abort() noexcept -> void override
 		{
+			DraftWatch.reset();
+			ReplacementWatch.reset();
 			PreparedSession.reset();
 			Replacement.Reset();
 			Previous = {};
@@ -346,16 +344,16 @@ namespace Durin::MaterialEditor
 			const auto Path = Package->GetPackagePathIdentity();
 			const bool Accepted = std::visit([&](auto Session) {
 				if (!Session || Session->GetSource() != Source) return false;
-				const auto Draft = Session->GetReloadableDraftRevision();
-				if (!Draft) return false;
-				const auto Revision = Session->ReadSourceRevision(*Session->GetSource());
+				if (!Session->CanReload()) return false;
+				const TStrongObjectPtr<DObject> PinnedSource(Source);
+				const FMaterialEditWatch Original(*Source), Draft(*Session->GetWorkingObject());
 				if (!FContentConfirmation::Confirm(FContentConfirmation::EAction::Reload, {Package->GetPackagePath()})) return false;
 
 				auto* Current = Session->GetSource();
 				if (!IsEditorOpen() || IsReadOnly() || ActiveSession != decltype(ActiveSession)(Session)
 					|| !Current || Current != GetActiveAsset() || FObjectKey(Current) != Asset
 					|| Current->GetPackage() != Package || FObjectKey(Package) != Key || Package->GetPackagePathIdentity() != Path
-					|| Session->ReadSourceRevision(*Current) != Revision || Session->GetReloadableDraftRevision() != Draft)
+					|| !Session->CanReload() || Original.HasChanged() || Draft.HasChanged())
 				{
 					SetError("Reload cancelled because the editing session changed.");
 					return false;
@@ -411,11 +409,6 @@ namespace Durin::MaterialEditor
 	}
 	auto FMaterialEditor::OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void
 	{
-		if (IsFunctionEditor())
-		{
-			const auto& Draft = GetFunctionSession();
-			if (Draft && Draft->GetSource() && Draft->GetSource()->GetObjectPath() == Destination) Draft->RefreshSourceRevision();
-		}
 		ProfileSettings->MoveViewport(Source, Destination);
 		ProfileSettings->Save();
 	}
@@ -427,7 +420,6 @@ namespace Durin::MaterialEditor
 		EditorSession.BindEditor(GetAssetEditorSubsystem()->GetEditor());
 		if (const auto* Owner = GetOwningAssetEditor())
 			ProfileSettings->SelectStorage("MaterialEditor/Profiles/" + FXxHash128::HashBuffer(GetLayoutProfileKey()).ToString() + ".yaml");
-		RegisterUndo();
 		if (IsFunctionEditor()) return;
 		SettingsPage = FEditorSettingsPageRegistration({
 			.Id = GetPreferencesPageId(), .Label = "Material Editor" + (GetOwningAssetEditor()->GetInstanceKey().empty() ? std::string{} : " [" + std::string(GetOwningAssetEditor()->GetInstanceKey()) + "]"),
@@ -444,7 +436,6 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::ReleaseEditorSession() -> void
 	{
 		RequestDeactivate();
-		UnregisterUndo();
 		SettingsPage = {};
 		CaptureCanvasViewport();
 		ProfileSettings->Save();

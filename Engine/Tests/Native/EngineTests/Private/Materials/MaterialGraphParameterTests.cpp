@@ -480,15 +480,10 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 	};
 	Tests::FTestEditorTransactorOwner History;
 	CheckDeclarations(.25f);
-	int Publications = 0;
-	const auto Refresh = Material->GetGraphChanges().Subscribe([&](const auto&) {
-		++Publications;
-		CheckDeclarations(.75f);
-	});
+	const auto Revision = Material->GetMaterialContentRevision();
 	const auto Committed = MaterialEditing::SetParameterDefault(*Material, Id, .75f);
-	Material->GetGraphChanges().Unsubscribe(Refresh);
 	ASSERT_TRUE(Committed);
-	EXPECT_EQ(Publications, 1);
+	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	CheckDeclarations(.75f);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());

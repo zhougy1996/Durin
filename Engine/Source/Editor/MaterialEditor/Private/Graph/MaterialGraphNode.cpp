@@ -134,7 +134,7 @@ namespace Durin::MaterialEditor
 			Entry->Name = Port.Name;
 			if (auto Validation = ValidateMaterialFunctionSignature(Signature); !Validation)
 				return RejectCommand("The function signature is invalid.", std::move(Validation.Diagnostics));
-			return EditExpressions(*Function, bShouldTransact, "Rename Function Port", {&Expression, 1},
+			return RecordGraphEdit(*Function, bShouldTransact, "Rename Function Port", std::array{Expression},
 				[&] { Target->Name = std::move(Port.Name); });
 		}
 		const auto Duplicated = DuplicateObject(Expression, GetTransientPackage(), NAME_None);
@@ -175,7 +175,7 @@ namespace Durin::MaterialEditor
 			{
 				if (Constant->Value == NewValue) return {.Status = EMaterialGraphCommandStatus::NoChange};
 				if (auto Valid = ValidateGraphEdit(*Owner); !Valid) return Valid;
-				return EditExpressions(*Owner, bShouldTransact, "Edit Constant Expression", std::array{Expression},
+				return RecordGraphEdit(*Owner, bShouldTransact, "Edit Constant Expression", std::array{Expression},
 					[&] { Constant->Value = NewValue; });
 			}
 			TStrongObjectPtr<T> Replacement(NewObject<T>());
@@ -328,7 +328,7 @@ namespace Durin::MaterialEditor
 		if (Surface->IsSelected(Definition->Property) == Enabled) return {.Status = EMaterialGraphCommandStatus::NoChange};
 
 		auto& Owner = *Surface->GetOuter();
-		std::vector<DMaterialExpression*> Objects{Surface};
+		std::vector<DObject*> Objects{Surface};
 		std::vector<FMaterialExpressionInput*> Removed;
 		FProposedLinks Links;
 		auto Outputs = Surface->AttributeIDs;

@@ -5,8 +5,6 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "MaterialExpressionOwnership.h"
-#include "Materials/MaterialExpressionParameter.h"
-#include "Serialization/MemoryArchive.h"
 #include "DObject/Class.h"
 #include "Asset/Load.h"
 
@@ -67,13 +65,6 @@ namespace Durin
 		return Output && Output->Port.Id == PortId ? Output : nullptr;
 	}
 
-	auto DMaterialFunction::InvalidateSignature() -> bool
-	{
-		const auto Previous = std::move(CachedSignature);
-		bSignatureCached = false;
-		return GetFunctionSignature() != Previous;
-	}
-
 	auto DMaterialFunction::GetFunctionSignature() const -> const FMaterialFunctionSignature&
 	{
 		if (!bSignatureCached)
@@ -85,54 +76,6 @@ namespace Durin
 		return CachedSignature;
 	}
 
-	// Compare edits within this process only. The persisted StateId remains the shader dependency.
-	static auto CaptureFunctionStructure(const FMaterialExpressionCollection& Body) -> std::optional<FXxHash128>
-	{
-		FByteBuffer DataStorage;
-		FMemoryWriter Data(DataStorage);
-		for (const auto& Node : Body.Expressions)
-		{
-			if (!Node) return {};
-			Data.WriteString(Node->GetClass()->GetQualifiedName().ToString());
-			const auto* Parameter = Cast<DMaterialExpressionParameter>(Node.Get());
-			if (Parameter)
-			{
-				const auto Definition = Parameter->GetParameterValue().value();
-				Data.WriteGuid(Definition.Id);
-				Data.WriteString(Definition.Name.ToString());
-				Data.WriteInteger<uint8>(static_cast<uint8>(Definition.GetType()));
-				if (Definition.GetType() == EMaterialParameterType::Texture)
-					Data.WriteInteger<uint8>(static_cast<uint8>(Definition.Value.GetTexture().Dimension));
-			}
-			bool bValid = true;
-			Node->GetClass()->ForEachProperty([&](FProperty* Property) {
-				const auto Name = Property->NamePrivate;
-				if (!bValid || Name == "EditorLayout") return;
-				if (Parameter && (Name == "Metadata" || Name == "DefaultValue" || Name == "bHasRange"
-					|| Name == "MinimumValue" || Name == "MaximumValue")) return;
-				for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
-				{
-					FPropertyValueSnapshotPayload Field;
-					if (!CapturePropertyValuePayload(Property, Node.Get(), Index, Field)) { bValid = false; return; }
-					Data.WriteVarUInt(Field.GetBytes().size());
-					Data.WriteBytes(Field.GetBytes());
-					// Replacement duplicates the body. Links retain their node IDs across that copy.
-					Data.WriteVarUInt(Field.GetReferencedObjectKeys().size());
-					for (const auto& Key : Field.GetReferencedObjectKeys())
-					{
-						const auto* Object = Key.ResolveObjectPtr();
-						if (const auto* Source = Cast<DMaterialExpression>(Object)) Data.WriteGuid(Source->Id);
-						else if (Object) Data.WriteString(Object->GetObjectPath());
-						else { bValid = false; return; }
-					}
-				}
-			});
-			if (!bValid) return {};
-		}
-		if (Data.IsError()) return {};
-		return FXxHash128::HashBuffer(DataStorage);
-	}
-
 	auto DMaterialFunction::PostLoad() -> void
 	{
 		Super::PostLoad();
@@ -140,9 +83,7 @@ namespace Durin
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
 			for (const auto& Expression : GetExpressionCollection().Expressions)
 				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
-		GetFunctionSignature();
-		PublishedStructure = CaptureFunctionStructure(GetExpressionCollection());
-		GraphChanges.Publish();
+		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 	}
 
 	auto DMaterialFunction::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
@@ -176,9 +117,7 @@ namespace Durin
 		if (CandidateData->Error) return {.Diagnostics = {*CandidateData->Error}};
 		auto Result = Private::ReplaceOwnedExpressions(*this, Data->ExpressionCollection, Expressions);
 		if (!Result) return Result;
-		NotifyMaterialFunctionChanged(*this, RecordBodyChange());
-		MarkPackageDirty();
-		GraphChanges.Publish();
+		PublishFunctionEdit();
 		return Result;
 	}
 #endif
@@ -200,14 +139,6 @@ namespace Durin
 		}
 #endif
 	}
-
-#if DURIN_WITH_EDITORONLY_DATA
-	namespace
-	{
-		auto AdvanceFunctionRevision(uint64& Revision) -> void
-			{ Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; }
-	}
-#endif
 
 	DMaterialFunctionInterface::DMaterialFunctionInterface(const FObjectInitializer& Initializer)
 		: Super(Initializer) {}
@@ -274,33 +205,33 @@ namespace Durin
 		if (Candidate.SchemaVersion != CurrentMaterialFunctionPresentationSchemaVersion) return false;
 		if (!Private::ApplyExpressionLayout(GetExpressionCollection(), {.Nodes = std::move(Candidate.Nodes)})) return true;
 		MarkPackageDirty();
-		GraphChanges.Publish(EMaterialGraphChange::Layout);
+		GraphChanged.Broadcast(EMaterialGraphChange::Layout);
 		return true;
 	}
 
-	auto DMaterialFunction::RecordBodyChange() -> EMaterialFunctionChange
+	auto DMaterialFunction::UpdateFunction() -> void
 	{
-		const bool SignatureChanged = InvalidateSignature();
-		const auto Structure = CaptureFunctionStructure(GetExpressionCollection());
-		const bool ShaderChanged = SignatureChanged || !Structure || Structure != PublishedStructure;
-		PublishedStructure = Structure;
-		if (ShaderChanged) StateId = FGuid::NewGuid();
-		AdvanceFunctionRevision(Revision);
-		if (SignatureChanged) return EMaterialFunctionChange::Signature;
-		return ShaderChanged ? EMaterialFunctionChange::Body : EMaterialFunctionChange::Parameters;
+		bSignatureCached = false;
+		StateId = FGuid::NewGuid();
+	}
+
+	auto DMaterialFunction::PublishFunctionEdit() -> void
+	{
+		UpdateFunction();
+		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
+		MarkPackageDirty();
+		NotifyMaterialFunctionChanged(*this);
 	}
 
 	auto DMaterialFunction::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
-		if ((Event.Origin == EPropertyChangeOrigin::Undo || Event.Origin == EPropertyChangeOrigin::Redo)
-			&& Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection")) return;
+		const bool bBody = Event.MemberProperty && Event.MemberProperty->NamePrivate == "ExpressionCollection";
+		if (bBody && (Event.Origin == EPropertyChangeOrigin::Undo || Event.Origin == EPropertyChangeOrigin::Redo)) return;
 		Super::PostEditChangeProperty(Event);
-		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection"))
-		{
-			if (Event.ChangeType & EPropertyChangeType::Interactive) return;
-			NotifyMaterialFunctionChanged(*this, RecordBodyChange());
-		}
-		GraphChanges.Publish();
+		if (!Event.MemberProperty) return;
+		if (!bBody) return GraphChanged.Broadcast(EMaterialGraphChange::Graph);
+		if (Event.ChangeType & EPropertyChangeType::Interactive) return;
+		PublishFunctionEdit();
 	}
 #endif
 }

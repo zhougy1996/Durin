@@ -4,12 +4,15 @@ Summary: Define runtime-neutral transaction capture, custom changes, exact objec
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-31
 
 ## Core Boundary
 
 `Misc/ITransaction.h` defines the runtime capture interface published as `GUndo`.
-`CanSaveObject()` reports whether the recorder currently accepts whole-object captures. `Modify()` checks object eligibility and recorder admission, then calls `SaveObject()`, which returns void. An existing baseline counts as admitted while capture is open. A closed recorder makes `Modify()` return false. Baseline and final snapshot serialization faults terminate at the failing capture, including during nested edits. ContainsObject queries participation independently.
+`Modify()` checks object eligibility and calls `SaveObject()` on the same recorder
+after dirty notifications. The recorder returns true for a new or existing
+baseline and false after finalization. `ContainsObject` queries participation.
+Baseline and final snapshot serialization faults terminate at the failing capture.
 Core forward-declares object and reflected-property types; it does not include
 CoreDObject or an editor module to define a transaction or custom change.
 The editor owns the active recorder and application history, as described in
@@ -17,7 +20,8 @@ The editor owns the active recorder and application history, as described in
 
 `Misc/Transaction.h` owns `FChange`, its `FCommandChange` and `FSwapChange`
 specializations, transaction context and operation identity allocation.
-The public `ITransaction::Apply()` runs a complete replay and returns void.
+`ITransaction::Apply()` restores records. Only buffer Undo/Redo sets `GIsTransacting`.
+Applying a pending recording before cancellation reuses its operation ID.
 Undo calls `Revert(Target)` and Redo calls `Apply(Target)` on command changes.
 Both directions call `Execute(Target)` on swap changes and replace the stored
 change with its non-null swap inverse. An execution fault terminates replay with
@@ -32,7 +36,7 @@ become unavailable. Replay skips that command. A nonempty entry is skipped only 
 before appending a command. `Apply` and `Revert` receive a validated pointer.
 `HasExpired` receives the retained target, including one marked as garbage,
 or null when the recorded generation is unavailable. Commands that require a
-live target check its validity here, as the transform Gizmo does.
+live target check its validity here.
 See [participant ownership](#participant-ownership) for capture order and
 collector dependencies.
 
@@ -57,8 +61,7 @@ only fields present in both observations. Expanding the selection establishes an
 initial observation for newly included fields. Optional top-level properties
 accumulate across calls. An empty list selects all
 properties for the rest of the record. Each whole-object record releases its
-last observation and property filter when it finalizes. A record added during
-the finalized state notification can retain them until first replay or eviction.
+last observation and property filter when it finalizes.
 The original undo baseline remains available for
 finalization and replay. The default `PostTransacted` hook broadcasts the event
 through `OnObjectTransacted()`.

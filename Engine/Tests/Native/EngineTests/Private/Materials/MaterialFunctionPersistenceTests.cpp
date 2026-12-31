@@ -1,3 +1,4 @@
+#include "Materials/MaterialShaderMap.h"
 #include "SurfaceFunctionTestSupport.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "AssetTools/IAssetTools.h"
@@ -24,7 +25,6 @@
 #include "Materials/Material.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "TypedMaterialGraphTestFixture.h"
-#include "MaterialFunctionPreview.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Asset/PackageReload.h"
@@ -211,14 +211,14 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyAllowsAnUnboundInputOnADisconnectedC
 	ASSERT_TRUE(DependencyGraph->InsertFunctionCall(*Nested, 100, 200, false));
 
 	const auto* Expression = Source->GetExpressionCollection().Expressions.front().Get();
-	const auto Revision = Source->GetFunctionRevision();
+	const auto StateId = Source->GetStateId();
 	const auto InitialName = Source->GetFunctionSignature().Outputs.front().Name;
 	const FMaterialFunctionPresentation Layout{.Nodes = {{Expression->Id, 120, -70, "Moved input"}}};
 	ASSERT_TRUE(Session.Function()->SetFunctionPresentation(Layout));
 	ASSERT_TRUE(Session.Publish(Error)) << Error;
 	EXPECT_EQ(Source->GetFunctionPresentation(), Layout);
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
-	EXPECT_EQ(Source->GetFunctionRevision(), Revision);
+	EXPECT_EQ(Source->GetStateId(), StateId);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 
 	ASSERT_TRUE(Rename(*Session.Function(), "Semantic change"));
@@ -289,9 +289,7 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilAp
 	const auto Initial = Source->GetFunctionSignature().Outputs.front();
 	auto* Terminal = Testing::FindFunctionTerminal<DMaterialExpressionFunctionOutput>(*Session.Graph, Initial.Id);
 	ASSERT_NE(Terminal, nullptr);
-	FMaterialFunctionPreviewInvalidation Invalidation;
-	Invalidation.SetFunction(Source.Get());
-	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
+	const auto SourceState = Source->GetStateId();
 	auto Edited = Initial;
 	Edited.Name = "Edited output";
 	++Edited.DisplayOrder;
@@ -299,7 +297,7 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilAp
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front());
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_EQ(Edited, Working->GetFunctionSignature().Outputs.front());
-	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
+	EXPECT_EQ(Source->GetStateId(), SourceState);
 	ASSERT_TRUE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Initial, Working->GetFunctionSignature().Outputs.front());
@@ -309,12 +307,12 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilAp
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front());
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_TRUE(Session.HasUnappliedChanges());
-	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
+	EXPECT_EQ(Source->GetStateId(), SourceState);
 	ASSERT_TRUE(Session.Publish(Error)) << Error;
 	EXPECT_EQ(Edited, Source->GetFunctionSignature().Outputs.front());
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
-	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
+	EXPECT_NE(Source->GetStateId(), SourceState);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Initial, Working->GetFunctionSignature().Outputs.front());
 	EXPECT_EQ(Edited, Source->GetFunctionSignature().Outputs.front());
@@ -366,6 +364,9 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyRejectsReentrantPublicationFromDepen
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	ASSERT_TRUE(Rename(*Session.Function(), "Published once"));
+	FMaterialFunctionEditingSession Other;
+	ASSERT_TRUE(Other.Initialize(*Source, Error)) << Error;
+	ASSERT_TRUE(Rename(*Other.Function(), "Competing draft"));
 	bool bReentrantSucceeded = true;
 	bool Notified = false;
 	const auto Handle = GetMaterialFunctionChangedEvent().AddLambda([&](const DMaterialFunctionInterface& Changed) {
@@ -373,6 +374,7 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyRejectsReentrantPublicationFromDepen
 		Notified = true;
 		std::string ReentrantError;
 		bReentrantSucceeded = Session.Publish(ReentrantError);
+		EXPECT_FALSE(Other.Publish(ReentrantError));
 	});
 	const bool Applied = Session.Publish(Error);
 	GetMaterialFunctionChangedEvent().Remove(Handle);
@@ -559,38 +561,68 @@ TEST(FMaterialFunctionPreviewTests, PreviewOnlyExpandsCallsNeededByTheSelectedOu
 	Broken->Port = Testing::FunctionPort(3, Input->Port.Type, "Broken");
 	Broken->Source = {Missing.Get()};
 	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{Input.Get(), Valid.Get(), Missing.Get(), Broken.Get()}));
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Valid->Port.Id, *Preview));
+	ASSERT_TRUE(Preview->SetFunctionPreview(*Function, Valid->Port.Id));
 	ASSERT_TRUE(RequestMaterialRecompile(*Preview));
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Broken->Port.Id, *Preview));
+	ASSERT_TRUE(Preview->SetFunctionPreview(*Function, Broken->Port.Id));
 	EXPECT_FALSE(RequestMaterialRecompile(*Preview));
 	ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
 	EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Missing->Id);
 }
 
-TEST(FMaterialFunctionPreviewTests, DefaultChangesKeepConfiguredPreviewAndStructuralChangesRequestRefresh)
+TEST_F(FMaterialFunctionDocumentTests, PreviewRecompilesTheSelectedOutputAfterNestedDefaultEdits)
 {
-	using namespace Durin;
-	using namespace Durin::MaterialEditor;
 	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>());
-	Preview->SetFlags(EObjectFlags::Transient);
-	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .25f));
-	FMaterialFunctionPreviewInvalidation Invalidation;
-	Invalidation.SetFunction(Function.Get(), Preview.Get());
-	ASSERT_TRUE(Invalidation.ConsumeRefreshRequest());
-	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
-	ASSERT_TRUE(RequestMaterialRecompile(*Preview));
-	const auto Map = Preview->GetGameThreadShaderMap();
-	ASSERT_TRUE(Map);
-	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DMaterialFunction> Leaf(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Leaf, FGuid::NewGuid(), .25f));
+	// Give each output the scalar type before wiring the nested calls.
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Wrapper, FGuid::NewGuid(), 0.f));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Leaf.Get()));
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Source, FGuid::NewGuid(), 0.f));
+	ASSERT_TRUE(Testing::SetSurfaceCall(*Source, Wrapper.Get()));
+
+	FMaterialFunctionEditingSession Session;
+	std::string Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
+	auto& Preview = Session.Preview;
+	ASSERT_TRUE(Preview.Initialize(*Session.Function(), "NestedDefaults"));
+	Preview.Refresh();
+	auto* Material = Preview.GetMaterial();
+	ASSERT_TRUE(Material);
+	const auto Original = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(Original);
+	const auto Selected = Preview.GetOutput();
+	auto Layout = Leaf->GetFunctionPresentation();
+	Layout.Nodes.push_back({Leaf->GetExpressionCollection().Expressions.front()->Id, 55, 44});
+	ASSERT_TRUE(Leaf->SetFunctionPresentation(Layout));
+	TStrongObjectPtr<DMaterialFunction> Other(NewObject<DMaterialFunction>());
+	ASSERT_TRUE(Testing::SetSurfaceWeight(*Other, FGuid::NewGuid(), .75f));
+	Preview.Refresh();
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), Original);
+
+	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Leaf->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.5f)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
-	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
-	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Map);
-	ASSERT_EQ(Preview->GetParameterDefinitions().size(), 1u);
-	EXPECT_FLOAT_EQ(Preview->GetParameterDefinitions().front().Value.GetScalar(), .5f);
-	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .75f));
-	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
+	Preview.Refresh();
+	EXPECT_EQ(Preview.GetOutput(), Selected);
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_NE(Material->GetGameThreadShaderMap()->GetShaderMapId(), Original->GetShaderMapId());
+	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
+	EXPECT_FLOAT_EQ(Material->GetParameterDefinitions().front().Value.GetScalar(), .5f);
+
+	const auto CheckInput = [&](FName Name) {
+		Preview.Refresh();
+		const auto Map = Material->GetGameThreadShaderMap();
+		ASSERT_TRUE(Map);
+		EXPECT_TRUE(Map->FindParameterInput(EMaterialParameterType::Scalar, {.Name = Name}));
+	};
+	ASSERT_TRUE(MaterialEditing::RenameParameter(*Leaf, Weight->Metadata.Id, "BlendWeight"));
+	CheckInput("BlendWeight");
+	ASSERT_TRUE(History->Undo());
+	CheckInput("Weight");
+	ASSERT_TRUE(History->Redo());
+	CheckInput("BlendWeight");
+	EXPECT_FALSE(Session.HasUnappliedChanges());
 }

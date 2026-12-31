@@ -48,7 +48,9 @@ namespace Durin::MaterialEditor
 		auto RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void;
 
 	private:
-		uint64 Revision = 0;
+		bool bNeedsRepaint = false;
+		std::shared_ptr<const FGraphSelectionManager> MenuSelection;
+		std::function<void()> InvalidateInspector;
 		auto ReportError(std::string Message) const -> void;
 		auto CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool;
 		TStrongObjectPtr<DMaterialGraph> EditorGraph;
@@ -106,7 +108,6 @@ namespace Durin::MaterialEditor
 		struct FMovingInteraction
 		{
 			FVector2f StartMouse{};
-			uint64 SemanticRevision = 0;
 			std::vector<FMaterialGraphNodePosition> StartPositions;
 			std::vector<FMaterialGraphNodePosition> Draft;
 		};

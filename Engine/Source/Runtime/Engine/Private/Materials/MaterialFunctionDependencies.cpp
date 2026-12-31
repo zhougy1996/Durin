@@ -290,7 +290,6 @@ namespace Durin
 			if (!Concrete) return Fail("Function has no typed expression body.", Path);
 			Data.Functions.push_back({FObjectKey(Function), Path, Concrete->GetStateId()});
 			FunctionIds.insert(Concrete->GetStateId());
-			const auto Revision = Function->GetFunctionRevision();
 			const auto& Expressions = Concrete->GetExpressionCollection().Expressions;
 			for (const auto& Expression : Expressions)
 				if (IsValid(Expression.Get()) && Expression->GetOuter() != Function)
@@ -311,8 +310,6 @@ namespace Durin
 				if (!Nested) return 0;
 				ChildHeight = std::max(ChildHeight, Nested);
 			}
-			if (Function->GetFunctionRevision() != Revision || Function->GetObjectPath() != Path)
-				return Fail("Function changed while its dependencies were validated.", Path);
 			Height = ChildHeight + 1;
 			return Height;
 		};

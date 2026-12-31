@@ -10,6 +10,7 @@
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
+#include "DObject/TransactionObjectEvent.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "CoreGlobals.h"
 #include "Logging/LogMacros.h"
@@ -136,8 +137,6 @@ namespace Durin
 	}
 	auto FTransaction::BeginOperation() -> FTransactionCaptureResult
 	{
-		if (GIsTransacting && GUndo == this)
-			return std::unexpected("The active recording is being replayed.");
 		if (OperationId != 0) return std::unexpected("A transaction operation is already active.");
 		OperationId = AllocateTransactionOperationId();
 		if (OperationId == 0) return std::unexpected("Transaction operation identities are exhausted.");
@@ -145,8 +144,6 @@ namespace Durin
 	}
 	auto FTransaction::EndOperation() -> FTransactionCaptureResult
 	{
-		if (GIsTransacting && GUndo == this)
-			return std::unexpected("The active recording is being replayed.");
 		if (OperationId == 0) return std::unexpected("No transaction operation is active.");
 		OperationId = 0;
 		return {};
@@ -154,7 +151,7 @@ namespace Durin
 	auto FTransaction::StoreUndo(DObject* Target, std::unique_ptr<FChange> Change) -> void
 	{
 		check(IsInGameThread());
-		if (!CanSaveObject())
+		if (bFinalized)
 			throw std::runtime_error("Transaction records are closed to command submission.");
 		if (!IsValid(Target)) throw std::invalid_argument("The custom transaction target is unavailable.");
 		if (!Change) throw std::invalid_argument("The custom transaction change is unavailable.");
@@ -203,23 +200,24 @@ namespace Durin
 		return It != ObjectRecordsMap.end() && It->first.Get() == Object;
 	}
 
-	auto FTransaction::SaveObject(DObject* Object) -> void
+	auto FTransaction::SaveObject(DObject* Object) -> bool
 	{
 		check(IsInGameThread());
-		if (!CanSaveObject()) return;
+		if (bFinalized) return false;
 		if (!IsValid(Object)) TransactionFault(Id, "SaveObject", "Transaction object is unavailable for capture.");
 		auto* Package = Object->GetPackage();
 		SavePackage(Package);
-		if (ContainsObject(Object)) return;
+		if (ContainsObject(Object)) return true;
 		auto Record = FObjectRecord::CaptureWhole(*Object);
 		if (!Record) TransactionFault(Id, "SaveObject", std::format("{}: {}", Object->GetObjectPath(), Record.error()));
 		IndexAppendedRecord(Records.Emplace(std::move(*Record)));
+		return true;
 	}
 
 	auto FTransaction::SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties) -> void try
 	{
 		check(IsInGameThread());
-		if (!CanSaveObject() || !OperationId || !IsValid(Object)) return;
+		if (bFinalized || !OperationId || !IsValid(Object)) return;
 		const auto It = ObjectRecordsMap.find(FPersistentObjectRef(Object));
 		if (It == ObjectRecordsMap.end() || It->first.Get() != Object) return;
 		const auto Position = It->second;
@@ -232,7 +230,6 @@ namespace Durin
 
 	auto FTransaction::Finalize() -> void try
 	{
-		if (GIsTransacting) return;
 		bFinalized = true;
 		check(IsInGameThread());
 		std::vector<FChangedObject> ChangedObjects;
@@ -301,9 +298,6 @@ namespace Durin
 		check(IsInGameThread());
 		const bool bUndo = bUndoNext;
 		const char* Phase = bUndo ? "Undo" : "Redo";
-		if (bFinalized && GUndo == this)
-			TransactionFault(Id, Phase, "Transaction replay is unavailable.");
-		const bool bWasTransacting = GIsTransacting.exchange(true);
 		for (auto& Record : PackageRecords)
 		{
 			if (auto* Package = Cast<DPackage>(Record.Package.Resolve()))
@@ -312,8 +306,7 @@ namespace Durin
 				const bool bDirty = Record.bWasDirty || SaveCount != Record.SaveCount;
 				Record.bWasDirty = Package->IsDirty();
 				Record.SaveCount = SaveCount;
-				if (bDirty) Package->MarkDirty();
-				else Package->SetDirtyFlag(false);
+				Package->RestoreDirtyFlag(bDirty);
 			}
 		}
 
@@ -360,7 +353,6 @@ namespace Durin
 			ExecuteRecord(Index, [&] { Records[Index].Apply(bUndo); });
 		NotifyRecords(ChangedObjects, ETransactionObjectEventType::UndoRedo);
 		bUndoNext = !bUndo;
-		GIsTransacting = bWasTransacting;
 	}
 
 	catch (const std::exception& Error) { TransactionFault(Id, bUndoNext ? "Undo" : "Redo", Error.what()); }
@@ -764,7 +756,6 @@ namespace Durin
 				bApplied = !Transaction.HasExpired();
 				if (bApplied)
 				{
-					const TGuardValue ReplayScope(CurrentTransaction, &Transaction);
 					if (const auto Begin = Transaction.BeginOperation(); !Begin) TransactionFault(ReplayId, "BeginOperation", Begin.error());
 					auto Context = Transaction.GetContext();
 					OnTransactionStateChanged().Broadcast(Context, ETransactionStateEventType::UndoRedoStarted);

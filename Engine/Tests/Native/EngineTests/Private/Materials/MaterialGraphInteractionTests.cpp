@@ -328,6 +328,12 @@ TEST_P(FMonaMaterialGraphTests, ContextSearchKeepsInsertionPointAndRejectsChange
 	EXPECT_EQ(Graph->GetNodes().size(), Before);
 	Canvas->SetViewport(1.f, {40, 40});
 	ASSERT_NO_FATAL_FAILURE(Open());
+	Graph->RebuildGraph();
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+	Widget->Refresh();
+	Root.Update();
+	EXPECT_EQ(Graph->GetNodes().size(), Before);
+	ASSERT_NO_FATAL_FAILURE(Open());
 	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
 	Root.Update();
 	EXPECT_EQ(Root.GetMenuCount(), 0u);
@@ -454,6 +460,16 @@ TEST_P(FMonaMaterialGraphTests, CanvasGesturesPreserveConnectionsAndCancelledEdi
 			Drag("overview_pan", EMonaInput::MiddleDown, {500, 300});
 		}
 	}
+}
+
+TEST_P(FMonaMaterialGraphTests, GraphRebuildCancelsMoveBeforeTheNextWidgetRefresh)
+{
+	Pointer(EMonaInput::Down, {65, 52});
+	Pointer(EMonaInput::Move, {95, 72});
+	Graph->RebuildGraph();
+	Pointer(EMonaInput::Up, {95, 72});
+	EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
+	EXPECT_FALSE(Transactions->CanUndo());
 }
 
 TEST_P(FMonaMaterialGraphTests, PinAndNodeDragsCommitOnRelease)

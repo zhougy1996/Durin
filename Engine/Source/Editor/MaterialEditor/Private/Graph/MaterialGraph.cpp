@@ -1,3 +1,4 @@
+#include "Materials/MaterialGraphChanges.h"
 #include "MaterialGraph.h"
 #include "EditorSupportDelegates.h"
 #include "Materials/MaterialFunctionInterface.h"
@@ -124,7 +125,7 @@ namespace Durin::MaterialEditor
 			if (auto Valid = ValidateStructuralEdit(Owner, Collection, Root, Links); !Valid) return Valid;
 			auto Write = PrepareStructureWrite(Owner, Collection, Root, Links, CallOutputs, Numerics);
 			if (Write.Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
-			return RecordGraphEdit(Owner, bShouldTransact, std::move(Description), Write.Objects, [&] {
+			return RecordGraphEdit(Owner, bShouldTransact, Description, Write.Objects, [&] {
 				WriteExpressionInputs(Links, Numerics);
 				if (ApplyInputDefault) ApplyInputDefault();
 				WriteCallOutputs(CallOutputs);
@@ -133,14 +134,13 @@ namespace Durin::MaterialEditor
 		}
 
 		auto EditExpressionInputs(DObject& Owner, bool bShouldTransact, std::string Description,
-			std::vector<DMaterialExpression*> Objects, const std::function<void()>& Apply,
+			std::vector<DObject*> Objects, const std::function<void()>& Apply,
 			const FProposedLinks& Links,
 			FProposedCallOutputs CallOutputs) -> FMaterialGraphCommandResult
 		{
 			if (auto Valid = ValidateGraphEdit(Owner, Links); !Valid) return Valid;
-			std::vector<DObject*> Participants(Objects.begin(), Objects.end());
-			CollectCallOutputEdits(CallOutputs, Participants);
-			return RecordGraphEdit(Owner, bShouldTransact, std::move(Description), Participants, [&] {
+			CollectCallOutputEdits(CallOutputs, Objects);
+			return RecordGraphEdit(Owner, bShouldTransact, Description, Objects, [&] {
 				WriteCallOutputs(CallOutputs);
 				Apply();
 			});
@@ -379,7 +379,7 @@ namespace Durin::MaterialEditor
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto& Owner = *Target->GetOuter();
 		if (auto Valid = ValidateGraphEdit(Owner, {{&It->Input, {}}}); !Valid) return Valid;
-		return EditExpressions(Owner, bShouldTransact, "Clear Material Attribute Input",
+		return RecordGraphEdit(Owner, bShouldTransact, "Clear Material Attribute Input",
 			std::array<DMaterialExpression*, 1>{Target}, [&] { Target->Attributes.erase(It); });
 	}
 
@@ -434,7 +434,7 @@ namespace Durin::MaterialEditor
 			}
 		}
 		if (Consumers.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
-		std::vector<DMaterialExpression*> Objects;
+		std::vector<DObject*> Objects;
 		FProposedLinks Links;
 		for (const auto& Consumer : Consumers)
 		{
@@ -493,7 +493,7 @@ namespace Durin::MaterialEditor
 		Graph->Owner = &MaterialOrFunction;
 		Graph->Schema = &FMaterialGraphSchema::ForOwner(MaterialOrFunction);
 		const TWeakObjectPtr<DMaterialGraph> WeakGraph(Graph);
-		Graph->OwnerHandle = GetMaterialGraphChangeSource(MaterialOrFunction).Subscribe([WeakGraph](EMaterialGraphChange Change) {
+		Graph->OwnerHandle = GetMaterialGraphChanged(MaterialOrFunction).AddLambda([WeakGraph](EMaterialGraphChange Change) {
 			if (auto* Live = WeakGraph.Get())
 			{
 				if (Change == EMaterialGraphChange::Layout) Live->RefreshLayout();
@@ -645,7 +645,7 @@ namespace Durin::MaterialEditor
 	{
 		for (const auto& Node : Nodes)
 			if (Node.IsValid()) Node->ClearPinLinks();
-		if (auto* Asset = Owner.Get()) GetMaterialGraphChangeSource(*Asset).Unsubscribe(OwnerHandle);
+		if (auto* Asset = Owner.Get()) GetMaterialGraphChanged(*Asset).Remove(OwnerHandle);
 		GetMaterialFunctionChangedEvent().Remove(FunctionHandle);
 		FEditorSupportDelegates::PackagesReloaded.Remove(ReloadHandle);
 		Super::BeginDestroy();
@@ -693,11 +693,6 @@ namespace Durin::MaterialEditor
 			Cast<DMaterialGraphNode_Root>(FindOrAddNode(RootViewId, DMaterialGraphNode_Root::StaticClass()))->Refresh(*Material, RootViewId);
 		Nodes = std::move(Updated);
 		std::ranges::sort(Nodes, {}, [](const auto& Node) { return Node->GetView().Node.Id; });
-		LinkGraphNodesFromMaterial();
-	}
-
-	auto DMaterialGraph::LinkGraphNodesFromMaterial() -> void
-	{
 		RestorePinLinks();
 		if (const auto* Material = Cast<DMaterial>(Owner.Get())) Outputs = ReadGraphOutputs(*Material);
 		Synchronized.Broadcast(EMaterialGraphChange::Graph);
@@ -714,7 +709,6 @@ namespace Durin::MaterialEditor
 		for (const auto& Node : Nodes)
 		{
 			auto& Slots = Sources[Node->MaterialExpression.Get()];
-			Node->ClearPinLinks();
 			for (size_t I = 0; I < Node->View.Outputs.size(); ++I)
 			{
 				auto& Pin = Node->Pins[Node->View.Inputs.size() + I];
