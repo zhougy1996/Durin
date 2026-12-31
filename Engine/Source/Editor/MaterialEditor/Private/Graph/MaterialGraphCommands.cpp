@@ -154,12 +154,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		std::span<DObject* const> Objects, bool bBatchGraphChanges,
 		const std::function<FMaterialGraphCommandResult()>& Apply) -> FMaterialGraphCommandResult
 	{
-		auto* Material = Cast<DMaterial>(&Owner);
-		const auto Revision = Material ? Material->GetMaterialContentRevision() : 0;
-		const auto Result = ApplyGraphTransaction(Owner, bShouldTransact, Description, Objects, bBatchGraphChanges, Apply);
-		if (Result.DidChange() && Material && Material->GetMaterialContentRevision() != Revision)
-			Material->UpdatePreviewMaterial();
-		return Result;
+		return ApplyGraphTransaction(Owner, bShouldTransact, Description, Objects, bBatchGraphChanges, Apply);
 	}
 
 	auto RecordGraphEdit(DObject& Owner, bool bShouldTransact, std::string Description,

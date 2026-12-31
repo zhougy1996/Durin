@@ -188,7 +188,6 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAcrossParents)
 {
 	auto* Root = Durin::NewObject<Durin::DMaterial>();
-	Root->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	ASSERT_NE(Root, nullptr);
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -426,7 +425,6 @@ TEST(FMaterialInstanceTests, ImportProvenanceRoundtripsWithoutChangingGraphOrCom
 	DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(ParentPath, Parent));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(InstancePath, Instance));
-	Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent));
 	const auto ExpressionCount = Parent->GetExpressionCollection().Expressions.size();
 	const auto Revision = Parent->GetMaterialContentRevision();

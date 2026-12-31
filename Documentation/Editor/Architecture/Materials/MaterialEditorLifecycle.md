@@ -55,7 +55,7 @@ generation owns its own preview and guards its parent identity.
 
 Releasing a changed value submits one ordinary graph or instance edit.
 Escape, capture loss or replacing the inspector drops the temporary value.
-The preview does not modify the parent, its history or its compile policy.
+The preview leaves the parent and its history unchanged.
 Runtime vector storage uses float precision while the editor keeps the
 authored value.
 
@@ -75,50 +75,39 @@ missing or pending allocations show a placeholder instead of source thumbnails.
 
 ## Compile, Apply, and Save
 
-The toolbar exposes Compile and Apply. The user-scoped Auto Compile preference
-is edited in Settings > Editor > Material Editor, reached directly through the
-material toolbar, and is enabled by default. Opening a base material applies the preference to its working
-copy's Engine edit policy. With Auto Compile enabled, a committed graph command
-submits the preview when it changes the shader revision. Root-input drags commit
-on release and connections commit after validation. Reflected material properties
-and expression inputs publish their shader changes on the property's final
-notification. Automatic dependency updates retain the Engine's 400 ms quiet period. Switching to manual clears the deadline.
-Enabling Auto Compile submits pending edits. Withdrawing an edit deadline
-does not deregister a FeatureLevel preparation already in progress. Semantic edits immediately detach obsolete default and FeatureLevel compile
-associations and retire outdated maps. The preview can fall back until every
-required stage succeeds. A failed stage leaves that configuration unavailable
-until an edit or explicit preparation retries it. Drawing never schedules a retry.
-Compile submits the
-working material through ordinary cache reuse. Running indicators derive from
-live resource associations rather than a stored execution enum. Cancel Compile cancels its pending
-work without blocking for worker retirement. Engine pumps automatic deadlines even for hidden
-documents. Closing the document cancels compilation and retires the working copy.
-Reopening or package replacement creates a fresh working copy with the preference.
+The editing session requests the first preview after creating the working graph.
+**Auto Compile** in Settings > Editor > Material Editor is on by default.
+The document observes shader-affecting edits and dependency changes on tick.
+After 400 ms without another change it requests a preview, even if the preview
+panel is hidden. Manual mode clears the timer. Enabling Auto Compile requests
+the current preview immediately.
 
-For semantic material edits, Apply submits compilation if needed and waits for
-the current draft's pending compilation before publishing. This includes a
-pending attempt when the installed program is already current. The wait is
-limited to the current draft. Apply requires a successful result for that draft.
-After compilation, Apply checks the captured draft revision again. If an edit
-landed during compilation, the user can apply the newer draft explicitly.
+**Compile** requests the working material directly. **Cancel Compile** clears
+the document timer and detaches the working material from outstanding jobs.
+Closing the document also detaches those jobs. A shader-affecting edit retires
+obsolete maps immediately. A preview may use fallback until compilation succeeds.
+
+**Apply** publishes a structurally valid graph without submitting or waiting for
+an ordinary preview. The editor asks before applying a preview with known compile
+errors. The engine default material must compile a complete fallback surface for the active configuration before replacement.
 Apply checks the source material's authored publication revision for conflicts.
 Package relocation and edits to sibling assets leave that revision unchanged.
 Publication updates the existing source through material mutation boundaries and
 submits its changed root and loaded dependent variants together. Scene references
-keep their identity and runtime compilation retains its last-good failure policy.
+keep their identity. A failed source compilation leaves diagnostics and uses fallback.
 Apply does not save the package to disk. Layout-only Apply copies positions and
 labels onto the current source expressions and preserves their identity. It does
 not request a compile or advance the material or function semantic revision.
 
-Both sessions compare authored fields and presentation against the last applied
-draft state. They classify in-place edits and history replay as unchanged,
-layout-only, or semantic. This comparison uses the applied draft as its baseline
-even when the working package is clean or the live source changed. Publication
-checks the live source revision separately. Material and
+Both sessions track edits since opening or applying the draft. A graph edit
+keeps the entire draft pending even if later edits only change layout. Undo
+and Redo count as edits, including when they restore the applied values or a
+clean package flag. Apply clears pending changes only if the draft stayed at
+the revision being published. Source conflict checks use the live asset's
+revision independently. Material and
 function working copies preserve their stored function call bindings. Duplication
 validates the complete authored graph before `PostLoad` restores derived state.
-The material session submits the first preview compile after it sets the compile
-mode and prepares the editing graph. Ordinary asset loading still submits its
+Ordinary asset loading still submits its
 initial compilation from `PostLoad`.
 A domain-only change also advances the source revision when published.
 Apply validates domain/model/blend admission, copies the current
@@ -199,8 +188,7 @@ Each `FMaterialFunctionEditingSession` owns a transient duplicate of the source
 function and its working package, canvas, and derived preview. The session
 also retains the source while it is open. Graph,
 port and layout edits affect only the draft; ordinary source-package saves and
-dependent materials cannot observe them. The same applied draft comparison
-detects outstanding edits after Undo restores a clean working package.
+dependent materials cannot observe them. The session tracks pending edits independently of the working package dirty flag.
 The function preview controller owns its output selection, transient material
 package, refresh requests, and viewport. It keeps the selected output while its
 GUID remains in the draft signature, including after Undo/Redo. If that output
@@ -223,8 +211,7 @@ presentation through the expression setter. Semantic publication preserves
 source identity and notifies dependents. Each caller handles its own projection
 errors independently of the function document. Reflected function-expression drags notify
 dependencies on release. A working function reaches source callers on Apply.
-Base materials and static permutations follow their compile policy, including
-the automatic 400 ms delay. Parameter-only and depth-only instances
+Base assets and static permutations request replacement shaders immediately. Parameter-only and depth-only instances
 use the nearest shader permutation owner's resource. Preview requests and
 diagnostics follow that owner for the selected configuration.
 Clearing the last permutation override detaches obsolete local requests.
@@ -245,9 +232,7 @@ See [graph transactions](MaterialGraphOperations.md#transactions-and-gestures)
 for command recording and gesture completion.
 
 Undo/Redo restores the draft and refreshes its graph for the affected current
-working package, including when another toolkit initiates the replay. A restored
-draft that differs from the last applied version needs a new Apply to reach the
-source and its dependents.
+working package, including when another toolkit initiates the replay. Apply again to publish the restored draft to the source and its dependents.
 
 The toolbar, Save, and Apply and Close share the toolkit's Apply
 entry point. Save persists the source package after Apply succeeds. Apply and
@@ -315,6 +300,6 @@ from the bounded runtime resolver. Edits use the shared reflected whole-member
 transaction path, so Undo/Redo and direct setters trigger the same owner revision
 and variant rules. Recompile, diagnostics, compile status and thumbnail
 readiness follow the selected shader owner. Cancel Compile clears the edited
-instance's own deadline and default request. It cannot cancel a parent request
+instance's own requests across configurations. It cannot cancel a parent request
 shared by other instances. Graph navigation still belongs
 to the root material Toolkit.

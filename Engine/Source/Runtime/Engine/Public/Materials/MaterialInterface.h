@@ -107,8 +107,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		// Pending work across all configurations of the effective shader owner.
 		ENGINE_API auto HasPendingCompilation() const -> bool;
-		auto HasUnsubmittedEdits() const -> bool { return CompilationState.AuthoredRevision != CompilationState.SubmittedRevision; }
-		auto HasScheduledEdits() const -> bool { return CompilationState.EditCompileDeadline.has_value(); }
 #endif
 		// Background preparation publishes through the existing compiler manager.
 		// Synchronous also installs the program before returning; None starts no work.
@@ -119,9 +117,7 @@ namespace Durin
 
 		ENGINE_API auto GetMaterialResourceDiagnostics() const -> std::span<const FMaterialProgramDiagnostic>;
 
-		// Local edit compilation uses the default configuration. Preview handles have their own lifetime.
 #if DURIN_WITH_EDITOR
-		ENGINE_API auto CancelEditCompilation() -> void;
 		ENGINE_API auto GetMaterialContentRevision() const -> uint64;
 #endif
 
@@ -163,18 +159,9 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		// Invalidates authored dependencies before requesting detached replacements.
 		void InvalidateMaterialCompilation(bool OnlyIfShaderChanged);
-		struct FEditState
-		{
-			auto AdvanceAuthoredRevision() -> void
-			{
-				if (!++AuthoredRevision) ++AuthoredRevision;
-			}
-
-			uint64 AuthoredRevision = 1;
-			uint64 SubmittedRevision = 1;
-			std::optional<FMaterialStaticProperties> LastObservedShaderProperties;
-			std::optional<std::chrono::steady_clock::time_point> EditCompileDeadline;
-		} CompilationState;
+		// Authored input stamp for Cook and graph consumers, independent of shader requests.
+		uint64 ContentRevision = 1;
+		std::optional<FMaterialStaticProperties> LastObservedShaderProperties;
 #endif
 		mutable std::vector<std::shared_ptr<FMaterialResource>> MaterialResources;
 		// Proxy-only bindings are not preparation requests. Reuse them on first preparation.
@@ -195,8 +182,6 @@ namespace Durin
 		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation, const FMaterialShaderMapSource& Source) -> void;
 
 		friend class FShaderCompilingManager;
-		auto UnscheduleMaterialEdit() -> void;
-		auto MarkEditSubmitted() -> void;
 		auto CancelResourceCompilation() -> void;
 #endif
 		friend class FMaterialUpdateContext;
@@ -210,8 +195,6 @@ namespace Durin
 		friend struct FMaterial;
 #if DURIN_WITH_EDITOR
 		friend ENGINE_API auto RequestMaterialRecompile(DMaterialInterface& Material) -> bool;
-		auto ScheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void;
-		auto RescheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void;
 #endif
 		// Cooked materials have no editor expression graph to retain collection assets.
 		DPROPERTY(Transient)

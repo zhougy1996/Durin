@@ -436,7 +436,8 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 	FShaderCompileOptions Options(VulkanShaderTarget);
 	Options.EntryPoints = {"ComputeMain"};
 	Options.Frequencies = {EShaderFrequency::Compute};
-	const auto Compiled = FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/SlicedDDS", Options);
+	Options.VirtualShaderPath = "/Engine/Qualification/SlicedDDS";
+	const auto Compiled = FShaderCompilingManager::Get().CompileMountedSync(Options);
 	ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(CookRoot, "DDSCook"));

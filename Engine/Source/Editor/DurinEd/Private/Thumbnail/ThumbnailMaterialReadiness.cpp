@@ -14,7 +14,7 @@ namespace Durin
 		if (!Owner) return std::unexpected("The material has no valid shader owner.");
 		const auto* Resource = Asset.GetMaterialResource();
 		// Wait for the requested program before preparing the preview component.
-		if (Owner->HasScheduledEdits() || (Resource && Resource->HasPendingCompilation())) return false;
+		if (Resource && Resource->HasPendingCompilation()) return false;
 		if (!Resource || !Resource->GetGameThreadShaderMap())
 			return std::unexpected(FormatMaterialProgramDiagnostics(Asset.GetMaterialResourceDiagnostics(),
 				"The material has no current compiled program."));

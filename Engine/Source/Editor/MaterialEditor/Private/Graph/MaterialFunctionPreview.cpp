@@ -32,7 +32,8 @@ namespace Durin::MaterialEditor
 				// Engine has already updated a configured preview's inherited defaults.
 				// Only a pending graph edit needs a fresh output configuration.
 				if (const auto* Preview = Current->Preview.Get(); Preview && Preview->GetFunctionPreviewSource()
-					&& Preview->GetFunctionPreviewSource() == Current->Function.Get() && !Preview->HasUnsubmittedEdits()) return;
+					&& Preview->GetFunctionPreviewSource() == Current->Function.Get()
+					&& (Preview->HasPendingCompilation() || Preview->GetGameThreadShaderMap())) return;
 				std::vector<DMaterialFunctionInterface*> Pending{Current->Function.Get()};
 				std::unordered_set<DMaterialFunctionInterface*> Visited;
 				while (!Pending.empty())
@@ -95,7 +96,6 @@ namespace Durin::MaterialEditor
 		if (!Package) return std::unexpected(std::move(Package.error()));
 		PreviewPackage = std::move(*Package);
 		Material.Reset(NewObject<DMaterial>(DMaterial::StaticClass(), PreviewPackage.Get(), "Preview", EObjectFlags::Transient));
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		Viewport = std::make_shared<FMaterialPreview>(WindowId);
 		Working = &Function;
 		Invalidation.SetFunction(&Function, Material.Get());
@@ -144,10 +144,8 @@ namespace Durin::MaterialEditor
 			auto Result = BuildMaterialFunctionPreview(*Function, Selected, *Material);
 			if (Working.Get() != Function.Get() || Output != Selected) return;
 			Configuration = std::move(Result);
-			if (HasConfiguredOutput()) Material->CompileEdits();
+			if (HasConfiguredOutput()) RequestMaterialRecompile(*Material);
 		}
-		else if (HasConfiguredOutput() && Material->HasUnsubmittedEdits())
-			Material->CompileEdits();
 	}
 
 	auto FMaterialFunctionPreviewController::Retire() -> void

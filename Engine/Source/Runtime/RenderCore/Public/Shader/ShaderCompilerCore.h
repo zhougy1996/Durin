@@ -75,7 +75,7 @@ namespace Durin
 	{
 		explicit FShaderCompileOptions(FShaderTargetIdentity InTarget) : Target(InTarget) {}
 		FShaderTargetIdentity Target;
-		// Stable cache identity resolved by the caller. Leave empty to disable disk-backed shader cache reads and writes.
+		// Mounted compilation reads its source path here. An empty path disables disk-backed caching for other inputs.
 		std::string VirtualShaderPath;
 		// Requested source-level entry points, such as `vertexMain` or `fragmentMain`.
 		std::vector<std::string> EntryPoints;
@@ -160,7 +160,6 @@ namespace Durin
 	// compiles, reflects, and caches it without materializing authored source on disk.
 	struct FGeneratedShaderCompileRequest
 	{
-		auto operator==(const FGeneratedShaderCompileRequest&) const -> bool = default;
 		FShaderTargetIdentity Target;
 		std::string VirtualPath;
 		std::string Source;

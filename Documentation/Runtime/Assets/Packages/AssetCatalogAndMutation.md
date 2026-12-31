@@ -422,8 +422,8 @@ Cook resolves redirected references while preserving the identity of the
 package being saved. Editor Fix Up uses ordinary saves. Before retiring a pure alias package, AssetTools checks
 the current header against the catalog and compares resident source bytes.
 It rechecks file identity and writable mount safety after release callbacks.
-Loaded material functions notify callers through their existing compile policy
-after identity publication; manual callers retain their accepted generation.
+Loaded material functions notify callers after identity publication. Ordinary
+assets request replacement maps while editors manage their own previews.
 
 Owned authored payload closure is metadata-derived. DAST companions follow the
 validated BulkData descriptors and writer closure; temporary and backup files are not

@@ -30,9 +30,9 @@ expressions through its authored fields and editor-only data. Expressions
 retain the material as their Outer. Per-property and packed Material Attributes
 connections are stored independently. The selected mode supplies the roots for
 compilation, while inactive connections and defaults remain available for editing.
-Editor change tracking snapshots root connections by expression ID and output
-index so that comparisons survive object replacement. Read the current inputs
-from the material when inspecting an authored graph.
+Editor graph notifications distinguish layout edits from graph edits. The editor
+rebuilds pins and connections from current expression objects and material inputs.
+The runtime keeps no previous graph for editor comparison.
 
 Instances store parameter overrides. Uniform evaluation consumes values resolved
 for the selected shader map. Static switches select shader permutations. Only
@@ -219,8 +219,10 @@ to branches used by other quality levels, feature levels, or static overrides.
 An equivalent replacement can trigger a refresh. Value edits update proxy
 inputs. Presentation edits affect editor rows. The authored map ID includes the base
 state ID, selected configuration, producer versions and source dependencies.
-Engine reuses a resident map or joins an active compilation by this ID
-before building the selected graph.
+The registry holds weak references to finalized maps. On a miss, the shader
+compiling manager uses the same ID to join an active batch or create a private
+map before building the selected graph. The registry never tracks pending
+requests. Cooked loading and successful compilation share resident maps.
 [Expression construction](MaterialExpressionBuilding.md#validation-and-publication)
 validates MIR before publication. A shader-affecting edit advances the owner state
 even when the resulting stage requests can hit ShaderBuild's caches.
@@ -305,19 +307,17 @@ bindings. Shader map addresses and stage ordering are internal details.
 Material selection, generated jobs, reload subscriptions, map validation and
 PSO preparation share the full `FShaderTargetIdentity`. Platform, backend,
 intermediate and output formats and the immutable settings digest must match
-a supported profile. `GetMaterialTargetLabel` and `ParseMaterialTargetLabel`
-preserve the existing key and archive labels for Vulkan SPIR-V, Metal source
-and Metal libraries. Unknown labels and inconsistent profiles fail validation.
+a supported profile. `GetMaterialTargetLabel` identifies the target in keys.
+The shared ShaderMap archive stores the target once for all resources.
 Cooked stages must match the map target and the requested platform.
 
 Compiler preparation is per `FMaterialResource`, keyed by Backend, FeatureLevel,
 and Quality. Compilation and Cook can prepare multiple qualities. Every
 scene renders at the global material quality. Each view selects a feature
 level within device limits. A global quality change prepares missing maps for
-levels used at the previous quality and republishes affected proxies. Owners
-with unsubmitted edits wait for submission. Components using affected materials
+levels used at the previous quality and republishes affected proxies. Components using affected materials
 refresh through the ordinary structural update.
-Asset compile queries report local requests and authored edit state.
+Asset compile queries report submitted work. Preview timers belong to the editor.
 Code that needs draw readiness queries
 the resource returned by the render lookup, including inherited resources.
 
@@ -327,10 +327,10 @@ valid only while those inputs match. The [shader cache](../Shaders/ShaderCache.m
 owns persisted stage data and recovery from cache corruption. The editor can
 [reconstruct source on demand](MaterialShaderStages.md#independent-stage-products).
 
-Workers translate detached inputs and compile shared stages in parallel. The
-game thread assembles one map after every required job succeeds. It checks
-source dependencies once before admitting a shared authored result and checks
-each consumer's request identity before installation. Cooked loading validates
+Workers translate detached inputs into the private map and compile shared
+stages in parallel. The game thread finalizes that map once. The map's editor
+pass selection determines whether to check source freshness before registration.
+Each consumer must still match its request and any preview input at installation. Cooked loading validates
 the inventory, asset properties and input declarations at admission. Offline
 preparation finishes synchronously. Cook skips render proxy updates.
 
@@ -345,9 +345,9 @@ Global finish and shutdown also drain detached work before task-system teardown.
 [asset compilation](../../Assets/Build/AssetCompilation.md) for aggregate
 finish, cancellation, and shutdown.
 
-Scheduling a shader-affecting edit detaches obsolete requests and reload
+A shader-affecting edit detaches obsolete requests and reload
 subscriptions, clears the affected resources and updates their proxies.
-Manual and deferred edits can therefore show fallback before submission.
+Working copies can show fallback until the editor requests their next preview.
 Dynamic parameter updates keep their existing bindings. A recompile without a
 graph edit can use its installed map while pending. A graph, stage or binding
 failure clears the affected configuration and leaves diagnostics. Canceled or
@@ -436,9 +436,11 @@ value owns a resource and can reuse the root map when all shader inputs match.
 A depth-only override shares the parent resource. An instance that inherits
 its map stores no shader bytecode. Its render proxy resolves parameter values
 and textures along the instance chain. Each map stores its identity, required
-variants, stage code hashes and binding layouts in the owning package. The shared
-shader library stores each distinct material stage bytecode once across all packages
-and configurations.
+variants, a resource hash and binding layouts in the owning package. The shared
+shader library deduplicates whole resource sets and individual binaries across
+packages and configurations. Preparation keeps the resource metadata and a
+reference to the compiled resource. Saving the owning export registers both
+with the active library under the virtual package path.
 
 The base material reports textures from its effective defaults as runtime
 references during [Cook discovery](../../Assets/Build/Cooking.md#dependency-discovery-and-reuse).
@@ -458,10 +460,10 @@ and collection compatibility precede registration. Actual shader bytes
 are read on demand.
 
 Editor can transfer an existing cooked package to the same platform.
-Transfer opens the payload once, admits every section and collects code
-from the finalized resource by hash. It verifies the bytes against each
-stage's metadata before including them in the destination library. It
-does not need a graph or a source compiler.
+Transfer verifies the envelope and reads each section’s resource hash.
+At save time the library imports the referenced metadata and binaries directly, checking
+the stage interfaces and code. Uniform and typed ShaderMap construction
+remain on the runtime decode path.
 
 Runtime lookup uses shader type, permutation ID
 and vertex factory. Cook excludes editor passes such as HitProxy.
@@ -489,8 +491,8 @@ Pass selection remains a separate renderer decision. The explicit resource,
 shader-map, and proxy getters select prepared state. Preparation is a separate
 request.
 
-Creating an empty material leaves shader preparation unrequested. Editing follows
-the selected compile mode. Explicit preparation, Cook and drawing all select the nearest
+Creating an empty material leaves shader preparation unrequested. Shader-affecting changes to ordinary assets request replacement maps immediately.
+The editor explicitly requests maps for transient preview materials. Explicit preparation, Cook and drawing all select the nearest
 static permutation owner on a valid chain. A query gathers instances from the
 leaf to the root, then applies property overrides from the root down. The
 result includes the root, effective properties, canonical shader properties
@@ -504,14 +506,14 @@ the owner's resource and diagnostics for each configuration. They
 keep their own proxies. A game-thread lookup returns only configurations
 registered for preparation. Binding a proxy creates no compilation request.
 
-Losing a permutation cancels its scheduled edits and pending dependencies,
+Losing a permutation cancels its pending dependencies,
 then detaches local resources. Queued updates and proxies retain the old
 render installation until their reads finish. Reparenting replaces pending
 inputs even when the same instance still owns the permutation. Broken chains
 can report a local failure but cannot expose a previously accepted map.
 
 - `MaterialInterface.h` exposes the asset API. The drawing interface resolves
-  inheritance, selects a resource for the requested configuration, and schedules edits.
+  inheritance, selects a resource for the requested configuration, and exposes explicit shader preparation.
 - Include `MaterialShared.h` when accessing the resource itself. `FMaterial`
   manages compilation and shader maps for one configuration. `FMaterialResource`
   links it to a weak asset owner. Compiler tasks use captured inputs.

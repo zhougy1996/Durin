@@ -19,8 +19,6 @@ namespace Durin
 		std::vector<MIR::FModule::FAttributeRoot> CustomOutputRoots;
 		bool bMaterialPrimitive = false;
 		bool bUsesMaterialTime = false;
-		std::vector<uint16> ResourceIndices;
-		std::vector<FGuid> CollectionIDs;
 	};
 	struct FLinkedMaterialEvaluation
 	{

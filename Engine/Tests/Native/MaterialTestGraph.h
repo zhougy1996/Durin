@@ -58,7 +58,6 @@ namespace Durin::Testing
 
 		auto ApplyTo(DMaterial& Owner) const -> FMaterialProgramValidationResult
 		{
-			Owner.SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			if (auto Result = Owner.SetMaterialConfiguration(Config); !Result) return Result;
 			std::vector<DMaterialExpression*> Expressions;
 			for (const auto& Node : Nodes) Expressions.push_back(Node.Get());

@@ -3,7 +3,7 @@
 #include "NativeRenderingEnvironment.h"
 #include "RHIGlobals.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/GlobalShaderCompilation.h"
+#include "Shader/ShaderCompiler.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>

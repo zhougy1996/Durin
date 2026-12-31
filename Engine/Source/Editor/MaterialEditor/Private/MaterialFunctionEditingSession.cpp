@@ -15,7 +15,10 @@ namespace Durin::MaterialEditor
 {
 	FMaterialFunctionEditingSession::FMaterialFunctionEditingSession() = default;
 
-	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession() = default;
+	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession()
+	{
+		if (Working && WorkingChangeHandle.IsValid()) Working->GetGraphChanges().Unsubscribe(WorkingChangeHandle);
+	}
 
 	auto FMaterialFunctionEditingSession::RefreshSourceRevision() -> void
 	{
@@ -40,14 +43,10 @@ namespace Durin::MaterialEditor
 		Working->SetFlags(EObjectFlags::Transient | EObjectFlags::Transactional);
 		Graph.Reset(DMaterialGraph::Create(*Working));
 		WorkingPackage->ClearDirty();
-		DraftChanges.RecordApplied(DraftChanges.Read(*Working));
-
+		WorkingChangeHandle = Working->GetGraphChanges().Subscribe([this](EMaterialGraphChange Change) {
+			if (!PendingChange || Change == EMaterialGraphChange::Graph) PendingChange = Change;
+		});
 		return true;
-	}
-
-	auto FMaterialFunctionEditingSession::GetDraftChange() const -> EMaterialDraftChange
-	{
-		return IsValid(Working.Get()) ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
 	}
 
 	auto FMaterialFunctionEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
@@ -74,16 +73,16 @@ namespace Durin::MaterialEditor
 		const TStrongObjectPtr<DMaterialFunction> Original(Source.Get());
 		if (!Original || !Original->GetPackage() || !Function())
 		{ Error = "The source function is no longer available."; return false; }
-		const auto Draft = DraftChanges.Read(*Working);
-		if (Draft.Change == EMaterialDraftChange::None)
+		if (!PendingChange)
 		{
 			WorkingPackage->ClearDirty();
 			return true;
 		}
 		if (SourceRevision != ReadSourceRevision(*Original))
 		{ Error = "The source function changed outside this document. Discard or reopen before applying."; return false; }
+		const auto DraftRevision = Working->GetGraphChanges().GetEditRevision();
 		const TGuardValue Publishing(bPublishing, true);
-		if (Draft.Change == EMaterialDraftChange::LayoutOnly)
+		if (PendingChange == EMaterialGraphChange::Layout)
 		{
 			if (!Original->SetFunctionPresentation(Working->GetFunctionPresentation()))
 			{ Error = "The function layout could not be applied to the source."; return false; }
@@ -101,8 +100,11 @@ namespace Durin::MaterialEditor
 		}
 		Original->GetPackage()->MarkDirty();
 		// Notification listeners may edit the draft; those newer edits remain unpublished.
-		DraftChanges.RecordApplied(Draft);
-		if (Working->GetGraphChanges().GetEditRevision() == Draft.Revision) WorkingPackage->ClearDirty();
+		if (Working->GetGraphChanges().GetEditRevision() == DraftRevision)
+		{
+			PendingChange.reset();
+			WorkingPackage->ClearDirty();
+		}
 		RefreshSourceRevision();
 		return true;
 	}

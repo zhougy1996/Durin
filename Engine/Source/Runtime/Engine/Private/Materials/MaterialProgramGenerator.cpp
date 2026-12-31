@@ -2,7 +2,6 @@
 #include "MaterialEvaluation.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
-#include "MaterialShaderMapCompileData.h"
 #include "MaterialShaderMapLayout.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -609,19 +608,19 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return {};
 	}
 
-	static auto GenerateMaterialShaderJob(const FMaterialShaderMapCompileData& Translation,
-		const FMaterialShaderRecord& Contract, const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
+	auto GenerateMaterialShaderJob(const FMaterialShaderMap& Map, const FMaterialShaderMapLayout& Layout,
+		const FMaterialShaderVariant& Variant, const FMaterialShaderMapLayout::FEntry& Resolved,
+		std::span<const FShaderParameterField> Fields, FXxHash128 Signature,
+		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
 		-> std::expected<FGeneratedShaderCompileRequest, std::string>
 	{
-		const auto& Variant = Contract.Variant;
-		const auto& Resolved = Translation.Layout->Entries.at(Variant);
 		FGeneratedShaderCompileRequest Request;
-		Request.Target = Translation.Target;
+		Request.Target = Map.Target;
 		Request.AllowedImportVirtualPrefixes = {"/Engine/"};
 
 		Request.MaximumOutputBytes = 8ull * 1024 * 1024;
-		const auto& ManifestOptions = Translation.Layout->ManifestOptions;
-		for (const auto& Dependency : Translation.Dependencies)
+		const auto& ManifestOptions = Layout.ManifestOptions;
+		for (const auto& Dependency : Map.Dependencies)
 		{
 			if (!Resolved.UsesSource(Dependency.VirtualPath)) continue;
 			const bool IsMaterialEnvironment = Dependency.VirtualPath == MaterialEnvironmentPath;
@@ -636,7 +635,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
 		if (const auto Generated = GenerateMaterialEntrySlang(IR,
-			*Translation.UniformProgram, Translation.Output.CollectionLayouts, Translation.ResourceDeclarations, Request.Source,
+			*Map.GetUniformProgram(), Map.GetCompilationOutput().CollectionLayouts, Fields, Request.Source,
 			Evaluation, Variant, Resolved.Descriptor); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
@@ -646,28 +645,10 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;
 		Request.ParameterSignatures.emplace(std::pair{std::string(Resolved.Descriptor.Name), Resolved.Descriptor.Frequency},
-			Contract.Bindings.SchemaIdentity);
+			Signature);
 		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
 			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
 		return Request;
-	}
-
-	auto PrepareMaterialShaderJobs(FMaterialShaderMapCompileData& Translation,
-		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
-	{
-		std::vector<FGeneratedShaderCompileRequest> Jobs;
-		Jobs.reserve(Translation.Stages.size());
-		for (auto& Stage : Translation.Stages)
-		{
-			auto& Contract = Stage.Shader;
-			auto Request = GenerateMaterialShaderJob(Translation, Contract, IR, Evaluation);
-			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Contract.Variant.ShaderType + ". " + Request.error());
-			// Compare the entire generated request, including the verified dependency closure.
-			const auto Existing = std::ranges::find(Jobs, *Request);
-			Contract.ResourceIndex = uint32(Existing - Jobs.begin());
-			if (Existing == Jobs.end()) Jobs.push_back(std::move(*Request));
-		}
-		return Jobs;
 	}
 }
 #endif

@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RenderCoreAPI.h"
-#include "Shader/ShaderBuildRequest.h"
 
 #include "Shader/Shader.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -155,21 +154,14 @@ namespace Durin
 			if (Revision & 1) return std::nullopt;
 			return Revision;
 		}
-		RENDERCORE_API auto ProcessCompilationResults_RenderThread() -> bool;
+		using FSections = std::unordered_map<const FShaderType*, std::shared_ptr<FShaderMapBase>>;
+		// A later replacement or shutdown invalidates an outstanding publication.
+		RENDERCORE_API auto BeginUpdate_RenderThread() -> uint64;
+		RENDERCORE_API void EndUpdate_RenderThread(uint64 Revision, std::optional<FSections> Sections);
 		RENDERCORE_API auto Shutdown_RenderThread() -> void;
-
-#if DURIN_WITH_EDITOR
-		using FSubmit = FShaderBuildHandle (*)(const FShaderCompileOptions&, FShaderBuildCompletion);
-		RENDERCORE_API static void Compile(std::span<const FShaderRuntimeRequest> Requests, FSubmit Submit);
-#else
-		RENDERCORE_API static void Compile(std::span<const FShaderRuntimeRequest> Requests);
-#endif
 	private:
-		template<typename ShaderType> friend class TShaderMapRef;
-		struct FCompilation;
 		std::atomic<uint64> PublicationRevision{0};
-		std::shared_ptr<FCompilation> PendingCompilation;
-		std::unordered_map<const FShaderType*, std::shared_ptr<FShaderMapBase>> PublishedShaders;
+		FSections PublishedShaders;
 	};
 
 	template<typename ShaderType>

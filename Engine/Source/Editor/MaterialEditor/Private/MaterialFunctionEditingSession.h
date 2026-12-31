@@ -4,7 +4,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Graph/MaterialFunctionPreviewController.h"
-#include "MaterialDraftChanges.h"
+#include "Materials/MaterialGraphChanges.h"
 #include "Materials/MaterialFunction.h"
 
 namespace Durin::MaterialEditor
@@ -20,7 +20,8 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DPackage> WorkingPackage;
 		TStrongObjectPtr<DMaterialFunction> Working;
 		std::pair<uint64, uint64> SourceRevision;
-		FMaterialDraftChanges DraftChanges;
+		FDelegateHandle WorkingChangeHandle;
+		std::optional<EMaterialGraphChange> PendingChange;
 		bool bPublishing = false;
 
 	public:
@@ -32,8 +33,7 @@ namespace Durin::MaterialEditor
 		auto GetSource() const -> DMaterialFunction* { auto* Object = Source.Get(); return IsValid(Object) ? Object : nullptr; }
 		auto Function() const -> DMaterialFunction* { auto* Object = Working.Get(); return IsValid(Object) ? Object : nullptr; }
 		auto Initialize(DMaterialFunction& Original, std::string& Error) -> bool;
-		auto GetDraftChange() const -> EMaterialDraftChange;
-		auto HasUnappliedChanges() const -> bool { return GetDraftChange() != EMaterialDraftChange::None; }
+		auto HasUnappliedChanges() const -> bool { return PendingChange.has_value(); }
 		auto IsPublishing() const -> bool { return bPublishing; }
 		// A revision is available only while the draft is clean and idle.
 		auto GetReloadableDraftRevision() const -> std::optional<uint64>;

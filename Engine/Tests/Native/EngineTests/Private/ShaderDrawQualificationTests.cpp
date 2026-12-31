@@ -268,7 +268,8 @@ namespace Durin::Testing
 		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
 		FShaderType Policy("HeadlessDrawPolicy", Path, EShaderFrequency::Vertex, "VertexMain");
 		Policy.ApplyParameterCompilationEnvironment(Options);
-		const auto Compiled = FShaderCompilingManager::Get().CompileMountedSync(Path, Options);
+		Options.VirtualShaderPath = Path;
+		const auto Compiled = FShaderCompilingManager::Get().CompileMountedSync(Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 2u);
 		for (auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})

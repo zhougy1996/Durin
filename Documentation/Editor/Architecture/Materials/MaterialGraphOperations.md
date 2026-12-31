@@ -211,24 +211,22 @@ and previews to show.
 ## Change observation
 
 `DMaterial` and `DMaterialFunction` publish owning-thread changes via
-`FMaterialGraphChangeSource`. A change set identifies changed nodes by GUID and
-signals membership, content, interfaces, inputs, or position. Graph-wide flags
-cover reset and root input or position changes. These flags tell observers what
-to reread from the owner.
+`FMaterialGraphChangeSource`. The mutation reports `Layout` for presentation
+edits and `Graph` for everything else. `FScopedMaterialGraphChange` batches
+notifications until the outer scope exits. A graph edit takes precedence over
+layout. Reentrant publications wait for the current dispatch to finish.
+A batch can notify even if its final values match its starting values.
 
-Commands and history replay use `FScopedMaterialGraphChange` to publish the
-settled state. Repeated changes to one node coalesce, removal supersedes local
-edits, and reset supersedes node-level hints. Reentrant changes wait for the
-current dispatch to finish. Unsubscribing suppresses callbacks that are still in
-the dispatch snapshot.
+`DMaterialGraph` reads the owner's current expressions and root inputs. A graph
+edit rebuilds all node views and pins, then restores links. Node GUIDs and
+function port IDs let tools resolve their targets again. Reacquire pin pointers
+after a graph edit. Layout updates only reread presentation and root position.
+A function change refreshes graphs that call it directly. Package reload
+refreshes open graphs after external references have been rewritten. Neither
+refresh alone marks a draft edited.
 
-The editor graph watches its owner and directly referenced functions. It updates
-positions in place, reconciles membership, and rebuilds affected pins and
-downstream views when their type or interface changes. Call sites refresh when
-function signatures change. A published command or history replay leaves the
-graph ready for inspection. [Canvas refresh](MaterialGraphCanvas.md#canvas-and-diagnostics)
-owns the drawing cache. Compilation and render-state publication run through
-their separate lifecycle.
+[Canvas refresh](MaterialGraphCanvas.md#canvas-and-diagnostics) owns the drawing
+cache. Compilation and render-state publication run through their separate lifecycle.
 
 ## Transactions and gestures
 

@@ -1,5 +1,6 @@
 #include "Widgets/MaterialEditingSession.h"
-#include "Materials/MaterialShared.h"
+#include "Materials/MaterialCompileLifecycle.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "MaterialEditingWorkingPackage.h"
 #include "MaterialGraph.h"
@@ -19,8 +20,7 @@ namespace Durin::MaterialEditor
 		if (Working) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Working);
 	}
 
-	auto FMaterialEditingSession::Initialize(DMaterial& InSource,
-		EMaterialEditCompileMode Mode, std::string& Error) -> bool
+	auto FMaterialEditingSession::Initialize(DMaterial& InSource, std::string& Error) -> bool
 	{
 		if (Working || !InSource.GetPackage())
 		{
@@ -35,23 +35,15 @@ namespace Durin::MaterialEditor
 		const auto Copy = InSource.DuplicateForEditing(*WorkingPackage);
 		if (!Copy) { Error = Copy.error(); return false; }
 		Working.Reset(*Copy);
-		Working->SetEditCompileMode(Mode);
 		Graph.Reset(DMaterialGraph::Create(*Working));
 		WorkingPackage->ClearDirty();
-		DraftChanges.RecordApplied(DraftChanges.Read(*Working));
-		// Transient objects skip normal package dirtying. Replay restores the recorded dirty bit itself.
-		WorkingChangeHandle = Working->GetGraphChanges().Subscribe(*Working, [this](const FMaterialGraphChangeSet&) {
-			if (!GIsTransacting && Working->GetGraphChanges().GetEditRevision() != DraftChanges.GetAppliedRevision())
-				WorkingPackage->MarkDirty();
+		WorkingChangeHandle = Working->GetGraphChanges().Subscribe([this](EMaterialGraphChange Change) {
+			if (!PendingChange || Change == EMaterialGraphChange::Graph) PendingChange = Change;
+			// Transactions restore the package dirty bit independently of Apply.
+			if (!GIsTransacting) WorkingPackage->MarkDirty();
 		});
-		Working->CompileEdits();
-
+		CompilePreview();
 		return true;
-	}
-
-	auto FMaterialEditingSession::GetDraftChange() const -> EMaterialDraftChange
-	{
-		return IsValid(Working.Get()) ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
 	}
 
 	auto FMaterialEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
@@ -86,7 +78,35 @@ namespace Durin::MaterialEditor
 		return true;
 	}
 
-	auto FMaterialEditingSession::FinishAndApply(std::string& Error) -> bool
+	auto FMaterialEditingSession::CompilePreview() -> void
+	{
+		PreviewDeadline.reset();
+		ObservedContent = Working->GetMaterialContentRevision();
+		RequestMaterialRecompile(*Working);
+	}
+
+	auto FMaterialEditingSession::CancelPreview() -> void
+	{
+		PreviewDeadline.reset();
+		ObservedContent = Working->GetMaterialContentRevision();
+		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Working);
+	}
+
+	auto FMaterialEditingSession::TickPreview(bool Live, std::chrono::steady_clock::time_point Now) -> void
+	{
+		if (!Live)
+		{
+			PreviewDeadline.reset();
+			return;
+		}
+		// Observe changes from graph edits, undo and external dependencies alike.
+		const auto Content = Working->GetMaterialContentRevision();
+		if (std::exchange(ObservedContent, Content) != Content)
+			PreviewDeadline = Now + std::chrono::milliseconds(400);
+		if (PreviewDeadline && Now >= *PreviewDeadline) CompilePreview();
+	}
+
+	auto FMaterialEditingSession::Apply(std::string& Error) -> bool
 	{
 		if (bPublishing)
 		{
@@ -94,29 +114,24 @@ namespace Durin::MaterialEditor
 			return false;
 		}
 		if (!CheckSource(Error)) return false;
-		const auto Draft = DraftChanges.Read(*Working);
-		if (Draft.Change == EMaterialDraftChange::None)
+		if (!PendingChange)
 		{
 			WorkingPackage->ClearDirty();
 			return true;
 		}
+		const auto DraftRevision = Working->GetGraphChanges().GetEditRevision();
 		const TGuardValue Publishing(bPublishing, true);
-		const bool bSemantic = Draft.Change == EMaterialDraftChange::Semantic;
-		if (bSemantic)
+		const bool bSemantic = PendingChange == EMaterialGraphChange::Graph;
+		// Only the engine fallback must remain renderable across publication.
+		if (bSemantic && Source->GetObjectPath() == DMaterial::DefaultMaterialObjectPath)
 		{
-			const auto* Preview = Working->GetMaterialResource();
-			if (Working->HasUnsubmittedEdits() || !Preview || (!Preview->HasPendingCompilation() && !Preview->GetGameThreadShaderMap()))
-				Working->CompileEdits();
+			CompilePreview();
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Working);
 			if (!CheckSource(Error)) return false;
-			if (Working->GetGraphChanges().GetEditRevision() != Draft.Revision)
+			const auto Map = Working->GetGameThreadShaderMap();
+			if (Working->GetGraphChanges().GetEditRevision() != DraftRevision || !Map || !Map->IsCompleteDefaultSurface())
 			{
-				Error = "The draft changed while Apply was compiling it. Apply the latest edits again.";
-				return false;
-			}
-			if (!Working->GetGameThreadShaderMap())
-			{
-				Error = "Apply requires a successful compilation of the current preview. Compile the latest edits and retry.";
+				Error = "The default material requires a complete opaque fallback surface for the current draft.";
 				return false;
 			}
 		}
@@ -125,18 +140,13 @@ namespace Durin::MaterialEditor
 			FScopedMaterialGraphChange GraphBatch(*Source);
 			if (bSemantic)
 			{
-				const auto PreviousMode = Source->GetEditCompileMode();
-				Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 				const auto Result = Source->ApplyMaterialGraph(*Working);
 				if (!Result)
 				{
-					Source->SetEditCompileMode(PreviousMode);
 					Error = Result.Diagnostics.empty() ? "The material changes could not be applied to the source."
 						: Result.Diagnostics.front().Message;
 					return false;
 				}
-				if (Source->HasUnsubmittedEdits()) Source->CompileEdits();
-				Source->SetEditCompileMode(PreviousMode);
 			}
 			else
 			{
@@ -148,8 +158,11 @@ namespace Durin::MaterialEditor
 			SourceRevision = Source->GetGraphChanges().GetEditRevision();
 		}
 		// Publication listeners can edit the draft while the source is being updated.
-		DraftChanges.RecordApplied(Draft);
-		if (Working->GetGraphChanges().GetEditRevision() == Draft.Revision) WorkingPackage->ClearDirty();
+		if (Working->GetGraphChanges().GetEditRevision() == DraftRevision)
+		{
+			PendingChange.reset();
+			WorkingPackage->ClearDirty();
+		}
 		return true;
 	}
 }

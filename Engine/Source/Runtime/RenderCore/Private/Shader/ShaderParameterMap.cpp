@@ -41,14 +41,14 @@ namespace Durin
 		}
 	}
 
-	auto FShaderBindingContent::Read(FMemoryReader& Reader, FXxHash128 Identity)
+	auto FShaderBindingContent::Read(FMemoryReader& Reader)
 		-> std::expected<FShaderBindingContent, std::string>
 	{
 		FShaderBindingContent Content;
 		auto& Members = Content.Members;
 		uint32 Count;
-		if (!Reader.ReadInteger<uint64>(Content.SchemaIdentity.HashLow) || !Reader.ReadInteger<uint64>(Content.SchemaIdentity.HashHigh) || Content.SchemaIdentity != Identity
-			|| !Reader.ReadInteger<uint32>(Count) || Count > 4096 || (Identity.IsZero() && Count)) return std::unexpected("Invalid shader binding content");
+		if (!Reader.ReadInteger<uint64>(Content.SchemaIdentity.HashLow) || !Reader.ReadInteger<uint64>(Content.SchemaIdentity.HashHigh)
+			|| !Reader.ReadInteger<uint32>(Count) || Count > 4096 || (Content.SchemaIdentity.IsZero() && Count)) return std::unexpected("Invalid shader binding content");
 		Members.reserve(Count);
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{

@@ -289,7 +289,8 @@ namespace Durin::MaterialEditor
 					return;
 				}
 				SceneStatus.clear();
-				if (!Material->IsDynamicInstance() && !Material->HasUnsubmittedEdits())
+				if (!Material->IsDynamicInstance() && (!Base || !Base->IsPreviewMaterial()
+					|| Material->HasPendingCompilation() || Material->GetGameThreadShaderMap()))
 					Material->CacheResourceShadersForRendering(PreviewFeatureLevel, EMaterialShaderPrecompileMode::Background);
 				PreviewMesh->SetStaticMesh(Mesh);
 				FTransform PreviewTransform;

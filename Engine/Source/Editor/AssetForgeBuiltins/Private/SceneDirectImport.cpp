@@ -535,7 +535,6 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 			Compiling.erase(Compiled);
 			auto& Output = Data.Outputs[Row];
 			auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
-			if (auto* Base = Cast<DMaterial>(Material)) Base->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
 			if (!Material->GetGameThreadShaderMap())
 			{
 				const auto Diagnostics = Material->GetMaterialResourceDiagnostics();
@@ -576,11 +575,8 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Scene.Import.StartCompilation");
 				auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
-				const bool Accepted = Cast<DMaterial>(Material) ? Cast<DMaterial>(Material)->CompileEdits()
-					: RequestMaterialRecompile(*Material);
-				if (Accepted)
+				if (RequestMaterialRecompile(*Material))
 				{
-					if (Material->HasScheduledEdits()) RequestMaterialRecompile(*Material);
 					Compiling.push_back(Row);
 					continue;
 				}

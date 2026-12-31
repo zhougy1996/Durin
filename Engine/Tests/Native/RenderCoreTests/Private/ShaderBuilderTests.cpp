@@ -80,9 +80,10 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			ASSERT_TRUE(Stream.good());
 		}
 
-		auto MakeCompileOptions() -> FShaderCompileOptions
+		auto MakeCompileOptions(std::string_view Path = "/ShaderBuilderTests/Simple") -> FShaderCompileOptions
 		{
 			FShaderCompileOptions Options(VulkanShaderTarget);
+			Options.VirtualShaderPath = Path;
 			Options.EntryPoints = {"VertexMain"};
 			Options.Frequencies = {EShaderFrequency::Vertex};
 			return Options;
@@ -137,7 +138,6 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		};
 
 		using FShaderBuilderTests = TShaderBuilderTests<testing::Test>;
-		using FAsyncShaderBuilderTests = TShaderBuilderTests<Durin::Testing::FTaskTest>;
 	}
 
     TEST_F(FShaderBuilderTests, PluginVirtualRootCompilesAndInvalidatesOutsideReadOnlySource)
@@ -152,18 +152,18 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
         ASSERT_NE(Mount, Mounts.end());
         EXPECT_TRUE(std::filesystem::path(Mount->CacheDir).lexically_relative(Source).generic_string().starts_with(".."));
         Builder = std::make_unique<FShaderBuilder>();
-        const auto First = Builder->GetOrCompile("/Plugins/PluginFixtureRuntime/Fixture", MakeCompileOptions());
+        const auto First = Builder->GetOrCompile(MakeCompileOptions("/Plugins/PluginFixtureRuntime/Fixture"));
         ASSERT_TRUE(First) << FormatShaderCompilerErrors(First.Errors);
         ASSERT_FALSE(First.CompiledShaders.empty());
         WriteTextFile(Source / "Fixture.slang", "[shader(\"vertex\")] float4 VertexMain(uint id : SV_VertexID) : SV_Position { return float4(float(id), 3, 2, 1); }\n");
         AdvanceShaderReloadGeneration();
-        const auto Changed = Builder->GetOrCompile("/Plugins/PluginFixtureRuntime/Fixture", MakeCompileOptions());
+        const auto Changed = Builder->GetOrCompile(MakeCompileOptions("/Plugins/PluginFixtureRuntime/Fixture"));
         ASSERT_TRUE(Changed) << FormatShaderCompilerErrors(Changed.Errors);
         EXPECT_NE(First.CompiledShaders.front().GetShaderCode().GetCodeHash(), Changed.CompiledShaders.front().GetShaderCode().GetCodeHash());
         EXPECT_EQ(std::distance(std::filesystem::directory_iterator(Source), std::filesystem::directory_iterator()), 1);
     }
 
-	TEST_F(FShaderBuilderTests, CompletionStatusSeparatesSuccessFailureAndCancellation)
+	TEST_F(FShaderBuilderTests, CompletionStatusSeparatesSuccessAndFailure)
 	{
 		FGeneratedShaderCompileRequest Request;
 		Request.VirtualPath = "/Generated/Materials/CompletionStatus";
@@ -178,19 +178,6 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			EXPECT_FALSE(Result.CompiledShaders.empty());
 			EXPECT_TRUE(Result.Errors.empty());
 		}
-		uint32 Calls = 0;
-		auto Handle = Builder->CompileGenerated(Request,
-			{.IsCancelled = [] { return true; }, .bInlineExecution = true},
-			[&](auto Result) {
-				++Calls;
-				EXPECT_EQ(Result.Status, EShaderBuildStatus::Canceled);
-				EXPECT_FALSE(Result);
-				EXPECT_TRUE(Result.CompiledShaders.empty());
-				EXPECT_TRUE(Result.Errors.empty());
-			});
-		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Calls, 1u);
-		EXPECT_TRUE(Builder->GetOrCompileGenerated(Request));
 		Request.EntryPoints.clear();
 		const auto Failed = Builder->GetOrCompileGenerated(Request);
 		EXPECT_EQ(Failed.Status, EShaderBuildStatus::Error);
@@ -218,7 +205,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		auto Options = MakeCompileOptions();
 		Options.Target = MetalShaderTarget;
 		++Options.Target.SettingsDigest.HashHigh;
-		auto Output = Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
+		auto Output = Builder->GetOrCompile(Options);
 		EXPECT_FALSE(Output);
 		EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
 	}
@@ -229,24 +216,24 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Builder = std::make_unique<FShaderBuilder>();
 		auto MetalOptions = MakeCompileOptions();
 		MetalOptions.Target = MetalShaderTarget;
-		const auto Metal = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MetalOptions);
+		const auto Metal = Builder->GetOrCompile(MetalOptions);
 		ASSERT_TRUE(Metal) << FormatShaderCompilerErrors(Metal.Errors);
 		ASSERT_EQ(Metal.CompiledShaders.size(), 1u);
 		EXPECT_EQ(Metal.CompiledShaders[0].GetShaderCode().GetTarget(), MetalShaderTarget);
 		EXPECT_EQ(Metal.CompiledShaders[0].GetShaderCode().GetCodeFormat(), EShaderCodeFormat::MslSource);
 		EXPECT_NE(ShaderFormat::DecodeMetalMetadata(Metal.CompiledShaders[0].GetShaderCode()->Frequency, Metal.CompiledShaders[0].GetShaderCode()->PlatformData.GetBytes())->Identity, FXxHash128{});
-		const auto Vulkan = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions());
+		const auto Vulkan = Builder->GetOrCompile(MakeCompileOptions());
 		ASSERT_TRUE(Vulkan) << FormatShaderCompilerErrors(Vulkan.Errors);
 		EXPECT_EQ(Vulkan.CompiledShaders[0].GetShaderCode().GetTarget(), VulkanShaderTarget);
 		EXPECT_NE(Metal.CompiledShaders[0].GetShaderCode().GetCodeHash(), Vulkan.CompiledShaders[0].GetShaderCode().GetCodeHash());
 		Builder.reset();
 		Builder = std::make_unique<FShaderBuilder>();
-		const auto WarmMetal = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MetalOptions);
+		const auto WarmMetal = Builder->GetOrCompile(MetalOptions);
 		ASSERT_TRUE(WarmMetal) << FormatShaderCompilerErrors(WarmMetal.Errors);
 		EXPECT_EQ(WarmMetal.CompiledShaders[0].GetShaderCode().GetCodeHash(), Metal.CompiledShaders[0].GetShaderCode().GetCodeHash());
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(WarmMetal.CompiledShaders[0].GetShaderCode()->Frequency, WarmMetal.CompiledShaders[0].GetShaderCode()->PlatformData.GetBytes())->Identity,
 			ShaderFormat::DecodeMetalMetadata(Metal.CompiledShaders[0].GetShaderCode()->Frequency, Metal.CompiledShaders[0].GetShaderCode()->PlatformData.GetBytes())->Identity);
-		const auto WarmVulkan = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions());
+		const auto WarmVulkan = Builder->GetOrCompile(MakeCompileOptions());
 		ASSERT_TRUE(WarmVulkan) << FormatShaderCompilerErrors(WarmVulkan.Errors);
 		EXPECT_EQ(WarmVulkan.CompiledShaders[0].GetShaderCode().GetCodeHash(), Vulkan.CompiledShaders[0].GetShaderCode().GetCodeHash());
 	}
@@ -279,11 +266,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Request.EntryPoints = {"Main"};
 		Request.Frequencies = {EShaderFrequency::Fragment};
 		Request.Target = MetalLibraryShaderTarget;
-		FShaderCompilerResult Output;
-		auto Handle = Builder->CompileGenerated(Request,
-			{.bInlineExecution = true, .NativeProducerIdentity = "cache-only-test", .bNativeCacheOnly = true},
-			[&](auto Result) { Output = std::move(Result); });
-		ASSERT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
+		const auto Output = Builder->GetOrCompileGenerated(Request,
+			{.NativeProducerIdentity = "cache-only-test", .bNativeCacheOnly = true});
 		EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
 		EXPECT_NE(FormatShaderCompilerErrors(Output.Errors).find("Invalid cached Metal library."), std::string::npos);
 	}
@@ -293,8 +277,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 	{
 		const FShaderCompileOptions Options = MakeCompileOptions();
 		Builder = std::make_unique<FShaderBuilder>();
-		ASSERT_TRUE(Builder->GetOrCompile(
-			"/ShaderBuilderTests/Simple", Options));
+		ASSERT_TRUE(Builder->GetOrCompile(Options));
 		Builder.reset();
 
 		const std::filesystem::path Bucket = GetBuilderTestRoot()
@@ -317,8 +300,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		}
 
 		Builder = std::make_unique<FShaderBuilder>();
-		const FShaderCompilerResult Repaired = Builder->GetOrCompile(
-			"/ShaderBuilderTests/Simple", Options);
+		const FShaderCompilerResult Repaired = Builder->GetOrCompile(Options);
 		ASSERT_TRUE(Repaired) << FormatShaderCompilerErrors(Repaired.Errors);
 	}
 
@@ -350,7 +332,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 				"VertexMain", {}, nullptr, {}, &Metadata);
 			auto Input = Options;
 			Type.ApplyParameterCompilationEnvironment(Input);
-			return Builder->GetOrCompile("/ShaderBuilderTests/Simple", Input);
+			return Builder->GetOrCompile(Input);
 		};
 		ASSERT_TRUE(Compile());
 		ASSERT_FALSE(Cache->Keys.empty());
@@ -405,13 +387,13 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		};
 		auto Cache = std::make_shared<FCache>();
 		Builder = std::make_unique<FShaderBuilder>(Cache);
-		const auto Cold = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions()); ASSERT_TRUE(Cold);
+		const auto Cold = Builder->GetOrCompile(MakeCompileOptions()); ASSERT_TRUE(Cold);
 		Builder.reset();
 		ASSERT_TRUE(Cache->Record);
 		Cache->InvalidProduct = true;
 		Cache->Queried = Cache->Stored = false;
 		Builder = std::make_unique<FShaderBuilder>(Cache);
-		const auto Repaired = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions()); ASSERT_TRUE(Repaired) << FormatShaderCompilerErrors(Repaired.Errors);
+		const auto Repaired = Builder->GetOrCompile(MakeCompileOptions()); ASSERT_TRUE(Repaired) << FormatShaderCompilerErrors(Repaired.Errors);
 		EXPECT_EQ(Repaired.CompiledShaders.front().GetShaderCode().GetCodeHash(), Cold.CompiledShaders.front().GetShaderCode().GetCodeHash());
 		EXPECT_TRUE(Cache->Queried);
 		EXPECT_TRUE(Cache->Stored);
@@ -419,13 +401,13 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Cache->InvalidProduct = false;
 		Cache->Queried = Cache->Stored = false;
 		Builder = std::make_unique<FShaderBuilder>(Cache);
-		EXPECT_TRUE(Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions()));
+		EXPECT_TRUE(Builder->GetOrCompile(MakeCompileOptions()));
 		EXPECT_TRUE(Cache->Queried);
 		EXPECT_FALSE(Cache->Stored);
 		Cache->Queried = false;
 		auto Forced = MakeCompileOptions();
 		Forced.bForceRecompile = true;
-		ASSERT_TRUE(Builder->GetOrCompile("/ShaderBuilderTests/Simple", Forced));
+		ASSERT_TRUE(Builder->GetOrCompile(Forced));
 		EXPECT_FALSE(Cache->Queried);
 		EXPECT_TRUE(Cache->Stored);
 	}
@@ -454,15 +436,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Request.Source = "[shader(\"fragment\")] float4 Main() : SV_Target0 { return 1.0; }";
 		Request.EntryPoints = {"MissingRetryEntry"};
 		Request.Frequencies = {EShaderFrequency::Fragment};
-		uint32 Callbacks = 0;
-		FShaderCompilerResult Output;
-		auto Handle = Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Result) {
-			++Callbacks;
-			Output = std::move(Result);
-		});
-		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
-		Builder->Close();
-		EXPECT_EQ(Callbacks, 1u);
+		const auto Output = Builder->GetOrCompileGenerated(Request);
 		EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
 		EXPECT_TRUE(Output.CompiledShaders.empty());
 		const auto Diagnostic = FormatShaderCompilerErrors(Output.Errors);
@@ -487,7 +461,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			{ return Request.Record; }
 		};
 		Builder = std::make_unique<FShaderBuilder>(std::make_shared<FNegativeCache>());
-		const auto Result = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions());
+		const auto Result = Builder->GetOrCompile(MakeCompileOptions());
 		EXPECT_EQ(Result.Status, EShaderBuildStatus::Ok) << FormatShaderCompilerErrors(Result.Errors);
 		EXPECT_FALSE(Result.CompiledShaders.empty());
 	}
@@ -520,8 +494,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		}
 		FPaths::SetDerivedDataCacheDir(BlockedRoot.generic_string());
 		Builder = std::make_unique<FShaderBuilder>();
-		const FShaderCompilerResult Output = Builder->GetOrCompile(
-			"/ShaderBuilderTests/Simple", MakeCompileOptions());
+		const FShaderCompilerResult Output = Builder->GetOrCompile(MakeCompileOptions());
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 	}
 
@@ -560,7 +533,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			ColdFingerprint.ContentHash);
 	}
 
-	TEST_F(FShaderBuilderTests, AsyncCacheWaitReleasesWorkerAndCancellationIsSubscriberScoped)
+	TEST_F(FShaderBuilderTests, DuplicateJobsShareCacheWorkAndRespectOutputLimits)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning());
 		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
@@ -571,38 +544,32 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		Request.VirtualPath = "/Generated/Materials/AsyncGate";
 		Request.Source = "[shader(\"fragment\")] float4 FragmentMain() : SV_Target0 { return float4(1,0,0,1); }";
 		Request.EntryPoints = {"FragmentMain"}; Request.Frequencies = {EShaderFrequency::Fragment};
-		std::atomic_uint32_t FirstCallbacks = 0, SecondCallbacks = 0;
-		auto First = Builder->CompileGenerated(Request, {}, [&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(Output.Errors.empty()); EXPECT_TRUE(Output.CompiledShaders.empty()); ++FirstCallbacks; });
-		ASSERT_TRUE(Cache->Entered.WaitFor(5.0));
-		ASSERT_TRUE(First.RequestCancel());
-		EXPECT_EQ(First.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(FirstCallbacks, 1u);
-		// A later consumer can still join the producer while the cache is stalled.
-		auto Lease = std::make_shared<int>(42); std::weak_ptr<int> Weak = Lease;
-		auto Second = Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&, Capture = std::move(Lease)](auto Output) {
-			EXPECT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-			++SecondCallbacks;
-		});
-		Request.MaximumOutputBytes = 1;
+		std::atomic_uint32_t Successes = 0;
 		std::optional<FShaderCompilerResult> Limited;
-		auto Third = Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Output) { Limited = std::move(Output); });
+		auto Success = [&](auto Output) {
+			EXPECT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
+			++Successes;
+		};
+		Builder->CompileGenerated(Request, {}, Success);
+		EXPECT_TRUE(Cache->Entered.WaitFor(5.0));
+		// Prepare both duplicates before unblocking the first cache read.
+		Builder->CompileGenerated(Request, {.bInlineExecution = true}, Success);
+		Request.MaximumOutputBytes = 1;
+		Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Output) { Limited = std::move(Output); });
 		FThreadEvent Unrelated;
 		auto Marker = Tasks::Launch("UnrelatedShaderWork", [&] { Unrelated.Trigger(); });
-		ASSERT_TRUE(Unrelated.WaitFor(5.0));
-		Second.SetPriority(EShaderBuildPriority::High);
+		EXPECT_TRUE(Unrelated.WaitFor(5.0));
 		Cache->Release.Trigger();
-		EXPECT_EQ(Second.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Third.Wait(), EShaderBuildWaitResult::Completed);
+		Builder.reset();
+		EXPECT_TRUE(Marker.Wait());
 		ASSERT_TRUE(Limited);
 		EXPECT_EQ(Limited->Status, EShaderBuildStatus::Error);
 		EXPECT_TRUE(Limited->CompiledShaders.empty());
-		EXPECT_TRUE(Weak.expired());
-		EXPECT_EQ(SecondCallbacks, 1u);
+		EXPECT_EQ(Successes, 2u);
 		EXPECT_EQ(Cache->Reads.load(), 1u);
-		Builder->Close();
 	}
 
-	TEST_F(FShaderBuilderTests, RenderingThreadRejectsInlineCompilationAndWaits)
+	TEST_F(FShaderBuilderTests, RenderingThreadRejectsInlineCompilation)
 	{
 		Builder = std::make_unique<FShaderBuilder>();
 		class FRenderInvocation final : public FRunnable
@@ -611,73 +578,36 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			std::function<void()> Function;
 			auto Run() -> uint32 override { Function(); return 0; }
 		} Invocation;
-		FShaderBuildHandle Mounted, Generated;
 		uint32 Calls = 0;
 		Invocation.Function = [&] {
 			auto Complete = [&](auto Output) {
 				EXPECT_EQ(Output.Status, EShaderBuildStatus::Error);
 				++Calls;
 			};
-			Mounted = Builder->CompileMounted("/ShaderBuilderTests/Simple", MakeCompileOptions(), {.bInlineExecution = true}, Complete);
-			Generated = Builder->CompileGenerated({}, {.bInlineExecution = true}, Complete);
-			EXPECT_EQ(Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions()).Status, EShaderBuildStatus::Error);
+			Builder->CompileMounted(MakeCompileOptions(), {.bInlineExecution = true}, Complete);
+			Builder->CompileGenerated({}, {.bInlineExecution = true}, Complete);
+			EXPECT_EQ(Builder->GetOrCompile(MakeCompileOptions()).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Builder->GetOrCompileGenerated({}).Status, EShaderBuildStatus::Error);
 		};
 		std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Invocation, "ShaderBackendSyncContract", 0,
 			EThreadPriority::Normal, EThreadRole::RenderingThread));
 		ASSERT_NE(Thread, nullptr);
 		Thread->WaitForCompletion();
-		EXPECT_EQ(Mounted.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Generated.Wait(), EShaderBuildWaitResult::Completed);
 		EXPECT_EQ(Calls, 2u);
 	}
 
-	TEST_F(FShaderBuilderTests, RejectedRequestsCompleteOnceAndSurviveShutdown)
+	TEST_F(FShaderBuilderTests, InvalidRequestsCompleteOnce)
 	{
 		Builder = std::make_unique<FShaderBuilder>();
 		FGeneratedShaderCompileRequest Request;
 		Request.VirtualPath = "/Generated/Materials/InlineInvalid";
-		uint32 Callbacks = 0;
-		auto Deferred = Builder->CompileGenerated(Request, {}, [&](auto Output) { EXPECT_FALSE(Output); ++Callbacks; });
-		EXPECT_EQ(Deferred.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Callbacks, 1u);
-		auto Inline = Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Output) {
+		std::atomic_uint32_t Callbacks = 0;
+		Builder->CompileGenerated(Request, {}, [&](auto Output) { EXPECT_FALSE(Output); ++Callbacks; });
+		Builder->CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Output) {
 			EXPECT_FALSE(Output); ++Callbacks;
 		});
-		EXPECT_EQ(Inline.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Callbacks, 2u);
-		Builder->Close();
-		auto Retired = Builder->CompileGenerated(Request, {}, [&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); ++Callbacks; });
 		Builder.reset();
-		EXPECT_EQ(Retired.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Callbacks, 3u);
-	}
-
-	TEST_F(FAsyncShaderBuilderTests, CancellationDuringPreparationAndShutdownRetiresExactlyOnce)
-	{
-		FThreadEvent Preparing, Resume;
-		Builder = std::make_unique<FShaderBuilder>();
-		FGeneratedShaderCompileRequest Request; Request.VirtualPath = "/Generated/Materials/QueuedCancellation";
-		Request.Source = "[shader(\"fragment\")] float4 FragmentMain() : SV_Target0 { return float4(1,0,0,1); }";
-		Request.EntryPoints = {"FragmentMain"}; Request.Frequencies = {EShaderFrequency::Fragment};
-		std::atomic_uint32_t Calls = 0;
-		auto Handle = Builder->CompileGenerated(Request, {.IsCancelled = [&] {
-			Preparing.Trigger();
-			EXPECT_TRUE(Resume.WaitFor(5));
-			return false;
-		}}, [&](auto Output) {
-			EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled);
-			EXPECT_TRUE(Output.Errors.empty());
-			EXPECT_TRUE(Output.CompiledShaders.empty());
-			++Calls;
-		});
-		EXPECT_TRUE(Preparing.WaitFor(2));
-		EXPECT_TRUE(Handle.RequestCancel());
-		auto Closing = std::async(std::launch::async, [&] { Builder->Close(); });
-		Resume.Trigger();
-		Closing.get();
-		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
-		EXPECT_EQ(Calls, 1u);
+		EXPECT_EQ(Callbacks, 2u);
 	}
 
 	TEST_F(FShaderBuilderTests, GeneratedClosureUsesCallerEnvironmentWithoutMaterialConventions)
@@ -729,7 +659,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		const std::string Source = "[shader(\"vertex\")] float4 VertexMain(uint id : SV_VertexID) : SV_Position { return float4(1,0,0,1); }";
 		WriteTextFile(File, Source);
 		Builder = std::make_unique<FShaderBuilder>();
-		const auto Cold = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions());
+		const auto Cold = Builder->GetOrCompile(MakeCompileOptions());
 		ASSERT_TRUE(Cold);
 		const auto Time = std::filesystem::last_write_time(File);
 		auto Changed = Source;
@@ -737,7 +667,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		WriteTextFile(File, Changed);
 		std::filesystem::last_write_time(File, Time);
 		Builder->Sources().ApplySourceChanges({.Paths = {"/ShaderBuilderTests/Simple"}, .bComplete = true, .bContentOnly = true});
-		const auto Reloaded = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions());
+		const auto Reloaded = Builder->GetOrCompile(MakeCompileOptions());
 		ASSERT_TRUE(Reloaded);
 		EXPECT_NE(Cold.CompiledShaders.front().GetOutputHash(), Reloaded.CompiledShaders.front().GetOutputHash());
 	}
@@ -1010,7 +940,7 @@ float4 FragmentMain() : SV_Target0
 		for (uint32 Index = 0; Index < 8; ++Index)
 		{
 			Requests.push_back(std::async(std::launch::async, [this, Options] {
-				return Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
+				return Builder->GetOrCompile(Options);
 			}));
 		}
 
@@ -1019,7 +949,7 @@ float4 FragmentMain() : SV_Target0
 		{
 			Outputs.push_back(Request.get()); ASSERT_TRUE(Outputs.back());
 		}
-		auto Hit = Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
+		auto Hit = Builder->GetOrCompile(Options);
 		ASSERT_TRUE(Hit);
 		Builder.reset();
 		for (const auto& Output : Outputs)
@@ -1069,9 +999,7 @@ float4 FragmentMain() : SV_Target0
 			Requests.push_back(std::async(std::launch::async,
 				[this, &StartGate, Index] {
 					StartGate.wait();
-					return Builder->GetOrCompile(std::format(
-						"/ShaderBuilderTests/Concurrent{}", Index),
-						MakeCompileOptions());
+					return Builder->GetOrCompile(MakeCompileOptions(std::format("/ShaderBuilderTests/Concurrent{}", Index)));
 				}));
 		}
 		Requests.push_back(std::async(std::launch::async,
@@ -1100,7 +1028,7 @@ float4 FragmentMain() : SV_Target0
 
 		const FShaderCompileOptions Options = MakeCompileOptions();
 		const FShaderCompilerResult Broken =
-			Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
+			Builder->GetOrCompile(Options);
 		EXPECT_FALSE(Broken);
 		EXPECT_EQ(Broken.Status, EShaderBuildStatus::Error);
 
@@ -1110,7 +1038,7 @@ float4 FragmentMain() : SV_Target0
 			std::filesystem::last_write_time(ShaderPath)
 				+ std::chrono::seconds(2));
 		const FShaderCompilerResult Corrected =
-			Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
+			Builder->GetOrCompile(Options);
 		EXPECT_TRUE(Corrected);
 	}
 
@@ -1132,15 +1060,15 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 )"
 		);
 
-		FShaderCompileOptions FirstOptions = MakeCompileOptions();
+		FShaderCompileOptions FirstOptions = MakeCompileOptions("/ShaderBuilderTests/Conditional");
 		FirstOptions.Macros.emplace_back("USE_A");
-		FShaderCompileOptions SecondOptions = MakeCompileOptions();
+		FShaderCompileOptions SecondOptions = MakeCompileOptions("/ShaderBuilderTests/Conditional");
 		SecondOptions.Macros.emplace_back("USE_B");
 
 		auto Compile = [&] {
 			Builder = std::make_unique<FShaderBuilder>();
-			return std::array{Builder->GetOrCompile("/ShaderBuilderTests/Conditional", FirstOptions),
-				Builder->GetOrCompile("/ShaderBuilderTests/Conditional", SecondOptions)};
+			return std::array{Builder->GetOrCompile(FirstOptions),
+				Builder->GetOrCompile(SecondOptions)};
 		};
 		const auto First = Compile();
 		const auto Restarted = Compile();
@@ -1195,11 +1123,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		}
 
 		Builder = std::make_unique<FShaderBuilder>();
-		const FShaderCompileOptions Options = MakeCompileOptions();
-		const FShaderCompilerResult FirstA = Builder->GetOrCompile(
-			"/ShaderBuilderTests/DependentA", Options);
-		const FShaderCompilerResult FirstB = Builder->GetOrCompile(
-			"/ShaderBuilderTests/DependentB", Options);
+		const FShaderCompilerResult FirstA = Builder->GetOrCompile(MakeCompileOptions("/ShaderBuilderTests/DependentA"));
+		const FShaderCompilerResult FirstB = Builder->GetOrCompile(MakeCompileOptions("/ShaderBuilderTests/DependentB"));
 		ASSERT_TRUE(FirstA) << FormatShaderCompilerErrors(FirstA.Errors);
 		ASSERT_TRUE(FirstB) << FormatShaderCompilerErrors(FirstB.Errors);
 		ASSERT_EQ(FirstA.CompiledShaders.size(), 1u);
@@ -1214,10 +1139,8 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			ModulePath,
 			std::filesystem::last_write_time(ModulePath)
 				+ std::chrono::seconds(2));
-		const FShaderCompilerResult SecondA = Builder->GetOrCompile(
-			"/ShaderBuilderTests/DependentA", Options);
-		const FShaderCompilerResult SecondB = Builder->GetOrCompile(
-			"/ShaderBuilderTests/DependentB", Options);
+		const FShaderCompilerResult SecondA = Builder->GetOrCompile(MakeCompileOptions("/ShaderBuilderTests/DependentA"));
+		const FShaderCompilerResult SecondB = Builder->GetOrCompile(MakeCompileOptions("/ShaderBuilderTests/DependentB"));
 		ASSERT_TRUE(SecondA) << FormatShaderCompilerErrors(SecondA.Errors);
 		ASSERT_TRUE(SecondB) << FormatShaderCompilerErrors(SecondB.Errors);
 		ASSERT_EQ(SecondA.CompiledShaders.size(), 1u);
@@ -1234,9 +1157,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			(std::filesystem::path(FPaths::EngineDir()) / "Shaders/Slang").generic_string(),
 			(Root / "MeshVertexShaders").generic_string());
 		constexpr std::string_view VirtualPath = "/MeshVertexShaders/StaticMeshBasePass";
-		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.EntryPoints = {"VertexMain"};
-		Options.Frequencies = {EShaderFrequency::Vertex};
+		auto Options = MakeCompileOptions(VirtualPath);
 		Builder = std::make_unique<FShaderBuilder>();
 		const auto Tree = Builder->Sources().BuildSourceTree(VirtualPath, Options);
 		ASSERT_TRUE(Tree) << Tree.error();
@@ -1250,7 +1171,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			EXPECT_EQ(Path.find('\\'), std::string::npos);
 		}
 
-		const auto Cold = Builder->GetOrCompile(VirtualPath, Options);
+		const auto Cold = Builder->GetOrCompile(Options);
 		ASSERT_TRUE(Cold) << FormatShaderCompilerErrors(Cold.Errors);
 		ASSERT_EQ(Cold.CompiledShaders.size(), Options.EntryPoints.size());
 		for (size_t Index = 0; Index < Cold.CompiledShaders.size(); ++Index)
@@ -1272,9 +1193,9 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 				EXPECT_EQ(Cached.CompiledShaders[Index].GetShaderCode().GetCodeHash(), Cold.CompiledShaders[Index].GetShaderCode().GetCodeHash());
 			}
 		};
-		ExpectCachedOutput(Builder->GetOrCompile(VirtualPath, Options));
+		ExpectCachedOutput(Builder->GetOrCompile(Options));
 		Builder = std::make_unique<FShaderBuilder>();
-		ExpectCachedOutput(Builder->GetOrCompile(VirtualPath, Options));
+		ExpectCachedOutput(Builder->GetOrCompile(Options));
 	}
 
 	TEST_F(FShaderBuilderTests, CapturedIncludesNeverReopenLiveSources)
@@ -1298,7 +1219,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		};
 		Files.emplace(Main, Bytes(Source));
 		Files.emplace(Include, Bytes(Included));
-		FShaderCompileOptions Options = MakeCompileOptions();
+		FShaderCompileOptions Options = MakeCompileOptions(Main);
 		const auto Artifacts = std::make_shared<FShaderSourceArtifacts>(Files);
 		Options.SourceArtifacts = Artifacts;
 		Files.clear();
@@ -1307,7 +1228,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		ASSERT_EQ((*Before)->DependencyPaths.size(), 2u);
 		WriteTextFile(Root / "Owned.slang", "invalid live root");
 		WriteTextFile(Root / "OwnedInclude.slang", "invalid live include");
-		const auto Output = Builder->GetOrCompile(Main, Options);
+		const auto Output = Builder->GetOrCompile(Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		const auto After = Builder->Sources().BuildSourceTree(Main, Options);
 		ASSERT_TRUE(After) << After.error();
@@ -1316,7 +1237,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		auto Incomplete = Artifacts->GetFiles();
 		Incomplete.erase(Include);
 		Options.SourceArtifacts = std::make_shared<FShaderSourceArtifacts>(Incomplete);
-		EXPECT_FALSE(Builder->GetOrCompile(Main, Options));
+		EXPECT_FALSE(Builder->GetOrCompile(Options));
 		EXPECT_FALSE(Builder->Sources().BuildSourceTree(Main, Options));
 	}
 	TEST_F(FShaderBuilderTests, GeneratedRootUsesCapturedIncludeAndDeclarationLimits)
@@ -1357,7 +1278,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position { return CapturedPo
 		auto Options = MakeCompileOptions();
 		Options.SourceArtifacts = *Captured;
 		Builder = std::make_unique<FShaderBuilder>();
-		ASSERT_TRUE(Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options));
+		ASSERT_TRUE(Builder->GetOrCompile(Options));
 	}
 
 } // namespace Durin

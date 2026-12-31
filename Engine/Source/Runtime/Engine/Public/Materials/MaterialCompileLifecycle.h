@@ -19,14 +19,6 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	ENGINE_API auto StartMaterialCompilerEnvironmentWarmup() -> void;
 
-	// Editor policy for authored edits; explicit requests and loading bypass it.
-	enum class EMaterialEditCompileMode : uint8
-	{
-		Immediate,
-		Automatic,
-		Manual,
-	};
-
 	ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
 
 	enum class EMaterialShaderReloadScope : uint8 { None, Changed, All };

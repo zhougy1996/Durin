@@ -85,11 +85,13 @@ contributes its own key. Cook records the stable factory name.
 Opaque mask thresholds canonicalize before key comparison.
 HitProxy bypasses reuse for a running clock when a selected stage uses
 material time. Camera and viewport reads alone do not imply animation.
-Pixel products can be shared across factories when the generated requests
-agree. The compiler excludes HitProxy when the environment disables editor
-passes. The built-in default selects ten logical shaders and six physical
-requests with editor passes, or eight logical shaders and five requests
-without them. A Local Forward-only material selects two of each.
+Each selected type, permutation and vertex factory gets a logical compile
+job. ShaderBuild shares equivalent inputs across jobs. RenderCore shares a
+resource slot when both the compiler output hash and the physical shader
+identity match. A shared pixel product still produces a separate shader
+instance for each factory. The built-in default selects ten logical shaders
+with editor passes and eight without HitProxy. A Local Forward-only material
+selects two.
 
 GPU grouping remains an optional renderer optimization. Local geometry uses its
 same vertex stage with either direct or GPU-selected IDs; GeometryUsage no longer
@@ -103,7 +105,7 @@ contribute additional usage bits.
 Editor and Cook resolve the shader map ID from the same material inputs,
 including the selected layout, target, compiler and source dependencies.
 Requests for the same ID share one compilation. The last job queues a single
-delivery. Assembly uses the original stage indices and requires successful
+delivery. Assembly follows logical job order and requires successful
 code and bindings for every selected variant. Only the complete map reaches
 the resident cache and its consumers.
 
@@ -143,8 +145,9 @@ Only reachable expressions contribute domain restrictions, interpolators
 and custom-data requirements.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
-VertexInterpolator boundaries. The compiler discards traversal state
-and per-stage resource analysis after checking the generated bindings.
+VertexInterpolator boundaries. Traversal state ends after source generation.
+Each entry binds the resources reflected in its output against the shared
+material declarations and its registered shader and factory fields.
 
 After stage validation, Preshader analysis classifies each live value by
 its operands and operation. A parameter-dependent expression becomes a
@@ -198,9 +201,22 @@ requests use neutral pixel macros plus the selected type/VF environment.
 [ShaderBuild](../Shaders/ShaderCache.md#storage-layers-and-ownership) handles
 stage reuse independently of the lifetime of a material shader map.
 
-Editor can publish a new immutable version as validated stages arrive.
-Publishing a version leaves outstanding jobs and consumers attached.
-Cook requires all selected stages. Each draw uses one version throughout.
+The shader compiling manager owns the private `FMaterialShaderMap` from
+admission through finalization. Translation writes the uniform program,
+compilation output, target and dependencies directly into that map. The batch
+retains immutable layout entries and shared resource declarations. Each job
+owns its binding signature, material time flag and compiler result.
+Translation errors complete the batch with diagnostics. All logical jobs
+are registered before submission.
+
+Material and global jobs share the manager's concurrency budget. A targeted
+wait promotes the map's queued stages. RenderCore assigns resource slots as
+the game thread processes each output. Each shader is constructed immediately
+with a local binding context. Editor shader instances keep portable bindings alongside their
+assigned resource indices. Cook walks the finalized domains directly.
+Removing the last consumer drops queued stages and prevents publication.
+Cook can still wait for submitted work by compilation ID. Editor and Cook
+publish only complete maps. Each draw uses one version throughout.
 
 On a generated material stage miss, ShaderBuild can supply serialized Slang
 imports to a fresh compiler session. Its process-local FIFO retains up to 128
@@ -212,13 +228,9 @@ source macro and requires no source scan for identity-only defines.
 A failed or diagnostic-bearing compile with cached imports retries against the
 original sealed sources.
 
-The finer granularity trades extra cold session submissions for reuse: a full
-cold editor material now has six independent ShaderBuild compilations, where
-the former request compiled all entries in one session. Local Forward-only
-uses require two. Warm whole-program reuse submits no compiler work; pixel-only
-constant edits reuse both compatible vertex products and require at most
-four pixel compilations. These are work/artifact counts, not a cold-time or
-frame-time speedup claim.
+Warm whole-program reuse submits no compiler work. Pixel-only constant
+edits can reuse compatible vertex products. The number of logical jobs
+does not predict the number of compiler invocations or device shaders.
 
 ## Logical bindings and runtime projection
 
@@ -253,7 +265,7 @@ Engine supplies the material and collection declarations. RenderCore
 resolves portable bindings against the registered shader and vertex
 factory fields before publishing the map. Missing required members,
 unclaimed locations or incompatible resource types reject the candidate.
-Cook preserves portable records for serialization. Rendering uses the
+Rendering uses the
 resolved layouts.
 
 `FMaterialShader` maps live owner slots to indexed material and collection
@@ -320,7 +332,7 @@ If device shader creation fails, recording rejects the draw or collection
 skips the initializer. Neither path changes the material selection.
 
 Count logical instances across the root and all eligible factory partitions.
-Count compiled variants by resource slot and distinct binaries by code hash.
+Count shared outputs by resource slot and distinct binaries by code hash.
 A cache hit can supply a slot without a compiler invocation.
 
 The accepted program supplies the opaque or masked shadow fragment selected
@@ -338,8 +350,10 @@ properties and maps. It queries the existing default resource for the requested
 feature level, quality and backend without creating a configuration. Without a
 matching default, the requested material must supply its own pass shaders.
 
-Cook stores map metadata in the package and shares binaries by code
-hash across the library. Reload replaces the publication as a unit.
+DMSM v24 separates material configuration, compilation output and uniform
+data from the logical RenderCore ShaderMap archive using a bounded section
+offset. Registered pass permutations supply the keys for direct restore.
+The resource hash selects shared stage metadata and RHI slots in the library. Saving the package records the association in the library. Recook existing outputs. Reload replaces the publication as a unit.
 Recorded mesh pipelines retain the resource. Post processing retains the map while it uses the layout.
 
 Mesh draw and PSO precache preparation resolve the same vertex and fragment

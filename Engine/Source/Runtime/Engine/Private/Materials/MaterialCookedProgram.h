@@ -6,7 +6,8 @@
 
 namespace Durin
 {
-	inline constexpr uint32 MaterialCookedMapSchemaVersion = 22;
+	class FShaderMapResourceCode;
+	inline constexpr uint32 MaterialCookedMapSchemaVersion = 24;
 
 	inline constexpr auto MaterialCookedConfigurations = [] {
 		std::array<std::pair<ERHIFeatureLevel, EMaterialQualityLevel>, MaterialSupportedConfigurationCount> Keys{};
@@ -34,14 +35,19 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 		static auto Encode(const DMaterialInterface& Owner,
 			std::span<const std::shared_ptr<FMaterialResource>> Resources,
-			ECookTargetPlatform Platform, FByteBuffer& Bytes) -> std::expected<void, std::string>;
-		auto CopyShaderCode(FCookedPlatformData& Context) const -> std::expected<void, std::string>;
+			ECookTargetPlatform Platform, std::span<FShaderMapResourceCode> Codes, FByteBuffer& Bytes) -> std::expected<void, std::string>;
+		auto ReadShaderReferences(std::span<FShaderMapResourceCode> Codes) const -> std::expected<void, std::string>;
 #endif
 
 	private:
-		static auto SerializeMap(FArchive& Ar, auto& Map, auto& Collections, auto& Shaders, auto& Stages) -> void;
+		static auto SerializeMaterial(FArchive& Ar, auto& Map, auto& Collections) -> void;
 		FMaterialCookedMapCodec() = default;
 		ECookTargetPlatform Platform;
-		std::array<FByteView, MaterialSupportedConfigurationCount> Sections;
+		struct FSection
+		{
+			FByteView Material;
+			FByteView ShaderMap;
+		};
+		std::array<FSection, MaterialSupportedConfigurationCount> Sections;
 	};
 }

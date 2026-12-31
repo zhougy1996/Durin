@@ -2111,7 +2111,6 @@ TEST(FSceneImportTests, InstanceParentsReportPartialMappingsAndRejectEmptyMatche
 		ASSERT_NE(Package, nullptr);
 		auto* Parent = NewObject<DMaterial>(Package, FName(Name), EObjectFlags::Public | EObjectFlags::Standalone);
 		ASSERT_NE(Parent, nullptr);
-		Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		auto Graph = MakePBRSurfaceMaterialMRExpressions();
 		for (const auto& Expression : Graph.Expressions)
 		{
@@ -2131,7 +2130,7 @@ TEST(FSceneImportTests, InstanceParentsReportPartialMappingsAndRejectEmptyMatche
 				? MaterialParameters::MetallicName() : FName("Custom" + ParameterName.ToString());
 		}
 		ASSERT_TRUE(Graph.Apply(*Parent));
-		ASSERT_TRUE(Parent->CompileEdits());
+		ASSERT_TRUE(RequestMaterialRecompile(*Parent));
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		ASSERT_TRUE(SavePackage(Package));
 		const FSceneMaterialImportOptions Options{.Default = {ESceneMaterialImportMode::CreateInstances, Parent->GetObjectPath()}};
@@ -2274,7 +2273,6 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 	ASSERT_TRUE(Created) << CreatedError;
 	auto* Parent = Cast<DMaterial>(Created);
 	ASSERT_NE(Parent, nullptr);
-	Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto StandardGraph = MakePBRSurfaceMaterialMRExpressions();
 	const auto UVScaleId = FGuid::NewGuid();
 	for (const auto& Expression : StandardGraph.Expressions)
@@ -2285,7 +2283,7 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 			Texture && Texture->Metadata.Name == MaterialParameters::BaseColorTextureName())
 			Texture->DefaultValue.TextureFallback = EMaterialTextureFallback::Black;
 	ASSERT_TRUE(StandardGraph.Apply(*Parent));
-	ASSERT_TRUE(Parent->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Parent));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(SavePackage(Parent->GetPackage()));
 	const bool bParentWasDirty = Parent->GetPackage()->IsDirty();

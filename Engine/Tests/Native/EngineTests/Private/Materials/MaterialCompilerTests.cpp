@@ -314,8 +314,11 @@ TEST(FMaterialShaderStageTests, AuthoredGeometryUsageSelectsVertexFactories)
 	const auto Editor = Graph.Compile();
 	ASSERT_TRUE(Editor);
 	EXPECT_TRUE(Testing::SelectDrawShader(*Editor, HitProxy));
-	EXPECT_TRUE(Testing::SelectDrawShader(*Editor, Local));
-	EXPECT_TRUE(Testing::SelectDrawShader(*Editor, Spline));
+	const auto* LocalShader = Testing::SelectDrawShader(*Editor, Local).GetShader(EShaderFrequency::Fragment);
+	const auto* SplineShader = Testing::SelectDrawShader(*Editor, Spline).GetShader(EShaderFrequency::Fragment);
+	ASSERT_TRUE(LocalShader && SplineShader);
+	EXPECT_NE(LocalShader, SplineShader);
+	EXPECT_EQ(LocalShader->GetResourceIndex(), SplineShader->GetResourceIndex());
 
 	Graph.Config.Properties.GeometryUsage = 1;
 	const auto Selected = Graph.Compile();
@@ -483,7 +486,6 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionWorldPosition> Position(NewObject<DMaterialExpressionWorldPosition>());
 	TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
 	Position->Id = FGuid::NewGuid();
@@ -624,7 +626,6 @@ TEST(FMaterialSingleLayerWaterTests, WaterOutputValidatesInputsAndSelectsWaterPa
 	using namespace Durin;
 	using P = EMaterialProperty;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionSingleLayerWaterOutput> Water(
 		NewObject<DMaterialExpressionSingleLayerWaterOutput>());
 	TStrongObjectPtr<DMaterialExpressionVector3Constant> Coefficient(

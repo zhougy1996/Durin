@@ -264,7 +264,6 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	const FGuid CollectionId = Collection->GetCollectionId();
 	ASSERT_TRUE(SavePackage(Collection->GetPackage()));
 	auto* AuthoringMaterial = NewObject<DMaterial>();
-	AuthoringMaterial->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*AuthoringMaterial));
 	const auto Action = MakeCollectionParameterCreationAction(Collection->GetObjectPath(), Tint.Id, "Tint");
 	const auto Created = Testing::CreatedNodeId(Action.PerformAction(*AuthoringGraph, 120, 80, {}, false));

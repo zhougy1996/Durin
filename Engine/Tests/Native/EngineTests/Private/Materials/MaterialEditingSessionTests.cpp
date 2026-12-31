@@ -8,6 +8,7 @@
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
+#include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -144,14 +145,14 @@ TEST_F(FMaterialDocumentApplyTests, ClosingWithAFreshDraftPreservesAppliedChange
 	{
 		FMaterialEditingSession Session;
 		std::string Error;
-		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		const auto SetRoughness = [&](float Value) {
 			return Session.Graph->GetRootNode()->PinDefaultValueChanged(
 				Testing::ResolvePin(*Session.Graph, EMaterialProperty::MP_Roughness),
 				{.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = Value}}, false);
 		};
 		ASSERT_TRUE(SetRoughness(.32f));
-		ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+		ASSERT_TRUE(Session.Apply(Error)) << Error;
 		ASSERT_TRUE(SetRoughness(.67f));
 	}
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], .32f);
@@ -186,7 +187,7 @@ TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithout
 	{
 		FMaterialEditingSession Session;
 		std::string Error;
-		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		FunctionAuthoringGraph->RebuildGraph();
 		ASSERT_TRUE(Testing::FindFunctionTerminal<DMaterialExpressionFunctionOutput>(*FunctionAuthoringGraph, Port.Id));
 		Session.Graph->RebuildGraph();
@@ -490,7 +491,7 @@ TEST_F(FMaterialEditingSessionTests, TypedExpressionCopiesStayIndependentAcrossA
 	{
 		FMaterialEditingSession Session;
 		std::string Error;
-		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		auto* Draft = Session.GetWorkingMaterial();
 		auto* Original = Cast<DMaterialExpressionScalarParameter>(Source->GetExpressionCollection().Expressions[0].Get());
 		auto* Edited = Cast<DMaterialExpressionScalarParameter>(Draft->GetExpressionCollection().Expressions[0].Get());
@@ -508,7 +509,7 @@ TEST_F(FMaterialEditingSessionTests, TypedExpressionCopiesStayIndependentAcrossA
 		EXPECT_TRUE(Session.HasUnappliedChanges());
 		EXPECT_FLOAT_EQ(Original->DefaultValue, 0.23f);
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+		ASSERT_TRUE(Session.Apply(Error)) << Error;
 		auto* Applied = Cast<DMaterialExpressionScalarParameter>(Source->GetExpressionCollection().Expressions[0].Get());
 		ASSERT_NE(Applied, nullptr);
 		EXPECT_NE(Applied, Edited);
@@ -520,7 +521,7 @@ TEST_F(FMaterialEditingSessionTests, TypedExpressionCopiesStayIndependentAcrossA
 		EXPECT_TRUE(Session.HasUnappliedChanges());
 		ASSERT_TRUE(Transactions->Undo());
 		EXPECT_FLOAT_EQ(Edited->DefaultValue, 0.64f);
-		EXPECT_FALSE(Session.HasUnappliedChanges());
+		EXPECT_TRUE(Session.HasUnappliedChanges());
 		RetiredDraftExpression = Edited;
 	}
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -535,7 +536,7 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 {
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	ASSERT_NE(Draft, Source);
 	EXPECT_FALSE(Session.HasUnappliedChanges());
@@ -545,23 +546,68 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	ASSERT_TRUE(Child->SetParentEditorOnly(Source));
 	const auto ChildRevision = Child->GetMaterialContentRevision();
 	Edit(*Draft, 0.37f);
-	ASSERT_TRUE(Draft->CompileEdits());
+	Session.CompilePreview();
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 	ASSERT_TRUE(Draft->GetGameThreadShaderMap());
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_EQ(Child->GetMaterialContentRevision(), ChildRevision);
 	EXPECT_FALSE(Package->IsDirty());
 	ASSERT_TRUE(Session.HasUnappliedChanges());
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_EQ(Child->GetParent(), Source);
 	EXPECT_GT(Child->GetMaterialContentRevision(), ChildRevision);
 	EXPECT_TRUE(Package->IsDirty());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	Edit(*Draft, 0.62f);
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.37f);
 	MarkAsGarbage(Child);
+}
+
+TEST_F(FMaterialEditingSessionTests, ApplyPublishesWithoutSubmittingOrWaitingForTheDraft)
+{
+	FMaterialEditingSession Session;
+	std::string Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
+	auto& Draft = *Session.GetWorkingMaterial();
+	Edit(Draft, 0.41f);
+	const auto Now = std::chrono::steady_clock::now();
+	Session.TickPreview(true, Now);
+	Session.CancelPreview();
+	Session.TickPreview(true, Now + std::chrono::seconds(1));
+	ASSERT_FALSE(Draft.HasPendingCompilation());
+	ASSERT_FALSE(Draft.GetGameThreadShaderMap());
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
+	EXPECT_FALSE(Draft.HasPendingCompilation());
+	EXPECT_FALSE(Draft.GetGameThreadShaderMap());
+	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.41f);
+	EXPECT_FALSE(Session.HasUnappliedChanges());
+}
+
+TEST_F(FMaterialEditingSessionTests, PreviewCompileErrorsDoNotRejectAStorableGraph)
+{
+	FMaterialEditingSession Session;
+	std::string Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
+	auto& Draft = *Session.GetWorkingMaterial();
+	TStrongObjectPtr<DMaterialExpressionTextureParameter> Texture(NewObject<DMaterialExpressionTextureParameter>());
+	Texture->Id = FGuid::NewGuid();
+	Texture->Metadata.Id = FGuid::NewGuid();
+	Texture->Metadata.Name = "InvalidRoughness";
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Texture.Get()};
+	ASSERT_TRUE(Draft.SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Texture.Get()}, Outputs));
+	Session.CompilePreview();
+	FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
+	ASSERT_FALSE(Draft.GetGameThreadShaderMap());
+	ASSERT_FALSE(Draft.GetMaterialResourceDiagnostics().empty());
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
+	EXPECT_FALSE(Session.HasUnappliedChanges());
+	EXPECT_TRUE(Package->IsDirty());
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Source);
+	EXPECT_FALSE(Source->GetGameThreadShaderMap());
+	EXPECT_FALSE(Source->GetMaterialResourceDiagnostics().empty());
 }
 
 TEST_F(FMaterialEditingSessionTests, WorkingCopyDefersFirstCompileUntilSessionInitialization)
@@ -574,10 +620,9 @@ TEST_F(FMaterialEditingSessionTests, WorkingCopyDefersFirstCompileUntilSessionIn
 
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Preview = Session.GetWorkingMaterial();
 	ASSERT_TRUE(Session.Graph->GetRootNode());
-	EXPECT_EQ(Preview->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
 	EXPECT_TRUE(Preview->GetGameThreadShaderMap());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
@@ -590,7 +635,6 @@ TEST_F(FMaterialEditingSessionTests, FunctionCallDraftIsCompleteAndAppliesBindin
 	auto Port = Second->GetFunctionSignature().Inputs.front();
 	Port.Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.23f;
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Second, Port));
-	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Output = First->GetFunctionSignature().Outputs[0];
 	const FGuid CallId{72, 1, 1, 1};
 	TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
@@ -605,7 +649,7 @@ TEST_F(FMaterialEditingSessionTests, FunctionCallDraftIsCompleteAndAppliesBindin
 	};
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	ASSERT_TRUE(GetCall(*Draft));
 	EXPECT_EQ(GetCall(*Draft)->Function.Get(), First);
@@ -617,7 +661,7 @@ TEST_F(FMaterialEditingSessionTests, FunctionCallDraftIsCompleteAndAppliesBindin
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	ASSERT_TRUE(GetCall(*Source));
 	EXPECT_EQ(GetCall(*Source)->Function.Get(), First);
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_EQ(GetCall(*Source)->Function.Get(), Second);
 	const auto* Applied = Source->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes);
 	ASSERT_TRUE(Applied);
@@ -634,7 +678,7 @@ TEST_F(FMaterialEditingSessionTests, ParameterDefaultsAndStaticPropertiesStayInT
 {
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	const auto OriginalProperties = Source->GetStaticProperties();
 	FMaterialParameterMetadata Definition;
@@ -652,13 +696,13 @@ TEST_F(FMaterialEditingSessionTests, ParameterDefaultsAndStaticPropertiesStayInT
 	ASSERT_TRUE(Draft->SetStaticProperties(Properties));
 	EXPECT_EQ(Source->GetStaticProperties(), OriginalProperties);
 	EXPECT_EQ(Source->FindParameterDefinition(Definition.Id), nullptr);
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_EQ(Source->GetStaticProperties(), Properties);
 	ASSERT_NE(Source->FindParameterDefinition(Definition.Id), nullptr);
 	EXPECT_FLOAT_EQ(Source->FindParameterDefinition(Definition.Id)->Value.GetScalar(), 0.23f);
 }
 
-TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompileRevision)
+TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndMaterialContent)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialGraph> SourceGraph(DMaterialGraph::Create(*Source));
@@ -669,34 +713,34 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	const auto SourceRevision = Source->GetMaterialContentRevision();
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	const auto DraftRevision = Draft->GetMaterialContentRevision();
 	const FMaterialGraphPresentation Layout{.Nodes = {{Id, 120, -70, "Parameter label"}}};
 	Draft->SetMaterialGraphPresentation(Layout);
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::LayoutOnly);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialGraphChange::Layout);
 	EXPECT_NE(Source->GetMaterialGraphPresentation(), Layout);
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
 	EXPECT_EQ(Source->GetMaterialGraphPresentation(), Layout);
 	EXPECT_EQ(Source->GetMaterialContentRevision(), SourceRevision);
 	EXPECT_EQ(Draft->GetMaterialContentRevision(), DraftRevision);
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
+	EXPECT_EQ(Session.GetDraftChange(), std::nullopt);
 }
 
 TEST_F(FMaterialEditingSessionTests, ExternalSourceChangeRejectsApplyWithoutOverwritingEitherSide)
 {
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	Edit(*Source, 0.72f);
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
+	EXPECT_EQ(Session.GetDraftChange(), std::nullopt);
 	Session.GetWorkingMaterial()->SetRootPosition(120, -30);
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::LayoutOnly);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialGraphChange::Layout);
 	Edit(*Session.GetWorkingMaterial(), 0.31f);
-	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::Semantic);
-	EXPECT_FALSE(Session.FinishAndApply(Error));
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialGraphChange::Graph);
+	EXPECT_FALSE(Session.Apply(Error));
 	EXPECT_NE(Error.find("outside"), std::string::npos);
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.72f);
 	EXPECT_FLOAT_EQ(Session.GetWorkingMaterial()->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.31f);
@@ -708,7 +752,7 @@ TEST_F(FMaterialEditingSessionTests, FailedSourcePublicationLeavesDraftDirtyAndS
 	Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 
@@ -717,12 +761,10 @@ TEST_F(FMaterialEditingSessionTests, FailedSourcePublicationLeavesDraftDirtyAndS
 	auto Invalid = Draft->CaptureRootInputs();
 	Invalid.Get(EMaterialProperty::MP_Roughness).Connection.OutputIndex = -1;
 	ASSERT_TRUE(FMaterialExpressionEditing::SetRootInputs(*Draft, std::move(Invalid)));
-	Draft->MarkPackageDirty();
-	const auto SourceMode = Source->GetEditCompileMode();
-	EXPECT_FALSE(Session.FinishAndApply(Error));
+	FMaterialExpressionEditing::Publish(*Draft);
+	EXPECT_FALSE(Session.Apply(Error));
 	EXPECT_FALSE(Error.empty());
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
-	EXPECT_EQ(Source->GetEditCompileMode(), SourceMode);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_FALSE(Transactions->CanUndo());
@@ -730,7 +772,7 @@ TEST_F(FMaterialEditingSessionTests, FailedSourcePublicationLeavesDraftDirtyAndS
 	ASSERT_TRUE(FMaterialExpressionEditing::SetRootInputs(*Draft, Original));
 	Edit(*Draft, 0.61f);
 	Error.clear();
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.61f);
 }
@@ -740,34 +782,34 @@ TEST_F(FMaterialEditingSessionTests, ApplyPreservesDraftEditsMadeDuringSourcePub
 	Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	Edit(*Draft, 0.31f);
 	bool bEditedDuringApply = false;
 	auto& Changes = Source->GetGraphChanges();
-	const auto Handle = Changes.Subscribe(*Source, [&](const FMaterialGraphChangeSet&) {
+	const auto Handle = Changes.Subscribe([&](EMaterialGraphChange) {
 		if (!std::exchange(bEditedDuringApply, true)) Edit(*Draft, 0.72f);
 	});
-	const bool bApplied = Session.FinishAndApply(Error);
+	const bool bApplied = Session.Apply(Error);
 	Changes.Unsubscribe(Handle);
 	ASSERT_TRUE(bApplied) << Error;
 	EXPECT_TRUE(bEditedDuringApply);
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.31f);
 	EXPECT_FLOAT_EQ(Draft->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.72f);
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.72f);
 }
 
 TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticPreview)
 {
-	for (const auto Mode : {EMaterialEditCompileMode::Automatic, EMaterialEditCompileMode::Manual})
+	for (bool Automatic : {false, true})
 	{
-		SCOPED_TRACE(static_cast<int>(Mode));
+		SCOPED_TRACE(Automatic);
 		FMaterialEditingSession Session;
 		std::string Error;
-		ASSERT_TRUE(Session.Initialize(*Source, Mode, Error)) << Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		auto& Draft = *Session.GetWorkingMaterial();
 		const auto Constant = Testing::CreateGraphConstant(*Session.Graph, .37f);
 		ASSERT_TRUE(Constant);
@@ -776,14 +818,13 @@ TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticP
 				FMaterialProgramLink{*Constant}, true, false);
 		};
 		ASSERT_TRUE(Connect());
-		const bool Automatic = Mode == EMaterialEditCompileMode::Automatic;
-		EXPECT_EQ(Draft.HasUnsubmittedEdits(), !Automatic);
-		if (Automatic)
-		{
-			EXPECT_FALSE(Draft.HasScheduledEdits());
-			FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
-			EXPECT_TRUE(Draft.GetGameThreadShaderMap());
-		}
+		const auto Now = std::chrono::steady_clock::now();
+		Session.TickPreview(Automatic, Now);
+		FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
+		EXPECT_FALSE(Draft.GetGameThreadShaderMap());
+		Session.TickPreview(Automatic, Now + std::chrono::seconds(1));
+		FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
+		EXPECT_EQ(bool(Draft.GetGameThreadShaderMap()), Automatic);
 		EXPECT_FALSE(Connect());
 	}
 }
@@ -792,7 +833,7 @@ TEST_F(FMaterialEditingSessionTests, ApplyPublishesCompleteGraphBeforePropertyCh
 {
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	auto& Draft = *Session.GetWorkingMaterial();
 	const auto Constant = Testing::CreateGraphConstant(*Session.Graph, .37f);
 	ASSERT_TRUE(Constant);
@@ -816,7 +857,7 @@ TEST_F(FMaterialEditingSessionTests, ApplyPublishesCompleteGraphBeforePropertyCh
 		++PropertyNotifications;
 		CheckSource();
 	});
-	const bool bApplied = Session.FinishAndApply(Error);
+	const bool bApplied = Session.Apply(Error);
 	OnObjectPropertyChanged().Remove(PropertyHandle);
 	ASSERT_TRUE(bApplied) << Error;
 	EXPECT_EQ(PropertyNotifications, 1);
@@ -835,7 +876,7 @@ TEST_F(FMaterialEditingSessionTests, ClosingReleasesDraftOwnershipAndPreservesRe
 	{
 		FMaterialEditingSession Session;
 		std::string Error;
-		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		auto* Draft = Session.GetWorkingMaterial();
 		RetiredDraft = Draft;
 		const auto BeforeEdit = Session.GetReloadableDraftRevision();
@@ -844,17 +885,16 @@ TEST_F(FMaterialEditingSessionTests, ClosingReleasesDraftOwnershipAndPreservesRe
 		ASSERT_TRUE(Session.Graph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*Session.Graph, Pin), {.Kind = EMaterialInputDefaultKind::Literal, .Type = EMaterialProgramValueType::Float, .Literal = {.X = 0.21f}}));
 		EXPECT_FALSE(Session.GetReloadableDraftRevision());
 		ASSERT_TRUE(Transactions->Undo());
-		ASSERT_TRUE(Session.GetReloadableDraftRevision());
-		EXPECT_NE(Session.GetReloadableDraftRevision(), BeforeEdit);
+		EXPECT_FALSE(Session.GetReloadableDraftRevision());
 		ASSERT_TRUE(Transactions->Redo());
 		EXPECT_TRUE(Session.HasUnappliedChanges());
-		ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+		ASSERT_TRUE(Session.Apply(Error)) << Error;
 		EXPECT_FALSE(Session.HasUnappliedChanges());
 		ASSERT_TRUE(Transactions->Undo());
 		EXPECT_TRUE(Session.HasUnappliedChanges());
 		EXPECT_NE(Source->CaptureRootInputs(), Original);
 		ASSERT_TRUE(Transactions->Redo());
-		EXPECT_FALSE(Session.HasUnappliedChanges());
+		EXPECT_TRUE(Session.HasUnappliedChanges());
 		ASSERT_TRUE(Transactions->Undo());
 		EXPECT_TRUE(Session.HasUnappliedChanges());
 		ASSERT_EQ(Transactions->GetQueueLength(), 1u);
@@ -880,7 +920,7 @@ TEST_F(FMaterialEditingSessionTests, DiscardWithoutApplyLeavesSourceClean)
 	{
 		FMaterialEditingSession Session;
 		std::string Error;
-		ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Automatic, Error)) << Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 		Edit(*Session.GetWorkingMaterial(), 0.19f);
 	}
 	EXPECT_FALSE(Package->IsDirty());
@@ -891,12 +931,12 @@ TEST_F(FMaterialEditingSessionTests, RelocationDoesNotInvalidateAnUnchangedSourc
 {
 	FMaterialEditingSession Session;
 	std::string Error;
-	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
+	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	Edit(*Session.GetWorkingMaterial(), 0.46f);
 	FPackagePath Destination;
 	ASSERT_TRUE(FPackagePath::TryCreate(std::format("/SessionTests/Moved{}",
 		FGuid::NewGuid().ToString()), Destination));
 	ASSERT_TRUE(Package->RelocateAssetPackage(Destination));
-	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	ASSERT_TRUE(Session.Apply(Error)) << Error;
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.46f);
 }

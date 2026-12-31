@@ -131,7 +131,7 @@ namespace Durin
 		}))
 			FMaterialExpressionEditing::Publish(*this, Event.OperationId);
 		else if (std::ranges::any_of(Event.Change.ChangedProperties, [](FName Name) { return Name == "EditorX" || Name == "EditorY"; }))
-			GraphChanges.PublishPresentation(*this);
+			GraphChanges.Publish(EMaterialGraphChange::Layout);
 	}
 
 	auto DMaterialFunctionEditorOnlyData::PostTransacted(const FTransactionObjectEvent& Event) -> void
@@ -149,7 +149,7 @@ namespace Durin
 		if (!Cast<DMaterial>(Owner) && !Cast<DMaterialFunction>(Owner)) return;
 		const auto& Properties = Event.Change.ChangedProperties;
 		if (Properties.size() == 1 && Properties.front() == FName("EditorLayout"))
-			GetMaterialGraphChangeSource(*Owner).PublishPresentation(*Owner);
+			GetMaterialGraphChangeSource(*Owner).Publish(EMaterialGraphChange::Layout);
 		else if (Properties.size() == 1 && Properties.front() == "DefaultValue" && Cast<DMaterialExpressionParameter>(this))
 			PostEditChangeProperty({.MemberProperty = GetClass()->FindPropertyByName("DefaultValue")});
 		else

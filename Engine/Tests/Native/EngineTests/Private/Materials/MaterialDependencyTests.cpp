@@ -36,7 +36,6 @@ TEST(FMaterialDependencyTests, QueriesFollowReparentingAndDeduplicateOverlapping
 TEST(FMaterialDependencyTests, ReflectedInstanceEditsPropagateShaderPropertiesToChildren)
 {
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
-	Base->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));

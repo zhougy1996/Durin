@@ -2,7 +2,6 @@
 #include "MaterialInheritanceChain.h"
 #include "Materials/MaterialShared.h"
 #if DURIN_WITH_EDITOR
-#include "MaterialEditCompileQueue.h"
 #include "Shader/IShaderBuildModule.h"
 #endif
 #include "Materials/MaterialRenderProxy.h"
@@ -125,7 +124,7 @@ namespace Durin
 					// already covers its callers, including diamonds through other wrappers.
 					Wrapper->RecordBodyChange();
 					Wrapper->MarkPackageDirty();
-					Wrapper->GetGraphChanges().Publish(*Wrapper);
+					Wrapper->GetGraphChanges().Publish();
 				}
 				else
 				{
@@ -188,9 +187,7 @@ namespace Durin
 		for (const auto Handle : Owners)
 			if (auto* Material = Cast<DMaterialInterface>(Handle.ResolveObjectPtr()))
 			{
-				Material->CompilationState.AdvanceAuthoredRevision();
-				const auto Resolved = ResolveMaterialProperties(*Material);
-				Material->ScheduleMaterialEdit(Resolved ? &*Resolved : nullptr);
+				Material->InvalidateMaterialCompilation(false);
 				Changed.push_back(Material);
 			}
 		if (!Changed.empty())
@@ -317,66 +314,17 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	namespace Private
-	{
-		auto GetMaterialEditCompileQueue() -> FMaterialEditCompileQueue&
-		{
-			CheckMaterialQueryThread();
-			static FMaterialEditCompileQueue Queue;
-			return Queue;
-		}
-	}
-
-	auto DMaterialInterface::UnscheduleMaterialEdit() -> void
-	{
-		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
-		CompilationState.EditCompileDeadline.reset();
-	}
-
-	auto DMaterialInterface::MarkEditSubmitted() -> void
-	{
-		CompilationState.SubmittedRevision = CompilationState.AuthoredRevision;
-		UnscheduleMaterialEdit();
-	}
-
 	auto DMaterialInterface::CancelResourceCompilation() -> void
 	{
 		for (const auto& Resource : MaterialResources)
 			Resource->CancelCompilation();
-		UnscheduleMaterialEdit();
 	}
 
 	auto DMaterialInterface::GetMaterialContentRevision() const -> uint64
 	{
 		CheckGameThread();
 		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialContentRevision() : 1;
-		return CompilationState.AuthoredRevision;
-	}
-
-	auto DMaterialInterface::ScheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void
-	{
-		CheckMaterialQueryThread();
-		if (IsDynamicInstance()) return;
-		for (const auto& Resource : MaterialResources) Resource->InvalidateShaders();
-		RescheduleMaterialEdit(Resolved);
-	}
-
-	auto DMaterialInterface::RescheduleMaterialEdit(const FResolvedMaterialProperties* Resolved) -> void
-	{
-		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		CompilationState.LastObservedShaderProperties = Resolved ? Resolved->ShaderProperties : FMaterialStaticProperties{};
-		const auto* Base = Resolved ? Resolved->Root : nullptr;
-		const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
-		if (Mode == EMaterialEditCompileMode::Immediate)
-		{
-			RequestMaterialRecompile(*this);
-			return;
-		}
-		UnscheduleMaterialEdit();
-		if (Mode == EMaterialEditCompileMode::Automatic)
-			CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
-		if (CompilationState.EditCompileDeadline)
-			Private::GetMaterialEditCompileQueue().Add(FWeakObjectPtr(this));
+		return ContentRevision;
 	}
 
 	auto DMaterialInterface::HasPendingCompilation() const -> bool
@@ -411,23 +359,25 @@ namespace Durin
 	void DMaterialInterface::InvalidateMaterialCompilation(bool OnlyIfShaderChanged)
 	{
 		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-		auto& State = CompilationState;
 		const auto Resolved = ResolveMaterialProperties(*this);
 		if (Resolved && Resolved->ShaderOwner != this)
 		{
-			const bool WasLocal = !MaterialResources.empty() || State.LastObservedShaderProperties.has_value();
+			const bool WasLocal = !MaterialResources.empty() || LastObservedShaderProperties.has_value();
 			if (WasLocal)
 			{
 				ReleaseCompilationResources();
-				State.LastObservedShaderProperties.reset();
+				LastObservedShaderProperties.reset();
 			}
-			if (WasLocal || !OnlyIfShaderChanged) State.AdvanceAuthoredRevision();
-			State.SubmittedRevision = State.AuthoredRevision;
+			if (WasLocal || !OnlyIfShaderChanged) ++ContentRevision;
 			return;
 		}
-		if (OnlyIfShaderChanged && Resolved && Resolved->ShaderProperties == State.LastObservedShaderProperties) return;
-		State.AdvanceAuthoredRevision();
-		ScheduleMaterialEdit(Resolved ? &*Resolved : nullptr);
+		if (OnlyIfShaderChanged && Resolved && Resolved->ShaderProperties == LastObservedShaderProperties) return;
+		++ContentRevision;
+		LastObservedShaderProperties = Resolved ? Resolved->ShaderProperties : FMaterialStaticProperties{};
+		for (const auto& Resource : MaterialResources) Resource->InvalidateShaders();
+		// Preview resources are requested explicitly by their editor.
+		if (const auto* Base = Cast<DMaterial>(this); Base && Base->IsPreviewMaterial()) return;
+		RequestMaterialRecompile(*this);
 	}
 
 #endif
@@ -512,15 +462,6 @@ namespace Durin
 		const auto Resolved = ResolveMaterialProperties(*this);
 		return Resolved ? Resolved->Properties : FMaterialStaticProperties{};
 	}
-
-#if DURIN_WITH_EDITOR
-	auto DMaterialInterface::CancelEditCompilation() -> void
-	{
-		CheckMaterialQueryThread();
-		UnscheduleMaterialEdit();
-		if (const auto Resource = GetDefaultCompilationResource()) Resource->CancelCompilation();
-	}
-#endif
 
 	auto DMaterialInterface::GetUsedTextures(std::vector<DTexture*>& OutTextures) const -> void
 	{

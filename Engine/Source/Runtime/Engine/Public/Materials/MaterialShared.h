@@ -71,7 +71,6 @@ namespace Durin
 		static auto DeferredDelete(FMaterial* Material) -> void;
 		friend class DMaterialInterface;
 #if DURIN_WITH_EDITOR
-		auto BeginRequest(DMaterialInterface& Owner) -> void;
 		auto CacheAuthoredShaders(DMaterialInterface& Owner) -> bool;
 		auto BeginCompileShaderMap(DMaterialInterface& Source, const DMaterial& Base, FMaterialShaderMapInputs Inputs) -> bool;
 #endif

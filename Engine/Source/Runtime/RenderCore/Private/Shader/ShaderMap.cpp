@@ -7,43 +7,24 @@
 
 namespace Durin
 {
-	FShaderMapResource::FShaderMapResource(std::vector<FShaderCode> InStages, const FShaderCookedLibrary* InLibrary)
-		: Library(InLibrary ? *InLibrary : FShaderCookedLibrary{})
+	FShaderMapResource::FShaderMapResource(std::vector<FShaderCode> InStages, FShaderCookedLibrary InLibrary)
+		: Library(std::move(InLibrary))
 		, Stages(std::move(InStages))
 		, Shaders(std::make_unique<std::atomic<FRHIShader*>[]>(Stages.size()))
 	{
 	}
 
-	auto FShaderMapResource::ResolveStage(const FShaderCode& Stage, FSharedByteBuffer Code) const
+	auto FShaderMapResource::ResolveStage(const FShaderCode& Stage) const
 		-> std::expected<FShaderCode, std::string>
 	{
 		if (!Library.IsOpen()) return Stage;
-		if (Code.IsEmpty())
-		{
-			std::string Error;
-			Code = Library.LoadShaderCode(Stage.GetCodeHash(), &Error);
-			if (Code.IsEmpty()) return std::unexpected(std::move(Error));
-		}
+		std::string Error;
+		auto Code = Library.LoadShaderCode(Stage.GetCodeHash(), &Error);
+		if (Code.IsEmpty()) return std::unexpected(std::move(Error));
 		auto Resolved = ShaderFormat::ResolveSharedShaderCode(Stage, std::move(Code));
 		if (!Resolved) return std::unexpected(std::format("Invalid shared shader stage {}", Stage.GetCodeHash().ToString()));
 		return Resolved;
 	}
-
-#if DURIN_WITH_EDITOR
-	auto FShaderMapResource::CollectShaderCode(FMaterialShaderCodeTable& Out) const -> FShaderOperationResult
-	{
-		for (const auto& Stage : Stages)
-		{
-			const auto Hash = Stage.GetCodeHash();
-			const auto Found = Out.find(Hash);
-			// Different stage metadata can refer to the same binary. Validate each use.
-			auto Resolved = ResolveStage(Stage, Found == Out.end() ? FSharedByteBuffer{} : Found->second);
-			if (!Resolved) return std::unexpected(std::move(Resolved.error()));
-			Out.try_emplace(Hash, Resolved->GetCode());
-		}
-		return {};
-	}
-#endif
 
 	FShaderMapResource::~FShaderMapResource()
 	{
@@ -82,28 +63,29 @@ namespace Durin
 	FShaderMapBase::FShaderMapBase() = default;
 
 #if DURIN_WITH_EDITOR
-	// A compiler job produces one artifact per source entry and frequency. Multiple
-	// logical owners may consume that same immutable output with different layouts.
-	auto FShaderMapBuildContent::Build(std::span<const FShaderType* const> Types,
-		const FShaderCompilerResult& Output, const FShaderTargetIdentity& Target)
-		-> std::expected<FShaderMapBuildContent, std::string>
+	// Global sets can have several registered owners of one entry point.
+	auto FShaderMapBase::Initialize(std::span<const FShaderType* const> Types,
+		const FShaderCompilerResult& Output, const FShaderTargetIdentity& Target) -> FShaderOperationResult
 	{
+		FBuilder Builder(*this, Target);
 		if (!Output || Types.empty()) return std::unexpected("Missing shader types or successful compiler output");
 		using FEntryPoint = std::pair<EShaderFrequency, std::string_view>;
-		FShaderMapBuildContent Result;
-		std::map<FEntryPoint, uint32> Products;
+		struct FProduct
+		{
+			const FShaderCompilerOutput& Output;
+			uint32 Slot;
+			bool Used = false;
+		};
+		std::map<FEntryPoint, FProduct> Products;
 		for (const auto& Product : Output.CompiledShaders)
 		{
+			auto Slot = Builder.AddShaderCompilerOutput(Product);
+			if (!Slot) return std::unexpected(std::move(Slot.error()));
 			const auto& Code = Product.GetShaderCode();
-			if (!Code || Code.GetTarget() != Target || Code.GetCode().IsEmpty())
-				return std::unexpected("Invalid compiled shader stage or target");
-			const FEntryPoint Entry{Code->Frequency, Code->SourceEntryPoint};
-			if (!Products.emplace(Entry, uint32(Result.Resources.size())).second)
+			if (!Products.emplace(FEntryPoint{Code->Frequency, Code->SourceEntryPoint}, FProduct{Product, *Slot}).second)
 				return std::unexpected("Ambiguous compiled shader entry");
-			Result.Resources.push_back(Code);
 		}
 
-		std::vector<bool> Used(Result.Resources.size());
 		std::set<std::string_view> Owners;
 		for (const auto* Type : Types)
 		{
@@ -111,14 +93,15 @@ namespace Durin
 				return std::unexpected("Invalid or duplicate registered shader type");
 			const auto It = Products.find({Type->GetFrequency(), Type->GetEntryPoint()});
 			if (It == Products.end()) return std::unexpected(std::format("Missing compiled entry for '{}'", Type->GetName()));
-			const auto Index = It->second;
-			auto Bound = Type->BindParameters(Output.CompiledShaders[Index]);
+			auto& Product = It->second;
+			auto Bound = Type->BindParameters(Product.Output);
 			if (!Bound) return std::unexpected(std::format("{}: {}", Type->GetName(), Bound.error()));
-			Used[Index] = true;
-			Result.Entries.push_back({{Type}, Index, std::move(*Bound)});
+			Product.Used = true;
+			if (auto Added = Builder.AddShader(FShaderMapEntry{{Type}, Product.Slot, std::move(*Bound)}); !Added) return Added;
 		}
-		if (std::ranges::contains(Used, false)) return std::unexpected("Unclaimed compiled shader entry");
-		return Result;
+		if (std::ranges::any_of(Products, [](const auto& Pair) { return !Pair.second.Used; }))
+			return std::unexpected("Unclaimed compiled shader entry");
+		return Builder.FinalizeContent();
 	}
 #endif
 
@@ -170,46 +153,47 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto FShaderMapBase::Initialize(std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompilerResult& Output, const FShaderTargetIdentity& Target) -> FShaderOperationResult
+	auto FShaderMapBase::FBuilder::AddShaderCompilerOutput(const FShaderCompilerOutput& Output)
+		-> std::expected<uint32, std::string>
 	{
-		auto Candidate = FShaderMapBuildContent::Build(ShaderTypes, Output, Target);
-		if (!Candidate) return std::unexpected(Candidate.error());
-		return InitializeContent(std::move(*Candidate), Target);
+		const auto& Code = Output.GetShaderCode();
+		if (!Code || Code.GetTarget() != Target || Code.GetCode().IsEmpty())
+			return std::unexpected("Invalid compiled shader stage or target");
+		// Equal binaries can still have different reflected interfaces.
+		auto [It, Added] = OutputIndices.try_emplace(
+			std::pair{Output.GetOutputHash(), Code.GetShaderIdentity()}, uint32(Resources.size()));
+		if (Added) Resources.push_back(Code);
+		return It->second;
 	}
 #endif
 
-	auto FShaderMapBase::InitializeContent(FShaderMapBuildContent Input, const FShaderTargetIdentity& Target,
-		const FShaderCookedLibrary* Library) -> FShaderOperationResult
+	auto FShaderMapBase::FBuilder::AddShader(FShaderMapEntry Entry) -> FShaderOperationResult
 	{
-		if (Input.Entries.empty() || Input.Resources.empty() || (Library && Library->GetTarget() != Target))
-			return std::unexpected("Empty shader map or incompatible library target");
-		for (const auto& Stage : Input.Resources)
-		{
-			if (!Stage || Stage.GetTarget() != Target || Stage.GetCode().IsEmpty() != bool(Library))
-				return std::unexpected("Invalid shader resource storage or target");
-			if (Library && !Library->ContainsShaderCode(Stage.GetCodeHash()))
-				return std::unexpected("Missing shared shader code");
-		}
-		FShaderMapContent Candidate;
-		std::map<const FVertexFactoryType*, FShaderMapContent> Mesh;
-		for (const auto& Entry : Input.Entries)
-		{
-			const auto& Key = Entry.Key;
-			if (!Key.Type || Entry.ResourceIndex >= Input.Resources.size())
-				return std::unexpected("Invalid shader resource index or type");
-			auto& Domain = Key.Factory ? Mesh[Key.Factory] : Candidate;
-			auto [It, Added] = Domain.Shaders.try_emplace({Key.Type, Key.PermutationId});
-			if (!Added) return std::unexpected(std::format("Duplicate shader key for '{}'", Key.Type->GetName()));
-			auto Bound = Entry.Resolve(Input.Resources[Entry.ResourceIndex]);
-			if (!Bound) return std::unexpected(std::format("{}: {}", Key.Type->GetName(), Bound.error()));
-			auto Shader = Key.Type->CreateShaderInstance(*this, Entry, std::move(*Bound));
-			if (!Shader) return std::unexpected(std::format("Shader type '{}': {}", Key.Type->GetName(), Shader.error()));
-			It->second = std::move(*Shader);
-		}
-		Resource.reset(new FShaderMapResource(std::move(Input.Resources), Library));
-		Content = std::move(Candidate);
-		MeshShaderMaps = std::move(Mesh);
+		const auto& Key = Entry.Key;
+		const auto Stages = Shared ? Shared->GetStages() : std::span<const FShaderCode>(Resources);
+		if (!Key.Type || Entry.ResourceIndex >= Stages.size())
+			return std::unexpected("Invalid shader resource index or type");
+		auto Bound = Entry.Resolve(Stages[Entry.ResourceIndex]);
+		if (!Bound) return std::unexpected(std::format("{}: {}", Key.Type->GetName(), Bound.error()));
+		auto Shader = Key.Type->CreateShaderInstance(Map, Entry, std::move(*Bound));
+		if (!Shader) return std::unexpected(std::format("Shader type '{}': {}", Key.Type->GetName(), Shader.error()));
+#if DURIN_WITH_EDITOR
+		if (!Shared) (*Shader)->ArchiveBindings = std::move(Entry.Bindings);
+#endif
+		auto& Domain = Key.Factory ? Mesh[Key.Factory] : Content;
+		if (!Domain.Shaders.try_emplace({Key.Type, Key.PermutationId}, std::move(*Shader)).second)
+			return std::unexpected(std::format("Duplicate shader key for '{}'", Key.Type->GetName()));
+		return {};
+	}
+
+	auto FShaderMapBase::FBuilder::FinalizeContent() -> FShaderOperationResult
+	{
+		if ((!Shared && Resources.empty()) || (!Content.GetNumShaders() && Mesh.empty()))
+			return std::unexpected("Empty shader map");
+		if (Shared) Map.Resource = std::move(Shared);
+		else Map.Resource.reset(new FShaderMapResource(std::move(Resources), {}));
+		Map.Content = std::move(Content);
+		Map.MeshShaderMaps = std::move(Mesh);
 		return {};
 	}
 

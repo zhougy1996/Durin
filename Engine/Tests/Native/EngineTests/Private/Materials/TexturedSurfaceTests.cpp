@@ -177,7 +177,6 @@ TEST_F(FTexturedSurfaceTests, ReparentingToFunctionCallerPreservesIndependentUVO
 	Normal = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
 	Recipe.Expressions.emplace_back(Call.Get());
 	TStrongObjectPtr<DMaterial> Current(NewObject<DMaterial>());
-	Current->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Recipe.Apply(*Current));
 
 	// A nonidentity override on one map must never become a shared UV default.

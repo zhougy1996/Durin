@@ -1,8 +1,4 @@
 #include "MaterialShaderSelection.h"
-#if DURIN_WITH_EDITOR
-#include "MaterialShaderMapCompileData.h"
-#include "MaterialShaderMapLayout.h"
-#endif
 #include "Shader/MaterialShader.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Hash/CanonicalHash.h"
@@ -150,39 +146,4 @@ namespace Durin
 		}
 		return {};
 	}
-
-#if DURIN_WITH_EDITOR
-	auto BindMaterialShaderOutput(FMaterialShaderMapCompileData& Translation, size_t JobIndex,
-		const FShaderCompilerOutput& Product) -> FShaderOperationResult
-	{
-		const auto& Collections = Translation.Output.CollectionLayouts;
-		for (auto& Plan : Translation.Stages)
-		{
-			auto& Shader = Plan.Shader;
-			if (Shader.ResourceIndex != JobIndex) continue;
-			const auto& D = Translation.Layout->Entries.at(Shader.Variant).Descriptor;
-			auto Matches = Product.BindParameters({Translation.ResourceDeclarations, D.Fields(), D.FactoryFields()});
-			if (!Matches || Matches->size() > 256)
-				return std::unexpected(std::format("{}: {}", D.ShaderType,
-					Matches ? "Too many material bindings" : Matches.error()));
-			// Optimizers may prune reads, but cannot introduce resources outside this stage's graph.
-			auto Member = Matches->begin();
-			uint32 Rank = 0;
-			bool Valid = true;
-			VisitResources(Translation.UniformProgram->Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType) {
-				const uint32 Current = Rank++;
-				if (Member == Matches->end() || Member->MemberIndex != Current) return;
-				++Member;
-				if (Storage == EStorage::Collection)
-					Valid &= std::ranges::contains(Plan.CollectionIDs, Collections[Index].CollectionId);
-				if (Storage == EStorage::Sampler || Storage == EStorage::Texture)
-					Valid &= std::ranges::contains(Plan.ResourceIndices, Index);
-			});
-			if (!Valid)
-				return std::unexpected(std::format("{}: unexpected material resource", D.ShaderType));
-			Shader.Bindings.Members = std::move(*Matches);
-		}
-		return {};
-	}
-#endif
 }

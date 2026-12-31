@@ -36,7 +36,8 @@ namespace
 		Options.Frequencies = {Frequency};
 		FShaderType Policy(std::string("Reassociation") + Entry, Path, Frequency, Entry);
 		Policy.ApplyParameterCompilationEnvironment(Options);
-		const auto Output = FShaderCompilingManager::Get().CompileMountedSync(Path, Options);
+		Options.VirtualShaderPath = Path;
+		const auto Output = FShaderCompilingManager::Get().CompileMountedSync(Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 		const auto& Code = Output.CompiledShaders.front().GetShaderCode();

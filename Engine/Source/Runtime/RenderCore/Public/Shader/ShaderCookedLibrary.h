@@ -11,7 +11,9 @@
 namespace Durin
 {
 	class FShaderType;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 22;
+	class FShaderMapBase;
+	class FShaderMapResource;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 25;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 
@@ -119,21 +121,48 @@ namespace Durin
 	};
 
 #if DURIN_WITH_EDITOR
-	// Supplies one complete value and opaque production provenance to encoding.
-	struct FShaderCookedLibraryRecord
+	class FShaderCookedLibrary;
+
+	// Detached from any Cook session. A transferred map needs only its source hash.
+	class FShaderMapResourceCode
 	{
-		FShaderRuntimeRequest Request;
-		FXxHash128 ProductionIdentity;
-		FShaderMapBuildContent Content;
+	public:
+		RENDERCORE_API auto ReadReference(FByteView Archive) -> FShaderOperationResult;
+	private:
+		friend class FShaderMapBase;
+		friend class FShaderLibraryCooker;
+		FXxHash128 Hash{};
+		FSharedByteBuffer Metadata;
+		std::shared_ptr<const FShaderMapResource> Resource;
 	};
 
-	using FMaterialShaderCodeTable = std::map<FXxHash128, FSharedByteBuffer>;
+	// Owner-thread scope. Nested tool invocations restore the enclosing session.
+	class FShaderLibraryCooker final
+	{
+	public:
+		RENDERCORE_API FShaderLibraryCooker(EShaderTargetPlatform Platform, EShaderTargetProfile Profile);
+		RENDERCORE_API ~FShaderLibraryCooker();
+		FShaderLibraryCooker(const FShaderLibraryCooker&) = delete;
+		auto operator=(const FShaderLibraryCooker&) -> FShaderLibraryCooker& = delete;
 
-	RENDERCORE_API auto EncodeShaderCookedLibrary(
-		EShaderTargetPlatform TargetPlatform,
-		EShaderTargetProfile TargetProfile,
-		std::span<const FShaderCookedLibraryRecord> Records,
-		FByteBuffer& OutBytes, const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderOperationResult;
+		RENDERCORE_API static auto AddShaderCode(std::string_view Package, std::span<const FShaderMapResourceCode> Maps)
+			-> FShaderOperationResult;
+		RENDERCORE_API static auto AddShaderMap(const FShaderRuntimeRequest& Request, FXxHash128 Production,
+			const FShaderMapBase& Map) -> FShaderOperationResult;
+		RENDERCORE_API auto OpenPrevious(const std::filesystem::path& ContentRoot, FXxHash128 Digest,
+			const std::function<bool()>& IsCancelled = {}) -> bool;
+		RENDERCORE_API auto FinishPopulate(std::span<const std::string_view> ReusedPackages,
+			const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
+		RENDERCORE_API auto Save(FByteBuffer& OutBytes, uint64 MaxBytes = std::numeric_limits<uint64>::max()) const -> FShaderOperationResult;
+	private:
+		struct FArchiveData;
+		std::unique_ptr<FArchiveData> Data;
+		EShaderTargetPlatform Platform;
+		EShaderTargetProfile Profile;
+		FShaderLibraryCooker* Previous;
+		auto Register(const FShaderMapResourceCode& Code) -> FShaderOperationResult;
+		auto Import(const FShaderCookedLibrary& Library, FXxHash128 Hash) -> FShaderOperationResult;
+	};
 #endif
 
 	// Pins the open file and immutable directory. Callers own the bytes returned by reads.
@@ -148,13 +177,15 @@ namespace Durin
 			std::span<const FShaderRuntimeRequest> RequiredRequests,
 			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
 		RENDERCORE_API auto GetTarget() const -> FShaderTargetIdentity;
-		RENDERCORE_API auto ContainsShaderCode(FXxHash128 Hash) const -> bool;
+		RENDERCORE_API auto LoadResource(FXxHash128 Hash, uint32 MaxDescriptors = INDEX_NONE_U32) const
+			-> std::expected<std::shared_ptr<FShaderMapResource>, std::string>;
 		RENDERCORE_API auto LoadShaderCode(FXxHash128 Hash, std::string* OutError = nullptr) const -> FSharedByteBuffer;
-		RENDERCORE_API auto LoadContent(const FShaderRuntimeRequest& Request,
-			std::span<const FShaderType* const> Types, FShaderMapBuildContent& OutContent) const -> FShaderOperationResult;
+		RENDERCORE_API auto LoadShaderMap(const FShaderRuntimeRequest& Request,
+			std::span<const FShaderType* const> Types, FShaderMapBase& Map) const -> FShaderOperationResult;
 		[[nodiscard]] auto IsOpen() const -> bool { return State != nullptr; }
 
 	private:
+		friend class FShaderLibraryCooker;
 		struct FState;
 		static auto OpenDirectory(std::shared_ptr<FState> Candidate,
 			EShaderTargetPlatform TargetPlatform, EShaderTargetProfile TargetProfile,

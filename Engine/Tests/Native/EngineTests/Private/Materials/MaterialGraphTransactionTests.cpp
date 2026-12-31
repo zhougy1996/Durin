@@ -1,3 +1,4 @@
+#include "EditorSupportDelegates.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Transactions/Transaction.h"
 #include "TypedMaterialGraphTestFixture.h"
@@ -34,7 +35,6 @@ TEST(FMaterialGraphOperationsTests, GroupedConfigurationAndOrdinaryOwnerEditsRep
 	{
 		SCOPED_TRACE(bConfigurationFirst);
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>(Durin::GetTransientPackage(), bConfigurationFirst ? "ConfigFirst" : "RenameFirst", EObjectFlags::Transactional));
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		const auto OriginalName = Material->GetFName();
 		const auto OriginalProperties = Material->GetStaticProperties();
 		const auto OriginalRoughness = Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture();
@@ -269,53 +269,26 @@ TEST(FMaterialGraphOperationsTests, TypedHistoryRestoresDeletedChildrenWithoutSh
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests, ChangeSetCoalescesNodeLifetimeAndReset)
-{
-	using N = EMaterialGraphNodeChange;
-	FMaterialGraphChangeSet Changes;
-	const auto Id = FGuid::NewGuid();
-	Changes.MarkNode(Id, N::Content);
-	Changes.MarkNode(Id, N::Position);
-	ASSERT_EQ(Changes.Nodes.size(), 1u);
-	EXPECT_EQ(Changes.Nodes[0].Flags, N::Content | N::Position);
-	Changes.MarkNode(Id, N::Removed);
-	EXPECT_EQ(Changes.Nodes[0].Flags, N::Removed);
-	Changes.MarkNode(Id, N::Added);
-	EXPECT_NE(Changes.Nodes[0].Flags & N::Interface, N::None);
-	FMaterialGraphChangeSet Transient;
-	Transient.MarkNode(Id, N::Added);
-	Transient.MarkNode(Id, N::Content);
-	Transient.MarkNode(Id, N::Removed);
-	EXPECT_TRUE(Transient.IsEmpty());
-	Changes.MarkGraph(EMaterialGraphChange::Reset);
-	Changes.MarkNode(Id, N::Content);
-	EXPECT_TRUE(Changes.Nodes.empty());
-	EXPECT_TRUE(Changes.Has(EMaterialGraphChange::Reset));
-}
-
 TEST(FMaterialGraphOperationsTests, OwnerPublishesCompleteCommandAndHistoryOnce)
 {
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material.Get()));
-	std::vector<FMaterialGraphChangeSet> Events;
-	const auto Handle = Material->GetGraphChanges().Subscribe(*Material.Get(), [&](const auto& Change) {
-		Events.push_back(Change);
-		for (const auto& Node : Change.Nodes)
-			if ((Node.Flags & EMaterialGraphNodeChange::Added) != EMaterialGraphNodeChange::None)
-				EXPECT_TRUE(FindMaterialExpression(Material->GetExpressionCollection().Expressions, Node.NodeId)->EditorLayout.bAuthored);
+	const auto Initial = Material->GetExpressionCollection().Expressions.size();
+	std::vector<size_t> Counts;
+	const auto Handle = Material->GetGraphChanges().Subscribe([&](EMaterialGraphChange) {
+		Counts.push_back(Material->GetExpressionCollection().Expressions.size());
 	});
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .25f, 123, 456, true);
 	ASSERT_TRUE(Created);
-	ASSERT_EQ(Events.size(), 1u);
-	ASSERT_EQ(Events.back().Nodes.size(), 1u);
-	EXPECT_EQ(Events.back().Nodes[0].Flags, EMaterialGraphNodeChange::Added);
-	EXPECT_TRUE(Transactions->Undo());
-	ASSERT_EQ(Events.size(), 2u);
-	EXPECT_EQ(Events.back().Nodes[0].Flags, EMaterialGraphNodeChange::Removed);
-	EXPECT_TRUE(Transactions->Redo());
-	ASSERT_EQ(Events.size(), 3u);
-	EXPECT_EQ(Events.back().Nodes[0].Flags, EMaterialGraphNodeChange::Added);
+	ASSERT_TRUE(AuthoringGraph->FindNode(*Created));
+	EXPECT_EQ(AuthoringGraph->FindNode(*Created)->GetView().Presentation.X, 123);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_FALSE(AuthoringGraph->FindNode(*Created));
+	ASSERT_TRUE(Transactions->Redo());
+	ASSERT_TRUE(AuthoringGraph->FindNode(*Created));
+	EXPECT_EQ(AuthoringGraph->FindNode(*Created)->GetView().Presentation.Y, 456);
+	EXPECT_EQ(Counts, (std::vector<size_t>{Initial + 1, Initial, Initial + 1}));
 	Material->GetGraphChanges().Unsubscribe(Handle);
 	Transactions->Reset();
 }
@@ -328,37 +301,33 @@ TEST(FMaterialGraphOperationsTests, GraphObservesDirectAndReflectedEditsWithoutC
 	const std::array<DMaterialExpression*, 1> Expressions{Constant.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, {}));
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-	auto* Node = Graph->FindNode(Constant->Id);
-	ASSERT_TRUE(Node);
-	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, {}));
-	EXPECT_EQ(Graph->FindNode(Constant->Id), Node);
+	const auto ReadValue = [&] { return Graph->FindNode(Constant->Id)->GetView().Node.GetConstantLiteral().X; };
+	EXPECT_FLOAT_EQ(ReadValue(), .25f);
 	Constant->Value = .75f;
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, {}));
-	EXPECT_EQ(Graph->FindNode(Constant->Id), Node);
-	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .75f);
+	EXPECT_FLOAT_EQ(ReadValue(), .75f);
 	auto* Owned = Cast<DMaterialExpressionScalarConstant>(Material->GetExpressionCollection().Expressions[0].Get());
 	Owned->Value = .5f;
 	Owned->PostEditChangeProperty({.MemberProperty = Owned->GetClass()->FindPropertyByName("Value")});
 	Owned->Value = .875f;
-	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .5f);
+	EXPECT_FLOAT_EQ(ReadValue(), .5f);
 	Owned->Value = .5f;
 	Owned->PostEditChangeProperty({.MemberProperty = Owned->GetClass()->FindPropertyByName("Value")});
-	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .5f);
+	EXPECT_FLOAT_EQ(ReadValue(), .5f);
 	FMaterialRootInputs InvalidOutputs;
 	InvalidOutputs.Get(EMaterialProperty::MP_Roughness) = {NewObject<DMaterialExpressionScalarConstant>()};
 	const auto Invalid = Material->SetMaterialExpressions(Expressions, InvalidOutputs);
 	EXPECT_FALSE(Invalid);
-	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .5f);
+	EXPECT_FLOAT_EQ(ReadValue(), .5f);
 	ASSERT_TRUE(Material->SetStaticProperties(Material->GetStaticProperties()));
-	EXPECT_FLOAT_EQ(Node->GetView().Node.GetConstantLiteral().X, .5f);
+	EXPECT_FLOAT_EQ(ReadValue(), .5f);
 }
 
-TEST(FMaterialGraphOperationsTests, GraphSubscriptionsTrackReplacementDependenciesAndStayDocumentLocal)
+TEST(FMaterialGraphOperationsTests, ReloadAndFunctionEditsRefreshCurrentCallSites)
 {
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Second(NewObject<DMaterialFunction>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Call = Testing::CreatedNodeId(DMaterialGraph::Create(*Material.Get())->InsertFunctionCall(*First.Get(), 0, 0, false));
 	ASSERT_TRUE(Call);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -366,7 +335,7 @@ TEST(FMaterialGraphOperationsTests, GraphSubscriptionsTrackReplacementDependenci
 	auto* CallNode = Cast<DMaterialExpressionFunctionCall>(Material->GetExpressionCollection().Expressions[0].Get());
 	ASSERT_NE(CallNode, nullptr);
 	CallNode->Function = Second.Get();
-	RefreshMaterialGraphObservers();
+	FEditorSupportDelegates::PackagesReloaded.Broadcast();
 	EXPECT_EQ(Graph->FindNode(Call.value())->GetView().PrimaryLabel, Second->GetName());
 	TStrongObjectPtr<DMaterialGraph> FirstGraph(DMaterialGraph::Create(*First));
 	const auto BeforeOldDependencyEdit = Graph->FindNode(Call.value())->GetOutputPin(0)->GetId();
@@ -405,7 +374,7 @@ TEST(FMaterialGraphOperationsTests, GraphPositionUpdatesAndReentrantPublicationA
 	// A position publication must not reread an unrelated, unpublished expression value.
 	Expression->Value = .75f;
 	int Depth = 0, MaximumDepth = 0, Events = 0;
-	const auto Handle = Material->GetGraphChanges().Subscribe(*Material.Get(), [&](const auto&) {
+	const auto Handle = Material->GetGraphChanges().Subscribe([&](const auto&) {
 		MaximumDepth = std::max(MaximumDepth, ++Depth);
 		if (++Events == 1)
 		{
@@ -428,17 +397,17 @@ TEST(FMaterialGraphOperationsTests, GraphPositionUpdatesAndReentrantPublicationA
 	Material->GetGraphChanges().Unsubscribe(Handle);
 }
 
-TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatchAndSuppressNetNoOps)
+TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatch)
 {
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	auto& Source = Function->GetGraphChanges();
 	int Calls = 0;
 	FDelegateHandle First, Second;
-	First = Source.Subscribe(*Function.Get(), [&](const auto&) {
+	First = Source.Subscribe([&](const auto&) {
 		++Calls;
 		Source.Unsubscribe(Second);
 	});
-	Second = Source.Subscribe(*Function.Get(), [&](const auto&) {
+	Second = Source.Subscribe([&](const auto&) {
 		++Calls;
 		Source.Unsubscribe(First);
 	});
@@ -448,10 +417,8 @@ TEST(FMaterialGraphOperationsTests, ChangeObserversCanDetachDuringDispatchAndSup
 	{
 		FScopedMaterialGraphChange Batch(*Function.Get());
 		ASSERT_TRUE(Function->SetFunctionPresentation(Moved));
-		ASSERT_TRUE(Function->SetFunctionPresentation(Original));
+		EXPECT_EQ(Calls, 0);
 	}
-	EXPECT_EQ(Calls, 0);
-	ASSERT_TRUE(Function->SetFunctionPresentation(Moved));
 	EXPECT_EQ(Calls, 1);
 	Source.Unsubscribe(First);
 	Source.Unsubscribe(Second);
@@ -469,7 +436,7 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	ASSERT_TRUE(Source); ASSERT_TRUE(Destination);
 	const auto Input = Testing::ExpressionInput(Destination->front(), 0);
 	uint32 Notifications = 0;
-	const auto Observer = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) { ++Notifications; });
+	const auto Observer = Material->GetGraphChanges().Subscribe([&](const auto&) { ++Notifications; });
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Pending = Transactions->Begin("test", "Other operation");
 	ASSERT_GE(Pending, 0);

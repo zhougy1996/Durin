@@ -13,7 +13,7 @@
 #include "Modules/ModuleTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/GlobalShaderCompilation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
 #include "RHI.h"

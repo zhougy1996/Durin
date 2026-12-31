@@ -182,7 +182,6 @@ TEST(FMaterialExpressionCompilerTests, InvalidEditRetiresTheProgramAndAValidEdit
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionVector4Parameter> Color(NewObject<DMaterialExpressionVector4Parameter>(Durin::GetTransientPackage(), "Color"));
 	Color->Id = {1, 2, 3, 1}; Color->Metadata = {.Id = {4, 5, 6, 7}, .Name = "Color"}; Color->DefaultValue = {.2, .4, .6, 0};
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Roughness(NewObject<DMaterialExpressionScalarConstant>(Durin::GetTransientPackage(), "Roughness"));
@@ -241,7 +240,6 @@ TEST(FMaterialExpressionCompilerTests, FunctionCustomOutputsAreNeitherMaterialRo
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
 
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 	Call->Id = FGuid::NewGuid();
 	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
@@ -630,7 +628,6 @@ TEST(FMaterialExpressionCompilerTests, MissingFunctionIsEditableButCannotCompile
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialExpressionMakeMaterialAttributes> Value(NewObject<DMaterialExpressionMakeMaterialAttributes>());
 	Value->Id = FGuid::NewGuid();

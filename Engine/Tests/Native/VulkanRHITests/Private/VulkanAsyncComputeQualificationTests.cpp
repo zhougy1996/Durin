@@ -224,8 +224,9 @@ namespace Durin::VulkanRHI
 		FShaderCompileOptions ComputeOptions(Target);
 		ComputeOptions.EntryPoints = {"ComputeMain"};
 		ComputeOptions.Frequencies = {EShaderFrequency::Compute};
-		const auto Compile = [](const auto& Options) {
-			return FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/AsyncReaders", Options);
+		const auto Compile = [](auto Options) {
+			Options.VirtualShaderPath = "/Engine/Qualification/AsyncReaders";
+			return FShaderCompilingManager::Get().CompileMountedSync(Options);
 		};
 		const auto Graphics = Compile(GraphicsOptions);
 		const auto Compute = Compile(ComputeOptions);

@@ -468,7 +468,6 @@ namespace
 
 		auto SetUp() -> void override
 		{
-			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			Material->CacheResourceShadersForRendering(BaseParams.FeatureLevel, EMaterialShaderPrecompileMode::Synchronous);
 			auto Params = FMaterialPSOPrecacheParams::FromMaterial(*Material, BaseParams.FeatureLevel);
 			ASSERT_TRUE(Params);

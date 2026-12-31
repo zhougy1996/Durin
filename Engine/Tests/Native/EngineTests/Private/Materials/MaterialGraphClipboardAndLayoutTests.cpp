@@ -435,7 +435,6 @@ TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndRepla
 {
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> MaterialGraph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialGraph> FunctionGraph(DMaterialGraph::Create(*Function));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -506,8 +505,6 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	auto* Source = Testing::MakeGraphMaterial();
 	auto* Target = Testing::MakeGraphMaterial();
 	TStrongObjectPtr<DObject> RetainedTarget(Target);
-	Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	Target->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> SourceDocumentAuthoringGraph(DMaterialGraph::Create(*Source));
 	const auto Call = Testing::CreatedNodeId(SourceDocumentAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
@@ -756,7 +753,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 	EXPECT_EQ(WeakTexture.Get(), nullptr);
 }
 
-TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsTheReplayBaseline)
+TEST(FMaterialGraphOperationsTests, MoveRestoresRootAndExpressionPositionsOnReplay)
 {
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -765,35 +762,20 @@ TEST(FMaterialGraphOperationsTests, MovePublishesOnlyChangedPositionsAndKeepsThe
 	ASSERT_TRUE(Moved && Stationary);
 	const auto RootId = Graph->GetRootNode()->GetView().Node.Id;
 	const auto Start = Material->GetRootPosition();
-	std::vector<FMaterialGraphChangeSet> Events;
-	auto& Notifications = Material->GetGraphChanges();
-	const auto Subscription = Notifications.Subscribe(*Material, [&](const auto& Event) { Events.push_back(Event); });
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const std::array Positions{FMaterialGraphNodePosition{*Moved, 400, 240},
 		FMaterialGraphNodePosition{*Stationary, 200, 80},
 		FMaterialGraphNodePosition{RootId, Start.first + 25, Start.second + 35}};
-	const auto CheckMove = [&](const FMaterialGraphChangeSet& Event) {
-		EXPECT_EQ(Event.Flags, EMaterialGraphChange::RootPosition);
-		ASSERT_EQ(Event.Nodes.size(), 1u);
-		EXPECT_EQ(Event.Nodes.front().NodeId, *Moved);
-		EXPECT_EQ(Event.Nodes.front().Flags, EMaterialGraphNodeChange::Position);
-	};
 	ASSERT_TRUE(Graph->MoveSelection(Positions));
-	ASSERT_EQ(Events.size(), 1u);
-	CheckMove(Events.back());
-	Notifications.PublishPresentation(*Material);
-	ASSERT_EQ(Events.size(), 1u);
+	EXPECT_EQ(Graph->FindNode(*Stationary)->GetView().Presentation.X, 200);
 	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_EQ(Events.size(), 2u);
-	CheckMove(Events.back());
+	EXPECT_EQ(Graph->FindNode(*Stationary)->GetView().Presentation.X, 200);
 	EXPECT_EQ(Graph->FindNode(*Moved)->GetView().Presentation.X, 40);
 	EXPECT_EQ(Material->GetRootPosition(), Start);
 	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_EQ(Events.size(), 3u);
-	CheckMove(Events.back());
+	EXPECT_EQ(Graph->FindNode(*Stationary)->GetView().Presentation.X, 200);
 	EXPECT_EQ(Graph->FindNode(*Moved)->GetView().Presentation.X, 400);
 	EXPECT_EQ(Material->GetRootPosition(), (std::pair{Start.first + 25, Start.second + 35}));
-	Notifications.Unsubscribe(Subscription);
 }
 
 TEST(FMaterialGraphOperationsTests, FunctionLayoutUsesPositionHistoryAndPreservesLabels)

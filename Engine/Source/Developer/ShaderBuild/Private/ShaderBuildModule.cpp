@@ -16,13 +16,13 @@ namespace Durin
 	class FShaderBuildModule final : public IShaderBuildModule
 	{
 	public:
-		auto CompileMounted(std::string_view Path, const FShaderCompileOptions& CompileOptions,
+		auto CompileMounted(const FShaderCompileOptions& CompileOptions,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
-			-> FShaderBuildHandle override
-		{ return Builder->CompileMounted(Path, CompileOptions, std::move(Options), std::move(Completion)); }
+			-> void override
+		{ return Builder->CompileMounted(CompileOptions, std::move(Options), std::move(Completion)); }
 
 		auto CompileGenerated(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
-			FShaderBuildCompletion Completion) -> FShaderBuildHandle override
+			FShaderBuildCompletion Completion) -> void override
 		{ return Builder->CompileGenerated(std::move(Request), std::move(Options), std::move(Completion)); }
 
 		auto GetBuildVersion() const -> uint64 override { return Builder->GetBuildVersion(); }
@@ -65,16 +65,13 @@ namespace Durin
 		auto GetCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled) -> FShaderCompletion override
 		{ return BuildCookShaderInputIdentity(*Builder, OutIdentity, IsCancelled); }
 
-		auto BuildCookedLibrary(
-			EShaderTargetPlatform TargetPlatform,
-			EShaderTargetProfile TargetProfile,
-			FByteBuffer& OutBytes,
+		auto CompileLibraryShaders(
+			EShaderTargetPlatform TargetPlatform, EShaderTargetProfile TargetProfile, FCompiledShaderMapSink OnCompiled,
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts,
-			const std::function<bool()>& IsCancelled,
-			const FMaterialShaderCodeTable& MaterialCode) -> FShaderCompletion override
+			const std::function<bool()>& IsCancelled) -> FShaderCompletion override
 		{
-			return ProduceCookedShaderLibrary(
-				*Builder, TargetPlatform, TargetProfile, OutBytes, std::move(Artifacts), IsCancelled, MaterialCode);
+			return CompileLibraryShadersForCook(
+				*Builder, TargetPlatform, TargetProfile, OnCompiled, std::move(Artifacts), IsCancelled);
 		}
 
 		// Resident until normal editor/tool shutdown; dynamic reloading is unsupported.

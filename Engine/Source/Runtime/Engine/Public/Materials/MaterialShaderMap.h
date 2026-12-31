@@ -22,8 +22,6 @@ namespace Durin
 	// Bump when the material pass or shader output contract changes.
 	inline constexpr uint32 MaterialPassContractVersion = 43;
 
-	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
-
 	class FMaterialRenderRepresentation;
 	struct FMaterialUniformInputs;
 	struct FMaterialShaders;
@@ -39,7 +37,6 @@ namespace Durin
 	};
 #endif
 
-	struct FMaterialShaderRecord;
 
 	struct FMaterialSceneTextureRequirement
 	{
@@ -125,9 +122,6 @@ namespace Durin
 		FMaterialCompilationOutput CompilationOutput;
 		FMaterialShaderMapId ShaderMapId;
 		FUniformProgram UniformProgram;
-#if DURIN_WITH_EDITOR
-		std::vector<FMaterialShaderRecord> CookShaders;
-#endif
 	public:
 		ENGINE_API ~FMaterialShaderMap();
 		FShaderTargetIdentity Target;
@@ -152,11 +146,12 @@ namespace Durin
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 	private:
 #if DURIN_WITH_EDITOR
-		friend struct FMaterialShaderMapCompilation;
+		friend class FShaderCompilingManager;
 #endif
 		friend struct FMaterialCookedMapCodec;
 		FMaterialShaderMap();
-		auto Finalize(std::vector<FMaterialShaderRecord> Shaders, std::vector<FShaderCode> Stages, const FShaderCookedLibrary* Library) -> FShaderOperationResult;
+		auto LoadCookedShaders(FMemoryReader& Reader,
+			const FShaderCookedLibrary& Library) -> FShaderOperationResult;
 	};
 
 }

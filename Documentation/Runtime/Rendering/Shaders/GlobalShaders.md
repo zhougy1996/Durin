@@ -16,9 +16,11 @@ select `FMeshMaterialShader` instances by type and permutation within a
 single vertex factory partition. Both categories belong to material maps.
 
 RenderCore owns `FGlobalShader`, its type registry and the process
-`FGlobalShaderMap`. Engine owns the material categories. Its
-`CompileGlobalShaderMap` selects the registered sets for the active profile
-and supplies the editor job submission callback to RenderCore. A shader class declares its
+`FGlobalShaderMap`. Engine owns the material categories and the global
+compilation workflow. [CompileGlobalShaderMap](../../../../Engine/Source/Runtime/Engine/Private/Shader/ShaderCompiler.cpp)
+selects the registered sets for the active profile and either loads cooked
+sections or submits authored jobs to Engine's shader compiling manager.
+A shader class declares its
 metadata with `DURIN_DECLARE_GLOBAL_SHADER`; exactly one translation unit
 defines registration with `DURIN_IMPLEMENT_GLOBAL_SHADER`. Static registration
 finishes while the defining module loads. Duplicate names fail immediately,
@@ -45,8 +47,9 @@ fixed Renderer family retains a private-map compatibility path.
 
 Renderer startup prepares the registered global sets eligible for the active profile.
 It joins authored compilation or loads cooked outputs, then queues publication before
-renderer startup resources. The render thread publishes the complete map only after
-every section passes shader-map initialization. Each pass obtains its stages through
+renderer startup resources. Engine prepares the sections and the render
+thread installs the complete map only after every section passes shader-map
+initialization. Each pass obtains its stages through
 `GetGlobalShaderMap().GetShader<T>()`. A `TShaderMapRef<T>` retains its
 published section. A plain `TShaderRef<T>` borrows the shader from
 its map. Callers keep that map alive through use.
@@ -75,7 +78,7 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat validates physical descriptors and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v16, shared compiler output v17, and DSLB v22 preserve those bytes.
+DSHD v17, shared compiler output v17, and DSLB v25 preserve those bytes.
 Cook binds each registered type against its immutable compiler output.
 Game resolves each saved type name to its registered owner and relocates bindings before
 publishing the set. Device bytecode remains independently addressable.
@@ -95,8 +98,11 @@ cache and serialization paths do not construct code owners or layouts.
 
 ## Publication and Failure Recovery
 
-Shader reload prepares a replacement for the published map. Render-frame processing
-installs it once all sections succeed. Pending, failed, and canceled replacements
+Shader reload prepares a replacement for the published map. The shader
+compiling manager owns outstanding batches and collects them during asset
+compilation processing or an explicit drain. Once a batch succeeds, Engine
+queues a render command to install its sections. A later reload or map
+shutdown invalidates any older outstanding publication. Pending, failed, and canceled replacements
 leave the published sections available to typed lookups. Passes supply their RHI
 shaders and render state to the graphics or compute PSO cache.
 An unchanged initializer reuses its pipeline across frames and map publications.
@@ -116,10 +122,15 @@ shader data shutdown. A different target or profile requires a fresh
 process. In Game the registration still supplies permutation eligibility
 while the compilation environment callback is absent.
 
-Engine submits mounted shaders through the shader compiling manager. Requests
-start on submission and can complete immediately. Their handles track the
-backend work through completion. Startup and tools may wait explicitly.
-Render-thread demand stays nonblocking. See [shader request lifetime](ShaderCache.md#concurrency-and-lifecycle).
+Engine registers each global batch before submitting its mounted shaders.
+Global and material jobs share the same queues and results table.
+The pending count covers the actual submissions. Invalid inputs fill
+their own error slots before dispatch. Startup waits for its compilation
+ID outside the queue lock. Render-thread reloads publish immediately
+when ready and leave unfinished batches for asset compilation processing.
+A newer batch removes older queued jobs and discards late results without
+canceling shared backend work.
+See [shader request lifetime](ShaderCache.md#concurrency-and-lifecycle).
 
 Thumbnail passes read global shaders from the published map.
 Material passes read the
@@ -133,7 +144,10 @@ Renderer owns command admission but passes values
 and callbacks explicitly; RenderCore has no dependency on Renderer and no
 pointer to `FRendererResourceCoordinator`.
 
-Shutdown closes Renderer admission, releases consumer pipelines and typed
+The engine loop closes asset compilation and drains accepted shader jobs
+while the render queue still accepts publication commands. Standalone hosts
+that submit asynchronous reloads must also drain them before stopping the queue.
+Renderer shutdown closes admission, releases consumer pipelines and typed
 refs, clears the global map, and only then permits RHI
 and module teardown. RHI also broadcasts a pre-shutdown resource-release event;
 Engine registers and removes its callback with module startup/shutdown so

@@ -15,7 +15,7 @@
 #include "NativeTestSupport.h"
 #include "Shader/ShaderData.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/GlobalShaderCompilation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 #include "Shader/Shader.h"
@@ -48,10 +48,13 @@ namespace Durin
 		FShaderCompletion CookCompletion;
 		Durin::FByteBuffer First;
 		Durin::FByteBuffer Second;
-		ASSERT_TRUE(([&] {
-			return (CookCompletion = BuildCookedShaderLibrary(Platform, EShaderTargetProfile::Game, First))
-				&& (CookCompletion = BuildCookedShaderLibrary(Platform, EShaderTargetProfile::Game, Second));
-		})()) << CookCompletion.Error;
+		for (auto* Bytes : {&First, &Second})
+		{
+			FShaderLibraryCooker Session(Platform, EShaderTargetProfile::Game);
+			CookCompletion = CompileCookedShaderMaps(Platform, EShaderTargetProfile::Game);
+			ASSERT_TRUE(CookCompletion) << CookCompletion.Error;
+			ASSERT_TRUE(Session.Save(*Bytes));
+		}
 		EXPECT_EQ(First, Second);
 
 		std::vector<FShaderRuntimeRequest> Requests;

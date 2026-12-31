@@ -2,18 +2,16 @@
 
 #include "CoreMinimal.h"
 
-#include "Shader/ShaderCookedLibrary.h"
+#include "Shader/IShaderBuildModule.h"
 
 namespace Durin
 {
 	class FShaderBuilder;
+	class FShaderSourceArtifacts;
 
-	auto ProduceCookedShaderLibrary(
+	auto CompileLibraryShadersForCook(
 		FShaderBuilder& Builder,
-		EShaderTargetPlatform TargetPlatform,
-		EShaderTargetProfile TargetProfile,
-		FByteBuffer& OutBytes,
+		EShaderTargetPlatform TargetPlatform, EShaderTargetProfile TargetProfile, FCompiledShaderMapSink OnCompiled,
 		std::shared_ptr<const FShaderSourceArtifacts> Artifacts = {},
-		const std::function<bool()>& IsCancelled = {},
-		const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion;
+		const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
 }

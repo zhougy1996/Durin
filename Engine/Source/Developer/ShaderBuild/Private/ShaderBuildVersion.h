@@ -9,7 +9,7 @@ namespace Durin::ShaderBuildPrivate
 	inline constexpr uint32 CompileAlgorithmRevision = 8;
 	inline constexpr uint32 ReflectionAlgorithmRevision = 11;
 	inline constexpr uint32 MetalTranslationAlgorithmRevision = 8;
-	inline constexpr uint32 LibraryProductionRevision = 2;
+	inline constexpr uint32 LibraryProductionRevision = 5;
 
 	SHADERBUILD_API auto BuildVersion(std::string_view CompilerEnvironment) -> uint64;
 }

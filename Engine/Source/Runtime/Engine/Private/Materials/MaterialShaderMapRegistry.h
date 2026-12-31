@@ -4,22 +4,11 @@
 
 namespace Durin
 {
-	// The same lock protects ID lookup and the manager's consumer transactions.
+	// Only finalized maps are visible here. The registry never keeps a map alive.
 	struct FMaterialShaderMapRegistry
 	{
-		struct FEntry
-		{
-			std::weak_ptr<const FMaterialShaderMap> Resident;
-			uint64 CompilingId = 0;
-
-			auto Publish(std::shared_ptr<const FMaterialShaderMap> Map) -> std::shared_ptr<const FMaterialShaderMap>;
-		};
-
-		static std::mutex Mutex;
-		static auto Find(FMaterialShaderMapId Id) -> FEntry*;
-		static auto FindOrAdd(FMaterialShaderMapId Id) -> FEntry&;
-
-		static auto RegisterCooked(std::shared_ptr<const FMaterialShaderMap> Map) -> std::shared_ptr<const FMaterialShaderMap>;
+		static auto Find(FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialShaderMap>;
+		static auto Register(std::shared_ptr<const FMaterialShaderMap> Map) -> std::shared_ptr<const FMaterialShaderMap>;
 		static auto Clear() -> void;
 	};
 }

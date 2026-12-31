@@ -66,9 +66,7 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 	const auto Level = Harness.World->GetRenderScene()->GetFeatureLevel();
 	constexpr auto High = EMaterialQualityLevel::High;
 	constexpr auto Low = EMaterialQualityLevel::Low;
-	EXPECT_FALSE(Parent->HasUnsubmittedEdits());
-	EXPECT_FALSE(Leaf->HasUnsubmittedEdits());
-	EXPECT_FALSE(Leaf->HasPendingCompilation());
+	EXPECT_EQ(Leaf->HasPendingCompilation(), Base->HasPendingCompilation());
 	EXPECT_FALSE(Leaf->GetMaterialResource(Level, Low));
 	ASSERT_TRUE(RequestMaterialRecompile(*Leaf));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Leaf);
@@ -112,7 +110,6 @@ TEST_F(FMaterialSceneTests, DepthOverridesSurvivePermutationChangesAndReturnToIn
 	ASSERT_TRUE(Leaf->SetPropertyOverrides(Depth));
 	Check(EMaterialDepthWritePolicy::Enabled, "Rough");
 	CheckOwners(Base);
-	EXPECT_FALSE(Leaf->HasUnsubmittedEdits());
 	EXPECT_FALSE(Leaf->HasPendingCompilation());
 	ASSERT_TRUE(Leaf->SetPropertyOverrides({}));
 	ASSERT_TRUE(Leaf->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
@@ -211,7 +208,6 @@ TEST_F(FMaterialSceneTests, QualitySwitchPreparesMissingMapsAndFailedDrawsDoNotR
 	constexpr auto High = EMaterialQualityLevel::High;
 	constexpr auto Low = EMaterialQualityLevel::Low;
 	auto* Base = NewObject<DMaterial>();
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Testing::FMaterialTestGraph Graph;
 	auto* Switch = Graph.Add<DMaterialExpressionQualitySwitch>();
 	Switch->High = {Graph.Parameter("Fine")};
@@ -229,8 +225,7 @@ TEST_F(FMaterialSceneTests, QualitySwitchPreparesMissingMapsAndFailedDrawsDoNotR
 	ASSERT_TRUE(SetMaterialQualityLevel(High));
 	auto* Proxy = Leaf->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
-	EXPECT_FALSE(Leaf->GetMaterialResource(Level, High));
-	EXPECT_FALSE(Base->HasPendingCompilation());
+	EXPECT_EQ(Leaf->GetMaterialResource(Level, High), Base->GetMaterialResource(Level, High));
 	Leaf->CacheResourceShadersForRendering(Level, High, EMaterialShaderPrecompileMode::Background);
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Leaf);
 	EXPECT_TRUE(Base->HasPendingCompilation());
@@ -250,7 +245,13 @@ TEST_F(FMaterialSceneTests, QualitySwitchPreparesMissingMapsAndFailedDrawsDoNotR
 		FlushRenderingCommands();
 	};
 	CheckView(High, {});
-	ASSERT_TRUE(Testing::CompileForRendering(*Leaf, High, Level));
+	// Detach the last consumer and request the same input again before draining old jobs.
+	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Base);
+	ASSERT_FALSE(Base->HasPendingCompilation());
+	Leaf->CacheResourceShadersForRendering(Level, High, EMaterialShaderPrecompileMode::Background);
+	ASSERT_TRUE(Base->HasPendingCompilation());
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Leaf);
+	ASSERT_TRUE(Base->GetGameThreadShaderMap(Level, High));
 	CheckView(High, "Fine");
 	ASSERT_FALSE(Leaf->GetMaterialResource(Level, Low));
 	CheckView(Low, {});
@@ -347,7 +348,6 @@ TEST_F(FMaterialSceneTests, EmptyReplacementPSOSetResumesWithheldProxy)
 	using namespace Durin;
 	Testing::FRenderSceneHarness Harness;
 	auto* Material = NewObject<DMaterial>();
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Mesh = Testing::CreateDebugTriangle();
 	auto* Component = Harness.CreateStaticMeshComponent("Waiting");
 	Component->SetStaticMesh(Mesh);
@@ -544,16 +544,11 @@ TEST_F(FMaterialSceneTests, FunctionRenameRetiresPendingCompilationBeforePublish
 	ASSERT_TRUE(Call->SetMaterialFunction(Function.Get()));
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
 	ASSERT_TRUE(Graph.ApplyTo(*Root));
-	ASSERT_TRUE(Root->CompileEdits());
 	ASSERT_TRUE(Root->HasPendingCompilation());
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	Weight->Metadata.Name = "NewWeight";
 	FMaterialExpressionEditing::Publish(*Function);
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
-	EXPECT_FALSE(Root->GetGameThreadShaderMap());
-	EXPECT_TRUE(Root->HasUnsubmittedEdits());
-	ASSERT_TRUE(Root->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Root);
 	const auto Map = Root->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);

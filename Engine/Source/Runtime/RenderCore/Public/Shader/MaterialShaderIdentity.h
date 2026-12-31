@@ -10,7 +10,6 @@ namespace Durin
 {
 	// Stable labels for material keys and cooked archives. Empty means unsupported.
 	RENDERCORE_API auto GetMaterialTargetLabel(const FShaderTargetIdentity& Target) -> std::string_view;
-	RENDERCORE_API auto ParseMaterialTargetLabel(std::string_view Label) -> std::optional<FShaderTargetIdentity>;
 
 	// The compile target participates in this identity, including for cooked maps.
 	struct FMaterialShaderMapId

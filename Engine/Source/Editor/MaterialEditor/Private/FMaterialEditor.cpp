@@ -1,6 +1,5 @@
 #include "FMaterialEditor.h"
 #include "Framework/EditorDecision.h"
-#include "Materials/ObjectCacheContext.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Graph/MMaterialGraph.h"
 #include "Graph/MaterialGraphEditorCommands.h"
@@ -221,8 +220,7 @@ namespace Durin::MaterialEditor
 		CaptureCanvasViewport();
 		auto Session = std::make_shared<FMaterialEditingSession>();
 		std::string Error;
-		if (!Session->Initialize(Source, ProfileSettings->bAutoCompile
-			? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual, Error))
+		if (!Session->Initialize(Source, Error))
 		{
 			SetError(std::move(Error));
 			return false;
@@ -279,8 +277,19 @@ namespace Durin::MaterialEditor
 			return false;
 		}
 		std::string Error;
+		if (!IsFunctionEditor() && GetMaterialSession()->GetDraftChange() == EMaterialGraphChange::Graph)
+		{
+			const auto* Preview = GetMaterialSession()->GetWorkingMaterial();
+			if (GetActiveAsset()->GetObjectPath() != DMaterial::DefaultMaterialObjectPath
+				&& !Preview->GetGameThreadShaderMap() && !Preview->GetMaterialResourceDiagnostics().empty())
+			{
+				const auto Choice = ShowEditorDecision("Material compilation failed",
+					"The preview has compile errors. Apply the graph anyway?", "Apply", "Cancel");
+				if (!IsCurrent() || Choice != EEditorDecision::Primary) return false;
+			}
+		}
 		const bool bSucceeded = IsFunctionEditor()
-			? GetFunctionSession()->Publish(Error) : GetMaterialSession()->FinishAndApply(Error);
+			? GetFunctionSession()->Publish(Error) : GetMaterialSession()->Apply(Error);
 		if (!IsCurrent()) return false;
 		if (!bSucceeded)
 		{
@@ -473,14 +482,12 @@ namespace Durin::MaterialEditor
 		Button("Compile", [](auto& Editor) {
 			if (Editor.IsFunctionEditor()) Editor.GetFunctionSession()->Preview.RequestRefresh();
 			else if (Editor.EndCanvasInteraction())
-				Editor.GetMaterialSession()->GetWorkingMaterial()->CompileEdits();
+				Editor.GetMaterialSession()->CompilePreview();
 		});
 		if (!IsFunctionEditor())
 		{
 			Button("Cancel compile", [](auto& Editor) {
-				FObjectCacheContext Context;
-				for (auto* Owner : Context.GetMaterialsAffectedByMaterial(Editor.GetActiveMaterial()))
-					if (IsValid(Owner)) Owner->CancelEditCompilation();
+				Editor.GetMaterialSession()->CancelPreview();
 			});
 			Button("Preferences", [](auto& Editor) { FEditorSettingsRegistry::Get().RequestOpen(Editor.GetPreferencesPageId()); });
 		}
@@ -524,6 +531,7 @@ namespace Durin::MaterialEditor
 			auto Draft = GetMaterialSession();
 			GetOrCreateCanvas();
 			Material = Draft->GetWorkingMaterial();
+			Draft->TickPreview(ProfileSettings->bAutoCompile);
 			if (ProfileSettings->bPreviewVisible && !Draft->Preview) Draft->Preview = std::make_shared<FMaterialPreview>(GetWindowId());
 			Preview = Draft->Preview;
 		}
@@ -545,7 +553,6 @@ namespace Durin::MaterialEditor
 		if (Material)
 		{
 			if (Material->HasPendingCompilation()) State += "   Compiling";
-			else if (const auto* Owner = Material->ResolveShaderResourceOwner(); Owner && Owner->HasScheduledEdits()) State += "   Compile scheduled";
 			Issues = Material->GetMaterialResourceDiagnostics();
 			for (const auto& Diagnostic : Issues) Message += Diagnostic.Message + "\n";
 			if (auto* Source = Cast<DMaterial>(Asset))

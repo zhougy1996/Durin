@@ -6,7 +6,6 @@
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialUpdateContext.h"
-#include "Materials/ObjectCacheContext.h"
 #include "Materials/Material.h"
 #include "MaterialCachedData.h"
 #include "Materials/MaterialCustomVersion.h"
@@ -58,40 +57,10 @@ namespace Durin
 		const auto Copy = StaticDuplicateObjectEx({.SourceObject = this, .DestOuter = &WorkingPackage,
 			.DestName = GetFName(), .ApplyFlags = EObjectFlags::Transient});
 		if (!Copy) return std::unexpected(ToString(Copy.error()));
-		return static_cast<DMaterial*>(*Copy);
+		auto* Preview = static_cast<DMaterial*>(*Copy);
+		Preview->bIsPreviewMaterial = true;
+		return Preview;
 	}
-
-	auto DMaterial::SetEditCompileMode(EMaterialEditCompileMode Mode) -> void
-	{
-		if (EditCompileMode == Mode) return;
-		EditCompileMode = Mode;
-		FObjectCacheContext Context;
-		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner))
-			{
-				if (!Owner->HasUnsubmittedEdits()) continue;
-				const auto Resolved = ResolveMaterialProperties(*Owner);
-				Owner->RescheduleMaterialEdit(Resolved ? &*Resolved : nullptr);
-			}
-	}
-
-	auto DMaterial::UpdatePreviewMaterial() -> void
-	{
-		if (EditCompileMode == EMaterialEditCompileMode::Automatic && HasUnsubmittedEdits())
-			RequestMaterialRecompile(*this);
-	}
-
-	auto DMaterial::CompileEdits() -> bool
-	{
-		FObjectCacheContext Context;
-		bool bAccepted = RequestMaterialRecompile(*this);
-		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner) && Owner != this && Owner->ResolveShaderResourceOwner() == Owner)
-				bAccepted = RequestMaterialRecompile(*Owner) && bAccepted;
-		return bAccepted;
-	}
-
-
 
 	auto DMaterial::GetMaterialGraphPresentation() const -> FMaterialGraphPresentation
 	{
@@ -104,7 +73,7 @@ namespace Durin
 		if (!Private::ApplyExpressionLayout(GetExpressionCollection(), InPresentation))
 			return;
 		MarkPackageDirty();
-		GraphChanges.PublishPresentation(*this);
+		GraphChanges.Publish(EMaterialGraphChange::Layout);
 	}
 #endif
 
@@ -153,7 +122,7 @@ namespace Durin
 				.RefreshBindings = bDomainChanged || bGraphChanged}.Update(*this);
 		else if (bGraphChanged)
 			RebindMaterialParameters();
-		GraphChanges.Publish(*this);
+		GraphChanges.Publish();
 	}
 
 	auto DMaterial::SetStaticProperties(const FMaterialStaticProperties& Properties) -> std::expected<void, std::string>
@@ -227,7 +196,7 @@ namespace Durin
 		else
 		{
 			UpdateMaterialParameters(Entry->GetKey(), &Entry->Value);
-			GraphChanges.Publish(*this);
+			GraphChanges.Publish();
 		}
 		NotifyObjectPropertyChanged(*this, {});
 		return {};
@@ -393,9 +362,9 @@ namespace Durin
 				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->RefreshFunctionBindings();
 		CachedExpressionData = RebuildCachedExpressionData();
 		if (CachedExpressionData->Error) return;
-		// The editor submits the first preview after the working graph and compile mode are ready.
+		// The editor submits the first preview after the working graph is ready.
 		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
-		GraphChanges.Publish(*this);
+		GraphChanges.Publish();
 #else
 		DURIN_ERROR("PostLoad '{}': authored materials require editor-only data support.", GetObjectPath());
 #endif
@@ -412,7 +381,7 @@ namespace Durin
 		if (!bGraphChanged && !bConfigurationChanged)
 		{
 			Super::PostEditChangeProperty(Event);
-			if (Event.MemberProperty) GraphChanges.Publish(*this);
+			if (Event.MemberProperty) GraphChanges.Publish();
 			return;
 		}
 		// Object replay restores every participant before PostTransacted publishes the edit.
@@ -429,11 +398,7 @@ namespace Durin
 				CachedExpressionData->Parameters = std::move(Data->Parameters);
 			else CachedExpressionData = std::move(Data);
 		}
-		const auto Revision = GetMaterialContentRevision();
 		PublishMaterialEdit(Previous, bGraphChanged, bInteractive || bParameterDefault);
-		// Graph commands publish their own preview after the surrounding transaction.
-		if (!Event.Path.empty() && GetMaterialContentRevision() != Revision)
-			UpdatePreviewMaterial();
 	}
 #endif
 }

@@ -1,4 +1,3 @@
-#include "Materials/MaterialExpressionSnapshot.h"
 #include "Materials/MaterialParameters.h"
 #include "Materials/MaterialGraphChanges.h"
 #include "DObject/Class.h"
@@ -312,21 +311,6 @@ namespace Durin
 	{
 		return Left.GetClass() == Right.GetClass() && SameAuthoredFields(*Left.GetClass(), &Left, &Right);
 	}
-
-	auto CaptureMaterialExpressionProperties(const DMaterialExpression& Expression,
-		std::vector<FPropertyValueSnapshotPayload>& OutProperties) -> bool
-	{
-		bool bValid = true;
-		Expression.GetClass()->ForEachProperty([&](FProperty* Property) {
-			if (Property->NamePrivate == FName("EditorLayout")) return;
-			for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
-			{
-				auto& Payload = OutProperties.emplace_back();
-				bValid &= CapturePropertyValuePayload(Property, &Expression, Index, Payload).has_value();
-			}
-		});
-		return bValid;
-	}
 #endif
 
 	FMaterialExpressionInput::FMaterialExpressionInput(DMaterialExpression* Upstream, int32 Index, FGuid NamedOutput)
@@ -484,7 +468,7 @@ namespace Durin
 		{
 			if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("EditorLayout"))
 			{
-				GetMaterialGraphChangeSource(*Owner).PublishPresentation(*Owner);
+				GetMaterialGraphChangeSource(*Owner).Publish(EMaterialGraphChange::Layout);
 				return;
 			}
 			if (auto* Material = Cast<DMaterial>(Owner); Material && Event.MemberProperty && Event.MemberProperty->NamePrivate == "DefaultValue")

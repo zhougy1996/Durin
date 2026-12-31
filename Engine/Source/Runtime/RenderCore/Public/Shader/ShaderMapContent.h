@@ -3,9 +3,6 @@
 #include "CoreMinimal.h"
 #include "RenderCoreAPI.h"
 #include "ShaderCore.h"
-#if DURIN_WITH_EDITOR
-#include "Shader/ShaderCompilerCore.h"
-#endif
 #include "Shader/ShaderParameterMap.h"
 
 namespace Durin
@@ -46,16 +43,5 @@ namespace Durin
 		const FShaderBindingContext* Context = nullptr;
 
 		RENDERCORE_API auto Resolve(const FShaderCode& Stage) const -> std::expected<FResolvedShaderBindings, std::string>;
-	};
-
-	struct FShaderMapBuildContent
-	{
-		std::vector<FShaderMapEntry> Entries;
-		std::vector<FShaderCode> Resources;
-
-#if DURIN_WITH_EDITOR
-		RENDERCORE_API static auto Build(std::span<const FShaderType* const> Types, const FShaderCompilerResult& Output,
-			const FShaderTargetIdentity& Target) -> std::expected<FShaderMapBuildContent, std::string>;
-#endif
 	};
 }

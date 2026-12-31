@@ -9,21 +9,7 @@ namespace Durin
 {
 	struct FMaterialShaderEntryDescriptor;
 
-	// Portable input to shader construction. Only Cook producers retain it after finalization.
-	struct FMaterialShaderRecord
-	{
-		FMaterialShaderVariant Variant;
-		FShaderBindingContent Bindings;
-		uint32 ResourceIndex = INDEX_NONE_U32;
-#if DURIN_WITH_EDITOR
-		bool bUsesMaterialTime = false;
-#endif
-	};
-
-	auto ValidateCookedMaterial(const FMaterialShaderMap& Map, std::span<const FMaterialShaderRecord> Shaders,
-		size_t StageCount) -> bool;
-	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
-		const FMaterialShaderSelectionContext& Context) -> std::set<FMaterialShaderVariant>;
+	auto ValidateCookedMaterial(const FMaterialShaderMap& Map) -> bool;
 
 	struct FMaterialEntryRootSelection
 	{

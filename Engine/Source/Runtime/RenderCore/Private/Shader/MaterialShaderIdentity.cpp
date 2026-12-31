@@ -22,11 +22,4 @@ namespace Durin
 			if (Target == Profile.Target) return Profile.Label;
 		return {};
 	}
-
-	auto ParseMaterialTargetLabel(std::string_view Label) -> std::optional<FShaderTargetIdentity>
-	{
-		for (const auto& Profile : Profiles)
-			if (Label == Profile.Label) return Profile.Target;
-		return std::nullopt;
-	}
 }

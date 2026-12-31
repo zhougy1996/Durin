@@ -23,53 +23,40 @@ namespace Durin
 		return ShaderMapId;
 	}
 
-	std::mutex FMaterialShaderMapRegistry::Mutex;
 	namespace
 	{
-		std::unordered_map<FMaterialShaderMapId, FMaterialShaderMapRegistry::FEntry> Maps;
+		std::mutex ResidentMutex;
+		std::unordered_map<FMaterialShaderMapId, std::weak_ptr<const FMaterialShaderMap>> ResidentMaps;
 		size_t NextSweep = 64;
 	}
 
-	auto FMaterialShaderMapRegistry::Find(FMaterialShaderMapId Id) -> FEntry*
+	auto FMaterialShaderMapRegistry::Find(FMaterialShaderMapId Id) -> std::shared_ptr<const FMaterialShaderMap>
 	{
-		const auto It = Maps.find(Id);
-		return It == Maps.end() ? nullptr : &It->second;
+		std::lock_guard Lock(ResidentMutex);
+		const auto It = ResidentMaps.find(Id);
+		return It == ResidentMaps.end() ? nullptr : It->second.lock();
 	}
 
-	auto FMaterialShaderMapRegistry::FindOrAdd(FMaterialShaderMapId Id) -> FEntry&
-	{
-		if (auto* Entry = Find(Id)) return *Entry;
-		if (Maps.size() >= NextSweep)
-		{
-			std::erase_if(Maps, [](const auto& Pair) {
-				return !Pair.second.CompilingId && Pair.second.Resident.expired();
-			});
-			NextSweep = std::max<size_t>(64, Maps.size() * 2);
-		}
-		return Maps[Id];
-	}
-
-	auto FMaterialShaderMapRegistry::FEntry::Publish(std::shared_ptr<const FMaterialShaderMap> Map)
-		-> std::shared_ptr<const FMaterialShaderMap>
-	{
-		if (auto Existing = Resident.lock()) return Existing;
-		Resident = Map;
-		return Map;
-	}
-
-	auto FMaterialShaderMapRegistry::RegisterCooked(std::shared_ptr<const FMaterialShaderMap> Map)
+	auto FMaterialShaderMapRegistry::Register(std::shared_ptr<const FMaterialShaderMap> Map)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
 		if (!Map || !Map->GetShaderMapId().IsValid()) return {};
-		std::lock_guard Lock(Mutex);
-		return FindOrAdd(Map->GetShaderMapId()).Publish(std::move(Map));
+		std::lock_guard Lock(ResidentMutex);
+		if (ResidentMaps.size() >= NextSweep)
+		{
+			std::erase_if(ResidentMaps, [](const auto& Pair) { return Pair.second.expired(); });
+			NextSweep = std::max<size_t>(64, ResidentMaps.size() * 2);
+		}
+		auto& Slot = ResidentMaps[Map->GetShaderMapId()];
+		if (auto Existing = Slot.lock()) return Existing;
+		Slot = Map;
+		return Map;
 	}
 
 	auto FMaterialShaderMapRegistry::Clear() -> void
 	{
-		std::lock_guard Lock(Mutex);
-		Maps.clear();
+		std::lock_guard Lock(ResidentMutex);
+		ResidentMaps.clear();
 		NextSweep = 64;
 	}
-
 }

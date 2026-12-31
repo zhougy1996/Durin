@@ -25,6 +25,9 @@
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstance.h"
 #include "Shader/ShaderCookedLibrary.h"
+#include "Shader/Shader.h"
+#include "Serialization/MemoryArchive.h"
+#include "Shader/IShaderBuildModule.h"
 #include "Misc/TargetIdentity.h"
 #include "../../../MaterialTestGraph.h"
 #include "Materials/MaterialExpressionSwitch.h"
@@ -220,47 +223,59 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 
 	FShaderCookedLibrary Library;
 	ASSERT_TRUE(FShaderCookedLibrary::Open(LibraryPath, ToShaderTargetPlatform(Platform).value(), EShaderTargetProfile::Game, {}, Library));
-	const auto StateBytes = FFileHelper::LoadFileToArray(Output / "Metadata/CookState.bin");
-	ASSERT_TRUE(StateBytes);
-	FCookState State;
-	const auto PublishedManifest = FFileHelper::LoadFileToArray(Output / "CookManifest.bin");
-	ASSERT_TRUE(PublishedManifest);
-	ASSERT_TRUE(DecodeCookState(*StateBytes, FXxHash128::HashBuffer(*PublishedManifest), State));
-	std::set<FXxHash128> ReferencedCode;
-	std::map<std::string, std::vector<FXxHash128>> PackageHashes;
-	for (const auto& Entry : State.Entries)
+	auto Bytes = FFileHelper::LoadFileToArray(LibraryPath);
+	ASSERT_TRUE(Bytes);
+	// Inspect the published DSLB directory to select material payloads for the damaged Game fixtures.
+	FMemoryReader Directory(*Bytes);
+	Directory.Seek(20);
+	uint32 Requests, Resources, Codes, Associations;
+	ASSERT_TRUE(Directory.ReadInteger(Requests) && Directory.ReadInteger(Resources)
+		&& Directory.ReadInteger(Codes) && Directory.ReadInteger(Associations));
+	Directory.Seek(60ull + 64ull * Requests + 32ull * (Resources + Codes));
+	std::set<FXxHash128> ReferencedResources;
+	std::map<FXxHash128, std::vector<FXxHash128>> PackageHashes;
+	for (uint32 Index = 0; Index < Associations; ++Index)
 	{
-		const auto& Hashes = Entry.MaterialShaderHashes;
-		if (Hashes.empty()) continue;
-		PackageHashes.emplace(Entry.VirtualPackagePath, Hashes);
-		ReferencedCode.insert(Hashes.begin(), Hashes.end());
-		for (auto Hash : Hashes)
+		FXxHash128 Package, Hash;
+		ASSERT_TRUE(Directory.ReadHash128(Package) && Directory.ReadHash128(Hash));
+		PackageHashes[Package].push_back(Hash);
+		if (!ReferencedResources.insert(Hash).second) continue;
+		auto Resource = Library.LoadResource(Hash);
+		ASSERT_TRUE(Resource);
+		for (const auto& Stage : (*Resource)->GetStages())
 		{
-			const auto Code = Library.LoadShaderCode(Hash);
+			const auto Code = Library.LoadShaderCode(Stage.GetCodeHash());
 			ASSERT_FALSE(Code.IsEmpty());
-			EXPECT_EQ(FXxHash128::HashBuffer(Code), Hash);
+			EXPECT_EQ(FXxHash128::HashBuffer(Code), Stage.GetCodeHash());
 		}
 	}
-	EXPECT_EQ(PackageHashes.at(BasePath.ToString()), PackageHashes.at(TextureInstancePath.ToString()));
-	EXPECT_NE(PackageHashes.at(BasePath.ToString()), PackageHashes.at(InstancePath.ToString()));
+	const auto& BaseResources = PackageHashes.at(FXxHash128::HashBuffer(BasePath.ToString()));
+	EXPECT_EQ(BaseResources, PackageHashes.at(FXxHash128::HashBuffer(TextureInstancePath.ToString())));
+	EXPECT_NE(BaseResources, PackageHashes.at(FXxHash128::HashBuffer(InstancePath.ToString())));
 	if (Export)
 	{
 		std::filesystem::copy(Output, Output.parent_path() / "SingleSided",
 			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 		// Damage the published base material code across all configurations.
-		const auto& BaseStages = PackageHashes.at(BasePath.ToString());
-		FMaterialShaderCodeTable Remaining;
-		for (auto Hash : ReferencedCode)
-			if (!std::ranges::contains(BaseStages, Hash)) Remaining.emplace(Hash, Library.LoadShaderCode(Hash));
+		const auto Target = ToShaderTargetPlatform(Platform).value();
+		FShaderLibraryCooker Cooker(Target, EShaderTargetProfile::Game);
+		ASSERT_TRUE(Cooker.OpenPrevious(Output / "Content", FXxHash128::HashBuffer(*Bytes)));
+		const auto InstanceName = InstancePath.ToString();
+		const std::array<std::string_view, 1> Reused{InstanceName};
+		ASSERT_TRUE(Cooker.FinishPopulate(Reused));
+		ASSERT_TRUE(CompileCookedShaderMaps(Target, EShaderTargetProfile::Game));
 		FByteBuffer MissingStage;
-		const auto Built = BuildCookedShaderLibrary(ToShaderTargetPlatform(Platform).value(),
-			EShaderTargetProfile::Game, MissingStage, {}, Remaining);
-		ASSERT_TRUE(Built) << Built.Error;
+		ASSERT_TRUE(Cooker.Save(MissingStage));
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(MissingStage, Output.parent_path() / "MissingStage" / ShaderCookedLibraryRelativePath));
 
-		auto Bytes = FFileHelper::LoadFileToArray(LibraryPath);
-		ASSERT_TRUE(Bytes);
 		auto& CorruptStage = *Bytes;
+		std::set<FXxHash128> BaseStages;
+		for (auto Hash : BaseResources)
+		{
+			auto Resource = Library.LoadResource(Hash);
+			ASSERT_TRUE(Resource);
+			for (const auto& Stage : (*Resource)->GetStages()) BaseStages.insert(Stage.GetCodeHash());
+		}
 		for (auto Hash : BaseStages)
 		{
 			const auto Stage = Library.LoadShaderCode(Hash);
@@ -272,12 +287,13 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(CorruptStage, Output.parent_path() / "CorruptStage" / ShaderCookedLibraryRelativePath));
 	}
 
-	// Losing the auxiliary output must invalidate hits that depend on it.
+	// An unusable history invalidates all package hits.
 	Library = {};
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile({}, LibraryPath));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_TRUE(FShaderCookedLibrary::Open(LibraryPath, ToShaderTargetPlatform(Platform).value(), EShaderTargetProfile::Game, {}, Library));
-	for (auto Hash : ReferencedCode) EXPECT_FALSE(Library.LoadShaderCode(Hash).IsEmpty());
+	for (const auto& Package : Result.Packages) EXPECT_NE(Package.Status, ECookPackageStatus::CookHit);
+	for (auto Hash : ReferencedResources) EXPECT_TRUE(Library.LoadResource(Hash));
 	Library = {};
 
 	ASSERT_TRUE(TextureInstance->SetPropertyOverrides({}));

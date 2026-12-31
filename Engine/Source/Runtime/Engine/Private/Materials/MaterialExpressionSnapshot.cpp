@@ -218,7 +218,7 @@ namespace Durin
 		if (CandidateData->Error) return std::unexpected(CandidateData->Error->Message);
 		FMaterialStaticProperties Properties;
 		if (Terminal->Port.Type != EMaterialProgramValueType::MaterialAttributes) Properties.ShadingModel = EMaterialShadingModel::Unlit;
-		SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		bIsPreviewMaterial = true;
 		if (const auto Applied = SetStaticProperties(Properties); !Applied) return Applied;
 		CachedExpressionData = std::move(CandidateData);
 		FunctionPreviewSource = &Function;

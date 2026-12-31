@@ -10,6 +10,7 @@
 #include "Asset/Load.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/Cook.h"
+#include "Shader/ShaderCookedLibrary.h"
 #include "Misc/TargetIdentity.h"
 #endif
 #include "Texture/Texture2D.h"
@@ -146,6 +147,7 @@ void FMaterialCookGameDrawTests::VerifyCookedInstances(const char* FaultLibrary)
 			const auto Selected = Testing::SelectDrawShader(*Map, {"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
 			ASSERT_TRUE(Selected);
 #if DURIN_WITH_EDITOR
+			FShaderLibraryCooker Session(ToShaderTargetPlatform(GetHostCookPlatform()).value(), EShaderTargetProfile::Game);
 			FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
 			const auto Copied = Transfer.AddPackage(Base->GetPackage());
 			EXPECT_FALSE(Copied);
@@ -255,6 +257,7 @@ TEST_F(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDep
 		ASSERT_TRUE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, Quality));
 	}
 #if DURIN_WITH_EDITOR
+	FShaderLibraryCooker Session(ToShaderTargetPlatform(GetHostCookPlatform()).value(), EShaderTargetProfile::Game);
 	FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
 	const auto Copied = Transfer.AddPackage(Material->GetPackage());
 	ASSERT_TRUE(Copied) << FormatCookPlanError(Copied.Error);

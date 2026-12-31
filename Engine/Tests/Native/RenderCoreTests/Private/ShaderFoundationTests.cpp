@@ -3,6 +3,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
 #include "NativeTestEnvironmentVariable.h"
+#include "NativeRenderingThreadEnvironment.h"
 #include "RenderingThread.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"
@@ -24,6 +25,7 @@
 #include "ShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Shader/ShaderCompiler.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 
@@ -63,7 +65,10 @@ namespace Durin
         const auto Bindings = Type.BindParameters(Original).value();
         const auto Restore = [&](FTestShaderParameters Input) {
             FShaderMapBase Map;
-            return Map.InitializeContent({{{{&Type}, 0, Bindings}}, {Product(std::move(Input)).GetShaderCode()}}, VulkanShaderTarget);
+            FShaderMapBase::FBuilder Builder(Map, VulkanShaderTarget);
+            auto Slot = Builder.AddShaderCompilerOutput(Product(std::move(Input)));
+            if (!Slot) return FShaderOperationResult(std::unexpected(Slot.error()));
+            return Builder.AddShader({{&Type}, *Slot, Bindings});
         };
         ASSERT_TRUE(Restore(Fixture));
         auto Invalid = Fixture;
@@ -604,6 +609,35 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FShaderFoundationTests, IncrementalShaderMapSharesEquivalentOutputsAndPreservesDistinctEntries)
+	{
+		FShaderType First("FirstOwner", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
+		FShaderType Second("SecondOwner", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
+		FShaderType Other("OtherOwner", "/Unit/TestShader", EShaderFrequency::Vertex, "otherMain");
+		FShaderType Native("NativeOwner", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
+		FShaderMapBase Map;
+		FShaderMapBase::FBuilder Builder(Map, VulkanShaderTarget);
+		for (const auto* Type : {&First, &Second, &Other, &Native})
+		{
+			const auto Product = MakeCompiledShader(EShaderFrequency::Vertex, std::string(Type->GetEntryPoint()),
+				std::string(Type->GetName()), 7, {}, Type == &Native ? "nativeMain" : "main");
+			const auto Slot = Builder.AddShaderCompilerOutput(Product);
+			ASSERT_TRUE(Slot);
+			auto Bindings = Type->BindParameters(Product);
+			ASSERT_TRUE(Bindings);
+			ASSERT_TRUE(Builder.AddShader({{Type}, *Slot, std::move(*Bindings)}));
+		}
+		EXPECT_FALSE(Map.GetResource());
+		ASSERT_TRUE(Builder.FinalizeContent());
+		ASSERT_TRUE(Map.GetShader(&First) && Map.GetShader(&Second) && Map.GetShader(&Other));
+		EXPECT_NE(Map.GetShader(&First), Map.GetShader(&Second));
+		EXPECT_EQ(Map.GetShader(&First)->GetResourceIndex(), Map.GetShader(&Second)->GetResourceIndex());
+		EXPECT_NE(Map.GetShader(&First)->GetResourceIndex(), Map.GetShader(&Other)->GetResourceIndex());
+		ASSERT_TRUE(Map.GetShader(&Native));
+		EXPECT_NE(Map.GetShader(&First)->GetResourceIndex(), Map.GetShader(&Native)->GetResourceIndex());
+		EXPECT_EQ(Map.GetResource()->GetNumShaders(), 3u);
+	}
+
 	TEST_F(FShaderFoundationTests, ShaderMapLookupByTypeIsStable)
 	{
 		FShaderType VertexShaderType("UnitVertexShader", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
@@ -916,36 +950,25 @@ namespace Durin
 	class FCompletionShaderStub final : public IShaderBuildModule
 	{
 	public:
-		struct FCompletedRequest final : IShaderBuildRequest
-		{
-			bool Finished = false;
-			auto RequestCancel() -> bool override { return false; }
-			auto SetPriority(EShaderBuildPriority) -> void override {}
-			auto Wait() -> EShaderBuildWaitResult override { return EShaderBuildWaitResult::Completed; }
-			auto IsComplete() const -> bool override { return Finished; }
-
-		};
 		bool DeferMounted = false;
+		std::atomic_uint32_t MountedCount = 0;
 		std::vector<std::function<void()>> Pending;
 		FShaderCompilerResult Completion{.Status = EShaderBuildStatus::Canceled};
 		auto GetBuildVersion() const -> uint64 override { return 1; }
 		auto GetCompileAdapterVersion() const -> FShaderCompileAdapterVersion override { return {}; }
-		auto CompileMounted(std::string_view, const FShaderCompileOptions&, FShaderBuildRequestOptions, FShaderBuildCompletion Callback)
-			-> FShaderBuildHandle override
+		auto CompileMounted(const FShaderCompileOptions&, FShaderBuildRequestOptions, FShaderBuildCompletion Callback)
+			-> void override
 		{
-			auto Job = std::make_shared<FCompletedRequest>();
-			auto Deliver = [Job, Callback = std::move(Callback), Output = Completion]() mutable {
+			++MountedCount;
+			auto Deliver = [Callback = std::move(Callback), Output = Completion]() mutable {
 				Callback(std::move(Output));
-				Job->Finished = true;
 			};
 			if (DeferMounted) Pending.push_back(std::move(Deliver)); else Deliver();
-			return FShaderBuildHandle(std::move(Job));
 		}
 		auto CompileGenerated(FGeneratedShaderCompileRequest, FShaderBuildRequestOptions, FShaderBuildCompletion Callback)
-			-> FShaderBuildHandle override
+			-> void override
 		{
 			Callback(Completion);
-			return {};
 		}
 		auto GetCompilerEnvironmentIdentity() -> std::string override { return {}; }
 		auto GetCookInputIdentity(std::string&, const std::function<bool()>&) -> FShaderCompletion override
@@ -953,8 +976,8 @@ namespace Durin
 		auto BuildSourceTree(std::string_view, const FShaderCompileOptions&)
 			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> override
 		{ return std::unexpected(std::string("ShaderBuild module is unavailable.")); }
-		auto BuildCookedLibrary(EShaderTargetPlatform, EShaderTargetProfile, FByteBuffer&,
-			std::shared_ptr<const FShaderSourceArtifacts>, const std::function<bool()>&, const Durin::FMaterialShaderCodeTable&) -> FShaderCompletion override
+		auto CompileLibraryShaders(EShaderTargetPlatform, EShaderTargetProfile, FCompiledShaderMapSink,
+			std::shared_ptr<const FShaderSourceArtifacts>, const std::function<bool()>&) -> FShaderCompletion override
 		{ return FShaderCompletion::Failure("Unsupported fixture operation."); }
 	};
 
@@ -987,6 +1010,7 @@ namespace Durin
 		}
 		~FScopedShaderCompletionStub()
 		{
+			Stub->DeferMounted = false;
 			for (size_t Index = 0; Index < Stub->Pending.size(); ++Index)
 				if (auto Callback = std::move(Stub->Pending[Index])) Callback();
 			FShaderCompilingManager::Get().FinishAllCompilation();
@@ -1012,7 +1036,7 @@ namespace Durin
 			auto Run() -> uint32 override { Function(); return 0; }
 		} Invocation;
 		Invocation.Function = [&] {
-			EXPECT_EQ(Manager.CompileMountedSync("/Engine/Gizmo", FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
+			EXPECT_EQ(Manager.CompileMountedSync(FShaderCompileOptions(VulkanShaderTarget)).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(Manager.CompileGeneratedSync({}).Status, EShaderBuildStatus::Error);
 			EXPECT_EQ(CompileShaderMapSync(Map, Types, VulkanShaderTarget).Status, EShaderBuildStatus::Error);
 		};
@@ -1022,28 +1046,52 @@ namespace Durin
 		Thread->WaitForCompletion();
 	}
 
-	TEST_F(FShaderFoundationTests, AssetCompilerTracksPendingMountedWork)
+	TEST_F(FShaderFoundationTests, GlobalQueueDropsSupersededWorkAndRefillsWithoutGameThreadPolling)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
-		FScopedShaderCompletionStub Scope;
-		Scope.Stub->DeferMounted = true;
+		Testing::FScopedRenderingThread RenderThread;
+		const auto& Type = FGlobalFixtureVertexShader::StaticType();
+		FGlobalShaderSetRegistration Set("Tests", "Tests.Queue", EShaderRequestEligibility::GameAndEditor, {&Type});
+		FScopedShaderCompletionStub Backend;
+		Backend.Stub->Completion.CompiledShaders = {MakeCompiledShader(Type.GetFrequency(),
+			std::string(Type.GetEntryPoint()), std::string(Type.GetName()), 7)};
 		auto& Manager = FShaderCompilingManager::Get();
-		uint32 Calls = 0;
-		auto Job = Manager.SubmitMounted("/Mounted", FShaderCompileOptions(VulkanShaderTarget),
-			EShaderBuildPriority::Normal, [&](auto Output) { EXPECT_TRUE(Output); ++Calls; });
-		EXPECT_EQ(Manager.GetNumRemainingAssets(), 1u);
-		ASSERT_EQ(Scope.Stub->Pending.size(), 1u);
-		auto Complete = std::move(Scope.Stub->Pending.front());
-		Complete();
+		const auto Workers = GetTaskSchedulerWorkerCount();
+		ASSERT_GT(Workers, 0u);
+		auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::EditorValidation,
+			EShaderRuntimeRequestCategory::GlobalSet);
+		std::erase_if(Requests, [](const auto& Request) { return Request.Owner != "Tests" || Request.Name != "Tests.Queue"; });
+		ASSERT_EQ(Requests.size(), 1u);
+		const auto Request = Requests.front();
+		Requests.resize(Workers + 3, Request);
+		auto Submit = [&] {
+			EnqueueRenderCommand("QueueGlobalBatch", [&](FRHICommandListImmediate&) { Manager.CompileGlobalShaders(Requests); });
+			FlushRenderingCommands();
+		};
+		Backend.Stub->DeferMounted = true;
+		Submit();
+		ASSERT_EQ(Backend.Stub->Pending.size(), Workers);
+		// All slots are occupied. The replacement must wait and the old queued tail must disappear.
+		Submit();
+		EXPECT_EQ(Backend.Stub->MountedCount.load(), Workers);
+		Backend.Stub->DeferMounted = false;
+		for (auto& Callback : Backend.Stub->Pending)
+		{
+			auto Deliver = std::move(Callback);
+			Deliver();
+		}
 		Manager.FinishAllCompilation();
-		EXPECT_EQ(Calls, 1u);
-		EXPECT_TRUE(Job.IsComplete());
+		FlushRenderingCommands();
+		EXPECT_EQ(Backend.Stub->MountedCount.load(), Workers + Requests.size());
 		EXPECT_EQ(Manager.GetNumRemainingAssets(), 0u);
+		EXPECT_TRUE(GetGlobalShaderMap().GetShader<FGlobalFixtureVertexShader>());
+		GetGlobalShaderMap().Shutdown_RenderThread();
 	}
 
 	TEST_F(FShaderFoundationTests, RegisteredGlobalShadersStayPublishedUntilACompleteReload)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
+		Testing::FScopedRenderingThread RenderThread;
 		auto& Map = GetGlobalShaderMap();
 		Map.Shutdown_RenderThread();
 		const auto& Type = FGlobalFixtureVertexShader::StaticType();
@@ -1054,66 +1102,82 @@ namespace Durin
 		Backend.Stub->Completion.CompiledShaders.clear();
 		for (const auto* Stage : Types)
 			Backend.Stub->Completion.CompiledShaders.push_back(MakeCompiledShader(Stage->GetFrequency(), std::string(Stage->GetEntryPoint()), std::string(Stage->GetName()), 7));
-		class FInvocation final : public FRunnable
-		{
-		public:
-			std::function<void()> Execute;
-			auto Run() -> uint32 override { Execute(); return 0; }
-		} Invocation;
-		Invocation.Execute = [&] {
-			auto CompileFixture = [] {
-				auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::EditorValidation,
-					EShaderRuntimeRequestCategory::GlobalSet);
-				std::erase_if(Requests, [](const auto& Request) { return Request.Owner != "Tests"; });
-				FGlobalShaderMap::Compile(Requests, [](const FShaderCompileOptions& Options, FShaderBuildCompletion Complete) {
-					return FShaderCompilingManager::Get().SubmitMounted(Options.VirtualShaderPath, Options,
-						EShaderBuildPriority::High, std::move(Complete));
-				});
-			};
-			CompileFixture();
-			const auto Original = Map.GetShader<FGlobalFixtureVertexShader>();
-			ASSERT_TRUE(Original);
-			const auto Fragment = Map.GetShader<FGlobalFixtureFragmentShader>();
-			ASSERT_TRUE(Fragment);
-			Backend.Stub->DeferMounted = true;
-			CompileFixture();
-			Map.ProcessCompilationResults_RenderThread();
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Original.GetShader());
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), Fragment.GetShader());
-			ASSERT_EQ(Backend.Stub->Pending.size(), 1u);
-			auto Deliver = std::move(Backend.Stub->Pending.front());
-			Deliver();
-			Map.ProcessCompilationResults_RenderThread();
-			const auto Updated = Map.GetShader<FGlobalFixtureVertexShader>();
-			ASSERT_TRUE(Updated);
-			const auto UpdatedFragment = Map.GetShader<FGlobalFixtureFragmentShader>();
-			ASSERT_TRUE(UpdatedFragment);
-			EXPECT_NE(UpdatedFragment.GetShader(), Fragment.GetShader());
-			EXPECT_NE(Original.GetShader(), Updated.GetShader());
-			Backend.Stub->DeferMounted = false;
-			const auto GoodOutput = Backend.Stub->Completion;
-			Backend.Stub->Completion = FShaderCompilerResult::Failure("failed replacement");
-			CompileFixture();
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), UpdatedFragment.GetShader());
-			Backend.Stub->Completion.Status = EShaderBuildStatus::Canceled;
-			CompileFixture();
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
-			// The first section can initialize, but the later one rejects the two-stage output.
-			FGlobalShaderSetRegistration Partial("Tests", "Tests.VertexOnly", EShaderRequestEligibility::GameAndEditor, {&Type});
-			Backend.Stub->Completion = GoodOutput;
-			CompileFixture();
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), UpdatedFragment.GetShader());
-			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
-			Map.Shutdown_RenderThread();
-			EXPECT_FALSE(Map.HasShader(Type));
-			EXPECT_FALSE(Map.GetShader<FGlobalFixtureFragmentShader>());
+		auto& Manager = FShaderCompilingManager::Get();
+		auto CompileFixture = [&] {
+			auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::EditorValidation,
+				EShaderRuntimeRequestCategory::GlobalSet);
+			std::erase_if(Requests, [](const auto& Request) { return Request.Owner != "Tests"; });
+			EnqueueRenderCommand("ReloadFixture", [&](FRHICommandListImmediate&) { Manager.CompileGlobalShaders(Requests); });
+			FlushRenderingCommands();
 		};
-		std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Invocation, "GlobalShaderReload", 0,
-			EThreadPriority::Normal, EThreadRole::RenderingThread));
-		ASSERT_TRUE(Thread);
-		Thread->WaitForCompletion();
+		CompileFixture();
+		const auto Original = Map.GetShader<FGlobalFixtureVertexShader>();
+		ASSERT_TRUE(Original);
+		const auto Fragment = Map.GetShader<FGlobalFixtureFragmentShader>();
+		ASSERT_TRUE(Fragment);
+		Backend.Stub->DeferMounted = true;
+		CompileFixture();
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 1u);
+		Manager.ProcessAsyncTasks({});
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Original.GetShader());
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), Fragment.GetShader());
+		ASSERT_EQ(Backend.Stub->Pending.size(), 1u);
+		auto Deliver = std::move(Backend.Stub->Pending.front());
+		Deliver();
+		Manager.ProcessAsyncTasks({});
+		FlushRenderingCommands();
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 0u);
+		const auto Updated = Map.GetShader<FGlobalFixtureVertexShader>();
+		ASSERT_TRUE(Updated);
+		const auto UpdatedFragment = Map.GetShader<FGlobalFixtureFragmentShader>();
+		ASSERT_TRUE(UpdatedFragment);
+		EXPECT_NE(UpdatedFragment.GetShader(), Fragment.GetShader());
+		EXPECT_NE(Original.GetShader(), Updated.GetShader());
+		// Finishing an older request must not overwrite a newer inline publication.
+		CompileFixture();
+		Backend.Stub->DeferMounted = false;
+		CompileFixture();
+		const auto Latest = Map.GetShader<FGlobalFixtureVertexShader>();
+		const auto LatestFragment = Map.GetShader<FGlobalFixtureFragmentShader>();
+		ASSERT_NE(Latest.GetShader(), Updated.GetShader());
+		ASSERT_EQ(Backend.Stub->Pending.size(), 2u);
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 1u);
+		auto DeliverOlder = std::move(Backend.Stub->Pending.back());
+		DeliverOlder();
+		Manager.FinishAllCompilation();
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 0u);
+		FlushRenderingCommands();
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Latest.GetShader());
+		// RHI teardown can begin after compilation finishes but before game-thread delivery.
+		Backend.Stub->Pending.clear();
+		Backend.Stub->DeferMounted = true;
+		CompileFixture();
+		ASSERT_EQ(Backend.Stub->Pending.size(), 1u);
+		auto DeliverBeforeRelease = std::move(Backend.Stub->Pending.back());
+		DeliverBeforeRelease();
+		Manager.CancelAndDrainShaderMaps();
+		EXPECT_EQ(Manager.GetNumRemainingAssets(), 0u);
+		Manager.ProcessAsyncTasks({});
+		FlushRenderingCommands();
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Latest.GetShader());
+		Backend.Stub->DeferMounted = false;
+		const auto GoodOutput = Backend.Stub->Completion;
+		Backend.Stub->Completion = FShaderCompilerResult::Failure("failed replacement");
+		CompileFixture();
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Latest.GetShader());
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), LatestFragment.GetShader());
+		Backend.Stub->Completion.Status = EShaderBuildStatus::Canceled;
+		CompileFixture();
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Latest.GetShader());
+		// The first section can initialize, but the later one rejects the two-stage output.
+		FGlobalShaderSetRegistration Partial("Tests", "Tests.VertexOnly", EShaderRequestEligibility::GameAndEditor, {&Type});
+		Backend.Stub->Completion = GoodOutput;
+		CompileFixture();
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureFragmentShader>().GetShader(), LatestFragment.GetShader());
+		EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Latest.GetShader());
 		Map.Shutdown_RenderThread();
+		EXPECT_FALSE(Map.HasShader(Type));
+		EXPECT_FALSE(Map.GetShader<FGlobalFixtureFragmentShader>());
 	}
 
 	TEST_F(FShaderFoundationTests, DerivedShaderDeclarationUsesExplicitSuperAndDoesNotImplicitlyInheritParameters)

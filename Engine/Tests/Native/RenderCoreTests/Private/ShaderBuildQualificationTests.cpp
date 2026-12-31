@@ -144,17 +144,12 @@ namespace Durin
 			const auto Unavailable = Builder.GetOrCompileGenerated(Request);
 			EXPECT_FALSE(Unavailable); EXPECT_TRUE(Unavailable.CompiledShaders.empty());
 			FShaderBuildRequestOptions CacheOptions{.bInlineExecution = true, .NativeProducerIdentity = *Producer, .bNativeCacheOnly = true};
-			std::optional<FShaderCompilerResult> Replay;
-			auto Replayed = Builder.CompileGenerated(Request, CacheOptions, [&](auto Result) { Replay = std::move(Result); });
-
-			EXPECT_EQ(Replayed.Wait(), EShaderBuildWaitResult::Completed);
-			ASSERT_TRUE(Replay); EXPECT_TRUE(*Replay) << FormatShaderCompilerErrors(Replay->Errors);
+			const auto Replay = Builder.GetOrCompileGenerated(Request, CacheOptions);
+			ASSERT_TRUE(Replay) << FormatShaderCompilerErrors(Replay.Errors);
 			CacheOptions.NativeProducerIdentity += ";not-installed";
-			std::optional<FShaderCompilerResult> Miss;
-			auto Missing = Builder.CompileGenerated(Request, CacheOptions, [&](auto Result) { Miss = std::move(Result); });
-
-			EXPECT_EQ(Missing.Wait(), EShaderBuildWaitResult::Completed);
-			ASSERT_TRUE(Miss); EXPECT_FALSE(*Miss); EXPECT_TRUE(Miss->CompiledShaders.empty());
+			const auto Miss = Builder.GetOrCompileGenerated(Request, CacheOptions);
+			EXPECT_FALSE(Miss);
+			EXPECT_TRUE(Miss.CompiledShaders.empty());
 		}
 		auto SmallRequest = Request;
 		SmallRequest.MaximumOutputBytes = 2048;
@@ -165,24 +160,17 @@ namespace Durin
 		EXPECT_TRUE(Reused) << FormatShaderCompilerErrors(Reused.Errors);
 		ASSERT_FALSE(IsTaskSchedulerRunning());
 		Durin::Testing::FScopedTaskEnvironment Workers({.Workers = 1});
+		std::atomic<uint32> Completed = 0;
 		{
 			FShaderBuilder AsyncBuilder;
-			std::atomic<uint32> Canceled = 0, Completed = 0;
-			auto First = AsyncBuilder.CompileGenerated(Request, {}, [&](auto Result) {
-				EXPECT_EQ(Result.Status, EShaderBuildStatus::Canceled); ++Canceled;
-			});
-
-			First.RequestCancel();
-			auto Second = AsyncBuilder.CompileGenerated(Request, {}, [&](auto Result) {
-				EXPECT_TRUE(Result) << FormatShaderCompilerErrors(Result.Errors);
-				if (Result) EXPECT_EQ(Result.CompiledShaders.front().GetShaderCode().GetTarget(), MetalLibraryShaderTarget);
-				++Completed;
-			});
-
-			EXPECT_EQ(First.Wait(), EShaderBuildWaitResult::Completed);
-			EXPECT_EQ(Second.Wait(), EShaderBuildWaitResult::Completed);
-			EXPECT_EQ(Canceled, 1u); EXPECT_EQ(Completed, 1u);
+			for (int Index = 0; Index < 2; ++Index)
+				AsyncBuilder.CompileGenerated(Request, {}, [&](auto Result) {
+					EXPECT_TRUE(Result) << FormatShaderCompilerErrors(Result.Errors);
+					if (Result) EXPECT_EQ(Result.CompiledShaders.front().GetShaderCode().GetTarget(), MetalLibraryShaderTarget);
+					++Completed;
+				});
 		}
+		EXPECT_EQ(Completed, 2u);
 	}
 	#endif
 
@@ -222,7 +210,10 @@ namespace Durin
 				Testing::FQualificationAllocationSampler Allocations;
 				const auto Start = std::chrono::steady_clock::now();
 				for (uint32 Index = 0; Index < BatchSize; ++Index)
-					Outputs[Index] = Builder->GetOrCompile(std::format("{}Shader{}", Prefix, Index), Options);
+				{
+					Options.VirtualShaderPath = std::format("{}Shader{}", Prefix, Index);
+					Outputs[Index] = Builder->GetOrCompile(Options);
+				}
 				const auto End = std::chrono::steady_clock::now();
 				const auto Allocation = Allocations.Finish();
 				uint64 Bytes = 0;

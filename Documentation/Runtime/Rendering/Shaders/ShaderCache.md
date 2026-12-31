@@ -8,7 +8,7 @@ Last reviewed: 2026-12-30
 
 Engine owns Global and Material Shader maps and submits live work through
 `FShaderCompilingManager`. ShaderBuild owns source resolution, Slang compilation,
-job reuse and cooked library production. It uses the
+job reuse and compilation of the native Cook inventory. It uses the
 [shared DDC protocol](../../Assets/Build/DerivedDataBuild.md#ownership).
 RenderCore owns request values, runtime shader resources and cooked delivery.
 ShaderFormat validates target artifacts.
@@ -73,9 +73,9 @@ Source location and naming conventions grant no extra permissions.
 
 ## Package compiled-output payload
 
-The `DSHD` schema-16 little-endian header stores magic, schema, byte-order
+The `DSHD` schema-17 little-endian header stores magic, schema, byte-order
 marker, storage mode, target and entry count. The library stores the ordered
-entry names, stage, code format, group size, debug name, byte digest, physical
+entry names, stage, group size, debug name, byte digest, physical
 descriptors, opaque platform bytes and complete shader identity. Each descriptor
 records visibility, set, binding, type, extent, shape, uniform minimum, static
 assignment and a constant layout digest. The Editor writes shared metadata with
@@ -117,19 +117,53 @@ retained output.
 
 ## Concurrency and lifecycle
 
-Engine controls group order, concurrency and publication. ShaderBuild shares
-equivalent compile jobs and applies import permissions, output budgets and
-cancellation per consumer. Forced builds stay separate from ordinary reuse.
-DDC schedules the work and tracks requests through their callbacks. Cache I/O
-must leave workers available. Respect Slang context ownership and thread affinity.
+Engine controls group order, concurrency and publication. Mounted requests
+take their source path from `FShaderCompileOptions::VirtualShaderPath`.
+The asset compiling manager controls ordinary material admission. Engine
+assigns each material or global batch a compilation ID. The same results
+table tracks translation and pending job counts. The manager stores each
+result on its logical job. Job indices identify callback destinations.
+They do not determine shader resource slots.
+A material being translated stays outstanding until Engine registers the
+entire stage set or reports translation failure. Registration precedes
+submission so inline results cannot complete a partially registered batch.
 
-Each request delivers one terminal result, possibly before submission returns.
-Canceling a consumer withdraws its demand without waiting for compilation.
-Shared work may finish and supply other consumers. Canceled results carry no
-stages. A completed wait guarantees the callback and use of caller-owned state
-have ended. Wait outside callbacks and never block the rendering thread.
-Shutdown closes admission and drains admitted work before releasing compiler
-resources.
+The manager dispatches urgent jobs before normal jobs. Both queues share
+one in-flight limit based on the Core worker count. A host without a task
+scheduler runs one synchronous job at a time. Synchronous tool calls bypass
+the batch queues and must finish before the host unloads ShaderBuild.
+
+Callbacks decrement the batch count after recording their result.
+RenderCore assigns slots in logical processing order and deduplicates
+outputs within a map by compiler output hash and RHI shader identity.
+A raw code hash alone cannot distinguish different entry points and
+physical interfaces.
+Targeted and full waits use the manager's condition variable and check
+the results table. Waiting for one ID leaves other results available.
+The render thread only checks readiness. The game thread can finalize
+completed maps within the asset processing budget.
+
+ShaderBuild checks import permissions before looking up an input hash.
+Equivalent requests join a waiting list on the running job. Forced builds
+stay separate from ordinary reuse. After removing the job under the table
+lock, ShaderBuild checks each destination's output budget and delivers the
+result outside the lock. A result can arrive during submission. A Metal
+library destination continues through its own native stages.
+
+Detaching the last material consumer removes the active lookup immediately.
+A retry can start while the discarded batch drains under its original ID.
+The manager drops queued stages. Translation and submitted work can finish
+without publishing or affecting the retry. Superseded global batches follow
+the same discard rule. RHI release discards undelivered results and waits for
+outstanding batches before clearing resident maps and global shaders. This
+leaves the manager available for RHI reinitialization.
+
+DDC schedules preparation and builds at the selected priority. A synchronous
+material wait raises the priority of stages still awaiting submission.
+Joining or leaving a running job never changes its priority. Cache I/O must
+leave workers available. Respect Slang context ownership and thread affinity.
+The host ends submission before destroying the builder. Destruction joins
+source warmup and drains both DDC priority groups through native completion.
 
 Engine rejects obsolete results. Global shaders and
 [material maps](../Materials/MaterialShaderStages.md#independent-stage-products)
@@ -178,21 +212,37 @@ ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
 transaction as packages and records it in `CookManifest.bin`.
 
-`DSLB` schema 22 targets one platform and profile. Its sorted directory maps
-runtime requests to logical shader records and a separate resource table.
-Each distinct `CodeHash` addresses one
-binary shared by global, feature and material stages. Material packages carry
-their own map metadata including per-entry binding content v1. Registered
-parameter signature v4 includes the logical parameter type. Rebuild packages
-and libraries together after changing the physical interface codec. Incremental Cook verifies and carries forward the binary
-of each referenced hit. A missing or corrupt stage invalidates that hit.
+RenderCore scopes `FShaderLibraryCooker` to the owner thread. ShaderBuild
+returns completed native maps through a sink. Material preparation produces
+detached resource references and logical package bytes. Saving the owning
+export registers code and associates each resource with the package.
+Closing the scope releases the archive and restores any enclosing session.
 
-Library admission checks the header, directory digest, ranges and required
-membership. The shader map resource owns either inline stages or stage
-metadata with a reference to the original library. Cook transfer and
-runtime creation resolve shared code through that resource. It checks each
-stage against its binary and publishes one device shader per slot.
-The resource can outlive the typed map while pipelines still use it.
+`DSLB` schema 25 targets one platform and profile. Its 60-byte header contains
+counts, file size and a digest over the header prefix and four sorted directories.
+A 64-byte request row identifies the request, range, production provenance
+and payload digest. Resource and code rows each use a 16-byte content hash
+and two 64-bit range fields. Each 32-byte association pairs the XXH128 of a
+virtual package path with a resource hash. Game skips the association index.
+Payloads are aligned to 16 bytes. Recook all outputs after this format change.
+
+RenderCore verifies and pins the previous library against the published
+manifest. Only associations for reused packages carry forward. New saves
+supply current associations, and native requests are collected afresh.
+The coordinator publishes the resulting buffer alongside package outputs.
+
+`ResourceHash` covers canonical DSHD metadata including target, entries,
+physical interfaces and code hashes. Each `CodeHash` addresses one binary
+across all maps. Different interfaces can share code and still occupy distinct
+slots. New registrations compare same-hash contents and reject conflicts.
+Registered parameter signature v4 includes the logical parameter type.
+
+Library admission verifies the directory digest, bounds and required requests.
+The first load of a resource validates its metadata and code references.
+Maps loaded from the same library share a live `FShaderMapResource` and its
+lazy RHI slots. Weak cache entries let resources expire. A retained resource
+pins the original library and can outlive its typed map. Device creation
+reads and verifies the binary on demand.
 
 At RHI exit Engine clears the material map registry and releases global
 shader resources after the rendering thread stops.
@@ -221,20 +271,21 @@ schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests key the signature by entry point
 and frequency. Explicit zero signatures and signatures without a matching
-entry fail before cache lookup. DSLB v22 stores binding content v1 followed
-by DSHD v16 resource metadata. The ordinary and global inventory selects
-permutation zero without a VF. Each logical record stores its registered type
-name, resource index, layout signature, ordered member ranks, host kinds,
-descriptor addresses and array extents. Records follow canonical type-name
-order. The resource table has its own count and sorts by frequency, source
-entry and full device identity. Encoding remaps the references. Multiple
-owners can share one table slot. All entries must cover the referenced physical
-descriptors exactly, including entries with zero layout identity and no members.
-The payload digest covers both parts. Rebuild earlier libraries even
+entry fail before cache lookup. DSLB v25 and DMSM v24 use the same RenderCore
+ShaderMap archive. It starts with the resource hash, then binding content v1,
+the logical entry count and entries sorted by type, permutation and factory.
+Each entry references a resource slot and carries portable bindings.
+Resource slots follow stage identity order with entry and debug names as
+tie breakers. Remapping keeps resource identity independent of logical names
+and compilation order. DSHD v17 stores the target once for the set.
+Ordinary and global requests allow 32 members with permutation zero and no
+factory. Maps allow up to 64 shaders. Material stages allow up to 256
+descriptors. Registered keys and physical interfaces must match, and every
+slot must be referenced.
+Rebuild earlier libraries and packages together even
 when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
-DSHD and DSLB omit the producer version word. DSLB uses a 108-byte
-header; older payloads and libraries require recook. Algorithm or compiler upgrades invalidate
+DSHD and DSLB omit the producer version word. Algorithm or compiler upgrades invalidate
 build/Cook identity without rejecting compatible existing payloads or libraries.
 Magic, schema, byte-order marker, target/code format, request membership, descriptor
 and binding-remap semantics, bounds and content digests remain validation gates.

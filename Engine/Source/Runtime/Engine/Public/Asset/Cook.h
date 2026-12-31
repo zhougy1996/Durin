@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
 #include "Misc/PackageFilePath.h"
-#include "Serialization/SharedByteBuffer.h"
 #include "Asset/CookInputResult.h"
 #include "Asset/AssetBuildTaskContext.h"
 #include "Asset/AssetWriteErrors.h"
@@ -134,8 +133,6 @@ namespace Durin
 	{
 		FByteBuffer PackageBytes;
 		FByteBuffer BulkBytes;
-		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
-
 		auto operator==(const FCookCapturedPackage&) const -> bool = default;
 	};
 
@@ -359,7 +356,6 @@ namespace Durin
 		FXxHash128 InputFingerprint;
 		uint32 SerializerVersion = 1;
 		std::string Serializer;
-		std::vector<FXxHash128> MaterialShaderHashes;
 		std::vector<FCookBuildDependency> BuildDependencies;
 	};
 
@@ -566,7 +562,6 @@ namespace Durin
 	struct FCookPackagePreparationReport
 	{
 		FCookPreparationMetrics Metrics;
-		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
 	};
 	// Builds detached package plans without owning a disk publication destination.
 	class FCookContext
@@ -595,12 +590,7 @@ namespace Durin
 		ECookTargetPlatform TargetPlatform = ECookTargetPlatform::Invalid;
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Invalid;
 		bool bRetainEditorOnlyData = false;
-		struct FPendingPackage
-		{
-			ObjectPackage::FLinkerTables Linker;
-			std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
-		};
-		std::vector<FPendingPackage> PendingPackages;
+		std::vector<ObjectPackage::FLinkerTables> PendingPackages;
 		FCookCancellationCheck IsCancelled;
 	};
 
@@ -618,7 +608,6 @@ namespace Durin
 		FCookPackagePreparationOptions Options;
 		FBulkData Primary;
 		FBulkData Collision;
-		std::map<FXxHash128, FSharedByteBuffer> MaterialShaderCode;
 		FObjectCookResult Result;
 		std::string Package;
 		DObject* Object = nullptr;
@@ -646,6 +635,8 @@ namespace Durin
 		ENGINE_API static auto Find(const DObject& Object, const FArchiveTarget& Target) -> FCookedPlatformData*;
 		// Owner-thread guard, also checked after PreSave before prepared data is read.
 		std::function<bool()> ValidatePreparedInputs;
+		// Prepared products can outlive a Cook. Contribute their external references only when saved.
+		TMoveOnlyFunction<std::expected<void, std::string>(std::string_view)> RegisterCookedReferences;
 		ENGINE_API auto StartDetachedWork(FCookDetachedWork Work) -> void;
 		// Finds the object's cache entry for this target, independently of capture scopes.
 		ENGINE_API static auto Get(const DObject& Object, const ITargetPlatform* Target) -> FCookedPlatformData*;

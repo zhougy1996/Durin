@@ -1,4 +1,7 @@
 #include "MaterialGraph.h"
+#include "EditorSupportDelegates.h"
+#include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialExpressionEditing.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -489,10 +492,27 @@ namespace Durin::MaterialEditor
 		auto* Graph = NewObject<DMaterialGraph>(StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 		Graph->Owner = &MaterialOrFunction;
 		Graph->Schema = &FMaterialGraphSchema::ForOwner(MaterialOrFunction);
-		Graph->OwnerHandle = GetMaterialGraphChangeSource(MaterialOrFunction).Subscribe(MaterialOrFunction,
-			[WeakGraph = TWeakObjectPtr<DMaterialGraph>(Graph)](const auto& Changes) {
-				if (auto* Live = WeakGraph.Get()) Live->ApplyChanges(Changes);
-			});
+		const TWeakObjectPtr<DMaterialGraph> WeakGraph(Graph);
+		Graph->OwnerHandle = GetMaterialGraphChangeSource(MaterialOrFunction).Subscribe([WeakGraph](EMaterialGraphChange Change) {
+			if (auto* Live = WeakGraph.Get())
+			{
+				if (Change == EMaterialGraphChange::Layout) Live->RefreshLayout();
+				else Live->RefreshNodes();
+			}
+		});
+		Graph->FunctionHandle = GetMaterialFunctionChangedEvent().AddLambda([WeakGraph](const DMaterialFunctionInterface& Function) {
+			auto* Live = WeakGraph.Get();
+			auto* Asset = Live ? Live->GetMaterialOrFunction() : nullptr;
+			if (!Asset) return;
+			const auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Asset);
+			if (std::ranges::any_of(Expressions, [&](const auto& Expression) {
+				const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
+				return Call && Call->Function.Get() == &Function;
+			})) Live->RefreshNodes();
+		});
+		Graph->ReloadHandle = FEditorSupportDelegates::PackagesReloaded.AddLambda([WeakGraph] {
+			if (auto* Live = WeakGraph.Get()) Live->RefreshNodes();
+		});
 		Graph->RebuildGraph();
 		return Graph;
 	}
@@ -501,9 +521,8 @@ namespace Durin::MaterialEditor
 
 	auto DMaterialGraph::FindNode(const FGuid& Id) const -> DMaterialGraphNode*
 	{
-		for (const auto& Node : Nodes)
-			if (Node->GetView().Node.Id == Id) return Node.Get();
-		return nullptr;
+		const auto It = std::ranges::lower_bound(Nodes, Id, {}, [](const auto& Node) { return Node->GetView().Node.Id; });
+		return It != Nodes.end() && (*It)->GetView().Node.Id == Id ? It->Get() : nullptr;
 	}
 
 	namespace
@@ -619,56 +638,69 @@ namespace Durin::MaterialEditor
 		for (const auto& Node : Nodes)
 			Node->ClearPinLinks();
 		Nodes.clear();
-		FMaterialGraphChangeSet Changes;
-		Changes.MarkGraph(EMaterialGraphChange::Reset);
-		ApplyChanges(std::move(Changes));
+		RefreshNodes();
 	}
 
-	auto DMaterialGraph::RefreshNodes(std::optional<std::span<const FGuid>> Selected) -> void
+	auto DMaterialGraph::BeginDestroy() -> void
 	{
-		auto* Asset = GetMaterialOrFunction();
+		for (const auto& Node : Nodes)
+			if (Node.IsValid()) Node->ClearPinLinks();
+		if (auto* Asset = Owner.Get()) GetMaterialGraphChangeSource(*Asset).Unsubscribe(OwnerHandle);
+		GetMaterialFunctionChangedEvent().Remove(FunctionHandle);
+		FEditorSupportDelegates::PackagesReloaded.Remove(ReloadHandle);
+		Super::BeginDestroy();
+	}
+
+	auto DMaterialGraph::RefreshLayout() -> void
+	{
+		auto* Asset = Owner.Get();
+		if (!Asset) return;
+		const auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Asset);
+		for (size_t Index = 0; Index < Expressions.size(); ++Index)
+			if (auto* Expression = Expressions[Index].Get())
+				if (auto* Node = FindNode(Expression->Id)) Node->RefreshPresentation(*Expression, Index);
+		if (auto* Material = Cast<DMaterial>(Asset))
+			if (auto* Root = GetRootNode())
+			{
+				const auto [X, Y] = Material->GetRootPosition();
+				Root->View.Presentation = {RootViewId, X, Y};
+			}
+		Synchronized.Broadcast(EMaterialGraphChange::Layout);
+	}
+
+	auto DMaterialGraph::RefreshNodes() -> void
+	{
+		auto* Asset = Owner.Get();
+		if (!Asset) return;
 		const auto* Material = Cast<DMaterial>(Asset);
 		const auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Asset);
-		std::unordered_map<FGuid, DMaterialGraphNode*> Existing;
-		for (const auto& Node : Nodes) Existing.emplace(Node->GetView().Node.Id, Node.Get());
-		std::unordered_set<FGuid> Selection;
-		if (Selected) Selection.insert(Selected->begin(), Selected->end());
+		for (const auto& Node : Nodes) Node->ClearPinLinks();
 		std::vector<TObjectPtr<DMaterialGraphNode>> Updated;
+		Updated.reserve(Expressions.size() + 1);
 		const auto FindOrAddNode = [&](FGuid Id, DClass* Type) {
-			const auto It = Existing.find(Id);
-			auto* Node = It != Existing.end() ? It->second
-				: NewObject<DMaterialGraphNode>(Type, this, NAME_None, EObjectFlags::Transient);
-			if (!Selected) Updated.emplace_back(Node);
-			else if (It == Existing.end()) Nodes.emplace_back(Node);
+			auto* Node = FindNode(Id);
+			if (!Node) Node = NewObject<DMaterialGraphNode>(Type, this, NAME_None, EObjectFlags::Transient);
+			Updated.emplace_back(Node);
 			return Node;
 		};
 		for (size_t Ordinal = 0; Ordinal < Expressions.size(); ++Ordinal)
 		{
 			auto* Expression = Expressions[Ordinal].Get();
-			if (Expression && (!Selected || Selection.contains(Expression->Id)))
+			if (Expression)
 				FindOrAddNode(Expression->Id, DMaterialGraphNode::StaticClass())->Refresh(Expression, Ordinal);
 		}
-		if (Material && (!Selected || Selection.contains(RootViewId)))
+		if (Material)
 			Cast<DMaterialGraphNode_Root>(FindOrAddNode(RootViewId, DMaterialGraphNode_Root::StaticClass()))->Refresh(*Material, RootViewId);
-		if (!Selected)
-		{
-			// Detached nodes may still be held by an editor client.
-			for (const auto& Node : Nodes)
-				Node->ClearPinLinks();
-			Nodes = std::move(Updated);
-		}
+		Nodes = std::move(Updated);
 		std::ranges::sort(Nodes, {}, [](const auto& Node) { return Node->GetView().Node.Id; });
-		Outputs = Material ? ReadGraphOutputs(*Material) : FMaterialAttributeValues{};
-		RestorePinLinks();
+		LinkGraphNodesFromMaterial();
 	}
 
 	auto DMaterialGraph::LinkGraphNodesFromMaterial() -> void
 	{
 		RestorePinLinks();
 		if (const auto* Material = Cast<DMaterial>(Owner.Get())) Outputs = ReadGraphOutputs(*Material);
-		FMaterialGraphChangeSet Changes;
-		Changes.MarkGraph(EMaterialGraphChange::Reset);
-		Synchronized.Broadcast(Changes);
+		Synchronized.Broadcast(EMaterialGraphChange::Graph);
 	}
 
 	auto DMaterialGraph::RestorePinLinks() -> void

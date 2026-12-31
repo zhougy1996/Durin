@@ -12,7 +12,6 @@
 #include "NativeRenderingEnvironment.h"
 #include "Templates/GuardValue.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/GlobalShaderCompilation.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "../../RDGTestParameters.h"
 

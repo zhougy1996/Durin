@@ -362,7 +362,6 @@ TEST(FMaterialParameterPanelModelTests, ParameterRowsTrackTransitiveFunctionEdit
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Wrapper(NewObject<DMaterialFunction>());
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Testing::SetSurfaceCall(*Wrapper, Function.Get()));
 	Testing::FMaterialTestGraph Graph;
 	ASSERT_TRUE(Graph.Add<DMaterialExpressionFunctionCall>()->SetMaterialFunction(Wrapper.Get()));

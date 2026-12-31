@@ -17,6 +17,7 @@
 #include "Materials/Material.h"
 #include "Serialization/MemoryArchive.h"
 #if DURIN_WITH_EDITOR
+#include "Shader/ShaderCookedLibrary.h"
 #include "Shader/IShaderBuildModule.h"
 #include "TargetPlatform.h"
 #endif
@@ -48,7 +49,7 @@ namespace Durin
 	{
 		enum class ECookReuseDecision : uint8
 		{
-			Disabled, NoState, NoEntry, Incomplete, Serializer, Inputs, Fingerprint, ShaderCode, InvalidOutput, Hit
+			Disabled, NoState, NoEntry, Incomplete, Serializer, Inputs, Fingerprint, InvalidOutput, Hit
 		};
 
 		auto DescribeReuse(ECookReuseDecision Decision) -> std::string_view
@@ -62,7 +63,6 @@ namespace Durin
 			case ECookReuseDecision::Serializer: return "serializer changed or requires capture";
 			case ECookReuseDecision::Inputs: return "build inputs changed";
 			case ECookReuseDecision::Fingerprint: return "input fingerprint mismatch";
-			case ECookReuseDecision::ShaderCode: return "prior shader library is missing required material code";
 			case ECookReuseDecision::InvalidOutput: return "prior output failed manifest or file validation";
 			case ECookReuseDecision::Hit: return "cook-hit";
 			}
@@ -482,20 +482,8 @@ namespace Durin
 				PriorEntries.emplace(Entry.VirtualPackagePath, &Entry);
 
 		const auto ShaderPlatform = ToShaderTargetPlatform(Request.TargetPlatform).value();
-		FMaterialShaderCodeTable MaterialCode;
-		FShaderCookedLibrary PreviousLibrary;
-		bool TriedPreviousLibrary = false;
-		auto HasPriorCode = [&](const FCookStateEntry& Entry) {
-			if (Entry.MaterialShaderHashes.empty()) return true;
-			if (!TriedPreviousLibrary)
-			{
-				TriedPreviousLibrary = true;
-				if (!FShaderCookedLibrary::Open(Request.OutputRoot / CookLayout::Content / ShaderCookedLibraryRelativePath, ShaderPlatform,
-					EShaderTargetProfile::Game, {}, PreviousLibrary)) return false;
-			}
-			return std::ranges::all_of(Entry.MaterialShaderHashes,
-				[&](auto Hash) { return !PreviousLibrary.LoadShaderCode(Hash).IsEmpty(); });
-		};
+		constexpr uint64 MaximumOutputBytes = 1024ull * 1024 * 1024;
+		std::vector<std::string_view> ReusedPackages;
 		std::vector<FCookSavePlan> Plans;
 		FCookState NewState{Request.TargetPlatform, Request.TargetProfile};
 		auto ReadCachedCookPlan = [&](const FPackagePath& Path, const FCookStateEntry& Entry,
@@ -538,7 +526,9 @@ namespace Durin
 			return true;
 		};
 		auto RecordHit = [&](const FPackagePath& Path, FCookSavePlan&& Plan) {
-			NewState.Entries.push_back(*PriorEntries.at(Path.ToString()));
+			const auto& Entry = *PriorEntries.at(Path.ToString());
+			ReusedPackages.push_back(Entry.VirtualPackagePath);
+			NewState.Entries.push_back(Entry);
 			OutResult.ReusedBytes += Plan.GetPackageFileSize() + Plan.GetSegmentFileSize();
 			OutResult.Packages.push_back({Path, NewState.Entries.back().Serializer, ECookPackageStatus::CookHit,
 				ECookOperationStage::Capture, Plan.GetPackageFileSize(), Plan.GetSegmentFileSize()});
@@ -571,7 +561,6 @@ namespace Durin
 				bHasPreviousState ? std::span(PreviousState.Inputs) : std::span<FCookInputProjection>{});
 			auto CheckInputs = [&]() -> FCookInputResult { return Inputs.CheckCancellation(); };
 			auto RetainOutput = [&](uint64 PackageBytes, uint64 BulkBytes) -> bool {
-				constexpr uint64 MaximumOutputBytes = 1024ull * 1024 * 1024;
 				if (PackageBytes > MaximumOutputBytes - RetainedOutputBytes
 					|| BulkBytes > MaximumOutputBytes - RetainedOutputBytes - PackageBytes)
 				{
@@ -590,14 +579,6 @@ namespace Durin
 			for (const auto& Output : AuxiliaryOutputs)
 				if (!RetainOutput(Output.Bytes.size(), 0))
 					return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
-			uint64 MaterialCodeBytes = 0;
-			auto RetainMaterialCode = [&](FXxHash128 Hash, FSharedByteBuffer Code) -> bool {
-				if (MaterialCode.contains(Hash)) return true;
-				if (!RetainOutput(Code.size(), 0)) return false;
-				MaterialCodeBytes += Code.size();
-				MaterialCode.emplace(Hash, std::move(Code));
-				return true;
-			};
 			auto InputFailure = [&](const FCookInputResult& Result) -> bool {
 				OutResult.InputFailure = Result;
 
@@ -623,6 +604,15 @@ namespace Durin
 					OutResult.ReusedSourceProjections = Inputs.GetReusedSourceProjections();
 					for (const auto& Path : Inputs.GetOmittedPackages())
 						OutResult.Packages.push_back({Path, std::string(CookPackageSerializer), ECookPackageStatus::Omitted, ECookOperationStage::Discovery});
+					FShaderLibraryCooker Library(ShaderPlatform, EShaderTargetProfile::Game);
+					if (!PriorEntries.empty())
+					{
+						const auto Shader = std::ranges::find(PreviousManifest.Entries, ECookManifestEntryKind::ShaderLibrary,
+							&FCookManifestEntry::Kind);
+						if (Shader == PreviousManifest.Entries.end() || !Library.OpenPrevious(Request.OutputRoot / CookLayout::Content,
+							{Shader->HashLow, Shader->HashHigh}, Request.IsCancelled))
+							PriorEntries.clear();
+					}
 					const auto& Packages = Inputs.GetPackages();
 					const auto& Catalog = Inputs.GetCatalog();
 					for (size_t Index = 0; Index < Packages.size(); ++Index)
@@ -660,7 +650,6 @@ namespace Durin
 							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != SerializerVersion(Output)) Decision = ECookReuseDecision::Serializer;
 							else if (Prior->BuildDependencies != Current) Decision = ECookReuseDecision::Inputs;
 							else if (Prior->InputFingerprint != ExpectedFingerprint) Decision = ECookReuseDecision::Fingerprint;
-							else if (!HasPriorCode(*Prior)) Decision = ECookReuseDecision::ShaderCode;
 							else if (!ReadCachedCookPlan(Output, *Prior, [&] { return CheckInputs().Succeeded(); }, Cached))
 								Decision = ECookReuseDecision::InvalidOutput;
 							else
@@ -771,14 +760,6 @@ namespace Durin
 							OutResult.ChangedBytes += Plan.GetPackageFileSize() + Plan.GetSegmentFileSize();
 							auto& Entry = NewState.Entries.emplace_back(FCookStateEntry{OutputPath.ToString(),
 								Cell ? Cell->Fingerprint : Fingerprint, SerializerVersion(OutputPath), std::string(Serializer)});
-							auto& ShaderCode = std::get<FCookCapturedPackage>(Plan.Source).MaterialShaderCode;
-							for (auto& [Hash, Code] : ShaderCode)
-							{
-								Entry.MaterialShaderHashes.push_back(Hash);
-								if (!RetainMaterialCode(Hash, FSharedByteBuffer::Take(std::move(Code))))
-									return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
-							}
-							ShaderCode.clear();
 							OutResult.Packages.push_back({OutputPath, Entry.Serializer, ECookPackageStatus::Captured, ECookOperationStage::Capture, Plan.GetPackageFileSize(), Plan.GetSegmentFileSize()});
 							Entry.BuildDependencies = Cell ? Cell->Records : Dependencies;
 							if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
@@ -790,22 +771,17 @@ namespace Durin
 					if (Packages.empty() && !Request.TargetGame) return true;
 					if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::StageAuxiliary, {}, Packages.size(), Packages.size()});
 					OutResult.Stage = ECookOperationStage::StageAuxiliary;
-					// Hits carry references in CookState. Copy only code still reachable in this generation.
-					for (const auto& Entry : NewState.Entries)
-						for (const auto& Hash : Entry.MaterialShaderHashes)
-							if (!MaterialCode.contains(Hash) && !RetainMaterialCode(Hash, PreviousLibrary.LoadShaderCode(Hash)))
-								return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 					FByteBuffer ShaderBytes;
-					if (const auto ShaderResult = BuildCookedShaderLibrary(ShaderPlatform, EShaderTargetProfile::Game, ShaderBytes, Request.IsCancelled, MaterialCode); !ShaderResult)
+					auto ShaderResult = CompileCookedShaderMaps(ShaderPlatform, EShaderTargetProfile::Game, Request.IsCancelled);
+					if (ShaderResult) ShaderResult = Library.FinishPopulate(ReusedPackages, Request.IsCancelled);
+					if (ShaderResult) ShaderResult = Library.Save(ShaderBytes, MaximumOutputBytes - RetainedOutputBytes);
+					if (!ShaderResult)
 					{
 						OutResult.ShaderDiagnostic = ShaderResult.Error;
 						return ShaderResult.Status == EShaderBuildStatus::Canceled
 							? Finish(ECookRunStatus::Cancelled, ECookRunError::Cancelled)
 							: Finish(ECookRunStatus::Failed, ECookRunError::ShaderLibraryFailed);
 					}
-					MaterialCode.clear();
-					PreviousLibrary = {};
-					RetainedOutputBytes -= MaterialCodeBytes;
 					if (!RetainOutput(ShaderBytes.size(), 0)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 					AuxiliaryOutputs.push_back({ECookManifestEntryKind::ShaderLibrary,
 						CookLayout::Prefix + std::string(ShaderCookedLibraryRelativePath), std::move(ShaderBytes)});

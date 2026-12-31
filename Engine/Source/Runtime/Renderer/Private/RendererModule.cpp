@@ -18,8 +18,7 @@
 #include "Resources/RendererResourceCoordinator.h"
 #include "RHI.h"
 #include "RenderingThread.h"
-#include "Shader/GlobalShader.h"
-#include "Shader/GlobalShaderCompilation.h"
+#include "Shader/ShaderCompiler.h"
 #include "Renderers/SceneViewState.h"
 #include "Scene.h"
 
@@ -77,7 +76,6 @@ namespace Durin
 		CheckRenderingThread();
 		if (!State) return;
 		auto& Resources = State->Resources;
-		(void)GetGlobalShaderMap().ProcessCompilationResults_RenderThread();
 		Resources.Retirement.Collect();
 		// A sky update may requeue itself while dependencies are pending.
 		for (auto* Scene : std::exchange(Resources.PendingEnvironmentScenes, {}))

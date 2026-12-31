@@ -5,6 +5,7 @@
 #include "CoreGlobals.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialShaderMapLayout.h"
+#include "Shader/ShaderCompilingManager.h"
 #endif
 #include "Shader/MaterialShader.h"
 
@@ -12,20 +13,22 @@ namespace Durin
 {
 	namespace
 	{
+		constexpr uint32 MaxMaterialShaderBindings = 256;
+
 		struct FMaterialBindingContext final : FShaderBindingContext
 		{
-			FMaterialBindingContext(FMaterialShaderEntryDescriptor InDescriptor, const FMaterialShaderMap& Map,
-				std::span<const FShaderParameterField> Fields, const FMaterialShaderRecord& InShader)
-				: Descriptor(std::move(InDescriptor)), Output(Map.GetCompilationOutput()),
-				  Layout(Map.GetUniformExpressionSet().Layout), Shader(InShader)
+			FMaterialBindingContext(const FMaterialShaderEntryDescriptor& InDescriptor, const FMaterialShaderMap& Map,
+				std::span<const FShaderParameterField> Fields, FXxHash128 Signature, bool UsesTime = false)
+				: Descriptor(InDescriptor), Output(Map.GetCompilationOutput()),
+				  Layout(Map.GetUniformExpressionSet().Layout), bUsesMaterialTime(UsesTime)
 			{
-				Identity = MaterialBindingSignature(Descriptor, Layout, Output.CollectionLayouts);
+				Identity = Signature;
 				Generated = Fields;
 			}
-			FMaterialShaderEntryDescriptor Descriptor;
+			const FMaterialShaderEntryDescriptor& Descriptor;
 			const FMaterialCompilationOutput& Output;
 			const FMaterialRenderLayout& Layout;
-			const FMaterialShaderRecord& Shader;
+			bool bUsesMaterialTime;
 		};
 	}
 
@@ -40,7 +43,7 @@ namespace Durin
 			return;
 		}
 #if DURIN_WITH_EDITOR
-		bUsesMaterialTime = Context->Shader.bUsesMaterialTime;
+		bUsesMaterialTime = Context->bUsesMaterialTime;
 #endif
 		Initializer.Status = MaterialBindings.Initialize(Initializer.Bindings, Context->Descriptor,
 			Context->Output, Context->Layout);
@@ -351,15 +354,6 @@ namespace Durin
 		return Any && Complete;
 	}
 
-	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
-		const FMaterialShaderSelectionContext& Context) -> std::set<FMaterialShaderVariant>
-	{
-		std::set<FMaterialShaderVariant> Result;
-		VisitMaterialPermutations(Properties, Domain, Context,
-			[&](auto Variant, const auto&, const auto&, const auto&) { Result.insert(std::move(Variant)); });
-		return Result;
-	}
-
 #if DURIN_WITH_EDITOR
 	// Source manifests use the stable default inventory, independent of the requested material.
 	auto MakeMaterialManifestOptions(FShaderTargetIdentity Target) -> FShaderCompileOptions
@@ -393,6 +387,7 @@ namespace Durin
 				auto [It, Added] = Entries.try_emplace(Variant);
 				require(Added);
 				auto& Entry = It->second;
+				Entry.Key = {&Type.Type, P.PermutationId, P.VertexFactoryType};
 				Entry.Descriptor = WithFactory(D, P.VertexFactoryType);
 				Entry.Macros = std::move(Options.Macros);
 				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
@@ -404,31 +399,74 @@ namespace Durin
 	FMaterialShaderMap::FMaterialShaderMap() = default;
 	FMaterialShaderMap::~FMaterialShaderMap() = default;
 
-	auto FMaterialShaderMap::Finalize(std::vector<FMaterialShaderRecord> Shaders,
-		std::vector<FShaderCode> Stages, const FShaderCookedLibrary* Library) -> FShaderOperationResult
+#if DURIN_WITH_EDITOR
+	auto FShaderCompilingManager::FinalizeMaterial(FMaterialJobs& Material,
+		std::vector<FMaterialProgramDiagnostic>& Diagnostics)
+		-> EShaderBuildStatus
+	{
+		if (Material.Jobs.empty()) return EShaderBuildStatus::Error;
+		auto& Map = *Material.Map;
+		FShaderMapBase::FBuilder Builder(Map, Map.Target);
+		bool Failed = false;
+		const auto Report = [&](std::string Message) {
+			if (Diagnostics.size() < MaterialProgramMaxDiagnosticCount)
+				Diagnostics.push_back({.Message = std::move(Message)});
+		};
+		const auto FinishShader = [&](const FMaterialJobs::FJob& Job) -> FShaderOperationResult {
+			if (Job.Output.CompiledShaders.size() != 1)
+				return std::unexpected("Expected one compiled shader per material job.");
+			const auto& Product = Job.Output.CompiledShaders.front();
+			const auto& D = *Job.Descriptor;
+			auto Members = Product.BindParameters({Material.Fields, D.Fields(), D.FactoryFields()});
+			if (!Members || Members->size() > MaxMaterialShaderBindings)
+				return std::unexpected(std::format("{}: {}", D.ShaderType,
+					Members ? "Too many material bindings" : Members.error()));
+			auto Slot = Builder.AddShaderCompilerOutput(Product);
+			if (!Slot) return std::unexpected(std::move(Slot.error()));
+			FMaterialBindingContext Context(D, Map, Material.Fields, Job.Signature, Job.bUsesMaterialTime);
+			return Builder.AddShader({Job.Key, *Slot, {Job.Signature, std::move(*Members)}, &Context});
+		};
+		for (const auto& Job : Material.Jobs)
+		{
+			if (Job.Output.Status == EShaderBuildStatus::Canceled) return EShaderBuildStatus::Canceled;
+			for (const auto& Error : Job.Output.Errors) Report(Error.GetErrorString());
+			if (!Job.Output) Failed = true;
+			else if (auto Added = FinishShader(Job); !Added)
+			{
+				Report(std::move(Added.error()));
+				Failed = true;
+			}
+		}
+		if (Failed) return EShaderBuildStatus::Error;
+		if (auto Built = Builder.FinalizeContent(); !Built)
+		{
+			Report(std::move(Built.error()));
+			return EShaderBuildStatus::Error;
+		}
+		return EShaderBuildStatus::Ok;
+	}
+#endif
+
+	auto FMaterialShaderMap::LoadCookedShaders(FMemoryReader& Reader,
+		const FShaderCookedLibrary& Library) -> FShaderOperationResult
 	{
 		if (!UniformProgram || !ShaderMapId.IsValid()) return std::unexpected("Incomplete material shader map inputs.");
-		const bool ForCook = !Library && !CompilationOutput.bIncludeEditorPasses;
+		std::vector<FShaderMapKey> Keys;
+		// VisitMaterialPermutations enumerates the canonical type, permutation and factory order.
+		VisitMaterialPermutations(CompilationOutput.StaticProperties, CompilationOutput.Domain,
+			CompilationOutput.GetShaderSelection(Target), [&](const auto&, const auto& Policy, const auto&, const auto& Params) {
+				Keys.push_back({&Policy.Type, Params.PermutationId, Params.VertexFactoryType});
+			});
 		const auto Fields = BuildMaterialResourceDeclarations(*UniformProgram, CompilationOutput.CollectionLayouts);
-		std::vector<FMaterialBindingContext> Contexts;
-		Contexts.reserve(Shaders.size());
-		FShaderMapBuildContent Input;
-		Input.Resources = std::move(Stages);
-		Input.Entries.reserve(Shaders.size());
-		for (auto& Shader : Shaders)
-		{
-			const auto& Key = Shader.Variant;
-			auto Descriptor = ResolveMaterialShaderEntry(Key);
-			if (!Descriptor) return std::unexpected("Missing registered material variant");
-			const auto& Registered = MaterialPolicies().at(Key.ShaderType)->Type;
-			const auto& Context = Contexts.emplace_back(std::move(*Descriptor), *this, Fields, Shader);
-			Input.Entries.push_back({{&Registered, Key.PermutationId, Context.Descriptor.VertexFactory},
-				Shader.ResourceIndex, ForCook ? Shader.Bindings : std::move(Shader.Bindings), &Context});
-		}
-#if DURIN_WITH_EDITOR
-		if (ForCook) CookShaders = std::move(Shaders);
-#endif
-		return InitializeContent(std::move(Input), Target, Library);
+		std::optional<FMaterialShaderEntryDescriptor> Descriptor;
+		std::optional<FMaterialBindingContext> Context;
+		return LoadArchive(Reader, Library, Keys, [&](const FShaderMapKey& Key) -> const FShaderBindingContext* {
+			const auto* Policy = MaterialPolicies().at(Key.Type->GetName());
+			Descriptor = WithFactory(*Policy->GetMaterialEntryDescriptor(), Key.Factory);
+			if (Descriptor->ParameterSignature.IsZero()) return nullptr;
+			const auto Signature = MaterialBindingSignature(*Descriptor, UniformProgram->Layout, CompilationOutput.CollectionLayouts);
+			return &Context.emplace(*Descriptor, *this, Fields, Signature);
+		}, MaxMaterialShaderBindings);
 	}
 
 	auto FMaterialShaderMap::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,

@@ -102,6 +102,7 @@ namespace Durin::MaterialEditor
 		}
 		auto ResolveInputGraph(const FMaterialGraphPin* Pin) const -> DMaterialGraph*;
 		friend class DMaterialGraphNode_Root;
+		auto RefreshPresentation(const DMaterialExpression& Expression, size_t Ordinal) -> void;
 		auto Refresh(DMaterialExpression* Expression, size_t Ordinal) -> void;
 		auto CreatePins() -> void;
 	};
@@ -188,20 +189,14 @@ namespace Durin::MaterialEditor
 		auto RestorePinLinks() -> void;
 		friend class FMaterialGraphSchema;
 		MATERIALEDITOR_API auto BeginDestroy() -> void override;
-		auto ApplyChanges(FMaterialGraphChangeSet Changes, bool CheckDependencies = true) -> void;
-		auto ObserveDependencies(DObject& Asset) -> void;
-		auto UnsubscribeDependencies() -> void;
-		struct FSubscription
-		{
-			TWeakObjectPtr<DObject> Owner;
-			FDelegateHandle Handle;
-		};
+		auto RefreshLayout() -> void;
 		FDelegateHandle OwnerHandle;
-		std::vector<FSubscription> Dependencies;
-		DECLARE_MULTICAST_DELEGATE_OneParam(FGraphSynchronized, const FMaterialGraphChangeSet&)
+		FDelegateHandle FunctionHandle;
+		FDelegateHandle ReloadHandle;
+		DECLARE_MULTICAST_DELEGATE_OneParam(FGraphSynchronized, EMaterialGraphChange)
 		FGraphSynchronized Synchronized;
 		FMaterialAttributeValues Outputs;
-		auto RefreshNodes(std::optional<std::span<const FGuid>> Selected = {}) -> void;
+		auto RefreshNodes() -> void;
 		auto LinkMaterialExpressionsFromGraph(const FMaterialGraphPin& Input, const FMaterialGraphPin* Output,
 			bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult;
 		auto BreakOutputLinks(const FMaterialGraphPin& Output, bool bShouldTransact) -> FMaterialGraphCommandResult;

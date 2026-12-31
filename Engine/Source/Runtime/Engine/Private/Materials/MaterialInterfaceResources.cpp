@@ -43,9 +43,6 @@ namespace Durin
 			// An inherited binding can be waiting on a PSO without a proxy or a local resource.
 			Affected.push_back(Material);
 			if (Material->MaterialResources.empty() || Material->ResolveShaderResourceOwner() != Material) continue;
-#if DURIN_WITH_EDITOR
-			if (Material->HasUnsubmittedEdits()) continue;
-#endif
 			const auto Active = DMaterialInterface::GetRenderingConfiguration();
 			for (const auto Level : SupportedMaterialFeatureLevels)
 			{
@@ -235,9 +232,6 @@ namespace Durin
 
 	auto DMaterialInterface::ReleaseCompilationResources() -> void
 	{
-#if DURIN_WITH_EDITOR
-		UnscheduleMaterialEdit();
-#endif
 		for (const auto& Resource : MaterialResources)
 		{
 			Resource->InvalidateShaders();

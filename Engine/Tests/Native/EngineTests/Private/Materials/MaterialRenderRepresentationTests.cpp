@@ -279,7 +279,7 @@ TEST(FDynamicMaterialRenderingTests, InterpolationCommitsEachStepAndKeepsCopiedT
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQualitySpecificInputs)
+TEST(FMaterialRenderRepresentationTests, FunctionDefaultsRespectQualitySpecificInputs)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
@@ -293,7 +293,7 @@ TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQu
 	Quality->Low = {Graph.Parameter("Coarse")};
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {Quality};
 	ASSERT_TRUE(Graph.ApplyTo(*Root));
-	ASSERT_FALSE(Root->GetGameThreadShaderMap());
+	const auto Original = Root->GetGameThreadShaderMap();
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	ASSERT_TRUE(Weight->SetParameterValue("Weight", FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeScalar(.625f)},
@@ -301,7 +301,7 @@ TEST(FMaterialRenderRepresentationTests, FunctionDefaultsBeforeFirstUseRespectQu
 	float Value = 0;
 	ASSERT_TRUE(Root->GetScalarParameterValue("Weight", Value));
 	EXPECT_FLOAT_EQ(Value, .625f);
-	EXPECT_FALSE(Root->GetGameThreadShaderMap());
+	EXPECT_EQ(Root->GetGameThreadShaderMap(), Original);
 	const auto High = Testing::CompileForRendering(*Root, EMaterialQualityLevel::High);
 	const auto Low = Testing::CompileForRendering(*Root, EMaterialQualityLevel::Low);
 	ASSERT_TRUE(High && Low);

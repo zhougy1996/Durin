@@ -258,7 +258,7 @@ TEST_F(FMaterialFunctionDocumentTests, ParameterRenameStaysLocalUntilApplyAndPre
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Session.Function(), Id, "BlendWeight"));
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FALSE(Session.HasUnappliedChanges());
+	EXPECT_TRUE(Session.HasUnappliedChanges());
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
@@ -303,7 +303,7 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilAp
 	ASSERT_TRUE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Initial, Working->GetFunctionSignature().Outputs.front());
-	EXPECT_FALSE(Session.HasUnappliedChanges());
+	EXPECT_TRUE(Session.HasUnappliedChanges());
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Edited, Working->GetFunctionSignature().Outputs.front());
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front());
@@ -320,7 +320,7 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilAp
 	EXPECT_EQ(Edited, Source->GetFunctionSignature().Outputs.front());
 	ASSERT_TRUE(Session.HasUnappliedChanges());
 	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_FALSE(Session.HasUnappliedChanges());
+	EXPECT_TRUE(Session.HasUnappliedChanges());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, SeparateDraftsCannotOverwriteAppliedSourceChanges)
@@ -560,9 +560,9 @@ TEST(FMaterialFunctionPreviewTests, PreviewOnlyExpandsCallsNeededByTheSelectedOu
 	Broken->Source = {Missing.Get()};
 	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 4>{Input.Get(), Valid.Get(), Missing.Get(), Broken.Get()}));
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Valid->Port.Id, *Preview));
-	ASSERT_TRUE(Preview->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Preview));
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Broken->Port.Id, *Preview));
-	EXPECT_FALSE(Preview->CompileEdits());
+	EXPECT_FALSE(RequestMaterialRecompile(*Preview));
 	ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
 	EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Missing->Id);
 }
@@ -580,7 +580,7 @@ TEST(FMaterialFunctionPreviewTests, DefaultChangesKeepConfiguredPreviewAndStruct
 	Invalidation.SetFunction(Function.Get(), Preview.Get());
 	ASSERT_TRUE(Invalidation.ConsumeRefreshRequest());
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
-	ASSERT_TRUE(Preview->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Preview));
 	const auto Map = Preview->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());

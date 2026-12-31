@@ -1,5 +1,4 @@
 #include "ShaderBuilder.h"
-#include "Threading/RunnableThread.h"
 #include "ShaderSourceResolver.h"
 #include "ShaderCaptureLimits.h"
 
@@ -208,24 +207,12 @@ namespace Durin
 		return Cached;
 	}
 
-	auto FShaderBuilder::GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerResult
-	{
-		if (IsInRenderingThread())
-			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		if (VirtualShaderPath.empty()) return FShaderCompilerResult::Failure(std::string("Shader type virtual shader path must not be empty"));
-		if (!IsActiveCompilerTarget(Options.Target) || !HasValidUniqueEntryPoints(Options)) return FShaderCompilerResult::Failure(std::string("Shader entry-point request is invalid."));
-		FShaderCompilerResult Output;
-		auto Handle = CompileMounted(VirtualShaderPath, Options, {.bInlineExecution = true}, [&](auto Value) { Output = std::move(Value); });
-		require(Handle.Wait() == EShaderBuildWaitResult::Completed);
-		return Output;
-	}
-
-	auto FShaderBuilder::CompileMounted(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options,
+	auto FShaderBuilder::CompileMounted(const FShaderCompileOptions& Options,
 		FShaderBuildRequestOptions RequestOptions, FShaderBuildCompletion Completion)
-		-> FShaderBuildHandle
+		-> void
 	{
 		FGeneratedShaderCompileRequest Request;
-		Request.VirtualPath = VirtualShaderPath; Request.Target = Options.Target; Request.Frequencies = Options.Frequencies;
+		Request.VirtualPath = Options.VirtualShaderPath; Request.Target = Options.Target; Request.Frequencies = Options.Frequencies;
 		Request.Macros = Options.Macros; Request.SourceArtifacts = Options.SourceArtifacts; Request.bForceRecompile = Options.bForceRecompile;
 		Request.EntryPoints = Options.EntryPoints;
 		Request.StaticUniforms = Options.StaticUniforms;

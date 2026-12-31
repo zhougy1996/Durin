@@ -1,5 +1,6 @@
 #if DURIN_WITH_EDITOR
-#include "MaterialShaderMapCompileData.h"
+#include "Shader/ShaderCompilingManager.h"
+#include "Shader/ShaderCompiledOutput.h"
 #include "MaterialShaderMapInputs.h"
 #include "MaterialShaderMapLayout.h"
 #include "MaterialIRBuilder.h"
@@ -70,8 +71,6 @@ namespace Durin
 				Entry.bUsesMaterialTime |= External && External->Op == MIR::EExternal::Time;
 				Entry.bMaterialPrimitive |= (External && External->Op == MIR::EExternal::ObjectPosition)
 					|| UsesSpace(EMaterialCoordinateSpace::Object);
-				if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
-					Entry.CollectionIDs.push_back(Collection->CollectionId);
 				if (Live[Index] & Bit) return;
 				if (!Live[Index])
 				{
@@ -182,11 +181,12 @@ namespace Durin
 		return {};
 	}
 
-	auto TranslateMaterial(FMaterialShaderMapCompileData& Result, const MIR::FBuildResult& Graph,
-		FMaterialShaderMapInputs&& Inputs) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
+	auto FShaderCompilingManager::TranslateMaterialJobs(uint64 Id, FMaterialJobs& Material,
+		const MIR::FBuildResult& Graph,
+		FMaterialShaderMapInputs&& Inputs) -> std::expected<std::list<FCompileJob>, std::string>
 	{
 		const auto& Selection = *Inputs.Layout;
-		if (Selection.Entries.size() > MaterialProgramMaxShaderEntries ||
+		if (Selection.Entries.size() > ShaderCompiledOutput::MaximumMapShaders ||
 			std::ranges::any_of(Selection.Entries | std::views::keys, [](const auto& Variant) {
 				return Variant.ShaderType.size() > 128 || Variant.VertexFactoryType.size() > 128;
 			}))
@@ -194,7 +194,8 @@ namespace Durin
 		auto Analysis = AnalyzeMaterialEvaluation(Graph.IR, Selection);
 		if (!Analysis) return std::unexpected(std::move(Analysis.error()));
 		auto& Evaluation = *Analysis;
-		auto& Output = Result.Output;
+		auto& Map = *Material.Map;
+		auto& Output = Map.CompilationOutput;
 		if (auto Valid = CollectActiveCollections(Graph, Evaluation, Inputs.ResourceLimits, Output.CollectionLayouts); !Valid)
 			return std::unexpected(std::move(Valid.error()));
 		auto Uniforms = CompileMaterialPreshader(Graph.IR, Evaluation, Inputs.ResourceLimits);
@@ -205,10 +206,10 @@ namespace Durin
 				Error.ParameterId.IsValid() ? std::format(" [parameter {}]", Error.ParameterId.ToString()) : "", Error.FieldIndex));
 		}
 
-		Result.Layout = std::move(Inputs.Layout);
-		Result.Target = Inputs.Selection.Target;
-		Result.Dependencies = std::move(Inputs.Dependencies);
-		Result.UniformProgram = std::move(*Uniforms);
+		Material.Layout = std::move(Inputs.Layout);
+		Map.Target = Inputs.Selection.Target;
+		Map.Dependencies = std::move(Inputs.Dependencies);
+		Map.UniformProgram = std::move(*Uniforms);
 		Output.Domain = Graph.IR.GetDomain();
 		Output.bIncludeEditorPasses = Inputs.Selection.bIncludeEditorPasses;
 		Output.Quality = Inputs.Selection.Quality;
@@ -219,21 +220,22 @@ namespace Durin
 		std::ranges::sort(Output.SceneTextures);
 		Output.SceneTextures.erase(std::ranges::unique(Output.SceneTextures).begin(), Output.SceneTextures.end());
 		const auto& Schemas = Output.CollectionLayouts;
-		Result.ResourceDeclarations = BuildMaterialResourceDeclarations(*Result.UniformProgram, Schemas);
-		for (auto& [Name, Plan] : Evaluation.Entries)
+		Material.Fields = BuildMaterialResourceDeclarations(*Map.UniformProgram, Schemas);
+		std::list<FCompileJob> Requests;
+		Material.Jobs.reserve(Selection.Entries.size());
+		for (const auto& [Variant, Entry] : Selection.Entries)
 		{
-			auto& Stage = Result.Stages.emplace_back();
-			Stage.ResourceIndices = std::move(Plan.ResourceIndices);
-			Stage.CollectionIDs = std::move(Plan.CollectionIDs);
-			auto& Entry = Stage.Shader;
-			Entry.Variant = Name;
-			Entry.bUsesMaterialTime = Inputs.Selection.bIncludeEditorPasses && Plan.bUsesMaterialTime;
-			const auto& Descriptor = Selection.Entries.at(Name).Descriptor;
-			if (Descriptor.ParameterSignature.IsZero())
-				return std::unexpected("Invalid material parameter registration: " + Name.ShaderType);
-			Entry.Bindings.SchemaIdentity = MaterialBindingSignature(Descriptor, Result.UniformProgram->Layout, Schemas);
+			const auto& D = Entry.Descriptor;
+			if (D.ParameterSignature.IsZero())
+				return std::unexpected("Invalid material parameter registration: " + Variant.ShaderType);
+			const auto Signature = MaterialBindingSignature(D, Map.UniformProgram->Layout, Schemas);
+			auto Request = GenerateMaterialShaderJob(Map, Selection, Variant, Entry, Material.Fields, Signature, Graph.IR, Evaluation);
+			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Variant.ShaderType + ". " + Request.error());
+			Material.Jobs.push_back({&D, Entry.Key, Signature,
+				Output.bIncludeEditorPasses && Evaluation.Entries.at(Variant).bUsesMaterialTime});
+			Requests.push_back({Id, Requests.size(), std::move(*Request)});
 		}
-		return PrepareMaterialShaderJobs(Result, Graph.IR, Evaluation);
+		return Requests;
 	}
 }
 #endif

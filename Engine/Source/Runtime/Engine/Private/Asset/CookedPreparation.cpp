@@ -92,7 +92,6 @@ namespace Durin::AssetPrivate
 				if (!Result.Diagnostic.empty()) Result.Diagnostic = Object->GetObjectPath() + ": " + Result.Diagnostic;
 				return Poll();
 			}
-			for (const auto& [Hash, Code] : Operation->MaterialShaderCode) Retained += Code.size();
 			Retained += Operation->Primary.GetMetadata().LogicalSize + Operation->Collision.GetMetadata().LogicalSize;
 			if (Retained > 1024ull * 1024 * 1024) { Result = {EObjectCookError::Limit, "Cook prepared payload limit exceeded."}; return Poll(); }
 		}
@@ -100,9 +99,6 @@ namespace Durin::AssetPrivate
 		if (Pending) return EPollStatus::Incomplete;
 		Result = Validate(Package);
 		if (!Result) return EPollStatus::Error;
-		for (const auto& Operation : Operations)
-			for (const auto& [Hash, Code] : Operation->MaterialShaderCode)
-				Report->MaterialShaderCode.try_emplace(Hash, Code.begin(), Code.end());
 		bComplete = true; return EPollStatus::Success;
 	}
 	auto FPackageCookPreparation::Validate(DPackage* InPackage) const -> FObjectCookResult

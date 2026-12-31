@@ -37,9 +37,6 @@ namespace Durin::Testing
 		std::vector<FCookSavePlan> Plans;
 		if (auto Result = Context.TakeSavePlans(Plans); !Result)
 			return ::testing::AssertionFailure() << FormatCookPlanError(Result.Error);
-		for (const auto& Plan : Plans)
-			if (!std::get<FCookCapturedPackage>(Plan.GetSource()).MaterialShaderCode.empty())
-				return ::testing::AssertionFailure() << "Use FCookCoordinator for material shader libraries";
 		auto Index = BuildCookedRegistryIndex(Plans);
 		if (!Index) return ::testing::AssertionFailure() << Index.error();
 		FCookState State{Context.GetTargetPlatform(), Context.GetTargetProfile()};

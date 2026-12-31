@@ -15,17 +15,12 @@ namespace Durin
 		return std::unexpected(std::string("ShaderBuild module is unavailable."));
 	}
 
-	auto BuildCookedShaderLibrary(
-		EShaderTargetPlatform TargetPlatform,
-		EShaderTargetProfile TargetProfile,
-		FByteBuffer& OutBytes,
-		const std::function<bool()>& IsCancelled,
-		const FMaterialShaderCodeTable& MaterialCode) -> FShaderCompletion
+	auto CompileCookedShaderMaps(EShaderTargetPlatform Platform, EShaderTargetProfile Profile,
+		const std::function<bool()>& IsCancelled) -> FShaderCompletion
 	{
-		if (auto* Module = IShaderBuildModule::Get())
-			return Module->BuildCookedLibrary(TargetPlatform, TargetProfile, OutBytes, {}, IsCancelled, MaterialCode);
-		OutBytes.clear();
-		return std::unexpected(std::string("ShaderBuild module is unavailable."));
+		auto* Module = IShaderBuildModule::Get();
+		if (!Module) return FShaderCompletion::Failure("ShaderBuild module is unavailable.");
+		return Module->CompileLibraryShaders(Platform, Profile, FShaderLibraryCooker::AddShaderMap, {}, IsCancelled);
 	}
 }
 #endif

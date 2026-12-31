@@ -73,19 +73,19 @@ namespace Durin::MaterialEditor
 		if (RootPosition) Objects.push_back(Material);
 		for (const auto& Change : Changes) Objects.push_back(Change.first);
 		const auto Result = RecordGraphObjects(Asset, bShouldTransact, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
-			std::vector<FGuid> MovedNodes;
-			MovedNodes.reserve(Changes.size());
 			for (const auto& [Expression, Position] : Changes)
 			{
 				auto& Layout = Expression->EditorLayout;
 				Layout.bAuthored = true;
 				Layout.X = Position->X;
 				Layout.Y = Position->Y;
-				MovedNodes.push_back(Expression->Id);
 			}
 			if (RootPosition) Material->SetRootPosition(RootPosition->X, RootPosition->Y);
-			else Asset.MarkPackageDirty();
-			if (!MovedNodes.empty()) GetMaterialGraphChangeSource(Asset).PublishPositions(Asset, MovedNodes);
+			else
+			{
+				Asset.MarkPackageDirty();
+				GetMaterialGraphChangeSource(Asset).Publish(EMaterialGraphChange::Layout);
+			}
 			return {};
 		});
 		if (!Result) return FailWithError(OutError, Result.Message);

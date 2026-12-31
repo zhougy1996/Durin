@@ -8,6 +8,8 @@
 #include "Shader/ShaderCookedLibrary.h"
 #include "ShaderLibraryTestSupport.h"
 
+#include "Misc/FileHelper.h"
+#include "NativeTestSupport.h"
 #include "Hash/XxHash.h"
 #include "Serialization/MemoryArchive.h"
 
@@ -18,6 +20,15 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	namespace
 	{
+		auto MakeMap(std::span<const FShaderType* const> Types, const FShaderCompilerResult& Output,
+			const FShaderTargetIdentity& Target) -> std::shared_ptr<FShaderMapBase>
+		{
+			auto Map = std::make_shared<FShaderMapBase>();
+			const auto Status = Map->Initialize(Types, Output, Target);
+			EXPECT_TRUE(Status) << Status.error();
+			return Map;
+		}
+
 		struct FTestOwners
 		{
 			FShaderParameterMemberMetadata View{.Name = "View", .Size = sizeof(FRHIUniformBufferRange)};
@@ -157,9 +168,10 @@ namespace Durin
 			const auto Producer = Register();
 			FShaderType Vertex("FTestVertex", "/Test/Library", EShaderFrequency::Vertex, "VertexMain");
 			Request.Members.front().ParameterSchemaIdentity = (*Producer.GetParameterLayout())->Identity;
-			FShaderCookedLibraryRecord Record{Request, {7, 9},
-				FShaderMapBuildContent::Build(std::array<const FShaderType*, 2>{&Producer, &Vertex}, MakeOutput(), VulkanShaderTarget).value()};
-			ASSERT_TRUE(EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile, std::span(&Record, 1), Bytes));
+			FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+			ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {7, 9},
+				*MakeMap(std::array<const FShaderType*, 2>{&Producer, &Vertex}, MakeOutput(), VulkanShaderTarget)));
+			ASSERT_TRUE(Cooker.Save(Bytes));
 		}
 		Member.Offset = 16;
 		const auto Target = Register();
@@ -168,24 +180,17 @@ namespace Durin
 			std::span(&Request, 1), Library));
 		FShaderType Vertex("FTestVertex", "/Test/Library", EShaderFrequency::Vertex, "VertexMain");
 		const std::array<const FShaderType*, 2> Types{&Vertex, &Target};
-		FShaderMapBuildContent Content;
-		ASSERT_TRUE(Library.LoadContent(Request, Types, Content));
-		ASSERT_EQ(Content.Entries.size(), 2u);
-		ASSERT_EQ(Content.Entries.front().Bindings.Members.size(), 1u);
-		EXPECT_TRUE(Content.Resources.front().GetCode().IsEmpty());
 		FShaderMapBase Map;
-		const auto Restore = [&] { return Map.InitializeContent(Content, Library.GetTarget(), &Library); };
-		ASSERT_TRUE(Restore());
+		ASSERT_TRUE(Library.LoadShaderMap(Request, Types, Map));
+		EXPECT_TRUE(Map.GetResource()->GetStage(0).GetCode().IsEmpty());
 		const auto& Uniforms = Map.GetShader(&Target)->GetBindings().GetUniformBuffers();
 		ASSERT_EQ(Uniforms.size(), 1u);
 		EXPECT_EQ(Uniforms.front(), (FShaderParameterBinding{16, 1, 5, EShaderParameterType::UniformBuffer, 1}));
 		const FShaderType Missing("MissingLayout", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain");
-		auto Unregistered = Content;
-		Unregistered.Entries.front().Key.Type = &Missing;
-		Unregistered.Entries.front().Bindings = {};
-		EXPECT_FALSE(Map.InitializeContent(std::move(Unregistered), Library.GetTarget(), &Library));
-		Content.Entries.front().Bindings.Members.front().MemberIndex = 1;
-		EXPECT_FALSE(Restore());
+		const auto* Installed = Map.GetShader(&Target);
+		const std::array Wrong{&Missing, static_cast<const FShaderType*>(&Vertex)};
+		EXPECT_FALSE(Library.LoadShaderMap(Request, Wrong, Map));
+		EXPECT_EQ(Map.GetShader(&Target), Installed);
 	}
 
 	TEST(FShaderCookedLibraryTests, SharedEntryKeepsLogicalBindingsAcrossReorderedCompilerProducts)
@@ -206,15 +211,16 @@ namespace Durin
 		auto Output = MakeOutput();
 		// Equal code bytes, different execution and physical interfaces.
 		Output.CompiledShaders[1] = MakeShader("VertexMain", EShaderFrequency::Vertex, 1);
-		FShaderCookedLibraryRecord Record{Request, {7, 9}, FShaderMapBuildContent::Build(Owners.Types, Output, VulkanShaderTarget).value()};
-		const auto Encode = [&](FByteBuffer& Bytes) {
-			return EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile, std::span(&Record, 1), Bytes);
+		const auto Encode = [&](FByteBuffer& Bytes) -> FShaderOperationResult {
+			FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+			if (auto Result = FShaderLibraryCooker::AddShaderMap(Request, {7, 9}, *MakeMap(Owners.Types, Output, VulkanShaderTarget)); !Result)
+				return Result;
+			return Cooker.Save(Bytes);
 		};
 		FByteBuffer First, Second;
 		ASSERT_TRUE(Encode(First));
 		std::ranges::reverse(Owners.Types);
 		std::ranges::reverse(Output.CompiledShaders);
-		Record.Content = FShaderMapBuildContent::Build(Owners.Types, Output, VulkanShaderTarget).value();
 		FShaderCompileOptions Reversed(VulkanShaderTarget);
 		ASSERT_TRUE(BuildShaderMapCompileOptions(Owners.Types, Reversed));
 		EXPECT_EQ(Options.ParameterSignatures, Reversed.ParameterSignatures);
@@ -245,42 +251,53 @@ namespace Durin
 		};
 		FShaderMapBase Map;
 		ASSERT_TRUE(Map.Initialize(Owners.Types, Output, VulkanShaderTarget));
-		Record.Content = {};
 		Output.CompiledShaders.clear();
 		Check(Map);
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE(Testing::OpenShaderLibrary(First, Request.TargetPlatform, Request.TargetProfile, std::span(&Request, 1), Library));
-		FShaderMapBuildContent Content;
-		ASSERT_TRUE(Library.LoadContent(Request, Owners.Types, Content));
-		ASSERT_EQ(Content.Entries.size(), 3u);
-		ASSERT_EQ(Content.Resources.size(), 2u);
-		EXPECT_TRUE(Content.Resources.front().GetCode().IsEmpty());
-		std::ranges::reverse(Content.Entries);
-		const auto Restore = [&] { return Map.InitializeContent(Content, Library.GetTarget(), &Library); };
-		ASSERT_TRUE(Restore());
-		auto& Last = Content.Entries.back();
-		const auto Original = Last;
-		Last.ResourceIndex = Content.Entries.front().ResourceIndex;
-		EXPECT_FALSE(Restore());
-		Last.ResourceIndex = INDEX_NONE_U32;
-		EXPECT_FALSE(Restore());
-		Last = Content.Entries.front();
-		EXPECT_FALSE(Restore());
-		Last = Original;
-		Last.Bindings.Members.front().BindingIndex++;
-		EXPECT_FALSE(Restore());
-		Last = Original;
-		ASSERT_TRUE(Map.InitializeContent(std::move(Content), Library.GetTarget(), &Library));
+		ASSERT_TRUE(Library.LoadShaderMap(Request, Owners.Types, Map));
+		EXPECT_TRUE(Map.GetResource()->GetStage(0).GetCode().IsEmpty());
 		Check(Map);
 
-		// A retained resource can still supply Cook after its map and the original library handle are gone.
-		const auto Resource = Map.GetResourceRef();
+		FShaderMapBase OtherMap;
+		ASSERT_TRUE(Library.LoadShaderMap(Request, Owners.Types, OtherMap));
+		EXPECT_EQ(Map.GetResource(), OtherMap.GetResource());
 		Map.Reset();
 		Library = {};
-		FMaterialShaderCodeTable Code;
-		ASSERT_TRUE(Resource->CollectShaderCode(Code));
-		ASSERT_EQ(Code.size(), 1u);
-		EXPECT_EQ(FXxHash128::HashBuffer(Code.begin()->second), Code.begin()->first);
+		Check(OtherMap);
+	}
+
+	TEST(FShaderCookedLibraryTests, MapPermutationsCanExceedTheRuntimeRequestLimit)
+	{
+		FTestOwners Owners;
+		FShaderMapBase Source;
+		FShaderMapBase::FBuilder Builder(Source, VulkanShaderTarget);
+		std::array<FShaderMapKey, 64> Keys;
+		for (uint32 Id = 0; Id < Keys.size(); ++Id)
+		{
+			Keys[Id] = {&Owners.Vertex, Id};
+			auto Slot = Builder.AddShaderCompilerOutput(MakeShader("VertexMain", EShaderFrequency::Vertex, Id + 3));
+			ASSERT_TRUE(Slot);
+			ASSERT_TRUE(Builder.AddShader({Keys[Id], *Slot, {}}));
+		}
+		ASSERT_TRUE(Builder.FinalizeContent());
+		const auto Request = Owners.Request();
+		FByteBuffer Archive;
+		FMemoryWriter Writer(Archive);
+		FShaderMapResourceCode Code;
+		ASSERT_TRUE(Source.SaveArchive(Writer, Code));
+		EXPECT_FALSE(FShaderLibraryCooker::AddShaderCode("Package", std::span(&Code, 1)));
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderCode("Package", std::span(&Code, 1)));
+		FByteBuffer Bytes;
+		ASSERT_TRUE(Cooker.Save(Bytes));
+		FShaderCookedLibrary Library;
+		ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, Request.TargetPlatform, Request.TargetProfile, {}, Library));
+		FShaderMapBase Restored;
+		FMemoryReader Reader(Archive);
+		ASSERT_TRUE(Restored.LoadArchive(Reader, Library, Keys));
+		EXPECT_EQ(Restored.GetResource()->GetNumShaders(), Keys.size());
+		EXPECT_EQ(Restored.GetContent(nullptr)->GetNumShaders(), Keys.size());
 	}
 
 	TEST(FShaderCookedLibraryTests, EqualBytesAndEntryNamesKeepDifferentPhysicalInterfaces)
@@ -300,32 +317,47 @@ namespace Durin
 		Input.Descriptors.front().BindingIndex = 11;
 		const auto Second = FShaderCompilerOutput::Finalize(std::move(Input)).value();
 		ASSERT_EQ(Second.GetShaderCode().GetCodeHash(), Stage.GetCodeHash());
-		FShaderCookedLibraryRecord Record{Request, {9, 11}, {
-			{{{&Owners.Fragment}, 0, Owners.Fragment.BindParameters(First).value()},
-			 {{&Other}, 1, Other.BindParameters(Second).value()}},
-			{Stage, Second.GetShaderCode()}}};
+		auto Source = std::make_shared<FShaderMapBase>();
+		FShaderMapBase::FBuilder Builder(*Source, VulkanShaderTarget);
+		auto A = Builder.AddShaderCompilerOutput(First);
+		auto B = Builder.AddShaderCompilerOutput(Second);
+		ASSERT_TRUE(A && B);
+		auto Stale = Owners.Fragment.BindParameters(First).value();
+		Stale.SchemaIdentity = {};
+		EXPECT_FALSE(Builder.AddShader({{&Owners.Fragment}, *A, std::move(Stale)}));
+		EXPECT_FALSE(Builder.AddShader({{&Owners.Fragment}, *B, Owners.Fragment.BindParameters(First).value()}));
+		ASSERT_TRUE(Builder.AddShader({{&Owners.Fragment}, *A, Owners.Fragment.BindParameters(First).value()}));
+		ASSERT_TRUE(Builder.AddShader({{&Other}, *B, Other.BindParameters(Second).value()}));
+		ASSERT_TRUE(Builder.FinalizeContent());
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {9, 11}, *Source));
 		FByteBuffer Bytes;
-		const auto Encode = [&] { return EncodeShaderCookedLibrary(Request.TargetPlatform,
-			Request.TargetProfile, std::span(&Record, 1), Bytes); };
-		ASSERT_TRUE(Encode());
+		ASSERT_TRUE(Cooker.Save(Bytes));
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, Request.TargetPlatform, Request.TargetProfile,
 			std::span(&Request, 1), Library));
 		const std::array<const FShaderType*, 2> Types{&Other, &Owners.Fragment};
-		FShaderMapBuildContent Loaded;
-		ASSERT_TRUE(Library.LoadContent(Request, Types, Loaded));
-		ASSERT_EQ(Loaded.Resources.size(), 2u);
 		FShaderMapBase Map;
-		ASSERT_TRUE(Map.InitializeContent(Loaded, Library.GetTarget(), &Library));
+		ASSERT_TRUE(Library.LoadShaderMap(Request, Types, Map));
+		ASSERT_EQ(Map.GetResource()->GetNumShaders(), 2u);
 		EXPECT_EQ(Map.GetShader(&Other)->GetBindings().GetUniformBuffers().front().BindingIndex, 11u);
 		EXPECT_EQ(Map.GetShader(&Owners.Fragment)->GetBindings().GetUniformBuffers().front().BindingIndex, 5u);
-		std::swap(Loaded.Entries[0].ResourceIndex, Loaded.Entries[1].ResourceIndex);
-		EXPECT_FALSE(Map.InitializeContent(std::move(Loaded), Library.GetTarget(), &Library));
-		std::swap(Record.Content.Entries[0].ResourceIndex, Record.Content.Entries[1].ResourceIndex);
-		EXPECT_FALSE(Encode());
+		FByteBuffer Archive;
+		FMemoryWriter Writer(Archive);
+		FShaderMapResourceCode Code;
+		ASSERT_TRUE(Source->SaveArchive(Writer, Code));
+		const auto* Installed = Map.GetShader(&Other);
+		const std::array<FShaderMapKey, 2> Keys{{{&Owners.Fragment}, {&Other}}};
+		// Fail after constructing the first instance. The previous map must survive.
+		FMemoryReader Short{FByteView(Archive).first(Archive.size() - 1)};
+		EXPECT_FALSE(Map.LoadArchive(Short, Library, Keys));
+		Archive.push_back(std::byte{1});
+		FMemoryReader Extra(Archive);
+		EXPECT_FALSE(Map.LoadArchive(Extra, Library, Keys));
+		EXPECT_EQ(Map.GetShader(&Other), Installed);
 	}
 
-	TEST(FShaderCookedLibraryTests, BindingCodecRejectsTruncationStaleIdentityAndNoncanonicalMembers)
+	TEST(FShaderCookedLibraryTests, BindingCodecRejectsTruncationAndNoncanonicalMembers)
 	{
 		FShaderBindingContent Content{{3, 5}, {{0, EShaderParameterType::Texture, 2, 3, 2},
 			{1, EShaderParameterType::Sampler, 2, 4, 1}}};
@@ -334,53 +366,99 @@ namespace Durin
 		Content.Write(Writer);
 		const auto Bytes = std::move(WriterStorage);
 		FMemoryReader Truncated(FByteView(Bytes).first(Bytes.size() - 1));
-		EXPECT_FALSE(FShaderBindingContent::Read(Truncated, Content.SchemaIdentity));
-		FMemoryReader Stale(Bytes);
-		EXPECT_FALSE(FShaderBindingContent::Read(Stale, {3, 6}));
+		EXPECT_FALSE(FShaderBindingContent::Read(Truncated));
 		std::ranges::reverse(Content.Members);
 		FByteBuffer ReversedStorage;
 		FMemoryWriter Reversed(ReversedStorage);
 		Content.Write(Reversed);
 		const auto Invalid = std::move(ReversedStorage);
 		FMemoryReader Reader(Invalid);
-		EXPECT_FALSE(FShaderBindingContent::Read(Reader, Content.SchemaIdentity));
+		EXPECT_FALSE(FShaderBindingContent::Read(Reader));
 	}
 
 	TEST(FShaderCookedLibraryTests,
-		CanonicalContentAndAddressableStages)
+		SharedResourcesFollowOnlyReusedPackagesAcrossGenerations)
 	{
 		FTestOwners Owners;
 		const auto Request = Owners.Request();
-		FShaderCookedLibraryRecord Record{
-			.Request = Request,
-			.ProductionIdentity = {17, 29},
-			.Content = FShaderMapBuildContent::Build(Owners.Types, MakeOutput(), VulkanShaderTarget).value(),
-		};
-		Durin::FByteBuffer First;
-		Durin::FByteBuffer Second;
+		auto Source = MakeMap(Owners.Types, MakeOutput(), VulkanShaderTarget);
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {17, 29}, *Source));
+		FByteBuffer First, Second;
+		const auto& Stage = Source->GetResource()->GetStage(0);
+		FShaderMapResourceCode Code;
+		FByteBuffer Archive;
+		FMemoryWriter Writer(Archive);
+		ASSERT_TRUE(Source->SaveArchive(Writer, Code));
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderCode("A", std::span(&Code, 1)));
+		// The alias sorts after the vertex type, reversing the logical order of the stages.
+		const FShaderType Alias("ZFragment", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain",
+			{}, nullptr, {}, &Owners.Metadata);
+		const std::array<const FShaderType*, 2> Types{&Owners.Vertex, &Alias};
+		auto Other = MakeMap(Types, MakeOutput(), VulkanShaderTarget);
+		FByteBuffer AliasArchive;
+		FMemoryWriter AliasWriter(AliasArchive);
+		FShaderMapResourceCode AliasCode;
+		ASSERT_TRUE(Other->SaveArchive(AliasWriter, AliasCode));
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderCode("B", std::span(&AliasCode, 1)));
+		ASSERT_TRUE(Cooker.Save(First));
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderCode("B", std::span(&AliasCode, 1)));
+		EXPECT_FALSE(Cooker.Save(Second, First.size() - 1));
+		ASSERT_TRUE(Cooker.Save(Second));
 		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Record, 1), First))) << std::string(Error.error());
-		const auto& Stage = Record.Content.Resources.front();
-		const FMaterialShaderCodeTable MaterialStages{{Stage.GetCodeHash(), Stage.GetCode()}};
-		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
-			std::span(&Record, 1), Second, MaterialStages))) << Error.error();
 		EXPECT_EQ(First, Second);
 
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE((Error = Testing::OpenShaderLibrary(First, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library))) << std::string(Error.error());
+		const auto Root = Testing::CreateTestFixtureDirectory("ShaderHistory");
+		const auto Path = Root / ShaderCookedLibraryRelativePath;
+		std::filesystem::create_directories(Path.parent_path());
+		const std::array<FShaderMapKey, 2> AliasKeys{{{&Owners.Vertex}, {&Alias}}};
+		FByteBuffer Imported;
+		{
+			ASSERT_TRUE(FFileHelper::SaveArrayToFile(First, Path));
+			FShaderLibraryCooker Copy(Request.TargetPlatform, Request.TargetProfile);
+			EXPECT_FALSE(Copy.OpenPrevious(Root, {}));
+			ASSERT_TRUE(Copy.OpenPrevious(Root, FXxHash128::HashBuffer(First)));
+			const std::array<std::string_view, 1> Reused{"B"};
+			ASSERT_TRUE(Copy.FinishPopulate(Reused));
+			ASSERT_TRUE(Copy.Save(Imported));
+			FShaderCookedLibrary ImportedLibrary;
+			ASSERT_TRUE(Testing::OpenShaderLibrary(Imported, Request.TargetPlatform, Request.TargetProfile, {}, ImportedLibrary));
+			FShaderMapBase Restored;
+			FMemoryReader Reader(AliasArchive);
+			ASSERT_TRUE(Restored.LoadArchive(Reader, ImportedLibrary, AliasKeys));
+			EXPECT_TRUE(std::ranges::equal(ImportedLibrary.LoadShaderCode(Stage.GetCodeHash()), Stage.GetCode()));
+		}
+		{
+			ASSERT_TRUE(FFileHelper::SaveArrayToFile(Imported, Path));
+			FShaderLibraryCooker Pruned(Request.TargetPlatform, Request.TargetProfile);
+			FByteBuffer Empty;
+			ASSERT_TRUE(Pruned.Save(Empty));
+			ASSERT_TRUE(Pruned.OpenPrevious(Root, FXxHash128::HashBuffer(Imported)));
+			const std::array<std::string_view, 1> Removed{"A"};
+			ASSERT_TRUE(Pruned.FinishPopulate(Removed));
+			ASSERT_TRUE(Pruned.Save(Second));
+			EXPECT_EQ(Empty, Second);
+		}
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderCode("A", std::span(&Code, 1)));
+		ASSERT_TRUE(Cooker.Save(Second));
+		EXPECT_EQ(First, Second);
 		auto ChangedSchema = Request;
 		ChangedSchema.Members.front().ParameterSchemaIdentity = {.HashLow = 1};
-		FShaderMapBuildContent RejectedSchema;
-		EXPECT_FALSE(Library.LoadContent(ChangedSchema, Owners.Types, RejectedSchema));
-		FShaderMapBuildContent LoadedContent;
-		auto& Loaded = LoadedContent.Resources;
-		ASSERT_TRUE((Error = Library.LoadContent(Request, Owners.Types, LoadedContent))) << std::string(Error.error());
-		ASSERT_EQ(Loaded.size(), 2u);
-		const auto& Fragment = Loaded.at(LoadedContent.Entries.front().ResourceIndex);
+		FShaderMapBase Map;
+		EXPECT_FALSE(Library.LoadShaderMap(ChangedSchema, Owners.Types, Map));
+		ASSERT_TRUE((Error = Library.LoadShaderMap(Request, Owners.Types, Map))) << Error.error();
+		ASSERT_EQ(Map.GetResource()->GetNumShaders(), 2u);
+		FMemoryReader AliasReader(AliasArchive);
+		ASSERT_TRUE(Other->LoadArchive(AliasReader, Library, AliasKeys));
+		EXPECT_EQ(Map.GetResource(), Other->GetResource());
+		EXPECT_EQ(Map.GetShader(&Owners.Fragment)->GetResourceIndex(), Other->GetShader(&Alias)->GetResourceIndex());
+		const auto& Fragment = Map.GetResource()->GetStage(Map.GetShader(&Owners.Fragment)->GetResourceIndex());
 		EXPECT_EQ(Fragment->SourceEntryPoint, "FragmentMain");
 		EXPECT_EQ(Fragment->Descriptors,
 			Stage->Descriptors);
-		EXPECT_EQ(Loaded[LoadedContent.Entries.back().ResourceIndex]->SourceEntryPoint, "VertexMain");
+		EXPECT_EQ(Map.GetResource()->GetStage(Map.GetShader(&Owners.Vertex)->GetResourceIndex())->SourceEntryPoint, "VertexMain");
 		EXPECT_TRUE(std::ranges::equal(Library.LoadShaderCode(Fragment.GetCodeHash()).GetBytes(),
 			Stage.GetCode().GetBytes()));
 	}
@@ -391,15 +469,12 @@ namespace Durin
 	{
 		FTestOwners Owners;
 		const auto Request = Owners.Request();
-		const FShaderCookedLibraryRecord Record{
-			.Request = Request,
-			.ProductionIdentity = {3, 5},
-			.Content = FShaderMapBuildContent::Build(Owners.Types, MakeOutput(), VulkanShaderTarget).value(),
-		};
-		Durin::FByteBuffer Bytes;
+		auto Source = MakeMap(Owners.Types, MakeOutput(), VulkanShaderTarget);
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {17, 29}, *Source));
+		FByteBuffer Bytes;
 		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Record, 1), Bytes))) << std::string(Error.error());
-
+		ASSERT_TRUE(Cooker.Save(Bytes));
 		for (const size_t Offset : {size_t{4}, size_t{8}, size_t{140}})
 		{
 			auto Invalid = Bytes;
@@ -414,7 +489,7 @@ namespace Durin
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, {}, Library)));
 		const FShaderRuntimeRequest Missing = Testing::MakeLibraryRequest("Tests.Missing");
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Missing, 1), Library)));
-		const auto& Stage = Record.Content.Resources.front();
+		const auto& Stage = Source->GetResource()->GetStage(0);
 		{
 			auto Damaged = Bytes;
 			const auto& Name = Request.Members.back().EntryPoint;
@@ -424,19 +499,16 @@ namespace Durin
 			FShaderCookedLibrary Corrupt;
 			ASSERT_TRUE(Testing::OpenShaderLibrary(Damaged, Request.TargetPlatform, Request.TargetProfile,
 				std::span(&Request, 1), Corrupt));
-			FShaderMapBuildContent Content;
-			Content.Resources.push_back(Stage);
-			Content.Entries.emplace_back();
-			EXPECT_FALSE(Corrupt.LoadContent(Request, Owners.Types, Content));
-			EXPECT_TRUE(Content.Resources.empty());
-			EXPECT_TRUE(Content.Entries.empty());
+			FShaderMapBase Map;
+			EXPECT_FALSE(Corrupt.LoadShaderMap(Request, Owners.Types, Map));
+			EXPECT_FALSE(Map.GetResource());
 		}
 		auto Range = std::ranges::search(Bytes, Stage.GetCode().GetBytes());
 		ASSERT_FALSE(Range.empty());
 		*Range.begin() ^= std::byte{1};
 		ASSERT_TRUE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library)));
-		FShaderMapBuildContent LoadedContent;
-		ASSERT_TRUE(Library.LoadContent(Request, Owners.Types, LoadedContent));
+		FShaderMapBase LoadedContent;
+		ASSERT_TRUE(Library.LoadShaderMap(Request, Owners.Types, LoadedContent));
 		EXPECT_TRUE(Library.LoadShaderCode(Stage.GetCodeHash()).IsEmpty());
 	}
 
@@ -453,24 +525,24 @@ namespace Durin
 		EXPECT_TRUE(Bound.error().contains("Unclaimed"));
 		FShaderMapBase Map;
 		EXPECT_FALSE(Map.Initialize(Types, Output, VulkanShaderTarget));
-		EXPECT_FALSE(Map.InitializeContent({{FShaderMapEntry{{&Fragment}, 0}}, {Stages.front().GetShaderCode()}}, VulkanShaderTarget));
 		EXPECT_EQ(Map.GetShader(&Fragment), nullptr);
-		FByteBuffer Bytes;
-		const FShaderCookedLibraryRecord Record{Testing::MakeLibraryRequest(), {7, 11},
-			{{{{&Fragment}, 0}, {{&Vertex}, 1}}, {Stages.front().GetShaderCode(), Stages.back().GetShaderCode()}}};
-		EXPECT_FALSE(EncodeShaderCookedLibrary(Record.Request.TargetPlatform, Record.Request.TargetProfile,
-			std::span(&Record, 1), Bytes));
+		FShaderMapBase::FBuilder Builder(Map, VulkanShaderTarget);
+		ASSERT_TRUE(Builder.AddShaderCompilerOutput(Stages.front()));
+		EXPECT_FALSE(Builder.AddShader({{&Fragment}, 0}));
+		EXPECT_FALSE(Builder.AddShader({{&Vertex}, INDEX_NONE_U32}));
+		EXPECT_FALSE(Builder.AddShader({{&Vertex}, 0}));
 	}
 
 	TEST(FShaderCookedLibraryTests, CanceledCompilationCannotBePublishedAsCookedCompilerOutput)
 	{
 		FTestOwners Owners;
 		auto Output = MakeOutput();
+		FShaderMapBase Map;
 		Output.Status = EShaderBuildStatus::Canceled;
-		EXPECT_FALSE(FShaderMapBuildContent::Build(Owners.Types, Output, VulkanShaderTarget));
+		EXPECT_FALSE(Map.Initialize(Owners.Types, Output, VulkanShaderTarget));
 		Output.Status = EShaderBuildStatus::Ok;
 		Owners.Types.clear();
-		EXPECT_FALSE(FShaderMapBuildContent::Build(Owners.Types, Output, VulkanShaderTarget));
+		EXPECT_FALSE(Map.Initialize(Owners.Types, Output, VulkanShaderTarget));
 	}
 
 	TEST(FShaderCookedLibraryTests, MacOSLibraryKeepsBinaryAndRejectsVulkanAdmission)
@@ -480,22 +552,19 @@ namespace Durin
 		Request.TargetPlatform = EShaderTargetPlatform::MacOS;
 		auto Output = MakeMetalOutput();
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		const FShaderCookedLibraryRecord Record{
-			.Request = Request, .ProductionIdentity = {7, 11}, .Content = FShaderMapBuildContent::Build(Owners.Types, Output, MetalLibraryShaderTarget).value()};
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {7, 11}, *MakeMap(Owners.Types, Output, MetalLibraryShaderTarget)));
 		FByteBuffer Bytes;
 		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::MacOS,
-			EShaderTargetProfile::Game, std::span(&Record, 1), Bytes)))
-			<< std::string(Error.error());
+		ASSERT_TRUE(Cooker.Save(Bytes));
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::MacOS,
 			EShaderTargetProfile::Game, std::span(&Request, 1), Library)))
 			<< std::string(Error.error());
-		FShaderMapBuildContent LoadedContent;
-		auto& Loaded = LoadedContent.Resources;
-		ASSERT_TRUE((Error = Library.LoadContent(Request, Owners.Types, LoadedContent))) << std::string(Error.error());
-		ASSERT_EQ(Loaded.size(), 2u);
-		const auto& Fragment = Loaded.at(LoadedContent.Entries.front().ResourceIndex);
+		FShaderMapBase LoadedContent;
+		ASSERT_TRUE((Error = Library.LoadShaderMap(Request, Owners.Types, LoadedContent))) << Error.error();
+		ASSERT_EQ(LoadedContent.GetResource()->GetNumShaders(), 2u);
+		const auto& Fragment = LoadedContent.GetResource()->GetStage(LoadedContent.GetShader(&Owners.Fragment)->GetResourceIndex());
 		EXPECT_EQ(Fragment.GetTarget(), MetalLibraryShaderTarget);
 		EXPECT_EQ(Fragment.GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
 		EXPECT_EQ(Fragment->BinaryEntryPoint, "main0");
@@ -505,10 +574,8 @@ namespace Durin
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
 			EShaderTargetProfile::Game, {}, Library)));
 		auto WrongOutput = MakeOutput();
-		const FShaderCookedLibraryRecord WrongRecord{
-			.Request = Request, .ProductionIdentity = {7, 11}, .Content = FShaderMapBuildContent::Build(Owners.Types, WrongOutput, VulkanShaderTarget).value()};
-		EXPECT_FALSE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::MacOS,
-			EShaderTargetProfile::Game, std::span(&WrongRecord, 1), Bytes)));
+		FShaderLibraryCooker Wrong(Request.TargetPlatform, Request.TargetProfile);
+		EXPECT_FALSE(FShaderLibraryCooker::AddShaderMap(Request, {7, 11}, *MakeMap(Owners.Types, WrongOutput, VulkanShaderTarget)));
 	}
 #endif
 }

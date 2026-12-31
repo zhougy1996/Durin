@@ -627,10 +627,8 @@ namespace Durin
 				Graphs.clear();
 				RefreshExternalBindings(ExternalRenderConsumers);
 #if DURIN_WITH_EDITOR
+				FEditorSupportDelegates::PackagesReloaded.Broadcast();
 				FEditorSupportDelegates::RedrawAllViewports.Broadcast();
-#endif
-#if DURIN_WITH_EDITORONLY_DATA
-				RefreshMaterialGraphObservers();
 #endif
 				for (const auto& Path : Paths)
 				{

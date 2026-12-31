@@ -217,13 +217,12 @@ namespace Durin::Testing
 		}
 		const auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(Build);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-		auto Content = FShaderMapBuildContent::Build(Types, Output, Build.Target);
-		ASSERT_TRUE(Content) << Content.error();
-		FShaderCookedLibraryRecord Record{Request, FXxHash128::HashBuffer(Build.Source), std::move(*Content)};
+		FShaderMapBase Map;
+		ASSERT_TRUE(Map.Initialize(Types, Output, Build.Target));
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, FXxHash128::HashBuffer(Build.Source), Map));
 		FByteBuffer Bytes;
-		const auto Encoded = EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile,
-			std::span(&Record, 1), Bytes);
-		ASSERT_TRUE(Encoded) << Encoded.error();
+		ASSERT_TRUE(Cooker.Save(Bytes));
 		std::filesystem::create_directories(Path.parent_path());
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Path));
 	}
@@ -259,12 +258,12 @@ namespace Durin::Testing
 			const auto Opened = FShaderCookedLibrary::Open(Path, Request.TargetPlatform, Request.TargetProfile,
 				std::span(&Request, 1), Library);
 			ASSERT_TRUE(Opened) << Opened.error();
-			FShaderMapBuildContent Content;
-			const auto Loaded = Library.LoadContent(Request, Types, Content);
+			FShaderMapBase Map;
+			const auto Loaded = Library.LoadShaderMap(Request, Types, Map);
 			ASSERT_TRUE(Loaded) << Loaded.error();
-			for (const auto& Entry : Content.Entries)
+			for (const auto* Type : Types)
 			{
-				auto& Stage = Stages.emplace_back(Content.Resources.at(Entry.ResourceIndex));
+				auto& Stage = Stages.emplace_back(Map.GetResource()->GetStage(Map.GetShader(Type)->GetResourceIndex()));
 				ASSERT_EQ(Stage.GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
 				std::string Error;
 				auto Code = Library.LoadShaderCode(Stage.GetCodeHash(), &Error);

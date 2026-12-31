@@ -161,7 +161,6 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 {
 	DMaterial* Material = Testing::MakeGraphMaterial();
 	ASSERT_NE(Material, nullptr);
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	for (auto* Class : {DMaterialExpressionScalarParameter::StaticClass(), DMaterialExpressionVector4Parameter::StaticClass(),
 		DMaterialExpressionTextureParameter::StaticClass()})
@@ -482,7 +481,7 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 	Tests::FTestEditorTransactorOwner History;
 	CheckDeclarations(.25f);
 	int Publications = 0;
-	const auto Refresh = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) {
+	const auto Refresh = Material->GetGraphChanges().Subscribe([&](const auto&) {
 		++Publications;
 		CheckDeclarations(.75f);
 	});

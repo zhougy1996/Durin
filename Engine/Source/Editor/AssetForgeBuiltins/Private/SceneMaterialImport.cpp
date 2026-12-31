@@ -293,7 +293,6 @@ namespace Durin::AssetForge::Builtins
 		if (Output.Kind == ESceneOutputKind::MaterialParent)
 		{
 			auto* Parent = Cast<DMaterial>(Material);
-			Parent->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			if (!MakePBRSurfaceMaterialMRExpressions(*Output.ParentLayout).Apply(*Parent))
 				return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::ValidationFailure,
 					.Phase = "scene-material-graph", .Message = "Failed to create the shared PBR graph."});
@@ -324,7 +323,6 @@ namespace Durin::AssetForge::Builtins
 		else
 		{
 			auto* Local = Cast<DMaterial>(Material);
-			Local->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			if (!MakeImportedSurfaceRecipe(Surface).Apply(*Local))
 				return std::unexpected(FImportDiagnostic{.Category = EImportDiagnosticCategory::ValidationFailure,
 					.Phase = "scene-material-graph", .Message = "Could not create the imported material graph."});

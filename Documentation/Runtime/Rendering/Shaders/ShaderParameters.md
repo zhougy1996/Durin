@@ -67,9 +67,13 @@ Only the owning shader map calls `FShaderType::CreateShaderInstance`.
 Ordinary and global maps compile each source entry and frequency once per
 batch. When several types use one entry, their ordered set of layout signatures
 contributes to the cache key. Each owner binds the immutable compiler output
-independently. `FShaderMapBuildContent` groups keyed entries with a separate
-resource table. Each entry carries its own portable bindings and resource
-reference. Map construction validates the target, frequency, entry, physical
+independently. `FShaderMapBase::FBuilder` consumes each entry synchronously.
+The caller can release its binding context as soon as the shader instance
+is constructed. Finalization installs the resource table and lookup domains
+together. A failed replacement leaves the published domains intact.
+`FShaderMapBase::SaveArchive` returns detached resource code and writes its hash alongside the finalized logical domains.
+Editor shader instances keep the portable bindings needed for Cook.
+`LoadArchive` resolves registered keys directly into the destination builder. Map construction validates the target, frequency, entry, physical
 addresses, static assignments, declared shapes and constant layouts before
 publishing the completed lookup domains. The owner decides how to handle
 a rejected candidate. See [cooked library storage](ShaderCache.md).

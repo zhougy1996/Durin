@@ -17,6 +17,7 @@ namespace Durin
 	{
 		struct FEntry
 		{
+			FShaderMapKey Key;
 			FMaterialShaderEntryDescriptor Descriptor;
 			FMaterialEntryRootSelection Roots;
 			std::vector<std::string> SourceRoots;
@@ -40,6 +41,14 @@ namespace Durin
 		auto Select(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 			EMaterialDomain Domain) -> void;
 	};
+	namespace MIR { class FModule; }
+	struct FLinkedMaterialEvaluation;
+	auto GenerateMaterialShaderJob(const FMaterialShaderMap& Map, const FMaterialShaderMapLayout& Layout,
+		const FMaterialShaderVariant& Variant, const FMaterialShaderMapLayout::FEntry& Resolved,
+		std::span<const FShaderParameterField> Fields, FXxHash128 Signature,
+		const MIR::FModule& IR, const FLinkedMaterialEvaluation& Evaluation)
+		-> std::expected<FGeneratedShaderCompileRequest, std::string>;
+
 	auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties,
 		const FMaterialShaderSelectionContext& Context, EMaterialDomain Domain) -> std::shared_ptr<const FMaterialShaderMapLayout>;
 	auto ClearMaterialShaderMapLayouts() -> void;

@@ -71,7 +71,7 @@ namespace Durin
 		};
 		static constexpr uint32 Version = 1;
 		RENDERCORE_API auto Write(FMemoryWriter& Writer) const -> void;
-		RENDERCORE_API static auto Read(FMemoryReader& Reader, FXxHash128 Identity)
+		RENDERCORE_API static auto Read(FMemoryReader& Reader)
 			-> std::expected<FShaderBindingContent, std::string>;
 
 		// Return descriptors in member order, with every physical address claimed exactly once.

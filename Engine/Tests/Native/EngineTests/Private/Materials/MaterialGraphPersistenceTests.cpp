@@ -56,7 +56,6 @@ TEST(FMaterialGraphPersistenceTests, CustomDataReadsPreserveComponentCountsAcros
 	ASSERT_TRUE(FPackagePath::TryCreate("/CustomDataWidth/Material", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Primitive = Testing::MakeGraphExpression<DMaterialExpressionPrimitiveCustomData>();
 	auto Instance = Testing::MakeGraphExpression<DMaterialExpressionInstanceCustomData>();
 	Primitive->ComponentCount = 3;
@@ -89,7 +88,6 @@ TEST(FMaterialGraphPersistenceTests, ReopenedExpressionsDeriveWidthsFromStoredDe
 	ASSERT_TRUE(FPackagePath::TryCreate("/ExpressionWidths/Material", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Negate = Testing::MakeGraphExpression<DMaterialExpressionNegate>();
 	auto Interpolator = Testing::MakeGraphExpression<DMaterialExpressionVertexInterpolator>();
 	auto Add = Testing::MakeGraphExpression<DMaterialExpressionAdd>();
@@ -134,7 +132,6 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 	ASSERT_TRUE(FPackagePath::TryCreate("/NormalRoot/Material", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Property = EMaterialProperty::MP_Normal;
 	const auto Pin = Property;
 	const FMaterialProgramLiteral Flat{0.f, 0.f, 1.f};
@@ -157,7 +154,6 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 	ASSERT_TRUE(UnloadPackage(Path));
 	Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_TRUE(Material);
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	const auto Stored = *Material->GetNumericInputForProperty(Property);
 	EXPECT_TRUE(Stored.UseConstant);
 	EXPECT_TRUE(std::ranges::equal(Stored.Constant, std::array{1.f, 0.f, 0.f}));
@@ -190,7 +186,6 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 		ASSERT_TRUE(FPackagePath::TryCreate(MoveFirst ? "/RootMove/LayoutFirst" : "/RootMove/PropertyFirst", Path));
 		DMaterial* Material = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		const auto Key = EMaterialProperty::MP_Roughness;
 		FGuid Scalar;
 		{
@@ -210,15 +205,15 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 				FMaterialGraphNodePosition{Scalar, 300, 160}};
 			const auto Move = [&] {
 				const auto Revision = Material->GetMaterialContentRevision();
-				std::vector<FMaterialGraphChangeSet> Changes;
-				const auto Handle = Material->GetGraphChanges().Subscribe(*Material, [&](const auto& Change) { Changes.push_back(Change); });
+				std::vector<EMaterialGraphChange> Changes;
+				const auto Handle = Material->GetGraphChanges().Subscribe([&](const auto& Change) { Changes.push_back(Change); });
 				const bool Moved = Graph->MoveSelection(Moves);
 				Material->GetGraphChanges().Unsubscribe(Handle);
 				ASSERT_TRUE(Moved);
 				ASSERT_EQ(Changes.size(), 1u);
-				EXPECT_TRUE(Changes.front().Has(EMaterialGraphChange::RootPosition));
-				ASSERT_EQ(Changes.front().Nodes.size(), 1u);
-				EXPECT_EQ(Changes.front().Nodes.front().NodeId, Scalar);
+				EXPECT_EQ(Changes.front(), EMaterialGraphChange::Layout);
+				EXPECT_EQ(Graph->GetRootNode()->GetView().Presentation.X, 600);
+				EXPECT_EQ(Graph->FindNode(Scalar)->GetView().Presentation.Y, 160);
 				EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 			};
 			{
@@ -271,7 +266,6 @@ TEST(FMaterialGraphPersistenceTests, ObjectTransactionsReplayEditsAndLeaveReject
 	ASSERT_TRUE(FPackagePath::TryCreate("/ExpressionUndo/Material", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f);
 	ASSERT_TRUE(Scalar);
@@ -601,7 +595,6 @@ TEST(FMaterialGraphPersistenceTests, SecondFunctionOutputRetainsItsIndexAcrossHi
 	DMaterialFunction* Function = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Material));
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(FunctionPath, Function));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> RootAuthoringGraph(DMaterialGraph::Create(*Material));
 	TStrongObjectPtr<DMaterialGraph> BodyAuthoringGraph(DMaterialGraph::Create(*Function));
 	const auto Call = Testing::CreatedNodeId(RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
@@ -788,7 +781,6 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	ASSERT_TRUE(FPackagePath::TryCreate("/TextureSamplingRoundTrip/Base", Path));
 	DMaterial* Material = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Sample = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
 	Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Sample"};
 	Sample->ReadMode = EMaterialTextureReadMode::Level;
@@ -881,7 +873,6 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id)
 	Testing::RegisterMountPointForTests("/SceneInputRoundTrip/", Root.generic_string() + "/");
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/SceneInputRoundTrip/Effect", Path));
 	DMaterial* Material = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialConfiguration Configuration; Configuration.Domain = EMaterialDomain::PostProcess;
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	EXPECT_EQ(Configuration.Properties.BlendableLocation, EBlendableLocation::BL_SceneColorAfterTonemapping);
@@ -946,7 +937,6 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 	Testing::RegisterMountPointForTests("/Game/", Root.generic_string() + "/");
 	FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/Game/MaterialContracts/M_ConfigurationHistory", Path));
 	DMaterial* Material = nullptr; ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Weight = Testing::MakeGraphExpression<DMaterialExpressionScalarParameter>();
 	Weight->Metadata = {.Id=FGuid::NewGuid(), .Name="LayerWeight"}; Weight->DefaultValue=.25f;
 	auto Color = Testing::MakeGraphExpression<DMaterialExpressionVector4Parameter>();
@@ -980,7 +970,6 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 	for (uint32 Index=0;Index<Configurations.size();++Index)
 	{
 		SCOPED_TRACE(Index);
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		const FMaterialConfiguration Previous{Material->GetDomain(),Material->GetStaticProperties()};
 		Tests::FTestEditorTransactorOwner Transactions;
 

@@ -96,10 +96,12 @@ consume late results addressed to the old generation. Texture2D uses the typed
 asynchronous route for ordinary edits and PostLoad. Reload explicitly finishes
 the candidate's platform cache before checking its render resource;
 VolumeTexture remains on its synchronous module build path.
-Material candidates use their independent request generations and selected finish.
+Material candidates finish their submitted shader map requests selectively.
 Reload never drains unrelated compiler work through `FinishAllCompilation`.
 
 Material resource caching requests or waits for compilation and returns void.
+Shader asset counts, finish calls and shutdown cover submitted jobs. Only the
+material editor can advance its preview timer.
 The shader compiler retains the successful-asset list locally while finishing a
 resource, then notifies listeners after publication and consumer retirement.
 No notification list returns through the material caching layer. A warm-cache
@@ -341,7 +343,7 @@ state object. Reuse stays at these Engine-owned boundaries:
 | --- | --- |
 | Aggregate/compiler contract | Process bounded completions, route object operations, and finish work on request. Each compiler handles its own admission and drain in `Shutdown()`. |
 | Object identity | Use `FObjectKey` for identity and weak references for deferred owner access; never use an asset path as live-object identity. |
-| Freshness | Carry an independently named per-object completion epoch. Material uses authored/dependency revisions and generation; Texture2D finishes the previous request before mutation or replacement. |
+| Freshness | Carry an independently named per-object completion epoch. Material uses the compiling shader map ID and its resource consumers. Texture2D finishes the previous request before mutation or replacement. |
 | Detached completion | Workers produce family-owned value envelopes; only the GameThread resolves the owner and attempts result application. |
 | Cancellation and terminal delivery | Cancellation is advisory, late results are consumed, and every accepted consumer reaches one typed terminal outcome. |
 | Lifetime accounting | Active records end with terminal delivery; only explicitly bounded diagnostics or family caches may remain. |

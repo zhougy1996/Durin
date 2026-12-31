@@ -113,7 +113,7 @@ namespace Durin
 		EditorX = X;
 		EditorY = Y;
 		MarkPackageDirty();
-		GraphChanges.PublishPositions(*this, {}, true);
+		GraphChanges.Publish(EMaterialGraphChange::Layout);
 	}
 #endif
 
@@ -185,7 +185,7 @@ namespace Durin
 		CachedExpressionData = std::move(CandidateData);
 		AdvanceAuthoredRevision();
 		MarkPackageDirty();
-		GraphChanges.Publish(*this);
+		GraphChanges.Publish();
 		NotifyObjectPropertyChanged(*this, {});
 		return Result;
 	}

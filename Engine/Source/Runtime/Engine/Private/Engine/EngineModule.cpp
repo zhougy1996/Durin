@@ -51,6 +51,9 @@ namespace Durin
 	private:
 		static auto ReleaseShaderMaps() -> void
 		{
+#if DURIN_WITH_EDITOR
+			FShaderCompilingManager::Get().CancelAndDrainShaderMaps();
+#endif
 			FMaterialShaderMapRegistry::Clear();
 			GetGlobalShaderMap().Shutdown_RenderThread();
 		}

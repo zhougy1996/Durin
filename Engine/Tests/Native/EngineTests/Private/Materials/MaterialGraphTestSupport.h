@@ -13,8 +13,6 @@ namespace Durin::Testing
 
 	inline auto MakeGraphMaterial(FName Name = NAME_None) -> DMaterial*
 	{
-		auto* Material = NewObject<DMaterial>(GetTransientPackage(), Name);
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		return Material;
+		return NewObject<DMaterial>(GetTransientPackage(), Name);
 	}
 }

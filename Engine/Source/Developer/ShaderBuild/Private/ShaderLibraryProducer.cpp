@@ -11,16 +11,12 @@
 
 namespace Durin
 {
-	auto ProduceCookedShaderLibrary(
+	auto CompileLibraryShadersForCook(
 		FShaderBuilder& Builder,
-		EShaderTargetPlatform TargetPlatform,
-		EShaderTargetProfile TargetProfile,
-		FByteBuffer& OutBytes,
+		EShaderTargetPlatform TargetPlatform, EShaderTargetProfile TargetProfile, FCompiledShaderMapSink OnCompiled,
 		std::shared_ptr<const FShaderSourceArtifacts> Artifacts,
-		const std::function<bool()>& IsCancelled,
-		const FMaterialShaderCodeTable& MaterialCode) -> FShaderCompletion
+		const std::function<bool()>& IsCancelled) -> FShaderCompletion
 	{
-		OutBytes.clear();
 		if (IsCancelled && IsCancelled()) return FShaderCompletion::Canceled();
 		const auto Platform = ToCookTargetPlatform(TargetPlatform);
 		const auto Profile = TargetProfile == EShaderTargetProfile::Game ? ECookTargetProfile::Game
@@ -39,8 +35,6 @@ namespace Durin
 		if (auto Result = FreezeShaderRuntimeInventory(TargetPlatform, TargetProfile, Inventory); !Result) return Result;
 		if (Inventory.empty())
 			return std::unexpected(std::string("Cooked Shader inventory is empty."));
-		std::vector<FShaderCookedLibraryRecord> Records;
-		Records.reserve(Inventory.size());
 		for (const FShaderRuntimeRequest& Request : Inventory)
 		{
 			if (IsCancelled && IsCancelled()) { return FShaderCompletion::Canceled(); }
@@ -50,8 +44,7 @@ namespace Durin
 			FShaderCompileOptions Options(TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget());
 			if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
 			Options.SourceArtifacts = Artifacts;
-			FShaderCompilerResult Output = Builder.GetOrCompile(
-				Options.VirtualShaderPath, Options);
+			FShaderCompilerResult Output = Builder.GetOrCompile(Options);
 			if (!Output)
 			{
 				return {Output.Status, FormatShaderCompilerErrors(Output.Errors)};
@@ -77,15 +70,10 @@ namespace Durin
 			UpdateCanonicalHash(Production, ShaderCookedLibrarySchemaVersion);
 			for (const auto& Shader : Output.CompiledShaders)
 				Production.UpdateValue(Shader.GetOutputHash());
-			auto Content = FShaderMapBuildContent::Build(Types, Output, Options.Target);
-			if (!Content) return std::unexpected(Content.error());
-			Records.push_back({Request, Production.Finalize(), std::move(*Content)});
+			FShaderMapBase Map;
+			if (auto Result = Map.Initialize(Types, Output, Options.Target); !Result) return Result;
+			if (auto Result = OnCompiled(Request, Production.Finalize(), Map); !Result) return Result;
 		}
-		FByteBuffer Candidate;
-		const auto Encoded = EncodeShaderCookedLibrary(TargetPlatform, TargetProfile, Records, Candidate, MaterialCode);
-		if (IsCancelled && IsCancelled()) return FShaderCompletion::Canceled();
-		if (!Encoded) return Encoded;
-		OutBytes = std::move(Candidate);
 		return {};
 	}
 }

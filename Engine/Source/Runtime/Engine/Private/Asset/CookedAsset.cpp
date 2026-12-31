@@ -543,7 +543,7 @@ namespace Durin
 		if (!Package || !Package->IsAssetPackage() || Package->GetTopLevelAssets().empty())
 			return {{.Code = ECookPlanError::InvalidPackage}};
 		const auto Path = Package->GetPackagePathIdentity();
-		if (std::ranges::any_of(PendingPackages, [&](const auto& Pending) { return Pending.Linker.Metadata.PackagePath == Path; }))
+		if (std::ranges::any_of(PendingPackages, [&](const auto& Pending) { return Pending.Metadata.PackagePath == Path; }))
 			return {{.Code = ECookPlanError::DuplicatePath, .VirtualPath = Path.ToString()}};
 
 		const auto Options = MakePackagePreparationOptions();
@@ -562,7 +562,7 @@ namespace Durin
 				.VirtualPath = Path.ToString(), .ProjectionDiagnostic = Result.Diagnostic}};
 		if (Linker.Metadata.PackagePath != Path)
 			return {{.Code = ECookPlanError::InvalidPackage, .VirtualPath = Path.ToString()}};
-		PendingPackages.push_back({std::move(Linker), std::move(Report.MaterialShaderCode)});
+		PendingPackages.push_back(std::move(Linker));
 		return {};
 	}
 
@@ -577,9 +577,8 @@ namespace Durin
 			return {.Error = {.Code = ECookPlanError::Target, .TargetPlatform = TargetPlatform, .TargetProfile = TargetProfile}};
 		std::vector<FCookSavePlan> Plans;
 		Plans.reserve(Pending.size());
-		for (auto& Package : Pending)
+		for (auto& Linker : Pending)
 		{
-			auto Linker = std::move(Package.Linker);
 			auto Failed = [&](std::string Diagnostic) -> FCookPlanResult {
 				return {.Error = {.Code = ECookPlanError::Canonicalization, .VirtualPath = Linker.Metadata.PackagePath.ToString(),
 					.CanonicalizationDiagnostic = std::move(Diagnostic)}};
@@ -591,7 +590,6 @@ namespace Durin
 			auto& Capture = std::get<FCookCapturedPackage>(Plan.Source);
 			if (auto Write = ObjectPackage::WritePackage(Linker, Capture.PackageBytes, Capture.BulkBytes); !Write)
 				return Failed(ObjectPackage::FormatPackageError(Write));
-			Capture.MaterialShaderCode = std::move(Package.MaterialShaderCode);
 			Plan.PackagePath = std::move(Linker.Metadata.PackagePath);
 			Plan.PackageDigest = FXxHash128::HashBuffer(Capture.PackageBytes);
 			Plan.SegmentDigest = FXxHash128::HashBuffer(Capture.BulkBytes);

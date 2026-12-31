@@ -176,7 +176,8 @@ namespace Durin::VulkanRHI
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
-		const auto Code = FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/QueueProducer", Options);
+		Options.VirtualShaderPath = "/Engine/Qualification/QueueProducer";
+		const auto Code = FShaderCompilingManager::Get().CompileMountedSync(Options);
 		ASSERT_TRUE(Code) << FormatShaderCompilerErrors(Code.Errors);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers)

@@ -271,16 +271,15 @@ TEST(FMaterialFunctionCompilerTests, NestedDiagnosticsIdentifyOwningFunctionAndN
 	Outputs.Attributes = {Call, 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	EXPECT_FALSE(Material->CompileEdits());
+	EXPECT_FALSE(RequestMaterialRecompile(*Material));
 	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [&](const auto& Diagnostic) {
 		return Diagnostic.NodeId == Terminal->Id && Diagnostic.FunctionAssetPath == Leaf->GetObjectPath();
 	}));
 	Terminal->Source = SavedSource;
 	Nested->FunctionOutputs[0].OutputId = {98, 98, 98, 98};
 	WrapperTerminal->Source.OutputIndex = 0;
-	EXPECT_FALSE(Material->CompileEdits());
+	EXPECT_FALSE(RequestMaterialRecompile(*Material));
 	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [&](const auto& Diagnostic) {
 		return Diagnostic.NodeId == Nested->Id && Diagnostic.FunctionAssetPath == Wrapper->GetObjectPath();
 	}));
@@ -331,9 +330,8 @@ TEST(FMaterialFunctionCompilerTests, ExpandedBoundsApplyAfterPruningWithoutRaisi
 	Outputs.Get(EMaterialProperty::MP_Metallic) = {Expressions.front(), 0, Terminal->Port.Id};
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	Expressions.clear();
 	FMaterialExpressionInput Aggregate;
@@ -348,14 +346,14 @@ TEST(FMaterialFunctionCompilerTests, ExpandedBoundsApplyAfterPruningWithoutRaisi
 	}
 	Outputs.Get(EMaterialProperty::MP_Metallic) = Aggregate;
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	auto* ExcessCall = AddCall();
 	auto* ExcessSum = NewObject<DMaterialExpressionAdd>();
 	ExcessSum->Id = FGuid::NewGuid(); ExcessSum->A = Aggregate;
 	ExcessSum->B = {ExcessCall, 0, Terminal->Port.Id};
 	Expressions.push_back(ExcessSum); Outputs.Get(EMaterialProperty::MP_Metallic) = {ExcessSum};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
-	EXPECT_FALSE(Material->CompileEdits());
+	EXPECT_FALSE(RequestMaterialRecompile(*Material));
 	EXPECT_FALSE(Material->GetMaterialResourceDiagnostics().empty());
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	for (auto* Expression : Body) MarkAsGarbage(Expression);
@@ -404,12 +402,11 @@ TEST(FMaterialFunctionCompilerTests, NestedParameterEditsPreserveMapsUntilTheDec
 	EXPECT_EQ(Leaf->GetStateId(), State);
 	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 	EXPECT_EQ(Material->GetGameThreadShaderMap(), Map);
-	EXPECT_FALSE(Material->HasUnsubmittedEdits());
 
 	Weight->Metadata.Name = "Renamed";
 	ASSERT_TRUE(Leaf->SetFunctionExpressions(Body));
 	EXPECT_NE(Leaf->GetStateId(), State);
-	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	const auto Replacement = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement->GetShaderMapId(), Map->GetShaderMapId());
@@ -469,18 +466,18 @@ TEST(FMaterialFunctionCompilerTests, FunctionPublicationInvalidatesOnlyTheConfli
 	auto* Local = Graph.Add<DMaterialExpressionScalarParameter>();
 	Local->Metadata = {.Id = FGuid::NewGuid(), .Name = "Local"};
 	ASSERT_TRUE(Graph.ApplyTo(*First));
-	ASSERT_TRUE(First->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*First));
 
 	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Local->Metadata.Id, .5f));
 	EXPECT_TRUE(First->GetParameterDefinitions().empty());
-	EXPECT_FALSE(First->CompileEdits());
+	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	ASSERT_EQ(Second->GetParameterDefinitions().size(), 1u);
 	EXPECT_FLOAT_EQ(Second->GetParameterDefinitions().front().Value.GetScalar(), .5f);
-	EXPECT_TRUE(Second->CompileEdits());
+	EXPECT_TRUE(RequestMaterialRecompile(*Second));
 
 	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, Id, .75f));
 	EXPECT_EQ(First->GetParameterDefinitions().size(), 2u);
-	EXPECT_TRUE(First->CompileEdits());
+	EXPECT_TRUE(RequestMaterialRecompile(*First));
 }
 
 TEST(FMaterialFunctionCompilerTests, CaptureRejectsAnEmittedParameterOutsideThePublishedSchema)
@@ -499,7 +496,7 @@ TEST(FMaterialFunctionCompilerTests, CaptureRejectsAnEmittedParameterOutsideTheP
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Weight);
 	Weight->Metadata.Name = "Unpublished";
-	EXPECT_FALSE(Material->CompileEdits());
+	EXPECT_FALSE(RequestMaterialRecompile(*Material));
 	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [](const auto& Diagnostic) {
 		return Diagnostic.Message.contains("material schema");
 	}));

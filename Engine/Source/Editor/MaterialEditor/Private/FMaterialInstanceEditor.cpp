@@ -3,6 +3,7 @@
 #include "Widgets/MaterialControls.h"
 
 #include "Asset/Asset.h"
+#include "Asset/AssetCompilingManager.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectGraphReplacement.h"
@@ -414,7 +415,7 @@ namespace Durin::MaterialEditor
 		}})});
 		Bar->AddSlot({.Content = MNew<MButton>({.Caption = "Cancel compile", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
-				Self->Source->CancelEditCompilation();
+				FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Self->Source);
 		}})});
 		Bar->AddSlot({.Content = MNew<MButton>({.Caption = "Preferences", .OnClick = [Weak] {
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
@@ -448,7 +449,6 @@ namespace Durin::MaterialEditor
 		Diagnostics->SetCollapsed(Message.empty());
 		std::string State = OnIsAssetDirty(*Asset) ? "Unsaved changes" : "Saved";
 		if (Instance->HasPendingCompilation()) State += "   Compiling";
-		else if (const auto* Owner = Instance->ResolveShaderResourceOwner(); Owner && Owner->HasScheduledEdits()) State += "   Compile scheduled";
 		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
 	}
 }

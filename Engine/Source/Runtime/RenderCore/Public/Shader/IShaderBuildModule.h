@@ -6,12 +6,28 @@
 #include "Modules/ModuleManager.h"
 #include "RenderCoreAPI.h"
 #include "Shader/ShaderCompilerCore.h"
-#include "Shader/ShaderBuildRequest.h"
 #include "Shader/ShaderCookedLibrary.h"
 
 namespace Durin
 {
 	class FShaderCompilingManager;
+	// Invoked synchronously on the calling thread while each compiled map is alive.
+	using FCompiledShaderMapSink = FShaderOperationResult (&)(const FShaderRuntimeRequest&, FXxHash128, const FShaderMapBase&);
+
+	enum class EShaderBuildPriority : uint8 { High, Normal };
+	struct FShaderBuildRequestOptions
+	{
+		EShaderBuildPriority Priority = EShaderBuildPriority::Normal;
+		// Prepare on this thread. Shared work may still complete asynchronously.
+		bool bInlineExecution = false;
+		// Optional previously captured native producer provenance. This permits
+		// exact native-action cache replay without probing an installed SDK.
+		std::string NativeProducerIdentity;
+		// Requires explicit provenance; a native miss/corrupt hit fails without tools.
+		bool bNativeCacheOnly = false;
+	};
+	using FShaderBuildCompletion = std::function<void(FShaderCompilerResult)>;
+
 	// Session adapter contracts, independent of producer algorithms and package codecs.
 	struct FShaderCompileAdapterVersion
 	{
@@ -47,15 +63,14 @@ namespace Durin
 
 	private:
 		friend class FShaderCompilingManager;
-		// Starts work immediately; completion may run before the handle is returned.
+		// Register the job before submission. Results may arrive inline.
 		// Public callers submit through FShaderCompilingManager.
-		virtual auto CompileMounted(std::string_view VirtualShaderPath,
-			const FShaderCompileOptions& CompileOptions, FShaderBuildRequestOptions Options,
+		virtual auto CompileMounted(const FShaderCompileOptions& CompileOptions, FShaderBuildRequestOptions Options,
 			FShaderBuildCompletion Completion)
-			-> FShaderBuildHandle = 0;
+			-> void = 0;
 		virtual auto CompileGenerated(FGeneratedShaderCompileRequest Request,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
-			-> FShaderBuildHandle = 0;
+			-> void = 0;
 	public:
 		virtual auto GetCompilerEnvironmentIdentity() -> std::string = 0;
 		// Capture for exact native-library cache replay through request options.
@@ -83,13 +98,10 @@ namespace Durin
 		}
 		// Hashes stable mounted sources and compiler settings without retaining file bytes.
 		virtual auto GetCookInputIdentity(std::string& OutIdentity, const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
-		virtual auto BuildCookedLibrary(
-			EShaderTargetPlatform TargetPlatform,
-			EShaderTargetProfile TargetProfile,
-			FByteBuffer& OutBytes,
+		virtual auto CompileLibraryShaders(
+			EShaderTargetPlatform Platform, EShaderTargetProfile Profile, FCompiledShaderMapSink OnCompiled,
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts = {},
-			const std::function<bool()>& IsCancelled = {},
-			const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion = 0;
+			const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
 		// Game-thread reload consumer. An incomplete batch requires validating registered roots.
 		// Drains the watcher and applies the batch to the source-tree cache before returning it.
 		virtual auto TakeSourceChanges() -> FShaderSourceChangeBatch { return {}; }
@@ -101,11 +113,7 @@ namespace Durin
 		std::string& OutIdentity,
 		const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
 
-	RENDERCORE_API auto BuildCookedShaderLibrary(
-		EShaderTargetPlatform TargetPlatform,
-		EShaderTargetProfile TargetProfile,
-		FByteBuffer& OutBytes,
-		const std::function<bool()>& IsCancelled = {},
-		const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion;
+	RENDERCORE_API auto CompileCookedShaderMaps(EShaderTargetPlatform Platform, EShaderTargetProfile Profile,
+		const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
 }
 #endif

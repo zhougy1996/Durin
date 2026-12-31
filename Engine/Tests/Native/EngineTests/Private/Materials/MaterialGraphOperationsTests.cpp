@@ -507,7 +507,6 @@ TEST(FMaterialGraphOperationsTests, RemovalAndInliningReplayDownstreamWidthsOnBo
 	using Type = EMaterialProgramValueType;
 	TStrongObjectPtr<DMaterial> Material(Testing::MakeGraphMaterial());
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	for (DObject* Owner : std::array<DObject*, 2>{Material.Get(), Function.Get()})
 	{
 		SCOPED_TRACE(Owner == Material.Get() ? "material" : "material function");
@@ -996,13 +995,13 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, .4f, 0, 0);
 	ASSERT_TRUE(Created);
 	ASSERT_NE(Testing::ResolvePin(*AuthoringGraph, EMaterialProperty::MP_BaseColor), nullptr);
-	std::vector<FMaterialGraphChangeSet> Events;
-	const auto Handle = Material->GetGraphChanges().Subscribe(*Material.Get(), [&](const auto& Change) { Events.push_back(Change); });
+	std::vector<EMaterialGraphChange> Events;
+	const auto Handle = Material->GetGraphChanges().Subscribe([&](const auto& Change) { Events.push_back(Change); });
 	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, EMaterialProperty::MP_Roughness, FMaterialProgramLink{Created.value()}, false));
 	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->GetExpressionId(), Created.value());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_BaseColor)->IsConnected());
 	ASSERT_EQ(Events.size(), 1u);
-	EXPECT_TRUE(Events.back().Has(EMaterialGraphChange::RootInputs));
+	EXPECT_EQ(Events.back(), EMaterialGraphChange::Graph);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->IsConnected());
 	ASSERT_TRUE(Transactions->Redo());
@@ -1010,7 +1009,7 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 	const FMaterialGraphNodePosition Position{OutputId, 600, 120};
 	ASSERT_TRUE(AuthoringGraph->MoveSelection(std::span(&Position, 1)));
 	EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
-	EXPECT_TRUE(Events.back().Has(EMaterialGraphChange::RootPosition));
+	EXPECT_EQ(Events.back(), EMaterialGraphChange::Layout);
 	const FMaterialInputDefault Default{.Kind = EMaterialInputDefaultKind::Literal,
 		.Type = EMaterialProgramValueType::Float, .Literal = {.X = .7f}};
 	ASSERT_TRUE(GraphEditInternals::WriteInputDefault(Material.Get(), EMaterialProperty::MP_Metallic, Default));

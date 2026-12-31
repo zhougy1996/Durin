@@ -552,17 +552,16 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			.Owner = "FiniteEditorAllocationTest", .Name = "TexturePreview",
 			.Members = {{"Pixel", "FragmentMain", EShaderFrequency::Fragment, (*Pixel.GetParameterLayout())->Identity},
 				{"Vertex", "VertexMain", EShaderFrequency::Vertex}}};
-		const FShaderCookedLibraryRecord Record{Request, {.HashLow = 1},
-			FShaderMapBuildContent::Build(Types, Output, Options.Target).value()};
+		FShaderMapBase CookMap;
+		ASSERT_TRUE(CookMap.Initialize(Types, Output, Options.Target));
+		FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+		ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {.HashLow = 1}, CookMap));
 		FByteBuffer Bytes;
-		const auto Encoded = EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile, std::span(&Record, 1), Bytes);
-		ASSERT_TRUE(Encoded) << Encoded.error();
+		ASSERT_TRUE(Cooker.Save(Bytes));
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, Request.TargetPlatform, Request.TargetProfile, std::span(&Request, 1), Library));
-		FShaderMapBuildContent Replay;
-		ASSERT_TRUE(Library.LoadContent(Request, Types, Replay));
 		FShaderMapBase Map;
-		ASSERT_TRUE(Map.InitializeContent(std::move(Replay), Library.GetTarget(), &Library));
+		ASSERT_TRUE(Library.LoadShaderMap(Request, Types, Map));
 		for (size_t Index = 0; Index < Types.size(); ++Index)
 		{
 			const auto* Shader = Map.GetShader(Types[Index]);
@@ -911,18 +910,17 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         const std::vector<const FShaderType*> Types{&First, &Second, &Third};
         for (size_t Index : {1u, 2u})
             Request.Members[Index].ParameterSchemaIdentity = (*Types[Index]->GetParameterLayout())->Identity;
-        const FShaderCookedLibraryRecord Record{Request, {.HashLow = 17},
-            FShaderMapBuildContent::Build(Types, Warm, Options.Target).value()};
+        FShaderMapBase CookMap;
+        ASSERT_TRUE(CookMap.Initialize(Types, Warm, Options.Target));
+        FShaderLibraryCooker Cooker(Request.TargetPlatform, Request.TargetProfile);
+        ASSERT_TRUE(FShaderLibraryCooker::AddShaderMap(Request, {.HashLow = 17}, CookMap));
         FByteBuffer LibraryBytes;
-        ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
-            std::span(&Record, 1), LibraryBytes));
+        ASSERT_TRUE(Cooker.Save(LibraryBytes));
         FShaderCookedLibrary Library;
         ASSERT_TRUE(Testing::OpenShaderLibrary(LibraryBytes,
             EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library));
-        FShaderMapBuildContent RuntimeContent;
-        ASSERT_TRUE(Library.LoadContent(Request, Types, RuntimeContent));
         FShaderMapBase Map;
-        auto Result = Map.InitializeContent(std::move(RuntimeContent), Library.GetTarget(), &Library);
+        auto Result = Library.LoadShaderMap(Request, Types, Map);
         ASSERT_TRUE(Result) << Result.error();
         for (size_t Index = 0; Index < Types.size(); ++Index) {
             const auto& ReplayType = *Types[Index];

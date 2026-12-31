@@ -4,6 +4,7 @@
 #include "MaterialPreshaderSerialization.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/CookedPreparation.h"
+#include "Asset/Cook.h"
 #include "MaterialShaderMapInputs.h"
 #endif
 #include "Misc/TargetIdentity.h"
@@ -13,12 +14,11 @@
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Shader/MaterialShader.h"
-#include "ShaderFormat.h"
-#include "Shader/ShaderCompiledOutput.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/Shader.h"
+#include "Shader/ShaderCookedLibrary.h"
 #include "Shader/ShaderData.h"
 #include "Materials/MaterialRenderTypes.h"
 
@@ -46,6 +46,14 @@ namespace Durin
 			{
 				Ar.Fail(EArchiveFailureCode::InvalidData, "Material serialization requires current prepared Cook data.");
 				return;
+			}
+			if (Prepared->RegisterCookedReferences)
+			{
+				if (auto Result = Prepared->RegisterCookedReferences(Prepared->Package); !Result)
+				{
+					Ar.Fail(EArchiveFailureCode::InvalidData, Result.error());
+					return;
+				}
 			}
 			Data = &Prepared->Primary;
 #else
@@ -93,23 +101,9 @@ namespace Durin
 			if (!Key.GetName() || !Key.IsValid()) Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid material parameter name.");
 		}
 
-		auto SerializeMaterialTarget(FArchive& Ar, FShaderTargetIdentity& Target) -> void
-		{
-			std::string Label;
-			if (!Ar.IsLoading()) Label = GetMaterialTargetLabel(Target);
-			SerializeBoundedString(Ar, Label, 128);
-			if (Ar.IsLoading())
-			{
-				if (const auto Profile = ParseMaterialTargetLabel(Label)) { Target = *Profile; return; }
-			}
-			else if (!Label.empty()) return;
-			Ar.Fail(EArchiveFailureCode::InvalidData, "Unknown material shader target profile.");
-		}
-
 		constexpr uint64 MaterialCookedProgramMaxPayloadBytes = 64ull << 20;
 		constexpr uint32 MaterialCookedProgramMagic = 0x4d534d44; // DMSM
 		constexpr uint64 MaterialCookedProgramMaxStringBytes = 4096;
-		constexpr uint64 MaterialCookedProgramMaxBindingsPerStage = 256;
 
 		auto SerializeHash(FArchive& Ar, FXxHash128& Hash) -> void
 		{
@@ -121,59 +115,6 @@ namespace Durin
 			Ar << Properties.GeometryUsage << Properties.PassUsage << Properties.BlendMode << Properties.ShadingModel
 				<< Properties.OpacityMaskThreshold << Properties.RefractionMethod << Properties.RefractionDepthBias
 				<< Properties.bTwoSided << Properties.bBlendableOutputAlpha << Properties.DepthWritePolicy;
-		}
-
-		auto SerializeShader(FArchive& Ar, FShaderCode& Stage) -> void
-		{
-			FShaderStageBuilder Shader;
-			FXxHash128 CodeHash{};
-			if (Ar.IsSaving())
-			{
-				if (!Stage || Stage->Descriptors.size() > MaterialCookedProgramMaxBindingsPerStage)
-				{
-					Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid material shader stage.");
-					return;
-				}
-				static_cast<FShaderStageInfo&>(Shader) = Stage.GetMetadata();
-				Shader.Target = Stage.GetTarget();
-				Shader.CodeFormat = Stage.GetCodeFormat();
-				CodeHash = Stage.GetCodeHash();
-			}
-			Ar << Shader.Target.Platform << Shader.Target.Backend
-				<< Shader.Target.IntermediateFormat << Shader.Target.OutputFormat
-				<< Shader.Target.SettingsDigest.HashLow << Shader.Target.SettingsDigest.HashHigh
-				<< Shader.CodeFormat;
-			Ar << Shader.Frequency;
-			for (uint32& Axis : Shader.ComputeThreadGroupSize) Ar << Axis;
-			SerializeBoundedString(
-				Ar, Shader.SourceEntryPoint, MaterialCookedProgramMaxStringBytes);
-			SerializeBoundedString(
-				Ar, Shader.BinaryEntryPoint, MaterialCookedProgramMaxStringBytes);
-			SerializeBoundedString(
-				Ar, Shader.DebugName, MaterialCookedProgramMaxStringBytes);
-			SerializeHash(Ar, CodeHash);
-			FByteBuffer Interface;
-			if (Ar.IsSaving())
-			{
-				FByteBuffer WriterBuffer;
-				FMemoryWriter Writer(WriterBuffer);
-				ShaderCompiledOutput::WriteInterface(Writer, Stage);
-				Interface = std::move(WriterBuffer);
-			}
-			SerializeByteBuffer(Ar, Interface, 16384);
-			if (Ar.IsLoading() && !Ar.IsError())
-			{
-				FMemoryReader Reader(Interface);
-				auto Identity = ShaderCompiledOutput::ReadInterface(Reader, Shader);
-				if (!Identity || !Reader.IsAtEnd() || Shader.Descriptors.size() > MaterialCookedProgramMaxBindingsPerStage)
-				{
-					Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid material stage interface.");
-					return;
-				}
-				auto Result = ShaderFormat::DecodeShaderMetadata(std::move(Shader), CodeHash, *Identity);
-				if (!Result) Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid cooked shader metadata.");
-				else Stage = std::move(*Result);
-			}
 		}
 
 		auto SerializeCollectionLayout(FArchive& Ar,
@@ -212,7 +153,7 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialCookedMapCodec::SerializeMap(FArchive& Ar, auto& Map, auto& Collections, auto& Shaders, auto& Stages) -> void
+	auto FMaterialCookedMapCodec::SerializeMaterial(FArchive& Ar, auto& Map, auto& Collections) -> void
 	{
 		constexpr bool Saving = std::is_const_v<std::remove_reference_t<decltype(Map)>>;
 		check(Ar.IsSaving() == Saving);
@@ -225,7 +166,6 @@ namespace Durin
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Incompatible material pass contract.");
 			return;
 		}
-		SerializeRecord(Ar, Map.Target, SerializeMaterialTarget);
 		SerializeRecord(Ar, Output.StaticProperties, SerializeStaticProperties);
 		SerializeValues(Ar, Output.Domain, Output.bModifiesMeshPosition);
 		SerializeRecords(Ar, Output.SceneTextures, 2 * std::size(MaterialSceneTextures),
@@ -235,58 +175,9 @@ namespace Durin
 			SerializeUniforms(Ar, Map.GetUniformExpressionSet());
 		else SerializeUniforms(Ar, Decoded);
 		SerializeRecords(Ar, Collections, MaterialParameterCollectionMaxPerMaterial, SerializeCollectionLayout);
-		const auto& Layout = Saving ? Map.GetUniformExpressionSet().Layout : Decoded.Layout;
-		SerializeRecords(Ar, Shaders, MaterialProgramMaxShaderEntries, [&](FArchive& Field, FMaterialShaderRecord& Entry) {
-			auto& Key = Entry.Variant;
-			SerializeBoundedString(Field, Key.ShaderType, 128);
-			SerializeBoundedString(Field, Key.VertexFactoryType, 128);
-			Field << Key.PermutationId << Entry.ResourceIndex;
-			if (Field.IsError()) return;
-			const auto Descriptor = ResolveMaterialShaderEntry(Key);
-			if (!Descriptor || Descriptor->ParameterSignature.IsZero())
-			{
-				Field.Fail(EArchiveFailureCode::InvalidData, "Unknown material shader.");
-				return;
-			}
-			const auto Signature = MaterialBindingSignature(*Descriptor, Layout, Collections);
-			FByteBuffer Bytes;
-			if constexpr (Saving)
-			{
-				FByteBuffer WriterStorage;
-				FMemoryWriter Writer(WriterStorage);
-				Writer.WriteInteger<uint32>(FShaderBindingContent::Version);
-				Entry.Bindings.Write(Writer);
-				if (Writer.IsError() || Entry.Bindings.SchemaIdentity != Signature)
-				{
-					Field.Fail(EArchiveFailureCode::InvalidData, "Invalid material shader bindings.");
-					return;
-				}
-				Bytes = std::move(WriterStorage);
-			}
-			SerializeByteBuffer(Field, Bytes, 8192);
-			if constexpr (!Saving)
-			{
-				if (Field.IsError()) return;
-				FMemoryReader Reader(Bytes);
-				uint32 Version;
-				if (!Reader.ReadInteger<uint32>(Version) || Version != FShaderBindingContent::Version)
-				{
-					Field.Fail(EArchiveFailureCode::InvalidData, "Unsupported shader binding version.");
-					return;
-				}
-				auto Content = FShaderBindingContent::Read(Reader, Signature);
-				if (!Content || !Reader.IsAtEnd() || Content->Members.size() > 256)
-				{
-					Field.Fail(EArchiveFailureCode::InvalidData, "Invalid material shader bindings.");
-					return;
-				}
-				Entry.Bindings = std::move(*Content);
-			}
-		});
-		SerializeRecords(Ar, Stages, MaterialProgramMaxShaderEntries, SerializeShader);
 		if constexpr (!Saving)
 		{
-			if (Ar.IsError() || !RequireArchiveEnd(Ar)) return;
+			if (Ar.IsError()) return;
 			const auto Limits = GetMaterialResourceLimits(GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr);
 			auto Program = FUniformProgramAdmission::Admit(std::move(Decoded), Limits);
 			if (!Program)
@@ -302,9 +193,9 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	auto FMaterialCookedMapCodec::Encode(const DMaterialInterface& Owner,
 		std::span<const std::shared_ptr<FMaterialResource>> Resources, ECookTargetPlatform Platform,
-		FByteBuffer& Bytes) -> std::expected<void, std::string>
+		std::span<FShaderMapResourceCode> Codes, FByteBuffer& Bytes) -> std::expected<void, std::string>
 	{
-		if (Resources.size() != MaterialCookedConfigurations.size())
+		if (Resources.size() != MaterialCookedConfigurations.size() || Codes.size() != Resources.size())
 			return std::unexpected("Incomplete cooked material configuration set.");
 		FMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload);
 		uint32 Magic = MaterialCookedProgramMagic, Version = MaterialCookedMapSchemaVersion;
@@ -325,12 +216,13 @@ namespace Durin
 				if (!Input) return std::unexpected(std::move(Input.error()));
 				Collections.push_back(std::move(*Input));
 			}
-			const auto Stages = Program->GetResource()->GetStages();
-			if (Output.bIncludeEditorPasses || Program->CookShaders.empty())
-				return std::unexpected("Missing material Cook shaders.");
-			SerializeMap(Writer, *Program, std::as_const(Collections), Program->CookShaders, Stages);
+			if (Output.bIncludeEditorPasses) return std::unexpected("Cannot cook editor shaders.");
+			SerializeMaterial(Writer, *Program, std::as_const(Collections));
 			if (Writer.IsError()) return std::unexpected(Writer.GetFailure()->Message);
-			SerializeValues(Ar, Output.FeatureLevel, Output.Quality);
+			const uint64 MaterialSize = Payload.size();
+			if (auto Result = Program->SaveArchive(Writer, Codes[Index]); !Result)
+				return std::unexpected(std::move(Result.error()));
+			SerializeValues(Ar, Output.FeatureLevel, Output.Quality, MaterialSize);
 			SerializeByteBuffer(Ar, Payload, MaterialCookedProgramMaxPayloadBytes);
 		}
 		if (Ar.IsError()) return std::unexpected(Ar.GetFailure()->Message);
@@ -363,10 +255,12 @@ namespace Durin
 		{
 			ERHIFeatureLevel Level{};
 			EMaterialQualityLevel Quality{};
-			uint64 Size{};
-			Ar << Level << Quality << Size;
+			uint64 MaterialSize{}, Size{};
+			Ar << Level << Quality << MaterialSize << Size;
 			if (Ar.IsError() || MaterialCookedConfigurations[Index] != std::pair{Level, Quality}
-				|| !Size || Size > MaterialCookedProgramMaxPayloadBytes || !Ar.ReadRegion(Size, Program.Sections[Index]))
+				|| !MaterialSize || MaterialSize >= Size || Size > MaterialCookedProgramMaxPayloadBytes
+				|| !Ar.ReadRegion(MaterialSize, Program.Sections[Index].Material)
+				|| !Ar.ReadRegion(Size - MaterialSize, Program.Sections[Index].ShaderMap))
 				return std::unexpected("Invalid cooked material configuration record.");
 		}
 		if (!RequireArchiveEnd(Ar)) return std::unexpected(Ar.GetFailure()->Message);
@@ -378,27 +272,26 @@ namespace Durin
 	{
 		const auto It = std::ranges::find(MaterialCookedConfigurations, std::pair{Level, Quality});
 		if (It == MaterialCookedConfigurations.end()) return std::unexpected("Unsupported cooked material configuration.");
-		FMemoryReader Reader(Sections[It - MaterialCookedConfigurations.begin()], EArchivePurpose::CookedPayload);
+		const auto& Section = Sections[It - MaterialCookedConfigurations.begin()];
+		FMemoryReader Reader(Section.Material, EArchivePurpose::CookedPayload);
 		auto Map = std::shared_ptr<FMaterialShaderMap>(new FMaterialShaderMap);
 		std::vector<FMaterialParameterCollectionLayout> Collections;
-		std::vector<FShaderCode> Stages;
-		std::vector<FMaterialShaderRecord> Shaders;
 		Map->CompilationOutput.Quality = Quality;
 		Map->CompilationOutput.FeatureLevel = Level;
 		Map->CompilationOutput.bIncludeEditorPasses = false;
-		SerializeMap(Reader, *Map, Collections, Shaders, Stages);
-		if (Reader.IsError()) return std::unexpected(Reader.GetFailure()->Message);
-		const auto Target = Platform == ECookTargetPlatform::MacOS ? MetalLibraryShaderTarget : VulkanShaderTarget;
-		if (Map->Target != Target
-			|| !std::ranges::all_of(Collections, [](const auto& Collection) {
+		SerializeMaterial(Reader, *Map, Collections);
+		if (!RequireArchiveEnd(Reader)) return std::unexpected(Reader.GetFailure()->Message);
+		Map->Target = Platform == ECookTargetPlatform::MacOS ? MetalLibraryShaderTarget : VulkanShaderTarget;
+		if (!std::ranges::all_of(Collections, [](const auto& Collection) {
 				return Collection.DefaultPayload.size() == Collection.UniformLayout.UniformPayloadSize;
-			}) || !ValidateCookedMaterial(*Map, Shaders, Stages.size()))
+			}) || !ValidateCookedMaterial(*Map))
 			return std::unexpected("Invalid cooked material shader map or binding contract.");
 		const auto Library = GetCookedShaderLibrary();
 		if (!Library) return std::unexpected(Library.error());
-		if (auto Result = Map->Finalize(std::move(Shaders), std::move(Stages), &*Library); !Result)
+		if (Library->GetTarget() != Map->Target) return std::unexpected("Wrong cooked shader library target.");
+		FMemoryReader Archive(Section.ShaderMap, EArchivePurpose::CookedPayload);
+		if (auto Result = Map->LoadCookedShaders(Archive, *Library); !Result)
 			return std::unexpected(std::move(Result.error()));
-		// ValidateCookedMaterial matched every required variant before initialization.
 		return FDecodedMaterialMap{std::move(Map), std::move(Collections)};
 	}
 }

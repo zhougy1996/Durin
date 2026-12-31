@@ -302,7 +302,7 @@ TEST_F(FAssetPackageReloadTests, MaterialDiscardRestoresBaseAndInstanceAuthoredS
 	ASSERT_TRUE(UnloadPackage(Path));
 }
 
-TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExplicitCompile)
+TEST_F(FAssetPackageReloadTests, FunctionReloadRefreshesNestedCallersAndInheritedMaps)
 {
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
@@ -318,7 +318,6 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	const auto Output = Wrapper->GetFunctionSignature().Outputs[0];
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	{
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewObject<DMaterialExpressionFunctionCall>());
@@ -329,7 +328,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		Outputs.Attributes = {Call.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	}
-	ASSERT_TRUE(Material->CompileEdits()) << (Material->GetMaterialResourceDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialResourceDiagnostics()[0].Message);
+	ASSERT_TRUE(RequestMaterialRecompile(*Material)) << (Material->GetMaterialResourceDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialResourceDiagnostics()[0].Message);
 	const auto SavedFunctionState = Function->GetStateId();
 	const auto SavedWrapperState = Wrapper->GetStateId();
 	auto Input = Function->GetFunctionSignature().Inputs.front();
@@ -342,7 +341,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 	ASSERT_TRUE(Function->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{Body[0].Get(), Body[1].Get(), Weight}));
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
 	EXPECT_EQ(Wrapper->GetStateId(), SavedWrapperState);
-	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	const auto OldHandle = FObjectKey(Function);
 	auto Operation = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Operation.Wait();
@@ -358,18 +357,8 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
 	}));
 	// Only the material owns compilation. The non-static instance observes its parent's shader map.
-	EXPECT_TRUE(Material->HasUnsubmittedEdits());
-	EXPECT_FALSE(Material->HasScheduledEdits());
-	EXPECT_FALSE(Material->GetGameThreadShaderMap());
-	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
-	EXPECT_FALSE(Instance->HasUnsubmittedEdits());
-	EXPECT_FALSE(Instance->HasScheduledEdits());
-
-	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_FALSE(Material->HasUnsubmittedEdits());
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
-	EXPECT_FALSE(Instance->HasUnsubmittedEdits());
 	const FObjectKey PreviousFunction(Function);
 	auto Repeated = ReloadPackages({.Packages = {Function->GetPackage()}});
 	ASSERT_TRUE(Repeated.Wait());
@@ -873,7 +862,6 @@ TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNull
 	TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
 	Sample->Id = FGuid::NewGuid();
 	Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Detail"};
@@ -929,14 +917,13 @@ TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossR
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Function));
 	ASSERT_TRUE(Testing::SetSurfaceWeight(*Function, FGuid::NewGuid(), .25f));
 	TStrongObjectPtr<DMaterial> Root(NewObject<DMaterial>());
-	Root->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
 	Call->Id = FGuid::NewGuid();
 	ASSERT_TRUE(Call->SetMaterialFunction(Function));
 	FMaterialRootInputs Outputs;
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call};
 	ASSERT_TRUE(Root->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call}, Outputs));
-	ASSERT_TRUE(Root->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Root));
 	const auto Map = Root->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);
 	auto* Weight = Cast<DMaterialExpressionScalarParameter>(Function->GetExpressionCollection().Expressions.front().Get());
@@ -952,7 +939,7 @@ TEST_F(FAssetPackageReloadTests, SavedFunctionDefaultKeepsCallerShaderKeyAcrossR
 	auto Reload = ReloadPackages({.Packages = {Function->GetPackage()}});
 	const auto Result = Reload.Wait();
 	ASSERT_TRUE(Result) << (Result.Diagnostics.empty() ? "" : FormatPackageReloadDiagnostic(Result.Diagnostics.front()));
-	ASSERT_TRUE(Root->CompileEdits());
+	ASSERT_TRUE(RequestMaterialRecompile(*Root));
 	ASSERT_TRUE(Root->GetGameThreadShaderMap());
 	EXPECT_EQ(Root->GetGameThreadShaderMap()->GetShaderMapId(), Map->GetShaderMapId());
 	ASSERT_EQ(Root->GetParameterDefinitions().size(), 1u);

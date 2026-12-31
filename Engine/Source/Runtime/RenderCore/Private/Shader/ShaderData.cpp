@@ -179,9 +179,7 @@ namespace Durin
 		auto Library = State.Library;
 		auto Request = *Found;
 		Lock.unlock();
-		FShaderMapBuildContent Content;
-		if (auto Result = Library.LoadContent(Request, ShaderTypes, Content); !Result) return Result;
-		return Map.InitializeContent(std::move(Content), Library.GetTarget(), &Library);
+		return Library.LoadShaderMap(Request, ShaderTypes, Map);
 	}
 
 }

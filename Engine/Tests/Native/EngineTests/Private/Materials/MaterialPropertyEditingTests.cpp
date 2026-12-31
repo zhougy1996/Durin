@@ -28,7 +28,6 @@ TEST(FMaterialPropertyEditingTests, ArrayReferenceChecksPostProcessDomainBeforeP
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DCameraComponent> Camera(NewObject<DCameraComponent>());
 	auto& Entries = Camera->PostProcessSettings.WeightedBlendables;
 	Entries.resize(1);
@@ -55,7 +54,6 @@ TEST(FMaterialPropertyEditingTests, LocalParametersShareDefaultsByTypedName)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> First(NewObject<DMaterialExpressionScalarParameter>());
 	TStrongObjectPtr<DMaterialExpressionScalarParameter> Second(NewObject<DMaterialExpressionScalarParameter>());
 	First->Id = FGuid::NewGuid();
@@ -75,7 +73,6 @@ TEST(FMaterialPropertyEditingTests, LocalParametersShareDefaultsByTypedName)
 TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestoration)
 {
 	auto* Root = Durin::NewObject<Durin::DMaterial>();
-	Root->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::FMaterialParameterMetadata Definition;
@@ -232,7 +229,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressio
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialExpressionScalarConstant> Prototype(
 		NewObject<DMaterialExpressionScalarConstant>());
 	Prototype->Id = FGuid::NewGuid();
@@ -305,7 +301,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyOverridesValidateAndRestore
 {
 	using namespace Durin;
 	auto* Base = NewObject<DMaterial>();
-	Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_NE(Base, nullptr);
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));

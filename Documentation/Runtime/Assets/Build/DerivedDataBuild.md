@@ -47,7 +47,7 @@ their cache. Asset managers drain request owners before module unload.
 
 ShaderBuild owns Slang state, shader job sharing and in-memory result reuse.
 It registers shader and Metal library functions on an isolated build service.
-Consumer cancellation does not cancel shared execution. ShaderBuild drains
+Engine discards superseded shader results. ShaderBuild drains
 outstanding requests before releasing compiler resources.
 
 ## Definitions, actions, and identity
@@ -375,8 +375,8 @@ contract. Synchronous callers submit through the same build pipeline and wait
 on their request owner.
 Sessions are move-only resource handles, not request owners. Releasing a session
 or build service does not cancel admitted work. The request retains the registry,
-resolver, scheduler and cache until completion. Asset and shader managers cancel
-and join their request owners before releasing module services. There are no
+resolver, scheduler and cache until completion. Asset managers drain their requests
+and ShaderBuild joins its DDC work before releasing module services. There are no
 Session/IBuild Close or Drain APIs, request tables, or admission counters.
 
 Public `ICache::Get` and `Put` accept batches, an owner, and a completion callback,
@@ -524,8 +524,8 @@ may help execute queued work. There is no retirement subscription or idle observ
 A cache operation is one owner-registered request and directly holds its scheduler
 wait handle; cache dispatch does not register another request. Private build dispatch
 and cache operations end at their logical callback boundary. Stale scheduler thunks
-do not extend owner completion. Shader jobs end their
-registered request through the group completion callback before publishing completion.
+do not extend owner completion. ShaderBuild delivers results directly to registered Engine jobs.
+The last result makes its batch eligible for finalization and wakes manager waiters.
 
 Each Build stage uses the caller's public owner protocol. The pipeline retains
 session resources, data and its unique completion callback. Request data lives
@@ -571,10 +571,10 @@ its work. Asset managers drain producers and their owners before Core shutdown.
 
 Task completion does not forward cancellation. Mesh, texture and physics managers
 withdraw demand, retain accepted work through retirement, and discard canceled
-products. Shader subscribers detach independently; abandoned shared producers stay
-alive until their DDC requests complete. Internal batch cancellation affects only
-that batch; explicit DDC cancellation is scoped to the request owner. LaunchTask reads
-current owner priority and uses the process scheduler lifetime.
+products. Engine skips unsubmitted stages of canceled material maps and discards
+obsolete results. Shared shader work can serve other maps. Internal batch
+cancellation affects only that batch. Explicit DDC cancellation is scoped to the
+request owner. LaunchTask reads current owner priority and uses the process scheduler lifetime.
 Schedulers and DDC callbacks must progress without GameThread pumping. Native
 dispatch handles are private. The per-job scheduling protocol is public;
 public session configuration selects only the producer scheduler. Tests that require inline callbacks or manual queue progress explicitly inject a dispatcher through `CreateCacheWithScheduler`.
@@ -588,9 +588,8 @@ business callback, so another owner on the same cache can progress while that
 callback is active. Request buffers and retained-byte accounting remain live until
 the callback exits. Private operation wait handles cover only their own operations.
 Waiting on another request is not rejected solely because it shares the cache.
-Self-waits and draining a cache that includes the current callback remain rejected. Shader
-callback wait checks likewise target the current request and its nested callback
-ancestors; completed and independent requests do not inherit a thread-wide ban.
+Self-waits and draining a cache that includes the current callback remain rejected.
+Shader callbacks record results without waiting on the DDC owner.
 
 Request owners cancel and join accepted builds through registered request completion
 and callback exit. Session release does not cancel requests. Stale
@@ -601,15 +600,14 @@ They release their dispatch worker immediately and retain a build request owner
 until callback completion, then apply its detached result on GameThread. Owner
 priority follows the request; concurrency and estimated memory stay reserved
 across asynchronous stages. See [Asset Compilation](AssetCompilation.md#initial-compiling-managers).
-Material normalization and Shader-source generation, Shader preparation, and CPU
-assembly run as separate detached continuations. Shader compilation uses the
-task-scheduled build pipeline for generated requests.
+Engine translates the material graph and submits stages. ShaderBuild prepares
+sources and submits generated requests through the task-scheduled build pipeline.
+The shader compiling manager tracks pending stages and assembles finished maps
+on the game thread.
 Engine asset families and ShaderBuild use the same session configuration for
 synchronous and asynchronous work, binding the captured resolver on creation.
-Each synchronous caller owns a
-request group and waits explicitly before typed assembly; it never assumes
-that completion happened before `Build` returned. Captured input description
-runs inside the accepted request. Producer scheduling adds no second asset reservation. Cache working-set limits
+Synchronous callers wait for their own results even when submission returns
+before completion. Captured input description runs inside the accepted request. Producer scheduling adds no second asset reservation. Cache working-set limits
 remain independent of producer execution and never affect action identity. These synchronous wrappers
 retain their existing execution contract: scheduling continuations back onto an
 already occupied asset worker can nest unrelated asset tasks and violate their

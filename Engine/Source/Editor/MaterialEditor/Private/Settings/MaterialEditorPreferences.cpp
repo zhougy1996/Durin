@@ -34,14 +34,12 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::SetAutoCompile(bool bEnabled) -> void
 	{
 		ProfileSettings->bAutoCompile = bEnabled;
-		if (const auto Session = GetMaterialSession())
-			if (auto* Material = Session->GetWorkingMaterial())
-			{
-				const auto Mode = bEnabled ? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual;
-				if (Material->GetEditCompileMode() == Mode) return;
-				Material->SetEditCompileMode(Mode);
-				if (bEnabled) Material->UpdatePreviewMaterial();
-			}
+		if (IsFunctionEditor()) return;
+		if (const auto Session = GetMaterialSession(); Session && Session->GetWorkingMaterial())
+		{
+			if (bEnabled) Session->CompilePreview();
+			else Session->TickPreview(false);
+		}
 	}
 
 	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,

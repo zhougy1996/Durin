@@ -5,10 +5,11 @@
 #include "Shader/IShaderBuildModule.h"
 #include "ShaderSourceResolver.h"
 #include "ShaderBuildSession.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
-	// Module-owned compiler/cache state. Close drains all admitted work.
+	// The host ends submission before destruction. Accepted work drains here.
 	class FShaderBuilder
 	{
 	public:
@@ -23,16 +24,16 @@ namespace Durin
 		auto Sources() -> FShaderSourceResolver& { return SourceResolver; }
 		auto StartSourceTreeWarmup(std::string_view Path, FShaderCompileOptions Options) -> void;
 
-		auto GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerResult;
-		auto CompileMounted(std::string_view VirtualShaderPath, const FShaderCompileOptions& CompileOptions,
+		auto GetOrCompile(const FShaderCompileOptions& Options) -> FShaderCompilerResult;
+		auto CompileMounted(const FShaderCompileOptions& CompileOptions,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
-			-> FShaderBuildHandle;
+			-> void;
 
-		auto GetOrCompileGenerated(const FGeneratedShaderCompileRequest& Request)
+		auto GetOrCompileGenerated(const FGeneratedShaderCompileRequest& Request,
+			FShaderBuildRequestOptions Options = {})
 			-> FShaderCompilerResult;
 		auto CompileGenerated(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
-			FShaderBuildCompletion Completion) -> FShaderBuildHandle;
-		auto Close() -> void;
+			FShaderBuildCompletion Completion) -> void;
 
 	private:
 		enum class ESourceKind { Mounted, Generated };
@@ -44,12 +45,12 @@ namespace Durin
 		auto PrepareBuild(const std::shared_ptr<const FGeneratedShaderCompileRequest>& Request, ESourceKind Kind)
 			-> std::expected<FPreparedShaderBuild, std::string>;
 		auto CompileRequest(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
-			FShaderBuildCompletion Completion, ESourceKind SourceKind) -> FShaderBuildHandle;
+			FShaderBuildCompletion Completion, ESourceKind SourceKind) -> void;
 		struct FAsyncState;
-		std::shared_ptr<FAsyncState> Async;
-		auto InitializeAsync() -> void;
+		std::unique_ptr<FAsyncState> Async;
 
 		FShaderBuildService BuildService;
 		FShaderSourceResolver SourceResolver;
+		Tasks::FTask SourceWarmup;
 	};
 }

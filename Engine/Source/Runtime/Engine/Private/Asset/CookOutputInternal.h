@@ -22,7 +22,7 @@ namespace Durin::AssetPrivate
 	inline constexpr uint64 MaximumManifestRecordBytes = 256ull * 1024 * 1024;
 	inline constexpr uint64 MaximumManifestBytes = ManifestHeaderSize + MaximumManifestRecordBytes;
 	inline constexpr uint32 CookStateMagic = 0x54414e53; // SNAT
-	inline constexpr uint32 CookStateVersion = 9;
+	inline constexpr uint32 CookStateVersion = 11;
 	inline constexpr uint64 MaximumCookStateBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32 MaximumCookStateEntries = 1'000'000;
 

@@ -26,6 +26,8 @@ namespace Durin
 	class FShaderType;
 	class FShader;
 	class FShaderMapBase;
+	class FMemoryReader;
+	class FMemoryWriter;
 	class FVertexFactoryType;
 
 	// Identifies the shader type and permutation being compiled or instantiated.
@@ -153,6 +155,10 @@ namespace Durin
 		FShaderMapBase* ShaderMap;
 		FShaderParameterBindings Bindings;
 		uint32 ResourceIndex;
+#if DURIN_WITH_EDITOR
+		friend class FShaderMapBase;
+		FShaderBindingContent ArchiveBindings;
+#endif
 	};
 
 	template<typename ShaderType>
@@ -553,9 +559,6 @@ namespace Durin
 		auto GetNumShaders() const -> uint32 { return static_cast<uint32>(Stages.size()); }
 		auto GetStages() const -> std::span<const FShaderCode> { return Stages; }
 		auto GetStage(uint32 Index) const -> const FShaderCode& { return Stages[Index]; }
-#if DURIN_WITH_EDITOR
-		RENDERCORE_API auto CollectShaderCode(FMaterialShaderCodeTable& Out) const -> FShaderOperationResult;
-#endif
 
 		// The caller retains the resource through use. Shutdown drains users before ReleaseRHI.
 		auto GetShader(uint32 Index, bool bRequired = true) const -> FRHIShader*
@@ -567,12 +570,13 @@ namespace Durin
 
 	private:
 		friend class FShaderMapBase;
-		FShaderMapResource(std::vector<FShaderCode> InStages, const FShaderCookedLibrary* InLibrary);
+		friend class FShaderCookedLibrary;
+		FShaderMapResource(std::vector<FShaderCode> InStages, FShaderCookedLibrary InLibrary);
 		const FShaderCookedLibrary Library;
 		const std::vector<FShaderCode> Stages;
 		auto ReleaseRHI() -> void;
 		RENDERCORE_API auto CreateShader(uint32 Index, bool bRequired) const -> FRHIShader*;
-		auto ResolveStage(const FShaderCode& Stage, FSharedByteBuffer Code = {}) const
+		auto ResolveStage(const FShaderCode& Stage) const
 			-> std::expected<FShaderCode, std::string>;
 		std::unique_ptr<std::atomic<FRHIShader*>[]> Shaders;
 	};
@@ -596,6 +600,31 @@ namespace Durin
 	class FShaderMapBase
 	{
 	public:
+		// Construct instances against the destination map. Publish the completed domains together.
+		class FBuilder
+		{
+		public:
+			FBuilder(FShaderMapBase& InMap, FShaderTargetIdentity InTarget)
+				: Map(InMap), Target(InTarget) {}
+#if DURIN_WITH_EDITOR
+			RENDERCORE_API auto AddShaderCompilerOutput(const FShaderCompilerOutput& Output)
+				-> std::expected<uint32, std::string>;
+#endif
+			RENDERCORE_API auto AddShader(FShaderMapEntry Entry) -> FShaderOperationResult;
+			RENDERCORE_API auto FinalizeContent() -> FShaderOperationResult;
+		private:
+			friend class FShaderMapBase;
+			FShaderMapBase& Map;
+			FShaderTargetIdentity Target;
+			std::shared_ptr<FShaderMapResource> Shared;
+			std::vector<FShaderCode> Resources;
+#if DURIN_WITH_EDITOR
+			std::map<std::pair<FXxHash128, FXxHash128>, uint32> OutputIndices;
+#endif
+			FShaderMapContent Content;
+			std::map<const FVertexFactoryType*, FShaderMapContent> Mesh;
+		};
+
 		RENDERCORE_API FShaderMapBase();
 		virtual ~FShaderMapBase() = default;
 
@@ -607,11 +636,15 @@ namespace Durin
 			std::span<const FShaderType* const> ShaderTypes,
 			const FShaderCompilerResult& Output,
 			const FShaderTargetIdentity& Target) -> FShaderOperationResult;
+		RENDERCORE_API auto SaveArchive(FMemoryWriter& Writer, FShaderMapResourceCode& Code,
+			const FShaderRuntimeRequest* Request = nullptr) const
+			-> FShaderOperationResult;
 #endif
-
-		// Content can span unrelated passes. Only selected stages share a pipeline layout.
-		RENDERCORE_API auto InitializeContent(FShaderMapBuildContent Content, const FShaderTargetIdentity& Target,
-			const FShaderCookedLibrary* Library = nullptr) -> FShaderOperationResult;
+		// Keys come from the registered inventory. Each context is consumed before requesting the next.
+		RENDERCORE_API auto LoadArchive(FMemoryReader& Reader, const FShaderCookedLibrary& Library,
+			std::span<const FShaderMapKey> Keys,
+			const std::function<const FShaderBindingContext*(const FShaderMapKey&)>& GetContext = {},
+			uint32 MaxDescriptors = INDEX_NONE_U32) -> FShaderOperationResult;
 		auto GetContent(const FVertexFactoryType* Factory) const -> const FShaderMapContent*
 		{
 			if (!Factory) return &Content;

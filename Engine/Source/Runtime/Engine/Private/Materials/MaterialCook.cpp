@@ -1,6 +1,8 @@
 #if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilerCore.h"
 #include "Shader/Shader.h"
+#include "Shader/ShaderCookedLibrary.h"
+#include "Misc/TargetIdentity.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialParameters.h"
@@ -22,6 +24,15 @@
 
 namespace Durin
 {
+	using FMaterialCookReferences = std::array<FShaderMapResourceCode, MaterialSupportedConfigurationCount>;
+
+	static auto BindCookReferences(FCookedPlatformData& Prepared, FMaterialCookReferences Codes) -> void
+	{
+		Prepared.RegisterCookedReferences = [Codes = std::move(Codes)](std::string_view Package) {
+			return FShaderLibraryCooker::AddShaderCode(Package, Codes);
+		};
+	}
+
 	auto DMaterialInterface::BeginMaterialCookPreparation(FCookedPlatformData& Preparation, const FMaterialShaderMapSource& Source) -> void
 	{
 		const auto Target = Preparation.GetPlatform();
@@ -48,7 +59,7 @@ namespace Durin
 		Preparation.WaitWork = [Work] {
 			for (const auto Id : Work->Draining) FShaderCompilingManager::Get().FinishCompilation(Id);
 		};
-		Preparation.PollWork = [Work, OwnerKey = FObjectKey(this), &Preparation, Platform = Preparation.GetTargetPlatform()] {
+		Preparation.PollWork = [Work, OwnerKey = FObjectKey(this), &Preparation] {
 			auto& Manager = FShaderCompilingManager::Get();
 			if (Preparation.Result && !Preparation.CheckCancellation())
 			{
@@ -72,7 +83,6 @@ namespace Durin
 			{
 				for (const auto Id : Work->Draining)
 					if (Manager.IsCompiling(Id)) return false;
-				Manager.CleanupFinishedShaderMaps();
 				return true;
 			}
 			FByteBuffer Bytes;
@@ -82,20 +92,13 @@ namespace Durin
 				Preparation.Result = {EObjectCookError::Preparation, "Material Cook owner is unavailable."};
 				return true;
 			}
-			const auto Encoded = FMaterialCookedMapCodec::Encode(*Owner, Work->Resources, Platform, Bytes);
+			FMaterialCookReferences Codes;
+			const auto Encoded = FMaterialCookedMapCodec::Encode(*Owner, Work->Resources, Preparation.GetTargetPlatform(), Codes, Bytes);
 			if (!Encoded) { Preparation.Result = {EObjectCookError::Preparation, Encoded.error()}; return true; }
 			auto Bulk = FBulkData::TryCreateDetached(Bytes);
 			if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
 			Preparation.Primary = std::move(*Bulk);
-			for (const auto& Resource : Work->Resources)
-			{
-				const auto* MapResource = Resource->GetGameThreadShaderMap()->GetResource();
-				if (auto Result = MapResource->CollectShaderCode(Preparation.MaterialShaderCode); !Result)
-				{
-					Preparation.Result = {EObjectCookError::Preparation, Result.error()};
-					return true;
-				}
-			}
+			BindCookReferences(Preparation, std::move(Codes));
 			return true;
 		};
 
@@ -183,16 +186,12 @@ namespace Durin
 			"material/shaders/" + GetObjectPath(), {}, std::move(RecipeStorage)});
 	}
 
-	auto FMaterialCookedMapCodec::CopyShaderCode(FCookedPlatformData& Context) const -> std::expected<void, std::string>
+	auto FMaterialCookedMapCodec::ReadShaderReferences(std::span<FShaderMapResourceCode> Codes) const
+		-> std::expected<void, std::string>
 	{
-		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
-		{
-			if (Context.CheckCancellation()) return std::unexpected("Material transfer canceled.");
-			const auto Decoded = Decode(Level, Quality);
-			if (!Decoded) return std::unexpected(Decoded.error());
-			if (auto Result = Decoded->Map->GetResource()->CollectShaderCode(Context.MaterialShaderCode); !Result)
-				return Result;
-		}
+		if (Codes.size() != Sections.size()) return std::unexpected("Incomplete material configuration set");
+		for (size_t Index = 0; Index < Sections.size(); ++Index)
+			if (auto Result = Codes[Index].ReadReference(Sections[Index].ShaderMap); !Result) return Result;
 		return {};
 	}
 
@@ -229,12 +228,14 @@ namespace Durin
 			if (!Read) { Context.Result = {EObjectCookError::Preparation, Read.error().Message}; return; }
 			const auto Program = FMaterialCookedMapCodec::Open(Read->GetBytes(), Context.GetTargetPlatform());
 			if (!Program) { Context.Result = {EObjectCookError::Preparation, Program.error()}; return; }
-			if (auto Result = Program->CopyShaderCode(Context); !Result)
+			FMaterialCookReferences Codes;
+			if (auto Result = Program->ReadShaderReferences(Codes); !Result)
 			{
-				if (Context.Result) Context.Result = {EObjectCookError::Preparation, std::move(Result.error())};
+				Context.Result = {EObjectCookError::Preparation, std::move(Result.error())};
 				return;
 			}
 			Context.Primary = CookedProgramData;
+			BindCookReferences(Context, std::move(Codes));
 		});
 	}
 }

@@ -350,8 +350,8 @@ eviction or manual retry. Texture Editor previews reuse complete resources
 for the same published shader map and target format. They suppress repeated
 diagnostics for the same failure and report recovery on success.
 
-Fixed non-Material shader compilation and typed lookup are centralized in
-RenderCore's [Global Shader](../Shaders/GlobalShaders.md) map. Renderer feature
+Engine manages fixed non-Material shader compilation and queues publication
+to RenderCore's [Global Shader](../Shaders/GlobalShaders.md) map. Renderer feature
 payloads retain typed shader references from the published map for
 pipeline creation and parameter binding. Graphics and compute initializers identify
 PSOs through the RHI cache. StaticMesh, Shadow and GBuffer use the same mesh

@@ -120,6 +120,7 @@ namespace Durin
 		auto GetStateId() const -> FGuid { return StateId; }
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetMaterialConfiguration(const FMaterialConfiguration& Configuration) -> FMaterialProgramValidationResult;
+		auto IsPreviewMaterial() const -> bool { return bIsPreviewMaterial; }
 		ENGINE_API auto DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>;
 		[[nodiscard]] ENGINE_API auto ApplyMaterialGraph(const DMaterial& Draft) -> FMaterialProgramValidationResult;
 		[[nodiscard]] ENGINE_API auto SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
@@ -129,16 +130,6 @@ namespace Durin
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetMaterialGraphPresentation() const -> FMaterialGraphPresentation;
-#endif
-		// Transient editor preference, inherited by loaded instances. Switching policy
-		// reschedules unsubmitted edits without modifying authored or saved state.
-#if DURIN_WITH_EDITORONLY_DATA
-		ENGINE_API auto SetEditCompileMode(EMaterialEditCompileMode Mode) -> void;
-		auto GetEditCompileMode() const -> EMaterialEditCompileMode { return EditCompileMode; }
-		// Submit this material's pending revision when automatic preview is enabled.
-		ENGINE_API auto UpdatePreviewMaterial() -> void;
-		// Explicitly submits the current root and all loaded dependent variants, using caches.
-		ENGINE_API auto CompileEdits() -> bool;
 		ENGINE_API auto SetMaterialGraphPresentation(
 			FMaterialGraphPresentation InPresentation) -> void;
 #endif
@@ -188,7 +179,7 @@ namespace Durin
 		FMaterialConfiguration PublishedConfiguration;
 		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;
 		auto AdvanceAuthoredRevision() -> void;
-		EMaterialEditCompileMode EditCompileMode = EMaterialEditCompileMode::Immediate;
+		bool bIsPreviewMaterial = false;
 #endif
 		// These values are inherited by instances and will form shader and pipeline keys.
 		DPROPERTY(Edit)

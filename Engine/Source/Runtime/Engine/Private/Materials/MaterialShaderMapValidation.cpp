@@ -27,15 +27,13 @@ namespace Durin
 		return IDs;
 	}
 
-	auto ValidateCookedMaterial(const FMaterialShaderMap& Map, std::span<const FMaterialShaderRecord> Shaders,
-		size_t StageCount) -> bool
+	auto ValidateCookedMaterial(const FMaterialShaderMap& Map) -> bool
 	{
 		const auto& Output = Map.GetCompilationOutput();
 		if (!ValidateMaterialConfiguration(Output.Domain, Output.StaticProperties)
 			|| Output.StaticProperties != CanonicalizeMaterialShaderProperties(Output.StaticProperties)
 			|| (Output.Domain == EMaterialDomain::Surface && !Output.SceneTextures.empty())
-			|| (Output.Domain == EMaterialDomain::PostProcess && Output.bModifiesMeshPosition)
-			|| !StageCount || StageCount > Shaders.size()) return false;
+			|| (Output.Domain == EMaterialDomain::PostProcess && Output.bModifiesMeshPosition)) return false;
 		for (const auto& Read : Output.SceneTextures)
 			if (!IsValidMaterialSceneTextureRead(Read.InputId, Read.Filter)) return false;
 
@@ -47,14 +45,6 @@ namespace Durin
 				|| !ValidateCollectionLayout(Collection.UniformLayout)) return false;
 			Previous = Collection.CollectionId;
 		}
-
-		auto Required = SelectMaterialShaderEntries(Output.StaticProperties, Output.Domain, Output.GetShaderSelection(Map.Target));
-		std::vector<bool> Used(StageCount);
-		for (const auto& Shader : Shaders)
-		{
-			if (Shader.ResourceIndex >= StageCount || !Required.erase(Shader.Variant)) return false;
-			Used[Shader.ResourceIndex] = true;
-		}
-		return Required.empty() && !std::ranges::contains(Used, false);
+		return true;
 	}
 }

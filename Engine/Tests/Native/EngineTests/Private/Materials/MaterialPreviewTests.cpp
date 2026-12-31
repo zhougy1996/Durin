@@ -205,7 +205,6 @@ TEST_F(FMaterialSceneTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 	ASSERT_TRUE(RefreshAssetRegistry());
 	Durin::Testing::FPreviewSceneHarness Harness;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialConfiguration Configuration;
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	MaterialEditor::FMaterialPreview Preview("DomainSwitch");

@@ -36,6 +36,11 @@ graph edits. The graph slot holds a weak reference to the draft so controls
 cannot extend a replaced session. Compile errors appear above Details.
 Diagnostics with a location can frame a node or open the referenced function.
 
+After a graph edit the canvas resolves the selection against the rebuilt graph,
+drops missing nodes and rebuilds cached geometry on demand. A layout edit updates
+positions while preserving the pin layout. Drag feedback stays on the canvas
+until the move commits.
+
 - Right-click empty space to search at the pointer or use Add node for the
   viewport center. The menu focuses search, ranks matches and remembers recent
   actions per document. Click a result or use Up, Down and Enter. The graph

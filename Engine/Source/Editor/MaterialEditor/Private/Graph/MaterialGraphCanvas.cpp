@@ -37,19 +37,11 @@ namespace Durin::MaterialEditor
 		: EditorGraph(&Graph), Services(std::move(InServices))
 	{
 		if (const auto* Root = Graph.GetRootNode()) OutputNodeId = Root->GetView().Node.Id;
-		GraphSynchronizedHandle = Graph.Synchronized.AddLambda([this](const FMaterialGraphChangeSet& Changes) {
+		GraphSynchronizedHandle = Graph.Synchronized.AddLambda([this](EMaterialGraphChange Change) {
 			++Revision;
-			using N = EMaterialGraphNodeChange;
-			using G = EMaterialGraphChange;
-			bVisualGraphTopologyStale |= Changes.Has(G::Reset | G::RootInputs)
-				|| std::ranges::any_of(Changes.Nodes, [](const auto& Node) {
-					return (Node.Flags & (N::Added | N::Removed | N::Interface | N::Inputs | N::Content)) != N::None;
-				});
-			if (Changes.Has(G::Reset))
-				SelectionManager.RemoveIf([&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
-			else
-				for (const auto& Change : Changes.Nodes)
-					if ((Change.Flags & N::Removed) != N::None) SelectionManager.Remove(Change.NodeId);
+			if (Change == EMaterialGraphChange::Layout) return;
+			bVisualGraphTopologyStale = true;
+			SelectionManager.RemoveIf([&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
 		});
 	}
 

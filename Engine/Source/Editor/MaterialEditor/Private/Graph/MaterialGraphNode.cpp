@@ -388,14 +388,19 @@ namespace Durin::MaterialEditor
 		{
 			if (!Call->FunctionOutputs.empty()) Node.ResultType = Call->FunctionOutputs.front().ExpectedType;
 		}
-		const auto& Layout = Expression->EditorLayout;
 		auto Label = Description ? std::string(Description->Name) : std::string(Expression->GetClass()->GetDisplayName());
 		View = {.Node = std::move(Node), .PrimaryLabel = std::move(Label)};
+		RefreshPresentation(*Expression, Ordinal);
+		SetExpressionLabels(View, Expression);
+		CreatePins();
+	}
+
+	auto DMaterialGraphNode::RefreshPresentation(const DMaterialExpression& Expression, size_t Ordinal) -> void
+	{
+		const auto& Layout = Expression.EditorLayout;
 		View.Presentation = Layout.bAuthored
 			? FMaterialGraphNodePresentation{View.Node.Id, Layout.X, Layout.Y, Layout.DisplayName}
 			: DefaultNodePresentation(View.Node, Ordinal);
-		SetExpressionLabels(View, Expression);
-		CreatePins();
 	}
 
 	auto DMaterialGraphNode_Root::Refresh(const DMaterial& Material, FGuid Id) -> void
@@ -470,12 +475,8 @@ namespace Durin::MaterialEditor
 	{
 		auto* Graph = Cast<DMaterialGraph>(GetOuter());
 		if (!Graph || Graph->FindNode(View.Node.Id) != this) return;
-		FMaterialGraphChangeSet Changes;
-		Changes.MarkNode(View.Node.Id, EMaterialGraphNodeChange::Content);
-		Graph->ApplyChanges(std::move(Changes));
+		Graph->RefreshNodes();
 	}
-
-
 
 	auto DMaterialGraphNode_Root::CreateInputPins() -> void
 	{

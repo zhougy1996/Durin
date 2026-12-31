@@ -230,15 +230,6 @@ namespace Durin
 		if (!Declared) return std::unexpected(Declared.error());
 		auto& Uniforms = *Declared;
 		auto& Program = Uniforms.Preshader;
-		for (auto& [Variant, Entry] : Evaluation.Entries)
-			for (const auto Index : Entry.Nodes)
-				if (const auto* Parameter = Values[Index].As<MIR::FParameter>())
-				{
-					if (Parameter->Op != MIR::EParameter::TextureParameter) continue;
-					const auto Texture = Uniforms.FindInput(Parameter->GetParameterType(), Parameter->GetId()).value();
-					Entry.ResourceIndices.push_back(Uniforms.TextureParameters[Texture.Index].ResourceIndex);
-				}
-
 		// MIR admission bounds the whole graph. Each owner takes at most one scratch slot.
 		static_assert(MaterialFunctionMaxExpandedNodes <= FMaterialPreshader::MaxScratchSlots);
 		ResolveViews(Values, Evaluation.LiveNodes, Plans, Uniforms);

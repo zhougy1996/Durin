@@ -411,7 +411,6 @@ TEST_F(FMaterialRenderingVulkanTests, SamplerChangesAffectTextureFiltering)
 		};
 		SetFilter(ETextureFilter::Nearest);
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		TStrongObjectPtr<DMaterialExpressionTextureParameter> Sample(Cube
 			? static_cast<DMaterialExpressionTextureParameter*>(NewObject<DMaterialExpressionTextureSampleParameterCube>())
 			: NewObject<DMaterialExpressionTextureSampleParameter2D>());
@@ -519,7 +518,6 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			Cubes[Variant]->UpdateResource();
 		}
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> Sample(NewObject<DMaterialExpressionTextureSampleParameterCube>());
 		Sample->Id = FGuid::NewGuid(); Sample->Metadata = {.Id = FGuid::NewGuid(), .Name = "Cube"};
 		Sample->DefaultValue = FMaterialParameterValue::MakeTextureCube(Cubes[0].Get()).GetTexture();
@@ -630,7 +628,6 @@ TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallbac
 	auto* Scale = Graph.Parameter("Scale");
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection =
 		{Graph.Binary<DMaterialExpressionMultiply>(Scale, Scale)};
-	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	TStrongObjectPtr<DMaterialInstanceConstant> Front(NewObject<DMaterialInstanceConstant>());
 	FMaterialPropertyOverrides Depth;
 	Depth.bOverrideDepthWritePolicy = true;
@@ -656,10 +653,11 @@ TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallbac
 		ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
 		EXPECT_NEAR(std::to_integer<int>(Pixels[(32 * 64 + 32) * 4]), Expected, 1);
 	};
-	// The unsubmitted material falls back to a depth-writing default.
+	// An empty material has no map and uses the depth-writing fallback.
 	ASSERT_FALSE(Front->GetGameThreadShaderMap(Level));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
 	ASSERT_FALSE(Front->GetGameThreadShaderMap(Level));
+	ASSERT_TRUE(Graph.ApplyTo(*Base));
 	Base->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_EQ(Front->GetGameThreadShaderMap(Level), Base->GetGameThreadShaderMap(Level));
 	auto* Actor = Preview.World->SpawnActor<AStaticMeshActor>();
@@ -726,7 +724,6 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 		{
 			SCOPED_TRACE(bCube ? "Cube" : "Texture2D");
 			TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-			Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 			TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Sample2D(NewObject<DMaterialExpressionTextureSampleParameter2D>());
 			TStrongObjectPtr<DMaterialExpressionTextureSampleParameterCube> SampleCube(NewObject<DMaterialExpressionTextureSampleParameterCube>());
 			DMaterialExpressionTextureParameter* Sample = bCube
@@ -800,7 +797,6 @@ TEST_F(FMaterialRenderingVulkanTests, LitMaterialOverridesChangeAndRestoreTheIma
 	{
 		SCOPED_TRACE(static_cast<int>(Property));
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		FMaterialStaticProperties Properties;
 		Properties.bTwoSided = true;
 		if (Property == EMaterialProperty::MP_ClearCoat) Properties.ShadingModel = EMaterialShadingModel::ClearCoat;
@@ -1050,7 +1046,6 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	}
 
 	TStrongObjectPtr<DMaterial> Chart(NewObject<DMaterial>());
-	Chart->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialStaticProperties Properties;
 	Properties.bTwoSided = true;
 	Properties.ShadingModel = EMaterialShadingModel::ClearCoat;

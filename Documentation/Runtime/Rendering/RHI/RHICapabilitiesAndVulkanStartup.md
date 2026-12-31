@@ -137,7 +137,7 @@ Hardware tests follow the same lifetime. Use a separate process for a new device
 A test RHI that substitutes for an initialized device must publish its
 capabilities before exposing itself through `GDynamicRHI`. Initializing the
 pipeline cache alone leaves `RHIGetCapabilities()` null. Material edits read
-the active feature level even in manual compile mode.
+the active feature level when requesting replacement shaders.
 
 Every physical device is evaluated locally before ranking. Hard requirements
 are Vulkan 1.1, `VK_KHR_swapchain`, `fillModeNonSolid`,

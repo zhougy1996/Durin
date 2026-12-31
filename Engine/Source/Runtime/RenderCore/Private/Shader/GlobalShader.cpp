@@ -1,11 +1,4 @@
 #include "Shader/GlobalShader.h"
-#if DURIN_WITH_EDITOR
-#include "Shader/ShaderDiagnostics.h"
-#include "Shader/ShaderBuildRequest.h"
-#endif
-#include "Shader/ShaderData.h"
-
-#include "RenderingThread.h"
 
 namespace Durin
 {
@@ -81,119 +74,18 @@ namespace Durin
 		return GetGlobalShaderTypeRegistry().GetTypes();
 	}
 
-	struct FGlobalShaderMap::FCompilation
+	auto FGlobalShaderMap::BeginUpdate_RenderThread() -> uint64
 	{
-		struct FSection
-		{
-			std::string Name;
-			std::string Error;
-			std::vector<const FShaderType*> Types;
-			std::shared_ptr<FShaderMapBase> Map = std::make_shared<FShaderMapBase>();
-#if DURIN_WITH_EDITOR
-			FShaderCompileOptions Options{GetRuntimeShaderTarget()};
-			std::shared_ptr<FShaderCompilerResult> Output;
-			FShaderBuildHandle Job;
-
-			auto BeginCompilation(FSubmit Submit) -> FShaderOperationResult
-			{
-				if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
-				Output = std::make_shared<FShaderCompilerResult>();
-				Job = Submit(Options,
-					[Dest = Output](FShaderCompilerResult Result) { *Dest = std::move(Result); });
-				return {};
-			}
-#endif
-		};
-		std::vector<FSection> Sections;
-	};
-
-#if DURIN_WITH_EDITOR
-	void FGlobalShaderMap::Compile(std::span<const FShaderRuntimeRequest> Requests, FSubmit Submit)
-#else
-	void FGlobalShaderMap::Compile(std::span<const FShaderRuntimeRequest> Requests)
-#endif
-	{
-		auto Batch = std::make_shared<FGlobalShaderMap::FCompilation>();
-#if DURIN_WITH_EDITOR
-		const bool bCooked = GetShaderDataDomain() == EShaderDataDomain::Cooked;
-#endif
-		if (const auto Duplicate = std::ranges::adjacent_find(Requests, {}, &FShaderRuntimeRequest::Name);
-			Duplicate != Requests.end())
-		{
-			DURIN_ERROR("Global shader set '{}' is registered more than once.", Duplicate->Name);
-			return;
-		}
-		for (const auto& Request : Requests)
-		{
-			auto& Section = Batch->Sections.emplace_back();
-			Section.Name = Request.Name;
-			auto Result = GetShaderRuntimeRequestBuildTypes(Request, Section.Types);
-			if (Result)
-			{
-#if DURIN_WITH_EDITOR
-				if (!bCooked) Result = Section.BeginCompilation(Submit);
-				else
-#endif
-					Result = LoadCookedShaderRuntimeRequest(Section.Name, Section.Types, *Section.Map);
-			}
-			if (!Result) Section.Error = std::move(Result.error());
-		}
-		auto Publish = [Batch](FRHICommandListImmediate&) {
-			auto& Map = GetGlobalShaderMap();
-			if (!Map.PendingCompilation) ++Map.PublicationRevision;
-			Map.PendingCompilation = Batch;
-			Map.ProcessCompilationResults_RenderThread();
-		};
-#if DURIN_WITH_EDITOR
-		if (!IsInRenderingThread())
-			for (const auto& Section : Batch->Sections)
-				if (!Section.Job.IsComplete()) require(Section.Job.Wait() == EShaderBuildWaitResult::Completed);
-#endif
-		EnqueueRenderCommand("PublishGlobalShaders", std::move(Publish));
+		const auto Revision = (PublicationRevision.load() + 1) | uint64(1);
+		PublicationRevision.store(Revision);
+		return Revision;
 	}
 
-	auto FGlobalShaderMap::ProcessCompilationResults_RenderThread() -> bool
+	void FGlobalShaderMap::EndUpdate_RenderThread(uint64 Revision, std::optional<FSections> Sections)
 	{
-		if (!PendingCompilation) return false;
-#if DURIN_WITH_EDITOR
-		for (const auto& Section : PendingCompilation->Sections)
-			if (!Section.Job.IsComplete()) return false;
-#endif
-		auto Batch = std::move(PendingCompilation);
-		decltype(PublishedShaders) Shaders;
-		for (const auto& Section : Batch->Sections)
-		{
-			if (!Section.Error.empty())
-			{
-				DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, Section.Error);
-				++PublicationRevision;
-				return false;
-			}
-#if DURIN_WITH_EDITOR
-			if (Section.Output)
-			{
-				const auto& Output = *Section.Output;
-				if (!Output)
-				{
-					if (Output.Status == EShaderBuildStatus::Error)
-						DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, FormatShaderCompilerErrors(Output.Errors));
-					++PublicationRevision;
-					return false;
-				}
-				if (auto Result = Section.Map->Initialize(Section.Types, Output, Section.Options.Target); !Result)
-				{
-					DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, Result.error());
-					++PublicationRevision;
-					return false;
-				}
-			}
-#endif
-			for (const auto* Type : Section.Types)
-				Shaders.try_emplace(Type, Section.Map);
-		}
-		PublishedShaders.swap(Shaders);
+		if (PublicationRevision.load() != Revision) return;
+		if (Sections) PublishedShaders.swap(*Sections);
 		++PublicationRevision;
-		return true;
 	}
 
 	auto FGlobalShaderMap::FindSection(const FGlobalShaderType& Type) const -> std::shared_ptr<FShaderMapBase>
@@ -204,10 +96,8 @@ namespace Durin
 
 	auto FGlobalShaderMap::Shutdown_RenderThread() -> void
 	{
-		PublicationRevision += PendingCompilation ? 1 : 2;
-		PendingCompilation.reset();
 		PublishedShaders.clear();
-
+		PublicationRevision.store((PublicationRevision.load() | uint64(1)) + 1);
 	}
 
 	auto GetGlobalShaderMap() -> FGlobalShaderMap&

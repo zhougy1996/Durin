@@ -52,12 +52,12 @@ namespace Durin::Testing
 		Durin::FShaderCompletion LibraryCompletion;
 		auto GetBuildVersion() const -> uint64 override { return 0x123456789abcdef0ull; }
 		auto GetCompileAdapterVersion() const -> Durin::FShaderCompileAdapterVersion override { return {3, 2, 6}; }
-		auto CompileMounted(std::string_view, const Durin::FShaderCompileOptions&, Durin::FShaderBuildRequestOptions, Durin::FShaderBuildCompletion)
-			-> Durin::FShaderBuildHandle override
-		{ ADD_FAILURE() << "Unexpected Shader job preparation in Cook fixture."; return {}; }
-		auto CompileGenerated(Durin::FGeneratedShaderCompileRequest, Durin::FShaderBuildRequestOptions, Durin::FShaderBuildCompletion)
-			-> Durin::FShaderBuildHandle override
-		{ ADD_FAILURE() << "Unexpected Shader job preparation in Cook fixture."; return {}; }
+		auto CompileMounted(const Durin::FShaderCompileOptions&, Durin::FShaderBuildRequestOptions, Durin::FShaderBuildCompletion Callback)
+			-> void override
+		{ ADD_FAILURE() << "Unexpected Shader job preparation in Cook fixture."; Callback({}); }
+		auto CompileGenerated(Durin::FGeneratedShaderCompileRequest, Durin::FShaderBuildRequestOptions, Durin::FShaderBuildCompletion Callback)
+			-> void override
+		{ ADD_FAILURE() << "Unexpected Shader job preparation in Cook fixture."; Callback({}); }
 		auto GetCompilerEnvironmentIdentity() -> std::string override { return "cook-fixture-compiler-v1"; }
 		auto GetCookInputIdentity(std::string& OutIdentity,
 			const std::function<bool()>& IsCancelled) -> Durin::FShaderCompletion override
@@ -71,14 +71,13 @@ namespace Durin::Testing
 		}
 		auto BuildSourceTree(std::string_view, const Durin::FShaderCompileOptions&)
 			-> std::expected<std::shared_ptr<const Durin::FShaderSourceTree>, std::string> override { return std::unexpected("ShaderBuild module is unavailable."); }
-		auto BuildCookedLibrary(Durin::EShaderTargetPlatform, Durin::EShaderTargetProfile, Durin::FByteBuffer& Out, std::shared_ptr<const Durin::FShaderSourceArtifacts> Sources, const std::function<bool()>&, const Durin::FMaterialShaderCodeTable&) -> Durin::FShaderCompletion override
+		auto CompileLibraryShaders(Durin::EShaderTargetPlatform, Durin::EShaderTargetProfile,
+			Durin::FCompiledShaderMapSink, std::shared_ptr<const Durin::FShaderSourceArtifacts> Sources,
+			const std::function<bool()>&) -> Durin::FShaderCompletion override
 		{
 			EXPECT_EQ(Sources, nullptr);
 			++Libraries;
-			Out.clear();
-			if (!LibraryCompletion) return LibraryCompletion;
-			Out = {std::byte{1}, std::byte{2}, std::byte{3}};
-			return {};
+			return LibraryCompletion;
 		}
 	};
 

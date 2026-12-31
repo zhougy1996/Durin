@@ -308,7 +308,12 @@ The Cook owner polls selected objects to completion. Family serializers read
 asset-owned products during serialization. The synchronous capture boundary
 waits between polls. The scheduler itself never waits. Ordinary capture never
 starts platform-data work. Cook checks prepared inputs again after capture.
-Each preparation report contains scheduling metrics and material shader code.
+Preparation reports contain scheduling metrics. Material preparation retains detached
+shader references. Saving a package that owns a material map requires a
+RenderCore `FShaderLibraryCooker` scope on the saving thread. The coordinator
+opens this scope once for all packages and native shader requests. Standalone
+tools open their own scope. Prewarming never opens or populates a library.
+The final contiguous library must fit the remaining output budget.
 
 `FCookPackagePreparationOptions` defaults to four outstanding preparation
 reservations, 512 MiB of working reservations, and a separate 1 GiB retained-product
@@ -464,13 +469,19 @@ runtime stripping. Automatic hard imports remain transitive; explicit declaratio
 retain their direct/transitive semantics. Native behavior changes still require
 an appropriate schema/version bump.
 
-`Metadata/CookState.bin` version 9 binds the entire incremental cache to the XXH128
+`Metadata/CookState.bin` version 11 binds the entire incremental cache to the XXH128
 digest of the exact published `CookManifest.bin` bytes. A mismatched pair
 invalidates both package hits and input projections, including after an interrupted
 publication. A trailing XXH128 checksum protects the state including its dependency projections. The state retains input fingerprints, serializer identity, build
-dependencies, referenced material stage code hashes and a separate input projection
-table for selected, omitted and build-only packages. Package hits contribute their referenced
-code from the previous shader library. Missing code requires fresh capture. Projections bind source, bulk and current
+dependencies and a separate input projection table for selected, omitted and
+build-only packages. RenderCore opens the previous library and verifies its
+manifest digest before admitting package hits. A missing or invalid library
+forces fresh captures across the run. Input projections remain independently
+reusable. The coordinator supplies only the paths of accepted hits. RenderCore
+imports their associated resources once during finalization and drops unused
+history. A failure at this point aborts publication.
+
+Projections bind source, bulk and current
 reflected/native/version/schema inputs to ordered exports, eligibility, explicit build
 packages, unresolved reference routes and instance declarations.
 On a hit, discovery skips Linker decoding and reference extraction. It replays
@@ -498,8 +509,8 @@ Missing or corrupt output at discovery triggers recapture. Missing or invalid
 prior manifests also force recapture.
 
 Each `FCookSavePlan` has one source. A `FCookCapturedPackage` owns package and bulk
-buffers and supplies their sizes directly. Its shader code transfers to the
-shader library during capture. A `FCookPublishedReference` carries verified file
+buffers and supplies their sizes directly. The library tracks resource
+associations by package path independently of save plans. A `FCookPublishedReference` carries verified file
 sizes and retains only the DAST front matter needed to build the registry index.
 The index builder releases each referenced header after writing its row. The store
 rechecks referenced files against the manifest under its writer lock. A changed

@@ -1246,7 +1246,6 @@ int main(int ArgC, char** ArgV)
 			const auto Created = Durin::IAssetTools::Get().CreateAsset((AssetPath).GetAssetName(), (AssetPath).GetPackagePath().ToString().substr(0, (AssetPath).GetPackagePath().ToString().find_last_of('/')), Durin::DMaterial::StaticClass(), nullptr);
 		auto* Material = Durin::Cast<Durin::DMaterial>(Created);
 		if (!Created || !Material) { std::cerr << CreatedError << '\n'; return 1; }
-		Material->SetEditCompileMode(Durin::EMaterialEditCompileMode::Manual);
 		const auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 		const auto Valid = Recipe.Apply(*Material);
 		if (!Valid)
@@ -1312,9 +1311,8 @@ int main(int ArgC, char** ArgV)
 		auto* Package = FindPackage(Path.GetView()) ? nullptr : CreatePackage(Path);
 		if (!Package) return 1;
 		auto* Material = NewObject<DMaterial>(Package, "M_MetalRust", EObjectFlags::Public);
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		std::vector<DMaterialExpression*> Expressions; for (const auto& E : Nodes) Expressions.push_back(E.Get());
-		if (!Material->SetMaterialExpressions(Expressions, std::move(Outputs)) || !Material->CompileEdits()) return 1;
+		if (!Material->SetMaterialExpressions(Expressions, std::move(Outputs)) || !RequestMaterialRecompile(*Material)) return 1;
 		FMaterialGraphPresentation Layout;
 		for (uint32 I=0; I<4; ++I) Layout.Nodes.push_back({Nodes[I]->Id, 0, int32(I)*240});
 		Material->SetRootPosition(600, 240);
@@ -1351,7 +1349,6 @@ int main(int ArgC, char** ArgV)
 			if (Index == 0)
 			{
 				auto* Material = NewObject<DMaterial>(Package, Names[Index], EObjectFlags::Public);
-				Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 				const auto Result = Material->SetMaterialExpressions(std::span<DMaterialExpression* const>{}, FMaterialRootInputs{});
 				if (!Result) return 1;
 				Material->SetRootPosition(1600, 400);
