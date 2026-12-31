@@ -147,16 +147,20 @@ namespace Durin
 
 	struct FRendererRDGAllocator::FState
 	{
-		template<typename Descriptor, typename Resource>
-		struct TEntry
+		struct FPoolEntry
 		{
-			Descriptor Key;
-			const FRDGAllocationScope* Borrower = nullptr;
+			uint64 LastBatch = 0;
 			uint32 LastEnd = 0;
-			Resource Physical;
 			uint64 Sequence = 0;
 			uint64 LogicalBytes = 0;
 			uint32 ObservationTag = 0;
+		};
+
+		template<typename Descriptor, typename Resource>
+		struct TEntry : FPoolEntry
+		{
+			Descriptor Key;
+			Resource Physical;
 		};
 
 		struct FTextureEntry final : TEntry<FTextureDescriptorKey, FTextureRHIRef>
@@ -174,13 +178,13 @@ namespace Durin
 			{
 				std::set<size_t> Physical;
 			};
-			std::vector<FEntry> Entries;
+			std::vector<std::shared_ptr<FEntry>> Entries;
 			std::unordered_map<Descriptor, FBucket, FDescriptorHash> Buckets;
 
 			auto begin() { return Entries.begin(); }
 			auto end() { return Entries.end(); }
 			auto size() const -> size_t { return Entries.size(); }
-			auto operator[](size_t Index) -> FEntry& { return Entries[Index]; }
+			auto operator[](size_t Index) const -> const std::shared_ptr<FEntry>& { return Entries[Index]; }
 
 			auto clear() -> void
 			{
@@ -191,7 +195,7 @@ namespace Durin
 			auto IndexEntry(size_t Index) -> void
 			{
 				const auto& Entry = Entries[Index];
-				auto& Bucket = Buckets[Entry.Key];
+				auto& Bucket = Buckets[Entry->Key];
 				Bucket.Physical.insert(Bucket.Physical.end(), Index);
 			}
 
@@ -208,18 +212,25 @@ namespace Durin
 				if (std::erase_if(Entries, Remove) != 0) RebuildIndices();
 			}
 
-			auto Add(FEntry Entry) -> FEntry*
+			auto Add(std::shared_ptr<FEntry> Entry) -> void
 			{
 				Entries.push_back(std::move(Entry));
 				IndexEntry(Entries.size() - 1);
-				return &Entries.back();
 			}
 		};
 		TPool<FTextureDescriptorKey, FTextureEntry> Textures;
 		TPool<FBufferDescriptorKey, TEntry<FBufferDescriptorKey, FBufferRHIRef>> Buffers;
 		uint64 NextSequence = 0;
+		uint64 NextBatch = 1;
 		bool bOverBudget = false;
 		uint64 RetainedBytes = 0;
+	};
+
+	struct FRendererRDGAllocator::FScope final : FRDGAllocationScope
+	{
+		// Workers can drop these references without touching either pool.
+		uint64 Batch;
+		std::vector<std::shared_ptr<const FState::FPoolEntry>> Active;
 	};
 
 	FRendererRDGAllocator::FRendererRDGAllocator()
@@ -235,13 +246,11 @@ namespace Durin
 		check(Observation < ERDGAllocationObservation::Count);
 		uint64 Total = 0;
 		for (const auto& Entry : State->Textures)
-			if (Entry.Physical
-				&& Entry.ObservationTag == static_cast<uint32>(Observation))
-				Total = AddSaturated(Total, Entry.LogicalBytes);
+			if (Entry->ObservationTag == static_cast<uint32>(Observation))
+				Total = AddSaturated(Total, Entry->LogicalBytes);
 		for (const auto& Entry : State->Buffers)
-			if (Entry.Physical
-				&& Entry.ObservationTag == static_cast<uint32>(Observation))
-				Total = AddSaturated(Total, Entry.LogicalBytes);
+			if (Entry->ObservationTag == static_cast<uint32>(Observation))
+				Total = AddSaturated(Total, Entry->LogicalBytes);
 		return Total;
 	}
 
@@ -283,19 +292,9 @@ namespace Durin
 		-> std::unique_ptr<FRDGAllocationScope>
 	{
 		check(IsInRenderingThread());
-		struct FScope final : FRDGAllocationScope
-		{
-			FState& Pool;
-			explicit FScope(FState& InPool) : Pool(InPool) {}
-			~FScope() override
-			{
-				for (auto& Entry : Pool.Textures)
-					if (Entry.Borrower == this) Entry.Borrower = nullptr;
-				for (auto& Entry : Pool.Buffers)
-					if (Entry.Borrower == this) Entry.Borrower = nullptr;
-			}
-		};
-		auto Scope = std::make_unique<FScope>(*State);
+		auto Scope = std::make_unique<FScope>();
+		Scope->Batch = State->NextBatch++;
+		Scope->Active.reserve(Allocations.size());
 
 		// Look ahead only to distinguish actual shared slots from singletons.
 		// Singleton and declined allocations use the same ordinary pool sweep.
@@ -353,7 +352,7 @@ namespace Durin
 		return Scope;
 	}
 
-	auto FRendererRDGAllocator::BorrowStorage(FRDGAllocation& Backing, bool bAliasable, const FRDGAllocationScope& Scope) -> bool
+	auto FRendererRDGAllocator::BorrowStorage(FRDGAllocation& Backing, bool bAliasable, FScope& Scope) -> bool
 	{
 		const auto& Request = Backing.Request;
 		auto TextureDesc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
@@ -369,7 +368,7 @@ namespace Durin
 			size_t TextureIndex = 0, BufferIndex = 0;
 			std::unordered_set<uint64> Evicted;
 			auto SkipBusy = [](auto& Pool, size_t& Index) {
-				while (Index < Pool.size() && Pool[Index].Borrower) ++Index;
+				while (Index < Pool.size() && Pool[Index].use_count() > 1) ++Index;
 			};
 			const auto Target = RetainedPoolBudget - std::min(Bytes, RetainedPoolBudget);
 			while (State->RetainedBytes > Target)
@@ -378,11 +377,11 @@ namespace Durin
 				SkipBusy(State->Buffers, BufferIndex);
 				if (TextureIndex == State->Textures.size() && BufferIndex == State->Buffers.size()) break;
 				auto Select = [&](const auto& Entry) {
-					Evicted.insert(Entry.Sequence);
-					State->RetainedBytes -= Entry.LogicalBytes;
+					Evicted.insert(Entry->Sequence);
+					State->RetainedBytes -= Entry->LogicalBytes;
 				};
 				if (BufferIndex == State->Buffers.size() || (TextureIndex < State->Textures.size()
-					&& State->Textures[TextureIndex].Sequence < State->Buffers[BufferIndex].Sequence))
+					&& State->Textures[TextureIndex]->Sequence < State->Buffers[BufferIndex]->Sequence))
 					Select(State->Textures[TextureIndex++]);
 				else Select(State->Buffers[BufferIndex++]);
 			}
@@ -392,21 +391,23 @@ namespace Durin
 				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("entries={} retained={}", Evicted.size(), State->RetainedBytes));
 				// Drop pool references now. The normal RHI end-frame deletion pass
 				// drains final releases without closing the submission during recording.
-				auto Remove = [&](const auto& Entry) { return Evicted.contains(Entry.Sequence); };
+				auto Remove = [&](const auto& Entry) { return Evicted.contains(Entry->Sequence); };
 				State->Textures.EraseIf(Remove);
 				State->Buffers.EraseIf(Remove);
 			}
 		};
 		auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
-			typename std::remove_reference_t<decltype(Pool)>::FEntry* Entry = nullptr;
+			using FEntry = typename std::remove_reference_t<decltype(Pool)>::FEntry;
+			std::shared_ptr<FEntry> Entry;
 			const auto Bucket = Pool.Buckets.find(Key);
 			if (Bucket != Pool.Buckets.end())
 				for (size_t Index : Bucket->second.Physical)
 				{
-					auto& Available = Pool[Index];
-					if (Available.Borrower && (Available.Borrower != &Scope || bAliasable
-						|| Available.LastEnd >= Backing.Begin)) continue;
-					Entry = &Available;
+					const auto& Available = Pool[Index];
+					// Only this allocation batch can reuse a live entry across disjoint intervals.
+					if (Available.use_count() > 1 && (Available->LastBatch != Scope.Batch || bAliasable
+						|| Available->LastEnd >= Backing.Begin)) continue;
+					Entry = Available;
 					break;
 				}
 			if (Entry)
@@ -416,18 +417,17 @@ namespace Durin
 			else
 			{
 				MakeRoom();
-				typename std::remove_reference_t<decltype(Pool)>::FEntry Fresh;
-				Fresh.Key = Key;
-				Fresh.Physical = Create();
-				if (!Fresh.Physical && bAliasable) return false;
-				requiref(Fresh.Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, Bytes);
+				Entry = std::make_shared<FEntry>();
+				Entry->Key = Key;
+				Entry->Physical = Create();
+				if (!Entry->Physical && bAliasable) return false;
+				requiref(Entry->Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, Bytes);
 				Backing.AllocationDisposition = "reuse-miss";
-				Fresh.Sequence = State->NextSequence++;
-				Fresh.LogicalBytes = Bytes;
-				Entry = Pool.Add(std::move(Fresh));
+				Entry->Sequence = State->NextSequence++;
+				Entry->LogicalBytes = Bytes;
+				Pool.Add(Entry);
 				State->RetainedBytes = AddSaturated(State->RetainedBytes, Bytes);
 			}
-			Entry->Borrower = &Scope;
 			Entry->LastEnd = Backing.End;
 			Entry->ObservationTag = Request.ObservationTag;
 			Backing.PhysicalAllocationId = Entry->Sequence + 1;
@@ -435,8 +435,13 @@ namespace Durin
 			if (Request.bExtracted)
 			{
 				const auto Id = Backing.PhysicalAllocationId;
-				Pool.EraseIf([Id](const auto& Item) { return Item.Sequence + 1 == Id; });
+				Pool.EraseIf([Id](const auto& Item) { return Item->Sequence + 1 == Id; });
 				State->RetainedBytes -= Bytes;
+			}
+			else if (Entry->LastBatch != Scope.Batch)
+			{
+				Entry->LastBatch = Scope.Batch;
+				Scope.Active.push_back(std::move(Entry));
 			}
 			return true;
 		};

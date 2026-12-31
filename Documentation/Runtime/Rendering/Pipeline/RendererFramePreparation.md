@@ -362,6 +362,14 @@ supplies the declaration and draw resources. Material bindings and uniform owner
 | Persistent | Feature, service or view state | Ordered generation invalidation/release; committed history is outside the transient pool. |
 | Frame-transient | `FRendererRDGAllocator` | Cover all recorded uses and handoffs, then return or extract the resource. |
 
+The render thread owns pool lookup, insertion, compaction and eviction.
+The pool holds one strong reference per entry. A recording scope holds one
+additional reference per distinct retained entry and can release it on a worker
+without accessing the allocator. Clearing the pool drops only its references.
+Only the render thread acquires entries, so a pool-only reference count means
+the entry is idle. RHI handles held by recorded commands do not count as pool
+owners. Queue ordering and barriers still govern [physical reuse](RenderGraphExecution.md#allocation-and-retirement).
+
 The pool keys textures and buffers by compatible descriptor. Disjoint ordered uses
 can borrow the same physical object. Overlapping ordinary uses require distinct
 objects. Native aliases use separate objects and share one physical allocation.

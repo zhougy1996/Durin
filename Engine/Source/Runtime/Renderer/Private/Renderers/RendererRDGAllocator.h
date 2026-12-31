@@ -32,7 +32,8 @@ namespace Durin
 		auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override;
 
 	private:
-		auto BorrowStorage(FRDGAllocation& Allocation, bool bAliasable, const FRDGAllocationScope& Scope) -> bool;
+		struct FScope;
+		auto BorrowStorage(FRDGAllocation& Allocation, bool bAliasable, FScope& Scope) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

@@ -87,6 +87,37 @@ namespace Durin::Tests
 
 	using FRendererRDGAllocatorTests = Durin::Testing::FRenderingThreadTest;
 
+	TEST_F(FRendererRDGAllocatorTests, RecordingReferencesProtectStorageAcrossPoolRelease)
+	{
+		EnqueueRenderCommand("PoolRecordingLifetime", [](FRHICommandListImmediate&) {
+			FRDGAllocationTestRHI RHI;
+			auto Allocate = [](FRendererRDGAllocator& Pool, FRDGAllocation& Allocation) {
+				Allocation.Request.Kind = ERDGResourceKind::Buffer;
+				Allocation.Request.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess);
+				return Pool.AllocateResources({&Allocation, 1});
+			};
+			std::unique_ptr<FRDGAllocationScope> Recording;
+			{
+				FRendererRDGAllocator Pool;
+				FRDGAllocation First, Second, Third;
+				auto FirstScope = Allocate(Pool, First);
+				auto SecondScope = Allocate(Pool, Second);
+				EXPECT_NE(First.Buffer.GetReference(), Second.Buffer.GetReference());
+
+				std::thread([Scope = std::move(FirstScope)]() mutable { Scope.reset(); }).join();
+				Recording = Allocate(Pool, Third);
+				EXPECT_EQ(First.Buffer.GetReference(), Third.Buffer.GetReference());
+				Pool.Release_RenderThread();
+			}
+			RHIFlushDeferredResources();
+			EXPECT_EQ(RHI.LiveBytes, 64u);
+			std::thread([Scope = std::move(Recording)]() mutable { Scope.reset(); }).join();
+			RHIFlushDeferredResources();
+			EXPECT_EQ(RHI.LiveBytes, 0u);
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST_F(FRendererRDGAllocatorTests, ExtractionKeepsSharedBufferAliveAcrossPoolRelease)
 	{
 		EnqueueRenderCommand("ExtractedBufferOwnership", [](FRHICommandListImmediate&) {
