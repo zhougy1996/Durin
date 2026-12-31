@@ -6,3 +6,6 @@
 
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
+#include "RHIResources.h"
+#include "Materials/MaterialProperties.h"
+#include "Materials/MaterialParameterTypes.h"
