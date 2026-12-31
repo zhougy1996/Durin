@@ -1089,7 +1089,7 @@ namespace
 		EXPECT_FALSE(AssetEditorSubsystem->ActivateAssetToolkit(*A));
 		EXPECT_TRUE(Menu());
 		EXPECT_FALSE(A->GetHistoryCommands().Actions->CanExecuteAction(A->GetHistoryCommands().Save));
-		EXPECT_TRUE(Keys.Actions->CanExecuteAction(Keys.Save, Menu));
+		EXPECT_TRUE(Keys.Actions->CanExecuteAction(Keys.Save));
 		EXPECT_EQ(Keys.Actions->Dispatch(Keys.Save, Menu), EMonaCommandResult::Executed);
 		EXPECT_EQ(B->Saves, 1);
 		EXPECT_EQ(Keys.Actions->DispatchChord(Keys.Save->ActiveChord, true), EMonaCommandResult::Blocked);

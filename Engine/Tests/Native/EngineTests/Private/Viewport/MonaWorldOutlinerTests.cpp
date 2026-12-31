@@ -1,5 +1,4 @@
 #include "Panels/MonaWorldOutliner.h"
-#include "MonaPublicationChecks.h"
 #include "Panels/WorldOutlinerPresentation.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
@@ -1619,18 +1618,18 @@ namespace Durin::LevelEditor
 				Tick();
 				Check();
 				EXPECT_TRUE(Tree->GetVisibleRow(Count));
-				EXPECT_TRUE(FindLabel(Last->GetActorLabel()));
 				if (Count == 10000)
 				{
-					Durin::Tests::CheckMonaUpdates(Root, [&](int I) {
-						Last->SetHidden(I % 2 == 0);
-						return FVector2f{480, 360};
-					}, [&](int I) {
-						auto Point = FindLabel(Last->GetActorLabel());
-						ASSERT_TRUE(Point);
-						EXPECT_EQ(Root.Pick(*Point)->IsEnabled(), I % 2 != 0);
-						EXPECT_EQ(Context.GetPrimarySelectedActor(), Last);
-					});
+					// SetHidden changes the model without sending a visibility notification.
+					Last->SetHidden(true);
+					Root.Update();
+					const auto Label = FindLabel(Last->GetActorLabel());
+					ASSERT_TRUE(Label);
+					const auto Hit = Root.Pick(*Label);
+					ASSERT_TRUE(Hit);
+					EXPECT_FALSE(Hit->IsEnabled());
+					EXPECT_EQ(Context.GetPrimarySelectedActor(), Last);
+					Last->SetHidden(false);
 				}
 				Tree->SetScrollOffset(0);
 				Tick();

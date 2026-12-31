@@ -44,11 +44,7 @@ namespace Durin
 		}
 		auto& Bindings = *Attributes;
 		const auto It = std::ranges::find(Bindings, Member, &FAttributeBinding::Member);
-		if (It != Bindings.end())
-		{
-			(*It)->Active = false;
-			Bindings.erase(It);
-		}
+		if (It != Bindings.end()) Bindings.erase(It);
 		if (Evaluate)
 		{
 			auto Binding = std::make_shared<FAttributeBinding>(Member, Definition, std::move(Evaluate));
@@ -72,9 +68,10 @@ namespace Durin
 		for (const auto& Entry : *Snapshot)
 		{
 			if (MountGeneration != Generation || !Attributes) return;
-			if (!Entry->Active) continue;
+			// A prior change notification can remove a later binding, including a child slot.
+			if (Snapshot != Attributes && !std::ranges::contains(*Attributes, Entry)) continue;
 			if (IsCollapsed() && !Entry->Definition.AffectsVisibility) return;
-			Entry->Evaluate(*Entry);
+			Entry->Evaluate(Entry->Definition);
 		}
 	}
 

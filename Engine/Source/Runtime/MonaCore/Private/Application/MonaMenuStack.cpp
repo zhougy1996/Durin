@@ -40,14 +40,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FMenuStack::OnWindowCreationFailed(uint64 MenuId) -> void
-	{
-		// A platform callback may have replaced the branch while creating its window.
-		if (!std::ranges::contains(Stack, MenuId, &FMenu::Id)) return;
-		ActiveMethod = EPopupMethod::UseCurrentWindow;
-		ResolvePresentation();
-	}
-
 	auto FMenuStack::Dismiss(uint64 MenuId) -> bool
 	{
 		if (!Owner) return false;

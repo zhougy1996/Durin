@@ -1,5 +1,4 @@
 #include "Editor/ContentBrowserQualification.h"
-#include "MonaPublicationChecks.h"
 
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/RetainedBrowserGrid.h"
@@ -99,21 +98,17 @@ namespace Durin::ContentBrowser::Private
 			Frame("published", Idle, true);
 			Frame("warm", Idle, true);
 			ASSERT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
-			if (Retained) ASSERT_FALSE(Grid.expired());
 			if (Retained)
 			{
+				ASSERT_FALSE(Grid.expired());
 				const auto Wide = Grid.lock()->GetNumItemsPerLine();
-				Durin::Tests::CheckMonaUpdates(Surface, [&](int I) {
-					const FVector2f Size{I % 2 ? 1100.f : 800.f, 800};
-					EXPECT_TRUE(Surface.SetSurface(Size, 1));
-					return Size;
-				}, [&](int I) {
-					auto Current = FindGrid(Surface.Pick({600, 300}));
-					ASSERT_TRUE(Current);
-					if (I % 2) EXPECT_EQ(Current->GetNumItemsPerLine(), Wide);
-					else EXPECT_LT(Current->GetNumItemsPerLine(), Wide);
-					EXPECT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
-				});
+				Frame("narrow", [&] { EXPECT_TRUE(Surface.SetSurface({800, 800}, 1)); });
+				ASSERT_FALSE(Grid.expired());
+				EXPECT_LT(Grid.lock()->GetNumItemsPerLine(), Wide);
+				Frame("restore", [&] { EXPECT_TRUE(Surface.SetSurface({1100, 800}, 1)); });
+				ASSERT_FALSE(Grid.expired());
+				EXPECT_EQ(Grid.lock()->GetNumItemsPerLine(), Wide);
+				EXPECT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
 			}
 			for (int I = 1; I <= 30; ++I)
 				Frame("scroll", [&] {

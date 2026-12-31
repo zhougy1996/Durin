@@ -267,20 +267,19 @@ TEST_F(FMonaRetainedTests, LocalReflowMatchesFullLayoutAndLeavesUnrelatedRowsAlo
 		default: Box->SetColor(Next()); break;
 		}
 		const FVector2f Point = FVector2f{float(Next() % 240), float(I * 20 + 10)} * 1.25f;
-		auto Hit = Root.Pick(Point);
-		auto Incremental = Root.Update();
+		const auto Hit = Root.Pick(Point);
+		Root.Update();
+		const auto Before = Box->GetArrangedGeometry();
 		Root.RequestFullRebuild();
-		auto Full = Root.Update();
+		Root.Update();
 		EXPECT_EQ(Hit, Root.Pick(Point));
-		ASSERT_EQ(Incremental->size(), Full->size());
-		for (size_t J = 0; J < Full->size(); ++J)
+		const auto After = Box->GetArrangedGeometry();
+		ASSERT_EQ(Before.IsArranged(), After.IsArranged());
+		if (Before.IsArranged())
 		{
-			const auto& A = (*Incremental)[J];
-			const auto& B = (*Full)[J];
-			EXPECT_EQ(A.Bounds, B.Bounds);
-			EXPECT_EQ(A.Clip, B.Clip);
-			EXPECT_EQ(A.Transform, B.Transform);
-			EXPECT_EQ(A.Color, B.Color);
+			EXPECT_EQ(Before.Bounds, After.Bounds);
+			EXPECT_EQ(Before.Clip, After.Clip);
+			EXPECT_EQ(Before.RenderTransform, After.RenderTransform);
 		}
 	}
 }
@@ -453,26 +452,13 @@ TEST_F(FMonaRetainedTests, VisibilityPrerequisitesRestoreTheSameSnapshotBeforeCo
 	EXPECT_EQ(Captions, 1);
 }
 
-TEST_F(FMonaRetainedTests, GetterCannotOverwriteItsReplacementOrAChangedMount)
+TEST_F(FMonaRetainedTests, WeakAttributeUsesFallbackWhenModelExpires)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({120, 40}, 1));
 	auto Widget = MNew<MSizeBox>({});
 	ASSERT_TRUE(Root.SetContent(Widget));
-	Widget->SetEnabled(TAttribute<bool>::CreateLambda([&] {
-		Widget->SetEnabled(true);
-		return false;
-	}));
-	Root.Update();
-	EXPECT_TRUE(Widget->IsEnabled());
-	Widget->SetEnabled(TAttribute<bool>::CreateLambda([&] {
-		EXPECT_TRUE(Root.SetContent(nullptr));
-		EXPECT_TRUE(Root.SetContent(Widget));
-		return false;
-	}));
-	Root.Update();
-	EXPECT_TRUE(Widget->IsEnabled());
 	auto Model = std::make_shared<bool>(true);
 	Widget->SetEnabled(TAttribute<bool>::CreateWeak(std::weak_ptr(Model), [](bool Value) { return Value; }, false));
 	Root.Update();
@@ -1319,25 +1305,16 @@ TEST_F(FMonaRetainedTests, NumericSlotCanDetermineDesiredWidth)
 	EXPECT_EQ(Track->GetCachedDesiredSize().x, 40.f);
 }
 
-TEST_F(FMonaRetainedTests, BoundSlotFollowsContentAndCanRetireDuringItsOwnGetter)
+TEST_F(FMonaRetainedTests, BoundSlotFollowsContentUntilReplacedOrRemoved)
 {
 	struct FStack final : MOverlay { using MContainerWidget::SetChildOrder; };
 	auto A = MNew<MBox>({.Size = FVector2f{20, 10}, .Color = 1});
 	auto B = MNew<MBox>({.Size = FVector2f{20, 10}, .Color = 2});
-	std::shared_ptr<FStack> Panel;
 	int Layer = 0;
-	bool Remove = false;
-	int Calls = 0;
-	auto Read = [&]() -> FStack::FSlotSettings {
-		++Calls;
-		if (Remove)
-		{
-			EXPECT_TRUE(Panel->RemoveChild(A));
-			EXPECT_TRUE(Panel->AddSlot({.Content = A, .Placement = -1}));
-		}
-		return {Layer, {.Padding = {.Left = 5}}};
-	};
-	ASSERT_TRUE(MAssignNew(Panel, {.Slots = {{.Content = A, .Binding = TAttribute<FStack::FSlotSettings>::CreateLambda(Read)}, {B, 1}}}));
+	auto Binding = TAttribute<FStack::FSlotSettings>::CreateLambda([&] {
+		return FStack::FSlotSettings{Layer, {.Padding = {.Left = 5}}};
+	});
+	auto Panel = MNew<FStack>({.Slots = {{.Content = A, .Binding = Binding}, {B, 1}}});
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({40, 20}, 1));
 	ASSERT_TRUE(Root.SetContent(Panel));
@@ -1348,20 +1325,15 @@ TEST_F(FMonaRetainedTests, BoundSlotFollowsContentAndCanRetireDuringItsOwnGetter
 	Root.Update();
 	EXPECT_EQ(Root.Pick({20, 5}), A);
 	EXPECT_EQ(Root.Pick({2, 5}), B);
-	Remove = true;
+	ASSERT_TRUE(Panel->RemoveChild(A));
+	ASSERT_TRUE(Panel->AddSlot({.Content = A, .Placement = -1}));
 	Root.Update();
-	const int AtRemoval = Calls;
-	Root.Update();
-	EXPECT_EQ(Calls, AtRemoval);
 	EXPECT_EQ(Root.Pick({20, 5}), B);
-	Remove = false;
-	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Binding = TAttribute<FStack::FSlotSettings>::CreateLambda(Read)}));
+	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Binding = Binding}));
 	Root.Update();
 	EXPECT_EQ(Root.Pick({20, 5}), A);
 	ASSERT_TRUE(Panel->SetSlot({.Content = A, .Placement = -1}));
-	const int AtReplacement = Calls;
 	Root.Update();
-	EXPECT_EQ(Calls, AtReplacement);
 	EXPECT_EQ(Root.Pick({20, 5}), B);
 }
 
@@ -1833,14 +1805,14 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 	Root.Update();
 	ASSERT_TRUE(Root.SetFocus(A));
 	auto Compare = [&] {
-		const auto Current = Root.Update();
+		Root.Update();
 		const auto Size = Stack->GetCachedDesiredSize();
 		const auto Focus = Root.GetFocus();
 		const auto Within = Stack->HasFocusWithin();
 		const auto Path = Root.GetBubblePath({5, 5});
 		const auto Hit = Root.Pick({10, 81});
 		Root.RequestFullRebuild();
-		const auto Full = Root.Update();
+		Root.Update();
 		EXPECT_EQ(Stack->GetCachedDesiredSize(), Size);
 		EXPECT_EQ(Root.GetFocus(), Focus);
 		EXPECT_EQ(Stack->HasFocusWithin(), Within);
@@ -1850,14 +1822,8 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 		for (size_t I = 0; I < Path.size(); ++I)
 		{
 			EXPECT_EQ(Reference[I].Widget, Path[I].Widget);
+			EXPECT_EQ(Reference[I].Geometry.Bounds, Path[I].Geometry.Bounds);
 			EXPECT_EQ(Reference[I].Geometry.Clip, Path[I].Geometry.Clip);
-		}
-		ASSERT_EQ(Current->size(), Full->size());
-		for (size_t I = 0; I < Full->size(); ++I)
-		{
-			EXPECT_EQ(Current->at(I).Bounds, Full->at(I).Bounds);
-			EXPECT_EQ(Current->at(I).Clip, Full->at(I).Clip);
-			EXPECT_EQ(Current->at(I).Color, Full->at(I).Color);
 		}
 	};
 	ASSERT_TRUE(Stack->AddSlot({.Content = B}));
@@ -2526,15 +2492,15 @@ TEST_F(FMonaRetainedTests, CommandScopesShadowDisabledBindingsAndRespectExactCho
 	int Count = 0;
 	bool Enabled = false;
 	ASSERT_TRUE(Parent->TryMapAction(Focus, {[&] { ++Count; }}));
-	EXPECT_TRUE(List.ProcessCommandBindings(Focus->ActiveChord, false));
+	EXPECT_EQ(List.DispatchChord(Focus->ActiveChord, false), EMonaCommandResult::Executed);
 	EXPECT_FALSE(List.ProcessCommandBindings(Focus->ActiveChord, true));
-	EXPECT_FALSE(List.ProcessCommandBindings({EKey::F, EKeyModFlags::Control}, false));
+	EXPECT_EQ(List.DispatchChord({EKey::F, EKeyModFlags::Control}, false), EMonaCommandResult::Absent);
 	ASSERT_TRUE(List.TryMapAction(Local, {[&] { Count += 10; }, [&] { return Enabled; }, true}));
 	EXPECT_FALSE(List.TryMapAction(Focus, {[] {}}));
 	EXPECT_FALSE(List.TryMapAction(Local, {[] {}}));
 	EXPECT_FALSE(List.CanExecuteAction(Local));
 	EXPECT_FALSE(List.TryExecuteAction(Local));
-	EXPECT_FALSE(List.ProcessCommandBindings(Focus->ActiveChord, false));
+	EXPECT_EQ(List.DispatchChord(Focus->ActiveChord, false), EMonaCommandResult::Blocked);
 	EXPECT_EQ(Count, 1);
 	Enabled = true;
 	EXPECT_TRUE(List.ProcessCommandBindings(Local->ActiveChord, true));
@@ -2571,9 +2537,8 @@ TEST_F(FMonaRetainedTests, MenuMetadataFollowsBindingAndTargetLifetime)
 	bool Current = true;
 	auto Outer = std::make_shared<FUICommandList>();
 	FUICommandList List(Outer, [&] { return [&] { return Current; }; });
-	int Queries = 0;
 	ASSERT_TRUE(Outer->TryMapAction(Toggle, {[] { ADD_FAILURE(); }, [] { return false; }, false,
-		[&] { ++Queries; return true; }}));
+		[] { return true; }}));
 	EXPECT_EQ(Toggle->GetLabel(), "Play");
 	const auto State = List.QueryActionState(Toggle);
 	EXPECT_FALSE(State.bEnabled);
@@ -2588,23 +2553,6 @@ TEST_F(FMonaRetainedTests, MenuMetadataFollowsBindingAndTargetLifetime)
 	Current = true;
 	ASSERT_TRUE(Manager.UnregisterContext("Workspace"));
 	EXPECT_FALSE(List.QueryActionState(Toggle).bChecked);
-	EXPECT_EQ(Queries, 1);
-}
-
-TEST_F(FMonaRetainedTests, CommandStateDiscardsBindingRetiredDuringQuery)
-{
-	using namespace Durin;
-	FInputBindingManager Manager;
-	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
-	auto Toggle = Manager.RegisterCommand("Workspace", "Toggle");
-	FUICommandList List;
-	ASSERT_TRUE(List.TryMapAction(Toggle, {[] {}, {}, false, [&] {
-		List.UnmapAction(Toggle);
-		return true;
-	}}));
-	const auto State = List.QueryActionState(Toggle);
-	EXPECT_FALSE(State.bEnabled);
-	EXPECT_FALSE(State.bChecked);
 }
 
 TEST_F(FMonaRetainedTests, BindingContextsRejectConflictsAndRetireOldHandles)

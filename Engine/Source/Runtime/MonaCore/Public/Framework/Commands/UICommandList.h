@@ -21,20 +21,13 @@ namespace Durin
 		std::function<bool()> IsChecked;
 		std::function<bool()> IsVisible;
 
-		auto QueryState(const auto& Current) const -> FUIActionState
+		// State delegates only read the target. Execute may change or remove the mapping.
+		auto IsEnabled() const -> bool { return !CanExecute || CanExecute(); }
+
+		auto QueryState() const -> FUIActionState
 		{
-			if (IsVisible)
-			{
-				const bool Show = IsVisible();
-				if (!Current()) return {};
-				if (!Show) return {.bVisible = false};
-			}
-			const bool Enabled = !CanExecute || CanExecute();
-			if (!Current()) return {};
-			if (!IsChecked) return {Enabled, false};
-			const bool Checked = IsChecked();
-			if (!Current()) return {};
-			return {Enabled, Checked};
+			if (IsVisible && !IsVisible()) return {.bVisible = false};
+			return {IsEnabled(), IsChecked && IsChecked()};
 		}
 	};
 
@@ -49,10 +42,6 @@ namespace Durin
 
 		explicit FUICommandList(std::weak_ptr<const FUICommandList> InParent = {}, FCapture InCapture = {})
 			: Parent(std::move(InParent)), Capture(std::move(InCapture)) {}
-		~FUICommandList()
-		{
-			for (auto& Binding : Bindings) Binding->bMapped = false;
-		}
 		FUICommandList(const FUICommandList&) = delete;
 		auto operator=(const FUICommandList&) -> FUICommandList& = delete;
 
@@ -73,26 +62,19 @@ namespace Durin
 
 		auto UnmapAction(const std::shared_ptr<const FUICommandInfo>& Command) -> bool
 		{
-			return std::erase_if(Bindings, [&](const auto& Binding) {
-				if (Binding->Command != Command) return false;
-				Binding->bMapped = false;
-				return true;
-			}) != 0;
+			return std::erase_if(Bindings, [&](const auto& Binding) { return Binding->Command == Command; }) != 0;
 		}
 
-		auto CanExecuteAction(const std::shared_ptr<const FUICommandInfo>& Command, const FGuard& Current = {}) const -> bool
+		auto CanExecuteAction(const std::shared_ptr<const FUICommandInfo>& Command) const -> bool
 		{
-			return Resolve(Command, false, Current).has_value();
+			const auto Binding = FindAction(Command);
+			return Binding && Binding->Action.IsEnabled();
 		}
 
-		// Read presentation from one binding. Each delegate can retire its target.
 		auto QueryActionState(const std::shared_ptr<const FUICommandInfo>& Command) const -> FUIActionState
 		{
-			const auto Guard = CaptureTarget();
-			if (Guard && !Guard()) return {};
-			auto Binding = Find(Command);
-			if (!Binding) return {};
-			return Binding->Action.QueryState([&] { return Binding->IsCurrent(Guard); });
+			const auto Binding = FindAction(Command);
+			return Binding ? Binding->Action.QueryState() : FUIActionState{};
 		}
 
 		auto CaptureTarget() const -> FGuard
@@ -113,13 +95,13 @@ namespace Durin
 
 		auto Dispatch(const std::shared_ptr<const FUICommandInfo>& Command, const FGuard& Current = {}) const -> EMonaCommandResult
 		{
-			return Invoke(Resolve(Command, false, Current));
+			return DispatchImpl(Command, false, Current);
 		}
 
 		auto DispatchChord(FInputChord Chord, bool bRepeat, const FGuard& Current = {}) const -> EMonaCommandResult
 		{
 			if (Chord.Key == EKey::None) return EMonaCommandResult::Absent;
-			return Invoke(Resolve(Chord, bRepeat, Current));
+			return DispatchImpl(Chord, bRepeat, Current);
 		}
 
 		auto TryExecuteAction(const std::shared_ptr<const FUICommandInfo>& Command) const -> bool
@@ -137,25 +119,20 @@ namespace Durin
 		{
 			std::shared_ptr<const FUICommandInfo> Command;
 			FUIAction Action;
-			bool bMapped = true;
-
-			auto CanExecute() const -> bool { return !Action.CanExecute || Action.CanExecute(); }
-			auto IsCurrent(const FGuard& Guard, const FGuard& Current = {}) const -> bool
-			{
-				return bMapped && Command->bRegistered && (!Current || Current()) && (!Guard || Guard());
-			}
 		};
 		std::weak_ptr<const FUICommandList> Parent;
 		FCapture Capture;
-		std::vector<std::shared_ptr<FBinding>> Bindings;
+		std::vector<std::shared_ptr<const FBinding>> Bindings;
 
-		using FResolved = std::expected<std::shared_ptr<const FBinding>, EMonaCommandResult>;
-
-		static auto Invoke(const FResolved& Result) -> EMonaCommandResult
+		auto HasCurrentTarget() const -> bool
 		{
-			if (!Result) return Result.error();
-			(*Result)->Action.Execute();
-			return EMonaCommandResult::Executed;
+			const auto Guard = CaptureTarget();
+			return !Guard || Guard();
+		}
+
+		auto FindAction(const std::shared_ptr<const FUICommandInfo>& Command) const -> std::shared_ptr<const FBinding>
+		{
+			return HasCurrentTarget() ? Find(Command) : nullptr;
 		}
 
 		template<typename T>
@@ -175,20 +152,15 @@ namespace Durin
 		}
 
 		template<typename T>
-		auto Resolve(T Key, bool bRepeat, const FGuard& Current) const -> FResolved
+		auto DispatchImpl(const T& Key, bool bRepeat, const FGuard& Current) const -> EMonaCommandResult
 		{
 			using enum EMonaCommandResult;
-			const auto Guard = CaptureTarget();
-			if ((Current && !Current()) || (Guard && !Guard())) return std::unexpected(Blocked);
-			auto Binding = Find(Key);
-			if (!Binding) return std::unexpected(Absent);
-
-			// Pin callbacks, but never execute a removed binding or a stale target.
-			if ((bRepeat && !Binding->Action.bRepeat) || !Binding->CanExecute()
-				|| !Binding->IsCurrent(Guard, Current)) return std::unexpected(Blocked);
-			if constexpr (std::is_same_v<T, FInputChord>)
-				if (Binding->Command->ActiveChord != Key) return std::unexpected(Blocked);
-			return Binding;
+			if ((Current && !Current()) || !HasCurrentTarget()) return Blocked;
+			const auto Binding = Find(Key);
+			if (!Binding) return Absent;
+			if ((bRepeat && !Binding->Action.bRepeat) || !Binding->Action.IsEnabled()) return Blocked;
+			Binding->Action.Execute();
+			return Executed;
 		}
 	};
 }

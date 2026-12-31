@@ -420,7 +420,7 @@ namespace Durin
 			if (auto List = CommandList.lock()) return List->QueryActionState(Command);
 			return {};
 		}
-		return Action.QueryState([] { return true; });
+		return Action.QueryState();
 	}
 
 	auto FMenuEntryBlock::Execute(const FUICommandList::FGuard& Current) const -> void
@@ -434,8 +434,7 @@ namespace Durin
 		}
 		else if (Action.Execute)
 		{
-			const auto State = Action.QueryState(Live);
-			if (State.bEnabled && State.bVisible && Live()) Action.Execute();
+			if ((!Action.IsVisible || Action.IsVisible()) && Action.IsEnabled()) Action.Execute();
 		}
 	}
 

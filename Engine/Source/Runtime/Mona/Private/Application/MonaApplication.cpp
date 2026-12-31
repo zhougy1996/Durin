@@ -580,9 +580,7 @@ namespace Durin::Mona
 			if (!PresentPopup(Window, Surface, Layer, Window->GetScreenPosition(), Surface.DesktopScale, Depth))
 			{
 				if (!Surfaces.contains(Window.get())) return;
-				GetMenuStack().OnWindowCreationFailed(Layer.MenuId);
-				RequestDestroyWindow(Popups.DetachFrom(0));
-				Paint = Root.Update();
+				GetMenuStack().Dismiss(Layer.MenuId);
 				break;
 			}
 			++Depth;

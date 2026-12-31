@@ -133,6 +133,12 @@ namespace Durin
 		struct FPopupRenderer final : Mona::FMonaNullRenderer
 		{
 			auto SupportsNativePopups() const -> bool override { return true; }
+			auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window) -> bool override
+			{
+				// Allow the root popup but reject its submenu.
+				const auto Parent = Window->GetParentWindow();
+				return !Parent || !Parent->IsPopupWindow();
+			}
 		};
 		auto& App = Mona::FSlateApplication::Get();
 		App.InitializeRenderer(std::make_unique<FPopupRenderer>());
@@ -176,6 +182,15 @@ namespace Durin
 				ASSERT_TRUE(Child && Child->GetNativeWindow());
 				EXPECT_EQ(Child->GetParentWindow(), Window);
 				EXPECT_TRUE(Child->GetNativeWindow()->IsVisible());
+
+				auto Submenu = Builder.MakeWidget();
+				ASSERT_TRUE(App.PushMenu(Menu, Submenu, Point, FPopupTransitionEffect::SubMenu));
+				ASSERT_TRUE(Submenu->HasFocus());
+				App.PrepareSurfaces();
+				EXPECT_FALSE(Submenu->IsMounted());
+				EXPECT_TRUE(Content->HasFocus());
+				EXPECT_EQ(Menu->GetOwnedWindow(), Child);
+				EXPECT_EQ(Menu->GetPopupMethod(), EPopupMethod::CreateNewWindow);
 			}
 			else
 			{

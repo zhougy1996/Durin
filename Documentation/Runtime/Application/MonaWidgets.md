@@ -311,7 +311,7 @@ auto GetAttributeDescriptor() const -> const FMonaAttributeDescriptor& override
 
 Call `Caption.Assign(*this, Source)` for either kind of getter or a literal. Assigning a literal unregisters the old getter even when the value compares equal. A control can commit a local change with `SetLocal` and retain the binding. Keep draft input outside the committed cache. A comparison policy on the member decides equality. On change, the widget stores the value, invalidates the declared reason and runs the registered callback. Use `None` if a callback updates children through their setters. See [text](../../../Engine/Source/Runtime/Mona/Private/Widgets/MLabel.cpp) and the [Outliner row](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaWorldOutliner.cpp). A registered change callback takes precedence over a per-assignment callback. For numeric drafts and brushes, the custom setter compares the model input and chooses invalidation based on the edit state or size change.
 
-`FMonaWidgetRoot::Update` evaluates parents before children and the visibility dependency chain before ordinary content. A collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. A prerequisite orders evaluation and does not subscribe the dependent to changes. Use a single snapshot for controls that must agree. Old samples are discarded after reentrant replacement or remounting.
+`FMonaWidgetRoot::Update` evaluates parents before children and the visibility dependency chain before ordinary content. A collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. A prerequisite orders evaluation and does not subscribe the dependent to changes. Use a single snapshot for controls that must agree. Widget and slot getters only read model state. Keep binding changes, slot edits and widget tree mutations out of getters. Use change callbacks to update dependent controls or remove children after a value changes.
 
 Use `TAttribute<T>::CreateLambda` for values read from a model. `Transform` maps a constant once and adapts a getter for each sample, as in [toolbar slot padding](../../../Engine/Source/Runtime/Mona/Public/Widgets/MIconButton.h). Avoid owning a widget from its binding.
 
@@ -559,7 +559,7 @@ Each native window and game surface owns one [FMonaElementBatcher](../../../Engi
 
 Resolve every live viewport occurrence on each submission, including clean frames. A missing producer contributes no image or receipt. Surviving elements keep their relative order. Resolve images, masks and receipts through each batch. Resource table order is independent of paint order. An outstanding submission owns the data, resolved textures and receipts needed to finish after surface retirement. Caching must not extend widget or producer lifetimes. Batch boundaries, storage identity and the amount of recompiled geometry are implementation choices.
 
-The [publication checks](../../../Engine/Tests/Native/EngineTests/Private/MonaPublicationChecks.h) compare an incremental update with a full rebuild for the same model state. Run the relevant native tests with their default environment.
+The [retained widget tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) compare layout, hit paths and focus across full rebuilds. Equivalent frames can use different draw elements, clip chains, batches and atlas placements.
 
 [FMonaElementBatcher::AddElements](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaElementBatcher.cpp) applies framebuffer-to-logical ratios independently on each axis. Clip edges are clamped and rounded to the nearest pixel before computing extents. UV origin is top left. The [instance stream](../../../Engine/Source/Runtime/Mona/Public/Rendering/MonaRenderBatch.h) carries box, image, glyph and line quads. A triangle repeats its final corner. Clipping can split an element into several instances. Batch offsets and counts are in instances. The shader generates two triangles per instance using shared endpoints and reads normalized RGBA bytes with straight alpha. Shape parameters and the secondary outline color are per instance, so varied corners and widths can share a draw. The shader multiplies sampled color by the tint. Texture and target formats govern sRGB conversion. The builder emits each surviving element as a contiguous instance range in stable layer order. It merges touching ranges with equal layer, pixel scissor and compatible resource and receipt slots. Each instance selects solid, mask or color. A batch may acquire one mask and one color resource in either order. Solids require neither. A conflicting slot starts a new batch. External viewport draws remain separate from UI content and must match both texture and receipt to merge. Target, pipeline and sampler are fixed for a pass. No sorting or lookahead crosses another range.
 
@@ -699,7 +699,7 @@ Equal effective styles preserve the snapshot. Color and same-size art changes re
 
 ### Headless theme checks
 
-The [control tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) exercise focus, visible content and style changes. [Surface tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaSurfaceTests.cpp) keep an earlier submission alive across resource replacement and host teardown. [Publication checks](../../../Engine/Tests/Native/EngineTests/Private/MonaPublicationChecks.h) compare incremental updates with a full rebuild during ordinary test execution.
+The [control tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) exercise focus, text coverage and style changes. [Surface tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaSurfaceTests.cpp) check clipping, submitted resources and the lifetime of earlier submissions across resource replacement and host teardown.
 
 ## Common controls
 
@@ -869,11 +869,11 @@ the renderer completes `FinishWindowDestruction` with one render flush for
 the batch. Surface preparation drains pending batches before allocating a
 replacement popup and before returning to scene submission, including when
 the last surface closed. Only surface hosts participate in the preparation
-snapshot. A failed menu window or viewport creation returns the menu ID to
-the stack. A live match switches the entire chain inline for its remaining
-lifetime. The application retires the native branch and updates the root
-before submission. Later chains can open native windows again. A failed
-tooltip or drag preview uses inline painting independently.
+snapshot. If a native menu window or its viewport cannot be created,
+the application dismisses the failed menu and its descendants by menu ID.
+An open parent keeps its native window. Normal dismissal restores focus
+to a live invoker when appropriate. Failure at the root closes the chain.
+A failed tooltip or drag preview uses inline painting independently.
 
 The [renderer](../../../Engine/Source/Runtime/MonaRHIRenderer/Private/Rendering/MonaRHIRenderer.cpp)
 coalesces framebuffer resize notifications. Returning to the submitted extent
@@ -903,10 +903,9 @@ covers the synchronous resize call in microseconds. `waitIdleMs` measures the sw
 wait in milliseconds. An out-of-date present can still occur when an old
 frame is in flight during a native resize.
 
-Direct roots, custom submission hosts, platforms without native support and
-owners for which native creation fails use the same placement rules inside
-the client. A host calling initial layout with an external work area must
-present the returned popup layer separately. Its bounds are owner-relative
+Direct roots and hosts without native popup support use the same placement
+rules inside the client. A host providing an external work area must present
+the returned popup layer separately. Its bounds are owner-relative
 and its immutable elements use popup-local coordinates. Removing the work
 area restores inline painting. Use `GetMenuCount()` and `GetPopupLayer(Depth)`
 to present the active chain in parent-first order. Depth zero is the root menu.
@@ -1056,11 +1055,11 @@ Register command definitions once per workspace with [FInputBindingManager](../.
 
 `SetActiveChord` checks live conflicts before changing the binding. Pass an empty chord to remove keyboard access or the command's `DefaultChord` to request restoration. A conflict leaves the previous binding intact. Remove child contexts first. Unregistering a context or destroying its manager retires all its handles. Reusing the same names never reactivates old mappings.
 
-Map registered handles to actions on [FUICommandList](../../../Engine/Source/Runtime/MonaCore/Public/Framework/Commands/UICommandList.h). Use `TryMapAction` when the caller needs a result. Both it and `MapAction` reject missing or retired commands, duplicate local mappings, duplicate active chords and missing executors. Keep `CanExecute` queries side-effect free. Buttons and menus use `CanExecuteAction` and `TryExecuteAction` with the same handle. A list can use `SetSelectAllCommand` to override its default Ctrl+A.
+Map registered handles to actions on [FUICommandList](../../../Engine/Source/Runtime/MonaCore/Public/Framework/Commands/UICommandList.h). Use `TryMapAction` when the caller needs a result. Both it and `MapAction` reject missing or retired commands, duplicate local mappings, duplicate active chords and missing executors. Keep `IsVisible`, `CanExecute` and `IsChecked` read-only. Change mappings, shortcuts or the active target outside these queries. Use `QueryActionState` for presentation and `CanExecuteAction` for eligibility. A list can use `SetSelectAllCommand` to override its default Ctrl+A.
 
-Pass unhandled chords to `DispatchChord` or invoke a live handle with `Dispatch`. Both return `EMonaCommandResult`. Only `Absent` permits further editor lookup. A disabled match, prohibited repeat, stale target or removal during eligibility returns `Blocked`. `Executed` means the callback ran. An operation can still decline a save or a play request. `ProcessCommandBindings` and `TryExecuteAction` report only execution. Use `FindCommand(Context, Name)` on a list to retrieve its currently mapped handle.
+Pass unhandled chords to `DispatchChord` or invoke a live handle with `Dispatch`. Both return `EMonaCommandResult`. Only `Absent` permits further editor lookup. A disabled match, prohibited repeat or stale target returns `Blocked`. `Executed` means the callback ran. An operation can still decline a save or a play request. `ProcessCommandBindings` and `TryExecuteAction` report only execution. Use `FindCommand(Context, Name)` on a list to retrieve its currently mapped handle.
 
-Provide one weak parent at construction. A scope can capture a validity check for its initiating target. The resolver pins the binding, checks the target again after eligibility and rejects a retired or rebound chord. Removing an action from its own executor leaves that invocation intact. A later registration with the same name has a distinct handle.
+Provide one weak parent at construction. A scope can capture a validity check for its initiating target. Queries and dispatch check the current target before looking up an action. Pass the original target check to `Dispatch` or `DispatchChord` when input routing or a menu can outlive that target. Removing an action from its own executor leaves that invocation intact. A later registration with the same name has a distinct handle.
 
 On macOS the native Mona surface maps Command without Control to Control for retained shortcuts, preserving Shift and Option. Game input keeps physical modifiers. The widget root snapshots the nearest `GetCommandList()` on the focus path. The focused widget and navigation get first refusal. A popup, pointer capture or focus redirect prevents fallback. A native window can supply the outer command source and a vetoable activation handler.
 

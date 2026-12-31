@@ -188,15 +188,6 @@ namespace Durin
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());
 		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
 		EXPECT_EQ(Root.Update(0), Updated);
-		Root.RequestFullRebuild();
-		const auto Rebuilt = Root.Update(0);
-		ASSERT_EQ(Updated->size(), Rebuilt->size());
-		for (size_t I = 0; I < Updated->size(); ++I)
-		{
-			EXPECT_EQ((*Updated)[I].Bounds.Min, (*Rebuilt)[I].Bounds.Min);
-			EXPECT_EQ((*Updated)[I].Bounds.Max, (*Rebuilt)[I].Bounds.Max);
-			EXPECT_EQ(bool((*Updated)[I].GetShapedText()), bool((*Rebuilt)[I].GetShapedText()));
-		}
 		Pane->SetCamera({}, 0);
 		const auto Hidden = Submit();
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());

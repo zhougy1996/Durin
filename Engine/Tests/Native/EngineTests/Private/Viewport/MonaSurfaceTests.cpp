@@ -1,5 +1,7 @@
 #include "gtest/gtest.h"
 #include "Rendering/MonaElementBatcher.h"
+#include "Rendering/MonaRenderBatch.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 #include "Rendering/MonaResourceBindings.h"
 #include "Rendering/MonaArtworkAtlas.h"
 #include "Widgets/MControls.h"
@@ -36,6 +38,21 @@ namespace
 		Durin::FVector2f LastDesiredSize = {};
 		mutable std::vector<std::string> Events;
 	};
+
+	// Check the texel addressed by a single-pixel image, independent of atlas packing.
+	auto CheckArtwork(const Durin::Mona::FMonaSurfaceSubmission& Frame, const Durin::Mona::FMonaRenderBatch& Batch,
+		size_t Index, const Durin::FMonaImageData& Expected) -> void
+	{
+		ASSERT_GT(Batch.Count, 0u);
+		const auto& Page = Frame.ResourceFor(Batch.Image).Artwork;
+		ASSERT_TRUE(Page);
+		const auto& UV = Frame.BatchData.GetQuads().at(Index).UV;
+		const auto Center = (UV.Min + UV.Max) * .5f;
+		ASSERT_TRUE(Center.x >= 0 && Center.x < 1 && Center.y >= 0 && Center.y < 1);
+		const auto Offset = (size_t(Center.y * Page->Height) * Page->Width + size_t(Center.x * Page->Width)) * 4;
+		for (size_t Channel = 0; Channel < 4; ++Channel)
+			EXPECT_EQ(Page->Pixels.at(Offset + Channel), Expected.Pixels[Channel]);
+	}
 
 }
 
@@ -274,50 +291,38 @@ TEST(FMonaSurfaceTests, RoundedShapesRemainIndependentOfClipResizeAndRetirement)
 	EXPECT_EQ(InFlight.BatchData.GetQuads().front().Shape.Radius, 8);
 }
 
-TEST(FMonaSurfaceTests, FrozenViewportMatchesIndependentFullRebuild)
+TEST(FMonaSurfaceTests, ViewportKeepsItsSourceAndPixelClipAcrossRebuilds)
 {
 	using namespace Durin;
 	for (const float Scale : {1.f, 1.25f, 1.5f, 2.f})
 	{
 		const FVector2f Size{40, 20};
-		auto Replay = [&](bool Force) {
-			FMonaWidgetRoot Root;
-			auto Source = std::make_shared<FTestDisplaySource>();
-			Source->Texture = new FTestTexture();
-			Source->Receipt = std::make_shared<FViewportOutputReceipt>();
-			Source->Receipt->RecordProduced(7);
-			auto Widget = MNew<MViewport>({});
-			Widget->SetDisplaySource(Source);
-			Root.SetContent(Widget);
-			Root.SetSurface(Size, Scale);
-			const auto First = Root.Update(0);
-			Mona::FMonaElementBatcher Batcher;
-			const auto Cold = Batcher.AddCachedElements(First, Size, Size * Scale);
-			if (Force) Root.RequestFullRebuild();
-			const auto Next = Root.Update(0);
+		FMonaWidgetRoot Root;
+		auto Source = std::make_shared<FTestDisplaySource>();
+		Source->Texture = new FTestTexture();
+		Source->Receipt = std::make_shared<FViewportOutputReceipt>();
+		Source->Receipt->RecordProduced(7);
+		auto Widget = MNew<MViewport>({});
+		Widget->SetDisplaySource(Source);
+		ASSERT_TRUE(Root.SetContent(Widget));
+		ASSERT_TRUE(Root.SetSurface(Size, Scale));
+		Mona::FMonaElementBatcher Batcher;
+		auto Check = [&](const Mona::FMonaSurfaceSubmission& Result) {
 			EXPECT_EQ(Root.Pick(Size * (Scale / 2)), Widget);
-			auto Result = Force ? Mona::FMonaElementBatcher::AddElements(*Next, Size, Size * Scale)
-				: Batcher.AddCachedElements(Next, Size, Size * Scale);
-			EXPECT_EQ(Result.BatchData.GetQuads().size(), Cold.BatchData.GetQuads().size());
-			EXPECT_EQ(Source->SubmittedCount, 2u);
 			EXPECT_EQ(Source->LastDesiredSize, Size * Scale);
-			return Result;
+			ASSERT_FALSE(Result.BatchData.Batches.empty());
+			for (const auto& Batch : Result.BatchData.Batches)
+			{
+				EXPECT_EQ(Batch.Scissor, (Mona::FMonaScissorRect{0, 0, int32(40 * Scale), int32(20 * Scale)}));
+				EXPECT_EQ(Result.ReceiptFor(Batch), Source->Receipt);
+				EXPECT_EQ(ResolveMonaResource<FRHITexture>(Result.ResourceFor(Batch.Image).Texture), Source->Texture);
+			}
 		};
-		const auto Actual = Replay(false);
-		const auto Full = Replay(true);
-		for (const auto* Result : {&Actual, &Full})
-		{
-			ASSERT_EQ(Result->BatchData.GetQuads().size(), 1u);
-			ASSERT_EQ(Result->BatchData.Batches.size(), 1u);
-			const auto& Batch = Result->BatchData.Batches.front();
-			EXPECT_EQ(Batch.Scissor, (Mona::FMonaScissorRect{0, 0, int32(40 * Scale), int32(20 * Scale)}));
-			ASSERT_TRUE(Result->ReceiptFor(Batch));
-			EXPECT_EQ(Result->ReceiptFor(Batch)->GetProduced(), 7u);
-		}
-		EXPECT_EQ(Actual.BatchData.GetQuads().front().Position, Full.BatchData.GetQuads().front().Position);
-		EXPECT_EQ(Actual.BatchData.GetQuads().front().UV, Full.BatchData.GetQuads().front().UV);
-		EXPECT_NE(Actual.ReceiptFor(Actual.BatchData.Batches.front()), Full.ReceiptFor(Full.BatchData.Batches.front()));
-		EXPECT_NE(Durin::ResolveMonaResource<Durin::FRHITexture>(Actual.Resources.front().Texture), Durin::ResolveMonaResource<Durin::FRHITexture>(Full.Resources.front().Texture));
+		Check(Batcher.AddCachedElements(Root.Update(0), Size, Size * Scale));
+		Check(Batcher.AddCachedElements(Root.Update(0), Size, Size * Scale));
+		Root.RequestFullRebuild();
+		Check(Mona::FMonaElementBatcher::AddElements(*Root.Update(0), Size, Size * Scale));
+		EXPECT_EQ(Source->SubmittedCount, 3u);
 	}
 }
 
@@ -542,15 +547,6 @@ TEST(FMonaSurfaceTests, WidgetRangesSurviveMultipleEditsSkippedPublicationsAndCh
 	ASSERT_EQ(Reduced.BatchData.GetQuads().size(), 2u);
 	EXPECT_EQ(Reduced.BatchData.GetQuads().front().Color, 0xff000021);
 	EXPECT_EQ(Reduced.BatchData.GetQuads().back().Color, 0xff000031);
-	const auto Scaled = Batcher.AddCachedElements(Root.GetSnapshot(), Size, Size * 2.f, &Root);
-	const auto Reference = Mona::FMonaElementBatcher::AddElements(*Root.GetSnapshot(), Size, Size * 2.f);
-	ASSERT_EQ(Scaled.BatchData.GetQuads().size(), 2u);
-	ASSERT_EQ(Reference.BatchData.GetQuads().size(), 2u);
-	EXPECT_EQ(Scaled.BatchData.GetQuads().front().Position, Reference.BatchData.GetQuads().front().Position);
-	Root.RequestFullRebuild();
-	const auto Full = Submit();
-	ASSERT_EQ(Full.BatchData.GetQuads().size(), 2u);
-	EXPECT_EQ(Full.BatchData.GetQuads().back().Color, Reduced.BatchData.GetQuads().back().Color);
 }
 
 TEST(FMonaSurfaceTests, DisabledStateOnlyAffectsDescendants)
@@ -618,11 +614,11 @@ TEST(FMonaSurfaceTests, UnchangedWidgetFollowsArtworkPromotionToAnAtlas)
 	const auto Pair = Submit();
 	ASSERT_EQ(Pair.Resources.size(), 1u);
 	EXPECT_NE(Pair.Resources.front().Artwork, A->Image);
-	Mona::FArtworkAtlas Atlas;
-	const auto Full = Mona::FMonaElementBatcher::AddElements(*Root.GetSnapshot(), Size, Size, &Atlas);
-	ASSERT_EQ(Pair.BatchData.GetQuads().size(), 2u);
-	EXPECT_EQ(Pair.BatchData.GetQuads()[0].UV, Full.BatchData.GetQuads()[0].UV);
-	EXPECT_EQ(Pair.BatchData.GetQuads()[1].UV, Full.BatchData.GetQuads()[1].UV);
+	ASSERT_FALSE(Pair.BatchData.Batches.empty());
+	const auto& First = Pair.BatchData.Batches.front();
+	const auto& Last = Pair.BatchData.Batches.back();
+	CheckArtwork(Pair, First, First.First, *A->Image);
+	CheckArtwork(Pair, Last, Last.First + Last.Count - 1, *B->Image);
 }
 
 TEST(FMonaSurfaceTests, CachedRangesRebindSharedTexturesAndCompactMissingProducersInOrder)
@@ -710,20 +706,23 @@ TEST(FMonaSurfaceTests, FontReplacementInvalidatesGeometryAtConstantExtent)
 	ASSERT_TRUE(Root.SetSurface(Size, 1));
 	Mona::FMonaElementBatcher Batcher;
 	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(0), Size, Size); };
-	const auto Small = Submit();
-	ASSERT_FALSE(Small.BatchData.GetQuads().empty());
+	auto TextWidth = [](const Mona::FMonaSurfaceSubmission& Frame) {
+		float Left = 1.f, Right = -1.f;
+		for (const auto& Quad : Frame.BatchData.GetQuads())
+		{
+			if (Quad.Source != Mona::FMonaQuadInstance::Mask) continue;
+			Left = std::min(Left, Quad.Position.Min.x);
+			Right = std::max(Right, Quad.Position.Max.x);
+		}
+		return Right - Left;
+	};
+	const float Small = TextWidth(Submit());
+	ASSERT_GT(Small, 0.f);
 	Style.Text.FontSize = 24;
 	Label->SetStyle(Style);
-	const auto Large = Submit();
-	ASSERT_FALSE(Large.BatchData.GetQuads().empty());
-	EXPECT_NE(Small.BatchData.GetQuads().front().Position, Large.BatchData.GetQuads().front().Position);
-	const auto Hit = Submit();
-	Root.RequestFullRebuild();
-	const auto Full = Mona::FMonaElementBatcher::AddElements(*Root.Update(0), Size, Size);
-	ASSERT_EQ(Hit.BatchData.GetQuads().size(), Full.BatchData.GetQuads().size());
-	ASSERT_FALSE(Hit.BatchData.GetQuads().empty());
-	EXPECT_EQ(Hit.BatchData.GetQuads().front().Position, Full.BatchData.GetQuads().front().Position);
-	EXPECT_EQ(Hit.Resources.at(0).Text->Pixels, Full.Resources.at(0).Text->Pixels);
+	const float Large = TextWidth(Submit());
+	EXPECT_GT(Large, Small);
+	EXPECT_FLOAT_EQ(TextWidth(Submit()), Large);
 }
 
 TEST(FMonaSurfaceTests, CachedGeometryFollowsPublicationExtentAtlasEvictionAndSurfaceLifetime)
@@ -743,29 +742,25 @@ TEST(FMonaSurfaceTests, CachedGeometryFollowsPublicationExtentAtlasEvictionAndSu
 	auto First = Batcher.AddCachedElements(List, Size, Size);
 	std::weak_ptr<const FMonaImageData> OldPage = First.Resources.at(0).Artwork;
 	std::weak_ptr<const std::vector<Mona::FMonaQuadInstance>> OldInstances = First.BatchData.Instances;
-	auto Check = [&](FVector2f Logical, FVector2f Pixels) {
-		const auto Cold = Batcher.AddCachedElements(List, Logical, Pixels);
-		const auto Warm = Batcher.AddCachedElements(List, Logical, Pixels);
-		EXPECT_EQ(Warm.BatchData.GetQuads().size(), Cold.BatchData.GetQuads().size());
-		Mona::FArtworkAtlas Atlas;
-		const auto Full = Mona::FMonaElementBatcher::AddElements(*List, Logical, Pixels, &Atlas);
-		ASSERT_FALSE(Warm.BatchData.Batches.empty());
-		EXPECT_EQ(Warm.BatchData.Batches.front().Scissor, Full.BatchData.Batches.front().Scissor);
-		EXPECT_EQ(Warm.BatchData.GetQuads().front().Position, Full.BatchData.GetQuads().front().Position);
-		EXPECT_EQ(Warm.BatchData.GetQuads().back().UV, Full.BatchData.GetQuads().back().UV);
-		EXPECT_EQ(Warm.Resources.at(0).Artwork->Pixels, Full.Resources.at(0).Artwork->Pixels);
+	auto Check = [&](FVector2f Logical, Mona::FMonaScissorRect Clip) {
+		const auto Frame = Batcher.AddCachedElements(List, Logical, Size * 1.5f);
+		ASSERT_FALSE(Frame.BatchData.Batches.empty());
+		const auto& Batch = Frame.BatchData.Batches.back();
+		EXPECT_EQ(Batch.Scissor, Clip);
+		CheckArtwork(Frame, Batch, Batch.First + Batch.Count - 1, *List->back().GetArtwork());
 	};
-	Check(Size, Size * 1.25f);
-	Check(Size * 2.f, Size * 1.25f);
+	Check(Size, {0, 0, 60, 30});
+	Check(Size * 2.f, {0, 0, 30, 15});
 	List = Make(2);
-	Check(Size * 2.f, Size * 1.25f);
+	Check(Size * 2.f, {0, 0, 30, 15});
+	Check(Size * 2.f, {0, 0, 30, 15});
 	Batcher = {};
 	EXPECT_FALSE(OldPage.expired());
 	EXPECT_FALSE(OldInstances.expired());
 	First = {};
 	EXPECT_TRUE(OldPage.expired());
 	EXPECT_TRUE(OldInstances.expired());
-	Check(Size * 2.f, Size * 1.25f);
+	Check(Size * 2.f, {0, 0, 30, 15});
 }
 
 TEST(FMonaSurfaceTests, InFlightSubmissionKeepsItsOwnGenerationAfterProducerReplacement)

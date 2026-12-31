@@ -49,7 +49,7 @@ namespace Durin
 		std::vector<FMonaAttributeDefinition> Entries;
 	};
 
-	// Public argument. A constant has no registration or update cost.
+	// Getters only read model state. Apply changes in the attribute's change callback.
 	template<typename T>
 	class TAttribute
 	{

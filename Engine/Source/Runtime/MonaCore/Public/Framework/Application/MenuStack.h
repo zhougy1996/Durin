@@ -47,7 +47,6 @@ namespace Durin
 		MONACORE_API auto Dismiss(uint64 MenuId = 0) -> bool;
 		MONACORE_API auto OnWindowCreated(uint64 MenuId, const std::shared_ptr<MWindow>& Window,
 			const std::shared_ptr<MWindow>& Parent) -> bool;
-		MONACORE_API auto OnWindowCreationFailed(uint64 MenuId) -> void;
 	private:
 		struct FMenu final : IMenu, std::enable_shared_from_this<FMenu>
 		{

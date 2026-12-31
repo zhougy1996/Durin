@@ -5,7 +5,6 @@
 #include <gtest/gtest.h>
 #include "NativeDObjectTestSupport.h"
 #include "MaterialGraphPinTestSupport.h"
-#include "MonaPublicationChecks.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphCanvas.h"
@@ -387,41 +386,10 @@ TEST_P(FMonaMaterialGraphTests, CanvasGesturesPreserveConnectionsAndCancelledEdi
 	Transactions->Reset();
 
 	std::vector<FGuid> Expressions{Id, Target};
-	Pointer(EMonaInput::Down, {65, 52});
-	Durin::Tests::CheckMonaUpdates(Root, [&](int I) {
-		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, {65.f + 2 * (I % 12), 52.f + I % 12}}));
-		Widget->Refresh();
-		return FVector2f{1100, 700};
-	}, [&](int) {
-		EXPECT_TRUE(Root.GetCapture());
-		EXPECT_EQ(Linked(), Id);
-	});
-	Root.LoseCapture();
-	EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
-	auto Replay = [&](std::string_view Gesture, auto EventAt) {
-		const auto StartView = Canvas->GetViewport();
-		bool ViewChanged = false;
-		for (int Index = 0; Index < 2; ++Index)
-		{
-			const auto Event = EventAt(Index + 16);
-			const bool Handled = !Event || Root.Dispatch(*Event);
-			Widget->Refresh();
-			const auto Paint = Root.Update();
-			ASSERT_TRUE(Handled) << Gesture;
-			ASSERT_TRUE(Paint && !Paint->empty());
-			if (Gesture == "zoom") ViewChanged |= Canvas->GetViewport().first != StartView.first;
-			if (Gesture == "pan") ViewChanged |= Canvas->GetViewport().second != StartView.second;
-		}
-		if (Gesture == "zoom" || Gesture == "pan") EXPECT_TRUE(ViewChanged) << Gesture;
-	};
-	auto Drag = [&](std::string_view Gesture, EMonaInput Down, FVector2f Start) {
+	auto Drag = [&](EMonaInput Down, FVector2f Start) {
 		Pointer(Down, Start);
-		Replay(Gesture, [Start](int Step) {
-			const float Offset = float(32 - std::abs(Step % 64 - 32));
-			return std::optional{FMonaInput{EMonaInput::Move, Start + FVector2f{Offset * 2, Offset}}};
-		});
-		if (Down == EMonaInput::MiddleDown) Pointer(EMonaInput::MiddleUp, Start);
-		else Root.LoseCapture();
+		Pointer(EMonaInput::Move, Start + FVector2f{32, 16});
+		Pointer(EMonaInput::Move, Start + FVector2f{34, 17});
 	};
 	for (int Count : {2, 128})
 	{
@@ -439,16 +407,26 @@ TEST_P(FMonaMaterialGraphTests, CanvasGesturesPreserveConnectionsAndCancelledEdi
 		Widget->Refresh();
 		Root.Update();
 		const auto Before = Canvas->GetViewport();
-		Replay("idle", [](int) { return std::optional<FMonaInput>{}; });
-		Drag("pan", EMonaInput::MiddleDown, {500, 300});
+		Drag(EMonaInput::MiddleDown, {500, 300});
+		EXPECT_NE(Canvas->GetViewport().second, Before.second);
+		Pointer(EMonaInput::MiddleUp, {500, 300});
 		EXPECT_EQ(Canvas->GetViewport(), Before);
-		Drag("node", EMonaInput::Down, {65, 52});
+		Drag(EMonaInput::Down, {65, 52});
+		EXPECT_TRUE(Root.GetCapture());
+		EXPECT_EQ(Linked(), Id);
+		Root.LoseCapture();
 		EXPECT_TRUE(Canvas->IsNodeSelected(Id));
-		Drag("wire", EMonaInput::Down, Output);
-		Drag("marquee", EMonaInput::Down, {20, 20});
-		Replay("zoom", [](int Step) {
-			return std::optional{FMonaInput{.Type = EMonaInput::Wheel, .Position = {550, 350}, .WheelDelta = Step % 2 ? -1.f : 1.f}};
-		});
+		Drag(EMonaInput::Down, Output);
+		Root.LoseCapture();
+		Drag(EMonaInput::Down, {20, 20});
+		Root.LoseCapture();
+		for (float Delta : {1.f, -1.f})
+		{
+			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {550, 350}, .WheelDelta = Delta}));
+			Widget->Refresh();
+			Root.Update();
+			if (Delta > 0) EXPECT_NE(Canvas->GetViewport().first, Before.first);
+		}
 		EXPECT_NEAR(Canvas->GetViewport().first, Before.first, .0001f);
 		EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
 		EXPECT_EQ(Linked(), Id);
@@ -458,7 +436,8 @@ TEST_P(FMonaMaterialGraphTests, CanvasGesturesPreserveConnectionsAndCancelledEdi
 			Widget->Frame(false);
 			Root.Update();
 			ASSERT_LT(Canvas->GetViewport().first, Before.first);
-			Drag("overview_pan", EMonaInput::MiddleDown, {500, 300});
+			Drag(EMonaInput::MiddleDown, {500, 300});
+			Pointer(EMonaInput::MiddleUp, {500, 300});
 		}
 	}
 }

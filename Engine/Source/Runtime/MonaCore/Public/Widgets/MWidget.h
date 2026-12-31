@@ -662,11 +662,8 @@ namespace Durin
 				return;
 			}
 			BindAttribute(Member, Definition,
-				[this, Source = std::move(Source), Apply = std::move(Apply)](const FAttributeBinding& Entry) mutable {
-					const auto Mount = MountGeneration;
-					auto Next = Source.Get();
-					// Reading the model can synchronously rebind this member or retire the entire subtree.
-					if (Entry.Active && MountGeneration == Mount) Apply(std::move(Next), Entry.Definition);
+				[Source = std::move(Source), Apply = std::move(Apply)](const FMonaAttributeDefinition& Entry) mutable {
+					Apply(Source.Get(), Entry);
 				});
 		}
 
@@ -689,16 +686,15 @@ namespace Durin
 		std::shared_ptr<const FMonaToolTip> ToolTip;
 		std::weak_ptr<FMonaChildSlot> Incoming;
 		template<typename, EMonaInvalidateWidgetReason, bool, typename> friend class TMonaAttribute;
+		using FEvaluate = std::function<void(const FMonaAttributeDefinition&)>;
 		struct FAttributeBinding
 		{
 			const void* Member;
 			FMonaAttributeDefinition Definition;
-			std::function<void(const FAttributeBinding&)> Evaluate;
-			bool Active = true;
+			FEvaluate Evaluate;
 		};
-		using FBindings = std::vector<std::shared_ptr<FAttributeBinding>>;
+		using FBindings = std::vector<std::shared_ptr<const FAttributeBinding>>;
 		std::shared_ptr<FBindings> Attributes;
-		using FEvaluate = std::function<void(const FAttributeBinding&)>;
 		MONACORE_API auto BindAttribute(const void* Member, FMonaAttributeDefinition Definition, FEvaluate Evaluate) -> void;
 		auto UnbindAttribute(const void* Member) -> void { BindAttribute(Member, {}, {}); }
 		auto UpdateAttributes() -> void;
@@ -971,8 +967,8 @@ namespace Durin
 				return;
 			}
 			InstallSource(Slot.get(), std::move(Settings),
-				[this, Weak = std::weak_ptr(Slot)](FSlotSettings Sample, const FMonaAttributeDefinition&) {
-					if (auto Live = Weak.lock()) SlotChanged(Live->Apply(std::move(Sample)));
+				[this, Slot](FSlotSettings Sample, const FMonaAttributeDefinition&) {
+					SlotChanged(Slot->Apply(std::move(Sample)));
 				}, {.Name = "Slot", .Order = std::numeric_limits<size_t>::max()});
 		}
 	};
