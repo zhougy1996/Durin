@@ -38,14 +38,13 @@ namespace Durin
 		const auto Bytes = ShaderFormat::EncodeMetalMetadata(Desc.Frequency,
 			{Fixture.Bindings, Fixture.RemapIdentity});
 		if (Bytes) Value.PlatformData = *Bytes;
-		const auto Stage = Desc.Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
-			: Desc.Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
+
 		for (const auto& Binding : Fixture.Bindings)
 		{
 			if (Binding.SetIndex > 65535) continue;
 			const auto Shape = Binding.Type == ERHIBindingType::Texture ? EShaderResourceShape::Texture2D
 				: IsBufferBinding(Binding.Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Unknown;
-			Value.Descriptors.push_back({Stage, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count, Shape});
+			Value.Descriptors.push_back({Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count, Shape});
 		}
 		return ShaderFormat::FinalizeShaderCode(std::move(Value));
 	}

@@ -78,7 +78,7 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat validates physical descriptors and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v17, shared compiler output v17, and DSLB v25 preserve those bytes.
+DSHD v18, shared compiler output v18, and DSLB v27 preserve those bytes.
 Cook binds each registered type against its immutable compiler output.
 Game resolves each saved type name to its registered owner and relocates bindings before
 publishing the set. Device bytecode remains independently addressable.

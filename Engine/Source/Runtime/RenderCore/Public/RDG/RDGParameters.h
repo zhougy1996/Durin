@@ -130,7 +130,7 @@ namespace Durin
 	constexpr bool IsGraphBuffer(EShaderParameterType Type)
 	{
 		using enum EShaderParameterType;
-		return Type == DirectBuffer || Type == BufferAccess || (Type >= GraphBufferSRV && Type <= GraphTexelBufferUAV);
+		return Type == DirectBuffer || Type == BufferAccess || (IsGraphView(Type) && IsBufferBinding(GetBindingType(Type)));
 	}
 
 	constexpr bool IsGraphTexture(EShaderParameterType Type)

@@ -2287,6 +2287,7 @@ namespace Durin
 	{
 		GraphicsShaders = std::move(Other.GraphicsShaders);
 		DirtyGraphicsSlots = Other.DirtyGraphicsSlots;
+		DirtyComputeSlots = Other.DirtyComputeSlots;
 		StaticUniformBuffers = std::move(Other.StaticUniformBuffers);
 		ActivePipeline = Other.ActivePipeline;
 		bHasActiveGraphicsPipelineState = Other.bHasActiveGraphicsPipelineState;
@@ -2683,6 +2684,7 @@ namespace Durin
 		if (Pipeline == ActivePipeline) return;
 		ActivePipeline = Pipeline;
 		bHasActiveGraphicsPipelineState = false;
+		DirtyComputeSlots = 0;
 		ActiveComputePipelineState = nullptr;
 		ActiveGraphicsPipeline = {};
 		ActiveComputePipeline = {};
@@ -2795,6 +2797,7 @@ namespace Durin
 			"SetComputePipelineState cannot be recorded inside a render pass.");
 		RecordCommand<FCommands::FSetComputePipelineStateCommand>(State);
 		ActiveComputePipelineState = &State;
+		DirtyComputeSlots = ~0u;
 		ActiveComputePipeline = {};
 	}
 	auto FRHICommandListBase::AddDispatchPrerequisite(Tasks::FTask Task) -> void
@@ -2844,6 +2847,7 @@ namespace Durin
 		RecordCommand<FCommands::FSetCachedPipelineStateCommand>(Request, Pipeline);
 		ActiveComputePipelineState = nullptr;
 		ActiveComputePipeline = Pipeline;
+		DirtyComputeSlots = ~0u;
 	}
 
 	auto FRHICommandList::BindVertexBuffer(uint32 StreamIndex, FRHIBuffer* VertexBuffer, uint32 Offset) -> void
@@ -3075,6 +3079,7 @@ namespace Durin
 				|| Counts[Axis] <= Capabilities->MaxComputeWorkGroupCount[Axis],
 				"Dispatch group count exceeds the published device limit.");
 		}
+		ApplyComputeStaticSlots();
 		RecordCommand<FCommands::FDispatchCommand>(GroupCountX, GroupCountY, GroupCountZ);
 	}
 
@@ -3091,6 +3096,7 @@ namespace Durin
 			sizeof(FRHIDispatchIndirectArguments), Capabilities
 				&& Capabilities->bSupportsIndirectDispatch);
 		requiref(Validation.has_value(), "Invalid indirect arguments: {}", ToString(Validation.error()));
+		ApplyComputeStaticSlots();
 		RecordCommand<FCommands::FDispatchIndirectCommand>(ArgumentBuffer, Offset);
 	}
 
@@ -3191,29 +3197,40 @@ namespace Durin
 		RecordIndependentGraphicsCommand<FCommands::FSetShaderParametersCommand>(InShader, CanonicalParameters);
 	}
 
-	auto FRHICommandList::GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&
+	auto FRHIComputeCommandList::GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&
 	{
 		Storage->ScratchShaderParameters.clear();
 		return Storage->ScratchShaderParameters;
+	}
+
+	void FRHIComputeCommandList::ApplyStaticSlots(FRHIShader* Shader, uint32 DirtySlots)
+	{
+		if (!Shader || Shader->GetStaticBindings().empty()) return;
+		auto& Parameters = GetScratchShaderParameters();
+		for (const auto& Entry : Shader->GetStaticBindings())
+		{
+			if (!(DirtySlots & (1u << static_cast<uint32>(Entry.StaticSlot)))) continue;
+			auto* Uniform = GetStaticUniformBuffer(Entry.StaticSlot);
+			require(Uniform);
+			Parameters.push_back({Uniform, Entry.SetIndex, Entry.BindingIndex, 0, Entry.Type, 0,
+				Entry.ResourceIndex == INDEX_NONE_U32 ? Uniform->GetSize() : 0, Entry.ResourceIndex});
+		}
+		if (!Parameters.empty()) SetShaderParameters(Shader, Parameters);
+	}
+
+	void FRHIComputeCommandList::ApplyComputeStaticSlots()
+	{
+		if (!DirtyComputeSlots) return;
+		auto* Shader = ActiveComputePipeline ? ActiveComputePipeline->GetShader() : ActiveComputePipelineState->GetShader();
+		ApplyStaticSlots(Shader, DirtyComputeSlots);
+		DirtyComputeSlots = 0;
 	}
 
 	auto FRHICommandList::ApplyGraphicsStaticSlots() -> void
 	{
 		if (!bHasActiveGraphicsPipelineState || !DirtyGraphicsSlots) return;
 		for (const auto& Shader : GraphicsShaders)
-		{
-			if (!Shader || Shader->GetStaticBindings().empty()) continue;
-			auto& Parameters = GetScratchShaderParameters();
-			for (const auto& Entry : Shader->GetStaticBindings())
-			{
-				if (!(DirtyGraphicsSlots & (1u << static_cast<uint32>(Entry.StaticSlot)))) continue;
-				auto* Uniform = GetStaticUniformBuffer(Entry.StaticSlot);
-				require(Uniform);
-				Parameters.push_back({Uniform, Entry.SetIndex, Entry.BindingIndex, 0, Entry.Type, 0,
-					Entry.ResourceIndex == INDEX_NONE_U32 ? Uniform->GetSize() : 0, Entry.ResourceIndex});
-			}
-			if (!Parameters.empty()) SetShaderParameters(Shader, Parameters);
-		}
+			ApplyStaticSlots(Shader.GetReference(), DirtyGraphicsSlots);
 		DirtyGraphicsSlots = 0;
 	}
 
@@ -3236,6 +3253,7 @@ namespace Durin
 			auto& Current = StaticUniformBuffers.Slots[Index];
 			if (Current.GetReference() == Bindings.Slots[Index].GetReference()) continue;
 			DirtyGraphicsSlots |= 1u << Index;
+			DirtyComputeSlots |= 1u << Index;
 			Current = Bindings.Slots[Index];
 		}
 	}
@@ -3245,8 +3263,9 @@ namespace Durin
 		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
 		require(!Uniform || Uniform->GetLayout().StaticSlot == Slot);
 		auto& Binding = StaticUniformBuffers.Slots[static_cast<size_t>(Slot)];
-		if (Binding.GetReference() != Uniform)
-			DirtyGraphicsSlots |= 1u << static_cast<uint32>(Slot);
+		if (Binding.GetReference() == Uniform) return;
+		DirtyGraphicsSlots |= 1u << static_cast<uint32>(Slot);
+		DirtyComputeSlots |= 1u << static_cast<uint32>(Slot);
 		Binding = Uniform;
 	}
 	auto FRHIComputeCommandList::GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> FRHIUniformBuffer*

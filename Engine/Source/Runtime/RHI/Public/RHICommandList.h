@@ -54,7 +54,7 @@ namespace Durin
 
 	using FRHIParallelRenderPassRef = std::shared_ptr<const FRHIParallelRenderPassInfo>;
 
-	// A batch replaces every slot. Explicit single-slot writes can override it between draws.
+	// A batch replaces every slot. Explicit single-slot writes can override it between draws or dispatches.
 	class FRHIStaticUniformBuffers
 	{
 	public:
@@ -275,13 +275,14 @@ namespace Durin
 		std::unique_ptr<FRHICommandStorage> Storage;
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
 		uint32 DirtyGraphicsSlots = 0;
+		uint32 DirtyComputeSlots = 0;
 		FRHIStaticUniformBuffers StaticUniformBuffers;
 		ERecordingState RecordingState = ERecordingState::Recording;
 		ERHIPipeline ActivePipeline = ERHIPipeline::None;
 		bool bHasActiveGraphicsPipelineState = false;
 		FRHIComputePipelineState* ActiveComputePipelineState = nullptr;
 		std::shared_ptr<FPipelineState> ActiveGraphicsPipeline;
-		std::shared_ptr<FPipelineState> ActiveComputePipeline;
+		FComputePipelineStateRef ActiveComputePipeline;
 		FRHIParallelRenderPassRef ActiveRenderPass;
 		bool bRenderPassChild = false;
 		struct FGPUSubmissionRecording;
@@ -320,11 +321,15 @@ namespace Durin
 	class FRHIComputeCommandList : public FRHICommandListBase
 	{
 	protected:
+		void ApplyStaticSlots(FRHIShader* Shader, uint32 DirtySlots);
+		void ApplyComputeStaticSlots();
 		FRHIComputeCommandList() = default;
 		FRHIComputeCommandList(FRHIComputeCommandList&&) noexcept = default;
 		auto operator=(FRHIComputeCommandList&&) noexcept -> FRHIComputeCommandList& = default;
 
 	public:
+		// Borrow until the next request on this list. SetShaderParameters copies the submitted span.
+		RHI_API auto GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&;
 		RHI_API auto SetComputePipelineState(FRHIComputePipelineState& State) -> void;
 		RHI_API auto SetComputePipelineState(const FComputePipelineStateRef& Pipeline) -> void;
 		RHI_API auto Dispatch(uint32 GroupCountX, uint32 GroupCountY,
@@ -400,8 +405,6 @@ namespace Durin
 		RHI_API auto SetScissor(float MinX, float MinY, float Width, float Height) -> void;
 		RHI_API auto SetDepthBias(float ConstantFactor, float Clamp,
 			float SlopeFactor) -> void;
-		// Borrow until the next request on this list. SetShaderParameters copies the submitted span.
-		RHI_API auto GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&;
 
 		// An owner may be dropped before publication. Once finished, a nonempty
 		// ordinary list must be submitted, including lists owned by value.

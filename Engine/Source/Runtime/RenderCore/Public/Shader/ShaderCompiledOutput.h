@@ -12,7 +12,7 @@ namespace Durin { class FMemoryReader; class FMemoryWriter; }
 namespace Durin::ShaderCompiledOutput
 {
 	inline constexpr uint32 PayloadMagic = 0x44485344;
-	inline constexpr uint32 PayloadSchemaVersion = 17;
+	inline constexpr uint32 PayloadSchemaVersion = 18;
 	inline constexpr uint32 MaximumEntryPoints = 32;
 	inline constexpr uint32 MaximumMapShaders = 64;
 	inline constexpr uint64 MaximumValueBytes = 256ull * 1024ull * 1024ull;

@@ -220,7 +220,7 @@ namespace Durin::VulkanRHI
                     const auto Found = Bindings.FindParameterAllocation(Name);
                     requiref(Found != nullptr, "Queue fixture binding is missing");
                     return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-                        .BindingIndex = Found->BaseIndex, .Type = Found->Type};
+                        .BindingIndex = Found->BaseIndex, .Type = Code.CompiledShaders[0].GetDescriptor(*Found).Type};
                 };
                 const auto ImageView = Commands.CreateUnorderedAccessView(Image, FRHIViewDesc::CreateTextureUAV());
                 const std::array Parameters{Bind("Values", View.GetReference()), Bind("Image", ImageView.GetReference())};

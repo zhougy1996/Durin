@@ -13,7 +13,7 @@ namespace Durin
 	class FShaderType;
 	class FShaderMapBase;
 	class FShaderMapResource;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 25;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 27;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 

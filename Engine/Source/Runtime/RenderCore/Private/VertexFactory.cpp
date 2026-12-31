@@ -26,7 +26,7 @@ namespace Durin
 		for (const auto& Field : Parameters->Fields)
 		{
 			// Mesh element bindings supply direct resources before graph recording.
-			if (Field.ValueSize || IsGraphParameter(Field.Type)
+			if (IsGraphParameter(Field.Type)
 				|| Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 			{
 				Parameters = std::unexpected(std::format("Vertex factory parameter '{}' requires a direct resource", Field.ShaderName));

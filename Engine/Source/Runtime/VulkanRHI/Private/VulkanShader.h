@@ -24,7 +24,6 @@ namespace Durin::VulkanRHI
 		{
 			uint32 Set, Slot, Count;
 			ERHIBindingType Type;
-			EShaderStageFlags Stage;
 			auto Address() const { return std::pair{Set, Slot}; }
 		};
 		auto GetBindings() const -> const std::vector<FDescriptorBinding>& { return Bindings; }

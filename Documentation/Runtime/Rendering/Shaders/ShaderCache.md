@@ -30,7 +30,8 @@ Bound diagnostic counts and text. Use structured status for control flow.
 
 Each `FShaderCompilerOutput` identifies its stage, entry point and target.
 Its parameter map associates unique emitted names with set, binding, extent
-and descriptor type. The output hash covers the byte digest, output format,
+and allocation class. The physical interface supplies exact descriptor types.
+The output hash covers the byte digest, output format,
 frequency, source entry and name-ordered allocations. Successful diagnostics
 survive cache round trips.
 
@@ -73,12 +74,12 @@ Source location and naming conventions grant no extra permissions.
 
 ## Package compiled-output payload
 
-The `DSHD` schema-17 little-endian header stores magic, schema, byte-order
+The `DSHD` schema-18 little-endian header stores magic, schema, byte-order
 marker, storage mode, target and entry count. The library stores the ordered
 entry names, stage, group size, debug name, byte digest, physical
 descriptors, opaque platform bytes and complete shader identity. Each descriptor
-records visibility, set, binding, type, extent, shape, uniform minimum, static
-assignment and a constant layout digest. The Editor writes shared metadata with
+records set, binding, type, extent, shape, uniform minimum, static
+assignment and a constant layout digest. The owning stage supplies visibility. The Editor writes shared metadata with
 references to library bytes. Compiler parameter names stay in the Editor.
 Cooked material maps and DSHD use the same interface codec. See the
 [compiled-stage contract](GlobalShaders.md#global-shader-map-publication).
@@ -218,7 +219,7 @@ detached resource references and logical package bytes. Saving the owning
 export registers code and associates each resource with the package.
 Closing the scope releases the archive and restores any enclosing session.
 
-`DSLB` schema 25 targets one platform and profile. Its 60-byte header contains
+`DSLB` schema 27 targets one platform and profile. Its 60-byte header contains
 counts, file size and a digest over the header prefix and four sorted directories.
 A 64-byte request row identifies the request, range, production provenance
 and payload digest. Resource and code rows each use a 16-byte content hash
@@ -235,7 +236,7 @@ The coordinator publishes the resulting buffer alongside package outputs.
 physical interfaces and code hashes. Each `CodeHash` addresses one binary
 across all maps. Different interfaces can share code and still occupy distinct
 slots. New registrations compare same-hash contents and reject conflicts.
-Registered parameter signature v7 hashes fields in emitted name order. It
+Registered parameter signature v9 hashes fields in emitted name order. It
 covers emitted names, logical parameter types, extents, optionality, static
 assignments, constant buffer sizes and layout hashes. Source spelling belongs
 to the source fingerprint. Reflected resource shapes belong to the physical
@@ -274,13 +275,16 @@ Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Each registered type validates the shared compiler output
-when constructing its map. DSLB v25 and DMSM v24 use the same RenderCore
-ShaderMap archive. It starts with the resource hash, then binding content v1,
+when constructing its map. DSLB v27 and DMSM v26 use the same RenderCore
+ShaderMap archive. It starts with the resource hash, then binding content v2,
 the logical entry count and entries sorted by type, permutation and factory.
-Each entry references a resource slot and carries portable bindings.
+Each entry references a resource slot and stores a schema identity followed
+by one 32-bit member rank per physical descriptor. The selected stage supplies
+the count, coordinates, types and array extents. Descriptors are strictly
+ordered by set and binding. Member ranks may occur in any order.
 Resource slots follow stage identity order with entry and debug names as
 tie breakers. Remapping keeps resource identity independent of logical names
-and compilation order. DSHD v17 stores the target once for the set.
+and compilation order. DSHD v18 stores the target once for the set.
 Ordinary and global requests allow 32 members with permutation zero and no
 factory. Maps allow up to 64 shaders. Material stages allow up to 256
 descriptors. Registered keys and physical interfaces must match, and every

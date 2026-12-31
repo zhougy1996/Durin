@@ -1,4 +1,8 @@
 #include "Shader/Shader.h"
+#include "Shader/ShaderMapContent.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/ShaderCompilerCore.h"
+#endif
 #include "ShaderFormat.h"
 #include "VertexFactory.h"
 #include "ShaderCore.h"
@@ -105,6 +109,51 @@ namespace Durin
 	}
 #endif
 
+	auto FShaderParameterField::MatchesDescriptor(const FShaderDescriptor& Descriptor) const -> bool
+	{
+		return TryGetBindingType(Type) == Descriptor.Type && ArraySize == Descriptor.ArraySize
+			&& StaticUniform == Descriptor.StaticUniform
+			&& (ResourceShape == EShaderResourceShape::Unknown || ResourceShape == Descriptor.ResourceShape)
+			&& (!ConstantBufferSize || (ConstantBufferSize == Descriptor.ConstantBufferSize
+				&& Descriptor.LayoutHash == ConstantLayoutHash));
+	}
+
+#if DURIN_WITH_EDITOR
+	auto BindShaderParameters(const FShaderCompilerOutput& Output,
+		std::initializer_list<std::span<const FShaderParameterField>> Groups)
+		-> std::expected<std::vector<uint32>, std::string>
+	{
+		const auto& Map = Output.GetParameterMap();
+		const auto& Descriptors = Output.GetShaderCode()->Descriptors;
+		std::vector<uint32> MemberIndices(Descriptors.size(), INDEX_NONE_U32);
+		uint32 Next = 0;
+		for (auto Fields : Groups)
+		{
+			for (const auto& Field : Fields)
+			{
+				const auto Rank = Next++;
+				const auto* Allocation = Map.FindParameterAllocation(Field.ShaderName);
+				if (!Allocation)
+				{
+					if (Field.bOptional) continue;
+					return std::unexpected("Missing required shader parameter " + Field.ShaderName);
+				}
+				const auto Binding = TryGetBindingType(Field.Type);
+				if (!Binding || Allocation->Type != GetShaderResourceClass(*Binding) || Allocation->Size != Field.ArraySize)
+					return std::unexpected("Incompatible shader allocation " + Field.ShaderName);
+				const auto& Descriptor = Output.GetDescriptor(*Allocation);
+				if (!Field.MatchesDescriptor(Descriptor))
+					return std::unexpected("Incompatible shader parameter " + Field.ShaderName);
+				auto& Member = MemberIndices[&Descriptor - Descriptors.data()];
+				if (Member != INDEX_NONE_U32) return std::unexpected("Duplicate shader parameter " + Field.ShaderName);
+				Member = Rank;
+			}
+		}
+		if (std::ranges::contains(MemberIndices, INDEX_NONE_U32)) return std::unexpected("Unclaimed shader parameter allocation");
+		return MemberIndices;
+	}
+#endif
+
 	auto FShaderMapEntry::Resolve(const FShaderCode& Stage) const -> std::expected<FResolvedShaderBindings, std::string>
 	{
 		if (!Key.Type || !Stage || Stage->Frequency != Key.Type->GetFrequency()
@@ -119,32 +168,67 @@ namespace Durin
 		if (!Layout) return std::unexpected(Layout.error());
 		const auto Identity = Context ? Context->Identity : (*Layout ? (*Layout)->Identity : FXxHash128{});
 		if (Bindings.SchemaIdentity != Identity) return std::unexpected("Incompatible shader binding schema");
-		FShaderBindingOwners Owners;
-		if (Context) Owners.Generated = Context->Generated;
-		if (*Layout) Owners.Shader = (*Layout)->Fields;
 		const FRegisteredShaderParameters* Factory = nullptr;
 		if (Key.Factory)
 		{
 			const auto Registered = Key.Factory->GetShaderParameterLayout(Stage->Frequency);
 			if (!Registered) return std::unexpected(Registered.error());
 			Factory = *Registered;
-			if (Factory) Owners.Factory = Factory->Fields;
 		}
 
-		auto Slots = Bindings.ResolveOwners(Owners, Stage->Descriptors);
-		if (!Slots) return std::unexpected(Slots.error());
+		const auto& Descriptors = Stage->Descriptors;
+		if (Bindings.MemberIndices.size() != Descriptors.size())
+			return std::unexpected("Incomplete shader interface");
+
+		using FFields = std::span<const FShaderParameterField>;
+		const FFields Generated = Context ? Context->Generated : FFields{};
+		const FFields Common = *Layout ? FFields((*Layout)->Fields) : FFields{};
+		const FFields FactoryFields = Factory ? FFields(Factory->Fields) : FFields{};
+		const size_t FactoryBase = Generated.size() + Common.size();
+		const auto FieldAt = [&](size_t Rank) -> const FShaderParameterField& {
+			if (Rank < Generated.size()) return Generated[Rank];
+			if (Rank < FactoryBase) return Common[Rank - Generated.size()];
+			return FactoryFields[Rank - FactoryBase];
+		};
+		std::vector<bool> Claimed(FactoryBase + FactoryFields.size());
 		FResolvedShaderBindings Result;
-		if (Context) Result.Generated = std::move(Slots->Generated);
-		if (*Layout)
+		Result.Generated.resize(Generated.size());
+
+		for (size_t Slot = 0; Slot < Descriptors.size(); ++Slot)
 		{
-			auto Status = Result.Common.Relocate(**Layout, Slots->Shader);
-			if (!Status) return std::unexpected(Status.error());
+			const auto Rank = Bindings.MemberIndices[Slot];
+			if (Rank >= Claimed.size() || Claimed[Rank])
+				return std::unexpected("Invalid or duplicate shader member rank");
+			Claimed[Rank] = true;
+
+			const auto& D = Descriptors[Slot];
+			const auto& Field = FieldAt(Rank);
+			if (!Field.MatchesDescriptor(D))
+				return std::unexpected("Incompatible shader binding " + Field.ShaderName);
+			if (Rank < Generated.size())
+			{
+				Result.Generated[Rank] = &D;
+				continue;
+			}
+			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count) continue;
+			auto& Output = Rank < FactoryBase ? Result.Common : Result.Factory;
+			Output.Entries.push_back({Field.HostOffset, D.SetIndex, D.BindingIndex, Field.Type, D.ArraySize});
+			Output.DescriptorCount += D.ArraySize;
 		}
-		if (Factory)
+
+		if (Descriptors.size() != Claimed.size())
 		{
-			auto Status = Result.Factory.Relocate(*Factory, Slots->Factory);
-			if (!Status) return std::unexpected(Status.error());
+			for (size_t Rank = 0; Rank < Claimed.size(); ++Rank)
+			{
+				if (Claimed[Rank]) continue;
+				const auto& Field = FieldAt(Rank);
+				if (!Field.bOptional) return std::unexpected("Missing shader binding " + Field.ShaderName);
+			}
 		}
+
+		// RDG pruning and IsBound consume only the live, dynamically bound entries.
+		for (auto* Output : {&Result.Common, &Result.Factory})
+			std::ranges::sort(Output->Entries, {}, &FShaderParameterBinding::Offset);
 		return Result;
 	}
 

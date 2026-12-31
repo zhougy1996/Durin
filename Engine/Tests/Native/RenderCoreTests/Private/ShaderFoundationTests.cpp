@@ -47,9 +47,9 @@ namespace Durin
             {}, nullptr, {}, &Metadata);
         FTestShaderParameters Fixture;
         Fixture = {
-            {.Name = "Input", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 2, .BindingIndex = 9,
+            {.Name = "Input", .SetIndex = 2, .BindingIndex = 9,
                 .Type = ERHIBindingType::Texture, .ResourceShape = EShaderResourceShape::Texture2D},
-            {.Name = "Params", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 3, .BindingIndex = 4,
+            {.Name = "Params", .SetIndex = 3, .BindingIndex = 4,
                 .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 16, .LayoutHash = ShaderFormat::ConstantLayoutHash(16, Constants)}};
         const auto Product = [](FTestShaderParameters Input) {
             return FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(
@@ -75,7 +75,7 @@ namespace Durin
         Invalid[1].LayoutHash ^= 1;
         EXPECT_FALSE(Initialize(Invalid));
         EXPECT_FALSE(Restore(Invalid));
-        Invalid = Fixture; Invalid[1].StaticUniform.Slot = ERHIUniformBufferStaticSlot::Scene;
+        Invalid = Fixture; Invalid[1].StaticUniform.Slot = ERHIUniformBufferStaticSlot{1};
         EXPECT_FALSE(Initialize(Invalid));
         EXPECT_FALSE(Restore(Invalid));
         Invalid = Fixture; Invalid[0].ArraySize = 2; EXPECT_FALSE(Initialize(Invalid));
@@ -160,7 +160,7 @@ namespace Durin
 			ASSERT_TRUE(Bound) << Bound.error();
 			Content = std::move(*Bound);
 			std::ranges::reverse(Fixture);
-			ASSERT_EQ(Bind()->Members, Content.Members);
+			ASSERT_EQ(Bind()->MemberIndices, Content.MemberIndices);
 		}
 
 		std::swap(Members[0], Members[1]);
@@ -175,21 +175,10 @@ namespace Durin
 			EXPECT_EQ(Bound->Common.GetEntries()[0], (FShaderParameterBinding{8, 2, 9, T::Sampler, 1}));
 			EXPECT_EQ(Bound->Common.GetEntries()[1], (FShaderParameterBinding{32, 1, 7, T::GraphTexture, 2}));
 			auto Bad = Content;
-			Bad.Members.pop_back();
+			Bad.MemberIndices.pop_back();
 			EXPECT_FALSE(Resolve(Target, Bad));
 			Bad = Content;
-			// The physical texture is unchanged, but a plain texture would bypass RDG tracking.
-			Bad.Members[0].Type = T::Texture;
-			EXPECT_FALSE(Resolve(Target, Bad));
-			Bad = Content;
-			Bad.Members[0].MemberIndex = 1;
-			EXPECT_FALSE(Resolve(Target, Bad));
-			Bad = Content;
-			Bad.Members[0].ArraySize = 1;
-			EXPECT_FALSE(Resolve(Target, Bad));
-			Bad = Content;
-			Bad.Members[0].SetIndex = 2;
-			Bad.Members[0].BindingIndex = 9;
+			Bad.MemberIndices[0] = Bad.MemberIndices[1];
 			EXPECT_FALSE(Resolve(Target, Bad));
 		}
 		Child.Type = T::Texture;
@@ -229,9 +218,6 @@ namespace Durin
 		const auto Shader = Register();
 		const auto Layout = Shader.GetParameterLayout();
 		ASSERT_TRUE(Layout && *Layout);
-		ASSERT_EQ((*Layout)->Traversal.size(), 2u);
-		EXPECT_EQ((*Layout)->Traversal.front().Offset, 0u);
-		EXPECT_EQ((*Layout)->Traversal.back().Offset, 16u);
 	}
 
 	TEST(ShaderParameterRegistration, NestedFieldsUseShaderPrefixesAndRejectCycles)
@@ -587,14 +573,11 @@ namespace Durin
 		ASSERT_NE(Metadata, nullptr);
 		FTestShaderParameters Fixture;
 		Fixture = {
-			{.Name = "OutputImage", .StageFlags = EShaderStageFlags::Compute,
-				.SetIndex = 0, .BindingIndex = 1,
+			{.Name = "OutputImage", .SetIndex = 0, .BindingIndex = 1,
 				.Type = ERHIBindingType::StorageImage, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D},
-			{.Name = "DataBuffer", .StageFlags = EShaderStageFlags::Compute,
-				.SetIndex = 0, .BindingIndex = 2,
+			{.Name = "DataBuffer", .SetIndex = 0, .BindingIndex = 2,
 				.Type = ERHIBindingType::BufferSRV, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Buffer},
-			{.Name = "InputSampler", .StageFlags = EShaderStageFlags::Compute,
-				.SetIndex = 0, .BindingIndex = 3,
+			{.Name = "InputSampler", .SetIndex = 0, .BindingIndex = 3,
 				.Type = ERHIBindingType::Sampler, .ArraySize = 1}};
 		FShaderType Type("OptimizedViews", "/Unit/Graph", EShaderFrequency::Compute, "main",
 			{}, nullptr, {}, Metadata);
@@ -612,8 +595,8 @@ namespace Durin
 		Source.Code = MakeCode(7);
 		Source.Frequency = EShaderFrequency::Fragment;
 		Source.Descriptors = {
-			{EShaderStageFlags::Fragment, 3, 7, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D},
-			{EShaderStageFlags::Fragment, 0, 2, ERHIBindingType::Sampler, 1}};
+			{3, 7, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D},
+			{0, 2, ERHIBindingType::Sampler, 1}};
 		auto First = ShaderFormat::FinalizeShaderCode(Source);
 		auto Reordered = Source;
 		std::ranges::reverse(Reordered.Descriptors);
@@ -657,12 +640,10 @@ namespace Durin
 
 		FTestShaderParameters Fixture;
 		Fixture.push_back({
-			.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::Texture,
+			.Name = "Textures", .SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::Texture,
 			.ArraySize = 2, .ResourceShape = EShaderResourceShape::Texture2D});
 		Fixture.push_back({
-			.Name = "Samplers", .StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0, .BindingIndex = 2, .Type = ERHIBindingType::Sampler,
+			.Name = "Samplers", .SetIndex = 0, .BindingIndex = 2, .Type = ERHIBindingType::Sampler,
 			.ArraySize = 2});
 		FShaderType Type("FixedArrays", "/Unit/Array", EShaderFrequency::Fragment, "main",
 			{}, nullptr, {}, Metadata);
@@ -797,7 +778,6 @@ namespace Durin
 		FTestShaderParameters Fixture;
 		Fixture.push_back({
 			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0,
 			.BindingIndex = 3,
 			.Type = ERHIBindingType::Texture,
@@ -830,7 +810,6 @@ namespace Durin
 		FTestShaderParameters Fixture;
 		Fixture.push_back({
 			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0,
 			.BindingIndex = 2,
 			.Type = ERHIBindingType::Texture,
@@ -1108,7 +1087,6 @@ namespace Durin
 		FTestShaderParameters DerivedWithParametersReflection;
 		DerivedWithParametersReflection.push_back({
 			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 1,
 			.BindingIndex = 7,
 			.Type = ERHIBindingType::Texture,
@@ -1169,7 +1147,6 @@ namespace Durin
 		FTestShaderParameters Fixture;
 		Fixture.push_back({
 			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0,
 			.BindingIndex = 4,
 			.Type = ERHIBindingType::Texture,
@@ -1177,7 +1154,6 @@ namespace Durin
 		});
 		Fixture.push_back({
 			.Name = "FontSampler",
-			.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0,
 			.BindingIndex = 5,
 			.Type = ERHIBindingType::Sampler,

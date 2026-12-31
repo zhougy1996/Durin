@@ -99,7 +99,6 @@ namespace Durin
 		{
 			using FRef = FComputePipelineStateRef;
 			FRef Pipeline;
-			FShaderRHIRef Shader;
 		};
 		using FGraphicsMap = std::unordered_map<FGraphicsPipelineStateInitializer, FGraphicsEntry, FGraphicsHash, FGraphicsEqual>;
 		using FComputeMap = std::unordered_map<FRHIShader*, FComputeEntry>;
@@ -231,7 +230,11 @@ namespace Durin
 				Pipeline->Shaders = {Initializer.BoundShaders.VertexShader, Initializer.BoundShaders.FragmentShader};
 				GraphicsStates.Current.emplace(Initializer, FGraphicsEntry{Pipeline, Initializer.VertexDeclaration});
 			}
-			else ComputeStates.Current.emplace(Initializer.ComputeShader, FComputeEntry{Pipeline, Initializer.ComputeShader});
+			else
+			{
+				Pipeline->Shader = Initializer.ComputeShader;
+				ComputeStates.Current.emplace(Initializer.ComputeShader, FComputeEntry{Pipeline});
+			}
 			Lock.unlock();
 			if (Admission.NewJob) Compilations.Start(*Admission.NewJob, Initializer, Name);
 			return Pipeline;

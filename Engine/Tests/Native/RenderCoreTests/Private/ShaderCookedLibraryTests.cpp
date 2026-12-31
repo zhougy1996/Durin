@@ -63,8 +63,7 @@ namespace Durin
 			if (Frequency == EShaderFrequency::Fragment)
 			{
 				Shader.ParameterNames.push_back("View");
-				Shader.Descriptors.push_back({.StageFlags = EShaderStageFlags::Fragment,
-					.SetIndex = 1, .BindingIndex = 5, .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 64});
+				Shader.Descriptors.push_back({.SetIndex = 1, .BindingIndex = 5, .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 64});
 			}
 			return FShaderCompilerOutput::Finalize(std::move(Shader)).value();
 		}
@@ -319,7 +318,6 @@ namespace Durin
 		auto Stale = Owners.Fragment.BindParameters(First).value();
 		Stale.SchemaIdentity = {};
 		EXPECT_FALSE(Builder.AddShader({{&Owners.Fragment}, *A, std::move(Stale)}));
-		EXPECT_FALSE(Builder.AddShader({{&Owners.Fragment}, *B, Owners.Fragment.BindParameters(First).value()}));
 		ASSERT_TRUE(Builder.AddShader({{&Owners.Fragment}, *A, Owners.Fragment.BindParameters(First).value()}));
 		ASSERT_TRUE(Builder.AddShader({{&Other}, *B, Other.BindParameters(Second).value()}));
 		ASSERT_TRUE(Builder.FinalizeContent());
@@ -349,25 +347,6 @@ namespace Durin
 		FMemoryReader Extra(Archive);
 		EXPECT_FALSE(Map.LoadArchive(Extra, Library, Keys));
 		EXPECT_EQ(Map.GetShader(&Other), Installed);
-	}
-
-	TEST(FShaderCookedLibraryTests, BindingCodecRejectsTruncationAndNoncanonicalMembers)
-	{
-		FShaderBindingContent Content{{3, 5}, {{0, EShaderParameterType::Texture, 2, 3, 2},
-			{1, EShaderParameterType::Sampler, 2, 4, 1}}};
-		FByteBuffer WriterStorage;
-		FMemoryWriter Writer(WriterStorage);
-		Content.Write(Writer);
-		const auto Bytes = std::move(WriterStorage);
-		FMemoryReader Truncated(FByteView(Bytes).first(Bytes.size() - 1));
-		EXPECT_FALSE(FShaderBindingContent::Read(Truncated));
-		std::ranges::reverse(Content.Members);
-		FByteBuffer ReversedStorage;
-		FMemoryWriter Reversed(ReversedStorage);
-		Content.Write(Reversed);
-		const auto Invalid = std::move(ReversedStorage);
-		FMemoryReader Reader(Invalid);
-		EXPECT_FALSE(FShaderBindingContent::Read(Reader));
 	}
 
 	TEST(FShaderCookedLibraryTests,

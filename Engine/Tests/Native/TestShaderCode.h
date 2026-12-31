@@ -10,7 +10,6 @@ namespace Durin
 	struct FTestShaderParameter
 	{
 		std::string Name;
-		EShaderStageFlags StageFlags = EShaderStageFlags::None;
 		uint32 SetIndex = 0;
 		uint32 BindingIndex = 0;
 		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
@@ -27,12 +26,11 @@ namespace Durin::Testing
 {
 	inline void SetTestParameters(FShaderCodeBuilder& Input, const FTestShaderParameters& Parameters)
 	{
-		const auto Stage = Input.Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
-			: Input.Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
+
 		for (const auto& P : Parameters)
 		{
 			Input.ParameterNames.push_back(P.Name);
-			Input.Descriptors.push_back({Stage, P.SetIndex, P.BindingIndex, P.Type, P.ArraySize,
+			Input.Descriptors.push_back({P.SetIndex, P.BindingIndex, P.Type, P.ArraySize,
 				P.ResourceShape, P.ConstantBufferSize, P.LayoutHash, P.StaticUniform});
 		}
 	}

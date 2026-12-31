@@ -28,11 +28,10 @@ namespace Durin::ShaderFormat
 	inline constexpr uint64 MaximumMetadataBytes = 4096;
 	// Finalize only after code generation, relocation and target translation.
 	SHADERFORMAT_API auto ConstantLayoutHash(uint32 Size, std::span<const FShaderConstantMember> Members) -> uint64;
-	SHADERFORMAT_API auto FinalizeShaderCode(FShaderStageBuilder Input) -> std::expected<FShaderCode, std::string>;
+	SHADERFORMAT_API auto FinalizeShaderCode(FShaderStageBuilder Input,
+		std::span<std::string> ParameterNames = {}) -> std::expected<FShaderCode, std::string>;
 #if DURIN_WITH_EDITOR
 	SHADERFORMAT_API auto FinalizeMetalLibrary(const FShaderCode& Source, FSharedByteBuffer Code)
-		-> std::expected<FShaderCode, std::string>;
-	SHADERFORMAT_API auto DecodeShaderCode(FShaderStageBuilder Input, FXxHash128 CodeHash, FXxHash128 Identity)
 		-> std::expected<FShaderCode, std::string>;
 #endif
 	SHADERFORMAT_API auto DecodeShaderMetadata(FShaderStageBuilder Input, FXxHash128 CodeHash, FXxHash128 Identity)

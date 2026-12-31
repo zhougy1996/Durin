@@ -82,9 +82,6 @@ namespace Durin
 			}
 #endif
 		}
-#if ENABLE_RHI_VALIDATION
-		std::ranges::sort(ValidationBindings, {}, &FBindingDeclaration::Address);
-#endif
 	}
 
 	FTextureRHIRef FRHITextureReference::DefaultTexture;

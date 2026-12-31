@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Renderers/RendererUniformBufferSlots.h"
 #include "CoreMinimal.h"
 #include "Misc/EnumClassFlags.h"
 #include "RendererAPI.h"
@@ -29,7 +30,7 @@ namespace Durin
 		uint32 GPUSceneNumAllocatedPrimitives = 0;
 		uint32 GPUSceneNumAllocatedInstances = 0;
 
-		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::Scene;
+		static constexpr auto StaticSlot = RendererUniformSlots["Scene"];
 		static constexpr auto GetUniformMembers()
 		{
 			using P = FGPUSceneResourceParameters;

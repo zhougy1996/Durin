@@ -107,12 +107,7 @@ namespace Durin
 		auto FindBinding(const FShaderCompilerOutput& Product, std::string_view Name) -> const FShaderDescriptor*
 		{
 			const auto* Allocation = Product.GetParameterMap().FindParameterAllocation(Name);
-			if (!Allocation) return nullptr;
-			const auto& Descriptors = Product.GetShaderCode()->Descriptors;
-			const auto It = std::ranges::find_if(Descriptors, [&](const auto& D) {
-				return D.SetIndex == Allocation->SetIndex && D.BindingIndex == Allocation->BaseIndex;
-			});
-			return It == Descriptors.end() ? nullptr : &*It;
+			return Allocation ? &Product.GetDescriptor(*Allocation) : nullptr;
 		}
 
 		auto GetSpirvInterfaceLocations(
@@ -227,12 +222,11 @@ namespace Durin
 		}
 
         auto ExpectResource(const FShaderCompilerOutput& Shader, std::string_view Name,
-            ERHIBindingType Type, EShaderStageFlags Stage) -> void
+            ERHIBindingType Type) -> void
         {
             const auto* Binding = FindBinding(Shader, Name);
             ASSERT_NE(Binding, nullptr) << Name;
             EXPECT_EQ(Binding->Type, Type);
-            EXPECT_EQ(Binding->StageFlags, Stage);
             EXPECT_EQ(Binding->ArraySize, 1u);
         }
 
@@ -542,9 +536,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		EXPECT_TRUE(Output.CompiledShaders[1].GetShaderCode()->Descriptors.empty());
 		const auto& Fragment = Output.CompiledShaders[0].GetShaderCode();
 		ASSERT_EQ(Fragment->Descriptors.size(), 3u);
-		ExpectResource(Output.CompiledShaders[0], "PreviewTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[0], "PreviewSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[0], "PreviewSettings", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
+		ExpectResource(Output.CompiledShaders[0], "PreviewTexture", ERHIBindingType::Texture);
+		ExpectResource(Output.CompiledShaders[0], "PreviewSampler", ERHIBindingType::Sampler);
+		ExpectResource(Output.CompiledShaders[0], "PreviewSettings", ERHIBindingType::UniformBuffer);
 
 		const FShaderRuntimeRequest Request{.TargetPlatform = EShaderTargetPlatform::Win64,
 			.TargetProfile = EShaderTargetProfile::EditorValidation, .Category = EShaderRuntimeRequestCategory::FeatureProgram,
@@ -722,7 +716,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 3u);
 		const FShaderCode& Compute = Output.CompiledShaders[2].GetShaderCode();
-		ExpectResource(Output.CompiledShaders[2], "CloudOutput", ERHIBindingType::StorageImage, EShaderStageFlags::Compute);
+		ExpectResource(Output.CompiledShaders[2], "CloudOutput", ERHIBindingType::StorageImage);
 		constexpr uint32 SpirvImageFormatRgba16f = 2;
 		EXPECT_TRUE(GetSpirvImageFormats(Compute).contains(
 			SpirvImageFormatRgba16f
@@ -782,7 +776,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			EXPECT_EQ(Binding->StaticUniform.Slot, ERHIUniformBufferStaticSlot::Count);
 			EXPECT_EQ(Binding->Type, std::string_view(Name) == "MaterialView" ? ERHIBindingType::UniformBuffer : ERHIBindingType::BufferSRV);
 			EXPECT_EQ(Binding->ArraySize, 1u);
-			EXPECT_EQ(Binding->StageFlags, EShaderStageFlags::Vertex);
 		}
 	}
 
@@ -948,7 +941,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const auto& Fragment = Output.CompiledShaders[1].GetShaderCode();
 		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[1], "DirectionalLights"), nullptr);
-		ExpectResource(Output.CompiledShaders[1], "DirectionalShadowSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
+		ExpectResource(Output.CompiledShaders[1], "DirectionalShadowSampler", ERHIBindingType::Sampler);
 	}
 
 	TEST_F(FShaderReflectionTests, ProductionDeferredDoesNotSampleItsSceneColorAttachment)

@@ -26,8 +26,7 @@ namespace Durin
 		// An opaque library need not contain the entry name as plain text.
 		Shader.BinaryEntryPoint = "fragment_entry_not_in_bytes";
 		Shader.Code = FSharedByteBuffer::Copy(Bytes);
-		Shader.Descriptors.push_back({.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 2, .BindingIndex = 31, .Type = ERHIBindingType::Texture, .ArraySize = 2, .ResourceShape = EShaderResourceShape::Texture2D});
+		Shader.Descriptors.push_back({.SetIndex = 2, .BindingIndex = 31, .Type = ERHIBindingType::Texture, .ArraySize = 2, .ResourceShape = EShaderResourceShape::Texture2D});
 		const auto Bindings = Shader.Descriptors;
 		const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Bindings);
 		ASSERT_TRUE(Map);
@@ -72,9 +71,9 @@ namespace Durin
 		for (const auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute})
 		{
 			std::vector<FShaderDescriptor> Bindings{
-				{EShaderStageFlags::None, 7, 65000, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D},
-				{EShaderStageFlags::None, 0, 99, ERHIBindingType::UniformBuffer},
-				{EShaderStageFlags::None, 7, 65535, ERHIBindingType::Sampler, 2}};
+				{7, 65000, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D},
+				{0, 99, ERHIBindingType::UniformBuffer},
+				{7, 65535, ERHIBindingType::Sampler, 2}};
 			const auto Map = ShaderFormat::BuildMetalBindingMap(Frequency, Bindings);
 			ASSERT_TRUE(Map);
 			EXPECT_EQ(Map->Bindings[0].Slot, Frequency == EShaderFrequency::Vertex ? 16u : 0u);
@@ -99,7 +98,7 @@ namespace Durin
 
 	TEST(FShaderFormatTests, RejectsEveryTruncationCorruptFieldAndWrongStage)
 	{
-		const std::array Bindings{FShaderDescriptor{EShaderStageFlags::Compute, 0, 8, ERHIBindingType::BufferSRV}};
+		const std::array Bindings{FShaderDescriptor{0, 8, ERHIBindingType::BufferSRV}};
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings);
 		ASSERT_TRUE(Map);
 		const auto Encoded = ShaderFormat::EncodeMetalMetadata(EShaderFrequency::Compute, *Map);
@@ -138,12 +137,12 @@ namespace Durin
 	TEST(FShaderFormatTests, RejectsLogicalCollisionsOverflowAndArtifactInterfaceMismatch)
 	{
 		std::vector<FShaderDescriptor> Bindings{
-			{EShaderStageFlags::Compute, 0, 65535, ERHIBindingType::Texture, 128}};
+			{0, 65535, ERHIBindingType::Texture, 128}};
 		EXPECT_TRUE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings));
 		Bindings[0].ArraySize = 129;
 		EXPECT_FALSE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings));
 		Bindings[0].ArraySize = 1;
-		Bindings.push_back({EShaderStageFlags::Compute, 0, 65535, ERHIBindingType::Sampler});
+		Bindings.push_back({0, 65535, ERHIBindingType::Sampler});
 		EXPECT_FALSE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings));
 		Bindings.pop_back();
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings);
@@ -201,15 +200,13 @@ namespace Durin
 		Value.BinaryEntryPoint = "main"; Value.Frequency = EShaderFrequency::Fragment;
 		Value.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
 
-		Value.Descriptors.push_back({EShaderStageFlags::Fragment, 0, 65000, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D});
+		Value.Descriptors.push_back({0, 65000, ERHIBindingType::Texture, 2, EShaderResourceShape::Texture2D});
 		ASSERT_TRUE(ShaderFormat::FinalizeShaderCode(Value));
 		const auto Reject = [&](const auto& Mutate) {
 			auto Invalid = Value; Mutate(Invalid.Descriptors);
 			EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Invalid));
 		};
 		Reject([](auto& L) { L.front().Type = ERHIBindingType(UINT32_MAX); });
-		Reject([](auto& L) { L.front().StageFlags = EShaderStageFlags::None; });
-		Reject([](auto& L) { L.front().StageFlags = EShaderStageFlags::Vertex; });
 		Reject([](auto& L) { L.front().ArraySize = 0; });
 		Reject([](auto& L) { L.front().BindingIndex = 65536; });
 		Reject([](auto& Bindings) { Bindings.push_back(Bindings.front()); });

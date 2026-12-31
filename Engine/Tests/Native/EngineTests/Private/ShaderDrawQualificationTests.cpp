@@ -117,7 +117,7 @@ namespace Durin::Testing
 			const auto Found = Bindings.FindParameterAllocation(Name);
 			requiref(Found != nullptr, "Missing TexturedQuad resource");
 			return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-				.BindingIndex = Found->BaseIndex, .Type = Found->Type};
+				.BindingIndex = Found->BaseIndex, .Type = Compiled.CompiledShaders[Stage].GetDescriptor(*Found).Type};
 		};
 		const std::array VertexParameters{Bind(0, "Projection", UniformView.GetReference())};
 		const std::array FragmentParameters{Bind(1, "SampledTexture", SampledView.GetReference()),

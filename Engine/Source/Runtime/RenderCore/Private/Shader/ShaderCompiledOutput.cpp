@@ -23,16 +23,6 @@ namespace Durin::ShaderCompiledOutput
 		{
 			return Value < static_cast<uint32>(EShaderFrequency::Count);
 		}
-
-		auto IsValidStageFlags(uint32 Value) -> bool
-		{
-			constexpr uint32 Mask = static_cast<uint32>(EShaderStageFlags::Vertex)
-				| static_cast<uint32>(EShaderStageFlags::Fragment)
-				| static_cast<uint32>(EShaderStageFlags::Compute)
-				| static_cast<uint32>(EShaderStageFlags::Geometry);
-			return (Value & ~Mask) == 0;
-		}
-
 	}
 
 #if DURIN_WITH_EDITOR
@@ -52,9 +42,7 @@ namespace Durin::ShaderCompiledOutput
 		Writer.WriteInteger<uint32>(static_cast<uint32>(Shader->Descriptors.size()));
 		for (const auto& Binding : Shader->Descriptors)
 		{
-			const uint32 Flags = static_cast<uint32>(Binding.StageFlags);
 			const uint32 Type = static_cast<uint32>(Binding.Type);
-			Writer.WriteInteger<uint32>(Flags);
 			Writer.WriteInteger<uint32>(Binding.SetIndex);
 			Writer.WriteInteger<uint32>(Binding.BindingIndex);
 			Writer.WriteInteger<uint32>(Type);
@@ -77,23 +65,19 @@ namespace Durin::ShaderCompiledOutput
 		if (!Reader.ReadInteger<uint32>(BindingCount)
 			|| BindingCount > std::min(MaxDescriptors, GMaximumDescriptors))
 			return std::unexpected(std::string("Shader payload binding count is invalid."));
-		if (BindingCount > Reader.GetRemainingPayloadBytes() / (9 * sizeof(uint32) + sizeof(uint64))) return std::unexpected("Truncated shader interface");
+		if (BindingCount > Reader.GetRemainingPayloadBytes() / (8 * sizeof(uint32) + sizeof(uint64))) return std::unexpected("Truncated shader interface");
 		Shader.Descriptors.reserve(BindingCount);
 		for (uint32 BindingIndex = 0; BindingIndex < BindingCount;
 			++BindingIndex)
 		{
 			FShaderDescriptor Binding;
-			uint32 Flags = 0;
 			uint32 Type = 0;
-			if (!Reader.ReadInteger<uint32>(Flags)
-				|| !Reader.ReadInteger<uint32>(Binding.SetIndex)
+			if (!Reader.ReadInteger<uint32>(Binding.SetIndex)
 				|| !Reader.ReadInteger<uint32>(Binding.BindingIndex)
 				|| !Reader.ReadInteger<uint32>(Type)
 				|| !Reader.ReadInteger<uint32>(Binding.ArraySize)
-				|| !IsValidStageFlags(Flags)
 				|| !IsValidBindingType(Type))
 				return std::unexpected(std::string("Shader payload physical interface is invalid."));
-			Binding.StageFlags = static_cast<EShaderStageFlags>(Flags);
 			Binding.Type = static_cast<ERHIBindingType>(Type);
 			uint32 StaticSlot = 0, Shape = 0;
 			if (!Reader.ReadInteger<uint32>(Shape) || !IsValidDescriptorShape(Binding.Type, Shape)
@@ -216,14 +200,6 @@ namespace Durin::ShaderCompiledOutput
 
 namespace Durin
 {
-	auto FShaderParameterField::MatchesLayout(const FShaderDescriptor& Descriptor) const -> bool
-	{
-		return StaticUniform == Descriptor.StaticUniform
-			&& (ResourceShape == EShaderResourceShape::Unknown || ResourceShape == Descriptor.ResourceShape)
-			&& (!ConstantBufferSize || (ConstantBufferSize == Descriptor.ConstantBufferSize
-				&& Descriptor.LayoutHash == ConstantLayoutHash));
-	}
-
 #if DURIN_WITH_EDITOR
 	FShaderCompilerOutput::FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map)
 		: Shader(std::move(Code)), Parameters(std::move(Map))
@@ -244,39 +220,13 @@ namespace Durin
 		OutputHash = Hash.Finalize();
 	}
 
-	auto FShaderCompilerOutput::BindParameters(FShaderBindingOwners Owners) const
-		-> std::expected<std::vector<FShaderBindingContent::FMember>, std::string>
+	auto FShaderCompilerOutput::GetDescriptor(const FParameterAllocation& Allocation) const -> const FShaderDescriptor&
 	{
-		const auto& Map = Parameters->ParameterMap;
-		const auto& Facts = Shader->Descriptors;
-		std::vector<FShaderBindingContent::FMember> Matches;
-		Matches.reserve(Map.size());
-		std::vector<bool> Claimed(Map.size());
-		uint32 Next = 0;
-		for (const auto* Fields : Owners.InOrder())
-		{
-			for (const auto& Field : *Fields)
-			{
-				const auto Index = Next++;
-				const auto It = Map.find(Field.ShaderName);
-				if (It == Map.end())
-				{
-					if (Field.bOptional) continue;
-					return std::unexpected("Missing required shader parameter " + Field.ShaderName);
-				}
-				const auto& [Allocation, FactIndex] = It->second;
-				if (Allocation.Type != GetBindingType(Field.Type) || Allocation.Size != Field.ArraySize)
-					return std::unexpected("Incompatible shader parameter " + Field.ShaderName);
-				if (Claimed[FactIndex]) return std::unexpected("Duplicate shader parameter " + Field.ShaderName);
-				Claimed[FactIndex] = true;
-				const auto& Fact = Facts[FactIndex];
-				if (!Field.MatchesLayout(Fact))
-					return std::unexpected("Incompatible shader resource layout " + Field.ShaderName);
-				Matches.push_back({Index, Field.Type, Allocation.SetIndex, Allocation.BaseIndex, Allocation.Size});
-			}
-		}
-		if (Matches.size() != Map.size()) return std::unexpected("Unclaimed shader parameter allocation");
-		return Matches;
+		const auto& Descriptors = Shader->Descriptors;
+		const auto Address = std::pair{Allocation.SetIndex, Allocation.BaseIndex};
+		const auto It = std::ranges::lower_bound(Descriptors, Address, {}, &FShaderDescriptor::Address);
+		require(It != Descriptors.end() && It->Address() == Address);
+		return *It;
 	}
 
 	auto FShaderCompilerOutput::Finalize(FShaderCodeBuilder Input)
@@ -286,11 +236,15 @@ namespace Durin
 		auto Map = std::make_shared<FShaderParameterMap>();
 		auto Names = std::move(Input.ParameterNames);
 		if (Names.size() != Input.Descriptors.size()) return std::unexpected("Missing shader parameter names");
-		auto Stage = ShaderFormat::FinalizeShaderCode(std::move(Input));
+		auto Stage = ShaderFormat::FinalizeShaderCode(std::move(Input), Names);
 		if (!Stage) return std::unexpected(Stage.error());
 		for (size_t I = 0; I < Names.size(); ++I)
-			if (auto Result = Map->AddParameterAllocation(Names[I], (*Stage)->Descriptors[I]); !Result)
+		{
+			const auto& D = (*Stage)->Descriptors[I];
+			FParameterAllocation Allocation{D.SetIndex, D.BindingIndex, D.ArraySize, GetShaderResourceClass(D.Type)};
+			if (auto Result = Map->AddParameterAllocation(std::move(Names[I]), Allocation); !Result)
 				return std::unexpected(Result.error());
+		}
 		return FShaderCompilerOutput(std::move(*Stage), std::move(Map));
 	}
 
@@ -306,7 +260,9 @@ namespace Durin
 	{
 		ShaderCompiledOutput::WriteInterface(Writer, Shader);
 		std::vector<std::string_view> Names(Shader->Descriptors.size());
-		for (const auto& [Name, Entry] : Parameters->ParameterMap) Names[Entry.FactIndex] = Name;
+		Parameters->ForEachParameter([&](const auto& Name, const auto& Allocation) {
+			Names[&GetDescriptor(Allocation) - Shader->Descriptors.data()] = Name;
+		});
 		for (const auto Name : Names) Writer.WriteString(Name);
 		Writer.WriteInteger<uint64>(OutputHash.HashLow);
 		Writer.WriteInteger<uint64>(OutputHash.HashHigh);
@@ -314,25 +270,21 @@ namespace Durin
 		return {};
 	}
 
-	auto FShaderCompilerOutput::ReadDescriptor(FMemoryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
+	auto FShaderCompilerOutput::ReadDescriptor(FMemoryReader& Reader, FShaderCodeBuilder Input, FXxHash128 CodeHash)
 		-> std::expected<FShaderCompilerOutput, std::string>
 	{
-		auto Map = std::make_shared<FShaderParameterMap>();
 		auto Identity = ShaderCompiledOutput::ReadInterface(Reader, Input);
 		if (!Identity) return std::unexpected(Identity.error());
-		for (const auto& Descriptor : Input.Descriptors)
-		{
-			std::string Name;
+		Input.ParameterNames.resize(Input.Descriptors.size());
+		for (auto& Name : Input.ParameterNames)
 			if (!Reader.ReadString(Name, ShaderCompiledOutput::GMaximumStringBytes)) return std::unexpected("Invalid parameter name");
-			if (auto Result = Map->AddParameterAllocation(Name, Descriptor); !Result) return std::unexpected(Result.error());
-		}
 		FXxHash128 Expected;
 		if (!Reader.ReadInteger<uint64>(Expected.HashLow) || !Reader.ReadInteger<uint64>(Expected.HashHigh))
 			return std::unexpected("Missing shader output hash");
-		auto Stage = ShaderFormat::DecodeShaderCode(std::move(Input), CodeHash, *Identity);
-		if (!Stage) return std::unexpected(Stage.error());
-		FShaderCompilerOutput Output(std::move(*Stage), std::move(Map));
-		if (Output.OutputHash != Expected) return std::unexpected("Shader output hash mismatch");
+		auto Output = Finalize(std::move(Input));
+		if (!Output) return std::unexpected(Output.error());
+		if (Output->Shader.GetCodeHash() != CodeHash || Output->Shader.GetShaderIdentity() != *Identity
+			|| Output->OutputHash != Expected) return std::unexpected("Shader output hash mismatch");
 		return Output;
 	}
 #endif

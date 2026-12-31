@@ -60,13 +60,13 @@ Metadata and referenced member storage must remain immutable and outlive users.
 Each `FShaderType` and each vertex factory frequency derives one
 `FRegisteredShaderParameters` from its metadata at registration. Registration sorts
 fields by emitted `ShaderName` and computes constant layout hashes once.
-Signature version 7 excludes source type strings and physical resource shapes.
+Signature version 9 excludes source type strings and physical resource shapes.
 It distinguishes graph references from direct resources even when their
 physical descriptor types and optionality coincide. Host metadata uses
-`EShaderParameterType` for descriptors, values, nested structures and pass-only
-fields. Only shader leaves contribute to the Cook signature. The target
-traversal stores member indices and byte offsets. The semantic signature
-excludes host offsets and device resources. Shader maps and Cook request
+`EShaderParameterType` for descriptors, nested structures and pass-only
+fields. Registration stores the absolute `HostOffset` on each resource field.
+Only shader leaves contribute to the Cook signature. The signature excludes
+host offsets and device resources. Shader maps and Cook request
 identities use this signature. ShaderBuild receives the physical inputs
 that affect compilation. ShaderMap compilation rebuilds static
 uniform assignments from the selected registrations. All stages sharing a
@@ -94,13 +94,16 @@ stages and requires no compiler result. A registered member index is the
 zero-based rank of its emitted name within the group, plus the group's base
 index. Renaming a C++ include without changing emitted names preserves ranks.
 
-Each record covers one whole descriptor array. Element i maps to descriptor
-element i at the recorded set and binding. The host type distinguishes graph
+ShaderFormat orders physical descriptors by set and binding together with
+their compiler names. The map stores one member rank per physical descriptor
+in that order. Each rank covers the entire array. Element i maps to descriptor
+element i at the physical address. The host type distinguishes graph
 references from ordinary resources with the same physical descriptor type.
 Registration checks the full host range of every resource array for overlap.
-Registration sorts host traversal by byte offset for every parameter type.
-Resolution rejects a stale schema, unknown or repeated indices, repeated
-addresses, missing required members and incompatible extents or host types.
+Resource array strides must match the host element size used during submission.
+ShaderFormat rejects repeated physical addresses. Resolution rejects a stale
+schema, unknown or repeated ranks, missing required members and incompatible
+descriptor types, array extents, static assignments or resource layouts.
 It builds one `FShaderParameterBindings` table in host order, including uniform
 ranges and graph uniform references. The descriptor count includes every
 array element. Pruning compares declared view offsets with this table. The
@@ -113,12 +116,12 @@ Anonymous physical descriptors remain valid in raw ShaderFormat artifacts.
 Material compilation binds generated resources, shader fields and factory
 fields as ordered groups against one compiler map. Cooked loading restores
 portable ranks from the package using the same binding content codec as DSLB.
-RenderCore visits generated, registered shader and factory fields in the
-same order for emission and restoration. `FShaderMapEntry::Resolve` checks
-the schema, physical interface and every required declaration before calling
-the registered factory. Each owner receives its own declaration slots, with
-empty slots for pruned optional fields. No owner needs to interpret a prefix
-of another owner's portable ranks.
+`FShaderMapEntry::Resolve` walks physical descriptors, checks their member
+ranks against the registered fields and tracks claims in a temporary bitmap.
+Generated material resources keep their logical slots, including gaps for
+optimized-out members. Shader and factory bindings use the target field offsets.
+Compilation and restoration use the same
+`MatchesDescriptor` check, including for static uniforms.
 
 The initializer supplies the logical entry, its owning map and resolved
 bindings. All shaders relocate their declared parameters into target-local
@@ -130,15 +133,19 @@ fragments without factory fields. Other categories reject a factory.
 Register a parameter class once per frequency with
 `RegisterParameters<Frequency, ParameterClass>()` on the factory description.
 The class supplies `FParameters` and `GetElementShaderBindings`. Mesh element
-preparation binds direct resources before graph recording. Ordinary
-and factory relocation both follow the target registration's traversal.
+preparation binds direct resources before graph recording. Resolution sorts
+each final dynamic binding table by host offset for pruning and `IsBound`.
 Temporary declarations and descriptor views expire after construction.
 Device creation remains lazy.
 
 Each [compiler output](ShaderCache.md#results-and-diagnostics) owns its
 immutable `FShaderParameterMap`. Slang publication and cache decoding reject
 duplicate or empty names. Physical ShaderFormat input may be anonymous.
-A compiler-only index links each allocation to its validation facts. Binding
+Each `FParameterAllocation` gives the set, base binding, extent and resource
+class (uniform buffer, sampler, SRV or UAV). `BindShaderParameters` consumes
+the field groups in caller order. It checks the named allocation and looks up
+the physical descriptor by address for exact view and layout checks. Only the
+resource Cook encoding depends on canonical descriptor order. Binding
 checks the complete declaration set for a logical stage before reporting
 unclaimed allocations. Each use tracks claims locally. No mutable consumption
 state or constant member lists travel in the allocations. Admission rejects unknown/duplicate
@@ -212,6 +219,10 @@ fullscreen shaders use these declarations to read the view, uniform ranges
 and samplers from the same pass object.
 
 The graph owns uniform objects for the lifetime of their recording tasks.
+Renderer declares stable slot IDs in `RendererUniformSlots` using RenderCore's
+compile-time `FStaticUniformBufferSlotRegistry`. Duplicate names, duplicate IDs
+and IDs outside the RHI mask fail registration. Keep published IDs stable
+across builds. Multiple uniform types can reference the same named slot.
 To declare a uniform, supply its static slot to `MakeInlineShaderParametersMetadata`.
 Use `ERHIUniformBufferStaticSlot::Count` for a uniform without a static slot.
 Omitting the slot declares ordinary parameters. Static material parameters
@@ -229,7 +240,7 @@ status uniform is used by the history debug view.
 Shader registration and RDG use the same traversal to compute absolute host
 offsets. Shader registration skips pass-only fields and derives shader names
 from the enclosing structures. Included structures preserve the shader prefix.
-Compiler binding records live member ranks and descriptor coordinates.
+Compiler binding records live member ranks in physical descriptor order.
 Submission reads the typed views at those offsets. Pruning uses the same
 offsets and leaves uniform references intact. Debug checks validate the
 shader layout and binding bounds. During graph recording they also check
@@ -238,7 +249,7 @@ selected graph view and uniform buffer. Submission requires each
 selected resource to be available.
 
 Captures expose the declared fields and their
-parameter paths. Bound shader content supplies descriptor coordinates. Graph
+parameter paths. Physical stage metadata supplies descriptor coordinates. Graph
 capabilities and nullable resource handling belong to
 [Render Graph](../Pipeline/RenderGraph.md#reflected-shader-composition).
 

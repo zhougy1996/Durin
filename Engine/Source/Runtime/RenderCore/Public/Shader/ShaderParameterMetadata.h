@@ -11,14 +11,14 @@ namespace Durin
 	// Host field types distinguish graph references from direct RHI values sharing a descriptor type.
 	enum class EShaderParameterType : uint8
 	{
-		UniformBuffer = static_cast<uint8>(ERHIBindingType::UniformBuffer),
-		Texture = static_cast<uint8>(ERHIBindingType::Texture),
-		Sampler = static_cast<uint8>(ERHIBindingType::Sampler),
-		StorageImage = static_cast<uint8>(ERHIBindingType::StorageImage),
-		BufferSRV = static_cast<uint8>(ERHIBindingType::BufferSRV),
-		BufferUAV = static_cast<uint8>(ERHIBindingType::BufferUAV),
-		TexelBufferSRV = static_cast<uint8>(ERHIBindingType::TexelBufferSRV),
-		TexelBufferUAV = static_cast<uint8>(ERHIBindingType::TexelBufferUAV),
+		UniformBuffer,
+		Texture,
+		Sampler,
+		StorageImage,
+		BufferSRV,
+		BufferUAV,
+		TexelBufferSRV,
+		TexelBufferUAV,
 		GraphUniformBuffer,
 		GraphTexture,
 		GraphStorageImage,
@@ -27,8 +27,7 @@ namespace Durin
 		GraphTexelBufferSRV,
 		GraphTexelBufferUAV,
 
-		// Host-only tags follow the serialized descriptor range.
-		Value,
+		// Structure and pass-only fields do not represent shader descriptors.
 		Struct,
 		StructInclude,
 		PassStruct,
@@ -42,22 +41,49 @@ namespace Durin
 
 	constexpr auto IsGraphParameter(EShaderParameterType Type) -> bool
 	{
-		return Type >= EShaderParameterType::GraphUniformBuffer && Type <= EShaderParameterType::GraphTexelBufferUAV;
+		using enum EShaderParameterType;
+		switch (Type)
+		{
+		case GraphUniformBuffer:
+		case GraphTexture:
+		case GraphStorageImage:
+		case GraphBufferSRV:
+		case GraphBufferUAV:
+		case GraphTexelBufferSRV:
+		case GraphTexelBufferUAV: return true;
+		default: return false;
+		}
+	}
+
+	constexpr auto TryGetBindingType(EShaderParameterType Type) -> std::optional<ERHIBindingType>
+	{
+		using enum EShaderParameterType;
+		switch (Type)
+		{
+		case Sampler: return ERHIBindingType::Sampler;
+		case UniformBuffer:
+		case GraphUniformBuffer: return ERHIBindingType::UniformBuffer;
+		case Texture:
+		case GraphTexture: return ERHIBindingType::Texture;
+		case StorageImage:
+		case GraphStorageImage: return ERHIBindingType::StorageImage;
+		case BufferSRV:
+		case GraphBufferSRV: return ERHIBindingType::BufferSRV;
+		case BufferUAV:
+		case GraphBufferUAV: return ERHIBindingType::BufferUAV;
+		case TexelBufferSRV:
+		case GraphTexelBufferSRV: return ERHIBindingType::TexelBufferSRV;
+		case TexelBufferUAV:
+		case GraphTexelBufferUAV: return ERHIBindingType::TexelBufferUAV;
+		default: return std::nullopt;
+		}
 	}
 
 	constexpr auto GetBindingType(EShaderParameterType Type) -> ERHIBindingType
 	{
-		switch (Type)
-		{
-		case EShaderParameterType::GraphUniformBuffer: return ERHIBindingType::UniformBuffer;
-		case EShaderParameterType::GraphTexture: return ERHIBindingType::Texture;
-		case EShaderParameterType::GraphStorageImage: return ERHIBindingType::StorageImage;
-		case EShaderParameterType::GraphBufferSRV: return ERHIBindingType::BufferSRV;
-		case EShaderParameterType::GraphBufferUAV: return ERHIBindingType::BufferUAV;
-		case EShaderParameterType::GraphTexelBufferSRV: return ERHIBindingType::TexelBufferSRV;
-		case EShaderParameterType::GraphTexelBufferUAV: return ERHIBindingType::TexelBufferUAV;
-		default: return static_cast<ERHIBindingType>(Type);
-		}
+		const auto Binding = TryGetBindingType(Type);
+		require(Binding.has_value());
+		return *Binding;
 	}
 
 	// Identifies one reflected shader resource at its byte offset and descriptor location.
@@ -97,7 +123,7 @@ namespace Durin
 		constexpr bool IsShaderMember() const
 		{
 			using enum EShaderParameterType;
-			return Type <= GraphTexelBufferUAV || Type == Value || Type == Struct || Type == StructInclude;
+			return TryGetBindingType(Type).has_value() || Type == Struct || Type == StructInclude;
 		}
 	};
 

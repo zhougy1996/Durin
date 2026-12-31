@@ -14,8 +14,8 @@ namespace Durin
 			FFixture()
 			{
 				const std::array Logical{
-					FShaderDescriptor{EShaderStageFlags::Vertex | EShaderStageFlags::Fragment, 7, 65000, ERHIBindingType::UniformBuffer, 2},
-					FShaderDescriptor{EShaderStageFlags::Fragment, 7, 65535, ERHIBindingType::Sampler}};
+					FShaderDescriptor{7, 65000, ERHIBindingType::UniformBuffer, 2},
+					FShaderDescriptor{7, 65535, ERHIBindingType::Sampler}};
 				Maps[0] = *ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Vertex, std::span(Logical).first(1));
 				Maps[1] = *ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Fragment, Logical);
 				Plan = Prepare();
@@ -75,7 +75,7 @@ namespace Durin
 
 	TEST(FMetalBindingPlanTests, ComputeStorageArraysMapElementsToNativeSlots)
 	{
-		const std::array Logical{FShaderDescriptor{EShaderStageFlags::Compute, 1, 65535, ERHIBindingType::StorageImage, 2}};
+		const std::array Logical{FShaderDescriptor{1, 65535, ERHIBindingType::StorageImage, 2}};
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Logical);
 		ASSERT_TRUE(Map);
 		const auto Plan = PrepareMetalBindings({EShaderStageFlags::Compute, Map->Bindings});

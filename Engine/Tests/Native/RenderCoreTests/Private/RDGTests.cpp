@@ -512,7 +512,7 @@ namespace Durin
 			{
 				static constexpr std::array Members{RDG_UNIFORM_CONSTANTS(FUniform, Data)};
 				static const auto Metadata = MakeInlineShaderParametersMetadata<FUniform>("View", Members,
-					ERHIUniformBufferStaticSlot::View);
+					ERHIUniformBufferStaticSlot{0});
 				return &Metadata;
 			}
 		};
@@ -558,7 +558,7 @@ namespace Durin
 						Builder.Launch([&, Second, Index, View](FRHICommandList& Commands) mutable {
 							EXPECT_TRUE(Ready);
 							EXPECT_EQ(**Lifetime, 7);
-							EXPECT_EQ(Commands.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot::View), View);
+							EXPECT_EQ(Commands.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot{0}), View);
 							if (Index == 1) Second.Trigger();
 							else if (Device.Parallel) EXPECT_TRUE(Second.Wait(2.0));
 							Commands.EnqueueLambda([&, Index] { Backend.Operations.push_back(std::to_string(Index)); });
@@ -1988,8 +1988,7 @@ namespace Durin
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		FTestShaderParameters Fixture;
-		Fixture.push_back({.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
-			.Type = ERHIBindingType::Texture, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D});
+		Fixture.push_back({.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Texture2D});
 		EXPECT_FALSE(Map.Initialize(Entries,
 			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget));
 	}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Renderers/RendererUniformBufferSlots.h"
 #include "CoreMinimal.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/ForwardLighting.h"
@@ -17,7 +18,7 @@ namespace Durin
 		FRDGTextureSRVRef DirectionalShadowTexture = nullptr;
 		FRHISampler* DirectionalShadowSampler = nullptr;
 
-		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::BasePass;
+		static constexpr auto StaticSlot = RendererUniformSlots["BasePass"];
 		static constexpr auto GetUniformMembers()
 		{
 			using P = FBasePassUniformParameters;

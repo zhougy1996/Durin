@@ -91,12 +91,10 @@ namespace Durin
 		if (Code->Frequency != Frequency || (!EntryPoint.empty() && Code->SourceEntryPoint != EntryPoint))
 			return std::unexpected("Wrong compiled stage for " + Name);
 		if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
-		if (ParameterLayout && ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
-			return std::unexpected("Registered resource layout required for " + Name);
 		const auto Fields = ParameterLayout ? std::span(ParameterLayout->Fields) : std::span<const FShaderParameterField>{};
-		auto Members = Output.BindParameters({.Shader = Fields});
-		if (!Members) return std::unexpected(Members.error());
-		return FShaderBindingContent{ParameterLayout ? ParameterLayout->Identity : FXxHash128{}, std::move(*Members)};
+		auto MemberIndices = BindShaderParameters(Output, {Fields});
+		if (!MemberIndices) return std::unexpected(MemberIndices.error());
+		return FShaderBindingContent{ParameterLayout ? ParameterLayout->Identity : FXxHash128{}, std::move(*MemberIndices)};
 	}
 
 #endif

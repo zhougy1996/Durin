@@ -58,7 +58,9 @@ namespace Durin
 	{
 	public:
 		auto GetRHIPipeline() const -> FComputePipelineStateRHIRef;
+		auto GetShader() const -> FRHIShader* { return Shader.GetReference(); }
 	private:
+		FShaderRHIRef Shader;
 		using FPipelineState::FPipelineState;
 		friend class FRHIPipelineStateCache;
 	};

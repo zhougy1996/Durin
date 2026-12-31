@@ -2615,9 +2615,9 @@ namespace Durin::RHICommandListTest
 
 	static auto MakeBindingShader(EShaderFrequency Frequency, ERHIBindingType Type, uint32 Slot = 0, uint32 Count = 1)
 	{
-		const auto Stage = Frequency == EShaderFrequency::Compute ? EShaderStageFlags::Compute : EShaderStageFlags::Fragment;
+
 		const auto Shape = IsBufferBinding(Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Unknown;
-		return MakeParameterShader(Frequency, {{"Resource", Stage, 0, Slot, Type, Count, Shape}});
+		return MakeParameterShader(Frequency, {{"Resource", 0, Slot, Type, Count, Shape}});
 	}
 
 	TEST(FRHICommandListTests, RepeatedBindingsOwnArenaSnapshots)
@@ -2636,8 +2636,8 @@ namespace Durin::RHICommandListTest
 			}
 		} Context;
 		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
-			{"A", EShaderStageFlags::Vertex, 0, 0, ERHIBindingType::UniformBuffer},
-			{"B", EShaderStageFlags::Vertex, 0, 1, ERHIBindingType::UniformBuffer}});
+			{"A", 0, 0, ERHIBindingType::UniformBuffer},
+			{"B", 0, 1, ERHIBindingType::UniformBuffer}});
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"RepeatedBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
 		Context.Expected = Buffer.GetReference();
@@ -2697,8 +2697,8 @@ namespace Durin::RHICommandListTest
 		Context.bRetainGPUStorage = true;
 		FRHICommandListExecutor Executor(Context);
 		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
-			{"A", EShaderStageFlags::Vertex, 0, 0, ERHIBindingType::UniformBuffer},
-			{"B", EShaderStageFlags::Vertex, 0, 3, ERHIBindingType::Sampler}});
+			{"A", 0, 0, ERHIBindingType::UniformBuffer},
+			{"B", 0, 3, ERHIBindingType::Sampler}});
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"PartialBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
 		auto Sampler = MakeRefCount<FRHISampler>();
@@ -2739,7 +2739,7 @@ namespace Durin::RHICommandListTest
 			FRHIBufferCreateDesc::Create(
 				"RecordedBuffer", 64, 16, EBufferUsageFlags::UniformBuffer));
 		auto Shader = MakeParameterShader(EShaderFrequency::Vertex, {
-			{"Uniform", EShaderStageFlags::Vertex, 1, 2, ERHIBindingType::UniformBuffer, 2}});
+			{"Uniform", 1, 2, ERHIBindingType::UniformBuffer, 2}});
 		FGraphicsPipelineStateRHIRef PipelineState =
 			MakeRefCount<FRHIGraphicsPipelineState>(Shader.GetReference(), nullptr);
 
@@ -5030,8 +5030,8 @@ namespace Durin::RHICommandListTest
 				? std::make_unique<FRHICommandListExecutor>(Context, Thread)
 				: std::make_unique<FRHICommandListExecutor>(Context);
 			auto Shader = MakeParameterShader(EShaderFrequency::Fragment, {
-				{"Data", EShaderStageFlags::Fragment, 0, 0, ERHIBindingType::UniformBuffer},
-				{"Sampler", EShaderStageFlags::Fragment, 0, 1, ERHIBindingType::Sampler}});
+				{"Data", 0, 0, ERHIBindingType::UniformBuffer},
+				{"Sampler", 0, 1, ERHIBindingType::Sampler}});
 			const auto A = MakeRefCount<FRHISampler>();
 			const auto B = MakeRefCount<FRHISampler>();
 			std::array<FRHIResource*, 1> References{A.GetReference()};
@@ -5130,20 +5130,20 @@ namespace Durin::RHICommandListTest
 			auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Fixture));
 			return MakeRefCount<FRHIGraphicsPipelineState>(MakeRefCount<FRHIShader>(Desc), nullptr);
 		};
-		const auto A = MakePipeline(ESlot::View, ESlot::BasePass);
-		const auto B = MakePipeline(ESlot::BasePass, ESlot::View);
+		const auto A = MakePipeline(ESlot{0}, ESlot{2});
+		const auto B = MakePipeline(ESlot{2}, ESlot{0});
 		const auto Uniform = [&](ESlot Slot) {
 			return Commands.CreateUniformBuffer({.ConstantBufferSize = 16, .StaticSlot = Slot},
 				ERHIBufferLifetimeUsage::SingleFrame, FByteBuffer(16));
 		};
-		const auto View = Uniform(ESlot::View), Pass = Uniform(ESlot::BasePass), Next = Uniform(ESlot::BasePass);
+		const auto View = Uniform(ESlot{0}), Pass = Uniform(ESlot{2}), Next = Uniform(ESlot{2});
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		Commands.BeginRenderPass({}, "StaticUniforms");
-		Commands.SetStaticUniformBuffer(ESlot::View, View);
-		Commands.SetStaticUniformBuffer(ESlot::BasePass, Pass);
+		Commands.SetStaticUniformBuffer(ESlot{0}, View);
+		Commands.SetStaticUniformBuffer(ESlot{2}, Pass);
 		Commands.SetGraphicsPipelineState(*A);
 		Commands.Draw({.VertexCount = 3});
-		Commands.SetStaticUniformBuffer(ESlot::BasePass, Next);
+		Commands.SetStaticUniformBuffer(ESlot{2}, Next);
 		Commands.Draw({.VertexCount = 3});
 		Commands.SetGraphicsPipelineState(*B);
 		Commands.Draw({.VertexCount = 3});

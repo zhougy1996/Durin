@@ -9,6 +9,7 @@
 #include "Materials/MaterialDiagnostic.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "Shader/ShaderParameterSchema.h"
 #include "Shader/IShaderBuildModule.h"
 
 namespace Durin

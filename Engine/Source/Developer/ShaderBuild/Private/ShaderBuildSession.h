@@ -9,9 +9,9 @@
 
 namespace Durin
 {
-	inline constexpr uint32 ShaderCompileBuildFunctionVersion = 10;
+	inline constexpr uint32 ShaderCompileBuildFunctionVersion = 11;
 	inline constexpr uint32 ShaderCompileConstantsSchemaVersion = 10;
-	inline constexpr uint32 ShaderCompileOutputSchemaVersion = 17;
+	inline constexpr uint32 ShaderCompileOutputSchemaVersion = 18;
 	SHADERBUILD_API auto GetShaderBuildDescriptor() -> DerivedData::FBuildFunctionDescriptor;
 	struct FShaderSessionRequest
 	{

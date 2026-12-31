@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Renderers/RendererUniformBufferSlots.h"
 #include "CoreMinimal.h"
 #include "RDG/RDGParameters.h"
 
@@ -17,7 +18,7 @@ namespace Durin
 		FRDGTextureSRVRef WaterCoverage = nullptr;
 		FWaterViewUniform WaterView{};
 
-		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::SingleLayerWater;
+		static constexpr auto StaticSlot = RendererUniformSlots["SingleLayerWater"];
 		static constexpr auto GetUniformMembers()
 		{
 			using P = FSingleLayerWaterPassUniformParameters;

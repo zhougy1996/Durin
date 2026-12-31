@@ -86,7 +86,8 @@ namespace Durin
 		auto operator==(const FShaderConstantMember&) const -> bool = default;
 	};
 
-	enum class ERHIUniformBufferStaticSlot : uint8 { View, Scene, BasePass, SingleLayerWater, HitProxy, Count };
+	// Opaque slot IDs are assigned above RHI. Dirty masks use one bit per slot.
+	enum class ERHIUniformBufferStaticSlot : uint8 { Count = 32 };
 
 	// INDEX_NONE_U32 selects the uniform constants. Other indices address the resource table.
 	struct FShaderStaticUniformMember
@@ -99,7 +100,6 @@ namespace Durin
 	// Device-facing locations, static assignments and validation facts only.
 	struct FShaderDescriptor
 	{
-		EShaderStageFlags StageFlags = EShaderStageFlags::None;
 		uint32 SetIndex = 0;
 		uint32 BindingIndex = 0;
 		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
@@ -109,6 +109,7 @@ namespace Durin
 		uint64 LayoutHash = 0;
 
 		FShaderStaticUniformMember StaticUniform;
+		auto Address() const { return std::pair{SetIndex, BindingIndex}; }
 		auto operator==(const FShaderDescriptor&) const -> bool = default;
 	};
 }

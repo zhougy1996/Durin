@@ -24,18 +24,33 @@ namespace Durin::VulkanRHI
 		const auto& Limits = Device.GetGpuProperties().limits;
 		std::span<const FVulkanShader::FDescriptorBinding> A = static_cast<const FVulkanShader*>(First)->GetBindings();
 		auto B = Second ? static_cast<const FVulkanShader*>(Second)->GetBindings() : std::span<const FVulkanShader::FDescriptorBinding>{};
+		const auto StageOf = [](const FRHIShader* Shader) {
+			if (!Shader) return EShaderStageFlags::None;
+			switch (Shader->GetFrequency())
+			{
+			case EShaderFrequency::Vertex: return EShaderStageFlags::Vertex;
+			case EShaderFrequency::Fragment: return EShaderStageFlags::Fragment;
+			case EShaderFrequency::Compute: return EShaderStageFlags::Compute;
+			default: return EShaderStageFlags::None;
+			}
+		};
+		auto StageA = StageOf(First);
+		auto StageB = StageOf(Second);
 		uint32 DynamicUniformBudget = Limits.maxDescriptorSetUniformBuffersDynamic;
 		while (!A.empty() || !B.empty())
 		{
 			if (A.empty() || (!B.empty() && B.front().Address() < A.front().Address()))
+			{
 				std::swap(A, B);
+				std::swap(StageA, StageB);
+			}
 			const auto& Resource = A.front();
-			auto Stages = Resource.Stage;
+			auto Stages = StageA;
 			if (!B.empty() && B.front().Address() == Resource.Address())
 			{
 				requiref(B.front().Type == Resource.Type && B.front().Count == Resource.Count,
 					"Incompatible Vulkan descriptor set={} binding={}", Resource.Set, Resource.Slot);
-				Stages |= B.front().Stage;
+				Stages |= StageB;
 				B = B.subspan(1);
 			}
 			requiref(Resource.Set < Limits.maxBoundDescriptorSets,

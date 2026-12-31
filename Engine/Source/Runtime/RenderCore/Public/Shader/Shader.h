@@ -7,7 +7,6 @@
 #include "Shader/ShaderCookedLibrary.h"
 #include "Serialization/SharedByteBuffer.h"
 #include "Shader/ShaderMapContent.h"
-#include "Shader/ShaderParameterMap.h"
 #include "Shader/ShaderParameterMetadata.h"
 #include "Shader/ShaderParameterSchema.h"
 #include "Hash/XxHash.h"
@@ -194,48 +193,56 @@ namespace Durin
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::Texture>
 	{
+		static constexpr auto MemberType = EShaderParameterType::Texture;
 		using Type = FRHITexture*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::Sampler>
 	{
+		static constexpr auto MemberType = EShaderParameterType::Sampler;
 		using Type = FRHISampler*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::UniformBuffer>
 	{
+		static constexpr auto MemberType = EShaderParameterType::UniformBuffer;
 		using Type = FRHIUniformBufferRange;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::BufferSRV>
 	{
+		static constexpr auto MemberType = EShaderParameterType::BufferSRV;
 		using Type = FRHIShaderResourceView*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::BufferUAV>
 	{
+		static constexpr auto MemberType = EShaderParameterType::BufferUAV;
 		using Type = FRHIUnorderedAccessView*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::TexelBufferSRV>
 	{
+		static constexpr auto MemberType = EShaderParameterType::TexelBufferSRV;
 		using Type = FRHIShaderResourceView*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::TexelBufferUAV>
 	{
+		static constexpr auto MemberType = EShaderParameterType::TexelBufferUAV;
 		using Type = FRHIUnorderedAccessView*;
 	};
 
 	template<>
 	struct TShaderParameterCppType<ERHIBindingType::StorageImage>
 	{
+		static constexpr auto MemberType = EShaderParameterType::StorageImage;
 		using Type = FRHIUnorderedAccessView*;
 	};
 
@@ -271,7 +278,7 @@ namespace Durin
 			.Offset = Offset,
 			.Size = static_cast<uint32>(sizeof(MemberType)),
 			.ArraySize = ArraySize,
-			.Type = static_cast<EShaderParameterType>(BindingType),
+			.Type = TShaderParameterCppType<BindingType>::MemberType,
 			.bOptional = bOptional
 		};
 	}

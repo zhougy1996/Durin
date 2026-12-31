@@ -513,7 +513,11 @@ namespace Durin
 			Writer.WriteInteger<uint32>(Permutation);
 			Writer.WriteString(Factory);
 			Writer.WriteInteger<uint32>(Remap[Shader->GetResourceIndex()]);
-			Shader->ArchiveBindings.Write(Writer);
+			const auto& Bindings = Shader->ArchiveBindings;
+			if (Bindings.MemberIndices.size() != Stages[Shader->GetResourceIndex()]->Descriptors.size())
+				return std::unexpected("Incomplete shader archive bindings");
+			Writer.WriteHash128(Bindings.SchemaIdentity);
+			for (uint32 Rank : Bindings.MemberIndices) Writer.WriteInteger<uint32>(Rank);
 			++Index;
 		}
 		if (Writer.IsError() || Writer.Tell() > ShaderCompiledOutput::MaximumValueBytes)
@@ -906,10 +910,13 @@ namespace Durin
 			if (!Key.Type || !Reader.ReadString(Name, 512) || Name != Key.Type->GetName()
 				|| !Reader.ReadInteger<uint32>(Permutation) || Permutation != Key.PermutationId
 				|| !Reader.ReadString(Factory, 512) || Factory != (Key.Factory ? Key.Factory->GetName() : std::string_view{})
-				|| !Reader.ReadInteger<uint32>(Slot)) return std::unexpected("Invalid cooked shader key");
-			auto Bindings = FShaderBindingContent::Read(Reader);
-			if (!Bindings) return std::unexpected(std::move(Bindings.error()));
-			if (auto Added = Builder.AddShader({Key, Slot, std::move(*Bindings), GetContext ? GetContext(Key) : nullptr}); !Added)
+				|| !Reader.ReadInteger<uint32>(Slot) || Slot >= Stages.size()) return std::unexpected("Invalid cooked shader key");
+			FShaderBindingContent Bindings;
+			if (!Reader.ReadHash128(Bindings.SchemaIdentity)) return std::unexpected("Missing shader binding schema");
+			Bindings.MemberIndices.resize(Stages[Slot]->Descriptors.size());
+			for (auto& Rank : Bindings.MemberIndices)
+				if (!Reader.ReadInteger<uint32>(Rank)) return std::unexpected("Truncated shader member mapping");
+			if (auto Added = Builder.AddShader({Key, Slot, std::move(Bindings), GetContext ? GetContext(Key) : nullptr}); !Added)
 				return Added;
 			Used[Slot] = true;
 		}

@@ -271,7 +271,7 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 					{
 						const auto* It = Product.GetParameterMap().FindParameterAllocation(Name);
 						ASSERT_NE(It, nullptr);
-						Parameters.push_back({.Resource = View, .SetIndex = It->SetIndex, .BindingIndex = It->BaseIndex, .Type = It->Type});
+						Parameters.push_back({.Resource = View, .SetIndex = It->SetIndex, .BindingIndex = It->BaseIndex, .Type = Product.GetDescriptor(*It).Type});
 					}
 					List.SetComputePipelineState(*Pipeline);
 					List.SetShaderParameters(Shader, Parameters);

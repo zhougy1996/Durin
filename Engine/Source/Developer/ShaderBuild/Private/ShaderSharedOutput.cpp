@@ -198,7 +198,7 @@ namespace Durin::ShaderSharedOutput
 		for (size_t Index = 0; Index < Entries->size(); ++Index)
 		{
 			auto& Entry = (*Entries)[Index];
-			FShaderStageBuilder Shader;
+			FShaderCodeBuilder Shader;
 			Shader.Target = Options.Target; Shader.CodeFormat = Options.Target.OutputFormat;
 			Shader.Frequency = Entry.Frequency; Shader.SourceEntryPoint = std::move(Entry.SourceName);
 			Shader.ComputeThreadGroupSize = Entry.ComputeThreadGroupSize;

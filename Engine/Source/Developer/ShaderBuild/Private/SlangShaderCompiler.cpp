@@ -11,28 +11,6 @@ namespace Durin
 {
 	namespace
 	{
-		// Describes one resource binding reflected from a compiled shader stage.
-		struct FShaderResourceBinding
-		{
-			std::string Name;
-			EShaderStageFlags StageFlags = EShaderStageFlags::None;
-			uint32 SetIndex = 0;
-			uint32 BindingIndex = 0;
-			ERHIBindingType Type = ERHIBindingType::UniformBuffer;
-			uint32 ArraySize = 1;
-			EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
-			uint32 ConstantBufferSize = 0;
-			std::vector<FShaderConstantMember> ConstantMembers;
-
-			FShaderStaticUniformMember StaticUniform;
-			auto operator==(const FShaderResourceBinding&) const -> bool = default;
-		};
-
-		struct FShaderReflectionData
-		{
-			std::vector<FShaderResourceBinding> ResourceBindings;
-		};
-
 		auto ApplyGraphicsStageParameterSpaces(FShaderCodeBuilder& Shader) -> std::expected<void, std::string>
 		{
 			if (Shader.Frequency != EShaderFrequency::Vertex && Shader.Frequency != EShaderFrequency::Fragment)
@@ -66,40 +44,24 @@ namespace Durin
 			return {};
 		}
 
-		auto ToStageFlags(EShaderFrequency Frequency) -> EShaderStageFlags
+		// Global and entry-point reflection can report the same resource.
+		auto AppendResourceBinding(FShaderCodeBuilder& Shader, const std::string& Name,
+			const FShaderDescriptor& Binding) -> FShaderOperationResult
 		{
-			switch (Frequency)
+			for (size_t I = 0; I < Shader.Descriptors.size(); ++I)
 			{
-			case EShaderFrequency::Vertex:
-				return EShaderStageFlags::Vertex;
-			case EShaderFrequency::Fragment:
-				return EShaderStageFlags::Fragment;
-			case EShaderFrequency::Compute:
-				return EShaderStageFlags::Compute;
-			default:
-				return EShaderStageFlags::None;
+				const auto& Existing = Shader.Descriptors[I];
+				if (Existing.Address() != Binding.Address()) continue;
+				auto& ExistingName = Shader.ParameterNames[I];
+				if (Existing != Binding || (!ExistingName.empty() && !Name.empty() && ExistingName != Name))
+					return std::unexpected(std::format("Conflicting shader resources '{}' and '{}' at set {} binding {}",
+						ExistingName, Name, Binding.SetIndex, Binding.BindingIndex));
+				if (ExistingName.empty()) ExistingName = Name;
+				return {};
 			}
-		}
-
-		auto AppendResourceBinding(FShaderReflectionData& OutReflection, FShaderResourceBinding Binding) -> void
-		{
-			const auto FoundIt = std::ranges::find_if(OutReflection.ResourceBindings, [&Binding](const FShaderResourceBinding& ExistingBinding) {
-				return ExistingBinding.SetIndex == Binding.SetIndex
-					&& ExistingBinding.BindingIndex == Binding.BindingIndex
-					&& ExistingBinding.Type == Binding.Type
-					&& ExistingBinding.ArraySize == Binding.ArraySize;
-			});
-			if (FoundIt == OutReflection.ResourceBindings.end())
-			{
-				OutReflection.ResourceBindings.push_back(std::move(Binding));
-				return;
-			}
-
-			FoundIt->StageFlags |= Binding.StageFlags;
-			if (FoundIt->Name.empty())
-			{
-				FoundIt->Name = std::move(Binding.Name);
-			}
+			Shader.Descriptors.push_back(Binding);
+			Shader.ParameterNames.push_back(Name);
+			return {};
 		}
 
 		// Explicit vk::binding spaces are carried by global variable layouts.
@@ -196,9 +158,8 @@ namespace Durin
 
 		auto ExtractBindingsFromTypeLayout(
 			slang::TypeLayoutReflection* TypeLayout,
-			EShaderStageFlags StageFlags,
 			slang::IMetadata* Metadata,
-			FShaderReflectionData& OutReflection) -> FShaderOperationResult
+			FShaderCodeBuilder& Shader) -> FShaderOperationResult
 		{
 			if (!TypeLayout)
 			{
@@ -238,9 +199,7 @@ namespace Durin
 						return std::unexpected(std::format("Shader parameter '{}' has an invalid descriptor set.", (std::string(BindingName))));
 					}
 
-					FShaderResourceBinding Binding;
-					Binding.Name = BindingName;
-					Binding.StageFlags = StageFlags;
+					FShaderDescriptor Binding;
 					SlangInt SpaceIndex = TypeLayout->getDescriptorSetSpaceOffset(DescriptorSetIndex);
 					SlangInt RegisterIndex = TypeLayout->getDescriptorSetDescriptorRangeIndexOffset(DescriptorSetIndex, DescriptorRangeIndex);
 					const auto Category = TypeLayout->getDescriptorSetDescriptorRangeCategory(DescriptorSetIndex, DescriptorRangeIndex);
@@ -275,7 +234,7 @@ namespace Durin
 						break;
 					}
 
-                    auto* Leaf = TypeLayout->getBindingRangeLeafTypeLayout(BindingRangeIndex);
+					auto* Leaf = TypeLayout->getBindingRangeLeafTypeLayout(BindingRangeIndex);
 					if (Leaf && Leaf->getResourceShape() == SLANG_TEXTURE_BUFFER)
 					{
 						const auto Access = Leaf->getResourceAccess();
@@ -324,26 +283,33 @@ namespace Durin
 							return std::unexpected(std::format("Unsupported texture shape {} for '{}'",
 								uint32(Leaf->getResourceShape()), BindingName));
 					}
-                    if (Binding.Type == ERHIBindingType::UniformBuffer && Leaf) {
-                        auto* Data = Leaf;
-                        if (Leaf->getKind() == slang::TypeReflection::Kind::ConstantBuffer || Leaf->getKind() == slang::TypeReflection::Kind::ParameterBlock)
-                            Data = Leaf->getElementTypeLayout();
-                        if (!Data || Data->getFieldCount() > 2048) return std::unexpected("Unsupported constant-buffer layout");
-                        const size_t SizeInBytes = Data->getSize(slang::ParameterCategory::Uniform);
-                        if (SizeInBytes == SLANG_UNKNOWN_SIZE || SizeInBytes == SLANG_UNBOUNDED_SIZE || SizeInBytes > UINT32_MAX)
-                            return std::unexpected("Unsupported constant-buffer size");
-                        Binding.ConstantBufferSize = static_cast<uint32>(SizeInBytes);
-                        for (uint32 I = 0; I < Data->getFieldCount(); ++I) {
-                            auto* Field = Data->getFieldByIndex(I);
-                            const auto Offset = Field->getOffset(slang::ParameterCategory::Uniform);
-                            const auto Size = Field->getTypeLayout()->getSize(slang::ParameterCategory::Uniform);
-                            const char* Name = Field->getVariable()->getName();
-                            if (!Name || Offset > Binding.ConstantBufferSize || Size > Binding.ConstantBufferSize - Offset)
-                                return std::unexpected("Invalid reflected constant member range");
-                            Binding.ConstantMembers.push_back({Name, static_cast<uint32>(Offset), static_cast<uint32>(Size)});
-                        }
-                    }
-					AppendResourceBinding(OutReflection, std::move(Binding));
+					if (Binding.Type == ERHIBindingType::UniformBuffer) {
+						if (!Leaf) return std::unexpected("Missing constant-buffer layout");
+						auto* Data = Leaf;
+						if (Leaf->getKind() == slang::TypeReflection::Kind::ConstantBuffer || Leaf->getKind() == slang::TypeReflection::Kind::ParameterBlock)
+							Data = Leaf->getElementTypeLayout();
+						if (!Data || Data->getFieldCount() > 2048) return std::unexpected("Unsupported constant-buffer layout");
+						const size_t SizeInBytes = Data->getSize(slang::ParameterCategory::Uniform);
+						if (SizeInBytes == SLANG_UNKNOWN_SIZE || SizeInBytes == SLANG_UNBOUNDED_SIZE || SizeInBytes > UINT32_MAX)
+							return std::unexpected("Unsupported constant-buffer size");
+						Binding.ConstantBufferSize = static_cast<uint32>(SizeInBytes);
+						std::vector<FShaderConstantMember> Members;
+						std::set<std::string_view> Names;
+						size_t End = 0;
+						for (uint32 I = 0; I < Data->getFieldCount(); ++I) {
+							auto* Field = Data->getFieldByIndex(I);
+							const auto Offset = Field->getOffset(slang::ParameterCategory::Uniform);
+							const auto Size = Field->getTypeLayout()->getSize(slang::ParameterCategory::Uniform);
+							const char* Name = Field->getVariable()->getName();
+							if (!Name || !*Name || std::string_view(Name).size() > 256 || !Names.insert(Name).second
+								|| !Size || Offset < End || Offset > Binding.ConstantBufferSize || Size > Binding.ConstantBufferSize - Offset)
+								return std::unexpected("Invalid reflected constant member");
+							End = Offset + Size;
+							Members.push_back({Name, static_cast<uint32>(Offset), static_cast<uint32>(Size)});
+						}
+						Binding.LayoutHash = ShaderFormat::ConstantLayoutHash(Binding.ConstantBufferSize, Members);
+					}
+					if (auto Result = AppendResourceBinding(Shader, BindingName, Binding); !Result) return Result;
 					break;
 				}
 				case slang::BindingType::VaryingInput:
@@ -361,23 +327,19 @@ namespace Durin
 			slang::ProgramLayout* ProgramLayout,
 			slang::IMetadata* Metadata,
 			uint32 EntryPointIndex,
-			EShaderFrequency Frequency,
-			FShaderReflectionData& OutReflection) -> FShaderOperationResult
+			FShaderCodeBuilder& Shader) -> FShaderOperationResult
 		{
-			OutReflection = {};
-
 			slang::EntryPointReflection* EntryPointReflection = ProgramLayout ? ProgramLayout->getEntryPointByIndex(EntryPointIndex) : nullptr;
 			if (!ProgramLayout || !EntryPointReflection)
 			{
 				return std::unexpected(std::string("Failed to access Slang program layout reflection"));
 			}
 
-			const EShaderStageFlags StageFlags = ToStageFlags(Frequency);
-			if (auto Result = ExtractBindingsFromTypeLayout(ProgramLayout->getGlobalParamsTypeLayout(), StageFlags, Metadata, OutReflection); !Result)
+			if (auto Result = ExtractBindingsFromTypeLayout(ProgramLayout->getGlobalParamsTypeLayout(), Metadata, Shader); !Result)
 			{
 				return Result;
 			}
-			if (auto Result = ExtractBindingsFromTypeLayout(EntryPointReflection->getTypeLayout(), StageFlags, Metadata, OutReflection); !Result)
+			if (auto Result = ExtractBindingsFromTypeLayout(EntryPointReflection->getTypeLayout(), Metadata, Shader); !Result)
 			{
 				return Result;
 			}
@@ -508,31 +470,12 @@ namespace Durin
 		}
 		OutCompiledShader.Code = FSharedByteBuffer::Take(std::move(Code));
 
-		FShaderReflectionData Reflection;
-		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), 0, OutCompiledShader.Frequency, Reflection); !Result)
+		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), 0, OutCompiledShader); !Result)
 		{
 			Result.error() = std::format("Shader entry point '{}': {}", OutCompiledShader.SourceEntryPoint, Result.error());
 			return Result;
 		}
 
-		OutCompiledShader.Descriptors.reserve(Reflection.ResourceBindings.size());
-		for (auto& Binding : Reflection.ResourceBindings)
-		{
-			if (Binding.ConstantMembers.size() > 2048 || (!Binding.ConstantMembers.empty() && Binding.Type != ERHIBindingType::UniformBuffer))
-				return std::unexpected("Invalid shader constant layout");
-			std::set<std::string_view> Names;
-			uint32 End = 0;
-			for (const auto& M : Binding.ConstantMembers) {
-				if (M.Name.empty() || M.Name.size() > 256 || !Names.insert(M.Name).second || !M.Size || M.Offset < End
-					|| M.Offset > Binding.ConstantBufferSize || M.Size > Binding.ConstantBufferSize - M.Offset) return std::unexpected("Invalid shader constant member");
-				End = M.Offset + M.Size;
-			}
-			OutCompiledShader.ParameterNames.push_back(std::move(Binding.Name));
-			OutCompiledShader.Descriptors.push_back({Binding.StageFlags, Binding.SetIndex, Binding.BindingIndex, Binding.Type,
-				Binding.ArraySize, Binding.ResourceShape, Binding.ConstantBufferSize,
-				Binding.Type == ERHIBindingType::UniformBuffer ? ShaderFormat::ConstantLayoutHash(Binding.ConstantBufferSize, Binding.ConstantMembers) : 0,
-				Binding.StaticUniform});
-		}
 		return {};
 	}
 

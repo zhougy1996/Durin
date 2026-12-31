@@ -6,6 +6,7 @@
 #include "Shader/ShaderDiagnostics.h"
 
 #include "RHIDefinitions.h"
+#include "RHIShaderBindingLayout.h"
 #include "RenderCoreAPI.h"
 #include "ShaderCore.h"
 #include "Shader/ShaderParameterMap.h"
@@ -86,9 +87,25 @@ namespace Durin
 	};
 
 	struct FShaderCodeBuilder;
-	struct FShaderStageBuilder;
 	class FMemoryReader;
 	class FMemoryWriter;
+
+	// Only the resource allocation path projects a physical view into a compiler class.
+	constexpr auto GetShaderResourceClass(ERHIBindingType Binding) -> EShaderParameterClass
+	{
+		switch (Binding)
+		{
+		case ERHIBindingType::UniformBuffer: return EShaderParameterClass::UniformBuffer;
+		case ERHIBindingType::Sampler: return EShaderParameterClass::Sampler;
+		case ERHIBindingType::Texture:
+		case ERHIBindingType::BufferSRV:
+		case ERHIBindingType::TexelBufferSRV: return EShaderParameterClass::SRV;
+		case ERHIBindingType::StorageImage:
+		case ERHIBindingType::BufferUAV:
+		case ERHIBindingType::TexelBufferUAV: return EShaderParameterClass::UAV;
+		}
+		std::unreachable();
+	}
 
 	// A batch copy shares immutable allocations and code with every subscriber.
 	class FShaderCompilerOutput
@@ -99,13 +116,12 @@ namespace Durin
 		RENDERCORE_API auto FinalizeMetalLibrary(FSharedByteBuffer Library) const
 			-> std::expected<FShaderCompilerOutput, std::string>;
 		auto GetShaderCode() const -> const FShaderCode& { return Shader; }
-		RENDERCORE_API auto BindParameters(FShaderBindingOwners Owners) const
-			-> std::expected<std::vector<FShaderBindingContent::FMember>, std::string>;
+		RENDERCORE_API auto GetDescriptor(const FParameterAllocation& Allocation) const -> const FShaderDescriptor&;
 		auto GetParameterMap() const -> const FShaderParameterMap& { return *Parameters; }
 		auto GetOutputHash() const -> FXxHash128 { return OutputHash; }
 
 		RENDERCORE_API auto WriteDescriptor(FMemoryWriter& Writer) const -> FShaderOperationResult;
-		RENDERCORE_API static auto ReadDescriptor(FMemoryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
+		RENDERCORE_API static auto ReadDescriptor(FMemoryReader& Reader, FShaderCodeBuilder Input, FXxHash128 CodeHash)
 			-> std::expected<FShaderCompilerOutput, std::string>;
 	private:
 		FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Renderers/RendererUniformBufferSlots.h"
 #include "CoreMinimal.h"
 #include "RendererAPI.h"
 #include "RDG/RDGParameters.h"
@@ -31,7 +32,7 @@ namespace Durin
 		RendererPrivate::FMaterialViewUniform MaterialView;
 		FRDGBufferSRVRef WaterData = nullptr;
 
-		static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::View;
+		static constexpr auto StaticSlot = RendererUniformSlots["View"];
 		static constexpr auto GetUniformMembers()
 		{
 			using P = FViewUniformShaderParameters;

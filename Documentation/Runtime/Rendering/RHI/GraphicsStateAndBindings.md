@@ -71,7 +71,7 @@ so the caller can replace it after beginning a different pass.
 A PSO change clears descriptor values for that bind
 point. Rebinding the same PSO preserves validation state. A partial update
 replaces just the specified set, binding and array element. Static slots
-resolve into shader parameters on the recording list before draw. The
+resolve into shader parameters on the recording list before draw or dispatch. The
 context validates those resolved parameters like explicit updates. It
 retains bound resources until replacement, unbind, frame reset or context
 destruction. Vertex and index streams survive PSO changes. Frame reset
@@ -80,8 +80,10 @@ drops both pipelines and all binding state.
 At first use the RHI shader resolves descriptor locations from its compiled
 stage. Each static assignment identifies the uniform slot and either
 the constant data or a resource table index. The RHI shader owns the runtime
-mapping. Creation needs no material instance or auxiliary binding array. The recording list applies all mapped slots on the first draw after
-a graphics pipeline bind. `SetStaticUniformBuffers` replaces the full batch and
+mapping. Creation needs no material instance or auxiliary binding array. The recording list applies all mapped slots
+on the first draw or dispatch after binding the corresponding pipeline.
+Graphics and compute track dirty slots independently. Direct and indirect
+dispatch use the same path on graphics and async compute queues. `SetStaticUniformBuffers` replaces the full batch and
 marks only changed slots dirty, including slots omitted from the new batch.
 `SetStaticUniformBuffer` overrides one slot between draws.
 [GPU Scene](../Scene/GPUScene.md) supplies instance IDs through a vertex stream.
@@ -112,7 +114,8 @@ not assign stable numbers to resource roles. Vulkan checks the highest set again
 the device limit before filling gaps and uses the compiled addresses directly.
 Metal compacts those addresses into native resource namespaces using ShaderFormat's
 compiler-agreed map. Native slots stay private to the backend.
-Arrays, stage visibility, uniform ranges and resource kinds remain validated
+Stage visibility comes from the owning shader frequency.
+Arrays, uniform ranges and resource kinds remain validated
 regardless of the numbers selected by the compiler. Explicit low-level fixtures
 are bounded by the [fixed-layout contract](../Shaders/ShaderParameters.md#fixed-layout-boundaries).
 

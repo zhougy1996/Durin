@@ -3,6 +3,7 @@
 #include "RHIStaticStates.h"
 #if DURIN_WITH_EDITOR
 #include "RHITextureReference.h"
+#include "Renderers/RendererUniformBufferSlots.h"
 #include "Shader/MaterialShader.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
@@ -36,7 +37,7 @@ namespace Durin
 			std::array<uint32, 4> Id;
 			FVector4f ViewOrigin;
 
-			static constexpr auto StaticSlot = ERHIUniformBufferStaticSlot::HitProxy;
+			static constexpr auto StaticSlot = RendererUniformSlots["HitProxy"];
 			static auto GetShaderConstantMembers() -> std::span<const FShaderConstantMember>
 			{
 				static const std::array Members{

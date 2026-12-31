@@ -83,8 +83,6 @@ namespace Durin
 
 			Shader.ParameterNames = {"Scene"};
 			Shader.Descriptors.push_back({
-				.StageFlags = Frequency == EShaderFrequency::Vertex
-					? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment,
 				.SetIndex = 0,
 				.BindingIndex = Bound,
 				.Type = ERHIBindingType::UniformBuffer,
@@ -113,7 +111,6 @@ namespace Durin
 				Shader.Frequency = Stage.GetShaderCode()->Frequency;
 				Shader.ParameterNames = {"Scene"};
 				Shader.Descriptors.push_back({
-					.StageFlags = Shader.Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment,
 					.BindingIndex = Stage.GetParameterMap().FindParameterAllocation("Scene")->BaseIndex});
 				Shader.Target = MetalShaderTarget;
 				Shader.CodeFormat = EShaderCodeFormat::MslSource;
@@ -197,7 +194,7 @@ namespace Durin
 		Input.SourceEntryPoint = "VertexMain";
 		Input.Code = Original.GetShaderCode().GetCode();
 		Input.ParameterNames = {"Scene"};
-		Input.Descriptors.push_back({ .StageFlags = EShaderStageFlags::Vertex});
+		Input.Descriptors.push_back({});
 		auto& Resources = Input.Descriptors;
 		Resources.front().BindingIndex = 7;
 		const auto Changed = FShaderCompilerOutput::Finalize(Input);
@@ -295,8 +292,7 @@ namespace Durin
 		{
 			const auto Slot = static_cast<uint32>(Bindings.size());
 			Shader.ParameterNames.push_back(std::format("View{}", Slot));
-			Bindings.push_back({.StageFlags = EShaderStageFlags::Vertex,
-				.BindingIndex = Slot, .Type = Type, .ArraySize = 2,
+			Bindings.push_back({.BindingIndex = Slot, .Type = Type, .ArraySize = 2,
 				.ResourceShape = IsTexelBufferBinding(Type) ? EShaderResourceShape::TexelUInt
 					: IsBufferBinding(Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Texture2D});
 		}
@@ -319,17 +315,17 @@ namespace Durin
 	{
 		FShaderCodeBuilder Shader;
 		Shader.Code = MakeShader("VertexMain", EShaderFrequency::Vertex, 1).GetShaderCode().GetCode();
-		Shader.Descriptors.push_back({ .StageFlags = EShaderStageFlags::Vertex});
+		Shader.Descriptors.push_back({});
 		auto& Binding = Shader.Descriptors.front();
 		Binding.Type = ERHIBindingType::BufferSRV;
 		Binding.ResourceShape = EShaderResourceShape::Buffer;
 		const auto Direct = ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity();
-		Binding.StaticUniform = {ERHIUniformBufferStaticSlot::Scene, 0};
+		Binding.StaticUniform = {ERHIUniformBufferStaticSlot{1}, 0};
 		const auto Scene = ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity();
 		EXPECT_NE(Direct, Scene);
 		Binding.StaticUniform.ResourceIndex = 1;
 		EXPECT_NE(ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity(), Scene);
-		Binding.StaticUniform = {ERHIUniformBufferStaticSlot::BasePass, 0};
+		Binding.StaticUniform = {ERHIUniformBufferStaticSlot{2}, 0};
 		EXPECT_NE(ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity(), Scene);
 	}
 
@@ -410,7 +406,7 @@ namespace Durin
 		OtherCompiler.CompilerEnvironment += "-other";
 		EXPECT_NE(Key(OtherCompiler), First);
 		auto StaticScene = Options;
-		StaticScene.StaticUniforms["Scene"] = {ERHIUniformBufferStaticSlot::Scene};
+		StaticScene.StaticUniforms["Scene"] = {ERHIUniformBufferStaticSlot{1}};
 		const auto StaticKey = Key(StaticScene);
 		ASSERT_TRUE(StaticKey.IsValid());
 		EXPECT_NE(StaticKey, First);

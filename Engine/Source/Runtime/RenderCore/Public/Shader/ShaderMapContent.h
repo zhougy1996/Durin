@@ -3,12 +3,48 @@
 #include "CoreMinimal.h"
 #include "RenderCoreAPI.h"
 #include "ShaderCore.h"
-#include "Shader/ShaderParameterMap.h"
+#include "Shader/ShaderParameterMetadata.h"
+#include "Shader/ShaderParameterSchema.h"
+#include "Hash/XxHash.h"
 
 namespace Durin
 {
 	class FShaderType;
 	class FVertexFactoryType;
+
+#if DURIN_WITH_EDITOR
+	class FShaderCompilerOutput;
+
+	// The caller chooses the field groups and their portable rank order.
+	RENDERCORE_API auto BindShaderParameters(const FShaderCompilerOutput& Output,
+		std::initializer_list<std::span<const FShaderParameterField>> Groups)
+		-> std::expected<std::vector<uint32>, std::string>;
+#endif
+
+	struct FShaderBindingContent
+	{
+		static constexpr uint32 Version = 2;
+		FXxHash128 SchemaIdentity{};
+		// One member rank per descriptor, in canonical (set, binding) order.
+		std::vector<uint32> MemberIndices;
+		auto operator==(const FShaderBindingContent&) const -> bool = default;
+	};
+
+	// Compiled bridge between a C++ parameter structure and compiler allocations.
+	class FShaderParameterBindings
+	{
+	public:
+		bool IsBound(uint32 Offset) const
+		{
+			return std::ranges::binary_search(Entries, Offset, {}, &FShaderParameterBinding::Offset);
+		}
+		auto GetEntries() const -> std::span<const FShaderParameterBinding> { return Entries; }
+		auto GetDescriptorCount() const -> size_t { return DescriptorCount; }
+	private:
+		friend struct FShaderMapEntry;
+		std::vector<FShaderParameterBinding> Entries;
+		size_t DescriptorCount = 0;
+	};
 
 	struct FShaderMapKey
 	{

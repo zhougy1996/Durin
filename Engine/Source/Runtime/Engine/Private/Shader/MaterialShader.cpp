@@ -2,6 +2,7 @@
 #include "Materials/MaterialShaderSelection.h"
 #include "ShaderCore.h"
 #include "Shader/ShaderData.h"
+#include "Shader/ShaderMapContent.h"
 #include "CoreGlobals.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialShaderMapLayout.h"
@@ -399,14 +400,14 @@ namespace Durin
 				return std::unexpected("Expected one compiled shader per material job.");
 			const auto& Product = Job.Output.CompiledShaders.front();
 			const auto& D = *Job.Descriptor;
-			auto Members = Product.BindParameters({Material.Fields, D.Fields(), D.FactoryFields()});
-			if (!Members || Members->size() > MaxMaterialShaderBindings)
+			auto MemberIndices = BindShaderParameters(Product, {Material.Fields, D.Fields(), D.FactoryFields()});
+			if (!MemberIndices || MemberIndices->size() > MaxMaterialShaderBindings)
 				return std::unexpected(std::format("{}: {}", D.ShaderType,
-					Members ? "Too many material bindings" : Members.error()));
+					MemberIndices ? "Too many material bindings" : MemberIndices.error()));
 			auto Slot = Builder.AddShaderCompilerOutput(Product);
 			if (!Slot) return std::unexpected(std::move(Slot.error()));
 			FMaterialBindingContext Context(Map, Material.Fields, Job.Signature, Job.bUsesMaterialTime);
-			return Builder.AddShader({Job.Key, *Slot, {Job.Signature, std::move(*Members)}, &Context});
+			return Builder.AddShader({Job.Key, *Slot, {Job.Signature, std::move(*MemberIndices)}, &Context});
 		};
 		for (const auto& Job : Material.Jobs)
 		{
