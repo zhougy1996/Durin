@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/InlineAllocator.h"
 #include "RHITransition.h"
 
 #include "RHI.h"
@@ -18,29 +19,25 @@ namespace Durin::VulkanRHI
 	class FVulkanBuffer;
 	class FVulkanTexture;
 
-	// Borrowed only for one ordered replay operation. A split begin validates
-	// the same inputs but leaves ownership and access unchanged until end.
-	struct FVulkanTransitionBatch
-	{
-		std::span<const FRHITransitionInfo> Infos;
-
-		auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
-		void CommitBarrier(uint32 Family) const;
-	};
-
 	// Replay leases keep the captured physical trackers alive across logical buffer renames.
 	// No release/acquire can occur within an independent chain or a render pass.
-	struct FVulkanRecordedAccess
+	class FVulkanRecordedAccess
 	{
+	public:
+		void Record(FVulkanBuffer& Buffer);
+		void Record(FVulkanTexture& Texture, FRHITextureSubresourceRange Range);
+		void Record(const FRHIResolvedTransitionBatch& Batch);
+		void ValidateOwnership(uint32 Family) const;
+		void CommitOwnership(uint32 Family) const;
+
+	private:
 		struct FImageRange
 		{
 			FVulkanTextureOwnership* Owner;
 			FRHITextureSubresourceRange Range;
 		};
-		std::vector<FVulkanBufferOwnership*> Buffers;
-		std::vector<FImageRange> Images;
-		auto ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>;
-		void CommitOwnership(uint32 Family);
+		TInlineArray<FVulkanBufferOwnership*, 4> Buffers;
+		TInlineArray<FImageRange, 4> Images;
 	};
 
 	class FVulkanTransition final : public FRHITransition

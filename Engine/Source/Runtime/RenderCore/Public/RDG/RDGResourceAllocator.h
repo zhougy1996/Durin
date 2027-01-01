@@ -45,7 +45,7 @@ namespace Durin
 			return !Buffer || !EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible);
 		}
 
-		auto Resource() const -> FRHIResource*
+		auto Resource() const -> FRHIViewableResource*
 		{
 			if (Texture) return Texture.GetReference();
 			return Buffer.GetReference();

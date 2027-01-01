@@ -94,7 +94,7 @@ namespace Durin::VulkanRHI
 
 		auto RHIBindIndexBuffer(FRHIBuffer* InIndexBuffer, uint32 Offset) -> void override;
 
-		void RHITransition(std::span<const FRHITransitionInfo> Infos) override;
+		void RHITransition(const FRHIResolvedTransitionBatch& Infos) override;
 		auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void override;
 		auto RHIBeginTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override;
 		auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void override;
@@ -179,7 +179,6 @@ namespace Durin::VulkanRHI
 		void UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size);
 
 	protected:
-		void RecordBarriers(const FVulkanTransitionBatch& Batch);
 		friend class FVulkanDynamicRHI;
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue,
 			vk::CommandBufferLevel Level, bool bIndependent = false);
@@ -253,6 +252,7 @@ namespace Durin::VulkanRHI
 		struct FQueuedSnapshot
 		{
 			FTextureRHIRef Texture;
+			ERHIAccess Access;
 			std::shared_ptr<RHIPrivate::FReadbackState> Request;
 		};
 		std::deque<FQueuedSnapshot> Snapshots;

@@ -4,7 +4,7 @@ Summary: Define recorded GPU command ownership, submission, synchronization, and
 
 Modules: RHI, RenderCore, MetalRHI
 
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-01
 
 Durin's renderer records backend-neutral RHI commands into owned command-list
 storage and replays them through one executor. The normal runtime uses one
@@ -385,28 +385,51 @@ dependencies. A serial list always follows earlier jobs. Later independent
 translation can overlap serial replay until a resource dependency requires it
 to wait.
 
-`RecordMutation` marks commands that change shared state during CPU replay.
-These include tracked access and ownership changes, uploads, mapped writes,
-readback transitions and presentation. Graph-local barriers and split Begin/End record
-without publishing. Manual transitions include an ordered `SetTrackedAccess`.
-Manual split callers publish explicitly after End when needed. RDG publishes
-the final used ranges together, even without an epilogue barrier. Reusing the
-same backing within a graph publishes the previous lifetime before reuse.
-Vulkan resolves [discard-capable split batches](RHIResourceTransitions.md#split-transition-contract)
-against the backing visible at End, after earlier writes replay.
-GPU-only aliasing barriers and split begins remain ordered on the owner
-without fencing later translation. Ordinary `EnqueueLambda`
-callbacks run on the owner and carry no mutation fence by default. Callers
-that change resources visible to workers must use `EThreadFence::Enabled`,
-as uniform updates and Vulkan back-buffer acquisition do.
+Every recorded command selects a translation capability. Its separate
+replay effect permits no tracked access, a tracked read, or a shared
+resource mutation. Only ordered commands may declare a mutation. Committing
+such a command moves the list's last mutation to that node. The same effect
+grants the command its replay permissions. The execution thread alone
+cannot authorize an undeclared write during replay.
 
-With threaded primary translation, each new mutation moves the fence to
-the end of that command. Dispatch only
-needs the last mutation across contiguous serial lists. Replay signals it
-after the command and its captures are destroyed, before executing the
-remaining owner-only commands. This orders worker access independently of
-GPU completion and the submission's CPU fence. Parent begin has a separate
-dependency scoped to the children of that pass.
+`RecordMutation` covers publication, uploads, discard writes, readback
+transitions, viewport draw begin, presentation and transient aliasing.
+Beginning a viewport draw can recreate the swapchain and exchange
+tracked backings before acquisition. Manual transitions
+encode and publish together. Internal barriers and split Begin/End do
+not publish. Begin may read tracked state. Manual split callers publish
+explicitly after End when needed. RDG publishes the reconciled terminal
+state even without an epilogue barrier. Vulkan resolves
+[discard-capable split batches](RHIResourceTransitions.md#split-transition-contract)
+against the backing visible at End, after earlier writes replay.
+
+Use `EnqueueLambda` for owner callbacks that do not access tracked state
+or modify resources visible to workers. Use `EnqueueMutation` for callbacks
+that change shared resource state, including uniform updates, renameable
+buffer view linkage and Vulkan back-buffer acquisition. A mutation fence
+orders CPU visibility. GPU queue dependencies still need explicit barriers
+and waits.
+
+With threaded primary translation the executor snapshots a prerequisite
+for each primary run. It starts at the previous queue close. Frame begin
+and then each published serial run containing a mutation replace it in
+FIFO order. A read-only serial suffix preserves the preceding gate, even
+across open dispatches. Each slice of an extended primary run uses that
+run's original prerequisite. Parent begin gates only that pass's children.
+
+Dispatch scans the published serial lists in reverse. Only a restricted
+child incapable of mutations can still be recording at that point. The
+last writer's list owns one event, signaled after the command and its
+captures are destroyed. Independent workers may then overlap remaining
+owner work. A mutation must finish the state change before returning.
+Nested work is joined at the owner boundary and cannot defer the write.
+
+The next writer stays behind collection of **all** earlier chains,
+including native finalization and gaps in the ready prefix. FIFO replay
+also orders consecutive writers. The CPU submission event includes the
+remaining owner work, nested dependencies and retirement. A new submission
+seeds both the owner pipe and worker prerequisite from that event.
+None of these CPU edges establishes GPU queue ownership or GPU completion.
 
 Recording retains the first content restriction on an independent list.
 These restrictions include incompatible bindings, external render targets
@@ -468,11 +491,11 @@ translation event, command budget count, native context slots and finalized
 results. Only parallel work calls `CloseChain` and uses an `FRun` for
 ordered collection.
 
-Serial slices use `SingleTranslatePipe` on the RHI thread when threaded
-primary translation is enabled and `SubmitPipe` otherwise. Closing a serial run preserves nested
-dependencies before the next handoff. Serial replay resumes only
-after earlier primary handoffs. Serial children borrow the
-parent encoder. Independent chains detach their resource lease once at
+Serial slices and ordered collection share `SubmitPipe`. Closing a pipe
+retains its completion as the next chain's predecessor. With threaded
+primary translation, close the preceding collection before starting a
+serial run. Close the serial run before the next handoff so nested work
+remains ordered. Serial children borrow the parent encoder. Independent chains detach their resource lease once at
 close, before native finalization.
 
 `SubmitPipe` collects each run in input order. It hands off every ready
@@ -484,7 +507,10 @@ list and child totals once, then releases translation states and owner
 buffers. An inline drain defers retirement while a primary is open.
 Inline execution queues independent translation, serial replay and handoff
 on the caller's `SubmitPipe` in FIFO order. It drains earlier work before
-waiting for pending recordings. No translation worker borrows lists during
+waiting for pending recordings. An inline exception discards the unexecuted
+suffix before signaling completion. If close already reserved a serial,
+retire it even on failure. Completion indicates retirement and the
+exception reports the failure. No translation worker borrows lists during
 inline failure cleanup.
 GPU submission remains a separate operation controlled by the submission flags.
 
@@ -525,9 +551,18 @@ replayable bindings. Outside an open GPU submission it also accepts buffer
 copies and barrier-only lists on the graphics queue. Buffer transitions
 require stable backing and preserved contents. Local images may discard
 contents using the explicit producer scope or a conservative scope for a
-discard source. Tracked, unknown or present access keeps the entire list
-ordered. Within an open GPU submission only raster lists on the graphics
-queue qualify.
+discard source. An explicit `None` source, explicit `Present` access,
+external image or `CPUWriteDiscard` buffer keeps the entire list ordered.
+Within an open GPU submission only raster lists on the graphics queue qualify.
+
+A stable `TransitionInternal` batch can read `Tracked` on either side.
+Recording checks immutable backing properties and declares `ReadTracked`
+for the command. The worker resolves the [published state](RHIResourceTransitions.md#recording-and-replay)
+after the run's mutation prerequisite, including a fresh resource whose
+published state is empty. Neither recording nor dispatch samples that state.
+An internal barrier cannot publish. Later mutations wait for ordered
+collection even if the worker finished early.
+
 Waits stay on the owner's earlier payload and the signal follows the ordered
 primary on that same queue. External attachments, queue operations, manual
 transitions, split and alias barriers, GPU timing queries, readbacks, lambdas and

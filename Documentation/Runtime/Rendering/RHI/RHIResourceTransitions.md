@@ -63,7 +63,24 @@ set of partial entries would collectively cover it. Invalid batches fail
 before recording. One command owns the mixed descriptors and references,
 encodes barriers, then publishes under a mutation fence.
 
-Use `TransitionInternal` for a single explicit barrier or a batch, including
+`FRHIResolvedTransitionBatch` is the only barrier input to the context's
+`RHITransition` operation. Backend-local transfers use `TransitionLocal`
+on the highest-level context. Command replay and local transfers use the
+same resolution rules before validation or native encoding.
+
+- Explicit entries retain the declared source pipeline and both accesses.
+  This includes `Discard`. The content discard flag is independent of access.
+- If either access is `Tracked`, take one publication snapshot for that entry.
+  A tracked source takes both access and the full source pipeline mask.
+  A fresh unowned resource keeps `None` for both. A tracked destination
+  takes only access and must resolve to a usable state.
+- The batch has one scheduled source and destination. Each owned source mask
+  must include the scheduled source, even with validation disabled. Resolution
+  cannot insert a queue wait or change physical ownership. Shared read masks
+  remain intact when validation checks the previous state. Publication uses
+  the destination pipeline.
+
+Use `TransitionInternal` for a single barrier or a batch, including
 texture ranges such as `Commands.TransitionInternal({Texture, Range, Before, After})`.
 It shares the backend operation with manual transitions. It leaves access
 publication to the owner. `SetTrackedAccess` takes publication descriptors
@@ -131,8 +148,10 @@ there is no backend rollback.
 
 Either side can be recorded first. The same [executor](RHICommandExecution.md#command-list-roles)
 must execute Begin before End. Immediate and finite lists may share a
-transition across dispatches. Begin resolves tracked access once. End
-becomes eligible after the backend Begin returns. An unmatched Begin
+transition across dispatches. Explicit batches are complete at creation.
+For a batch containing `Tracked`, Begin resolves the whole batch once.
+End consumes that same snapshot, including on the full-barrier fallback.
+It becomes eligible after the backend Begin returns. An unmatched Begin
 leaves the transition open at frame end or teardown even if the caller
 drops its reference.
 
@@ -312,8 +331,13 @@ queue ownership prevents use even if the access mask matches.
 RHI recording validates transition descriptors. Vulkan checks physical
 ownership across the full batch before encoding on the serial context.
 [Independent graphics primaries](RHICommandExecution.md) encode internal
-barriers privately. On submission Vulkan checks the recorded owners against
-the queue family before claiming them. The parent checks every child
+barriers privately, including barriers resolved from tracked state.
+`FVulkanRecordedAccess` captures physical owners and exact image ranges for
+both uses and barriers. Workers never query or change queue ownership.
+Only the execution owner can validate and commit the captured log. For
+independent primaries this happens in ordered submission before payload
+batching, including when actual GPU submission is deferred.
+The parent checks every child
 against the pass queue before accepting the first child. Queue transfers
 cannot occur inside a chain or a parallel pass. Logical uses and barriers
 retain command order even when a context spans several lists. Discarding
@@ -328,11 +352,9 @@ exact byte bounds. Draw and dispatch check
 resolved descriptor ranges even on cache hits, including dynamic offsets.
 GPU-selected indices and indirect arguments do not narrow ownership.
 Exact sources use `MapVulkanResourceState(ExpectedBefore)` directly.
-Ordered replay resolves a tracked source from the published resource
-without changing the original descriptor. Explicit pairs skip that read.
-A `Tracked` destination restores published access. Fresh resources begin
-at `None`. A destination must resolve to a usable access. Begin resolves against the logical resource before capturing
-the backing used by both endpoints.
+The [resolved batch](#recording-and-replay) fixes logical state before
+Vulkan captures the backing for release and acquire. A compute-only
+family must support the resolved access on its side of the handoff.
 The physical queue pair remains authoritative for ownership.
 The context resolves depth and back-buffer layout
 rules before handing values to the encoder.
@@ -363,8 +385,25 @@ execution so later `Tracked` barriers can resolve before submission.
 Ordered replay checks the captured access and pipeline mask at the publication
 point without publishing again. Ordinary transitions
 use the executing pipeline. Cross-queue transitions validate the
-release at Begin and the matching acquire at End. Resource implementations can initialize or reset tracked state
-when their backing changes.
+release at Begin and the matching acquire at End. The resource owns private physical state. A buffer can supply its
+initial state at construction. At runtime the context publishes the
+whole-resource state once through a nonvirtual operation. Validation and
+diagnostic contexts observe the publication without owning the write.
+
+`Backend/RHITrackedState.h` provides checked reads and operations for
+discarded buffers, image acquisition and texture backing exchanges. A
+backing exchange carries the validation generation with the physical
+state. Access outside command replay requires exclusive execution on the
+owner. During replay use the declared
+[command effects](RHICommandExecution.md#submission-and-completion). The RHI alias command resets
+both non-null endpoints to empty access and pipelines before calling the
+native barrier, including acquire-only and discard-only operations.
+The backend handles native synchronization and allocation checks.
+
+Vulkan resolves readback source access when it accepts a request. Only a
+private immutable snapshot can defer encoding under budget pressure. Its
+retained image and captured access travel together, so later polling
+requires no tracked read or new mutation fence.
 
 Assertions use the [captured identity](#validation-identity-and-subresources),
 range, access and executing pipeline.

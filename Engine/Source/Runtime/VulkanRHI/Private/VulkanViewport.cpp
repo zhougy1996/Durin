@@ -1,3 +1,4 @@
+#include "Backend/RHITrackedState.h"
 #include "Backend/RHIValidation.h"
 #include "VulkanViewport.h"
 
@@ -83,7 +84,7 @@ namespace Durin::VulkanRHI
 		if (!GetBoundRenderingBackBuffer(*this))
 		{
 			std::swap(StateTracker, RenderingBackBuffer->GetStateTracker());
-			SwapAccess(*RenderingBackBuffer);
+			FRHITrackedState::SwapTextureBacking(*this, *RenderingBackBuffer);
 			SetExternalImage(RenderingBackBuffer->Image);
 		}
 	}
@@ -106,10 +107,10 @@ namespace Durin::VulkanRHI
 			// A cached framebuffer may reference the fallback image through this wrapper.
 			Device.NotifyDeleted_Image(Image);
 			std::swap(StateTracker, RenderingBackBuffer->GetStateTracker());
-			SwapAccess(*RenderingBackBuffer);
+			FRHITrackedState::SwapTextureBacking(*this, *RenderingBackBuffer);
 		}
 		SetExternalImage(AcquiredView->Image);
-		SetTrackedAccess({AcquiredView->PresentedAccess, ERHIPipeline::Graphics});
+		FRHITrackedState::AcquireImage(*this, AcquiredView->PresentedAccess);
 #if ENABLE_RHI_VALIDATION
 		// Each swapchain image owns a separate generation. Detached lists
 		// keep the previous state alive through both rotation and recreation.
@@ -158,7 +159,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanBackBuffer::CommitPresentedImageState() -> void
 	{
 		check(Image);
-		const ERHIAccess Access = GetTrackedAccess().Access;
+		const ERHIAccess Access = FRHITrackedState::Read(*this).Access;
 		checkf(Access == ERHIAccess::Present,
 			"Swapchain presentation requires the acquired image to be in Present state.");
 		check(AcquiredView && AcquiredView->Image == Image);
@@ -380,7 +381,7 @@ namespace Durin::VulkanRHI
 		}
 		if (BackBuffer)
 		{
-			InRHICmdList.EnqueueLambda(FRHICommandListBase::EThreadFence::Enabled, [Viewport = TRefCountPtr<FVulkanViewport>(this), BackBuffer] {
+			InRHICmdList.EnqueueMutation([Viewport = TRefCountPtr<FVulkanViewport>(this), BackBuffer] {
 				BackBuffer->OnGetBackBufferImage(*Viewport->Device.GetImmediateContext());
 			});
 		}

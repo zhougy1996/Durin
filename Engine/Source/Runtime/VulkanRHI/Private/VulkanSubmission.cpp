@@ -340,8 +340,7 @@ namespace Durin::VulkanRHI
 				auto& Payload = Native.Payloads.front();
 				auto& Queue = Payload->Queue;
 				const auto Family = Queue.GetFamilyIndex();
-				const auto Valid = Native.LocalAccess->ValidateOwnership(Family);
-				requiref(Valid, "{}", Valid.error());
+				Native.LocalAccess->ValidateOwnership(Family);
 				Native.LocalAccess->CommitOwnership(Family);
 				// Resolve ownership at handoff, even when native submission waits for the full prefix.
 				if (Device.GetQueueContext(Queue.GetId())->CanBatchLocalCommands())

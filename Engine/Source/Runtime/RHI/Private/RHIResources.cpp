@@ -756,8 +756,8 @@ namespace Durin
 	}
 #endif
 
-	FRHIBuffer::FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc)
-		: FRHIViewableResource(ERHIResourceType::Buffer)
+	FRHIBuffer::FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc, FRHITrackedAccess Initial)
+		: FRHIViewableResource(ERHIResourceType::Buffer, Initial)
 		, Desc(static_cast<FRHIBufferDesc>(InCreateDesc)) // NOLINT Slice off the DebugName and only keep the FRHIBufferDesc part of the create desc
 	{
 	}

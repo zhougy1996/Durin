@@ -1,8 +1,9 @@
+#include "Backend/RHITrackedState.h"
 #include "Backend/RHIValidation.h"
-#include "Backend/RHITransitionResolution.h"
 #include "RHITransition.h"
 #include "RHIResources.h"
 #include "RHIContext.h"
+#include "RHICommandList.h"
 
 namespace Durin
 {
@@ -41,6 +42,8 @@ namespace Durin
 			ResolveRHIPipeline(InDesc.DstPipeline, InDesc.bAllowAsyncCompute && Queues.HasIndependentComputeQueue()),
 			std::move(InDesc.Infos), InDesc.bAllowAsyncCompute}
 	{
+		if (!NeedsTrackedAccess(Description.Infos))
+			Resolved.emplace(Description.Infos, GetSrcPipeline(), GetDstPipeline());
 		Owners.reserve(Description.Infos.size());
 		for (const auto& Info : Description.Infos) Owners.emplace_back(Info.GetResource());
 #if ENABLE_RHI_VALIDATION
@@ -65,7 +68,7 @@ namespace Durin
 				"Transition begin already executed or unavailable on this pipeline.");
 			ReplayOwner = &Open;
 			++Open;
-			Resolved = RHIPrivate::ResolveTransitions(Description.Infos);
+			if (!Resolved) Resolved.emplace(Description.Infos, GetSrcPipeline(), GetDstPipeline());
 			Context.RHIBeginTransition(Self);
 			Pending.store(EReplay::End);
 		}
@@ -270,7 +273,7 @@ namespace Durin::RHIValidation
 		Lifetime = ELifetime::Discarded;
 	}
 
-	static auto CaptureWhole(FRHIResource* Resource) -> std::optional<FResourceIdentity>
+	static auto CaptureWhole(FRHIViewableResource* Resource) -> std::optional<FResourceIdentity>
 	{
 		if (!Resource) return {};
 		RHI_VALIDATION_CHECK(Resource->GetResourceType() == ERHIResourceType::Buffer
@@ -423,41 +426,38 @@ namespace Durin::RHIValidation
 		RHI_VALIDATION_CHECKF(Result, "{}", Result.error());
 	}
 
-	void FTracker::Transition(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline, ETransitionPhase Phase)
+	void FTracker::Transition(const FRHIResolvedTransitionBatch& Resolved, ETransitionPhase Phase)
 	{
-		if (!Infos.empty()) AddOp(FTransition::Capture(Infos, Pipeline, Phase));
+		if (!Resolved.Entries().empty()) AddOp(FTransition::Capture(Resolved, Phase));
 	}
 
 	void FTracker::SplitTransition(const FRHITransition& Split, ERHIPipeline Pipeline, ETransitionPhase Phase)
 	{
+		const auto& Resolved = Split.GetResolvedBatch();
+		RHI_VALIDATION_CHECK(Pipeline == (Phase == ETransitionPhase::Begin ? Resolved.SrcPipeline : Resolved.DstPipeline));
 		const auto& Fence = Split.ValidationFence;
 		if (Phase == ETransitionPhase::End && Fence)
 			AddOp(FFenceWait{Fence});
-		if (!Fence) Transition(Split.GetResolvedInfos(), Pipeline, Phase);
-		else if (!Split.GetInfos().empty())
+		if (!Fence) Transition(Resolved, Phase);
+		else if (!Resolved.Entries().empty())
 		{
 			if (Phase == ETransitionPhase::Begin)
-			{
-				Fence->Resources = FTransition::Capture(Split.GetResolvedInfos(), Pipeline, Phase);
-				Fence->Resources->SrcPipeline = Split.GetSrcPipeline();
-				Fence->Resources->DstPipeline = Split.GetDstPipeline();
-			}
+				Fence->Resources = FTransition::Capture(Resolved, Phase);
 			RHI_VALIDATION_CHECK(Fence->Resources);
 			auto Batch = *Fence->Resources;
 			Batch.Phase = Phase;
-			Batch.Pipeline = Pipeline;
 			AddOp(std::move(Batch));
 		}
 		if (Phase == ETransitionPhase::Begin && Fence)
 			AddOp(FFenceSignal{Fence});
 	}
 
-	auto FTransition::Capture(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline, ETransitionPhase Phase)
+	auto FTransition::Capture(const FRHIResolvedTransitionBatch& Resolved, ETransitionPhase Phase)
 		-> FTransition
 	{
-		FTransition Batch{{}, Pipeline, Phase};
-		Batch.Entries.reserve(Infos.size());
-		for (const auto& Info : Infos)
+		FTransition Batch{{}, Phase, Resolved.SrcPipeline, Resolved.DstPipeline};
+		Batch.Entries.reserve(Resolved.Entries().size());
+		for (const auto& [Info, Sources] : Resolved.Entries())
 		{
 			FResourceIdentity Identity(Info);
 			// Different handles can resolve to the same backing after recording.
@@ -467,22 +467,20 @@ namespace Durin::RHIValidation
 						RHI_VALIDATION_CHECKF(Buffer->Backing != Other->Backing,
 							"Duplicate buffer backing: resource={}.",
 							static_cast<const void*>(Buffer->Backing.GetReference()));
-			Batch.Entries.push_back({std::move(Identity), Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardTextureContents});
+			Batch.Entries.push_back({std::move(Identity), Info.ExpectedBefore, Info.RequiredAfter, Info.bDiscardTextureContents, Sources});
 		}
 		return Batch;
 	}
 
 	auto FTransition::TryReplay() const -> std::expected<void, std::string>
 	{
-		RHI_VALIDATION_CHECK(IsSingleRHIPipeline(Pipeline));
 		if (!IsSingleRHIPipeline(SrcPipeline) || !IsSingleRHIPipeline(DstPipeline)
-			|| (Phase != ETransitionPhase::End && Pipeline != SrcPipeline)
-			|| (Phase != ETransitionPhase::Begin && Pipeline != DstPipeline))
+			|| (Phase == ETransitionPhase::Full && SrcPipeline != DstPipeline))
 			return std::unexpected("Invalid transition pipeline.");
 
 		const auto Describe = [&](const FEntry& Entry) {
 			const auto* Image = std::get_if<FResourceIdentity::FTexture>(&Entry.Identity.Resource);
-			return FPipelineState{{Entry.Before, SrcPipeline}, {Entry.After, DstPipeline},
+			return FPipelineState{{Entry.Before, Entry.SrcPipelines}, {Entry.After, DstPipeline},
 				Image ? Image->Range : FRHITextureSubresourceRange{}, true, Entry.bDiscardTextureContents};
 		};
 
@@ -511,7 +509,7 @@ namespace Durin::RHIValidation
 			if (Phase != ETransitionPhase::End)
 			{
 				const auto Source = Entry.Before == ERHIAccess::Discard || Entry.Before == ERHIAccess::None
-					? ERHIPipeline::None : Pipeline;
+					? ERHIPipeline::None : Entry.SrcPipelines;
 				if (auto Valid = Entry.Identity.Validate(Entry.Before, Source); !Valid) return Valid;
 			}
 			std::expected<void, std::string> Result;
@@ -524,10 +522,10 @@ namespace Durin::RHIValidation
 					return;
 				}
 				const auto Active = State.AccessState.Previous;
-				if (Active.Pipelines != SrcPipeline && Active.Access != ERHIAccess::None)
+				if (Active.Pipelines != Entry.SrcPipelines && Active.Access != ERHIAccess::None)
 					Result = std::unexpected(std::format(
 						"Transition source pipelines mismatch: active={} declared={} mip={} layer={}.",
-						uint32(Active.Pipelines), uint32(SrcPipeline), Mip, Layer));
+						uint32(Active.Pipelines), uint32(Entry.SrcPipelines), Mip, Layer));
 			});
 			if (!Result) return Result;
 		}
@@ -537,7 +535,7 @@ namespace Durin::RHIValidation
 			const auto Transition = Describe(Entry);
 			Entry.Identity.UpdateStates(true, [&](FSubresourceState& State) {
 				if (Phase == ETransitionPhase::Begin) State.AccessState = Transition;
-				else State.Apply(Entry.After, Pipeline);
+				else State.Apply(Entry.After, DstPipeline);
 			});
 		}
 		return {};
@@ -618,7 +616,7 @@ namespace Durin::RHIValidation
 		}
 		else if (auto* Transition = std::get_if<FTransition>(&Op))
 		{
-			const auto Pipeline = Transition->Pipeline;
+			const auto Pipeline = Transition->GetPipeline();
 			RHI_VALIDATION_CHECK(Queues[PipelineIndex(Pipeline)].Queue == Queue);
 			if (Transition->Phase == ETransitionPhase::End && Transition->SrcPipeline != Pipeline)
 			{
@@ -766,35 +764,35 @@ namespace Durin::RHIValidation
 
 namespace Durin
 {
-	auto RHIPrivate::ResolveTransition(FRHITransitionInfo Info) -> FRHITransitionInfo
+	FRHIResolvedTransitionBatch::FRHIResolvedTransitionBatch(std::span<const FRHITransitionInfo> Infos,
+		ERHIPipeline Source, ERHIPipeline Destination)
+		: SrcPipeline(Source), DstPipeline(Destination)
 	{
-		if (Info.ExpectedBefore != ERHIAccess::Tracked && Info.RequiredAfter != ERHIAccess::Tracked) return Info;
-		const auto Published = Info.GetResource()->GetTrackedAccess();
-		if (Info.ExpectedBefore == ERHIAccess::Tracked)
+		require(IsSingleRHIPipeline(Source) && IsSingleRHIPipeline(Destination));
+		for (auto Info : Infos)
 		{
-			Info.ExpectedBefore = Published.Access;
-			require(Published.Access != ERHIAccess::Discard && (Published.Access == ERHIAccess::None || Published.Pipelines != ERHIPipeline::None));
+			auto Sources = Source;
+			if (Info.NeedsTrackedAccess())
+			{
+				const auto Published = FRHITrackedState::Read(*Info.GetResource());
+				if (Info.ExpectedBefore == ERHIAccess::Tracked)
+				{
+					Info.ExpectedBefore = Published.Access;
+					Sources = Published.Pipelines;
+					// Resolution cannot synthesize a missing queue handoff.
+					requiref((Published.Access == ERHIAccess::None && Sources == ERHIPipeline::None)
+						|| Sources == Source || Sources == ERHIPipeline::All,
+						"Tracked source pipelines {} do not include scheduled source {}.", uint32(Sources), uint32(Source));
+					require(Published.Access != ERHIAccess::Discard);
+				}
+				if (Info.RequiredAfter == ERHIAccess::Tracked) Info.RequiredAfter = Published.Access;
+				require(!Info.NeedsTrackedAccess() && Info.RequiredAfter != ERHIAccess::None
+					&& Info.RequiredAfter != ERHIAccess::Discard);
+				if (Info.Buffer) require(ValidateBufferTransition(Info));
+				else require(ValidateTextureTransition(Info));
+			}
+			Items.Push({Info, Sources});
 		}
-		if (Info.RequiredAfter == ERHIAccess::Tracked) Info.RequiredAfter = Published.Access;
-		require(Info.ExpectedBefore != ERHIAccess::Tracked && Info.RequiredAfter != ERHIAccess::Tracked
-			&& Info.RequiredAfter != ERHIAccess::None && Info.RequiredAfter != ERHIAccess::Discard);
-		// Recording checked the ranges. Only tracked access can change at replay.
-		if (Info.Buffer) require(ValidateBufferTransition(Info));
-		else require(ValidateTextureTransition(Info));
-		return Info;
-	}
-
-	auto RHIPrivate::ResolveTransitions(std::span<const FRHITransitionInfo> Infos) -> std::vector<FRHITransitionInfo>
-	{
-		std::vector<FRHITransitionInfo> Resolved;
-		if (std::ranges::any_of(Infos, [](const auto& Info) {
-			return Info.ExpectedBefore == ERHIAccess::Tracked || Info.RequiredAfter == ERHIAccess::Tracked;
-		}))
-		{
-			Resolved.reserve(Infos.size());
-			for (const auto& Info : Infos) Resolved.push_back(ResolveTransition(Info));
-		}
-		return Resolved;
 	}
 
 #if ENABLE_RHI_VALIDATION
@@ -808,6 +806,40 @@ namespace Durin
 
 	void IRHIComputeContext::RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos)
 	{
-		for (const auto& Info : Infos) PublishTrackedAccess(Info);
+		FRHICommandListBase::CheckTrackedAccess(true);
+		RHIObserveTrackedAccess(Infos);
+		for (const auto& Info : Infos) Info.Resource->TrackedAccess = Info;
+	}
+
+	auto FRHITrackedState::Read(const FRHIViewableResource& Resource) -> FRHITrackedAccess
+	{
+		FRHICommandListBase::CheckTrackedAccess(false);
+		return Resource.TrackedAccess;
+	}
+
+	void FRHITrackedState::Reset(FRHIViewableResource& Resource)
+	{
+		FRHICommandListBase::CheckTrackedAccess(true);
+		Resource.TrackedAccess = {};
+	}
+
+	void FRHITrackedState::ResetDiscardedBuffer(FRHIBuffer& Buffer)
+	{
+		Reset(Buffer);
+	}
+
+	void FRHITrackedState::AcquireImage(FRHITexture& Image, ERHIAccess Access)
+	{
+		FRHICommandListBase::CheckTrackedAccess(true);
+		Image.TrackedAccess = {Access, ERHIPipeline::Graphics};
+	}
+
+	void FRHITrackedState::SwapTextureBacking(FRHITexture& A, FRHITexture& B)
+	{
+		FRHICommandListBase::CheckTrackedAccess(true);
+		std::swap(A.TrackedAccess, B.TrackedAccess);
+#if ENABLE_RHI_VALIDATION
+		A.ValidationState.Store(B.ValidationState.Exchange(A.ValidationState.Load()));
+#endif
 	}
 }

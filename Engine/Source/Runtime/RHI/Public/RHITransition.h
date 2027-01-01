@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Containers/InlineAllocator.h"
 #include "RHIAccess.h"
 #include "RHIAPI.h"
 #include "RHIFwd.h"
@@ -58,7 +59,40 @@ namespace Durin
 
 		static auto Whole(FRHIBuffer* Buffer, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo { return {Buffer, Before, After}; }
 		static auto Whole(FRHITexture* Texture, ERHIAccess Before, ERHIAccess After) -> FRHITransitionInfo { return {Texture, Before, After}; }
+		bool NeedsTrackedAccess() const
+		{
+			return ExpectedBefore == ERHIAccess::Tracked || RequiredAfter == ERHIAccess::Tracked;
+		}
 		auto operator==(const FRHITransitionInfo&) const -> bool = default;
+	};
+
+	inline bool NeedsTrackedAccess(std::span<const FRHITransitionInfo> Infos)
+	{
+		return std::ranges::any_of(Infos, &FRHITransitionInfo::NeedsTrackedAccess);
+	}
+
+	// Queue endpoints are fixed by scheduling. Each resource retains its own source mask.
+	class FRHIResolvedTransitionBatch final
+	{
+	public:
+		struct FEntry
+		{
+			FRHITransitionInfo Barrier;
+			ERHIPipeline SrcPipelines;
+		};
+
+		FRHIResolvedTransitionBatch(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline)
+			: FRHIResolvedTransitionBatch(Infos, Pipeline, Pipeline) {}
+		RHI_API FRHIResolvedTransitionBatch(std::span<const FRHITransitionInfo> Infos,
+			ERHIPipeline Source, ERHIPipeline Destination);
+		auto Entries() const & -> std::span<const FEntry> { return Items.View(); }
+		auto Entries() const && -> std::span<const FEntry> = delete;
+
+		const ERHIPipeline SrcPipeline;
+		const ERHIPipeline DstPipeline;
+
+	private:
+		TInlineArray<FEntry, 4> Items;
 	};
 
 	struct FRHIQueueCapabilities;
@@ -97,7 +131,11 @@ namespace Durin
 		bool IsCrossPipeline() const { return GetSrcPipeline() != GetDstPipeline(); }
 		auto GetInfos() const -> const std::vector<FRHITransitionInfo>& { return Description.Infos; }
 
-		auto GetResolvedInfos() const -> const std::vector<FRHITransitionInfo>& { return Resolved.empty() ? Description.Infos : Resolved; }
+		auto GetResolvedBatch() const -> const FRHIResolvedTransitionBatch&
+		{
+			require(Resolved.has_value());
+			return *Resolved;
+		}
 
 	protected:
 		RHI_API FRHITransition(FRHITransitionDesc InDesc, const FRHIQueueCapabilities& Queues);
@@ -114,7 +152,7 @@ namespace Durin
 		std::atomic<EReplay> Pending{EReplay::Begin};
 		const size_t* ReplayOwner = nullptr;
 		void ReplayTransition(IRHIComputeContext& Context, size_t& Open, const std::shared_ptr<FRHITransition>& Self, bool bBegin);
-		std::vector<FRHITransitionInfo> Resolved;
+		std::optional<FRHIResolvedTransitionBatch> Resolved;
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 	};
 }

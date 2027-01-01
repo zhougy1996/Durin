@@ -1,4 +1,5 @@
 #include "VulkanTransition.h"
+#include "RHIThread.h"
 #include "VulkanBuffer.h"
 #include "VulkanDevice.h"
 #include "VulkanTexture.h"
@@ -9,63 +10,43 @@
 
 namespace Durin::VulkanRHI
 {
-	auto FVulkanTransitionBatch::ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>
+	void FVulkanRecordedAccess::Record(FVulkanBuffer& Buffer)
 	{
-		for (const auto& Entry : Infos)
-		{
-			if (!Entry.Buffer) continue;
-			const auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
-			if (!Buffer->IsUniformPage() && !Buffer->GetStateTracker().CanUse(Family))
-				return std::unexpected(std::format("Vulkan buffer ownership mismatch: resource={}, family={}.",
-					static_cast<const void*>(Entry.Buffer), Family));
-		}
-		for (const auto& Entry : Infos)
-		{
-			if (!Entry.Texture) continue;
-			const auto& Tracker = static_cast<FVulkanTexture*>(Entry.Texture)->GetStateTracker();
-			const auto& Range = Entry.Range;
-			if (!Tracker.CanUseOwnership(Range, Family))
-				return std::unexpected(std::format(
-					"Vulkan texture ownership mismatch: resource={}, aspects={}, mip={}+{}, layer={}+{}, family={}.",
-					static_cast<const void*>(Entry.Texture), static_cast<uint32>(Range.Aspects), Range.FirstMip,
-					Range.NumMips, Range.FirstArrayLayer, Range.NumArrayLayers, Family));
-		}
-		return {};
+		if (!Buffer.IsUniformPage()) Buffers.Push(&Buffer.GetStateTracker());
 	}
 
-	void FVulkanTransitionBatch::CommitBarrier(uint32 Family) const
+	void FVulkanRecordedAccess::Record(FVulkanTexture& Texture, FRHITextureSubresourceRange Range)
 	{
-		for (const auto& Entry : Infos)
+		Images.Push({&Texture.GetStateTracker(), Range});
+	}
+
+	void FVulkanRecordedAccess::Record(const FRHIResolvedTransitionBatch& Batch)
+	{
+		for (const auto& [Info, Sources] : Batch.Entries())
 		{
-			if (!Entry.Buffer) continue;
-			auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
-			if (!Buffer->IsUniformPage()) require(Buffer->GetStateTracker().Claim(Family));
-		}
-		for (const auto& Entry : Infos)
-		{
-			if (!Entry.Texture) continue;
-			auto& Tracker = static_cast<FVulkanTexture*>(Entry.Texture)->GetStateTracker();
-			require(Tracker.ClaimOwnership(Entry.Range, Family));
+			if (Info.Buffer) Record(*FVulkanBuffer::Cast(Info.Buffer));
+			else Record(*static_cast<FVulkanTexture*>(Info.Texture), Info.Range);
 		}
 	}
 
-	auto FVulkanRecordedAccess::ValidateOwnership(uint32 Family) const -> std::expected<void, std::string>
+	void FVulkanRecordedAccess::ValidateOwnership(uint32 Family) const
 	{
-		for (const auto* Owner : Buffers)
-			if (!Owner->CanUse(Family))
-				return std::unexpected(std::format("Vulkan buffer use ownership mismatch: owner={}, family={}.",
-					static_cast<const void*>(Owner), Family));
-		for (const auto& Use : Images)
-			if (!Use.Owner->CanUseOwnership(Use.Range, Family))
-				return std::unexpected(std::format("Vulkan image use ownership mismatch: mip={}, layer={}, family={}.",
-					Use.Range.FirstMip, Use.Range.FirstArrayLayer, Family));
-		return {};
+		require(IsInRHIExecutionThread());
+		for (const auto* Owner : Buffers.View())
+			requiref(Owner->CanUse(Family), "Vulkan buffer use ownership mismatch: owner={}, family={}.",
+				static_cast<const void*>(Owner), Family);
+		for (const auto& Use : Images.View())
+			requiref(Use.Owner->CanUseOwnership(Use.Range, Family),
+				"Vulkan image use ownership mismatch: owner={}, aspects={}, mip={}+{}, layer={}+{}, family={}.",
+				static_cast<const void*>(Use.Owner), uint32(Use.Range.Aspects), Use.Range.FirstMip,
+				Use.Range.NumMips, Use.Range.FirstArrayLayer, Use.Range.NumArrayLayers, Family);
 	}
 
-	void FVulkanRecordedAccess::CommitOwnership(uint32 Family)
+	void FVulkanRecordedAccess::CommitOwnership(uint32 Family) const
 	{
-		for (auto* Owner : Buffers) require(Owner->Claim(Family));
-		for (const auto& Use : Images) require(Use.Owner->ClaimOwnership(Use.Range, Family));
+		require(IsInRHIExecutionThread());
+		for (auto* Owner : Buffers.View()) require(Owner->Claim(Family));
+		for (const auto& Use : Images.View()) require(Use.Owner->ClaimOwnership(Use.Range, Family));
 	}
 
 	auto FVulkanTransition::GetOrCreateEvent() -> vk::Event
@@ -186,7 +167,7 @@ namespace Durin::VulkanRHI
 		}
 	};
 
-	static bool SupportsQueueAccess(FVulkanDevice& Device, ERHIPipeline Source, std::span<const FRHITransitionInfo> Infos)
+	static bool SupportsQueueAccess(FVulkanDevice& Device, ERHIPipeline Source, const auto& Infos)
 	{
 		constexpr auto GraphicsOnly = ERHIAccess::GraphicsUniformRead | ERHIAccess::GraphicsShaderRead
 			| ERHIAccess::GraphicsShaderReadWrite | ERHIAccess::VertexBufferRead | ERHIAccess::IndexBufferRead
@@ -234,9 +215,9 @@ namespace Durin::VulkanRHI
 		const bool bSameFamily = SourceFamily == DestinationFamily;
 		static std::atomic<uint64> NextId = 1;
 		// Explicit access pairs were checked at creation.
-		if (GetResolvedInfos().data() != GetInfos().data())
-			require(SupportsQueueAccess(Device, GetSrcPipeline(), GetResolvedInfos()));
-		for (const auto& Transition : GetResolvedInfos())
+		const auto Entries = GetResolvedBatch().Entries();
+		require(SupportsQueueAccess(Device, GetSrcPipeline(), Entries | std::views::transform(&FRHIResolvedTransitionBatch::FEntry::Barrier)));
+		for (const auto& [Transition, Sources] : Entries)
 		{
 			if (Transition.Texture)
 			{

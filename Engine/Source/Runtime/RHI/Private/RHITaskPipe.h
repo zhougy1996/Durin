@@ -29,17 +29,10 @@ namespace Durin::RHIPrivate
 			Tasks::FTask Gate;
 		};
 
-		explicit FTaskPipe(ETarget InTarget = ETarget::Worker) : Target(InTarget) {}
+		explicit FTaskPipe(ETarget InTarget = ETarget::Worker, Tasks::FTask Previous = {})
+			: Target(InTarget), LastEvent(std::move(Previous)) {}
 		FTaskPipe(const FTaskPipe&) = delete;
 		FTaskPipe(FTaskPipe&&) noexcept = default;
-
-		// Transfer the ordered stream between closed pipes. The incoming event
-		// already covers this pipe's earlier work.
-		auto StartAfter(Tasks::FTask Previous) -> void
-		{
-			check(!Current && !Head);
-			LastEvent = std::move(Previous);
-		}
 
 		auto Enqueue(const char* Name, const Tasks::FTask& Gate, TMoveOnlyFunction<void(FTask&)> Body) -> void
 		{

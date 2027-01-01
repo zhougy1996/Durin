@@ -80,6 +80,7 @@ namespace Durin::VulkanRHI
 			FRHITexture* Texture,
 			uint32 MipIndex,
 			uint32 ArraySlice,
+			ERHIAccess OldAccess,
 			FByteBuffer& OutData,
 			std::shared_ptr<RHIPrivate::FReadbackState> AsyncRequest = {}
 		) -> bool;

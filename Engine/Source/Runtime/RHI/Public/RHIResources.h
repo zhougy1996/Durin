@@ -575,13 +575,13 @@ namespace Durin
 
 	class FRHIViewableResource : public FRHIResource
 	{
-	public:
-		auto GetTrackedAccess() const -> FRHITrackedAccess { return TrackedAccess; }
-
 	protected:
+		explicit FRHIViewableResource(ERHIResourceType Type, FRHITrackedAccess Initial = {})
+			: FRHIResource(Type), TrackedAccess(Initial) {}
+
+	private:
+		friend class FRHITrackedState;
 		friend class IRHIComputeContext;
-		void SetTrackedAccess(FRHITrackedAccess Value) { TrackedAccess = Value; }
-		explicit FRHIViewableResource(ERHIResourceType Type) : FRHIResource(Type) {}
 		FRHITrackedAccess TrackedAccess;
 	};
 
@@ -624,13 +624,7 @@ namespace Durin
 		uint8 NumSamples = 1;
 		ETextureCreateFlags Flags = ETextureCreateFlags::None;
 		FClearValueBinding ClearValue;
-		void SwapAccess(FRHITexture& Other)
-		{
-			std::swap(TrackedAccess, Other.TrackedAccess);
-#if ENABLE_RHI_VALIDATION
-			ValidationState.Store(Other.ValidationState.Exchange(ValidationState.Load()));
-#endif
-		}
+		friend class FRHITrackedState;
 #if ENABLE_RHI_VALIDATION
 		mutable TAtomicSharedPtr<RHIValidation::FTextureState> ValidationState;
 #endif
@@ -1612,7 +1606,7 @@ namespace Durin
 	class FRHIBuffer : public FRHIViewableResource
 	{
 	public:
-		RHI_API explicit FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc);
+		RHI_API explicit FRHIBuffer(const FRHIBufferCreateDesc& InCreateDesc, FRHITrackedAccess Initial = {});
 		RHI_API ~FRHIBuffer() override;
 		// Suballocated pages can have ownership outside the graph's control.
 		virtual bool SupportsQueueHandoffs() const { return true; }

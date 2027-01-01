@@ -73,13 +73,14 @@ namespace Durin::RHIValidation
 			FResourceIdentity Identity;
 			ERHIAccess Before, After;
 			bool bDiscardTextureContents;
+			ERHIPipeline SrcPipelines;
 		};
 		std::vector<FEntry> Entries;
-		ERHIPipeline Pipeline;
 		ETransitionPhase Phase;
-		ERHIPipeline SrcPipeline = Pipeline;
-		ERHIPipeline DstPipeline = Pipeline;
-		RHI_API static auto Capture(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
+		ERHIPipeline SrcPipeline;
+		ERHIPipeline DstPipeline;
+		auto GetPipeline() const -> ERHIPipeline { return Phase == ETransitionPhase::End ? DstPipeline : SrcPipeline; }
+		RHI_API static auto Capture(const FRHIResolvedTransitionBatch& Resolved,
 			ETransitionPhase Phase = ETransitionPhase::Full) -> FTransition;
 		[[nodiscard]] RHI_API auto TryReplay() const -> std::expected<void, std::string>;
 	};
@@ -169,7 +170,7 @@ namespace Durin::RHIValidation
 				Segments.Push({Queue});
 			Segments.View().back().Operations.push_back(std::move(Op));
 		}
-		RHI_API void Transition(std::span<const FRHITransitionInfo> Infos, ERHIPipeline Pipeline,
+		RHI_API void Transition(const FRHIResolvedTransitionBatch& Resolved,
 			ETransitionPhase Phase = ETransitionPhase::Full);
 		RHI_API void SplitTransition(const FRHITransition& Split, ERHIPipeline Pipeline, ETransitionPhase Phase);
 		void Append(FOperationList List)

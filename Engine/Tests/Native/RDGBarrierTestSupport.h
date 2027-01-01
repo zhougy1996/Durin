@@ -61,14 +61,9 @@ namespace Durin
 		{ ADD_FAILURE() << "Unexpected backend operation: RHISetGraphicsPipelineState"; }
 		auto RHIBindIndexBuffer(FRHIBuffer* IndexBuffer, uint32 Offset) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIBindIndexBuffer"; }
-		// This fixture records barriers without executing a validating backend.
-		void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
+		void RHITransition(const FRHIResolvedTransitionBatch& Infos) override
 		{
-			for (const auto& Info : Infos) PublishTrackedAccess(Info);
-		}
-		void RHITransition(std::span<const FRHITransitionInfo> Infos) override
-		{
-			Transitions.insert(Transitions.end(), Infos.begin(), Infos.end());
+			for (const auto& Entry : Infos.Entries()) Transitions.push_back(Entry.Barrier);
 		}
 		void RHIBeginTransition(const std::shared_ptr<FRHITransition>&) override {}
 		void RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) override

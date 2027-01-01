@@ -103,6 +103,10 @@ namespace Durin::VulkanRHI
 					Commands.QueueCommandList(std::move(Finite));
 				}
 				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				const auto& ForwardEntry = ToCompute->GetResolvedBatch().Entries().front();
+				EXPECT_EQ(ForwardEntry.SrcPipelines, G);
+				EXPECT_EQ(ForwardEntry.Barrier, Forward.Infos.front());
+				EXPECT_EQ(ToGraphics->GetResolvedBatch().Entries().front().SrcPipelines, C);
 				EXPECT_EQ(Release.GetState(), ERHIGPUSubmissionState::Pending);
 				EXPECT_EQ(Compute.GetState(), ERHIGPUSubmissionState::Pending);
 				EXPECT_EQ(Join.GetState(), ERHIGPUSubmissionState::Pending);

@@ -204,16 +204,16 @@ namespace Durin::RHICommandListTest
 		{
 			Operations.emplace_back("IndexBuffer");
 		}
-		void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+		void RHITransition(const FRHIResolvedTransitionBatch& Infos) override
 		{
 			Operations.emplace_back("Transition");
 			OperationThreadRoles.emplace_back(IsInRHIThread());
 			ObservedBufferTransitions.clear();
 			ObservedTextureTransitions.clear();
-			for (const auto& Info : Infos)
+			for (const auto& [Info, Sources] : Infos.Entries())
 				(Info.Buffer ? ObservedBufferTransitions : ObservedTextureTransitions).push_back(Info);
 		}
-		void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
+		void RHIObserveTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
 		{
 			PublishedAccesses.assign(Infos.begin(), Infos.end());
 		}

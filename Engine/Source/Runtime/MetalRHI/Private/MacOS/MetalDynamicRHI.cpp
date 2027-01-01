@@ -28,16 +28,21 @@
 namespace Durin
 {
 
+	static auto InitialBufferAccess(const FRHIBufferCreateDesc& Desc) -> ERHIAccess
+	{
+		const auto Access = GetMetalCanonicalBufferAccess(Desc.Usage);
+		return Access == ERHIAccess::None ? ERHIAccess::HostWrite : Access;
+	}
+
 	FMetalBuffer::FMetalBuffer(const FRHIBufferCreateDesc& Desc, NS::SharedPtr<MTL::Buffer> InBuffer,
 		std::shared_ptr<FMetalPlacement> InPlacement)
-		: FRHIBuffer(Desc), Buffer(std::move(InBuffer)), Placement(std::move(InPlacement))
+		: FRHIBuffer(Desc, Desc.InitialData.Data && Desc.InitialData.Size && Desc.InitialData.Size == Desc.Size
+			? FRHITrackedAccess{InitialBufferAccess(Desc), ERHIPipeline::Graphics} : FRHITrackedAccess{})
+		, Buffer(std::move(InBuffer)), Placement(std::move(InPlacement))
 	{
 		if (Desc.InitialData.Data && Desc.InitialData.Size)
 		{
-			const auto CanonicalAccess = GetMetalCanonicalBufferAccess(Desc.Usage);
-			const auto Access = CanonicalAccess == ERHIAccess::None ? ERHIAccess::HostWrite : CanonicalAccess;
-			RHIValidation::SetAccess({this}, Access);
-			if (Desc.InitialData.Size == Desc.Size) SetTrackedAccess({Access, ERHIPipeline::Graphics});
+			RHIValidation::SetAccess({this}, InitialBufferAccess(Desc));
 		}
 	}
 

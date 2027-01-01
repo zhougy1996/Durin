@@ -147,7 +147,7 @@ namespace Durin
 		auto Upload = Data.empty() ? nullptr : FRHIBufferUploadData::Copy(Data);
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 		for (auto* Reference : References) Owners.emplace_back(Reference);
-		EnqueueLambda(EThreadFence::Enabled, [Buffer = TRefCountPtr<FRHIUniformBuffer>(Buffer),
+		EnqueueMutation([Buffer = TRefCountPtr<FRHIUniformBuffer>(Buffer),
 			Upload = std::move(Upload), Owners = std::move(Owners)]() mutable {
 			std::vector<FRHIResource*> References;
 			for (const auto& Owner : Owners) References.push_back(Owner.GetReference());

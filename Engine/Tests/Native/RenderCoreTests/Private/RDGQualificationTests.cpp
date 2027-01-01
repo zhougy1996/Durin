@@ -23,7 +23,7 @@ namespace Durin
 			{
 				void RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) override {}
 				void RHIEndRenderPass() override {}
-				void RHITransition(std::span<const FRHITransitionInfo>) override {}
+				void RHITransition(const FRHIResolvedTransitionBatch&) override {}
 			};
 
 			FContext Backend;

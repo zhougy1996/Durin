@@ -92,32 +92,18 @@ namespace Durin
 		FRHICommandListBase(const FRHICommandListBase&) = delete;
 		auto operator=(const FRHICommandListBase&) -> FRHICommandListBase& = delete;
 
-		// Enable when replay changes resource state visible to later translations.
-		// Owner affinity alone does not require a mutation fence.
-		enum class EThreadFence : uint8 { Disabled, Enabled };
-
-		// Stores an owned callable in the command arena. Captures must own every
-		// value they need when the callable eventually replays. Native work must
-		// retain its own GPU dependencies beyond that CPU batch.
+		// Both callbacks run on the owner. Only a mutation can change resources
+		// visible to later translation. Captures must own their replay inputs.
 		template<typename CallableType>
 		auto EnqueueLambda(CallableType&& Callable) -> void
 		{
-			EnqueueLambda(EThreadFence::Disabled, std::forward<CallableType>(Callable));
+			RecordCallback<EEffect::None>(std::forward<CallableType>(Callable));
 		}
 
 		template<typename CallableType>
-		auto EnqueueLambda(EThreadFence ThreadFence, CallableType&& Callable) -> void
+		auto EnqueueMutation(CallableType&& Callable) -> void
 		{
-			using FStoredCallable = std::remove_cvref_t<CallableType>;
-			static_assert(std::is_invocable_r_v<void, FStoredCallable&>);
-			struct FLambdaCommand
-			{
-				FStoredCallable Function;
-				auto Execute(FRHICommandListBase&) -> void { std::invoke(Function); }
-			};
-			auto* Node = ConstructCommand<FLambdaCommand>(ECommandAccess::Serial, std::forward<CallableType>(Callable));
-			CommitCommand(*Node);
-			if (ThreadFence == EThreadFence::Enabled) MarkMutationFence();
+			RecordCallback<EEffect::Mutation>(std::forward<CallableType>(Callable));
 		}
 
 		RHI_API auto IsRecording() const -> bool;
@@ -182,7 +168,21 @@ namespace Durin
 		};
 		static_assert(sizeof(FRHICommandBase) == 2 * sizeof(void*));
 
-		template<typename CommandType>
+		enum class ETranslation : uint8 { Ordered, Graphics, Primary, Transfer };
+		enum class EEffect : uint8 { None, ReadTracked, Mutation };
+
+		struct FEffectScope
+		{
+			RHI_API explicit FEffectScope(EEffect Effect);
+			RHI_API ~FEffectScope();
+			EEffect Previous;
+		};
+		static thread_local EEffect ActiveEffect;
+		friend class FRHITrackedState;
+		friend class IRHIComputeContext;
+		static void CheckTrackedAccess(bool Write);
+
+		template<typename CommandType, EEffect Effect>
 		struct TRHICommand final : FRHICommandBase
 		{
 			template<typename... ArgumentTypes>
@@ -191,46 +191,58 @@ namespace Durin
 
 			auto ExecuteAndDestruct(FRHICommandListBase& Context) -> void override
 			{
-				Payload.Execute(Context);
+				if constexpr (Effect == EEffect::None)
+					Payload.Execute(Context);
+				else
+				{
+					FEffectScope Scope(Effect);
+					Payload.Execute(Context);
+				}
 				std::destroy_at(this);
 			}
 
 			CommandType Payload;
 		};
 
-		enum class ECommandAccess : uint8 { Serial, Graphics, Primary, Transfer };
-		RHI_API auto AllocateCommand(size_t Size, size_t Alignment, ECommandAccess Access) -> void*;
-		RHI_API auto CommitCommand(FRHICommandBase& Command) -> void;
+		RHI_API auto AllocateCommand(size_t Size, size_t Alignment, ETranslation Translation) -> void*;
+		RHI_API auto CommitCommand(FRHICommandBase& Command, EEffect Effect) -> void;
 
-		template<typename CommandType, typename... ArgumentTypes>
-		auto ConstructCommand(ECommandAccess Access, ArgumentTypes&&... Arguments) -> TRHICommand<CommandType>*
-		{
-			using FRecord = TRHICommand<CommandType>;
-			static_assert(alignof(FRecord) <= alignof(std::max_align_t));
-			void* Memory = AllocateCommand(sizeof(FRecord), alignof(FRecord), Access);
-			return std::construct_at(static_cast<FRecord*>(Memory), std::forward<ArgumentTypes>(Arguments)...);
-		}
-
-		template<typename CommandType, ECommandAccess Access = ECommandAccess::Serial, typename... ArgumentTypes>
+		template<typename CommandType, ETranslation Translation, EEffect Effect = EEffect::None, typename... ArgumentTypes>
 		auto RecordCommand(ArgumentTypes&&... Arguments) -> CommandType*
 		{
-			auto* Node = ConstructCommand<CommandType>(Access, std::forward<ArgumentTypes>(Arguments)...);
-			CommitCommand(*Node);
+			static_assert(Effect != EEffect::Mutation || Translation == ETranslation::Ordered);
+			using FRecord = TRHICommand<CommandType, Effect>;
+			static_assert(alignof(FRecord) <= alignof(std::max_align_t));
+			void* Memory = AllocateCommand(sizeof(FRecord), alignof(FRecord), Translation);
+			auto* Node = std::construct_at(static_cast<FRecord*>(Memory), std::forward<ArgumentTypes>(Arguments)...);
+			CommitCommand(*Node, Effect);
 			return &Node->Payload;
 		}
-		RHI_API auto MarkMutationFence() -> void;
+
 		template<typename CommandType, typename... ArgumentTypes>
 		auto RecordMutation(ArgumentTypes&&... Arguments) -> void
 		{
-			RecordCommand<CommandType>(std::forward<ArgumentTypes>(Arguments)...);
-			MarkMutationFence();
+			RecordCommand<CommandType, ETranslation::Ordered, EEffect::Mutation>(std::forward<ArgumentTypes>(Arguments)...);
+		}
+
+		template<EEffect Effect, typename CallableType>
+		auto RecordCallback(CallableType&& Callable) -> void
+		{
+			using FStoredCallable = std::remove_cvref_t<CallableType>;
+			static_assert(std::is_invocable_r_v<void, FStoredCallable&>);
+			struct FLambdaCommand
+			{
+				FStoredCallable Function;
+				auto Execute(FRHICommandListBase&) -> void { std::invoke(Function); }
+			};
+			RecordCommand<FLambdaCommand, ETranslation::Ordered, Effect>(std::forward<CallableType>(Callable));
 		}
 
 		// Only for commands whose replay reads immutable inputs and writes to its assigned context.
 		template<typename CommandType, typename... ArgumentTypes>
 		auto RecordIndependentGraphicsCommand(ArgumentTypes&&... Arguments) -> void
 		{
-			RecordCommand<CommandType, ECommandAccess::Graphics>(std::forward<ArgumentTypes>(Arguments)...);
+			RecordCommand<CommandType, ETranslation::Graphics>(std::forward<ArgumentTypes>(Arguments)...);
 		}
 		friend auto PipelineStateCache::GetAndOrCreateGraphicsPipelineState(FRHICommandList&,
 			const FGraphicsPipelineStateInitializer&, FName) -> FGraphicsPipelineStateRef;

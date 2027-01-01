@@ -1,3 +1,4 @@
+#include "Backend/RHITrackedState.h"
 #include "../../TestShaderCode.h"
 #include "RHIBufferUploadData.h"
 #include "Backend/RHITextureUpload.h"
@@ -854,23 +855,22 @@ namespace Durin
 		{
 			std::array<ERHIAccess, 3> Access{ERHIAccess::Discard, ERHIAccess::Discard, ERHIAccess::Discard};
 			std::vector<ERHIAccess> Published;
-			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			void RHITransition(const FRHIResolvedTransitionBatch& Infos) override
 			{
-				for (const auto& Info : Infos)
+				for (const auto& [Info, Sources] : Infos.Entries())
 					for (uint32 Mip = Info.Range.FirstMip; Mip < Info.Range.FirstMip + Info.Range.NumMips; ++Mip)
 					{
 						EXPECT_EQ(Info.ExpectedBefore, Access[Mip]) << Mip;
 						Access[Mip] = Info.RequiredAfter;
 					}
 			}
-			void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
+			void RHIObserveTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
 			{
 				for (const auto& Info : Infos)
 				{
 					for (const auto State : Access) EXPECT_EQ(State, Info.Access);
 					Published.push_back(Info.Access);
 				}
-				FBarrierRecordingContext::RHISetTrackedAccess(Infos);
 			}
 		} Backend;
 		FRHICommandListExecutor Executor(Backend);
@@ -904,9 +904,9 @@ namespace Durin
 		struct FContext final : FBarrierRecordingContext
 		{
 			std::vector<ERHIAccess> Before;
-			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			void RHITransition(const FRHIResolvedTransitionBatch& Infos) override
 			{
-				for (const auto& Info : Infos) Before.push_back(Info.ExpectedBefore);
+				for (const auto& [Info, Sources] : Infos.Entries()) Before.push_back(Info.ExpectedBefore);
 			}
 		};
 		for (const auto Extra : {EBufferUsageFlags::None, EBufferUsageFlags::Dynamic})
@@ -3083,7 +3083,7 @@ namespace Durin
 		{
 		public:
 			FRHITexture* Expected = nullptr;
-			void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
+			void RHIObserveTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
 			{
 				for (const auto& Info : Infos)
 				{
@@ -3092,7 +3092,6 @@ namespace Durin
 						for (uint32 Mip = 0; Mip < Expected->GetNumMips(); ++Mip)
 							EXPECT_EQ(LastAccess({Expected, {ERHITextureAspect::Color, Mip, 1, Layer, 1}}), Info.Access);
 				}
-				FBarrierRecordingContext::RHISetTrackedAccess(Infos);
 			}
 		} Backend;
 		FRHICommandListExecutor Executor(Backend);
@@ -3110,8 +3109,8 @@ namespace Durin
 				ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute);
 		Graph.Execute(Commands);
 		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-		EXPECT_EQ(Physical->GetTrackedAccess().Access, ERHIAccess::TransferRead);
-		EXPECT_EQ(Physical->GetTrackedAccess().Pipelines, ERHIPipeline::Graphics);
+		EXPECT_EQ(FRHITrackedState::Read(*Physical).Access, ERHIAccess::TransferRead);
+		EXPECT_EQ(FRHITrackedState::Read(*Physical).Pipelines, ERHIPipeline::Graphics);
 	}
 
 	TEST_F(FRDGTests, TrackedLayersPublishFinalAccessOnEachBacking)
@@ -3147,7 +3146,7 @@ namespace Durin
 		}
 		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		for (const auto& Physical : Backings)
-			EXPECT_EQ(Physical->GetTrackedAccess().Access, ERHIAccess::TransferRead);
+			EXPECT_EQ(FRHITrackedState::Read(*Physical).Access, ERHIAccess::TransferRead);
 	}
 
 	TEST_F(FRDGTests, BufferCopyWithoutSchedulerRetainsRequestAndPropagatesFailure)

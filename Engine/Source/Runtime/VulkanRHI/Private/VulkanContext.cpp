@@ -1,3 +1,4 @@
+#include "Backend/RHITrackedState.h"
 #include "Backend/RHIRenderPass.h"
 #include "VulkanContext.h"
 
@@ -39,9 +40,9 @@ namespace Durin::VulkanRHI
 
 		// Read mutable state only on the ordered replay path. The exact access
 		// mask is already the complete source, even when contents are discarded.
-		void PrepareBufferBarriers(std::span<const FRHITransitionInfo> Transitions, auto Emit)
+		void PrepareBufferBarriers(std::span<const FRHIResolvedTransitionBatch::FEntry> Transitions, auto Emit)
 		{
-			for (const auto& Entry : Transitions)
+			for (const auto& [Entry, Sources] : Transitions)
 			{
 				if (!Entry.Buffer) continue;
 				auto* Buffer = FVulkanBuffer::Cast(Entry.Buffer);
@@ -51,9 +52,9 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		void PrepareImageBarriers(std::span<const FRHITransitionInfo> Transitions, auto Emit)
+		void PrepareImageBarriers(std::span<const FRHIResolvedTransitionBatch::FEntry> Transitions, auto Emit)
 		{
-			for (const auto& Entry : Transitions)
+			for (const auto& [Entry, Sources] : Transitions)
 			{
 				if (!Entry.Texture) continue;
 				auto* Texture = static_cast<FVulkanTexture*>(Entry.Texture);
@@ -66,14 +67,14 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		auto BuildBarrierSet(const FVulkanTransitionBatch& Batch) -> FVulkanBarrierSet
+		auto BuildBarrierSet(const FRHIResolvedTransitionBatch& Batch) -> FVulkanBarrierSet
 		{
 			FVulkanBarrierSet Result;
-			Result.Buffers.reserve(Batch.Infos.size());
-			PrepareBufferBarriers(Batch.Infos,
+			Result.Buffers.reserve(Batch.Entries().size());
+			PrepareBufferBarriers(Batch.Entries(),
 				[&](const FVulkanBufferBarrier& Input) { Result.Buffers.push_back(Input.EncodeSync2()); });
-			Result.Images.reserve(Batch.Infos.size());
-			PrepareImageBarriers(Batch.Infos,
+			Result.Images.reserve(Batch.Entries().size());
+			PrepareImageBarriers(Batch.Entries(),
 				[&](const FVulkanImageBarrier& Input) { Result.Images.push_back(Input.EncodeSync2()); });
 			return Result;
 		}
@@ -448,8 +449,7 @@ namespace Durin::VulkanRHI
 			for (const auto& Result : Children)
 			{
 				const auto& Child = static_cast<const FVulkanRenderPassChild&>(*Result);
-				const auto Valid = Child.RecordedAccess.ValidateOwnership(Family);
-				requiref(Valid, "{}", Valid.error());
+				Child.RecordedAccess.ValidateOwnership(Family);
 			}
 			Handles.reserve(Children.size());
 			for (auto& Result : Children)
@@ -745,45 +745,34 @@ namespace Durin::VulkanRHI
 	void FVulkanCommandListContext::UseBufferRange(FVulkanBuffer* Buffer, uint64 Offset, uint64 Size)
 	{
 		require(Size && Offset <= Buffer->GetSize() && Size <= Buffer->GetSize() - Offset);
-		if (!Buffer->IsUniformPage())
-		{
-			auto& Owner = Buffer->GetStateTracker();
-			if (bIndependentPrimary || Inheritance)
-				RecordedAccess.Buffers.push_back(&Owner);
-			else
-				require(Owner.Claim(Queue->GetFamilyIndex()));
-		}
+		if (bIndependentPrimary || Inheritance) RecordedAccess.Record(*Buffer);
+		else if (!Buffer->IsUniformPage()) require(Buffer->GetStateTracker().Claim(Queue->GetFamilyIndex()));
 	}
 
 	void FVulkanCommandListContext::UseTextureRange(FVulkanTexture* Texture, FRHITextureSubresourceRange Range)
 	{
-		auto& Owner = Texture->GetStateTracker();
-		if (bIndependentPrimary || Inheritance)
-			RecordedAccess.Images.push_back({&Owner, Range});
-		else
-			require(Owner.ClaimOwnership(Range, Queue->GetFamilyIndex()));
+		if (bIndependentPrimary || Inheritance) RecordedAccess.Record(*Texture, Range);
+		else require(Texture->GetStateTracker().ClaimOwnership(Range, Queue->GetFamilyIndex()));
 	}
 
-	void FVulkanCommandListContext::RecordBarriers(const FVulkanTransitionBatch& Batch)
+	void FVulkanCommandListContext::RHITransition(const FRHIResolvedTransitionBatch& Batch)
 	{
 		CheckRecordingThread();
 		require(!Inheritance);
+		// A primary transfers its complete access log to ordered submission.
+		// The owner consumes a local snapshot immediately around native encoding.
+		FVulkanRecordedAccess Local;
 		if (bIndependentPrimary)
 		{
 			require(Queue == Device.GetGraphicsQueue() && GetPipeline() == ERHIPipeline::Graphics);
-			// Capture the same owners as ordinary uses before a later rename can redirect a handle.
-			for (const auto& Entry : Batch.Infos)
-			{
-				if (Entry.Buffer) UseBufferRange(FVulkanBuffer::Cast(Entry.Buffer), 0, Entry.Buffer->GetSize());
-				else UseTextureRange(static_cast<FVulkanTexture*>(Entry.Texture), Entry.Range);
-			}
+			RecordedAccess.Record(Batch);
 		}
 		else
 		{
-			const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
-			requiref(Valid, "{}", Valid.error());
+			Local.Record(Batch);
+			Local.ValidateOwnership(Queue->GetFamilyIndex());
 		}
-		for (const auto& Entry : Batch.Infos)
+		for (const auto& [Entry, Sources] : Batch.Entries())
 			if (Entry.Buffer) RetainWriteRange(FVulkanBuffer::Cast(Entry.Buffer)->GetWriteRange());
 		auto Commands = GetCommandBuffer()->GetHandle();
 		const auto* Capabilities = RHI->RHIGetCapabilities();
@@ -803,36 +792,23 @@ namespace Durin::VulkanRHI
 			FVulkanLegacyStages BufferStages, ImageStages;
 			std::vector<vk::BufferMemoryBarrier> Buffers;
 			std::vector<vk::ImageMemoryBarrier> Images;
-			Buffers.reserve(Batch.Infos.size());
-			Images.reserve(Batch.Infos.size());
-			PrepareBufferBarriers(Batch.Infos,
+			Buffers.reserve(Batch.Entries().size());
+			Images.reserve(Batch.Entries().size());
+			PrepareBufferBarriers(Batch.Entries(),
 				[&](const FVulkanBufferBarrier& Input) { Buffers.push_back(Input.EncodeLegacy(BufferStages)); });
-			PrepareImageBarriers(Batch.Infos,
+			PrepareImageBarriers(Batch.Entries(),
 				[&](const FVulkanImageBarrier& Input) { Images.push_back(Input.EncodeLegacy(ImageStages)); });
 			if (!Buffers.empty())
 				Commands.pipelineBarrier(BufferStages.Source, BufferStages.Destination, {}, {}, Buffers, {});
 			if (!Images.empty())
 				Commands.pipelineBarrier(ImageStages.Source, ImageStages.Destination, {}, {}, {}, Images);
 		}
-		if (bIndependentPrimary) return;
-		Batch.CommitBarrier(Queue->GetFamilyIndex());
-	}
-
-	void FVulkanCommandListContext::RHITransition(std::span<const FRHITransitionInfo> Infos)
-	{
-		RecordBarriers({Infos});
+		if (!bIndependentPrimary) Local.CommitOwnership(Queue->GetFamilyIndex());
 	}
 
 	auto FVulkanCommandListContext::RHIAliasingBarrier(const FRHITransientAliasingBarrier& Handoff) -> void
 	{
 		CheckRHIExecutionThread();
-		// A pooled handle must not resolve Tracked against its previous occupant.
-		for (auto* Resource : {Handoff.Before, Handoff.After})
-		{
-			if (!Resource) continue;
-			require(Resource->GetResourceType() == ERHIResourceType::Texture || Resource->GetResourceType() == ERHIResourceType::Buffer);
-			PublishTrackedAccess({static_cast<FRHIViewableResource*>(Resource), ERHIAccess::None, ERHIPipeline::None});
-		}
 		if (!Handoff.After) return; // No memory dependency until the next acquisition.
 		const vk::MemoryBarrier Barrier(vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
 			vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
@@ -881,12 +857,13 @@ namespace Durin::VulkanRHI
 		if (Transition->GetInfos().empty()) return;
 		VulkanTransition->LocalQueue = Queue->GetId();
 		if (!Device.GetQueueCapabilities().bSplitBarriers) return;
-		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
-		const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
-		requiref(Valid, "{}", Valid.error());
+		const auto& Batch = Transition->GetResolvedBatch();
+		FVulkanRecordedAccess Access;
+		Access.Record(Batch);
+		Access.ValidateOwnership(Queue->GetFamilyIndex());
 		// Renames replace the entire allocation. Keep event pairs on stable backings.
-		if (std::ranges::any_of(Batch.Infos, [](const auto& Entry) {
-			return Entry.Buffer && EnumHasAnyFlags(Entry.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard);
+		if (std::ranges::any_of(Batch.Entries(), [](const auto& Entry) {
+			return Entry.Barrier.Buffer && EnumHasAnyFlags(Entry.Barrier.Buffer->GetUsage(), EBufferUsageFlags::CPUWriteDiscard);
 		})) return;
 		auto Barriers = BuildBarrierSet(Batch);
 		const auto EmptyBarrier = vk::MemoryBarrier2().setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
@@ -922,10 +899,11 @@ namespace Durin::VulkanRHI
 		}
 		requiref(VulkanTransition->LocalQueue == Queue->GetId(),
 			"Vulkan split transition must end on the physical queue where it began.");
-		const FVulkanTransitionBatch Batch{Transition->GetResolvedInfos()};
-		if (!VulkanTransition->GetEvent()) return RecordBarriers(Batch);
-		const auto Valid = Batch.ValidateOwnership(Queue->GetFamilyIndex());
-		requiref(Valid, "{}", Valid.error());
+		const auto& Batch = Transition->GetResolvedBatch();
+		if (!VulkanTransition->GetEvent()) return RHITransition(Batch);
+		FVulkanRecordedAccess Access;
+		Access.Record(Batch);
+		Access.ValidateOwnership(Queue->GetFamilyIndex());
 		auto Barriers = BuildBarrierSet(Batch);
 		const std::array Events{VulkanTransition->GetEvent()};
 		const auto EmptyBarrier = vk::MemoryBarrier2().setSrcStageMask(vk::PipelineStageFlagBits2::eAllCommands)
@@ -936,7 +914,7 @@ namespace Durin::VulkanRHI
 			.setBufferMemoryBarriers(Barriers.Buffers)
 			.setImageMemoryBarriers(Barriers.Images)};
 		GetCommandBuffer()->GetHandle().waitEvents2(Events, Dependencies);
-		Batch.CommitBarrier(Queue->GetFamilyIndex());
+		Access.CommitOwnership(Queue->GetFamilyIndex());
 	}
 
 	auto FVulkanCommandListContext::RHIWriteBuffer(
@@ -962,7 +940,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		return RHI->ReadTexture2D(
-			*this, Texture, MipIndex, ArraySlice, OutData);
+			*this, Texture, MipIndex, ArraySlice, Texture ? FRHITrackedState::Read(*Texture).Access : ERHIAccess::None, OutData);
 	}
 
 	auto FVulkanCommandListContext::RHIEnqueueTextureReadback(FRHITexture* Texture,
@@ -971,18 +949,20 @@ namespace Durin::VulkanRHI
 		CheckRHIExecutionThread();
 		if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
 		RHIPollReadbacks();
+		const auto Access = Texture ? FRHITrackedState::Read(*Texture).Access : ERHIAccess::None;
 		if (Request->IsSnapshot())
 		{
 			// Only private immutable copies may be deferred. Ordinary reads must
 			// observe the texture at this point in the command stream.
 			if (Snapshots.size() >= 64) return Request->Fail();
-			Snapshots.push_back({FTextureRHIRef(Texture), std::move(Request)});
+			// Capture access here. Later polling has no permission to inspect tracked state.
+			Snapshots.push_back({FTextureRHIRef(Texture), Access, std::move(Request)});
 			SubmitSnapshots();
 			return;
 		}
 		FByteBuffer Unused;
 		if (PendingReadbacks.size() >= 8
-			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Unused, Request)) Request->Fail();
+			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Access, Unused, Request)) Request->Fail();
 	}
 
 	auto FVulkanCommandListContext::RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
@@ -995,11 +975,11 @@ namespace Durin::VulkanRHI
 		auto Range = TryAcquireReadbackRange(NumBytes, std::max<uint64>(16, Device.GetGpuProperties().limits.nonCoherentAtomSize));
 		if (!Range) { Request->Fail(); return; }
 		const std::array Before{FRHITransitionInfo{Range.GetBuffer(), ERHIAccess::Discard, ERHIAccess::TransferWrite}};
-		GetHighestLevelContext().RHITransition(Before);
+		GetHighestLevelContext().TransitionLocal(Before);
 		const std::array Regions{FRHIBufferCopyRegion{Offset, Range.GetOffset(), NumBytes}};
 		GetHighestLevelContext().RHICopyBuffer(Source, Range.GetBuffer(), Regions);
 		const std::array After{FRHITransitionInfo{Range.GetBuffer(), ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
-		GetHighestLevelContext().RHITransition(After);
+		GetHighestLevelContext().TransitionLocal(After);
 		SubmitReadback(std::move(Range), std::move(Request));
 	}
 
@@ -1009,7 +989,7 @@ namespace Durin::VulkanRHI
 		{
 			auto& Next = Snapshots.front();
 			FByteBuffer Unused;
-			if (!RHI->ReadTexture2D(*this, Next.Texture, 0, 0, Unused, Next.Request))
+			if (!RHI->ReadTexture2D(*this, Next.Texture, 0, 0, Next.Access, Unused, Next.Request))
 			{
 				if (!PendingReadbacks.empty()) break;
 				Next.Request->Fail();

@@ -262,20 +262,22 @@ namespace Durin::VulkanRHI
 				const std::array<uint32, 4> Expected{0x01234567, 0x89abcdef, 0x76543210, 0xfedcba98};
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.WriteBuffer(Source, 8, std::as_bytes(std::span{Expected}));
-				Commands.Transition(std::array{FRHITransitionInfo::Whole(Middle, Discard, Write),
-					FRHITransitionInfo::Whole(Output, Discard, Write), FRHITransitionInfo::Whole(Texture, Discard, Write)});
-				Commands.GetExecutor().SubmitFence(ERHISubmitFlags::None).Wait();
+				Commands.SetTrackedAccess(std::array{FRHITrackedAccessInfo{Source.GetReference(), Write, ERHIPipeline::Graphics}});
+				Commands.Transition(std::array{FRHITransitionInfo::Whole(Output, Discard, Write), FRHITransitionInfo::Whole(Texture, Discard, Write)});
 
+				// Record before the preceding publication has replayed. Both lists
+				// must read that version, even when they share a translation job.
 				FRHICommandList A, B;
 				A.SwitchPipeline(ERHIPipeline::Graphics);
-				A.TransitionInternal(std::array{FRHITransitionInfo{Source, Write, Read},
-					FRHITransitionInfo::Whole(Texture, Write, Sample)});
+				A.TransitionInternal(std::array{FRHITransitionInfo{Source, ERHIAccess::Tracked, Read},
+					FRHITransitionInfo{Middle, ERHIAccess::Tracked, Write},
+					FRHITransitionInfo::Whole(Texture, ERHIAccess::Tracked, Sample)});
 				A.CopyBuffer(Source, Middle, std::array{FRHIBufferCopyRegion{8, 12, 16}});
-				A.TransitionInternal({Source, Read, Write});
+				A.TransitionInternal({Source, Read, ERHIAccess::Tracked});
 				A.FinishRecording();
 				B.SwitchPipeline(ERHIPipeline::Graphics);
 				B.TransitionInternal(std::array{FRHITransitionInfo{Middle, Write, Read},
-					FRHITransitionInfo::Whole(Texture, Sample, Write)});
+					FRHITransitionInfo::Whole(Texture, Sample, ERHIAccess::Tracked)});
 				B.CopyBuffer(Middle, Output, std::array{FRHIBufferCopyRegion{12, 4, 16}});
 				B.TransitionInternal({Output, Write, Read});
 				B.FinishRecording();

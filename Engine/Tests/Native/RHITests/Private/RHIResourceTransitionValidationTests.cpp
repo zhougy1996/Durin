@@ -1,4 +1,3 @@
-#include "Backend/RHITransitionResolution.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
@@ -27,7 +26,7 @@ namespace Durin
 			FRHITransitionInfo{Image, Untouched, ERHIAccess::None, Write},
 			FRHITransitionInfo{Image, Last, ERHIAccess::None, Write, true}};
 		// Nonfatal replay lets the test inspect both entries after rejection.
-		EXPECT_FALSE(FTransition::Capture(Batch, Graphics).TryReplay());
+		EXPECT_FALSE(FTransition::Capture({Batch, Graphics}).TryReplay());
 		EXPECT_EQ(Image->GetValidationState().Get(ERHITextureAspect::Color, 1, 0), ERHIAccess::None);
 		EXPECT_TRUE(FResourceIdentity(Batch[1]).Validate(Read, Graphics));
 #endif
@@ -39,8 +38,7 @@ namespace Durin
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Views", 64, 4, EBufferUsageFlags::DestinationCopy));
 		const RHIValidation::FResourceIdentity Last(Buffer, 48, 16);
 		RHIValidation::FTracker Tracker;
-		Tracker.Transition(std::array{FRHITransitionInfo{Buffer, ERHIAccess::None, ERHIAccess::TransferWrite}},
-			ERHIPipeline::Graphics);
+		Tracker.Transition({std::array{FRHITransitionInfo{Buffer, ERHIAccess::None, ERHIAccess::TransferWrite}}, ERHIPipeline::Graphics});
 		RHIValidation::FQueueReplay Replay;
 		Replay.Submit(Tracker.Finalize());
 		Replay.Drain();
@@ -230,38 +228,6 @@ namespace Durin
 		Invalid.RequiredAfter = ERHIAccess::ComputeShaderRead;
 		const auto BufferTransitionResult6 = ValidateBufferTransition(Invalid);
 		ASSERT_FALSE(BufferTransitionResult6);
-	}
-
-	TEST(FRHIResourceTransitionValidationTests, ResolvesPublishedStateWithoutChangingExplicitPairs)
-	{
-		constexpr auto Read = ERHIAccess::ComputeShaderRead;
-		constexpr auto Write = ERHIAccess::TransferWrite;
-		struct FPublishedTexture : FRHITexture
-		{
-			using FRHITexture::FRHITexture;
-			using FRHITexture::SetTrackedAccess;
-		};
-		FPublishedTexture Published(FRHITextureCreateDesc::Create2D("Published", 8, 8, EPixelFormat::RGBA8_UNORM)
-			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy));
-		Published.SetTrackedAccess({Read, ERHIPipeline::AsyncCompute});
-		auto Info = FRHITransitionInfo::Whole(&Published, ERHIAccess::Tracked, Write);
-		ASSERT_TRUE(ValidateTextureTransition(Info));
-		const auto Import = RHIPrivate::ResolveTransition(Info);
-		EXPECT_EQ(Import.ExpectedBefore, Read);
-		EXPECT_EQ(Info.ExpectedBefore, ERHIAccess::Tracked);
-		EXPECT_EQ(Import.RequiredAfter, Write);
-		Info.ExpectedBefore = Write;
-		Info.RequiredAfter = ERHIAccess::Tracked;
-		const auto Restore = RHIPrivate::ResolveTransition(Info);
-		EXPECT_EQ(Restore.ExpectedBefore, Write);
-		EXPECT_EQ(Restore.RequiredAfter, Read);
-		EXPECT_EQ(Info.RequiredAfter, ERHIAccess::Tracked);
-		Info.RequiredAfter = ERHIAccess::GraphicsShaderRead;
-		EXPECT_EQ(RHIPrivate::ResolveTransition(Info), Info);
-		const FRHITrackedAccessInfo Final{&Published, Read, ERHIPipeline::Graphics};
-		EXPECT_TRUE(ValidateTrackedAccess(std::array{Final}));
-		EXPECT_FALSE(ValidateTrackedAccess(std::array{Final, Final}));
-		EXPECT_FALSE(ValidateTrackedAccess(std::array{FRHITrackedAccessInfo{&Published, Read, ERHIPipeline::None}}));
 	}
 
 	TEST(FRHIResourceTransitionValidationTests, PreservesExactSourcesAndBoundsUnresolvedTextureInputs)

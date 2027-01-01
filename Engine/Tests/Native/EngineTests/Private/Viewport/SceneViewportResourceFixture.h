@@ -99,9 +99,9 @@ namespace Durin
 			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override {}
 			auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override {}
 			auto RHIBindIndexBuffer(FRHIBuffer*, uint32) -> void override {}
-			auto RHITransition(std::span<const FRHITransitionInfo> Transitions) -> void override
+			auto RHITransition(const FRHIResolvedTransitionBatch& Transitions) -> void override
 			{
-				for (const auto& Info : Transitions)
+				for (const auto& [Info, Sources] : Transitions.Entries())
 				{
 					if (Info.Texture && EnumHasAnyFlags(Info.Texture->GetFlags(), ETextureCreateFlags::RenderTargetable)) ++TransitionCount;
 				}

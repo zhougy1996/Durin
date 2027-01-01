@@ -1,3 +1,4 @@
+#include "Backend/RHITrackedState.h"
 #include "../../StubDynamicRHI.h"
 #include "RDGTestAllocator.h"
 #include "RDG/RDG.h"
@@ -132,12 +133,12 @@ namespace Durin
 			void RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) override
 			{
 				if (Transition->GetSrcPipeline() == ERHIPipeline::AsyncCompute
-					&& Transition->GetDstPipeline() == ERHIPipeline::Graphics && !Transition->GetResolvedInfos().empty())
+					&& Transition->GetDstPipeline() == ERHIPipeline::Graphics && !Transition->GetResolvedBatch().Entries().empty())
 					bReturned = true;
 			}
-			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			void RHITransition(const FRHIResolvedTransitionBatch& Infos) override
 			{
-				for (const auto& Info : Infos)
+				for (const auto& [Info, Sources] : Infos.Entries())
 				{
 					EXPECT_TRUE(bReturned);
 					EXPECT_EQ(Info.ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
@@ -193,7 +194,7 @@ namespace Durin
 					RDGTest::FTexture{{Texture, Shared, Write, true}}, ERDGPassFlags::Compute);
 			Graph.Execute(Executor.GetImmediateCommandList());
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			EXPECT_EQ(Physical->GetTrackedAccess().Access, G);
+			EXPECT_EQ(FRHITrackedState::Read(*Physical).Access, G);
 		}
 	}
 }

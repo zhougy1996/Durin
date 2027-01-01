@@ -92,7 +92,6 @@ namespace Durin
 		friend class FRHICommandListBase;
 	protected:
 		ERHIPipeline ExecutingPipeline = ERHIPipeline::Graphics;
-		static void PublishTrackedAccess(const FRHITrackedAccessInfo& Info) { Info.Resource->SetTrackedAccess(Info); }
 	public:
 		auto GetPipeline() const -> ERHIPipeline { return ExecutingPipeline; }
 		virtual ~IRHIComputeContext() = default;
@@ -128,14 +127,20 @@ namespace Durin
 		{ requiref(false, "This RHI context does not support explicit GPU submissions."); }
 		virtual auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void
 		{ requiref(false, "This RHI context does not support explicit GPU submissions."); }
-		virtual void RHITransition(std::span<const FRHITransitionInfo> Infos) = 0;
-		virtual RHI_API void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos);
+		void TransitionLocal(std::span<const FRHITransitionInfo> Infos)
+		{
+			RHITransition({Infos, GetPipeline()});
+		}
+		virtual void RHITransition(const FRHIResolvedTransitionBatch& Batch) = 0;
+		RHI_API void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos);
+		// Observation cannot suppress or duplicate the physical publication.
+		virtual void RHIObserveTrackedAccess(std::span<const FRHITrackedAccessInfo>) {}
 		virtual auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
 		{ requiref(false, "This RHI context does not support transient aliasing."); }
 		virtual auto RHIBeginTransition(const std::shared_ptr<FRHITransition>&) -> void {}
 		virtual auto RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) -> void
 		{
-			if (const auto& Infos = Transition->GetResolvedInfos(); !Infos.empty()) RHITransition(Infos);
+			if (const auto& Batch = Transition->GetResolvedBatch(); !Batch.Entries().empty()) RHITransition(Batch);
 		}
 		virtual auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
 			std::span<const FRHIBufferCopyRegion> Regions) -> void = 0;

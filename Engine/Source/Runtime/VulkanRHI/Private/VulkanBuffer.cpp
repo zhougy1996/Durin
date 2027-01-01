@@ -1,3 +1,4 @@
+#include "Backend/RHITrackedState.h"
 #include "Backend/RHIValidation.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RHITransition.h"
@@ -20,6 +21,9 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
+		constexpr FRHITrackedAccess UniformPageState{
+			ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead, ERHIPipeline::All};
+
 		auto GetCanonicalBufferAccess(EBufferUsageFlags Usage) -> ERHIAccess
 		{
 			if (EnumHasAnyFlags(Usage, EBufferUsageFlags::UnorderedAccess))
@@ -38,7 +42,7 @@ namespace Durin::VulkanRHI
 
 	FVulkanBuffer::FVulkanBuffer(FVulkanDevice& InDevice, const FRHIBufferCreateDesc& InCreateDesc,
 		bool bUniformPage, vk::Result* OutResult, FVulkanBuffer* AliasSource)
-		: FRHIBuffer(InCreateDesc)
+		: FRHIBuffer(InCreateDesc, bUniformPage ? UniformPageState : FRHITrackedAccess{})
 		, Device(InDevice)
 		, DebugName(Device.MakeDebugName("Buffer", InCreateDesc.DebugName))
 		, bUniformBacking(bUniformPage)
@@ -52,9 +56,7 @@ namespace Durin::VulkanRHI
 		{
 			// Flushed writes to fresh slots become visible on queue submission.
 			// Both pipelines only read published slots, including on separate queues.
-			const auto Access = ERHIAccess::GraphicsUniformRead | ERHIAccess::ComputeUniformRead;
-			SetTrackedAccess({Access, ERHIPipeline::All});
-			RHIValidation::SetAccess({this}, Access, ERHIPipeline::All);
+			RHIValidation::SetAccess({this}, UniformPageState.Access, UniformPageState.Pipelines);
 			for (const auto& Queue : Device.GetQueueCapabilities().Queues)
 				if (std::ranges::find(QueueFamilies, Queue.OwnershipDomain) == QueueFamilies.end())
 					QueueFamilies.push_back(Queue.OwnershipDomain);
@@ -242,7 +244,7 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		Rename({});
-		SetTrackedAccess({});
+		FRHITrackedState::ResetDiscardedBuffer(*this);
 		Context.RecordValidationAccess({this}, ERHIAccess::None);
 		FVulkanCommandListContext::FromContext(Context).RefreshBufferBindings(this);
 		if (bSupportsMappedWrites) Device.GetDynamicBufferPool().ProcessGrowthRequest();
@@ -253,14 +255,14 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		Rename(std::move(Range));
-		SetTrackedAccess({});
+		FRHITrackedState::ResetDiscardedBuffer(*this);
 		auto* Backing = GetBackingBuffer();
 		Backing->FlushMappedMemory(Offset, Size);
 		Context.RecordValidationAccess({Backing}, ERHIAccess::HostWrite);
 		Context.RefreshBufferBindings(this);
 		const std::array Transition{FRHITransitionInfo{
 			this, ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
-		Context.GetHighestLevelContext().RHITransition(Transition);
+		Context.GetHighestLevelContext().TransitionLocal(Transition);
 	}
 
 	FVulkanBuffer::~FVulkanBuffer()
@@ -295,7 +297,7 @@ namespace Durin::VulkanRHI
 			Context.RecordValidationAccess({this}, ERHIAccess::HostWrite);
 			const std::array Transition{FRHITransitionInfo{
 				this, ERHIAccess::HostWrite, ERHIAccess::TransferWrite}};
-			Context.GetHighestLevelContext().RHITransition(Transition);
+			Context.GetHighestLevelContext().TransitionLocal(Transition);
 			return;
 		}
 
@@ -308,10 +310,10 @@ namespace Durin::VulkanRHI
 		Context.RecordValidationAccess({StagingBuffer}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.GetHighestLevelContext().RHITransition(StagingTransition);
+		Context.GetHighestLevelContext().TransitionLocal(StagingTransition);
 		const std::array PreCopyTransition{FRHITransitionInfo{
 			this, ERHIAccess::Discard, ERHIAccess::TransferWrite}};
-		Context.GetHighestLevelContext().RHITransition(PreCopyTransition);
+		Context.GetHighestLevelContext().TransitionLocal(PreCopyTransition);
 		const std::array CopyRegions{FRHIBufferCopyRegion{
 			Staging.GetOffset(), Offset, Data.GetSize()}};
 		Context.GetHighestLevelContext().RHICopyBuffer(StagingBuffer, this, CopyRegions);

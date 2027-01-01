@@ -502,13 +502,14 @@ namespace Durin
 			WrappedContext->RHIEndGPUSubmission(Signal);
 		}
 
-		auto RHITransition(std::span<const FRHITransitionInfo> Infos) -> void override
+		auto RHITransition(const FRHIResolvedTransitionBatch& Infos) -> void override
 		{
-			Tracker().Transition(Infos, GetPipeline());
+			RHI_VALIDATION_CHECK(Infos.SrcPipeline == GetPipeline() && Infos.DstPipeline == GetPipeline());
+			Tracker().Transition(Infos);
 			WrappedContext->RHITransition(Infos);
 		}
 
-		auto RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) -> void override
+		auto RHIObserveTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) -> void override
 		{
 			for (const auto& Info : Infos)
 			{
@@ -522,7 +523,7 @@ namespace Durin
 					{Info.Access, Info.Pipelines}});
 			}
 			// Tracked barriers resolve against this publication during execution. Validation follows submission order.
-			WrappedContext->RHISetTrackedAccess(Infos);
+			WrappedContext->RHIObserveTrackedAccess(Infos);
 		}
 
 		auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void override
@@ -908,8 +909,9 @@ namespace Durin
 	{
 		if (auto* Outer = FValidationContext::From(*this))
 		{
-			RHIValidation::FTransition Write{{}, Outer->GetPipeline(), RHIValidation::ETransitionPhase::Full};
-			Write.Entries.push_back({RHIValidation::FResourceIdentity(Range), ERHIAccess::Discard, Access, true});
+			const auto Pipeline = Outer->GetPipeline();
+			RHIValidation::FTransition Write{{}, RHIValidation::ETransitionPhase::Full, Pipeline, Pipeline};
+			Write.Entries.push_back({RHIValidation::FResourceIdentity(Range), ERHIAccess::Discard, Access, true, Pipeline});
 			Outer->Tracker().AddOp(std::move(Write));
 		}
 	}

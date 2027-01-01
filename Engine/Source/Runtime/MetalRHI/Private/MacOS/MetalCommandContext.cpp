@@ -351,16 +351,15 @@ namespace Durin
 					if (auto* Buffer = dynamic_cast<FMetalBuffer*>(Resource)) Owner = Buffer->GetPlacement().get();
 					requiref(Owner && (!Prior || Prior == Owner), "Metal handoff requires one shared placement.");
 					Prior = Owner;
-					PublishTrackedAccess({static_cast<FRHIViewableResource*>(Resource), ERHIAccess::None, ERHIPipeline::None});
 				}
 			}
 
-			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			void RHITransition(const FRHIResolvedTransitionBatch& Infos) override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				EndNonRenderEncoding();
-				for (const auto& Info : Infos)
+				for (const auto& [Info, Sources] : Infos.Entries())
 				{
 					if (Info.Buffer)
 						requiref(dynamic_cast<FMetalBuffer*>(Info.Buffer), "Metal transition requires a native buffer.");
