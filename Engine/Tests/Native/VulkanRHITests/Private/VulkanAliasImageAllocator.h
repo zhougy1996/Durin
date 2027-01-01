@@ -12,28 +12,41 @@ namespace Durin::VulkanRHI
 	{
 	public:
 		bool SupportsAsyncCompute() const override { return true; }
+		ERDGBackingKind Kind = ERDGBackingKind::Transient;
 		FTextureRHIRef Root;
-		auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override
+		auto Reserve(std::span<const FRDGAllocationRequest> Requests, FRDGPlacementWriter& Writer)
+			-> std::unique_ptr<FRDGReservation> override
 		{
 			// One cached slot for identical images. Overlap uses independent storage.
 			uint32 Tail = UINT32_MAX;
-			for (uint32 Index = 0; Index < Allocations.size(); ++Index)
+			uint32 RootId = UINT32_MAX;
+			for (uint32 Index = 0; Index < Requests.size(); ++Index)
 			{
-				auto& Allocation = Allocations[Index];
-				const auto& Request = Allocation.Request;
+				const auto& Request = Requests[Index];
+				auto& Allocation = Writer.Bind(Request.ResourceId);
 				auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
 				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-				if (Allocation.bDiscardAtEnd && (Tail == UINT32_MAX || Allocations[Tail].End < Allocation.Begin))
+				const bool Available = Tail == UINT32_MAX || Requests[Tail].End < Request.Begin;
+				if (Available && Kind == ERDGBackingKind::Pooled)
+				{
+					Allocation.Kind = Kind;
+					Allocation.bReborrowed = Tail == UINT32_MAX && Root != nullptr;
+					if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
+					Allocation.Texture = Root;
+					Tail = Index;
+					continue;
+				}
+				if (Available && Kind == ERDGBackingKind::Transient && Request.bDiscardAtEnd)
 				{
 					Desc.Aliasing = ERHITransientAliasing::Enabled;
 					if (!Root) Root = GDynamicRHI->RHITryCreateTransientTextureRoot(FRHICommandListImmediate::Get(), Desc);
 					if (Root)
 					{
 						Allocation.Texture = Tail == UINT32_MAX ? Root : GDynamicRHI->RHICreateAliasedTexture(Desc, Root);
-						Allocation.Type = ERDGAllocationType::AliasTail;
-						Allocation.Previous = Tail;
+						if (Tail == UINT32_MAX) RootId = Request.ResourceId;
+						Allocation.Kind = ERDGBackingKind::Transient;
+						Allocation.AliasRoot = RootId;
 						Allocation.PhysicalAllocationId = 1;
-						if (Tail != UINT32_MAX) Allocations[Tail].Type = ERDGAllocationType::Alias;
 						Tail = Index;
 						continue;
 					}

@@ -92,9 +92,7 @@ namespace Durin::RHIValidation
 	struct FTransientLifetime
 	{
 		std::optional<FResourceIdentity> Before, After;
-		std::optional<EPoolEvent> Pool;
 		RHI_API explicit FTransientLifetime(const FRHITransientAliasingBarrier& Barrier);
-		RHI_API FTransientLifetime(FRHIResource* Resource, EPoolEvent Event);
 		[[nodiscard]] RHI_API auto TryReplay(ERHIPipeline Pipeline = ERHIPipeline::Graphics) const -> std::expected<void, std::string>;
 	};
 

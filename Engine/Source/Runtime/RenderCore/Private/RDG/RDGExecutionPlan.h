@@ -51,11 +51,6 @@ namespace Durin
 	class FRDGBarrierBatch final
 	{
 	public:
-		auto Reserve(size_t BufferCount, size_t TextureCount) -> void
-		{
-			BufferTransitions.reserve(BufferCount);
-			TextureTransitions.reserve(TextureCount);
-		}
 		auto AddTransition(FRDGBufferTransition Transition) -> void
 		{ BufferTransitions.push_back(Transition); }
 		auto AddTransition(FRDGTextureTransition Transition) -> void

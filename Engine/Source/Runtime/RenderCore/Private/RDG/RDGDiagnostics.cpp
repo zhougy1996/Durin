@@ -107,7 +107,7 @@ namespace Durin
 		return Result;
 	}
 
-	void FRDGBuilder::CollectDiagnostics(const std::vector<bool>& Retained)
+	void FRDGBuilder::CollectDiagnostics(const FCompiledState& Graph)
 	{
 		auto& Result = *Diagnostics;
 		Result.DeclaredPasses = static_cast<uint32>(State->Passes.size());
@@ -116,9 +116,9 @@ namespace Durin
 		for (uint32 Index = 0; Index < State->Passes.size(); ++Index)
 		{
 			const auto& Pass = *State->Passes[Index];
-			if (Retained[Index])
+			if (Graph.Retained[Index])
 			{
-				const auto& CompiledPass = State->Compiled->Passes[Result.Passes.size()];
+				const auto& CompiledPass = Graph.Passes[Result.Passes.size()];
 				check(CompiledPass.DeclarationIndex == Index);
 				Result.Passes.push_back({std::string(Pass.Event.GetName()), Pass.Type, Index, Pass.GetParameters().GetMetadata()->StructName,
 					Pass.RequestedQueue, CompiledPass.Queue});
@@ -187,7 +187,7 @@ namespace Durin
 		for (uint32 Index = 0; Index < State->Resources.size(); ++Index)
 		{
 			const auto& Resource = State->Resources[Index];
-			const auto& Lifetime = State->Compiled->ResourceLifetimes[Index];
+			const auto& Lifetime = Graph.ResourceLifetimes[Index];
 			Result.Resources.push_back({Index, Resource.Name, Resource.Kind, Resource.bExternal});
 			auto& Capture = Result.Resources.back();
 			if (Resource.GraphTexture)

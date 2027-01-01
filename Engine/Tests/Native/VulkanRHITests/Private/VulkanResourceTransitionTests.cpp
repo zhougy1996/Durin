@@ -48,11 +48,13 @@ namespace Durin::VulkanRHI
 			{
 			}
 
-			auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override
+			auto Reserve(std::span<const FRDGAllocationRequest> Requests, FRDGPlacementWriter& Writer)
+				-> std::unique_ptr<FRDGReservation> override
 			{
-				for (auto& Allocation : Allocations)
+				for (const auto& Request : Requests)
 				{
-					if (Allocation.Request.Kind == ERDGResourceKind::Texture) Allocation.Texture = Texture;
+					auto& Allocation = Writer.Bind(Request.ResourceId);
+					if (Request.Kind == ERDGResourceKind::Texture) Allocation.Texture = Texture;
 					else Allocation.Buffer = Buffer;
 				}
 				return {};
@@ -495,46 +497,50 @@ namespace Durin::VulkanRHI
 		});
 	}
 
-	TEST_F(FVulkanThreadedResourceTransitionTests, TransientImageAliasingPreservesPixelsAcrossGraphs)
+	TEST_F(FVulkanThreadedResourceTransitionTests, IndependentPooledAndAliasedImagesPreservePixelsAcrossGraphs)
 	{
 		RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
-			FVulkanAliasImageAllocator Allocator;
-			auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasDepth", 8, 8, EPixelFormat::D32)
-				.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
-			ASSERT_TRUE(Depth);
-			for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
+			for (const auto Kind : {ERDGBackingKind::Independent, ERDGBackingKind::Pooled, ERDGBackingKind::Transient})
 			{
-				FRDGBuilder Graph;
-				const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
-				auto Snapshot = std::make_shared<FByteBuffer>();
-				for (uint32 Index = 0; Index != 3; ++Index)
+				FVulkanAliasImageAllocator Allocator;
+				Allocator.Kind = Kind;
+				auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("AliasDepth", 8, 8, EPixelFormat::D32)
+					.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+				ASSERT_TRUE(Depth);
+				for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
 				{
-					const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasColor", 8, 8, EPixelFormat::RGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, std::format("Color{}", Index));
-					auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
-					Parameters->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-					Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-					Parameters->Output[0].ClearValue = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
-					Graph.AddPass(std::format("Clear{}", Index), Parameters, ERDGPassFlags::Raster | ERDGPassFlags::NeverCull,
-						[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {});
-					if (Index == 2)
-						AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
-							[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });
-				}
-				Graph.Execute(Commands, &Allocator);
+					FRDGBuilder Graph;
+					const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+					auto Snapshot = std::make_shared<FByteBuffer>();
+					for (uint32 Index = 0; Index != 3; ++Index)
+					{
+						const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasColor", 8, 8, EPixelFormat::RGBA8_UNORM)
+							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, std::format("Color{}", Index));
+						auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+						Parameters->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+						Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+						Parameters->Output[0].ClearValue = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
+						Graph.AddPass(std::format("Clear{}", Index), Parameters, ERDGPassFlags::Raster | ERDGPassFlags::NeverCull,
+							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {});
+						if (Index == 2)
+							AddReadbackTexturePass(Graph, "SnapshotLastAlias", Color, {}, {8, 8, 1},
+								[Snapshot](FByteBuffer Data) { *Snapshot = std::move(Data); });
+					}
+					Graph.Execute(Commands, &Allocator);
 
-				Commands.BlockUntilGPUIdle();
-				Commands.PollReadbacks();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				const auto& Bytes = *Snapshot;
-				ASSERT_EQ(Bytes.size(), 8u * 8u * 4u);
-				for (size_t Index = 0; Index < Bytes.size(); Index += 4)
-				{
-					EXPECT_EQ(Bytes[Index], Reuse == 0 ? std::byte{255} : std::byte{0});
-					EXPECT_EQ(Bytes[Index + 1], Reuse == 0 ? std::byte{0} : std::byte{255});
-					EXPECT_EQ(Bytes[Index + 2], std::byte{255});
-					EXPECT_EQ(Bytes[Index + 3], std::byte{255});
+					Commands.BlockUntilGPUIdle();
+					Commands.PollReadbacks();
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					const auto& Bytes = *Snapshot;
+					ASSERT_EQ(Bytes.size(), 8u * 8u * 4u);
+					for (size_t Index = 0; Index < Bytes.size(); Index += 4)
+					{
+						EXPECT_EQ(Bytes[Index], Reuse == 0 ? std::byte{255} : std::byte{0});
+						EXPECT_EQ(Bytes[Index + 1], Reuse == 0 ? std::byte{0} : std::byte{255});
+						EXPECT_EQ(Bytes[Index + 2], std::byte{255});
+						EXPECT_EQ(Bytes[Index + 3], std::byte{255});
+					}
 				}
 			}
 		});

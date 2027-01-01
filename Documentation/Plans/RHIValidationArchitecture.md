@@ -2,7 +2,7 @@
 
 Summary: Move RHI validation into a UE-style device and context decorator with ordered resource operations, submission replay and queue synchronization across Vulkan and Metal.
 
-Last reviewed: 2026-12-28
+Last reviewed: 2027-01-01
 
 Status: Active
 Completed:
@@ -92,8 +92,8 @@ Stage 8D completed the [contract and public API review](../Runtime/Rendering/RHI
 on 2026-12-24.
 
 Reviewed Engine and Sandbox source and tests at `472f44d68` plus this change.
-No public signatures changed. RDG execution now includes the experimental
-pool events directly. RDG declaration still uses the backend buffer-view
+No public signatures changed. The experimental pool commands used at that revision
+were removed by the [RDG ownership cutover](RDGPooledResourceOwnership.md#stage-3-retire-pool-specific-rhi-validation). RDG declaration still uses the backend buffer-view
 validator for descriptor checks before allocation. Neither Renderer nor
 Sandbox depends on validation replay internals.
 
@@ -211,7 +211,7 @@ validation operations.
 
 | Owner | Responsibility |
 | --- | --- |
-| Command list | Check arguments before recording. Resolve Tracked and publish at execution. Capture outgoing backing before discard and use a typed hook for pool events without GPU commands. |
+| Command list | Check arguments before recording. Resolve Tracked and publish at execution. Capture outgoing backing before discard. Ordinary pool owners use standard access transitions and publication. |
 | Validation decorator | Check effective graphics and compute state. Capture operation, pass, copy region and resource generation. Replay assertions, transitions, publication checks and lifetimes in submission order. |
 | Vulkan | Seed private initial data. Report actual backing changes and mapped or staging writes. Route internal copies and barriers through the decorator. Preserve swapchain image generations, native pipeline metadata, undecorated input guards, descriptor safety, queue-family claims, transfers and alias barriers. |
 | Metal | Seed private data and report internal transfer writes. Keep pipeline metadata, encoder checks, bound stream mask and native retention. The write-only stream mirror was removed. |

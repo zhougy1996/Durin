@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-01
 
 ## Reading and Calling the Graph
 
@@ -63,7 +63,7 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 - `RDG/RDGParameters.h` for parameter wrappers, metadata/layout construction,
   resolution, typed resource views, and layout validation.
 - `RDG/RDGBlackboard.h` for typed state shared by graph authors.
-- `RDG/RDGResourceAllocator.h` for allocation requests, slot selection and pool returns.
+- `RDG/RDGResourceAllocator.h` for allocation requests, resolved placements and reservations.
 - `RDG/RDGDiagnostics.h` for owning captures and CPU timing.
 
 `RDG/RDG.h` includes these contracts, preserving the complete
@@ -258,17 +258,22 @@ RDG may share storage between compatible transient resources when the
 device and allocator support it. Either can decline a candidate. Correctness
 must hold with ordinary pooling or independent allocations.
 
-`AllocateResources` receives all retained graph-created resources in GPU
-acquire order. Each request includes an inclusive graphics interval.
-For compatible storage, an earlier interval must end strictly before the
-next begins. The allocator can reuse an ordinary object or create distinct
-native aliases of a common root. Declining a root leaves that group on
-the ordinary path. Only resources marked `bDiscardAtEnd` can alias.
+`FRDGResourceAllocator::Resolve` takes immutable requests in acquisition
+order and the graph resource count. Only live internal resources have
+requests. Each inclusive graphics interval covers the required transfers.
+A previous interval must end strictly before its successor begins.
+The allocator binds one backing per requested graph ID through
+`FRDGPlacementWriter`. It can choose independent storage, reuse a pooled
+object or create distinct alias objects sharing one allocation. Only
+discardable, unextracted resources can alias. The default pool schedules
+a declined alias group as ordinary objects.
 
-Each alias identifies its immediate predecessor in the allocation span.
-RDG records acquire, handoff and final discard at the scheduled boundaries.
-Each object has independent access state. Extracted objects leave the pool
-during preparation and publish after recording.
+The returned `FRDGPlacementPlan` owns the reservation. It exposes read-only
+placements indexed by graph ID, including the actual predecessor and terminal
+owner after fallback. Alias roots use graph IDs. RDG records acquire, handoff
+and final discard for distinct alias objects at the scheduled boundaries.
+Extraction detaches an ordinary object from the pool during preparation and
+publishes it after recording.
 
 Read back transient data before discard or extract the resource to keep
 its contents. A native reference alone cannot extend the logical lifetime.

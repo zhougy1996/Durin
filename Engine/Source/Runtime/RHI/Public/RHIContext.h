@@ -179,7 +179,6 @@ namespace Durin
 #if ENABLE_RHI_VALIDATION
 		RHI_API void ValidateAccess(const FRHIResourceRange& Range, ERHIAccess Access,
 			RHIValidation::EAccessCheck Mode = RHIValidation::EAccessCheck::Exact);
-		RHI_API void RecordValidationPoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event);
 		RHI_API void FlushValidation();
 		RHI_API void FlushValidationForSubmit();
 		RHI_API void RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access);

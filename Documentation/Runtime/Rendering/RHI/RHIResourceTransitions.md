@@ -5,7 +5,7 @@ semantics, recorded command behavior, and the authoritative Vulkan state model.
 
 Modules: RHI, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-01
 
 ## Portable Access Contract
 
@@ -245,8 +245,12 @@ The [RDG allocator](../Pipeline/RenderGraph.md#transient-backing-aliasing)
 may lend the same fixed backing repeatedly. The validation decorator binds
 an alias root to a new allocation before exposing it. Each successful
 aliased creation shares that allocation with its source. Ordinary fixed
-pool entries use the same lifetime checks without a native alias barrier.
-A generation is persistent, acquired or discarded. Allocation occupancy
+backings stay persistent across logical owners. Their physical access,
+queue and fence history survive reuse. RDG enforces [logical ownership](../Pipeline/RenderGraphExecution.md#allocation-and-retirement)
+and records the actual access dependencies. A raw RHI pointer cannot
+distinguish consecutive logical owners of the same object.
+
+An alias generation is acquired or discarded. Allocation occupancy
 survives handle destruction without holding a reference to the handle.
 
 | Ordered event | Preconditions and effect |
@@ -254,8 +258,6 @@ survives handle destruction without holding a reference to the handle.
 | `AliasingBarrier({nullptr, Root})` | Acquire an unoccupied allocation through its root. |
 | `AliasingBarrier({Before, After})` | Discard the current owner and acquire a distinct generation of the same allocation. |
 | `AliasingBarrier({Last, nullptr})` | Discard the last owner. Its next acquisition supplies the native memory dependency. |
-| Pool acquire or return | Start a fresh lifetime or close the current borrow. A later use of a returned backing fails validation. |
-| Pool export | Start a fresh persistent lifetime outside the pool. Counted references own the exported resource. |
 
 Preflight both endpoints before committing either change. An open split
 blocks a lifetime change. Return ownership to the releasing pipeline

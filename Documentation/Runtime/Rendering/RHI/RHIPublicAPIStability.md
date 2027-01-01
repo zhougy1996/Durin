@@ -4,7 +4,7 @@ Summary: Define the source and semantic stability boundary of public RHI headers
 
 Modules: RHI, RenderCore, ShaderFormat, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2027-01-01
 
 ## Directory Contract
 
@@ -240,10 +240,9 @@ backend qualification and remaining platform gates.
 Transient aliasing now has an explicit value boundary in
 `Experimental/RHITransientAliasing.h`. Its creation selectors, DynamicRHI query
 and aliased factories, and recorded aliasing barrier remain experimental; the
-mixed stable headers include this boundary transitively. RDG uses
-`EPoolEvent` and the conditional `ValidatePoolEvent` command to describe
-ordinary pool lifetimes to validation. These experimental events issue
-no GPU commands and provide no synchronization. The owning
+mixed stable headers include this boundary transitively. RenderCore owns ordinary
+pool lifetimes. Reuse uses standard transitions and tracked access
+publication without a pool-specific command or validation entry point. The owning
 [resource contract](RHIResourceViewsAndTransfers.md#experimental-transient-aliasing)
 defines capability fallback, ordering and backing retention. Default production
 adoption and performance qualification remain open.

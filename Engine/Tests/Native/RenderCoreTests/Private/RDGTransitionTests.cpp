@@ -1,4 +1,5 @@
 #include "../../StubDynamicRHI.h"
+#include "RDGTestAllocator.h"
 #include "RDG/RDG.h"
 #include "../../RDGTestParameters.h"
 #include "../../RDGBarrierTestSupport.h"
@@ -70,7 +71,7 @@ namespace Durin
 
 	namespace
 	{
-		struct FParticipantContext final : FBarrierRecordingContext
+		struct FParticipantContext : FBarrierRecordingContext
 		{
 			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
 			void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
@@ -78,6 +79,89 @@ namespace Durin
 			void RHIBeginTransition(const std::shared_ptr<FRHITransition>&) override {}
 			void RHIEndTransition(const std::shared_ptr<FRHITransition>&) override {}
 		};
+	}
+
+	TEST_F(FRDGTests, AsyncStorageCoversUnrelatedGraphicsUntilAProvenJoin)
+	{
+		Testing::FStubDynamicRHI Device(SubmissionQueues(true));
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &Device);
+		for (bool bOrdered : {false, true})
+		{
+			FParticipantContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FRDGBuilder Graph;
+			const auto Graphics = ERDGPassFlags::Compute | ERDGPassFlags::NeverCull;
+			const auto Fork = RDGTest::AddPass(Graph, "Fork", RDGTest::FEmpty{}, Graphics);
+			const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
+			const auto Write = [&](const char* Name, ERDGPassFlags Flags) {
+				const auto Buffer = Graph.CreateBuffer(Desc, Name);
+				return RDGTest::AddPass(Graph, Name, RDGTest::FBuffer{{Buffer, ERHIAccess::ComputeShaderReadWrite, true}},
+					Flags | ERDGPassFlags::NeverCull);
+			};
+			const auto Work = Write("Async", ERDGPassFlags::AsyncCompute);
+			Write("Concurrent", Graphics);
+			const auto Join = RDGTest::AddPass(Graph, "Join", RDGTest::FEmpty{}, Graphics);
+			Write("Later", Graphics);
+			if (bOrdered)
+			{
+				Graph.AddPassDependency(Fork, Work);
+				Graph.AddPassDependency(Work, Join);
+			}
+			RDGTest::FTestRDGAllocator Allocator;
+			Allocator.bAsync = true;
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			const auto& Requests = Allocator.LastRequests;
+			ASSERT_EQ(Requests.size(), 3u);
+			ASSERT_TRUE(Requests[0].bAsync);
+			EXPECT_EQ(Requests[0].Begin, bOrdered ? 1u : 0u);
+			EXPECT_EQ(Requests[0].End, bOrdered ? 4u : UINT32_MAX);
+			EXPECT_LE(Requests[1].Begin, Requests[0].End);
+			EXPECT_EQ(Requests[0].End < Requests[2].Begin, bOrdered);
+		}
+	}
+
+	TEST_F(FRDGTests, PooledSuccessorWaitsForTheComputeReleaseBeforeReusingStorage)
+	{
+		Testing::FStubDynamicRHI Device(SubmissionQueues(true));
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &Device);
+		struct FContext final : FParticipantContext
+		{
+			bool bReturned = false;
+			bool bReused = false;
+			void RHIEndTransition(const std::shared_ptr<FRHITransition>& Transition) override
+			{
+				if (Transition->GetSrcPipeline() == ERHIPipeline::AsyncCompute
+					&& Transition->GetDstPipeline() == ERHIPipeline::Graphics && !Transition->GetResolvedInfos().empty())
+					bReturned = true;
+			}
+			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			{
+				for (const auto& Info : Infos)
+				{
+					EXPECT_TRUE(bReturned);
+					EXPECT_EQ(Info.ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
+					bReused = true;
+				}
+			}
+		} Backend;
+		FRHICommandListExecutor Executor(Backend);
+		FRDGBuilder Graph;
+		const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
+		const auto A = Graph.CreateBuffer(Desc, "A");
+		const auto B = Graph.CreateBuffer(Desc, "B");
+		const auto Work = RDGTest::AddPass(Graph, "Async", RDGTest::FBuffer{{A, ERHIAccess::ComputeShaderReadWrite, true}},
+			ERDGPassFlags::AsyncCompute);
+		const auto Keep = ERDGPassFlags::Compute | ERDGPassFlags::NeverCull;
+		const auto Join = RDGTest::AddPass(Graph, "Join", RDGTest::FEmpty{}, Keep);
+		Graph.AddPassDependency(Work, Join);
+		RDGTest::AddPass(Graph, "Reuse", RDGTest::FBuffer{{B, ERHIAccess::ComputeShaderReadWrite, true}}, Keep);
+		RDGTest::FTestRDGAllocator Allocator;
+		Allocator.bAsync = true;
+		Allocator.BufferOverride = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Pool", Desc.Buffer));
+		Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		EXPECT_TRUE(Backend.bReused);
 	}
 
 	TEST_F(FRDGTests, SharedTextureReturnsToDeclaredAccessAfterReadsOrOverwrite)

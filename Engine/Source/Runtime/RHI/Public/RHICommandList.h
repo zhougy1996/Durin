@@ -341,9 +341,6 @@ namespace Durin
 		auto GetStaticUniformBuffers() const -> const FRHIStaticUniformBuffers& { return StaticUniformBuffers; }
 		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
 		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> FRHIUniformBuffer*;
-#if ENABLE_RHI_VALIDATION
-		RHI_API void ValidatePoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event);
-#endif
 		// Acquire a transient root, transfer its allocation or discard its last owner.
 		RHI_API auto AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void;
 		// Manual transitions publish whole resources. Internal barriers and

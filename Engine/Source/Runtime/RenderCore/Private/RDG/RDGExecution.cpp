@@ -53,27 +53,7 @@ namespace Durin::RDGPrivate
 			return {Backing.Texture.GetReference(), Transition.Range, Transition.ExpectedBefore,
 				Transition.RequiredAfter, Transition.bDiscardContents};
 		}
-
-		auto TextureBackingIsCompatible(const FRHITextureDesc& Actual,
-			const FRHITextureDesc& Required) -> bool
-		{
-			FRHITextureDesc NormalizedActual = Actual;
-			NormalizedActual.Flags = Required.Flags;
-			return EnumHasAllFlags(Actual.Flags, Required.Flags)
-				&& TextureDescriptionsEqual(NormalizedActual, Required);
-		}
-
-		auto BufferBackingIsCompatible(const FRHIBufferDesc& Actual,
-			const FRHIBufferDesc& Required) -> bool
-		{
-			FRHIBufferDesc NormalizedActual = Actual;
-			NormalizedActual.Usage = Required.Usage;
-			return EnumHasAllFlags(Actual.Usage, Required.Usage)
-				&& BufferDescriptionsEqual(NormalizedActual, Required);
-		}
-
-		}
-
+	}
 }
 
 namespace Durin
@@ -116,23 +96,20 @@ namespace Durin
 	// Physical preparation lives only for this execution. The compiled plan stays logical.
 	struct FRDGBuilder::FExecutionContext final
 	{
-		struct FEvents
+		struct FBoundary
 		{
 			std::vector<FRHITransientAliasingBarrier> Aliases;
-#if ENABLE_RHI_VALIDATION
-			std::vector<std::pair<FRHIResource*, RHIValidation::EPoolEvent>> Pool;
-#endif
+			std::vector<FRHITrackedAccessInfo> Generations;
 			void Record(FRHIComputeCommandList& Commands) const
 			{
-#if ENABLE_RHI_VALIDATION
-				for (const auto& [Resource, Event] : Pool) Commands.ValidatePoolEvent(Resource, Event);
-#endif
+				if (!Generations.empty()) Commands.SetTrackedAccess(Generations);
 				for (const auto& Barrier : Aliases) Commands.AliasingBarrier(Barrier);
 			}
 		};
 		FTransitionHandles Transitions;
-		FEvents Preamble, Epilogue;
-		std::vector<FEvents> Before, After;
+		std::vector<FRHITrackedAccessInfo> Publications;
+		FBoundary Preamble, Epilogue;
+		std::vector<FBoundary> Before, After;
 	};
 
 	auto FRDGBuilder::Execute(FRHICommandListImmediate& CommandList,
@@ -141,14 +118,26 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Execute");
 		RequireBuilding();
 		State->Lifecycle = ERDGBuilderState::Compiling;
-		std::vector<FRDGAllocation> Allocations;
-		const auto CompiledGraph = Compile(Allocator, Allocations);
-		requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
-		State->Lifecycle = ERDGBuilderState::Preparing;
-		std::optional<FScopedMicrosecondTimer> ExecuteTimer;
-		if (Diagnostics || State->bMeasureTime) ExecuteTimer.emplace(State->ExecuteMicroseconds);
 		FExecutionContext Context;
-		const auto Borrow = PrepareResources(CommandList, Allocator, std::move(Allocations), Context);
+		FRDGPlacementPlan Placements;
+		std::optional<FScopedMicrosecondTimer> ExecuteTimer;
+		{
+			FSchedule Schedule;
+			auto Graph = std::make_unique<FCompiledState>();
+			const auto CompiledGraph = Compile(Allocator, *Graph, Schedule);
+			requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
+			State->Lifecycle = ERDGBuilderState::Preparing;
+			if (Diagnostics || State->bMeasureTime) ExecuteTimer.emplace(State->ExecuteMicroseconds);
+			const auto Requests = Schedule.GetRequests();
+			if (!Requests.empty()) Placements = Allocator->Resolve(Requests, State->Resources.size());
+			Context.Before.resize(Graph->Passes.size());
+			Context.After.resize(Graph->Passes.size());
+			BindPlacements(Requests, Placements, Context);
+			Schedule.ResolvePooledState(*Graph, Placements, Context.Publications);
+			Schedule.EmitBarriers(*Graph, Placements);
+			State->Compiled = std::move(Graph);
+		}
+		PrepareResources(CommandList, Context);
 		State->Lifecycle = ERDGBuilderState::Recording;
 		RecordPasses(CommandList, Context);
 		PublishExtractions();
@@ -170,76 +159,47 @@ namespace Durin
 		requiref(false, "RDG execution threw: {}", Error.what());
 	}
 
-	auto FRDGBuilder::PrepareResources(FRHICommandListImmediate& CommandList, FRDGResourceAllocator* Allocator,
-		std::vector<FRDGAllocation> Allocations, FExecutionContext& Context) -> std::unique_ptr<FRDGAllocationScope>
+	auto FRDGBuilder::BindPlacements(std::span<const FRDGAllocationRequest> Requests,
+		const FRDGPlacementPlan& Placements, FExecutionContext& Context) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareResources");
-		const auto& Compiled = *State->Compiled;
-		Context.Before.resize(Compiled.Passes.size());
-		Context.After.resize(Compiled.Passes.size());
-		std::unique_ptr<FRDGAllocationScope> Borrow;
-		if (!Allocations.empty()) Borrow = Allocator->AllocateResources(Allocations);
-		const auto Physical = [](const FGraphResource& Resource) -> FRHIResource* {
-			if (Resource.Texture) return Resource.Texture.GetReference();
-			return Resource.Buffer.GetReference();
-		};
-		for (uint32 Index = 0; Index < Allocations.size(); ++Index)
+		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BindPlacements");
+		for (const auto& Request : Requests)
 		{
-			auto& Allocation = Allocations[Index];
-			const auto& Request = Allocation.Request;
+			const auto& Placement = Placements[Request.ResourceId];
+			const auto& Backing = Placement.Backing;
 			auto& Resource = State->Resources[Request.ResourceId];
-			if (Request.Kind == ERDGResourceKind::Texture)
-			{
-				Resource.Texture = std::move(Allocation.Texture);
-				Resource.ViewCache = std::move(Allocation.TextureViews);
-				requiref(Resource.Texture, "Missing RDG backing for {}.", Resource.Name);
-				requiref(TextureBackingIsCompatible(DescribeTexture(*Resource.Texture), Request.TextureDesc),
-					"Incompatible RDG texture backing for {}.", Resource.Name);
-			}
-			else
-			{
-				Resource.Buffer = std::move(Allocation.Buffer);
-				requiref(Resource.Buffer, "Missing RDG backing for {}.", Resource.Name);
-				requiref(!Allocation.bAsync || Resource.Buffer->SupportsQueueHandoffs(),
-					"Async RDG allocator returned a queue-restricted buffer for {}.", Resource.Name);
-				requiref(BufferBackingIsCompatible(Resource.Buffer->GetDesc(), Request.BufferDesc),
-					"Incompatible RDG buffer backing for {}.", Resource.Name);
-			}
+			Resource.Texture = Backing.Texture;
+			Resource.Buffer = Backing.Buffer;
+			Resource.ViewCache = Backing.TextureViews;
 			if (Diagnostics)
 			{
 				auto& Capture = Diagnostics->Resources[Request.ResourceId];
-				Capture.AllocationDisposition = Allocation.AllocationDisposition;
-				Capture.PhysicalAllocationId = Allocation.PhysicalAllocationId;
+				Capture.AllocationDisposition = Backing.AllocationDisposition;
+				Capture.PhysicalAllocationId = Backing.PhysicalAllocationId;
 			}
 
-			auto& Begin = Allocation.Begin ? Context.Before[Allocation.Begin - 1] : Context.Preamble;
-			auto& End = Allocation.End == UINT32_MAX ? Context.Epilogue : Context.After[Allocation.End - 1];
-			auto* Native = Physical(Resource);
-			if (Allocation.IsTransient())
+			// A renameable buffer cannot transfer an assumed generation by
+			// graph ID. Publish after its join and resolve at the next acquire.
+			if (!Placement.bTerminal && Placement.StateSource() == ERDGStateSource::CurrentGeneration)
 			{
-				FRHIResource* Previous = nullptr;
-				if (Allocation.Previous != UINT32_MAX)
-				{
-					require(Allocation.Previous < Index);
-					const auto& Prior = Allocations[Allocation.Previous];
-					Previous = Physical(State->Resources[Prior.Request.ResourceId]);
-					requiref(Prior.IsTransient() && Prior.End < Allocation.Begin && Previous && Previous != Native
-						&& Prior.PhysicalAllocationId && Prior.PhysicalAllocationId == Allocation.PhysicalAllocationId,
-						"Invalid RDG alias backing for {}.", Resource.Name);
-				}
-				Begin.Aliases.push_back({Previous, Native});
-				if (Allocation.Type == ERDGAllocationType::AliasTail) End.Aliases.push_back({Native, nullptr});
+				Context.After[Request.End - 1].Generations.emplace_back(Resource.Buffer.GetReference(),
+					Resource.GetTrackingState(0).History.Access, ERHIPipeline::Graphics);
 			}
-#if ENABLE_RHI_VALIDATION
-			else if (Allocation.Type == ERDGAllocationType::Pooled)
-			{
-				using RHIValidation::EPoolEvent;
-				Begin.Pool.emplace_back(Native, Request.bExtracted ? EPoolEvent::Export : EPoolEvent::Acquire);
-				if (!Request.bExtracted) End.Pool.emplace_back(Native, EPoolEvent::Return);
-			}
-#endif
+			if (Backing.Kind != ERDGBackingKind::Transient) continue;
+			auto& Begin = Request.Begin ? Context.Before[Request.Begin - 1] : Context.Preamble;
+			auto& End = Request.End == UINT32_MAX ? Context.Epilogue : Context.After[Request.End - 1];
+			auto* Native = Backing.Resource();
+			auto* Previous = Placement.PreviousAlias == UINT32_MAX ? nullptr
+				: Placements[Placement.PreviousAlias].Backing.Resource();
+			Begin.Aliases.push_back({Previous, Native});
+			if (Placement.bTerminal) End.Aliases.push_back({Native, nullptr});
 		}
+	}
 
+	auto FRDGBuilder::PrepareResources(FRHICommandListImmediate& CommandList, FExecutionContext& Context) -> void
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareResources");
+		const auto& Compiled = *State->Compiled;
 		for (auto& Resource : State->Resources)
 		{
 			if (Resource.GraphTexture) Resource.GraphTexture->ResourceRHI = Resource.Texture.GetReference();
@@ -289,7 +249,6 @@ namespace Durin
 			requiref(Transition, "RDG transition creation failed.");
 			Context.Transitions.Handles.push_back(std::move(Transition));
 		}
-		return Borrow;
 	}
 
 	// The scope outlives every writer, including during partial launch or cancellation.
@@ -648,7 +607,7 @@ namespace Durin
 			DispatchCompletedBatch(Batch);
 		}
 		// The recorded command takes references before the allocator can drop them.
-		std::vector<FRHITrackedAccessInfo> FinalAccess;
+		auto& FinalAccess = Context.Publications;
 		for (uint32 Id = 0; Id < State->Compiled->Resources.size(); ++Id)
 		{
 			const auto& Logical = State->Compiled->Resources[Id];

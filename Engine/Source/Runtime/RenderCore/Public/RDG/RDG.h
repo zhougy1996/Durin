@@ -287,17 +287,19 @@ namespace Durin
 			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve = {}) -> FRDGPassHandle;
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		auto WaitForSetupTasks() -> void;
-		auto Compile(const FRDGResourceAllocator* Allocator, std::vector<FRDGAllocation>& Allocations) -> std::expected<void, std::string>;
-		void CollectDiagnostics(const std::vector<bool>& Retained);
+		struct FCompiledState;
+		struct FSchedule;
+		auto Compile(const FRDGResourceAllocator* Allocator, FCompiledState& Graph, FSchedule& Schedule) -> std::expected<void, std::string>;
+		void CollectDiagnostics(const FCompiledState& Graph);
 		struct FExecutionContext;
 		RENDERCORE_API auto AllocUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> FGraphUniformBuffer*;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
 		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
-		auto PrepareResources(FRHICommandListImmediate& CommandList, FRDGResourceAllocator* Allocator,
-			std::vector<FRDGAllocation> Allocations, FExecutionContext& Context) -> std::unique_ptr<FRDGAllocationScope>;
+		auto BindPlacements(std::span<const FRDGAllocationRequest> Requests,
+			const FRDGPlacementPlan& Plan, FExecutionContext& Context) -> void;
+		auto PrepareResources(FRHICommandListImmediate& CommandList, FExecutionContext& Context) -> void;
 		auto RecordPasses(FRHICommandListImmediate& CommandList, FExecutionContext& Context) -> void;
 		auto PublishExtractions() -> void;
-		struct FCompiledState;
 		std::unique_ptr<FRDGCapture> Diagnostics;
 
 		RENDERCORE_API auto BeginStorageConstruction() -> void;

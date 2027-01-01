@@ -4,7 +4,7 @@ Summary: Define the ordering, resource access, recording lifetime and completion
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-01
 
 ## Observable Guarantees
 
@@ -162,24 +162,74 @@ pass cannot merge with its neighbors, so timestamp setup precedes native begin.
 ### Allocation and retirement
 
 `FirstPass` and `LastPass` identify real accesses in retained passes.
-Allocation events surround merged raster passes. For each transient range
-first used on independent compute, the latest graphics fork already ordered
-before that use starts the transfer. When a range ends on compute, the first
-graphics join covering its last use returns ownership. The preamble and
-epilogue cover missing forks and joins. The physical interval includes
-every range's transfers.
+RDG collects dependencies per range after culling, content validation and
+queue selection. It fixes submission boundaries and merged raster intervals
+before requesting storage. Uploads retain individual positions even when
+they share a submission. A merged render pass occupies both outer boundaries
+for every resource used inside it.
 
-`PrepareResources` binds the batch allocation results to the graph resources.
-It prepares retained views and their dependent uniform buffers, then creates
-the split transition handles. Recording workers read stable bindings and issue
-GPU operations in the scheduled order. They never call the allocator.
+Each independent compute use extends occupancy to the latest graphics
+fork ordered before it and the first graphics join that covers it. Explicit
+dependencies and resource dependencies both count. Missing forks and joins
+extend to the preamble and epilogue respectively. Final access and extraction
+retain storage through the epilogue. These inclusive graphics intervals cover
+split releases and acquires even when a use needs no local barrier. A slot
+can change owners only when its prior end strictly precedes the next begin.
+Declaration order alone cannot prove this across queues.
 
-The allocation scope reserves physical pool entries against other graphs
-until all writers have joined and extractions have published. Disjoint
-intervals in the same graph may share storage during that reservation.
-Recorded commands and
-[GPU resource leases](../RHI/RHICommandExecution.md#ownership-through-replay)
-keep their inputs alive through replay and native retirement.
+The graph resolves placements on the render thread before binding any
+recorder inputs. `Reserve` can read earlier backing choices through its
+writer. Neither requests nor the writer may escape. Resolution checks
+exact ID coverage, resource kind, descriptor and queue compatibility and
+rejects overlapping occupants or successors to an export.
+
+Ordinary slot identity is the first graph owner of the same RHI object.
+`PreviousOwner` links successive users of that object. Distinct transient
+objects share an `AliasRoot` and use `PreviousAlias`. Only the resolver
+derives predecessor and terminal status from accepted placements.
+Physical allocation IDs and observation tags have no role in this decision.
+
+Fixed ordinary owners inherit physical access per aspect, mip and layer
+or for a whole buffer. A first use that covers several previous layouts
+splits into matching ranges. An untouched range passes through intervening
+owners. All async releases complete at their scheduled graphics joins
+before a successor takes over. Repeated writes still need a memory
+dependency even if the next owner discards the contents.
+
+An explicit final access or extraction controls publication. Otherwise the
+terminal ordinary owner uses a concrete access from its last pass. After
+all split ends the graphics epilogue transitions differing ranges to that
+access, including untouched ranges. It publishes once for the whole backing.
+This terminal work has no successor in the graph. A transient alias uses
+its native acquire and discard instead.
+
+A reborrow starts with `Tracked`. Replay resolves the last ordered publication
+or `None` if an earlier reservation never recorded a use. Dynamic and
+CPU-accessible buffers resolve the current generation at replay. An
+intermediate owner of such a buffer publishes at its release boundary.
+Do not read CPU completion state to derive access. Unordered submissions
+need explicit synchronization.
+
+Physical state never establishes logical contents. A new owner still needs
+its own producer before a read, partial write or attachment load. Checked
+recording scopes validate the declared logical resource and view even when
+the object or cached view is shared. This includes deferred recording.
+Keep native pointers within that scope and extract resources that must
+escape. [RHI replay](../RHI/RHIResourceTransitions.md#transient-ownership-and-reuse)
+checks physical access and alias occupancy. It cannot diagnose an escaped
+raw pointer by a previous owner's return to the pool.
+
+A declined transient root participates in ordinary slot selection before
+ownership is derived. RDG binds accepted objects and orders alias events,
+then emits final barriers within the frozen intervals. Emission cannot
+extend a window or trigger another allocation pass. Only then does RDG
+publish the immutable execution plan. `PrepareResources` prepares views,
+uniform buffers and split transition handles. Workers only read prepared
+bindings. The graph retains the plan through the last writer and extraction
+publication. Dropping an unused plan releases its pins without publishing
+access. A worker may release the final reservation after the allocator has
+gone away. Recorded commands and [GPU resource leases](../RHI/RHICommandExecution.md#ownership-through-replay)
+retain their inputs through replay and native retirement.
 
 Reusing backing requires ordering after all prior users, including transfers
 and final transitions. On a single timeline, queue order and appropriate
@@ -187,7 +237,7 @@ memory dependencies can establish this. Across queues, use explicit
 synchronization or successful GPU completion. A position in a pass array
 alone cannot prove safe reuse. See [transient backing aliasing](RenderGraph.md#transient-backing-aliasing).
 
-RenderCore's `FRDGResourcePool` schedules each allocation span independently.
+RenderCore's `FRDGResourcePool` schedules each request batch independently.
 Both native alias planning and ordinary pooling use the first compatible slot
 whose inclusive end precedes the next begin. Alias candidates match storage
 descriptors and use separate objects. Ordinary slots match the full descriptor,
@@ -196,9 +246,8 @@ Singletons and declined alias chains enter the ordinary schedule in acquire
 order. Extraction closes its slot for the rest of the schedule.
 
 The render thread alone acquires, indexes and evicts pool entries. Each new
-retained slot immediately pins its entry in the recording scope so later
-misses cannot evict it. Schedule-local intervals disappear on return. A
-worker may drop a recording reference without accessing pool state.
+retained slot immediately pins its entry in the reservation so later
+misses cannot evict it. Schedule-local intervals disappear on return.
 Only entries held solely by the pool are idle. RHI handles have independent
 ownership. Before a miss the pool evicts the oldest idle entries across both
 resource kinds to target 640 MiB. Active storage can exceed this budget.
@@ -206,9 +255,9 @@ Physical IDs remain stable across reuse. Observation tags attribute retained
 bytes without affecting compatibility.
 
 The pool may reborrow a returned entry on the same ordered
-graphics timeline while earlier submissions are in flight. GPU discard
-and alias barriers order successive uses. The epilogue records outstanding
-discards after ownership returns and before closing its submission.
+graphics timeline while earlier submissions are in flight. Ordered access
+transitions protect ordinary reuse. The epilogue records outstanding native
+alias discards after ownership returns and before closing its submission.
 Eviction drops pool references. RHI owns native retirement. Extracted
 resources leave the pool before publication.
 

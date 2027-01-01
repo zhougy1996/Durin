@@ -284,22 +284,14 @@ namespace Durin::RHIValidation
 	FTransientLifetime::FTransientLifetime(const FRHITransientAliasingBarrier& Barrier)
 		: Before(CaptureWhole(Barrier.Before)), After(CaptureWhole(Barrier.After)) {}
 
-	FTransientLifetime::FTransientLifetime(FRHIResource* Resource, EPoolEvent Event) : Pool(Event)
-	{
-		(Event == EPoolEvent::Return ? Before : After) = CaptureWhole(Resource);
-	}
-
 	auto FTransientLifetime::TryReplay(ERHIPipeline Pipeline) const -> std::expected<void, std::string>
 	{
 		using ELifetime = FResourceState::ELifetime;
 		auto* Previous = Before ? &Before->GetState() : nullptr;
 		auto* Next = After ? &After->GetState() : nullptr;
 		if (Previous == Next) return std::unexpected("Transient handoff requires distinct generations.");
-		const auto ValidKind = [&](const FResourceState* State) {
-			return !State || (Pool ? !State->Allocation : State->Allocation != nullptr);
-		};
-		if (!ValidKind(Previous) || !ValidKind(Next))
-			return std::unexpected("Transient allocation does not match the pool or alias operation.");
+		if ((Previous && !Previous->Allocation) || (Next && !Next->Allocation))
+			return std::unexpected("Transient handoff requires aliasable resources.");
 		for (const auto* Endpoint : {&Before, &After})
 		{
 			if (!*Endpoint) continue;
@@ -322,9 +314,9 @@ namespace Durin::RHIValidation
 		{
 			if (Previous && Previous->Allocation != Next->Allocation)
 				return std::unexpected("Transient handoff between unrelated allocations.");
-			if (!Pool && !Previous && !Next->bAliasRoot)
+			if (!Previous && !Next->bAliasRoot)
 				return std::unexpected("Transient alias requires its predecessor.");
-			if (Next->Lifetime == ELifetime::Acquired || (!Previous && Next->Allocation && Next->Allocation->bOccupied))
+			if (Next->Lifetime == ELifetime::Acquired || (!Previous && Next->Allocation->bOccupied))
 				return std::unexpected("Transient allocation already acquired.");
 		}
 
@@ -333,15 +325,15 @@ namespace Durin::RHIValidation
 		if (Previous)
 		{
 			Previous->Lifetime = ELifetime::Discarded;
-			if (Previous->Allocation) Previous->Allocation->bOccupied = false;
+			Previous->Allocation->bOccupied = false;
 		}
 		if (Next)
 		{
 			Next->Whole = {};
 			if (const auto* Image = std::get_if<FResourceIdentity::FTexture>(&After->Resource))
 				Image->State->States.clear();
-			Next->Lifetime = Pool == EPoolEvent::Export ? ELifetime::Persistent : ELifetime::Acquired;
-			if (Next->Allocation) Next->Allocation->bOccupied = true;
+			Next->Lifetime = ELifetime::Acquired;
+			Next->Allocation->bOccupied = true;
 		}
 		return {};
 	}

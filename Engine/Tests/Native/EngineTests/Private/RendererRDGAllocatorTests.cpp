@@ -96,22 +96,27 @@ namespace Durin::Tests
 			{
 				RHI.bSupportAliasing = SupportsAliases;
 				RHI.bRejectRoot = RejectRoot;
-				std::array<FRDGAllocation, 3> Uses{};
+				std::array<FRDGAllocationRequest, 3> Uses{};
 				for (uint32 Index = 0; Index < Uses.size(); ++Index)
 				{
 					auto& Use = Uses[Index];
-					Use.Request.Kind = ERDGResourceKind::Buffer;
-					Use.Request.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess);
+					Use.ResourceId = 4 - Index;
+					Use.Kind = ERDGResourceKind::Buffer;
+					Use.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess);
 					Use.Begin = Index;
 					Use.End = Index + 1;
 					Use.bDiscardAtEnd = true;
 				}
-				auto Recording = Pool.AllocateResources(Uses);
-				EXPECT_NE(Uses[0].PhysicalAllocationId, Uses[1].PhysicalAllocationId);
-				EXPECT_EQ(Uses[0].PhysicalAllocationId, Uses[2].PhysicalAllocationId);
+				const auto Plan = Pool.Resolve(Uses, 5);
+				EXPECT_NE(Plan[4].Backing.PhysicalAllocationId, Plan[3].Backing.PhysicalAllocationId);
+				EXPECT_EQ(Plan[4].Backing.PhysicalAllocationId, Plan[2].Backing.PhysicalAllocationId);
 				const bool Aliased = SupportsAliases && !RejectRoot;
-				EXPECT_EQ(Uses[2].IsTransient(), Aliased);
-				EXPECT_EQ(Uses[0].Buffer.GetReference() != Uses[2].Buffer.GetReference(), Aliased);
+				EXPECT_EQ(Plan[2].Backing.Kind == ERDGBackingKind::Transient, Aliased);
+				EXPECT_EQ(Plan[2].PreviousAlias, Aliased ? 4u : UINT32_MAX);
+				EXPECT_EQ(Plan[2].PreviousOwner, Aliased ? UINT32_MAX : 4u);
+				EXPECT_FALSE(Plan[4].bTerminal);
+				EXPECT_TRUE(Plan[2].bTerminal);
+				EXPECT_EQ(Plan[4].Backing.Buffer.GetReference() != Plan[2].Backing.Buffer.GetReference(), Aliased);
 			}
 		});
 		FlushRenderingCommands();
@@ -122,19 +127,23 @@ namespace Durin::Tests
 		EnqueueRenderCommand("TextureSchedule", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRDGResourcePool Pool;
-			std::array<FRDGAllocation, 3> Uses{};
+			std::array<FRDGAllocationRequest, 3> Uses{};
 			for (uint32 Index = 0; Index < Uses.size(); ++Index)
 			{
 				auto& Use = Uses[Index];
-				Use.Request.TextureDesc = FRHITextureCreateDesc::Create2D("Pool", 8, 8, EPixelFormat::RGBA8_UNORM)
+				Use.ResourceId = Index;
+				Use.TextureDesc = FRHITextureCreateDesc::Create2D("Pool", 8, 8, EPixelFormat::RGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable)
 					.SetClearValue(FClearValueBinding(Index == 1 ? 1.f : 0.f, 0.f, 0.f));
-				Use.Request.ObservationTag = Index;
+				Use.ObservationTag = Index;
 				Use.Begin = Use.End = Index;
 			}
-			auto Recording = Pool.AllocateResources(Uses);
-			EXPECT_NE(Uses[0].Texture.GetReference(), Uses[1].Texture.GetReference());
-			EXPECT_EQ(Uses[0].Texture.GetReference(), Uses[2].Texture.GetReference());
+			const auto Plan = Pool.Resolve(Uses, Uses.size());
+			EXPECT_NE(Plan[0].Backing.Texture.GetReference(), Plan[1].Backing.Texture.GetReference());
+			EXPECT_EQ(Plan[0].Backing.Texture.GetReference(), Plan[2].Backing.Texture.GetReference());
+			EXPECT_EQ(Plan[2].StateSource(), ERDGStateSource::PreviousOwner);
+			EXPECT_EQ(Plan[0].Slot, Plan[2].Slot);
+			EXPECT_NE(Plan[0].Slot, Plan[1].Slot);
 			EXPECT_EQ(Pool.GetObservedRetainedBytes_RenderThread(0), 0u);
 			EXPECT_EQ(Pool.GetObservedRetainedBytes_RenderThread(2), 8u * 8u * 4u);
 		});
@@ -146,18 +155,19 @@ namespace Durin::Tests
 		EnqueueRenderCommand("PoolSchedulePressure", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
 			FRDGResourcePool Pool;
-			std::array<FRDGAllocation, 4> Uses{};
+			std::array<FRDGAllocationRequest, 4> Uses{};
 			for (uint32 Index = 0; Index < Uses.size(); ++Index)
 			{
 				auto& Use = Uses[Index];
-				Use.Request.Kind = ERDGResourceKind::Buffer;
-				Use.Request.BufferDesc = FRHIBufferDesc(Index == 1 ? 640 * MiB : 64, 4, EBufferUsageFlags::UnorderedAccess);
+				Use.ResourceId = Index;
+				Use.Kind = ERDGResourceKind::Buffer;
+				Use.BufferDesc = FRHIBufferDesc(Index == 1 ? 640 * MiB : 64, 4, EBufferUsageFlags::UnorderedAccess);
 				Use.Begin = Use.End = Index;
 			}
-			Uses[2].Request.bExtracted = true;
-			auto Recording = Pool.AllocateResources(Uses);
-			EXPECT_EQ(Uses[0].Buffer.GetReference(), Uses[2].Buffer.GetReference());
-			EXPECT_NE(Uses[2].Buffer.GetReference(), Uses[3].Buffer.GetReference());
+			Uses[2].bExtracted = true;
+			const auto Plan = Pool.Resolve(Uses, Uses.size());
+			EXPECT_EQ(Plan[0].Backing.Buffer.GetReference(), Plan[2].Backing.Buffer.GetReference());
+			EXPECT_NE(Plan[2].Backing.Buffer.GetReference(), Plan[3].Backing.Buffer.GetReference());
 		});
 		FlushRenderingCommands();
 	}
@@ -166,27 +176,29 @@ namespace Durin::Tests
 	{
 		EnqueueRenderCommand("PoolRecordingLifetime", [](FRHICommandListImmediate&) {
 			FRDGAllocationTestRHI RHI;
-			auto Allocate = [](FRDGResourcePool& Pool, FRDGAllocation& Allocation) {
-				Allocation.Request.Kind = ERDGResourceKind::Buffer;
-				Allocation.Request.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess);
-				return Pool.AllocateResources({&Allocation, 1});
+			auto Allocate = [](FRDGResourcePool& Pool) {
+				const FRDGAllocationRequest Request{.Kind = ERDGResourceKind::Buffer,
+					.BufferDesc = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)};
+				return Pool.Resolve({&Request, 1}, 1);
 			};
-			std::unique_ptr<FRDGAllocationScope> Recording;
+			FRDGPlacementPlan Recording;
 			{
 				FRDGResourcePool Pool;
-				FRDGAllocation First, Second, Third;
-				auto FirstScope = Allocate(Pool, First);
-				auto SecondScope = Allocate(Pool, Second);
-				EXPECT_NE(First.Buffer.GetReference(), Second.Buffer.GetReference());
+				auto First = Allocate(Pool);
+				const auto Second = Allocate(Pool);
+				auto* Original = First[0].Backing.Resource();
+				EXPECT_NE(Original, Second[0].Backing.Resource());
+				EXPECT_EQ(First[0].StateSource(), ERDGStateSource::Fresh);
 
-				std::thread([Scope = std::move(FirstScope)]() mutable { Scope.reset(); }).join();
-				Recording = Allocate(Pool, Third);
-				EXPECT_EQ(First.Buffer.GetReference(), Third.Buffer.GetReference());
+				std::thread([Plan = std::move(First)]() mutable { Plan = {}; }).join();
+				Recording = Allocate(Pool);
+				EXPECT_EQ(Original, Recording[0].Backing.Resource());
+				EXPECT_EQ(Recording[0].StateSource(), ERDGStateSource::Reborrowed);
 				Pool.Release_RenderThread();
 			}
 			RHIFlushDeferredResources();
 			EXPECT_EQ(RHI.LiveBytes, 64u);
-			std::thread([Scope = std::move(Recording)]() mutable { Scope.reset(); }).join();
+			std::thread([Plan = std::move(Recording)]() mutable { Plan = {}; }).join();
 			RHIFlushDeferredResources();
 			EXPECT_EQ(RHI.LiveBytes, 0u);
 		});

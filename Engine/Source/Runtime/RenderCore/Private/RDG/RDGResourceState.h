@@ -11,13 +11,13 @@ namespace Durin::RDGPrivate
 	struct FMergeState;
 
 	// Fresh access history for each traversal of retained passes.
-	struct FBarrierState final
+	struct FUseHistory final
 	{
 		ERHIAccess Access = ERHIAccess::Discard;
 		ERDGQueueAssignment Owner = ERDGQueueAssignment::Graphics;
 		uint32 LastPass = UINT32_MAX;
 
-		auto NeedsTransition(ERHIAccess Next, ERDGQueueAssignment Queue) const -> bool
+		auto NeedsDependency(ERHIAccess Next, ERDGQueueAssignment Queue) const -> bool
 		{
 			// Ownership changes even for identical reads or an unpublished pool return.
 			if (Owner != Queue) return true;
@@ -28,7 +28,7 @@ namespace Durin::RDGPrivate
 
 	struct FSubresourceTrackingState
 	{
-		FBarrierState Barrier;
+		FUseHistory History;
 		bool bNeeded = false;
 		bool bProduced = false;
 		FMergeState* ActiveMerge = nullptr;

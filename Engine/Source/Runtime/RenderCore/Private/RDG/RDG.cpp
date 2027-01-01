@@ -175,7 +175,6 @@ namespace Durin
 	FRDGBuilder::FRDGBuilder()
 		: State(std::make_unique<FState>())
 	{
-		State->Compiled = std::make_unique<FCompiledState>();
 		static std::atomic<uint64> NextOwner{1};
 		State->Owner = NextOwner.fetch_add(1, std::memory_order_relaxed);
 	}

@@ -1025,18 +1025,6 @@ namespace Durin
 			std::shared_ptr<FRHITransition> Transition;
 		};
 
-#if ENABLE_RHI_VALIDATION
-		struct FPoolEventCommand
-		{
-			TRefCountPtr<FRHIResource> Resource;
-			RHIValidation::EPoolEvent Event;
-			void Execute(FRHICommandListBase& List)
-			{
-				List.GetQueueContext().RecordValidationPoolEvent(Resource.GetReference(), Event);
-			}
-		};
-#endif
-
 		struct FAliasingBarrierCommand
 		{
 			FAliasingBarrierCommand(FRHIResource* InBefore, FRHIResource* InAfter)
@@ -2907,14 +2895,6 @@ namespace Durin
 		RecordMutation<FCommands::FSetTrackedAccessCommand>(Infos);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = Infos.front().GetResource()->GetResourceType() == ERHIResourceType::Buffer ? EMutation::Buffer : EMutation::Texture);
 	}
-
-#if ENABLE_RHI_VALIDATION
-	void FRHIComputeCommandList::ValidatePoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event)
-	{
-		if (RHIValidation::IsEnabled())
-			RecordCommand<FCommands::FPoolEventCommand>(TRefCountPtr<FRHIResource>(Resource), Event);
-	}
-#endif
 
 	auto FRHIComputeCommandList::AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void
 	{

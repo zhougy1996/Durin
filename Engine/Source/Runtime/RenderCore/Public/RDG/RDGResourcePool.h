@@ -16,11 +16,13 @@ namespace Durin
 
 		auto GetObservedRetainedBytes_RenderThread(uint32 ObservationTag) const -> uint64;
 		auto Release_RenderThread() -> void;
-		auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override;
 
 	private:
+		auto Reserve(std::span<const FRDGAllocationRequest> Requests, FRDGPlacementWriter& Writer)
+			-> std::unique_ptr<FRDGReservation> override;
 		struct FSchedule;
-		auto BorrowStorage(FRDGAllocation& Allocation, bool bAliasable, FSchedule& Schedule) -> bool;
+		auto BorrowStorage(const FRDGAllocationRequest& Request, FRDGBacking& Backing,
+			bool bAliasable, FSchedule& Schedule) -> bool;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

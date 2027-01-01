@@ -108,7 +108,60 @@ namespace Durin
 				return Queue == ERDGQueueAssignment::AsyncCompute ? *Compute : *Graphics;
 			}
 		};
+
+		struct FUseDependency final
+		{
+			uint32 ResourceId = 0;
+			uint32 PassIndex = std::numeric_limits<uint32>::max();
+			ERHIAccess Before = ERHIAccess::None;
+			ERHIAccess After = ERHIAccess::None;
+			FRHITextureSubresourceRange TextureRange{};
+			bool bDiscard = false;
+			uint32 Producer = UINT32_MAX;
+			bool bTexture = false;
+		};
+
+		// Physical owners for a scheduled pass. A standalone pass owns both boundaries.
+		struct FRasterPassInterval
+		{
+			uint32 First;
+			uint32 Last;
+		};
+
+		// Graphics positions are one-based so zero precedes every pass.
+		struct FAllocationWindow
+		{
+			uint32 Begin = 0;
+			uint32 End = UINT32_MAX;
+			bool bAsync = false;
+		};
+
+		struct FPassBoundary
+		{
+			bool bAcquire = false;
+			bool bRelease = false;
+			uint32 RequiredPrefix = 0; // One past the last required pass on the other queue.
+			uint32 GraphicsFork = 0;
+			uint32 GraphicsJoin = UINT32_MAX;
+		};
 	}
+
+	struct FRDGBuilder::FSchedule
+	{
+		void Build(FCompiledState& Graph);
+		auto GetRequests() const -> std::span<const FRDGAllocationRequest> { return Requests; }
+		void ResolvePooledState(FCompiledState& Graph, const FRDGPlacementPlan& Placements,
+			std::vector<FRHITrackedAccessInfo>& Publications) const;
+		void EmitBarriers(FCompiledState& Graph, const FRDGPlacementPlan& Placements) const;
+
+	private:
+		std::vector<RDGPrivate::FUseDependency> Dependencies;
+		std::vector<RDGPrivate::FPassBoundary> Boundaries;
+		std::vector<FRDGSubmissionId> PassToSubmission;
+		std::vector<RDGPrivate::FRasterPassInterval> Intervals;
+		std::vector<RDGPrivate::FAllocationWindow> Windows;
+		std::vector<FRDGAllocationRequest> Requests;
+	};
 
 	struct FRDGBuilder::FCompiledState
 	{
@@ -122,7 +175,6 @@ namespace Durin
 		RDGPrivate::FQueuePolicy Queues;
 		FRDGExecutionPlan ExecutionPlan;
 		auto GetPass(uint32 Index) const -> const FRDGPass& { return *Declarations[Passes[Index].DeclarationIndex]; }
-		auto PrepareExecutionPlan(std::vector<FRDGAllocation>& Allocations) -> void;
 	};
 
 }

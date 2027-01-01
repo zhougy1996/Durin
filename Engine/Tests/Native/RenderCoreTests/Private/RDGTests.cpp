@@ -780,6 +780,37 @@ namespace Durin
 		}
 	};
 
+	TEST_F(FRDGTests, MergedRasterKeepsFirstDrawInputUntilRenderPassEnd)
+	{
+		struct FContext final : FBarrierRecordingContext
+		{
+			uint32 Begins = 0;
+			void RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) override { ++Begins; }
+			void RHIEndRenderPass() override {}
+		} Backend;
+		FRHICommandListExecutor Executor(Backend);
+		FRDGBuilder Graph;
+		const auto Target = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Color", 8, 8, EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable));
+		const auto Color = Graph.RegisterExternalTexture(Target, "Color", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+		const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource}};
+		const auto Input = Graph.CreateBuffer(Desc, "Input");
+		RDGTest::AddPass(Graph, "Produce", RDGTest::FBuffer{{Input, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute);
+		auto First = Graph.AllocParameters<FRasterBufferDrawParameters>();
+		First->RenderTargets[0] = {Color, WholeColor(), ERHIRenderTargetLoadAction::Clear};
+		First->Input = {Input, ERHIAccess::GraphicsShaderRead};
+		Graph.AddPass("First", First, ERDGPassFlags::Raster, [](FRHICommandListImmediate&) {});
+		auto Last = Graph.AllocParameters<FRenderTargetBindingSlots>();
+		Last->Output[0] = {Color, WholeColor(), ERHIRenderTargetLoadAction::Load};
+		Graph.AddPass("Last", Last, ERDGPassFlags::Raster, [](FRHICommandListImmediate&) {});
+		FTestRDGAllocator Allocator;
+		Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		ASSERT_EQ(Backend.Begins, 1u);
+		ASSERT_EQ(Allocator.LastRequests.size(), 1u);
+		EXPECT_EQ(Allocator.LastRequests.front().End, 3u);
+	}
+
 	TEST_F(FRDGTests, RasterBufferReadReplaysWholeBufferBarrierAfterWrite)
 	{
 		class FContext final : public FBarrierRecordingContext
@@ -814,43 +845,140 @@ namespace Durin
 		EXPECT_EQ(Context.Uses, (std::vector{ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderRead}));
 	}
 
-	TEST_F(FRDGTests, PooledDiscardDoesNotPublishRetiredLifetimes)
+	TEST_F(FRDGTests, PooledMipHistorySurvivesAnUntouchedOwnerAndPublishesOncePerGraph)
 	{
-		class FContext final : public FBarrierRecordingContext
+		constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
+		constexpr auto Copy = ERHIAccess::TransferWrite;
+		constexpr auto Read = ERHIAccess::ComputeShaderRead;
+		struct FContext final : FBarrierRecordingContext
 		{
-		public:
+			std::array<ERHIAccess, 3> Access{ERHIAccess::Discard, ERHIAccess::Discard, ERHIAccess::Discard};
+			std::vector<ERHIAccess> Published;
+			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			{
+				for (const auto& Info : Infos)
+					for (uint32 Mip = Info.Range.FirstMip; Mip < Info.Range.FirstMip + Info.Range.NumMips; ++Mip)
+					{
+						EXPECT_EQ(Info.ExpectedBefore, Access[Mip]) << Mip;
+						Access[Mip] = Info.RequiredAfter;
+					}
+			}
 			void RHISetTrackedAccess(std::span<const FRHITrackedAccessInfo> Infos) override
 			{
-				EXPECT_TRUE(Infos.empty()) << "Retired pool allocations must not publish access";
+				for (const auto& Info : Infos)
+				{
+					for (const auto State : Access) EXPECT_EQ(State, Info.Access);
+					Published.push_back(Info.Access);
+				}
+				FBarrierRecordingContext::RHISetTrackedAccess(Infos);
 			}
 		} Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FTestRDGAllocator Allocator;
-		const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
-		Allocator.BufferOverride = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Pool", Desc.Buffer));
+		Allocator.TextureOverride = MakeGraphTexture("Pool", 3);
+		const auto Keep = ERDGPassFlags::Compute | ERDGPassFlags::NeverCull;
 		FRDGBuilder Graph;
-		for (const char* Name : {"First", "Second"})
-		{
-			const auto Buffer = Graph.CreateBuffer(Desc, Name);
-			RDGTest::AddPass(Graph, Name,
-				RDGTest::FBuffer{{Buffer, ERHIAccess::ComputeShaderReadWrite, true}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
-		}
+		const auto A = CreateTestTexture(Graph, "A", Allocator.TextureOverride);
+		const auto B = CreateTestTexture(Graph, "B", Allocator.TextureOverride);
+		const auto C = CreateTestTexture(Graph, "C", Allocator.TextureOverride);
+		RDGTest::AddPass(Graph, "WriteA", RDGTest::FTexture{{A, WholeColor(), Write, true}}, Keep);
+		RDGTest::AddPass(Graph, "ReadA", RDGTest::FTexture{{A, WholeColor(), Read}}, Keep);
+		RDGTest::AddPass(Graph, "CopyB", RDGTest::FTexture{{B, {ERHITextureAspect::Color, 1, 1, 0, 1}, Copy, true}},
+			ERDGPassFlags::Copy | ERDGPassFlags::NeverCull);
+		RDGTest::AddPass(Graph, "WriteC", RDGTest::FTexture{{C, WholeColor(2), Write, true}}, Keep);
 		Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+
+		// Record a second graph before replaying the first publication.
+		Allocator.bReborrowed = true;
+		FRDGBuilder Next;
+		const auto D = CreateTestTexture(Next, "D", Allocator.TextureOverride);
+		RDGTest::AddPass(Next, "CopyD", RDGTest::FTexture{{D, WholeColor(), Copy, true}},
+			ERDGPassFlags::Copy | ERDGPassFlags::NeverCull);
+		Next.Execute(Executor.GetImmediateCommandList(), &Allocator);
 		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		EXPECT_EQ(Backend.Published, (std::vector{Write, Copy}));
 	}
 
-	TEST_F(FRDGTests, PhysicalAliasingRecordsAcquireBeforeFirstUseAndPreservesIndependentFallback)
+	TEST_F(FRDGTests, PooledBufferOrdersWritesAndPublishesTheExtractedOwner)
+	{
+		struct FContext final : FBarrierRecordingContext
+		{
+			std::vector<ERHIAccess> Before;
+			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
+			{
+				for (const auto& Info : Infos) Before.push_back(Info.ExpectedBefore);
+			}
+		};
+		for (const auto Extra : {EBufferUsageFlags::None, EBufferUsageFlags::Dynamic})
+		{
+			FContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FTestRDGAllocator Allocator;
+			const FRHIBufferDesc Desc{64, 4, EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource | Extra};
+			Allocator.BufferOverride = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Pool", Desc));
+			FRDGBuilder Graph;
+			const auto A = CreateTestBuffer(Graph, "A", Allocator.BufferOverride);
+			const auto B = CreateTestBuffer(Graph, "B", Allocator.BufferOverride);
+			constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
+			constexpr auto Read = ERHIAccess::ComputeShaderRead;
+			for (auto Buffer : {A, B})
+				RDGTest::AddPass(Graph, "Write", RDGTest::FBuffer{{Buffer, Write, true}},
+					ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
+			FBufferRHIRef Export;
+			Graph.QueueBufferExtraction(B, &Export, Read);
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			FRDGBuilder Next;
+			const auto Input = Next.RegisterExternalBuffer(Export, "Input", ERHIAccess::Tracked, Read);
+			RDGTest::AddPass(Next, "Read", RDGTest::FBuffer{{Input, Read}}, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull);
+			Next.Execute(Executor.GetImmediateCommandList());
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			const auto Initial = Extra == EBufferUsageFlags::None ? ERHIAccess::Discard : ERHIAccess::None;
+			EXPECT_EQ(Backend.Before, (std::vector{Initial, Write, Write, Read}));
+		}
+	}
+
+	TEST_F(FRDGTests, SharedBackingCannotSupplyLogicalContentsOrAuthorizeAnEarlierView)
+	{
+		FTestRDGAllocator Allocator;
+		Allocator.TextureOverride = MakeGraphTexture("Shared");
+		FRDGBuilder Graph;
+		const auto A = CreateTestTexture(Graph, "A", Allocator.TextureOverride);
+		const auto B = CreateTestTexture(Graph, "B", Allocator.TextureOverride);
+		const auto Flags = ERDGPassFlags::Compute | ERDGPassFlags::NeverCull;
+		const auto Produce = [&](FRDGTextureRef Texture) {
+			RDGTest::AddPass(Graph, "Produce", RDGTest::FTexture{{Texture, WholeColor(), ERHIAccess::ComputeShaderReadWrite, true}}, Flags);
+		};
+		Produce(A);
+		auto First = Graph.AllocParameters<FComposedTextureArrayParameters>();
+		First->Textures[0] = Graph.CreateSRV(A, WholeColor());
+		Graph.AddPass("First", First, Flags, RDGTest::Noop);
+		auto Second = Graph.AllocParameters<FComposedTextureArrayParameters>();
+		Second->Textures[0] = Graph.CreateSRV(B, WholeColor());
+		EXPECT_DEATH({
+			Graph.AddPass("Missing", Second, Flags, RDGTest::Noop);
+			Graph.Execute(GetCommandList(), &Allocator);
+		}, "resource producer missing");
+		Produce(B);
+		Graph.AddPass("Second", Second, Flags, [First](FRHICommandListImmediate&) {
+			First->Textures[0]->GetRHI();
+		});
+		EXPECT_RDG_CHECK(Graph.Execute(GetCommandList(), &Allocator), "undeclared texture view");
+	}
+
+	TEST_F(FRDGTests, PhysicalAliasingChainsActualOwnersAndLeavesIndependentBuffersAlone)
 	{
 		class FContext final : public FBarrierRecordingContext
 		{
 		public:
-			uint32 Acquires = 0, Handoffs = 0, Discards = 0;
+			FRHIResource* Current = nullptr;
+			uint32 Events = 0;
 			auto RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void override
 			{
 				EXPECT_NE(Barrier.Before, Barrier.After);
-				if (!Barrier.Before) ++Acquires;
-				else if (!Barrier.After) ++Discards;
-				else ++Handoffs;
+				EXPECT_EQ(Barrier.Before, Current);
+				Current = Barrier.After;
+				++Events;
+				EXPECT_EQ(Current == nullptr, Events == 4);
 			}
 		};
 		for (bool bAlias : {false, true})
@@ -869,8 +997,7 @@ namespace Durin
 			Allocator.bAliasResources = bAlias;
 			Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			EXPECT_EQ(Backend.Acquires, Backend.Discards);
-			if (!bAlias) EXPECT_EQ(Backend.Acquires + Backend.Handoffs, 0u);
+			EXPECT_EQ(Backend.Events, bAlias ? 4u : 0u);
 		}
 	}
 
@@ -2930,13 +3057,6 @@ namespace Durin
 					4);
 			});
 
-		Allocator.OnAllocate = [&] {
-			if (Allocator.AllocationCount) return;
-			const auto Capture = Builder.Capture();
-			ASSERT_EQ(Capture.Resources.size(), 2u);
-			EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "pending");
-			EXPECT_EQ(Capture.Resources.front().PhysicalAllocationId, 0u);
-		};
 		Builder.Execute(
 			Executor.GetImmediateCommandList(), &Allocator);
 
@@ -3708,6 +3828,42 @@ namespace Durin
 
 		EXPECT_TRUE(Extracted);
 		EXPECT_EQ(Extracted->GetDesc().Size, 64u);
+	}
+
+	TEST(FRDGBackingTests, AllocatorMustBindEachRequestedIdExactlyOnce)
+	{
+		struct FInvalidAllocator final : FRDGResourceAllocator
+		{
+			bool bDuplicate = false;
+			auto Reserve(std::span<const FRDGAllocationRequest> Requests, FRDGPlacementWriter& Writer)
+				-> std::unique_ptr<FRDGReservation> override
+			{
+				if (bDuplicate)
+				{
+					Writer.Bind(Requests.front().ResourceId);
+					Writer.Bind(Requests.front().ResourceId);
+				}
+				return {};
+			}
+		} Allocator;
+		const FRDGAllocationRequest Request{.ResourceId = 2};
+		EXPECT_DEATH(Allocator.Resolve({&Request, 1}, 3), "Missing or unexpected RDG placement");
+		Allocator.bDuplicate = true;
+		EXPECT_DEATH(Allocator.Resolve({&Request, 1}, 3), "Duplicate or out-of-range RDG placement");
+	}
+
+	TEST(FRDGBackingTests, PooledSlotCannotOverlapOrFollowAnExport)
+	{
+		FTestRDGAllocator Allocator;
+		const FRHIBufferDesc Desc{64, 4, EBufferUsageFlags::UnorderedAccess};
+		Allocator.BufferOverride = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Pool", Desc));
+		std::array Requests{
+			FRDGAllocationRequest{.ResourceId = 1, .Kind = ERDGResourceKind::Buffer, .BufferDesc = Desc, .End = 2},
+			FRDGAllocationRequest{.ResourceId = 0, .Kind = ERDGResourceKind::Buffer, .BufferDesc = Desc, .Begin = 2}};
+		EXPECT_DEATH(Allocator.Resolve(Requests, 2), "overlapping RDG placement");
+		Requests[1].Begin = 3;
+		Requests[0].bExtracted = true;
+		EXPECT_DEATH(Allocator.Resolve(Requests, 2), "Cannot reuse exported RDG placement");
 	}
 
 	TEST(FRDGBackingTests, TextureBackingRequiresAllDeclaredUsageFlags)

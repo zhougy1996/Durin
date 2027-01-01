@@ -3854,35 +3854,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_TRUE(Change(Other, nullptr));
 	}
 
-	TEST(FRHICommandListTests, TransientPoolReturnInvalidatesReadsUntilReuseOrExport)
-	{
-		using namespace RHIValidation;
-		if (!IsEnabled()) return;
-		constexpr auto G = ERHIPipeline::Graphics;
-		constexpr auto Read = ERHIAccess::TransferRead;
-		auto Buffer = MakeRefCount<FTestBuffer>(64);
-		const FTransientLifetime Acquire(Buffer, EPoolEvent::Acquire), Return(Buffer, EPoolEvent::Return);
-		const FTransientLifetime Export(Buffer, EPoolEvent::Export);
-		const FResourceIdentity Identity(Buffer, 0, 64);
-		EXPECT_FALSE(Return.TryReplay());
-		ASSERT_TRUE(Acquire.TryReplay());
-		Buffer->GetValidationState().Apply(Read);
-		EXPECT_FALSE(Acquire.TryReplay());
-		EXPECT_FALSE(Export.TryReplay());
-		EXPECT_FALSE(Return.TryReplay(ERHIPipeline::AsyncCompute));
-		EXPECT_TRUE(Identity.Validate(Read, G));
-		ASSERT_TRUE(Return.TryReplay());
-		EXPECT_FALSE(Identity.Validate(Read, G));
-		EXPECT_FALSE(Return.TryReplay());
-		ASSERT_TRUE(Acquire.TryReplay());
-		EXPECT_FALSE(Identity.Validate(Read, G));
-		ASSERT_TRUE(Return.TryReplay());
-		ASSERT_TRUE(Export.TryReplay());
-		Buffer->GetValidationState().Apply(Read);
-		EXPECT_TRUE(Identity.Validate(Read, G));
-		EXPECT_FALSE(Return.TryReplay());
-	}
-
 	TEST(FRHICommandListTests, TransientImageHandoffChecksEveryRangeBeforeReset)
 	{
 		using namespace RHIValidation;

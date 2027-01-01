@@ -21,20 +21,6 @@ namespace Durin
 		uint32 LastPass = UINT32_MAX;
 	};
 
-	// Records one exact pointer-free transition at a pass or graph boundary.
-	struct FRDGTransition final
-	{
-		uint32 ResourceId = 0;
-		uint32 PassIndex = std::numeric_limits<uint32>::max();
-		ERHIAccess Before = ERHIAccess::None;
-		ERHIAccess After = ERHIAccess::None;
-		FRHITextureSubresourceRange TextureRange{};
-		bool bFinal = false;
-		bool bDiscardTextureContents = false;
-		uint32 Producer = UINT32_MAX;
-		bool bTexture = false;
-	};
-
 	struct FRDGBufferTransfer final
 	{
 		uint32 DestinationOffset = 0;
@@ -90,21 +76,6 @@ namespace Durin
 namespace Durin::RDGPrivate
 {
 	using FRDGCompileResult = std::expected<void, std::string>;
-	// Physical owners for a scheduled pass. A standalone pass owns both boundaries.
-	struct FRasterPassInterval
-	{
-		uint32 First;
-		uint32 Last;
-
-		auto PlaceBarrier(FRDGTransition& Event) const -> bool
-		{
-			if (First == Event.PassIndex) return true;
-			if (Event.bTexture && Event.After != ERHIAccess::GraphicsShaderRead) return false;
-			Event.PassIndex = First;
-			return true;
-		}
-	};
-
 	inline constexpr uint32 MaxUploadBatchCount = 64;
 	inline constexpr uint32 MaxPassesPerSubmission = 8;
 	inline constexpr uint64 MaxUploadBatchBytes = 16ull * 1024 * 1024;
@@ -362,73 +333,4 @@ namespace Durin::RDGPrivate
 		}
 		return true;
 	}
-
-	template <typename FTransitionVisitor, typename FUseBeginVisitor>
-	auto TraverseExecutionStates(std::span<FGraphResource> Resources, std::span<const FPassPtr> Passes,
-		std::span<const FRDGCompiledPass> ScheduledPasses,
-		std::span<const FRDGResourceLifetime> Lifetimes,
-		FTransitionVisitor&& OnTransition,
-		FUseBeginVisitor&& OnUseBegin) -> void
-	{
-		for (uint32 Id = 0; Id < Resources.size(); ++Id)
-		{
-			auto& Resource = Resources[Id];
-			if (!Resource.IsLive(Lifetimes[Id])) continue;
-			for (auto& State : Resource.TrackingStates)
-				State.Barrier = FBarrierState{.Access = Resource.InitialAccess};
-		}
-
-		for (uint32 PassIndex = 0; PassIndex < ScheduledPasses.size(); ++PassIndex)
-		{
-			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
-			const auto& Pass = *Passes[DeclarationIndex];
-			const auto Queue = ScheduledPasses[PassIndex].Queue;
-			VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
-				bool bFirstSubresource, const FMergeState* MergeState) {
-					auto& Resource = Resources[Use.ResourceIndex];
-					auto& History = Resource.GetTrackingState(SubresourceIndex).Barrier;
-					check(MergeState);
-					const auto* Local = MergeState->Local;
-					if (bFirstSubresource) OnUseBegin();
-					const auto Access = Local ? Local->Access : Use.Access;
-					check(EnumHasAllFlags(Access, Use.Access));
-					if (History.NeedsTransition(Access, Queue))
-					{
-						const auto Range = Resource.GetTextureRange(SubresourceIndex);
-						OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
-							Range, false, Use.Kind == ERDGResourceKind::Texture && Use.bDiscard && History.Access != ERHIAccess::Tracked,
-							History.LastPass, Use.Kind == ERDGResourceKind::Texture});
-					}
-					History.Access = Access;
-					History.Owner = Queue;
-					History.LastPass = PassIndex;
-					return true;
-				});
-		}
-		for (uint32 Id = 0; Id < Resources.size(); ++Id)
-		{
-			auto& Resource = Resources[Id];
-			if (!Resource.IsLive(Lifetimes[Id])) continue;
-			// Pool-only lifetimes end in discard. Return queue ownership but never
-			// publish an access that could overwrite the next use of the backing.
-			const auto FinalAccess = Resource.FinalAccess;
-			const auto EmitFinal = [&](size_t I) {
-				const auto& History = Resource.GetTrackingState(I).Barrier;
-				if (!History.NeedsTransition(FinalAccess, ERDGQueueAssignment::Graphics)) return;
-				const auto Range = Resource.GetTextureRange(I);
-				OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
-					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,
-					Range, true, false,
-					History.LastPass, Resource.Kind == ERDGResourceKind::Texture});
-			};
-			if (Resource.GraphTexture && Resource.TrackingStates.size() > 1)
-			{
-				const auto& Texture = *Resource.GraphTexture;
-				EnumerateBarrierSubresources(Texture, FTextureLayout(Texture).Whole(),
-					[&](uint32 Index, uint32) { EmitFinal(Index); return true; });
-			}
-			else EmitFinal(0);
-		}
-	}
-
 }

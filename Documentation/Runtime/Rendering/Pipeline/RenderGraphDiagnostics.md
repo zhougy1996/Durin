@@ -4,11 +4,11 @@ Summary: Define render graph validation, capture contents and CPU timing.
 
 Modules: RenderCore, LevelEditor
 
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-01
 
 ## Validation and Capture
 
-`FRDGBuilder::Execute` and `FRDGResourceAllocator::Acquire` return void. A graph must
+`FRDGBuilder::Execute` returns void. A graph must
 compile and its selected resources must have compatible backing before pass
 recording begins. Every build checks execution state, handle bounds and physical
 backing. Build-specific declaration checks follow the [authoring contract](RenderGraph.md#failure-channels).
@@ -84,8 +84,8 @@ owner's usage flags. Texture observation is independent of `BeginCapture()`.
 
 ## Resource Observations and Timing
 
-Allocated resource records carry the allocator's stable, nonzero pointer-free
-allocation ID and hit/miss disposition. External resources carry the external
+The default pool reports a stable, nonzero pointer-free allocation ID and
+hit/miss disposition. Custom allocators may omit a diagnostic ID. External resources carry the external
 disposition with allocation ID zero; culled resources also use ID
 zero. A graph-local resource index is never presented as physical identity.
 `ObservationTag` may attribute memory to a typed owner, but is excluded from
@@ -113,8 +113,11 @@ physical resource pool retention independently of graph compilation.
 
 Call `BeginTiming()` or `BeginCapture()` to collect monotonic CPU timing.
 Read `GetTiming()` directly on the builder or inspect `Timing` in a snapshot.
-With both options off, both durations are zero. `CompileMicroseconds` covers compilation.
-`ExecuteMicroseconds` covers preparation, recording and extraction publication.
+With both options off, both durations are zero. `CompileMicroseconds` covers
+logical analysis, scheduling and allocation requests. `ExecuteMicroseconds`
+covers placement resolution, final barrier emission, resource preparation,
+recording and extraction publication. Compare the sum across revisions
+that move barrier emission between these phases.
 Both exclude graph authoring and GPU completion. Use CPU profiler zones for
 phase-level analysis. Execution samples include preparation and should be
 compared only with samples covering the same work.

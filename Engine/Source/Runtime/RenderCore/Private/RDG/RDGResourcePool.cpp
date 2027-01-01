@@ -1,5 +1,6 @@
 #include "RDG/RDGResourcePool.h"
 
+#include "RDGResourceKeys.h"
 #include "Logging/LogMacros.h"
 #include "RHI.h"
 #include "RHICapabilities.h"
@@ -9,106 +10,11 @@
 
 namespace Durin
 {
+	using namespace RDGPrivate;
+
 	namespace
 	{
 		constexpr uint64 RetainedPoolBudget = 640ull * 1024 * 1024;
-
-		struct FTextureDescriptorKey final
-		{
-			ETextureDimension Dimension = ETextureDimension::Texture2D;
-			ETextureCreateFlags Flags = ETextureCreateFlags::None;
-			EPixelFormat Format = EPixelFormat::Unknown;
-			FIntPoint Extent{1, 1};
-			uint16 Depth = 1;
-			uint16 ArraySize = 1;
-			uint8 NumMips = 1;
-			uint8 NumSamples = 1;
-			EClearBinding ClearBinding = EClearBinding::None;
-			std::array<uint32, 4> ClearValue{};
-			bool bAliasable = false;
-
-			auto operator==(const FTextureDescriptorKey&) const -> bool = default;
-		};
-
-		struct FBufferDescriptorKey final
-		{
-			uint32 Size = 0;
-			uint32 Stride = 0;
-			EBufferUsageFlags Usage = EBufferUsageFlags::None;
-			bool bAliasable = false;
-
-			auto operator==(const FBufferDescriptorKey&) const -> bool = default;
-		};
-
-		// Hash semantic fields only: descriptor struct padding is not identity.
-		struct FDescriptorHash final
-		{
-			static auto Combine(size_t& Hash, uint64 Value) -> void
-			{
-				Hash ^= std::hash<uint64>{}(Value) + size_t(0x9e3779b9)
-					+ (Hash << 6) + (Hash >> 2);
-			}
-
-			auto operator()(const FTextureDescriptorKey& Key) const -> size_t
-			{
-				size_t Hash = 0;
-				for (uint64 Value : {uint64(Key.Dimension), uint64(Key.Flags),
-					uint64(Key.Format), uint64(Key.Extent.x), uint64(Key.Extent.y),
-					uint64(Key.Depth), uint64(Key.ArraySize), uint64(Key.NumMips),
-					uint64(Key.NumSamples), uint64(Key.ClearBinding)})
-					Combine(Hash, Value);
-				for (uint32 Value : Key.ClearValue)
-					Combine(Hash, Value);
-				Combine(Hash, Key.bAliasable);
-				return Hash;
-			}
-
-			auto operator()(const FBufferDescriptorKey& Key) const -> size_t
-			{
-				size_t Hash = 0;
-				Combine(Hash, Key.Size);
-				Combine(Hash, Key.Stride);
-				Combine(Hash, uint64(Key.Usage));
-				Combine(Hash, Key.bAliasable);
-				return Hash;
-			}
-		};
-
-		// Different native objects may share storage without sharing their clear values.
-		auto MakeStorageKey(const FRHITextureDesc& Desc, bool bAliasable) -> FTextureDescriptorKey
-		{
-			return {
-				.Dimension = Desc.Dimension,
-				.Flags = Desc.Flags,
-				.Format = Desc.Format,
-				.Extent = Desc.Extent,
-				.Depth = Desc.Depth,
-				.ArraySize = Desc.ArraySize,
-				.NumMips = Desc.NumMips,
-				.NumSamples = Desc.NumSamples,
-				.bAliasable = bAliasable};
-		}
-
-		auto MakeDescriptorKey(const FRHITextureDesc& Desc, bool bAliasable) -> FTextureDescriptorKey
-		{
-			auto Key = MakeStorageKey(Desc, bAliasable);
-			Key.ClearBinding = Desc.ClearValue.Binding;
-			// Hash and compare only the active fields. Both signs of zero denote the same clear.
-			const auto FloatKey = [](float Value) { return Value == 0.0f ? 0u : std::bit_cast<uint32>(Value); };
-			const auto& Clear = Desc.ClearValue.ClearValue;
-			switch (Key.ClearBinding)
-			{
-			case EClearBinding::Color:
-				std::ranges::transform(Clear.Color, Key.ClearValue.begin(), FloatKey);
-				break;
-			case EClearBinding::DepthStencil:
-				Key.ClearValue = {FloatKey(Clear.DSValue.Depth), Clear.DSValue.Stencil};
-				break;
-			case EClearBinding::None:
-				break;
-			}
-			return Key;
-		}
 
 		auto AddSaturated(uint64 Left, uint64 Right) -> uint64
 		{
@@ -246,13 +152,13 @@ namespace Durin
 			std::unordered_map<KeyType, std::vector<FSlot>, FDescriptorHash> Slots;
 
 		public:
-			auto Acquire(const KeyType& Key, const FRDGAllocation& Allocation) -> Payload&
+			auto Acquire(const KeyType& Key, const FRDGAllocationRequest& Request) -> Payload&
 			{
 				auto& Candidates = Slots[Key];
-				const auto End = Allocation.Request.bExtracted ? UINT32_MAX : Allocation.End;
+				const auto End = Request.bExtracted ? UINT32_MAX : Request.End;
 				for (auto& Slot : Candidates)
 				{
-					if (Slot.End >= Allocation.Begin) continue;
+					if (Slot.End >= Request.Begin) continue;
 					Slot.End = End;
 					return Slot.Value;
 				}
@@ -263,7 +169,7 @@ namespace Durin
 
 	struct FRDGResourcePool::FSchedule
 	{
-		struct FScope final : FRDGAllocationScope
+		struct FScope final : FRDGReservation
 		{
 			std::vector<TRefCountPtr<const FState::FPoolEntry>> Active;
 		};
@@ -308,9 +214,10 @@ namespace Durin
 	namespace
 	{
 		// Native aliases share storage, but each has its own handle and view cache.
-		void CreateAlias(FRDGAllocation& Backing, const FRDGAllocation& Root)
+		void CreateAlias(const FRDGAllocationRequest& Request, FRDGBacking& Backing, const FRDGBacking& Root)
 		{
-			const auto& Request = Backing.Request;
+			Backing.Kind = ERDGBackingKind::Transient;
+			Backing.AliasRoot = Root.AliasRoot;
 			Backing.PhysicalAllocationId = Root.PhysicalAllocationId;
 			Backing.AllocationDisposition = "transient-alias";
 			if (Request.Kind == ERDGResourceKind::Texture)
@@ -329,71 +236,72 @@ namespace Durin
 		}
 	}
 
-	auto FRDGResourcePool::AllocateResources(std::span<FRDGAllocation> Allocations)
-		-> std::unique_ptr<FRDGAllocationScope>
+	auto FRDGResourcePool::Reserve(std::span<const FRDGAllocationRequest> Requests, FRDGPlacementWriter& Writer)
+		-> std::unique_ptr<FRDGReservation>
 	{
 		check(IsInRenderingThread());
 		auto Scope = std::make_unique<FSchedule::FScope>();
-		Scope->Active.reserve(Allocations.size());
+		Scope->Active.reserve(Requests.size());
 		FSchedule Schedule{*Scope};
 
 		// Look ahead only to distinguish actual shared slots from singletons.
 		// Singleton and declined allocations use the same ordinary pool sweep.
 		std::vector<uint32> Roots;
-		if (Allocations.size() > 1 && GDynamicRHI->RHISupportsTransientAliasing())
+		if (Requests.size() > 1 && GDynamicRHI->RHISupportsTransientAliasing())
 		{
-			Roots.resize(Allocations.size(), UINT32_MAX);
+			Roots.resize(Requests.size(), UINT32_MAX);
 			const auto* Caps = GDynamicRHI->RHIGetCapabilities();
 			TAllocationSchedule<FTextureDescriptorKey, std::optional<uint32>> Textures;
 			TAllocationSchedule<FBufferDescriptorKey, std::optional<uint32>> Buffers;
-			for (uint32 Index = 0; Index < Allocations.size(); ++Index)
+			for (uint32 Index = 0; Index < Requests.size(); ++Index)
 			{
-				auto& Allocation = Allocations[Index];
-				const auto& Request = Allocation.Request;
-				if (!Allocation.bDiscardAtEnd || Request.bExtracted) continue;
+				const auto& Request = Requests[Index];
+				if (!Request.bDiscardAtEnd || Request.bExtracted) continue;
 				const bool bTexture = Request.Kind == ERDGResourceKind::Texture;
 				const auto& Buffer = Request.BufferDesc;
 				if (!bTexture && (EnumHasAnyFlags(Buffer.Usage, EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible)
 					|| (Caps && Buffer.Size < Caps->MinTransientBufferAliasingBytes))) continue;
 
-				auto& Tail = bTexture ? Textures.Acquire(MakeStorageKey(Request.TextureDesc, true), Allocation)
-					: Buffers.Acquire({Buffer.Size, Buffer.Stride, Buffer.Usage, true}, Allocation);
+				auto& Tail = bTexture ? Textures.Acquire(MakeStorageKey(Request.TextureDesc, true), Request)
+					: Buffers.Acquire({Buffer.Size, Buffer.Stride, Buffer.Usage, true}, Request);
 				if (Tail)
 				{
 					const auto Prior = *Tail;
 					if (Roots[Prior] == UINT32_MAX) Roots[Prior] = Prior;
 					Roots[Index] = Roots[Prior];
-					Allocation.Previous = Prior;
 				}
 				Tail = Index;
 			}
 		}
-		for (uint32 Index = 0; Index < Allocations.size(); ++Index)
+		for (uint32 Index = 0; Index < Requests.size(); ++Index)
 		{
-			auto& Allocation = Allocations[Index];
+			const auto& Request = Requests[Index];
+			auto& Backing = Writer.Bind(Request.ResourceId);
 			const uint32 Root = Roots.empty() ? UINT32_MAX : Roots[Index];
-			if (Root == Index && BorrowStorage(Allocation, true, Schedule))
+			if (Root == Index && BorrowStorage(Request, Backing, true, Schedule))
 			{
-				Allocation.Type = ERDGAllocationType::AliasTail;
+				Backing.Kind = ERDGBackingKind::Transient;
+				Backing.AliasRoot = Request.ResourceId;
 				continue;
 			}
-			if (Root != UINT32_MAX && Root != Index && Allocations[Root].IsTransient())
+			if (Root != UINT32_MAX && Root != Index)
 			{
-				CreateAlias(Allocation, Allocations[Root]);
-				Allocations[Allocation.Previous].Type = ERDGAllocationType::Alias;
-				Allocation.Type = ERDGAllocationType::AliasTail;
-				continue;
+				const auto& Source = Writer[Requests[Root].ResourceId];
+				if (Source.Kind == ERDGBackingKind::Transient)
+				{
+					CreateAlias(Request, Backing, Source);
+					continue;
+				}
 			}
-			Allocation.Previous = UINT32_MAX;
-			const bool bAcquired = BorrowStorage(Allocation, false, Schedule);
+			const bool bAcquired = BorrowStorage(Request, Backing, false, Schedule);
 			require(bAcquired);
 		}
 		return Scope;
 	}
 
-	auto FRDGResourcePool::BorrowStorage(FRDGAllocation& Backing, bool bAliasable, FSchedule& Schedule) -> bool
+	auto FRDGResourcePool::BorrowStorage(const FRDGAllocationRequest& Request, FRDGBacking& Backing,
+		bool bAliasable, FSchedule& Schedule) -> bool
 	{
-		const auto& Request = Backing.Request;
 		auto TextureDesc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
 		static_cast<FRHITextureDesc&>(TextureDesc) = Request.TextureDesc;
 		auto BufferDesc = FRHIBufferCreateDesc::Create("RDGBuffer", Request.BufferDesc);
@@ -440,11 +348,12 @@ namespace Durin
 			// A transient root already has its complete chain. A rejected root
 			// falls back to the same ordinary schedule as a singleton.
 			FEntry* Root = nullptr;
-			auto& Entry = bAliasable ? Root : Slots.Acquire(Key, Backing);
+			auto& Entry = bAliasable ? Root : Slots.Acquire(Key, Request);
 			const bool bNewSlot = !Entry;
 			if (bNewSlot) Entry = Pool.FindFree(Key);
 			if (Entry)
 			{
+				Backing.bReborrowed = bNewSlot && !bAliasable;
 				Backing.AllocationDisposition = "reuse-hit";
 			}
 			else
@@ -488,9 +397,7 @@ namespace Durin
 				[&](const auto& Entry) { Backing.Buffer = Entry.Physical; });
 		};
 		if (!AcquireRoot()) return false;
-		if (!bAliasable && (bTexture || !EnumHasAnyFlags(BufferDesc.Usage,
-			EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible)))
-			Backing.Type = ERDGAllocationType::Pooled;
+		if (!bAliasable) Backing.Kind = ERDGBackingKind::Pooled;
 		const bool bOverBudget = State->RetainedBytes > RetainedPoolBudget;
 		if (bOverBudget && !State->bOverBudget)
 			DURIN_WARN("RDG pool exceeds its {} byte budget ({} retained).", RetainedPoolBudget, State->RetainedBytes);

@@ -904,12 +904,6 @@ namespace Durin
 			Outer->AssertAccess(RHIValidation::FResourceIdentity(Range), Access, Mode);
 	}
 
-	void IRHICommandContext::RecordValidationPoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event)
-	{
-		if (auto* Outer = FValidationContext::From(*this))
-			Outer->Tracker().AddOp(RHIValidation::FTransientLifetime(Resource, Event));
-	}
-
 	void IRHICommandContext::RecordValidationAccess(const FRHIResourceRange& Range, ERHIAccess Access)
 	{
 		if (auto* Outer = FValidationContext::From(*this))

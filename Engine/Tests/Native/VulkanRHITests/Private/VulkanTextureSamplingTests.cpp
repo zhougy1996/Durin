@@ -1053,11 +1053,12 @@ namespace Durin
 				AddCopyBufferPass(Builder, "CopyWithinBuffer", Target, 12, Target, 4, 4);
 				struct FBufferAllocator final : FRDGResourceAllocator
 				{
-					auto AllocateResources(std::span<FRDGAllocation> Allocations) -> std::unique_ptr<FRDGAllocationScope> override
+					std::unique_ptr<FRDGReservation> Reserve(std::span<const FRDGAllocationRequest> Requests,
+						FRDGPlacementWriter& Writer) override
 					{
-						for (auto& Allocation : Allocations)
-							Allocation.Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
-								FRHIBufferCreateDesc::Create("GraphBuffer", Allocation.Request.BufferDesc));
+						for (const auto& Request : Requests)
+							Writer.Bind(Request.ResourceId).Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
+								FRHIBufferCreateDesc::Create("GraphBuffer", Request.BufferDesc));
 						return {};
 					}
 				} Allocator;
