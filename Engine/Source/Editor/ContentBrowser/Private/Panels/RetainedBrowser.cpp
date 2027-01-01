@@ -1,4 +1,9 @@
 #include "Framework/Application/SlateApplication.h"
+#include "Widgets/MTreeView.h"
+#include "Containers/ArrayView.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Widgets/MListView.h"
 #include "Panels/BrowserName.h"
 #include "Panels/BrowserFolderTree.h"
@@ -14,7 +19,15 @@
 #include "EditorSlider.h"
 #include "EditorToolbar.h"
 #include "Widgets/MClippingHorizontalBox.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MFilterButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MModalLayer.h"
+#include "Widgets/MScrollBox.h"
+#include "Widgets/MSeparator.h"
+#include "Widgets/SComboButton.h"
+#include "Widgets/SMenuAnchor.h"
 #include "Widgets/MonaTypeAhead.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
@@ -57,7 +70,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
-				FMonaStyleSet::Resolve(GetStyleSet()).Dock.Well.Paint(Out, Bounds, Clip);
+				MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaDockStyle>("Dock").Well.Paint(Out, Bounds, Clip);
 			}
 		};
 
@@ -71,7 +84,7 @@ namespace Durin::ContentBrowser::Private
 			auto OnFocusChanging(const std::shared_ptr<MWidget>&, const std::shared_ptr<MWidget>& Next) -> void override;
 			auto HasDynamicChildren() const -> bool override { return true; }
 			auto UpdateChildrenAfterLayout() -> void override;
-			auto Styles() const -> const FMonaStyles& { return FMonaStyleSet::Resolve(GetStyleSet()); }
+			auto Styles() const -> const FMonaNamedStyleSet& { return MonaCoreStyle::Resolve(GetStyleSet()); }
 			std::function<bool(const FMonaPointerEvent&)> Context;
 			std::function<bool(const FMonaKeyEvent&, bool)> Key;
 			std::function<bool(const FMonaTextEvent&)> Character;
@@ -176,7 +189,7 @@ namespace Durin::ContentBrowser::Private
 				auto V = Weak.lock();
 				return V && V->Live() ? V->BeginDrag(Id) : nullptr;
 			};
-			auto Navigation = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+			auto Navigation = MNew<MEditorStrip>({.Role = "MenuBar"});
 			auto MenuButton = [Weak](const char* Label, EBrowserMenu Menu) {
 				auto Generate = [Weak, Menu]() -> std::shared_ptr<MWidget> {
 					auto V = Weak.lock();
@@ -233,7 +246,7 @@ namespace Durin::ContentBrowser::Private
 			};
 			ModeButton("Grid", EEditorIcon::Grid, EContentBrowserViewMode::Grid);
 			ModeButton("List", EEditorIcon::List, EContentBrowserViewMode::Details);
-			auto Options = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+			auto Options = MNew<MEditorStrip>({.Role = "ToolBar"});
 			Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
 				.ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -289,13 +302,13 @@ namespace Durin::ContentBrowser::Private
 				if (const auto* Favorite = V->FavoritePath(Id))
 				{
 					Row->SetToolTipText(*Favorite);
-					Row->Bind(FBrowserFolderTree::FolderName(*Favorite), &FMonaStyles::Folder);
+					Row->Bind(FBrowserFolderTree::FolderName(*Favorite), "Folder");
 					return Row;
 				}
 				const auto& Path = Id->Path;
 				if (V->Lifetime.expired())
 				{
-					Row->Bind(FBrowserFolderTree::FolderName(Path), &FMonaStyles::Folder, Id->Root);
+					Row->Bind(FBrowserFolderTree::FolderName(Path), "Folder", Id->Root);
 					return Row;
 				}
 				const auto Mount = V->Browser.Model.ResolveMountPath(Path);
@@ -305,7 +318,7 @@ namespace Durin::ContentBrowser::Private
 				const bool Shared = RootFolder && Mount && (Mount.Mount->Owner == EMountOwner::Engine
 					|| Mount.Mount->Owner == EMountOwner::Extension);
 				Row->Bind(FBrowserFolderTree::FolderName(Label),
-					Shared ? &FMonaStyles::SharedFolder : &FMonaStyles::Folder, RootFolder);
+					Shared ? "SharedFolder" : "Folder", RootFolder);
 				return Row;
 			}, .OnGetChildren = [Weak](const FFolder& Node, auto& Out) {
 				if (auto V = Weak.lock()) V->Folders.GetChildren(Node, Out);
@@ -325,7 +338,7 @@ namespace Durin::ContentBrowser::Private
 				auto V = Weak.lock();
 				if (V && V->Live() && Id) V->OpenFolder(Id);
 			});
-			TMonaItemsSource<FBrowserItem> Source(&Items.Rows(), [Weak](std::span<const FBrowserItem> Rows, const FBrowserItem& Item) -> std::optional<int32> {
+			TMonaItemsSource<FBrowserItem> Source(&Items.Rows(), [Weak](TConstArrayView<FBrowserItem> Rows, const FBrowserItem& Item) -> std::optional<int32> {
 				const auto V = Weak.lock();
 				if (!V || V->Lifetime.expired()) return {};
 				return ContentBrowserQuery::FRowLess{V->Browser.Model.IsSortAscending()}.Find(Rows, Item);
@@ -399,9 +412,9 @@ namespace Durin::ContentBrowser::Private
 						V->SavePreferences();
 					}
 				}});
-			Panes->SetStyleRole(&FMonaStyles::TreeSplitter);
+			Panes->SetStyleName("TreeSplitter");
 			Root->AddSlot({.Content = Panes, .Placement = FMonaBoxSize::Fill()});
-			auto Footer = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+			auto Footer = MNew<MEditorStrip>({.Role = "ToolBar"});
 			auto FavoriteButton = MNew<MEditorTool>(MEditorTool::FArguments{}.Icon(EEditorIcon::Favorite).Compact(true).Entry({"Favorite current folder", {
 				.Execute = [Weak] {
 					if (auto V = Weak.lock(); V && V->Live())
@@ -595,7 +608,7 @@ namespace Durin::ContentBrowser::Private
 			Picker->Submit = std::move(Submit);
 			const auto Weak = std::weak_ptr(Picker);
 			auto Box = MNew<MVerticalBox>({});
-			Box->AddSlot({.Content = MNew<MLabel>({.Text = Duplicate ? "Duplicate Asset To" : "Move Selection To", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {12, 8, 12, 6}}});
+			Box->AddSlot({.Content = MNew<MLabel>({.Text = Duplicate ? "Duplicate Asset To" : "Move Selection To", .Role = "Heading"}), .Layout = {.Padding = {12, 8, 12, 6}}});
 			auto Header = MNew<MHorizontalBox>({});
 			Picker->Up = MNew<MButton>({.Caption = "Up", .OnClick = [Weak] {
 				if (auto P = Weak.lock()) P->Navigate(P->Parent);
@@ -618,7 +631,7 @@ namespace Durin::ContentBrowser::Private
 					P->Submit(P->Physical, P->Virtual);
 				});
 			}});
-			Picker->Accept->SetStyleRole(&FMonaStyles::Primary);
+			Picker->Accept->SetStyleName("Primary");
 			Buttons->AddSlot({.Content = Picker->Accept, .Layout = {.Padding = {8, 0, 0, 0}}});
 			Box->AddSlot({.Content = Buttons, .Layout = {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End}});
 			auto Card = MNew<MSizeBox>({.Width = {.Override = 420}, .Height = {.Override = 300}, .Content = Box});
@@ -692,7 +705,7 @@ namespace Durin::ContentBrowser::Private
 				auto Button = MNew<MButton>({.Caption = std::move(Label), .OnClick = [Weak = std::weak_ptr(Picker), Path = std::move(Path)] {
 					if (auto State = Weak.lock()) State->Navigate(Path);
 				}});
-				Button->SetStyleRole(&FMonaStyles::Tool);
+				Button->SetStyleName("Tool");
 				Rows->AddSlot({.Content = Button});
 			};
 			if (Snapshot)
@@ -812,8 +825,11 @@ namespace Durin::ContentBrowser::Private
 		template<typename ViewType>
 		static auto Hit(const ViewType& View, FVector2f Point) -> typename ViewType::FItem
 		{
-			for (const auto& Row : View.GetRealizedRows())
+			for (size_t I = 0; I < View.GetNumRealizedRows(); ++I)
+			{
+				const auto Row = View.GetRealizedRowAt(I);
 				if (Row->GetArrangedGeometry().Clip.Contains(Point)) return View.ItemFromWidget(*Row);
+			}
 			return {};
 		}
 
@@ -1117,7 +1133,7 @@ namespace Durin::ContentBrowser::Private
 						.OnZoom = [Weak = weak_from_this()](float Delta) {
 							if (auto V = Weak.lock()) V->Zoom(Delta);
 						}});
-					Grid->OnThumbnailWindowChanged = [Weak = weak_from_this()](std::span<const FBrowserItem> Window, size_t First, size_t Count) {
+					Grid->OnThumbnailWindowChanged = [Weak = weak_from_this()](TConstArrayView<FBrowserItem> Window, size_t First, size_t Count) {
 						if (auto V = Weak.lock(); V && V->Live() && V->Grid)
 						{
 							V->Browser.ThumbnailReferences->UpdateWindow(Window, First, Count);
@@ -1232,7 +1248,7 @@ namespace Durin::ContentBrowser::Private
 					auto Open = [Navigate, Destination] { Navigate(Destination); };
 					Destinations.push_back({std::move(Destination), {Open}});
 					auto Button = MNew<MButton>({.Caption = Part.generic_string(), .OnClick = std::move(Open)});
-					Button->SetStyleRole(&FMonaStyles::Tool);
+					Button->SetStyleName("Tool");
 					auto Group = MNew<MHorizontalBox>({});
 					Group->AddSlot({.Content = Button});
 					Group->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Expand}), .Layout = {.Vertical = EMonaAlign::Center}});
@@ -1243,7 +1259,7 @@ namespace Durin::ContentBrowser::Private
 				Parents->SetOverflow(Menu);
 				Line->AddSlot({.Content = Parents, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 32}}});
 			}
-			auto Current = MNew<MEllipsisLabel>({.Text = CurrentPath.filename().generic_string(), .Role = &FMonaStyles::Heading});
+			auto Current = MNew<MEllipsisLabel>({.Text = CurrentPath.filename().generic_string(), .Role = "Heading"});
 			Current->SetToolTipText(Directory);
 			Line->AddSlot({.Content = Current, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Shrink = .1f, .Limits = {.Min = 48}},
 				.Layout = {.Padding = {4, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
@@ -1289,7 +1305,11 @@ namespace Durin::ContentBrowser::Private
 			const bool FavoritesChanged = Folders.SetFavorites(Browser.PresentationSettings.FavoriteFolders);
 			const auto Change = Folders.Refresh(Model, FolderSearch->GetInput()->GetCurrentText(), FavoritesChanged, RevealPath, Locate);
 			if (Change == FBrowserFolderTree::EChange::None && !Locate) return;
-			if (Change == FBrowserFolderTree::EChange::Restore) Tree->SetExpandedItems(Folders.OpenItems());
+			if (Change == FBrowserFolderTree::EChange::Restore)
+			{
+				const auto Open = Folders.OpenItems();
+				Tree->SetExpandedItems(Open);
+			}
 			else if (Change == FBrowserFolderTree::EChange::Refresh) Tree->RequestTreeRefresh();
 			if (!Folders.IsFiltered())
 			{
@@ -1339,7 +1359,7 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<MTreeView<FFolder>> Tree;
 		FMonaTypeAhead TypeAhead;
 		std::shared_ptr<MListView<FBrowserItem>> List;
-		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
+		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Status"});
 		std::string Directory, Notice;
 		std::string CurrentFolder, RevealPath;
 		bool LocateFolder = true;

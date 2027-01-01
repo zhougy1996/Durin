@@ -44,6 +44,9 @@
 #include "DObject/Package.h"
 #include "FileHelpers.h"
 #include "Materials/Material.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MLabel.h"
 #include <gtest/gtest.h>
 
 namespace Durin::Testing

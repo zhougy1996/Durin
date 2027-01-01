@@ -1,4 +1,8 @@
 #include "Panels/MConsole.h"
+#include "Containers/ArrayView.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Widgets/MListView.h"
 #include "Panels/ConsoleToolAdapter.h"
 #include "Panels/ConsoleToolArguments.h"
@@ -6,7 +10,12 @@
 #include "Misc/Clipboard.h"
 #include "Misc/StringHelper.h"
 #include "Logging/Logger.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MSeparator.h"
+#include "Widgets/MTableRow.h"
+#include "Widgets/SMenuAnchor.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
 
@@ -206,10 +215,11 @@ namespace Durin::MainFrame
 
 			auto OnStyleChanged() -> void override
 			{
-				const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
+				const auto& Palette = MonaCoreStyle::Resolve(GetStyleSet());
+				const auto& SecondaryTextStyle = Palette.GetWidgetStyle<FMonaLabelStyle>("SecondaryText");
 				// Keep the same metrics for every column, including wrapped continuations.
-				auto Text = Palette.SecondaryText;
-				Text.Text.Foreground = Palette.Caption.Text.Foreground;
+				auto Text = SecondaryTextStyle;
+				Text.Text.Foreground = Palette.GetWidgetStyle<FMonaLabelStyle>("Caption").Text.Foreground;
 				if (Time) Time->SetStyle(Text);
 				if (Source) Source->SetStyle(Text);
 				uint32 Marker = Text.Text.Foreground;
@@ -218,16 +228,16 @@ namespace Durin::MainFrame
 				{
 				case ELogLevel::Trace: break;
 				case ELogLevel::Debug:
-					Marker = Palette.InfoMark.Tint;
-					Body = Palette.SecondaryText.Text.Foreground;
+					Marker = Palette.GetWidgetStyle<FMonaBrush>("InfoMark").Tint;
+					Body = SecondaryTextStyle.Text.Foreground;
 					break;
 				case ELogLevel::Info:
-					Marker = Palette.SuccessMark.Tint;
-					Body = Palette.Label.Text.Foreground;
+					Marker = Palette.GetWidgetStyle<FMonaBrush>("SuccessMark").Tint;
+					Body = Palette.GetWidgetStyle<FMonaLabelStyle>("Label").Text.Foreground;
 					break;
-				case ELogLevel::Warn: Marker = Body = Palette.WarningMark.Tint; break;
+				case ELogLevel::Warn: Marker = Body = Palette.GetWidgetStyle<FMonaBrush>("WarningMark").Tint; break;
 				case ELogLevel::Fatal: Text.Text.Weight = 700; [[fallthrough]];
-				case ELogLevel::Error: Marker = Body = Palette.ErrorMark.Tint; break;
+				case ELogLevel::Error: Marker = Body = Palette.GetWidgetStyle<FMonaBrush>("ErrorMark").Tint; break;
 				}
 				Message->SetStyle(Text);
 				if (LevelLabel)
@@ -257,7 +267,7 @@ namespace Durin::MainFrame
 		ToolAdapter = Args.Tools;
 		const auto Weak = History;
 		const auto WeakView = std::weak_ptr(std::static_pointer_cast<MConsole>(shared_from_this()));
-		auto Tools = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+		auto Tools = MNew<MEditorStrip>({.Role = "ToolBar"});
 		auto Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 			.SearchIcon(EditorIcon(EEditorIcon::Search))
 			.ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -298,7 +308,7 @@ namespace Durin::MainFrame
 			Tools->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center}});
 		};
 		Divider();
-		auto IssueButton = [&](EConsoleIssue Issue, const char* Hint, EEditorIcon Icon, MIconButton::FTint Tint) {
+		auto IssueButton = [&](EConsoleIssue Issue, const char* Hint, EEditorIcon Icon, FName Tint) {
 			auto Button = MNew<MIconButton>({.Icon = EditorIcon(Icon), .Name = Hint, .OnClick = [WeakView, Issue] {
 				if (auto View = WeakView.lock())
 				{
@@ -309,8 +319,8 @@ namespace Durin::MainFrame
 			Tools->AddSlot({.Content = Button, .Layout = {.Padding = {2, 4, 2, 4}}});
 			return Button;
 		};
-		Warnings = IssueButton(EConsoleIssue::Warning, "Show only warnings", EEditorIcon::Warning, &FMonaStyles::WarningMark);
-		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
+		Warnings = IssueButton(EConsoleIssue::Warning, "Show only warnings", EEditorIcon::Warning, "WarningMark");
+		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, "ErrorMark");
 		Tools->AddSlot({.Content = std::make_shared<MLeafWidget>(), .Placement = {.Rule = EMonaSizeRule::StretchContent}});
 
 		Follow = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::Follow), .Name = "Follow new records",
@@ -327,9 +337,9 @@ namespace Durin::MainFrame
 		}});
 		Tools->AddSlot({.Content = Clear, .Layout = {.Padding = {2, 4, 0, 4}}});
 		AddSlot({.Content = Tools});
-		Empty = MNew<MLabel>({.Text = "No console records.", .Role = &FMonaStyles::Caption});
+		Empty = MNew<MLabel>({.Text = "No console records.", .Role = "Caption"});
 		AddSlot({.Content = Empty, .Layout = {.Padding = {8, 6, 8, 0}}});
-		TMonaItemsSource<uint64> Source(&VisibleRecords, [](std::span<const uint64> Items, uint64 Id) -> std::optional<int32> {
+		TMonaItemsSource<uint64> Source(&VisibleRecords, [](TConstArrayView<uint64> Items, uint64 Id) -> std::optional<int32> {
 			const auto It = std::ranges::lower_bound(Items, Id);
 			if (It == Items.end() || *It != Id) return {};
 			return static_cast<int32>(It - Items.begin());
@@ -367,7 +377,7 @@ namespace Durin::MainFrame
 			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetSelectedItems().empty(); }}});
 		Entries.push_back({"Copy visible", {
 			.Execute = [WeakView] { if (auto View = WeakView.lock()) Clipboard::Copy(View->CopyText()); },
-			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetItems().empty(); }}});
+			.CanExecute = [Rows] { auto View = Rows.lock(); return View && View->ItemCount() > 0; }}});
 		for (auto [Label, Field] : Options)
 			Entries.push_back({Label, {
 				.Execute = [WeakView, Field] {
@@ -384,7 +394,7 @@ namespace Durin::MainFrame
 		Actions->SetToolTipText("Copy and display options");
 		Tools->AddSlot({.Content = Actions, .Placement = {.Limits = {.Min = 28}}, .Layout = {.Padding = {4, 4, 8, 4}}});
 		AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill()});
-		auto Input = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+		auto Input = MNew<MEditorStrip>({.Role = "ToolBar"});
 		Input->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Terminal}), .Layout = {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 		Command = MNew<MCommandLine>({WeakView});
 		Command->SetName("ConsoleInput");
@@ -397,7 +407,7 @@ namespace Durin::MainFrame
 		}));
 		Prompt->AddSlot({.Content = CommandHint, .Placement = 1, .Layout = {.Padding = {.Left = 8}, .Vertical = EMonaAlign::Center}});
 		Input->AddSlot({.Content = Prompt, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 4, 8, 4}}});
-		Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		Count = MNew<MLabel>({.Text = "", .Role = "Caption"});
 		Input->AddSlot({.Content = Count, .Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
 		AddSlot({.Content = Input});
 		Args.History->OnChanged.AddSP(WeakView, &MConsole::OnHistoryChanged);
@@ -527,8 +537,8 @@ namespace Durin::MainFrame
 		if (Items.empty()) Away = false;
 		List->SetOnItemsProjected([Weak = std::weak_ptr(List), Anchor, FollowLast = Following] {
 			auto View = Weak.lock();
-			if (!View || View->GetItems().empty()) return;
-			if (FollowLast) View->RequestScrollIntoView(View->GetItems().back());
+			if (!View || !View->ItemCount()) return;
+			if (FollowLast) View->ScrollToRow(View->ItemCount() - 1);
 			else View->RestoreScrollAnchor(Anchor);
 		});
 		List->RequestListRefresh();

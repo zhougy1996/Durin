@@ -268,8 +268,8 @@ namespace Durin
 		}
 		// Captured buttons and motion go directly to the captor. Wheel events still bubble.
 		FPath Recipients = Path;
-		if (OldCapture && !bFocusRoute && Event.Type != EMonaInput::Wheel && !Recipients.empty())
-			Recipients = Recipients.first(1);
+		if (OldCapture && !bFocusRoute && Event.Type != EMonaInput::Wheel && !Recipients.IsEmpty())
+			Recipients = Recipients.Slice(0, 1);
 		auto Deliver = [&](auto Method, const auto& Data, bool Preview = false) {
 			auto Invoke = [&](const FMonaArrangedWidget& Node) {
 				Reply = ((*Node.Widget).*Method)(Node.Geometry, Data);

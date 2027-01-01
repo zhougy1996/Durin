@@ -14,7 +14,7 @@ namespace Durin
 			struct FArguments { std::shared_ptr<MSizeBox> Slot; };
 			auto Construct(FArguments Args) -> void
 			{
-				auto Background = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+				auto Background = MNew<MEditorStrip>({.Role = "MenuBar"});
 				Background->AddSlot({.Content = Args.Slot, .Placement = FMonaBoxSize::Fill()});
 				ReplaceContent(Background);
 			}
@@ -26,7 +26,7 @@ namespace Durin
 			auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
 			{
 				Bounds.Min.y = Bounds.Max.y - std::min((Bounds.Max.y - Bounds.Min.y) * .55f, 440.f);
-				Arrange(*GetChildren().front(), Bounds);
+				Arrange(*GetChildren().GetChildAt(0), Bounds);
 			}
 		};
 	}

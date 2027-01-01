@@ -1,4 +1,4 @@
-#include "Widgets/MTreeView.h"
+#include "Widgets/MTreeViewBase.h"
 
 namespace Durin
 {

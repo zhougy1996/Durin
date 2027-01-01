@@ -24,7 +24,7 @@ namespace Durin
 	}
 
 	auto FMonaIconResource::Load(std::string_view Label, uint64 Revision, uint16 LogicalSize,
-		std::span<const uint8> Bytes) -> std::shared_ptr<const FMonaIconResource>
+		TConstArrayView64<uint8> Bytes) -> std::shared_ptr<const FMonaIconResource>
 	{
 		if (Label.empty() || !LogicalSize || LogicalSize > 256) return {};
 		FLevels Levels;
@@ -32,8 +32,8 @@ namespace Durin
 		uint64 Stored = 0;
 		if (Bytes.size() >= sizeof(Stored))
 		{
-			for (uint8 Byte : Bytes.first(sizeof(Stored))) Stored = (Stored << 8) | Byte;
-			Bytes = Bytes.subspan(sizeof(Stored));
+			for (uint8 Byte : Bytes.Slice(0, sizeof(Stored))) Stored = (Stored << 8) | Byte;
+			Bytes = Bytes.Slice(sizeof(Stored), Bytes.size() - sizeof(Stored));
 		}
 		if (Stored == Revision && Revision)
 		{
@@ -43,15 +43,21 @@ namespace Durin
 				const uint32 Side = (LogicalSize * QuarterScale + 3) / 4;
 				const size_t Count = Side * Side * 4;
 				if (Bytes.size() < Count) break;
-				Levels[Index++] = FMonaImageData::Create(Side, Side, Bytes.first(Count));
-				Bytes = Bytes.subspan(Count);
+				Levels[Index++] = FMonaImageData::Create(Side, Side, Bytes.Slice(0, Count));
+				Bytes = Bytes.Slice(Count, Bytes.size() - Count);
 			}
-			if (Index != Levels.size() || !Bytes.empty()) Levels = {};
+			if (Index != Levels.size() || !Bytes.IsEmpty()) Levels = {};
 		}
 		return std::shared_ptr<const FMonaIconResource>(new FMonaIconResource(Label, Revision, LogicalSize, std::move(Levels)));
 	}
 
 	auto FMonaBrush::IsValid() const -> bool
+	{
+		return HasValidGeometry() && (Draw == EMonaBrushDraw::None || Draw == EMonaBrushDraw::Solid
+			|| Image || IconSource);
+	}
+
+	auto FMonaBrush::HasValidGeometry() const -> bool
 	{
 		if (IconSource && (Draw != EMonaBrushDraw::Image || Image || Size != FVector2f(float(IconSource->LogicalSize)))) return false;
 		if (!std::isfinite(Size.x) || !std::isfinite(Size.y) || Size.x < 0 || Size.y < 0) return false;
@@ -98,7 +104,7 @@ namespace Durin
 	auto MImage::SetBrush(TAttribute<FMonaBrush> Value) -> void
 	{
 		AssignAttribute(Brush, std::move(Value), [this](FMonaBrush Next) {
-			if (Brush == Next || !Next.IsValid()) return;
+			if (Brush == Next || !Next.HasValidGeometry()) return;
 			const bool Resize = Brush.Size != Next.Size;
 			Brush = std::move(Next);
 			Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);

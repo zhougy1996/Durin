@@ -1,4 +1,5 @@
 #include "ToolMenus.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {

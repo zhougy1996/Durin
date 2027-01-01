@@ -1,5 +1,6 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
 #include "PropertyEditor/MonaDetailsView.h"
+#include "Widgets/MNumericDrag.h"
 
 namespace Durin
 {

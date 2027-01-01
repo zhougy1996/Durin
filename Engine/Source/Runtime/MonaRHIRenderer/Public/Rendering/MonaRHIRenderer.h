@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 
 #include "MonaRHIRendererAPI.h"
 #include "RHIResources.h"
@@ -31,7 +32,7 @@ namespace Durin::Mona
 
 		MONARHIRENDERER_API auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window) -> bool override;
 		auto SupportsNativePopups() const -> bool override { return true; }
-		MONARHIRENDERER_API auto DrawWindows(std::span<FMonaWindowDraw> Draws) -> void override;
+		MONARHIRENDERER_API auto DrawWindows(TArrayView<FMonaWindowDraw> Draws) -> void override;
 		MONARHIRENDERER_API auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool override;
 		auto HasViewport(const MWindow& Window) const -> bool override { return WindowToViewportInfoMap.contains(&Window); }
 		MONARHIRENDERER_API auto RequestResize(const std::shared_ptr<MWindow>& Window, uint32 Width, uint32 Height) -> void override;

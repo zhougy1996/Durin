@@ -1,7 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Widgets/MControls.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MTableRow.h"
+#include "Widgets/MListViewBase.h"
+#include "Widgets/MTreeViewBase.h"
 #include "Widgets/MTreeExpander.h"
 
 namespace Durin
@@ -11,12 +17,10 @@ namespace Durin
 	class MIconTreeRow final : public MTableRow
 	{
 	public:
-		using FIconRole = FMonaIconStyle FMonaStyles::*;
-
 		struct FArguments { float Indent = 16; };
 		auto Construct(FArguments Args) -> void
 		{
-			SetStyleRole(&FMonaStyles::TreeRow);
+			SetStyleName("TreeRow");
 			auto Text = MNew<MSizeBox>({.Width = {.Override = 42}, .Content = Label, .Layout = {.Vertical = EMonaAlign::Center}});
 			auto Line = MNew<MHorizontalBox>({.Slots = {
 				{MNew<MTreeExpander>({.Indent = Args.Indent, .Guides = true}),
@@ -27,24 +31,24 @@ namespace Durin
 			require(SetContent(Line, {.Padding = {8, 0, 8, 0}}));
 		}
 
-		auto Bind(std::string Text, FIconRole Icon, bool Emphasize = false) -> void
+		auto Bind(std::string Text, FName Icon, bool Emphasize = false) -> void
 		{
-			Label->SetStyleRole(Emphasize ? &FMonaStyles::Heading : &FMonaStyles::Label);
+			Label->SetStyleName(Emphasize ? "Heading" : "Label");
 			Label->SetText(std::move(Text));
 			Role = Icon;
-			Image->SetCollapsed(!Role);
+			Image->SetCollapsed(Role.IsNone());
 			RefreshIcon();
 		}
 
 	private:
 		std::shared_ptr<MImage> Image = MNew<MImage>({});
 		std::shared_ptr<MEllipsisLabel> Label = MNew<MEllipsisLabel>({.Text = ""});
-		FIconRole Role = nullptr;
+		FName Role = {};
 		bool Expanded = false;
 		auto RefreshIcon() -> void
 		{
-			if (!Role) return;
-			const auto& Icon = FMonaStyleSet::Resolve(GetStyleSet()).*Role;
+			if (Role.IsNone()) return;
+			const auto& Icon = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaIconStyle>(Role);
 			Image->SetBrush(Expanded ? Icon.Alternate : Icon.Normal);
 		}
 		auto OnStyleChanged() -> void override

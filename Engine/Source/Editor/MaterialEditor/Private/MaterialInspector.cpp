@@ -10,6 +10,10 @@
 #include "Widgets/MaterialControls.h"
 #include "Widgets/MonaAttribute.h"
 #include "Widgets/MaterialNodeDetails.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::MaterialEditor
 {
@@ -142,7 +146,7 @@ namespace Durin::MaterialEditor
 			auto* Selected = Canvas->ResolveSingleSelectedNode();
 			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
-			auto Heading = [&](std::string Label) { Panel->AddSlot({.Content = MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Heading})}); };
+			auto Heading = [&](std::string Label) { Panel->AddSlot({.Content = MNew<MLabel>({.Text = Label, .Role = "Heading"})}); };
 			if (Base && (!Selected || Canvas->IsMaterialRootSelected()))
 			{
 				Heading("Material");
@@ -252,7 +256,7 @@ namespace Durin::MaterialEditor
 			if (Host->IsFunctionEditor()) AddSlot({.Content = Output});
 			AddSlot({.Content = Details});
 			Details->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bDetailsVisible; }));
-			Parameters->AddSlot({.Content = MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading})});
+			Parameters->AddSlot({.Content = MNew<MLabel>({.Text = "Parameters", .Role = "Heading"})});
 			AddSlot({.Content = Parameters});
 			Parameters->SetCollapsed(TAttribute<bool>::CreateLambda([Weak] { auto E = Weak.lock(); return !E || !E->ProfileSettings->bParametersVisible; }));
 			Selection.Assign(*this, TAttribute<std::optional<FSelection>>::CreateLambda([this] { return ReadSelection(); }),

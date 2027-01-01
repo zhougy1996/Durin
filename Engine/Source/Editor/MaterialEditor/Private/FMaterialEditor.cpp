@@ -30,6 +30,9 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
 #include "Templates/GuardValue.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::MaterialEditor
 {

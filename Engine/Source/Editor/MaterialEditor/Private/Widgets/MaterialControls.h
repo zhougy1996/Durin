@@ -1,6 +1,9 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "Math/NumericValue.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MNumericDrag.h"
 #include "Widgets/MaterialParameterPreview.h"
 #include "Widgets/MaterialParameterPanelModel.h"
 #include "PropertyEditor/MObjectReference.h"

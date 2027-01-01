@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "EditorStyleAPI.h"
-#include "Styling/MonaStyle.h"
 #include "Widgets/MonaWidgetRoot.h"
 
 namespace Durin
@@ -86,7 +85,7 @@ namespace Durin
 		EDITORSTYLE_API auto Publish(const FEditorTheme& Theme) -> bool;
 		EDITORSTYLE_API auto GetVisuals() const -> const FEditorVisualStyle&;
 		auto GetSource() const -> std::shared_ptr<const FMonaStyleSource> { return Source; }
-		auto Shutdown() -> void { Source.reset(); Active.reset(); }
+		EDITORSTYLE_API auto Shutdown() -> void;
 
 	private:
 		std::optional<FEditorTheme> Active;

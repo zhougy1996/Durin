@@ -3,6 +3,8 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/Clipboard.h"
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {
@@ -33,10 +35,10 @@ namespace Durin
 			auto Select = MNew<MTabButton>({.OnSelect = [Editor = Editor, Key = Key] { Activate(Editor, Key); }});
 			Select->SetName("Document");
 			auto Label = MNew<MHorizontalBox>({});
-			Dirty = MNew<MLabel>({.Text = "*", .Role = &FMonaStyles::Alert});
+			Dirty = MNew<MLabel>({.Text = "*", .Role = "Alert"});
 			Dirty->SetCollapsed(true);
 			Label->AddSlot({.Content = Dirty});
-			Locked = MNew<MLabel>({.Text = "Read-only", .Role = &FMonaStyles::Caption});
+			Locked = MNew<MLabel>({.Text = "Read-only", .Role = "Caption"});
 			Locked->SetCollapsed(true);
 			Label->AddSlot({.Content = Locked});
 			Title = MNew<MEllipsisLabel>({.Text = Args.Asset.GetName()});

@@ -110,7 +110,7 @@ namespace Durin::ContentBrowser::Private
 		}
 	}
 
-	auto ContentBrowserQuery::FRowLess::Find(std::span<const FBrowserItem> Rows, const FBrowserItem& Item) const -> std::optional<int32>
+	auto ContentBrowserQuery::FRowLess::Find(TConstArrayView<FBrowserItem> Rows, const FBrowserItem& Item) const -> std::optional<int32>
 	{
 		if (!Item || !Item->SortValue) return {};
 		const auto Matches = std::ranges::equal_range(Rows, Item, *this);

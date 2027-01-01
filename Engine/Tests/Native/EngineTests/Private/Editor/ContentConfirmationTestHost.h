@@ -2,7 +2,7 @@
 
 #include "Editor/ModalTestHost.h"
 #include "Framework/ContentConfirmation.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
 
 namespace Durin::Testing
 {

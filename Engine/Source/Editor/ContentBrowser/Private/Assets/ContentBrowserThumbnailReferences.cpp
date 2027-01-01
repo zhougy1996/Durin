@@ -49,7 +49,7 @@ namespace Durin::ContentBrowser::Private
 			Entry.Thumbnail = std::make_unique<FAssetThumbnail>(*Asset.Asset);
 	}
 
-	auto FContentBrowserThumbnailReferences::UpdateWindow(std::span<const FBrowserItem> Items,
+	auto FContentBrowserThumbnailReferences::UpdateWindow(TConstArrayView<FBrowserItem> Items,
 		size_t FirstVisible, size_t VisibleCount) -> void
 	{
 		const auto PriorityAt = [&](size_t Index) {

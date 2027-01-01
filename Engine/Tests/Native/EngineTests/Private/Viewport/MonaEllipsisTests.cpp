@@ -1,7 +1,7 @@
 #include "gtest/gtest.h"
 
 #include "MonaTextChecks.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MonaWidgetRoot.h"
 
 #if defined(_WIN32) || defined(__APPLE__)

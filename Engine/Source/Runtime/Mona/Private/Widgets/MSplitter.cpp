@@ -1,4 +1,6 @@
 #include "Widgets/MSplitter.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 namespace Durin
 {
@@ -209,7 +211,7 @@ namespace Durin
 		bool First = true;
 		for (size_t I = 0; I < PaneCount; ++I)
 		{
-			const auto& Child = GetChildren()[I];
+			const auto& Child = GetChildren().GetChildAt(I);
 			if (Child->IsCollapsed()) continue;
 			if (!First) Length += Style.Thickness;
 			First = false;
@@ -235,10 +237,10 @@ namespace Durin
 		Tracks.clear();
 		for (size_t I = 0; I < PaneCount; ++I)
 		{
-			if (Children[I]->IsCollapsed()) continue;
+			if (Children.GetChildAt(I)->IsCollapsed()) continue;
 			Visible.push_back(I);
 			auto Track = SlotAt(I).Value;
-			if (!Track.Share.IsSet()) Track.Desired = std::max(Track.Minimum, Main(Children[I]->GetCachedDesiredSize()));
+			if (!Track.Share.IsSet()) Track.Desired = std::max(Track.Minimum, Main(Children.GetChildAt(I)->GetCachedDesiredSize()));
 			Tracks.push_back(Track);
 		}
 		if (Tracks.empty()) return;
@@ -259,9 +261,9 @@ namespace Durin
 		for (size_t I = 0; I < Tracks.size(); ++I)
 		{
 			const float End = Edge + Tracks[I].Length;
-			Arrange(*Children[Visible[I]], Rect(Edge, End));
+			Arrange(*Children.GetChildAt(Visible[I]), Rect(Edge, End));
 			if (I + 1 == Tracks.size()) break;
-			auto& Handle = static_cast<MHandle&>(*Children[PaneCount + I]);
+			auto& Handle = static_cast<MHandle&>(*Children.GetChildAt(PaneCount + I));
 			Edge = End + Style.Thickness;
 			if (Arrange.Query) continue;
 			Handle.Strip = Rect(End, Edge);
@@ -273,7 +275,7 @@ namespace Durin
 		if (Arrange.Query) return;
 		for (size_t I = 0; I + 1 < Tracks.size(); ++I)
 		{
-			auto& Handle = static_cast<MHandle&>(*Children[PaneCount + I]);
+			auto& Handle = static_cast<MHandle&>(*Children.GetChildAt(PaneCount + I));
 			const float Extra = Handle.Resizable ? (Style.HitWidth - Style.Thickness) * 0.5f : 0;
 			Arrange(Handle, Rect(Main(Handle.Strip.Min) - Extra, Main(Handle.Strip.Max) + Extra));
 		}
@@ -345,5 +347,22 @@ namespace Durin
 			}
 		}
 		return FMonaReply::Handled().ReleaseMouseCapture();
+	}
+
+	auto MSplitter::SetStyleName(FName Value) -> void
+	{
+		if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+		StyleName = Value;
+		OnStyleChanged();
+	}
+
+	auto MSplitter::OnStyleChanged() -> void
+	{
+		ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaSplitterStyle>(StyleName));
+	}
+
+	auto MSplitterHandle::OnStyleChanged() -> void
+	{
+		ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaSplitterStyle>("Splitter"));
 	}
 }

@@ -2,6 +2,11 @@
 
 namespace Durin
 {
+	auto FMonaInvalidationWidgetList::Published() const -> TConstArrayView<FMonaWidgetProxy>
+	{
+		return Previous.empty() ? Proxies : Previous;
+	}
+
 	namespace
 	{
 		auto SamePaintGeometry(const FMonaGeometry& A, const FMonaGeometry& B) -> bool

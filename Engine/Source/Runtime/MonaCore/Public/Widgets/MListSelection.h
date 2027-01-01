@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
+#include "Widgets/MListTypes.h"
 
 namespace Durin
 {
@@ -33,16 +35,16 @@ namespace Durin
 	class TMonaItemsSource
 	{
 	public:
-		using FRead = std::function<std::span<const ItemType>()>;
-		using FFind = std::function<std::optional<int32>(std::span<const ItemType>, const ItemType&)>;
+		using FRead = std::function<TConstArrayView<ItemType>()>;
+		using FFind = std::function<std::optional<int32>(TConstArrayView<ItemType>, const ItemType&)>;
 		TMonaItemsSource(const std::vector<ItemType>* Items = nullptr, FFind InFind = {})
 			: Array(Items), Find(std::move(InFind)) {}
 		explicit TMonaItemsSource(FRead InRead, FFind InFind = {}) : Read(std::move(InRead)), Find(std::move(InFind)) {}
 		auto HasLookup() const -> bool { return bool(Find); }
-		auto GetItems() const -> std::span<const ItemType>
+		auto GetItems() const -> TConstArrayView<ItemType>
 		{
 			if (Read) return Read();
-			return Array ? std::span<const ItemType>(*Array) : std::span<const ItemType>{};
+			return Array ? TConstArrayView<ItemType>(*Array) : TConstArrayView<ItemType>{};
 		}
 		auto FindIndex(const ItemType& Item) const -> std::optional<int32>
 		{
@@ -81,25 +83,14 @@ namespace Durin
 			Order.push_back(Item);
 			return true;
 		}
-		auto Num() const -> int32 { return IndexCount ? IndexCount : static_cast<int32>(Borrowed ? Borrowed->GetItems().size() : Order.size()); }
-		auto ItemAt(int32 Index) const -> T
+		auto GetItems() const -> TConstArrayView<T>
 		{
-			if constexpr (std::is_same_v<T, int32>)
-				if (IndexCount) return Index;
-			return Borrowed ? Borrowed->GetItems()[Index] : Order[Index];
+			return Borrowed ? Borrowed->GetItems() : TConstArrayView<T>(Order);
 		}
-		auto GetItems(size_t Start = 0, size_t Count = std::dynamic_extent) const
-		{
-			const size_t Size = Num();
-			Start = std::min(Start, Size);
-			const auto End = Start + std::min(Count, Size - Start);
-			return std::views::iota(static_cast<int32>(Start), static_cast<int32>(End))
-				| std::views::transform([this](int32 Index) { return ItemAt(Index); });
-		}
+		auto Num() const -> int32 { return GetItems().Num(); }
+		auto ItemAt(int32 Index) const -> T { return GetItems()[Index]; }
 		auto FindIndex(const T& Item) const -> std::optional<int32>
 		{
-			if constexpr (std::is_same_v<T, int32>)
-				if (IndexCount) return Item >= 0 && Item < IndexCount ? std::optional(Item) : std::nullopt;
 			if (Borrowed) return Borrowed->FindIndex(Item);
 			auto It = Indices.find(Item);
 			return It != Indices.end() ? std::optional(It->second) : std::nullopt;
@@ -123,18 +114,13 @@ namespace Durin
 			return true;
 		}
 		auto Exclude(const T& Item) -> void { Excluded.insert(Item); }
-		auto SetCount(int32 Count) -> void requires std::is_same_v<T, int32> { IndexCount = Count; }
 
 	private:
 		std::optional<TMonaItemsSource<T>> Borrowed;
-		int32 IndexCount = 0;
 		std::vector<T> Order;
 		std::unordered_map<T, int32, typename Traits::Hash, typename Traits::Equal> Indices;
 		TMonaItemSet<T> Excluded;
 	};
-
-	enum class EMonaSelectionMode { None, Single, SingleToggle, Multi };
-	enum class EMonaSelectInfo { Direct, MouseClick, KeyPress, Navigation };
 
 	template<typename T>
 	class TMonaListSelectionModel
@@ -179,7 +165,7 @@ namespace Durin
 			return Changed;
 		}
 
-		auto Replace(const TMonaItemOrder<T>& Source, std::span<const T> Items) -> bool
+		auto Replace(const TMonaItemOrder<T>& Source, TConstArrayView<T> Items) -> bool
 		{
 			TMonaItemSet<T> Next;
 			std::optional<T> Primary;
@@ -206,7 +192,7 @@ namespace Durin
 		auto Apply(const TMonaItemOrder<T>& Source, EOperation Operation, T Item, EMonaSelectInfo Info) -> bool
 		{
 			if (Mode == EMonaSelectionMode::None) return false;
-			const auto& Items = Source.GetItems();
+			const auto Items = Source.GetItems();
 			if (!Source.IsSelectable(Item)) return false;
 			if (Operation == EOperation::Range || Operation == EOperation::AddRange)
 			{
@@ -220,7 +206,7 @@ namespace Durin
 					Start = static_cast<int32>(It - Items.begin());
 				}
 				Selector = Item;
-				const auto Range = Source.GetItems(std::min(*Start, *Index), std::abs(*Start - *Index) + 1);
+				const auto Range = Items.Slice(std::min(*Start, *Index), std::abs(*Start - *Index) + 1);
 				const auto Before = Selected.size();
 				if (Operation == EOperation::Range)
 				{

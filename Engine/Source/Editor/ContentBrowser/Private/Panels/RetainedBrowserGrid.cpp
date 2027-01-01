@@ -1,4 +1,10 @@
 #include "Panels/RetainedBrowserGrid.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Widgets/MListView.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "ContentBrowserItemAttributeHelpers.h"
@@ -6,16 +12,19 @@
 
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Rendering/StaticTextureDisplaySource.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::ContentBrowser::Private
 {
-	auto FBrowserTileLayout::Fit(float Preferred, float Height, const FMonaStyles& Styles) -> FBrowserTileLayout
+	auto FBrowserTileLayout::Fit(float Preferred, float Height, const FMonaNamedStyleSet& Styles) -> FBrowserTileLayout
 	{
 		const auto Line = [](const FMonaLabelStyle& Style) {
 			const auto& Text = Style.Text;
 			return std::ceil(Text.LineHeight > 0 ? Text.LineHeight : Text.FontSize * 1.25f);
 		};
-		const float Name = Line(Styles.Label), Type = Line(Styles.Caption);
+		const auto& CaptionStyle = Styles.GetWidgetStyle<FMonaLabelStyle>("Caption");
+		const auto& LabelStyle = Styles.GetWidgetStyle<FMonaLabelStyle>("Label");
+		const float Name = Line(LabelStyle), Type = Line(CaptionStyle);
 		FBrowserTileLayout Regular{Preferred, false, true, 0};
 		Regular.Height = Gap + Regular.TextStart() + Name + Type + 4 * LabelPadding;
 		if (Height <= 0 || Height >= Regular.Height) return Regular;
@@ -25,10 +34,10 @@ namespace Durin::ContentBrowser::Private
 
 		// Discrete compact sizes keep the grid stable while dragging the dock splitter.
 		const float Border = 2 * PreviewInset;
-		const float CompactHeight = Gap + std::max(40 + Border, Name + Type + 2 * (Styles.Label.Padding + Styles.Caption.Padding));
+		const float CompactHeight = Gap + std::max(40 + Border, Name + Type + 2 * (LabelStyle.Padding + CaptionStyle.Padding));
 		if (Height >= CompactHeight) return {40, true, true, CompactHeight};
 		const float Size = Height >= Gap + 40 + Border ? 40.f : 24.f;
-		return {Size, true, false, Gap + std::max(Size + Border, Name + 2 * Styles.Label.Padding)};
+		return {Size, true, false, Gap + std::max(Size + Border, Name + 2 * LabelStyle.Padding)};
 	}
 
 	auto FBrowserTileLayout::TextSlot() const -> FMonaSlot
@@ -58,16 +67,16 @@ namespace Durin::ContentBrowser::Private
 		Present({}, false, false);
 		if (!Label)
 		{
-			auto MakeLabel = [&](FMonaLabelStyle FMonaStyles::* Role) {
+			auto MakeLabel = [&](FName Role) {
 				if (Tile.Compact) return MNew<MEllipsisLabel>({.Text = "", .Role = Role});
 				return MNew<MEllipsisLabel>({.Text = "", .Role = Role, .Align = EMonaAlign::Start, .Padding = Tile.LabelPadding});
 			};
-			Label = MakeLabel(&FMonaStyles::Label);
+			Label = MakeLabel("Label");
 			if (Tile.ShowType)
 			{
 				auto Text = MNew<MVerticalBox>({});
 				Text->AddSlot({.Content = Label});
-				Type = MakeLabel(&FMonaStyles::Caption);
+				Type = MakeLabel("Caption");
 				Text->AddSlot({.Content = Type});
 				ReplaceContent(Text, Tile.TextSlot());
 			}
@@ -106,7 +115,7 @@ namespace Durin::ContentBrowser::Private
 		State = View.State;
 		Dimensions = Size;
 		if (Type && Selected != bSelected)
-			Type->SetStyleRole(Selected ? &FMonaStyles::Status : &FMonaStyles::Caption);
+			Type->SetStyleName(Selected ? "Status" : "Caption");
 		bSelected = Selected;
 		bActive = Active;
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -116,7 +125,11 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (!bBound) return;
 		const auto Owner = bSelected || bActive ? Grid.lock() : nullptr;
-		const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
+		const auto& Palette = MonaCoreStyle::Resolve(GetStyleSet());
+		const auto& CaptionStyle = Palette.GetWidgetStyle<FMonaLabelStyle>("Caption");
+		const auto& BorderStyle = Palette.GetWidgetStyle<FMonaFrameStyle>("Border");
+		const auto& FolderStyle = Palette.GetWidgetStyle<FMonaIconStyle>("Folder");
+		const auto& ErrorMarkStyle = Palette.GetWidgetStyle<FMonaBrush>("ErrorMark");
 		const bool Focused = Owner && Owner->HasFocusWithin();
 		const bool Cursor = bActive && Owner && Owner->HasFocus();
 		const bool Hover = IsHovered() && IsEffectivelyEnabled();
@@ -128,14 +141,14 @@ namespace Durin::ContentBrowser::Private
 		{
 			const uint32 Tint = Style.Background(bSelected, Focused, Hover).Tint;
 			const uint32 Fill = bSelected || Hover ? (Tint & 0xffffff) | ((Tint >> 24) / 2 << 24) : 0;
-			const uint32 Edge = Focused ? Style.Selector.Tint : Palette.Caption.Text.Foreground;
+			const uint32 Edge = Focused ? Style.Selector.Tint : CaptionStyle.Text.Foreground;
 			FMonaBrush::Rounded(Fill, 4, Cursor ? 2.f : bSelected ? 1.f : 0.f, Edge).Paint(Out, Bounds, Clip);
 		}
 
 		// Keep artwork on a neutral plate even when the caption is selected.
 		const float Stripe = TypeColor ? 2.f : 0.f;
 		const auto Plate = FMonaRect{Preview.Min - FVector2f{1, 1}, Preview.Max + FVector2f{1, 1 + Stripe}};
-		FMonaBrush::Rounded(Palette.Border.Background.Tint, 3).Paint(Out, Plate, Clip);
+		FMonaBrush::Rounded(BorderStyle.Background.Tint, 3).Paint(Out, Plate, Clip);
 		if (TypeColor)
 			FMonaBrush::Solid(TypeColor, {0, Stripe}).PaintBottom(Out, Plate, Clip);
 		const auto Center = (Preview.Min + Preview.Max) * .5f;
@@ -155,15 +168,15 @@ namespace Durin::ContentBrowser::Private
 		};
 		if (bFolder)
 		{
-			const auto Back = Palette.SharedFolder.Normal.Tint;
+			const auto Back = Palette.GetWidgetStyle<FMonaIconStyle>("SharedFolder").Normal.Tint;
 			Box(-.50f, -.34f, .40f, .20f, Back, .045f);
 			Box(-.50f, -.25f, 1.f, .54f, Back, .045f);
-			Box(-.50f, -.17f, 1.f, .51f, Palette.Folder.Normal.Tint, .045f);
+			Box(-.50f, -.17f, 1.f, .51f, FolderStyle.Normal.Tint, .045f);
 			return;
 		}
 
-		const uint32 Ink = Palette.Border.Background.Tint;
-		Box(-.36f, -.50f, .72f, 1.f, bAsset ? Palette.Folder.Normal.Tint : Palette.Caption.Text.Foreground, .06f);
+		const uint32 Ink = BorderStyle.Background.Tint;
+		Box(-.36f, -.50f, .72f, 1.f, bAsset ? FolderStyle.Normal.Tint : CaptionStyle.Text.Foreground, .06f);
 		Box(-.22f, -.12f, .44f, .055f, Ink, .027f);
 		Box(-.22f, .06f, .29f, .055f, Ink, .027f);
 
@@ -175,11 +188,11 @@ namespace Durin::ContentBrowser::Private
 		};
 		if (State == EAssetThumbnailState::Failed)
 		{
-			Mark(Palette.ErrorMark, 0, 2, 3);
-			Mark(Palette.ErrorMark, 0, 0, 1);
+			Mark(ErrorMarkStyle, 0, 2, 3);
+			Mark(ErrorMarkStyle, 0, 0, 1);
 		}
 		else if (State == EAssetThumbnailState::Pending)
-			for (float X : {0.f, 2.f, 4.f}) Mark(Palette.InfoMark, X, 0, 1);
+			for (float X : {0.f, 2.f, 4.f}) Mark(Palette.GetWidgetStyle<FMonaBrush>("InfoMark"), X, 0, 1);
 	}
 
 	auto MBrowserGrid::Construct(FArguments Args) -> void
@@ -210,7 +223,11 @@ namespace Durin::ContentBrowser::Private
 	auto MBrowserGrid::ReleaseImages() -> void
 	{
 		RequestedColumns = 0;
-		for (const auto& Card : GetChildren()) static_cast<MBrowserCard&>(*Card).ReleaseImage();
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
+		{
+			const auto& Card = GetChildren().GetChildAt(I);
+			static_cast<MBrowserCard&>(*Card).ReleaseImage();
+		}
 	}
 
 	auto MBrowserGrid::UpdateChildrenAfterLayout() -> void
@@ -218,10 +235,10 @@ namespace Durin::ContentBrowser::Private
 		const bool Refresh = IsPendingRefresh();
 		MTileView<FBrowserItem>::UpdateChildrenAfterLayout();
 		if (IsPendingRefresh() || !OnThumbnailWindowChanged) return;
-		const auto& Cards = GetRealizedRows();
+		const auto CardCount = GetNumRealizedRows();
 		const size_t Columns = GetNumItemsPerLine();
-		const auto First = Cards.empty() ? 0 : *Cards.front()->GetIndexInList() / Columns;
-		const size_t Count = GetArrangedGeometry().IsArranged() ? (Cards.size() + Columns - 1) / Columns : 0;
+		const auto First = !CardCount ? 0 : *GetRealizedRowAt(0)->GetIndexInList() / Columns;
+		const size_t Count = GetArrangedGeometry().IsArranged() ? (CardCount + Columns - 1) / Columns : 0;
 		if (!Refresh && Columns == RequestedColumns && First == FirstRow && Count == RowCount) return;
 		RequestedColumns = Columns;
 		FirstRow = First;
@@ -230,13 +247,14 @@ namespace Durin::ContentBrowser::Private
 		const auto Items = GetItemsSource().GetItems();
 		const size_t Begin = First > PrefetchRows ? (First - PrefetchRows) * Columns : 0;
 		const size_t End = Count ? std::min(Items.size(), (First + Count + PrefetchRows) * Columns) : Begin;
-		OnThumbnailWindowChanged(Items.subspan(Begin, End - Begin), First * Columns - Begin, Count * Columns);
+		OnThumbnailWindowChanged(Items.Slice(Begin, End - Begin), First * Columns - Begin, Count * Columns);
 	}
 
 	auto MBrowserGrid::Present(const FContentBrowserThumbnailReferences& References) -> void
 	{
-		for (const auto& Widget : GetRealizedRows())
+		for (size_t I = 0; I < GetNumRealizedRows(); ++I)
 		{
+			const auto Widget = GetRealizedRowAt(I);
 			auto& Card = static_cast<MBrowserCard&>(*Widget);
 			const auto Item = ItemFromWidget(Card);
 			Card.Present(References.Find(Item), Card.IsItemSelected(), Item == GetSelectorItem());
@@ -245,8 +263,11 @@ namespace Durin::ContentBrowser::Private
 
 	auto MBrowserGrid::Hit(FVector2f Point) const -> FBrowserItem
 	{
-		for (const auto& Card : GetRealizedRows())
+		for (size_t I = 0; I < GetNumRealizedRows(); ++I)
+		{
+			const auto Card = GetRealizedRowAt(I);
 			if (Card->GetArrangedGeometry().Clip.Contains(Point)) return ItemFromWidget(*Card);
+		}
 		return {};
 	}
 

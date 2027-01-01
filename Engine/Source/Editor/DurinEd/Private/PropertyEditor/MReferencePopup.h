@@ -3,7 +3,10 @@
 #include "CoreMinimal.h"
 #include "PropertyEditor/ReferencePicker.h"
 #include "Thumbnail/AssetThumbnail.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::PropertyEditor
 {

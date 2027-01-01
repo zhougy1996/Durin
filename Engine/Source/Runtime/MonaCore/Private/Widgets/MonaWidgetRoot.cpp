@@ -4,6 +4,11 @@
 
 namespace Durin
 {
+	auto FMonaWidgetRoot::MenuEntries() const -> TConstArrayView<std::shared_ptr<FMenuStack::FMenu>>
+	{
+		return {Menus.Stack.data(), GetMenuCount()};
+	}
+
 	FMonaWidgetRoot::FMonaWidgetRoot()
 		: LocalSession(std::make_unique<FMonaHeadlessApplication>()), Session(*LocalSession) {}
 
@@ -131,7 +136,7 @@ namespace Durin
 		DeferredInvalidations.clear();
 		if (Style != RequestedStyle())
 		{
-			Style = RequestedStyle();
+			const auto Previous = std::exchange(Style, RequestedStyle());
 			const auto Changing = Notify();
 			if (Content) Content->RefreshStyle();
 			for (auto& Menu : MenuEntries()) if (!Menu->bHosted) Menu->Content->RefreshStyle();
@@ -183,7 +188,8 @@ namespace Durin
 		auto Target = BuildPath(Leaf, EPathPurpose::Hit);
 		if (Captor && Captor != Leaf && !Target.empty())
 		{
-			const auto Shared = FMonaEventRouter::CommonLength(Target, Device().Capture.Pin());
+			const auto CapturePath = Device().Capture.Pin();
+			const auto Shared = FMonaEventRouter::CommonLength(Target, CapturePath);
 			Target.erase(Target.begin(), Target.end() - Shared);
 		}
 		{
@@ -248,10 +254,10 @@ namespace Durin
 	auto FMonaWidgetRoot::GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>
 	{
 		auto Path = BuildPath(Pick(Pixels), EPathPurpose::Hit);
-		if (bTraversing && (Invalidation.Widgets.Published().data() != Invalidation.Widgets.Proxies.data()
+		if (bTraversing && (Invalidation.Widgets.Published().GetData() != Invalidation.Widgets.Proxies.data()
 			|| Arrangement.PublishedCount != Invalidation.Widgets.Proxies.size()))
 		{
-			const auto Entries = Invalidation.Widgets.Published().first(Arrangement.PublishedCount);
+			const auto Entries = Invalidation.Widgets.Published().Slice(0, Arrangement.PublishedCount);
 			for (auto& Node : Path)
 			{
 				auto It = std::ranges::find_if(Entries, [&](const auto& Entry) { return Entry.Widget.lock() == Node.Widget; });

@@ -1,4 +1,5 @@
 #include "Widgets/MonaWidgetRoot.h"
+#include "Containers/ArrayView.h"
 #include "Templates/GuardValue.h"
 
 namespace Durin
@@ -97,7 +98,7 @@ namespace Durin
 			PopupStart = NextPopupStart;
 			PublishedCount = Entries.size();
 			PublishedSurface = Root.Surface;
-			HitGrid.Rebuild(Root.Surface.GetLocalSize(), std::span(Entries).first(PopupStart));
+			HitGrid.Rebuild(Root.Surface.GetLocalSize(), TArrayView(Entries).Slice(0, PopupStart));
 		}
 		Root.QueueSyntheticMoves();
 	}
@@ -140,7 +141,7 @@ namespace Durin
 		return GridCoordinate(Position.y) * Columns + GridCoordinate(Position.x);
 	}
 
-	auto FMonaWidgetRoot::FArrangement::FHitTestGrid::Rebuild(FVector2f Extent, std::span<const FMonaWidgetProxy> Layout) -> void
+	auto FMonaWidgetRoot::FArrangement::FHitTestGrid::Rebuild(FVector2f Extent, TConstArrayView<FMonaWidgetProxy> Layout) -> void
 	{
 		if (Layout.size() < 32)
 		{
@@ -188,7 +189,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::FArrangement::Hit(const FMonaWidgetRoot& Root, FVector2f Position) const -> std::shared_ptr<MWidget>
 	{
-		const auto Entries = Root.Invalidation.Widgets.Published().first(PublishedCount);
+		const auto Entries = Root.Invalidation.Widgets.Published().Slice(0, PublishedCount);
 		auto Test = [&](const FMonaWidgetProxy& Entry) -> std::shared_ptr<MWidget> {
 			if (!Entry.Geometry.ChildrenHitTestable || !Entry.Geometry.Contains(Position)) return {};
 			auto Widget = Entry.Widget.lock();

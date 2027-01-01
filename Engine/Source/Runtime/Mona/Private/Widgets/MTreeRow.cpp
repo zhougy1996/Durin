@@ -1,6 +1,9 @@
 #include "Widgets/MTreeRow.h"
-#include "Widgets/MListView.h"
+#include "Widgets/MListViewBase.h"
 #include "Widgets/MTreeExpander.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MTableRow.h"
 
 namespace Durin
 {
@@ -33,7 +36,7 @@ namespace Durin
 		std::shared_ptr<MImage> Mark = MNew<MImage>({});
 		std::shared_ptr<MSizeBox> NameCell = MNew<MSizeBox>({});
 		std::shared_ptr<MTreeLabel> Name = MNew<MTreeLabel>({.Text = ""});
-		std::shared_ptr<MTreeLabel> Caption = MNew<MTreeLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MTreeLabel> Caption = MNew<MTreeLabel>({.Text = "", .Role = "Caption"});
 		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> LabelEnabled{true};
 		float ColumnWidth = 0;
 

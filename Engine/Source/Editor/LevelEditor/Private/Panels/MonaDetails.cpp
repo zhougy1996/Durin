@@ -1,9 +1,9 @@
 #include "Panels/MonaDetails.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "PropertyEditor/DetailRowLayout.h"
 
-#include "Components/CameraComponent.h"
-#include "Components/LightComponent.h"
-#include "Components/MeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "DObject/Class.h"
 #include "Templates/GuardValue.h"
@@ -21,10 +21,16 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
 #include "Transactions/Transactor.h"
+#include "ClassIconFinder.h"
 #include "EditorIcons.h"
 #include "EditorToolbar.h"
 #include "Widgets/MTreeRow.h"
 #include "Widgets/MWidget.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MTreeView.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::LevelEditor
 {
@@ -34,14 +40,6 @@ namespace Durin::LevelEditor
 		{
 			auto* Scene = Cast<DSceneComponent>(Component);
 			return TObjectKey<DActorComponent>(Scene ? Scene->GetAttachParent() : nullptr);
-		}
-
-		auto ComponentIcon(DActorComponent& Component) -> EEditorIcon
-		{
-			if (Component.IsA(DCameraComponent::StaticClass())) return EEditorIcon::Camera;
-			if (Component.IsA(DLightComponent::StaticClass())) return EEditorIcon::Light;
-			if (Component.IsA(DMeshComponent::StaticClass())) return EEditorIcon::Mesh;
-			return EEditorIcon::Grid;
 		}
 
 		class MActorTitle final : public MEditableText
@@ -94,7 +92,7 @@ namespace Durin::LevelEditor
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				if (IsEditingText()) return MEditableText::OnPaint(Out, Bounds, Clip);
-				const auto& Frame = FMonaStyleSet::Resolve(GetStyleSet()).Tool.Frame;
+				const auto& Frame = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>("Tool").Frame;
 				Frame.Resolve(*this).Paint(Out, Bounds, Clip);
 				if (HasFocus()) Frame.PaintFocus(Out, Bounds, Clip, true);
 			}
@@ -524,7 +522,7 @@ namespace Durin::LevelEditor
 		std::vector<FComponentNode> Open;
 		for (const auto& [Key, Id] : ComponentNodes)
 			if (!Id->Children.empty() && (!ComponentFilter.empty() || !Closed.contains(Key))) Open.push_back(Id);
-		Tree.SetExpandedItems(std::move(Open));
+		Tree.SetExpandedItems(Open);
 		const auto Top = ComponentNodes.find(Scroll.Top);
 		PendingAnchor = MTreeView<FComponentNode>::FScrollAnchor{Top == ComponentNodes.end() ? nullptr : Top->second, Scroll.Offset};
 	}
@@ -538,8 +536,9 @@ namespace Durin::LevelEditor
 		ComponentFilter = Query;
 		FilterComponents();
 		// Rows that survive a filter change keep their widget, even if the matched range changed.
-		for (const auto& Widget : Tree->GetRealizedRows())
+		for (size_t I = 0; I < Tree->GetNumRealizedRows(); ++I)
 		{
+			const auto Widget = Tree->GetRealizedRowAt(I);
 			auto& Row = static_cast<MTreeRow&>(*Widget);
 			if (auto Node = Tree->ItemFromWidget(Row)) BindComponentLabel(Row, Node);
 		}
@@ -574,7 +573,7 @@ namespace Durin::LevelEditor
 		Tree.SetOnItemsProjected([Weak, &List = Tree, Highlight = std::move(Highlight)] {
 			auto Self = Weak.lock();
 			if (!Self || Self->ComponentTree.lock().get() != &List) return;
-			if (auto Empty = Self->NoMatches.lock()) Empty->SetCollapsed(!List.GetItems().empty());
+			if (auto Empty = Self->NoMatches.lock()) Empty->SetCollapsed(!List.GetItems().IsEmpty());
 			if (auto Anchor = std::exchange(Self->PendingAnchor, {})) List.RestoreScrollAnchor(*Anchor);
 			List.SetSelection(Highlight);
 		});
@@ -599,7 +598,7 @@ namespace Durin::LevelEditor
 			if (IsRoot) Caption += " · ";
 			Caption += Part->GetClass()->GetDisplayName();
 		}
-		Row.SetItem(EditorIcon(ComponentIcon(*Part)), Text, std::move(Caption));
+		Row.SetItem(EditorIcon(FindClassIcon(Part->GetClass()).value_or(EEditorIcon::Grid)), Text, std::move(Caption));
 		Row.SetHighlightText(Entry.Match == FMonaTreeSearch::EMatch::None ? std::string_view{} : std::string_view(ComponentFilter));
 		Row.SetToolTipText(IsRoot ? Text + " (Root Component)" : Text);
 	}
@@ -644,7 +643,7 @@ namespace Durin::LevelEditor
 		}
 		else
 		{
-			auto Empty = MNew<MEllipsisLabel>({.Text = "No matching components", .Role = &FMonaStyles::Caption});
+			auto Empty = MNew<MEllipsisLabel>({.Text = "No matching components", .Role = "Caption"});
 			NoMatches = Empty;
 			Tree = MNew<MTreeView<FComponentNode>>({.ItemHeight = MComponentTree::RowHeight, .TreeItemsSource = &ComponentRoots, .OnGenerateRow =
 				[Weak](FComponentNode Id, const std::shared_ptr<MTableViewBase>& List) {
@@ -694,8 +693,8 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MWidget> Filter = Search;
 		if (SelectedParts.size() > 1)
 		{
-			auto Count = MNew<MLabel>({.Text = std::format("{} selected", SelectedParts.size()), .Role = &FMonaStyles::Caption});
-			auto Short = MNew<MLabel>({.Text = std::to_string(SelectedParts.size()), .Role = &FMonaStyles::Caption});
+			auto Count = MNew<MLabel>({.Text = std::format("{} selected", SelectedParts.size()), .Role = "Caption"});
+			auto Short = MNew<MLabel>({.Text = std::to_string(SelectedParts.size()), .Role = "Caption"});
 			Short->SetToolTipText(Count->GetText());
 			Filter = MNew<MResponsiveRow>({.Field = Search, .Choices = {{Count, 120}, {Short, 48}}});
 		}
@@ -741,7 +740,7 @@ namespace Durin::LevelEditor
 		auto* Actor = Selection.Actor.ResolveObjectPtr();
 		if (!Actor)
 		{
-			Header->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "Select an actor to inspect.", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = PropertyEditor::DetailSingleColumnPadding}});
+			Header->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "Select an actor to inspect.", .Role = "Caption"}), .Layout = {.Padding = PropertyEditor::DetailSingleColumnPadding}});
 			return {};
 		}
 
@@ -765,7 +764,7 @@ namespace Durin::LevelEditor
 			Name->SetName("ActorLabel");
 			Name->SetToolTipText(ActorLabel + " · Double-click or press F2 to rename");
 			auto Title = MNew<MOverlay>({});
-			auto Display = MNew<MEllipsisLabel>({.Text = ActorLabel, .Role = &FMonaStyles::Label});
+			auto Display = MNew<MEllipsisLabel>({.Text = ActorLabel, .Role = "Label"});
 			Display->SetVisibility(TAttribute<EMonaVisibility>::CreateLambda([Name] {
 				return Name->IsEditingText() ? EMonaVisibility::Collapsed : EMonaVisibility::HitTestInvisible;
 			}));
@@ -773,7 +772,7 @@ namespace Durin::LevelEditor
 			Title->AddSlot({.Content = Display, .Placement = 1, .Layout = {.Vertical = EMonaAlign::Center}});
 			Bar->AddSlot({.Content = Title, .Placement = FMonaBoxSize::Fill()});
 		}
-		else Bar->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = ActorLabel, .Role = &FMonaStyles::Heading}),
+		else Bar->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = ActorLabel, .Role = "Heading"}),
 			.Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 
 		auto ToggleLock = [Weak, Parent = CurrentHeader] {
@@ -810,7 +809,7 @@ namespace Durin::LevelEditor
 			};
 			auto Find = MNew<MButton>({.OnClick = Toggle});
 			Find->SetContent(MNew<MEditorIcon>({.Icon = EEditorIcon::Search}), {.Padding = {5, 5, 5, 5}});
-			Find->SetStyleRole(&FMonaStyles::Tool);
+			Find->SetStyleName("Tool");
 			Find->SetToolTipText("Toggle component search");
 			Buttons->AddSlot({.Content = Find});
 			Items.push_back({"Search Components", {.Execute = Toggle, .IsChecked = [Search] { return !Search->IsCollapsed(); }}});
@@ -818,7 +817,7 @@ namespace Durin::LevelEditor
 		auto Lock = MNew<MButton>({.OnClick = ToggleLock});
 		Lock->SetContent(MNew<MEditorIcon>({.Icon = Locked ? EEditorIcon::Lock : EEditorIcon::Unlock}),
 			{.Padding = {5, 5, 5, 5}});
-		Lock->SetStyleRole(Locked ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+		Lock->SetStyleName(Locked ? "CheckedTool" : "Tool");
 		Lock->SetName(Locked ? "UnlockDetails" : "LockDetails");
 		Lock->SetToolTipText(Locked ? "Unlock and follow selection" : "Lock Details to this selection");
 		Buttons->AddSlot({.Content = Lock});
@@ -828,7 +827,7 @@ namespace Durin::LevelEditor
 			auto Button = MNew<MButton>({.Caption = "+", .OnClick = Add});
 			Button->SetName("AddComponent");
 			Button->SetToolTipText("Add Component");
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			Buttons->AddSlot({.Content = Button});
 			Items.push_back({"Add Component", {Add}});
 		}

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
 
 namespace Durin::ContentBrowser::Private
 {

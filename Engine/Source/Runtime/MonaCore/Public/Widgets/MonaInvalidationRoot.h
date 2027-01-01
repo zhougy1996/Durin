@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 
 #include "Widgets/MWidget.h"
 
@@ -48,7 +49,7 @@ namespace Durin
 		std::vector<FMonaWidgetProxy> Proxies;
 		auto BeginArrangement(bool Preserve) -> void;
 		auto EndArrangement() -> void { Previous.clear(); bReusePaint = false; }
-		auto Published() const -> std::span<const FMonaWidgetProxy> { return Previous.empty() ? Proxies : Previous; }
+		auto Published() const -> TConstArrayView<FMonaWidgetProxy>;
 
 	private:
 		std::vector<FMonaWidgetProxy> Previous;

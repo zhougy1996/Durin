@@ -5,7 +5,6 @@
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
-#include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformGizmo.h"

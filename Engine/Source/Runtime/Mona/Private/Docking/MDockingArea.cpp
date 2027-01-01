@@ -1,4 +1,9 @@
 #include "Docking/MDockingArea.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 #include "Framework/Application/SlateApplication.h"
 #include "Fonts/MonaTextMetrics.h"
@@ -7,7 +12,8 @@
 #include "Widgets/MWindow.h"
 #include "Docking/MTabWell.h"
 #include "Docking/TabManager.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MPressable.h"
 #include "Widgets/MSplitter.h"
 
 namespace Durin
@@ -51,7 +57,7 @@ namespace Durin
 			std::function<void(const FKey&, const FTabManager&, const std::shared_ptr<MWindow>&)> Dock;
 
 			FTabDrag(const FKey& Tab, FTabOwner Owner, const std::shared_ptr<MWidget>& Button,
-				const std::shared_ptr<MWindow>& Window, const FMonaStyles& Style)
+				const std::shared_ptr<MWindow>& Window, const FMonaNamedStyleSet& Style)
 				: Environment(GetEnvironment(*Window)), Key(Tab)
 			{
 				Source = [Owner = std::move(Owner), Row = std::weak_ptr(Button), Host = std::weak_ptr(Window),
@@ -65,15 +71,15 @@ namespace Durin
 				// Paint a caption snapshot. The live panel stays in its original slot.
 				auto Elements = std::make_shared<FMonaWindowElementList>();
 				const auto& Geometry = Button->GetArrangedGeometry();
-				const auto Text = Mona::ShapeText(Key.Panel, Style.Label.Text);
+				const auto Text = Mona::ShapeText(Key.Panel, Style.GetWidgetStyle<FMonaLabelStyle>("Label").Text);
 				const FMonaRect Rect{{}, {std::clamp(Geometry.GetLocalSize().x, 112.f, 320.f), 30}};
-				Style.Dock.Foreground.Background.Paint(*Elements, Rect, Rect);
-				Style.Dock.Active.PaintBottom(*Elements, Rect, Rect);
+				Style.GetWidgetStyle<FMonaDockStyle>("Dock").Foreground.Background.Paint(*Elements, Rect, Rect);
+				Style.GetWidgetStyle<FMonaDockStyle>("Dock").Active.PaintBottom(*Elements, Rect, Rect);
 				if (Text)
 				{
 					Elements->PushClip(Rect);
 					FMonaDrawElement::MakeShapedText(*Elements, 0, Geometry.ToPaintGeometry({8, (30 - Text->Size.y) / 2}, Text->Size),
-						Text, EMonaDrawEffect::None, Style.Label.Text.Foreground);
+						Text, EMonaDrawEffect::None, Style.GetWidgetStyle<FMonaLabelStyle>("Label").Text.Foreground);
 					Elements->PopClip();
 				}
 				Preview = {Rect, Elements};
@@ -174,7 +180,7 @@ namespace Durin
 				auto Window = Tabs->WindowFor(Key);
 				if (!Window || !Mona::FSlateApplication::IsInitialized()) return FMonaReply::Unhandled();
 				auto Drag = std::make_shared<FTabDrag>(Key, GetManager, shared_from_this(), Window,
-					FMonaStyleSet::Resolve(GetStyleSet()));
+					MonaCoreStyle::Resolve(GetStyleSet()));
 				return FMonaReply::Handled().BeginDragDrop(Drag);
 			}
 		};
@@ -289,7 +295,7 @@ namespace Durin
 
 		// One drop path per stack. A tab half selects insertion order. Body edges
 		// split, the center stacks. Paint and commit use the same hit calculation.
-		class MDockStack final : public TMonaStyled<MCompoundWidget, &FMonaStyles::Dock>
+		class MDockStack final : public MCompoundWidget
 		{
 			auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 
@@ -421,7 +427,7 @@ namespace Durin
 						? Live->GetTabManager() : nullptr;
 				};
 				auto Drag = std::make_shared<FTabDrag>(Selected(), std::move(Current), Well, Window,
-					FMonaStyleSet::Resolve(GetStyleSet()));
+					MonaCoreStyle::Resolve(GetStyleSet()));
 				Drag->Group = Group;
 				Drag->WindowOffset = GrabOffset;
 				return FMonaReply::Handled().BeginDragDrop(Drag);
@@ -434,7 +440,7 @@ namespace Durin
 				return FMonaReply::Handled().ReleaseMouseCapture();
 			}
 
-			auto ApplyStyle(const FMonaDockStyle& Next) -> void override
+			auto ApplyStyle(const FMonaDockStyle& Next) -> void
 			{
 				if (Style == Next) return;
 				Style = Next;
@@ -444,7 +450,7 @@ namespace Durin
 			{
 				if (bDocumentTabs)
 				{
-					FMonaStyleSet::Resolve(GetStyleSet()).MenuBar.Paint(Out, Bounds, Clip);
+					MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>("MenuBar").Paint(Out, Bounds, Clip);
 					return;
 				}
 				Style.Body.Paint(Out, Bounds, Clip);
@@ -556,6 +562,12 @@ namespace Durin
 				const auto& Brush = Feedback == EFeedback::Insert ? Style.Insertion
 					: Feedback == EFeedback::Area ? Style.Preview : Style.Invalid;
 				Brush.Paint(Out, Preview, Clip);
+			}
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaDockStyle>("Dock"));
 			}
 		};
 
@@ -878,7 +890,7 @@ namespace Durin
 		return Tx.Apply();
 	}
 
-	auto MDockingArea::Reset(const FNode& Node, std::span<const std::shared_ptr<MDockingArea>> Retiring) -> bool
+	auto MDockingArea::Reset(const FNode& Node, TConstArrayView<std::shared_ptr<MDockingArea>> Retiring) -> bool
 	{
 		FDockTransfer Tx;
 		auto Root = State->Restore(Tx, Node);

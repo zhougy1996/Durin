@@ -7,6 +7,7 @@
 #include "Framework/Commands/UICommandList.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
+#include "Widgets/MListView.h"
 
 namespace
 {
@@ -664,10 +665,10 @@ TEST_F(FMonaRetainedTests, HitGridPreservesClipStackingAndEligiblePathsAcrossRea
 	{
 		auto OnArrangeChildren(FMonaRect, const FArrangeChild& Arrange) const -> void override
 		{
-			for (size_t I = 0; I < GetChildren().size(); ++I)
+			for (size_t I = 0; I < GetChildren().Num(); ++I)
 			{
 				const FVector2f Start{float(I % 8) * 64, float(I / 8) * 64};
-				Arrange(*GetChildren()[I], {Start, Start + FVector2f{72, 72}});
+				Arrange(*GetChildren().GetChildAt(I), {Start, Start + FVector2f{72, 72}});
 			}
 		}
 	};
@@ -1544,7 +1545,7 @@ TEST_F(FMonaRetainedTests, InheritingParentCanArrangeAVisibleChildOutsideItsOwnH
 		auto GetClipping() const -> EMonaClipping override { return Policy; }
 		auto OnArrangeChildren(FMonaRect, const FArrangeChild& Arrange) const -> void override
 		{
-			Arrange(*GetChildren().front(), Placement);
+			Arrange(*GetChildren().GetChildAt(0), Placement);
 		}
 	};
 	for (const auto Policy : {EMonaClipping::Inherit, EMonaClipping::ClipToBounds, EMonaClipping::OnDemand})

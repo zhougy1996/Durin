@@ -4,6 +4,16 @@
 
 namespace Durin
 {
+	auto FMonaImageData::Create(uint32 Width, uint32 Height, TConstArrayView64<uint8> Bytes)
+		-> std::shared_ptr<const FMonaImageData>
+	{
+		if (!Width || !Height || Width > UINT32_MAX / 4 || uint64(Width) * 4 * Height != Bytes.size()) return {};
+		return std::shared_ptr<const FMonaImageData>(new FMonaImageData(Width, Height, Bytes));
+	}
+
+	FMonaImageData::FMonaImageData(uint32 W, uint32 H, TConstArrayView64<uint8> Bytes)
+		: Width(W), Height(H), Pixels(Bytes.begin(), Bytes.end()) {}
+
 	auto FMonaWindowElementList::PushClip(FMonaRect Bounds, FMonaTransform Transform) -> void
 	{
 		Stack.push_back(Current);

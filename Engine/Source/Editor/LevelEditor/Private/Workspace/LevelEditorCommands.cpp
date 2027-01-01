@@ -15,7 +15,7 @@
 #include "Editor/EditorEngine.h"
 #include "Engine/Level.h"
 #include "Panels/WorldOutlinerHierarchy.h"
-#include "Panels/WorldOutlinerPresentation.h"
+#include "Panels/LevelEditorPresentation.h"
 #include "Panels/WorldOutlinerRowSelection.h"
 #include "Transactions/Transactor.h"
 

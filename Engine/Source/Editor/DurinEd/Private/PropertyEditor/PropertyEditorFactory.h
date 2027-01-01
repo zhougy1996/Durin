@@ -2,7 +2,9 @@
 
 #include "PropertyEditor/DetailGroup.h"
 #include "PropertyEditor/DetailRowBindings.h"
-#include "Widgets/MControls.h"
+#include "Math/NumericValue.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MNumericDrag.h"
 
 namespace Durin::PropertyEditor
 {

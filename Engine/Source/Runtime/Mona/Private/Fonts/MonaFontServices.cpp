@@ -1,4 +1,5 @@
 #include "Fonts/MonaFontServices.h"
+#include "Styling/MonaTextStyle.h"
 #include "Fonts/FontFormatCache.h"
 #include "Fonts/FontRasterCache.h"
 #include "Fonts/ShapedTextCache.h"
@@ -8,7 +9,6 @@
 #include "Logging/LogMacros.h"
 #include "Rendering/MonaFontContext.h"
 #include "Misc/StringConvert.h"
-#include "Styling/MonaStyle.h"
 
 #if defined(_WIN32)
 #include "Fonts/WindowsGlyphAtlas.h"

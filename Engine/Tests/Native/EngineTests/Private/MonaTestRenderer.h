@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Rendering/MonaNullRenderer.h"
+#include "Containers/ArrayView.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 
 namespace Durin::Tests
@@ -12,7 +14,7 @@ namespace Durin::Tests
 		using FCapture = std::function<void(Mona::FMonaSurfaceSubmission)>;
 		explicit FMonaTestRenderer(FCapture InCapture) : Capture(std::move(InCapture)) {}
 
-		auto DrawWindows(std::span<Mona::FMonaWindowDraw> Draws) -> void override
+		auto DrawWindows(TArrayView<Mona::FMonaWindowDraw> Draws) -> void override
 		{
 			for (auto& Draw : Draws) Capture(std::move(Draw.Submission));
 		}

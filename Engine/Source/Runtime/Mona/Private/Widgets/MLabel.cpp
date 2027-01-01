@@ -1,4 +1,8 @@
-#include "Widgets/MControls.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaTextStyle.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MTextBlock.h"
 #include "Rendering/MonaDrawElements.h"
 
 #include "Fonts/MonaTextMetrics.h"
@@ -184,7 +188,7 @@ namespace Durin
 			const auto& Text = GetText();
 			const auto Start = Bounds.Min + GetStyle().Insets();
 			const float Limit = Display->Size.x - (Display == GetTextLayout() ? 0.f : MarkerWidth);
-			const auto Tint = FMonaStyleSet::Resolve(GetStyleSet()).Alert.Text.Foreground;
+			const auto Tint = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaLabelStyle>("Alert").Text.Foreground;
 			const auto Mark = FMonaBrush::Solid((Tint & 0x00ffffff) | 0x30000000);
 			for (size_t Next = 0; Next < Text.size();)
 			{
@@ -201,5 +205,37 @@ namespace Durin
 			}
 		}
 		PaintText(Out, Bounds, Clip, Display);
+	}
+
+	auto MLabel::SetStyleName(FName Value) -> void
+	{
+		if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+		StyleName = Value;
+		if (!LocalStyle) OnStyleChanged();
+	}
+
+	auto MLabel::SetStyle(FMonaLabelStyle Value) -> void
+	{
+		if (!CanChange() || !Value.IsValid() || (LocalStyle && *LocalStyle == Value)) return;
+		LocalStyle = std::make_unique<FMonaLabelStyle>(std::move(Value));
+		ApplyStyle(*LocalStyle);
+	}
+
+	auto MLabel::ClearStyle() -> void
+	{
+		if (!CanChange() || !LocalStyle) return;
+		LocalStyle.reset();
+		OnStyleChanged();
+	}
+
+	auto MLabel::InitializeStyle(std::optional<FMonaLabelStyle> Value) -> void
+	{
+		if (Value && Value->IsValid()) LocalStyle = std::make_unique<FMonaLabelStyle>(std::move(*Value));
+		OnStyleChanged();
+	}
+
+	auto MLabel::OnStyleChanged() -> void
+	{
+		ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaLabelStyle>(StyleName));
 	}
 }

@@ -1,6 +1,9 @@
 #include "Widgets/EditorRenameDialog.h"
 
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 #include "Framework/WorkspaceDialogForm.h"
 
 namespace Durin::LevelEditor
@@ -58,9 +61,9 @@ namespace Durin::LevelEditor
 		View->Original = *Name;
 		View->Field = MNew<MNameField>({*Name});
 		View->InitialFocus = View->Field;
-		View->Error = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
+		View->Error = MNew<MWrappedLabel>({.Text = "", .Role = "ErrorText"});
 		auto Form = MNew<MWorkspaceDialogForm>({View, 440.f, 224.f, MWorkspaceDialogForm::EKind::Edit});
-		Form->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = "Current name: " + *Name, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {16, 0, 16, 4}}});
+		Form->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = "Current name: " + *Name, .Role = "Caption"}), .Layout = {.Padding = {16, 0, 16, 4}}});
 		Form->AddSlot({.Content = View->Field, .Layout = {.Padding = {16, 0, 16, 8}}});
 		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddSlot({.Content = View->Error});

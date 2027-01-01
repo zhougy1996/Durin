@@ -1,4 +1,6 @@
 #include "Graph/MMaterialGraph.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Fonts/MonaTextMetrics.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Rendering/MonaDrawElements.h"
@@ -10,7 +12,8 @@
 #include "Asset/Load.h"
 #include "Texture/Texture2D.h"
 #include "Rendering/StaticTextureDisplaySource.h"
-#include "Widgets/MControls.h"
+#include "Framework/Commands/UICommandList.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::MaterialEditor
 {
@@ -329,11 +332,12 @@ namespace Durin::MaterialEditor
 		auto& Graph = C->UpdateGraphGeometry();
 		C->ProjectGraphGeometry(Graph, Bounds.Min);
 		VisibleTextures.clear();
-		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+		const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
+		const auto& LabelStyle = Styles.GetWidgetStyle<FMonaLabelStyle>("Label");
 		const auto Geometry = GetArrangedGeometry();
 		auto Text = [&](std::string_view Label, FVector2f Start, float Width, bool Right = false) {
 			if (Label.empty() || Width <= 0) return;
-			auto Style = Styles.Label.Text;
+			auto Style = LabelStyle.Text;
 			Style.FontSize = std::clamp(13.f * C->Zoom, 8.f, 20.f);
 			Style.LineHeight = Style.FontSize;
 			auto Run = Mona::ShapeText(Label, Style);

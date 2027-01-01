@@ -1,5 +1,7 @@
 #include "Widgets/MToolTip.h"
-#include "Widgets/MControls.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin
 {
@@ -12,7 +14,7 @@ namespace Durin
 			auto Text = MNew<MVerticalBox>({});
 			Text->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Tip.Text})});
 			if (!Tip.Shortcut.empty())
-				Text->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Tip.Shortcut, .Role = &FMonaStyles::Shortcut})});
+				Text->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Tip.Shortcut, .Role = "Shortcut"})});
 			return Text;
 		}
 	}
@@ -88,16 +90,16 @@ namespace Durin
 			return Publish();
 
 		auto Out = External ? std::make_shared<FMonaWindowElementList>() : std::make_shared<FMonaWindowElementList>(*Base);
-		const auto& Style = FMonaStyleSet::Resolve(Owner.GetPublishedStyle());
+		const auto& Style = MonaCoreStyle::Resolve(Owner.GetPublishedStyle());
 		const auto Origin = Bounds.Min + Padding;
 		if (!External)
 		{
-			const auto& Shadow = Style.Menu.PopupShadow;
+			const auto& Shadow = Style.GetWidgetStyle<FMonaComboStyle>("Menu").PopupShadow;
 			const auto& Margin = Shadow.Margin;
 			Shadow.Paint(*Out, {Bounds.Min - Shadow.Size * FVector2f{Margin.Left, Margin.Top},
 				Bounds.Max + Shadow.Size * FVector2f{Margin.Right, Margin.Bottom}}, Area);
 		}
-		Style.Menu.Option.Frame.Background.Paint(*Out, Bounds, Bounds);
+		Style.GetWidgetStyle<FMonaComboStyle>("Menu").Option.Frame.Background.Paint(*Out, Bounds, Bounds);
 		for (auto Element : *Foreground)
 		{
 			Element.Clip.Max = {std::min(Element.Clip.Max.x, Size.x), std::min(Element.Clip.Max.y, Size.y)};

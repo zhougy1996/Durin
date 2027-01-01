@@ -13,7 +13,15 @@
 #include "Misc/StringConvert.h"
 #include "Misc/StringHelper.h"
 #include "Project/Project.h"
-#include "Widgets/MControls.h"
+#include "Math/NumericValue.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/MScrollBox.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
 
@@ -263,7 +271,7 @@ namespace Durin::AssetForge::Builtins
 
 			auto BuildMaterials(MVerticalBox& Fields) -> void
 			{
-				Fields.AddSlot({.Content = MNew<MLabel>({.Text = "Materials", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {0, 12, 0, 6}}});
+				Fields.AddSlot({.Content = MNew<MLabel>({.Text = "Materials", .Role = "Heading"}), .Layout = {.Padding = {0, 12, 0, 6}}});
 				Fields.AddSlot({.Content = MNew<MLabel>({.Text = "Filter material assets"})});
 				Fields.AddSlot({.Content = MNew<MEditableText>({.Text = Filter, .OnCommit = [Weak = weak_from_this()](const auto& Text, EMonaTextCommit) {
 					if (auto Self = Weak.lock()) { Self->Filter = Text; Self->Refresh = true; }
@@ -341,7 +349,7 @@ namespace Durin::AssetForge::Builtins
 				Fields->AddSlot({.Content = Row, .Layout = {.Padding = {0, 10, 0, 2}}});
 				BuildCoordinates(*Fields);
 				if (!Gltf) BuildSceneOptions(*Fields, Ready);
-				Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Output directory", .Role = &FMonaStyles::Heading})});
+				Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Output directory", .Role = "Heading"})});
 				auto Output = MNew<MHorizontalBox>({});
 				Path = MNew<MEditableText>({.Text = std::string(Destination.GetPath()), .OnCommit = [Weak = weak_from_this()](const auto& Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
@@ -363,7 +371,7 @@ namespace Durin::AssetForge::Builtins
 				{
 					if (Gltf) BuildOutputs(*Fields);
 					if (Options.bCreateMaterials) BuildMaterials(*Fields);
-					Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Planned assets", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {0, 12, 0, 6}}});
+					Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Planned assets", .Role = "Heading"}), .Layout = {.Padding = {0, 12, 0, 6}}});
 					constexpr const char* Labels[] = {"Create", "Update", "Preserve", "Conflict"};
 					for (const auto& Item : Import.OutputPreview.Outputs)
 						Fields->AddSlot({.Content = MNew<MWrappedLabel>({.Text = std::format("{} {}    {}",
@@ -409,7 +417,7 @@ namespace Durin::AssetForge::Builtins
 				Root->AddSlot({.Content = Status, .Layout = {.Padding = {16, 4, 16, 8}}});
 				auto Footer = MNew<MHorizontalBox>({});
 				Submit = Button(Gltf ? "Import glTF assets" : "Import scene", ERequest::Submit);
-				Submit->SetStyleRole(&FMonaStyles::Primary);
+				Submit->SetStyleName("Primary");
 				Retry = Button("Prepare again", ERequest::Retry);
 				Background = Button("Continue in background", ERequest::Background);
 				Footer->AddSlot({.Content = Submit});

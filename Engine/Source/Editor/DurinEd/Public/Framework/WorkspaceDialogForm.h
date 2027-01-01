@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
 #include "Framework/RetainedWorkspace.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
 
 namespace Durin
 {

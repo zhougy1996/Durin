@@ -1,9 +1,11 @@
 #pragma once
 
 #include "PropertyEditor/DetailColumns.h"
-#include "Widgets/MListView.h"
+#include "Widgets/MTableRowBase.h"
 #include "PropertyEditor/DetailFilters.h"
 #include "PropertyEditor/PropertyEditorFactory.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::PropertyEditor
 {

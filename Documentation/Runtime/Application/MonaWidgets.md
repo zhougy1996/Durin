@@ -4,11 +4,11 @@ Summary: MonaCore retains widget geometry and logical paint output per surface a
 
 Modules: MonaCore, Mona, MonaRHIRenderer
 
-Last reviewed: 2026-12-30
+Last reviewed: 2027-01-01
 
 ## Ownership and window modes
 
-An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) holds one shared content widget. Panels own ordered children and compound widgets own one slot. Each [MWidget](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) tracks its parent weakly and its root separately. Detach before moving a subtree between roots. Internal child links survive detachment. A native window can be the root content but cannot occupy a child slot.
+An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) holds one shared content widget. Panels own ordered children and compound widgets own one slot. Traverse `GetChildren()` with `FMonaChildren::Num()` and `GetChildAt(index)` in slot order. Copy the shared pointer before removing a child if it must stay alive. Each [MWidget](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) tracks its parent weakly and its root separately. Detach before moving a subtree between roots. Internal child links survive detachment. A native window can be the root content but cannot occupy a child slot.
 
 [MWindow](../../../Engine/Source/Runtime/Mona/Private/Widgets/MWindow.cpp) owns a single content slot. The application prepares and submits mounted surfaces. Editor previews use [retained viewport images](../Rendering/Pipeline/ViewportRendering.md#retained-image-lifetime). A root produces logical boxes and image references without starting an application, backend or GPU.
 
@@ -233,7 +233,7 @@ auto Row = MNew<MHorizontalBox>({.Slots = {
 
 [Containers](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaChildren.cpp) own an ordered sequence of stable slots. A child weakly references its incoming slot. Leaves expose an empty child view, compounds replace a single content slot and panels manage multiple slots. Treat child views as borrowed. Copy the elements when a callback may mutate the list. Validate a full batch before attaching any child. Reject windows, existing owners, cycles, duplicate content and invalid layout. Reorder an exact permutation with `SetChildOrder` to preserve focus, capture and slot identity.
 
-Derive from `TMonaPanel<Placement>` for public edits or `TMonaSlotPanel<Placement>` for a controlled API like the [pass diagram](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp). `SlotAt` exposes the content, typed value and common layout. Start, Center, End and Fill apply inside padding. An optional `IsValid()` on placement rejects invalid values. Placement changes request measurement by default. A placement type can supply `NeedsMeasure(Next)` to narrow invalidation to arrangement. The [list and table types](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MListView.h) have a separate header.
+Derive from `TMonaPanel<Placement>` for public edits or `TMonaSlotPanel<Placement>` for a controlled API like the [pass diagram](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp). `SlotAt` exposes the content, typed value and common layout. Start, Center, End and Fill apply inside padding. An optional `IsValid()` on placement rejects invalid values. Placement changes request measurement by default. A placement type can supply `NeedsMeasure(Next)` to narrow invalidation to arrangement. Include [MTableRowBase](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTableRowBase.h) for custom rows and [MTableViewBase](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MTableViewBase.h) for a scrollable table body.
 
 Use the same `FSlotArguments` for construction, `AddSlot` and `SetSlot`. Specify `Content`, panel-specific `Placement` and common `Layout` by name. For example, `Row->AddSlot({.Content = Footer, .Placement = FMonaBoxSize::Fill()})` adds a stretch slot. A slot's optional `Binding` supplies `TAttribute<FSlotSettings>` with both placement and layout. The panel samples it with widget attributes. A literal edit removes the previous getter. `SetSlot` edits the live slot directly. It returns false for a missing child or different parent. A sample with invalid settings leaves the previous geometry intact. Deferred edits to a retired slot cannot affect a later attachment of the same child. Keep binding captures weak when referencing an owner.
 
@@ -291,7 +291,7 @@ In non-Shipping builds, call `Inspect(Pixels)` on the application thread outside
 
 ### Bound attributes
 
-[Declarative arguments](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaDeclarativeSyntax.h) live in a widget's `FArguments`. Use `MONA_ARGUMENT` for construction data, `MONA_EVENT` for a callback, and `MONA_ATTRIBUTE` for a value or getter. The generated `Name_Lambda` setter accepts a getter directly. Use `Name_Weak` or `TAttribute<T>::CreateWeak` to read through a weak owner. The reader receives a reference while the owner is alive. After expiration it returns the fallback, which defaults to a value-initialized T. [MFilterButton](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) binds selection, compact presentation and reset availability independently.
+[Declarative arguments](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaDeclarativeSyntax.h) live in a widget's `FArguments`. Use `MONA_ARGUMENT` for construction data, `MONA_EVENT` for a callback, and `MONA_ATTRIBUTE` for a value or getter. The generated `Name_Lambda` setter accepts a getter directly. Use `Name_Weak` or `TAttribute<T>::CreateWeak` to read through a weak owner. The reader receives a reference while the owner is alive. After expiration it returns the fallback, which defaults to a value-initialized T. [MFilterButton](../../../Engine/Source/Runtime/Mona/Public/Widgets/MFilterButton.h) binds selection, compact presentation and reset availability independently.
 
 ### Registered attributes
 
@@ -341,12 +341,12 @@ In Mona, mount [`MNew<MTableView>({.Body = List, .Header = Header})`](../../../E
 
 [MListView](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) realizes rows in the clipped viewport. Rows have a fixed height by default. The model owns item values, sorting and filtering. Choose the item type when constructing the view.
 
-- Pass a borrowed vector to `MListView<T>` or `MTileView<T>` with `.ListItemsSource = &Items`. Keep the vector alive until replacement or detachment. A `TMonaItemsSource<T>` callback can also supply a span valid through the read. A flat view reads the current order directly. Call `RequestListRefresh()` after edits and discard iterators before changing the source. Replacing the source retires its bindings. Reassigning the same plain vector pointer does nothing.
-- Supply an optional lookup to `TMonaItemsSource<T>` when the model can find a position efficiently. It receives the current span and the item and returns an optional index. Without a lookup, a position query searches the array. Multi-selection repair intersects membership with a plain array in one pass. Selecting all still visits the source.
+- Pass a borrowed vector to `MListView<T>` or `MTileView<T>` with `.ListItemsSource = &Items`. Keep the vector alive until replacement or detachment. A `TMonaItemsSource<T>` callback can also supply a `TConstArrayView<T>` valid through the read. A flat view reads the current order directly. Call `RequestListRefresh()` after edits and discard iterators before changing the source. Replacing the source retires its bindings. Reassigning the same plain vector pointer does nothing.
+- Supply an optional lookup to `TMonaItemsSource<T>` when the model can find a position efficiently. It receives the current array view and the item and returns an optional index. Without a lookup, a position query searches the array. Multi-selection repair intersects membership with a plain array in one pass. Selecting all still visits the source.
 - Items must be copyable and unique under `TMonaListTypeTraits<T>::Hash` and `Equal`. Selection, scrolling, clicks, `WidgetFromItem` and `ItemFromWidget` use the item itself. An empty selection uses a null pointer for raw and shared pointers, or an empty optional for values. Supply valid, non-null items in a flat source. Integer zero is a value.
-- Use `MIndexListView` for positional output without storing individual values. Call `SetItemCount` to reset positional bindings even when the count stays the same.
+- Use [MIndexListView](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MIndexListView.h) for positional output without item storage or selection. It shares row layout and recycling with typed lists through [MListViewBase](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MListViewBase.h). Call `SetItemCount` to reset positional bindings even when the count stays the same.
 - Use the original shared node as the item for an object hierarchy. The typed view owns selection, scroll targets and mounted items. A row holds a weak owner and its current position. Use the typed item supplied at generation for domain actions. The tree indexes its own projection. Positions are valid only for the current order.
-- Supply roots through `.TreeItemsSource = &Roots` and append direct children in `OnGetChildren(Item, Out)` for `MTreeView<T>`. The tree owns its visible order. Borrow the projected range from `GetItems()` only until the next publication.
+- Supply roots through `.TreeItemsSource = &Roots` and append direct children in `OnGetChildren(Item, Out)` for `MTreeView<T>`. The tree owns its visible order. The `TConstArrayView<T>` returned by `GetItems()` borrows the flat source or the published tree order. Discard it before editing the source or publishing a new order.
 
 `OnGenerateRow(Item, OwnerTable)` receives the typed item and a shared pointer to the owning `MTableViewBase`. Return a non-null, detached `MTableRowBase` or derived row. Keep the source stable during generation and release. Capture the owner weakly in long-lived callbacks. The view retains each surviving visible item's widget and releases rows that leave the viewport. The list removes the item mapping before `ResetRow`. Use the detached row passed to `OnRowReleased` for cleanup.
 
@@ -379,7 +379,7 @@ Keep item equality stable across sorting and filtering. Use `IndexOfItem` for th
 
 Update a retained row directly for a value-only change. `RequestListRefresh()` coalesces updates until layout. After selection repair, the generator compares the clipped window to mounted identities. An unchanged reusable window skips binding. A changed window reuses overlapping identities, updates moved indices and initializes only new rows. Capture survives a refresh if the binding, selection and press geometry remain valid. Use `RebuildList()` to discard all bindings on the next layout, including when switching to a different model that reuses equal items.
 
-`GetVisibleRow(index)`, `WidgetFromItem(item)` and `ItemFromWidget(row)` describe mounted direct rows. `GetRealizedRows()` borrows the mounted rows in display order until the next layout or source change. Use it to update visible presentation without scanning all items. A pending refresh revokes the previous mapping and returns an empty view. A released row no longer identifies a mounted item. `RequestScrollIntoView(item)` schedules local scrolling on the next visible layout without assigning focus. It follows the latest order and takes precedence over focus anchoring. Removal, a rebuild or a subsequent manual offset change cancels it. A clipped ancestor may still limit visibility.
+`GetVisibleRow(index)`, `WidgetFromItem(item)` and `ItemFromWidget(row)` describe mounted direct rows. Use `GetNumRealizedRows()` and `GetRealizedRowAt(position)` to update visible presentation in display order. Position zero denotes the first mounted row, even after scrolling. `GetVisibleRow(index)` takes a source index. A pending refresh revokes the mapping and reports zero rows. Requery positions after layout or a source change. A released row no longer identifies a mounted item. `RequestScrollIntoView(item)` schedules local scrolling on the next visible layout without assigning focus. It follows the latest order and takes precedence over focus anchoring. Removal, a rebuild or a subsequent manual offset change cancels it. A clipped ancestor may still limit visibility.
 
 ### Virtual list selection
 
@@ -439,7 +439,7 @@ The destination owns hierarchy changes. Validate the business target again on re
 
 ### Table rows
 
-Use [MTableRowBase](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTableRow.cpp) for custom painting or [MTableRow](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) for the shared table row style. Both take one child through `SetContent`. For a plain control, return `MNew<MTableRowBase>({.Content = Control})`.
+Use [MTableRowBase](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTableRow.cpp) for custom painting or [MTableRow](../../../Engine/Source/Runtime/Mona/Public/Widgets/MTableRow.h) for the shared table row style. Both take one child through `SetContent`. For a plain control, return `MNew<MTableRowBase>({.Content = Control})`.
 
 - Override `InitializeRow` to read the published owner, item and index. Sorting a surviving row updates the index without initializing it again. A pending refresh temporarily revokes lookups. When the list releases a bound row, `ResetRow` runs after detachment and before `OnRowReleased`. Clear per-item subscriptions there. The owner reference is weak.
 - Resolve the current binding by item. The table keeps no spare rows. `RebuildList()` releases the mounted rows and generates the visible range again.
@@ -472,9 +472,9 @@ An accepting row scrolls its list while the pointer stays near the visible top o
 
 An icon brush retains one immutable resource with a label, logical extent and four scale variants. A missing, truncated or mismatched revision preserves the extent and accessible label and supplies no pixels. Paint resolves the variant for the current surface and retains its image through submission. Tint changes reuse the same image. An editor catalog can own these resources without introducing an editor dependency in Mona.
 
-[FMonaBrush](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaBrush.h) describes no drawing, a solid fill, a stretched image or a sliced box. `MImage` accepts a literal or bound brush at construction or through `SetBrush`. The selected region supplies its logical size. A literal replaces a binding even when both yield the same brush. A styled image can derive from `MImage` through `TMonaStyled` and call `SetBrush` when its role changes. Replacing the pixels or tint at the same size only repaints. Frame brushes use their allotted bounds. Slot padding controls content placement independently of slice margins.
+[FMonaBrush](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaBrush.h) describes no drawing, a solid fill, a stretched image or a sliced box. `MImage` accepts a literal or bound brush at construction or through `SetBrush`. The selected region supplies its logical size. A literal replaces a binding even when both yield the same brush. A styled image can derive from `MImage` and call `SetBrush` when its named style changes. Replacing the pixels or tint at the same size only repaints. Frame brushes use their allotted bounds. Slot padding controls content placement independently of slice margins.
 
-Use FMonaImageData::Create with tightly packed top-down RGBA8 UNORM rows and straight alpha. Creation checks the byte count and copies the input. Packed tint is `0xAABBGGRR`. The surface shader multiplies sampled channels by the corresponding normalized tint, including alpha. An absent optional image can reserve space with a positive logical size and emits no geometry. A transparent fill can still draw a visible outline.
+Pass `FMonaImageData::Create` a `TConstArrayView64<uint8>` of tightly packed top-down RGBA8 UNORM rows and straight alpha. Creation checks the byte count and copies the input. Packed tint is `0xAABBGGRR`. The surface shader multiplies sampled channels by the corresponding normalized tint, including alpha. An absent optional image can reserve space with a positive logical size and emits no geometry. A transparent fill can still draw a visible outline.
 
 Use `FMonaBrush::Rounded(Fill, Radius, OutlineWidth, OutlineColor)` for a solid shape. Radius and inset stroke width are nonnegative finite logical lengths. Packet preparation clamps both to half the smaller uncut dimension. The clip remains an independent scissor. A zero radius and zero width use the ordinary square path. An outline consuming the whole interior leaves no fill. The [surface shader](../../../Engine/Shaders/Slang/MonaSurface.slang) uses local signed distances and a one-pixel coverage ramp. It partitions coverage between fill and stroke before converting back to straight alpha, including when either color is translucent.
 
@@ -668,26 +668,80 @@ only a pause taken by this host. Queued submissions own no gameplay objects.
 
 ## Typed styles and surface themes
 
-[FMonaStyles](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaStyle.h) provides a complete built-in palette. A button combines a padded label and frame. Checkboxes and combos compose button styles with independent indicator and arrow extents. A combo owns the option role for its popup. Numeric fields compose an editable field with a range brush. Frame state selection follows effective enablement, press and hover. Keyboard focus is painted separately.
+### Style selection and lifetime
+
+Each surface owns its choice of theme. A role identifies the intended use of a typed style, such as a primary button or a caption. Controls inherit their selected role from the attached surface. A local value pins the entire style even when it equals the inherited value. Changing the role while pinned takes effect when the override is cleared. Clearing resolves the current surface and role again, including after reparenting. A frame override affects only the frame. Generated captions use the parent control's label values. Custom child content retains its own bindings.
+
+A published set is immutable. Resolve inherited values against the current publication whenever the host changes. A control must never dereference data from a retired publication. Submitted draw elements retain the image resources they need independently of the set. Once the last surface and in-flight submission release their respective references, old artwork can retire.
+
+Style refresh may change presentation values and existing slot measurements. Preserve child identity, focus, capture, selection, editing history and model state. A theme switch must not commit an edit or start a transaction.
+
+### Control appearance
+
+A button combines a padded label and frame. Checkboxes and combos compose button styles with independent indicator and arrow extents. A combo owns the option role for its popup. Numeric fields compose an editable field with a range brush. Frame state selection follows effective enablement, press and hover. Keyboard focus is painted separately.
 
 RunningOutline and PausedOutline are optional brush roles for a viewport presenting live content. Both default to no draw. A host can paint the outline at the image bounds without introducing an input layer.
 
-To derive a theme, copy the parent set's `Values`, change typed fields and call `FMonaStyleSet::Create`. Publication validates each role and replaces an invalid role with its built-in value. Missing required image data counts as invalid. Use the no-draw brush to intentionally suppress a state. `FallbackRoles` reports each rejected role once per published set. `GetResources()` enumerates unique immutable image references. The resulting set retains no parent or global registry.
+### Named style revisions
+
+[FMonaStyleSetBuilder](../../../Engine/Source/Runtime/MonaCore/Public/Styling/MonaNamedStyleSet.h) builds a single immutable revision. Supply a nonempty set name and an optional immutable parent. Repeating an ancestor name invalidates the draft. Build consumes it. The parent chain is the entire lookup path, so a publisher places its built-in defaults at the root.
+
+Each value supplies a stable `StyleTypeName()` returning `FName`, a valid default and `IsValid()`. Artwork owners enumerate nested immutable images through `GetResources()`. Add rejects empty names, local duplicates and mismatched overrides. Invalid data uses the type default and records its local key in `GetFallbackKeys()`. Resource enumeration deduplicates images by identity across the visible entries, excluding shadowed parent values.
+
+`FindWidgetStyle<T>` returns null for absence or type mismatch. `GetWidgetStyle<T>` returns a stable type default on failure. Both verify the declared name and native type before borrowing data. Keep the revision alive while using a result. The set warns once per key and expected type for mismatches and required misses. Optional misses are silent.
+
+[MonaStyleRegistry](../../../Engine/Source/Runtime/MonaCore/Public/Styling/MonaStyleRegistry.h) publishes one revision per set name across modules. Register rejects duplicate live names. Find returns an owning reference. Replace requires the current revision and a successor with the same name. Unregister also requires the current revision, so stale shutdown cannot remove a newer publication. Both operations affect future discovery only. Rebuild a child to adopt a new parent. Before unloading a module, unregister its publications and release all revisions containing values supplied by that module.
+
+Feature modules can publish their own child of CoreStyle at startup. Prefix feature-only keys with the module name. [Sandbox](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxModule.cpp) registers one revision for its game layers. The [HUD card](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxGameLayer.cpp) resolves `Sandbox.Card.Background` and `Sandbox.Card.Accent` when its style changes and paints from local brushes. The module retains its registered revision for shutdown.
+
+Mona supplies concrete style types in focused headers such as [text and label](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaTextStyle.h), [buttons](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaButtonStyle.h) and [popup options and combos](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaComboStyle.h). A brush can be a named value directly. Its `IsValid()` requires artwork for image and box drawing. `MImage` uses `HasValidGeometry()` so an absent optional image can still reserve its extent.
+
+### CoreStyle defaults
+
+[MonaCoreStyle::Get](../../../Engine/Source/Runtime/Mona/Public/Styling/MonaCoreStyle.h) returns the immutable built-in revision. Mona publishes it under `CoreStyle` on first access or desktop application creation and unregisters it at module teardown. Headless hosts can obtain it without creating a desktop application. Use that owning revision as the parent of a derived theme. The built-in revision survives closing a window or restarting the application.
+
+[Built-in names](../../../Engine/Source/Runtime/Mona/Private/Styling/MonaCoreStyle.cpp) select the following types. Each uses its value default unless specified below.
+
+| Entry names | Value |
+| --- | --- |
+| Window | `FMonaWindowStyle` with no background override |
+| Label, Heading, SecondaryText, Caption, Shortcut, Status, Alert, ErrorText, OverlayText | `FMonaLabelStyle` |
+| Border | `FMonaFrameStyle` |
+| Button, Primary, Tool, CheckedTool | `FMonaButtonStyle` |
+| Menu, Combo | `FMonaComboStyle` including popup option, arrow and shadow |
+| CheckBox, Editable, Numeric, Dock | Corresponding `FMonaCheckBoxStyle`, `FMonaEditableStyle`, `FMonaNumericStyle` and `FMonaDockStyle` |
+| Splitter, TreeSplitter | `FMonaSplitterStyle` |
+| TableRow, TreeRow | `FMonaTableRowStyle` |
+| TableScrollBar | `FMonaTableScrollBarStyle` |
+| TreeExpander, Folder, SharedFolder | `FMonaIconStyle` with tree arrow artwork for TreeExpander |
+| MenuBar, ToolBar, Separator, RunningOutline, PausedOutline, TreeGuide | No-draw `FMonaBrush` |
+| SuccessMark, InfoMark, WarningMark, ErrorMark | Solid `FMonaBrush` values with the built-in status tints |
+
+### Selecting named styles
+
+Build a child of CoreStyle for a surface. Supply the names that differ from the parent. Controls inherit directly from their functional base and apply a concrete value on style changes.
 
 ```cpp
-FMonaStyles Styles;
-Styles.Button.Frame.Background = FMonaBrush::Solid(0xff695128);
-Styles.Combo.Option.Label.Padding = 12;
-Root.SetStyleSet(FMonaStyleSet::Create(std::move(Styles)));
+FMonaStyleSetBuilder Builder("Example", MonaCoreStyle::Get());
+FMonaButtonStyle Button;
+Button.Frame.Background = FMonaBrush::Solid(0xff695128);
+require(Builder.Add("Primary", std::move(Button)));
+Root.SetStyleSet(Builder.Build());
 ```
 
-Select a set on an independent FMonaWidgetRoot or call `FSlateApplication::SetSurfaceStyleSet` for a registered window. Pass null to restore the built-in set. The root coalesces requests until the next layout or publication boundary. Theme changes reach the content and live popup outside input dispatch and traversal. Mounted rows inherit the current set. Detaching restores defaults for inherited roles before reuse. MonaCore only carries the opaque set and change notification. Custom `OnStyleChanged` implementations may update presentation values and existing slots. Keep child structure and model state unchanged.
+Use `"Heading"` or `"Caption"` as a label's role. Call `SetStyleName("Primary")` on a button. `SetStyle` pins a validated copy and `ClearStyle` resolves the latest selection. `SetFrameStyle` and `ClearFrameStyle` affect the frame independently. During style notification a compound widget can update its mounted child's layout. Replacing the child waits until the tree is unlocked.
+
+### Surface publication
+
+The desktop host selects a publisher with `FSlateApplication::SetAppStyleSource`. A window opts in by passing `GetAppStyleSource()` to `SetSurfaceStyleSource`. An existing binding retains its source when the application selects a different publisher. Independent game and preview surfaces keep their own defaults.
+
+Select a set on an independent FMonaWidgetRoot or call `FSlateApplication::SetSurfaceStyleSet` for a registered window. Pass null to restore the built-in set. The root coalesces requests until the next layout or publication boundary. Theme changes reach the content and live popup outside input dispatch and traversal. Mounted rows inherit the current set. Detaching restores defaults for inherited roles before reuse. MonaCore delivers `OnStyleChanged` without choosing an editor theme.
 
 Use `SetStyleSource` or `FSlateApplication::SetSurfaceStyleSource` to follow one UI-thread publisher across roots. Only the publisher writes `FMonaStyleSource::Current`. Each root adopts the current immutable set at the same boundary as a direct assignment. Calling `SetStyleSet` replaces that binding. Native surface preparation copies the published window background into the submission. An absent background preserves the renderer's clear color. Game overlays load the existing target.
 
-Omitting a control style inherits its role. Passing a value or calling `SetStyle` pins the entire role, even when equal to the current inherited value. `ClearStyle` resumes inheritance. `SetFrameStyle` and `ClearFrameStyle` override and restore just the frame. Generated captions use the parent control's label values. Custom child content retains its own bindings.
+[Mona Settings](../../../Engine/Source/Runtime/Launch/Private/MonaSettings.cpp) overrides preview size and opacity locally. [Sandbox](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxGameLayer.cpp) supplies its set through `IGameLayer::StyleSet` at bind time. The game host releases the set at detach.
 
-Use `&FMonaStyles::Heading` or `&FMonaStyles::Caption` when constructing a label, or select a compatible member with `SetStyleRole`. For example, a button can select `&FMonaStyles::Primary`. A local override stays in effect until cleared. [Mona Settings](../../../Engine/Source/Runtime/Launch/Private/MonaSettings.cpp) overrides preview size and opacity locally. [Sandbox](../../../Sandbox/Source/Runtime/Sandbox/Private/SandboxGameLayer.cpp) supplies its set through IGameLayer::StyleSet at bind time. The game host releases the set at detach.
+### Brush states and dimensions
 
 [Check indicators and arrows](../../../Engine/Source/Runtime/Mona/Private/Styling/MonaStyle.cpp) use two shared in-memory images each. The slot reserves the maximum normal and alternate extents and centers the current image. Checked or open state changes only paint. Effective disablement replaces the icon tint. Option highlight and selection belong to the option style.
 
@@ -716,7 +770,7 @@ widget available for hit testing. Pass the same padding to row measurement.
 
 Use `MEllipsisLabel` for single-line columns with a constrained width. Desired size and `GetText()` retain the full string. By default paint keeps a prefix and appends an ellipsis. `SetMiddleEllipsis(true)` gives the suffix priority and uses the remaining width for a prefix. An optional ASCII separator gives the last nonempty segment priority when the text ends in that segment. Both modes cut at the font backend’s caret stops (Core Foundation composed characters or DirectWrite clusters) and check the reshaped run including the marker. When no cluster fits alongside the marker, paint the marker alone. When even that is too wide, omit the run. Fit the current text to the allocated inner width independently of the ancestor scroll clip. Ordinary labels and editable text keep their existing clipping and caret behavior.
 
-[Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) use UTF-8 captions. Desktop and headless applications on the same UI thread share a [font context](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaFontContext.h). A default widget root has its own headless session. For direct shaping or reflow outside a root, keep an [FMonaHeadlessApplication](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaHeadlessApplication.h) alive for the work. Without a session, shaping returns no run. A renderer is optional for CPU layout.
+[Common controls](../../../Engine/Source/Runtime/Mona/Public/Widgets/MLabel.h) use UTF-8 captions. Desktop and headless applications on the same UI thread share a [font context](../../../Engine/Source/Runtime/MonaCore/Public/Rendering/MonaFontContext.h). A default widget root has its own headless session. For direct shaping or reflow outside a root, keep an [FMonaHeadlessApplication](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaHeadlessApplication.h) alive for the work. Without a session, shaping returns no run. A renderer is optional for CPU layout.
 
 [Mona font services](../../../Engine/Source/Runtime/Mona/Private/Fonts/MonaFontServices.cpp) create a backend on first use and retry failed initialization on a later request. Desktop startup warms Windows fonts before RHI initialization. Windows uses a single-threaded COM apartment compatible with file dialogs and respects a host's existing apartment. DirectWrite and CoreText reuse native formats by family, size and weight. Keep sessions on the creating thread. Releasing the last session retires the backend and balances successful COM initialization. Completed render submissions own their resources independently.
 
@@ -1049,7 +1103,7 @@ The button binds the action state once and tracks the active chord separately.
 The toolbar owns the compact layout decision. Bind `Compact` to that decision
 so a width change can hide captions while keeping the actions available.
 
-[SMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
+[SMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/SMenuAnchor.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
 
 Register command definitions once per workspace with [FInputBindingManager](../../../Engine/Source/Runtime/MonaCore/Public/Framework/Commands/InputBindingManager.h). Register parent contexts first. Names are unique within each context. A default chord cannot collide with defaults or active chords in the same context or its ancestors and descendants. Unrelated scopes can reuse chords. `FindCommand` searches one named context. `ResolveChord` starts with the active context and follows its parents without visiting siblings. A registration identifies a command. The receiving action list decides whether it can run. Set up separate command lists for those scopes.
 

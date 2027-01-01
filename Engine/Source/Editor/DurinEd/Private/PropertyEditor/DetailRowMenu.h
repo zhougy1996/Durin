@@ -1,7 +1,7 @@
 #pragma once
 
 #include "PropertyEditor/RetainedPropertyLayout.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
 
 namespace Durin::PropertyEditor
 {

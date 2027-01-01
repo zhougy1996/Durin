@@ -1,10 +1,19 @@
+#include "Application/TextInputMethod.h"
 #include "Editor/DetailRowTestSupport.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
 #include "Framework/Commands/InputBindingManager.h"
 #include "Widgets/MListView.h"
 #include "Widgets/MTreeView.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MNumericDrag.h"
+#include "Rendering/MonaDrawElements.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Widgets/SMenuAnchor.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "PropertyEditor/DetailRowLayout.h"
@@ -836,6 +845,20 @@ TEST(FDetailsPanelTargetingTests, PanelHandoffCancelsSliderBeforePointerRelease)
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Start}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
 	ASSERT_NE(Component->GetRelativeLocation().x, 37.);
+	const auto DuringDrag = Component->GetRelativeLocation().x;
+	const auto Capture = Root.GetCapture();
+	ASSERT_TRUE(Capture);
+	FMonaNumericStyle Numeric;
+	Numeric.Field.Label.Text.Foreground = 0xff138ace;
+	FMonaStyleSetBuilder Builder("Details.Drag", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("Numeric", Numeric));
+	Root.SetStyleSet(Builder.Build());
+	const auto Paint = Root.Update();
+	EXPECT_NE(std::ranges::find(*Paint, Numeric.Field.Label.Text.Foreground, &FMonaDrawElement::Color), Paint->end());
+	EXPECT_EQ(Root.GetCapture(), Capture);
+	EXPECT_EQ(Component->GetRelativeLocation().x, DuringDrag);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End + FVector2f{12, 0}}));
+	EXPECT_NE(Component->GetRelativeLocation().x, DuringDrag);
 	// Level settles the active transaction before the widget loses capture.
 	ASSERT_TRUE(View->FinishActiveEdit(false));
 	EXPECT_EQ(Component->GetRelativeLocation().x, 37.);

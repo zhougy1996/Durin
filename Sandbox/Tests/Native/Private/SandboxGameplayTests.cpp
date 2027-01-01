@@ -1,5 +1,7 @@
 #include "NativeTestSupport.h"
 #include "Misc/FileHelper.h"
+#include "Styling/MonaStyleRegistry.h"
+#include "Styling/MonaBrush.h"
 #include "Actors/GameState.h"
 #include "Actors/PlayerState.h"
 #include "NativeAssetEnvironment.h"
@@ -9,7 +11,8 @@
 #include "Input/MenuGamepad.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "Window/GenericWindow.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
 #include "Actors/PlayerStart.h"
 #include "Actors/CameraActor.h"
 #include "Components/CameraComponent.h"
@@ -96,7 +99,11 @@ namespace
 			FAssetEnvironment::TearDown();
 			// Worlds are retired by the cases. Release module-owned registrations
 			// while their registries are alive, before process-static destruction.
+			const auto Styles = Durin::MonaStyleRegistry::Find("Sandbox");
 			Durin::FModuleManager::Get().UnloadModulesAtShutdown();
+			EXPECT_FALSE(Durin::MonaStyleRegistry::Find("Sandbox"));
+			ASSERT_TRUE(Styles);
+			EXPECT_TRUE(Styles->FindWidgetStyle<Durin::FMonaBrush>("Sandbox.Card.Background"));
 		}
 	};
 
@@ -263,6 +270,7 @@ TEST(FSandboxGameLayerTests, RetainsHudAcrossRespawnAndRestoresOnlyOwnedPauseAnd
 	{
 		const auto Frame = Host.Paint(Extent);
 		const float Gap = Extent == Size ? 24.f : 6.f;
+		EXPECT_EQ(Frame->front().Color, 0xe2231a12u);
 		EXPECT_EQ(Frame->front().Bounds.Min, FVector2f(Gap, Gap));
 		EXPECT_EQ(Frame->front().Bounds.Max.x, Extent == Size ? 374.f : 274.f);
 		const auto Shade = std::ranges::find(*Frame, 0x920e0905u, &FMonaDrawElement::Color);

@@ -1,12 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Viewport/LevelEditorViewportInput.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Window/GenericWindow.h"
-#include "Styling/MonaStyle.h"
 #include "Asset/MAssetDragDrop.h"
 
 namespace Durin::LevelEditor
@@ -102,8 +103,8 @@ namespace Durin::LevelEditor
 		{
 			MViewport::OnPaint(Out, Bounds, Clip);
 			if (PlayState == EPlayState::Editing) return;
-			const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
-			const auto& Border = PlayState == EPlayState::Paused ? Styles.PausedOutline : Styles.RunningOutline;
+			const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
+			const auto& Border = PlayState == EPlayState::Paused ? Styles.GetWidgetStyle<FMonaBrush>("PausedOutline") : Styles.GetWidgetStyle<FMonaBrush>("RunningOutline");
 			Border.Paint(Out, Bounds, Clip, GetSurfaceScale());
 		}
 

@@ -2,6 +2,13 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Workspace/StaticMeshEditorWorkspace.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MSeparator.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::StaticMeshEditor
 {
@@ -53,7 +60,7 @@ namespace Durin::StaticMeshEditor
 			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
 				if (auto* State = Self->CurrentState(); State && State->Preview) State->Preview->ResetView();
 		}});
-		Frame->SetStyleRole(&FMonaStyles::Tool);
+		Frame->SetStyleName("Tool");
 		Tools->AddSlot({.Content = Frame, .Layout = {.Padding = {2, 3, 0, 3}}});
 		Tools->AddSlot({.Content = MNew<MSeparator>({}), .Layout = {.Vertical = EMonaAlign::Center}});
 		auto Wireframe = MNew<MCheckBox>({.Caption = "Wireframe", .IsChecked = TAttribute<std::optional<bool>>::CreateWeak(Weak, [](auto& Self) {
@@ -86,7 +93,7 @@ namespace Durin::StaticMeshEditor
 		auto Help = MNew<SMenuAnchor>({.Caption = "?", .Entries = std::move(Tips)});
 		Tools->AddSlot({.Content = Help});
 		Canvas = MNew<MBorder>({});
-		Message = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
+		Message = MNew<MEllipsisLabel>({.Text = "", .Role = "Status"});
 		return {nullptr, MakeViewportPanel(Tools, Canvas, Statistics), Message};
 	}
 
@@ -119,7 +126,7 @@ namespace Durin::StaticMeshEditor
 		PresentedResources = Resources;
 		const auto Status = State->Preview->Update(*Mesh);
 		Canvas->SetCollapsed(!Status.empty());
-		Message->SetStyleRole(Status.empty() ? &FMonaStyles::Status : &FMonaStyles::Alert);
+		Message->SetStyleName(Status.empty() ? "Status" : "Alert");
 		Message->SetText(Status);
 		UpdateStatistics(*State, *Mesh);
 	}

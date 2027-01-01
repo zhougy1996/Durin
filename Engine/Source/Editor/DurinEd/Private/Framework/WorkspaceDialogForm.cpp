@@ -1,6 +1,9 @@
 #include "Framework/WorkspaceDialogForm.h"
 
 #include "EditorToolbar.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MSeparator.h"
 
 namespace Durin
 {
@@ -19,7 +22,7 @@ namespace Durin
 		Row->AddSlot({.Content = Cancel, .Placement = {.Limits = {88}}, .Layout = {.Padding = {8, 0, 0, 0}}});
 		if (Primary)
 		{
-			Primary->SetStyleRole(&FMonaStyles::Primary);
+			Primary->SetStyleName("Primary");
 			Row->AddSlot({.Content = Primary, .Placement = {.Limits = {88}}, .Layout = {.Padding = {8, 0, 0, 0}}});
 		}
 		Form.AddSlot({.Content = Row, .Placement = {.Limits = {34}}, .Layout = {.Padding = {16, 10, 16, 10}}});
@@ -29,7 +32,7 @@ namespace Durin
 	{
 		auto& [Owner, Width, Height, Kind] = Args;
 		Dialog = Owner;
-		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar, .SquareCorners = true});
+		auto Header = MNew<MEditorStrip>({.Role = "MenuBar", .SquareCorners = true});
 		auto Icon = EEditorIcon::Info;
 		switch (Kind)
 		{
@@ -39,9 +42,9 @@ namespace Durin
 		case EKind::Info: break;
 		}
 		auto Mark = MNew<MEditorIcon>({.Icon = Icon});
-		if (Kind == EKind::Warning) Mark->SetStyleRole(&FMonaStyles::Alert);
+		if (Kind == EKind::Warning) Mark->SetStyleName("Alert");
 		Header->AddSlot({.Content = Mark, .Layout = {.Padding = {16, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
-		auto Title = MNew<MEllipsisLabel>({.Text = Owner->Title, .Role = &FMonaStyles::Heading});
+		auto Title = MNew<MEllipsisLabel>({.Text = Owner->Title, .Role = "Heading"});
 		Header->AddSlot({.Content = Title, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 9, 16, 9}}});
 		AddSlot({.Content = Header, .Layout = {.Padding = {0, 0, 0, 10}}});
 		auto Card = MNew<MSizeBox>({.Width = {.Override = Width}, .Height = {.Override = Height}, .Content = shared_from_this()});

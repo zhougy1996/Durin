@@ -1,4 +1,6 @@
 #include "Framework/Application/SlateApplication.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaWindowStyle.h"
 #include "Application/TextInputMethod.h"
 #include <exception>
 #include "Application/MonaPopupWindows.h"
@@ -17,7 +19,7 @@
 #include "ApplicationCore.h"
 #include "Rendering/MonaRenderer.h"
 #include "Rendering/MonaSurfaceSubmission.h"
-#include "Styling/MonaStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::Mona
@@ -63,6 +65,7 @@ namespace Durin::Mona
 	auto FSlateApplication::Create() -> void
 	{
 		requiref(!CurrentApplication, "Mona application already initialized.");
+		MonaCoreStyle::Get();
 		CurrentApplication = std::shared_ptr<FSlateApplication>(new FSlateApplication());
 		WarmUpFonts();
 		GApp = CurrentApplication;
@@ -402,7 +405,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FSlateApplication::SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool
+	auto FSlateApplication::SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaNamedStyleSet> Style) -> bool
 	{
 		const auto It = Surfaces.find(Window.get());
 		if (It == Surfaces.end()) return false;
@@ -669,7 +672,7 @@ namespace Durin::Mona
 			if (!Surfaces.contains(Window.get())) continue;
 			Surface->Submission = Surface->Batcher.AddCachedElements(Paint, Surface->Logical, Pixels);
 			if (const auto* Style = Surface->Root.GetPublishedStyle())
-				Surface->Submission->WindowBackground = Style->Values.WindowBackground;
+				Surface->Submission->WindowBackground = Style->GetWidgetStyle<FMonaWindowStyle>("Window").Background;
 			if (auto Native = Window->GetNativeWindow())
 				RefreshTextInputMethod(Native->GetOSNativeWindowHandle());
 		}

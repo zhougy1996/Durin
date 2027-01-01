@@ -1,4 +1,8 @@
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MTextBlock.h"
 
 #include "Fonts/MonaTextMetrics.h"
 #include "Rendering/MonaDrawElements.h"
@@ -593,5 +597,30 @@ namespace Durin
 		MTextEntry::OnPaint(Out, Bounds, Clip);
 		if (HasFocus() && !IsEditingText()) EditStyle.Frame.PaintFocus(Out, Bounds, Clip, true);
 		if (ReadOnly.Get()) EditStyle.ReadOnly.PaintLeft(Out, Bounds, Clip);
+	}
+
+	auto MTextEntry::SetStyle(FMonaEditableStyle Value) -> void
+	{
+		if (!CanChange() || !Value.IsValid() || (LocalStyle && *LocalStyle == Value)) return;
+		LocalStyle = std::make_unique<FMonaEditableStyle>(std::move(Value));
+		ApplyStyle(*LocalStyle);
+	}
+
+	auto MTextEntry::ClearStyle() -> void
+	{
+		if (!CanChange() || !LocalStyle) return;
+		LocalStyle.reset();
+		OnStyleChanged();
+	}
+
+	auto MTextEntry::InitializeStyle(std::optional<FMonaEditableStyle> Value) -> void
+	{
+		if (Value && Value->IsValid()) LocalStyle = std::make_unique<FMonaEditableStyle>(std::move(*Value));
+		OnStyleChanged();
+	}
+
+	auto MTextEntry::OnStyleChanged() -> void
+	{
+		ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaEditableStyle>("Editable"));
 	}
 }

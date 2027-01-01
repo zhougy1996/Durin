@@ -1,13 +1,10 @@
 #include "Panels/MonaDetails.h"
+#include "Panels/LevelEditorPresentation.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 
 #include "Actors/EditorActorSubsystem.h"
 #include "Application/MonaDecoratedDragDropOp.h"
-#include "Components/CameraComponent.h"
-#include "Components/LightComponent.h"
-#include "Components/MeshComponent.h"
 #include "Components/SceneComponent.h"
-#include "Components/ShapeComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "Editor/EditorHistoryCommands.h"
@@ -20,21 +17,12 @@
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTreeRow.h"
 #include "Widgets/MTreeView.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto ComponentCategory(DClass* Type) -> std::string_view
-		{
-			if (Type->IsChildOf(DCameraComponent::StaticClass())) return "Camera";
-			if (Type->IsChildOf(DLightComponent::StaticClass())) return "Lights";
-			if (Type->IsChildOf(DMeshComponent::StaticClass())) return "Rendering";
-			if (Type->IsChildOf(DShapeComponent::StaticClass())) return "Collision";
-			if (Type->IsChildOf(DSceneComponent::StaticClass())) return "Scene";
-			return "Gameplay";
-		}
-
 		class MShortcutLabel final : public MLabel
 		{
 		public:

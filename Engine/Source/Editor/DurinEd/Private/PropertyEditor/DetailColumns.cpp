@@ -1,6 +1,7 @@
 #include "PropertyEditor/DetailColumns.h"
 #include "PropertyEditor/DetailRowLayout.h"
 #include "EditorIcons.h"
+#include "Widgets/MButton.h"
 
 namespace Durin::PropertyEditor
 {

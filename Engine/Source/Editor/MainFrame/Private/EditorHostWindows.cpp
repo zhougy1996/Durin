@@ -4,7 +4,7 @@
 #include "Editor/EditorWindowPresentation.h"
 #include "EditorStyle.h"
 #include "Window/GenericWindow.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::MainFrame
@@ -90,7 +90,8 @@ namespace Durin::MainFrame
 		Primary->ReshapeWindow({60, 60}, {static_cast<float>(Settings.GetWindowWidth()), static_cast<float>(Settings.GetWindowHeight())});
 		auto Content = MNew<MLabel>({.Text = "Loading editor..."});
 		if (!Primary->SetContent(Content) || !App.AttachNativeSurface(Primary)) return false;
-		App.SetSurfaceStyleSource(Primary, FEditorStyle::Get().GetSource());
+		App.SetAppStyleSource(FEditorStyle::Get().GetSource());
+		if (!App.SetSurfaceStyleSource(Primary, App.GetAppStyleSource())) return false;
 		if (Settings.IsWindowMaximized()) Primary->MaximizeWindow();
 		Primary->SetMaximizedChangedHandler([this](bool Maximized) {
 			if (!Primary->IsMinimized() && Settings.SetWindowMaximized(Maximized)) RequestPlacementSave();
@@ -116,6 +117,7 @@ namespace Durin::MainFrame
 
 	auto FEditorHostWindows::Shutdown() -> void
 	{
+		if (Mona::FSlateApplication::IsInitialized()) Mona::FSlateApplication::Get().SetAppStyleSource({});
 		FEditorStyle::Get().Shutdown();
 		if (Primary)
 		{

@@ -1,5 +1,10 @@
 #include "Widgets/MTreeExpander.h"
-#include "Widgets/MListView.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MListViewBase.h"
+#include "Widgets/MTreeViewBase.h"
 
 namespace Durin
 {
@@ -49,11 +54,11 @@ namespace Durin
 	auto MTreeExpander::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		const auto Arrow = ArrowBounds(Bounds);
-		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+		const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
 		const auto Bound = Guides ? Row.lock() : nullptr;
 		if (Bound && Depth && Indent > 0 && !Bound->IsItemSelected())
 		{
-			const auto& Guide = Styles.TreeGuide;
+			const auto& Guide = Styles.GetWidgetStyle<FMonaBrush>("TreeGuide");
 			const float Step = (Arrow.Min.x - Bounds.Min.x) / Depth;
 			const float Center = (Style.Extent().x - Guide.Size.x) * .5f;
 			for (int32 I = 0; Step >= 6 && I < Depth; ++I)
@@ -65,7 +70,7 @@ namespace Durin
 		if (!bBranch) return;
 		auto Brush = bExpanded ? Style.Alternate : Style.Normal;
 		if (!IsEffectivelyEnabled()) Brush.Tint = Style.DisabledTint;
-		else if (IsHovered()) Brush.Tint = Styles.Label.Text.Foreground;
+		else if (IsHovered()) Brush.Tint = Styles.GetWidgetStyle<FMonaLabelStyle>("Label").Text.Foreground;
 		Brush.Paint(Out, Arrow, Clip, GetSurfaceScale());
 	}
 
@@ -80,5 +85,10 @@ namespace Durin
 		if (!Tree) return FMonaReply::Unhandled();
 		Tree->ExpandAt(*Index, !Tree->IsExpandedAt(*Index), Event.Has(EKeyModFlags::Shift));
 		return FMonaReply::Handled();
+	}
+
+	auto MTreeExpander::OnStyleChanged() -> void
+	{
+		ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaIconStyle>("TreeExpander"));
 	}
 }

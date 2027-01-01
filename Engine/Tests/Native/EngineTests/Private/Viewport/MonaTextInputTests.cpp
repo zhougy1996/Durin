@@ -1,9 +1,10 @@
+#include "Application/TextInputMethod.h"
 #include "gtest/gtest.h"
 #include "ApplicationCoreGlobals.h"
 #include "Application/GenericApplication.h"
 #include "Application/GenericApplicationMessageHandler.h"
 #include "Window/GenericWindow.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
 #include "Widgets/MonaWidgetRoot.h"
 
 #include <Windows.h>

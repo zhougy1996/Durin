@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "MaterialEditorUI.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 
 #include "Toolkits/MonaAssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"

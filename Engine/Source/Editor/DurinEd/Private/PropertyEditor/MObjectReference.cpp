@@ -1,21 +1,33 @@
 #include "PropertyEditor/MObjectReference.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 #include "PropertyEditor/MReferencePopup.h"
 #include "EditorIcons.h"
 #include "Misc/Clipboard.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MPressable.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::PropertyEditor
 {
-	class MReferenceResetIcon final : public TMonaStyled<MImage, &FMonaStyles::InfoMark>
+	class MReferenceResetIcon final : public MImage
 	{
 	public:
-		MReferenceResetIcon() { InitializeStyle({}); }
+		MReferenceResetIcon() { OnStyleChanged(); }
 
 	private:
-		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		auto ApplyStyle(const FMonaBrush& Style) -> void
 		{
 			SetBrush(EditorIcon(EEditorIcon::Reset, Style.Tint));
+		}
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>("InfoMark"));
 		}
 	};
 
@@ -44,22 +56,28 @@ namespace Durin::PropertyEditor
 		}
 	};
 
-	class MReferenceField final : public TMonaStyled<MPressable, &FMonaStyles::Combo>
+	class MReferenceField final : public MPressable
 	{
 	public:
-		explicit MReferenceField(std::function<void()> InOpen) : Open(std::move(InOpen)) { InitializeStyle({}); }
+		explicit MReferenceField(std::function<void()> InOpen) : Open(std::move(InOpen)) { OnStyleChanged(); }
 		using MWidget::ShowPopup;
 		using MWidget::DismissPopup;
 		auto IsOpen() const -> bool { return bool(GetOpenPopup()); }
 		std::shared_ptr<MImage> Arrow = MNew<MImage>({});
 	private:
-		auto ApplyStyle(const FMonaComboStyle& Style) -> void override
+		auto ApplyStyle(const FMonaComboStyle& Style) -> void
 		{
 			ApplyFrame(Style.Button.Frame);
 			Arrow->SetBrush(Style.Arrow.Normal);
 		}
 		auto Activate(EMonaInputSource) -> void override { Open(); }
 		std::function<void()> Open;
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaComboStyle>("Combo"));
+		}
 	};
 
 	auto MObjectReference::Construct(FArguments Args) -> void
@@ -98,7 +116,7 @@ namespace Durin::PropertyEditor
 		{
 			auto Stack = MNew<MVerticalBox>({});
 			Stack->AddSlot({.Content = NameLabel});
-			Stack->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Presentation.Caption, .Role = &FMonaStyles::Caption})});
+			Stack->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Presentation.Caption, .Role = "Caption"})});
 			Text = Stack;
 		}
 		Content->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
@@ -111,7 +129,7 @@ namespace Durin::PropertyEditor
 			Line->Commands.push_back({Hint, {.Execute = Execute}});
 			auto Button = MNew<MButton>({.OnClick = Execute,
 				.Content = MNew<MImage>({.Brush = EditorIcon(Icon)}), .Layout = {.Padding = {4, 4, 4, 4}}});
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			Button->SetName(Hint);
 			Button->SetToolTipText(Action == EReferenceAction::UseSelected && !Actors
 				? "Use the first compatible asset selected in the Content Browser" : Hint);
@@ -158,7 +176,7 @@ namespace Durin::PropertyEditor
 			Reset = MNew<MButton>({.OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Clear(); },
 				.Content = std::make_shared<MReferenceResetIcon>(),
 				.Layout = {.Padding = {4, 2, 4, 2}}});
-			Reset->SetStyleRole(&FMonaStyles::Tool);
+			Reset->SetStyleName("Tool");
 			Reset->SetToolTipText(ResetLabel);
 			auto Stack = MNew<MVerticalBox>({});
 			Stack->AddSlot({.Content = ActionsRow, .Layout = {.Padding = {.Top = 2}}});

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Rendering/MonaRenderer.h"
+#include "Containers/ArrayView.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 
 namespace Durin::Mona
@@ -11,7 +13,7 @@ namespace Durin::Mona
 	public:
 		auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window) -> bool override { return Window != nullptr; }
 		auto SupportsNativePopups() const -> bool override { return false; }
-		auto DrawWindows(std::span<FMonaWindowDraw>) -> void override {}
+		auto DrawWindows(TArrayView<FMonaWindowDraw>) -> void override {}
 
 		auto CreateViewport(const std::shared_ptr<MWindow>&) -> bool override { return false; }
 		auto HasViewport(const MWindow&) const -> bool override { return false; }

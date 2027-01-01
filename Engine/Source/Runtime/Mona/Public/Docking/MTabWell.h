@@ -1,6 +1,10 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "Styling/MonaBrush.h"
+
 #include "Docking/MTabButton.h"
+#include "Styling/MonaCoreStyle.h"
 
 namespace Durin
 {
@@ -36,7 +40,7 @@ namespace Durin
 		{
 			if (!Button->IsForeground() || !Button->Stack.expired()) return;
 			// Join the full document tab, including its close target, to the toolbar.
-			const auto& Fill = FMonaStyleSet::Resolve(GetStyleSet()).ToolBar;
+			const auto& Fill = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>("ToolBar");
 			Clip.Max.y = std::min(Clip.Max.y, Bounds.Max.y);
 			Bounds.Max.y += Fill.Shape.Radius;
 			Fill.Paint(Out, Bounds, Clip);

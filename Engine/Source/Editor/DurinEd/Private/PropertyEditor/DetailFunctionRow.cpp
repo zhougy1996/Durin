@@ -1,6 +1,6 @@
 #include "PropertyEditor/DetailLayoutNode.h"
 #include "DObject/Object.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
 
 namespace Durin
 {

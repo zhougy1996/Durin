@@ -1,4 +1,5 @@
 #include "Workspace/WorkspaceShell.h"
+#include "Styling/MonaCoreStyle.h"
 
 #include "Window/GenericWindow.h"
 #include "Framework/Application/SlateApplication.h"
@@ -9,14 +10,14 @@
 #include "EditorIcons.h"
 #include "EditorToolbar.h"
 #include "Styling/MonaBrush.h"
-#include "Styling/MonaStyle.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
 #include "Misc/Paths.h"
 #include "Workspace/DockSettings.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MModalLayer.h"
 #include "Widgets/MonaAttribute.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MWidgetDrawer.h"
@@ -29,19 +30,25 @@ namespace Durin::MainFrame
 	{
 		auto InsetWorkspace(const std::shared_ptr<MWidget>& Content, float BottomInset) -> std::shared_ptr<MWidget>
 		{
-			auto Frame = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+			auto Frame = MNew<MEditorStrip>({.Role = "MenuBar"});
 			Frame->AddSlot({.Content = Content, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {5, 0, 5, BottomInset}}});
 			return Frame;
 		}
 
-		class MLevelTabIcon final : public TMonaStyled<MImage, &FMonaStyles::InfoMark>
+		class MLevelTabIcon final : public MImage
 		{
 		public:
-			MLevelTabIcon() { InitializeStyle({}); }
+			MLevelTabIcon() { OnStyleChanged(); }
 		private:
-			auto ApplyStyle(const FMonaBrush& Style) -> void override
+			auto ApplyStyle(const FMonaBrush& Style) -> void
 			{
 				SetBrush(EditorIcon(EEditorIcon::Level, Style.Tint));
+			}
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>("InfoMark"));
 			}
 		};
 	}

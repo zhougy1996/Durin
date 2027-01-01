@@ -6,7 +6,9 @@
 #include "Import/MeshCoordinateImportModel.h"
 
 #include "StaticMeshEditorAPI.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin { class MWindow; }
 

@@ -4,6 +4,8 @@
 #include "PropertyEditor/DetailRowLayout.h"
 #include "DObject/Property.h"
 #include "Engine/Actor.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
 
 namespace Durin
 {
@@ -181,7 +183,7 @@ namespace Durin
 		Row->Node = weak_from_this();
 		if (!EmptyMessage.empty())
 		{
-			Row->SetContent(MNew<MWrappedLabel>({.Text = EmptyMessage, .Role = &FMonaStyles::Caption}), {.Padding = DetailSingleColumnPadding});
+			Row->SetContent(MNew<MWrappedLabel>({.Text = EmptyMessage, .Role = "Caption"}), {.Padding = DetailSingleColumnPadding});
 			return Row;
 		}
 		std::function<void(bool)> Save;

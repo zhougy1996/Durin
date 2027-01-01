@@ -1,4 +1,5 @@
 #include "Rendering/MonaRHIResource.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Application/MonaHeadlessApplication.h"
 #include "Editor/ContentConfirmationTestHost.h"
 #include "Widgets/MListView.h"
@@ -10,7 +11,6 @@
 #include "Panels/RetainedBrowserGrid.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Rendering/ViewportDisplaySource.h"
-#include "Widgets/MControls.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"
 #include "Editor/ContentBrowserModelFixture.h"
@@ -718,7 +718,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), 1u);
-		const auto Tile = FBrowserTileLayout::Fit(88, 0, FMonaStyleSet::Resolve(nullptr));
+		const auto Tile = FBrowserTileLayout::Fit(88, 0, MonaCoreStyle::Resolve(nullptr));
 		auto Card = MNew<MBrowserCard>({.Layout = Tile});
 		Card->Bind(&Items[0]);
 		ASSERT_TRUE(Card->GetToolTip());

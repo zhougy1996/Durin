@@ -6,6 +6,11 @@
 #include "Texture/Texture2D.h"
 #include "Texture/VolumeTexture.h"
 #include "Widgets/MonaAttribute.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MSeparator.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::TextureEditor
 {
@@ -44,7 +49,7 @@ namespace Durin::TextureEditor
 		auto Add = [&](const char* Label, auto Execute) {
 			auto Button = MNew<MButton>({.Caption = Label, .OnClick = Command(Execute)});
 			Button->SetName(Label);
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			Tools->AddSlot({.Content = Button, .Layout = {.Padding = {2, 3, 2, 3}}});
 			return Button;
 		};
@@ -80,9 +85,9 @@ namespace Durin::TextureEditor
 		auto Cancel = Add("Cancel Build", [](auto&, auto& Texture) {
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(Texture);
 		});
-		auto Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
+		auto Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Status"});
 		Root->AddSlot({.Content = Tools});
-		auto Error = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
+		auto Error = MNew<MLabel>({.Text = "", .Role = "ErrorText"});
 		Root->AddSlot({.Content = Error});
 		Root->Build.Assign(*Root, TAttribute<std::optional<FBuildState>>::CreateLambda([Weak = Owner]() -> std::optional<FBuildState> {
 			auto Self = Weak.lock();

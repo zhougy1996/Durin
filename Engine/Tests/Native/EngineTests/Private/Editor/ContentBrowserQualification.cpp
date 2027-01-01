@@ -64,7 +64,7 @@ namespace Durin::ContentBrowser::Private
 			std::weak_ptr<MBrowserGrid> Grid;
 			auto RealizedLines = [](const MBrowserGrid& View) {
 				const size_t Columns = View.GetNumItemsPerLine();
-				return (View.GetRealizedRows().size() + Columns - 1) / Columns;
+				return (View.GetNumRealizedRows() + Columns - 1) / Columns;
 			};
 			auto Frame = [&](std::string_view Phase, auto Action, bool Wait = false, bool Hidden = false) {
 				const bool Visible = !Hidden && Host != EHost::Closed;

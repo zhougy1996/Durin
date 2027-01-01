@@ -2,7 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Panels/RenderingDiagnostics.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin
 {

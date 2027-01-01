@@ -1,7 +1,8 @@
 #include "PropertyEditor/DetailTextRows.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/DetailColumns.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 #include "Misc/Clipboard.h"
 #include "Misc/StringHelper.h"
 
@@ -68,7 +69,7 @@ namespace Durin
 						Line->AddSlot({.Content = Row.Value, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 						auto Copy = MNew<MButton>({.Caption = "Copy", .OnClick = [Text = Row.Value] { Clipboard::Copy(Text->GetText()); }});
 						Copy->SetName("CopyDetailValue");
-						Copy->SetStyleRole(&FMonaStyles::Tool);
+						Copy->SetStyleName("Tool");
 						Line->AddSlot({.Content = Copy});
 						Columns->SetCells(MNew<MEllipsisLabel>({.Text = Name}), Line, GroupDepth);
 						Row.Surface->ReplaceContent(Columns);

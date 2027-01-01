@@ -5,7 +5,12 @@
 #include "Misc/Clipboard.h"
 #include "Misc/StringHelper.h"
 #include "Project/Project.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
+#include "Widgets/MSeparator.h"
 #include "Widgets/MSearchBox.h"
 
 namespace Durin::MainFrame
@@ -57,8 +62,8 @@ namespace Durin::MainFrame
         const auto Weak = weak_from_this();
         auto Root = MNew<MVerticalBox>({});
         auto Header = MNew<MHorizontalBox>({});
-        Header->AddSlot({.Content = MNew<MLabel>({.Text = "Plugins", .Role = &FMonaStyles::Heading}), .Layout = {.Vertical = EMonaAlign::Center}});
-        Summary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+        Header->AddSlot({.Content = MNew<MLabel>({.Text = "Plugins", .Role = "Heading"}), .Layout = {.Vertical = EMonaAlign::Center}});
+        Summary = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
         Header->AddSlot({.Content = Summary, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
         auto SearchBox = MNew<MSearchBox>(MSearchBox::FArguments{}
             .SearchIcon(EditorIcon(EEditorIcon::Search)).ClearIcon(EditorIcon(EEditorIcon::Close))
@@ -78,9 +83,9 @@ namespace Durin::MainFrame
         })});
         Root->AddSlot({.Content = Header, .Layout = {.Padding = {16, 12, 16, 12}}});
 
-        auto Panes = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+        auto Panes = MNew<MEditorStrip>({.Role = "MenuBar"});
         auto Sidebar = MNew<MVerticalBox>({});
-        Sidebar->AddSlot({.Content = MNew<MLabel>({.Text = "Filters", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {10, 2, 0, 8}}});
+        Sidebar->AddSlot({.Content = MNew<MLabel>({.Text = "Filters", .Role = "Caption"}), .Layout = {.Padding = {10, 2, 0, 8}}});
         const auto AddFilter = [&](const char* Name, bool (*Matches)(const FPluginManagementRow&)) {
             auto Content = MNew<MHorizontalBox>({});
             Content->AddSlot({.Content = MNew<MLabel>({.Text = Name}), .Placement = FMonaBoxSize::Fill()});
@@ -103,7 +108,7 @@ namespace Durin::MainFrame
         AddFilter("Disabled", [](const auto& Row) { return !Row.bRequested; });
         AddFilter("Pending restart", [](const auto& Row) { return Row.bActive != Row.bNextStart; });
         AddFilter("Issues", HasIssue);
-        auto Rail = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar, .SquareCorners = true});
+        auto Rail = MNew<MEditorStrip>({.Role = "ToolBar", .SquareCorners = true});
         auto FilterScroll = MNew<MScrollBox>({});
         FilterScroll->AddSlot({.Content = Sidebar});
         Rail->AddSlot({.Content = FilterScroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 12, 8, 8}}});
@@ -113,7 +118,7 @@ namespace Durin::MainFrame
         Root->AddSlot({.Content = Panes, .Placement = FMonaBoxSize::Fill()});
         Root->AddSlot({.Content = MNew<MSeparator>({}), .Placement = {.Limits = {1, 1}}});
         auto Message = MNew<MHorizontalBox>({});
-        Notice = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
+        Notice = MNew<MEllipsisLabel>({.Text = "", .Role = "Alert"});
         Message->AddSlot({.Content = Notice, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
         Copy = MNew<MButton>({.Caption = "Copy diagnostic", .OnClick = [Weak] {
             if (auto View = Weak.lock()) Clipboard::Copy(View->Diagnostic);
@@ -122,7 +127,7 @@ namespace Durin::MainFrame
         Root->AddSlot({.Content = Message, .Layout = {.Padding = {12, 4, 12, 0}}});
 
         auto Actions = MNew<MHorizontalBox>({});
-        Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
+        Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Status"});
         Actions->AddSlot({.Content = Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
         Revert = MakeActionButton(EEditorIcon::Undo, "Revert Changes", [Weak] {
             if (auto View = Weak.lock(); View && View->Session)
@@ -179,15 +184,15 @@ namespace Durin::MainFrame
             {
                 auto Text = MNew<MVerticalBox>({});
                 const auto Details = PluginDetails(Row.Info);
-                Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Row.Info.DisplayName, .Role = &FMonaStyles::Heading})});
-                Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Details, .Role = &FMonaStyles::Caption})});
-                if (Row.bRequired) Text->AddSlot({.Content = MNew<MLabel>({.Text = "Required by project", .Role = &FMonaStyles::Status})});
+                Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Row.Info.DisplayName, .Role = "Heading"})});
+                Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Details, .Role = "Caption"})});
+                if (Row.bRequired) Text->AddSlot({.Content = MNew<MLabel>({.Text = "Required by project", .Role = "Status"})});
                 auto States = MNew<MVerticalBox>({});
                 States->AddSlot({.Content = MNew<MLabel>({.Text = Row.bActive ? "Running" : "Not running",
-                    .Role = Row.bActive ? &FMonaStyles::Label : &FMonaStyles::Caption})});
+                    .Role = Row.bActive ? "Label" : "Caption"})});
                 auto Next = MNew<MHorizontalBox>({});
                 auto Warning = MNew<MEditorIcon>({.Icon = EEditorIcon::Warning});
-                Warning->SetStyleRole(&FMonaStyles::Alert);
+                Warning->SetStyleName("Alert");
                 Next->AddSlot({.Content = Warning, .Layout = {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
                 auto State = MNew<MWrappedLabel>({.Text = ""});
                 Next->AddSlot({.Content = State, .Placement = FMonaBoxSize::Fill()});
@@ -215,7 +220,7 @@ namespace Durin::MainFrame
                 Cards->AddSlot({.Content = Card, .Layout = {.Padding = {0, 0, 0, 6}}});
                 Rows.push_back({Card, Warning, State, StringUtils::FoldAscii(Row.Info.DisplayName + " " + Details)});
             }
-            Empty = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Status});
+            Empty = MNew<MWrappedLabel>({.Text = "", .Role = "Status"});
             Scroll->AddSlot({.Content = Empty});
             List->SetContent(Scroll);
         }
@@ -237,7 +242,7 @@ namespace Durin::MainFrame
         for (size_t J = 0; J < Filters.size(); ++J)
         {
             Filters[J].Count->SetText(std::to_string(Counts[J]));
-            Filters[J].Button->SetStyleRole(J == Selected ? &FMonaStyles::Primary : &FMonaStyles::Tool);
+            Filters[J].Button->SetStyleName(J == Selected ? "Primary" : "Tool");
         }
         if (!Session) return;
         Summary->SetText(std::format("{} of {} shown", Counts[Selected], Rows.size()));
@@ -254,8 +259,8 @@ namespace Durin::MainFrame
         Save->SetEnabled(Dirty && Valid);
         Revert->SetEnabled(Dirty);
         Restart->SetEnabled(Ready);
-        Save->SetStyleRole(Dirty && Valid ? &FMonaStyles::Primary : &FMonaStyles::Button);
-        Restart->SetStyleRole(Ready ? &FMonaStyles::Primary : &FMonaStyles::Button);
+        Save->SetStyleName(Dirty && Valid ? "Primary" : "Button");
+        Restart->SetStyleName(Ready ? "Primary" : "Button");
         Diagnostic = Error;
         if (Diagnostic.empty() && Session)
             Diagnostic = Valid ? Session->GetBuildError() : Session->GetValidationError();
@@ -266,7 +271,7 @@ namespace Durin::MainFrame
         ApplyFilter(false);
         if (!Session) return;
         Status->SetText(Dirty ? "Unsaved changes" : !Valid ? "Invalid selection" : Ready ? "Restart required" : "No restart needed");
-        Status->SetStyleRole(Dirty || !Valid || Ready ? &FMonaStyles::Alert : &FMonaStyles::Caption);
+        Status->SetStyleName(Dirty || !Valid || Ready ? "Alert" : "Caption");
         for (size_t I = 0; I < Rows.size(); ++I)
         {
             const auto& Row = Session->GetRows()[I];
@@ -274,7 +279,7 @@ namespace Durin::MainFrame
             const auto State = NextStart(Row);
             Widgets.Warning->SetCollapsed(!HasIssue(Row));
             Widgets.State->SetText(State);
-            Widgets.State->SetStyleRole(HasIssue(Row) || Row.bActive != Row.bNextStart ? &FMonaStyles::Alert : &FMonaStyles::Caption);
+            Widgets.State->SetStyleName(HasIssue(Row) || Row.bActive != Row.bNextStart ? "Alert" : "Caption");
             Widgets.Card->SetToolTipText(Row.Info.DisplayName + "\n" + PluginDetails(Row.Info) + "\n" + State
                 + (Row.Availability.empty() ? "" : "\n" + Row.Availability));
         }

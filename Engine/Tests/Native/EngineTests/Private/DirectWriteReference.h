@@ -1,9 +1,11 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "Styling/MonaTextStyle.h"
+
 #include "Fonts/WindowsGlyphAtlas.h"
 #include "Fonts/MonaTextMetrics.h"
 #include "Misc/StringConvert.h"
-#include "Styling/MonaStyle.h"
 #include "gtest/gtest.h"
 
 namespace Durin::Tests

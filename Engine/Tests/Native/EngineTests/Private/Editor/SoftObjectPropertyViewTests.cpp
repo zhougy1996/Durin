@@ -8,7 +8,7 @@
 #include "PropertyEditor/MObjectReference.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
 #include "PropertyEditor/PropertyReference.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/MAssetDragDrop.h"

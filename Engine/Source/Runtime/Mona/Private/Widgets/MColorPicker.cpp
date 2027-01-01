@@ -1,4 +1,13 @@
 #include "Widgets/MColorPicker.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin
 {
@@ -229,7 +238,7 @@ namespace Durin
 					auto Block = MNew<MColorBlock>({.ShowAlpha = Alpha});
 					Block->SetColor(Initial);
 					if (New) Sample = Block;
-					Compare->AddSlot({.Content = MNew<MLabel>({.Text = New ? "New" : "Old", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {.Left = New ? 8.f : 0.f, .Right = 4}, .Vertical = EMonaAlign::Center}});
+					Compare->AddSlot({.Content = MNew<MLabel>({.Text = New ? "New" : "Old", .Role = "Caption"}), .Layout = {.Padding = {.Left = New ? 8.f : 0.f, .Right = 4}, .Vertical = EMonaAlign::Center}});
 					Compare->AddSlot({.Content = Block, .Placement = FMonaBoxSize::Fill()});
 				}
 				Body->AddSlot({.Content = Compare, .Layout = {.Padding = {.Bottom = 6}}});
@@ -256,7 +265,7 @@ namespace Durin
 					else RGB->AddSlot({.Content = Field, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = I ? 3.f : 0.f}}});
 				}
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddSlot({.Content = MNew<MLabel>({.Text = "sRGB", .Role = &FMonaStyles::Caption}), .Layout = {.Vertical = EMonaAlign::Center}});
+				Row->AddSlot({.Content = MNew<MLabel>({.Text = "sRGB", .Role = "Caption"}), .Layout = {.Vertical = EMonaAlign::Center}});
 				Hex = MNew<MEditableText>({.Text = "", .OnCommit = [Weak](std::string_view Text, EMonaTextCommit) {
 					auto Self = Weak.lock();
 					if (!Self) return false;
@@ -273,7 +282,7 @@ namespace Durin
 					auto Button = MNew<MButton>({.Caption = Accept ? "OK" : "Cancel", .OnClick = [Weak, Accept] {
 						if (auto Self = Weak.lock()) Self->Close(Accept);
 					}});
-					if (Accept) Button->SetStyleRole(&FMonaStyles::Primary);
+					if (Accept) Button->SetStyleName("Primary");
 					Actions->AddSlot({.Content = Button, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = Accept ? 6.f : 0.f}}});
 				}
 				auto Scroll = MNew<MScrollBox>({});
@@ -293,7 +302,7 @@ namespace Durin
 
 			auto OnStyleChanged() -> void override
 			{
-				ApplyFrame(FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option.Frame);
+				ApplyFrame(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaComboStyle>("Menu").Option.Frame);
 			}
 
 			auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
@@ -332,7 +341,7 @@ namespace Durin
 		Block = MNew<MColorBlock>({.ShowAlpha = ShowAlpha});
 		SetColor(Args.Color);
 		require(SetContent(Block, {.Padding = {3, 5, 3, 5}}));
-		InitializeStyle({});
+		OnStyleChanged();
 	}
 
 	auto MColorPicker::SetColor(FLinearColor Value) -> void
@@ -371,5 +380,10 @@ namespace Durin
 			Edit(EMonaEdit::Cancel, *Before);
 			SetColor(*Before);
 		}
+	}
+
+	auto MColorPicker::OnStyleChanged() -> void
+	{
+		ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>("Button"));
 	}
 }

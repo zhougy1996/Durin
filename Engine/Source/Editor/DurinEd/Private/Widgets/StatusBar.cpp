@@ -1,24 +1,44 @@
 #include "Widgets/StatusBar.h"
+#include "Styling/MonaCoreStyle.h"
 #include "EditorToolbar.h"
 #include "Misc/FeedbackContext.h"
 #include "Notifications/Notification.h"
 #include "Styling/MonaBrush.h"
-#include "Styling/MonaStyle.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {
-	class MStatusIndicator final : public TMonaStyled<MImage, &FMonaStyles::SuccessMark>
+	class MStatusIndicator final : public MImage
 	{
 	public:
-		MStatusIndicator() { InitializeStyle({}); }
+		MStatusIndicator() { OnStyleChanged(); }
 
 	private:
-		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		auto ApplyStyle(const FMonaBrush& Style) -> void
 		{
 			auto Dot = FMonaBrush::Rounded(Style.Tint, 3);
 			Dot.Size = {6, 6};
 			SetBrush(Dot);
 		}
+
+	public:
+		auto SetStyleName(FName Value) -> void
+		{
+			if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+			StyleName = Value;
+			OnStyleChanged();
+		}
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>(StyleName));
+		}
+
+	private:
+		FName StyleName = "SuccessMark";
 	};
 
 	struct FStatusBarAction
@@ -130,10 +150,10 @@ namespace Durin
 			Actions = std::move(Args.Actions);
 			const auto Weak = std::weak_ptr(std::static_pointer_cast<MStatusMessage>(shared_from_this()));
 			auto Indicator = std::make_shared<MStatusIndicator>();
-			auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+			auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
 			Task = MNew<MButton>({.Caption = "", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Execute(); }});
 			Task->SetName("StatusAction");
-			Task->SetStyleRole(&FMonaStyles::Tool);
+			Task->SetStyleName("Tool");
 			Task->SetCollapsed(true);
 			Indicator->SetCollapsed(true);
 			AddSlot({.Content = Indicator, .Layout = {.Padding = {3, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
@@ -148,15 +168,15 @@ namespace Durin
 				auto Host = Source.lock();
 				auto* Manager = Value.Notification && Host ? Host->Notifications.Get() : nullptr;
 				const auto* Status = Manager ? Manager->GetStatusNotification() : nullptr;
-				auto Role = &FMonaStyles::SuccessMark;
-				if (Value.Type == ENotificationType::Error) Role = &FMonaStyles::ErrorMark;
-				else if (Value.Type == ENotificationType::Warning) Role = &FMonaStyles::WarningMark;
+				FName Role = "SuccessMark";
+				if (Value.Type == ENotificationType::Error) Role = "ErrorMark";
+				else if (Value.Type == ENotificationType::Warning) Role = "WarningMark";
 				else if (Value.Type == ENotificationType::Progress || Value.Type == ENotificationType::Info)
-					Role = &FMonaStyles::InfoMark;
-				Indicator->SetStyleRole(Role);
+					Role = "InfoMark";
+				Indicator->SetStyleName(Role);
 				Indicator->SetCollapsed(!Value.Type);
 				const bool Ready = Value.Type == ENotificationType::Success && !Status;
-				Label->SetStyleRole(Ready ? &FMonaStyles::Caption : &FMonaStyles::Status);
+				Label->SetStyleName(Ready ? "Caption" : "Status");
 				auto Text = Status ? Status->Message : Ready ? "Ready" : Value.SlowText;
 				if (Value.Type == ENotificationType::Progress)
 				{
@@ -182,10 +202,10 @@ namespace Durin
 		Source = std::move(Args.Source);
 		Actions = std::move(Args.Actions);
 		SetName("StatusBar");
-		auto Row = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+		auto Row = MNew<MEditorStrip>({.Role = "MenuBar"});
 		AddSlot({.Content = Row, .Placement = {.Limits = {26}}});
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<MStatusBar>(shared_from_this()));
-		auto Badge = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Status});
+		auto Badge = MNew<MLabel>({.Text = "", .Role = "Status"});
 		Counts.Assign(*this, TAttribute<FCounts>::CreateLambda([this] {
 			auto Host = Source.lock();
 			if (!Host || Actions.expired()) return FCounts{};
@@ -219,7 +239,7 @@ namespace Durin
 		};
 		auto Add = [&](auto Member, EEditorIcon Icon) {
 			const bool Drawer = Member == &FStatusBarSource::ContentDrawer;
-			auto Args = MEditorTool::FArguments{}.Entry(Entry(Member)).Icon(Icon).LabelStyle(&FMonaStyles::Caption).Gap(5).TabIndicator(true)
+			auto Args = MEditorTool::FArguments{}.Entry(Entry(Member)).Icon(Icon).LabelStyle("Caption").Gap(5).TabIndicator(true)
 				.IsVisible_Lambda([Weak, Drawer] {
 					auto Self = Weak.lock();
 					return Self && Self->IsBound() && (Drawer || !Self->IsCompact());

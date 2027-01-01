@@ -1,6 +1,7 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
 #include "DObject/Property.h"
 #include "Widgets/MColorPicker.h"
+#include "Widgets/MNumericDrag.h"
 
 namespace Durin::PropertyEditor
 {

@@ -1,6 +1,13 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "CoreMinimal.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaTextStyle.h"
+
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MPressable.h"
 
 namespace Durin
 {
@@ -32,7 +39,7 @@ namespace Durin
 		FMonaBrush Active;
 		auto OnStyleChanged() -> void override
 		{
-			const auto& Style = FMonaStyleSet::Resolve(GetStyleSet()).Dock;
+			const auto& Style = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaDockStyle>("Dock");
 			ApplyFrame(bForeground ? Style.Foreground : Style.Tab);
 			if (Active != Style.Active)
 			{
@@ -54,7 +61,7 @@ namespace Durin
 				auto Mark = Active;
 				if (!Owner->HasFocusWithin())
 				{
-					Mark.Tint = FMonaStyleSet::Resolve(GetStyleSet()).Caption.Text.Foreground;
+					Mark.Tint = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaLabelStyle>("Caption").Text.Foreground;
 					Mark.ScaleTintOpacity(.65f);
 				}
 				Bounds.Min.x += 3;
@@ -88,11 +95,12 @@ namespace Durin
 		auto Activate(EMonaInputSource) -> void override { Close(); }
 		auto OnStyleChanged() -> void override
 		{
-			const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
-			ApplyFrame(Style.Tool.Frame);
-			if (Icon == Style.Dock.Close) return;
-			const bool Resize = Icon.Size != Style.Dock.Close.Size;
-			Icon = Style.Dock.Close;
+			const auto& Style = MonaCoreStyle::Resolve(GetStyleSet());
+			const auto& DockStyle = Style.GetWidgetStyle<FMonaDockStyle>("Dock");
+			ApplyFrame(Style.GetWidgetStyle<FMonaButtonStyle>("Tool").Frame);
+			if (Icon == DockStyle.Close) return;
+			const bool Resize = Icon.Size != DockStyle.Close.Size;
+			Icon = DockStyle.Close;
 			Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 		}
 		auto ComputeDesiredSize() const -> FVector2f override { return Icon.Size + FVector2f(6); }

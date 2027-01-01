@@ -1,4 +1,5 @@
 #include "Customizations/SplineEditorCustomizations.h"
+#include "Containers/ArrayView.h"
 #include "Customizations/SplineEditorOperations.h"
 #include "ComponentElementSelection.h"
 #include "ILevelEditor.h"
@@ -28,7 +29,7 @@ namespace Durin::LevelEditor
 			return FVector3(Math::Inverse(Spline.GetComponentToWorldMatrix()) * FVector4(Position, 1.0));
 		}
 
-		auto IsSelected(std::span<const FEditorSubElementSelection> Selection, const FEditorSubElementSelection& Element) -> bool
+		auto IsSelected(TConstArrayView<FEditorSubElementSelection> Selection, const FEditorSubElementSelection& Element) -> bool
 		{
 			return std::ranges::contains(Selection, Element);
 		}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "LevelEditorAPI.h"
 #include "DObject/WeakObjectPtr.h"
 #include "SceneView.h"
@@ -30,7 +31,7 @@ namespace Durin::LevelEditor
 		bool bSelected = false;
 		bool bPrimarySelection = false;
 		bool bComponentSelected = false;
-		std::span<const FEditorSubElementSelection> SelectedSubElements;
+		TConstArrayView<FEditorSubElementSelection> SelectedSubElements;
 		bool bShowFullCameraFrustum = false;
 	};
 

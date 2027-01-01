@@ -78,6 +78,7 @@ durin_add_native_test(MonaCoreBoundaryTests
 	DOMAINS viewport
 	MODULES mona-core
 	SOURCES Private/Viewport/MonaCoreBoundaryTests.cpp Private/Viewport/MonaRetainedTests.cpp
+		Private/Viewport/MonaStyleSetTests.cpp
 	LIBRARIES MonaCore
 )
 
@@ -146,15 +147,17 @@ set(_durin_viewport_test_sources
 set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Lifecycle/LevelSaveDialogs.cpp
 	${_durin_level_editor_private}/Operations/ActorFactoryStaticMesh.cpp
+	${_durin_level_editor_private}/Panels/ActorMenu.cpp
 	${_durin_level_editor_private}/Panels/DetailsPanelTargeting.cpp
 	${_durin_level_editor_private}/Panels/MonaDetails.cpp
 	${_durin_level_editor_private}/Panels/MonaDetailsComponents.cpp
 	${_durin_level_editor_private}/Panels/MonaWorldOutliner.cpp
-	${_durin_level_editor_private}/Panels/WorldOutlinerPresentation.cpp
+	${_durin_level_editor_private}/Panels/LevelEditorPresentation.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchy.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchyModel.cpp
 	${_durin_level_editor_private}/Widgets/EditorRenameDialog.cpp
 	${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
+	${_durin_level_editor_private}/Viewport/ViewportContextMenu.cpp
 	${_durin_level_editor_private}/Viewport/CameraPreviewViewportClient.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp
 	${_durin_level_editor_private}/Viewport/MViewportRenderOptions.cpp

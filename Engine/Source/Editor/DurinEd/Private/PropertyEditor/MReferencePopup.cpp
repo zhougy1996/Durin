@@ -1,10 +1,19 @@
 #include "PropertyEditor/MReferencePopup.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 #include "DObject/Class.h"
 #include "EditorIcons.h"
 #include "PropertyEditor/MObjectReference.h"
 #include "Rendering/StaticTextureDisplaySource.h"
 #include "Widgets/MSearchBox.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
+#include "Widgets/MSeparator.h"
 
 namespace Durin::PropertyEditor
 {
@@ -91,7 +100,7 @@ namespace Durin::PropertyEditor
 		if (Image) Out.push_back({{Center - Extent, Center + Extent}, Clip, 0xffffffff, Image});
 		else
 		{
-			FMonaStyleSet::Resolve(GetStyleSet()).Editable.Frame.Resolve(*this).Paint(Out, {Center - Extent, Center + Extent}, Clip);
+			MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaEditableStyle>("Editable").Frame.Resolve(*this).Paint(Out, {Center - Extent, Center + Extent}, Clip);
 			Icon.Paint(Out, {Center - Icon.Size * .5f, Center + Icon.Size * .5f}, Clip, GetSurfaceScale());
 		}
 	}
@@ -109,7 +118,7 @@ namespace Durin::PropertyEditor
 		Input = Search->GetInput();
 		Input->SetKeepDraftOnFocusLoss(true);
 		Results = MNew<MSizeBox>({});
-		Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
 		auto Body = MNew<MVerticalBox>({});
 		Body->AddSlot({.Content = Search, .Layout = {.Padding = {6, 6, 6, 5}}});
 		Body->AddSlot({.Content = Results, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {3, 0, 3, 0}}});
@@ -142,11 +151,11 @@ namespace Durin::PropertyEditor
 			auto Row = MNew<MButton>({.OnClick = [Weak, Index = Rows.size(), Source = std::weak_ptr(List)] {
 				if (auto Self = Weak.lock(); Self && Source.lock() == Self->List) Self->Choose(Index);
 			}, .Content = Content, .Layout = {.Padding = {6, 3, 6, 3}}});
-			Row->SetStyleRole(&FMonaStyles::Tool);
+			Row->SetStyleName("Tool");
 			List->AddSlot({.Content = Row});
 			Rows.push_back({Row, std::move(Path)});
 		};
-		if (bClearRow) Add(MNew<MLabel>({.Text = Owner->Reset ? Owner->ResetLabel : "None", .Role = &FMonaStyles::Caption}));
+		if (bClearRow) Add(MNew<MLabel>({.Text = Owner->Reset ? Owner->ResetLabel : "None", .Role = "Caption"}));
 		for (const auto& Choice : Choices)
 		{
 			auto Line = MNew<MHorizontalBox>({});
@@ -154,9 +163,9 @@ namespace Durin::PropertyEditor
 			if (!Actors) Preview->Bind(Choice.Path);
 			Line->AddSlot({.Content = Preview, .Layout = {.Padding = {.Right = 8}, .Vertical = EMonaAlign::Center}});
 			auto Text = MNew<MVerticalBox>({});
-			Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Choice.Name, .Role = &FMonaStyles::Label, .Align = EMonaAlign::Start, .Padding = 1})});
+			Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Choice.Name, .Role = "Label", .Align = EMonaAlign::Start, .Padding = 1})});
 			const auto Path = Actors ? Choice.Path : Choice.Path.substr(0, Choice.Path.rfind('.'));
-			auto Location = MNew<MEllipsisLabel>({.Text = Path, .Role = &FMonaStyles::Caption, .Align = EMonaAlign::Start, .Padding = 1});
+			auto Location = MNew<MEllipsisLabel>({.Text = Path, .Role = "Caption", .Align = EMonaAlign::Start, .Padding = 1});
 			Location->SetMiddleEllipsis(true, '/');
 			Text->AddSlot({.Content = Location});
 			Line->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
@@ -167,18 +176,18 @@ namespace Durin::PropertyEditor
 			}
 			Add(Line, Location);
 		}
-		if (Choices.empty()) List->AddSlot({.Content = MNew<MLabel>({.Text = "No matches", .Role = &FMonaStyles::Caption})});
+		if (Choices.empty()) List->AddSlot({.Content = MNew<MLabel>({.Text = "No matches", .Role = "Caption"})});
 		Results->SetContent(List);
 		Highlight(Active);
-		Status->SetStyleRole(&FMonaStyles::Caption);
+		Status->SetStyleName("Caption");
 		Status->SetText(Picker->IsTruncated() ? std::format("First {} matches · Refine your search", Choices.size())
 			: std::format("{} {}{}", Choices.size(), Actors ? "actor" : "asset", Choices.size() == 1 ? "" : "s"));
 	}
 
 	auto MReferencePopup::FRow::SetHighlighted(bool Highlighted) const -> void
 	{
-		Button->SetStyleRole(Highlighted ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
-		if (Path) Path->SetStyleRole(Highlighted ? &FMonaStyles::Status : &FMonaStyles::Caption);
+		Button->SetStyleName(Highlighted ? "CheckedTool" : "Tool");
+		if (Path) Path->SetStyleName(Highlighted ? "Status" : "Caption");
 	}
 
 	auto MReferencePopup::Highlight(size_t Index) -> void
@@ -200,7 +209,7 @@ namespace Durin::PropertyEditor
 		if (Applied) Owner->Close();
 		else
 		{
-			Status->SetStyleRole(&FMonaStyles::ErrorText);
+			Status->SetStyleName("ErrorText");
 			Status->SetText(Request.Error.empty() ? "Could not assign this reference" : Request.Error);
 			if (!Request.Error.empty()) Owner->Error(std::move(Request.Error));
 			Input->RequestFocus();

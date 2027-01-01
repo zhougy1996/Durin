@@ -1,25 +1,12 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Widgets/MListView.h"
+#include "Widgets/MTreeViewBase.h"
+#include "Containers/ArrayView.h"
 
 namespace Durin
 {
-	class MTreeViewBase
-	{
-	public:
-		virtual ~MTreeViewBase() = default;
-		using FCanExpand = std::function<bool()>;
-		enum class EDropPhase { Validate, Drop };
-		struct FRowInfo { int32 Depth; bool bHasChildren; int32 ParentIndex; };
-		virtual auto GetRowInfoAt(int32 Index) const -> std::optional<FRowInfo> = 0;
-		virtual auto IsExpandedAt(int32 Index) const -> bool = 0;
-		virtual auto ExpandAt(int32 Index, bool Expand, bool Recursive = false) -> bool = 0;
-
-	protected:
-		MONACORE_API static auto GuardDrag(std::shared_ptr<FMonaDragDropOperation> Operation, std::function<bool()> Current)
-			-> std::shared_ptr<FMonaDragDropOperation>;
-	};
-
 	template<typename ItemType>
 	class MTreeView : public TTypedTableView<ItemType>, public MTreeViewBase
 	{
@@ -64,7 +51,7 @@ namespace Durin
 			this->RebuildList();
 		}
 		auto GetTreeItemsSource() const -> const FItemsSource& { return Roots; }
-		auto GetRootItems() const -> std::span<const ItemType>
+		auto GetRootItems() const -> TConstArrayView<ItemType>
 		{
 			return Roots.GetItems();
 		}
@@ -118,7 +105,7 @@ namespace Durin
 			if (auto Index = this->IndexOfItem(Item)) return VisibleRows[*Index];
 			return {};
 		}
-		auto SetExpandedItems(std::span<const ItemType> Expanded) -> void
+		auto SetExpandedItems(TConstArrayView<ItemType> Expanded) -> void
 		{
 			if (!this->CanChange()) return;
 			Sparse.clear();
@@ -141,7 +128,7 @@ namespace Durin
 		auto SetItemExpansion(ItemType Item, bool Expand, bool Recursive = false) -> bool
 		{
 			if (!this->CanChange() || !Traits::IsValid(Item)) return false;
-			if (!Recursive) return ChangeExpansion(std::span(&Item, 1), Expand);
+			if (!Recursive) return ChangeExpansion(TArrayView(&Item, 1), Expand);
 			std::vector<ItemType> Branches, Pending{Item};
 			TMonaItemSet<ItemType> Visited;
 			std::vector<ItemType> Values;
@@ -242,7 +229,7 @@ namespace Durin
 			std::vector<FBranch> Branches;
 			std::vector<FEntry> Pending;
 			Pending.reserve(RootItems.size());
-			for (const auto& Root : RootItems | std::views::reverse) Pending.push_back({Root, -1, true});
+			for (size_t I = RootItems.size(); I-- > 0;) Pending.push_back({RootItems[I], -1, true});
 			std::vector<ItemType> Values;
 			while (!Pending.empty() || !Branches.empty())
 			{
@@ -291,7 +278,7 @@ namespace Durin
 			this->Source = std::move(Order);
 		}
 
-		auto ChangeExpansion(std::span<const ItemType> Items, bool Expand) -> bool
+		auto ChangeExpansion(TConstArrayView<ItemType> Items, bool Expand) -> bool
 		{
 			bool Changed = false;
 			for (const auto& Item : Items)

@@ -11,7 +11,10 @@
 #include "Misc/Paths.h"
 #include "Project/Project.h"
 #include "ProjectDescriptor.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MListView.h"
+#include "Widgets/MTableRow.h"
 #include "Widgets/MTableView.h"
 
 namespace Durin::MainFrame
@@ -37,16 +40,16 @@ namespace Durin::MainFrame
 			auto Content = MNew<MHorizontalBox>({});
 			const bool Available = Entry.Status == ERecentProjectStatus::Available;
 			auto Icon = MNew<MEditorIcon>({.Icon = Available ? EEditorIcon::Folder : EEditorIcon::Warning});
-			if (!Available) Icon->SetStyleRole(&FMonaStyles::Alert);
+			if (!Available) Icon->SetStyleName("Alert");
 			Content->AddSlot({.Content = Icon, .Layout = {.Padding = {2, 0, 12, 0}, .Vertical = EMonaAlign::Center}});
 			auto Text = MNew<MVerticalBox>({});
 			auto Title = MNew<MHorizontalBox>({});
-			Title->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Entry.Name, .Role = &FMonaStyles::Heading}), .Placement = FMonaBoxSize::Fill()});
+			Title->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Entry.Name, .Role = "Heading"}), .Placement = FMonaBoxSize::Fill()});
 			if (!Available)
 				Title->AddSlot({.Content = MNew<MLabel>({.Text = Entry.Status == ERecentProjectStatus::Missing ? "Missing" : "Invalid",
-					.Role = &FMonaStyles::Alert})});
+					.Role = "Alert"})});
 			Text->AddSlot({.Content = Title});
-			auto Path = MNew<MEllipsisLabel>({.Text = Entry.ProjectFile, .Role = &FMonaStyles::Caption});
+			auto Path = MNew<MEllipsisLabel>({.Text = Entry.ProjectFile, .Role = "Caption"});
 			Path->SetMiddleEllipsis(true, '/');
 			Text->AddSlot({.Content = Path});
 			Content->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
@@ -75,9 +78,9 @@ namespace Durin::MainFrame
 		View->Close = std::move(OnClose);
 		const std::weak_ptr<FProjectBrowser> Weak = View;
 		auto Header = MNew<MHorizontalBox>({});
-		Header->AddSlot({.Content = MNew<MLabel>({.Text = "Recent Projects", .Role = &FMonaStyles::Heading}),
+		Header->AddSlot({.Content = MNew<MLabel>({.Text = "Recent Projects", .Role = "Heading"}),
 			.Layout = {.Vertical = EMonaAlign::Center}});
-		View->Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		View->Count = MNew<MLabel>({.Text = "", .Role = "Caption"});
 		Header->AddSlot({.Content = View->Count, .Layout = {.Padding = {4, 0, 16, 0}, .Vertical = EMonaAlign::Center}});
 		auto SearchBox = MNew<MSearchBox>(MSearchBox::FArguments{}
 			.SearchIcon(EditorIcon(EEditorIcon::Search))
@@ -100,7 +103,7 @@ namespace Durin::MainFrame
 		})});
 		View->AddSlot({.Content = Header, .Layout = {.Padding = {20, 18, 20, 14}}});
 		if (!StartupError.empty())
-			View->AddSlot({.Content = MNew<MWrappedLabel>({.Text = StartupError, .Role = &FMonaStyles::ErrorText}), .Layout = {.Padding = {20, 0, 20, 8}}});
+			View->AddSlot({.Content = MNew<MWrappedLabel>({.Text = StartupError, .Role = "ErrorText"}), .Layout = {.Padding = {20, 0, 20, 8}}});
 
 		auto List = MNew<MProjectList>({.ItemHeight = 64.f, .ListItemsSource = &View->Items, .OnGenerateRow =
 			[](const auto& Entry, const std::shared_ptr<MTableViewBase>&) { return ProjectRow(*Entry); }});
@@ -129,8 +132,8 @@ namespace Durin::MainFrame
 		});
 		auto Empty = MNew<MVerticalBox>({});
 		View->Empty = Empty;
-		View->EmptyTitle = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Heading});
-		View->EmptyHint = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		View->EmptyTitle = MNew<MLabel>({.Text = "", .Role = "Heading"});
+		View->EmptyHint = MNew<MLabel>({.Text = "", .Role = "Caption"});
 		Empty->AddSlot({.Content = View->EmptyTitle, .Layout = {.Horizontal = EMonaAlign::Center}});
 		Empty->AddSlot({.Content = View->EmptyHint, .Layout = {.Horizontal = EMonaAlign::Center}});
 		auto Results = MNew<MOverlay>({});
@@ -141,10 +144,10 @@ namespace Durin::MainFrame
 		View->AddSlot({.Content = Panel, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {20, 0, 20, 0}}});
 		View->Message = MNew<MEllipsisLabel>({.Text = ""});
 		View->AddSlot({.Content = View->Message, .Layout = {.Padding = {20, 6, 20, 6}}});
-		auto Actions = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+		auto Actions = MNew<MEditorStrip>({.Role = "MenuBar"});
 		View->Remove = MakeActionButton(EEditorIcon::Close, "Remove from Recent", WithSelection(&FProjectBrowser::RemoveRecent));
 		View->Remove->SetToolTipText("Remove only the history entry. Keep the project files.");
-		View->Remove->SetStyleRole(&FMonaStyles::Tool);
+		View->Remove->SetStyleName("Tool");
 		Actions->AddSlot({.Content = View->Remove, .Layout = {.Padding = {10, 10, 0, 10}, .Vertical = EMonaAlign::Center}});
 		Actions->AddSlot({.Content = MNew<MLabel>({.Text = ""}), .Placement = FMonaBoxSize::Fill()});
 		if (View->Close)
@@ -156,7 +159,7 @@ namespace Durin::MainFrame
 			Actions->AddSlot({.Content = Back, .Layout = {.Padding = {0, 10, 10, 10}}});
 		}
 		View->Open = MakeActionButton(EEditorIcon::Forward, "Open Project", List->Activate);
-		View->Open->SetStyleRole(&FMonaStyles::Primary);
+		View->Open->SetStyleName("Primary");
 		Actions->AddSlot({.Content = View->Open, .Layout = {.Padding = {0, 10, 20, 10}}});
 		View->AddSlot({.Content = Actions});
 		View->Load();
@@ -172,7 +175,7 @@ namespace Durin::MainFrame
 
 	auto FProjectBrowser::SetError(std::string Text) -> void
 	{
-		Message->SetStyleRole(&FMonaStyles::ErrorText);
+		Message->SetStyleName("ErrorText");
 		Message->SetToolTipText(Text);
 		Message->SetText(std::move(Text));
 	}
@@ -184,7 +187,7 @@ namespace Durin::MainFrame
 		Remove->SetEnabled(Entry != nullptr);
 		Open->SetEnabled(Entry && Entry->Status == ERecentProjectStatus::Available);
 		if (Entry && !Entry->Error.empty()) return SetError(Entry->Error);
-		Message->SetStyleRole(&FMonaStyles::Caption);
+		Message->SetStyleName("Caption");
 		Message->SetToolTipText("");
 		Message->SetText(Entry ? "Double-click a project or press Enter in the list to open it." : "");
 	}

@@ -1,5 +1,9 @@
 #include "Panels/MonaWorldOutliner.h"
-#include "Panels/WorldOutlinerPresentation.h"
+#include "ClassIconFinder.h"
+#include "EditorIcons.h"
+#include "Actors/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Panels/LevelEditorPresentation.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
 #include "Workspace/LevelEditorCommands.h"
@@ -22,7 +26,9 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Styling/MonaBrush.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MListView.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeView.h"
 #include "Widgets/MWindow.h"
@@ -189,6 +195,33 @@ namespace Durin::LevelEditor
 					Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = static_cast<uint32>(C)});
 			}
 		};
+
+		TEST_F(FMonaWorldOutlinerTests, ClassIconsInheritAndRetireWithTheirPublisher)
+		{
+			FClassIconSet Builtins;
+			RegisterLevelEditorClassIcons(Builtins);
+			auto* Level = Context.GetLevel();
+			auto* Camera = Level->SpawnActor<ACameraActor>("Camera");
+			auto* Mesh = Level->SpawnActor<AStaticMeshActor>("Mesh");
+			ASSERT_TRUE(Camera && Mesh);
+			EXPECT_EQ(ActorIcon(Camera), EEditorIcon::Camera);
+			EXPECT_EQ(ActorIcon(Mesh), EEditorIcon::Mesh);
+			auto* Type = DStaticMeshComponent::StaticClass();
+			EXPECT_EQ(FindClassIcon(Type), EEditorIcon::Mesh);
+			EXPECT_EQ(ComponentCategory(Type), "Rendering");
+			{
+				FClassIconSet Extension;
+				EXPECT_FALSE(Extension.Register({{Type, EEditorIcon::Grid}, {Camera->GetClass(), EEditorIcon::Grid}}));
+				EXPECT_EQ(FindClassIcon(Type), EEditorIcon::Mesh);
+				ASSERT_TRUE(Extension.Register({{Type, EEditorIcon::Grid}}));
+				EXPECT_EQ(FindClassIcon(Type), EEditorIcon::Grid);
+			}
+			EXPECT_EQ(FindClassIcon(Type), EEditorIcon::Mesh);
+			EXPECT_EQ(ActorIcon(Camera), EEditorIcon::Camera);
+			Builtins.Reset();
+			EXPECT_FALSE(FindClassIcon(Type));
+			EXPECT_EQ(ActorIcon(Camera), EEditorIcon::Actor);
+		}
 
 		TEST_F(FMonaWorldOutlinerTests, SameActorUpdatesHighlightsAcrossNameAndTypeQueries)
 		{
@@ -437,7 +470,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(Last);
 			Tick();
 			auto Tree = Panel->GetTree();
-			Tree->RequestRevealItem(Tree->GetItems().back());
+			Tree->RequestRevealItem(Tree->GetItems()[Tree->ItemCount() - 1]);
 			Tick();
 			Eye("Zulu");
 			EXPECT_TRUE(Last->IsHidden());
@@ -1602,15 +1635,15 @@ namespace Durin::LevelEditor
 				auto Check = [&] {
 					const auto Metrics = Tree->GetScrollMetrics();
 					EXPECT_GT(Metrics.Viewport, 0);
-					EXPECT_GT(Tree->GetRealizedRows().size(), 0u);
-					EXPECT_LE(Tree->GetRealizedRows().size(), size_t(std::ceil(Metrics.Viewport / Tree->GetLineHeight())) + 1);
+					EXPECT_GT(Tree->GetNumRealizedRows(), 0u);
+					EXPECT_LE(Tree->GetNumRealizedRows(), size_t(std::ceil(Metrics.Viewport / Tree->GetLineHeight())) + 1);
 				};
 				ASSERT_EQ(Tree->GetItems().size(), Count + 1);
 				Check();
-				const auto LevelId = Tree->GetRootItems().front();
+				const auto LevelId = Tree->GetRootItems()[0];
 				ASSERT_TRUE(Tree->SetItemExpansion(LevelId, false));
 				Tick();
-				ASSERT_EQ(Tree->GetRealizedRows().size(), 1u);
+				ASSERT_EQ(Tree->GetNumRealizedRows(), 1u);
 				ASSERT_TRUE(Tree->SetItemExpansion(LevelId, true));
 				Root.Update();
 				Check();
@@ -1643,7 +1676,7 @@ namespace Durin::LevelEditor
 				Check();
 				Panel->GetSearch()->SetText(Last->GetActorLabel());
 				Tick();
-				EXPECT_EQ(Tree->GetRealizedRows().size(), 2u);
+				EXPECT_EQ(Tree->GetNumRealizedRows(), 2u);
 				Panel->GetSearch()->SetText("");
 				Tick();
 				Check();

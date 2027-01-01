@@ -1,5 +1,8 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
 #include "PropertyEditor/DetailRowLayout.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::PropertyEditor
 {
@@ -9,7 +12,7 @@ namespace Durin::PropertyEditor
 		TAttribute<std::string> Label, const std::shared_ptr<MWidget>& Value) const -> std::shared_ptr<MWidget>
 	{
 		auto Line = MNew<MHorizontalBox>({});
-		Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Label, .Role = &FMonaStyles::SecondaryText}),
+		Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Label, .Role = "SecondaryText"}),
 			.Placement = {.Limits = {32, 72}}, .Layout = {.Padding = {DetailContentInset, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 		const bool ShowActions = Binding && !Context.bReadOnly && Binding->IsEditable();
 		Line->AddSlot({.Content = Value ? Value : MNew<MSizeBox>({}), .Placement = FMonaBoxSize::Fill(),
@@ -55,7 +58,7 @@ namespace Durin::PropertyEditor
 
 		auto Add = MNew<MButton>({.Caption = "+", .OnClick = [Apply] { Apply(Action::Add); }});
 		Add->SetName(Binding->IsMap() ? "MapAdd" : "ArrayAdd");
-		Add->SetStyleRole(&FMonaStyles::Tool);
+		Add->SetStyleName("Tool");
 		Add->SetToolTipText(Binding->IsMap() ? "Add entry" : "Add element");
 		Actions->AddSlot({.Content = Add});
 		if (Binding->IsMap()) return Actions;

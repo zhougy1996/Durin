@@ -1,4 +1,6 @@
 #include "Panels/MRenderingDiagnostics.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 #include "Client/SceneViewport.h"
 #include "Docking/MTabButton.h"
@@ -13,6 +15,11 @@
 #include "Styling/MonaBrush.h"
 #include "Widgets/MSplitter.h"
 #include "Widgets/MWidgetSwitcher.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MPressable.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::LevelEditor
 {
@@ -48,7 +55,7 @@ namespace Durin::LevelEditor
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				MPressable::OnPaint(Out, Bounds, Clip);
-				if (IsForeground()) FMonaStyleSet::Resolve(GetStyleSet()).Dock.Active.PaintBottom(Out, Bounds, Clip);
+				if (IsForeground()) MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaDockStyle>("Dock").Active.PaintBottom(Out, Bounds, Clip);
 			}
 		};
 
@@ -58,9 +65,9 @@ namespace Durin::LevelEditor
 			auto Title = MNew<MEllipsisLabel>({.Text = Name});
 			Title->SetMiddleEllipsis(true, '.');
 			Group->AddSlot({.Content = Title});
-			if (!Detail.empty()) Group->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::move(Detail), .Role = &FMonaStyles::Caption})});
+			if (!Detail.empty()) Group->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::move(Detail), .Role = "Caption"})});
 			auto Button = MNew<MButton>({.OnClick = std::move(Click), .Content = Group, .Layout = {.Padding = {10, 4, 6, 4}}});
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			return Button;
 		}
 
@@ -73,8 +80,8 @@ namespace Durin::LevelEditor
 
 		auto Heading(const std::shared_ptr<MVerticalBox>& Body, const std::string& Title, std::string Detail) -> void
 		{
-			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Title, .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {6, 4, 6, 0}}});
-			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = std::move(Detail), .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {6, 0, 6, 4}}});
+			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Title, .Role = "Heading"}), .Layout = {.Padding = {6, 4, 6, 0}}});
+			Body->AddSlot({.Content = MNew<MWrappedLabel>({.Text = std::move(Detail), .Role = "Caption"}), .Layout = {.Padding = {6, 0, 6, 4}}});
 		}
 	}
 
@@ -86,15 +93,15 @@ namespace Durin::LevelEditor
 		auto Bar = MNew<MHorizontalBox>({});
 		Capture = MNew<MButton>({.Caption = "Capture next frame", .OnClick = [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; }});
 		Capture->SetName("CaptureNextFrame");
-		Capture->SetStyleRole(&FMonaStyles::Primary);
+		Capture->SetStyleName("Primary");
 		Bar->AddSlot({.Content = Capture});
 		Settings = MNew<MButton>({.Caption = "Display Settings...", .OnClick = [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); }});
 		Bar->AddSlot({.Content = Settings, .Layout = {.Padding = {4, 0, 0, 0}}});
-		Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		Counts = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
+		Counts = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
 		Bar->AddSlot({.Content = Counts, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
 		Root.AddSlot({.Content = Bar, .Layout = {.Padding = {6, 5, 6, 0}}});
-		auto Pages = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+		auto Pages = MNew<MEditorStrip>({.Role = "MenuBar"});
 		for (const char* Title : {"Overview", "Scene", "Render Graph"})
 		{
 			auto Tab = MNew<MPageTab>({.OnSelect = [Weak, Target = static_cast<EPage>(Tabs.size())] {
@@ -122,7 +129,7 @@ namespace Durin::LevelEditor
 		}});
 		Root.AddSlot({.Content = Switcher, .Placement = FMonaBoxSize::Fill()});
 		auto Tools = MNew<MHorizontalBox>({});
-		auto Modes = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+		auto Modes = MNew<MEditorStrip>({.Role = "MenuBar"});
 		Tools->AddSlot({.Content = Modes});
 		auto Mode = [&](const char* Name, const char* Id, EGraphView Target) {
 			auto Button = MNew<MButton>({.Caption = Name, .OnClick = [Weak, Target] {
@@ -155,7 +162,7 @@ namespace Durin::LevelEditor
 		Legend = MNew<MHorizontalBox>({});
 		auto Key = [&](ELinkKind Kind, const char* Label) {
 			Legend->AddSlot({.Content = std::make_shared<MWireSample>(Kind)});
-			Legend->AddSlot({.Content = MNew<MLabel>({.Text = Label, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {5, 0, 14, 0}, .Vertical = EMonaAlign::Center}});
+			Legend->AddSlot({.Content = MNew<MLabel>({.Text = Label, .Role = "Caption"}), .Layout = {.Padding = {5, 0, 14, 0}, .Vertical = EMonaAlign::Center}});
 		};
 		Key(ELinkKind::Data, "Data");
 		Key(ELinkKind::WriteOrder, "Write order");
@@ -183,7 +190,7 @@ namespace Durin::LevelEditor
 		DiagramSlot = MNew<MSizeBox>({});
 		Canvas->AddSlot({.Content = DiagramSlot, .Placement = FMonaBoxSize::Fill()});
 		auto Side = MNew<MVerticalBox>({});
-		Side->AddSlot({.Content = MNew<MLabel>({.Text = "Inspector", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {10, 3, 6, 6}}});
+		Side->AddSlot({.Content = MNew<MLabel>({.Text = "Inspector", .Role = "Heading"}), .Layout = {.Padding = {10, 3, 6, 6}}});
 		Inspector = MNew<MSizeBox>({});
 		Side->AddSlot({.Content = Inspector, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {6, 0, 4, 0}}});
 		GraphBody->AddSlot({.Content = MNew<MSplitter>({.Orientation = EMonaOrientation::Horizontal, .Panes = {{Canvas, .72f, 240}, {Side, .28f, 160}}}), .Placement = FMonaBoxSize::Fill()});
@@ -233,14 +240,14 @@ namespace Durin::LevelEditor
 		std::optional<Diagnostics::FResourcePorts> Role) -> std::shared_ptr<MVerticalBox>
 	{
 		auto Group = MNew<MVerticalBox>({});
-		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+		auto Header = MNew<MEditorStrip>({.Role = "MenuBar"});
 		auto Arrow = MNew<MSizeBox>({});
 		Header->AddSlot({.Content = Arrow, .Layout = {.Padding = {4, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 		if (Role)
 			Header->AddSlot({.Content = MNew<MImage>({.Brush = FMonaBrush::Solid(MPassDiagram::AccessColor(*Role), {9, 9})}), .Layout = {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center}});
-		Header->AddSlot({.Content = MNew<MLabel>({.Text = Name, .Role = &FMonaStyles::Heading}), .Placement = FMonaBoxSize::Fill(),
+		Header->AddSlot({.Content = MNew<MLabel>({.Text = Name, .Role = "Heading"}), .Placement = FMonaBoxSize::Fill(),
 			.Layout = {.Padding = {0, 4, 0, 4}}});
-		if (Count) Header->AddSlot({.Content = MNew<MLabel>({.Text = std::to_string(*Count), .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center}});
+		if (Count) Header->AddSlot({.Content = MNew<MLabel>({.Text = std::to_string(*Count), .Role = "Caption"}), .Layout = {.Padding = {4, 0, 10, 0}, .Vertical = EMonaAlign::Center}});
 		auto Apply = [Group, Arrow](bool Closed) {
 			Group->SetCollapsed(Closed);
 			Arrow->SetContent(MNew<MEditorIcon>({.Icon = Closed ? EEditorIcon::Expand : EEditorIcon::Collapse}));
@@ -255,7 +262,7 @@ namespace Durin::LevelEditor
 			}
 		}, .Content = Header});
 		Toggle->SetName(FName(Name));
-		Toggle->SetStyleRole(&FMonaStyles::Tool);
+		Toggle->SetStyleName("Tool");
 		Parent->AddSlot({.Content = Toggle, .Layout = {.Padding = {0, 6, 0, 2}}});
 		Parent->AddSlot({.Content = Group});
 		return Group;
@@ -298,7 +305,7 @@ namespace Durin::LevelEditor
 					Group = Section(Column, Row.Label);
 					continue;
 				}
-				auto Label = MNew<MWrappedLabel>({.Text = Row.Label, .Role = &FMonaStyles::Caption});
+				auto Label = MNew<MWrappedLabel>({.Text = Row.Label, .Role = "Caption"});
 				if (Row.Hint) Label->SetToolTipText(Row.Hint);
 				if (Row.Kind == EMetricKind::Summary)
 				{
@@ -308,7 +315,7 @@ namespace Durin::LevelEditor
 						Body->AddSlot({.Content = Summary, .Layout = {.Padding = {6, 6, 6, 2}}});
 					}
 					auto Cell = MNew<MVerticalBox>({});
-					Widget.Value = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Heading});
+					Widget.Value = MNew<MLabel>({.Text = "", .Role = "Heading"});
 					Cell->AddSlot({.Content = Widget.Value});
 					Cell->AddSlot({.Content = Label});
 					Summary->AddSlot({.Content = Cell, .Placement = FMonaBoxSize::Fill()});
@@ -316,7 +323,7 @@ namespace Durin::LevelEditor
 				}
 				auto Line = MNew<MHorizontalBox>({});
 				Line->AddSlot({.Content = Label, .Placement = FMonaBoxSize::Fill()});
-				Widget.Value = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Label, .Align = EMonaAlign::End, .Padding = 0});
+				Widget.Value = MNew<MEllipsisLabel>({.Text = "", .Role = "Label", .Align = EMonaAlign::End, .Padding = 0});
 				Line->AddSlot({.Content = Widget.Value, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {6, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
 				Group->AddSlot({.Content = Line, .Layout = {.Padding = {8, 2, 8, 2}}});
 			}
@@ -369,7 +376,7 @@ namespace Durin::LevelEditor
 		ActiveRow.reset();
 		ListButtons.clear();
 		for (size_t I = 0; I < ViewButtons.size(); ++I)
-			ViewButtons[I]->SetStyleRole(I == size_t(Target) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			ViewButtons[I]->SetStyleName(I == size_t(Target) ? "CheckedTool" : "Tool");
 		Search->SetCollapsed(Catalog);
 		ResourceSearch->SetCollapsed(!Catalog);
 		Fit->SetCollapsed(!Canvas);
@@ -401,12 +408,12 @@ namespace Durin::LevelEditor
 			const auto Row = Projection.Rows[Index];
 			const auto& Pass = DisplayedCapture->Passes[Index];
 			auto Line = MNew<MHorizontalBox>({});
-			Line->AddSlot({.Content = MNew<MLabel>({.Text = std::format("#{}", Pass.DeclarationIndex), .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {4, 0, 12, 0}, .Vertical = EMonaAlign::Center}});
+			Line->AddSlot({.Content = MNew<MLabel>({.Text = std::format("#{}", Pass.DeclarationIndex), .Role = "Caption"}), .Layout = {.Padding = {4, 0, 12, 0}, .Vertical = EMonaAlign::Center}});
 			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Pass.Name,
-				.Role = Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill()});
-			Line->AddSlot({.Content = MNew<MLabel>({.Text = PassTypeLabel(Pass), .Role = &FMonaStyles::Caption})});
+				.Role = Projection.Matches[Index] ? "Label" : "Caption"}), .Placement = FMonaBoxSize::Fill()});
+			Line->AddSlot({.Content = MNew<MLabel>({.Text = PassTypeLabel(Pass), .Role = "Caption"})});
 			auto Button = MNew<MButton>({.OnClick = Navigate(Index), .Content = Line, .Layout = {.Padding = {6, 2, 6, 2}}});
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			Button->SetToolTip(GraphTip(Diagram->Tips[Row]));
 			ListButtons.push_back(Button);
 			BrowserList->AddSlot({.Content = Button});
@@ -444,9 +451,9 @@ namespace Durin::LevelEditor
 
 	auto FMonaRenderingDiagnostics::SelectRow(size_t Row) -> void
 	{
-		if (ActiveRow) ListButtons[*ActiveRow]->SetStyleRole(&FMonaStyles::Tool);
+		if (ActiveRow) ListButtons[*ActiveRow]->SetStyleName("Tool");
 		ActiveRow = Row;
-		ListButtons[Row]->SetStyleRole(&FMonaStyles::CheckedTool);
+		ListButtons[Row]->SetStyleName("CheckedTool");
 		BrowserList->RevealRow(Row);
 	}
 
@@ -477,9 +484,9 @@ namespace Durin::LevelEditor
 			auto Name = MNew<MEllipsisLabel>({.Text = Resource.Name});
 			Name->SetMiddleEllipsis(true, '.');
 			Line->AddSlot({.Content = Name, .Placement = FMonaBoxSize::Fill()});
-			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = ResourceSummary(Resource), .Role = &FMonaStyles::Caption}),
+			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = ResourceSummary(Resource), .Role = "Caption"}),
 				.Placement = FMonaBoxSize::Fill(.7f), .Layout = {.Vertical = EMonaAlign::Center}});
-			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}),
+			Line->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Resource.AllocationDisposition, .Role = "Caption"}),
 				.Placement = FMonaBoxSize::Fill(.35f), .Layout = {.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center}});
 			const auto Row = ListButtons.size();
 			auto Button = MNew<MButton>({.OnClick = [Weak = weak_from_this(), Source = std::weak_ptr(BrowserList), Row, Id] {
@@ -489,7 +496,7 @@ namespace Durin::LevelEditor
 				Self->InspectResource(Id);
 			}, .Content = Line, .Layout = {.Padding = {10, 4, 10, 4}}});
 			Button->SetToolTip(GraphTip(ResourceTip(Id)));
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			BrowserList->AddSlot({.Content = Button});
 			ListButtons.push_back(Button);
 			if (SelectedResource == Id) Selected = Row;
@@ -509,7 +516,7 @@ namespace Durin::LevelEditor
 		SelectedResource = Id;
 		if (GraphView == EGraphView::Passes && ActiveRow)
 		{
-			ListButtons[*ActiveRow]->SetStyleRole(&FMonaStyles::Tool);
+			ListButtons[*ActiveRow]->SetStyleName("Tool");
 			ActiveRow.reset();
 		}
 		const auto& Resource = Graph.Resources[Id];
@@ -520,11 +527,11 @@ namespace Durin::LevelEditor
 			auto Back = MNew<MButton>({.OnClick = Navigate(Index),
 				.Content = MNew<MEllipsisLabel>({.Text = "‹  " + Graph.Passes[Index].Name}), .Layout = {.Padding = {6, 3, 6, 3}}});
 			Back->SetName("BackToPass");
-			Back->SetStyleRole(&FMonaStyles::Tool);
+			Back->SetStyleName("Tool");
 			Body->AddSlot({.Content = Back});
 		}
 		Heading(Body, Resource.Name, ResourceSummary(Resource));
-		Body->AddSlot({.Content = MNew<MLabel>({.Text = Resource.AllocationDisposition, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {6, 0, 6, 4}}});
+		Body->AddSlot({.Content = MNew<MLabel>({.Text = Resource.AllocationDisposition, .Role = "Caption"}), .Layout = {.Padding = {6, 0, 6, 4}}});
 		const auto& Projection = Diagram->Projection;
 		const auto& Access = Projection.ResourceUsers[Id];
 		for (auto Use : {OutputOnly, InputOutput, InputOnly})
@@ -541,7 +548,7 @@ namespace Durin::LevelEditor
 				Group->AddSlot({.Content = Link});
 			}
 		}
-		if (Access.empty()) Body->AddSlot({.Content = MNew<MLabel>({.Text = "No retained passes", .Role = &FMonaStyles::Caption})});
+		if (Access.empty()) Body->AddSlot({.Content = MNew<MLabel>({.Text = "No retained passes", .Role = "Caption"})});
 		Diagram->SetResource(Id, GraphView == EGraphView::Graph);
 		Inspector->SetContent(Scroll(Body));
 	}
@@ -610,9 +617,9 @@ namespace Durin::LevelEditor
 				auto Link = Item(Resource.Name, {}, OpenResource(Field->ResourceId));
 				Link->SetToolTip(GraphTip("Show passes using " + ResourceTip(Field->ResourceId)));
 				Details->AddSlot({.Content = Link});
-				Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Detail, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {10, 0, 6, 0}}});
+				Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Detail, .Role = "Caption"}), .Layout = {.Padding = {10, 0, 6, 0}}});
 				if (!Field->FieldPath.empty())
-					Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Field->FieldPath, .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {10, 0, 6, 6}}});
+					Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Field->FieldPath, .Role = "Caption"}), .Layout = {.Padding = {10, 0, 6, 6}}});
 			}
 		}
 		Inspector->SetContent(Scroll(Body));

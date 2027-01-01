@@ -1,25 +1,39 @@
 #include "Widgets/MSearchBox.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MPressable.h"
 
 namespace Durin
 {
 	namespace
 	{
-		class MSearchIcon final : public TMonaStyled<MImage, &FMonaStyles::Caption>
+		class MSearchIcon final : public MImage
 		{
 		public:
 			struct FArguments { FMonaBrush Artwork; };
 			auto Construct(FArguments Args) -> void
 			{
 				Artwork = std::move(Args.Artwork);
-				InitializeStyle({});
+				OnStyleChanged();
 			}
 		private:
 			FMonaBrush Artwork;
-			auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
+			auto ApplyStyle(const FMonaLabelStyle& Style) -> void
 			{
 				auto Brush = Artwork;
 				Brush.Tint = Style.Text.Foreground;
 				SetBrush(std::move(Brush));
+			}
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaLabelStyle>("Caption"));
 			}
 		};
 
@@ -33,7 +47,7 @@ namespace Durin
 			};
 			auto Construct(FArguments Args) -> void
 			{
-				MLabel::Construct({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption});
+				MLabel::Construct({.Text = std::move(Args.Text), .Role = "Caption"});
 				Input = std::move(Args.Input);
 			}
 		private:
@@ -47,7 +61,7 @@ namespace Durin
 		};
 
 		// The clear affordance belongs to the text field. Tab goes straight to results.
-		class MClearSearch final : public TMonaStyled<MPressable, &FMonaStyles::Tool>
+		class MClearSearch final : public MPressable
 		{
 		public:
 			struct FArguments { std::shared_ptr<MEditableText> Input; };
@@ -56,7 +70,7 @@ namespace Durin
 				Search = std::move(Args.Input);
 			}
 		private:
-			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
+			auto ApplyStyle(const FMonaButtonStyle& Style) -> void { ApplyFrame(Style.Frame); }
 			auto SupportsKeyboardFocus() const -> bool override { return IsPressed(); }
 			auto Activate(EMonaInputSource) -> void override
 			{
@@ -64,6 +78,12 @@ namespace Durin
 				Search->RequestFocus();
 			}
 			std::shared_ptr<MEditableText> Search;
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>("Tool"));
+			}
 		};
 	}
 
@@ -118,7 +138,7 @@ namespace Durin
 	auto MSearchBox::OnStyleChanged() -> void
 	{
 		// One focus ring encloses the artwork, text and clear action.
-		auto Style = FMonaStyleSet::Resolve(GetStyleSet()).Editable;
+		auto Style = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaEditableStyle>("Editable");
 		Style.Frame = {{}, {}, {}, {}, {}};
 		Input->SetStyle(Style);
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -126,7 +146,7 @@ namespace Durin
 
 	auto MSearchBox::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
-		const auto& Frame = FMonaStyleSet::Resolve(GetStyleSet()).Editable.Frame;
+		const auto& Frame = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaEditableStyle>("Editable").Frame;
 		Frame.Resolve(*this).Paint(Out, Bounds, Clip);
 		if (Input->HasFocus()) Frame.PaintFocus(Out, Bounds, Clip, true);
 	}

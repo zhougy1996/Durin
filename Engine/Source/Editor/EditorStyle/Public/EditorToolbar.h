@@ -1,28 +1,46 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Widgets/MControls.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/SMenuAnchor.h"
 #include "EditorIcons.h"
 #include "Widgets/MIconButton.h"
 #include "Widgets/MonaDeclarativeSyntax.h"
 
 namespace Durin
 {
-	class MEditorIcon final : public TMonaStyled<MImage, &FMonaStyles::Label>
+	class MEditorIcon final : public MImage
 	{
 	public:
 		struct FArguments { EEditorIcon Icon; };
 		auto Construct(FArguments Args) -> void
 		{
 			Icon = Args.Icon;
-			InitializeStyle({});
+			OnStyleChanged();
+		}
+		auto SetStyleName(FName Value) -> void
+		{
+			if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+			StyleName = Value;
+			OnStyleChanged();
 		}
 
 	private:
 		EEditorIcon Icon;
-		auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
+		auto ApplyStyle(const FMonaLabelStyle& Style) -> void
 		{
 			SetBrush(EditorIcon(Icon, Style.Text.Foreground));
+		}
+		FName StyleName = "Label";
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaLabelStyle>(StyleName));
 		}
 	};
 
@@ -32,45 +50,58 @@ namespace Durin
 		struct FArguments { TAttribute<std::string> Text; };
 		auto Construct(FArguments Args) -> void
 		{
-			MLabel::Construct({.Text = std::move(Args.Text), .Role = &FMonaStyles::Caption});
+			MLabel::Construct({.Text = std::move(Args.Text), .Role = "Caption"});
 		}
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 
 	inline constexpr FMonaMargin PanelToolbarPadding{6, 3, 6, 3};
 
-	class MEditorDivider final : public TMonaStyled<MImage, &FMonaStyles::Separator>
+	class MEditorDivider final : public MImage
 	{
 	public:
 		struct FArguments { std::optional<FMonaBrush> Style; };
-		auto Construct(FArguments Args) -> void { InitializeStyle(std::move(Args.Style)); }
+		auto Construct(FArguments Args) -> void
+		{
+			if (Args.Style && Args.Style->IsValid()) LocalStyle = std::move(Args.Style);
+			OnStyleChanged();
+		}
 
 	private:
-		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		auto ApplyStyle(const FMonaBrush& Style) -> void
 		{
 			auto Divider = Style;
 			Divider.ScaleTintOpacity(.5f);
 			SetBrush(Divider);
 		}
+		std::optional<FMonaBrush> LocalStyle;
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>("Separator"));
+		}
 	};
 
-	class MEditorStrip : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
+	class MEditorStrip : public MHorizontalBox
 	{
 	public:
 		struct FArguments
 		{
-			FMonaBrush FMonaStyles::* Role = &FMonaStyles::MenuBar;
+			FName Role = "MenuBar";
 			bool SquareCorners = false;
 		};
 		auto Construct(FArguments Args) -> void
 		{
 			bSquareCorners = Args.SquareCorners;
-			SetStyleRole(Args.Role);
+			StyleName = Args.Role;
+			OnStyleChanged();
 		}
+
 	private:
 		bool bSquareCorners;
 		FMonaBrush Brush;
-		auto ApplyStyle(const FMonaBrush& Value) -> void override
+		auto ApplyStyle(const FMonaBrush& Value) -> void
 		{
 			auto Next = Value;
 			if (bSquareCorners) Next.Shape.Radius = 0;
@@ -81,6 +112,13 @@ namespace Durin
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			Brush.Paint(Out, Bounds, Clip);
+		}
+		FName StyleName = "MenuBar";
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>(StyleName));
 		}
 	};
 
@@ -98,7 +136,7 @@ namespace Durin
 			MONA_ATTRIBUTE(bool, Compact)
 			MONA_ATTRIBUTE(bool, IsEnabled, true)
 			MONA_ATTRIBUTE(bool, IsVisible, true)
-			MONA_ARGUMENT(FMonaLabelStyle FMonaStyles::*, LabelStyle)
+			MONA_ARGUMENT(FName, LabelStyle)
 			MONA_ATTRIBUTE(float, Gap, 4.f)
 		};
 		auto Construct(FArguments Args) -> void
@@ -142,7 +180,7 @@ namespace Durin
 				if (!bTabIndicator) SetChecked(Value.bChecked);
 				const auto Id = Value.bChecked ? CheckedIcon : Icon;
 				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id),
-					Id == EEditorIcon::Play ? &FMonaStyles::SuccessMark : nullptr);
+					Id == EEditorIcon::Play ? FName("SuccessMark") : FName{});
 				UpdateText();
 			};
 			if (Entry.HasDynamicState() || Args._IsEnabled.IsBound() || Args._IsVisible.IsBound())
@@ -161,7 +199,7 @@ namespace Durin
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			if (!bTabIndicator || !State.Get().bChecked) return MIconButton::OnPaint(Out, Bounds, Clip);
-			const auto& Dock = FMonaStyleSet::Resolve(GetStyleSet()).Dock;
+			const auto& Dock = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaDockStyle>("Dock");
 			Dock.Foreground.Background.Paint(Out, Bounds, Clip);
 			MIconButton::OnPaint(Out, Bounds, Clip);
 			Bounds.Max.y = std::min(Bounds.Max.y, Bounds.Min.y + 2.f);

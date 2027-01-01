@@ -1,4 +1,6 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::PropertyEditor
 {
@@ -17,7 +19,7 @@ namespace Durin::PropertyEditor
 			if (!Multiple) return Control;
 
 			auto Line = MNew<MVerticalBox>({});
-			auto Mixed = MNew<MEllipsisLabel>({.Text = "Multiple Values", .Role = &FMonaStyles::Caption});
+			auto Mixed = MNew<MEllipsisLabel>({.Text = "Multiple Values", .Role = "Caption"});
 			Mixed->SetCollapsed(TAttribute<bool>::CreateLambda([State] { return !State->IsMixed(); }));
 			Line->AddSlot({.Content = Mixed});
 			Line->AddSlot({.Content = Control});

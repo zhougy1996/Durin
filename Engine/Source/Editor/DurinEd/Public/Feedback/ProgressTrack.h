@@ -1,7 +1,12 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaTableStyle.h"
+
 #include "Misc/FeedbackContext.h"
-#include "Widgets/MControls.h"
+#include "Styling/MonaCoreStyle.h"
 
 namespace Durin
 {
@@ -23,13 +28,13 @@ namespace Durin
 		auto ComputeDesiredSize() const -> FVector2f override { return {120, 8}; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
-			FMonaBrush::Rounded(Style.TableScrollBar.Track.Tint, 4).Paint(Out, Bounds, Clip);
+			const auto& Style = MonaCoreStyle::Resolve(GetStyleSet());
+			FMonaBrush::Rounded(Style.GetWidgetStyle<FMonaTableScrollBarStyle>("TableScrollBar").Track.Tint, 4).Paint(Out, Bounds, Clip);
 			if (Width <= 0) return;
 			const float Size = Bounds.Max.x - Bounds.Min.x;
 			Bounds.Min.x += Size * Left;
 			Bounds.Max.x = Bounds.Min.x + Size * Width;
-			FMonaBrush::Rounded(Style.Primary.Frame.Background.Tint, 4).Paint(Out, Bounds, Clip);
+			FMonaBrush::Rounded(Style.GetWidgetStyle<FMonaButtonStyle>("Primary").Frame.Background.Tint, 4).Paint(Out, Bounds, Clip);
 		}
 	};
 }

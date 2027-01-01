@@ -1,5 +1,5 @@
 #include "Fonts/MonaTextMetrics.h"
-#include "Styling/MonaStyle.h"
+#include "Styling/MonaTextStyle.h"
 
 namespace Durin::Mona
 {

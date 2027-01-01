@@ -45,33 +45,33 @@ namespace Durin
 			if (!Node.IsEnabled() || !Node.IsVisible() || !Node.RenderTransform.Inverse()) return nullptr;
 			if (!Reverse && Node.SupportsKeyboardFocus()) return &Node;
 			const auto& Children = Node.GetChildren();
-			for (size_t I = 0; I < Children.size(); ++I)
-				if (auto* Hit = Self(Self, *Children[Reverse ? Children.size() - 1 - I : I])) return Hit;
+			for (size_t I = 0; I < Children.Num(); ++I)
+				if (auto* Hit = Self(Self, *Children.GetChildAt(Reverse ? Children.Num() - 1 - I : I))) return Hit;
 			return Reverse && Node.SupportsKeyboardFocus() ? &Node : nullptr;
 		};
 		if (Path.empty()) return Find(Find, Scope);
 
 		const auto& Start = *Path.front().Widget;
 		if (!Reverse && Start.IsEnabled() && Start.IsVisible() && Start.RenderTransform.Inverse())
-			for (const auto& Child : Start.GetChildren())
-				if (auto* Hit = Find(Find, *Child)) return Hit;
+			for (size_t I = 0; I < Start.GetChildren().Num(); ++I)
+				if (auto* Hit = Find(Find, *Start.GetChildren().GetChildAt(I))) return Hit;
 
 		for (size_t I = 0; Path[I].Widget.get() != &Scope; ++I)
 		{
 			auto& Parent = *Path[I + 1].Widget;
 			const auto& Siblings = Parent.GetChildren();
-			auto It = std::ranges::find(Siblings, Path[I].Widget);
-			if (It == Siblings.end()) return nullptr;
+			const auto Position = Siblings.FindChildIndex(*Path[I].Widget);
+			if (!Position) return nullptr;
 			if (Reverse)
 			{
-				while (It != Siblings.begin())
-					if (auto* Hit = Find(Find, **--It)) return Hit;
+				for (size_t J = *Position; J-- > 0;)
+					if (auto* Hit = Find(Find, *Siblings.GetChildAt(J))) return Hit;
 				if (Parent.SupportsKeyboardFocus()) return &Parent;
 			}
 			else
 			{
-				while (++It != Siblings.end())
-					if (auto* Hit = Find(Find, **It)) return Hit;
+				for (size_t J = *Position + 1; J < Siblings.Num(); ++J)
+					if (auto* Hit = Find(Find, *Siblings.GetChildAt(J))) return Hit;
 			}
 		}
 		return Wrap ? Find(Find, Scope) : nullptr;

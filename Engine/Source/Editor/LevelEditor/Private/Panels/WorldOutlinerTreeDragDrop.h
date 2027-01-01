@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Widgets/MListView.h"
+#include "Widgets/MTreeView.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
 #include "Actors/SceneOutlinerDragDrop.h"
 #include "Engine/Actor.h"

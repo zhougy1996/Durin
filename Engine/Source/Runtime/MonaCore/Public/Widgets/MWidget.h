@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Framework/Application/IMenu.h"
 
 #include "Input/InputCoreTypes.h"
@@ -32,7 +33,7 @@ namespace Durin
 	class FUICommandList;
 	class FMonaWidgetRoot;
 	class MWidget;
-	class FMonaStyleSet;
+	class FMonaNamedStyleSet;
 
 	// Immutable description. The presenting module builds content only after hover admission.
 	struct FMonaToolTip
@@ -187,7 +188,7 @@ namespace Durin
 	};
 
 	// Excludes handles and collapsed panes. Returns whether the minima fit.
-	MONACORE_API auto AllocateSplitTracks(std::span<FMonaSplitTrack> Tracks, float Available) -> bool;
+	MONACORE_API auto AllocateSplitTracks(TArrayView<FMonaSplitTrack> Tracks, float Available) -> bool;
 
 	struct FMonaGridCell
 	{
@@ -466,16 +467,27 @@ namespace Durin
 		}
 	};
 
-	struct FMonaSlotContent
+	// Each container owns its slots in display order. Child references are borrowed until removal.
+	class FMonaChildren
 	{
-		auto operator()(const std::shared_ptr<FMonaChildSlot>& Slot) const -> const std::shared_ptr<MWidget>&
+	public:
+		FMonaChildren() = default;
+		DURIN_NONCOPYABLE(FMonaChildren)
+		auto Num() const -> size_t { return Slots.size(); }
+		auto GetChildAt(size_t Index) const -> const std::shared_ptr<MWidget>&
 		{
-			return Slot->Content;
+			check(Index < Num());
+			return Slots[Index]->Content;
 		}
-	};
-	using FMonaChildView = std::ranges::transform_view<
-		std::ranges::ref_view<const std::vector<std::shared_ptr<FMonaChildSlot>>>, FMonaSlotContent>;
+		MONACORE_API auto FindChildIndex(const MWidget& Child) const -> std::optional<size_t>;
 
+	private:
+		friend class MContainerWidget;
+		friend class MCompoundWidget;
+		template<typename> friend class TMonaSlotPanel;
+		using FSlots = std::vector<std::shared_ptr<FMonaChildSlot>>;
+		FSlots Slots;
+	};
 
 	class MWidget : public std::enable_shared_from_this<MWidget>
 	{
@@ -541,7 +553,7 @@ namespace Durin
 		virtual auto IsCaptureGeometryValid() const -> bool { return true; }
 		// Update presentation values only. Tree structure must remain stable.
 		virtual auto OnStyleChanged() -> void {}
-		MONACORE_API auto GetStyleSet() const -> const FMonaStyleSet*;
+		MONACORE_API auto GetStyleSet() const -> const FMonaNamedStyleSet*;
 		// Decorative overlays can paint above a sibling without taking its pointer input.
 		virtual auto IsSelfHitTestVisible() const -> bool { return true; }
 		virtual auto SupportsKeyboardFocus() const -> bool { return false; }
@@ -580,7 +592,7 @@ namespace Durin
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
 		MONACORE_API auto CanChange() const -> bool;
-		MONACORE_API virtual auto GetChildren() const -> const FMonaChildView&;
+		MONACORE_API virtual auto GetChildren() const -> const FMonaChildren&;
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
 		// Measure, arrange and paint read the tree. Invalidation can request a later pass.
 		virtual auto ComputeDesiredSize() const -> FVector2f { return {}; }
@@ -758,9 +770,8 @@ namespace Durin
 		friend class MCompoundWidget;
 		friend class MFixedPanel;
 		template<typename> friend class TMonaSlotPanel;
-		using FSlots = std::vector<std::shared_ptr<FMonaChildSlot>>;
-		FSlots Slots;
-		FMonaChildView View{std::as_const(Slots), {}};
+		using FSlots = FMonaChildren::FSlots;
+		FMonaChildren ChildList;
 		MONACORE_API auto Attach(FSlots Batch) -> bool;
 		auto CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool;
 		MONACORE_API auto Remove(const std::shared_ptr<MWidget>& Child) -> bool;
@@ -776,7 +787,7 @@ namespace Durin
 			Invalidate(Reason);
 		}
 		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
-		auto GetChildren() const -> const FMonaChildView& final { return View; }
+		auto GetChildren() const -> const FMonaChildren& final { return ChildList; }
 		MONACORE_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 	};
@@ -808,15 +819,9 @@ namespace Durin
 		}
 		auto AttachChildren(std::initializer_list<std::shared_ptr<MWidget>> Children) -> bool
 		{
-			return AttachChildren(std::span(Children));
+			return AttachChildren({Children.begin(), Children.size()});
 		}
-		auto AttachChildren(std::span<const std::shared_ptr<MWidget>> Children) -> bool
-		{
-			FSlots Batch;
-			Batch.reserve(Children.size());
-			for (const auto& Child : Children) Batch.push_back(std::make_shared<FMonaChildSlot>(Child));
-			return Attach(std::move(Batch));
-		}
+		MONACORE_API auto AttachChildren(TConstArrayView<std::shared_ptr<MWidget>> Children) -> bool;
 	};
 
 	class MSizeBox : public MCompoundWidget
@@ -921,9 +926,9 @@ namespace Durin
 			}
 		};
 
-		auto SlotAt(size_t Index) const -> const FSlot& { return static_cast<const FSlot&>(*Slots.at(Index)); }
-		auto SlotAt(size_t Index) -> FSlot& { return static_cast<FSlot&>(*Slots.at(Index)); }
-		auto SlotCount() const -> size_t { return Slots.size(); }
+		auto SlotAt(size_t Index) const -> const FSlot& { return static_cast<const FSlot&>(*ChildList.Slots.at(Index)); }
+		auto SlotAt(size_t Index) -> FSlot& { return static_cast<FSlot&>(*ChildList.Slots.at(Index)); }
+		auto SlotCount() const -> size_t { return ChildList.Num(); }
 		auto SlotOf(const MWidget& Child) const -> const FSlot&
 		{
 			require(Child.GetParent().get() == this);
@@ -1035,7 +1040,7 @@ namespace Durin
 	class MLeafWidget : public MWidget
 	{
 	protected:
-		auto GetChildren() const -> const FMonaChildView& final { return MWidget::GetChildren(); }
+		auto GetChildren() const -> const FMonaChildren& final { return MWidget::GetChildren(); }
 	};
 
 	class MBox : public MLeafWidget

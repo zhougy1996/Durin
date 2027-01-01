@@ -1,4 +1,5 @@
-#include "Widgets/MListView.h"
+#include "Widgets/MListViewBase.h"
+#include "Widgets/MListTypes.h"
 
 namespace Durin
 {

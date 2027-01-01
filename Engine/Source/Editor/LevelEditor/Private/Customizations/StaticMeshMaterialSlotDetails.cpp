@@ -1,4 +1,5 @@
 #include "StaticMeshMaterialSlotDetails.h"
+#include "Styling/MonaBrush.h"
 #include "PropertyEditor/DetailRowLayout.h"
 #include "Profiling/Profiling.h"
 
@@ -12,7 +13,9 @@
 #include "Misc/AssertionMacros.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "PropertyEditor/MObjectReference.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MSeparator.h"
 #include "StaticMesh/StaticMesh.h"
 
 namespace Durin::LevelEditor
@@ -69,13 +72,13 @@ namespace Durin::LevelEditor
 			{
 				auto Content = MNew<MHorizontalBox>({});
 				Content->AddSlot({.Content = MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Reset)}), .Layout = {.Vertical = EMonaAlign::Center}});
-				Caption = MNew<MLabel>({.Text = "Reset All", .Role = &FMonaStyles::Caption});
+				Caption = MNew<MLabel>({.Text = "Reset All", .Role = "Caption"});
 				Content->AddSlot({.Content = Caption, .Layout = {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center}});
 				auto Button = MNew<MButton>({.OnClick = std::move(Execute), .Content = Content,
 					.Layout = {.Padding = {4, 1, 4, 1}}, .OnHoverChanged = [Label = Caption](bool Hovered) {
-						Label->SetStyleRole(Hovered ? &FMonaStyles::Status : &FMonaStyles::Caption);
+						Label->SetStyleName(Hovered ? "Status" : "Caption");
 					}});
-				Button->SetStyleRole(&FMonaStyles::Tool);
+				Button->SetStyleName("Tool");
 				Button->SetName("ClearMaterialOverrides");
 				Button->SetToolTipText("Clear All Material Overrides");
 				AddSlot({.Content = Button, .Layout = {.Vertical = EMonaAlign::Center}});
@@ -173,7 +176,7 @@ namespace Durin::LevelEditor
 							if (!Prepare || !Prepare()) return;
 							if (auto Result = Array->EmptyArray(); !Result && Error) Error(Result.error());
 						});
-					else Header->AddSlot({.Content = MNew<MLabel>({.Text = "Overrides (read only)", .Role = &FMonaStyles::Caption})});
+					else Header->AddSlot({.Content = MNew<MLabel>({.Text = "Overrides (read only)", .Role = "Caption"})});
 					Box->SetContent(Header);
 				});
 				return Host;
@@ -234,7 +237,7 @@ namespace Durin::LevelEditor
 							{
 								Row.ReadOnlyLabel = MNew<MEllipsisLabel>({.Text = ""});
 								Slots->AddSlot({.Content = Row.ReadOnlyLabel});
-								Slots->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Caption, .Role = &FMonaStyles::Caption})});
+								Slots->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Caption, .Role = "Caption"})});
 								continue;
 							}
 							Row.Picker = MNew<MObjectReference>({.Required = DMaterialInterface::StaticClass(), .Initial = {FObjectKey{}},

@@ -204,7 +204,7 @@ namespace Durin
 	}
 
 	auto FTransaction::FObjectRecord::Snapshot(FTransactionId TransactionId, uint64 OperationId,
-		std::span<const FProperty* const> Properties) -> FTransactionCaptureResult
+		TConstArrayView<const FProperty*> Properties) -> FTransactionCaptureResult
 	{
 		if (bFinalized) return {};
 		auto* Object = Target.Get();
@@ -212,7 +212,7 @@ namespace Durin
 		for (const auto* Property : Properties)
 			if (!Property || Object->GetClass()->FindPropertyByName(Property->NamePrivate) != Property) return {};
 
-		if (Properties.empty()) SnapshotProperties.clear();
+		if (Properties.IsEmpty()) SnapshotProperties.clear();
 		else if (!LastSnapshot || !SnapshotProperties.empty())
 		{
 			for (const auto* Property : Properties)

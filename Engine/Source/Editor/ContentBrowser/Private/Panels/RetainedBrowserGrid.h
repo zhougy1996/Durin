@@ -1,10 +1,15 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Widgets/MTileView.h"
 #include "Panels/ContentBrowserQuery.h"
 #include "Thumbnail/AssetThumbnailTypes.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MListView.h"
 
 namespace Durin::ContentBrowser::Private
 {
@@ -17,7 +22,7 @@ namespace Durin::ContentBrowser::Private
 		bool Compact, ShowType;
 		float Height;
 
-		static auto Fit(float Preferred, float Height, const FMonaStyles& Styles) -> FBrowserTileLayout;
+		static auto Fit(float Preferred, float Height, const FMonaNamedStyleSet& Styles) -> FBrowserTileLayout;
 		auto RowHeight() const -> float { return Height; }
 		auto TextStart() const -> float { return PreviewInset + IconSize + TextGap; }
 		auto ColumnWidth() const -> float { return IconSize + Gap + 2 * PreviewInset + (Compact ? 116 : 0); }
@@ -29,7 +34,7 @@ namespace Durin::ContentBrowser::Private
 
 	// Each published paint list holds only weak image sources. Rebinding retires
 	// the previous source instead of changing the image seen by an old paint list.
-	class MBrowserCard final : public TMonaStyled<MTableRowBase, &FMonaStyles::TableRow>
+	class MBrowserCard final : public MTableRowBase
 	{
 	public:
 		struct FArguments
@@ -41,7 +46,7 @@ namespace Durin::ContentBrowser::Private
 		{
 			Grid = std::move(Args.Grid);
 			Tile = Args.Layout;
-			InitializeStyle({});
+			OnStyleChanged();
 		}
 		auto Bind(const FContentBrowserItem* Item) -> void;
 		auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation> override;
@@ -50,7 +55,7 @@ namespace Durin::ContentBrowser::Private
 		auto Present(const FAssetThumbnailView& View, bool Selected, bool Active) -> void;
 
 	private:
-		auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override
+		auto ApplyStyle(const FMonaTableRowStyle& Value) -> void
 		{
 			Style = Value;
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -67,6 +72,12 @@ namespace Durin::ContentBrowser::Private
 		EAssetThumbnailState State = EAssetThumbnailState::None;
 		uint32 TypeColor = 0;
 		bool bBound = false, bFolder = false, bAsset = false, bSelected = false, bActive = false;
+
+	protected:
+		auto OnStyleChanged() -> void override
+		{
+			ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaTableRowStyle>("TableRow"));
+		}
 	};
 
 	class MBrowserGrid final : public MTileView<FBrowserItem>
@@ -84,7 +95,7 @@ namespace Durin::ContentBrowser::Private
 		auto ReleaseImages() -> void;
 		std::function<std::shared_ptr<FMonaDragDropOperation>(FBrowserItem)> BeginDrag;
 		auto Hit(FVector2f Point) const -> FBrowserItem;
-		std::function<void(std::span<const FBrowserItem>, size_t, size_t)> OnThumbnailWindowChanged;
+		std::function<void(TConstArrayView<FBrowserItem>, size_t, size_t)> OnThumbnailWindowChanged;
 		auto Present(const FContentBrowserThumbnailReferences& References) -> void;
 		auto GetTileLayout() const -> const FBrowserTileLayout& { return Tile; }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Editor/EditorSubsystem.h"
 #include "Factories/AssetFactoryInterface.h"
 #include "PlacementSubsystem.gen.h"
@@ -17,7 +18,7 @@ namespace Durin
 		// Results follow request order. Unsupported assets contribute no actors or diagnostic.
 		DURINED_API auto PlaceAsset(const FAssetPlacementInfo& Info, std::string* OutError = nullptr) const
 			-> std::vector<TWeakObjectPtr<AActor>>;
-		DURINED_API auto PlaceAssets(std::span<const FAssetPlacementInfo> Infos, std::string* OutError = nullptr) const
+		DURINED_API auto PlaceAssets(TConstArrayView<FAssetPlacementInfo> Infos, std::string* OutError = nullptr) const
 			-> std::vector<TWeakObjectPtr<AActor>>;
 	};
 }

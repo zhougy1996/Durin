@@ -1,8 +1,12 @@
 #include "AssetCompatibilityWindow.h"
+#include "Widgets/MIndexListView.h"
 #include "Widgets/MListView.h"
 #include "Framework/Application/SlateApplication.h"
 #include "AssetRegistry/Catalog.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 #include "Widgets/MTableView.h"
 #include "AssetRegistry/Scan.h"
 
@@ -158,9 +162,9 @@ namespace Durin::MainFrame
 
 			auto Tools = MNew<MHorizontalBox>({});
 			auto Check = Button("Check Project Assets", [](FView& V) { V.Owner.RunAudit(); });
-			Check->SetStyleRole(&FMonaStyles::Primary);
+			Check->SetStyleName("Primary");
 			Tools->AddSlot({.Content = Check});
-			Progress = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status});
+			Progress = MNew<MEllipsisLabel>({.Text = "", .Role = "Status"});
 			Tools->AddSlot({.Content = Progress, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 6, 0}, .Vertical = EMonaAlign::Center}});
 			auto Cancel = MNew<MButton>({.Caption = "Cancel Check", .OnClick = [Weak] {
 				if (auto V = Weak.lock())
@@ -193,7 +197,7 @@ namespace Durin::MainFrame
 			Results->AddSlot({.Content = Tools});
 			Summary = MNew<MEllipsisLabel>({.Text = ""});
 			Results->AddSlot({.Content = Summary, .Layout = {.Padding = {0, 8, 0, 4}}});
-			Message = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
+			Message = MNew<MEllipsisLabel>({.Text = "", .Role = "Alert"});
 			Results->AddSlot({.Content = Message, .Layout = {.Padding = {0, 0, 0, 4}}});
 			auto Panes = MNew<MHorizontalBox>({});
 			auto Left = MNew<MVerticalBox>({});
@@ -226,14 +230,14 @@ namespace Durin::MainFrame
 				Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::format("{} · {} · {} · {} findings · {} upgrades",
 					InspectionName(R.Inspection), CompatibilityName(R.Compatibility),
 					R.Freshness == EAssetCompatibilityFreshness::Current ? "Current" : "Stale",
-					R.Findings.size(), R.CanonicalizationEvidence.size() + R.DeprecatedRouteEvidence.size()), .Role = &FMonaStyles::Status})});
+					R.Findings.size(), R.CanonicalizationEvidence.size() + R.DeprecatedRouteEvidence.size()), .Role = "Status"})});
 				Row->SetContent(Text);
 				return MNew<MTableRowBase>({.Content = Row});
 			}});
 			Left->AddSlot({.Content = MNew<MTableView>({.Body = List}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 4, 0, 0}}});
 			Panes->AddSlot({.Content = Left, .Placement = FMonaBoxSize::Fill()});
 			auto Right = MNew<MVerticalBox>({});
-			Right->AddSlot({.Content = MNew<MLabel>({.Text = "Package details", .Role = &FMonaStyles::Heading})});
+			Right->AddSlot({.Content = MNew<MLabel>({.Text = "Package details", .Role = "Heading"})});
 			auto Scroll = MNew<MScrollBox>({});
 			Details = MNew<MWrappedLabel>({.Text = ""});
 			Scroll->AddSlot({.Content = Details});
@@ -286,9 +290,9 @@ namespace Durin::MainFrame
 		auto BuildPreview() -> void
 		{
 			const auto Weak = weak_from_this();
-			PlanSummary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Heading});
+			PlanSummary = MNew<MEllipsisLabel>({.Text = "", .Role = "Heading"});
 			Preview->AddSlot({.Content = PlanSummary});
-			auto Warning = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
+			auto Warning = MNew<MEllipsisLabel>({.Text = "", .Role = "Alert"});
 			Preview->AddSlot({.Content = Warning});
 			Packages = MNew<MIndexListView>({.ItemHeight = 52, .OnGenerateRow = [Weak](int32 Index, const std::shared_ptr<MTableViewBase>&) {
 				auto V = Weak.lock();
@@ -298,7 +302,7 @@ namespace Durin::MainFrame
 				Row->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = std::format("{}  ·  {}", CanonicalResaveStatusName(P.Status), P.PackagePath.ToString())})});
 				Row->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = P.Diagnostics.empty()
 					? std::format("{} identity updates", P.Evidence.size() + P.DeprecatedRouteEvidence.size())
-					: P.Diagnostics.front(), .Role = &FMonaStyles::Status})});
+					: P.Diagnostics.front(), .Role = "Status"})});
 				return MNew<MTableRowBase>({.Content = Row});
 			}});
 			Preview->AddSlot({.Content = MNew<MTableView>({.Body = Packages}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {0, 8, 0, 8}}});
@@ -315,7 +319,7 @@ namespace Durin::MainFrame
 			Actions->AddSlot({.Content = Review});
 			Preview->AddSlot({.Content = Actions});
 
-			Question = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Heading});
+			Question = MNew<MWrappedLabel>({.Text = "", .Role = "Heading"});
 			Confirmation->AddSlot({.Content = Question});
 			Confirmation->AddSlot({.Content = MNew<MWrappedLabel>({
 				.Text = "This rewrites authored package files. Check out the listed files first and review their diffs afterwards. "

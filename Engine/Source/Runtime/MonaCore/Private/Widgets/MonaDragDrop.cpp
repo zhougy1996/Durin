@@ -119,7 +119,8 @@ namespace Durin
 			else
 			{
 				bDragOverDirty = false;
-				auto Target = FMonaEventRouter::RouteDrag(*this, Session.Drag->Path.Pin(), Session.Drag->Event);
+				const auto Path = Session.Drag->Path.Pin();
+				auto Target = FMonaEventRouter::RouteDrag(*this, Path, Session.Drag->Event);
 				Session.Drag->Handler = Target;
 				Session.Drag->Event.Operation->OnDragged(Surface, Session.Drag->Event.Pointer, Target != nullptr);
 				bDragPaintDirty = true;

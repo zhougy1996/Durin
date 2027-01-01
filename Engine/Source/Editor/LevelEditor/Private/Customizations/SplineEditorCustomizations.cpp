@@ -8,7 +8,12 @@
 #include "Actors/SplineMeshActor.h"
 #include "DObject/Class.h"
 #include "Math/Operations.h"
-#include "Widgets/MControls.h"
+#include "Math/NumericValue.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
 #include "LevelEditorSelectionSet.h"
 
 namespace Durin::LevelEditor

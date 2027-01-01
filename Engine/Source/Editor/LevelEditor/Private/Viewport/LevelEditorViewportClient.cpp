@@ -1,4 +1,5 @@
 #include "BufferVisualizationData.h"
+#include "Containers/ArrayView.h"
 #include "Misc/Paths.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "DObject/ObjectLifecycle.h"
@@ -440,7 +441,7 @@ namespace Durin::LevelEditor
 					.bSelected = bSelected,
 					.bPrimarySelection = bPrimarySelection,
 					.bComponentSelected = SelectedComponent.Get() == Component,
-					.SelectedSubElements = SelectedComponent.Get() == Component ? std::span<const FEditorSubElementSelection>(SelectedSubElements) : std::span<const FEditorSubElementSelection>{},
+					.SelectedSubElements = SelectedComponent.Get() == Component ? TConstArrayView<FEditorSubElementSelection>(SelectedSubElements) : TConstArrayView<FEditorSubElementSelection>{},
 					.bShowFullCameraFrustum = bShowFullCameraFrustum,
 				};
 				Visualizer->DrawVisualization(Component, Context, Collector);

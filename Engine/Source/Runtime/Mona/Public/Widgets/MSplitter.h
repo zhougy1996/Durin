@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/MonaSplitterStyle.h"
 #include "MonaAPI.h"
-#include "Styling/MonaStyle.h"
 #include "Widgets/MWidget.h"
 
 namespace Durin
@@ -11,7 +11,7 @@ namespace Durin
 
 	// A single adjustable boundary embedded in an owner-managed layout.
 	// The owner supplies logical limits and keeps the unclamped preference across resizes.
-	class MSplitterHandle : public TMonaStyled<MLeafWidget, &FMonaStyles::Splitter>
+	class MSplitterHandle : public MLeafWidget
 	{
 	protected:
 		explicit MSplitterHandle(EMonaOrientation Axis) : Horizontal(Axis == EMonaOrientation::Horizontal) {}
@@ -26,8 +26,10 @@ namespace Durin
 		auto HitWidth() const -> float { return Style.HitWidth; }
 		auto IsDragging() const -> bool { return Drag.has_value(); }
 
+		MONA_API auto ApplyStyle(const FMonaSplitterStyle& Value) -> void;
+		MONA_API auto OnStyleChanged() -> void override;
+
 	private:
-		MONA_API auto ApplyStyle(const FMonaSplitterStyle& Value) -> void override;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		MONA_API auto IsCaptureGeometryValid() const -> bool override;
@@ -48,7 +50,7 @@ namespace Durin
 
 	// Pane indices stay stable across collapse and expansion. Content-sized panes
 	// use nullopt and keep their desired length during fractional resizes.
-	class MSplitter final : public TMonaStyled<TMonaSlotPanel<FMonaSplitTrack>, &FMonaStyles::Splitter>
+	class MSplitter final : public TMonaSlotPanel<FMonaSplitTrack>
 	{
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 
@@ -77,6 +79,7 @@ namespace Durin
 			if (Index >= PaneCount || !SlotAt(Index).Value.Share.IsSet()) return {};
 			return SlotAt(Index).Value.Share.Get();
 		}
+		MONA_API auto SetStyleName(FName Value) -> void;
 
 	private:
 		class MHandle;
@@ -110,7 +113,7 @@ namespace Durin
 		{
 			return Horizontal ? FVector2f{Along, Across} : FVector2f{Across, Along};
 		}
-		MONA_API auto ApplyStyle(const FMonaSplitterStyle& Value) -> void override;
+		MONA_API auto ApplyStyle(const FMonaSplitterStyle& Value) -> void;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
 		auto BeginResize(size_t Boundary, FVector2f Point) -> bool;
@@ -123,5 +126,9 @@ namespace Durin
 		FOnResizeRequested OnResizeRequested;
 		mutable FLayout Layout{};
 		std::optional<FDrag> Drag;
+		FName StyleName = "Splitter";
+
+	protected:
+		MONA_API auto OnStyleChanged() -> void override;
 	};
 }

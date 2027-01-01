@@ -1,13 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Styling/MonaStyle.h"
-#include "Widgets/MTreeView.h"
+#include "Styling/MonaIconStyle.h"
+#include "Widgets/MTableRowBase.h"
 
 namespace Durin
 {
 	// Put in an auto-width slot before the label in a table row or a single tree column.
-	class MTreeExpander final : public TMonaStyled<MLeafWidget, &FMonaStyles::TreeExpander>
+	class MTreeExpander final : public MLeafWidget
 	{
 	public:
 		struct FArguments
@@ -19,14 +19,14 @@ namespace Durin
 		{
 			Indent = std::isfinite(Args.Indent) ? std::max(0.f, Args.Indent) : 16.f;
 			Guides = Args.Guides;
-			InitializeStyle({});
+			OnStyleChanged();
 		}
 
 	private:
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 		auto HasDynamicChildren() const -> bool override { return true; }
 		MONA_API auto UpdateChildrenAfterLayout() -> void override;
-		MONA_API auto ApplyStyle(const FMonaIconStyle& Value) -> void override;
+		MONA_API auto ApplyStyle(const FMonaIconStyle& Value) -> void;
 		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
@@ -43,5 +43,8 @@ namespace Durin
 		std::weak_ptr<MTableRowBase> Row;
 		bool bBranch = false;
 		bool bExpanded = false;
+
+	protected:
+		MONA_API auto OnStyleChanged() -> void override;
 	};
 }

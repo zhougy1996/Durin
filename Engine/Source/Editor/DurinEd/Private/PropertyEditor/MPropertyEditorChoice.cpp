@@ -1,4 +1,6 @@
 #include "PropertyEditor/PropertyEditorFactory.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
 
 namespace Durin::PropertyEditor
 {

@@ -2,7 +2,7 @@
 
 #include "Misc/StringConvert.h"
 #include "Misc/StringHelper.h"
-#include "Widgets/MListView.h"
+#include "Widgets/MWidget.h"
 
 namespace Durin
 {
@@ -42,7 +42,7 @@ namespace Durin
 		auto Match(const View& List, uint32 Codepoint, auto Label) -> typename View::NullableItemType
 		{
 			const auto Items = List.GetItems();
-			if (Items.empty()) return {};
+			if (Items.IsEmpty()) return {};
 			const auto Now = std::chrono::steady_clock::now();
 			const auto Key = StringUtils::FoldAscii(StringUtils::CodepointToUtf8(Codepoint));
 			if (Now - Last > std::chrono::milliseconds(850) || Prefix == Key) Reset();

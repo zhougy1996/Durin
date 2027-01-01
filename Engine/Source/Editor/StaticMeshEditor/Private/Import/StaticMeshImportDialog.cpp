@@ -26,6 +26,11 @@
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
 #include "DObject/Package.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::StaticMeshEditor
 {
@@ -98,8 +103,8 @@ namespace Durin::StaticMeshEditor
 		auto Fields = MNew<MVerticalBox>({});
 		Form = Fields;
 		Scroll->AddSlot({.Content = Fields});
-		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Source model    /    Geometry only", .Role = &FMonaStyles::Heading})});
-		Fields->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "Use Scene Source to import a scene with materials and textures.", .Role = &FMonaStyles::Caption})});
+		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Source model    /    Geometry only", .Role = "Heading"})});
+		Fields->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "Use Scene Source to import a scene with materials and textures.", .Role = "Caption"})});
 		auto SourceRow = MNew<MHorizontalBox>({});
 		auto Source = MNew<MEllipsisLabel>({.Text = TAttribute<std::string>::CreateWeak(Weak, [](auto& Self) {
 			return Self.SourcePath.empty() ? "Choose a model file..." : Self.SourcePath;
@@ -111,7 +116,7 @@ namespace Durin::StaticMeshEditor
 		Fields->AddSlot({.Content = SourceRow, .Layout = {.Padding = {0, 6, 0, 12}}});
 
 		using Model = FMeshCoordinateImportModel;
-		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Coordinate system", .Role = &FMonaStyles::Heading})});
+		Fields->AddSlot({.Content = MNew<MLabel>({.Text = "Coordinate system", .Role = "Heading"})});
 		auto Preset = MNew<MComboBox>(MComboBox::FArguments{}.Caption("Preset")
 			.Options({std::begin(Model::PresetNames), std::end(Model::PresetNames)})
 			.Selection_Weak(Weak, [](auto& Self) { return size_t(Self.Coordinates.GetPreset()); })
@@ -157,7 +162,7 @@ namespace Durin::StaticMeshEditor
 		auto Copy = MNew<MButton>({.Caption = "Copy message", .OnClick = [Text = Status] {
 			Clipboard::Copy(Text->GetText());
 		}});
-		Copy->SetStyleRole(&FMonaStyles::Tool);
+		Copy->SetStyleName("Tool");
 		AddDialogFooter(*Root, Cancel, Submit, Copy);
 		return Root;
 	}
@@ -229,7 +234,7 @@ namespace Durin::StaticMeshEditor
 		Cancel->SetText(bImported ? "Close" : "Cancel");
 		Cancel->SetEnabled(!Operation);
 		const bool Failed = !LastError.empty() && (bAllowAssetMutation || bImported);
-		Status->SetStyleRole(Failed ? &FMonaStyles::ErrorText : Warning.empty() ? &FMonaStyles::Status : &FMonaStyles::Alert);
+		Status->SetStyleName(Failed ? "ErrorText" : Warning.empty() ? "Status" : "Alert");
 		if (Failed) Status->SetText("Error: " + LastError);
 		else Status->SetText(Warning.empty() ? "Asset: " + Validation.AssetPath.ToString() : Warning);
 		return true;

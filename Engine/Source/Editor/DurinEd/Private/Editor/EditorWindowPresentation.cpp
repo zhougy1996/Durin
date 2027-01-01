@@ -3,7 +3,6 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Application/GenericApplication.h"
 #include "Window/GenericWindow.h"
-#include "EditorStyle.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin
@@ -47,7 +46,7 @@ namespace Durin
 		if (!App.AddNativeWindow(Panel, false)) return false;
 		// GLFW may have created the hidden window on a display with another scale.
 		Panel->ReshapeWindow(Placement.Origin, Placement.Size * Scale);
-		if (App.SetSurfaceStyleSource(Panel, FEditorStyle::Get().GetSource()) && Panel->SetContent(Content))
+		if (App.SetSurfaceStyleSource(Panel, App.GetAppStyleSource()) && Panel->SetContent(Content))
 			return true;
 		Panel->RequestDestroyWindow();
 		return false;

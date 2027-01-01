@@ -13,7 +13,8 @@
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "Misc/StringHelper.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin
 {

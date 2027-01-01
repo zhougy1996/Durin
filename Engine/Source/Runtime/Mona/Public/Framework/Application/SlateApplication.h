@@ -15,7 +15,7 @@
 
 namespace Durin
 {
-	class FMonaStyleSet;
+	class FMonaNamedStyleSet;
 	class FUICommandList;
 	class MWidget;
 }
@@ -88,8 +88,11 @@ namespace Durin::Mona
 		MONA_API auto ReleaseGameInputCapture(const std::shared_ptr<FGenericWindow>& Window) -> void;
 		MONA_API auto PrepareSurfaces() -> void;
 		MONA_API auto GetWakeSchedule(double Now) const -> FMonaWakeSchedule;
-		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSet> Style) -> bool;
+		MONA_API auto SetSurfaceStyleSet(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaNamedStyleSet> Style) -> bool;
 		MONA_API auto SetSurfaceStyleSource(const std::shared_ptr<MWindow>& Window, std::shared_ptr<const FMonaStyleSource> Source) -> bool;
+		// Only hosts that explicitly bind this source follow the application theme.
+		auto SetAppStyleSource(std::shared_ptr<const FMonaStyleSource> Source) -> void { AppStyle = std::move(Source); }
+		auto GetAppStyleSource() const -> std::shared_ptr<const FMonaStyleSource> { return AppStyle; }
 		MONA_API auto SubmitSurfaces() -> void;
 		MONA_API auto InitializeRenderer(std::unique_ptr<FMonaRenderer> InRenderer) -> void;
 
@@ -179,6 +182,7 @@ namespace Durin::Mona
 		auto MakeWindow(const std::shared_ptr<MWindow>& InMonaWindow, bool bInShowImmediately) -> std::shared_ptr<FGenericWindow>;
 
 		static std::shared_ptr<FSlateApplication> CurrentApplication;
+		std::shared_ptr<const FMonaStyleSource> AppStyle;
 
 		// Strong ownership keeps all registered top-level and child windows alive.
 		std::vector<std::shared_ptr<MWindow>> Windows;

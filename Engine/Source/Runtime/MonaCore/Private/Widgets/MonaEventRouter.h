@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Containers/ArrayView.h"
 
 namespace Durin
 {
@@ -25,12 +27,12 @@ namespace Durin
 		};
 		static auto ProcessReply(const FReplyContext& Context, const std::shared_ptr<MWidget>& Handler,
 			const FMonaReply& Reply, const FMonaPointerEvent* Pointer = nullptr) -> bool;
-		using FPath = std::span<const FMonaArrangedWidget>;
+		using FPath = TConstArrayView<FMonaArrangedWidget>;
 
 		static auto Tunnel(FPath Path, auto&& Handle) -> std::shared_ptr<MWidget>
 		{
-			for (auto It = Path.rbegin(); It != Path.rend(); ++It)
-				if (Handle(*It)) return It->Widget;
+			for (size_t I = Path.size(); I-- > 0;)
+				if (Handle(Path[I])) return Path[I].Widget;
 			return {};
 		}
 
@@ -54,8 +56,8 @@ namespace Durin
 		static auto Transition(FPath Previous, FPath Next, auto&& Notify) -> void
 		{
 			const auto Common = CommonLength(Previous, Next);
-			for (const auto& Node : Previous.first(Previous.size() - Common)) Notify(Node, false);
-			for (const auto& Node : Next.first(Next.size() - Common)) Notify(Node, true);
+			for (const auto& Node : Previous.Slice(0, Previous.size() - Common)) Notify(Node, false);
+			for (const auto& Node : Next.Slice(0, Next.size() - Common)) Notify(Node, true);
 		}
 	};
 }

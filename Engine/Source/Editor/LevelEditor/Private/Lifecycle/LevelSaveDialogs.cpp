@@ -1,7 +1,10 @@
 #include "Lifecycle/LevelSaveDialogs.h"
 
 #include "DObject/AssetPath.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 #include "Framework/WorkspaceDialogForm.h"
 
 namespace Durin::LevelEditor
@@ -19,7 +22,7 @@ namespace Durin::LevelEditor
 		auto Details = MNew<MVerticalBox>({});
 		if (SaveAs)
 		{
-			Form->AddSlot({.Content = MNew<MLabel>({.Text = "Package path  ·  /Game/Maps/Level", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = {16, 0, 16, 4}}});
+			Form->AddSlot({.Content = MNew<MLabel>({.Text = "Package path  ·  /Game/Maps/Level", .Role = "Caption"}), .Layout = {.Padding = {16, 0, 16, 4}}});
 			View->Field = MNew<MEditableText>({.Text = "", .OnCommit = [Weak](const std::string&, EMonaTextCommit Reason) {
 				if (auto V = Weak.lock(); V && Reason != EMonaTextCommit::FocusTransfer) V->Decision = EDecision::Save;
 				return true;
@@ -31,7 +34,7 @@ namespace Durin::LevelEditor
 			Form->AddSlot({.Content = View->Field, .Layout = {.Padding = {16, 0, 16, 8}}});
 		}
 		else Details->AddSlot({.Content = MNew<MWrappedLabel>({.Text = std::move(UnsavedMessage)})});
-		View->Error = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
+		View->Error = MNew<MWrappedLabel>({.Text = "", .Role = "ErrorText"});
 		Details->AddSlot({.Content = View->Error, .Layout = {.Padding = {0, 4, 0, 0}}});
 		Scroll->AddSlot({.Content = Details});
 		Form->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 0, 16, 8}}});

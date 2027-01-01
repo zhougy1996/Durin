@@ -18,7 +18,6 @@
 #include "Components/SplineMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
-#include "Widgets/MControls.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Customizations/ActorComponentDetails.h"
 #include "Customizations/SplineEditorCustomizations.h"

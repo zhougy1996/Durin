@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Docking/TabManager.h"
 #include "MonaAPI.h"
 #include "Widgets/MWidget.h"
@@ -49,7 +50,7 @@ namespace Durin
 		auto Restore(const Dock::FNode& Node) -> bool;
 		auto TabCount() const -> size_t;
 		auto CanSplitAt(const Dock::FKey& Target) -> bool;
-		auto Reset(const Dock::FNode& Node, std::span<const std::shared_ptr<MDockingArea>> Retiring) -> bool;
+		auto Reset(const Dock::FNode& Node, TConstArrayView<std::shared_ptr<MDockingArea>> Retiring) -> bool;
 		auto HasCurrentProvider(const Dock::FKey& Key) const -> bool;
 		auto BringTabToFront(const Dock::FKey& Key) -> bool;
 		auto CloseTab(const Dock::FKey& Key, bool Remember) -> bool;

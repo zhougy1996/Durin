@@ -1,4 +1,5 @@
 #include "Docking/TabManager.h"
+#include "Containers/ArrayView.h"
 
 #include "Application/GenericApplication.h"
 #include "Framework/Application/SlateApplication.h"
@@ -288,7 +289,7 @@ namespace Durin::Dock
 		if (Areas.empty()) RestoredAreas = {{Profile.DefaultRoot}};
 		else
 		{
-			if (!Areas.front()->Reset(Profile.DefaultRoot, std::span(Areas).subspan(1))) return false;
+			if (!Areas.front()->Reset(Profile.DefaultRoot, TArrayView(Areas).Slice(1, Areas.size() - 1))) return false;
 			auto Retiring = std::move(Areas);
 			Areas = {Retiring.front()};
 			if (auto Session = Global.lock(); Session && Session->Root.get() == this) Session->SyncChildren();

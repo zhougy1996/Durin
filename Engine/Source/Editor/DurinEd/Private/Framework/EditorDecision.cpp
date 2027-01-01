@@ -5,6 +5,9 @@
 #include "Editor/EditorWindowPresentation.h"
 #include "Framework/WorkspaceDialogForm.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin
 {

@@ -1,9 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "PropertyEditor/DetailRowMenu.h"
-#include "Styling/MonaStyle.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
 #include "Widgets/MSplitter.h"
 
 namespace Durin::PropertyEditor
@@ -43,9 +45,9 @@ namespace Durin::PropertyEditor
 	private:
 		auto OnStyleChanged() -> void override
 		{
-			auto Style = FMonaStyleSet::Resolve(GetStyleSet()).Splitter;
+			auto Style = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaSplitterStyle>("Splitter");
 			Style.Normal.ScaleTintOpacity(.35f);
-			SetStyle(std::move(Style));
+			ApplyStyle(Style);
 		}
 		auto GetRange() const -> FRange override
 		{
@@ -74,14 +76,14 @@ namespace Durin::PropertyEditor
 		auto OnStyleChanged() -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+			const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
 			auto Rule = Bounds;
 			Rule.Min.y = Bounds.Max.y - 1;
-			auto Line = Styles.Splitter.Normal;
+			auto Line = Styles.GetWidgetStyle<FMonaSplitterStyle>("Splitter").Normal;
 			Line.ScaleTintOpacity(.25f);
 			Line.Paint(Out, Rule, Clip);
 			Bounds.Max.y = Rule.Min.y;
-			if (IsHovered()) Styles.Tool.Frame.Hovered.Paint(Out, Bounds, Clip);
+			if (IsHovered()) Styles.GetWidgetStyle<FMonaButtonStyle>("Tool").Frame.Hovered.Paint(Out, Bounds, Clip);
 		}
 	};
 

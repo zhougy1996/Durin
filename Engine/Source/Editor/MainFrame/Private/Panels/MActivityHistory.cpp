@@ -1,8 +1,11 @@
 #include "Panels/MActivityHistory.h"
-#include "Widgets/MListView.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Widgets/MIndexListView.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MTableView.h"
 
 namespace Durin::MainFrame
@@ -46,7 +49,7 @@ namespace Durin::MainFrame
 				SetContent(Body, {.Padding = Toast ? FMonaMargin{10, 8, 8, 8} : FMonaMargin{}});
 				auto Text = MNew<MVerticalBox>({});
 				Text->AddSlot({.Content = Message = MNew<MEllipsisLabel>({.Text = ""})});
-				Text->AddSlot({.Content = Details = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Status})});
+				Text->AddSlot({.Content = Details = MNew<MEllipsisLabel>({.Text = "", .Role = "Status"})});
 				Body->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill()});
 				// Completion must not turn a pending Cancel press into an action invocation.
 				if (Item.CanCancel())
@@ -137,11 +140,12 @@ namespace Durin::MainFrame
 		const auto Visible = MActivityToasts::VisibleToasts(Manager);
 		const auto Ordered = Visible | std::views::reverse;
 		const auto& Rows = GetChildren();
-		const auto Id = [](const auto& Row) { return static_cast<MActivityRow&>(*Row).GetId(); };
-		if (!std::ranges::equal(Rows, Ordered, {}, Id, &FNotification::Id))
+		bool Rebuild = Rows.Num() != Visible.size();
+		for (size_t I = 0; !Rebuild && I < Rows.Num(); ++I)
+			Rebuild = static_cast<MActivityRow&>(*Rows.GetChildAt(I)).GetId() != Ordered[I].Id;
+		if (Rebuild)
 		{
-			const auto Previous = Rows;
-			for (const auto& Row : Previous) RemoveChild(Row);
+			for (size_t I = Rows.Num(); I-- > 0;) RemoveChild(Rows.GetChildAt(I));
 			for (const auto& Item : Ordered)
 			{
 				auto Row = MNew<MActivityRow>({.Owner = Host, .Toast = &Item});
@@ -150,12 +154,8 @@ namespace Durin::MainFrame
 		}
 		else
 		{
-			size_t Index = 0;
-			for (const auto& Item : Ordered)
-			{
-				auto& Row = static_cast<MActivityRow&>(*Rows[Index++]);
-				Row.Update(Item);
-			}
+			for (size_t I = 0; I < Rows.Num(); ++I)
+				static_cast<MActivityRow&>(*Rows.GetChildAt(I)).Update(Ordered[I]);
 		}
 		SetCollapsed(Visible.empty());
 	}
@@ -165,7 +165,7 @@ namespace Durin::MainFrame
 		Host = &Args.Editor;
 		Args.Editor.GetNotificationManager().OnHistoryChanged.AddSP(shared_from_this(), &MActivityHistory::RequestWidgetUpdate);
 		auto Toolbar = MNew<MHorizontalBox>({});
-		Toolbar->AddSlot({.Content = Summary = MNew<MLabel>({.Text = "No activity this session", .Role = &FMonaStyles::Heading}),
+		Toolbar->AddSlot({.Content = Summary = MNew<MLabel>({.Text = "No activity this session", .Role = "Heading"}),
 			.Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 		Clear = MNew<MButton>({.Caption = "Clear history", .OnClick = [Owner = Host] {
 			if (auto* Current = Owner.Get()) Current->GetNotificationManager().ClearHistory();
@@ -193,7 +193,10 @@ namespace Durin::MainFrame
 			List->SetItemCount(static_cast<int32>(Count));
 		}
 		else
-			for (const auto& Row : List->GetRealizedRows())
+			for (size_t I = 0; I < List->GetNumRealizedRows(); ++I)
+			{
+				const auto Row = List->GetRealizedRowAt(I);
 				static_cast<MActivityRow&>(*Row->GetContent()).RefreshHistory(History);
+			}
 	}
 }

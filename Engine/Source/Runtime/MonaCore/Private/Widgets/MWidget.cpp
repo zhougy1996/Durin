@@ -15,11 +15,10 @@ namespace Durin
 		return Start < 0 ? Start - Padding : End + Padding;
 	}
 
-	auto MWidget::GetChildren() const -> const FMonaChildView&
+	auto MWidget::GetChildren() const -> const FMonaChildren&
 	{
-		static const std::vector<std::shared_ptr<FMonaChildSlot>> Empty;
-		static const FMonaChildView View{Empty, {}};
-		return View;
+		static const FMonaChildren Empty;
+		return Empty;
 	}
 
 	auto MWidget::BindAttribute(const void* Member, FMonaAttributeDefinition Definition, FEvaluate Evaluate) -> void
@@ -103,7 +102,8 @@ namespace Durin
 		const auto* Previous = GetStyleSet();
 		ArrangementIndex = {};
 		Root = Owner;
-		for (const auto& Child : GetChildren()) Child->SetRoot(Owner);
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
+			GetChildren().GetChildAt(I)->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
 		OnRootChanged();
 	}
@@ -118,7 +118,7 @@ namespace Durin
 		}
 	}
 
-	auto MWidget::GetStyleSet() const -> const FMonaStyleSet*
+	auto MWidget::GetStyleSet() const -> const FMonaNamedStyleSet*
 	{
 		return Root ? Root->Style.get() : nullptr;
 	}
@@ -126,7 +126,8 @@ namespace Durin
 	auto MWidget::RefreshStyle() -> void
 	{
 		OnStyleChanged();
-		for (const auto& Child : GetChildren()) Child->RefreshStyle();
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
+			GetChildren().GetChildAt(I)->RefreshStyle();
 	}
 
 	auto MWidget::GetAttributeDescriptor() const -> const FMonaAttributeDescriptor&
@@ -253,7 +254,8 @@ namespace Durin
 			Desired = {};
 			return;
 		}
-		for (const auto& Child : GetChildren()) Child->Measure();
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
+			GetChildren().GetChildAt(I)->Measure();
 		Desired = ComputeDesiredSize();
 	}
 

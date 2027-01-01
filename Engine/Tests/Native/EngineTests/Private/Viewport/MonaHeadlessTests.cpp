@@ -1,4 +1,8 @@
 #include "gtest/gtest.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaTextStyle.h"
 #include "../MonaTextChecks.h"
 
 #include "Application/MonaHeadlessApplication.h"
@@ -6,10 +10,74 @@
 #include "Rendering/MonaElementBatcher.h"
 #include "Rendering/MonaFontContext.h"
 #include "Rendering/MonaNullRenderer.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaStyleRegistry.h"
+#include "Styling/MonaWindowStyle.h"
 #include "Widgets/MonaWidgetRoot.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
+
+TEST(FMonaHeadlessTests, CoreStylePublishesTypedDefaultsWithoutAnApplication)
+{
+	using namespace Durin;
+	const auto Core = MonaCoreStyle::Get();
+	ASSERT_TRUE(Core);
+	EXPECT_EQ(MonaStyleRegistry::Find("CoreStyle"), Core);
+	EXPECT_TRUE(Core->GetFallbackKeys().IsEmpty());
+	const auto* Window = Core->FindWidgetStyle<FMonaWindowStyle>("Window");
+	ASSERT_NE(Window, nullptr);
+	EXPECT_FALSE(Window->Background);
+	const auto* Tree = Core->FindWidgetStyle<FMonaIconStyle>("TreeExpander");
+	ASSERT_NE(Tree, nullptr);
+	EXPECT_EQ(*Tree, FMonaIconStyle::TreeArrow());
+	const auto* Dock = Core->FindWidgetStyle<FMonaDockStyle>("Dock");
+	ASSERT_NE(Dock, nullptr);
+	EXPECT_TRUE(std::ranges::contains(Core->GetResources(), Dock->Close.Image));
+
+	FMonaStyleSetBuilder Builder("Test.Application", Core);
+	auto Primary = Core->GetWidgetStyle<FMonaButtonStyle>("Primary");
+	Primary.Label.Padding += 4;
+	ASSERT_TRUE(Builder.Add("Primary", Primary));
+	const auto Theme = Builder.Build();
+	ASSERT_TRUE(Theme);
+	EXPECT_EQ(Theme->GetWidgetStyle<FMonaButtonStyle>("Primary"), Primary);
+	EXPECT_NE(Core->GetWidgetStyle<FMonaButtonStyle>("Primary"), Primary);
+	EXPECT_EQ(Theme->GetWidgetStyle<FMonaBrush>("SuccessMark"), FMonaBrush::Solid(0xff58b73a));
+	EXPECT_EQ(Theme->GetWidgetStyle<FMonaBrush>("RunningOutline").Draw, EMonaBrushDraw::None);
+}
+
+TEST(FMonaHeadlessTests, NamedStylesValidateBrushPayloadsAndEnumerateNestedArtwork)
+{
+	using namespace Durin;
+	const auto ImagePixels = std::array<uint8, 4>{1, 2, 3, 255};
+	const auto Image = FMonaImageData::Create(1, 1, ImagePixels);
+	FMonaBrush Missing{.Draw = EMonaBrushDraw::Image, .Size = {16, 16}};
+	EXPECT_TRUE(Missing.HasValidGeometry());
+	FMonaComboStyle Combo;
+	Combo.Option.Highlight = Missing;
+	FMonaStyleSetBuilder Builder("Test.Mona");
+	ASSERT_TRUE(Builder.Add("InvalidCombo", Combo));
+	ASSERT_TRUE(Builder.Add("InvalidBrush", Missing));
+	Combo.Option.Highlight.Image = Image;
+	Combo.PopupShadow = Combo.Option.Highlight;
+	ASSERT_TRUE(Builder.Add("Popup", Combo));
+	ASSERT_TRUE(Builder.Add("Hidden", FMonaBrush{}));
+	const auto Set = Builder.Build();
+	ASSERT_TRUE(Set);
+	EXPECT_TRUE(std::ranges::contains(Set->GetFallbackKeys(), FName("InvalidCombo")));
+	EXPECT_TRUE(std::ranges::contains(Set->GetFallbackKeys(), FName("InvalidBrush")));
+	EXPECT_TRUE(Set->GetWidgetStyle<FMonaBrush>("InvalidBrush").IsValid());
+	EXPECT_FALSE(std::ranges::contains(Set->GetFallbackKeys(), FName("Hidden")));
+	EXPECT_EQ(Set->GetWidgetStyle<FMonaComboStyle>("Popup").Option.Highlight.Image, Image);
+	const auto Images = Set->GetResources();
+	EXPECT_EQ(std::ranges::count(Images, Image), 1);
+	EXPECT_TRUE(std::ranges::contains(Images, Combo.Arrow.Normal.Image));
+}
 
 TEST(FMonaHeadlessTests, RetainedViewportSamplesTheCurrentProducerAndLeasesOnlySubmittedResources)
 {

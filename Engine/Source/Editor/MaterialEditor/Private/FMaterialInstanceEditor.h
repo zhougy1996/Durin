@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "MaterialEditorUI.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "Settings/EditorSettings.h"

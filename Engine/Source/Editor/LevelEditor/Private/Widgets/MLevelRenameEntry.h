@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
 #include "Workspace/LevelEditorCommands.h"
 
 namespace Durin::LevelEditor

@@ -1,7 +1,15 @@
 #include "PropertyEditor/MDetailRows.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "PropertyEditor/DetailRowLayout.h"
 #include "EditorIcons.h"
 #include "Mona.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::PropertyEditor
 {
@@ -15,7 +23,7 @@ namespace Durin::PropertyEditor
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			if (bInline) return;
-			auto Rule = FMonaStyleSet::Resolve(GetStyleSet()).Splitter.Normal;
+			auto Rule = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaSplitterStyle>("Splitter").Normal;
 			Rule.ScaleTintOpacity(.5f);
 			Bounds.Min.y = Bounds.Max.y - 1;
 			Rule.Paint(Out, Bounds, Clip);
@@ -32,7 +40,7 @@ namespace Durin::PropertyEditor
 		IsExpanded = std::move(Expanded);
 		Header = MNew<MHorizontalBox>({});
 		Caption = MNew<MEllipsisLabel>({.Text = Favorite ? "★ " + Group.Label : Group.Label,
-			.Role = Depth ? &FMonaStyles::Label : &FMonaStyles::Heading});
+			.Role = Depth ? "Label" : "Heading"});
 		// Keep the distinguishing suffix when vector labels share a long prefix.
 		if (Group.bInlineComponents) Caption->SetMiddleEllipsis(true);
 		Title = Header;
@@ -92,10 +100,10 @@ namespace Durin::PropertyEditor
 	auto MDetailGroupRow::OnStyleChanged() -> void
 	{
 		if (!Save) return;
-		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
-		auto Style = Styles.Tool;
+		const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
+		auto Style = Styles.GetWidgetStyle<FMonaButtonStyle>("Tool");
 		Style.Frame.Background = Style.Frame.Hovered = Style.Frame.Pressed = Style.Frame.Disabled = FMonaBrush::Solid(0);
-		Style.Frame.Focus = FMonaBrush::Solid(Styles.Dock.Active.Tint, {2, 2});
+		Style.Frame.Focus = FMonaBrush::Solid(Styles.GetWidgetStyle<FMonaDockStyle>("Dock").Active.Tint, {2, 2});
 		std::static_pointer_cast<MButton>(Title)->SetStyle(Style);
 		UpdateCaption();
 	}
@@ -103,13 +111,13 @@ namespace Durin::PropertyEditor
 	auto MDetailGroupRow::UpdateCaption() -> void
 	{
 		if (!Arrow) return;
-		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
-		auto Text = GroupDepth ? Styles.Label : Styles.Heading;
+		const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
+		auto Text = GroupDepth ? Styles.GetWidgetStyle<FMonaLabelStyle>("Label") : Styles.GetWidgetStyle<FMonaLabelStyle>("Heading");
 		const bool Hovered = Title->IsHovered();
-		if (!Hovered) Text.Text.Foreground = Styles.SecondaryText.Text.Foreground;
+		if (!Hovered) Text.Text.Foreground = Styles.GetWidgetStyle<FMonaLabelStyle>("SecondaryText").Text.Foreground;
 		Caption->SetStyle(Text);
 		Arrow->SetBrush(EditorIcon(IsExpanded.Get() ? EEditorIcon::Collapse : EEditorIcon::Expand,
-			Hovered ? Text.Text.Foreground : Styles.Caption.Text.Foreground));
+			Hovered ? Text.Text.Foreground : Styles.GetWidgetStyle<FMonaLabelStyle>("Caption").Text.Foreground));
 	}
 
 	auto MDetailGroupRow::RefreshHeader(const FDetailGroup& Group, bool Favorite) -> void

@@ -1,8 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "EditorToolbar.h"
-#include "Styling/MonaStyle.h"
 #include "Widgets/MViewport.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Viewport/MLevelViewport.h"
@@ -78,7 +80,7 @@ namespace Durin::LevelEditor
 			};
 			FrameRate = MNew<MButton>({.OnClick = ToggleSummary});
 			FrameRate->SetContent(Rate, {.Vertical = EMonaAlign::Center});
-			FrameRate->SetStyleRole(&FMonaStyles::Tool);
+			FrameRate->SetStyleName("Tool");
 			FrameRate->SetName("ViewportStatistics");
 			FrameRate->SetToolTipText("Toggle frame summary");
 			Readouts->AddSlot({.Content = FrameRate, .Placement = {.Limits = {FrameRateWidth, FrameRateWidth}},
@@ -107,11 +109,11 @@ namespace Durin::LevelEditor
 			Stack->AddSlot({.Content = CameraBox, .Placement = 1, .Layout = {.Padding = {Margin, Margin, Margin, Margin},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End}});
 			auto Rows = MNew<MVerticalBox>({});
-			Rows->AddSlot({.Content = MNew<MLabel>({.Text = "Frame Summary", .Role = &FMonaStyles::Heading})});
+			Rows->AddSlot({.Content = MNew<MLabel>({.Text = "Frame Summary", .Role = "Heading"})});
 			Rows->AddSlot({.Content = Unavailable});
 			VisitViewportSummary({}, 0, [&](const char* Title, const std::string&) {
 				auto Row = MNew<MHorizontalBox>({});
-				Row->AddSlot({.Content = MNew<MLabel>({.Text = Title, .Role = &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill()});
+				Row->AddSlot({.Content = MNew<MLabel>({.Text = Title, .Role = "Caption"}), .Placement = FMonaBoxSize::Fill()});
 				Values.push_back(MNew<MLabel>({.Text = ""}));
 				Row->AddSlot({.Content = Values.back()});
 				Metrics->AddSlot({.Content = Row});
@@ -129,7 +131,7 @@ namespace Durin::LevelEditor
 			Summary->SetCollapsed(true);
 			Stack->AddSlot({.Content = Summary, .Placement = 1, .Layout = {.Padding = {4, 4, 4, 4},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Start}});
-			Stack->AddSlot({.Content = ContextMenu.Layer, .Placement = 2});
+			Stack->AddSlot({.Content = ContextMenu.GetLayer(), .Placement = 2});
 			AddSlot({.Content = Stack, .Placement = FMonaBoxSize::Fill()});
 			Refresh(false, {});
 		}
@@ -152,7 +154,7 @@ namespace Durin::LevelEditor
 			const auto Size = Scene->GetArrangedGeometry().GetLocalSize();
 			const bool Show = Expanded && Size.x >= 256 && Size.y >= 300;
 			Summary->SetCollapsed(!Show);
-			FrameRate->SetStyleRole(Expanded ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			FrameRate->SetStyleName(Expanded ? "CheckedTool" : "Tool");
 			return Show;
 		}
 
@@ -177,10 +179,10 @@ namespace Durin::LevelEditor
 		}
 
 	private:
-		class MCameraCard final : public TMonaStyled<MVerticalBox, &FMonaStyles::Border>
+		class MCameraCard final : public MVerticalBox
 		{
 			FMonaFrameStyle Frame;
-			auto ApplyStyle(const FMonaFrameStyle& Value) -> void override
+			auto ApplyStyle(const FMonaFrameStyle& Value) -> void
 			{
 				if (Frame == Value) return;
 				Frame = Value;
@@ -199,6 +201,12 @@ namespace Durin::LevelEditor
 			{
 				const auto Accent = Frame.Focus.Shape.OutlineWidth > 0 ? Frame.Focus.Shape.OutlineColor : Frame.Focus.Tint;
 				FMonaBrush::Rounded(0, MCameraPreview::Radius, 1, Accent).Paint(Out, Bounds, Clip);
+			}
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaFrameStyle>("Border"));
 			}
 		};
 
@@ -260,8 +268,8 @@ namespace Durin::LevelEditor
 		std::weak_ptr<FViewportRenderOptions> RenderOptions;
 		std::shared_ptr<MLevelViewport> Scene;
 		std::shared_ptr<MCameraPreview> Preview;
-		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		std::shared_ptr<MEllipsisLabel> CameraName = MNew<MEllipsisLabel>({.Text = "Camera Preview", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MEllipsisLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
+		std::shared_ptr<MEllipsisLabel> CameraName = MNew<MEllipsisLabel>({.Text = "Camera Preview", .Role = "Caption"});
 		std::shared_ptr<MSizeBox> CameraBox = MNew<MSizeBox>({});
 	};
 }

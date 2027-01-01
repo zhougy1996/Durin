@@ -57,7 +57,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FMenuStack::DismissOutside(FMonaWidgetRoot& Root, std::span<const FMonaArrangedWidget> Path,
+	auto FMenuStack::DismissOutside(FMonaWidgetRoot& Root, TConstArrayView<FMonaArrangedWidget> Path,
 		FVector2f Position) -> bool
 	{
 		if (!Owner) return false;
@@ -216,8 +216,8 @@ namespace Durin
 	{
 		if (!Content || !Content->IsVisible() || !Content->IsEnabled()) return {};
 		if (Content->SupportsKeyboardFocus()) return Content;
-		for (const auto& Child : Content->GetChildren())
-			if (auto Focus = FindFocus(Child)) return Focus;
+		for (size_t I = 0; I < Content->GetChildren().Num(); ++I)
+			if (auto Focus = FindFocus(Content->GetChildren().GetChildAt(I))) return Focus;
 		return {};
 	}
 

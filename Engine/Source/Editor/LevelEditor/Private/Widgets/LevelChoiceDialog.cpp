@@ -12,7 +12,9 @@
 #include "Misc/StringHelper.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 #include "Widgets/MSearchBox.h"
 #include "Workspace/LevelEditorContext.h"
 
@@ -30,8 +32,8 @@ namespace Durin::LevelEditor
 
 			std::vector<FRow> Rows;
 			std::shared_ptr<MScrollBox> Scroll = MNew<MScrollBox>({});
-			std::shared_ptr<MLabel> Count = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-			std::shared_ptr<MLabel> Empty = MNew<MWrappedLabel>({.Text = "No matches. Try another search.", .Role = &FMonaStyles::Caption});
+			std::shared_ptr<MLabel> Count = MNew<MLabel>({.Text = "", .Role = "Caption"});
+			std::shared_ptr<MLabel> Empty = MNew<MWrappedLabel>({.Text = "No matches. Try another search.", .Role = "Caption"});
 
 			auto Filter(std::string_view Query) -> void
 			{
@@ -55,7 +57,7 @@ namespace Durin::LevelEditor
 				Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Name})});
 				if (Detail == Name) Detail.clear();
 				if (!Detail.empty())
-					Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Detail, .Role = &FMonaStyles::Caption})});
+					Text->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Detail, .Role = "Caption"})});
 				Content->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 				if (Current)
 				{
@@ -65,7 +67,7 @@ namespace Durin::LevelEditor
 				}
 				auto Button = MNew<MButton>({.OnClick = std::move(Select), .Content = Content, .Layout = {.Padding = {12, 6, 12, 6}}});
 				Button->SetToolTipText(Detail.empty() ? Name : Name + "\n" + Detail);
-				if (Current) Button->SetStyleRole(&FMonaStyles::Primary);
+				if (Current) Button->SetStyleName("Primary");
 				Rows.push_back({Button, StringUtils::FoldAscii(Name + " " + Detail)});
 			}
 
@@ -83,7 +85,7 @@ namespace Durin::LevelEditor
 				Form->AddSlot({.Content = Search, .Layout = {.Padding = {16, 0, 16, 10}}});
 				if (!Warning.empty())
 				{
-					auto Notice = MNew<MEllipsisLabel>({.Text = Warning, .Role = &FMonaStyles::Alert});
+					auto Notice = MNew<MEllipsisLabel>({.Text = Warning, .Role = "Alert"});
 					Notice->SetToolTipText(Warning);
 					Form->AddSlot({.Content = Notice, .Layout = {.Padding = {16, 0, 16, 6}}});
 				}

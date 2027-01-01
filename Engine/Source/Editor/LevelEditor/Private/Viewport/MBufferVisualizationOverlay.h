@@ -4,7 +4,7 @@
 #include "BufferVisualizationData.h"
 #include "BufferVisualizationLayout.h"
 #include "Viewport/LevelEditorViewportClient.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::LevelEditor
 {
@@ -35,8 +35,8 @@ namespace Durin::LevelEditor
 			}
 			if (!Status)
 			{
-				for (auto& Label : Labels) AppendChild(Label = MNew<MCaption>({.Role = &FMonaStyles::OverlayText}));
-				AppendChild(Status = MNew<MCaption>({.Role = &FMonaStyles::OverlayText}));
+				for (auto& Label : Labels) AppendChild(Label = MNew<MCaption>({.Role = "OverlayText"}));
+				AppendChild(Status = MNew<MCaption>({.Role = "OverlayText"}));
 			}
 			SetCollapsed(false);
 			if (View.Width != Extent.Width || View.Height != Extent.Height)

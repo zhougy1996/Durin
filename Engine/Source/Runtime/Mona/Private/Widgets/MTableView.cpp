@@ -1,5 +1,7 @@
 #include "Widgets/MTableView.h"
-#include "Widgets/MListView.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Widgets/MTableViewBase.h"
 
 namespace Durin
 {
@@ -7,7 +9,7 @@ namespace Durin
 
 	namespace
 	{
-		class MTableScrollBar final : public TMonaStyled<MLeafWidget, &FMonaStyles::TableScrollBar>
+		class MTableScrollBar final : public MLeafWidget
 		{
 		public:
 			struct FArguments { std::shared_ptr<MTableViewBase> Body; };
@@ -33,7 +35,7 @@ namespace Durin
 				return {Track, Travel};
 			}
 
-			auto ApplyStyle(const FMonaTableScrollBarStyle& Value) -> void override
+			auto ApplyStyle(const FMonaTableScrollBarStyle& Value) -> void
 			{
 				if (Style == Value) return;
 				const bool Resize = Value.Thickness != Style.Thickness;
@@ -115,6 +117,12 @@ namespace Durin
 			FMonaTableScrollBarStyle Style;
 			FMonaRect PressTrack;
 			float PressTravel = 0, PressContent = 0, Grab = 0;
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaTableScrollBarStyle>("TableScrollBar"));
+			}
 		};
 	}
 

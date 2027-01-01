@@ -16,6 +16,10 @@
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::MaterialEditor::Controls
 {

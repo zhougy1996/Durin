@@ -1,10 +1,17 @@
 #include "gtest/gtest.h"
+#include "Containers/ArrayView.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "Rendering/MonaRenderBatch.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Rendering/MonaResourceBindings.h"
 #include "Rendering/MonaArtworkAtlas.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MonaWidgetRoot.h"
 
@@ -73,14 +80,17 @@ TEST(FMonaControls, ThemeSwapsRetireAllButCurrentAndInFlightArtwork)
 			++Uploads;
 			return new FTestTexture();
 		};
-		std::weak_ptr<const FMonaStyleSet> Previous;
+		std::weak_ptr<const FMonaNamedStyleSet> Previous;
 		for (int I = 0; I < 128; ++I)
 		{
-			FMonaStyles Values;
-			Values.Border.Background = {EMonaBrushDraw::Box, 0xffffffff,
-				FMonaImageData::Create(2, 2, std::array<uint8, 16>{uint8(I)}), {16, 16},
+			FMonaFrameStyle BorderStyle;
+			const auto BorderPixels = std::array<uint8, 16>{uint8(I)};
+			BorderStyle.Background = {EMonaBrushDraw::Box, 0xffffffff,
+				FMonaImageData::Create(2, 2, BorderPixels), {16, 16},
 				{{0, 0}, {1, 1}}, {0.25f, 0.25f, 0.25f, 0.25f}};
-			auto Set = FMonaStyleSet::Create(std::move(Values));
+			FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+			ASSERT_TRUE(Builder.Add("Border", BorderStyle));
+			auto Set = Builder.Build();
 			Root.SetStyleSet(Set);
 			const auto Snapshot = Root.Update();
 			EXPECT_TRUE(Previous.expired());
@@ -184,7 +194,7 @@ TEST(FMonaSurfaceTests, MultiScaleIconsRemainBoundedAcrossWindowsAndRevisions)
 	{
 		std::array<uint8, 8 + (16 + 25 + 36 + 64) * 4> Bytes{};
 		Bytes[7] = 1;
-		auto Load = [&](uint64 Revision, std::span<const uint8> Data) {
+		auto Load = [&](uint64 Revision, TConstArrayView64<uint8> Data) {
 			return FMonaBrush::Icon(FMonaIconResource::Load("Search", Revision, 4, Data), 0xff112233);
 		};
 		auto Brush = Load(1, Bytes);
@@ -222,7 +232,7 @@ TEST(FMonaSurfaceTests, MultiScaleIconsRemainBoundedAcrossWindowsAndRevisions)
 			}
 		}
 		Old = Held.ResourceFor(Held.BatchData.Batches.front().Image).Artwork;
-		for (auto Invalid : {Load(2, Bytes), Load(1, {}), Load(1, std::span(Bytes).first(90))})
+		for (auto Invalid : {Load(2, Bytes), Load(1, {}), Load(1, TArrayView(Bytes).Slice(0, 90))})
 		{
 			Icon->SetBrush(Invalid);
 			EXPECT_TRUE(A.Update()->empty());
@@ -358,7 +368,8 @@ TEST(FMonaSurfaceTests, ArtworkAtlasDilatesEdgesRemapsSubrectsAndKeepsPublishedP
 	auto Tiled = B;
 	Tiled.UV.Max.x = 2;
 	auto Large = B;
-	Large.Payload = FMonaImageData::Create(33, 1, std::array<uint8, 132>{});
+	const auto LargePixels = std::array<uint8, 132>{};
+	Large.Payload = FMonaImageData::Create(33, 1, LargePixels);
 	auto Fallback = Build({A, B, Tiled, Large});
 	EXPECT_TRUE(std::ranges::contains(Fallback.Resources, B.GetArtwork(), &Mona::FMonaBatchResource::Artwork));
 	EXPECT_EQ(Fallback.BatchData.GetQuads()[2].UV, Tiled.UV);
@@ -386,8 +397,11 @@ TEST(FMonaSurfaceTests, AtlasBoundsResidencyAcrossOverflowWindowsDpiAndStyleChan
 		{
 			FMonaWindowElementList Paint;
 			for (uint8 I = 0; I < 51; ++I)
+			{
+				const auto PagePixels = std::vector<uint8>(Side * Side * 4, I);
 				Paint.push_back({.Bounds = Rect, .Clip = Rect, .Color = 0xffffffff,
-					.Payload = FMonaImageData::Create(Side, Side, std::vector<uint8>(Side * Side * 4, I))});
+					.Payload = FMonaImageData::Create(Side, Side, PagePixels)});
+			}
 			auto Packet = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size, &Atlas);
 			Cache.Resolve(Packet, Upload);
 			EXPECT_TRUE(Retired.expired());
@@ -549,8 +563,9 @@ TEST(FMonaSurfaceTests, CachedViewportsRebindSharedTexturesAndSkipMissingProduce
 	A->Receipt = B->Receipt = std::make_shared<FViewportOutputReceipt>();
 	const FMonaDrawElement Solid{Rect, Rect, 0xffffffff};
 	auto Icon = [&](uint8 Color) {
+		const auto IconPixels = std::array<uint8, 4>{Color, 0, 0, 255};
 		return FMonaDrawElement{.Bounds = Rect, .Clip = Rect, .Color = 0xffffffff,
-			.Payload = FMonaImageData::Create(1, 1, std::array<uint8, 4>{Color, 0, 0, 255})};
+			.Payload = FMonaImageData::Create(1, 1, IconPixels)};
 	};
 	const auto Left = Icon(1), Right = Icon(2);
 	auto Images = std::make_shared<const FMonaWindowElementList>(FMonaWindowElementList{
@@ -649,8 +664,11 @@ TEST(FMonaSurfaceTests, CachedGeometryFollowsPublicationExtentAtlasEvictionAndSu
 	auto Make = [&](uint8 Value) {
 		FMonaWindowElementList Paint;
 		for (uint8 I = 0; I < 2; ++I)
+		{
+			const auto TilePixels = std::array<uint8, 4>{Value, I, 0, 255};
 			Paint.push_back({.Bounds = Rect, .Clip = Rect, .Color = 0xffffffff,
-				.Payload = FMonaImageData::Create(1, 1, std::array<uint8, 4>{Value, I, 0, 255})});
+				.Payload = FMonaImageData::Create(1, 1, TilePixels)});
+		}
 		return std::make_shared<const FMonaWindowElementList>(std::move(Paint));
 	};
 	auto List = Make(1);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Templates/GuardValue.h"
 
 #include "Widgets/MonaInvalidationRoot.h"
@@ -12,7 +13,7 @@ namespace Durin
 	// Shared by roots in one UI domain. Only the publisher holds mutable access.
 	struct FMonaStyleSource
 	{
-		std::shared_ptr<const FMonaStyleSet> Current;
+		std::shared_ptr<const FMonaNamedStyleSet> Current;
 	};
 
 	enum class EMonaWakeReason : uint32
@@ -77,7 +78,7 @@ namespace Durin
 			return Depth < GetMenuCount() ? Menus.Stack[Depth]->Layer : FMonaPopupLayer{};
 		}
 		// Coalesce requests until the next layout or publication boundary.
-		auto SetStyleSet(std::shared_ptr<const FMonaStyleSet> Value) -> void
+		auto SetStyleSet(std::shared_ptr<const FMonaNamedStyleSet> Value) -> void
 		{
 			SetStyleSource(Value ? std::make_shared<FMonaStyleSource>(std::move(Value)) : nullptr);
 		}
@@ -93,7 +94,7 @@ namespace Durin
 		MONACORE_API auto Inspect(FVector2f Pixels) -> std::vector<FMonaWidgetInspection>;
 #endif
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Publisher.Snapshot; }
-		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
+		auto GetPublishedStyle() const -> const FMonaNamedStyleSet* { return Style.get(); }
 		auto GetStyleSource() const -> const std::shared_ptr<const FMonaStyleSource>& { return StyleSource; }
 		struct FToolTipTarget
 		{
@@ -171,18 +172,18 @@ namespace Durin
 		auto ChangeHover(const FWidgetPath& Next) -> void;
 
 		std::shared_ptr<MWidget> Content;
-		std::shared_ptr<const FMonaStyleSet> Style;
+		std::shared_ptr<const FMonaNamedStyleSet> Style;
 		std::shared_ptr<const FMonaStyleSource> StyleSource;
-		auto RequestedStyle() const -> const std::shared_ptr<const FMonaStyleSet>&
+		auto RequestedStyle() const -> const std::shared_ptr<const FMonaNamedStyleSet>&
 		{
-			static const std::shared_ptr<const FMonaStyleSet> Empty;
+			static const std::shared_ptr<const FMonaNamedStyleSet> Empty;
 			return StyleSource ? StyleSource->Current : Empty;
 		}
 		std::weak_ptr<MWindow> HostWindow;
 		FVector2d DesktopOrigin{};
 		float DesktopScale = 1.f;
 		FMenuStack& Menus = Session.GetMenuStack();
-		auto MenuEntries() const { return std::span(Menus.Stack).first(GetMenuCount()); }
+		auto MenuEntries() const -> TConstArrayView<std::shared_ptr<FMenuStack::FMenu>>;
 		auto DesktopUser() const -> FMonaUser& { return Session.Users[0]; }
 		std::optional<FMonaRect> PopupWorkArea;
 		double DoubleClickInterval = .5;
@@ -256,7 +257,7 @@ namespace Durin
 			{
 				std::vector<std::vector<size_t>> Cells;
 				size_t Columns = 0;
-				auto Rebuild(FVector2f Extent, std::span<const FMonaWidgetProxy> Layout) -> void;
+				auto Rebuild(FVector2f Extent, TConstArrayView<FMonaWidgetProxy> Layout) -> void;
 				auto Move(size_t Index, FMonaRect Old, FMonaRect New) -> void;
 				auto Cell(FVector2f Position) const -> size_t;
 			} HitGrid;

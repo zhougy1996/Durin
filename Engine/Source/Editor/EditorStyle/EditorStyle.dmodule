@@ -6,5 +6,8 @@
         "Core",
         "MonaCore",
         "Mona"
+    ],
+    "PrivateDependencies": [
+        "CoreDObject"
     ]
 }

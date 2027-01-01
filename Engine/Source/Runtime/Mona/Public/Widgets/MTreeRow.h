@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Widgets/MListView.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MTableRow.h"
 
 namespace Durin
 {

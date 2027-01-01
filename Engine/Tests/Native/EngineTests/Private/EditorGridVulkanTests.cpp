@@ -27,7 +27,12 @@
 #include "Rendering/MonaRHIRenderingPolicy.h"
 #include "Rendering/MonaArtworkAtlas.h"
 #include "EditorStyle.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MTableRow.h"
 #endif
 #include "DynamicRHI.h"
 #include "Materials/Material.h"
@@ -382,7 +387,8 @@ namespace Durin
 		const FMonaRect Full{{}, Size};
 		const std::array<uint8, 16> Pixels{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 255, 255, 255};
 		auto A = FMonaImageData::Create(2, 2, Pixels);
-		auto B = FMonaImageData::Create(1, 1, std::array<uint8, 4>{255, 0, 255, 255});
+		const auto ImagePixels = std::array<uint8, 4>{255, 0, 255, 255};
+		auto B = FMonaImageData::Create(1, 1, ImagePixels);
 		auto Mask = std::make_shared<FMonaTextMask>();
 		Mask->Width = Mask->Height = 1;
 		Mask->Pixels = {128};

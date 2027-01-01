@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "Widgets/MTableRow.h"
 
 namespace Durin
 {

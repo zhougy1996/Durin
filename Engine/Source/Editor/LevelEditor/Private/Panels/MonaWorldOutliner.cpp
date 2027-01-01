@@ -1,4 +1,9 @@
 #include "Panels/MonaWorldOutliner.h"
+#include "Containers/ArrayView.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "Workspace/LevelEditorCommands.h"
 
 #include "DObject/WeakObjectPtr.h"
@@ -9,10 +14,17 @@
 #include "Engine/Level.h"
 #include "Logging/LogMacros.h"
 #include "Panels/ActorMenu.h"
-#include "Panels/WorldOutlinerPresentation.h"
+#include "Panels/LevelEditorPresentation.h"
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Panels/WorldOutlinerTreeSelection.h"
-#include "Widgets/MControls.h"
+#include "Framework/Commands/UICommandList.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MTreeView.h"
+#include "Widgets/MModalLayer.h"
+#include "Widgets/SMenuAnchor.h"
 #include "Widgets/MLevelRenameEntry.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MResponsiveRow.h"
@@ -24,27 +36,15 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto ActorMark(AActor* Actor) -> EEditorIcon
-		{
-			switch (ClassifyWorldOutlinerActorIcon(Actor))
-			{
-			case EWorldOutlinerIcon::Camera: return EEditorIcon::Camera;
-			case EWorldOutlinerIcon::DirectionalLight: return EEditorIcon::Light;
-			case EWorldOutlinerIcon::StaticMesh: return EEditorIcon::Mesh;
-			case EWorldOutlinerIcon::PlayerStart: return EEditorIcon::PlayerStart;
-			default: return EEditorIcon::Actor;
-			}
-		}
-
 		// As in SceneOutliner, act on pointer down. No capture or focus survives row recycling.
-		class MVisibilityCell final : public TMonaStyled<MBorder, &FMonaStyles::Tool>
+		class MVisibilityCell final : public MBorder
 		{
 		public:
 			std::function<void(FOutlinerItem)> Toggle;
 			FOutlinerItem Item;
 
 		private:
-			auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
+			auto ApplyStyle(const FMonaButtonStyle& Style) -> void { ApplyFrame(Style.Frame); }
 			auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override
 			{
 				return OnMouseButtonDown(Geometry, Event);
@@ -56,6 +56,12 @@ namespace Durin::LevelEditor
 				if (!Item) return FMonaReply::Unhandled();
 				Toggle(Item);
 				return FMonaReply::Handled();
+			}
+
+		protected:
+			auto OnStyleChanged() -> void override
+			{
+				ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>("Tool"));
 			}
 		};
 
@@ -81,7 +87,7 @@ namespace Durin::LevelEditor
 				const auto Folder = Source.ResolveFolder(Id);
 				const auto& Model = Source.GetModel();
 				const bool IsLevel = Folder && !Folder->IsValid();
-				SetItem(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorMark(Actor)),
+				SetItem(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorIcon(Actor)),
 					IsLevel ? LevelName : Id->Name, IsLevel ? "Level" : Id->TypeLabel);
 				SetHighlightText(IsLevel ? std::string_view{} : std::string_view(Model.GetFilter()));
 				Eye->Item = Actor ? Id : nullptr;
@@ -165,9 +171,9 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FWorldOutlinerTreeDragDrop> DragDrop;
 		std::shared_ptr<MTreeView<FOutlinerItem>> Tree;
 		std::shared_ptr<MSearchBox> Search;
-		std::shared_ptr<MLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		std::shared_ptr<MLabel> Summary = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
-		std::shared_ptr<MLabel> Count = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MLabel> Status = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
+		std::shared_ptr<MLabel> Summary = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
+		std::shared_ptr<MLabel> Count = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
 		std::shared_ptr<MButton> ToggleVisibility;
 		std::shared_ptr<MButton> ToggleIcon;
 		std::optional<bool> Hidden;
@@ -219,8 +225,9 @@ namespace Durin::LevelEditor
 			const FOutlinerItem Id{Folder ? Hierarchy.FindFolder(*Folder)
 				: Hierarchy.FindActor(std::get<TObjectKey<AActor>>(Target.Item).ResolveObjectPtr())};
 			if (!Id) return;
-			for (const auto& Widget : Tree->GetRealizedRows())
+			for (size_t I = 0; I < Tree->GetNumRealizedRows(); ++I)
 			{
+				const auto Widget = Tree->GetRealizedRowAt(I);
 				auto Row = std::static_pointer_cast<MOutlinerRow>(Widget);
 				if (Tree->ItemFromWidget(*Row) != Id) continue;
 				EditingRow = Row;
@@ -352,7 +359,7 @@ namespace Durin::LevelEditor
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
 			Tree = MNew<MTreeView<FOutlinerItem>>({.ItemHeight = MTreeRow::RegularHeight, .TreeItemsSource =
-				TMonaItemsSource<FOutlinerItem>([Weak]() -> std::span<const FOutlinerItem> {
+				TMonaItemsSource<FOutlinerItem>([Weak]() -> TConstArrayView<FOutlinerItem> {
 					if (auto Self = Weak.lock()) return Self->Hierarchy.GetRoots();
 					return {};
 				}), .OnGenerateRow = [Weak, &Owner](FOutlinerItem Id, const std::shared_ptr<MTableViewBase>&) {
@@ -498,9 +505,9 @@ namespace Durin::LevelEditor
 				}
 			};
 			ToggleVisibility = MNew<MButton>({.Caption = "Hide selected", .OnClick = Toggle});
-			ToggleVisibility->SetStyleRole(&FMonaStyles::Tool);
+			ToggleVisibility->SetStyleName("Tool");
 			ToggleIcon = MNew<MButton>({.OnClick = Toggle});
-			ToggleIcon->SetStyleRole(&FMonaStyles::Tool);
+			ToggleIcon->SetStyleName("Tool");
 			auto Footer = [](auto Text, auto Action) {
 				auto Row = MNew<MHorizontalBox>({});
 				Row->AddSlot({.Content = Text, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
@@ -533,8 +540,9 @@ namespace Durin::LevelEditor
 			LevelName = std::move(Name);
 			if (Rebind)
 			{
-				for (const auto& Widget : Tree->GetRealizedRows())
+				for (size_t I = 0; I < Tree->GetNumRealizedRows(); ++I)
 				{
+					const auto Widget = Tree->GetRealizedRowAt(I);
 					auto& Row = static_cast<MOutlinerRow&>(*Widget);
 					if (auto Item = Tree->ItemFromWidget(Row)) Row.Bind(Hierarchy, Item, LevelName);
 				}

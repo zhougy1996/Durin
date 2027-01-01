@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Math/Vector.h"
 #include "MonaCoreAPI.h"
 
@@ -107,19 +108,14 @@ namespace Durin
 	class FMonaImageData final
 	{
 	public:
-		static auto Create(uint32 Width, uint32 Height, std::span<const uint8> Bytes)
-			-> std::shared_ptr<const FMonaImageData>
-		{
-			if (!Width || !Height || Width > UINT32_MAX / 4 || uint64(Width) * 4 * Height != Bytes.size()) return {};
-			return std::shared_ptr<const FMonaImageData>(new FMonaImageData(Width, Height, Bytes));
-		}
+		MONACORE_API static auto Create(uint32 Width, uint32 Height, TConstArrayView64<uint8> Bytes)
+			-> std::shared_ptr<const FMonaImageData>;
 
 		const uint32 Width, Height;
 		const std::vector<uint8> Pixels;
 
 	private:
-		FMonaImageData(uint32 W, uint32 H, std::span<const uint8> Bytes)
-			: Width(W), Height(H), Pixels(Bytes.begin(), Bytes.end()) {}
+		FMonaImageData(uint32 W, uint32 H, TConstArrayView64<uint8> Bytes);
 	};
 
 	struct FMonaBoxShape

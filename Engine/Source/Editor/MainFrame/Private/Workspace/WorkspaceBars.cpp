@@ -7,7 +7,7 @@
 #include "EditorHostWindows.h"
 #include "EditorToolbar.h"
 #include "Toolkits/AssetEditorToolkit.h"
-#include "Widgets/MControls.h"
+#include "Widgets/SMenuAnchor.h"
 #include "Widgets/MMultiBoxWidget.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 
@@ -32,9 +32,9 @@ namespace Durin::MainFrame
 	{
 		const auto Weak = weak_from_this();
 		auto Root = MNew<MVerticalBox>({});
-		auto Menus = MNew<MEditorStrip>({.Role = &FMonaStyles::MenuBar});
+		auto Menus = MNew<MEditorStrip>({.Role = "MenuBar"});
 		const auto Manager = LevelTabs();
-		auto Toolbar = MNew<MWorkspaceToolbar>({.Role = &FMonaStyles::ToolBar, .SquareCorners = true});
+		auto Toolbar = MNew<MWorkspaceToolbar>({.Role = "ToolBar", .SquareCorners = true});
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
 		auto Command = [&](const char* Context, const char* Id) {
 			return FMenuEntryBlock::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "CoreGlobals.h"
 #include "Misc/Transaction.h"
 
@@ -18,7 +19,7 @@ namespace Durin
 		// and snapshot observers, must not edit objects or re-enter transaction operations.
 		// Returns true for both a new capture and an existing baseline.
 		virtual auto SaveObject(DObject* Object) -> bool = 0;
-		virtual auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void = 0;
+		virtual auto SnapshotObject(DObject* Object, TConstArrayView<const FProperty*> Properties = {}) -> void = 0;
 		virtual auto ContainsObject(const DObject* Object) const -> bool = 0;
 		virtual auto GetContext() const -> FTransactionContext = 0;
 		virtual auto SetPrimaryObject(DObject* Object) -> void = 0;

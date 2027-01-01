@@ -11,6 +11,7 @@
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaAttribute.h"
 #include "Window/GenericWindow.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin
 {
@@ -184,12 +185,12 @@ namespace Durin
 			auto IsSelfHitTestVisible() const -> bool override { return false; }
 		};
 		auto Panel = MNew<MVerticalBox>({});
-		auto Toolbar = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+		auto Toolbar = MNew<MEditorStrip>({.Role = "ToolBar"});
 		Toolbar->AddSlot({.Content = Controls, .Placement = FMonaBoxSize::Fill()});
 		Panel->AddSlot({.Content = Toolbar});
 		auto Overlay = MNew<MOverlay>({});
 		Overlay->AddSlot({.Content = Viewport});
-		OverlayText = MNew<MViewportText>({.Role = &FMonaStyles::OverlayText});
+		OverlayText = MNew<MViewportText>({.Role = "OverlayText"});
 		Overlay->AddSlot({.Content = OverlayText, .Placement = 1, .Layout = {.Padding = {8, 6, 8, 6}, .Horizontal = EMonaAlign::Start, .Vertical = EMonaAlign::Start}});
 		Panel->AddSlot({.Content = Overlay, .Placement = FMonaBoxSize::Fill()});
 		return Panel;
@@ -209,7 +210,7 @@ namespace Durin
 		Root->AddSlot({.Content = Tabs = MNew<MDocumentTabWell>({.Owner = *this})});
 		if (Panels.Toolbar)
 		{
-			auto Toolbar = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+			auto Toolbar = MNew<MEditorStrip>({.Role = "ToolBar"});
 			Toolbar->AddSlot({.Content = Panels.Toolbar, .Placement = FMonaBoxSize::Fill()});
 			Root->AddSlot({.Content = Toolbar});
 		}

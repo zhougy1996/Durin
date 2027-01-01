@@ -1,4 +1,5 @@
 #include "PropertyEditor/MDetailsViewBase.h"
+#include "Widgets/MTreeView.h"
 #include "PropertyEditor/DetailLayoutNode.h"
 #include "DObject/Class.h"
 #include "Engine/Actor.h"
@@ -144,8 +145,11 @@ namespace Durin
 	auto MDetailsViewBase::HasCapturedRow() const -> bool
 	{
 		if (DetailTree)
-			for (const auto& Row : DetailTree->GetRealizedRows())
+			for (size_t I = 0; I < DetailTree->GetNumRealizedRows(); ++I)
+			{
+				const auto Row = DetailTree->GetRealizedRowAt(I);
 				if (static_cast<MDetailTableRowBase&>(*Row).HasCapturedControl()) return true;
+			}
 		return false;
 	}
 

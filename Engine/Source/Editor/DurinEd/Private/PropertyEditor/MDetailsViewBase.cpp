@@ -1,4 +1,6 @@
 #include "PropertyEditor/MDetailsViewBase.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "PropertyEditor/DetailRowLayout.h"
 #include "PropertyEditor/DetailFilter.h"
 #include "PropertyEditor/DetailLayoutNode.h"
@@ -14,6 +16,10 @@
 #include "DObject/TransactionObjectEvent.h"
 #include "Mona.h"
 #include "Widgets/MSearchBox.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {
@@ -28,7 +34,7 @@ namespace Durin
 		auto OnStyleChanged() -> void override
 		{
 			if (!Options) return;
-			if (FiltersActive) Options->SetFrameStyle(FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool.Frame);
+			if (FiltersActive) Options->SetFrameStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>("CheckedTool").Frame);
 			else Options->ClearFrameStyle();
 		}
 		std::shared_ptr<MSizeBox> ResultsSlot = MNew<MSizeBox>({});
@@ -282,7 +288,7 @@ namespace Durin
 			if (bReadOnly)
 			{
 				Form->DisableHistory();
-				Form->AddSlot({.Content = MNew<MLabel>({.Text = "Read only", .Role = &FMonaStyles::Caption}), .Layout = {.Padding = PropertyEditor::DetailSingleColumnPadding}});
+				Form->AddSlot({.Content = MNew<MLabel>({.Text = "Read only", .Role = "Caption"}), .Layout = {.Padding = PropertyEditor::DetailSingleColumnPadding}});
 			}
 			Form->Search = MNew<MSearchBox>(MSearchBox::FArguments{}
 				.SearchIcon(EditorIcon(EEditorIcon::Search))
@@ -360,7 +366,7 @@ namespace Durin
 		const bool Filtered = Filters.RestrictsRows() || Filters.Advanced;
 		if (std::exchange(Form->FiltersActive, Filtered) != Filtered) Form->OnStyleChanged();
 		for (const auto& [Button, Flag] : Form->Toggles)
-			Button->SetStyleRole(Filters.*Flag ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			Button->SetStyleName(Filters.*Flag ? "CheckedTool" : "Tool");
 		const auto Weak = WeakView();
 		const auto Version = RowGeneration;
 		for (const auto& Layout : DetailLayouts.Builders)

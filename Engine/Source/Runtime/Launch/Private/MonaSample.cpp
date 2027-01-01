@@ -1,4 +1,5 @@
 #include "MonaSample.h"
+#include "Styling/MonaNamedStyleSet.h"
 #include "Rendering/MonaRHIResource.h"
 
 #include "Client/SceneViewport.h"
@@ -10,7 +11,7 @@
 #include "EngineFrame.h"
 #include "Mona.h"
 #include "Misc/Time.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 #include "Modules/ModuleManager.h"
 #include "MonaSettings.h"
 #include "RenderingThread.h"
@@ -145,13 +146,13 @@ namespace Durin::MonaSample
 		{
 			Sample = std::make_unique<FSample>();
 			auto Window = MNew<MWindow>({});
-			std::shared_ptr<const FMonaStyleSet> Theme;
+			std::shared_ptr<const FMonaNamedStyleSet> Theme;
 			if (Mode == ESample::Controls)
 			{
 				Theme = SettingsTheme();
 				Window->SetTitle("Mona Settings");
 				Window->ReshapeWindow({90, 90}, {420, 464});
-				Window->SetContent(BuildSettings(Theme->Values));
+				Window->SetContent(BuildSettings(*Theme));
 			}
 			else
 			{

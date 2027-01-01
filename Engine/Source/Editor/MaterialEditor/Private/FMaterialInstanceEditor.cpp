@@ -22,6 +22,10 @@
 #include "Widgets/MaterialPreview.h"
 #include "Widgets/MonaAttribute.h"
 #include "Workspace/MaterialEditorWorkspace.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::MaterialEditor
 {
@@ -263,7 +267,7 @@ namespace Durin::MaterialEditor
 				return false;
 			}, Error)});
 
-			Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Rendering overrides", .Role = &FMonaStyles::Heading})});
+			Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Rendering overrides", .Role = "Heading"})});
 			auto Overrides = State.Overrides;
 			auto Commit = [Current](FMaterialPropertyOverrides Next) {
 				auto Self = Current();
@@ -303,7 +307,7 @@ namespace Durin::MaterialEditor
 				Panel->AddSlot({.Content = Row});
 				if (State.Error.empty() && !(Overrides.*Flag))
 					if (auto* Source = State.Sources[Index].ResolveObjectPtr())
-						Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Inherited from " + Source->GetName(), .Role = &FMonaStyles::Caption})});
+						Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Inherited from " + Source->GetName(), .Role = "Caption"})});
 			};
 			using O = FMaterialPropertyOverrides;
 			using V = decltype(Overrides.Values);
@@ -320,7 +324,7 @@ namespace Durin::MaterialEditor
 			auto Panel = MNew<MVerticalBox>({});
 			auto Current = Guard(Panel);
 			auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
-			Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Parameters", .Role = &FMonaStyles::Heading})});
+			Panel->AddSlot({.Content = MNew<MLabel>({.Text = "Parameters", .Role = "Heading"})});
 			const auto& Entries = Editor.Parameters->GetEntries();
 			FMaterialParameterGroup Root;
 			for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
@@ -345,7 +349,7 @@ namespace Durin::MaterialEditor
 				Panel->AddSlot({.Content = Fields});
 			};
 			auto AddGroup = [&](auto& Visit, const FMaterialParameterGroup& Group) -> void {
-				if (!Group.Path.empty()) Panel->AddSlot({.Content = MNew<MLabel>({.Text = Group.Path, .Role = &FMonaStyles::Heading})});
+				if (!Group.Path.empty()) Panel->AddSlot({.Content = MNew<MLabel>({.Text = Group.Path, .Role = "Heading"})});
 				for (const auto Index : Group.EntryIndices) AddEntry(Entries[Index]);
 				for (const auto& Child : Group.Children) Visit(Visit, Child);
 			};

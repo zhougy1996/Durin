@@ -6,6 +6,9 @@
 #include "Framework/WorkspaceDialogForm.h"
 #include "Import/AssetDestinationValidation.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::ContentBrowser::Private
 {
@@ -47,7 +50,7 @@ namespace Durin::ContentBrowser::Private
 			if (!Directory.ends_with('/')) Directory += '/';
 			auto Form = MNew<MWorkspaceDialogForm>({Prompt, 460, 240, MWorkspaceDialogForm::EKind::Edit});
 			const auto Folder = Directory == "/" ? Directory : Directory.substr(0, Directory.size() - 1);
-			auto Location = MNew<MEllipsisLabel>({.Text = "Folder: " + Folder, .Role = &FMonaStyles::Caption});
+			auto Location = MNew<MEllipsisLabel>({.Text = "Folder: " + Folder, .Role = "Caption"});
 			Location->SetMiddleEllipsis(true, '/');
 			Form->AddSlot({.Content = Location, .Layout = {.Padding = {16, 0, 16, 4}}});
 			Name->SetName("Asset name");
@@ -55,7 +58,7 @@ namespace Durin::ContentBrowser::Private
 			Field->AddSlot({.Content = MNew<MLabel>({.Text = "Name"}), .Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
 			Field->AddSlot({.Content = Name, .Placement = FMonaBoxSize::Fill()});
 			Form->AddSlot({.Content = Field, .Layout = {.Padding = {16, 0, 16, 6}}});
-			auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::ErrorText});
+			auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = "ErrorText"});
 			auto Scroll = MNew<MScrollBox>({});
 			Scroll->AddSlot({.Content = Issue});
 			Form->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {16, 0, 16, 8}}});

@@ -8,7 +8,13 @@
 #include "HAL/PlatformProcess.h"
 #include "Json/Json.h"
 #include "Misc/FilePath.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
+#include "Widgets/MSeparator.h"
 #include "Widgets/MonaAttribute.h"
 
 namespace Durin::MainFrame
@@ -118,11 +124,11 @@ namespace Durin::MainFrame
 			Root = std::make_shared<MExportForm>();
 			auto Header = MNew<MHorizontalBox>({});
 			Header->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), .Layout = {.Vertical = EMonaAlign::Center}});
-			Header->AddSlot({.Content = MNew<MLabel>({.Text = "Export Game", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {8, 0, 12, 0}}});
+			Header->AddSlot({.Content = MNew<MLabel>({.Text = "Export Game", .Role = "Heading"}), .Layout = {.Padding = {8, 0, 12, 0}}});
 			const auto Project = FilePathToUtf8(FilePathFromUtf8(FPaths::ProjectFile()).filename());
-			Header->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Project, .Role = &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill()});
+			Header->AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Project, .Role = "Caption"}), .Placement = FMonaBoxSize::Fill()});
 			Root->AddSlot({.Content = Header, .Layout = {.Padding = {18, 12, 18, 12}}});
-			auto Panel = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+			auto Panel = MNew<MEditorStrip>({.Role = "ToolBar"});
 			auto Form = MNew<MVerticalBox>({});
 			Panel->AddSlot({.Content = Form, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {18, 10, 18, 12}}});
 			Root->AddSlot({.Content = Panel});
@@ -170,14 +176,14 @@ namespace Durin::MainFrame
 			Path->AddSlot({.Content = Fresh});
 			Form->AddSlot({.Content = Path});
 			Form->AddSlot({.Content = MNew<MWrappedLabel>({.Text = "Use an absolute path to a new directory. New path suggests a temporary location.",
-				.Role = &FMonaStyles::Caption}), .Layout = {.Padding = {0, 4, 0, 0}}});
+				.Role = "Caption"}), .Layout = {.Padding = {0, 4, 0, 0}}});
 
 			auto Status = MNew<MLabel>({.Text = TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
 				auto V = Weak.lock();
 				if (!V) return {};
 				if (V->Confirming) return "Confirm destination";
 				return V->Phase() == EPhase::Cancelling ? "Cancelling..." : V->Owner.Status;
-			}), .Role = &FMonaStyles::Heading});
+			}), .Role = "Heading"});
 			auto ResultRow = MNew<MHorizontalBox>({});
 			ResultRow->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Activity}),
 				.Layout = {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center}});
@@ -185,7 +191,7 @@ namespace Durin::MainFrame
 			Copy = MakeActionButton(EEditorIcon::List, "Copy details", [Weak] {
 				if (auto V = Weak.lock()) Clipboard::Copy(V->Owner.Message);
 			});
-			Copy->SetStyleRole(&FMonaStyles::Tool);
+			Copy->SetStyleName("Tool");
 			ResultRow->AddSlot({.Content = Copy});
 			Root->AddSlot({.Content = ResultRow, .Layout = {.Padding = {18, 10, 18, 4}}});
 			Details = MNew<MScrollBox>({});
@@ -196,7 +202,7 @@ namespace Durin::MainFrame
 
 			Root->AddSlot({.Content = MNew<MSeparator>({}), .Placement = {.Limits = {1, 1}}});
 			auto Warning = MNew<MWrappedLabel>({.Text = "Save all documents and packages before exporting? Keep inputs unchanged until the export finishes.",
-				.Role = &FMonaStyles::Alert});
+				.Role = "Alert"});
 			Root->AddSlot({.Content = Warning, .Layout = {.Padding = {18, 8, 18, 0}}});
 			auto Buttons = MNew<MHorizontalBox>({});
 			auto Preview = MakeActionButton(EEditorIcon::Search, "Preview", [Weak] {
@@ -208,7 +214,7 @@ namespace Durin::MainFrame
 			});
 			auto Blocked = MNew<MWrappedLabel>({.Text = CanSave.Transform([](bool Allowed) -> std::string {
 				return Allowed ? "" : "Finish pending edits to export.";
-			}), .Role = &FMonaStyles::Alert});
+			}), .Role = "Alert"});
 			Buttons->AddSlot({.Content = Blocked, .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 			Buttons->AddSlot({.Content = Preview});
 			auto Export = MakeActionButton(EEditorIcon::Forward, "Export...", [Weak] {
@@ -219,7 +225,7 @@ namespace Durin::MainFrame
 				}
 			});
 			Export->SetEnabled(CanSave);
-			Export->SetStyleRole(&FMonaStyles::Primary);
+			Export->SetStyleName("Primary");
 			Buttons->AddSlot({.Content = Export, .Layout = {.Padding = {8, 0, 0, 0}}});
 			auto Consent = MNew<MHorizontalBox>({});
 			auto Save = MakeActionButton(EEditorIcon::Save, "Save All and Export", [Weak] {
@@ -228,7 +234,7 @@ namespace Durin::MainFrame
 				});
 			});
 			Save->SetEnabled(CanSave);
-			Save->SetStyleRole(&FMonaStyles::Primary);
+			Save->SetStyleName("Primary");
 			Consent->AddSlot({.Content = MakeActionButton(EEditorIcon::Back, "Back", [Weak] {
 				if (auto V = Weak.lock())
 				{

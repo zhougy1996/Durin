@@ -64,7 +64,9 @@
 #include "AssetDeleteModel.h"
 #include "DObject/Package.h"
 
-#include "Widgets/MControls.h"
+#include "Framework/Commands/UICommandList.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::MainFrame
@@ -489,7 +491,7 @@ namespace Durin::MainFrame
 			const auto Name = Backend == ERHIBackend::Metal ? "Metal"
 				: Backend == ERHIBackend::Vulkan ? "Vulkan" : "Unavailable";
 			auto Body = MNew<MVerticalBox>({});
-			Body->AddSlot({.Content = MNew<MLabel>({.Text = "Durin Engine", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {20, 16, 20, 12}}});
+			Body->AddSlot({.Content = MNew<MLabel>({.Text = "Durin Engine", .Role = "Heading"}), .Layout = {.Padding = {20, 16, 20, 12}}});
 			Body->AddSlot({.Content = MNew<MLabel>({.Text = std::format("Version  {}", GetEngineVersionString())}), .Layout = {.Padding = {20, 0, 20, 6}}});
 			Body->AddSlot({.Content = MNew<MLabel>({.Text = std::format("RHI Backend  {}", Name)}), .Layout = {.Padding = {20, 0, 20, 0}}});
 			Body->AddSlot({.Content = MNew<MButton>({.Caption = "Close", .OnClick = [&Host] { Host.RequestClose(); }}), .Placement = FMonaBoxSize::Fill(),

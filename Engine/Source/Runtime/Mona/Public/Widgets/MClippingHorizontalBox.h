@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {
@@ -42,18 +42,18 @@ namespace Durin
 			const bool Clipped = GetCachedDesiredSize().x > Bounds.Max.x - Bounds.Min.x;
 			const float Limit = Bounds.Max.x - (Clipped ? Overflow->GetCachedDesiredSize().x : 0.f);
 			const auto& Slots = GetChildren();
-			for (size_t I = 0; I + 1 < Slots.size(); ++I)
+			for (size_t I = 0; I + 1 < Slots.Num(); ++I)
 			{
-				const auto End = Bounds.Min.x + Slots[I]->GetCachedDesiredSize().x;
+				const auto End = Bounds.Min.x + Slots.GetChildAt(I)->GetCachedDesiredSize().x;
 				if (Clipped && End > Limit) break;
-				Bounds.Max.x = !Clipped && bStretchLast && I + 2 == Slots.size() ? Limit : End;
-				Arrange(*Slots[I], Bounds);
+				Bounds.Max.x = !Clipped && bStretchLast && I + 2 == Slots.Num() ? Limit : End;
+				Arrange(*Slots.GetChildAt(I), Bounds);
 				Bounds.Min.x = End;
 			}
 			if (Clipped)
 			{
 				Bounds.Max.x = Bounds.Min.x + Overflow->GetCachedDesiredSize().x;
-				Arrange(*Slots.back(), Bounds);
+				Arrange(*Slots.GetChildAt(Slots.Num() - 1), Bounds);
 			}
 		}
 		auto HasDynamicChildren() const -> bool override { return true; }
@@ -66,7 +66,7 @@ namespace Durin
 			std::shared_ptr<MWidget> Destination;
 			for (size_t I = 0; I < Commands.size(); ++I)
 			{
-				auto& Slot = GetChildren()[I];
+				auto& Slot = GetChildren().GetChildAt(I);
 				const bool Visible = Slot->GetArrangedGeometry().IsArranged();
 				Changed |= Slot->IsEnabled() != Visible;
 				Restore |= !Visible && Slot->HasFocusWithin();

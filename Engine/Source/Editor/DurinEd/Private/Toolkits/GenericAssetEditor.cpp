@@ -6,6 +6,8 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "Widgets/MonaAttribute.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin
 {
@@ -73,7 +75,7 @@ namespace Durin
 			return Self && Self->CanSaveCurrent();
 		}));
 		Tools->AddSlot({.Content = Save, .Layout = {.Padding = {8, 4, 8, 4}}});
-		auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Alert});
+		auto Issue = MNew<MWrappedLabel>({.Text = "", .Role = "Alert"});
 		Issue->SetText(TAttribute<std::string>::CreateLambda([Weak]() -> std::string {
 			auto Self = Weak.lock();
 			if (!Self) return {};

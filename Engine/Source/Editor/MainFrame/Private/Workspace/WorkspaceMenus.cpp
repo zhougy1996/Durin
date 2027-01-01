@@ -7,6 +7,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin::MainFrame
 {

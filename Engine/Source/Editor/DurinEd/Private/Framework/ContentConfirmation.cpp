@@ -3,7 +3,9 @@
 #include "CoreGlobals.h"
 #include "Widgets/MWindow.h"
 #include "Framework/WorkspaceDialogForm.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin
 {
@@ -46,7 +48,7 @@ namespace Durin
 		auto Form = MNew<MWorkspaceDialogForm>({Dialog, 480.f, 280.f, MWorkspaceDialogForm::EKind::Warning});
 		Form->AddSlot({.Content = MNew<MWrappedLabel>({.Text = Reload
 			? "Discard unsaved changes and reload from disk?"
-			: "Delete the selected content?\nThis action cannot be undone.", .Role = &FMonaStyles::Alert}), .Layout = {.Padding = {16, 0, 16, 8}}});
+			: "Delete the selected content?\nThis action cannot be undone.", .Role = "Alert"}), .Layout = {.Padding = {16, 0, 16, 8}}});
 		auto Scroll = MNew<MScrollBox>({});
 		auto Body = MNew<MVerticalBox>({});
 		for (auto& Detail : Details)

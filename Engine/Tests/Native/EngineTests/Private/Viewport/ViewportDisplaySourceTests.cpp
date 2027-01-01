@@ -1,5 +1,16 @@
 #include "Application/MonaHeadlessApplication.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
 #include "gtest/gtest.h"
+#include "Widgets/MIndexListView.h"
 #include "Widgets/MListView.h"
 
 #include "Framework/Application/SlateApplication.h"
@@ -20,7 +31,17 @@
 #include "Rendering/ViewportDisplaySource.h"
 #include "Framework/Commands/InputBindingManager.h"
 #include "Framework/Commands/UICommandList.h"
-#include "Widgets/MControls.h"
+#include "Math/NumericValue.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/MScrollBox.h"
+#include "Widgets/MTableRow.h"
+#include "Widgets/SMenuAnchor.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MMultiBoxWidget.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
@@ -42,7 +63,8 @@ TEST(FMonaControls, TransformedClipAndMixedDpiPickingShareTheSameCorners)
 	{
 		auto OnArrangeChildren(FMonaRect, const FArrangeChild& Arrange) const -> void override
 		{
-			for (auto& Child : GetChildren()) Arrange(*Child, {{30, 30}, {70, 70}});
+			for (size_t I = 0; I < GetChildren().Num(); ++I)
+				Arrange(*GetChildren().GetChildAt(I), {{30, 30}, {70, 70}});
 		}
 	};
 	struct MClipped final : MBox
@@ -187,14 +209,16 @@ TEST(FMonaControls, FractionalDpiAnchorsMenusAndCaretToTransformedControls)
 	EXPECT_EQ(Root.GetPopupLayer().Bounds.Min, FVector2f(40, 30));
 
 	auto Edit = MNew<MEditableText>({.Text = "abc", .OnCommit = MEditableText::FCommit{}});
-	FMonaStyles Styles;
-	Styles.Editable.Caret.Tint = 0xff334455;
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaEditableStyle EditableStyle;
+	EditableStyle.Caret.Tint = 0xff334455;
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("Editable", EditableStyle));
+	Root.SetStyleSet(Builder.Build());
 	ASSERT_TRUE(Root.SetContent(Edit));
 	ASSERT_TRUE(Root.SetFocus(Edit));
 	Edit->SetRenderTransform({{.5f, 0}, {0, .5f}});
 	auto Paint = Root.Update();
-	const auto Caret = std::ranges::find(*Paint, Styles.Editable.Caret.Tint, &FMonaDrawElement::Color);
+	const auto Caret = std::ranges::find(*Paint, EditableStyle.Caret.Tint, &FMonaDrawElement::Color);
 	ASSERT_NE(Caret, Paint->end());
 	auto Rect = Caret->Transform.BoundsOf(Caret->Bounds);
 	EXPECT_EQ(Rect.Min, FVector2f(40, 10) + Caret->Bounds.Min * .5f);
@@ -958,10 +982,12 @@ TEST(FMonaControls, TableViewPinsHeaderAndSharesTheBodyWidthAndScrollState)
 	EXPECT_EQ(Table->GetBody(), Body);
 	EXPECT_EQ(Table->GetHeaderRow(), Header);
 	FMonaWidgetRoot Root;
-	FMonaStyles Styles;
-	Styles.TableScrollBar.Thickness = 20;
-	Styles.TableScrollBar.MinimumThumb = 16;
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaTableScrollBarStyle TableScrollBarStyle;
+	TableScrollBarStyle.Thickness = 20;
+	TableScrollBarStyle.MinimumThumb = 16;
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("TableScrollBar", TableScrollBarStyle));
+	Root.SetStyleSet(Builder.Build());
 	Root.SetSurface({200, 120}, 1);
 	Root.SetContent(Table);
 	Root.Update();
@@ -1224,10 +1250,12 @@ TEST(FMonaControls, TableRowDropZonesPaintOverContentAndRevalidateAtRelease)
 		}});
 	List->SetSelectionMode(EMonaSelectionMode::Single);
 	FMonaWidgetRoot Root;
-	FMonaStyles Styles;
-	Styles.TableRow.DropAbove = FMonaBrush::Solid(0xff123456, {0, 3});
-	Styles.TableRow.DropBelow = FMonaBrush::Solid(0xff654321, {0, 4});
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaTableRowStyle TableRowStyle;
+	TableRowStyle.DropAbove = FMonaBrush::Solid(0xff123456, {0, 3});
+	TableRowStyle.DropBelow = FMonaBrush::Solid(0xff654321, {0, 4});
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("TableRow", TableRowStyle));
+	Root.SetStyleSet(Builder.Build());
 	Root.SetSurface({100, 60}, 2);
 	Root.SetContent(List);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {8, 8}}));
@@ -1237,19 +1265,19 @@ TEST(FMonaControls, TableRowDropZonesPaintOverContentAndRevalidateAtRelease)
 	EXPECT_EQ(Row->GetItemDropZone(), FZone::AboveItem);
 	auto Paint = Root.Update(0.f);
 	ASSERT_FALSE(Paint->empty());
-	EXPECT_EQ(Paint->back().Color, Styles.TableRow.DropAbove.Tint);
+	EXPECT_EQ(Paint->back().Color, TableRowStyle.DropAbove.Tint);
 	EXPECT_EQ(Paint->back().Bounds.Min.y, 20.f);
 	EXPECT_EQ(Paint->back().Bounds.Max.y, 23.f);
 	for (float Y : {50.f, 70.f})
 	{
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, Y}}));
 		EXPECT_EQ(Row->GetItemDropZone(), FZone::OntoItem);
-		EXPECT_EQ(Root.Update(0.f)->back().Color, Styles.TableRow.DropOnto.Tint);
+		EXPECT_EQ(Root.Update(0.f)->back().Color, TableRowStyle.DropOnto.Tint);
 	}
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {8, 72}}));
 	EXPECT_EQ(Row->GetItemDropZone(), FZone::BelowItem);
 	Paint = Root.Update(0.f);
-	EXPECT_EQ(Paint->back().Color, Styles.TableRow.DropBelow.Tint);
+	EXPECT_EQ(Paint->back().Color, TableRowStyle.DropBelow.Tint);
 	EXPECT_EQ(Paint->back().Bounds.Min.y, 36.f);
 	EXPECT_EQ(Paint->back().Bounds.Max.y, 40.f);
 	Row->bAllowed = false;
@@ -1376,15 +1404,24 @@ TEST(FMonaControls, ListRealizesOnlyVisibleRowsAndPreservesOverlap)
 	for (int Count : {200, 1000, 10000})
 	{
 		List->SetItemCount(Count);
+		EXPECT_EQ(List->GetNumRealizedRows(), 0u);
 		EXPECT_EQ(Root.Update()->size(), 10u);
-		EXPECT_LT(List->GetRealizedRows().size(), size_t(Count));
+		EXPECT_LT(List->GetNumRealizedRows(), size_t(Count));
 	}
-	auto Old = Root.GetSnapshot();
+	auto Previous = List->GetVisibleRow(0);
+	ASSERT_TRUE(Previous);
+	ASSERT_TRUE(List->SetItemCount(List->ItemCount()));
+	EXPECT_FALSE(List->GetVisibleRow(0));
+	auto Old = Root.Update();
+	EXPECT_FALSE(Previous->GetParent());
 	auto First = List->GetVisibleRow(0);
+	EXPECT_NE(First, Previous);
 	auto Second = List->GetVisibleRow(1);
 	ASSERT_TRUE(List->ScrollBy(20));
 	EXPECT_EQ(Root.Pick({1, 1}), Second->GetContent());
-	EXPECT_TRUE(List->GetVisibleRow(10));
+	ASSERT_EQ(List->GetNumRealizedRows(), 10u);
+	EXPECT_EQ(List->GetRealizedRowAt(0), Second);
+	EXPECT_EQ(List->GetRealizedRowAt(9), List->GetVisibleRow(10));
 	EXPECT_FALSE(List->GetVisibleRow(0));
 	EXPECT_EQ(Root.Update()->back().Color, 10u);
 	EXPECT_EQ(Old->front().Color, 0u);
@@ -1620,11 +1657,16 @@ TEST(FMonaControls, SplitterDiscardsStalePreviewsButKeepsPaletteChanges)
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
 		auto Handle = Root.GetCapture();
 		Root.Dispatch({EMonaInput::Move, {131, 10}});
-		FMonaStyles Styles;
-		Styles.Splitter.Active.Tint = 0xff123456;
-		Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+		FMonaSplitterStyle SplitterStyle;
+		auto BuildTheme = [&] {
+			FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+			EXPECT_TRUE(Builder.Add("Splitter", SplitterStyle));
+			return Builder.Build();
+		};
+		SplitterStyle.Active.Tint = 0xff123456;
+		Root.SetStyleSet(BuildTheme());
 		EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 130);
-		EXPECT_EQ(Root.Update()->back().Color, Styles.Splitter.Active.Tint);
+		EXPECT_EQ(Root.Update()->back().Color, SplitterStyle.Active.Tint);
 		ASSERT_EQ(Root.GetCapture(), Handle);
 		switch (Reason)
 		{
@@ -1637,9 +1679,9 @@ TEST(FMonaControls, SplitterDiscardsStalePreviewsButKeepsPaletteChanges)
 		case ECancel::Scale: Root.SetSurface({205, 40}, 2); break;
 		case ECancel::Hit:
 		case ECancel::Thickness:
-			if (Reason == ECancel::Hit) Styles.Splitter.HitWidth += 2;
-			else Styles.Splitter.Thickness += 2;
-			Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+			if (Reason == ECancel::Hit) SplitterStyle.HitWidth += 2;
+			else SplitterStyle.Thickness += 2;
+			Root.SetStyleSet(BuildTheme());
 			break;
 		}
 		Root.Dispatch({EMonaInput::Up, {131, 10}});
@@ -3377,7 +3419,7 @@ TEST(FMonaApplicationLifetimeTests, RendererReceivesOneOrderedBatchWithoutAdopti
 	{
 		std::vector<MWindow*> Order;
 		int Batches = 0;
-		auto DrawWindows(std::span<Mona::FMonaWindowDraw> Draws) -> void override
+		auto DrawWindows(TArrayView<Mona::FMonaWindowDraw> Draws) -> void override
 		{
 			++Batches;
 			for (const auto& Draw : Draws) Order.push_back(Draw.Window.get());
@@ -3858,7 +3900,7 @@ namespace
 			bool Fail = false;
 			auto CreateSurfaceViewport(const std::shared_ptr<MWindow>&) -> bool override
 			{ return !Fail; }
-			auto DrawWindows(std::span<Mona::FMonaWindowDraw> Draws) -> void override
+			auto DrawWindows(TArrayView<Mona::FMonaWindowDraw> Draws) -> void override
 			{ for (auto& Draw : Draws) Drawn.push_back(Draw.Window.get()); }
 		};
 		bool PreviousExit = GIsRequestingExit;
@@ -4462,7 +4504,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	struct FProbe final : MBox
 	{
 		auto SupportsKeyboardFocus() const -> bool override { return true; }
-		auto OnStyleChanged() -> void override { SetColor(FMonaStyleSet::Resolve(GetStyleSet()).Label.Text.Foreground); }
+		auto OnStyleChanged() -> void override { SetColor(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaLabelStyle>("Label").Text.Foreground); }
 		int Begins = 0, Ends = 0, Escapes = 0;
 		int DoublePresses = 0;
 		std::function<void()> OnLoss;
@@ -4582,9 +4624,11 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	}));
 	ASSERT_TRUE(App.AddNativeWindow(Window, false));
 	EXPECT_FALSE(App.AddNativeWindow(Window, false));
-	FMonaStyles Palette;
-	Palette.Label.Text.Foreground = 0xff020304;
-	ASSERT_TRUE(App.SetSurfaceStyleSet(Window, FMonaStyleSet::Create(Palette)));
+	FMonaLabelStyle LabelStyle;
+	LabelStyle.Text.Foreground = 0xff020304;
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("Label", LabelStyle));
+	ASSERT_TRUE(App.SetSurfaceStyleSet(Window, Builder.Build()));
 	auto OtherWindow = MNew<MWindow>({});
 	OtherWindow->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	App.AddWindow(OtherWindow, false);
@@ -4692,11 +4736,13 @@ TEST(FMonaControls, DispatchDefersThemeChangesAndDetachedControlsForgetTheirHost
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	Root.SetSurface({240, 40}, 1);
-	FMonaStyles Values;
-	Values.Numeric.Field.Frame.Background = FMonaBrush::Solid(0xff102030);
-	Values.Numeric.Field.Frame.Hovered = FMonaBrush::Solid(0xff304050);
-	Values.Numeric.Field.Label.Padding = 12;
-	auto Theme = FMonaStyleSet::Create(Values);
+	FMonaNumericStyle NumericStyle;
+	NumericStyle.Field.Frame.Background = FMonaBrush::Solid(0xff102030);
+	NumericStyle.Field.Frame.Hovered = FMonaBrush::Solid(0xff304050);
+	NumericStyle.Field.Label.Padding = 12;
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("Numeric", NumericStyle));
+	auto Theme = Builder.Build();
 	auto Row = MNew<MNumericDrag>(MNumericDrag::Integer(5, 0, 10, [](EMonaEdit, int32) { ADD_FAILURE(); }));
 	auto Button = MNew<MButton>({.Caption = "Switch", .OnClick = [&] {
 		const auto Before = Root.GetSnapshot();
@@ -4733,35 +4779,42 @@ TEST(FMonaControls, StateImagesChangeWithoutMovingHitTargets)
 	Stack->AddSlot({.Content = Combo});
 	Root.SetSurface({360, 360}, 1);
 	Root.SetContent(Stack);
-	FMonaStyles Styles;
-	Styles.CheckBox.Indicator.Normal.Size = {12, 12};
-	Styles.Combo.Arrow.Alternate.Size = {12, 12};
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaCheckBoxStyle CheckBoxStyle;
+	FMonaComboStyle ComboStyle;
+	auto BuildTheme = [&] {
+		FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+		EXPECT_TRUE(Builder.Add("CheckBox", CheckBoxStyle));
+		EXPECT_TRUE(Builder.Add("Combo", ComboStyle));
+		return Builder.Build();
+	};
+	CheckBoxStyle.Indicator.Normal.Size = {12, 12};
+	ComboStyle.Arrow.Alternate.Size = {12, 12};
+	Root.SetStyleSet(BuildTheme());
 	auto First = Root.Update();
 	auto HasIcon = [](const FMonaWindowElementList& Paint, const FMonaBrush& Brush) {
 		return std::ranges::any_of(Paint, [&](const FMonaDrawElement& Box) {
 			return Box.GetArtwork() && Box.GetArtwork() == Brush.Image && Box.Color == Brush.Tint;
 		});
 	};
-	ASSERT_TRUE(HasIcon(*First, Styles.CheckBox.Indicator.Normal));
-	ASSERT_TRUE(HasIcon(*First, Styles.Combo.Arrow.Normal));
+	ASSERT_TRUE(HasIcon(*First, CheckBoxStyle.Indicator.Normal));
+	ASSERT_TRUE(HasIcon(*First, ComboStyle.Arrow.Normal));
 	const auto Size = Stack->GetCachedDesiredSize();
 	const FVector2f Point{12, Check->GetCachedDesiredSize().y / 2};
 	const auto Target = Root.Pick(Point);
 	ASSERT_TRUE(Check->ContainsWidget(Target));
 	Check->SetChecked(true);
-	EXPECT_TRUE(HasIcon(*Root.Update(), Styles.CheckBox.Indicator.Alternate));
+	EXPECT_TRUE(HasIcon(*Root.Update(), CheckBoxStyle.Indicator.Alternate));
 	EXPECT_EQ(Root.Pick(Point), Target);
 	ASSERT_TRUE(Root.SetFocus(Combo));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-	EXPECT_TRUE(HasIcon(*Root.Update(), Styles.Combo.Arrow.Alternate));
+	EXPECT_TRUE(HasIcon(*Root.Update(), ComboStyle.Arrow.Alternate));
 	EXPECT_EQ(Stack->GetCachedDesiredSize(), Size);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
-	Styles.CheckBox.Indicator.Alternate.Tint = 0xff654321;
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	CheckBoxStyle.Indicator.Alternate.Tint = 0xff654321;
+	Root.SetStyleSet(BuildTheme());
 	auto Second = Root.Update();
-	EXPECT_TRUE(HasIcon(*Second, Styles.CheckBox.Indicator.Alternate));
-	EXPECT_TRUE(HasIcon(*Second, Styles.Combo.Arrow.Normal));
+	EXPECT_TRUE(HasIcon(*Second, CheckBoxStyle.Indicator.Alternate));
+	EXPECT_TRUE(HasIcon(*Second, ComboStyle.Arrow.Normal));
 	EXPECT_EQ(Stack->GetCachedDesiredSize(), Size);
 	EXPECT_EQ(Root.Pick(Point), Target);
 }
@@ -4769,20 +4822,22 @@ TEST(FMonaControls, StateImagesChangeWithoutMovingHitTargets)
 TEST(FMonaControls, CaretBlinkUsesThePublicationClockAndStopsOnFocusLoss)
 {
 	using namespace Durin;
-	FMonaStyles Styles;
-	Styles.Editable.Caret.Tint = 0xff123abc;
+	FMonaEditableStyle EditableStyle;
+	EditableStyle.Caret.Tint = 0xff123abc;
 	auto Edit = MNew<MEditableText>({.Text = "text", .OnCommit = [](const auto&, auto) { return true; }});
 	auto Row = MNew<MHorizontalBox>({});
 	Row->AddSlot({.Content = Edit, .Placement = FMonaBoxSize::Fill()});
 	Row->AddSlot({.Content = MNew<MBox>({.Size = FVector2f{30, 20}, .Color = 0xff123456})});
 	double Now = 10.;
 	FMonaWidgetRoot Root([&] { return Now; });
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("Editable", EditableStyle));
+	Root.SetStyleSet(Builder.Build());
 	Root.SetSurface({200, 40}, 1);
 	Root.SetContent(Row);
 	ASSERT_TRUE(Root.SetFocus(Edit));
 	auto HasCaret = [&](const auto& List) {
-		return std::ranges::any_of(*List, [&](const auto& Element) { return Element.Color == Styles.Editable.Caret.Tint; });
+		return std::ranges::any_of(*List, [&](const auto& Element) { return Element.Color == EditableStyle.Caret.Tint; });
 	};
 	const auto On = Root.Update();
 	EXPECT_EQ(Root.GetWakeSchedule(Now).Deadline, 10.5);
@@ -4898,17 +4953,19 @@ TEST(FMonaControls, EditBrushesPreserveCaretScrollSelectionAndLocalUndo)
 	auto First = Root.Update();
 	ASSERT_EQ(First->size(), 5u);
 	EXPECT_LT(First->at(2).Bounds.Min.x, 0);
-	FMonaStyles Styles;
-	Styles.Editable.Selection.Tint = 0xff223344;
-	Styles.Editable.Caret.Tint = 0xff334455;
-	Styles.Editable.Error = FMonaBrush::Solid(0xff445566, {0, 4});
-	Styles.Editable.ReadOnly = FMonaBrush::Solid(0xff556677, {5, 0});
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaEditableStyle EditableStyle;
+	EditableStyle.Selection.Tint = 0xff223344;
+	EditableStyle.Caret.Tint = 0xff334455;
+	EditableStyle.Error = FMonaBrush::Solid(0xff445566, {0, 4});
+	EditableStyle.ReadOnly = FMonaBrush::Solid(0xff556677, {5, 0});
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("Editable", EditableStyle));
+	Root.SetStyleSet(Builder.Build());
 	auto Second = Root.Update();
 	ASSERT_EQ(Second->size(), First->size());
 	for (size_t I = 0; I < First->size(); ++I) EXPECT_EQ(First->at(I).Bounds, Second->at(I).Bounds);
-	EXPECT_EQ(Second->at(1).Color, Styles.Editable.Selection.Tint);
-	EXPECT_EQ(Second->at(3).Color, Styles.Editable.Caret.Tint);
+	EXPECT_EQ(Second->at(1).Color, EditableStyle.Selection.Tint);
+	EXPECT_EQ(Second->at(3).Color, EditableStyle.Caret.Tint);
 	EXPECT_EQ(Root.GetFocus(), Text);
 	EXPECT_EQ(Text->GetDraft(), "WWWWWWWWWWWWx");
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Z, 0, EKeyModFlags::Control}));
@@ -4916,10 +4973,10 @@ TEST(FMonaControls, EditBrushesPreserveCaretScrollSelectionAndLocalUndo)
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Y, 0, EKeyModFlags::Control}));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
 	ASSERT_TRUE(Text->HasValidationError());
-	EXPECT_EQ(Root.Update()->back().Color, Styles.Editable.Error.Tint);
+	EXPECT_EQ(Root.Update()->back().Color, EditableStyle.Error.Tint);
 	EXPECT_EQ(Root.Update()->back().Bounds.Min.y, 36);
 	Text->SetReadOnly(true);
-	EXPECT_EQ(Root.Update()->back().Color, Styles.Editable.ReadOnly.Tint);
+	EXPECT_EQ(Root.Update()->back().Color, EditableStyle.ReadOnly.Tint);
 	EXPECT_EQ(Root.Update()->back().Bounds.Max.x, 5);
 }
 
@@ -4938,38 +4995,60 @@ TEST(FMonaControls, StandaloneLabelRasterizesCoverageAtDeviceScale)
 	}
 }
 
-TEST(FMonaControls, HostRolesCoalesceAndLocalOverridesSurviveReparenting)
+TEST(FMonaControls, HostStylesCoalesceAndLocalOverridesSurviveReparenting)
 {
 	using namespace Durin;
+	struct MMeasuredLabel final : MLabel
+	{
+		mutable int Measures = 0;
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			++Measures;
+			return MLabel::ComputeDesiredSize();
+		}
+	};
 	FMonaWidgetRoot A, B;
 	A.SetSurface({240, 80}, 1);
 	B.SetSurface({240, 80}, 1);
-	auto Label = MNew<MLabel>({.Text = "Label"});
+	auto Label = MNew<MMeasuredLabel>({.Text = "Label"});
 	auto Other = MNew<MLabel>({.Text = "Other"});
 	ASSERT_TRUE(A.SetContent(Label));
 	ASSERT_TRUE(B.SetContent(Other));
 	const auto Plain = A.Update();
+	const auto InitialMeasures = Label->Measures;
 	const auto Independent = B.Update();
 	ASSERT_EQ(Plain->size(), 1u);
-	FMonaStyles Values;
-	Values.Label.Text.Foreground = 0xff102030;
-	const auto Dark = FMonaStyleSet::Create(Values);
-	Values.Label.Text.FontSize = 25;
-	const auto Large = FMonaStyleSet::Create(Values);
+	FMonaLabelStyle LabelStyle;
+	auto BuildTheme = [&] {
+		FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+		EXPECT_TRUE(Builder.Add("Label", LabelStyle));
+		auto Emphasis = LabelStyle;
+		Emphasis.Text.Foreground = 0xffabcdef;
+		EXPECT_TRUE(Builder.Add("Test.Emphasis", Emphasis));
+		return Builder.Build();
+	};
+	LabelStyle.Text.Foreground = 0xff102030;
+	const auto Dark = BuildTheme();
+	LabelStyle.Text.FontSize = 25;
+	const auto Large = BuildTheme();
 	A.SetStyleSet(Large);
 	A.SetStyleSet(Dark);
 	const auto Tinted = A.Update();
 	ASSERT_EQ(Tinted->size(), 1u);
+	EXPECT_EQ(Label->Measures, InitialMeasures);
 	EXPECT_EQ(Tinted->front().Bounds, Plain->front().Bounds);
 	EXPECT_EQ(Tinted->front().Color, 0xff102030u);
 	EXPECT_EQ(B.Update(), Independent);
-	A.SetStyleSet(FMonaStyleSet::Create(Dark->Values));
-	EXPECT_EQ(A.Update(), Tinted);
-	Label->SetStyle(Dark->Values.Label);
+	Label->SetStyle(Dark->GetWidgetStyle<FMonaLabelStyle>("Label"));
+	Label->SetStyleName("Test.Emphasis");
 	A.SetStyleSet(Large);
 	EXPECT_EQ(A.Update(), Tinted);
 	Label->ClearStyle();
 	const auto Resized = A.Update();
+	ASSERT_EQ(Resized->size(), 1u);
+	EXPECT_GT(Label->Measures, InitialMeasures);
+	EXPECT_EQ(Resized->front().Color, 0xffabcdefu);
+	Label->SetStyleName("Label");
 	EXPECT_GT(Resized->front().GetShapedText()->Sequence->Size.y, Plain->front().GetShapedText()->Sequence->Size.y);
 	A.SetStyleSet(Dark);
 	EXPECT_EQ(A.Update()->front().GetShapedText()->Sequence->Size, Plain->front().GetShapedText()->Sequence->Size);
@@ -4979,38 +5058,39 @@ TEST(FMonaControls, HostRolesCoalesceAndLocalOverridesSurviveReparenting)
 	EXPECT_EQ(Tinted->front().Color, 0xff102030u);
 }
 
-TEST(FMonaControls, InvalidRolesFallBackAndPublishedArtOutlivesItsStyleSet)
+TEST(FMonaControls, PublishedArtOutlivesItsStyleSet)
 {
 	using namespace Durin;
 	std::shared_ptr<const FMonaWindowElementList> Held;
 	std::weak_ptr<const FMonaImageData> Pixels;
-	std::weak_ptr<const FMonaStyleSet> Theme;
+	std::weak_ptr<const FMonaNamedStyleSet> Theme;
 	auto Button = MNew<MButton>({.Caption = "Apply", .OnClick = [] {}});
 	{
 		FMonaWidgetRoot Root;
 		Root.SetSurface({140, 50}, 1);
 		Root.SetContent(Button);
 		auto Initial = Root.Update();
-		FMonaStyles Values;
-		Values.Combo.Option.Label.Padding = -1;
-		Values.Numeric.Range = {.Draw = EMonaBrushDraw::Image, .Size = {4, 4}};
-		Values.Button.Frame.Background = {.Draw = EMonaBrushDraw::Image,
-			.Image = FMonaImageData::Create(1, 1, std::array<uint8, 4>{1, 2, 3, 255}), .Size = {4, 4}};
-		Values.Border.Hovered = Values.Button.Frame.Background;
-		auto Set = FMonaStyleSet::Create(Values);
-		EXPECT_EQ(Set->FallbackRoles, (std::vector<std::string_view>{"Combo", "Numeric"}));
-		EXPECT_EQ(Set->Values.Numeric, FMonaNumericStyle{});
-		EXPECT_EQ(Set->Values.Combo, FMonaComboStyle{});
-		ASSERT_EQ(Set->GetResources().size(), 7u);
+		FMonaButtonStyle ButtonStyle;
+		auto BuildTheme = [&] {
+			FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+			EXPECT_TRUE(Builder.Add("Button", ButtonStyle));
+			return Builder.Build();
+		};
+
+		const auto InitialPixels = std::array<uint8, 4>{1, 2, 3, 255};
+		ButtonStyle.Frame.Background = {.Draw = EMonaBrushDraw::Image,
+			.Image = FMonaImageData::Create(1, 1, InitialPixels), .Size = {4, 4}};
+
+		auto Set = BuildTheme();
 		Theme = Set;
-		Pixels = Set->Values.Button.Frame.Background.Image;
+		Pixels = ButtonStyle.Frame.Background.Image;
 		Root.SetStyleSet(Set);
 		Held = Root.Update();
 		EXPECT_EQ(Held->front().GetArtwork(), Pixels.lock());
 		EXPECT_EQ(Held->back().Bounds, Initial->back().Bounds);
-		auto Derived = Set->Values;
-		Derived.Button.Frame.Background.Image = FMonaImageData::Create(1, 1, std::array<uint8, 4>{4, 3, 2, 255});
-		Root.SetStyleSet(FMonaStyleSet::Create(Derived));
+		const auto ReplacementPixels = std::array<uint8, 4>{4, 3, 2, 255};
+		ButtonStyle.Frame.Background.Image = FMonaImageData::Create(1, 1, ReplacementPixels);
+		Root.SetStyleSet(BuildTheme());
 		auto Replaced = Root.Update();
 		EXPECT_NE(Replaced->front().GetArtwork(), Pixels.lock());
 		EXPECT_EQ(Replaced->back().Bounds, Held->back().Bounds);
@@ -5043,11 +5123,20 @@ TEST(FMonaControls, HostChangesReachOpenOptionsAndPreserveDraftShaping)
 	auto Open = Root.Update();
 	ASSERT_TRUE(Combo->IsOpen());
 	const auto CheckSize = Check->GetCachedDesiredSize();
-	FMonaStyles Values;
-	Values.Combo.Option.Label.Text.Foreground = 0xff012345;
-	Values.Combo.Button.Label.Padding += 5;
-	Values.CheckBox.Indicator.Alternate.Size.x += 12;
-	Root.SetStyleSet(FMonaStyleSet::Create(Values));
+	FMonaComboStyle ComboStyle;
+	FMonaCheckBoxStyle CheckBoxStyle;
+	FMonaEditableStyle EditableStyle;
+	auto BuildTheme = [&] {
+		FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+		EXPECT_TRUE(Builder.Add("Combo", ComboStyle));
+		EXPECT_TRUE(Builder.Add("CheckBox", CheckBoxStyle));
+		EXPECT_TRUE(Builder.Add("Editable", EditableStyle));
+		return Builder.Build();
+	};
+	ComboStyle.Option.Label.Text.Foreground = 0xff012345;
+	ComboStyle.Button.Label.Padding += 5;
+	CheckBoxStyle.Indicator.Alternate.Size.x += 12;
+	Root.SetStyleSet(BuildTheme());
 	auto Next = Root.Update();
 	ASSERT_TRUE(Combo->IsOpen());
 	EXPECT_EQ(Root.GetFocus(), Combo);
@@ -5065,12 +5154,12 @@ TEST(FMonaControls, HostChangesReachOpenOptionsAndPreserveDraftShaping)
 		return FVector2f{};
 	};
 	ASSERT_GT(LastTextSize(*Draft).x, 0);
-	Values.Editable.Label.Padding += 4;
-	Values.Editable.Label.Text.Foreground = 0xff112244;
-	Root.SetStyleSet(FMonaStyleSet::Create(Values));
+	EditableStyle.Label.Padding += 4;
+	EditableStyle.Label.Text.Foreground = 0xff112244;
+	Root.SetStyleSet(BuildTheme());
 	EXPECT_EQ(LastTextSize(*Root.Update()), LastTextSize(*Draft));
-	Values.Editable.Label.Text.FontSize += 8;
-	Root.SetStyleSet(FMonaStyleSet::Create(Values));
+	EditableStyle.Label.Text.FontSize += 8;
+	Root.SetStyleSet(BuildTheme());
 	EXPECT_NE(LastTextSize(*Root.Update()), LastTextSize(*Draft));
 	EXPECT_EQ(Edit->GetDraft(), "Draft");
 	EXPECT_EQ(Root.GetFocus(), Edit);
@@ -5086,7 +5175,8 @@ TEST(FMonaControls, BrushesShareSliceEdgesAndRejectInvalidGeometry)
 	FMonaBrush Brush{EMonaBrushDraw::Image, 0x80402010, {}, {16, 8}, {{0.25f, 0}, {0.75f, 1}}};
 	Brush.Paint(List, Bounds, Clip);
 	EXPECT_TRUE(List.empty());
-	Brush.Image = FMonaImageData::Create(2, 1, std::array<uint8, 8>{});
+	const auto StripPixels = std::array<uint8, 8>{};
+	Brush.Image = FMonaImageData::Create(2, 1, StripPixels);
 	ASSERT_TRUE(Brush.Image);
 	Brush.Paint(List, {}, Clip);
 	Brush.Paint(List, Bounds, {});
@@ -5172,7 +5262,8 @@ TEST(FMonaControls, ImageLeafAndFrameKeepPublishedArtIndependentOfTree)
 	using namespace Durin;
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({80, 40}, 1));
-	FMonaBrush Brush{EMonaBrushDraw::Image, 0xffffffff, FMonaImageData::Create(1, 1, std::array<uint8, 4>{}), {10, 8}};
+	const auto BlankPixels = std::array<uint8, 4>{};
+	FMonaBrush Brush{EMonaBrushDraw::Image, 0xffffffff, FMonaImageData::Create(1, 1, BlankPixels), {10, 8}};
 	auto Leaf = MNew<MImage>({.Brush = Brush});
 	auto Border = MNew<MBorder>({.Style = FMonaFrameStyle{.Background = Brush}});
 	ASSERT_TRUE(Border->SetContent(Leaf, {.Padding = {2, 3, 4, 5}}));
@@ -5183,7 +5274,8 @@ TEST(FMonaControls, ImageLeafAndFrameKeepPublishedArtIndependentOfTree)
 	Leaf->SetBrush(Brush);
 	EXPECT_EQ(Root.Update(), Before);
 	std::weak_ptr<const FMonaImageData> Old = Brush.Image;
-	Brush.Image = FMonaImageData::Create(1, 1, std::array<uint8, 4>{1, 2, 3, 4});
+	const auto TintedPixels = std::array<uint8, 4>{1, 2, 3, 4};
+	Brush.Image = FMonaImageData::Create(1, 1, TintedPixels);
 	Leaf->SetBrush(Brush);
 	Border->SetFrameStyle({.Background = Brush});
 	auto Next = Root.Update();
@@ -5211,10 +5303,12 @@ TEST(FMonaControls, MixedStateHoverAndKeyboardFocusPreserveHitGeometry)
 	Form->AddSlot({.Content = Check});
 	Root.SetSurface({240, 80}, 1);
 	Root.SetContent(Form);
-	FMonaStyles Styles;
-	Styles.CheckBox.Undetermined = FMonaBrush::Solid(0xff123456, {20, 3});
-	Styles.CheckBox.Button.Label.HorizontalPadding = 6;
-	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	FMonaCheckBoxStyle CheckBoxStyle;
+	CheckBoxStyle.Undetermined = FMonaBrush::Solid(0xff123456, {20, 3});
+	CheckBoxStyle.Button.Label.HorizontalPadding = 6;
+	FMonaStyleSetBuilder Builder("Test", MonaCoreStyle::Get());
+	ASSERT_TRUE(Builder.Add("CheckBox", CheckBoxStyle));
+	Root.SetStyleSet(Builder.Build());
 	Root.Update();
 	const auto Size = Check->GetCachedDesiredSize();
 	const FVector2f Point{12, Size.y / 2};

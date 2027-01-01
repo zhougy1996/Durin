@@ -8,6 +8,12 @@
 #include "DObject/ObjectKey.h"
 #include "Widgets/StaticMeshPreview.h"
 
+namespace Durin
+{
+	class MBorder;
+	class MLabel;
+}
+
 namespace Durin::StaticMeshEditor
 {
 	// Hosts read-only StaticMesh inspection and previews.

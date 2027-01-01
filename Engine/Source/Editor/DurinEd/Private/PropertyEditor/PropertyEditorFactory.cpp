@@ -4,6 +4,8 @@
 #include "Widgets/MColorPicker.h"
 #include "EditorIcons.h"
 #include "Styling/MonaBrush.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::PropertyEditor
 {
@@ -36,7 +38,7 @@ namespace Durin::PropertyEditor
 			auto Button = MNew<MButton>({.OnClick = ResetAction(Context, Handle)});
 			Button->SetName("ResetToDefault");
 			Button->SetToolTipText("Reset " + Label + " to default");
-			Button->SetStyleRole(&FMonaStyles::Tool);
+			Button->SetStyleName("Tool");
 			Button->SetContent(MNew<MImage>({.Brush = EditorIcon(EEditorIcon::Reset)}),
 				{.Padding = {5, 5, 5, 5}, .Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
 			return Button;
@@ -61,7 +63,7 @@ namespace Durin::PropertyEditor
 				if (!Initial.IsAvailable() || Context.bReadOnly || EditState != EPropertyEditState::Editable
 					|| !SupportsPropertyEditing(Binding->GetLeaf()))
 				{
-					auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+					auto Label = MNew<MEllipsisLabel>({.Text = "", .Role = "Caption"});
 					const bool Disabled = !Context.bReadOnly && EditState == EPropertyEditState::ConditionDisabled;
 					Rows.Observe(Binding, std::move(Initial), [Label, Binding, Disabled, Prefix = Axis.empty() ? "" : Axis + "  "](const auto& State) {
 						if (!State.IsAvailable()) return Label->SetText(Prefix + "unavailable");

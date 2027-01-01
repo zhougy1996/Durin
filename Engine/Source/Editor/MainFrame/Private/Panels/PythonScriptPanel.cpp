@@ -1,10 +1,12 @@
 #include "Panels/PythonScriptPanel.h"
-#include "Widgets/MListView.h"
+#include "Widgets/MIndexListView.h"
 #include "Misc/FilePath.h"
 #include "DurinPythonModule.h"
 #include "Editor/EditorEngine.h"
 #include "Misc/Clipboard.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MTableView.h"
 
 namespace Durin::MainFrame
@@ -127,7 +129,7 @@ namespace Durin::MainFrame
         View = std::make_shared<FView>(*this);
         const auto Weak = std::weak_ptr(View);
         auto Root = View->Root = MNew<MVerticalBox>({});
-        Root->AddSlot({.Content = MNew<MLabel>({.Text = "Run a trusted Python script in this editor.", .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {10, 10, 10, 4}}});
+        Root->AddSlot({.Content = MNew<MLabel>({.Text = "Run a trusted Python script in this editor.", .Role = "Heading"}), .Layout = {.Padding = {10, 10, 10, 4}}});
         auto Row = MNew<MHorizontalBox>({});
         Row->AddSlot({.Content = MNew<MLabel>({.Text = "Script path"}), .Layout = {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Center}});
         auto BoundPath = TAttribute<std::string>::CreateWeak(Weak, [](auto& V) { return V.Owner.Path; });
@@ -143,18 +145,18 @@ namespace Durin::MainFrame
         View->Run = MNew<MButton>({.Caption = "Run", .OnClick = [Weak] {
             if (auto Current = Weak.lock()) Current->Owner.Run();
         }});
-        View->Run->SetStyleRole(&FMonaStyles::Primary);
+        View->Run->SetStyleName("Primary");
         Row->AddSlot({.Content = View->Run, .Layout = {.Padding = {8, 0, 4, 0}}});
         View->Cancel = MNew<MButton>({.Caption = "Cancel", .OnClick = [Weak] {
             if (auto Current = Weak.lock()) Current->Owner.Cancel();
         }});
         Row->AddSlot({.Content = View->Cancel});
         Root->AddSlot({.Content = Row, .Layout = {.Padding = {10, 4, 10, 8}}});
-        View->Notice = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Alert});
+        View->Notice = MNew<MEllipsisLabel>({.Text = "", .Role = "Alert"});
         Root->AddSlot({.Content = View->Notice, .Layout = {.Padding = {10, 0, 10, 4}}});
         auto Header = MNew<MHorizontalBox>({});
-        Header->AddSlot({.Content = MNew<MLabel>({.Text = "Output", .Role = &FMonaStyles::Heading})});
-        View->Status = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Status});
+        Header->AddSlot({.Content = MNew<MLabel>({.Text = "Output", .Role = "Heading"})});
+        View->Status = MNew<MLabel>({.Text = "", .Role = "Status"});
         Header->AddSlot({.Content = View->Status, .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center}});
         View->Copy = MNew<MButton>({.Caption = "Copy output", .OnClick = [Weak] {
             auto Current = Weak.lock();
@@ -171,7 +173,7 @@ namespace Durin::MainFrame
             const auto I = static_cast<size_t>(Index);
             require(Current && I < Current->Lines.size());
             return MNew<MTableRowBase>({.Content = MNew<MEllipsisLabel>({.Text = Current->Lines[I],
-                .Role = I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label})});
+                .Role = I >= Current->ErrorStart ? "ErrorText" : "Label"})});
         }});
         Root->AddSlot({.Content = MNew<MTableView>({.Body = View->List}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {10, 0, 10, 10}}});
         View->Bind();

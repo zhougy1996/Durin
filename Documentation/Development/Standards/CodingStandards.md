@@ -39,6 +39,22 @@ including friend declarations that must name an existing type. Implementation
 files may use local using declarations; public headers must not introduce broad
 using directives. Do not shorten persisted identifiers or textual protocol names.
 
+## Borrowed arrays
+
+Use [TConstArrayView<T>](../../../Engine/Source/Runtime/Core/Public/Containers/ArrayView.h)
+for a read-only sequence of contiguous elements in frequently included APIs.
+Use `TArrayView<T>` when callers allow writes. A const view object still
+allows mutation of mutable elements. Neither form owns or extends the
+lifetime of the underlying storage. Accept C arrays, lvalue vectors and
+lvalue `std::array` objects directly. For pointer and count construction,
+the caller must provide a valid range of live elements. Keep the storage
+stable until the last use of the view or any slice.
+
+`Num()` uses a signed 32-bit count by default. Use `TArrayView64` or
+`TConstArrayView64` for larger buffers. Construction checks the count
+before narrowing. `Slice(Start, Count)` borrows a valid subrange.
+Keep fixed extents and binary payloads under the byte data rules below.
+
 ## Byte Data
 
 Use `std::byte` for repository-owned untyped byte storage and views, including

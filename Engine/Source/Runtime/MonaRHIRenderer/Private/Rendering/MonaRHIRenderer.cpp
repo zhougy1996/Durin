@@ -126,7 +126,7 @@ namespace Durin::Mona
 		return true;
 	}
 
-	auto FMonaRHIRenderer::DrawWindows(std::span<FMonaWindowDraw> Draws) -> void
+	auto FMonaRHIRenderer::DrawWindows(TArrayView<FMonaWindowDraw> Draws) -> void
 	{
 		for (auto& [Window, Submission] : Draws)
 		{

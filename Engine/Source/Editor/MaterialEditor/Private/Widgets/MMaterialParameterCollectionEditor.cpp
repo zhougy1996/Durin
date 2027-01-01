@@ -2,6 +2,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "DObject/ObjectKey.h"
 #include "Widgets/MonaAttribute.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::MaterialEditor
 {

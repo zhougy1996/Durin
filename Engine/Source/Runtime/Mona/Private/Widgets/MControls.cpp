@@ -1,8 +1,31 @@
-#include "Widgets/MControls.h"
+#include "Framework/Commands/UICommandList.h"
+#include "Widgets/MListViewBase.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Math/NumericValue.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MFilterButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MModalLayer.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/MPressable.h"
+#include "Widgets/MScrollBox.h"
+#include "Widgets/MTableRow.h"
+#include "Widgets/SComboButton.h"
+#include "Widgets/SMenuAnchor.h"
 #include "Misc/StringHelper.h"
 #include "Framework/Application/MenuStack.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
-#include "Widgets/MListView.h"
 #include "Widgets/MMultiBoxWidget.h"
 #include "Fonts/MonaTextMetrics.h"
 
@@ -47,8 +70,8 @@ namespace Durin
 
 	auto MModalLayer::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
-		if (GetChildren().empty()) return;
-		auto& Card = *GetChildren().front();
+		if (GetChildren().Num() == 0) return;
+		auto& Card = *GetChildren().GetChildAt(0);
 		auto Size = Card.GetCachedDesiredSize();
 		Size.x = std::min(Size.x, Bounds.Max.x - Bounds.Min.x);
 		Size.y = std::min(Size.y, Bounds.Max.y - Bounds.Min.y);
@@ -69,7 +92,7 @@ namespace Durin
 	auto MModalLayer::OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
 		if (Event.Button != EMouseButton::Left) return FMonaReply::Unhandled();
-		if (!GetChildren().front()->GetArrangedGeometry().Contains(Event.Position)) Close();
+		if (!GetChildren().GetChildAt(0)->GetArrangedGeometry().Contains(Event.Position)) Close();
 		return FMonaReply::Handled();
 	}
 
@@ -82,7 +105,7 @@ namespace Durin
 
 	auto MModalLayer::OnContextMenu(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply
 	{
-		if (!GetChildren().front()->GetArrangedGeometry().Contains(Event.Position)) Close();
+		if (!GetChildren().GetChildAt(0)->GetArrangedGeometry().Contains(Event.Position)) Close();
 		return FMonaReply::Handled();
 	}
 
@@ -169,6 +192,12 @@ namespace Durin
 		const auto Pad = Text.TakePadding();
 		Label->SetStyle(std::move(Text));
 		SetContent(Label, {.Padding = Pad, .Horizontal = Style.CaptionAlignment, .Vertical = Style.CaptionAlignment});
+	}
+
+	auto MButton::GetCaption() const -> std::string
+	{
+		if (auto Label = CaptionLabel.lock()) return Label->GetText();
+		return {};
 	}
 
 	auto MButton::SetText(TAttribute<std::string> Caption) -> void
@@ -343,7 +372,7 @@ namespace Durin
 	auto MFilterButton::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		auto Style = Value;
-		if (Selected.Get().value_or(0)) Style.Button = FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool;
+		if (Selected.Get().value_or(0)) Style.Button = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>("CheckedTool");
 		SMenuAnchor::ApplyStyle(Style);
 		auto Brush = Artwork;
 		Brush.Tint = Style.Button.Label.Text.Foreground;
@@ -451,7 +480,7 @@ namespace Durin
 		bCommandMenu = true;
 		Caption = MNew<MLabel>({.Text = std::move(Args.Caption)});
 		Capture = std::move(Args.Capture);
-		SetStyleRole(&FMonaStyles::Menu);
+		SetStyleName("Menu");
 	}
 
 	class SMenuPanel final : public MScrollBox
@@ -485,7 +514,7 @@ namespace Durin
 		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override;
 		auto OnStyleChanged() -> void override
 		{
-			if (Host.expired()) ApplyStyle(FMonaStyleSet::Resolve(GetStyleSet()).Menu);
+			if (Host.expired()) ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaComboStyle>("Menu"));
 		}
 
 	private:
@@ -543,7 +572,7 @@ namespace Durin
 			{
 				SetEnabled(false);
 				if (Entry.Type == EMultiBlockType::Heading)
-					AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Entry.Label, .Role = &FMonaStyles::Caption}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = 8}}});
+					AddSlot({.Content = MNew<MEllipsisLabel>({.Text = Entry.Label, .Role = "Caption"}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Padding = {.Left = 8}}});
 				return;
 			}
 			Branch = Entry.SubMenu.Get();
@@ -552,7 +581,7 @@ namespace Durin
 			AddSlot({.Content = Label, .Placement = {.Rule = EMonaSizeRule::StretchContent}});
 			if (Args.bCommandMenu)
 			{
-				Hint = MNew<MEllipsisLabel>({.Text = "", .Role = &FMonaStyles::Shortcut});
+				Hint = MNew<MEllipsisLabel>({.Text = "", .Role = "Shortcut"});
 				BranchIcon = MNew<MStateImage>({});
 				AddSlot({.Content = BranchIcon, .Layout = {.Padding = {.Left = 12, .Right = 6}, .Vertical = EMonaAlign::Center}});
 				AddSlot({.Content = Hint, .Placement = {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, .Layout = {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center}});
@@ -600,9 +629,9 @@ namespace Durin
 		auto OnStyleChanged() -> void override
 		{
 			if (!Hint) return;
-			const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
-			BranchIcon->SetStyle(Styles.TreeExpander);
-			const auto& Next = Styles.CheckBox.Indicator.Alternate;
+			const auto& Styles = MonaCoreStyle::Resolve(GetStyleSet());
+			BranchIcon->SetStyle(Styles.GetWidgetStyle<FMonaIconStyle>("TreeExpander"));
+			const auto& Next = Styles.GetWidgetStyle<FMonaCheckBoxStyle>("CheckBox").Indicator.Alternate;
 			if (Mark == Next) return;
 			Mark = Next;
 			SetSlot({.Content = Label, .Placement = {.Rule = EMonaSizeRule::StretchContent}, .Layout = {.Padding = {.Left = Mark.Size.x + 4}}});
@@ -633,7 +662,7 @@ namespace Durin
 				if (Entry.Type == EMultiBlockType::Separator)
 				{
 					const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
-					FMonaStyleSet::Resolve(GetStyleSet()).Separator.Paint(Out, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y + 1}}, Clip);
+					MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaBrush>("Separator").Paint(Out, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y + 1}}, Clip);
 					return;
 				}
 				if (Entry.Type == EMultiBlockType::Heading) return;
@@ -729,7 +758,7 @@ namespace Durin
 	auto SMenuAnchor::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		ApplyFrame(Value.Button.Frame);
-		if (Style == Value && !GetChildren().empty()) return;
+		if (Style == Value && GetChildren().Num() != 0) return;
 		Style = Value;
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 		auto Text = Style.Button.Label;
@@ -755,7 +784,7 @@ namespace Durin
 
 	auto SMenuPanel::Option(size_t Index) const -> std::shared_ptr<SMenuEntryBlock>
 	{
-		return std::static_pointer_cast<SMenuEntryBlock>(GetChildren()[Index]);
+		return std::static_pointer_cast<SMenuEntryBlock>(GetChildren().GetChildAt(Index));
 	}
 
 	auto SMenuPanel::Deepest() -> std::shared_ptr<SMenuPanel>
@@ -768,7 +797,7 @@ namespace Durin
 	auto SMenuPanel::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		Style = Value;
-		for (size_t I = 0; I < GetChildren().size(); ++I)
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
 			if (auto Label = Option(I)->Label) Label->SetStyle(Style.Option.Label);
 		if (auto Child = Option(Highlight)->Child()) Child->ApplyStyle(Value);
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -790,7 +819,7 @@ namespace Durin
 			TargetCurrent.Assign(*this, TAttribute<bool>::CreateLambda(Anchor->Current), [this](bool Valid) {
 				if (auto Menu = Host.lock(); !Valid && Menu) Menu->DismissPopup();
 			});
-		Style = Anchor ? Anchor->Style : FMonaStyleSet::Resolve(GetStyleSet()).Menu;
+		Style = Anchor ? Anchor->Style : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaComboStyle>("Menu");
 		auto Self = std::static_pointer_cast<SMenuPanel>(shared_from_this());
 		for (size_t I = 0; I < Args.Entries.size(); ++I)
 			require(AddSlot({.Content = MNew<SMenuEntryBlock>({Self, I, Args.Entries[I], Args.bCommandMenu})}));
@@ -803,9 +832,9 @@ namespace Durin
 	auto SMenuPanel::Advance(int Direction) -> void
 	{
 		Option(Highlight)->DismissPopup();
-		for (size_t I = 0; I < GetChildren().size(); ++I)
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
 		{
-			Highlight = (Highlight + (Direction > 0 ? 1 : GetChildren().size() - 1)) % GetChildren().size();
+			Highlight = (Highlight + (Direction > 0 ? 1 : GetChildren().Num() - 1)) % GetChildren().Num();
 			if (Option(Highlight)->Available()) break;
 		}
 		if (Option(Highlight)->Available()) RevealRow(Highlight);
@@ -850,7 +879,7 @@ namespace Durin
 		// Only a nonempty section contributes a heading. Between visible groups keep one divider.
 		std::shared_ptr<SMenuEntryBlock> Heading, Separator;
 		bool HaveAction = false;
-		for (size_t I = 0; I < GetChildren().size(); ++I)
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
 		{
 			auto Row = Option(I);
 			switch (Row->Entry.Type)
@@ -920,7 +949,7 @@ namespace Durin
 			};
 			Update({});
 			Search->SetOnTextChanged(std::move(Update));
-			require(AddSlot({.Content = MNew<MLabel>({.Text = std::move(Args.Title), .Role = &FMonaStyles::Heading})}));
+			require(AddSlot({.Content = MNew<MLabel>({.Text = std::move(Args.Title), .Role = "Heading"})}));
 			require(AddSlot({.Content = Search}));
 			require(AddSlot({.Content = Results, .Placement = FMonaBoxSize::Fill()}));
 		}
@@ -929,7 +958,7 @@ namespace Durin
 		std::weak_ptr<SMenuPanel> Panel;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option.Frame.Background.Paint(Out, Bounds, Clip);
+			MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaComboStyle>("Menu").Option.Frame.Background.Paint(Out, Bounds, Clip);
 		}
 		auto OnPreviewKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
@@ -961,7 +990,7 @@ namespace Durin
 						|| StringUtils::ContainsInsensitive(Entry.GetLabel(false), Query)) Filtered.AddMenuEntry(Entry);
 				}
 				if (auto Panel = Filtered.MakeWidget()) return Panel;
-				return MNew<MLabel>({.Text = Source.EmptyMessage, .Role = &FMonaStyles::Caption});
+				return MNew<MLabel>({.Text = Source.EmptyMessage, .Role = "Caption"});
 			}});
 		}
 		if (std::ranges::none_of(Entries, [](const auto& Entry) {
@@ -1494,9 +1523,10 @@ namespace Durin
 	{
 		FVector2f Size{};
 		RowEnds.clear();
-		RowEnds.reserve(GetChildren().size());
-		for (const auto& Child : GetChildren())
+		RowEnds.reserve(GetChildren().Num());
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
 		{
+			const auto& Child = GetChildren().GetChildAt(I);
 			const auto Desired = Child->GetCachedDesiredSize();
 			Size.x = std::max(Size.x, Desired.x);
 			Size.y += std::max(0.f, Desired.y);
@@ -1517,8 +1547,7 @@ namespace Durin
 		};
 		if (auto* Child = Arrange.Query)
 		{
-			const auto It = std::ranges::find(Children, Child, &std::shared_ptr<MWidget>::get);
-			if (It != Children.end()) Arrange(*Child, RowBounds(It - Children.begin()));
+			if (auto Index = Children.FindChildIndex(*Child)) Arrange(*Child, RowBounds(*Index));
 			return;
 		}
 		const float Height = Bounds.Max.y - Bounds.Min.y;
@@ -1535,7 +1564,7 @@ namespace Durin
 		{
 			const auto Row = RowBounds(I);
 			if (Row.Min.y >= Clip.Max.y) break;
-			if (Row.Max.y > Row.Min.y) Arrange(*Children[I], Row);
+			if (Row.Max.y > Row.Min.y) Arrange(*Children.GetChildAt(I), Row);
 		}
 	}
 
@@ -1551,5 +1580,103 @@ namespace Durin
 		const float Before = Offset;
 		ScrollBy(-Event.WheelDelta * 36);
 		return Offset != Before ? FMonaReply::Handled() : FMonaReply::Unhandled();
+	}
+
+	auto SMenuAnchor::SetStyleName(FName Value) -> void
+	{
+		if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+		StyleName = Value;
+		if (!LocalStyle) OnStyleChanged();
+	}
+
+	auto SMenuAnchor::SetStyle(FMonaComboStyle Value) -> void
+	{
+		if (!CanChange() || !Value.IsValid() || (LocalStyle && *LocalStyle == Value)) return;
+		LocalStyle = std::make_unique<FMonaComboStyle>(std::move(Value));
+		ApplyStyle(*LocalStyle);
+	}
+
+	auto SMenuAnchor::ClearStyle() -> void
+	{
+		if (!CanChange() || !LocalStyle) return;
+		LocalStyle.reset();
+		OnStyleChanged();
+	}
+
+	auto SMenuAnchor::InitializeStyle(std::optional<FMonaComboStyle> Value) -> void
+	{
+		if (Value && Value->IsValid()) LocalStyle = std::make_unique<FMonaComboStyle>(std::move(*Value));
+		OnStyleChanged();
+	}
+
+	auto SMenuAnchor::OnStyleChanged() -> void
+	{
+		ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaComboStyle>(StyleName));
+	}
+
+	auto MTableRow::SetStyleName(FName Value) -> void
+	{
+		if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+		StyleName = Value;
+		OnStyleChanged();
+	}
+
+	auto MTableRow::OnStyleChanged() -> void
+	{
+		ApplyStyle(MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaTableRowStyle>(StyleName));
+	}
+
+	auto MNumericDrag::InitializeStyle(std::optional<FMonaNumericStyle> Value) -> void
+	{
+		if (Value && Value->IsValid()) LocalStyle = std::make_unique<FMonaNumericStyle>(std::move(*Value));
+		OnStyleChanged();
+	}
+
+	auto MNumericDrag::OnStyleChanged() -> void
+	{
+		ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaNumericStyle>("Numeric"));
+	}
+
+	auto MCheckBox::InitializeStyle(std::optional<FMonaCheckBoxStyle> Value) -> void
+	{
+		if (Value && Value->IsValid()) LocalStyle = std::make_unique<FMonaCheckBoxStyle>(std::move(*Value));
+		OnStyleChanged();
+	}
+
+	auto MCheckBox::OnStyleChanged() -> void
+	{
+		ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaCheckBoxStyle>("CheckBox"));
+	}
+
+	auto MButton::SetStyleName(FName Value) -> void
+	{
+		if (!CanChange() || Value.IsNone() || StyleName == Value) return;
+		StyleName = Value;
+		if (!LocalStyle) OnStyleChanged();
+	}
+
+	auto MButton::SetStyle(FMonaButtonStyle Value) -> void
+	{
+		if (!CanChange() || !Value.IsValid() || (LocalStyle && *LocalStyle == Value)) return;
+		LocalStyle = std::make_unique<FMonaButtonStyle>(std::move(Value));
+		ApplyStyle(*LocalStyle);
+	}
+
+	auto MButton::ClearStyle() -> void
+	{
+		if (!CanChange() || !LocalStyle) return;
+		LocalStyle.reset();
+		OnStyleChanged();
+	}
+
+	auto MButton::InitializeStyle(std::optional<FMonaButtonStyle> Value) -> void
+	{
+		if (Value && Value->IsValid()) LocalStyle = std::make_unique<FMonaButtonStyle>(std::move(*Value));
+		OnStyleChanged();
+	}
+
+	auto MButton::OnStyleChanged() -> void
+	{
+		ApplyStyle(LocalStyle ? *LocalStyle : MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaButtonStyle>(StyleName));
 	}
 }

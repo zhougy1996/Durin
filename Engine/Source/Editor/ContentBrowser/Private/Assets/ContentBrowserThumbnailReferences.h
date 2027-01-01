@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Delegates/Delegate.h"
 #include "Misc/ContentChanges.h"
 
@@ -25,7 +26,7 @@ namespace Durin::ContentBrowser::Private
 
 		auto HasDemand() const -> bool { return bHasDemand; }
 		auto Tick() -> bool;
-		auto UpdateWindow(std::span<const FBrowserItem> Items, size_t FirstVisible, size_t VisibleCount) -> void;
+		auto UpdateWindow(TConstArrayView<FBrowserItem> Items, size_t FirstVisible, size_t VisibleCount) -> void;
 		auto Find(const FBrowserItem& Item) const -> FAssetThumbnailView;
 		auto CancelPendingRequests() -> void;
 		auto Clear() -> void;

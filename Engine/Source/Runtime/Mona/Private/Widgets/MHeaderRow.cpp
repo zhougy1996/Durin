@@ -1,6 +1,11 @@
 #include "Widgets/MHeaderRow.h"
+#include "Widgets/MListViewBase.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 #include "Widgets/MTableView.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin
 {
@@ -43,7 +48,7 @@ namespace Durin
 			auto ComputeDesiredSize() const -> FVector2f override { return {GripWidth, 0}; }
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
-				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet()).Splitter;
+				const auto& Style = MonaCoreStyle::Resolve(GetStyleSet()).GetWidgetStyle<FMonaSplitterStyle>("Splitter");
 				const auto& Brush = HasCapture() ? Style.Active : IsHovered() ? Style.Hovered : Style.Normal;
 				if (!HasCapture() && !IsHovered())
 				{

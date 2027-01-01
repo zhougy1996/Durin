@@ -45,6 +45,8 @@
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Window/GenericWindow.h"
 #include "Rendering/ViewportPresentation.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin
 {
@@ -975,7 +977,7 @@ namespace Durin
 		auto View = std::make_shared<MLevelViewport>();
 		auto Stack = MNew<MOverlay>({});
 		Stack->AddSlot({.Content = View});
-		Stack->AddSlot({.Content = Menu.Layer, .Placement = 2});
+		Stack->AddSlot({.Content = Menu.GetLayer(), .Placement = 2});
 		FEditorStyle Publisher;
 		FEditorTheme Theme;
 		ASSERT_TRUE(Publisher.Publish(Theme));
@@ -994,7 +996,7 @@ namespace Durin
 		};
 		Open({EViewportPickStatus::Failed});
 		EXPECT_EQ(Root.GetMenuCount(), 0u);
-		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Menu.GetLayer()->IsCollapsed());
 		EXPECT_TRUE(Context.IsActorSelected(A));
 		FViewportPickHit Hit;
 		Hit.Actor = B;
@@ -1005,7 +1007,7 @@ namespace Durin
 		Key(EKey::Enter);
 		EXPECT_EQ(Framed, B);
 		EXPECT_EQ(Root.GetMenuCount(), 0u);
-		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Menu.GetLayer()->IsCollapsed());
 		EXPECT_TRUE(View->HasFocus());
 
 		Selection.ToggleActorSelection(A);
@@ -1041,7 +1043,7 @@ namespace Durin
 		ASSERT_TRUE(ClickLabel("Delete..."));
 		ASSERT_TRUE(ClickLabel("Cancel"));
 		EXPECT_EQ(Root.GetMenuCount(), 0u);
-		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Menu.GetLayer()->IsCollapsed());
 		EXPECT_TRUE(Context.IsActorSelected(B));
 		Selection.SelectActor(A);
 		Open({EViewportPickStatus::Completed});
@@ -1049,7 +1051,7 @@ namespace Durin
 		EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 		Key(EKey::Escape);
 		EXPECT_EQ(Root.GetMenuCount(), 0u);
-		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Menu.GetLayer()->IsCollapsed());
 	}
 
 	TEST_F(FSceneViewportResourceTests, AssetDropIsScopedToTheImageSourceAndScene)

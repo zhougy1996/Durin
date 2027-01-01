@@ -1,4 +1,4 @@
-#include "Widgets/MListView.h"
+#include "Widgets/MTableViewBase.h"
 
 namespace Durin
 {

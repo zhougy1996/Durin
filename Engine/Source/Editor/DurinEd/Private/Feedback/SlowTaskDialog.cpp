@@ -7,7 +7,9 @@
 #include "Framework/WorkspaceDialogForm.h"
 #include "Misc/Time.h"
 #include "Templates/SmartPointers.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin
@@ -67,11 +69,11 @@ namespace Durin
 	private:
 		enum class ECancel { Hidden, Ready, Pending, Sent };
 		ECancel State = ECancel::Hidden;
-		std::shared_ptr<MWrappedLabel> Title = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Heading});
+		std::shared_ptr<MWrappedLabel> Title = MNew<MWrappedLabel>({.Text = "", .Role = "Heading"});
 		std::shared_ptr<MWrappedLabel> Message = MNew<MWrappedLabel>({.Text = ""});
-		std::shared_ptr<MWrappedLabel> Details = MNew<MWrappedLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MWrappedLabel> Details = MNew<MWrappedLabel>({.Text = "", .Role = "Caption"});
 		std::shared_ptr<MProgressTrack> Track = std::make_shared<MProgressTrack>();
-		std::shared_ptr<MLabel> Elapsed = MNew<MLabel>({.Text = "", .Role = &FMonaStyles::Caption});
+		std::shared_ptr<MLabel> Elapsed = MNew<MLabel>({.Text = "", .Role = "Caption"});
 		auto OnKeyDown(const FMonaGeometry& Geometry, const FMonaKeyEvent& Event) -> FMonaReply override
 		{
 			if (!Event.IsCancel()) return FMonaReply::Unhandled();

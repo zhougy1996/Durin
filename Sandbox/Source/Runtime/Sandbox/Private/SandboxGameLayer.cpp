@@ -1,7 +1,11 @@
 #include "DefaultPlayerController.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaStyleRegistry.h"
 
 #include "Client/GameLayer.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::Sandbox
 {
@@ -17,9 +21,17 @@ namespace Durin::Sandbox
 
 		class MCard final : public MVerticalBox
 		{
-			FMonaBrush Background = FMonaBrush::Solid(0xe2231a12);
-			FMonaBrush Accent = FMonaBrush::Solid(0xffcbd35e, {3, 0});
+			FMonaBrush Background, Accent;
+
 		protected:
+			auto OnStyleChanged() -> void override
+			{
+				const auto* Set = GetStyleSet();
+				Background = Set ? Set->GetWidgetStyle<FMonaBrush>("Sandbox.Card.Background") : FMonaBrush{};
+				Accent = Set ? Set->GetWidgetStyle<FMonaBrush>("Sandbox.Card.Accent") : FMonaBrush{};
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+			}
+
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
 				Background.Paint(Out, Bounds, Clip);
@@ -62,20 +74,9 @@ namespace Durin::Sandbox
 			std::optional<FVector3> LastPosition;
 
 		public:
-			auto StyleSet() const -> std::shared_ptr<const FMonaStyleSet> override
+			auto StyleSet() const -> std::shared_ptr<const FMonaNamedStyleSet> override
 			{
-				FMonaStyles Styles;
-				Styles.Caption.Text.FontSize = 14;
-				Styles.Caption.Padding = 12;
-				Styles.Caption.Text.Foreground = 0xffcbd35e;
-				Styles.Label.Padding = 12;
-				Styles.Label.Text.FontSize = 17;
-				Styles.Heading = Styles.Label;
-				Styles.Heading.Text.FontSize = 30;
-				Styles.Button.Label = Styles.Label;
-				Styles.Primary = Styles.Button;
-				Styles.Primary.Frame.Background = FMonaBrush::Solid(0xff605320);
-				return FMonaStyleSet::Create(std::move(Styles));
+				return MonaStyleRegistry::Find("Sandbox");
 			}
 
 			FSandboxLayer()
@@ -85,13 +86,13 @@ namespace Durin::Sandbox
 				Hud = MGameInset::Wrap(Card, 350, EMonaAlign::Start);
 				Menu = MGameInset::Wrap(Scroll, 360, EMonaAlign::Center);
 				MAssignNew(Layers, {.Slots = {{Hud, 0}, {Shade, 1}, {Menu, 2}}});
-				Card->AddSlot({.Content = MNew<MLabel>({.Text = "SANDBOX     /     PLAYER POSITION", .Role = &FMonaStyles::Caption})});
+				Card->AddSlot({.Content = MNew<MLabel>({.Text = "SANDBOX     /     PLAYER POSITION", .Role = "Caption"})});
 				Position = MNew<MLabel>({.Text = "Waiting for player"});
 				Card->AddSlot({.Content = Position});
-				Card->AddSlot({.Content = MNew<MLabel>({.Text = "F10   /   Start        Pause", .Role = &FMonaStyles::Caption})});
-				Scroll->AddSlot({.Content = MNew<MLabel>({.Text = "Paused", .Role = &FMonaStyles::Heading})});
+				Card->AddSlot({.Content = MNew<MLabel>({.Text = "F10   /   Start        Pause", .Role = "Caption"})});
+				Scroll->AddSlot({.Content = MNew<MLabel>({.Text = "Paused", .Role = "Heading"})});
 				auto Resume = MNew<MButton>({.Caption = "Resume", .OnClick = [this] { bResume = true; }});
-				Resume->SetStyleRole(&FMonaStyles::Primary);
+				Resume->SetStyleName("Primary");
 				Scroll->AddSlot({.Content = Resume});
 				MAssignNew(Visibility, {.Caption = "Hide HUD", .OnClick = [this] {
 					const bool bHide = !Hud->IsCollapsed();
@@ -99,7 +100,7 @@ namespace Durin::Sandbox
 					Visibility->SetText(bHide ? "Show HUD" : "Hide HUD");
 				}});
 				Scroll->AddSlot({.Content = Visibility});
-				Scroll->AddSlot({.Content = MNew<MLabel>({.Text = "Enter / A   Select       Esc / B   Back", .Role = &FMonaStyles::Caption})});
+				Scroll->AddSlot({.Content = MNew<MLabel>({.Text = "Enter / A   Select       Esc / B   Back", .Role = "Caption"})});
 				ShowMenu(false);
 			}
 

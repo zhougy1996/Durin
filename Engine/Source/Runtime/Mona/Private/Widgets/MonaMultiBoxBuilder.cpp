@@ -1,5 +1,7 @@
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Widgets/MMultiBoxWidget.h"
+#include "Widgets/MSeparator.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {

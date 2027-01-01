@@ -2,6 +2,21 @@
 
 namespace Durin
 {
+	auto FMonaChildren::FindChildIndex(const MWidget& Child) const -> std::optional<size_t>
+	{
+		for (size_t I = 0; I < Num(); ++I)
+			if (GetChildAt(I).get() == &Child) return I;
+		return {};
+	}
+
+	auto MFixedPanel::AttachChildren(TConstArrayView<std::shared_ptr<MWidget>> Children) -> bool
+	{
+		FSlots Batch;
+		Batch.reserve(Children.size());
+		for (const auto& Child : Children) Batch.push_back(std::make_shared<FMonaChildSlot>(Child));
+		return Attach(std::move(Batch));
+	}
+
 	auto MContainerWidget::CanAttach(const std::shared_ptr<MWidget>& Child) const -> bool
 	{
 		if (!Child || !Child->CanBeChild() || weak_from_this().expired()) return false;
@@ -24,7 +39,7 @@ namespace Durin
 			Slot->Owner = weak_from_this();
 			Slot->Content->Incoming = Slot;
 		}
-		Slots.insert(Slots.end(), Batch.begin(), Batch.end());
+		ChildList.Slots.insert(ChildList.Slots.end(), Batch.begin(), Batch.end());
 		for (const auto& Slot : Batch)
 		{
 			BindSlot(Slot);
@@ -42,13 +57,13 @@ namespace Durin
 		UnbindAttribute(Slot.get());
 		Slot->Owner.reset();
 		Slot->Content->Incoming.reset();
-		Slots.erase(It);
+		ChildList.Slots.erase(It);
 	}
 
 	auto MContainerWidget::Remove(const std::shared_ptr<MWidget>& Child) -> bool
 	{
 		if ((Root && Root->IsTreeLocked()) || !Child || Child->GetParent().get() != this) return false;
-		Detach(std::ranges::find(Slots, Child->Incoming.lock()));
+		Detach(std::ranges::find(ChildList.Slots, Child->Incoming.lock()));
 		SlotChanged();
 		if (Root) Root->FlushEdits();
 		return true;
@@ -56,19 +71,21 @@ namespace Durin
 
 	auto MCompoundWidget::ReplaceContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Layout) -> bool
 	{
-		if ((Root && Root->IsTreeLocked()) || !Layout.IsValid()) return false;
+		if (!CanChange() || !Layout.IsValid()) return false;
+		// Theme notifications can update the mounted slot without changing the tree.
 		if (Child && Child->GetParent().get() == this)
 		{
-			SlotChanged(Slots.front()->ApplyLayout(Layout));
+			SlotChanged(ChildList.Slots.front()->ApplyLayout(Layout));
 			return true;
 		}
-		if (!Child) return Slots.empty() || Remove(Slots.front()->Content);
+		if (Root && Root->IsTreeLocked()) return false;
+		if (!Child) return ChildList.Slots.empty() || Remove(ChildList.Slots.front()->Content);
 		if (!CanAttach(Child)) return false;
 		auto Slot = std::make_shared<FMonaChildSlot>(Child, Layout);
 		Slot->Owner = weak_from_this();
 		Child->Incoming = Slot;
-		if (!Slots.empty()) Detach(Slots.begin());
-		Slots.push_back(Slot);
+		if (!ChildList.Slots.empty()) Detach(ChildList.Slots.begin());
+		ChildList.Slots.push_back(Slot);
 		Slot->Content->SetRoot(Root);
 		SlotChanged();
 		if (Root) Root->FlushEdits();
@@ -78,8 +95,10 @@ namespace Durin
 	auto MContainerWidget::SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool
 	{
 		if (Root && Root->IsTreeLocked()) return false;
-		if (std::ranges::equal(View, Order)) return true;
-		if (Slots.size() != Order.size()) return false;
+		if (ChildList.Num() != Order.size()) return false;
+		size_t FirstChange = 0;
+		while (FirstChange < Order.size() && ChildList.GetChildAt(FirstChange) == Order[FirstChange]) ++FirstChange;
+		if (FirstChange == Order.size()) return true;
 		std::unordered_set<MWidget*> Seen;
 		FSlots Next;
 		Next.reserve(Order.size());
@@ -88,7 +107,7 @@ namespace Durin
 			if (!Child || Child->GetParent().get() != this || !Seen.insert(Child.get()).second) return false;
 			Next.push_back(Child->Incoming.lock());
 		}
-		Slots.swap(Next);
+		ChildList.Slots.swap(Next);
 		SlotChanged();
 		return true;
 	}
@@ -96,7 +115,7 @@ namespace Durin
 	auto MContainerWidget::ComputeDesiredSize() const -> FVector2f
 	{
 		FVector2f Result{};
-		for (const auto& Slot : Slots)
+		for (const auto& Slot : ChildList.Slots)
 		{
 			const auto& Child = Slot->Content;
 			if (Child->IsCollapsed()) continue;
@@ -131,7 +150,7 @@ namespace Durin
 
 	auto MContainerWidget::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
-		for (const auto& Slot : Slots)
+		for (const auto& Slot : ChildList.Slots)
 		{
 			auto& Child = *Slot->Content;
 			if (!Child.IsCollapsed()) Arrange(Child, Slot->Layout.Align(Child.GetCachedDesiredSize(), Bounds));

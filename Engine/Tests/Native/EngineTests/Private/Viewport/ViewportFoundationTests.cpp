@@ -12,7 +12,8 @@
 #include "Lifecycle/LevelSaveDialogs.h"
 #include "Math/Operations.h"
 #include "Viewport/ViewportRenderOptions.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Window/GenericWindow.h"
 

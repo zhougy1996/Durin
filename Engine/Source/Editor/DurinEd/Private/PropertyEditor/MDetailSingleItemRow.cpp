@@ -2,6 +2,8 @@
 #include "PropertyEditor/FixedArrayProperty.h"
 #include "PropertyEditor/PropertyLabel.h"
 #include "Mona.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::PropertyEditor
 {

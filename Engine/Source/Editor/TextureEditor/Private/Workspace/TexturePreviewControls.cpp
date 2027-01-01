@@ -3,6 +3,12 @@
 #include "FTextureEditorToolkit.h"
 #include "Texture/Texture2D.h"
 #include "Texture/VolumeTexture.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
 
 namespace Durin::TextureEditor
 {

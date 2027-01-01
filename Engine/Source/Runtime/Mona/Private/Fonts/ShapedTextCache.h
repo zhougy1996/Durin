@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/MonaTextStyle.h"
 #include "Fonts/MonaTextMetrics.h"
-#include "Styling/MonaStyle.h"
 
 namespace Durin::Mona
 {

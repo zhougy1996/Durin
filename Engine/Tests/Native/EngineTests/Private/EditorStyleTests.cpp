@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
 #include "EditorStyle.h"
+#include "Styling/MonaWindowStyle.h"
+#include "Styling/MonaStyleRegistry.h"
+#include "Styling/MonaCoreStyle.h"
 #include "ToolMenus.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Styling/MonaColor.h"
@@ -10,7 +13,12 @@
 #include "Widgets/MClippingHorizontalBox.h"
 #include "Framework/Commands/InputBindingManager.h"
 #include "Framework/Commands/UICommandList.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MEditableText.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/SComboButton.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin
 {
@@ -258,6 +266,25 @@ namespace Durin
 		}
 	}
 
+	TEST(FEditorStyleTests, PreviewPublicationLeavesRegisteredEditorThemeAlone)
+	{
+		auto& Editor = FEditorStyle::Get();
+		ASSERT_FALSE(Editor.GetSource());
+		ASSERT_TRUE(Editor.Publish({}));
+		const auto First = MonaStyleRegistry::Find("EditorStyle");
+		EXPECT_EQ(First, Editor.GetSource()->Current);
+		FEditorStyle Preview;
+		EXPECT_TRUE(Preview.Publish({}));
+		EXPECT_EQ(MonaStyleRegistry::Find("EditorStyle"), First);
+		FEditorTheme Next;
+		Next.ControlHeight += 4;
+		EXPECT_TRUE(Editor.Publish(Next));
+		EXPECT_NE(Editor.GetSource()->Current, First);
+		EXPECT_EQ(MonaStyleRegistry::Find("EditorStyle"), Editor.GetSource()->Current);
+		Editor.Shutdown();
+		EXPECT_FALSE(MonaStyleRegistry::Find("EditorStyle"));
+	}
+
 	TEST(FEditorStyleTests, PublishesOneRevisionToPopupFocusedEditAndLateSurface)
 	{
 		FEditorStyle Publisher;
@@ -284,7 +311,7 @@ namespace Durin
 		auto Draft = Floating.Update();
 		ASSERT_TRUE(Combo->IsOpen());
 		ASSERT_FALSE(Before->empty());
-		const auto& Shadow = Publisher.GetSource()->Current->Values.Combo.PopupShadow;
+		const auto& Shadow = Publisher.GetSource()->Current->GetWidgetStyle<FMonaComboStyle>("Combo").PopupShadow;
 		ASSERT_TRUE(Shadow.Image);
 		EXPECT_EQ(std::ranges::count(*Before, Shadow.Image, &FMonaDrawElement::GetArtwork), 9);
 		EXPECT_TRUE(std::ranges::any_of(*Before, [&](const FMonaDrawElement& Box) {
@@ -303,7 +330,7 @@ namespace Durin
 		EXPECT_NE(Floating.Update(), Draft);
 		ASSERT_EQ(Floating.GetPublishedStyle(), Publisher.GetSource()->Current.get());
 		EXPECT_EQ(Primary.GetPublishedStyle(), Floating.GetPublishedStyle());
-		EXPECT_EQ(Primary.GetPublishedStyle()->Values.WindowBackground, Theme.Panel);
+		EXPECT_EQ(Primary.GetPublishedStyle()->GetWidgetStyle<FMonaWindowStyle>("Window").Background, Theme.Panel);
 		EXPECT_EQ(Tinted->back().Color, Theme.Foreground);
 		EXPECT_EQ(Tinted->back().Bounds, Before->back().Bounds);
 		EXPECT_EQ(Combo->GetCachedDesiredSize().y, Height);

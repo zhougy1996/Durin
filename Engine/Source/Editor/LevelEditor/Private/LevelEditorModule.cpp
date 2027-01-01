@@ -1,4 +1,6 @@
 #include "AssetForge/Builtins/SceneImportDialogState.h"
+#include "ClassIconFinder.h"
+#include "Panels/LevelEditorPresentation.h"
 #include "FileHelpers.h"
 #include "Engine/World.h"
 #include "PackageTools.h"
@@ -96,6 +98,7 @@ namespace Durin
 		std::shared_ptr<AssetForge::Builtins::ISceneImportWindow> SceneDialog;
 		ContentBrowser::FScopedHostPresentation SceneHost;
 		FName Provider;
+		FClassIconSet ClassIcons;
 		FConsoleCommandHandle ApplyPlayChanges;
 		std::unique_ptr<FEditorSubsystemRegistration> Levels;
 		std::unique_ptr<FNativeToolset> PIE;
@@ -115,6 +118,7 @@ namespace Durin
 	LEVELEDITOR_API auto FLevelEditorModule::StartupModule() -> void
 	{
 		Integration->Provider = FModuleStartup::GetModuleName();
+		LevelEditor::RegisterLevelEditorClassIcons(Integration->ClassIcons);
 		Integration->StaticMeshPlacement = RegisterStaticMeshActorFactory();
 
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
@@ -188,6 +192,7 @@ namespace Durin
 		CustomizationHandles.clear();
 		for (auto It = DetailCustomizationHandles.rbegin(); It != DetailCustomizationHandles.rend(); ++It) FDetailCustomizationRegistry::Get().Unregister(*It);
 		DetailCustomizationHandles.clear();
+		Integration->ClassIcons.Reset();
 	}
 
 	LEVELEDITOR_API auto FLevelEditorModule::InitializeLevelEditor(

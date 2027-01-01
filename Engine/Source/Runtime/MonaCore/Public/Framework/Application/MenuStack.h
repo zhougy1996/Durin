@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "Widgets/MWidget.h"
 #include "Widgets/MonaWidgetPath.h"
 #include "Framework/Application/IMenu.h"
@@ -95,7 +96,7 @@ namespace Durin
 		std::optional<FMonaRect> NativeArea;
 		auto ResolvePresentation() -> void;
 		auto GetPopupBounds(const FMenu& Menu, FMonaRect Anchor, FVector2f Desired) const -> FMonaRect;
-		auto DismissOutside(FMonaWidgetRoot& Root, std::span<const FMonaArrangedWidget> Path, FVector2f Position) -> bool;
+		auto DismissOutside(FMonaWidgetRoot& Root, TConstArrayView<FMonaArrangedWidget> Path, FVector2f Position) -> bool;
 		auto OwnerRemoved(FMonaWidgetRoot& Root, const MWidget* Subtree) -> void;
 		std::weak_ptr<MWidget> PendingRow;
 		FMonaActiveTimerHandle ToggleTimer;

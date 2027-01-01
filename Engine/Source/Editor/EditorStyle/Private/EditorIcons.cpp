@@ -1,4 +1,5 @@
 #include "EditorIcons.h"
+#include "Containers/ArrayView.h"
 
 namespace Durin
 {
@@ -10,9 +11,9 @@ namespace Durin
 
 		auto LoadIcon(std::string_view Label, uint64 Revision, size_t Offset, size_t Length)
 		{
-			std::span<const uint8> Bytes;
+			TConstArrayView64<uint8> Bytes;
 			if (Offset <= sizeof(Pixels) && Length <= sizeof(Pixels) - Offset)
-				Bytes = std::span(Pixels).subspan(Offset, Length);
+				Bytes = TArrayView(Pixels).Slice(Offset, Length);
 			return FMonaIconResource::Load(Label, Revision, 16, Bytes);
 		}
 	}

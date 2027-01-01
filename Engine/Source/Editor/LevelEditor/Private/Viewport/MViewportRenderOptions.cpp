@@ -6,6 +6,13 @@
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Workspace/LevelEditorContext.h"
 #include "WorldPartition/WorldPartition.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MCheckBox.h"
+#include "Widgets/MComboBox.h"
+#include "Widgets/MLabel.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/MScrollBox.h"
 
 namespace Durin::LevelEditor
 {
@@ -59,7 +66,7 @@ namespace Durin::LevelEditor
 
 			auto Heading(const char* Text) -> void
 			{
-				Rows->AddSlot({.Content = MNew<MLabel>({.Text = Text, .Role = &FMonaStyles::Heading}), .Layout = {.Padding = {2, 8, 2, 2}}});
+				Rows->AddSlot({.Content = MNew<MLabel>({.Text = Text, .Role = "Heading"}), .Layout = {.Padding = {2, 8, 2, 2}}});
 			}
 
 			auto Action(const char* Name, std::function<void(const Target&)> Run)
@@ -279,7 +286,7 @@ namespace Durin::LevelEditor
 			if (auto Self = Weak.lock()) Self->Open();
 		}});
 		Button->SetName("RenderOptions");
-		Button->SetStyleRole(&FMonaStyles::Tool);
+		Button->SetStyleName("Tool");
 		Bar->AddSlot({.Content = Button, .Layout = {.Padding = {0, 0, 2, 0}}});
 	}
 
@@ -403,7 +410,7 @@ namespace Durin::LevelEditor
 		if (UpdateCapture) UpdateCapture(T);
 		auto Content = MNew<MVerticalBox>({});
 		Content->AddSlot({.Content = MNew<MLabel>({.Text = T.Access.bTargetsPlayWindow ? "Play Window Render Options" : "Render Options",
-			.Role = &FMonaStyles::Heading})});
+			.Role = "Heading"})});
 		auto Scroll = MNew<MScrollBox>({});
 		Scroll->AddSlot({.Content = Form.Rows});
 		Content->AddSlot({.Content = Scroll, .Placement = FMonaBoxSize::Fill()});

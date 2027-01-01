@@ -6,9 +6,13 @@ Modules: EditorStyle, MainFrame, LevelEditor, ContentBrowser, Mona, MonaCore
 
 ## Ownership
 
-[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization. The primary and floating Level windows bind to the same source.
+[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization. The primary and floating Level windows opt into the application style source. The shared editor publisher registers `EditorStyle` as a child of [CoreStyle](../../Runtime/Application/MonaWidgets.md#corestyle-defaults). Independent preview publishers keep their revisions private.
 
-[EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) builds a complete typed set on the UI thread. Publish only at a UI boundary. An invalid metric or any fallback role rejects the candidate. Equal themes retain the same revision. Shutdown drops the publisher's source. An existing surface can finish with its last revision without joining a subsequent host session.
+[EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) owns editor appearance and builds a candidate on the UI thread. Publish a complete, validated theme only at a UI boundary. An invalid metric or any role that required error recovery rejects the whole candidate. Keep the previous theme and revision on rejection. Equal themes retain the same revision.
+
+Bound windows, their live popups and windows opened later in the same session follow the same publisher. Each root adopts its revision under the [surface publication rules](../../Runtime/Application/MonaWidgets.md#surface-publication). Preserve [local overrides and interaction state](../../Runtime/Application/MonaWidgets.md#style-selection-and-lifetime) during a switch. Independent preview and game roots keep their own theme choices.
+
+Shutdown unregisters the current editor revision and releases the application and publisher references. An existing surface can finish with its last revision without joining a subsequent host session. A new session must not redirect an existing window to its publisher.
 
 ## Theme configuration
 
@@ -190,6 +194,14 @@ notifications use SuccessMark, WarningMark and ErrorMark respectively.
 Keep progress, warning and error information in the message
 so the indicator is supplementary. See [host presentation](../Architecture/Framework/WorkspaceFramework.md#editor-host-presentation)
 for command routing and compact behavior.
+
+## Class icons
+
+[FindClassIcon](../../../Engine/Source/Editor/EditorStyle/Public/ClassIconFinder.h) walks the reflected class hierarchy from the requested class to its parents. The nearest registered glyph wins. An unknown class leaves the fallback to the caller. The lookup returns an icon identifier so the existing catalog still owns pixels, tint and DPI selection.
+
+A feature module owns an `FClassIconSet` on the editor thread. Publish the complete set of live classes during startup. A duplicate class within the set or across publishers rejects the entire publication. Core tracks the set as a modular feature. Reset the set before unloading its classes. Reset and destruction withdraw the publication before freeing its mappings, including during process exit.
+
+[LevelEditor](../../../Engine/Source/Editor/LevelEditor/Private/Panels/LevelEditorPresentation.cpp) owns the concrete component and actor mappings and the component picker categories. Details uses the grid glyph for unmatched components. The Outliner checks class icons first, then uses the mesh glyph for actors with a static mesh component and the actor glyph otherwise. Keep concrete rendering component headers out of panel code when only a glyph or category is needed.
 
 ## Icon authoring
 

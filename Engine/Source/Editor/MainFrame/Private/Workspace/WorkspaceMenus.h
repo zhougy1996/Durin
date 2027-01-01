@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Widgets/MControls.h"
+#include "Widgets/SMenuAnchor.h"
 
 namespace Durin { class DAssetEditorSubsystem; }
 

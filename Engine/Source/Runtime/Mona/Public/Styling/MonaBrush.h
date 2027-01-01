@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 #include "MonaAPI.h"
 #include "Widgets/MWidget.h"
 
@@ -14,7 +15,7 @@ namespace Durin
 	public:
 		using FLevels = std::array<std::shared_ptr<const FMonaImageData>, 4>;
 		MONA_API static auto Load(std::string_view Label, uint64 Revision, uint16 LogicalSize,
-			std::span<const uint8> Bytes) -> std::shared_ptr<const FMonaIconResource>;
+			TConstArrayView64<uint8> Bytes) -> std::shared_ptr<const FMonaIconResource>;
 		auto Resolve(float Scale) const -> const std::shared_ptr<const FMonaImageData>&
 		{
 			return Levels[Scale <= 1 ? 0 : Scale <= 1.25f ? 1 : Scale <= 1.5f ? 2 : 3];
@@ -31,6 +32,9 @@ namespace Durin
 
 	struct FMonaBrush
 	{
+		static auto StyleTypeName() -> FName { return "Mona.Brush"; }
+		MONA_API auto GetResources() const -> std::vector<std::shared_ptr<const FMonaImageData>>;
+
 		EMonaBrushDraw Draw = EMonaBrushDraw::None;
 		uint32 Tint = 0xffffffff; // 0xAABBGGRR, multiplied by the sampled RGBA channels.
 		std::shared_ptr<const FMonaImageData> Image;
@@ -72,6 +76,7 @@ namespace Durin
 			Paint(Out, Bounds, Clip);
 		}
 		auto operator==(const FMonaBrush&) const -> bool = default;
+		MONA_API auto HasValidGeometry() const -> bool;
 		MONA_API auto IsValid() const -> bool;
 		MONA_API auto Paint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale = 1) const -> void;
 	};

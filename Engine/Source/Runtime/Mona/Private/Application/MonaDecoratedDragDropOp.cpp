@@ -2,7 +2,8 @@
 #include "Rendering/MonaDrawElements.h"
 
 #include "Fonts/MonaTextMetrics.h"
-#include "Styling/MonaStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Styling/MonaTextStyle.h"
 
 namespace Durin
 {
@@ -17,7 +18,7 @@ namespace Durin
 
 	auto FMonaDecoratedDragDropOp::OnPaint(FMonaWindowElementList& Out, FVector2f Position, FMonaRect Clip) const -> void
 	{
-		const auto& Style = FMonaStyleSet::Resolve(nullptr).Label.Text;
+		static const auto Style = MonaCoreStyle::Get()->GetWidgetStyle<FMonaLabelStyle>("Label").Text;
 		if (!Layout || !Layout->IsCurrent()) Layout = Mona::ShapeText(GetToolTip(), Style);
 		if (!Layout) return;
 		const FVector2f Padding{6, 3};

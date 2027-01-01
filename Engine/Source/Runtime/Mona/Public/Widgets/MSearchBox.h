@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widgets/MControls.h"
+#include "Widgets/MEditableText.h"
 #include "Widgets/MonaDeclarativeSyntax.h"
 
 namespace Durin

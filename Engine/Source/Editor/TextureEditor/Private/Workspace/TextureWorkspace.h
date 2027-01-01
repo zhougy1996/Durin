@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 #include "TextureEditorAPI.h"
 #include "DObject/ObjectKey.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MBorder.h"
+#include "Widgets/MLabel.h"
 #include "Toolkits/MonaAssetEditorToolkit.h"
 
 namespace Durin { class DTexture; class DTexture2D; class DVolumeTexture; }

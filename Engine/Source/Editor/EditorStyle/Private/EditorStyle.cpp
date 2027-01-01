@@ -1,4 +1,18 @@
 #include "EditorStyle.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaNamedStyleSet.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaTextStyle.h"
+#include "Styling/MonaCoreStyle.h"
+#include "Styling/MonaWindowStyle.h"
+#include "Styling/MonaStyleRegistry.h"
 #include "EditorIcons.h"
 #include "Misc/Paths.h"
 #include "Styling/MonaColor.h"
@@ -136,14 +150,20 @@ namespace Durin
 		return Active ? Active->Visuals : Defaults;
 	}
 
+	auto FEditorStyle::Shutdown() -> void
+	{
+		if (Source && this == &Get()) MonaStyleRegistry::Unregister(Source->Current);
+		Source.reset();
+		Active.reset();
+	}
+
 	auto FEditorStyle::Publish(const FEditorTheme& Theme) -> bool
 	{
 		if (Active == Theme) return true;
 		if (!std::isfinite(Theme.Spacing) || Theme.Spacing < 0 || !std::isfinite(Theme.RowHeight)
 			|| !std::isfinite(Theme.Visuals.Scale) || Theme.Visuals.Scale <= 0 || !(Theme.FocusWidth > 0)) return false;
 
-		FMonaStyles Styles;
-		Styles.WindowBackground = Theme.Panel;
+		FMonaWindowStyle WindowStyle{Theme.Panel};
 		auto Label = [&](const FEditorTypeface& Type, float Padding, uint32 Tint) {
 			return FMonaLabelStyle{.Text = {.Family = Type.Family, .FontSize = Type.Size, .Foreground = Tint,
 				.Weight = Type.Weight, .LineHeight = Type.LineHeight, .Baseline = Type.Baseline},
@@ -157,58 +177,61 @@ namespace Durin
 				.Hovered = FMonaBrush::Rounded(Theme.Hover, Radius),
 				.Disabled = FMonaBrush::Rounded(Theme.Panel, Radius)};
 		};
-		Styles.Label = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
-		Styles.Heading = Label(Theme.Heading, Theme.Spacing, Theme.Foreground);
-		Styles.SecondaryText = Label(Theme.Compact, (Theme.RowHeight - Theme.Compact.LineHeight) * 0.5f, Theme.SecondaryText);
-		Styles.Caption = Label(Theme.Caption, Theme.Spacing, Theme.Muted);
-		Styles.Shortcut = Label(Theme.Shortcut, Theme.Spacing, Theme.Muted);
-		Styles.Status = Label(Theme.Caption, Theme.Spacing, Theme.Foreground);
-		Styles.Alert = Label(Theme.Body, Theme.Spacing, Theme.Warning);
-		Styles.ErrorText = Label(Theme.Body, Theme.Spacing, Theme.Error);
-		Styles.OverlayText = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
-		Styles.Border = Frame(Theme.Panel, Theme.CornerRadius);
-		Styles.Button = {Styles.Label, Frame(Theme.Raised, Theme.CornerRadius)};
-		Styles.Button.Label.Padding = (Theme.ControlHeight - Theme.Body.LineHeight) * 0.5f;
-		Styles.Button.Label.HorizontalPadding = 2 * Theme.Spacing;
-		Styles.Button.CaptionAlignment = EMonaAlign::Center;
-		Styles.Primary = Styles.Button;
-		Styles.Primary.Frame.Background = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius);
-		Styles.Primary.Frame.Hovered = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius, 1, Theme.Focus);
-		Styles.CheckBox.Button = Styles.Button;
-		Styles.CheckBox.Button.Frame.Background = FMonaBrush::Solid(0);
-		Styles.CheckBox.Indicator = {EditorIcon(EEditorIcon::Unchecked, Theme.Muted),
+		FMonaLabelStyle LabelStyle = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
+		FMonaLabelStyle HeadingStyle = Label(Theme.Heading, Theme.Spacing, Theme.Foreground);
+		FMonaLabelStyle SecondaryTextStyle = Label(Theme.Compact, (Theme.RowHeight - Theme.Compact.LineHeight) * 0.5f, Theme.SecondaryText);
+		FMonaLabelStyle CaptionStyle = Label(Theme.Caption, Theme.Spacing, Theme.Muted);
+		FMonaLabelStyle ShortcutStyle = Label(Theme.Shortcut, Theme.Spacing, Theme.Muted);
+		FMonaLabelStyle StatusStyle = Label(Theme.Caption, Theme.Spacing, Theme.Foreground);
+		FMonaLabelStyle AlertStyle = Label(Theme.Body, Theme.Spacing, Theme.Warning);
+		FMonaLabelStyle ErrorTextStyle = Label(Theme.Body, Theme.Spacing, Theme.Error);
+		FMonaLabelStyle OverlayTextStyle = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
+		FMonaFrameStyle BorderStyle = Frame(Theme.Panel, Theme.CornerRadius);
+		FMonaButtonStyle ButtonStyle = {LabelStyle, Frame(Theme.Raised, Theme.CornerRadius)};
+		ButtonStyle.Label.Padding = (Theme.ControlHeight - Theme.Body.LineHeight) * 0.5f;
+		ButtonStyle.Label.HorizontalPadding = 2 * Theme.Spacing;
+		ButtonStyle.CaptionAlignment = EMonaAlign::Center;
+		FMonaButtonStyle PrimaryStyle = ButtonStyle;
+		PrimaryStyle.Frame.Background = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius);
+		PrimaryStyle.Frame.Hovered = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius, 1, Theme.Focus);
+		FMonaCheckBoxStyle CheckBoxStyle;
+		CheckBoxStyle.Button = ButtonStyle;
+		CheckBoxStyle.Button.Frame.Background = FMonaBrush::Solid(0);
+		CheckBoxStyle.Indicator = {EditorIcon(EEditorIcon::Unchecked, Theme.Muted),
 			EditorIcon(EEditorIcon::Checked, Theme.Focus), Theme.Disabled};
-		Styles.CheckBox.Undetermined = EditorIcon(EEditorIcon::Mixed, Theme.Foreground);
-		Styles.Combo.Button = Styles.Button;
-		Styles.Combo.Arrow = {EditorIcon(EEditorIcon::Collapse, Theme.Muted), EditorIcon(EEditorIcon::Up, Theme.Foreground), Theme.Disabled};
-		Styles.TreeExpander = {EditorIcon(EEditorIcon::Expand, Theme.Muted), EditorIcon(EEditorIcon::Collapse, Theme.Foreground), Theme.Disabled};
-		Styles.Combo.PopupShadow = PopupShadow();
-		auto& Option = Styles.Combo.Option;
-		Option.Label = Styles.Button.Label;
+		CheckBoxStyle.Undetermined = EditorIcon(EEditorIcon::Mixed, Theme.Foreground);
+		FMonaComboStyle ComboStyle;
+		ComboStyle.Button = ButtonStyle;
+		ComboStyle.Arrow = {EditorIcon(EEditorIcon::Collapse, Theme.Muted), EditorIcon(EEditorIcon::Up, Theme.Foreground), Theme.Disabled};
+		FMonaIconStyle TreeExpanderStyle = {EditorIcon(EEditorIcon::Expand, Theme.Muted), EditorIcon(EEditorIcon::Collapse, Theme.Foreground), Theme.Disabled};
+		ComboStyle.PopupShadow = PopupShadow();
+		auto& Option = ComboStyle.Option;
+		Option.Label = ButtonStyle.Label;
 		Option.Label.Padding = (Theme.RowHeight - Theme.Body.LineHeight) * 0.5f;
 		Option.Frame = Frame(Theme.Popup, 0);
 		Option.Highlight = FMonaBrush::Solid(Theme.Selection);
 		Option.Selected = FMonaBrush::Solid(Theme.Focus, {2, 0});
-		Styles.Tool = Styles.Button;
-		Styles.Tool.Frame.Background = Styles.Tool.Frame.Disabled = FMonaBrush::Solid(0);
-		Styles.CheckedTool = Styles.Tool;
-		Styles.CheckedTool.Frame.Background = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius, 1, Theme.Selection);
-		Styles.CheckedTool.Frame.Hovered = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius, 1, Theme.Focus);
-		Styles.Menu = Styles.Combo;
-		Styles.Menu.Button = Styles.Tool;
-		Styles.Menu.Button.Label = Styles.SecondaryText;
-		Styles.Menu.Button.Label.HorizontalPadding = 2.5f * Theme.Spacing;
-		Styles.Menu.Option.Frame.Disabled = Styles.Menu.Option.Frame.Background;
-		Styles.MenuBar = FMonaBrush::Solid(Theme.Input);
-		Styles.SuccessMark = FMonaBrush::Solid(Theme.Success);
-		Styles.InfoMark = FMonaBrush::Solid(Theme.Info);
-		Styles.WarningMark = FMonaBrush::Solid(Theme.Warning);
-		Styles.ErrorMark = FMonaBrush::Solid(Theme.Error);
-		Styles.ToolBar = FMonaBrush::Rounded(Theme.Panel, Theme.CornerRadius + 1);
-		Styles.Separator = FMonaBrush::Solid(Theme.Handle, {1, 14});
-		Styles.RunningOutline = FMonaBrush::Rounded(0, 0, 2, Theme.Running);
-		Styles.PausedOutline = FMonaBrush::Rounded(0, 0, 2, Theme.Warning);
-		auto& Dock = Styles.Dock;
+		FMonaButtonStyle ToolStyle = ButtonStyle;
+		ToolStyle.Frame.Background = ToolStyle.Frame.Disabled = FMonaBrush::Solid(0);
+		FMonaButtonStyle CheckedToolStyle = ToolStyle;
+		CheckedToolStyle.Frame.Background = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius, 1, Theme.Selection);
+		CheckedToolStyle.Frame.Hovered = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius, 1, Theme.Focus);
+		FMonaComboStyle MenuStyle = ComboStyle;
+		MenuStyle.Button = ToolStyle;
+		MenuStyle.Button.Label = SecondaryTextStyle;
+		MenuStyle.Button.Label.HorizontalPadding = 2.5f * Theme.Spacing;
+		MenuStyle.Option.Frame.Disabled = MenuStyle.Option.Frame.Background;
+		FMonaBrush MenuBarStyle = FMonaBrush::Solid(Theme.Input);
+		FMonaBrush SuccessMarkStyle = FMonaBrush::Solid(Theme.Success);
+		FMonaBrush InfoMarkStyle = FMonaBrush::Solid(Theme.Info);
+		FMonaBrush WarningMarkStyle = FMonaBrush::Solid(Theme.Warning);
+		FMonaBrush ErrorMarkStyle = FMonaBrush::Solid(Theme.Error);
+		FMonaBrush ToolBarStyle = FMonaBrush::Rounded(Theme.Panel, Theme.CornerRadius + 1);
+		FMonaBrush SeparatorStyle = FMonaBrush::Solid(Theme.Handle, {1, 14});
+		FMonaBrush RunningOutlineStyle = FMonaBrush::Rounded(0, 0, 2, Theme.Running);
+		FMonaBrush PausedOutlineStyle = FMonaBrush::Rounded(0, 0, 2, Theme.Warning);
+		FMonaDockStyle DockStyle;
+		auto& Dock = DockStyle;
 		Dock.Body = FMonaBrush::Rounded(Theme.Panel, Theme.CornerRadius);
 		Dock.Well = FMonaBrush::Solid(Theme.Input, {0, 1});
 		Dock.Tab = Frame(0, Theme.CornerRadius);
@@ -219,54 +242,105 @@ namespace Durin
 		Dock.Preview = FMonaBrush::Rounded((Theme.Focus & 0xffffff) | 0x44000000, Theme.CornerRadius,
 			Theme.FocusWidth, Theme.Focus);
 		Dock.Invalid = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Error);
-		Styles.Editable.Label = Styles.Button.Label;
-		Styles.Editable.Frame = Frame(Theme.Input, Theme.CornerRadius);
-		Styles.Editable.Frame.Background = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Separator);
-		Styles.Editable.Frame.Hovered = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Handle);
-		Styles.Editable.ReadOnly = FMonaBrush::Solid(Theme.Muted, {2, 0});
-		Styles.Editable.Error = FMonaBrush::Solid(Theme.Error, {0, 2});
-		Styles.Editable.Selection = FMonaBrush::Solid(Theme.Selection);
-		Styles.Editable.Caret = FMonaBrush::Solid(Theme.Foreground, {1, 0});
-		Styles.Numeric.Field = Styles.Editable;
-		Styles.Numeric.Range = FMonaBrush::Solid(Theme.Focus, {0, 2});
-		Styles.Numeric.Field.Label = Label(Theme.Numeric, (Theme.ControlHeight - Theme.Numeric.LineHeight) * 0.5f, Theme.Foreground);
-		Styles.Numeric.Field.Label.HorizontalPadding = Theme.Spacing;
-		Styles.Splitter.Normal = Styles.MenuBar;
-		Styles.Splitter.Hovered = FMonaBrush::Solid(Theme.Handle);
-		Styles.Splitter.Active = FMonaBrush::Solid(Theme.Focus);
-		Styles.TableScrollBar.Track = FMonaBrush::Solid(Theme.Panel);
-		Styles.TableScrollBar.Thumb = FMonaBrush::Rounded(Theme.Handle, Theme.CornerRadius);
-		Styles.TableScrollBar.Hovered = FMonaBrush::Rounded(Theme.Muted, Theme.CornerRadius);
-		Styles.TableScrollBar.Active = FMonaBrush::Rounded(Theme.Focus, Theme.CornerRadius);
-		Styles.TableRow.Even = Styles.TableRow.Odd = FMonaBrush::Solid(Theme.Panel);
-		Styles.TableRow.Hovered = FMonaBrush::Solid(Theme.Hover);
-		Styles.TableRow.Active = FMonaBrush::Solid(Theme.Selection);
-		Styles.TableRow.Inactive = FMonaBrush::Solid(Theme.InactiveSelection);
-		Styles.TableRow.Selector = FMonaBrush::Solid(Theme.Focus, {2, 2});
-		Styles.TableRow.DropAbove = Styles.TableRow.DropBelow = FMonaBrush::Solid(Theme.Focus, {0, 2});
-		Styles.TableRow.DropOnto = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Focus);
+		FMonaEditableStyle EditableStyle;
+		EditableStyle.Label = ButtonStyle.Label;
+		EditableStyle.Frame = Frame(Theme.Input, Theme.CornerRadius);
+		EditableStyle.Frame.Background = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Separator);
+		EditableStyle.Frame.Hovered = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Handle);
+		EditableStyle.ReadOnly = FMonaBrush::Solid(Theme.Muted, {2, 0});
+		EditableStyle.Error = FMonaBrush::Solid(Theme.Error, {0, 2});
+		EditableStyle.Selection = FMonaBrush::Solid(Theme.Selection);
+		EditableStyle.Caret = FMonaBrush::Solid(Theme.Foreground, {1, 0});
+		FMonaNumericStyle NumericStyle;
+		NumericStyle.Field = EditableStyle;
+		NumericStyle.Range = FMonaBrush::Solid(Theme.Focus, {0, 2});
+		NumericStyle.Field.Label = Label(Theme.Numeric, (Theme.ControlHeight - Theme.Numeric.LineHeight) * 0.5f, Theme.Foreground);
+		NumericStyle.Field.Label.HorizontalPadding = Theme.Spacing;
+		FMonaSplitterStyle SplitterStyle;
+		SplitterStyle.Normal = MenuBarStyle;
+		SplitterStyle.Hovered = FMonaBrush::Solid(Theme.Handle);
+		SplitterStyle.Active = FMonaBrush::Solid(Theme.Focus);
+		FMonaTableScrollBarStyle TableScrollBarStyle;
+		TableScrollBarStyle.Track = FMonaBrush::Solid(Theme.Panel);
+		TableScrollBarStyle.Thumb = FMonaBrush::Rounded(Theme.Handle, Theme.CornerRadius);
+		TableScrollBarStyle.Hovered = FMonaBrush::Rounded(Theme.Muted, Theme.CornerRadius);
+		TableScrollBarStyle.Active = FMonaBrush::Rounded(Theme.Focus, Theme.CornerRadius);
+		FMonaTableRowStyle TableRowStyle;
+		TableRowStyle.Even = TableRowStyle.Odd = FMonaBrush::Solid(Theme.Panel);
+		TableRowStyle.Hovered = FMonaBrush::Solid(Theme.Hover);
+		TableRowStyle.Active = FMonaBrush::Solid(Theme.Selection);
+		TableRowStyle.Inactive = FMonaBrush::Solid(Theme.InactiveSelection);
+		TableRowStyle.Selector = FMonaBrush::Solid(Theme.Focus, {2, 2});
+		TableRowStyle.DropAbove = TableRowStyle.DropBelow = FMonaBrush::Solid(Theme.Focus, {0, 2});
+		TableRowStyle.DropOnto = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Focus);
 
-		Styles.TreeRow = Styles.TableRow;
-		Styles.TreeRow.BackgroundInset = {4, 1};
-		Styles.TreeRow.Even = Styles.TreeRow.Odd = {};
-		Styles.TreeRow.Selector = {};
-		Styles.TreeRow.Hovered = FMonaBrush::Rounded(Theme.Raised, Theme.CornerRadius);
-		Styles.TreeRow.Active = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius);
-		Styles.TreeRow.Inactive = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius);
-		Styles.TreeSplitter = Styles.Splitter;
-		Styles.TreeSplitter.Thickness = 1;
-		Styles.TreeSplitter.Normal = FMonaBrush::Solid(Theme.TreeGuide);
-		Styles.TreeSplitter.Hovered = FMonaBrush::Solid(Theme.Muted);
-		Styles.TreeGuide = FMonaBrush::Solid(Theme.TreeGuide, {1, 0});
+		FMonaTableRowStyle TreeRowStyle = TableRowStyle;
+		TreeRowStyle.BackgroundInset = {4, 1};
+		TreeRowStyle.Even = TreeRowStyle.Odd = {};
+		TreeRowStyle.Selector = {};
+		TreeRowStyle.Hovered = FMonaBrush::Rounded(Theme.Raised, Theme.CornerRadius);
+		TreeRowStyle.Active = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius);
+		TreeRowStyle.Inactive = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius);
+		FMonaSplitterStyle TreeSplitterStyle = SplitterStyle;
+		TreeSplitterStyle.Thickness = 1;
+		TreeSplitterStyle.Normal = FMonaBrush::Solid(Theme.TreeGuide);
+		TreeSplitterStyle.Hovered = FMonaBrush::Solid(Theme.Muted);
+		FMonaBrush TreeGuideStyle = FMonaBrush::Solid(Theme.TreeGuide, {1, 0});
 		auto Folder = [&](uint32 Tint) {
 			return FMonaIconStyle{EditorIcon(EEditorIcon::Folder, Tint),
 				EditorIcon(EEditorIcon::DirectoryOpen, Tint), Theme.Disabled};
 		};
-		Styles.Folder = Folder(Theme.Folder);
-		Styles.SharedFolder = Folder(Theme.SharedFolder);
+		FMonaIconStyle FolderStyle = Folder(Theme.Folder);
+		FMonaIconStyle SharedFolderStyle = Folder(Theme.SharedFolder);
 
-		auto Candidate = FMonaStyleSet::Create(std::move(Styles));
-		if (!Candidate->FallbackRoles.empty()) return false;
+		FMonaStyleSetBuilder Builder("EditorStyle", MonaCoreStyle::Get());
+		if (!Builder.Add("Window", std::move(WindowStyle))) return false;
+		if (!Builder.Add("Label", std::move(LabelStyle))) return false;
+		if (!Builder.Add("Heading", std::move(HeadingStyle))) return false;
+		if (!Builder.Add("SecondaryText", std::move(SecondaryTextStyle))) return false;
+		if (!Builder.Add("Caption", std::move(CaptionStyle))) return false;
+		if (!Builder.Add("Shortcut", std::move(ShortcutStyle))) return false;
+		if (!Builder.Add("Status", std::move(StatusStyle))) return false;
+		if (!Builder.Add("Alert", std::move(AlertStyle))) return false;
+		if (!Builder.Add("ErrorText", std::move(ErrorTextStyle))) return false;
+		if (!Builder.Add("OverlayText", std::move(OverlayTextStyle))) return false;
+		if (!Builder.Add("Border", std::move(BorderStyle))) return false;
+		if (!Builder.Add("Button", std::move(ButtonStyle))) return false;
+		if (!Builder.Add("Primary", std::move(PrimaryStyle))) return false;
+		if (!Builder.Add("CheckBox", std::move(CheckBoxStyle))) return false;
+		if (!Builder.Add("Combo", std::move(ComboStyle))) return false;
+		if (!Builder.Add("TreeExpander", std::move(TreeExpanderStyle))) return false;
+		if (!Builder.Add("Tool", std::move(ToolStyle))) return false;
+		if (!Builder.Add("CheckedTool", std::move(CheckedToolStyle))) return false;
+		if (!Builder.Add("Menu", std::move(MenuStyle))) return false;
+		if (!Builder.Add("MenuBar", std::move(MenuBarStyle))) return false;
+		if (!Builder.Add("SuccessMark", std::move(SuccessMarkStyle))) return false;
+		if (!Builder.Add("InfoMark", std::move(InfoMarkStyle))) return false;
+		if (!Builder.Add("WarningMark", std::move(WarningMarkStyle))) return false;
+		if (!Builder.Add("ErrorMark", std::move(ErrorMarkStyle))) return false;
+		if (!Builder.Add("ToolBar", std::move(ToolBarStyle))) return false;
+		if (!Builder.Add("Separator", std::move(SeparatorStyle))) return false;
+		if (!Builder.Add("RunningOutline", std::move(RunningOutlineStyle))) return false;
+		if (!Builder.Add("PausedOutline", std::move(PausedOutlineStyle))) return false;
+		if (!Builder.Add("Dock", std::move(DockStyle))) return false;
+		if (!Builder.Add("Editable", std::move(EditableStyle))) return false;
+		if (!Builder.Add("Numeric", std::move(NumericStyle))) return false;
+		if (!Builder.Add("Splitter", std::move(SplitterStyle))) return false;
+		if (!Builder.Add("TableScrollBar", std::move(TableScrollBarStyle))) return false;
+		if (!Builder.Add("TableRow", std::move(TableRowStyle))) return false;
+		if (!Builder.Add("TreeRow", std::move(TreeRowStyle))) return false;
+		if (!Builder.Add("TreeSplitter", std::move(TreeSplitterStyle))) return false;
+		if (!Builder.Add("TreeGuide", std::move(TreeGuideStyle))) return false;
+		if (!Builder.Add("Folder", std::move(FolderStyle))) return false;
+		if (!Builder.Add("SharedFolder", std::move(SharedFolderStyle))) return false;
+		auto Candidate = Builder.Build();
+		if (!Candidate || !Candidate->GetFallbackKeys().IsEmpty()) return false;
+		if (this == &Get())
+		{
+			const bool Published = Source ? MonaStyleRegistry::Replace(Source->Current, Candidate)
+				: MonaStyleRegistry::Register(Candidate);
+			if (!Published) return false;
+		}
 		if (!Source) Source = std::make_shared<FMonaStyleSource>();
 		Source->Current = std::move(Candidate);
 		Active = Theme;

@@ -214,7 +214,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FTransaction::SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties) -> void try
+	auto FTransaction::SnapshotObject(DObject* Object, TConstArrayView<const FProperty*> Properties) -> void try
 	{
 		check(IsInGameThread());
 		if (bFinalized || !OperationId || !IsValid(Object)) return;

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
-#include "Widgets/MListView.h"
+#include "Widgets/MIndexListView.h"
 
 namespace Durin { class DEditorEngine; class FNotificationManager; struct FNotification; class MButton; class MLabel; }
 

@@ -100,7 +100,7 @@ namespace Durin
 		}
 	}
 
-	auto AllocateSplitTracks(std::span<FMonaSplitTrack> Tracks, float Available) -> bool
+	auto AllocateSplitTracks(TArrayView<FMonaSplitTrack> Tracks, float Available) -> bool
 	{
 		double Required = 0;
 		for (const auto& Track : Tracks)
@@ -124,7 +124,7 @@ namespace Durin
 			Track.Length = float(Track.Length - Take);
 			Debt -= Take;
 		};
-		for (auto It = Tracks.rbegin(); It != Tracks.rend(); ++It) Pay(*It);
+		for (size_t I = Tracks.size(); I-- > 0;) Pay(Tracks[I]);
 		for (auto& Track : Tracks)
 		{
 			if (Debt <= 0) break;
@@ -145,7 +145,7 @@ namespace Durin
 
 	auto MSizeBox::ComputeDesiredSize() const -> FVector2f
 	{
-		if (GetChildren().empty() || GetChildren().front()->IsCollapsed()) return {};
+		if (GetChildren().Num() == 0 || GetChildren().GetChildAt(0)->IsCollapsed()) return {};
 		const auto Size = MContainerWidget::ComputeDesiredSize();
 		return {X.Resolve(Size.x), Y.Resolve(Size.y)};
 	}
@@ -170,18 +170,18 @@ namespace Durin
 		const auto& Children = GetChildren();
 		auto Axis = [this](FVector2f Size) { return bHorizontal ? Size.x : Size.y; };
 		auto Read = [&](size_t I) -> FTrack {
-			const auto& Child = *Children[I];
+			const auto& Child = *Children.GetChildAt(I);
 			if (Child.IsCollapsed()) return {};
 			return {Axis(Child.GetCachedDesiredSize()), Axis(SlotAt(I).Layout.Padding.Size()), SlotAt(I).Value};
 		};
 		auto& Start = bHorizontal ? Bounds.Min.x : Bounds.Min.y;
 		auto& End = bHorizontal ? Bounds.Max.x : Bounds.Max.y;
 		double Edge = Start;
-		Allocate(Children.size(), double(End) - Start, Read, [&](size_t I, double Size) {
-			if (Children[I]->IsCollapsed()) return;
+		Allocate(Children.Num(), double(End) - Start, Read, [&](size_t I, double Size) {
+			if (Children.GetChildAt(I)->IsCollapsed()) return;
 			Edge += Size;
 			End = Logical(Edge);
-			Arrange(*Children[I], Align(*Children[I], Bounds));
+			Arrange(*Children.GetChildAt(I), Align(*Children.GetChildAt(I), Bounds));
 			Start = End;
 		});
 	}
@@ -192,14 +192,14 @@ namespace Durin
 		if (auto* Child = Arrange.Query) return Arrange(*Child, Align(*Child, Bounds));
 		if (Order.empty())
 		{
-			for (size_t I = 0; I < Children.size(); ++I) Order.push_back(I);
+			for (size_t I = 0; I < Children.Num(); ++I) Order.push_back(I);
 			std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
 				return SlotAt(A).Value < SlotAt(B).Value;
 			});
 		}
 		for (size_t I : Order)
 		{
-			auto& Child = *Children[I];
+			auto& Child = *Children.GetChildAt(I);
 			if (!Child.IsCollapsed()) Arrange(Child, Align(Child, Bounds));
 		}
 	}
@@ -274,7 +274,10 @@ namespace Durin
 			Arrange(Child, Align(Child, Area));
 		};
 		if (Arrange.Query) return ArrangeCell(*Arrange.Query);
-		for (const auto& Child : GetChildren())
+		for (size_t I = 0; I < GetChildren().Num(); ++I)
+		{
+			const auto& Child = GetChildren().GetChildAt(I);
 			if (!Child->IsCollapsed()) ArrangeCell(*Child);
+		}
 	}
 }

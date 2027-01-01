@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Widgets/MControls.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaCoreStyle.h"
 
 namespace Durin
 {
@@ -39,13 +41,13 @@ namespace Durin
 		auto ComputeDesiredSize() const -> FVector2f override { return {104, 22}; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
-			const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
+			const auto& Style = MonaCoreStyle::Resolve(GetStyleSet());
 			const float Y = (Bounds.Min.y + Bounds.Max.y) * .5f;
 			const float Left = Bounds.Min.x + Radius, Right = Bounds.Max.x - Radius;
 			if (Right <= Left) return;
 			const float X = std::lerp(Left, Right, (Drag.value_or(Value) - Min) / (Max - Min));
-			const auto Accent = Style.TableRow.Selector.Tint;
-			FMonaBrush::Rounded(Style.Separator.Tint, 1).Paint(Out, {{Left, Y - 1}, {Right, Y + 1}}, Clip);
+			const auto Accent = Style.GetWidgetStyle<FMonaTableRowStyle>("TableRow").Selector.Tint;
+			FMonaBrush::Rounded(Style.GetWidgetStyle<FMonaBrush>("Separator").Tint, 1).Paint(Out, {{Left, Y - 1}, {Right, Y + 1}}, Clip);
 			FMonaBrush::Rounded(Accent, 1).Paint(Out, {{Left, Y - 1}, {X, Y + 1}}, Clip);
 			FMonaBrush::Rounded(Accent, Radius).Paint(Out, {{X - Radius, Y - Radius}, {X + Radius, Y + Radius}}, Clip);
 		}

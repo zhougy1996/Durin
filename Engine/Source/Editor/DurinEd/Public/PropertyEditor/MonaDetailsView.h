@@ -4,7 +4,7 @@
 #include "DurinEdAPI.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "PropertyEditor/ReferenceActions.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MNumericDrag.h"
 
 namespace Durin
 {

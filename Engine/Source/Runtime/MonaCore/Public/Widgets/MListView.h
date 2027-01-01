@@ -1,191 +1,12 @@
 #pragma once
 
-#include "Widgets/MWidget.h"
+#include "CoreMinimal.h"
+#include "Widgets/MListViewBase.h"
+#include "Containers/ArrayView.h"
 #include "Widgets/MListSelection.h"
 
 namespace Durin
 {
-	class MListViewBase;
-	enum class EMonaItemDropZone { AboveItem, OntoItem, BelowItem };
-
-	// Direct child of a list, tree or tile view. Selection and keyboard focus belong to the list.
-	class MTableRowBase : public MCompoundWidget
-	{
-		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
-
-	public:
-		auto SetContent(const std::shared_ptr<MWidget>& Child, FMonaSlot Slot = {}) -> bool { return ReplaceContent(Child, Slot); }
-		auto GetContent() const -> std::shared_ptr<MWidget> { return GetChildren().empty() ? nullptr : GetChildren().front(); }
-		MONACORE_API auto GetOwnerList() const -> std::shared_ptr<MListViewBase>;
-		MONACORE_API auto GetIndexInList() const -> std::optional<int32>;
-		MONACORE_API auto IsItemSelected() const -> bool;
-		MONACORE_API auto IsItemSelectable() const -> bool;
-		MONACORE_API auto HasSelectorFocus() const -> bool;
-		MONACORE_API auto GetItemDropZone() const -> std::optional<EMonaItemDropZone>;
-
-	protected:
-		// Return the proposed zone, redirect it, or reject with nullopt. Commit only in OnAcceptDrop.
-		MONACORE_API virtual auto OnCanAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone) const
-			-> std::optional<EMonaItemDropZone>;
-		MONACORE_API virtual auto OnAcceptDrop(const FMonaDragDropEvent&, EMonaItemDropZone) -> bool;
-		auto OnDragLeave(const FMonaDragDropEvent&) -> void override { DropZone.reset(); }
-		MONACORE_API auto OnDragOver(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override;
-		MONACORE_API auto OnDrop(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) -> FMonaReply override;
-		MONACORE_API auto OnDragAutoScroll(const FMonaDragDropEvent& Event, float DeltaSeconds) -> void override;
-		virtual auto InitializeRow() -> void {}
-		virtual auto ResetRow() -> void {}
-		virtual auto CanReuseRow() const -> bool { return true; }
-		MONACORE_API virtual auto CreateDragOperation(const FMonaPointerEvent&) -> std::shared_ptr<FMonaDragDropOperation>;
-		MONACORE_API auto OnMouseButtonDoubleClick(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-		MONACORE_API auto OnMouseButtonDown(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-		MONACORE_API auto OnMouseMove(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-		MONACORE_API auto OnDragDetected(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-		MONACORE_API auto OnMouseButtonUp(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-
-	private:
-		friend class MListViewBase;
-		template<typename> friend class TTypedTableView;
-		MONACORE_API auto IsCaptureGeometryValid() const -> bool override;
-		auto ResolveDropZone(const FMonaGeometry& Geometry, const FMonaDragDropEvent& Event) const -> std::optional<EMonaItemDropZone>;
-		std::optional<EMonaItemDropZone> DropZone;
-		float HoverSeconds = 0;
-		std::weak_ptr<MListViewBase> Owner;
-		int32 Index = -1;
-		FVector2f PressPosition{};
-		uint64 PressRevision = 0;
-		bool bChangedSelectionOnMouseDown = false;
-		bool bDragDetected = false;
-	};
-
-	// Logical units. Offset and viewport describe the scrolling body only.
-	struct FMonaTableScrollMetrics
-	{
-		float Offset, Viewport, Content;
-		auto MaxOffset() const -> float { return std::max(0.f, Content - Viewport); }
-		auto ThumbFraction() const -> float { return Content > Viewport ? Viewport / Content : 1.f; }
-		auto Position() const -> float { return MaxOffset() > 0 ? std::clamp(Offset / MaxOffset(), 0.f, 1.f) : 0.f; }
-	};
-
-	// A vertical virtual viewport. Derived views map visible lines to model items and widgets.
-	class MTableViewBase : public MFixedPanel
-	{
-	public:
-		MONACORE_API virtual auto RequestListRefresh() -> void;
-		virtual auto RebuildList() -> void = 0;
-		using FOnScrolled = std::function<void(FMonaTableScrollMetrics)>;
-		auto GetOffset() const -> float { return Offset; }
-		auto GetLineHeight() const -> float { return LineHeight; }
-		auto IsPendingRefresh() const -> bool { return bRefresh; }
-		// Measured lists use the line height as a minimum and an offscreen estimate.
-		MONACORE_API auto GetLineOffset(int32 Index) const -> float;
-		MONACORE_API auto GetLineAtOffset(float Position) const -> int32;
-		MONACORE_API auto GetContentHeight() const -> float;
-		MONACORE_API auto GetScrollMetrics() const -> FMonaTableScrollMetrics;
-		MONACORE_API auto SetScrollOffset(float Value) -> bool;
-		MONACORE_API auto ScrollBy(float Delta) -> bool;
-		MONACORE_API auto SetOnScrolled(FOnScrolled Callback) -> void;
-		MONACORE_API auto ScrollAtEdge(FVector2f Position, float DeltaSeconds) -> bool;
-
-	protected:
-		static constexpr float DefaultItemHeight = 20;
-		auto GetRefreshVersion() const -> uint64 { return Generation; }
-		MONACORE_API auto LineBounds(int32 Index) const -> FMonaRect;
-		virtual auto GetLineCount() const -> int32 = 0;
-		virtual auto PrepareRefresh() -> void {}
-		virtual auto ResolveOffset(bool Reset) -> float { return Offset; }
-		virtual auto OnManualScroll() -> void {}
-		virtual auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void = 0;
-		MONACORE_API auto UpdateChildrenAfterLayout() -> void override;
-		auto ComputeDesiredSize() const -> FVector2f override { return {}; }
-		MONACORE_API auto OnMouseWheel(const FMonaGeometry& Geometry, const FMonaPointerEvent& Event) -> FMonaReply override;
-
-	private:
-		auto GetClipping() const -> EMonaClipping final { return EMonaClipping::ClipToBounds; }
-		auto IsVerticalScrollOwner() const -> bool final { return true; }
-		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
-		auto HasDynamicChildren() const -> bool final { return true; }
-		auto ApplyOffset(float Value) -> bool;
-		friend class MListViewBase;
-		template<typename> friend class TTypedTableView;
-		friend class MTableRowBase;
-		// Only rows taller than the estimate contribute to subsequent offsets.
-		struct FLineExtra { int32 Index; float Cumulative; };
-		std::vector<FLineExtra> LineExtras;
-		bool bMeasureRows = false;
-		float LineHeight = DefaultItemHeight;
-		float Offset = 0, PublishedOffset = 0;
-		uint64 Generation = 0;
-		uint64 RowInteractionRevision = 0;
-		bool bRefresh = false;
-		FOnScrolled OnScrolled;
-	};
-
-	// Geometry and pointer gestures only address mounted rows. The typed owner resolves
-	// the current item before selection, drag or click callbacks.
-	class MListViewBase : public MTableViewBase
-	{
-	public:
-		using FRowReleased = std::function<void(const std::shared_ptr<MTableRowBase>&)>;
-		virtual auto ItemCount() const -> int32 = 0;
-		MONACORE_API auto EnableMeasuredRows() -> void;
-		auto SetTabThroughRows(bool Enabled) -> void { bTabThroughRows = Enabled; }
-		auto GetRealizedRows() const
-		{
-			const auto& Children = IsPendingRefresh() || !Bound ? MWidget::GetChildren() : GetChildren();
-			return Children | std::views::transform([](const auto& Child) { return std::static_pointer_cast<MTableRowBase>(Child); });
-		}
-		MONACORE_API auto GetVisibleRow(int32 Index) const -> std::shared_ptr<MTableRowBase>;
-		virtual auto ScrollToRow(int32 Index) -> void = 0;
-		// Hosts may reserve Ctrl+Space for an enclosing command scope.
-		auto SetControlSpaceSelectionEnabled(bool Enabled) -> void
-		{
-			if (CanChange()) bControlSpaceSelection = Enabled;
-		}
-		auto SetSelectAllCommand(std::shared_ptr<const FUICommandInfo> Command) -> void
-		{
-			if (CanChange()) SelectAllCommand = std::move(Command);
-		}
-
-	protected:
-		MONACORE_API MListViewBase();
-		MONACORE_API auto ResolveTileOffset(float ItemWidth, bool Reset) -> float;
-		virtual auto IsTileView() const -> bool { return false; }
-		virtual auto ResolveListOffset(bool Reset) -> float = 0;
-		auto ResolveOffset(bool Reset) -> float override { return ResolveListOffset(Reset); }
-		virtual auto SelectorIndex() const -> std::optional<int32> = 0;
-		virtual auto HasPendingReveal() const -> bool = 0;
-		virtual auto RowHasSelector(int32 Index) const -> bool = 0;
-		virtual auto BeginRowDrag(int32) -> std::shared_ptr<FMonaDragDropOperation> { return {}; }
-		virtual auto CanDropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, int32) const -> bool { return false; }
-		virtual auto DropOnRow(const FMonaDragDropEvent&, EMonaItemDropZone, int32) -> bool { return false; }
-		virtual auto UpdateRowHover(const FMonaDragDropEvent&, EMonaItemDropZone, int32, float) -> void {}
-		MONACORE_API auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override;
-		MONACORE_API auto MeasureRows() -> float;
-		MONACORE_API auto BindRows() -> void;
-		MONACORE_API auto ReleaseRow(std::shared_ptr<MTableRowBase> Row) -> void;
-		MONACORE_API auto IsSelectAll(const FMonaKeyEvent& Event) const -> bool;
-		int32 First = 0;
-		int32 ItemsPerLine = 1;
-		FMonaSlot ItemSlot{};
-		FRowReleased OnRowReleased;
-		bool Bound = false;
-		bool bControlSpaceSelection = true;
-
-	private:
-		friend class MTableRowBase;
-		virtual auto RowSelected(int32 Index) const -> bool = 0;
-		virtual auto RowSelectable(int32 Index) const -> bool = 0;
-		virtual auto HandlesClick() const -> bool = 0;
-		virtual auto PressRow(int32 Index, const FMonaPointerEvent& Event) -> bool = 0;
-		virtual auto ReleasePress(int32 Index, const FMonaPointerEvent& Event, bool Changed, bool Hovered) -> void = 0;
-		virtual auto SignalSelectionChanged(EMonaSelectInfo Info) -> void = 0;
-		virtual auto NotifyDoubleClick(int32 Index) -> void = 0;
-		MONACORE_API auto RequestAdjacentChild(const MWidget& Child, EMonaNavigation Direction) const -> FNavigationRequest override;
-		auto GetLineCount() const -> int32 override { return ItemCount() ? 1 + (ItemCount() - 1) / ItemsPerLine : 0; }
-		std::shared_ptr<const FUICommandInfo> SelectAllCommand;
-		bool bTabThroughRows = false;
-	};
-
 	template<typename ItemType>
 	class TTypedTableView : public MListViewBase
 	{
@@ -204,7 +25,7 @@ namespace Durin
 			float WithinLine = 0;
 		};
 		auto ItemCount() const -> int32 final { return Source.Num(); }
-		auto GetItems(size_t Start = 0, size_t Count = std::dynamic_extent) const { return Source.GetItems(Start, Count); }
+		auto GetItems() const -> TConstArrayView<ItemType> { return Source.GetItems(); }
 		auto IndexOfItem(const ItemType& Item) const { return Source.FindIndex(Item); }
 		auto IsItemSelectable(const ItemType& Item) const -> bool { return Source.IsSelectable(Item); }
 		auto IsItemSelected(const ItemType& Item) const -> bool { return Selection.IsSelected(Item); }
@@ -215,9 +36,9 @@ namespace Durin
 		}
 		auto WidgetFromItem(const ItemType& Item) const -> std::shared_ptr<MTableRowBase>
 		{
-			if (!Bound || IsPendingRefresh()) return {};
+			if (!GetNumRealizedRows()) return {};
 			const auto It = std::ranges::find_if(Mounted, [&](const ItemType& Value) { return typename Traits::Equal{}(Value, Item); });
-			return It == Mounted.end() ? nullptr : GetRealizedRows()[It - Mounted.begin()];
+			return It == Mounted.end() ? nullptr : GetRealizedRowAt(It - Mounted.begin());
 		}
 		auto ItemFromWidget(const MTableRowBase& Row) const -> NullableItemType
 		{
@@ -305,7 +126,7 @@ namespace Durin
 			return ApplySelection(EOperation::Replace, Item, Info);
 		}
 
-		auto SetSelection(std::span<const ItemType> Items) -> bool
+		auto SetSelection(TConstArrayView<ItemType> Items) -> bool
 		{
 			if (!CanChange() || Selection.GetMode() == EMonaSelectionMode::None) return false;
 			const auto Previous = Selection.GetSelectorItem();
@@ -351,10 +172,9 @@ namespace Durin
 		}
 		auto ConstructList(float Height, FGenerateItem Generator, FRowReleased Released, EMonaSelectionMode Mode, FSelectionChanged Changed) -> void
 		{
-			LineHeight = std::isfinite(Height) ? std::max(1.f, Height) : 1.f;
+			ConstructRows(Height, std::move(Released));
 			require(Generator);
 			Generate = std::move(Generator);
-			OnRowReleased = std::move(Released);
 			Selection.Mode = Mode;
 			OnSelectionChanged = std::move(Changed);
 		}
@@ -381,8 +201,8 @@ namespace Durin
 			const auto Mode = Selection.GetMode();
 			if (Mode == EMonaSelectionMode::None || !ItemCount()) return FMonaReply::Unhandled();
 			// Rows handle their own presses. Only empty space clears selection.
-			if (std::ranges::any_of(GetChildren(), [](const auto& Child) { return Child->IsHovered(); }))
-				return FMonaReply::Unhandled();
+			for (size_t I = 0; I < GetChildren().Num(); ++I)
+				if (GetChildren().GetChildAt(I)->IsHovered()) return FMonaReply::Unhandled();
 			if (!Event.Has(EKeyModFlags::Control | EKeyModFlags::Shift))
 				ClearSelection(EMonaSelectInfo::MouseClick);
 			return FMonaReply::Handled().SetUserFocus(shared_from_this());
@@ -543,110 +363,45 @@ namespace Durin
 			return Changed;
 		}
 
-		auto ResolveListOffset(bool Reset) -> float override
+		auto ConsumeScrollTarget() -> std::optional<int32> override
 		{
-			const auto Clip = GetArrangedClip();
-			if (Clip.Max.y <= Clip.Min.y) return GetOffset();
-			const float Measured = !bMeasureRows || Reset ? GetOffset() : MeasureRows();
-			if (ScrollTarget)
-			{
-				const auto Index = Source.FindIndex(*ScrollTarget);
-				ScrollTarget.reset();
-				if (Index) return GetOffset() + RevealDelta(LineBounds(*Index / ItemsPerLine));
-			}
-			else if (Reset && !Mounted.empty() && HasFocusWithin() && !bMeasureRows)
-			{
-				for (size_t I = 0; I < GetChildren().size(); ++I)
-				{
-					if (!GetChildren()[I]->HasFocusWithin()) continue;
-					const int32 Index = First + static_cast<int32>(I);
-					if (auto Next = Source.FindIndex(Mounted[I]))
-						return GetOffset() + (*Next / ItemsPerLine - Index / ItemsPerLine) * GetLineHeight();
-					break;
-				}
-			}
-			return Measured;
+			const auto Target = std::exchange(ScrollTarget, {});
+			return Target ? Source.FindIndex(*Target) : std::nullopt;
+		}
+
+		auto FindPreviousItem(size_t Position) const -> std::optional<int32> override
+		{
+			return Mounted.empty() ? std::nullopt : Source.FindIndex(Mounted[Position]);
+		}
+
+		auto MatchesItem(size_t Position) const -> bool override
+		{
+			return typename Traits::Equal{}(Mounted[Position], Source.ItemAt(First + int32(Position)));
 		}
 
 		auto RegenerateItems(int32 Begin, int32 End, bool Reset) -> void override
 		{
-			const auto Items = ItemCount();
-			Begin = static_cast<int32>(std::min<int64>(Items, int64(Begin) * ItemsPerLine));
-			End = static_cast<int32>(std::min<int64>(Items, int64(End) * ItemsPerLine));
+			const auto Items = GetItems();
+			Begin = static_cast<int32>(std::min<int64>(Items.Num(), int64(Begin) * ItemsPerLine));
+			End = static_cast<int32>(std::min<int64>(Items.Num(), int64(End) * ItemsPerLine));
 			const auto Count = size_t(End - Begin);
-			if (Bound && First == Begin && Mounted.size() == Count)
-			{
-				if (!Reset) return;
-				size_t I = 0;
-				for (; I < Count; ++I)
-				{
-					const auto& Row = static_cast<const MTableRowBase&>(*GetChildren()[I]);
-					if (!typename Traits::Equal{}(Mounted[I], Source.ItemAt(Begin + int32(I))) || !Row.CanReuseRow()) break;
-				}
-				if (I == Count) return;
-			}
+			if (CanKeepRows(Begin, Count, Reset)) return;
 
 			// Match only the next clipped window against previously mounted identities.
+			const auto Window = Items.Slice(Begin, Count);
+			std::vector<ItemType> Next(Window.begin(), Window.end());
 			std::unordered_map<ItemType, size_t, typename Traits::Hash, typename Traits::Equal> Slots;
 			Slots.reserve(Count);
-			std::vector<ItemType> Next;
-			Next.reserve(Count);
-			for (int32 Index = Begin; Index < End; ++Index)
-			{
-				Next.push_back(Source.ItemAt(Index));
-				require(Slots.emplace(Next.back(), Next.size() - 1).second);
-			}
-			Bound = false;
-			const auto Owner = std::static_pointer_cast<MTableViewBase>(shared_from_this());
-			std::vector<std::shared_ptr<MWidget>> Ordered(Count);
-			for (size_t I = GetChildren().size(); I-- > 0;)
-			{
-				const auto It = Mounted.empty() ? Slots.end() : Slots.find(Mounted[I]);
-				auto Row = std::static_pointer_cast<MTableRowBase>(GetChildren()[I]);
-				if (It != Slots.end() && Row->CanReuseRow())
-					Ordered[It->second] = std::move(Row);
-				else ReleaseRow(std::move(Row));
-			}
-			for (size_t I = 0; I < Count; ++I)
-			{
-				if (Ordered[I]) continue;
-				auto Row = Generate(Next[I], Owner);
-				requiref(Row && AppendChild(Row), "Expected a detached table row at index {}", Begin + I);
-				Ordered[I] = std::move(Row);
-			}
-			require(SetChildOrder(std::move(Ordered)));
-			if (First != Begin)
-			{
-				First = Begin;
-				Invalidate(EMonaInvalidateWidgetReason::Arrange);
-			}
+			for (size_t I = 0; I < Count; ++I) require(Slots.emplace(Next[I], I).second);
+			ReconcileRows(Begin, Count, [&](size_t I) -> std::optional<size_t> {
+				if (Mounted.empty()) return {};
+				const auto It = Slots.find(Mounted[I]);
+				return It == Slots.end() ? std::nullopt : std::optional(It->second);
+			}, [&](int32 Index, const std::shared_ptr<MTableViewBase>& Owner) {
+				return Generate(Next[Index - Begin], Owner);
+			});
 			Mounted = std::move(Next);
 			BindRows();
-		}
-	};
-
-	// Count-only output has no model identity. Replacing it always retires the old rows.
-	class MIndexListView final : public TTypedTableView<int32>
-	{
-	public:
-		struct FArguments
-		{
-			float ItemHeight = DefaultItemHeight;
-			FGenerateItem OnGenerateRow;
-			FRowReleased OnRowReleased;
-		};
-		auto Construct(FArguments Args) -> void
-		{
-			ConstructList(Args.ItemHeight, std::move(Args.OnGenerateRow), std::move(Args.OnRowReleased), EMonaSelectionMode::None, {});
-		}
-		auto SetItemCount(int32 Count) -> bool
-		{
-			if (!CanChange() || Count < 0) return false;
-			RebuildList();
-			FOrder Order;
-			Order.SetCount(Count);
-			Source = std::move(Order);
-			return true;
 		}
 	};
 

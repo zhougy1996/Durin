@@ -85,10 +85,10 @@ namespace Durin
 	auto DPlacementSubsystem::PlaceAsset(const FAssetPlacementInfo& Info, std::string* OutError) const
 		-> std::vector<TWeakObjectPtr<AActor>>
 	{
-		return PlaceAssets(std::span(&Info, 1), OutError);
+		return PlaceAssets({&Info, 1}, OutError);
 	}
 
-	auto DPlacementSubsystem::PlaceAssets(std::span<const FAssetPlacementInfo> Infos, std::string* OutError) const
+	auto DPlacementSubsystem::PlaceAssets(TConstArrayView<FAssetPlacementInfo> Infos, std::string* OutError) const
 		-> std::vector<TWeakObjectPtr<AActor>>
 	{
 		if (OutError) OutError->clear();

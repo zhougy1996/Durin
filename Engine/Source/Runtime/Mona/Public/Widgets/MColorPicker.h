@@ -1,7 +1,11 @@
 #pragma once
 
+#include "CoreMinimal.h"
+#include "Styling/MonaButtonStyle.h"
+
 #include "Math/Color.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MNumericDrag.h"
+#include "Widgets/MPressable.h"
 
 namespace Durin
 {
@@ -23,7 +27,7 @@ namespace Durin
 	};
 
 	// A popup is one edit, including all field edits and pointer gestures within it.
-	class MColorPicker final : public TMonaStyled<MPressable, &FMonaStyles::Button>
+	class MColorPicker final : public MPressable
 	{
 	public:
 		using FEdit = std::function<bool(EMonaEdit, FLinearColor)>;
@@ -39,7 +43,7 @@ namespace Durin
 		MONA_API static auto ParseHex(std::string_view Text, float Alpha, bool ShowAlpha) -> std::optional<FLinearColor>;
 
 	private:
-		auto ApplyStyle(const FMonaButtonStyle& Style) -> void override { ApplyFrame(Style.Frame); }
+		auto ApplyStyle(const FMonaButtonStyle& Style) -> void { ApplyFrame(Style.Frame); }
 		MONA_API auto Activate(EMonaInputSource Source) -> void override;
 		MONA_API auto OnPopupDismissed() -> void override;
 		std::shared_ptr<MColorBlock> Block;
@@ -47,5 +51,8 @@ namespace Durin
 		FLinearColor Color{0, 0, 0};
 		std::optional<FLinearColor> Original;
 		bool ShowAlpha = true;
+
+	protected:
+		MONA_API auto OnStyleChanged() -> void override;
 	};
 }

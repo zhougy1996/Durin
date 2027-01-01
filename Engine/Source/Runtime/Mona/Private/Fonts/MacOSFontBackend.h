@@ -1,10 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/MonaTextStyle.h"
 #include "Fonts/FontFormatCache.h"
 #include "Fonts/MonaTextMetrics.h"
 #include "Rendering/MonaDrawElements.h"
-#include "Styling/MonaStyle.h"
 #include <CoreText/CoreText.h>
 
 namespace Durin::Mona

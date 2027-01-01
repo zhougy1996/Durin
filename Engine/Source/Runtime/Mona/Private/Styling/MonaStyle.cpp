@@ -1,13 +1,17 @@
-#include "Styling/MonaStyle.h"
+#include "CoreMinimal.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaButtonStyle.h"
+#include "Styling/MonaComboStyle.h"
+#include "Styling/MonaDockStyle.h"
+#include "Styling/MonaEditableStyle.h"
+#include "Styling/MonaFrameStyle.h"
+#include "Styling/MonaIconStyle.h"
+#include "Styling/MonaSplitterStyle.h"
+#include "Styling/MonaTableStyle.h"
+#include "Styling/MonaTextStyle.h"
 
 namespace Durin
 {
-	static auto ValidBrush(const FMonaBrush& Brush) -> bool
-	{
-		return Brush.IsValid() && (Brush.Draw == EMonaBrushDraw::None || Brush.Draw == EMonaBrushDraw::Solid
-			|| Brush.Image || Brush.IconSource);
-	}
-
 	// White, straight-alpha masks. Keep RGB white in transparent texels for linear filtering.
 	static auto Icon(std::array<uint16, 16> Rows) -> FMonaBrush
 	{
@@ -48,28 +52,28 @@ namespace Durin
 
 	auto FMonaIconStyle::IsValid() const -> bool
 	{
-		return ValidBrush(Normal) && ValidBrush(Alternate);
+		return Normal.IsValid() && Alternate.IsValid();
 	}
 
 	auto FMonaCheckBoxStyle::IsValid() const -> bool
 	{
-		return Button.IsValid() && Indicator.IsValid() && ValidBrush(Undetermined);
+		return Button.IsValid() && Indicator.IsValid() && Undetermined.IsValid();
 	}
 
 	auto FMonaComboStyle::IsValid() const -> bool
 	{
-		return Button.IsValid() && Option.IsValid() && Arrow.IsValid() && ValidBrush(PopupShadow);
+		return Button.IsValid() && Option.IsValid() && Arrow.IsValid() && PopupShadow.IsValid();
 	}
 
 	auto FMonaOptionStyle::IsValid() const -> bool
 	{
-		return Label.IsValid() && Frame.IsValid() && ValidBrush(Highlight) && ValidBrush(Selected);
+		return Label.IsValid() && Frame.IsValid() && Highlight.IsValid() && Selected.IsValid();
 	}
 
 	auto FMonaEditableStyle::IsValid() const -> bool
 	{
 		return Label.IsValid() && Frame.IsValid()
-			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return Brush->IsValid(); });
 	}
 
 	auto FMonaDockStyle::DefaultClose() -> FMonaBrush
@@ -82,141 +86,136 @@ namespace Durin
 	auto FMonaDockStyle::IsValid() const -> bool
 	{
 		return Tab.IsValid() && Foreground.IsValid() && Active.Size.y > 0 && Insertion.Size.x > 0
-			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return Brush->IsValid(); });
 	}
 
 	auto FMonaFrameStyle::IsValid() const -> bool
 	{
-		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return Brush->IsValid(); });
 	}
 
 	auto FMonaTableScrollBarStyle::IsValid() const -> bool
 	{
 		return std::isfinite(Thickness) && Thickness > 0 && std::isfinite(MinimumThumb) && MinimumThumb > 0
-			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return Brush->IsValid(); });
 	}
 
 	auto FMonaTableRowStyle::IsValid() const -> bool
 	{
 		return std::isfinite(BackgroundInset.x) && BackgroundInset.x >= 0
 			&& std::isfinite(BackgroundInset.y) && BackgroundInset.y >= 0
-			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return Brush->IsValid(); });
 	}
 
 	auto FMonaSplitterStyle::IsValid() const -> bool
 	{
 		return std::isfinite(Thickness) && Thickness >= 0 && std::isfinite(HitWidth) && HitWidth > 0 && HitWidth >= Thickness
-			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return Brush->IsValid(); });
 	}
 
 	auto FMonaNumericStyle::IsValid() const -> bool
 	{
-		return Field.IsValid() && ValidBrush(Range);
+		return Field.IsValid() && Range.IsValid();
 	}
 
-	auto FMonaStyleSet::Resolve(const FMonaStyleSet* Set) -> const FMonaStyles&
+	namespace
 	{
-		static const FMonaStyles Defaults;
-		return Set ? Set->Values : Defaults;
-	}
+		using FImages = std::vector<std::shared_ptr<const FMonaImageData>>;
 
-	auto FMonaStyleSet::Create(FMonaStyles Values) -> std::shared_ptr<const FMonaStyleSet>
-	{
-		std::vector<std::string_view> Errors;
-		auto Validate = [&](auto Member, std::string_view Name) {
-			if ((Values.*Member).IsValid()) return;
-			Values.*Member = Resolve(nullptr).*Member;
-			Errors.push_back(Name);
-		};
-		Validate(&FMonaStyles::Label, "Label");
-		Validate(&FMonaStyles::Heading, "Heading");
-		Validate(&FMonaStyles::SecondaryText, "SecondaryText");
-		Validate(&FMonaStyles::Caption, "Caption");
-		Validate(&FMonaStyles::Shortcut, "Shortcut");
-		Validate(&FMonaStyles::Status, "Status");
-		Validate(&FMonaStyles::Alert, "Alert");
-		Validate(&FMonaStyles::ErrorText, "ErrorText");
-		Validate(&FMonaStyles::OverlayText, "OverlayText");
-		Validate(&FMonaStyles::Border, "Border");
-		Validate(&FMonaStyles::Button, "Button");
-		Validate(&FMonaStyles::Primary, "Primary");
-		Validate(&FMonaStyles::Tool, "Tool");
-		Validate(&FMonaStyles::CheckedTool, "CheckedTool");
-		Validate(&FMonaStyles::Menu, "Menu");
-		Validate(&FMonaStyles::MenuBar, "MenuBar");
-		Validate(&FMonaStyles::ToolBar, "ToolBar");
-		Validate(&FMonaStyles::Separator, "Separator");
-		Validate(&FMonaStyles::SuccessMark, "SuccessMark");
-		Validate(&FMonaStyles::InfoMark, "InfoMark");
-		Validate(&FMonaStyles::WarningMark, "WarningMark");
-		Validate(&FMonaStyles::ErrorMark, "ErrorMark");
-		Validate(&FMonaStyles::RunningOutline, "RunningOutline");
-		Validate(&FMonaStyles::PausedOutline, "PausedOutline");
-		Validate(&FMonaStyles::Dock, "Dock");
-		Validate(&FMonaStyles::CheckBox, "CheckBox");
-		Validate(&FMonaStyles::Combo, "Combo");
-		Validate(&FMonaStyles::Editable, "Editable");
-		Validate(&FMonaStyles::Numeric, "Numeric");
-		Validate(&FMonaStyles::Splitter, "Splitter");
-		Validate(&FMonaStyles::TableRow, "TableRow");
-		Validate(&FMonaStyles::TableScrollBar, "TableScrollBar");
-		Validate(&FMonaStyles::TreeExpander, "TreeExpander");
-		Validate(&FMonaStyles::TreeRow, "TreeRow");
-		Validate(&FMonaStyles::TreeSplitter, "TreeSplitter");
-		Validate(&FMonaStyles::TreeGuide, "TreeGuide");
-		Validate(&FMonaStyles::Folder, "Folder");
-		Validate(&FMonaStyles::SharedFolder, "SharedFolder");
-		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
-	}
+		void AddImage(FImages& Images, const std::shared_ptr<const FMonaImageData>& Image)
+		{
+			if (Image && !std::ranges::contains(Images, Image)) Images.push_back(Image);
+		}
 
-	auto FMonaStyleSet::GetResources() const -> std::vector<std::shared_ptr<const FMonaImageData>>
-	{
-		std::vector<std::shared_ptr<const FMonaImageData>> Images;
-		auto AddImage = [&](const auto& Image) {
-			if (Image && std::ranges::find(Images, Image) == Images.end()) Images.push_back(Image);
-		};
-		auto Add = [&](const FMonaBrush& Brush) {
-			AddImage(Brush.Image);
+		void Append(FImages& Images, const FMonaBrush& Brush)
+		{
+			AddImage(Images, Brush.Image);
 			if (Brush.IconSource)
-				for (const auto& Image : Brush.IconSource->Levels) AddImage(Image);
-		};
-		for (const auto* Frame : {&Values.Border, &Values.Button.Frame, &Values.Primary.Frame, &Values.CheckBox.Button.Frame,
-			&Values.Dock.Tab, &Values.Dock.Foreground,
-			&Values.Tool.Frame, &Values.CheckedTool.Frame, &Values.Menu.Button.Frame, &Values.Menu.Option.Frame,
-			&Values.Combo.Button.Frame, &Values.Combo.Option.Frame, &Values.Editable.Frame, &Values.Numeric.Field.Frame})
-			for (const auto* Brush : Frame->Brushes()) Add(*Brush);
-		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow, &Values.Menu.Arrow,
-			&Values.TreeExpander, &Values.Folder, &Values.SharedFolder})
-		{
-			Add(IconStyle->Normal);
-			Add(IconStyle->Alternate);
+				for (const auto& Image : Brush.IconSource->Levels) AddImage(Images, Image);
 		}
-		for (const auto* Edit : {&Values.Editable, &Values.Numeric.Field})
-			for (const auto* Brush : Edit->Brushes()) Add(*Brush);
-		Add(Values.CheckBox.Undetermined);
-		for (const auto* Menu : {&Values.Combo, &Values.Menu})
+
+		void Append(FImages& Images, std::span<const FMonaBrush* const> Brushes)
 		{
-			Add(Menu->Option.Highlight);
-			Add(Menu->Option.Selected);
-			Add(Menu->PopupShadow);
+			for (const auto* Brush : Brushes) Append(Images, *Brush);
 		}
-		Add(Values.Numeric.Range);
-		Add(Values.MenuBar);
-		Add(Values.ToolBar);
-		Add(Values.Separator);
-		Add(Values.TreeGuide);
-		for (const auto* Brush : Values.TreeRow.Brushes()) Add(*Brush);
-		for (const auto* Brush : Values.TreeSplitter.Brushes()) Add(*Brush);
-		Add(Values.SuccessMark);
-		Add(Values.InfoMark);
-		Add(Values.WarningMark);
-		Add(Values.ErrorMark);
-		Add(Values.RunningOutline);
-		Add(Values.PausedOutline);
-		for (const auto* Brush : Values.Dock.Brushes()) Add(*Brush);
-		for (const auto* Brush : Values.Splitter.Brushes()) Add(*Brush);
-		for (const auto* Brush : Values.TableRow.Brushes()) Add(*Brush);
-		for (const auto* Brush : Values.TableScrollBar.Brushes()) Add(*Brush);
-		return Images;
+
+		template<typename T> requires requires(const T& Style) { Style.GetResources(); }
+		void Append(FImages& Images, const T& Style)
+		{
+			for (const auto& Image : Style.GetResources()) AddImage(Images, Image);
+		}
+
+		template<typename... T>
+		auto Collect(const T&... Parts) -> FImages
+		{
+			FImages Images;
+			(Append(Images, Parts), ...);
+			return Images;
+		}
+	}
+
+	auto FMonaBrush::GetResources() const -> FImages
+	{
+		return Collect(*this);
+	}
+
+	auto FMonaFrameStyle::GetResources() const -> FImages
+	{
+		return Collect(Brushes());
+	}
+
+	auto FMonaIconStyle::GetResources() const -> FImages
+	{
+		return Collect(Normal, Alternate);
+	}
+
+	auto FMonaButtonStyle::GetResources() const -> FImages
+	{
+		return Collect(Frame);
+	}
+
+	auto FMonaCheckBoxStyle::GetResources() const -> FImages
+	{
+		return Collect(Button, Indicator, Undetermined);
+	}
+
+	auto FMonaOptionStyle::GetResources() const -> FImages
+	{
+		return Collect(Frame, Highlight, Selected);
+	}
+
+	auto FMonaComboStyle::GetResources() const -> FImages
+	{
+		return Collect(Button, Option, Arrow, PopupShadow);
+	}
+
+	auto FMonaEditableStyle::GetResources() const -> FImages
+	{
+		return Collect(Frame, Brushes());
+	}
+
+	auto FMonaNumericStyle::GetResources() const -> FImages
+	{
+		return Collect(Field, Range);
+	}
+
+	auto FMonaSplitterStyle::GetResources() const -> FImages
+	{
+		return Collect(Brushes());
+	}
+
+	auto FMonaTableRowStyle::GetResources() const -> FImages
+	{
+		return Collect(Brushes());
+	}
+
+	auto FMonaTableScrollBarStyle::GetResources() const -> FImages
+	{
+		return Collect(Brushes());
+	}
+
+	auto FMonaDockStyle::GetResources() const -> FImages
+	{
+		return Collect(Tab, Foreground, Brushes());
 	}
 }

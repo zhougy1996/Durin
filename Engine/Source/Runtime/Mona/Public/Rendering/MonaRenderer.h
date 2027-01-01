@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 
 #include "MonaAPI.h"
 #include "MonaFwd.h"
@@ -17,7 +18,7 @@ namespace Durin::Mona
 		// Retained windows consume batches. Direct scene targets only need a viewport.
 		virtual auto CreateSurfaceViewport(const std::shared_ptr<MWindow>& Window) -> bool = 0;
 		virtual auto SupportsNativePopups() const -> bool = 0;
-		virtual auto DrawWindows(std::span<FMonaWindowDraw> Draws) -> void = 0;
+		virtual auto DrawWindows(TArrayView<FMonaWindowDraw> Draws) -> void = 0;
 
 		virtual auto CreateViewport(const std::shared_ptr<MWindow>& Window) -> bool = 0;
 		virtual auto HasViewport(const MWindow& Window) const -> bool = 0;

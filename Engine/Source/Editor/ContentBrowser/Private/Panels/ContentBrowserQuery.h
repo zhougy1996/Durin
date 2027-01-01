@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 
 #include "Panels/ContentBrowserDataTypes.h"
 
@@ -97,7 +98,7 @@ namespace Durin::ContentBrowser::Private
 		struct FRowLess
 		{
 			bool Ascending;
-			auto Find(std::span<const FBrowserItem> Rows, const FBrowserItem& Item) const -> std::optional<int32>;
+			auto Find(TConstArrayView<FBrowserItem> Rows, const FBrowserItem& Item) const -> std::optional<int32>;
 			auto operator()(const FBrowserItem& A, const FBrowserItem& B) const -> bool;
 		};
 		auto DisplayType(const FContentBrowserItem& Item) -> std::string;

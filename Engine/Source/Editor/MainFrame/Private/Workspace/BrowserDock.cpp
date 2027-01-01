@@ -6,7 +6,7 @@
 #include "EditorIcons.h"
 #include "EditorToolbar.h"
 #include "Logging/LogMacros.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MLabel.h"
 #include "Widgets/MIconButton.h"
 #include "Widgets/MWidgetDrawer.h"
 #include "Widgets/MWindow.h"
@@ -34,7 +34,7 @@ namespace Durin::MainFrame
 			return Self && Self->Drawers->RequestDismiss(Self->Body);
 		};
 		Body = MNew<MWidgetDrawer>({CloseBrowser});
-		auto Header = MNew<MEditorStrip>({.Role = &FMonaStyles::ToolBar});
+		auto Header = MNew<MEditorStrip>({.Role = "ToolBar"});
 		Header->AddSlot({.Content = MNew<MEditorIcon>({.Icon = EEditorIcon::Folder}), .Layout = {.Padding = {7, 0, 4, 0}, .Vertical = EMonaAlign::Center}});
 		Header->AddSlot({.Content = MNew<MLabel>({.Text = "Content Browser"}), .Placement = FMonaBoxSize::Fill(), .Layout = {.Vertical = EMonaAlign::Center}});
 		Header->AddSlot({.Content = MNew<MIconButton>({.Icon = EditorIcon(EEditorIcon::WindowDock), .Name = "Dock in Layout", .OnClick = [Weak] {

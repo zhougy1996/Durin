@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/ArrayView.h"
 
 #include "DurinEdAPI.h"
 #include "Containers/IndirectArray.h"
@@ -80,7 +81,7 @@ namespace Durin
 		private:
 			friend class FTransaction;
 			FObjectRecord() = default;
-			auto Snapshot(FTransactionId TransactionId, uint64 OperationId, std::span<const FProperty* const> Properties) -> FTransactionCaptureResult;
+			auto Snapshot(FTransactionId TransactionId, uint64 OperationId, TConstArrayView<const FProperty*> Properties) -> FTransactionCaptureResult;
 			// UE's editor FSerializedObject is distinct from the runtime byte payload.
 			struct FSerializedObject
 			{
@@ -123,7 +124,7 @@ namespace Durin
 		DURINED_API auto ContainsPieObjects() const -> bool override;
 		DURINED_API auto IsTransient() const -> bool override;
 		DURINED_API auto SaveObject(DObject* Object) -> bool override;
-		DURINED_API auto SnapshotObject(DObject* Object, std::span<const FProperty* const> Properties = {}) -> void override;
+		DURINED_API auto SnapshotObject(DObject* Object, TConstArrayView<const FProperty*> Properties = {}) -> void override;
 		DURINED_API auto ContainsObject(const DObject* Object) const -> bool override;
 		DURINED_API auto Finalize() -> void override;
 		DURINED_API auto HasExpired() const noexcept -> bool;

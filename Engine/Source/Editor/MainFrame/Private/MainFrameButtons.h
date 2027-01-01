@@ -2,7 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "EditorToolbar.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MButton.h"
+#include "Widgets/MLabel.h"
 
 namespace Durin::MainFrame
 {
