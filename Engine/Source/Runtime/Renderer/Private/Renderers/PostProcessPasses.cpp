@@ -217,8 +217,12 @@ namespace Durin::PostProcess
 	{
 		using namespace RendererPrivate;
 		if (!Proxy) return {};
-		const auto* Material = Proxy->GetMaterialNoFallback(View.GetFeatureLevel());
-		if (!Material || !Proxy->EvaluateUniformExpressions_RenderThread(View.GetFeatureLevel()))
+		const auto Level = View.GetFeatureLevel();
+		const auto* Material = Proxy->GetMaterialNoFallback(Level);
+		const auto Uniform = Material
+			? Proxy->GetUniformExpressionCache(Level).GetRetainedUniformRange(Material->GetRenderingThreadShaderMap().get())
+			: FRHIUniformBufferRange{};
+		if (!Uniform.Buffer)
 		{
 			const std::string Diagnostic = "no published material with valid uniform parameters";
 			if (Resources.MaterialDiagnostic != Diagnostic)
@@ -241,9 +245,6 @@ namespace Durin::PostProcess
 		MaterialDraw->Vertex = Vertex.GetRHIShader(false);
 		MaterialDraw->Fragment = Pixel->GetOrCreateRHIShader(false);
 		if (!MaterialDraw->Vertex || !MaterialDraw->Fragment) return {};
-		const auto& Cache = Proxy->GetUniformExpressionCache(View.GetFeatureLevel());
-		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
-		if (!Uniform.Buffer) return {};
 		const auto& Layout = Pixel->GetMaterialBindingLayout();
 		MaterialDraw->PassBindings = &Pixel->GetBindings();
 		MaterialDraw->View = PrepareDirectViewUniform(Commands, View);

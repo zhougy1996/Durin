@@ -18,10 +18,10 @@ namespace Durin
 		{ return {Buffer.GetReference(), 0, static_cast<uint32>(Data.size()), {}}; }
 		auto GetData() const -> FByteView { return Data; }
 		auto GetRHI() const -> FRHIUniformBuffer* { return Buffer.GetReference(); }
-		auto ReleaseRHI() -> void override { Buffer = nullptr; Data.clear(); }
 		auto GetFriendlyName() const -> std::string override { return "UniformBuffer"; }
-		RENDERCORE_API static auto ReleaseRHIForAllResources() -> void;
 	private:
+		auto ReleaseRHI() -> void override { Buffer = nullptr; Data.clear(); }
+		auto ShouldReleaseOnRendererShutdown() const -> bool override { return true; }
 		TRefCountPtr<FRHIUniformBuffer> Buffer;
 		FByteBuffer Data;
 	};

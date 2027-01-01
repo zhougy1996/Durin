@@ -33,7 +33,8 @@ namespace Durin
 		FMaterialInheritanceChain Chain;
 		std::shared_ptr<const FMaterialCachedExpressionData> Summary;
 		std::expected<FResolvedMaterialProperties, std::string> Properties;
-		std::optional<FMaterialShaderPermutation> Permutation;
+		bool bOwnsShaders;
+		std::map<std::string, bool> StaticBools;
 	};
 
 	auto ResolveMaterialCollection(const DMaterialInterface& Material, const FMaterialParameterCollectionLayout& Schema)

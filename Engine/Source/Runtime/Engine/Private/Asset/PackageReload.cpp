@@ -291,7 +291,7 @@ namespace Durin
 				else
 					for (auto* Material : Family)
 						if (!Replaced.contains(Material)) Consumers.emplace_back(Material);
-				for (auto* Primitive : Context.GetPrimitivesUsingMaterials({Roots.begin(), Roots.end()}))
+				for (auto* Primitive : FObjectCacheContext::GetPrimitivesUsingMaterials({Roots.begin(), Roots.end()}))
 					if (!Replaced.contains(Primitive)) Consumers.emplace_back(Primitive);
 			}
 			else if (bTextures)

@@ -126,7 +126,7 @@ TEST_F(FTexturedSurfaceTests, DuplicateInheritsTextureAfterClearingExplicitNullA
 	ASSERT_TRUE(Checker);
 	ASSERT_TRUE(Checker->FinishCachePlatformData(10.0));
 	EXPECT_EQ(Checker->GetObjectPath(), Testing::MakePackageLeafAssetObjectPathForTests(TexturePath).ToString());
-	auto* Duplicate = Cast<DMaterialInstance>(DuplicateObject(Source, GetTransientPackage(), "DuplicateOverrideResult").value());
+	auto* Duplicate = Cast<DMaterialInstanceConstant>(DuplicateObject(Source, GetTransientPackage(), "DuplicateOverrideResult").value());
 	ASSERT_TRUE(Duplicate);
 	EXPECT_EQ(Duplicate->GetParent(), Source->GetParent());
 	TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());

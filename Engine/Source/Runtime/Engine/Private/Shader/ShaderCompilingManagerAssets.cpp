@@ -1,5 +1,6 @@
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialShared.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialShaderReload.h"
@@ -51,28 +52,30 @@ namespace Durin
 		}
 		return Count;
 	}
-	auto FShaderCompilingManager::FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void
+	void FShaderCompilingManager::FResults::Publish()
 	{
-		std::vector<FWeakObjectPtr> CompiledAssets;
-		while (const auto Id = Resource->GetGameThreadCompilingShaderMapId())
+		FMaterialUpdateContext::PropagateShaderChanges(Changed);
+		AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
+	}
+
+	auto FShaderCompilingManager::FinishResourceCompilation(const FMaterial& Resource, FResults& Results) -> void
+	{
+		while (const auto Id = Resource.GetGameThreadCompilingShaderMapId())
 		{
 			FinishCompilation(Id);
-			ProcessAsyncResults(
-				std::numeric_limits<uint32>::max(), {}, CompiledAssets, Resource.get());
+			ProcessAsyncResults(1, {}, Results, &Resource);
 		}
-		if (!CompiledAssets.empty()) AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
 	}
 
 	auto FShaderCompilingManager::FinishCompilationForObjects(std::span<DObject* const> Objects) -> void
 	{
+		FResults Results;
 		for (auto* Object : Objects)
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
-			{
-				Material = Material->ResolveShaderResourceOwner();
-				if (!Material) continue;
-				const auto Resources = Material->MaterialResources;
-				for (const auto& Resource : Resources) Resource->FinishCompilation();
-			}
+				if (auto* Owner = Material->ResolveShaderResourceOwner())
+					for (const auto& Resource : Owner->MaterialResources)
+						FinishResourceCompilation(*Resource, Results);
+		Results.Publish();
 	}
 
 	auto FShaderCompilingManager::MarkCompilationAsCanceled(std::span<DObject* const> Objects)
@@ -89,6 +92,7 @@ namespace Durin
 	{
 		CheckMaterialCompileGameThread();
 		if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return;
+		FResults Results;
 		const auto Scope = GPendingShaderReloadScope.exchange(
 			EMaterialShaderReloadScope::None, std::memory_order_acq_rel);
 		if (Scope != EMaterialShaderReloadScope::None && GetAssetRuntimeConfiguration().RequiresCookedPayload())
@@ -98,7 +102,7 @@ namespace Durin
 			for (auto& Weak : MaterialReload::TakeAffected())
 				if (auto Resource = Weak.lock())
 					if (auto* Material = Resource->GetMaterialInterface(); IsValid(Material))
-						Material->ReloadResourceShaders(Resource, Scope);
+						Material->ReloadResourceShaders(Resource, Scope, Results.Changed);
 		}
 		else if (Scope == EMaterialShaderReloadScope::All)
 		{
@@ -107,15 +111,14 @@ namespace Durin
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
 				if (!IsValid(Material) || Material->ResolveShaderResourceOwner() != Material) continue;
-				Material->GetDefaultCompilationResource(true);
+				Material->FindOrCreateCompilationResource(DMaterialInterface::GetRenderingConfiguration());
 				const auto Resources = Material->MaterialResources;
-				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope);
+				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Results.Changed);
 			}
 		}
 
-		std::vector<FWeakObjectPtr> CompiledAssets;
-		ProcessAsyncResults(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), Params.Deadline, CompiledAssets);
-		AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
+		ProcessAsyncResults(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), Params.Deadline, Results);
+		Results.Publish();
 	}
 	auto FShaderCompilingManager::FinishAllCompilation() -> void
 	{

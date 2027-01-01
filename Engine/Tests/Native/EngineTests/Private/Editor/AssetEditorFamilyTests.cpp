@@ -224,7 +224,7 @@ namespace
 
 	TEST_F(FAssetEditorFamilyTests, InstanceParameterEditPreservesRenderingControls)
 	{
-		auto* Instance = Cast<DMaterialInstance>(Duplicate(*Fixtures.MaterialInstance));
+		auto* Instance = Cast<DMaterialInstanceConstant>(Duplicate(*Fixtures.MaterialInstance));
 		ASSERT_TRUE(Instance);
 		ASSERT_TRUE(Open(*Instance));
 		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
@@ -260,7 +260,7 @@ namespace
 			auto* EditorInstance = Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Object, EAssetOpenMethod::Edit);
 			ASSERT_NE(nullptr, EditorInstance);
 			const auto Opacity = AssetForge::Builtins::MaterialParameters::OpacityName();
-			auto* Instance = Cast<DMaterialInstance>(Object);
+			auto* Instance = Cast<DMaterialInstanceConstant>(Object);
 			if (Instance) ASSERT_TRUE(Instance->SetScalarParameterValue(Opacity, 0.375f));
 			ASSERT_TRUE(EditorInstance->GetToolkit()->SaveCurrent());
 			if (Instance) ASSERT_TRUE(Instance->SetScalarParameterValue(Opacity, 0.75f));

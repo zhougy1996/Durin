@@ -184,9 +184,9 @@ namespace Durin
 		for (const auto& View : Views)
 		{
 			for (const auto& Node : View.GetPostProcessMaterials())
-				if (Node.Material) Node.Material->EvaluateUniformExpressions_RenderThread(View.GetFeatureLevel());
+				if (Node.Material) Node.Material->RequestUniformExpressions_RenderThread(View.GetFeatureLevel());
 			for (const auto& Entry : View.GetBufferVisualizationSettings().Materials)
-				if (Entry.Material) Entry.Material->EvaluateUniformExpressions_RenderThread(View.GetFeatureLevel());
+				if (Entry.Material) Entry.Material->RequestUniformExpressions_RenderThread(View.GetFeatureLevel());
 		}
 		SharedResources.SurfaceMaterials.UpdateDeferredMaterials(Commands);
 		for (auto& View : Views)

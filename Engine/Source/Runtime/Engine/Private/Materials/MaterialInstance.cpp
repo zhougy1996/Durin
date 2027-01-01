@@ -189,11 +189,10 @@ namespace Durin
 		const bool bParentChanged = Parent != InParent;
 		if (!bParentChanged && PropertyOverrides == Overrides) return true;
 		Parent = InParent;
-		if (bParentChanged) RefreshParameterBindings();
 		PropertyOverrides = Overrides;
 		MarkPackageDirty();
-		FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = !bParentChanged,
-			.RefreshBindings = bParentChanged}.Update(*this);
+		using EChange = FMaterialUpdateContext::EChange;
+		FMaterialUpdateContext::Update(*this, bParentChanged ? EChange::Source : EChange::StaticParameters);
 		return true;
 	}
 #endif
@@ -238,30 +237,23 @@ namespace Durin
 		return {};
 	}
 
-	auto DMaterialInstance::PreEditUndo() -> void
-	{
-		Super::PreEditUndo();
-		if (!IsDynamicInstance()) PreUndoParent.emplace(Parent.Get());
-	}
-
 	auto DMaterialInstance::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		if (IsDynamicInstance() || Event.Origin != EPropertyChangeOrigin::Edit) return;
-		bool bParentChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("Parent");
-		const bool bOverridesChanged = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("PropertyOverrides");
-		if (!Event.MemberProperty && PreUndoParent)
-			bParentChanged = FObjectKey(Parent.Get()) != *PreUndoParent;
-		PreUndoParent.reset();
-		const bool bStaticEdit = Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("StaticParametersRuntime");
-		if (bParentChanged || bStaticEdit || !Event.MemberProperty) RefreshParameterBindings();
+		using EChange = FMaterialUpdateContext::EChange;
+		const auto Name = Event.MemberProperty ? Event.MemberProperty->NamePrivate : NAME_None;
+		if (Name == FName("StaticParametersRuntime")) RefreshParameterBindings();
 		Super::PostEditChangeProperty(Event);
-		// Transaction replay can restore any of the reflected arrays without naming a member.
-		if (bParentChanged || bOverridesChanged || bStaticEdit || !Event.MemberProperty)
+		// Replay may restore both the parent and parameter records.
+		if (!Event.MemberProperty || Name == FName("Parent"))
+			FMaterialUpdateContext::Update(*this, EChange::Source);
+		else if (Name == FName("PropertyOverrides") || Name == FName("StaticParametersRuntime"))
+			FMaterialUpdateContext::Update(*this, EChange::StaticParameters);
+		else
 		{
-			FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = !bParentChanged,
-				.RefreshBindings = bParentChanged || !Event.MemberProperty}.Update(*this);
+			RebindMaterialParameters();
+			if (!(Event.ChangeType & EPropertyChangeType::Interactive)) CommitParameterEdits();
 		}
-		else RebindMaterialParameters();
 	}
 #endif
 
@@ -288,7 +280,7 @@ namespace Durin
 			if (*Found == Record) return true;
 			*Found = Record;
 		}
-		FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = true}.Update(*this);
+		FMaterialUpdateContext::Update(*this, FMaterialUpdateContext::EChange::StaticParameters);
 		MarkPackageDirty();
 		return true;
 	}
@@ -300,7 +292,7 @@ namespace Durin
 		const auto It = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (It == StaticBoolOverrides.end()) return false;
 		StaticBoolOverrides.erase(It);
-		FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = true}.Update(*this);
+		FMaterialUpdateContext::Update(*this, FMaterialUpdateContext::EChange::StaticParameters);
 		MarkPackageDirty();
 		return true;
 	}
@@ -384,7 +376,7 @@ namespace Durin
 	auto DMaterialInstance::ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!Info.IsGlobal()) return false;
+		if (!Info.IsGlobal() || (!IsDynamicInstance() && GetAssetRuntimeConfiguration().RequiresCookedPayload())) return false;
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Type == EMaterialParameterType::StaticSwitch) return ClearStaticBoolOverrideByInfo(Info);
 #endif
@@ -396,13 +388,15 @@ namespace Durin
 		});
 		if (!bRemoved) return false;
 		if (!IsDynamicInstance()) MarkPackageDirty();
-		UpdateMaterialParameters(FMaterialParameterKey{Type, Info.Name});
+		UpdateMaterialParameter({Type, Info.Name}, nullptr);
 		return true;
 	}
 
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
+		if (!IsDynamicInstance() && GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			return std::unexpected("Cooked material instances are immutable.");
 		if (Value.GetType() == EMaterialParameterType::StaticSwitch)
 		{
 #if DURIN_WITH_EDITORONLY_DATA
@@ -445,7 +439,7 @@ namespace Durin
 		});
 		if (!Changed) return {};
 		if (!IsDynamicInstance()) MarkPackageDirty();
-		UpdateMaterialParameters(FMaterialParameterKey{Type, Info.Name}, &Stored);
+		UpdateMaterialParameter({Type, Info.Name}, &Stored);
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!IsDynamicInstance()) NotifyObjectPropertyChanged(*this, {});
 #endif
@@ -472,7 +466,7 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (ScalarParameterValues.empty() && VectorParameterValues.empty() && TextureParameterValues.empty()) return;
 		VisitParameterValueArrays([](auto& Records) { Records.clear(); });
-		UpdateMaterialParameters();
+		RebindMaterialParameters();
 	}
 
 	auto DMaterialInstanceDynamic::CopyScalarAndVectorParameters(const DMaterialInterface& Source) -> bool

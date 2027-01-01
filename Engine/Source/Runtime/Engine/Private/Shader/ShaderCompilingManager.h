@@ -15,6 +15,7 @@
 namespace Durin
 {
 	class DMaterial;
+	class DMaterialInterface;
 	struct FShaderRuntimeRequest;
 	struct FMaterialShaderMapInputs;
 	struct FMaterialShaderMapLayout;
@@ -124,12 +125,18 @@ namespace Durin
 		auto FindOrBeginShaderMap(const std::shared_ptr<FMaterial>& Resource,
 			const DMaterial& Source, FMaterialShaderMapInputs&& Inputs)
 			-> std::shared_ptr<const FMaterialShaderMap>;
+		struct FResults
+		{
+			std::vector<FWeakObjectPtr> CompiledAssets;
+			std::unordered_set<DMaterialInterface*> Changed;
+			void Publish();
+		};
 		auto ProcessAsyncResults(uint32 MaximumCompletions,
-			std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
+			std::optional<std::chrono::steady_clock::time_point> Deadline, FResults& Results,
 			const FMaterial* Resource = nullptr) -> void;
 		auto RemoveCompilingDependency(const std::shared_ptr<FMaterial>& Resource) -> uint64;
 		auto IsCompilingMap(uint64 CompilingId, FMaterialShaderMapId MapId) const -> bool;
-		auto FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void;
+		auto FinishResourceCompilation(const FMaterial& Resource, FResults& Results) -> void;
 	};
 }
 #endif

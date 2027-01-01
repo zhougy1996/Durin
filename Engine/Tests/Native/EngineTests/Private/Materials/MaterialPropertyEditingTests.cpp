@@ -100,7 +100,7 @@ TEST(FMaterialPropertyEditingTests, CustomOverridesRecoverAfterDeclarationRestor
 	EXPECT_FALSE(Root->SetMaterialExpressions(Replacement, Outputs));
 	EXPECT_EQ(Root->GetExpressionCollection().Expressions, BeforeChildren);
 	ASSERT_TRUE(Root->SetMaterialExpressions(Replacement, {}));
-	EXPECT_FALSE(Child->GetScalarParameterValue(Definition.Name, Value));
+	EXPECT_FALSE(Child->FindParameterDefinition(Durin::EMaterialParameterType::Scalar, Definition.Name));
 	Durin::FVector3 Vector;
 	ASSERT_TRUE(Child->GetVectorParameterValue(Definition.Name, Vector));
 	EXPECT_EQ(Vector, Durin::FVector3(.2, .3, .4));

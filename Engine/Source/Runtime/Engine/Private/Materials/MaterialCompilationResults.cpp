@@ -79,11 +79,10 @@ namespace Durin
 	}
 
 	auto FShaderCompilingManager::ProcessAsyncResults(uint32 MaximumCompletions,
-		std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
+		std::optional<std::chrono::steady_clock::time_point> Deadline, FResults& Results,
 		const FMaterial* Resource) -> void
 	{
 		CheckMaterialCompileGameThread();
-		std::unordered_set<DMaterialInterface*> Changed;
 		uint32 Consumed = 0;
 		uint64 LastId = 0;
 		while (Consumed < MaximumCompletions && (!Deadline || std::chrono::steady_clock::now() < *Deadline)) {
@@ -137,13 +136,12 @@ namespace Durin
 				const auto Previous = Target->GetGameThreadShaderMap();
 				Target->Diagnostics = Batch.Diagnostics;
 				if (Target->InstallCompiledShaderMap(Material, Map, MapId) && Material)
-					CompiledAssets.emplace_back(Material);
+					Results.CompiledAssets.emplace_back(Material);
 				if (Material && Previous != Target->GetGameThreadShaderMap()
 					&& Target->Configuration.MatchesBackendAndQuality(Material->GetRenderingConfiguration()))
-					Changed.insert(Material);
+					Results.Changed.insert(Material);
 			}
 		}
-		FMaterial::PropagateShaderChanges(Changed);
 	}
 }
 #endif

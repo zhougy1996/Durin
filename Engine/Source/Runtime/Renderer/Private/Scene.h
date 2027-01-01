@@ -121,7 +121,6 @@ namespace Durin
 		) const -> bool;
 
 		auto GetOcclusionRevision_RenderThread() const -> uint64 { return OcclusionRevision; }
-		auto InvalidateOcclusionHistory_RenderThread() -> void override;
 		auto OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData& Mesh) -> void override;
 		auto UpdatePrimitiveOcclusion_RenderThread() -> void;
 
@@ -138,6 +137,7 @@ namespace Durin
 		FRendererModule* Renderer = nullptr;
 		FMaterialRenderProxy* DefaultMaterial = nullptr;
 		auto GetRendererResources() const -> FRendererResources&;
+		void InvalidateOcclusionHistory_RenderThread();
 		uint64 OcclusionRevision = 1;
 		// Entries appended after this prefix are evaluated together on the next HZB request.
 		size_t NumOcclusionFlagsReady = 0;

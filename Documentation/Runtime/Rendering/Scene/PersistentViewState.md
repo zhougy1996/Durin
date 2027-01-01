@@ -153,7 +153,7 @@ The scene maintains each primitive's occlusion eligibility and world-space
 occlusion bounds. Before HZB testing, the scene evaluates `CanBeOccluded()`
 for newly appended primitives in one batch and stores the result in
 `PrimitiveFlagsCompact`. Moving an unevaluated entry into the evaluated
-prefix restarts the batch at that slot. Material or geometry invalidation
+prefix restarts the batch at that slot. Static draw list or geometry invalidation
 requests a full refresh. The ordinary static mesh proxy checks opaque depth eligibility only for slots
 referenced by published LOD sections. Non-main-pass geometry neither
 receives tests nor invalidates shared main depth. A potential main depth
@@ -164,14 +164,13 @@ primitive identity, eligibility and bounds. It does not capture mesh batches,
 geometry records, materials or instance publications.
 
 Scene membership, visibility, transforms and instance updates advance the
-occlusion revision when depth coverage may change. Referenced material proxies
-and static mesh render data notify attached scenes through the same occlusion
-invalidation boundary. This includes program or static property changes,
-mesh resource initialization and release, and published LOD readiness.
-Rejected or unchanged writes leave the uniform snapshot and occlusion
-history intact. Each changed parameter batch or full replacement invalidates
-history for attached scenes, including direct numeric edits on opaque surfaces.
-An explicit uniform cache refresh does not publish a depth change.
+occlusion revision when depth coverage may change. The scene invalidates
+history for mesh resource initialization, release and published LOD readiness.
+It also invalidates history when updating static draw lists for a changed
+material program, static properties or a transition into or out of uniform
+evaluation failure. Ordinary parameter writes and successful uniform refreshes
+preserve history.
+
 Occlusion invalidation is independent of viewport picking invalidation. Explicit static
 mesh instances use the entire primitive's bounds. A partially exposed group
 continues to per-instance processing.

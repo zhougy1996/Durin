@@ -58,7 +58,7 @@ namespace Durin
 	auto DMaterial::AdvanceAuthoredRevision() -> void
 	{
 		StateId = FGuid::NewGuid();
-		FMaterialUpdateContext{.Recompile = true, .RefreshBindings = true}.Update(*this);
+		FMaterialUpdateContext::Update(*this, FMaterialUpdateContext::EChange::Source);
 	}
 
 	auto DMaterial::DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>
@@ -108,22 +108,20 @@ namespace Durin
 		return {.bSucceeded = true};
 	}
 
-	auto DMaterial::PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged, bool bRebindOnly) -> void
+	auto DMaterial::PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphCodeChanged) -> void
 	{
-		const bool bGraphCodeChanged = bGraphChanged && !bRebindOnly;
 		const bool bDomainChanged = Previous.Domain != Domain;
 		const bool bConfigurationChanged = bDomainChanged || Previous.Properties != StaticProperties;
 		const bool bShaderChanged = bGraphCodeChanged || bDomainChanged
 			|| CanonicalizeMaterialShaderProperties(Previous.Properties) != CanonicalizeMaterialShaderProperties(StaticProperties);
 		PublishedConfiguration = {Domain, StaticProperties};
-		if (bShaderChanged) StateId = FGuid::NewGuid();
+		if (bGraphCodeChanged) StateId = FGuid::NewGuid();
 		if (bConfigurationChanged) MarkPackageDirty();
-		if (bConfigurationChanged || bGraphCodeChanged)
-			FMaterialUpdateContext{.Recompile = bShaderChanged,
-				.OnlyIfShaderChanged = !bDomainChanged && !bGraphCodeChanged,
-				.RefreshBindings = bDomainChanged || bGraphChanged}.Update(*this);
-		else if (bGraphChanged)
-			RebindMaterialParameters();
+		using EChange = FMaterialUpdateContext::EChange;
+		if (bDomainChanged || bGraphCodeChanged)
+			FMaterialUpdateContext::Update(*this, EChange::Source);
+		else if (bConfigurationChanged)
+			FMaterialUpdateContext::Update(*this, bShaderChanged ? EChange::StaticParameters : EChange::InheritedProperties);
 		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 	}
 
@@ -194,9 +192,9 @@ namespace Durin
 		*Entry = std::move(Definition);
 		MarkPackageDirty();
 		if (Value.GetType() == EMaterialParameterType::StaticSwitch)
-			FMaterialUpdateContext{.Recompile = true, .OnlyIfShaderChanged = true}.Update(*this);
+			FMaterialUpdateContext::Update(*this, FMaterialUpdateContext::EChange::StaticParameters);
 		else
-			UpdateMaterialParameters(Entry->GetKey(), &Entry->Value);
+			UpdateMaterialParameter(Entry->GetKey(), &Entry->Value);
 		GraphChanged.Broadcast(EMaterialGraphChange::Graph);
 		NotifyObjectPropertyChanged(*this, {});
 		return {};
@@ -405,8 +403,15 @@ namespace Durin
 			if (bParameterDefault && !Data->Error && !CachedExpressionData->Error && CachedExpressionData->IsCurrent())
 				CachedExpressionData->Parameters = std::move(Data->Parameters);
 			else CachedExpressionData = std::move(Data);
+			if (bInteractive || bParameterDefault)
+			{
+				RebindMaterialParameters();
+				if (!bInteractive) CommitParameterEdits();
+				GraphChanged.Broadcast(EMaterialGraphChange::Graph);
+				return;
+			}
 		}
-		PublishMaterialEdit(PublishedConfiguration, bGraphChanged, bInteractive || bParameterDefault);
+		PublishMaterialEdit(PublishedConfiguration, bGraphChanged);
 	}
 #endif
 }

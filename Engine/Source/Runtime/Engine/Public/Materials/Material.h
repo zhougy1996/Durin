@@ -176,7 +176,7 @@ namespace Durin
 		FOnMaterialGraphChanged GraphChanged;
 		// The last published configuration survives reflected transaction loads.
 		FMaterialConfiguration PublishedConfiguration;
-		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;
+		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphCodeChanged = false) -> void;
 		auto AdvanceAuthoredRevision() -> void;
 		bool bIsPreviewMaterial = false;
 #endif

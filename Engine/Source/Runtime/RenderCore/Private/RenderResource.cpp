@@ -175,10 +175,14 @@ namespace Durin
 			BeginCleanupRenderResource(FDeferredRenderResourceCleanup(std::unique_ptr<FRenderResource>(Resource)));
 		});
 	}
-	auto VisitInitializedRenderResources(const std::function<void(FRenderResource&)>& Visitor) -> void
+	auto FRenderResource::ReleaseRendererResources() -> void
 	{
 		CheckRenderingThread();
-		for (auto* Resource : RenderResources) Visitor(*Resource);
+		// ReleaseResource removes entries from the registry by swapping in the last element.
+		std::vector<FRenderResource*> Resources;
+		for (auto* Resource : RenderResources)
+			if (Resource->ShouldReleaseOnRendererShutdown()) Resources.push_back(Resource);
+		for (auto* Resource : Resources) Resource->ReleaseResource();
 	}
 
 	auto ValidateRenderResourceShutdown_RenderThread() -> bool

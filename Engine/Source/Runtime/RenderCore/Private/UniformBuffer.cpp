@@ -25,12 +25,4 @@ namespace Durin
 		else Commands.UpdateUniformBuffer(Buffer, Values, Resources);
 		Data.assign(Values.begin(), Values.end());
 	}
-	auto FUniformBuffer::ReleaseRHIForAllResources() -> void
-	{
-		std::vector<FUniformBuffer*> Buffers;
-		VisitInitializedRenderResources([&](FRenderResource& Resource) {
-			if (auto* Uniform = dynamic_cast<FUniformBuffer*>(&Resource)) Buffers.push_back(Uniform);
-		});
-		for (auto* Buffer : Buffers) Buffer->ReleaseResource();
-	}
 }

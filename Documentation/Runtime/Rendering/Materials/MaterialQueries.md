@@ -4,7 +4,7 @@ Summary: Define loaded material and component queries, index ownership and borro
 
 Modules: Engine, CoreDObject, MaterialEditor
 
-Last reviewed: 2026-12-30
+Last reviewed: 2027-01-01
 
 ## Identity and authority
 
@@ -43,40 +43,38 @@ reachable objects that ordinary discovery excludes.
   them before changing relationships or retiring objects. Use weak references
   for deferred work and check validity again when the work runs.
 
-Ordinary parameter edits use this closure to locate
-existing dependent proxies. Only the edited interface publishes changed entries or a replacement
-parameter table. The ordered render command borrows proxy addresses until retirement
-and invalidates affected feature-level caches. It never carries the query
-results or a descendant's resolved input array. Dynamic leaves skip
-discovery. See [material publication](MaterialSystem.md#renderer-boundary).
+Ordinary scalar, vector and texture writes publish only to the writer's
+proxy. When the writer has a proxy and rendering is running, an editor
+commit queries the family once. One ordered render command invalidates
+existing descendant uniform caches. The query needs no parent-first sort
+because parameter nodes and parent links stay in place.
+See [material publication](MaterialSystem.md#renderer-boundary).
 
 ## Component queries
 
-Static mesh users, direct complex collision dependents and material users each
-build their own index on first use. They query the
-[object registry](../../ObjectSystem/GarbageCollection.md#object-registry-and-outer-index)
-for static mesh components, static meshes and primitives respectively, including
-derived classes. Later queries reuse the corresponding index. Component queries
-do not guarantee iteration order.
+Static mesh users and direct complex collision dependents build separate
+indexes on first use. Material queries match the requested set in one pass
+over registered primitives. A primitive matching several slots appears once.
+Component queries include derived classes and do not guarantee iteration order.
 
 - `GetStaticMeshComponents(Mesh)` includes unregistered components, including
   spline and instanced meshes. Collision consumers can update detached components.
   Render consumers check registration and recheck the current mesh when applying
   delayed work. Render state restoration retains generation-bearing keys only.
-- `GetPrimitivesAffectedByMaterial(Material)` includes the material and its
-  descendants, including dynamic instances. Registered primitives qualify with
-  a scene proxy or a recorded component precache set. Structural edits use
+- Registered primitives qualify with a scene proxy or a recorded component
+  precache set. Structural edits and quality switches use
   `GetPrimitivesUsingMaterials` with the already expanded family. Shader
   delivery uses `GetPrimitivesUsingShaderOwners` to match selected permutations.
-  Both skip component discovery when automatic PSO precaching is disabled.
-  Each matched component refreshes its requests once and keeps its proxy.
+  Both skip PSO discovery when automatic precaching is disabled.
+  [Component preparation](../Pipeline/LoadPreparation.md#automatic-component-collection-and-proxy-publication)
+  handles request replacement and pending proxy creation.
   Package reload separately finds direct users of replaced material addresses
   for component recreation. `GetUsedMaterials` reports game-thread bindings.
   Mesh slots resolve overrides, asset defaults, then the engine fallback.
   Components with non-slot bindings such as water tiles report them directly.
 
 The private `GetPrimitivesWithChangedBindings` query shares the mesh and
-material traversal with these indexes. It runs synchronously during
+material traversal with these queries. It runs synchronously during
 reference elimination and compatible overwrite. An attached primitive
 can still hold an old binding after an asset is marked garbage. This
 query includes unpublished objects and deduplicates attached users in
@@ -99,10 +97,11 @@ next owner-established GC safe point. The context holds non-owning keys and borr
 Collection can invalidate the results. Resolve retained keys again after a
 safe point. Start a fresh context after reparenting or changing membership.
 
-The structural edit owns its affected family. The compiler gathers changed
-owners for the current quality and backend and refreshes automatic PSOs
-after delivery. Compilation, resource installation and render commands carry
-no query context or borrowed query results.
+A function edit expands all dependent roots together and updates parents
+before children. Each compiler pump or explicit wait gathers changed owners
+for the current quality and backend before refreshing automatic PSOs.
+Compilation, resource installation and render commands carry no query context
+or borrowed query results.
 
 ## Validation
 

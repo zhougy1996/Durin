@@ -4,7 +4,7 @@ Summary: Define ownership, readiness and invalidation for material programs, dra
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-30
+Last reviewed: 2027-01-01
 
 ## Object and program readiness
 
@@ -137,7 +137,7 @@ request key. Other instances can still reuse the previous key. Retirement
 releases acquisitions immediately. Components already waiting on RHI tasks keep
 those dependencies until publication. Structural edits refresh automatic PSO requests for the affected family.
 Shader delivery refreshes requests for components using changed active
-permutations. Both preserve attached scene proxies. Inactive quality delivery
+permutations. Inactive quality delivery
 leaves current component requests alone.
 Numeric edits and unchanged publication preserve the requests.
 The previous parent's requests remain available to other users.
@@ -306,10 +306,10 @@ delivers completion independently of Renderer frames and World updates.
 On the GameThread, skip exit and stale sets. Mark the current set complete
 before attempting proxy creation. Skip dead scenes and existing proxies.
 A queued structural update owns replacement. Otherwise `CreateRenderState`
-resumes the withheld proxy using its current requests. Replacing a pending
-set with an empty or completed set resumes creation immediately since the
-old callback can no longer wake it. During GC or reconstruction, creation
-waits for World publication. Shutdown lets RHI
+resumes the withheld proxy using its current requests. A material change
+while creation is pending queues a World render-state update. It recollects
+the current requests and retries creation even if the new set has no
+completion callback. Shutdown lets RHI
 publication settle dependencies before task system drain.
 
 Renderer invalidation and settings changes retire obsolete requests without

@@ -1,6 +1,7 @@
 #include "RHICommandList.h"
 #include "EditorSupportDelegates.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "MaterialRenderResources.h"
 #include "Materials/MaterialShared.h"
 #include "Materials/MaterialUniformInputs.h"
 #include "Materials/MaterialShaderMap.h"
@@ -12,7 +13,6 @@
 #include "RenderingThread.h"
 #include "Rendering/SceneInterface.h"
 #include "Threading/RunnableThread.h"
-#include "Templates/GuardValue.h"
 
 namespace Durin
 {
@@ -20,7 +20,6 @@ namespace Durin
 	{
 		// Render thread only. One request covers every installed feature level.
 		std::unordered_set<FMaterialRenderProxy*> DeferredUniformExpressions;
-		bool ReleasingAllProxies = false;
 
 		auto FindOverride(const FMaterialProxyParameters* Node, const FUniformExpressionSet& Program,
 			const FMaterialInputIndex& Input, FName Name)
@@ -42,17 +41,17 @@ namespace Durin
 		}
 	}
 
-	void FMaterialRenderProxy::CancelUniformExpressions()
+	void FMaterialRenderProxy::QueueSceneUniforms()
 	{
-		DeferredUniformExpressions.erase(this);
-		bUniformsRequested = false;
+		if (!SceneReferences.empty()) DeferredUniformExpressions.insert(this);
 	}
 
-	void FMaterialRenderProxy::RequestUniformExpressions() const
+	void FMaterialRenderProxy::RequestUniformExpressions_RenderThread(ERHIFeatureLevel Level) const
 	{
-		if (bOwnerReleased || bUniformsRequested) return;
-		bUniformsRequested = true;
-		DeferredUniformExpressions.insert(const_cast<FMaterialRenderProxy*>(this));
+		CheckRenderingThread();
+		const auto* Material = GetMaterialNoFallback(Level);
+		if (Material && !Levels[size_t(Level)].Cache.IsUpToDate(Material->GetRenderingThreadShaderMap().get()))
+			DeferredUniformExpressions.insert(const_cast<FMaterialRenderProxy*>(this));
 	}
 
 	void FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
@@ -60,49 +59,38 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		check(!Commands.IsInsideRenderPass());
-		if (auto* Default = GetDefaultMaterial_RenderThread()) Default->RequestUniformExpressions();
+		// A scene can need fallback before its first primitive registers the default proxy.
+		if (auto* Default = GetDefaultMaterial_RenderThread())
+			for (const auto Level : SupportedMaterialFeatureLevels)
+				Default->RequestUniformExpressions_RenderThread(Level);
 		if (DeferredUniformExpressions.empty()) return;
 		std::vector<FMaterialRenderProxy*> Changed;
 		for (auto* Proxy : std::exchange(DeferredUniformExpressions, {}))
 		{
-			if (!Proxy->bUniformsRequested) continue;
-			for (auto& State : Proxy->Levels)
+			if (Proxy->bOwnerReleased) continue;
+			bool EvaluationChanged = false;
+			for (const auto Level : SupportedMaterialFeatureLevels)
 			{
-				if (!State.Material) continue;
-				const auto& Map = State.Material->GetRenderingThreadShaderMap();
-				if (!Map || State.Cache.IsUpToDate(Map.get())) continue;
-				const bool Failed = !Proxy->Evaluate(State);
-				if (std::exchange(State.bEvaluationFailed, Failed) != Failed && (Changed.empty() || Changed.back() != Proxy))
-					Changed.push_back(Proxy);
+				const auto* Material = Proxy->GetMaterialNoFallback(Level);
+				if (!Material) continue;
+				auto& State = Proxy->Levels[size_t(Level)];
+				const auto& Map = Material->GetRenderingThreadShaderMap();
+				if (State.Cache.IsUpToDate(Map.get())) continue;
+				const bool Failed = !Proxy->Evaluate(State, Map);
+				EvaluationChanged |= std::exchange(State.bEvaluationFailed, Failed) != Failed;
 				if (Failed) continue;
 				if (!Proxy->IsInitialized()) Proxy->InitResource(Commands);
 				Publish(Map, State.Cache);
 			}
+			if (EvaluationChanged) Changed.push_back(Proxy);
 		}
-		NotifyScenes(Changed, true);
-	}
-
-	auto FMaterialRenderProxy::ReleaseRHIForAllResources() -> void
-	{
-		std::vector<FMaterialRenderProxy*> Proxies;
-		VisitInitializedRenderResources([&](FRenderResource& Resource) {
-			if (auto* Proxy = dynamic_cast<FMaterialRenderProxy*>(&Resource)) Proxies.push_back(Proxy);
-		});
-		NotifyScenes(Proxies, true);
-		const TGuardValue Scope(ReleasingAllProxies, true);
-		for (auto* Proxy : Proxies)
-		{
-			const bool Requested = Proxy->bUniformsRequested;
-			Proxy->ReleaseResource();
-			if (Requested) Proxy->RequestUniformExpressions();
-		}
+		NotifyScenes(Changed);
 	}
 
 	auto FMaterialRenderProxy::AddSceneReference(FSceneInterface& Scene) -> void
 	{
 		CheckRenderingThread();
-		++SceneReferences[&Scene];
-		RequestUniformExpressions();
+		if (++SceneReferences[&Scene] == 1) RequestUniformExpressions_RenderThread(Scene.GetFeatureLevel());
 	}
 
 	auto FMaterialRenderProxy::RemoveSceneReference(FSceneInterface& Scene) -> void
@@ -111,18 +99,14 @@ namespace Durin
 		const auto Found = SceneReferences.find(&Scene);
 		require(Found != SceneReferences.end() && Found->second);
 		if (!--Found->second) SceneReferences.erase(Found);
-		if (SceneReferences.empty()) CancelUniformExpressions();
+		if (SceneReferences.empty()) DeferredUniformExpressions.erase(this);
 	}
 
 	auto FMaterialRenderProxy::ReleaseRHI() -> void
 	{
-		CancelUniformExpressions();
-		if (!ReleasingAllProxies)
-		{
-			FMaterialRenderProxy* Single[] = {this};
-			NotifyScenes(Single, true);
-		}
-		for (auto& State : Levels) State.Cache.ReleaseRHI();
+		requiref(SceneReferences.empty(), "Detach material proxies from scenes before releasing RHI resources.");
+		DeferredUniformExpressions.erase(this);
+		Levels = {};
 	}
 
 	void FMaterialRenderProxyDeleter::operator()(FMaterialRenderProxy* Proxy) const
@@ -150,53 +134,54 @@ namespace Durin
 	void FMaterialRenderProxy::Update(std::vector<FUpdate> Updates)
 	{
 		QueueMaterialUpdate([Updates = std::move(Updates)](FRHICommandListImmediate&) mutable {
-			std::vector<FMaterialRenderProxy*> Proxies;
-			Proxies.reserve(Updates.size());
-			for (const auto& Item : Updates) Proxies.push_back(Item.Proxy);
-			NotifyScenes(Proxies, true);
+			NotifyScenes(Updates | std::views::transform(&FUpdate::Proxy));
 			for (auto& Item : Updates)
 			{
 				auto& Proxy = *Item.Proxy;
 				if (Proxy.bOwnerReleased) continue;
 				*Proxy.Parameters = std::move(Item.Parameters);
 				Proxy.Policy = Item.Policy;
-				for (size_t I = 0; I < Proxy.Levels.size(); ++I)
-					Proxy.Bind(I, std::move(Item.Bindings[I]));
-				if (Proxy.bUniformsRequested) DeferredUniformExpressions.insert(&Proxy);
+				Proxy.SetShaderOwner(std::move(Item.ShaderOwner));
+				Proxy.Levels = {};
+				Proxy.QueueSceneUniforms();
 			}
 		});
 	}
 
-	void FMaterialRenderProxy::Bind(size_t Index, std::shared_ptr<FMaterial> Resource)
+	void FMaterialRenderProxy::SetShaderOwner(std::shared_ptr<FMaterialRenderResources> Owner)
 	{
-		auto& Level = Levels[Index];
-		if (Level.Material != Resource)
-		{
-			if (Level.Material) Level.Material->BoundProxies.erase(this);
-			Level.Material = std::move(Resource);
-			if (Level.Material)
-			{
-				check(size_t(Level.Material->Configuration.FeatureLevel) == Index);
-				Level.Material->BoundProxies.insert(this);
-			}
-		}
-		Level.ResetUniforms();
+		if (ShaderOwner == Owner) return;
+		if (ShaderOwner) ShaderOwner->Proxies.erase(this);
+		ShaderOwner = std::move(Owner);
+		if (ShaderOwner) ShaderOwner->Proxies.insert(this);
 	}
 
-	void FMaterialRenderProxy::InvalidateResource_RenderThread(const FMaterial& Resource)
+	bool FMaterialRenderResources::Accepts(const FMaterial& Resource, const FMaterialShaderMap* Map) const
+	{
+		return Map && Resource.Configuration.FeatureLevel <= Configuration.FeatureLevel
+			&& Resource.Configuration.MatchesBackendAndQuality(Configuration)
+			&& Map->GetCompilationOutput().StaticProperties == ShaderProperties;
+	}
+
+	void FMaterialRenderProxy::PublishResource(FMaterialRenderResources& Owner, const std::shared_ptr<FMaterial>& Resource,
+		const FMaterialShaderMap* Map)
 	{
 		CheckRenderingThread();
-		const auto FeatureLevel = Resource.Configuration.FeatureLevel;
-		NotifyScenes(Resource.BoundProxies, true, FeatureLevel);
-		for (auto* Proxy : Resource.BoundProxies)
+		const auto Level = Resource->Configuration.FeatureLevel;
+		auto& Slot = Owner.Resources[size_t(Level)];
+		const bool Install = Owner.Accepts(*Resource, Map);
+		if (!Install && Slot != Resource) return;
+		NotifyScenes(Owner.Proxies, Level);
+		for (auto* Proxy : Owner.Proxies)
 		{
-			Proxy->Levels[size_t(FeatureLevel)].ResetUniforms();
-			if (Proxy->bUniformsRequested) DeferredUniformExpressions.insert(Proxy);
+			Proxy->Levels[size_t(Level)] = {};
+			if (Install) Proxy->QueueSceneUniforms();
 		}
+		Slot = Install ? Resource : nullptr;
 	}
 
 	template<class TProxies>
-	void FMaterialRenderProxy::NotifyScenes(const TProxies& Proxies, bool RetireDraws,
+	void FMaterialRenderProxy::NotifyScenes(const TProxies& Proxies,
 		std::optional<ERHIFeatureLevel> Level)
 	{
 		// Withdraw all commands borrowing the old uniforms before releasing any binding.
@@ -205,48 +190,40 @@ namespace Durin
 			for (const auto& [Scene, References] : Proxy->SceneReferences)
 				if (!Level || Scene->GetFeatureLevel() == *Level) Scenes[Scene].push_back(Proxy);
 		for (auto& [Scene, Materials] : Scenes)
-		{
-			if (RetireDraws) Scene->UpdateStaticDrawListsForMaterials(Materials);
-			Scene->InvalidateOcclusionHistory_RenderThread();
-		}
+			Scene->UpdateStaticDrawListsForMaterials(Materials);
 	}
 
-	void FMaterialRenderProxy::RebindParameters(FMaterialProxyParameters State, std::vector<FMaterialRenderProxy*> Dependents)
+	void FMaterialRenderProxy::RebindParameters(FMaterialProxyParameters State)
 	{
-		EditParameters([State = std::move(State)](auto& Data) mutable { Data = std::move(State); }, std::move(Dependents));
+		EditParameters([State = std::move(State)](auto& Data) mutable { Data = std::move(State); });
 	}
 
-	void FMaterialRenderProxy::UpdateParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value,
-		std::vector<FMaterialRenderProxy*> Dependents)
+	void FMaterialRenderProxy::UpdateParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value)
 	{
 		EditParameters([Key, Change = Value ? std::optional(*Value) : std::nullopt](auto& Data) {
 			if (Change) Data.Local.insert_or_assign(Key, *Change);
 			else Data.Local.erase(Key);
-		}, std::move(Dependents));
+		});
 	}
 
 	template<class F>
-	void FMaterialRenderProxy::EditParameters(F Edit, std::vector<FMaterialRenderProxy*> Dependents)
+	void FMaterialRenderProxy::EditParameters(F Edit)
 	{
 		if (!IsRenderingThreadRunning())
 		{
 			Edit(*Parameters);
 			return;
 		}
-		QueueMaterialUpdate([this, Edit = std::move(Edit), Dependents = std::move(Dependents)](FRHICommandListImmediate&) mutable {
+		QueueMaterialUpdate([this, Edit = std::move(Edit)](FRHICommandListImmediate&) mutable {
 			if (bOwnerReleased) return;
 			Edit(*Parameters);
-			Dependents.push_back(this);
-			for (auto* Proxy : Dependents)
-				if (!Proxy->bOwnerReleased) Proxy->InvalidateParameters();
-			NotifyScenes(Dependents, false);
+			InvalidateParameters();
 		});
 	}
 
 	void FMaterialRenderProxy::RefreshTextureBindings()
 	{
 		QueueMaterialUpdate([this](FRHICommandListImmediate&) {
-			if (bOwnerReleased) return;
 			InvalidateParameters();
 		});
 	}
@@ -254,8 +231,9 @@ namespace Durin
 	void FMaterialRenderProxy::InvalidateParameters()
 	{
 		CheckRenderingThread();
+		if (bOwnerReleased) return;
 		for (auto& State : Levels) State.Cache.InvalidateUniformExpressionCache();
-		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
+		QueueSceneUniforms();
 	}
 
 	auto FMaterialRenderProxy::HasStableOpaqueDepth_RenderThread(ERHIFeatureLevel Level) const -> bool
@@ -273,9 +251,8 @@ namespace Durin
 	auto FMaterialRenderProxy::GetMaterialNoFallback(ERHIFeatureLevel Level) const -> const FMaterial*
 	{
 		check(IsInRenderingThread() || IsInWorkerThread());
-		if (!IsSupportedMaterialFeatureLevel(Level)) return nullptr;
-		const auto& Material = Levels[size_t(Level)].Material;
-		return Material && Material->GetRenderingThreadShaderMap() ? Material.get() : nullptr;
+		if (!ShaderOwner || !IsSupportedMaterialFeatureLevel(Level)) return nullptr;
+		return ShaderOwner->Resources[size_t(Level)].get();
 	}
 
 	auto FMaterialRenderProxy::GetFallback() const -> const FMaterialRenderProxy*
@@ -305,15 +282,13 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (bOwnerReleased || !IsSupportedMaterialFeatureLevel(Level)) return false;
-		RequestUniformExpressions();
-		return Evaluate(Levels[size_t(Level)]);
+		const auto* Material = GetMaterialNoFallback(Level);
+		return Material && Evaluate(Levels[size_t(Level)], Material->GetRenderingThreadShaderMap());
 	}
 
-	auto FMaterialRenderProxy::Evaluate(const FLevel& State) const -> bool
+	auto FMaterialRenderProxy::Evaluate(const FLevel& State, const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool
 	{
-		if (!State.Material) return false;
-		const auto& Map = State.Material->GetRenderingThreadShaderMap();
-		if (!Map || !Map->GetUniformProgram()) return false;
+		if (!Map->GetUniformProgram()) return false;
 		if (State.Cache.IsEvaluatedFor(Map.get())) return true;
 		FMaterialUniformInputs Inputs(Map->GetUniformProgram());
 		Map->GetUniformExpressionSet().VisitInputs([&](const FMaterialInputIndex& Input) {
@@ -331,11 +306,11 @@ namespace Durin
 
 	void FMaterialRenderProxy::ReleaseOwner()
 	{
+		requiref(SceneReferences.empty(), "Remove primitive references before retiring their material proxy.");
 		bOwnerReleased = true;
 		*Parameters = {};
 		if (IsInitialized()) ReleaseResource();
-		requiref(SceneReferences.empty(), "Remove primitive references before retiring their material proxy.");
-		CancelUniformExpressions();
-		for (size_t I = 0; I < Levels.size(); ++I) Bind(I, {});
+		else DeferredUniformExpressions.erase(this);
+		SetShaderOwner({});
 	}
 }

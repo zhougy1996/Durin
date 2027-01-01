@@ -299,6 +299,7 @@ set(_instance_scene_common
 durin_add_native_test(MaterialRenderingVulkanTests
 	DOMAINS material renderer
 	SOURCES Private/MaterialRenderingVulkanTests.cpp
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	${_instance_scene_common}
 )
 

@@ -881,10 +881,8 @@ TEST_F(FAssetPackageReloadTests, FunctionTextureReplacementPreservesExplicitNull
 	ASSERT_TRUE(Instance->SetParameterValueByInfo(Info, FMaterialParameterValue::MakeTexture(nullptr)));
 	auto* Owned = Cast<DMaterialExpressionTextureSampleParameter2D>(Function->GetExpressionCollection().Expressions.front().Get());
 	ASSERT_TRUE(Owned);
-	const auto ShaderState = Function->GetStateId();
 	ASSERT_TRUE(Owned->SetParameterValue(Info.Name, FMaterialParameterMetadata{.Value = FMaterialParameterValue::MakeTexture(Texture)},
 		EMaterialExpressionSetParameterValueFlags::SendPostEditChangeProperty));
-	EXPECT_EQ(Function->GetStateId(), ShaderState);
 	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
 	EXPECT_EQ(Material->GetParameterDefinitions().front().Value.GetTexture().Texture.Get(), Texture);
 	ASSERT_TRUE(SetSource(*Texture, std::byte{91}, Error)) << Error;

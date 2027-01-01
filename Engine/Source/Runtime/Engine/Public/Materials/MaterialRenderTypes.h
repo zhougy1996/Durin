@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "RHITextureReference.h"
 #include "RHIResources.h"
-#include "UniformBuffer.h"
 
 #include "Materials/MaterialParameterTypes.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -54,17 +53,10 @@ namespace Durin
 			EvaluatedMap.reset();
 			Representation = {};
 		}
-		auto ReleaseRHI() -> void
-		{
-			if (UniformBuffer) UniformBuffer->ReleaseRHI();
-			InvalidateUniformExpressionCache();
-		}
 		auto GetRetainedUniformRange(const FMaterialShaderMap* Map) const -> FRHIUniformBufferRange
 		{
 			if (!IsUpToDate(Map)) return {};
-			auto Range = UniformBuffer->GetRange();
-			Range.ResourceOwner = UniformBuffer->GetRHI();
-			return Range;
+			return {UniformBuffer.GetReference(), 0, UniformBuffer->GetSize(), UniformBuffer.GetReference()};
 		}
 		auto IsUpToDate(const FMaterialShaderMap* Map) const -> bool;
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
@@ -74,12 +66,11 @@ namespace Durin
 		ENGINE_API auto IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool;
 		FMaterialRenderRepresentation Representation;
 		std::weak_ptr<const FMaterialShaderMap> EvaluatedMap;
-		std::shared_ptr<FUniformBuffer> UniformBuffer;
+		TRefCountPtr<FRHIUniformBuffer> UniformBuffer;
 		bool bPublished = false;
 	};
 	inline auto FUniformExpressionCache::IsUpToDate(const FMaterialShaderMap* Map) const -> bool
 	{
-		return bPublished && IsEvaluatedFor(Map)
-			&& UniformBuffer && UniformBuffer->GetRHI();
+		return bPublished && IsEvaluatedFor(Map);
 	}
 }

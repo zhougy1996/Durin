@@ -6,14 +6,20 @@ namespace Durin
 {
 	class DMaterialInterface;
 
-	// One structural edit. Resolve the family once and visit parents before children.
+	// Resolve affected families once and visit parents before children.
 	class FMaterialUpdateContext final
 	{
 	public:
-		bool Recompile = false;
-		bool OnlyIfShaderChanged = false;
-		bool RefreshBindings = false;
-		void Update(DMaterialInterface& Root) const;
+#if DURIN_WITH_EDITOR
+		enum class EChange { Source, StaticParameters, InheritedProperties };
+		static void Update(DMaterialInterface& Root, EChange Change)
+		{
+			DMaterialInterface* Roots[]{&Root};
+			Update(Roots, Change);
+		}
+		static void Update(std::span<DMaterialInterface* const> Roots, EChange Change);
+#endif
+		static void PropagateShaderChanges(const std::unordered_set<DMaterialInterface*>& Owners);
 		static void Refresh(std::span<DMaterialInterface* const> Materials);
 	};
 }

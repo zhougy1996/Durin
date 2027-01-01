@@ -28,20 +28,27 @@ namespace Durin
 		require(!Commands.IsInsideRenderPass());
 		const auto& Material = Representation;
 		require(IsEvaluatedFor(Map.get()));
-		// Every accepted layout uses a prefix of the same texture/sampler pairs.
-		static const auto Members = [] {
-			std::array<FRHIUniformBufferResource, 2 * MaterialRenderMaxResourceCount> Pairs{};
-			for (size_t Index = 0; Index < Pairs.size(); Index += 2)
+		const auto Payload = Material.GetUniformPayload();
+		require(Resources.size() == 2 * Material.GetResources().size() && Resources.size() <= 2 * MaterialRenderMaxResourceCount);
+
+		// Material layouts always use texture/sampler pairs, so the two sizes determine compatibility.
+		if (UniformBuffer && UniformBuffer->GetSize() == Payload.size()
+			&& UniformBuffer->GetLayout().Resources.size() == Resources.size())
+		{
+			Commands.UpdateUniformBuffer(UniformBuffer.GetReference(), Payload, Resources);
+		}
+		else
+		{
+			FRHIUniformBufferLayout Layout{static_cast<uint32>(Payload.size())};
+			Layout.Resources.reserve(Resources.size());
+			for (size_t Index = 0; Index < Resources.size(); Index += 2)
 			{
-				Pairs[Index].Type = ERHIBindingType::Texture;
-				Pairs[Index + 1].Type = ERHIBindingType::Sampler;
+				Layout.Resources.push_back({ERHIBindingType::Texture});
+				Layout.Resources.push_back({ERHIBindingType::Sampler});
 			}
-			return Pairs;
-		}();
-		require(Resources.size() == 2 * Material.GetResources().size() && Resources.size() <= Members.size());
-		// Retained commands share this logical binding. RHI replay owns the ordered physical versions.
-		if (!UniformBuffer) UniformBuffer = FUniformBuffer::Create();
-		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, std::span(Members).first(Resources.size()));
-		bPublished = UniformBuffer->GetRHI() != nullptr;
+			UniformBuffer = Commands.CreateUniformBuffer(Layout, ERHIBufferLifetimeUsage::MultiFrame, Payload, Resources);
+			require(UniformBuffer);
+		}
+		bPublished = true;
 	}
 }

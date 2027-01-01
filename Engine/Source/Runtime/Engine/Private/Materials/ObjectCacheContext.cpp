@@ -44,6 +44,7 @@ namespace Durin
 		// removal even when its component or asset has already been marked.
 		std::unordered_set<DPrimitiveComponent*> Result;
 		std::unordered_set<DStaticMesh*> Meshes;
+		std::unordered_set<DMaterialInterface*> Materials;
 		// Only reconstruction replaces a material proxy. Eliminating a texture
 		// or parent on a live material updates its installed proxy in place.
 		const bool Reconstructing = GDObjectArray.IsReconstructingObjects();
@@ -55,12 +56,12 @@ namespace Durin
 			}
 			else if (auto* Mesh = Cast<DStaticMesh>(Owner)) Meshes.insert(Mesh);
 			else if (auto* Material = Cast<DMaterialInterface>(Owner); Reconstructing && Material)
-			{
-				VisitMaterialBindings(EObjectQueryScope::IncludeUnpublished, [&](auto* Component, const auto& Used) {
-					if (std::ranges::contains(Used, Material)) Result.insert(Component);
-				});
-			}
+				Materials.insert(Material);
 		}
+		if (!Materials.empty())
+			VisitMaterialBindings(EObjectQueryScope::IncludeUnpublished, [&](auto* Component, const auto& Used) {
+				if (std::ranges::any_of(Used, [&](auto* Item) { return Materials.contains(Item); })) Result.insert(Component);
+			});
 		if (!Meshes.empty())
 			VisitMeshBindings(EObjectQueryScope::IncludeUnpublished, [&](auto* Component, auto* Mesh) {
 				if (Component->HasSceneProxy() && Meshes.contains(Mesh)) Result.insert(Component);
@@ -72,7 +73,6 @@ namespace Durin
 	{
 		std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMeshComponent*>>> ComponentsByMesh;
 		std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMesh*>>> CollisionDependents;
-		std::optional<std::unordered_map<const DMaterialInterface*, std::vector<DPrimitiveComponent*>>> PrimitivesByMaterial;
 		std::optional<std::unordered_map<const DTexture*, std::vector<DMaterialInterface*>>> TextureUsers;
 	};
 
@@ -121,48 +121,28 @@ namespace Durin
 		return It->second;
 	}
 
-	auto FObjectCacheContext::GetPrimitivesAffectedByMaterial(const DMaterialInterface* Material)
-		-> std::vector<DPrimitiveComponent*>
+	static auto FindMaterialUsers(auto Matches) -> std::vector<DPrimitiveComponent*>
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
-		std::unordered_set<DMaterialInterface*> Materials;
-		for (auto* Affected : GetMaterialsAffectedByMaterial(Material)) Materials.insert(Affected);
-		return GetPrimitivesUsingMaterials(Materials);
+		std::vector<DPrimitiveComponent*> Result;
+		VisitMaterialBindings(EObjectQueryScope::LiveOnly, [&](auto* Component, const auto& Materials) {
+			if (std::ranges::any_of(Materials, Matches)) Result.push_back(Component);
+		});
+		return Result;
 	}
 
 	auto FObjectCacheContext::GetPrimitivesUsingShaderOwners(const std::unordered_set<DMaterialInterface*>& Owners)
 		-> std::vector<DPrimitiveComponent*>
 	{
-		std::vector<DPrimitiveComponent*> Result;
-		VisitMaterialBindings(EObjectQueryScope::LiveOnly, [&](auto* Component, const auto& Materials) {
-			if (std::ranges::any_of(Materials, [&](auto* Used) {
-				return IsValid(Used) && Owners.contains(Used->ResolveShaderResourceOwner());
-			})) Result.push_back(Component);
-		});
-		return Result;
+		if (Owners.empty()) return {};
+		return FindMaterialUsers([&](auto* Used) { return IsValid(Used) && Owners.contains(Used->ResolveShaderResourceOwner()); });
 	}
 
 	auto FObjectCacheContext::GetPrimitivesUsingMaterials(const std::unordered_set<DMaterialInterface*>& Materials)
 		-> std::vector<DPrimitiveComponent*>
 	{
 		if (Materials.empty()) return {};
-		auto& Snapshot = GetState();
-		if (!Snapshot.PrimitivesByMaterial)
-		{
-			auto& Index = Snapshot.PrimitivesByMaterial.emplace();
-			VisitMaterialBindings(EObjectQueryScope::LiveOnly, [&](auto* Component, const auto& Materials) {
-				for (auto* Used : Materials)
-					if (Used) Index[Used].push_back(Component);
-			});
-		}
-		std::unordered_set<DPrimitiveComponent*> Result;
-		for (auto* Affected : Materials)
-		{
-			const auto It = Snapshot.PrimitivesByMaterial->find(Affected);
-			if (It != Snapshot.PrimitivesByMaterial->end())
-				Result.insert(It->second.begin(), It->second.end());
-		}
-		return {Result.begin(), Result.end()};
+		return FindMaterialUsers([&](auto* Used) { return Materials.contains(Used); });
 	}
 
 	auto FObjectCacheContext::GetMaterialsAffectedByTexture(const DTexture* Texture)

@@ -11,6 +11,7 @@
 #include "Tasks/TaskConcurrencyLimiter.h"
 #include "Tasks/Pipe.h"
 #include "Threading/ThreadEvent.h"
+#include "UniformBuffer.h"
 
 namespace Durin
 {
@@ -751,6 +752,24 @@ namespace Durin
 		EXPECT_TRUE(IsTaskSchedulerRunning());
 		ShutdownTaskScheduler();
 		EXPECT_FALSE(IsTaskSchedulerRunning());
+	}
+
+	TEST_F(FRenderResourceLifecycleTests, RendererShutdownLeavesIndependentlyOwnedResourcesInitialized)
+	{
+		EnqueueRenderCommand("ReleaseRendererResources", [](FRHICommandListImmediate& Commands) {
+			FUniformBuffer First, Second;
+			FRenderResource Independent;
+			First.InitResource(Commands);
+			Independent.InitResource(Commands);
+			Second.InitResource(Commands);
+
+			FRenderResource::ReleaseRendererResources();
+			EXPECT_FALSE(First.IsInitialized());
+			EXPECT_FALSE(Second.IsInitialized());
+			EXPECT_TRUE(Independent.IsInitialized());
+			Independent.ReleaseResource();
+		});
+		FlushRenderingCommands();
 	}
 
 	TEST_F(FRenderResourceLifecycleTests,

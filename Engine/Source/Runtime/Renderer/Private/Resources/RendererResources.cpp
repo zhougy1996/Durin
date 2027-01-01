@@ -1,6 +1,6 @@
 #include "Resources/RendererResources.h"
 
-#include "Materials/MaterialRenderProxy.h"
+#include "RenderResource.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Renderers/ForwardLighting.h"
 #include "RenderingThread.h"
@@ -9,7 +9,6 @@
 #include "DynamicRHI.h"
 #include "RDG/RDG.h"
 #include "Rendering/WaterSceneData.h"
-#include "UniformBuffer.h"
 
 namespace Durin
 {
@@ -77,8 +76,7 @@ namespace Durin
 		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();
 		EnvironmentLighting.ReleaseResources_RenderThread(FRHICommandListImmediate::Get());
-		FMaterialRenderProxy::ReleaseRHIForAllResources();
-		FUniformBuffer::ReleaseRHIForAllResources();
+		FRenderResource::ReleaseRendererResources();
 		DirectionalShadowRenderer.ReleaseResources_RenderThread();
 		DeferredLighting = {};
 		EditorAssistanceRenderer.ReleaseResources_RenderThread();

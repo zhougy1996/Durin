@@ -52,10 +52,9 @@ namespace Durin
 		) -> void = 0;
 
 		virtual auto UpdateEnvironmentLighting() -> void = 0;
-		// Render-thread structural material update; parameter values stay in stable Uniforms.
+		// Structural changes and uniform evaluation failure or recovery affect retained draws.
 		virtual auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const>) -> void {}
-		virtual auto InvalidateOcclusionHistory_RenderThread() -> void {}
-		virtual auto OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData&) -> void { InvalidateOcclusionHistory_RenderThread(); }
+		virtual auto OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData&) -> void {}
 
 		virtual auto Release() -> void = 0;
 

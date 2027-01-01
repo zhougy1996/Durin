@@ -2,6 +2,7 @@
 
 #include "Materials/MaterialShared.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "MaterialRenderResources.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/MaterialShaderMap.h"
 #include "DObject/DObjectArray.h"
@@ -50,12 +51,12 @@ namespace Durin
 				if (std::ranges::none_of(Material->MaterialResources, [&](const auto& Existing) {
 					return Existing->Configuration.FeatureLevel == Level && Existing->Configuration.Backend == Active.Backend;
 				})) continue;
-				auto Resource = Material->GetCompilationResource({Level, Quality, Active.Backend}, true);
+				auto Resource = Material->FindOrCreateCompilationResource({Level, Quality, Active.Backend});
 				if (Resource->GetGameThreadShaderMap()) continue;
 #if DURIN_WITH_EDITOR
 				if (Resource->HasPendingCompilation()) continue;
 #endif
-				Resource->BeginCacheShaders();
+				Resource->CacheShaders(nullptr);
 			}
 		}
 		FMaterialUpdateContext::Refresh(Affected);
@@ -68,29 +69,19 @@ namespace Durin
 			? ERHIBackend::Metal : ERHIBackend::Vulkan;
 	}
 
-	auto DMaterialInterface::GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create) const
-		-> std::shared_ptr<FMaterialResource>
-	{
-		return GetCompilationResource({Level, Quality, GetMaterialShaderBackend()}, Create);
-	}
-
-	auto DMaterialInterface::GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const
+	auto DMaterialInterface::FindCompilationResource(const FMaterialCompilationConfiguration& Key) const
 		-> std::shared_ptr<FMaterialResource>
 	{
 		for (const auto& Resource : MaterialResources)
 			if (Resource->Configuration == Key) return Resource;
-		if (!Create) return {};
-		auto Resource = AcquireResource(Key);
-		MaterialResources.push_back(Resource);
-		return Resource;
+		return {};
 	}
 
-	auto DMaterialInterface::AcquireResource(const FMaterialCompilationConfiguration& Key) const
+	auto DMaterialInterface::FindOrCreateCompilationResource(const FMaterialCompilationConfiguration& Key)
 		-> std::shared_ptr<FMaterialResource>
 	{
-		auto& Slot = UnpreparedBindings[size_t(Key.FeatureLevel)];
-		if (auto Existing = Slot.lock(); Existing && Existing->Configuration == Key) return Existing;
-		return std::shared_ptr<FMaterialResource>(new FMaterialResource(Key, FObjectKey(this)), FMaterial::DeferredDelete);
+		if (auto Existing = FindCompilationResource(Key)) return Existing;
+		return MaterialResources.emplace_back(new FMaterialResource(Key, FObjectKey(this)), FMaterial::DeferredDelete);
 	}
 
 	auto DMaterialInterface::GetRenderingConfiguration() -> FMaterialCompilationConfiguration
@@ -108,7 +99,7 @@ namespace Durin
 		if (Mode == EMaterialShaderPrecompileMode::None || IsPendingKill()) return;
 		auto* Owner = ResolveShaderResourceOwner();
 		if (!Owner || Owner->IsPendingKill()) return;
-		Owner->GetDefaultCompilationResource(true)->BeginCacheShaders(Mode);
+		Owner->FindOrCreateCompilationResource(GetRenderingConfiguration())->BeginCacheShaders(Mode);
 	}
 
 	auto DMaterialInterface::CacheResourceShadersForRendering(ERHIFeatureLevel Level, EMaterialShaderPrecompileMode Mode) -> void
@@ -120,7 +111,7 @@ namespace Durin
 		if (Mode == EMaterialShaderPrecompileMode::None || IsPendingKill()
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return;
 		auto* Owner = ResolveShaderResourceOwner();
-		if (Owner && !Owner->IsPendingKill()) Owner->GetCompilationResource(Level, Quality, true)->BeginCacheShaders(Mode);
+		if (Owner && !Owner->IsPendingKill()) Owner->FindOrCreateCompilationResource({Level, Quality, GetMaterialShaderBackend()})->BeginCacheShaders(Mode);
 	}
 
 	auto DMaterialInterface::GetGameThreadShaderMap() const
@@ -147,9 +138,9 @@ namespace Durin
 	{
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return nullptr;
 		if (const auto* Owner = ResolveShaderResourceOwner())
-			return Owner->GetCompilationResource(Level, Quality, false).get();
+			return Owner->FindCompilationResource({Level, Quality, GetMaterialShaderBackend()}).get();
 		// A broken chain can expose its local failure, never a detached preview map.
-		const auto Local = GetCompilationResource(Level, Quality, false);
+		const auto Local = FindCompilationResource({Level, Quality, GetMaterialShaderBackend()});
 		return Local && !Local->GetGameThreadShaderMap() ? Local.get() : nullptr;
 	}
 
@@ -160,7 +151,7 @@ namespace Durin
 		FMaterialPSOPrecacheParams Params;
 		const auto Resolved = ResolveMaterialProperties(Owner);
 		if (!Resolved || !IsSupportedMaterialFeatureLevel(Level)) return {};
-		auto Resource = Resolved->ShaderOwner->GetCompilationResource(Level, GetMaterialQualityLevel(), false);
+		auto Resource = Resolved->ShaderOwner->FindCompilationResource({Level, GetMaterialQualityLevel(), GetMaterialShaderBackend()});
 		if (!Resource) return {};
 		const auto& Map = Resource->GetGameThreadShaderMap();
 		if (!Map || Map->GetCompilationOutput().StaticProperties != Resolved->ShaderProperties) return {};
@@ -212,20 +203,15 @@ namespace Durin
 			if (!Resolved) continue;
 			const auto* Owner = Resolved->ShaderOwner;
 			Update.Policy = {Resolved->Properties.DepthWritePolicy, Resolved->Properties.bIsSky};
-			for (const auto Level : SupportedMaterialFeatureLevels)
+			auto& State = Owner->RenderResources;
+			if (!State || State->Configuration != *Active || State->ShaderProperties != Resolved->ShaderProperties)
 			{
-				if (Level > Active->FeatureLevel) continue;
-				const FMaterialCompilationConfiguration Key{Level, Active->Quality, Active->Backend};
-				auto Resource = Owner->GetCompilationResource(Key, false);
-				if (!Resource)
-				{
-					Resource = Owner->AcquireResource(Key);
-					Owner->UnpreparedBindings[size_t(Level)] = Resource;
-				}
-				const auto& Map = Resource->GetGameThreadShaderMap();
-				if (!Map || Map->GetCompilationOutput().StaticProperties == Resolved->ShaderProperties)
-					Update.Bindings[size_t(Level)] = std::move(Resource);
+				State = std::make_shared<FMaterialRenderResources>(*Active, Resolved->ShaderProperties);
+				for (const auto& Resource : Owner->MaterialResources)
+					if (State->Accepts(*Resource, Resource->GetGameThreadShaderMap().get()))
+						State->Resources[size_t(Resource->Configuration.FeatureLevel)] = Resource;
 			}
+			Update.ShaderOwner = State;
 		}
 		if (!Updates.empty()) FMaterialRenderProxy::Update(std::move(Updates));
 	}
@@ -238,6 +224,6 @@ namespace Durin
 			Resource->Material.Reset();
 		}
 		MaterialResources.clear();
-		UnpreparedBindings = {};
+		RenderResources.reset();
 	}
 }

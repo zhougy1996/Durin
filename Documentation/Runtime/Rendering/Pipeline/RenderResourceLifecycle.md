@@ -103,16 +103,22 @@ ordinary deferred cleanup boundary.
 state on that thread and queues ordered C++ cleanup. With rendering stopped,
 only uninitialized storage can be deleted directly. Producers release their
 initialized resources before requesting render shutdown.
-`VisitInitializedRenderResources` is a
-render-thread-only registry visitor; callbacks must not change registry membership.
-Bulk release collects matching resources before releasing them. Deferred cleanup
-removes storage from its queue under the queue lock, then destroys it outside that
-lock: source destructors may release child resources and reenter cleanup.
+On renderer shutdown, RenderCore scans the registry once to collect the
+resources that opt in through `ShouldReleaseOnRendererShutdown`. It then
+calls `ReleaseResource` on that selection because each removal changes
+the registry. Material proxies and standalone `FUniformBuffer` resources
+opt in. Other owners must release their resources before the shutdown
+audit.
 
-One material proxy registers for device teardown per interface. Each published
-configuration owns its own `FUniformExpressionCache` and `FUniformBuffer`.
-Device release clears all published caches on that proxy. Recovery requests
-each binding again without discarding the installed material.
+Deferred cleanup removes storage from its queue under the queue lock.
+It destroys the storage after unlocking because source destructors can
+release child resources and reenter cleanup.
+
+A material proxy registers once for device teardown. Its per-level
+expression caches hold RHI uniform buffer references directly, with no
+additional registry entries. Renderer shutdown orders scene cleanup
+before proxy release. A detached proxy drops its RHI references when
+released. Recorded ranges retain their own references.
 [Material installation](../Materials/MaterialSystem.md#renderer-boundary)
 retires affected scene commands before replacing an incompatible binding.
 Ordinary invalidation preserves the binding used by recorded draws.
@@ -160,10 +166,8 @@ then releases registered scene cache storages, material proxies and uniform reso
 The instance-culling manager releases compute slots and view contexts through
 explicit resource release. GPUScene rebuilds native
 attributes from current mirrors; graph-local ID lists and indirect arguments
-remain submission-owned. This filtered traversal leaves independently owned
-asset resources untouched.
-`ReleaseResource` unregisters surviving source objects; they initialize lazily on
-next use, preserving the shutdown requirement of an empty registry.
+remain submission-owned. Surviving proxies and standalone uniform
+buffers initialize lazily on next use.
 
 ### Required lifetime boundaries
 

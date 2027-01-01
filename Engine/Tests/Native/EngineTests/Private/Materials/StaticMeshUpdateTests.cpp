@@ -213,18 +213,17 @@ TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMateria
 		FObjectCacheContext Objects;
 		ExpectMembers(Objects.GetStaticMeshComponents(Mesh), {Inherited, Overridden});
 		ExpectMembers(Objects.GetStaticMeshComponents(Second), {Dynamic, Detached});
-		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Base), {Inherited, Dynamic});
-		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Other), {Overridden});
-		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Instance), {Dynamic});
+		ExpectMembers(FObjectCacheContext::GetPrimitivesUsingMaterials({Base, Instance}), {Inherited, Dynamic});
+		ExpectMembers(FObjectCacheContext::GetPrimitivesUsingShaderOwners({Base, Other}), {Inherited, Dynamic, Overridden});
 	}
 	MarkAsGarbage(Detached);
 	Inherited->SetStaticMesh(Second);
+	ASSERT_TRUE(Dynamic->SetMaterial(1, Other));
 	ASSERT_TRUE(Overridden->SetMaterial(0, nullptr));
 	{
 		FObjectCacheContext Fresh;
 		ExpectMembers(Fresh.GetStaticMeshComponents(Mesh), {Overridden});
-		ExpectMembers(Fresh.GetPrimitivesAffectedByMaterial(Base), {Overridden, Dynamic});
-		ExpectMembers(Fresh.GetPrimitivesAffectedByMaterial(Other), {});
+		ExpectMembers(FObjectCacheContext::GetPrimitivesUsingShaderOwners({Base}), {Overridden, Dynamic});
 	}
 	MarkAsGarbage(Mesh);
 	MarkAsGarbage(Second);

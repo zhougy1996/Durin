@@ -75,7 +75,6 @@ namespace Durin
 			FMaterialParameterValue Value;
 			return GetLocalParameterValueByInfo(Type, Info, Value);
 		}
-		ENGINE_API auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool;
 
 		template<typename TVisitor> auto VisitLocalParameterOverrides(TVisitor&& Visitor) const -> void
 		{
@@ -92,23 +91,22 @@ namespace Durin
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
 #endif
 
-		// Authored assets admit edits before compilation.
+		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
+		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
+		ENGINE_API auto PostLoad() -> void override;
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
+		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
+#endif
+
+	private:
+		ENGINE_API auto ClearParameterValueByInfo(EMaterialParameterType Type, const FMaterialParameterInfo& Info) -> bool;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVector2ParameterValue(FName Name, const FVector2& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>;
 
-		ENGINE_API auto Serialize(FStructuredArchive::FRecord& Record) -> void override;
-		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
-		ENGINE_API auto PostLoad() -> void override;
-#if DURIN_WITH_EDITOR
-		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
-		ENGINE_API auto PreEditUndo() -> void override;
-		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
-#endif
-
-	private:
 		friend class DMaterialInterface;
 		friend class FMaterialUpdateContext;
 		friend struct FMaterialInheritanceChain;
@@ -147,9 +145,6 @@ namespace Durin
 
 		DPROPERTY(Edit)
 		FMaterialPropertyOverrides PropertyOverrides;
-#if DURIN_WITH_EDITOR
-		std::optional<FObjectKey> PreUndoParent;
-#endif
 
 		DPROPERTY(Edit)
 		FStaticParameterSetRuntimeData StaticParametersRuntime;
@@ -168,6 +163,13 @@ namespace Durin
 		ENGINE_API explicit DMaterialInstanceConstant(const FObjectInitializer& ObjectInitializer);
 		auto IsDynamicInstance() const -> bool override { return false; }
 #if DURIN_WITH_EDITOR
+		// Authoring writes are local. Commit the edit to refresh descendants.
+		using Super::ClearParameterValueByInfo;
+		using Super::SetParameterValueByInfo;
+		using Super::SetScalarParameterValue;
+		using Super::SetVector2ParameterValue;
+		using Super::SetVectorParameterValue;
+		using Super::SetTextureParameterValue;
 		ENGINE_API auto SetParentEditorOnly(DMaterialInterface* InParent) -> bool;
 		// Validates and applies a related parent/configuration edit with one request.
 		ENGINE_API auto SetParentAndPropertyOverrides(DMaterialInterface* InParent,
@@ -184,6 +186,12 @@ namespace Durin
 	public:
 		ENGINE_API explicit DMaterialInstanceDynamic(const FObjectInitializer& ObjectInitializer);
 		auto IsDynamicInstance() const -> bool override { return true; }
+		using Super::ClearParameterValueByInfo;
+		using Super::SetParameterValueByInfo;
+		using Super::SetScalarParameterValue;
+		using Super::SetVector2ParameterValue;
+		using Super::SetVectorParameterValue;
+		using Super::SetTextureParameterValue;
 		// GameThread only. Parent must be a valid non-dynamic material. Outer does
 		// not retain this object: callers must keep an ordinary strong reference.
 		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;

@@ -560,6 +560,7 @@ namespace Durin
 		CheckRenderingThread();
 		if (Materials.empty()) return;
 		WaitForCacheMeshDrawCommandsTask();
+		InvalidateOcclusionHistory_RenderThread();
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		const bool DefaultChanged = DefaultMaterial && std::ranges::contains(Materials, DefaultMaterial);

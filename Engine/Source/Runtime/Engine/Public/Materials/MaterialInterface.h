@@ -8,6 +8,7 @@
 
 #include "DObject/Object.h"
 #include "DObject/ObjectKey.h"
+#include "DObject/ObjectPtr.h"
 #include "Asset/BulkData.h"
 #include "EngineAPI.h"
 #include "Materials/MaterialFwd.h"
@@ -26,21 +27,13 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	struct FCookedPlatformData;
 	struct FMaterialShaderMapSource;
-
-	// Configuration-independent inputs shared by invalidation and shader map construction.
-	struct FMaterialShaderPermutation
-	{
-		FMaterialStaticProperties Properties;
-		std::map<std::string, bool> StaticSwitches;
-
-		auto operator==(const FMaterialShaderPermutation&) const -> bool = default;
-	};
 #endif
 	struct FSceneView;
 	class FSceneInterface;
 	class DMaterial;
 	class DMaterialParameterCollection;
 	struct FMaterialProxyParameters;
+	struct FMaterialRenderResources;
 	struct FPSOPrecacheParams;
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
@@ -109,6 +102,8 @@ namespace Durin
 		ENGINE_API auto GetGameThreadShaderMap() const
 			-> std::shared_ptr<const FMaterialShaderMap>;
 #if DURIN_WITH_EDITOR
+		// Refresh inherited uniforms after a batch of authored value changes.
+		ENGINE_API void CommitParameterEdits();
 		// Pending work across all configurations of the effective shader owner.
 		ENGINE_API auto HasPendingCompilation() const -> bool;
 #endif
@@ -161,20 +156,15 @@ namespace Durin
 		// Only shader-affecting overrides require a local shader permutation and Cook payload.
 		FBulkData CookedProgramData;
 #if DURIN_WITH_EDITOR
-		// Invalidates authored dependencies before requesting detached replacements.
-		void InvalidateMaterialCompilation(bool OnlyIfShaderChanged);
+		void UpdateMaterialCompilation();
 		// Authored input stamp for Cook and graph consumers, independent of shader requests.
 		uint64 ContentRevision = 1;
-		std::optional<FMaterialShaderPermutation> LastObservedPermutation;
 #endif
-		mutable std::vector<std::shared_ptr<FMaterialResource>> MaterialResources;
-		// Proxy-only bindings are not preparation requests. Reuse them on first preparation.
-		mutable std::array<std::weak_ptr<FMaterialResource>, SupportedMaterialFeatureLevels.size()> UnpreparedBindings;
+		std::vector<std::shared_ptr<FMaterialResource>> MaterialResources;
+		mutable std::shared_ptr<FMaterialRenderResources> RenderResources;
 
-#if DURIN_WITH_EDITOR
 		void RebindMaterialParameters();
-#endif
-		void UpdateMaterialParameters(std::optional<FMaterialParameterKey> Key = {}, const FMaterialParameterValue* Value = nullptr);
+		void UpdateMaterialParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value);
 
 	private:
 		auto CaptureProxyParameters(bool HasRoot) const -> FMaterialProxyParameters;
@@ -182,7 +172,8 @@ namespace Durin
 		static void RefreshRenderProxies(std::span<const DMaterialInterface* const> Materials);
 		auto ReleaseCompilationResources() -> void;
 #if DURIN_WITH_EDITOR
-		auto ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource, EMaterialShaderReloadScope Scope) -> void;
+		auto ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource,
+			EMaterialShaderReloadScope Scope, std::unordered_set<DMaterialInterface*>& Changed) -> void;
 		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation, const FMaterialShaderMapSource& Source) -> void;
 
 		friend class FShaderCompilingManager;
@@ -190,12 +181,9 @@ namespace Durin
 #endif
 		friend class FMaterialUpdateContext;
 		static auto GetRenderingConfiguration() -> FMaterialCompilationConfiguration;
-		auto GetDefaultCompilationResource(bool Create = false) const -> std::shared_ptr<FMaterialResource>
-		{ return GetCompilationResource(GetRenderingConfiguration(), Create); }
 		friend struct FMaterialPSOPrecacheParams;
-		auto AcquireResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
-		auto GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const -> std::shared_ptr<FMaterialResource>;
-		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
+		auto FindCompilationResource(const FMaterialCompilationConfiguration& Key) const -> std::shared_ptr<FMaterialResource>;
+		auto FindOrCreateCompilationResource(const FMaterialCompilationConfiguration& Key) -> std::shared_ptr<FMaterialResource>;
 		friend struct FMaterial;
 #if DURIN_WITH_EDITOR
 		friend ENGINE_API auto RequestMaterialRecompile(DMaterialInterface& Material) -> bool;

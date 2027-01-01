@@ -15,7 +15,7 @@
 namespace Durin
 {
 	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource,
-		EMaterialShaderReloadScope Scope) -> void
+		EMaterialShaderReloadScope Scope, std::unordered_set<DMaterialInterface*>& Changed) -> void
 	{
 		if (IsTemplateObject()) return;
 		if (Scope == EMaterialShaderReloadScope::Changed && !Resource->HasPendingCompilation()
@@ -26,7 +26,7 @@ namespace Durin
 			Resource->InvalidateShaders();
 			return;
 		}
-		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);
+		Resource->CacheShaders(&Changed);
 	}
 }
 
@@ -130,8 +130,8 @@ namespace Durin::MaterialReload
 				if (New) It->second = ResolveRoot(Key);
 			}
 		};
-		if (const auto& Map = Resource->GetGameThreadShaderMap()) Add(Map->Target, Map->Dependencies);
 		if (Pending) Add(Pending->Selection.Target, Pending->Dependencies);
+		else if (const auto& Map = Resource->GetGameThreadShaderMap()) Add(Map->Target, Map->Dependencies);
 		if (Subscription.Roots.empty()) Forget(*Resource);
 	}
 

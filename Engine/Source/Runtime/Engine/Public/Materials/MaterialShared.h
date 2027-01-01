@@ -18,6 +18,7 @@ namespace Durin
 	struct FMaterialShaderMapId;
 	class DMaterial;
 	struct FMaterialShaderMapInputs;
+	struct FMaterialShaderMapSource;
 #endif
 
 	// One configuration owns its compile request and game/render thread shader maps.
@@ -26,8 +27,10 @@ namespace Durin
 		explicit FMaterial(FMaterialCompilationConfiguration InConfiguration) : Configuration(InConfiguration) {}
 		ENGINE_API virtual ~FMaterial();
 		virtual auto GetMaterialInterface() const -> DMaterialInterface* = 0;
+		// Batch callers publish changed owners once, or refresh the entire affected family.
+		auto CacheShaders(std::unordered_set<DMaterialInterface*>* Changed) -> bool;
 		// Prepare this configuration on the game thread. Synchronous waits for installation.
-		ENGINE_API auto BeginCacheShaders(EMaterialShaderPrecompileMode Mode = EMaterialShaderPrecompileMode::Default) -> bool;
+		void BeginCacheShaders(EMaterialShaderPrecompileMode Mode);
 #if DURIN_WITH_EDITOR
 		// Wait for work already submitted for this configuration on the game thread.
 		ENGINE_API auto FinishCompilation() const -> void;
@@ -61,9 +64,6 @@ namespace Durin
 		auto ClearShaderMap() -> void;
 		auto RejectShaderMap(std::string Error) -> void;
 		friend struct FMaterialResource;
-		friend class FMaterialRenderProxy;
-		// Render thread only. A proxy retains each resource until it unbinds.
-		std::unordered_set<FMaterialRenderProxy*> BoundProxies;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		std::shared_ptr<const FMaterialShaderMap> RenderingThreadShaderMap;
 		friend class FMaterialPSORequestManager;
@@ -71,11 +71,10 @@ namespace Durin
 		static auto DeferredDelete(FMaterial* Material) -> void;
 		friend class DMaterialInterface;
 #if DURIN_WITH_EDITOR
-		auto CacheAuthoredShaders(DMaterialInterface& Owner) -> bool;
+		auto CacheAuthoredShaders(DMaterialInterface& Owner, const FMaterialShaderMapSource& Source, bool Prepare) -> bool;
 		auto BeginCompileShaderMap(DMaterialInterface& Source, const DMaterial& Base, FMaterialShaderMapInputs Inputs) -> bool;
 #endif
 		auto LoadCookedShaders(DMaterialInterface& Owner) -> bool;
-		static void PropagateShaderChanges(const std::unordered_set<DMaterialInterface*>& Owners);
 		auto SetGameThreadShaderMap(std::shared_ptr<const FMaterialShaderMap> Map) -> void;
 #if DURIN_WITH_EDITOR
 		auto InstallCompiledShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,

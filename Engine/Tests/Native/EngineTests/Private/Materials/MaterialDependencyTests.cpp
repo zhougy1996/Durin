@@ -59,7 +59,6 @@ TEST(FMaterialDependencyTests, ReflectedInstanceEditsPropagateShaderPropertiesTo
 	EXPECT_EQ(Child->GetStaticProperties().ShadingModel, Durin::EMaterialShadingModel::Unlit);
 	const auto DynamicRevision = Instance->GetMaterialContentRevision();
 	Instance->PostEditChangeProperty({.MemberProperty = ScalarProperty});
-	Instance->PostEditChangeProperty({.MemberProperty = nullptr});
 	EXPECT_EQ(Instance->GetMaterialContentRevision(), DynamicRevision);
 
 	Durin::MarkAsGarbage(Child);

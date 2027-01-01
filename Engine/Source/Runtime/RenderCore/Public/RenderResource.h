@@ -17,6 +17,9 @@ namespace Durin
 	public:
 		FRenderResource() = default;
 
+		// Unregister resources tied to the renderer while independently owned resources stay live.
+		RENDERCORE_API static auto ReleaseRendererResources() -> void;
+
 		RENDERCORE_API virtual ~FRenderResource();
 
 		/**
@@ -73,6 +76,8 @@ namespace Durin
 #endif
 
 	private:
+		virtual auto ShouldReleaseOnRendererShutdown() const -> bool { return false; }
+
 		uint32 ListIndex = INDEX_NONE_U32;
 
 #if DURIN_BUILD_DEBUG
@@ -114,9 +119,6 @@ namespace Durin
 
 		std::unique_ptr<FRenderResource> Resource;
 	};
-
-	// Visitors may release RHI state but must not change registry membership.
-	RENDERCORE_API auto VisitInitializedRenderResources(const std::function<void(FRenderResource&)>& Visitor) -> void;
 
 	RENDERCORE_API auto DeleteRenderResource(FRenderResource* Resource) -> void;
 	template<typename T, typename... Args> auto CreateRenderResource(Args&&... Arguments) -> std::shared_ptr<T>

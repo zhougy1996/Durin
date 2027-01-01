@@ -151,7 +151,7 @@ namespace Durin
 		if (Event != ECookEvent::PlatformCookDependencies || !Context.bCooking || !Context.Result
 			|| GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		const FMaterialShaderMapSource Source(*this);
-		if (!Source.Permutation) return;
+		if (!Source.bOwnsShaders) return;
 		const auto Platform = ParseTargetPlatform(Context.Target.Platform);
 		const auto* Target = Platform ? ResolveTargetPlatform(*Platform) : nullptr;
 		if (!Target)
@@ -208,7 +208,7 @@ namespace Durin
 				Context.Result = {EObjectCookError::InvalidInput, Source.Properties.error()};
 				return;
 			}
-			if (!Source.Permutation)
+			if (!Source.bOwnsShaders)
 			{
 				Context.ValidatePreparedInputs = [this] {
 					const auto* Owner = ResolveShaderResourceOwner();

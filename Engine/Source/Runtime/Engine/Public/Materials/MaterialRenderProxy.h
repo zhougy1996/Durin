@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "RenderResource.h"
 #include "RHIFeatureLevel.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -32,6 +33,8 @@ namespace Durin
 		std::shared_ptr<const FMaterialProxyParameters> Parent;
 	};
 
+	struct FMaterialRenderResources;
+
 	// One render resource per material interface, independent of the number of views.
 	class FMaterialRenderProxy final : public FRenderResource
 	{
@@ -47,11 +50,12 @@ namespace Durin
 		ENGINE_API auto GetFallback() const -> const FMaterialRenderProxy*;
 		ENGINE_API auto GetDrawBinding(ERHIFeatureLevel Level) const -> std::optional<FMaterialDrawBinding>;
 		ENGINE_API auto GetMaterialWithFallback(ERHIFeatureLevel Level) const -> FMaterialDrawBinding;
+		// CPU reads never schedule GPU work. View-only consumers request publication before the drain.
+		ENGINE_API void RequestUniformExpressions_RenderThread(ERHIFeatureLevel Level) const;
 		ENGINE_API auto EvaluateUniformExpressions_RenderThread(ERHIFeatureLevel Level) const -> bool;
 		auto GetUniformExpressionCache(ERHIFeatureLevel Level) const -> const FUniformExpressionCache& { return Levels[size_t(Level)].Cache; }
 		ENGINE_API static auto GetDefaultMaterial_RenderThread() -> FMaterialRenderProxy*;
 		ENGINE_API auto ReleaseRHI() -> void override;
-		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
 		ENGINE_API static void UpdateDeferredCachedUniformExpressions(FRHICommandListImmediate& Commands,
 			const std::function<void(const std::shared_ptr<const FMaterialShaderMap>&, FUniformExpressionCache&)>& Publish);
 		auto GetFriendlyName() const -> std::string override { return "MaterialRenderProxy"; }
@@ -60,46 +64,40 @@ namespace Durin
 		friend struct FMaterialRenderProxyDeleter;
 		friend class DMaterialInterface;
 		friend struct FMaterial;
-		using FBindings = std::array<std::shared_ptr<FMaterial>, SupportedMaterialFeatureLevels.size()>;
+		std::shared_ptr<FMaterialRenderResources> ShaderOwner;
 		struct FUpdate
 		{
 			FMaterialRenderProxy* Proxy;
 			FMaterialProxyParameters Parameters;
-			FBindings Bindings;
+			std::shared_ptr<FMaterialRenderResources> ShaderOwner;
 			FMaterialDrawPolicy Policy;
 		};
 		static void Update(std::vector<FUpdate> Updates);
-		static void InvalidateResource_RenderThread(const FMaterial& Resource);
-		void Bind(size_t Index, std::shared_ptr<FMaterial> Resource);
+		static void PublishResource(FMaterialRenderResources& Owner, const std::shared_ptr<FMaterial>& Resource,
+			const FMaterialShaderMap* Map);
+		void SetShaderOwner(std::shared_ptr<FMaterialRenderResources> Owner);
+		auto ShouldReleaseOnRendererShutdown() const -> bool override { return true; }
 		FMaterialRenderProxy() = default;
 		~FMaterialRenderProxy() override = default;
 		void ReleaseOwner();
 		const std::shared_ptr<FMaterialProxyParameters> Parameters = std::make_shared<FMaterialProxyParameters>();
-		template<class F> void EditParameters(F Edit, std::vector<FMaterialRenderProxy*> Dependents);
-		void UpdateParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value, std::vector<FMaterialRenderProxy*> Dependents);
-		void RebindParameters(FMaterialProxyParameters State, std::vector<FMaterialRenderProxy*> Dependents = {});
+		template<class F> void EditParameters(F Edit);
+		void UpdateParameter(FMaterialParameterKey Key, const FMaterialParameterValue* Value);
+		void RebindParameters(FMaterialProxyParameters State);
 		void RefreshTextureBindings();
 		FMaterialDrawPolicy Policy;
 		struct FLevel
 		{
-			std::shared_ptr<FMaterial> Material;
 			mutable FUniformExpressionCache Cache;
 			bool bEvaluationFailed = false;
-			void ResetUniforms()
-			{
-				Cache.ReleaseRHI();
-				bEvaluationFailed = false;
-			}
 		};
 		std::array<FLevel, SupportedMaterialFeatureLevels.size()> Levels;
 		std::unordered_map<FSceneInterface*, uint32> SceneReferences;
-		auto Evaluate(const FLevel& State) const -> bool;
-		template<class TProxies> static void NotifyScenes(const TProxies& Proxies, bool RetireDraws,
+		auto Evaluate(const FLevel& State, const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool;
+		template<class TProxies> static void NotifyScenes(const TProxies& Proxies,
 			std::optional<ERHIFeatureLevel> Level = {});
 		void InvalidateParameters();
-		void RequestUniformExpressions() const;
-		void CancelUniformExpressions();
-		mutable bool bUniformsRequested = false;
+		void QueueSceneUniforms();
 		bool bPublished_GameThread = false;
 		bool bOwnerReleased = false;
 	};

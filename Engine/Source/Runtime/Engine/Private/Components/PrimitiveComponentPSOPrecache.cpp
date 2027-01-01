@@ -1,8 +1,6 @@
 #include "Components/PrimitiveComponent.h"
 
 #include "CoreGlobals.h"
-#include "DObject/ObjectLifecycle.h"
-#include "DObject/DObjectArray.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
@@ -59,16 +57,9 @@ namespace Durin
 		auto* World = Scene ? Scene->GetWorld() : nullptr;
 		if (!World || !World->IsLive() || World->PendingRenderStateUpdates.contains(this)) return;
 
-		// Replacing a pending set cancels its wake-up. An empty or resident set has no callback.
-		const bool Withheld = !SceneProxy && IsPSOPrecaching();
-		if (Withheld && (IsGarbageCollecting() || GDObjectArray.IsReconstructingObjects()))
-		{
-			// Creation must wait for the next World publication boundary.
-			World->PendingRenderStateUpdates.insert(this);
-			return;
-		}
-		PrecachePSOs();
-		if (Withheld) CreateRenderState();
+		// A replacement set may have no completion callback. Let the World retry creation.
+		if (!SceneProxy && IsPSOPrecaching()) MarkRenderStateDirty();
+		else PrecachePSOs();
 	}
 
 	auto DPrimitiveComponent::CheckPSOPrecachingAndBoostPriority(EPSOPrecachePriority Priority) -> bool

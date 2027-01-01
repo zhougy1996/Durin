@@ -18,9 +18,10 @@
 #include "RHIGlobals.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShared.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Rendering/SceneInterface.h"
+#include "Scene.h"
 #include "../../MaterialTestGraph.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialExpressionArithmetic.h"
@@ -160,20 +161,49 @@ TEST_F(FMaterialRenderingVulkanTests, TextureAndBrightnessOverridesChangePixels)
 		};
 		FByteBuffer Red, Green, Dim, Restored;
 		ASSERT_NO_FATAL_FAILURE(Capture(Red));
+		// Only the child is in the scene. Evaluating the parent must not subscribe it to GPU updates.
+		const auto Level = Owner->GetFeatureLevel();
+		auto* Proxy = Parent->GetRenderProxy();
+		const auto Map = Parent->GetGameThreadShaderMap(Level);
+		ASSERT_TRUE(Map);
+		const auto ReadUniforms = [&](const FMaterialRenderProxy* Source) {
+			FRHIUniformBufferRange Range;
+			EnqueueRenderCommand("ReadMaterialUniforms", [&](FRHICommandListImmediate&) {
+				Range = Source->GetUniformExpressionCache(Level).GetRetainedUniformRange(Map.get());
+			});
+			FlushRenderingCommands();
+			return Range;
+		};
+		const auto* Child = Instance->GetRenderProxy();
+		const auto Retained = ReadUniforms(Child);
+		ASSERT_TRUE(Retained.Buffer);
+		EXPECT_EQ(Retained.ResourceOwner.GetReference(), Retained.Buffer);
+		EnqueueRenderCommand("EvaluateParent", [=](FRHICommandListImmediate&) {
+			EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread(Level));
+		});
 		ASSERT_TRUE(Instance->SetTextureParameterValue(Sample->Metadata.Name, GreenTexture.Get()));
 		ASSERT_NO_FATAL_FAILURE(Capture(Green));
+		EXPECT_FALSE(ReadUniforms(Proxy).Buffer);
+		EnqueueRenderCommand("RequestParentUniforms", [=](FRHICommandListImmediate&) {
+			Proxy->RequestUniformExpressions_RenderThread(Level);
+		});
 		ASSERT_TRUE(Instance->SetScalarParameterValue(Brightness->Metadata.Name, 0.25f));
 		ASSERT_NO_FATAL_FAILURE(Capture(Dim));
+		EXPECT_TRUE(ReadUniforms(Proxy).Buffer);
+		EXPECT_EQ(ReadUniforms(Child).Buffer, Retained.Buffer);
 		ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Scalar, {.Name = Brightness->Metadata.Name}));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Restored, Green);
 		ASSERT_TRUE(Parent->SetScalarParameterValue(Brightness->Metadata.Name, 0.25f));
+		Parent->CommitParameterEdits();
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Restored, Dim);
+		EXPECT_FALSE(ReadUniforms(Proxy).Buffer);
 		ASSERT_TRUE(Instance->SetTextureParameterValue(Sample->Metadata.Name, nullptr));
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		const auto Empty = Restored;
 		ASSERT_TRUE(Parent->SetTextureParameterValue(Sample->Metadata.Name, GreenTexture.Get()));
+		Parent->CommitParameterEdits();
 		ASSERT_NO_FATAL_FAILURE(Capture(Restored));
 		EXPECT_EQ(Restored, Empty);
 		ASSERT_TRUE(Instance->ClearParameterValueByInfo(EMaterialParameterType::Texture, {.Name = Sample->Metadata.Name}));
@@ -534,7 +564,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,4>{Sample.Get(),Direction.Get(),XYZ.Get(),Mip.Get()}, Outputs));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
+		TStrongObjectPtr<DMaterialInstanceDynamic> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Instance);
 		Tests::FMaterialPreviewWorld Preview;
 		ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Instance.Get()));
@@ -671,11 +701,30 @@ TEST_F(FMaterialRenderingVulkanTests, ForwardDepthFollowsInstanceEditsAndFallbac
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
 	ASSERT_TRUE(Front->SetPropertyOverrides({}));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
-	// Overflow withdraws the front draw. Correcting the input restores it.
+	const auto OcclusionRevision = [&] {
+		uint64 Revision = 0;
+		EnqueueRenderCommand("ReadOcclusionRevision", [&](FRHICommandListImmediate&) {
+			Revision = static_cast<FScene*>(Scene)->GetOcclusionRevision_RenderThread();
+		});
+		FlushRenderingCommands();
+		return Revision;
+	};
+	const auto Stable = OcclusionRevision();
+	ASSERT_TRUE(Front->SetScalarParameterValue("Scale", .25f));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
+	EXPECT_EQ(OcclusionRevision(), Stable);
+
+	// Overflow withdraws the front draw. Only transitions change depth coverage.
 	ASSERT_TRUE(Front->SetScalarParameterValue("Scale", 1.e30f));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
+	const auto Failed = OcclusionRevision();
+	EXPECT_GT(Failed, Stable);
+	ASSERT_TRUE(Front->SetScalarParameterValue("Scale", 2.e30f));
+	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
+	EXPECT_EQ(OcclusionRevision(), Failed);
 	ASSERT_TRUE(Front->SetScalarParameterValue("Scale", .5f));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(225));
+	EXPECT_GT(OcclusionRevision(), Failed);
 	ASSERT_TRUE(Front->SetPropertyOverrides(Depth));
 	ASSERT_NO_FATAL_FAILURE(CheckDepth(188));
 }
@@ -752,7 +801,7 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 			for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
-			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
+			TStrongObjectPtr<DMaterialInstanceDynamic> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 			ASSERT_TRUE(Instance);
 			Tests::FMaterialPreviewWorld Preview;
 			ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Instance.Get()));
@@ -813,7 +862,7 @@ TEST_F(FMaterialRenderingVulkanTests, LitMaterialOverridesChangeAndRestoreTheIma
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Root));
 		ASSERT_TRUE(RequestMaterialRecompile(*Material));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
+		TStrongObjectPtr<DMaterialInstanceDynamic> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Instance);
 		Tests::FMaterialPreviewWorld Preview;
 		ASSERT_NO_FATAL_FAILURE(Preview.Initialize(Renderer, Instance.Get()));
